@@ -745,6 +745,11 @@ do not publish or update existing installers.
 
 ## iPhone offline shell
 
+Shell 436 keeps the case-manager create button's content stable across
+unchanged status refreshes, so an API completion during a pointer press does
+not cancel the first click. Desktop, compact, keyboard and split-menu actions
+retain their existing behavior and offline data remains untouched.
+
 The Home Screen entry `/case-manager` is a public, data-free application shell.
 Its versioned CSS/JavaScript and Service Worker are public so an expired session
 cannot prevent repair or upgrade; every case API and offline-snapshot API remains

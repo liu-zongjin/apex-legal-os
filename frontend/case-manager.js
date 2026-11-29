@@ -569,7 +569,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=435', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=436', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -1356,6 +1356,19 @@ window.addEventListener('message', event => {
   if (event.data?.type === 'openHomeReminderItem') openHomeReminderItem(String(event.data.view || ''), Number(event.data.itemId || 0));
 });
 
+function setTopAddButtonContent(btn, text, narrow) {
+  // Replacing a button's child during a pointer press can discard the ensuing
+  // click in WebKit (and on the compact SVG button in Chromium). Status/API
+  // updates frequently call updateTopAdd, so leave identical content intact.
+  if (narrow) {
+    if (btn.childElementCount !== 1 || btn.firstElementChild?.localName !== 'svg' || btn.textContent) {
+      btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`;
+    }
+  } else if (btn.childElementCount || btn.textContent !== text) {
+    btn.textContent = text;
+  }
+}
+
 function updateTopAdd() {
   const btn = $('topAddBtn');
   if (!btn) return;
@@ -1373,23 +1386,13 @@ function updateTopAdd() {
   btn.style.display = 'inline-flex';
   btn.disabled = isOfflineReadonly() && !canWriteCurrentTabOffline();
   if (activeTab === 'prepaidExpenses') {
-    if (narrow) {
-      btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`;
-      btn.setAttribute('aria-label', '新增团队费用收支记录');
-    } else {
-      btn.textContent = '新增收支';
-      btn.setAttribute('aria-label', '新增团队费用收支记录');
-    }
+    setTopAddButtonContent(btn, '新增收支', narrow);
+    btn.setAttribute('aria-label', '新增团队费用收支记录');
   } else if (tabMeta[activeTab]) {
     const label = tabMeta[activeTab].label;
     const text = label === '案件' ? '新建' : `新建${label}`;
-    if (narrow) {
-      btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`;
-      btn.setAttribute('aria-label', label === '案件' ? '新建案件' : text);
-    } else {
-      btn.textContent = text;
-      btn.setAttribute('aria-label', label === '案件' ? '新建案件' : text);
-    }
+    setTopAddButtonContent(btn, text, narrow);
+    btn.setAttribute('aria-label', label === '案件' ? '新建案件' : text);
   }
 }
 
