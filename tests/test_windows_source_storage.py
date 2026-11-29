@@ -1,3 +1,4 @@
+import os
 import sqlite3
 import subprocess
 from contextlib import closing
@@ -12,6 +13,15 @@ from scripts.windows.proactor_shutdown import _close_with_reset_recovery
 
 
 class SourceBackupTests(unittest.TestCase):
+    def test_ci_and_disposable_profiles_do_not_enable_live_statistics(self):
+        for settings, expected in [({}, '1'), ({'GITHUB_ACTIONS': 'true'}, '0'),
+                                   ({'STELLA_SOURCE_TEST_AUTO_QUIT': '120'}, '0'),
+                                   ({'STELLA_SOURCE_TEST_DISABLE_STATISTICS': '1'}, '0')]:
+            with self.subTest(settings=settings), tempfile.TemporaryDirectory() as directory, \
+                    patch.dict(os.environ, settings, clear=True):
+                prepare_runtime(Path(directory), 18865, 'a' * 40)
+                self.assertEqual(os.environ['STELLA_SOURCE_STATISTICS'], expected)
+
     def test_backup_on_version_change_and_after_failed_start(self):
         with tempfile.TemporaryDirectory(prefix='stella-#-') as directory:
             runtime = Path(directory)

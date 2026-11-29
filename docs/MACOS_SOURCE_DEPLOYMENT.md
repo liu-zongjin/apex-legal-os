@@ -51,11 +51,11 @@ Agent 执行更新时：
 3. 用应用菜单“退出 Stella”或 Cmd+Q 正常退出并等待保存、后台进程结束；**不要使用 `kill -TERM` 或强制退出应用作为正常验证手段**，这可能绕过后台关闭流程。再次检查 18866 和进程归属；如果仍有监听者或稍后重新出现，检查其命令行、`--runtime`、父进程和启动时间，先识别是否属于本次实例及是否有其他启动器；不要结束不明进程。确认是残留的源码后端且没有正在保存的工作时，优先通过原应用正常退出；仍无法处理时保留日志，征得用户对该特定进程和风险的确认后再人工处理，不要批量杀进程。
 4. 确认足够磁盘空间：完整数据备份至少需要数据目录当前占用量，启动前数据库备份还需要约一个数据库的空间，新源码、`.venv`、浏览器下载和构建临时文件也需额外空间；预留余量，不能仅按数据库大小估算。`du -sh "$HOME/Library/Application Support/StellaSource"`、`df -h "$HOME"` 可帮助估算；复制到其他磁盘时也要检查目标磁盘。耗时取决于文件数量、磁盘和网络，不保证固定时长。
 5. 使用第 1 步克隆的独立新目录，记录新旧 Git 提交号；在新目录执行 `check`、`install` 和 `diagnose`。可用 `git -C "新源码目录" log --oneline --max-count=20` 和 `CHANGELOG.md` 向用户概述变更；若新仓库包含旧提交，可用 `git -C "新源码目录" log --oneline 旧提交号..HEAD` 查看精确范围。运行 `STELLA_SOURCE_APP_DIR="新目录/dist/Stella Source.app" bash scripts/macos/source-install.sh client` 构建候选客户端，不覆盖现有应用。
-6. 先在**全新临时空白数据目录**验证候选客户端的启动、首页和退出。自动化可直接执行候选应用的 `Contents/MacOS/Stella`，仅对该进程设置 `STELLA_SOURCE_RUNTIME` 为新临时目录、`STELLA_SOURCE_TEST_AUTO_QUIT=120`；启动完成后定时走应用的正常退出流程，无需操作 System Events。定时器从应用完成启动时起算，10–120 秒有效；验证应检查进程退出和 18866 释放，而不是仅等待计时。先确认端口空闲，不要将该变量用于用户日常运行的客户端，或将测试 runtime 指向真实资料。示例：
+6. 先在**全新临时空白数据目录**验证候选客户端的启动、首页和退出。自动化可直接执行候选应用的 `Contents/MacOS/Stella`，仅对该进程设置 `STELLA_SOURCE_RUNTIME` 为新临时目录、`STELLA_SOURCE_TEST_AUTO_QUIT=120` 和 `STELLA_SOURCE_TEST_DISABLE_STATISTICS=1`，避免将测试资料计为用户；正式使用时不要保留这些测试变量。启动完成后定时走应用的正常退出流程，无需操作 System Events。定时器从应用完成启动时起算，10–120 秒有效；验证应检查进程退出和 18866 释放，而不是仅等待计时。先确认端口空闲，不要将该变量用于用户日常运行的客户端，或将测试 runtime 指向真实资料。示例：
 
    ```sh
    test_runtime="$(mktemp -d "${TMPDIR:-/tmp}/stella-source-check.XXXXXXXX")"
-   STELLA_SOURCE_RUNTIME="$test_runtime" STELLA_SOURCE_TEST_AUTO_QUIT=120 "候选应用路径/Contents/MacOS/Stella"
+   STELLA_SOURCE_RUNTIME="$test_runtime" STELLA_SOURCE_TEST_AUTO_QUIT=120 STELLA_SOURCE_TEST_DISABLE_STATISTICS=1 "候选应用路径/Contents/MacOS/Stella"
    lsof -nP -iTCP:18866 -sTCP:LISTEN
    ```
 

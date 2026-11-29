@@ -26,7 +26,8 @@ def request(path, data=None):
 
 
 def run_client(runtime, write_case):
-    env = dict(os.environ, STELLA_SOURCE_RUNTIME=str(runtime), STELLA_SOURCE_TEST_AUTO_QUIT='75')
+    env = dict(os.environ, STELLA_SOURCE_RUNTIME=str(runtime), STELLA_SOURCE_TEST_AUTO_QUIT='75',
+               STELLA_SOURCE_TEST_DISABLE_STATISTICS='1')
     child = subprocess.Popen([str(original / 'Contents/MacOS/Stella')], env=env,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

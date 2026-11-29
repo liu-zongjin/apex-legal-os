@@ -1,9 +1,10 @@
 (() => {
 'use strict';
 const $=id=>document.getElementById(id),number=n=>new Intl.NumberFormat('zh-CN').format(n);
-const labels={home:'首页 / 历史未区分页面',cases:'案件管理',knowledge:'知识与阅读',office:'邮箱与发票',updates:'更新日志',install:'首页安装介绍','download-guide':'下载与安装指引',questions:'常见问题',download:'下载区 / 历史下载页','platform-downloads':'版本选择',watch:'功能介绍视频',film:'视频播放区',chapters:'按功能观看','agent-install':'AI 辅助源码安装',arm:'macOS · Apple 芯片',intel:'macOS · Intel',windows:'Windows',mac:'Mac 安装指令',quark:'夸克网盘',github:'GitHub',unknown:'历史 / 未区分渠道',desktop:'电脑',mobile:'手机',tablet:'平板',deepseek:'DeepSeek Harness',workbuddy:'WorkBuddy（腾讯）',doubao:'豆包（桌面版）',qwen:'千问办公',lingma:'通义灵码',trae:'TRAE'};
-const chapterTitles={'00':'全局总览','01':'案件管理系统','02':'自动化立案','03':'文书合集','04':'知识库与笔记','05':'法答网精选答问','06':'本地工作空间','07':'自由扩展'};
-const fixedTargets={copy_targets:['mac','windows'],tab_targets:['arm','intel','windows'],chapter_targets:Object.keys(chapterTitles),assistant_targets:['workbuddy','deepseek','doubao','qwen','lingma','trae']};
+const labels={home:'首页 / 历史未区分页面',cases:'案件管理',knowledge:'知识与阅读',office:'邮箱与发票',updates:'更新日志',install:'首页安装介绍','download-guide':'下载与安装指引',questions:'常见问题',download:'下载区 / 历史下载页','platform-downloads':'版本选择',watch:'功能介绍视频',film:'视频播放区',chapters:'按功能观看','agent-install':'AI 辅助源码安装',arm:'macOS · Apple 芯片',intel:'macOS · Intel',windows:'Windows',mac:'Mac 安装指令',quark:'夸克网盘',github:'GitHub',unknown:'历史 / 未区分渠道',desktop:'电脑',mobile:'手机',tablet:'平板',codex:'Codex',deepseek:'DeepSeek Harness',workbuddy:'WorkBuddy（腾讯）',doubao:'豆包（桌面版）',qwen:'千问办公',lingma:'通义灵码',trae:'TRAE'};
+const legacyChapterTitles={'00':'全局总览','01':'案件管理系统','02':'自动化立案','03':'文书合集','04':'知识库与笔记','05':'法答网精选答问','06':'本地工作空间','07':'自由扩展'};
+const chapterTitles={intro:'片头','case-create':'从材料建立案件','case-timeline':'案件事实时间轴','case-evidence':'核对关联原文','case-research':'案件研究与 AI 增强','case-citation':'依据追溯原文','report-export':'导出 Word 报告',reminders:'司法短信与日历',shortcuts:'快捷键设置','workspace-ai':'工作台与 AI 助手','auto-filing':'一张网自动立案',outro:'片尾'};
+const fixedTargets={copy_targets:['mac','windows'],tab_targets:['arm','intel','windows'],chapter_targets:Object.keys(chapterTitles),assistant_targets:['workbuddy','codex','deepseek','doubao','qwen','lingma','trae']};
 const dimensions=['sources','countries','regions','devices','systems','browsers','sections','landings','downloads','channels','copy_targets','tab_targets','chapter_targets','assistant_targets'];
 const downloadTargets=['arm','intel','windows'];
 const element=key=>'web-'+key.replace(/_/g,'-');
@@ -11,12 +12,13 @@ let days=30,device='all',loading=false,pending=false,current=null;
 function node(tag,text,cls=''){const el=document.createElement(tag);el.textContent=text;el.className=cls;return el;}
 function label(value){if(/^[A-Z]{2}$/.test(value)){try{return new Intl.DisplayNames(['zh-CN'],{type:'region'}).of(value);}catch{}}return labels[value]||value;}
 function valueLabel(key,value){
-  if(key==='chapter_targets')return chapterTitles[value]?`${value} · ${chapterTitles[value]}`:`章节 ${value}`;
+  if(key==='chapter_targets')return chapterTitles[value]|| (legacyChapterTitles[value]?`历史 ${value} · ${legacyChapterTitles[value]}`:`章节 ${value}`);
   if(key==='copy_targets')return value==='mac'?'Mac 安装指令':value==='windows'?'Windows 安装指令':label(value);
   return label(value);
 }
 function renderRows(key,rows) {
   const values=fixedTargets[key]?fixedTargets[key].map(value=>rows.find(row=>row.label===value)||{label:value,count:0,visitors:0}):rows;
+  if(key==='chapter_targets')values.push(...rows.filter(row=>Object.hasOwn(legacyChapterTitles,row.label)));
   const total=values.reduce((sum,row)=>sum+row.count,0),maximum=Math.max(1,...values.map(row=>row.count));
   $(element(key)).replaceChildren(...values.map(row=>{
     const item=node('div','','metric-row'),head=node('div','');
@@ -88,7 +90,7 @@ $('website-export').addEventListener('click',()=>{
   const quote=v=>'"'+String(v).replace(/"/g,'""')+'"';
   const rows=[['统计范围（北京时间）',new Date(current.start*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}),new Date(current.as_of*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})],['设备',label(device)],['日期','浏览量','独立访客','下载点击','互动'],...current.trend.map(r=>[r.day,r.pageviews,r.visitors,r.clicks,(current.interaction_trend||[]).find(item=>item.day===r.day)?.count||0])];
   rows.push([],['互动汇总','次数'],['点击复制 AI 安装指令（含失败）',current.copies??0],['确认复制成功（新口径）',current.copy_successes??0],['安装系统切换',current.tabs??0],['介绍视频播放',current.video_plays??0],['视频章节点击',current.chapter_seeks??0],['AI 助手入口点击',current.assistant_clicks??0]);
-  for(const key of dimensions){rows.push([], [key,'类别','次数','访客']);for(const row of key==='downloads'?downloadRows(current[key]):(fixedTargets[key]?fixedTargets[key].map(value=>(current[key]||[]).find(item=>item.label===value)||{label:value,count:0,visitors:0}):(current[key]||[])))rows.push([key,valueLabel(key,row.label),row.count,row.visitors]);}
+  for(const key of dimensions){rows.push([], [key,'类别','次数','访客']);const data=current[key]||[];const values=key==='downloads'?downloadRows(data):(fixedTargets[key]?fixedTargets[key].map(value=>data.find(item=>item.label===value)||{label:value,count:0,visitors:0}):data);if(key==='chapter_targets')values.push(...data.filter(row=>Object.hasOwn(legacyChapterTitles,row.label)));for(const row of values)rows.push([key,valueLabel(key,row.label),row.count,row.visitors]);}
   const blob=new Blob(['\ufeff'+rows.map(row=>row.map(v=>quote(v??'')).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=node('a','');
   a.href=url;a.download=`Stella-官网统计-${days}天-${device}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });

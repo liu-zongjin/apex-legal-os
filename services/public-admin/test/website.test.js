@@ -65,6 +65,16 @@ test('today uses Shanghai midnight and rolling windows include earlier calendar 
   const week=await (await summary('?days=7')).json();assert.equal(week.pageviews,2);assert.equal(week.trend.length,2);
  }finally{Date.now=original;}
 });
+test('landings count the first recorded pageview per session in the selected range',async()=>{
+ await env.DB.prepare('DELETE FROM website_events').run();
+ const visitor=crypto.randomUUID(),session=crypto.randomUUID();
+ for(const section of ['home','download-guide','watch'])
+  assert.equal((await websiteIngest(request(event({visitor_id:visitor,session_id:session,section})),env)).status,204);
+ assert.equal((await websiteIngest(request(event({section:'watch'})),env)).status,204);
+ const all=await (await summary('?days=1')).json();
+ assert.equal(all.pageviews,4);assert.equal(all.sessions,2);
+ assert.deepEqual(Object.fromEntries(all.landings.map(row=>[row.label,row.count])),{home:1,watch:1});
+});
 test('download targets count package choices rather than browser OS and deduplicate per target',async()=>{
  await env.DB.prepare('DELETE FROM website_events').run();
  const visitor=crypto.randomUUID(),session=crypto.randomUUID();
@@ -113,7 +123,7 @@ test('anonymous interactions are allowlisted, deduplicated and summarized by con
  await env.DB.prepare('DELETE FROM website_interactions').run();
  const visitor=crypto.randomUUID(),session=crypto.randomUUID();
  const interaction=(extra={})=>({event_id:crypto.randomUUID(),visitor_id:visitor,session_id:session,kind:'copy',page:'download-guide',detail:'mac',...extra});
- const allowed=[['copy','download-guide','mac'],['copy','download-guide','windows'],['tab','download-guide','arm'],['tab','download-guide','intel'],['tab','download-guide','windows'],['video','watch','play'],['chapter','watch','00'],['chapter','watch','07'],['assistant','download-guide','workbuddy'],['assistant','download-guide','doubao'],['assistant','download-guide','qwen'],['assistant','download-guide','lingma'],['assistant','download-guide','trae']];
+ const allowed=[['copy','download-guide','mac'],['copy','download-guide','windows'],['tab','download-guide','arm'],['tab','download-guide','intel'],['tab','download-guide','windows'],['video','watch','play'],['chapter','watch','00'],['chapter','watch','07'],['chapter','watch','case-timeline'],['assistant','download-guide','workbuddy'],['assistant','download-guide','codex'],['assistant','download-guide','doubao'],['assistant','download-guide','qwen'],['assistant','download-guide','lingma'],['assistant','download-guide','trae']];
  const sent=[];
  for(const [kind,page,detail] of allowed){
   const value=interaction({kind,page,detail});sent.push(value);
@@ -127,15 +137,15 @@ test('anonymous interactions are allowlisted, deduplicated and summarized by con
   {kind:'copy',detail:'mac',page:'download-guide',url:'https://example.com/case'},{kind:'copy',detail:['mac']}])
   assert.equal((await websiteIngest(request(interaction(extra)),env)).status,400);
  const rows=(await env.DB.prepare('SELECT * FROM website_interactions').all()).results;
- assert.equal(rows.length,13);assert.ok(!JSON.stringify(rows).includes('Mozilla'));
+ assert.equal(rows.length,15);assert.ok(!JSON.stringify(rows).includes('Mozilla'));
  assert.ok(!JSON.stringify(rows).includes('https://'));
  const all=await (await summary('?days=7')).json();
- assert.equal(all.copies,2);assert.equal(all.tabs,3);assert.equal(all.video_plays,1);assert.equal(all.chapter_seeks,2);assert.equal(all.assistant_clicks,5);
+ assert.equal(all.copies,2);assert.equal(all.tabs,3);assert.equal(all.video_plays,1);assert.equal(all.chapter_seeks,3);assert.equal(all.assistant_clicks,6);
  assert.deepEqual(Object.fromEntries(all.copy_targets.map(row=>[row.label,[row.count,row.visitors]])),{mac:[1,1],windows:[1,1]});
- assert.deepEqual(all.chapter_targets,[{label:'00',count:1,visitors:1},{label:'07',count:1,visitors:1}]);
+ assert.deepEqual(new Set(all.chapter_targets.map(row=>row.label)),new Set(['00','07','case-timeline']));
  assert.deepEqual(all.tab_targets,[{label:'arm',count:1,visitors:1},{label:'intel',count:1,visitors:1},{label:'windows',count:1,visitors:1}]);
- assert.equal(all.assistant_targets.length,5);
- assert.equal(all.interaction_trend.length,1);assert.equal(all.interaction_trend[0].count,13);
+ assert.equal(all.assistant_targets.length,6);
+ assert.equal(all.interaction_trend.length,1);assert.equal(all.interaction_trend[0].count,15);
  // Interactions appear only under the same date and device filters as everything else.
  const mobile=await (await summary('?days=7&device=mobile')).json();
  assert.equal(mobile.copies,0);assert.deepEqual(mobile.copy_targets,[]);assert.deepEqual(mobile.chapter_targets,[]);

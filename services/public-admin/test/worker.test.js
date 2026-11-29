@@ -57,7 +57,7 @@ test('heartbeats deduplicate installations and daily active in real D1',async()=
  assert.equal((await env.DB.prepare('SELECT count(*) AS count FROM daily_activity').first()).count,1);
  const logged=await login(request('/api/login',{password}),env);
  const response=await worker.fetch(new Request(origin+'/api/summary',{headers:{Cookie:logged.headers.get('Set-Cookie').split(';')[0]}}),env);
- const summary=await response.json();assert.equal(summary.installations,1);assert.equal(summary.online,1);
+ const summary=await response.json();assert.equal(summary.installations,1);assert.equal(summary.online,1);assert.equal(summary.today_active,1);
  assert.equal(summary.downloads,null);assert.equal(summary.days.length,1);
 });
 test('six-hour persistence skips writes across restarts, concurrent requests and midnight',async()=>{
@@ -75,9 +75,11 @@ test('six-hour persistence skips writes across restarts, concurrent requests and
   assert.equal((await send()).status,204);assert.ok(writes>0);
   const row0=await env.DB.prepare('SELECT * FROM installations WHERE first_seen=?').bind(start).first();
   const id=row0.id;
+  const healthBefore=(await env.DB.prepare("SELECT sum(count) AS n FROM telemetry_health WHERE outcome='sampled'").first()).n;
   writes=0;saves=0;
   for(const elapsed of [0,60,3600,21599]){now=start+elapsed;assert.equal((await send()).status,204);}
-  assert.ok(writes>0);
+  assert.equal(writes,0);assert.equal(saves,0);
+  assert.equal((await env.DB.prepare("SELECT sum(count) AS n FROM telemetry_health WHERE outcome='sampled'").first()).n,healthBefore);
   let row=await env.DB.prepare('SELECT * FROM installations WHERE id=?').bind(id).first();
   assert.equal(row.last_seen,start);assert.equal(row.version,event.version);
   assert.equal((await env.DB.prepare('SELECT count(*) AS n FROM daily_activity WHERE installation_id=?').bind(id).first()).n,1);
@@ -88,15 +90,54 @@ test('six-hour persistence skips writes across restarts, concurrent requests and
   assert.equal(row.first_seen,start);assert.equal(row.last_seen,now);assert.equal(row.version,'2026101902');
   assert.equal((await env.DB.prepare('SELECT count(*) AS n FROM daily_activity WHERE installation_id=?').bind(id).first()).n,2);
   writes=0;now++;
-  assert.equal((await send()).status,204);assert.ok(writes>0);
+  assert.equal((await send()).status,204);assert.equal(writes,0);
   const logged=await login(request('/api/login',{password}),env);
   const Cookie=logged.headers.get('Set-Cookie').split(';')[0];
   const summary=async()=> (await worker.fetch(new Request(origin+'/api/summary',{headers:{Cookie}}),env)).json();
   now=start+21600+3600;assert.equal((await summary()).online,1);
   now=start+21600+21600;assert.equal((await summary()).online,1);
-  now++;assert.equal((await summary()).online,1);
   now++;assert.equal((await summary()).online,0);
  } finally {Date.now=originalNow;}
+});
+
+test('today activity uses Shanghai midnight, deduplicates, and respects the clean cutoff',async()=>{
+ const originalNow=Date.now;
+ const base=Date.parse('2027-02-01T15:59:59Z')/1000;
+ const fixture={...event,install_id:'7abbd301-b314-4e5b-ab48-d90730a37493'};
+ let now=base;
+ const send=()=>worker.fetch(request('/v1/events',fixture),env);
+ try {
+  Date.now=()=>now*1000;
+  const logged=await login(request('/api/login',{password}),env),Cookie=logged.headers.get('Set-Cookie').split(';')[0];
+  const summary=async extra=>(await worker.fetch(new Request(origin+'/api/summary',{headers:{Cookie}}),{...env,...extra})).json();
+  assert.equal((await send()).status,204);
+  assert.equal((await summary()).today_active,1);
+  now++;assert.equal((await send()).status,204);
+  assert.equal((await summary()).today_active,0); // No new sample across midnight inside the gate.
+  now=base+21600;assert.equal((await send()).status,204);
+  assert.equal((await summary()).today_active,1);
+  assert.equal((await summary({APPLICATION_CLEAN_SINCE:String(now-1)})).today_active,1);
+  const partial=await summary({APPLICATION_CLEAN_SINCE:String(now)});
+  assert.equal(partial.today_active,1);assert.equal(partial.application_clean_since,now);
+  now++;const afterCutoff=await summary({APPLICATION_CLEAN_SINCE:String(now)});
+  assert.equal(afterCutoff.today_active,0);
+  assert.equal(afterCutoff.days.find(row=>row.day==='2027-02-02'),undefined);
+  assert.ok(afterCutoff.days.find(row=>row.day==='2027-02-01')); // Historical samples are retained.
+ } finally {Date.now=originalNow;}
+});
+
+test('new samples are not masked by older legacy receipt timestamps',async()=>{
+ const originalNow=Date.now,now=Date.parse('2027-03-01T12:00:00Z')/1000;
+ const id='legacy-receipt-fixture';
+ try {
+  Date.now=()=>now*1000;
+  await env.DB.prepare('INSERT INTO installations(id,first_seen,last_seen,version,os,channel) VALUES(?,?,?,?,?,?)').bind(id,now-40*86400,now,'2026110501','Windows 10.0.26100','source').run();
+  await env.DB.prepare('INSERT INTO telemetry_receipts(installation_id,received_at) VALUES(?,?)').bind(id,now-31*86400).run();
+  const logged=await login(request('/api/login',{password}),env),Cookie=logged.headers.get('Set-Cookie').split(';')[0];
+  const data=await (await worker.fetch(new Request(origin+'/api/summary',{headers:{Cookie}}),env)).json();
+  assert.ok(data.systems.find(row=>row.system==='windows')?.count>=1);
+  assert.equal(data.systems.reduce((sum,row)=>sum+row.count,0),data.active_month);
+ } finally {Date.now=originalNow;await env.DB.prepare('DELETE FROM telemetry_receipts WHERE installation_id=?').bind(id).run();await env.DB.prepare('DELETE FROM installations WHERE id=?').bind(id).run();}
 });
 
 test('download counts exclude deltas; failed refresh preserves snapshot',async()=>{
@@ -186,7 +227,7 @@ test('Windows anonymous metrics retain exact payload allowlist and six-hour dedu
  }}};
  try{
   Date.now=()=>start;assert.equal((await worker.fetch(request('/v1/events',windows),target)).status,204);assert.ok(writes>0);
-  writes=0;Date.now=()=>start+21599000;assert.equal((await worker.fetch(request('/v1/events',windows),target)).status,204);assert.ok(writes>0);
+  writes=0;Date.now=()=>start+21599000;assert.equal((await worker.fetch(request('/v1/events',windows),target)).status,204);assert.equal(writes,0);
   Date.now=()=>start+21600000;assert.equal((await worker.fetch(request('/v1/events',windows),target)).status,204);assert.ok(writes>0);
  }finally{Date.now=originalNow;}
 });

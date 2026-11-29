@@ -9,8 +9,10 @@ export const interactionRules = {
   copy: {page:'download-guide', details:['mac','windows']},
   tab: {page:'download-guide', details:['arm','intel','windows']},
   video: {page:'watch', details:['play']},
-  chapter: {page:'watch', details:['00','01','02','03','04','05','06','07']},
-  assistant: {page:'download-guide', details:['workbuddy','deepseek','doubao','qwen','lingma','trae']}
+  chapter: {page:'watch', details:['00','01','02','03','04','05','06','07',
+    'intro','case-create','case-timeline','case-evidence','case-research','case-citation',
+    'report-export','reminders','shortcuts','workspace-ai','auto-filing','outro']},
+  assistant: {page:'download-guide', details:['workbuddy','codex','deepseek','doubao','qwen','lingma','trae']}
 };
 function response(body, status=200, cors=false) {
   const headers = {'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
@@ -107,6 +109,11 @@ export async function websiteSummary(request,env) {
   const interactionEvents='(SELECT * FROM website_interactions UNION ALL SELECT * FROM website_copy_success)';
   const query=sql=>env.DB.prepare(sql).bind(...bindings);
   const grouped=(field,kind='pageview')=>query(`SELECT ${field} AS label,count(*) AS count,count(DISTINCT visitor) AS visitors FROM website_events WHERE ${where} AND kind='${kind}' GROUP BY ${field} ORDER BY count DESC,label LIMIT 20`);
+  // The first recorded pageview per session in the selected range, rather than
+  // every page a session subsequently visits. Historical events remain intact.
+  const landingQuery=query(`SELECT section AS label,count(*) AS count,count(DISTINCT visitor) AS visitors FROM
+    (SELECT section,visitor,row_number() OVER (PARTITION BY session ORDER BY at,rowid) AS position
+     FROM website_events WHERE ${where} AND kind='pageview') WHERE position=1 GROUP BY section ORDER BY count DESC,label LIMIT 20`);
   const interactionGrouped=(kind,order='count DESC,label')=>query(`SELECT detail AS label,count(*) AS count,count(DISTINCT visitor) AS visitors FROM ${interactionEvents} WHERE ${where} AND kind='${kind}' GROUP BY detail ORDER BY ${order} LIMIT 20`);
   const identityEvents=`(SELECT visitor,session,at,kind,device FROM website_events UNION ALL SELECT visitor,session,at,kind,device FROM ${interactionEvents})`;
   const results=await env.DB.batch([
@@ -122,7 +129,7 @@ export async function websiteSummary(request,env) {
       count(DISTINCT visitor) AS visitors,
       count(CASE WHEN kind='download' THEN 1 END) AS clicks FROM ${identityEvents} WHERE ${where} GROUP BY day ORDER BY day`),
     query(`SELECT strftime('%H',at,'unixepoch','+8 hours') AS label,count(*) AS count FROM website_events WHERE ${where} AND kind='pageview' GROUP BY label ORDER BY label`),
-    grouped('referrer'),grouped('country'),grouped("country || ' / ' || region"),grouped('device'),grouped('os'),grouped('browser'),grouped('section','section'),grouped('target','download'),grouped('section'),grouped('channel','download'),
+    grouped('referrer'),grouped('country'),grouped("country || ' / ' || region"),grouped('device'),grouped('os'),grouped('browser'),grouped('section','section'),grouped('target','download'),landingQuery,grouped('channel','download'),
     query(`SELECT count(CASE WHEN kind='copy' THEN 1 END) AS copies,
       count(CASE WHEN kind='copy_success' THEN 1 END) AS copy_successes,
       count(CASE WHEN kind='tab' THEN 1 END) AS tabs,

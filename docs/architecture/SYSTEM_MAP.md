@@ -1782,3 +1782,15 @@ text and IME composition. Advanced formula/view/printing work remains separate.
 - `table/paste`, `table/delete`, and optional history on `table/insert-copy` use existing SQLite business adapters and scoped before/after journals. Journals are bounded to 16 entries / 12 MB / 30 minutes and reject replay after intervening related edits. They do not include case files or ledger replacement.
 - `frontend/series-table-advanced.js` extends the existing table through an optional namespace: multi-sort, precise decimal/date conditions, validation, row heights, conditional highlighting, saved views, candidate buttons and selected-area printing. Existing `table_settings_json` stores bounded optional metadata; freeze-only clients retain it.
 - Rich clipboard snapshots, literal replacement and sequence fills share batch persistence. Pending editor saves drain before navigation and table tools; unrelated case data is never used in browser fixtures.
+
+
+## Public statistics integrity and calendar-day activity (2026-11-30)
+
+The public admin adds `today_active`, a distinct six-hour sampled-installation
+count from Shanghai midnight. A configurable clean cutoff excludes pre-cutoff
+samples on its activation day; older potentially contaminated records remain.
+Legacy summary fields and receipt rows remain compatible. Successful throttled
+reports no longer write per-request receipt or health counters. CI and disposable
+source checks explicitly disable production telemetry. Website landings use the
+first in-range pageview per session; embedded guides do not generate another PV,
+while genuine interactions and legacy chapter categories remain available.

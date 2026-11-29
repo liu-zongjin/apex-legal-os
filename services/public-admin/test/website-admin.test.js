@@ -22,9 +22,11 @@ test('interaction panels name the current controls, public chapters and zero sta
  assert.equal(context.valueLabel('copy_targets','mac'),'Mac 安装指令');
  assert.equal(context.valueLabel('copy_targets','windows'),'Windows 安装指令');
  assert.equal(context.valueLabel('tab_targets','arm'),'macOS · Apple 芯片');
- assert.equal(context.valueLabel('chapter_targets','03'),'03 · 文书合集');
+ assert.equal(context.valueLabel('chapter_targets','03'),'历史 03 · 文书合集');
+ assert.equal(context.valueLabel('chapter_targets','case-timeline'),'案件事实时间轴');
  assert.equal(context.valueLabel('chapter_targets','99'),'章节 99');
  assert.equal(context.valueLabel('assistant_targets','workbuddy'),'WorkBuddy（腾讯）');
+ assert.equal(context.valueLabel('assistant_targets','codex'),'Codex');
  assert.equal(context.valueLabel('sections','agent-install'),'AI 辅助源码安装');
  assert.equal(context.valueLabel('landings','watch'),'功能介绍视频');
  context.renderRows('tab_targets',[{label:'arm',count:2,visitors:1}]);

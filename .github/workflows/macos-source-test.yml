@@ -37,6 +37,8 @@ jobs:
         os: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      STELLA_SOURCE_TEST_DISABLE_STATISTICS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

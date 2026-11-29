@@ -49,7 +49,12 @@ def mark_source_ready(runtime, revision):
 def prepare_runtime(path, port, revision=None):
     runtime = configure(path)
     os.environ['PORT'] = str(port)
-    os.environ['STELLA_SOURCE_STATISTICS'] = ('0' if os.environ.get('STELLA_SOURCE_TEST_DISABLE_STATISTICS') == '1' else '1')
+    # GitHub-hosted runners use disposable profiles; never count them as users.
+    # Keep the explicit flag for local smoke tests outside GitHub Actions.
+    test_profile = (os.environ.get('STELLA_SOURCE_TEST_DISABLE_STATISTICS') == '1'
+                    or bool(os.environ.get('STELLA_SOURCE_TEST_AUTO_QUIT'))
+                    or os.environ.get('GITHUB_ACTIONS', '').lower() == 'true')
+    os.environ['STELLA_SOURCE_STATISTICS'] = '0' if test_profile else '1'
     os.environ['STELLA_SOURCE_REVISION'] = revision or ''
     os.environ['JUDICIAL_SMS_SCHEDULER_DISABLED'] = '1'
     database = runtime / 'legal_kb.db'

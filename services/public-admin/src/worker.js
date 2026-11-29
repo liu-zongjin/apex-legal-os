@@ -77,10 +77,13 @@ export async function login(request, env) {
 }
 
 async function trackedIngest(request, env) {
-  let response;
-  try { response = await ingest(request, env); }
+  let response; const state = {sampled:false};
+  try { response = await ingest(request, env, state); }
   catch { response = json({error:'storage_failure'},503); }
-  const outcome = response.status === 204 ? 'accepted' : (await response.clone().json()).error;
+  // A successful, throttled heartbeat is deliberately write-free. Older clients
+  // can report every minute; tracking every receipt defeats the six-hour gate.
+  if (response.status === 204 && !state.sampled) return response;
+  const outcome = response.status === 204 ? 'sampled' : (await response.clone().json()).error;
   try {
     await env.DB.prepare(`INSERT INTO telemetry_health(day,outcome,count,last_at) VALUES(?,?,1,?)
       ON CONFLICT(day,outcome) DO UPDATE SET count=count+1,last_at=max(last_at,excluded.last_at)`)
@@ -88,7 +91,7 @@ async function trackedIngest(request, env) {
   } catch { /* Diagnostics must not turn a successful report into a failure. */ }
   return response;
 }
-async function ingest(request, env) {
+async function ingest(request, env, state) {
   if (request.method !== 'POST') return json({error: 'method_not_allowed'}, 405);
   if (!request.headers.get('Content-Type')?.startsWith('application/json')) return json({error:'json_required'}, 415);
   if (Number(request.headers.get('Content-Length')) > 512) return json({error:'too_large'}, 413);
@@ -115,7 +118,7 @@ async function ingest(request, env) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('stella-public:' + event.install_id));
   const id = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('');
   const now = Math.floor(Date.now()/1000), day = new Date(now*1000).toISOString().slice(0,10);
-  await env.DB.batch([
+  const results = await env.DB.batch([
     env.DB.prepare(`INSERT INTO installations(id,first_seen,last_seen,version,os,channel) VALUES(?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,version=excluded.version,os=excluded.os,channel=excluded.channel
       WHERE installations.last_seen <= excluded.last_seen - ?`)
@@ -125,9 +128,8 @@ async function ingest(request, env) {
       SELECT ?,id FROM installations WHERE id=? AND last_seen=?`).bind(day,id,now),
     env.DB.prepare(`INSERT OR IGNORE INTO application_samples(installation_id,at)
       SELECT id,? FROM installations WHERE id=? AND last_seen=?`).bind(now,id,now)
-    ,env.DB.prepare(`INSERT INTO telemetry_receipts(installation_id,received_at) VALUES(?,?)
-      ON CONFLICT(installation_id) DO UPDATE SET received_at=max(received_at,excluded.received_at)`).bind(id,now)
   ]);
+  state.sampled = results[0].meta.changes > 0;
   return new Response(null, {status:204, headers});
 }
 export async function syncDownloads(env) {
@@ -159,23 +161,32 @@ export async function syncDownloads(env) {
 }
 async function summary(env) {
   const now = Math.floor(Date.now()/1000);
-  const [counts, versions, days, downloads, channels, sampling, legacy] = await env.DB.batch([
+  const dayStart = Math.floor((now+28800)/86400)*86400-28800;
+  const configured = Number(env.APPLICATION_CLEAN_SINCE);
+  // Set only after the test-isolation changes are in effect. Never invent an
+  // activation time or delete earlier, potentially contaminated history.
+  const cleanSince = Number.isSafeInteger(configured) && configured > 0 && configured <= now ? configured : null;
+  const cleanDayStart = cleanSince ? Math.floor((cleanSince+28800)/86400)*86400-28800 : 0;
+  const [counts, versions, days, downloads, channels, sampling, legacy, today] = await env.DB.batch([
     env.DB.prepare(`SELECT count(*) AS installations,
-      coalesce(sum(coalesce(received_at,last_seen) >= ?),0) AS online,
-      coalesce(sum(coalesce(received_at,last_seen) >= ?),0) AS active_day,
-      coalesce(sum(coalesce(received_at,last_seen) >= ?),0) AS active_month FROM installations LEFT JOIN telemetry_receipts ON installation_id=id`)
+      coalesce(sum(max(last_seen,coalesce(received_at,last_seen)) >= ?),0) AS online,
+      coalesce(sum(max(last_seen,coalesce(received_at,last_seen)) >= ?),0) AS active_day,
+      coalesce(sum(max(last_seen,coalesce(received_at,last_seen)) >= ?),0) AS active_month FROM installations LEFT JOIN telemetry_receipts ON installation_id=id`)
       .bind(now-TELEMETRY_SAVE_INTERVAL_SECONDS,now-86400,now-30*86400),
     env.DB.prepare('SELECT version,channel,count(*) AS count FROM installations GROUP BY version,channel ORDER BY count DESC LIMIT 50'),
-    env.DB.prepare("SELECT date(at,'unixepoch','+8 hours') AS day,count(DISTINCT installation_id) AS count FROM application_samples WHERE at >= ? GROUP BY day ORDER BY day").bind(Math.floor((now+28800)/86400)*86400-28800-29*86400),
+    env.DB.prepare("SELECT date(at,'unixepoch','+8 hours') AS day,count(DISTINCT installation_id) AS count FROM application_samples WHERE at >= ? AND at <= ? AND (at < ? OR at >= ?) GROUP BY day ORDER BY day").bind(dayStart-29*86400,now,cleanDayStart,cleanSince||0),
     env.DB.prepare('SELECT total,checked_at,assets_json FROM download_snapshots WHERE id=1'),
-    env.DB.prepare('SELECT channel,count(*) AS count FROM installations LEFT JOIN telemetry_receipts ON installation_id=id WHERE coalesce(received_at,last_seen) >= ? GROUP BY channel').bind(now-30*86400),
+    env.DB.prepare('SELECT channel,count(*) AS count FROM installations LEFT JOIN telemetry_receipts ON installation_id=id WHERE max(last_seen,coalesce(received_at,last_seen)) >= ? GROUP BY channel').bind(now-30*86400),
     env.DB.prepare('SELECT min(at) AS started_at FROM application_samples'),
-    env.DB.prepare("SELECT day,count(*) AS count FROM daily_activity WHERE day >= ? GROUP BY day ORDER BY day").bind(new Date((now-29*86400)*1000).toISOString().slice(0,10))
+    env.DB.prepare("SELECT day,count(*) AS count FROM daily_activity WHERE day >= ? GROUP BY day ORDER BY day").bind(new Date((now-29*86400)*1000).toISOString().slice(0,10)),
+    env.DB.prepare('SELECT count(DISTINCT installation_id) AS count FROM application_samples WHERE at >= ? AND at <= ?').bind(Math.max(dayStart,cleanSince||0),now)
   ]);
   const download = downloads.results[0];
-  const systems = await env.DB.prepare("SELECT CASE WHEN os LIKE 'Windows %' THEN 'windows' WHEN channel='source' AND version='2026110501' AND os GLOB '[1-9]*.[0-9]*.[0-9]*' THEN 'mac' ELSE 'unknown' END AS system,count(*) AS count FROM installations LEFT JOIN telemetry_receipts ON installation_id=id WHERE coalesce(received_at,last_seen)>=? GROUP BY system").bind(now-30*86400).all();
+  const systems = await env.DB.prepare("SELECT CASE WHEN os LIKE 'Windows %' THEN 'windows' WHEN channel='source' AND version='2026110501' AND os GLOB '[1-9]*.[0-9]*.[0-9]*' THEN 'mac' ELSE 'unknown' END AS system,count(*) AS count FROM installations LEFT JOIN telemetry_receipts ON installation_id=id WHERE max(last_seen,coalesce(received_at,last_seen))>=? GROUP BY system").bind(now-30*86400).all();
   const health = await env.DB.prepare('SELECT outcome,sum(count) AS count,max(last_at) AS last_at FROM telemetry_health WHERE day >= ? GROUP BY outcome').bind(new Date((now-29*86400)*1000).toISOString().slice(0,10)).all();
-  return json({systems:systems.results,telemetry_health:health.results,as_of:now, ...counts.results[0], versions:versions.results, days:days.results, channels:channels.results,
+  const healthStart = await env.DB.prepare('SELECT min(day) AS first_day FROM telemetry_health').first();
+  return json({systems:systems.results,telemetry_health:health.results,telemetry_health_since:healthStart?.first_day||null,as_of:now, ...counts.results[0],
+    today_active:today.results[0].count,application_clean_since:cleanSince,versions:versions.results, days:days.results, channels:channels.results,
     legacy_days:legacy.results, timezone:'Asia/Shanghai', activity_history_since:sampling.results[0]?.started_at||null,
     downloads:download ? {...download, assets:JSON.parse(download.assets_json), assets_json:undefined,
       stale:now-download.checked_at>1800} : null});

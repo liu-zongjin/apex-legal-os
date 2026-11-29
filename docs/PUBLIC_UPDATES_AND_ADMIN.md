@@ -231,9 +231,10 @@ fully prevented without a trusted enrollment system. Counts are operational esti
   is every ten minutes. Failures keep the previous snapshot and show stale status.
 - First launches: unique reporting installation IDs that reached backend readiness
   and allowed statistics. Not a count of drag-to-Applications actions or people.
-- Six-hour active: IDs with a saved sample in the last six hours, which may include
-  background apps. The compatible API field remains `online`; it is not real-time
-  running status. Version/OS changes may take six hours to appear.
+- Daily active: distinct installation IDs with a saved sample since midnight in
+  Asia/Shanghai. A short session across midnight can be missed by six-hour sampling.
+  The legacy `online` API field remains available; the dashboard no longer labels it
+  as daily activity. Version/OS changes may take six hours to appear.
 - 30-day active: distinct IDs seen in the last thirty days. Offline/opted-out users
   are absent; resetting preferences can produce a new ID. Daily UTC trend records
   are independently deduplicated.
@@ -510,3 +511,47 @@ GitHub 源码仓库流量仍每天北京时间 10:17 尝试同步，不是停止
 保持 Pages Service Binding、登录鉴权、消息发布确认与 Worker 定时任务，生产上线需用户确认。
 
 用户确认后已部署源码提交 225643d 至 stella-public-admin；生产版本 854432eb-eb56-4990-acf3-85c45a78a6ca。Pages 入口通过既有 Service Binding 生效，无需重复部署入口。正式域名鉴权后 HTML、导航资源、summary、website 与 source-traffic 接口均返回 200，系统分类总和与 active_month 一致。无数据库迁移或生产数据改写。
+
+
+## Statistics integrity and daily activity (2026-11-30; prepared locally)
+
+The application dashboard uses distinct saved installation samples since midnight
+in Asia/Shanghai for `today_active`. The existing `online` and rolling `active_day`
+fields remain available for older consumers; they are not the calendar-day metric.
+The six-hour save gate is unchanged. A session ending soon after midnight can be
+missed; the value is sampled activity, not people or exact daily presence.
+
+Successful duplicate reports within the gate no longer write `telemetry_receipts`
+or increment a health counter. The new health outcome `sampled` counts saved
+samples; historical `accepted` counts requests and must not be added to it.
+Reject/error diagnostics continue to count observed errors. Historical receipt
+timestamps are retained and compared with `last_seen` when calculating rolling
+activity, so a stale legacy receipt cannot mask a later saved sample.
+
+GitHub Actions runners, explicit disposable-profile verification, and Mac test
+auto-quit launches must not contact the production application telemetry endpoint.
+Historical records are not deleted: they can contain both real and test identities
+and cannot be safely separated using the retained anonymous data. The dashboard
+warns about this for cumulative, rolling, system and historical daily figures.
+
+`APPLICATION_CLEAN_SINCE` is an optional Unix timestamp in seconds. Leave it unset
+until the test-isolation fix is active in the source used by all relevant CI jobs
+and older unisolated jobs have stopped. After verification, record the non-secret
+cutoff in `services/public-admin/wrangler.jsonc` under `vars` as a persistent string,
+and deploy that exact configuration. Do not claim the cutoff is active while it is
+unset or in the future. On its first Shanghai day, `today_active` and the trend
+exclude samples before the cutoff; prior calendar days remain available with the
+contamination warning. This does not authenticate real devices or retroactively
+clean lifetime/30-day figures. Retain the cutoff in every subsequent deployment.
+
+Website changes prevent the homepage's embedded guide from adding another pageview
+or section view, retain its genuine interactions, and ignore browser automation
+when identifiable. Landing pages now mean the first recorded pageview per session
+within the selected range. Codex and all current film chapters use explicit public
+identifiers; legacy chapter codes remain visible. Deploy the backend allowlist
+before the website script. Historic website events are retained; this cannot
+retroactively distinguish automated or embedded pageviews.
+
+No database migration, data deletion, installer, Sparkle archive, update feed,
+or source-stable promotion is part of this work. Backend and website deployment
+remain separate from the local preview and require the applicable review.

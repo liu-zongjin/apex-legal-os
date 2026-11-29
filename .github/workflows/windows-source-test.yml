@@ -44,6 +44,7 @@ jobs:
     timeout-minutes: 20
     env:
       PYTHONUTF8: "1"
+      STELLA_SOURCE_TEST_DISABLE_STATISTICS: "1"
     steps:
       - uses: actions/checkout@v4
         with:

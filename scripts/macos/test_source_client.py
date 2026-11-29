@@ -24,7 +24,8 @@ def request(path, data=None):
 with tempfile.TemporaryDirectory(prefix='stella-source-profile-') as directory:
     runtime = Path(directory)
     for attempt in range(2):
-        env = dict(os.environ, STELLA_SOURCE_RUNTIME=directory, STELLA_SOURCE_TEST_AUTO_QUIT='120')
+        env = dict(os.environ, STELLA_SOURCE_RUNTIME=directory, STELLA_SOURCE_TEST_AUTO_QUIT='120',
+                   STELLA_SOURCE_TEST_DISABLE_STATISTICS='1')
         child = subprocess.Popen([str(app)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             for _ in range(120):
