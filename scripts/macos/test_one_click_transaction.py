@@ -123,22 +123,36 @@ with DiagnosticTemporaryDirectory(prefix='stella-real-update-', dir=RUNNER) as f
                 return False
         cases = json.loads(request(new_port, '/api/case-manager/cases'))['items']
         assert any(row['title'] == 'Anonymous one-click update case' for row in cases)
-        assert launched and launched[0].wait(timeout=150) == 0
+        assert launched and launched[0].poll() is None
         return True
+
+    # The production cleanup probes the fixed live port; route that probe to
+    # this disposable test client's isolated port without touching a real app.
+    original_opener = urllib.request.build_opener
+    class TestOpener:
+        def __init__(self, *handlers):
+            self.wrapped = original_opener(*handlers)
+        def open(self, url, *args, **kwargs):
+            if isinstance(url, str):
+                url = url.replace('127.0.0.1:18866', f'127.0.0.1:{new_port}')
+            return self.wrapped.open(url, *args, **kwargs)
 
     arguments = ['source-update.py', '--root', str(ROOT), '--app', str(APP), '--runtime', str(runtime),
                  '--revision', target, '--parent-pid', '99999999']
     output = io.StringIO()
     with patch.object(update, 'OFFICIAL', bare.as_uri()), patch('sys.argv', arguments), \
          patch.object(update, 'build_candidate', side_effect=build_using_test_environment), \
-         patch.object(update, 'launch_updated', side_effect=launch_and_verify), redirect_stdout(output):
+         patch.object(update, 'launch_updated', side_effect=launch_and_verify), \
+         patch.object(urllib.request, 'build_opener', side_effect=TestOpener), redirect_stdout(output):
         if update.main() != 0:
             raise RuntimeError('Update transaction failed')
     previous = Path(next(line[9:] for line in output.getvalue().splitlines() if line.startswith('PREVIOUS ')))
     backup = Path(next(line[7:] for line in output.getvalue().splitlines() if line.startswith('BACKUP ')))
-    assert previous.is_dir() and APP.is_dir()
-    assert (backup / 'uploads/fixture.txt').read_text() == 'anonymous attachment'
-    with sqlite3.connect(backup / 'legal_kb.db') as database:
+    assert not previous.exists() and not backup.exists() and APP.is_dir()
+    assert (runtime / 'uploads/fixture.txt').read_text() == 'anonymous attachment'
+    with sqlite3.connect(runtime / 'legal_kb.db') as database:
         assert database.execute("SELECT count(*) FROM case_manager_cases WHERE title=?",
                                 ('Anonymous one-click update case',)).fetchone()[0] == 1
-    print('One-click transaction preserved the anonymous case, attachment, backup and previous app.')
+    assert 'CLEANUP ' in output.getvalue()
+    assert launched[0].wait(timeout=150) == 0
+    print('One-click transaction preserved data and removed the verified backup and previous app.')

@@ -14,6 +14,7 @@ final class UpdateWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var buffer = Data()
     private var logPath = ""
     private var previousPath = ""
+    private var cleanupMessage = "尚未确认清理结果，请查看更新日志。"
     private var finished = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -120,6 +121,7 @@ final class UpdateWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
             else if line.hasPrefix("ERROR ") { message.stringValue = String(line.dropFirst(6)) }
             else if line.hasPrefix("LOG ") { logPath = String(line.dropFirst(4)) }
             else if line.hasPrefix("PREVIOUS ") { previousPath = String(line.dropFirst(9)) }
+            else if line.hasPrefix("CLEANUP ") { cleanupMessage = String(line.dropFirst(8)) }
         }
     }
 
@@ -129,12 +131,12 @@ final class UpdateWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
         spinner.stopAnimation(nil)
         spinner.isHidden = true
         closeButton.isEnabled = true
-        revealButton.isHidden = previousPath.isEmpty
+        revealButton.isHidden = previousPath.isEmpty || !FileManager.default.fileExists(atPath: previousPath)
         if let explicit = explicit { message.stringValue = explicit }
         else if success { message.stringValue = "更新完成，请检查原有案件与设置。" }
         else if message.stringValue == "正在准备更新…" { message.stringValue = "更新未完成，现有资料已保留。" }
         if success {
-            details.stringValue = "旧版本和资料备份已保留。"
+            details.stringValue = cleanupMessage + (cleanupMessage.contains("保留") && !logPath.isEmpty ? "\n诊断日志：\(logPath)" : "")
         } else if logPath.isEmpty {
             details.stringValue = "请保留现有资料，并根据提示检查后重试。"
         } else {

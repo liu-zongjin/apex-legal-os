@@ -24,6 +24,7 @@ import traceback
 import urllib.error
 import urllib.request
 import uuid
+import importlib.util
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts import source_checkout, source_constraints
@@ -425,6 +426,19 @@ def main():
         status('正在打开新版 Stella…')
         if not launch_updated(app, runtime, args.revision):
             raise UpdateError('新版启动尚未确认。旧应用和完整资料备份均已保留；请查看日志并让 AI 协助检查，勿直接覆盖数据库。')
+        status('正在核对迁移资料并清理旧版本…')
+        try:
+            # The updater runs from the old checkout: cleanup is loaded before
+            # old source removal and never relies on the new checkout's code.
+            spec = importlib.util.spec_from_file_location('stella_source_cleanup', root / 'scripts/macos/source_cleanup.py')
+            cleanup = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(cleanup)
+            report = cleanup.clean_after_confirmation(runtime, base, backup, root, candidate, app, candidate_app, args.revision)
+            print('CLEANUP ' + ('已清理旧版本和备份' if report['confirmed'] and not report['retained'] else '部分项目保留，请查看更新日志'), flush=True)
+            print('CLEANUP_REPORT ' + str(report), file=log, flush=True)
+        except Exception as exc:
+            print('CLEANUP 验收或清理未完成，请查看日志和清理记录', flush=True)
+            traceback.print_exception(type(exc), exc, exc.__traceback__, file=log)
     status('更新完成。请检查原有案件与设置。')
     return 0
 
