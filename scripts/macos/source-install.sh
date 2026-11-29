@@ -96,7 +96,7 @@ xcrun swiftc -O -whole-module-optimization -D STELLA_SOURCE -target "$ARCH-apple
 xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -framework EventKit "$ROOT/backend/calendar_bridge.swift" -o "$BUNDLE/Contents/MacOS/APEXCalendarBridge"
 xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -framework Contacts "$ROOT/backend/contacts_bridge.swift" -o "$BUNDLE/Contents/MacOS/APEXContactsBridge"
 xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -framework Cocoa -framework Vision "$ROOT/backend/court_directory_vision_ocr.swift" -o "$BUNDLE/Contents/MacOS/APEXVisionOCR"
-xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -framework Cocoa "$ROOT/native-shell/Sources/SourceUpdateHelper.swift" -o "$BUNDLE/Contents/MacOS/SourceUpdateHelper"
+xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -framework Cocoa "$ROOT/native-shell/Sources/SourceUpdateProgress.swift" "$ROOT/native-shell/Sources/SourceUpdateHelper.swift" -o "$BUNDLE/Contents/MacOS/SourceUpdateHelper"
 cp "$ROOT/native-shell/StellaIcon.png" "$BUNDLE/Contents/Resources/StellaBrand.png"
 xcrun swiftc "$ROOT/native-shell/create_stella_icon.swift" -o "$STAGE/create-stella-icon"
 "$STAGE/create-stella-icon" "$ROOT/native-shell/StellaIcon.png" "$STAGE/icon.png"

@@ -23,6 +23,7 @@
         "native-shell/Sources/SourceApplicationUpdates.swift",
         "native-shell/Sources/SourceDistribution.swift",
         "native-shell/Sources/SourceUpdateHelper.swift",
+        "native-shell/Sources/SourceUpdateProgress.swift",
         "frontend/apex-windows-updates.js",
         "backend/platform_capabilities.py"
       ],
@@ -38,6 +39,7 @@
       ],
       "tests": [
         "tests/test_macos_one_click_update.py",
+        "tests/test_macos_source_progress.py",
         "tests/test_macos_source_cleanup.py",
         "tests/test_source_constraints.py",
         "scripts/windows/test_source_atomic_replace.ps1",
@@ -50,7 +52,7 @@
         ".github/workflows/macos-source-test.yml",
         ".github/workflows/windows-source-test.yml"
       ],
-      "compatibility": "Managed source clients offer user-confirmed updates only from the promoted stable source ref. Checks are foreground and limited to one attempt per 24 hours except explicit manual checks. A shared Git object cache stages an exact descendant revision, with separate environments and disposable-profile startup verification. macOS update termination returns to the AppKit run loop before requesting exit, allowing the backend shutdown reply to run on the main dispatch queue. The macOS verify command checks app identity, home, cases API, revision marker, database integrity and the update-triggered exit path in a disposable profile; it does not validate migration of live data. Exact installed dependency versions are retained; incompatible new requirements fail closed. Source modifications, ambiguous identity, active browser profiles, backup failure and version divergence fail closed. Full user-profile backups precede switching; macOS atomically swaps app bundles, verifies migrated data, and removes identifiable old versions and completed backups by default; uncertain artifacts are retained and reported, while Windows verifies and replaces shortcuts and preserves their backups. Browser-mode writes require loopback, fixed host, same origin and a per-session token. Database rollback after migration remains explicit. The canonical development shell retains its source identity and is not replaced by a public binary. Old clients require one AI-assisted or manual transition. Source promotion is separate from binary packaging."
+      "compatibility": "Managed source clients offer user-confirmed updates only from the promoted stable source ref. Checks are foreground and limited to one attempt per 24 hours except explicit manual checks. A shared Git object cache stages an exact descendant revision, with separate environments and disposable-profile startup verification. The macOS helper reports completed steps and elapsed time, and reports process failure or an unconfirmed result instead of leaving a stale status. Known older stable revisions are rejected without switching. macOS update termination returns to the AppKit run loop before requesting exit, allowing the backend shutdown reply to run on the main dispatch queue. The macOS verify command checks app identity, home, cases API, revision marker, database integrity and the update-triggered exit path in a disposable profile; it does not validate migration of live data. Exact installed dependency versions are retained; incompatible new requirements fail closed. Source modifications, ambiguous identity, active browser profiles, backup failure and version divergence fail closed. Full user-profile backups precede switching; macOS atomically swaps app bundles, verifies migrated data, and removes identifiable old versions and completed backups by default; uncertain artifacts are retained and reported, while Windows verifies and replaces shortcuts and preserves their backups. Browser-mode writes require loopback, fixed host, same origin and a per-session token. Database rollback after migration remains explicit. The canonical development shell retains its source identity and is not replaced by a public binary. Old clients require one AI-assisted or manual transition. Source promotion is separate from binary packaging."
     },
     {
       "id": "tribunal-picker",

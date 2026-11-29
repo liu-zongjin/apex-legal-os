@@ -91,6 +91,22 @@ class UpdateFixture(unittest.TestCase):
                 update.prepare_checkout(base, self.current, self.first, 'a' * 40)
         self.assertEqual(list((base / 'versions').glob('candidate-*')), [])
 
+    def test_known_older_stable_is_rejected_before_network(self):
+        base = update.managed_directory(self.runtime)
+        # The repository already has both revisions, so a downgrade can be
+        # rejected immediately without trying to download or create a worktree.
+        with patch.object(update.source_checkout, 'prepare') as prepare:
+            with self.assertRaisesRegex(update.UpdateError, '早于本机源码'):
+                update.prepare_checkout(base, self.repository, self.second, self.first)
+        prepare.assert_not_called()
+
+    def test_stage_status_is_visible_to_both_helper_versions_and_logged(self):
+        output, log = io.StringIO(), io.StringIO()
+        with redirect_stdout(output):
+            update.status('正在验证…', step=4, log=log)
+        self.assertEqual(output.getvalue().splitlines(), ['STATUS 正在验证…', 'STAGE 4 8 正在验证…'])
+        self.assertIn('正在验证…', log.getvalue())
+
     def test_candidate_build_receives_exact_old_environment_lock(self):
         base = update.managed_directory(self.runtime)
         candidate = self.base / 'prepared'

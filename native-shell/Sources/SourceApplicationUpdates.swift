@@ -154,6 +154,14 @@ final class ApplicationUpdates: NSObject {
         guard current != remote else {
             return Result(title: "Stella 已是最新稳定版本", detail: "", revision: nil, offerInstructions: false)
         }
+        // A known ancestor is strictly older, even in a shallow checkout.
+        // Missing objects or incomplete history are handled by the updater's
+        // full ancestry check; do not infer that they indicate a downgrade.
+        if git(["-C", root, "merge-base", "--is-ancestor", remote, current], timeout: 15) != nil {
+            return Result(title: "本机源码包含较新的修改",
+                          detail: "当前稳定版本早于本机源码。为保留已有修复，暂不进行更新。",
+                          revision: nil, offerInstructions: false)
+        }
         return Result(title: "Stella 有可用更新", detail: "稳定源码版本：\(remote.prefix(8))。请先保存工作；更新前会验证新版并备份资料。", revision: remote, offerInstructions: false)
     }
 
