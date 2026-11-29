@@ -6,6 +6,7 @@
 $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
+. (Join-Path $PSScriptRoot 'source-process.ps1')
 $logDirectory = Join-Path $env:LOCALAPPDATA 'StellaSourceUpdateLogs'
 New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
 $logPath = Join-Path $logDirectory ('update-' + $AuthorizationNonce + '.log')
@@ -41,16 +42,12 @@ try {
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $updateScript + '"'),
                    '-CurrentRoot', ('"' + $CurrentRoot + '"'), '-ExpectedRevision', $ExpectedRevision, '-BrowserMode')
     Write-Host '正在准备依赖、验证新版并备份资料，所需时间取决于网络和磁盘速度。'
-    $updateProcess = Start-Process -FilePath powershell.exe -ArgumentList $arguments -NoNewWindow -PassThru `
-        -RedirectStandardOutput $stepLog -RedirectStandardError $stepErrors
-    while (-not $updateProcess.WaitForExit(1000)) {
-        Write-Progress -Activity '更新 Stella' -Status '正在准备和验证，请保持窗口打开'
-    }
-    Write-Progress -Activity '更新 Stella' -Completed
+    $exitCode = Invoke-StellaLoggedProcess -FilePath powershell.exe -ArgumentList $arguments `
+        -OutputPath $stepLog -ErrorPath $stepErrors -ShowProgress
     if (Test-Path -LiteralPath $stepLog) { Get-Content -LiteralPath $stepLog -Encoding UTF8 }
-    if ($updateProcess.ExitCode -ne 0) {
+    if ($exitCode -ne 0) {
         if (Test-Path -LiteralPath $stepErrors) { Get-Content -LiteralPath $stepErrors -Encoding UTF8 }
-        throw '更新未完成；旧入口和现有资料已保留。'
+        throw ("更新未能确认完成（退出码 $exitCode）；资料和旧入口备份已保留。")
     }
     $shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Stella Source (Browser).lnk'
     Write-Host '正在重新打开 Stella。请检查原有案件与设置。'

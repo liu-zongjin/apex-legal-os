@@ -60,6 +60,8 @@ jobs:
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/test_source_atomic_replace.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/test_source_process.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:RUNNER_TEMP 'stella-source-browser-cache'
           $duration = [Diagnostics.Stopwatch]::StartNew()
           ./scripts/windows/source-install.ps1 -Action quick -NoLaunch
@@ -214,6 +216,8 @@ jobs:
         shell: powershell
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/test_source_atomic_replace.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/test_source_process.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./scripts/windows/source-install.ps1 -Action check
           ./scripts/windows/source-install.ps1 -Action provision
