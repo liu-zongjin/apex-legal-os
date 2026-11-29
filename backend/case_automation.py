@@ -24,6 +24,7 @@ from typing import Any, Callable, Iterable
 
 from fastapi import File, HTTPException, Request, UploadFile
 from .business_profile import firm_defaults
+from .case_folder_recovery import find_candidates, recover_binding, pending_notice, consume_notice
 from fastapi.responses import FileResponse
 
 
@@ -253,6 +254,13 @@ def ensure_case_automation_schema(get_db: Callable[[], Any]) -> None:
                 updated_at TEXT NOT NULL,
                 FOREIGN KEY(case_id) REFERENCES case_manager_cases(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS case_manager_folder_recovery_notices (
+                case_id INTEGER PRIMARY KEY,
+                token TEXT NOT NULL,
+                old_path TEXT NOT NULL,
+                new_path TEXT NOT NULL,
+                FOREIGN KEY(case_id) REFERENCES case_manager_cases(id) ON DELETE CASCADE
+            );
             CREATE TABLE IF NOT EXISTS case_manager_files (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 case_id INTEGER NOT NULL,
@@ -456,6 +464,7 @@ def bind_case_folder(
                 conn.execute("DELETE FROM case_manager_local_file_index WHERE case_id=?", (case_id,))
             except sqlite3.OperationalError:
                 pass
+        conn.execute("DELETE FROM case_manager_folder_recovery_notices WHERE case_id=?", (case_id,))
         conn.commit()
 
 
@@ -478,7 +487,7 @@ def validate_case_folder(path_text: str) -> tuple[Path, os.stat_result]:
     return real, real.stat()
 
 
-def get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool = False) -> dict[str, Any]:
+def get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool = False, *, _retry: bool = True) -> dict[str, Any]:
     with get_db() as conn:
         row = conn.execute(
             "SELECT * FROM case_manager_folder_bindings WHERE case_id=?", (case_id,)
@@ -489,6 +498,7 @@ def get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool =
         return {"case_id": case_id, "bound": False, "available": False}
     item = dict(row)
     path = Path(item["real_path"])
+    original_device, original_inode = item.get("device_id"), item.get("inode")
     available = path.is_dir() and os.access(path, os.R_OK | os.W_OK | os.X_OK)
     status = "offline"
     if available:
@@ -513,21 +523,45 @@ def get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool =
                 item["inode"] = int(stat.st_ino)
         except OSError:
             available = False
+    recovery = None
+    # Never infer a rename when the original path exists but was replaced or
+    # is inaccessible. A missing parent (e.g. an unmounted drive) is not a rename.
+    if not available and not os.path.lexists(path):
+        recovery = find_candidates(item)
+        if recovery['parent_available'] and not recovery['truncated'] and len(recovery['exact']) == 1:
+            try:
+                if recover_binding(get_db, item, recovery['exact'][0], automatic=True):
+                    return get_folder_binding(get_db, case_id, required=required, _retry=False)
+            except (HTTPException, sqlite3.Error, OSError):
+                pass
+            # Another caller may have rebound the same case while we scanned.
+            if _retry:
+                with get_db() as conn:
+                    current = conn.execute("SELECT real_path FROM case_manager_folder_bindings WHERE case_id=?", (case_id,)).fetchone()
+                if current and current['real_path'] != item['real_path']:
+                    return get_folder_binding(get_db, case_id, required=required, _retry=False)
+    elif not available and status == 'replaced':
+        recovery = find_candidates(item)
     stamp = _now()
     try:
         with get_db() as conn:
-            conn.execute(
+            updated = conn.execute(
                 """UPDATE case_manager_folder_bindings
-                   SET device_id=?,inode=?,status=?,subdirs_json=?,last_verified_at=? WHERE case_id=?""",
+                   SET device_id=?,inode=?,status=?,subdirs_json=?,last_verified_at=?
+                   WHERE case_id=? AND real_path=? AND device_id IS ? AND inode IS ?""",
                 (
                     _folder_identity_to_db(item.get("device_id")),
                     _folder_identity_to_db(item.get("inode")),
                     status if available or status == "replaced" else "offline",
                     _json({"court_document": COURT_DOCUMENT_SUBDIR, "contract": CONTRACT_SUBDIR}),
-                    stamp, case_id,
+                    stamp, case_id, item['real_path'], original_device, original_inode,
                 ),
             )
             conn.commit()
+            if not updated.rowcount:
+                if _retry:
+                    return get_folder_binding(get_db, case_id, required=required, _retry=False)
+                raise HTTPException(status_code=409, detail="案件文件夹绑定正在变化，请重试")
     except sqlite3.Error:
         pass
     for identity_field in ("device_id", "inode"):
@@ -537,13 +571,16 @@ def get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool =
     item["last_verified_at"] = stamp
     item["bound"] = True
     item["available"] = available
+    item['recovery'] = ({key: recovery[key] for key in ('parent_available', 'truncated', 'candidates')}
+                        if recovery is not None else None)
+    item['recovery_notice'] = pending_notice(get_db, case_id)
     if available:
         _migrate_court_document_directory(get_db, case_id, path)
     item["subdirs"] = _loads(item.pop("subdirs_json", "{}"), {})
     item["subdirs"]["court_document"] = COURT_DOCUMENT_SUBDIR
     item["subdirs"].setdefault("contract", CONTRACT_SUBDIR)
     if required and not available:
-        raise HTTPException(status_code=409, detail="案件文件夹当前离线或不可写，请重新绑定")
+        raise HTTPException(status_code=409, detail="案件文件夹当前不可访问，请在案件详情检查候选文件夹或重新绑定")
     return item
 
 
@@ -2234,6 +2271,29 @@ def register_case_automation_routes(
     def read_folder_binding(case_id: int):
         return get_folder_binding(get_db, case_id)
 
+    def apply_folder_recovery(case_id: int, body: dict[str, Any]):
+        binding = get_folder_binding(get_db, case_id)
+        if not binding.get('bound') or binding.get('available') or binding.get('real_path') != body.get('old_path'):
+            raise HTTPException(status_code=409, detail='原绑定已变化，请重新检查')
+        candidates = find_candidates(binding)['candidates']
+        candidate = next((entry for entry in candidates if entry['path'] == body.get('path')
+                          and entry['device_id'] == str(body.get('device_id', ''))
+                          and entry['inode'] == str(body.get('inode', ''))), None)
+        if not candidate or not recover_binding(get_db, binding, candidate, automatic=False):
+            raise HTTPException(status_code=409, detail='候选文件夹或原绑定已变化，请重新检查')
+        return get_folder_binding(get_db, case_id)
+
+    @app.post("/api/case-manager/cases/{case_id}/folder-binding/recover")
+    async def confirm_folder_recovery(case_id: int, request: Request):
+        body = await request.json()
+        return await asyncio.get_running_loop().run_in_executor(None, apply_folder_recovery, case_id, body)
+
+    @app.post("/api/case-manager/cases/{case_id}/folder-binding/recovery-notice")
+    async def take_folder_recovery_notice(case_id: int, request: Request):
+        body = await request.json()
+        notice = consume_notice(get_db, case_id, str(body.get('token') or ''))
+        return {'notice': notice}
+
     def require_series_child_binding(case_id: int, unbound_detail: str):
         """Validate a series child and return its row plus the parent binding."""
         with get_db() as conn:
@@ -2346,6 +2406,7 @@ def register_case_automation_routes(
     def delete_folder_binding(case_id: int):
         with get_db() as conn:
             cur = conn.execute("DELETE FROM case_manager_folder_bindings WHERE case_id=?", (case_id,))
+            conn.execute("DELETE FROM case_manager_folder_recovery_notices WHERE case_id=?", (case_id,))
             try:
                 conn.execute("DELETE FROM case_manager_local_file_index WHERE case_id=?", (case_id,))
             except sqlite3.OperationalError:

@@ -5,6 +5,18 @@ revision lookup. The macOS source menu and Windows source workspace expose a
 copyable deployment prompt even on failure. Windows automatic checks continue
 to update the toolbar without opening a dialog.
 
+## Case folder rename recovery (2026-11-29)
+
+The shared case-folder binding checks a missing directory against bounded direct
+siblings in its original parent. A complete scan with one matching device and
+directory identifier repairs the binding and its owned archive paths atomically;
+on macOS a creation time later than the original binding blocks inode reuse.
+Name similarity is only a suggestion, with explicit confirmation and fresh
+identity/binding checks. Replaced paths, unavailable parents, symlinks and
+truncated scans do not auto-bind. A persistent single-use notice survives
+background verification until the case panel displays it. Ordinary and series
+child panels share the behavior, and relative file indexes remain intact.
+
 ## Windows source browser launcher (2026-11-27)
 
 Quick installation provisions Git and Python, prepares the per-checkout

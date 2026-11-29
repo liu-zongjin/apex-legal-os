@@ -3054,6 +3054,15 @@
     .case-folder-path code { display: block; margin-top: 6px; padding: 7px 8px; border-radius: 7px; background: var(--panel-soft); color: var(--text); line-height: 1.5; word-break: break-all; white-space: normal; }
     .case-folder-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
     .case-folder-actions .btn { padding: 5px 9px; font-size: 12px; }
+    .case-folder-recovery { margin: 0 14px 12px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-soft); color: var(--text); font-size: 13px; line-height: 1.5; }
+    .case-folder-recovery p { margin: 0 0 8px; }
+    .case-folder-recovery ul { list-style: none; padding: 0; margin: 0 0 8px; }
+    .case-folder-recovery li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); }
+    .case-folder-recovery li > div { flex: 1 1 auto; min-width: 0; }
+    .case-folder-recovery strong, .case-folder-recovery small { display: block; overflow-wrap: anywhere; }
+    .case-folder-recovery small { color: var(--muted); }
+    .case-folder-recovery .btn { flex: 0 0 auto; }
+    .case-folder-recovery-notice > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .case-folder-menu-host {
       position: fixed; z-index: 60; display: none; white-space: nowrap;
       flex-direction: column; gap: 4px; padding: 6px;

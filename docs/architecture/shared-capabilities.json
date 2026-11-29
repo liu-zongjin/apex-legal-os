@@ -2,6 +2,39 @@
   "schema_version": 1,
   "capabilities": [
     {
+      "id": "case-folder-rename-recovery",
+      "kind": "service",
+      "source": [
+        "backend/case_folder_recovery.py",
+        "backend/case_automation.py",
+        "frontend/case-manager.js",
+        "frontend/case-manager.css"
+      ],
+      "data_source": [
+        "case_manager_folder_bindings",
+        "case_manager_folder_recovery_notices",
+        "case_manager_files"
+      ],
+      "consumers": [
+        "backend/case_files.py",
+        "backend/case_archive.py",
+        "backend/case_workflows.py",
+        "backend/court_online_service.py",
+        "backend/download_center.py",
+        "backend/scanner_inbox.py",
+        "backend/judicial_messages.py",
+        "frontend/case-manager.html",
+        "frontend/case-manager-sw.js"
+      ],
+      "tests": [
+        "tests/test_case_folder_recovery.py",
+        "tests/case_folder_recovery_ui.js",
+        "tests/test_case_automation.py",
+        "tests/test_offline_app_shell.py"
+      ],
+      "compatibility": "Existing binding remains the source for case file consumers. Only a missing original with a unique matching nonzero device and inode in the same fully scanned parent is automatically rebound; creation time rules out a newer recycled inode where available. No symlinks, cross-parent searches or automatic matches from names. Inaccessible, replaced, ambiguous, changed-device or over-limit directories require review or manual selection. Suggestions are bounded, escape displayed paths and are revalidated by identity and old binding before confirmation. An atomic change updates owned archive file paths, preserves relative indexes for verified identity matches, clears them for manually confirmed candidates, and stores a single-use notice until the case is opened. Competing reads cannot restore stale identities. Parent-unavailable volumes remain offline. Shell 428 refreshes both ordinary and series child panels. Filesystem identifiers may be unstable on network filesystems; when identity cannot be established users confirm manually."
+    },
+    {
       "id": "calculator-case-memos",
       "kind": "service",
       "source": [
@@ -555,7 +588,7 @@
         "tests/test_court_online_service.py",
         "tests/ask_case_whole_folder_ui.js"
       ],
-      "compatibility": "Preserve Finder copy/paste, upload, download, and private-mode restrictions. Local file list and search responses may add Finder tag metadata; the case-files page and AI file picker render the seven macOS tag colors, while the case-files context menu may update the selected file or folder's Finder tag color and recursively apply it to descendants when a folder is selected. Scanner case imports reuse store_case_file with download_material under #下载材料, retain source metadata and the existing import response, and validate the binding before retrieval and again at write. Judicial-delivery archive folders default to #Stella电子送达归档 and the Important/red Finder tag on creation or legacy migration; reuse the Finder metadata helpers, preserve other tags and later user edits, and do not tag descendants by default. Finder archive-folder decoration is best effort: missing optional helper/search dependencies or unsupported filesystem tags must not redirect successfully downloaded court attachments away from an available bound case folder. Court-service tests isolate default downloads and browser profiles in anonymous temporary directories. Explicit file research with multiple numbered class headings separates bounded issue searches, reports unsearched or failed classes, and retains the original question and file text for the final answer. Specific unrelated questions keep their own search scope. Case file preparation passes the current selected model, falling back to the configured default when no model is specified; root selection remains case-scoped and fails explicitly above the supported file limit."
+      "compatibility": "Preserve Finder copy/paste, upload, download, and private-mode restrictions. Local file list and search responses may add Finder tag metadata; the case-files page and AI file picker render the seven macOS tag colors, while the case-files context menu may update the selected file or folder's Finder tag color and recursively apply it to descendants when a folder is selected. Scanner case imports reuse store_case_file with download_material under #下载材料, retain source metadata and the existing import response, and validate the binding before retrieval and again at write. Judicial-delivery archive folders default to #Stella电子送达归档 and the Important/red Finder tag on creation or legacy migration; reuse the Finder metadata helpers, preserve other tags and later user edits, and do not tag descendants by default. Finder archive-folder decoration is best effort: missing optional helper/search dependencies or unsupported filesystem tags must not redirect successfully downloaded court attachments away from an available bound case folder. Court-service tests isolate default downloads and browser profiles in anonymous temporary directories. Explicit file research with multiple numbered class headings separates bounded issue searches, reports unsearched or failed classes, and retains the original question and file text for the final answer. Specific unrelated questions keep their own search scope. Case file preparation passes the current selected model, falling back to the configured default when no model is specified; root selection remains case-scoped and fails explicitly above the supported file limit. Renamed case folders use case-folder-rename-recovery before the existing file consumers read the bound path."
     },
     {
       "id": "download-records",

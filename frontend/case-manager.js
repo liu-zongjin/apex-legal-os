@@ -569,7 +569,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=427', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=428', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -4366,15 +4366,101 @@ function openCaseArchive(caseId, caseTitle) {
   location.href = `/?open_case_archive=${id}`;
 }
 
+const caseFolderRecoveryChoices = new Map();
+const caseFolderClaimedNotices = new Map();
+
+async function refreshVisibleCaseFolder(caseId, context = '') {
+  const panel = $(context === 'seriesChild' ? 'seriesChildFolderPanel' : 'caseAutomationPanel');
+  if (!panel || panel.dataset.folderCaseId !== String(Number(caseId))) return;
+  if (context === 'seriesChild') await renderSeriesChildFolderPanel(caseId);
+  else await loadCaseAutomationPanel(caseId);
+}
+
+function caseFolderRecoveryMarkup(caseId, binding, context = '') {
+  if (!binding.bound || binding.available) return '';
+  const recovery = binding.recovery || {};
+  const candidates = recovery.candidates || [];
+  caseFolderRecoveryChoices.set(context === 'seriesChild' ? 'seriesChild' : 'case', {caseId:Number(caseId), old_path:binding.real_path, candidates});
+  const choose = `selectCaseFolder(${Number(caseId)}, '${context}')`;
+  const message = recovery.parent_available === false
+    ? '原位置暂时无法访问，请检查磁盘连接，或手动选择文件夹。'
+    : candidates.length
+      ? '原文件夹无法访问。以下文件夹可能是原来的案件文件夹，请核对后确认。'
+      : '未找到可确认的原文件夹，请检查磁盘连接或手动选择。';
+  return `<div class="case-folder-recovery" role="status"><p>${esc(message)}</p>
+    ${candidates.length ? `<ul>${candidates.map((candidate, index) => `<li><div><strong>${esc(candidate.name)}</strong><small>${esc(candidate.path)} · ${esc(candidate.reason)}</small></div><button class="btn" type="button" onclick="confirmCaseFolderRecovery(${Number(caseId)}, ${index}, '${context}')">确认绑定</button></li>`).join('')}</ul>` : ''}
+    ${recovery.truncated ? '<p>原目录项目较多，仅检查了前 2000 项；可手动选择。</p>' : ''}
+    <button class="btn" type="button" onclick="${choose}">手动选择文件夹</button></div>`;
+}
+
+async function confirmCaseFolderRecovery(caseId, index, context = '') {
+  if (!requireOnlineAction()) return;
+  const slot = context === 'seriesChild' ? 'seriesChild' : 'case';
+  const choice = caseFolderRecoveryChoices.get(slot);
+  const candidate = choice?.candidates?.[index];
+  if (!candidate || choice.caseId !== Number(caseId)) return toast('候选文件夹已变化，请重新检查');
+  try {
+    await api(`/api/case-manager/cases/${Number(caseId)}/folder-binding/recover`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({old_path:choice.old_path, path:candidate.path, device_id:candidate.device_id, inode:candidate.inode})
+    });
+    caseFolderRecoveryChoices.delete(slot);
+    toast('案件文件夹已重新绑定');
+    await refreshVisibleCaseFolder(caseId, context);
+  } catch (e) {
+    toast(e.message || '绑定失败，请重新检查');
+    await refreshVisibleCaseFolder(caseId, context);
+  }
+}
+
+async function showCaseFolderRecoveryNotice(panel, caseId, binding, context = '') {
+  const id = Number(caseId);
+  const isVisible = () => panel.isConnected && panel.getClientRects().length
+    && document.visibilityState !== 'hidden'
+    && panel.closest('#drawer, #seriesSide')?.classList.contains('show')
+    && panel.dataset.folderCaseId === String(id);
+  let notice = caseFolderClaimedNotices.get(id);
+  if (notice && notice.new_path !== binding.real_path) {
+    caseFolderClaimedNotices.delete(id);
+    notice = null;
+  }
+  if (!isVisible()) return;
+  if (!notice && binding.recovery_notice?.token) {
+    try {
+      const result = await api(`/api/case-manager/cases/${id}/folder-binding/recovery-notice`, {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({token:binding.recovery_notice.token})
+      });
+      notice = result.notice;
+      if (notice) {
+        caseFolderClaimedNotices.set(id, notice);
+        if (caseFolderClaimedNotices.size > 32) caseFolderClaimedNotices.delete(caseFolderClaimedNotices.keys().next().value);
+      }
+    } catch (_) { return; }
+  }
+  if (!notice || !isVisible()) return;
+  if (panel.dataset.folderCasePath !== notice.new_path) { caseFolderClaimedNotices.delete(id); return; }
+  const element = document.createElement('div');
+  element.className = 'case-folder-recovery case-folder-recovery-notice';
+  element.setAttribute('role', 'status');
+  element.innerHTML = `<p>检测到原路径文件夹名称变化，Stella 已自动路由至新文件夹。若路由有误，请手动修改。</p><small>${esc(notice.old_path)} → ${esc(notice.new_path)}</small><div><button class="btn" type="button" onclick="selectCaseFolder(${id}, '${context}')">手动修改</button><button class="btn" type="button" onclick="this.closest('.case-folder-recovery').remove()">知道了</button></div>`;
+  panel.querySelector('.case-folder-summary')?.after(element);
+  caseFolderClaimedNotices.delete(id);
+}
+
 async function loadCaseAutomationPanel(caseId) {
   const panel = $('caseAutomationPanel');
   if (!panel) return;
+  const request = panel._folderRequest = {};
+  panel.dataset.folderCaseId = String(caseId);
   try {
-    const [binding, files, contracts] = await Promise.all([
+    const [binding, contracts] = await Promise.all([
       api(`/api/case-manager/cases/${caseId}/folder-binding`),
-      api(`/api/case-manager/cases/${caseId}/files`),
       api(`/api/case-manager/cases/${caseId}/contracts`)
     ]);
+    if ($('caseAutomationPanel') !== panel || panel._folderRequest !== request) return;
+    const files = await api(`/api/case-manager/cases/${caseId}/files`);
+    if ($('caseAutomationPanel') !== panel || panel._folderRequest !== request) return;
     const archivedFiles = files.items || [];
     const fileRows = archivedFiles.slice(0, 8).map(file => `
       <tr><td>${esc(file.category === 'court_document' ? '法院文书' : '委托合同及授权')}</td>
@@ -4383,22 +4469,27 @@ async function loadCaseAutomationPanel(caseId) {
     const folderPath = binding.real_path || '';
     const folderName = folderPath ? folderPath.split(/[\\\\/]/).filter(Boolean).pop() : '尚未绑定案件文件夹';
     const folderState = binding.bound
-      ? (binding.available ? { text: '已连接', className: '' } : { text: '不可用', className: 'offline' })
+      ? (binding.available ? { text: '已连接', className: '' } : { text: binding.recovery?.candidates?.length ? '待确认' : '暂不可访问', className: 'offline' })
       : { text: '未绑定', className: 'unbound' };
+    panel.dataset.folderCaseId = String(caseId);
+    panel.dataset.folderCasePath = folderPath;
     panel.innerHTML = `${!caseId && state.editing?.isNew && !pendingFolder ? `<div class="intake-welcome"><div><span class="intake-eyebrow">从案件材料开始</span><h4>让 AI 帮你填写案件信息</h4><p>选择本地案件文件夹，再勾选起诉状、答辩状或合同等材料。识别后逐项核对，最后保存创建案件。</p></div><button class="btn primary" type="button" onclick="selectIntakeFolder(true)">选择案件材料 →</button></div>` : ''}<h3>案件文件夹与文书</h3>
       <div class="case-folder-summary">
         <span class="case-folder-name" title="${esc(folderPath)}">${esc(folderName)}</span>
         <span class="case-folder-status ${folderState.className}">${folderState.text}</span>
         ${folderPath ? `<details class="case-folder-path"><summary title="${esc(folderPath)}">${esc(folderPath)}</summary><code>${esc(folderPath)}</code></details>` : ''}
         <div class="case-folder-actions">
-          ${binding.bound ? '<button class="btn primary" onclick="openCaseFolder(' + caseId + ')">在 Finder 中打开</button>' : ''}
+          ${binding.available ? '<button class="btn primary" onclick="openCaseFolder(' + caseId + ')">在 Finder 中打开</button>' : ''}
           ${!binding.bound ? `<button class="btn primary" type="button" onclick="selectCaseFolder(${caseId})">绑定案件文件夹</button>` : ''}
           <button class="btn case-folder-more-btn" type="button" aria-haspopup="menu" aria-expanded="false" onmouseenter="openCaseFolderMenuOnHover(this, ${caseId}, ${!!binding.bound})" onmouseleave="scheduleCaseFolderMenuClose()" onkeydown="if(event.key==='ArrowDown'){event.preventDefault();showCaseFolderMenu(this, ${caseId}, ${!!binding.bound}, true)}" onclick="hideCaseFolderMenu();openCaseWorkflows(${caseId})">案件中台 <span aria-hidden="true">⌄</span></button>
         </div>
       </div>
+      ${caseFolderRecoveryMarkup(caseId, binding)}
       ${fileRows ? `<details class="case-archive-list"><summary>已归档 ${archivedFiles.length} 份文书</summary><div class="mini-table-wrap"><table class="mini-table"><thead><tr><th>类别</th><th>归档路径</th><th>生成/归档时间</th><th>状态</th></tr></thead><tbody>${fileRows}</tbody></table></div></details>` : ''}`;
     makeDetailFieldsCopyable(panel);
+    showCaseFolderRecoveryNotice(panel, caseId, binding);
   } catch (e) {
+    if ($('caseAutomationPanel') !== panel || panel._folderRequest !== request) return;
     panel.innerHTML = `${!caseId && state.editing?.isNew && !pendingFolder ? `<div class="intake-welcome"><div><span class="intake-eyebrow">从案件材料开始</span><h4>让 AI 帮你填写案件信息</h4><p>选择本地案件文件夹，再勾选起诉状、答辩状或合同等材料。识别后逐项核对，最后保存创建案件。</p></div><button class="btn primary" type="button" onclick="selectIntakeFolder(true)">选择案件材料 →</button></div>` : ''}<h3>案件文件夹与文书</h3><p class="danger">${esc(e.message || '读取失败')}</p>`;
   }
 }
@@ -4498,6 +4589,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 async function selectCaseFolder(caseId, refresh) {
+  if (!requireOnlineAction()) return;
   try {
     const selected = await api(`/api/case-manager/cases/${caseId}/folder-binding/select`, {method:'POST'});
     if (selected.cancelled) return;
@@ -4507,8 +4599,7 @@ async function selectCaseFolder(caseId, refresh) {
     });
     startCaseTimelineDiscovery(caseId);
     toast('案件文件夹已绑定；子目录将在首次保存时创建');
-    await loadCaseAutomationPanel(caseId);
-    if (refresh === 'seriesChild') await renderSeriesChildFolderPanel(caseId);
+    await refreshVisibleCaseFolder(caseId, refresh);
   } catch (e) { toast(e.message || '绑定失败'); }
 }
 function startCaseTimelineDiscovery(caseId) {
@@ -4530,24 +4621,26 @@ async function renderSeriesChildFolderPanel(caseId) {
   if (!panel) return;
   const id = Number(caseId || 0);
   if (!id) { panel.innerHTML = '<p class="muted">无法识别子案</p>'; return; }
+  const request = panel._folderRequest = {};
+  panel.dataset.folderCaseId = String(id);
   const seriesId = Number(state.seriesWorkspace?.id || 0);
   try {
     const requests = [api(`/api/case-manager/cases/${id}/folder-binding`)];
     if (seriesId) requests.push(api(`/api/case-manager/cases/${seriesId}/folder-binding`));
     const [binding, seriesBinding] = await Promise.all(requests);
-    if (!$('seriesChildFolderPanel')) return;
+    if ($('seriesChildFolderPanel') !== panel || panel._folderRequest !== request) return;
     const folderPath = binding.real_path || '';
     const folderName = folderPath ? folderPath.split(/[\\/]/).filter(Boolean).pop() : '尚未绑定案件文件夹';
     const folderState = binding.bound
-      ? (binding.available ? { text: '已连接', className: '' } : { text: '不可用', className: 'offline' })
+      ? (binding.available ? { text: '已连接', className: '' } : { text: binding.recovery?.candidates?.length ? '待确认' : '暂不可访问', className: 'offline' })
       : { text: '未绑定', className: 'unbound' };
     const seriesReady = Boolean(seriesBinding?.bound && seriesBinding?.available);
     const readonly = isOfflineReadonly();
     let actions = '';
     if (readonly) {
-      actions = binding.bound ? `<button class="btn primary" type="button" onclick="openCaseFolder(${id})">在 Finder 中打开</button>` : '';
+      actions = binding.available ? `<button class="btn primary" type="button" onclick="openCaseFolder(${id})">在 Finder 中打开</button>` : '';
     } else if (binding.bound) {
-      actions = `<button class="btn primary" type="button" onclick="openCaseFolder(${id})">在 Finder 中打开</button>
+      actions = `${binding.available ? `<button class="btn primary" type="button" onclick="openCaseFolder(${id})">在 Finder 中打开</button>` : ''}
         <button class="btn" type="button" onclick="selectCaseFolder(${id}, 'seriesChild')">重新绑定</button>
         <button class="btn danger" type="button" onclick="unbindSeriesChildFolder(${id})">解绑</button>`;
     } else {
@@ -4556,13 +4649,18 @@ async function renderSeriesChildFolderPanel(caseId) {
           ? `<button class="btn" type="button" onclick="bindSeriesChildFolderInSeries(${id})">在系列案文件夹内新建或选择</button>`
           : '<span class="series-paste-help">系列案件尚未绑定文件夹；可先在“系列案公共信息”绑定，或直接选择任意文件夹。</span>'}`;
     }
+    panel.dataset.folderCaseId = String(id);
+    panel.dataset.folderCasePath = folderPath;
     panel.innerHTML = `<div class="case-folder-summary">
         <span class="case-folder-name" title="${esc(folderPath)}">${esc(folderName)}</span>
         <span class="case-folder-status ${folderState.className}">${folderState.text}</span>
         ${folderPath ? `<details class="case-folder-path"><summary title="${esc(folderPath)}">${esc(folderPath)}</summary><code>${esc(folderPath)}</code></details>` : ''}
         <div class="case-folder-actions">${actions}</div>
-      </div>`;
-  } catch (e) { panel.innerHTML = `<p class="danger">${esc(e.message || '读取失败')}</p>`; }
+      </div>${readonly ? '' : caseFolderRecoveryMarkup(id, binding, 'seriesChild')}`;
+    showCaseFolderRecoveryNotice(panel, id, binding, 'seriesChild');
+  } catch (e) {
+    if ($('seriesChildFolderPanel') === panel && panel._folderRequest === request) panel.innerHTML = `<p class="danger">${esc(e.message || '读取失败')}</p>`;
+  }
 }
 
 function unbindSeriesChildFolder(caseId) {
