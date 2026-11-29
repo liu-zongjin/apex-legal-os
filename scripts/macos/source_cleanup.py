@@ -225,7 +225,28 @@ def clean_after_confirmation(runtime, base, backup, root, candidate, app, previo
     if history.is_dir() and not history.is_symlink():
         for path in history.iterdir():
             if DATABASE_NAME.fullmatch(path.name):
-                remove(path, lambda p=path: bool(database_summary(p)), lambda p=path: p.unlink())
+                def safe_history(p=path):
+                    for suffix in ('-wal', '-shm', '-journal'):
+                        sidecar = Path(str(p) + suffix)
+                        if sidecar.is_symlink() or (sidecar.exists() and not sidecar.is_file()):
+                            return False
+                        if suffix != '-shm' and sidecar.exists() and sidecar.stat().st_size:
+                            return False
+                    return bool(database_summary(p))
+                def remove_history(p=path):
+                    # SQLite may create empty WAL and shared-memory files while
+                    # checking a WAL-mode backup; remove only those sidecars.
+                    for suffix in ('-wal', '-shm', '-journal'):
+                        sidecar = Path(str(p) + suffix)
+                        if sidecar.is_symlink() or (sidecar.exists() and not sidecar.is_file()):
+                            raise ValueError('数据库辅助文件身份发生变化')
+                        if suffix != '-shm' and sidecar.exists() and sidecar.stat().st_size:
+                            raise ValueError('数据库辅助文件仍有数据')
+                    p.unlink()
+                    for suffix in ('-wal', '-shm', '-journal'):
+                        sidecar = Path(str(p) + suffix)
+                        sidecar.unlink(missing_ok=True)
+                remove(path, safe_history, remove_history)
     # Only completed backups created in our private managed directory. The
     # current backup is deleted last, after all other cleanup attempts.
     backups = base / 'backups'

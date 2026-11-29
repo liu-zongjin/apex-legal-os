@@ -63,6 +63,8 @@ class CleanupTests(unittest.TestCase):
         history.mkdir(parents=True)
         dbbackup = history / ('before-source-start-20261130-000000-' + '4' * 32 + '.db')
         dbbackup.write_bytes((self.backup / 'legal_kb.db').read_bytes())
+        Path(str(dbbackup) + '-wal').touch()
+        Path(str(dbbackup) + '-shm').write_bytes(b'shared memory')
         unknown = history / 'my-own-backup.db'
         unknown.write_bytes(b'leave alone')
         with patch.object(cleanup, 'old_source_safe', return_value=True):
@@ -73,6 +75,8 @@ class CleanupTests(unittest.TestCase):
         self.assertFalse(self.previous.exists())
         self.assertFalse(self.source.exists())
         self.assertFalse(dbbackup.exists())
+        self.assertFalse(Path(str(dbbackup) + '-wal').exists())
+        self.assertFalse(Path(str(dbbackup) + '-shm').exists())
         self.assertTrue(unknown.exists())
         self.assertTrue(self.candidate.exists())
         self.assertEqual((self.runtime / 'uploads/fixture').read_bytes(), b'anonymous attachment')
@@ -117,6 +121,19 @@ class CleanupTests(unittest.TestCase):
         self.assertTrue(report['confirmed'])
         self.assertTrue(self.source.exists())
         self.assertTrue(any(str(self.source) in item for item in report['retained']))
+
+    def test_nonempty_history_wal_is_preserved_and_reported(self):
+        history = self.runtime / 'data/history_backups'
+        history.mkdir(parents=True)
+        dbbackup = history / ('before-source-start-20261130-000000-' + '4' * 32 + '.db')
+        dbbackup.write_bytes((self.backup / 'legal_kb.db').read_bytes())
+        wal = Path(str(dbbackup) + '-wal')
+        wal.write_bytes(b'pending')
+        with patch.object(cleanup, 'old_source_safe', return_value=False):
+            report = self.run_cleanup()
+        self.assertTrue(dbbackup.exists())
+        self.assertEqual(wal.read_bytes(), b'pending')
+        self.assertTrue(any(str(dbbackup) in item for item in report['retained']))
 
     def test_current_source_is_never_offered_for_cleanup(self):
         (self.previous / 'Contents/Info.plist').write_bytes(plistlib.dumps({'StellaSourceRoot': str(self.candidate)}))
