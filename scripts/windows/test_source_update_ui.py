@@ -1,24 +1,26 @@
-"""Exercise the source update button with an isolated native bridge fixture."""
+"""Exercise the Windows browser source update interface with isolated fixtures."""
 from pathlib import Path
 import json
+import os
 from playwright.sync_api import sync_playwright
 
 script = Path('frontend/apex-windows-updates.js').read_text(encoding='utf-8')
 revision = 'a' * 40
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch(headless=True)
+    executable = os.environ.get('STELLA_TEST_BROWSER_EXECUTABLE')
+    browser = playwright.chromium.launch(headless=True, **({'executable_path': executable} if executable else {}))
     page = browser.new_page()
     page.set_content('<div class="tab-bar-actions"></div>')
     page.evaluate('''revision => {
       window.updateCalls=[];
-      window.StellaWindows={invoke: async (name, args) => {
+      window.StellaBrowserUpdates={source:true,browser:true,invoke: async (name, args) => {
         if(name==='check_stella_update') return {source:true,available:true,version:'源码 aaaaaaaa',build:revision};
         window.updateCalls.push({name,args});
       }};
     }''', revision)
     page.add_script_tag(content=script)
     page.get_by_role('button', name='更新至 源码 aaaaaaaa').click()
-    assert page.get_by_role('dialog').get_by_text('完成后请从桌面快捷方式重新打开', exact=False).is_visible()
+    assert page.get_by_role('dialog').get_by_text('完成后将重新打开', exact=False).is_visible()
     page.get_by_role('button', name='已保存，前往更新').click()
     page.wait_for_function("window.updateCalls.some(x => x.name === 'update_source')")
     calls = page.evaluate('window.updateCalls')
@@ -26,7 +28,7 @@ with sync_playwright() as playwright:
     failure = browser.new_page()
     failure.set_content('<div class="tab-bar-actions"></div>')
     failure.evaluate("""() => {
-      window.StellaWindows={source:true,invoke:async () => { throw 'Stella 找不到 Git'; }};
+      window.StellaBrowserUpdates={source:true,browser:true,invoke:async () => { throw 'Stella 找不到 Git'; }};
       Object.defineProperty(navigator,'clipboard',{value:{
         writeText: async (value) => { window.copiedPrompt=value; }
       }});
@@ -91,7 +93,7 @@ with sync_playwright() as playwright:
     narrow.set_content('<div class="tab-bar-actions"></div>')
     narrow.add_style_tag(content=Path('frontend/apex-system-messages.css').read_text(encoding='utf-8'))
     narrow.evaluate("""revision => {
-      window.StellaWindows={invoke:async name => name==='check_stella_update'
+      window.StellaBrowserUpdates={source:true,browser:true,invoke:async name => name==='check_stella_update'
         ? {source:true,available:true,version:'源码 aaaaaaaa',build:revision} : {}};
     }""", revision)
     narrow.add_script_tag(content=script)

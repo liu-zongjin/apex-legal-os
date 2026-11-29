@@ -28,10 +28,10 @@ Stella 面向律师和法律工作者，将办案资料、知识与常用工具�
 
 ## 开始使用
 
-前往 **[官网安装指引](https://liu-zongjin.github.io/stella-downloads/download.html)**，选择 Mac 或 Windows，查看系统要求和源码安装步骤。官网提供可交给本机 AI 助手的安装指令。Windows 和 macOS 后续统一从本仓库安装及更新源码客户端。
+前往 **[官网安装指引](https://liu-zongjin.github.io/stella-downloads/download.html)**，选择 Mac 或 Windows，查看系统要求和源码安装步骤。官网提供可交给本机 AI 助手的安装指令。Windows 和 macOS 后续统一从本仓库安装及更新源码版。
 
 - **Mac**：支持 macOS 12 及以上，Apple 芯片或 Intel。
-- **Windows**：支持 Windows 10 1909 及以上或 Windows 11，Intel / AMD 64 位。源码默认通过本机浏览器打开，无需安装 VS C++ 构建工具或 Rust。部分功能仍在测试，升级前请备份资料。
+- **Windows**：支持 Windows 10 1909 及以上或 Windows 11，Intel / AMD 64 位。官网仅提供在本机浏览器中使用的源码版，无需安装 VS C++ 构建工具或 Rust。用户可按浏览器支持情况自行选择保存为网页应用。部分功能仍在测试，升级前请备份资料。
 - **源码安装**是试验方式，需要联网和额外磁盘空间；安装与更新说明请以官网及对应部署文档为准。
 
 包含应用内更新器的受管源码客户端可通过“检查更新”安装经确认的稳定源码版本；旧客户端或遇到异常时，用户可将下面这段指令交给能操作本机的 AI 助手。

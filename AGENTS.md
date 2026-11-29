@@ -9,9 +9,14 @@ initial installation on Windows and macOS remains AI-assisted from the public
 GitHub source repository. Managed source clients may offer user-confirmed in-app
 source updates; exceptional or older installations can still use AI assistance.
 Only an explicitly promoted, tested `stella-stable` source ref is offered for
-automatic updates. Use source-deployment CI for desktop validation. Historical
-binary release procedures below describe legacy artifacts and do not authorize
-new installers, binary updates, or update feeds.
+automatic updates. User-confirmed Windows distribution policy (2026-11-29): the
+official Windows offering is the browser-based source installation. The retired
+Windows native client is not routinely compiled, tested, or offered; retain its
+historical source and existing user data unless explicitly instructed otherwise.
+Users may independently choose their browser's install-as-app option. Validate
+Windows source changes through browser-mode CI and macOS changes through source
+desktop CI. Historical binary release procedures below describe legacy artifacts
+and do not authorize new installers, binary updates, or update feeds.
 
 ## Fixed local development and historical public release policy
 

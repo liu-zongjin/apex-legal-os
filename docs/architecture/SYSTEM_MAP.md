@@ -42,8 +42,8 @@ native source profile and its lifecycle lock. It opens the fixed loopback
 workspace after Uvicorn reports readiness and retains the existing revision
 backup. Browser updates reuse staged source validation, back up the profile,
 and switch only their own shortcut after an anonymous-profile check. Chromium for court
-automation is installed separately. The opt-in Tauri route keeps its native
-checks and update behavior.
+automation is installed separately. The public Windows offering is browser-based;
+the retired native client is not part of routine build or acceptance checks.
 
 ## First civil filing through Court Online Service (2026-11-27)
 
