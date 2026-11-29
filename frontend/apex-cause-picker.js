@@ -198,8 +198,10 @@
     const initialCategory = config.categories.length === 1 ? config.categories[0] : 'all';
     const session = current = {
       input, anchor, config, query: filter, category: config.itemGroup ? 'local' : initialCategory,
-      expanded: new Set(), path: null, limit: pageSize, mode: 'frequent', extras: []
+      expanded: new Set(), path: null, limit: pageSize, mode: 'frequent', extras: [], itemCategory: ''
     };
+    popup.setAttribute('aria-label', config.dialogLabel || '选择案由或罪名');
+    panelSearch.setAttribute('aria-label', config.searchPlaceholder || '搜索案由、罪名或所属路径');
     if (anchor === input && !input.labels?.length && !input.hasAttribute('aria-labelledby') &&
         !input.hasAttribute('aria-label')) input.setAttribute('aria-label', '案由或罪名');
     anchor.setAttribute('aria-haspopup', 'dialog');
@@ -208,7 +210,7 @@
     panelSearch.value = filter;
     popup.hidden = false;
     if (catalog) hydrate(session);
-    const loading = catalog ? null : load();
+    const loading = catalog || !config.categories.length ? null : load();
     refreshExtras(session);
     render();
     place();
@@ -264,7 +266,9 @@
         const label = String(typeof item === 'string' ? item : item?.label || item?.name || item?.value || '').trim();
         if (!label) continue;
         const note = session.config.itemNote?.(item) || '';
-        if (!distinct.has(label) || note) distinct.set(label, { label, note });
+        const group = typeof item === 'object' ? String(item?.group || '') : '';
+        const aliases = typeof item === 'object' && Array.isArray(item?.aliases) ? item.aliases.join(' ') : '';
+        if (!distinct.has(label) || note) distinct.set(label, { label, note, group, aliases });
       }
       session.extras = [...distinct.values()];
       session.extrasStatus = 'ready';
@@ -419,9 +423,17 @@
       item.setAttribute('aria-pressed', String(name === category));
       return item;
     };
-    controls.replaceChildren(...categories.map(tab));
+    if (local && config.itemGroups?.length) {
+      const groupTab = (value, label) => {
+        const item = button(label, () => { current.itemCategory = value; current.limit = pageSize; render(true); });
+        item.dataset.key = 'item-group-' + value;
+        item.setAttribute('aria-pressed', String(current.itemCategory === value));
+        return item;
+      };
+      controls.replaceChildren(groupTab('', '全部'), ...config.itemGroups.map(name => groupTab(name, name)));
+    } else controls.replaceChildren(...categories.map(tab));
     const filtered = !!value.trim();
-    panelSearch.placeholder = local ? '搜索' + localName : '搜索案由、罪名或所属路径';
+    panelSearch.placeholder = config.searchPlaceholder || (local ? '搜索' + localName : '搜索案由、罪名或所属路径');
     if (!filtered && !local) {
       const order = button(mode === 'frequent' ? '常用优先' : '目录顺序', () => {
         current.mode = mode === 'frequent' ? 'directory' : 'frequent';
@@ -457,7 +469,8 @@
     const catalogResults = !local && filtered && catalog ? search(catalog, value, category).filter(allowed) : [];
     const prefixes = terms(value).map(compact).filter(Boolean);
     const items = local ? current.extras.filter(item =>
-      prefixes.every(word => compact(item.label).includes(word)) &&
+      (!current.itemCategory || item.group === current.itemCategory) &&
+      prefixes.every(word => compact(item.label + item.note + item.group + item.aliases).includes(word)) &&
       (config.itemGroup || !catalog?.byLabel.has(item.label))) : [];
     if (local) {
       if (current.extrasStatus === 'loading' || (!config.itemGroup && pending)) {
@@ -515,14 +528,14 @@
     const custom = value.trim();
     const canUseCustom = config.custom && (local || !config.items || config.itemGroup);
     const checkingLocal = local && (current.extrasStatus === 'loading' || (!config.itemGroup && pending));
-    if (canUseCustom && !checkingLocal && custom && !catalog?.byLabel.has(custom) && !items.some(item => item.label === custom)) {
-      const use = button('使用当前输入：' + custom, () => commit(custom, null, true), 'apex-cause-use');
+    if (canUseCustom && !checkingLocal && custom && (config.itemGroup || !catalog?.byLabel.has(custom)) && !current.extras.some(item => item.label === custom)) {
+      const use = button((config.customActionLabel || '使用当前输入') + '：' + custom, () => commit(custom, null, true), 'apex-cause-use');
       use.title = custom;
       use.dataset.key = 'custom';
       footer.append(use);
     }
     if (current.input.value) {
-      const clear = button('清除案由', () => commit(''));
+      const clear = button(config.clearLabel || '清除案由', () => commit(''));
       clear.dataset.key = 'clear';
       footer.append(clear);
     }

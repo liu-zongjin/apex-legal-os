@@ -642,6 +642,8 @@ async def private_basic_auth(request: Request, call_next):
         "/static/apex-cause-picker.js",
         "/static/apex-cause-picker.css",
         "/static/apex-cause-catalog.json",
+        "/static/apex-case-stage-picker.js",
+        "/static/apex-case-stage-catalog.json",
         "/static/apex-case-record-editor.js",
         "/static/apex-case-record-editor.css",
         "/static/apex-record-typography.css",
@@ -19144,7 +19146,7 @@ register_case_file_routes(
 )
 from .case_intake import register_case_intake_routes
 register_case_intake_routes(app, parse_file=_parse_case_local_file, call_ai=_case_file_call_ai,
-                            require_management=require_remote_management_enabled)
+                            require_management=require_remote_management_enabled, get_db=get_db)
 from .case_workflows import register_case_workflow_routes
 case_workflow_service = register_case_workflow_routes(
     app, get_db, FRONTEND_DIR, parse_file=_parse_case_local_file,

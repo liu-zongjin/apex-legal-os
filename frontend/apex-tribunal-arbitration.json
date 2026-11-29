@@ -1,0 +1,1678 @@
+{
+  "sources": {
+    "historical": {
+      "title": "最高人民法院公布的内地仲裁委员会名单（截至1999年）",
+      "url": "https://fgw.sh.gov.cn/cmsres/6d/6d7ba2fd18484209ad4c28041b9d01a8/62ffd9af991d321ebfbf3e334aca00e8.pdf",
+      "year": 1999
+    },
+    "hubei": {
+      "title": "湖北省司法厅仲裁委员会名单（2020年）",
+      "url": "https://sft.hubei.gov.cn/bsfw/bmcxfw/zcwyh/202007/t20200721_2686399.shtml",
+      "year": 2020
+    },
+    "xinjiang": {
+      "title": "新疆司法厅仲裁机构名册（2024年度）",
+      "url": "https://sft.xinjiang.gov.cn/xjsft/gzyw/202408/27cc6eca47f44883a858755fa7e187d0.shtml",
+      "year": 2024
+    },
+    "bingtuan": {
+      "title": "兵团司法局仲裁机构名册（2026年度）",
+      "url": "https://sfj.xjbt.gov.cn/c/2026-07-28/8495992.shtml",
+      "year": 2026
+    },
+    "legal_aid": {
+      "title": "司法部法律援助中心驻场名单（2024年）",
+      "url": "https://www.12348.gov.cn/pub/12348/tz/202406/P020240729618149008543.pdf",
+      "year": 2024
+    },
+    "spc": {
+      "title": "最高人民法院国际商事法庭第三方仲裁机构名录",
+      "url": "https://cicc.court.gov.cn/html/1/218/321/296/300/index.html",
+      "year": 2026,
+      "asOf": true
+    },
+    "xiangxi": {
+      "title": "湖南省司法厅关于准予湘西仲裁委员会登记的决定",
+      "url": "https://sft.hunan.gov.cn/xxgk_71079/xyxxgs/202506/t20250627_33723694.html",
+      "year": 2025
+    },
+    "filing": {
+      "title": "司法部中国法律服务网仲裁机构查询",
+      "url": "https://www.moj.gov.cn/pub/sfbgw/zwfw/zwfwzcfw/",
+      "year": 2026,
+      "asOf": true
+    },
+    "ningde": {
+      "title": "福建省司法厅关于宁德仲裁委员会设立登记的公告",
+      "url": "https://sft.fj.gov.cn/zwgk/gggs/202610/t20261014_7224852.htm",
+      "year": 2026
+    },
+    "zhuhai": {
+      "title": "横琴粤澳深度合作区关于横琴国际仲裁中心的介绍",
+      "url": "https://www.hengqin.gov.cn/lab/qajjq/jbqk/content/post_3537635.html",
+      "year": 2024
+    },
+    "dongguan": {
+      "title": "司法部关于东莞仲裁的报道",
+      "url": "https://www.moj.gov.cn/pub/sfbgw/fzgz/fzgzggflfwx/fzgzggflfw/202606/t20260605_536046.html",
+      "year": 2026
+    },
+    "sport": {
+      "title": "国家体育总局中国体育仲裁委员会介绍",
+      "url": "https://www.sport.gov.cn/tyzc/",
+      "year": 2026,
+      "asOf": true
+    },
+    "guangdong2014": {
+      "title": "广东省司法厅全省仲裁委员会设立登记情况通报（2014年）",
+      "url": "https://www.scia.com.cn/files/fckFile/file/circulate.pdf",
+      "year": 2014
+    },
+    "award2020": {
+      "title": "司法部全国法律援助和公共法律服务先进名单（2020年）",
+      "url": "https://www.bjhr.gov.cn/zwgk/zfxxgkjg/qzfbmdh/qsfjdh/sfzdly/202009/P020240809580750415821.pdf",
+      "year": 2020
+    },
+    "yunnan2024": {
+      "title": "临沧市惠企政策清单（2025年）",
+      "url": "https://www.ynlx.gov.cn/file/lincang/A01A03/file/20251125/1764034152373015844.pdf",
+      "year": 2025
+    },
+    "huaian": {
+      "title": "淮安市人民政府相关任免通知（2026年）",
+      "url": "https://www.huaian.gov.cn/col/4122_231438/art/17775648/1780025065051OldWPU9b.html",
+      "year": 2026
+    },
+    "baiyin": {
+      "title": "白银区司法局关于推进仲裁工作的实施意见（2023年）",
+      "url": "https://www.baiyinqu.gov.cn/XZJDBMDW/bmdw/byqsfj/fdzdgknr/ggflfw/art/2023/art_0e4b3f325fc744c5af8dfca1d992e91a.html",
+      "year": 2023
+    },
+    "ganjiang": {
+      "title": "共青城市人民政府赣江新区国际仲裁院共青城分院介绍",
+      "url": "https://www.gongqing.gov.cn/06/gjxqgjzcygqcfy/",
+      "year": 2026,
+      "asOf": true
+    },
+    "taizhou": {
+      "title": "泰州市司法局关于选聘仲裁员公告",
+      "url": "https://sfj.taizhou.gov.cn/xwzx/tzgg/art/2022/art_13b3b29ff7ad4bd8848f99f39ba20643.html",
+      "year": 2022
+    },
+    "jincheng": {
+      "title": "晋城市司法局仲裁员选聘公告",
+      "url": "https://xxgk.jcgov.gov.cn/szfgzbm/jcssfj/fdzdgknr_31212/ggflfwly/202510/t20251016_2275134.shtml",
+      "year": 2025
+    },
+    "ordos": {
+      "title": "鄂尔多斯市人民政府仲裁工作信息",
+      "url": "https://www.ordos.gov.cn/xw_127672/bmdt/202608/t20260812_3913540.html",
+      "year": 2026
+    },
+    "lishui": {
+      "title": "浙江省知识产权纠纷仲裁机构信息",
+      "url": "https://zscqyjs.zjamr.zj.gov.cn/api/othing/cms/wyzcJglist.html",
+      "year": 2021
+    },
+    "baoding": {
+      "title": "河北省司法厅行政检查公告",
+      "url": "https://sft.hebei.gov.cn/system/2023/09/27/030253744.shtml",
+      "year": 2023
+    },
+    "bozhou": {
+      "title": "河南省政府采购合同示范文本",
+      "url": "https://zhoukou.zfcg.henan.gov.cn/cmsweb81e27e/nas/webfile2024/lankao/rootfiles/2024/05/11/84c7ff238a5343b790066e621cc061ff.pdf",
+      "year": 2024
+    },
+    "yuncheng": {
+      "title": "运城市司法局仲裁与人民调解工作信息",
+      "url": "https://ycpeace.gov.cn/a/duiwu/20250410/34832.html",
+      "year": 2025
+    },
+    "yibin": {
+      "title": "四川省委统战部关于宜宾商会调解活动信息",
+      "url": "https://www.sctyzx.gov.cn/yb/202609/54322322.html",
+      "year": 2026
+    },
+    "jiaozuo": {
+      "title": "河南政府采购合同文本",
+      "url": "https://pdsbfx.zfcg.henan.gov.cn/cmsweb81e27e/nas/webfile2024/jiaozuo/rootfiles/2025/01/13/aed507130bdd4f959279fbcad1c0f15f.pdf",
+      "year": 2025
+    },
+    "changzhi": {
+      "title": "长治市人民政府公开信息",
+      "url": "https://www.changzhi.gov.cn/xxgkml/zfxxgkml/szfgzbm/ssfj/czsrmzf/LZXX/202608/t20260803_3192372.shtml",
+      "year": 2026
+    },
+    "suqian": {
+      "title": "国家税务总局江苏省税务局合同文本",
+      "url": "https://jiangsu.chinatax.gov.cn/module/download/downfile.jsp?classid=0&filename=e3c9a6581ba9488da70af6ad0977bdc8.pdf",
+      "year": 2024
+    },
+    "sanmenxia": {
+      "title": "三门峡市人民政府关于第四届委员会的通知",
+      "url": "https://www.smx.gov.cn/group1/M00/05/50/CqDIKWfGXiWATZIwAAKcnxd9u4w723.pdf",
+      "year": 2025
+    },
+    "beihai": {
+      "title": "永州市司法局仲裁交流信息",
+      "url": "https://sfj.yzcity.gov.cn/sfj/wmcj/202410/9f9c200e5bb44e9497d96d0a9c284e5e.shtml",
+      "year": 2021
+    },
+    "nanchong": {
+      "title": "南充市人民政府第四届委员会聘任通知",
+      "url": "https://www.nanchong.gov.cn/zwgk/fdzdgknr/rsrm/202604/t20260424_2328513.html",
+      "year": 2026
+    },
+    "guigang": {
+      "title": "广西政府采购合同文本",
+      "url": "https://obs.gcy.zfcg.gxzf.gov.cn/guangxi-gov-open-doc/1023FP/459900/10007360649/20263/63f476cd-1310-4dbe-90fb-f227127b7067.pdf",
+      "year": 2026
+    },
+    "quanzhou": {
+      "title": "福建惠安县司法局仲裁机构信息",
+      "url": "https://www.huian.gov.cn/zwgk/zfxxgkzl/bmzfxxgk/sfj/zfxxgkml/ggflfwpt/202509/t20250930_3215346.htm",
+      "year": 2025
+    },
+    "zhangjiajie": {
+      "title": "湖南省政府招标文件",
+      "url": "https://www.hunan.gov.cn/zqt/zcsd/202407/33418034/files/3d21ffb53dbe4c9c9d43b364f4fbe453.pdf",
+      "year": 2024
+    },
+    "neijiang": {
+      "title": "中国人民银行行政许可信息",
+      "url": "https://chengdu.pbc.gov.cn/chengdu/129320/129341/129346/5497609/3500360/2018031617113961261.pdf",
+      "year": 2018
+    },
+    "nanyang": {
+      "title": "南阳市司法局仲裁服务指南",
+      "url": "https://sfj.nanyang.gov.cn/2022/10-09/115757.html",
+      "year": 2022
+    },
+    "xinxiang": {
+      "title": "河南政府采购招标文件",
+      "url": "https://zfcg.henan.gov.cn/cmsweb81e27e/xinxiang/rootfiles/2025/08/15/7275c8618b044bb79a5c07cf1a1e6a35.pdf",
+      "year": 2025
+    },
+    "yongzhou": {
+      "title": "永州市司法局仲裁员聘任公告",
+      "url": "https://sfj.yzcity.gov.cn/sfj/0315/202606/14dffe8b5e494a618ab8553b60b46690.shtml",
+      "year": 2026
+    },
+    "guangdong2023": {
+      "title": "广东省人民政府侨务办公室粤侨百问通（2023年）",
+      "url": "https://www.qb.gd.gov.cn/attachment/0/12/12480/1142941.pdf",
+      "year": 2023
+    },
+    "xinyang": {
+      "title": "信阳市政府调整第五届仲裁委员会组成人员通知",
+      "url": "https://m.xinyang.gov.cn/2023/06-12/554285.html",
+      "year": 2023
+    },
+    "jinzhong": {
+      "title": "晋中市中级人民法院公开裁定书",
+      "url": "https://pccz.court.gov.cn/filedownloads/writ_entity/6/20241216/ff80808193b43dd70193ceccbb3c2096_1734341344060.pdf",
+      "year": 2024
+    },
+    "binzhou": {
+      "title": "山东法院刊载的滨州仲裁委员会公告",
+      "url": "https://www.sdcourt.gov.cn/nwglpt/resource/cms/article/2532842/12198931/2023081022324285020.pdf",
+      "year": 2023
+    },
+    "luohe": {
+      "title": "司法部司法行政案例库",
+      "url": "https://alk.12348.gov.cn/Detail?dbID=77&dbName=GNZC&sysID=3332",
+      "year": 2026,
+      "asOf": true
+    },
+    "puyang": {
+      "title": "河南省政府采购文件",
+      "url": "https://gongyi.zfcg.henan.gov.cn/cmsweb81e27e/nas/webfile2024/pysgyyq/rootfiles/2025/12/10/603ca1589f5940bdb8f99bb40f22abf4.pdf",
+      "year": 2025
+    },
+    "yulin": {
+      "title": "广西政府采购合同文件",
+      "url": "https://obs.gcy.zfcg.gxzf.gov.cn/guangxi-gov-open-doc/1014AN/459900/10008480386/202512/83bb3f22-517e-4cfe-8a39-11de13f6c0b6.pdf",
+      "year": 2025
+    },
+    "heze": {
+      "title": "山东法院刊载的菏泽仲裁委员会公告",
+      "url": "https://www.sdcourt.gov.cn/nwglpt/resource/cms/article/2532842/44573519/2026042714045866495.pdf",
+      "year": 2026
+    },
+    "ganzhou": {
+      "title": "赣州市市场监管局年度部门决算",
+      "url": "https://www.ganzhou.gov.cn/zfxxgk/c144433/202309/7e46d82d089342e19cc61d93f002dd00/files/f7d754fb5285499b925407c7f7efced3.pdf",
+      "year": 2023
+    },
+    "tongliao": {
+      "title": "通辽市司法局民商事仲裁信息",
+      "url": "https://sfj.tongliao.gov.cn/ztzl/msszc/",
+      "year": 2026,
+      "asOf": true
+    },
+    "bazhong": {
+      "title": "成都理工大学发布巴中市人才招聘岗位表",
+      "url": "https://cdutjy.cdut.edu.cn/data/mcit_editor/20260325/%E9%99%84%E4%BB%B62%EF%BC%9A%E5%9B%9B%E5%B7%9D%E7%9C%81%E5%B7%B4%E4%B8%AD%E5%B8%822026%E5%B9%B4%E4%B8%8A%E5%8D%8A%E5%B9%B4%E5%BC%95%E8%BF%9B%E9%AB%98%E5%B1%82%E6%AC%A1%E4%BA%BA%E6%89%8D%E5%92%8C%E6%80%A5%E9%9C%80%E7%B4%A7%E7%BC%BA%E4%B8%93%E4%B8%9A%E4%BA%BA%E6%89%8D%E4%BA%8B%E4%B8%9A%E5%8D%95%E4%BD%8D%E5%B2%97%E4%BD%8D%E4%B8%80%E8%A7%88%E8%A1%A8.pdf",
+      "year": 2026
+    },
+    "yaan": {
+      "title": "四川法治报刊载的雅安仲裁委员会公告",
+      "url": "https://dzb.scfzbs.com/shtml/scfzb/20250715/1044339.html",
+      "year": 2025
+    },
+    "suihua": {
+      "title": "黑龙江省司法厅法治政府建设工作报告",
+      "url": "https://sft.hlj.gov.cn/sft/c112690/202103/c00_30886771.shtml",
+      "year": 2021
+    },
+    "jilin2020": {
+      "title": "吉林省司法厅仲裁服务指引（2020年）",
+      "url": "https://sft.jl.gov.cn/ztzl_158972/yqfk/202002/t20200212_6836733.html",
+      "year": 2020
+    }
+  },
+  "priority": [
+    "北京仲裁委员会",
+    "中国国际经济贸易仲裁委员会",
+    "中国海事仲裁委员会",
+    "上海仲裁委员会",
+    "上海国际经济贸易仲裁委员会",
+    "广州仲裁委员会",
+    "深圳国际仲裁院",
+    "武汉仲裁委员会",
+    "南京仲裁委员会",
+    "佛山仲裁委员会"
+  ],
+  "items": [
+    {
+      "name": "北京仲裁委员会",
+      "province": "北京市",
+      "source": "legal_aid",
+      "aliases": [
+        "北京国际仲裁中心",
+        "北仲"
+      ]
+    },
+    {
+      "name": "天津仲裁委员会",
+      "province": "天津市",
+      "source": "award2020"
+    },
+    {
+      "name": "石家庄仲裁委员会",
+      "province": "河北省",
+      "source": "award2020"
+    },
+    {
+      "name": "邯郸仲裁委员会",
+      "province": "河北省",
+      "source": "award2020"
+    },
+    {
+      "name": "邢台仲裁委员会",
+      "province": "河北省",
+      "source": "historical"
+    },
+    {
+      "name": "沧州仲裁委员会",
+      "province": "河北省",
+      "source": "award2020"
+    },
+    {
+      "name": "承德仲裁委员会",
+      "province": "河北省",
+      "source": "historical"
+    },
+    {
+      "name": "张家口仲裁委员会",
+      "province": "河北省",
+      "source": "historical"
+    },
+    {
+      "name": "衡水仲裁委员会",
+      "province": "河北省",
+      "source": "historical"
+    },
+    {
+      "name": "大同仲裁委员会",
+      "province": "山西省",
+      "source": "award2020"
+    },
+    {
+      "name": "阳泉仲裁委员会",
+      "province": "山西省",
+      "source": "award2020"
+    },
+    {
+      "name": "呼和浩特仲裁委员会",
+      "province": "内蒙古自治区",
+      "source": "award2020"
+    },
+    {
+      "name": "乌海仲裁委员会",
+      "province": "内蒙古自治区",
+      "source": "award2020"
+    },
+    {
+      "name": "包头仲裁委员会",
+      "province": "内蒙古自治区",
+      "source": "award2020"
+    },
+    {
+      "name": "赤峰仲裁委员会",
+      "province": "内蒙古自治区",
+      "source": "award2020"
+    },
+    {
+      "name": "鞍山仲裁委员会",
+      "province": "辽宁省",
+      "source": "award2020"
+    },
+    {
+      "name": "抚顺仲裁委员会",
+      "province": "辽宁省",
+      "source": "award2020"
+    },
+    {
+      "name": "本溪仲裁委员会",
+      "province": "辽宁省",
+      "source": "award2020"
+    },
+    {
+      "name": "锦州仲裁委员会",
+      "province": "辽宁省",
+      "source": "historical"
+    },
+    {
+      "name": "辽阳仲裁委员会",
+      "province": "辽宁省",
+      "source": "historical"
+    },
+    {
+      "name": "朝阳仲裁委员会",
+      "province": "辽宁省",
+      "source": "historical"
+    },
+    {
+      "name": "大连仲裁委员会",
+      "province": "辽宁省",
+      "source": "legal_aid"
+    },
+    {
+      "name": "葫芦岛仲裁委员会",
+      "province": "辽宁省",
+      "source": "award2020"
+    },
+    {
+      "name": "沈阳仲裁委员会",
+      "province": "辽宁省",
+      "source": "award2020"
+    },
+    {
+      "name": "营口仲裁委员会",
+      "province": "辽宁省",
+      "source": "historical"
+    },
+    {
+      "name": "丹东仲裁委员会",
+      "province": "辽宁省",
+      "source": "award2020"
+    },
+    {
+      "name": "阜新仲裁委员会",
+      "province": "辽宁省",
+      "source": "historical"
+    },
+    {
+      "name": "铁岭仲裁委员会",
+      "province": "辽宁省",
+      "source": "historical"
+    },
+    {
+      "name": "盘锦仲裁委员会",
+      "province": "辽宁省",
+      "source": "historical"
+    },
+    {
+      "name": "长春仲裁委员会",
+      "province": "吉林省",
+      "source": "award2020"
+    },
+    {
+      "name": "白山仲裁委员会",
+      "province": "吉林省",
+      "source": "historical"
+    },
+    {
+      "name": "通化仲裁委员会",
+      "province": "吉林省",
+      "source": "historical"
+    },
+    {
+      "name": "牡丹江仲裁委员会",
+      "province": "黑龙江省",
+      "source": "historical"
+    },
+    {
+      "name": "哈尔滨仲裁委员会",
+      "province": "黑龙江省",
+      "source": "award2020"
+    },
+    {
+      "name": "七台河仲裁委员会",
+      "province": "黑龙江省",
+      "source": "historical"
+    },
+    {
+      "name": "鸡西仲裁委员会",
+      "province": "黑龙江省",
+      "source": "historical"
+    },
+    {
+      "name": "佳木斯仲裁委员会",
+      "province": "黑龙江省",
+      "source": "historical"
+    },
+    {
+      "name": "黑河仲裁委员会",
+      "province": "黑龙江省",
+      "source": "historical"
+    },
+    {
+      "name": "鹤岗仲裁委员会",
+      "province": "黑龙江省",
+      "source": "historical"
+    },
+    {
+      "name": "大庆仲裁委员会",
+      "province": "黑龙江省",
+      "source": "award2020"
+    },
+    {
+      "name": "上海仲裁委员会",
+      "province": "上海市",
+      "source": "award2020"
+    },
+    {
+      "name": "常州仲裁委员会",
+      "province": "江苏省",
+      "source": "award2020"
+    },
+    {
+      "name": "南京仲裁委员会",
+      "province": "江苏省",
+      "source": "award2020"
+    },
+    {
+      "name": "南通仲裁委员会",
+      "province": "江苏省",
+      "source": "award2020"
+    },
+    {
+      "name": "徐州仲裁委员会",
+      "province": "江苏省",
+      "source": "historical"
+    },
+    {
+      "name": "连云港仲裁委员会",
+      "province": "江苏省",
+      "source": "historical"
+    },
+    {
+      "name": "盐城仲裁委员会",
+      "province": "江苏省",
+      "source": "historical"
+    },
+    {
+      "name": "扬州仲裁委员会",
+      "province": "江苏省",
+      "source": "historical"
+    },
+    {
+      "name": "苏州仲裁委员会",
+      "province": "江苏省",
+      "source": "award2020"
+    },
+    {
+      "name": "无锡仲裁委员会",
+      "province": "江苏省",
+      "source": "award2020"
+    },
+    {
+      "name": "镇江仲裁委员会",
+      "province": "江苏省",
+      "source": "historical"
+    },
+    {
+      "name": "杭州仲裁委员会",
+      "province": "浙江省",
+      "source": "award2020"
+    },
+    {
+      "name": "金华仲裁委员会",
+      "province": "浙江省",
+      "source": "historical"
+    },
+    {
+      "name": "绍兴仲裁委员会",
+      "province": "浙江省",
+      "source": "historical"
+    },
+    {
+      "name": "温州仲裁委员会",
+      "province": "浙江省",
+      "source": "award2020"
+    },
+    {
+      "name": "宁波仲裁委员会",
+      "province": "浙江省",
+      "source": "award2020"
+    },
+    {
+      "name": "舟山仲裁委员会",
+      "province": "浙江省",
+      "source": "historical"
+    },
+    {
+      "name": "嘉兴仲裁委员会",
+      "province": "浙江省",
+      "source": "historical"
+    },
+    {
+      "name": "湖州仲裁委员会",
+      "province": "浙江省",
+      "source": "award2020"
+    },
+    {
+      "name": "台州仲裁委员会",
+      "province": "浙江省",
+      "source": "historical"
+    },
+    {
+      "name": "马鞍山仲裁委员会",
+      "province": "安徽省",
+      "source": "award2020"
+    },
+    {
+      "name": "滁州仲裁委员会",
+      "province": "安徽省",
+      "source": "historical"
+    },
+    {
+      "name": "黄山仲裁委员会",
+      "province": "安徽省",
+      "source": "historical"
+    },
+    {
+      "name": "安庆仲裁委员会",
+      "province": "安徽省",
+      "source": "historical"
+    },
+    {
+      "name": "铜陵仲裁委员会",
+      "province": "安徽省",
+      "source": "award2020"
+    },
+    {
+      "name": "芜湖仲裁委员会",
+      "province": "安徽省",
+      "source": "historical"
+    },
+    {
+      "name": "合肥仲裁委员会",
+      "province": "安徽省",
+      "source": "award2020"
+    },
+    {
+      "name": "淮南仲裁委员会",
+      "province": "安徽省",
+      "source": "historical"
+    },
+    {
+      "name": "蚌埠仲裁委员会",
+      "province": "安徽省",
+      "source": "historical"
+    },
+    {
+      "name": "淮北仲裁委员会",
+      "province": "安徽省",
+      "source": "historical"
+    },
+    {
+      "name": "阜阳仲裁委员会",
+      "province": "安徽省",
+      "source": "award2020"
+    },
+    {
+      "name": "福州仲裁委员会",
+      "province": "福建省",
+      "source": "award2020"
+    },
+    {
+      "name": "厦门仲裁委员会",
+      "province": "福建省",
+      "source": "award2020"
+    },
+    {
+      "name": "南昌仲裁委员会",
+      "province": "江西省",
+      "source": "award2020"
+    },
+    {
+      "name": "新余仲裁委员会",
+      "province": "江西省",
+      "source": "historical"
+    },
+    {
+      "name": "萍乡仲裁委员会",
+      "province": "江西省",
+      "source": "historical"
+    },
+    {
+      "name": "淄博仲裁委员会",
+      "province": "山东省",
+      "source": "award2020"
+    },
+    {
+      "name": "潍坊仲裁委员会",
+      "province": "山东省",
+      "source": "historical"
+    },
+    {
+      "name": "青岛仲裁委员会",
+      "province": "山东省",
+      "source": "award2020"
+    },
+    {
+      "name": "威海仲裁委员会",
+      "province": "山东省",
+      "source": "award2020"
+    },
+    {
+      "name": "济南仲裁委员会",
+      "province": "山东省",
+      "source": "award2020"
+    },
+    {
+      "name": "烟台仲裁委员会",
+      "province": "山东省",
+      "source": "historical"
+    },
+    {
+      "name": "东营仲裁委员会",
+      "province": "山东省",
+      "source": "historical"
+    },
+    {
+      "name": "泰安仲裁委员会",
+      "province": "山东省",
+      "source": "historical"
+    },
+    {
+      "name": "枣庄仲裁委员会",
+      "province": "山东省",
+      "source": "historical"
+    },
+    {
+      "name": "临沂仲裁委员会",
+      "province": "山东省",
+      "source": "award2020"
+    },
+    {
+      "name": "日照仲裁委员会",
+      "province": "山东省",
+      "source": "historical"
+    },
+    {
+      "name": "德州仲裁委员会",
+      "province": "山东省",
+      "source": "historical"
+    },
+    {
+      "name": "济宁仲裁委员会",
+      "province": "山东省",
+      "source": "award2020"
+    },
+    {
+      "name": "洛阳仲裁委员会",
+      "province": "河南省",
+      "source": "award2020"
+    },
+    {
+      "name": "平顶山仲裁委员会",
+      "province": "河南省",
+      "source": "historical"
+    },
+    {
+      "name": "武汉仲裁委员会",
+      "province": "湖北省",
+      "source": "hubei"
+    },
+    {
+      "name": "荆州仲裁委员会",
+      "province": "湖北省",
+      "source": "hubei"
+    },
+    {
+      "name": "宜昌仲裁委员会",
+      "province": "湖北省",
+      "source": "hubei"
+    },
+    {
+      "name": "长沙仲裁委员会",
+      "province": "湖南省",
+      "source": "historical"
+    },
+    {
+      "name": "株洲仲裁委员会",
+      "province": "湖南省",
+      "source": "historical"
+    },
+    {
+      "name": "郴州仲裁委员会",
+      "province": "湖南省",
+      "source": "award2020"
+    },
+    {
+      "name": "常德仲裁委员会",
+      "province": "湖南省",
+      "source": "award2020"
+    },
+    {
+      "name": "益阳仲裁委员会",
+      "province": "湖南省",
+      "source": "historical"
+    },
+    {
+      "name": "湘潭仲裁委员会",
+      "province": "湖南省",
+      "source": "historical"
+    },
+    {
+      "name": "衡阳仲裁委员会",
+      "province": "湖南省",
+      "source": "historical"
+    },
+    {
+      "name": "邵阳仲裁委员会",
+      "province": "湖南省",
+      "source": "award2020"
+    },
+    {
+      "name": "岳阳仲裁委员会",
+      "province": "湖南省",
+      "source": "historical"
+    },
+    {
+      "name": "广州仲裁委员会",
+      "province": "广东省",
+      "source": "legal_aid",
+      "aliases": [
+        "广仲"
+      ]
+    },
+    {
+      "name": "佛山仲裁委员会",
+      "province": "广东省",
+      "source": "guangdong2023"
+    },
+    {
+      "name": "江门仲裁委员会",
+      "province": "广东省",
+      "source": "guangdong2014"
+    },
+    {
+      "name": "汕头仲裁委员会",
+      "province": "广东省",
+      "source": "guangdong2014"
+    },
+    {
+      "name": "肇庆仲裁委员会",
+      "province": "广东省",
+      "source": "guangdong2023"
+    },
+    {
+      "name": "韶关仲裁委员会",
+      "province": "广东省",
+      "source": "guangdong2023"
+    },
+    {
+      "name": "惠州仲裁委员会",
+      "province": "广东省",
+      "source": "guangdong2023"
+    },
+    {
+      "name": "柳州仲裁委员会",
+      "province": "广西壮族自治区",
+      "source": "award2020"
+    },
+    {
+      "name": "南宁仲裁委员会",
+      "province": "广西壮族自治区",
+      "source": "award2020"
+    },
+    {
+      "name": "桂林仲裁委员会",
+      "province": "广西壮族自治区",
+      "source": "award2020"
+    },
+    {
+      "name": "钦州仲裁委员会",
+      "province": "广西壮族自治区",
+      "source": "award2020"
+    },
+    {
+      "name": "梧州仲裁委员会",
+      "province": "广西壮族自治区",
+      "source": "historical"
+    },
+    {
+      "name": "重庆仲裁委员会",
+      "province": "重庆市",
+      "source": "award2020"
+    },
+    {
+      "name": "广元仲裁委员会",
+      "province": "四川省",
+      "source": "historical"
+    },
+    {
+      "name": "遂宁仲裁委员会",
+      "province": "四川省",
+      "source": "award2020"
+    },
+    {
+      "name": "德阳仲裁委员会",
+      "province": "四川省",
+      "source": "award2020"
+    },
+    {
+      "name": "成都仲裁委员会",
+      "province": "四川省",
+      "source": "award2020"
+    },
+    {
+      "name": "泸州仲裁委员会",
+      "province": "四川省",
+      "source": "award2020"
+    },
+    {
+      "name": "攀枝花仲裁委员会",
+      "province": "四川省",
+      "source": "historical"
+    },
+    {
+      "name": "自贡仲裁委员会",
+      "province": "四川省",
+      "source": "historical"
+    },
+    {
+      "name": "乐山仲裁委员会",
+      "province": "四川省",
+      "source": "historical"
+    },
+    {
+      "name": "绵阳仲裁委员会",
+      "province": "四川省",
+      "source": "award2020"
+    },
+    {
+      "name": "六盘水仲裁委员会",
+      "province": "贵州省",
+      "source": "historical"
+    },
+    {
+      "name": "贵阳仲裁委员会",
+      "province": "贵州省",
+      "source": "award2020"
+    },
+    {
+      "name": "昆明仲裁委员会",
+      "province": "云南省",
+      "source": "award2020"
+    },
+    {
+      "name": "西安仲裁委员会",
+      "province": "陕西省",
+      "source": "award2020"
+    },
+    {
+      "name": "宝鸡仲裁委员会",
+      "province": "陕西省",
+      "source": "historical"
+    },
+    {
+      "name": "咸阳仲裁委员会",
+      "province": "陕西省",
+      "source": "award2020"
+    },
+    {
+      "name": "铜川仲裁委员会",
+      "province": "陕西省",
+      "source": "historical"
+    },
+    {
+      "name": "汉中仲裁委员会",
+      "province": "陕西省",
+      "source": "award2020"
+    },
+    {
+      "name": "天水仲裁委员会",
+      "province": "甘肃省",
+      "source": "historical"
+    },
+    {
+      "name": "兰州仲裁委员会",
+      "province": "甘肃省",
+      "source": "award2020"
+    },
+    {
+      "name": "嘉峪关仲裁委员会",
+      "province": "甘肃省",
+      "source": "historical"
+    },
+    {
+      "name": "西宁仲裁委员会",
+      "province": "青海省",
+      "source": "award2020"
+    },
+    {
+      "name": "银川仲裁委员会",
+      "province": "宁夏回族自治区",
+      "source": "award2020"
+    },
+    {
+      "name": "克拉玛依仲裁委员会",
+      "province": "新疆维吾尔自治区",
+      "source": "xinjiang"
+    },
+    {
+      "name": "中国国际经济贸易仲裁委员会",
+      "province": "北京市",
+      "source": "filing",
+      "aliases": [
+        "贸仲",
+        "CIETAC"
+      ]
+    },
+    {
+      "name": "中国海事仲裁委员会",
+      "province": "北京市",
+      "source": "filing",
+      "aliases": [
+        "海仲",
+        "CMAC"
+      ]
+    },
+    {
+      "name": "上海国际经济贸易仲裁委员会",
+      "province": "上海市",
+      "source": "spc",
+      "aliases": [
+        "上海国际仲裁中心",
+        "上国仲",
+        "SHIAC"
+      ]
+    },
+    {
+      "name": "深圳国际仲裁院",
+      "province": "广东省",
+      "source": "legal_aid",
+      "aliases": [
+        "深圳仲裁委员会",
+        "华南国际经济贸易仲裁委员会",
+        "深国仲",
+        "SCIA"
+      ]
+    },
+    {
+      "name": "海南国际仲裁院",
+      "province": "海南省",
+      "source": "spc",
+      "aliases": [
+        "海南仲裁委员会",
+        "海口仲裁委员会"
+      ]
+    },
+    {
+      "name": "襄阳仲裁委员会",
+      "province": "湖北省",
+      "source": "hubei"
+    },
+    {
+      "name": "十堰仲裁委员会",
+      "province": "湖北省",
+      "source": "hubei"
+    },
+    {
+      "name": "黄石仲裁委员会",
+      "province": "湖北省",
+      "source": "hubei"
+    },
+    {
+      "name": "黄冈仲裁委员会",
+      "province": "湖北省",
+      "source": "hubei"
+    },
+    {
+      "name": "咸宁仲裁委员会",
+      "province": "湖北省",
+      "source": "hubei"
+    },
+    {
+      "name": "荆门仲裁委员会",
+      "province": "湖北省",
+      "source": "hubei"
+    },
+    {
+      "name": "孝感仲裁委员会",
+      "province": "湖北省",
+      "source": "hubei"
+    },
+    {
+      "name": "随州仲裁委员会",
+      "province": "湖北省",
+      "source": "hubei"
+    },
+    {
+      "name": "恩施仲裁委员会",
+      "province": "湖北省",
+      "source": "hubei"
+    },
+    {
+      "name": "乌鲁木齐仲裁委员会",
+      "province": "新疆维吾尔自治区",
+      "source": "xinjiang",
+      "aliases": [
+        "乌鲁木齐国际仲裁院"
+      ]
+    },
+    {
+      "name": "吐鲁番仲裁委员会",
+      "province": "新疆维吾尔自治区",
+      "source": "xinjiang"
+    },
+    {
+      "name": "哈密仲裁委员会",
+      "province": "新疆维吾尔自治区",
+      "source": "xinjiang"
+    },
+    {
+      "name": "巴音郭楞仲裁委员会",
+      "province": "新疆维吾尔自治区",
+      "source": "xinjiang"
+    },
+    {
+      "name": "乌鲁木齐仲裁委员会昌吉分会",
+      "province": "新疆维吾尔自治区",
+      "source": "xinjiang",
+      "branch": true
+    },
+    {
+      "name": "乌鲁木齐仲裁委员会喀什分会",
+      "province": "新疆维吾尔自治区",
+      "source": "xinjiang",
+      "branch": true
+    },
+    {
+      "name": "乌鲁木齐仲裁委员会阿克苏分会",
+      "province": "新疆维吾尔自治区",
+      "source": "xinjiang",
+      "branch": true
+    },
+    {
+      "name": "乌鲁木齐仲裁委员会霍尔果斯分会",
+      "province": "新疆维吾尔自治区",
+      "source": "xinjiang",
+      "branch": true
+    },
+    {
+      "name": "克拉玛依仲裁委员会奎屯分会",
+      "province": "新疆维吾尔自治区",
+      "source": "xinjiang",
+      "branch": true
+    },
+    {
+      "name": "克拉玛依仲裁委员会伊犁分会",
+      "province": "新疆维吾尔自治区",
+      "source": "xinjiang",
+      "branch": true
+    },
+    {
+      "name": "克拉玛依仲裁委员会石河子分会",
+      "province": "新疆生产建设兵团",
+      "source": "bingtuan",
+      "branch": true
+    },
+    {
+      "name": "深圳国际仲裁院喀什分院",
+      "province": "新疆维吾尔自治区",
+      "source": "xinjiang",
+      "branch": true
+    },
+    {
+      "name": "乌鲁木齐仲裁委员会阿拉尔分会",
+      "province": "新疆生产建设兵团",
+      "source": "bingtuan",
+      "branch": true
+    },
+    {
+      "name": "乌鲁木齐仲裁委员会铁门关分会",
+      "province": "新疆生产建设兵团",
+      "source": "bingtuan",
+      "branch": true
+    },
+    {
+      "name": "东莞仲裁委员会新疆生产建设兵团第三师分会",
+      "province": "新疆生产建设兵团",
+      "source": "bingtuan",
+      "branch": true
+    },
+    {
+      "name": "广州仲裁委员会新疆生产建设兵团第四师分会",
+      "province": "新疆生产建设兵团",
+      "source": "bingtuan",
+      "branch": true
+    },
+    {
+      "name": "中卫仲裁委员会双河分会",
+      "province": "新疆生产建设兵团",
+      "source": "bingtuan",
+      "branch": true
+    },
+    {
+      "name": "克拉玛依仲裁委员会胡杨河分会",
+      "province": "新疆生产建设兵团",
+      "source": "bingtuan",
+      "branch": true
+    },
+    {
+      "name": "广州仲裁委员会新疆生产建设兵团第十二师分会",
+      "province": "新疆生产建设兵团",
+      "source": "bingtuan",
+      "branch": true
+    },
+    {
+      "name": "乌鲁木齐仲裁委员会昆玉分会",
+      "province": "新疆生产建设兵团",
+      "source": "bingtuan",
+      "branch": true
+    },
+    {
+      "name": "秦皇岛仲裁委员会",
+      "province": "河北省",
+      "source": "filing"
+    },
+    {
+      "name": "太原仲裁委员会",
+      "province": "山西省",
+      "source": "legal_aid"
+    },
+    {
+      "name": "呼伦贝尔仲裁委员会",
+      "province": "内蒙古自治区",
+      "source": "legal_aid"
+    },
+    {
+      "name": "九江仲裁委员会",
+      "province": "江西省",
+      "source": "legal_aid"
+    },
+    {
+      "name": "郑州仲裁委员会",
+      "province": "河南省",
+      "source": "legal_aid"
+    },
+    {
+      "name": "湛江仲裁委员会",
+      "province": "广东省",
+      "source": "legal_aid"
+    },
+    {
+      "name": "遵义仲裁委员会",
+      "province": "贵州省",
+      "source": "legal_aid"
+    },
+    {
+      "name": "拉萨仲裁委员会",
+      "province": "西藏自治区",
+      "source": "legal_aid"
+    },
+    {
+      "name": "中卫仲裁委员会",
+      "province": "宁夏回族自治区",
+      "source": "legal_aid"
+    },
+    {
+      "name": "湘西仲裁委员会",
+      "province": "湖南省",
+      "source": "xiangxi"
+    },
+    {
+      "name": "唐山仲裁委员会",
+      "province": "河北省",
+      "source": "filing"
+    },
+    {
+      "name": "宁德仲裁委员会",
+      "province": "福建省",
+      "source": "ningde"
+    },
+    {
+      "name": "珠海国际仲裁院",
+      "province": "广东省",
+      "source": "zhuhai",
+      "aliases": [
+        "珠海仲裁委员会",
+        "横琴国际仲裁中心"
+      ]
+    },
+    {
+      "name": "东莞仲裁委员会",
+      "province": "广东省",
+      "source": "dongguan"
+    },
+    {
+      "name": "中国体育仲裁委员会",
+      "province": "北京市",
+      "source": "sport"
+    },
+    {
+      "name": "梅州仲裁委员会",
+      "province": "广东省",
+      "source": "guangdong2023"
+    },
+    {
+      "name": "汕尾仲裁委员会",
+      "province": "广东省",
+      "source": "guangdong2023"
+    },
+    {
+      "name": "上饶仲裁委员会",
+      "province": "江西省",
+      "source": "award2020"
+    },
+    {
+      "name": "景德镇仲裁委员会",
+      "province": "江西省",
+      "source": "award2020"
+    },
+    {
+      "name": "临汾仲裁委员会",
+      "province": "山西省",
+      "source": "award2020"
+    },
+    {
+      "name": "吉林仲裁委员会",
+      "province": "吉林省",
+      "source": "award2020"
+    },
+    {
+      "name": "白城仲裁委员会",
+      "province": "吉林省",
+      "source": "award2020"
+    },
+    {
+      "name": "周口仲裁委员会",
+      "province": "河南省",
+      "source": "award2020"
+    },
+    {
+      "name": "安阳仲裁委员会",
+      "province": "河南省",
+      "source": "award2020"
+    },
+    {
+      "name": "许昌仲裁委员会",
+      "province": "河南省",
+      "source": "award2020"
+    },
+    {
+      "name": "驻马店仲裁委员会",
+      "province": "河南省",
+      "source": "award2020"
+    },
+    {
+      "name": "娄底仲裁委员会",
+      "province": "湖南省",
+      "source": "award2020"
+    },
+    {
+      "name": "怀化仲裁委员会",
+      "province": "湖南省",
+      "source": "award2020"
+    },
+    {
+      "name": "宿州仲裁委员会",
+      "province": "安徽省",
+      "source": "award2020"
+    },
+    {
+      "name": "池州仲裁委员会",
+      "province": "安徽省",
+      "source": "award2020"
+    },
+    {
+      "name": "廊坊仲裁委员会",
+      "province": "河北省",
+      "source": "award2020"
+    },
+    {
+      "name": "延安仲裁委员会",
+      "province": "陕西省",
+      "source": "award2020"
+    },
+    {
+      "name": "渭南仲裁委员会",
+      "province": "陕西省",
+      "source": "award2020"
+    },
+    {
+      "name": "昭通仲裁委员会",
+      "province": "云南省",
+      "source": "award2020"
+    },
+    {
+      "name": "曲靖仲裁委员会",
+      "province": "云南省",
+      "source": "award2020"
+    },
+    {
+      "name": "玉溪仲裁委员会",
+      "province": "云南省",
+      "source": "award2020"
+    },
+    {
+      "name": "百色仲裁委员会",
+      "province": "广西壮族自治区",
+      "source": "award2020"
+    },
+    {
+      "name": "眉山仲裁委员会",
+      "province": "四川省",
+      "source": "award2020"
+    },
+    {
+      "name": "石嘴山仲裁委员会",
+      "province": "宁夏回族自治区",
+      "source": "award2020"
+    },
+    {
+      "name": "聊城仲裁委员会",
+      "province": "山东省",
+      "source": "award2020"
+    },
+    {
+      "name": "衢州仲裁委员会",
+      "province": "浙江省",
+      "source": "award2020"
+    },
+    {
+      "name": "齐齐哈尔仲裁委员会",
+      "province": "黑龙江省",
+      "source": "award2020"
+    },
+    {
+      "name": "普洱仲裁委员会",
+      "province": "云南省",
+      "source": "yunnan2024"
+    },
+    {
+      "name": "保山仲裁委员会",
+      "province": "云南省",
+      "source": "yunnan2024"
+    },
+    {
+      "name": "临沧仲裁委员会",
+      "province": "云南省",
+      "source": "yunnan2024"
+    },
+    {
+      "name": "淮安仲裁委员会",
+      "province": "江苏省",
+      "source": "huaian"
+    },
+    {
+      "name": "白银仲裁委员会",
+      "province": "甘肃省",
+      "source": "baiyin"
+    },
+    {
+      "name": "赣江新区国际仲裁院",
+      "province": "江西省",
+      "source": "ganjiang"
+    },
+    {
+      "name": "泰州仲裁委员会",
+      "province": "江苏省",
+      "source": "taizhou"
+    },
+    {
+      "name": "晋城仲裁委员会",
+      "province": "山西省",
+      "source": "jincheng"
+    },
+    {
+      "name": "鄂尔多斯仲裁委员会",
+      "province": "内蒙古自治区",
+      "source": "ordos"
+    },
+    {
+      "name": "丽水仲裁委员会",
+      "province": "浙江省",
+      "source": "lishui"
+    },
+    {
+      "name": "保定仲裁委员会",
+      "province": "河北省",
+      "source": "baoding"
+    },
+    {
+      "name": "亳州仲裁委员会",
+      "province": "安徽省",
+      "source": "bozhou"
+    },
+    {
+      "name": "运城仲裁委员会",
+      "province": "山西省",
+      "source": "yuncheng"
+    },
+    {
+      "name": "宜宾仲裁委员会",
+      "province": "四川省",
+      "source": "yibin"
+    },
+    {
+      "name": "焦作仲裁委员会",
+      "province": "河南省",
+      "source": "jiaozuo"
+    },
+    {
+      "name": "长治仲裁委员会",
+      "province": "山西省",
+      "source": "changzhi"
+    },
+    {
+      "name": "宿迁仲裁委员会",
+      "province": "江苏省",
+      "source": "suqian"
+    },
+    {
+      "name": "三门峡仲裁委员会",
+      "province": "河南省",
+      "source": "sanmenxia"
+    },
+    {
+      "name": "北海仲裁委员会",
+      "province": "广西壮族自治区",
+      "source": "beihai",
+      "aliases": [
+        "北海国际仲裁院"
+      ]
+    },
+    {
+      "name": "南充仲裁委员会",
+      "province": "四川省",
+      "source": "nanchong"
+    },
+    {
+      "name": "贵港仲裁委员会",
+      "province": "广西壮族自治区",
+      "source": "guigang"
+    },
+    {
+      "name": "泉州仲裁委员会",
+      "province": "福建省",
+      "source": "quanzhou"
+    },
+    {
+      "name": "张家界仲裁委员会",
+      "province": "湖南省",
+      "source": "zhangjiajie"
+    },
+    {
+      "name": "内江仲裁委员会",
+      "province": "四川省",
+      "source": "neijiang"
+    },
+    {
+      "name": "南阳仲裁委员会",
+      "province": "河南省",
+      "source": "nanyang"
+    },
+    {
+      "name": "新乡仲裁委员会",
+      "province": "河南省",
+      "source": "xinxiang"
+    },
+    {
+      "name": "永州仲裁委员会",
+      "province": "湖南省",
+      "source": "yongzhou"
+    },
+    {
+      "name": "河源仲裁委员会",
+      "province": "广东省",
+      "source": "guangdong2023"
+    },
+    {
+      "name": "阳江仲裁委员会",
+      "province": "广东省",
+      "source": "guangdong2023"
+    },
+    {
+      "name": "茂名仲裁委员会",
+      "province": "广东省",
+      "source": "guangdong2023"
+    },
+    {
+      "name": "清远仲裁委员会",
+      "province": "广东省",
+      "source": "guangdong2023"
+    },
+    {
+      "name": "揭阳仲裁委员会",
+      "province": "广东省",
+      "source": "guangdong2023"
+    },
+    {
+      "name": "云浮仲裁委员会",
+      "province": "广东省",
+      "source": "guangdong2023"
+    },
+    {
+      "name": "香港国际仲裁中心",
+      "province": "香港特别行政区",
+      "source": "spc",
+      "aliases": [
+        "HKIAC"
+      ]
+    },
+    {
+      "name": "澳门世界贸易中心仲裁中心",
+      "province": "澳门特别行政区",
+      "source": "guangdong2023"
+    },
+    {
+      "name": "信阳仲裁委员会",
+      "province": "河南省",
+      "source": "xinyang"
+    },
+    {
+      "name": "晋中仲裁委员会",
+      "province": "山西省",
+      "source": "jinzhong"
+    },
+    {
+      "name": "滨州仲裁委员会",
+      "province": "山东省",
+      "source": "binzhou"
+    },
+    {
+      "name": "漯河仲裁委员会",
+      "province": "河南省",
+      "source": "luohe"
+    },
+    {
+      "name": "濮阳仲裁委员会",
+      "province": "河南省",
+      "source": "puyang"
+    },
+    {
+      "name": "玉林仲裁委员会",
+      "province": "广西壮族自治区",
+      "source": "yulin"
+    },
+    {
+      "name": "菏泽仲裁委员会",
+      "province": "山东省",
+      "source": "heze"
+    },
+    {
+      "name": "赣州仲裁委员会",
+      "province": "江西省",
+      "source": "ganzhou"
+    },
+    {
+      "name": "通辽仲裁委员会",
+      "province": "内蒙古自治区",
+      "source": "tongliao"
+    },
+    {
+      "name": "巴中仲裁委员会",
+      "province": "四川省",
+      "source": "bazhong"
+    },
+    {
+      "name": "雅安仲裁委员会",
+      "province": "四川省",
+      "source": "yaan"
+    },
+    {
+      "name": "绥化仲裁委员会",
+      "province": "黑龙江省",
+      "source": "suihua"
+    },
+    {
+      "name": "延边仲裁委员会",
+      "province": "吉林省",
+      "source": "jilin2020"
+    },
+    {
+      "name": "四平仲裁委员会",
+      "province": "吉林省",
+      "source": "jilin2020"
+    },
+    {
+      "name": "辽源仲裁委员会",
+      "province": "吉林省",
+      "source": "jilin2020"
+    },
+    {
+      "name": "松原仲裁委员会",
+      "province": "吉林省",
+      "source": "jilin2020"
+    }
+  ]
+}

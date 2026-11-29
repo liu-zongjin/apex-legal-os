@@ -39,6 +39,7 @@ from .pwa import PWA_SHELL_VERSION
 from .matter_local_links import register_routes as register_matter_local_link_routes
 from .hearing_case_numbers import sync_hearing_case_numbers
 from .native_helpers import macos_helper
+from .case_stages import stage_options
 
 
 DEFAULT_CALENDAR_NAME = "案件管理提醒"
@@ -165,11 +166,7 @@ COMMON_CIVIL_CASE_CAUSES = [
     "确认调解协议效力",
     "实现担保物权",
 ]
-CASE_STAGE_OPTIONS = [
-    "诉前联调", "诉前调解", "一审", "二审", "仲裁", "执行", "恢复执行",
-    "再审审查", "再审", "执行异议", "执行异议之诉", "财产保全",
-    "破产听证", "破产清算", "破产重整", "破产和解", "结案",
-]
+CASE_STAGE_OPTIONS = stage_options()
 PARTY_ROLE_OPTIONS = [
     "原告",
     "被告",
@@ -4493,9 +4490,9 @@ end tell
             ]
         seen = set()
         options = []
-        for value in [*existing, *managed, *CASE_STAGE_OPTIONS]:
+        for value in [*CASE_STAGE_OPTIONS, *existing, *managed]:
             text = norm(value)
-            if not text or text in seen or text in hidden or (query and not option_matches(query, text)):
+            if not text or text in seen or (text in hidden and text not in CASE_STAGE_OPTIONS) or (query and not option_matches(query, text)):
                 continue
             seen.add(text)
             options.append(text)
@@ -4898,12 +4895,13 @@ end tell
         items = []
         for raw_value in values:
             value = norm(raw_value)
-            if not value or value in seen or value in hidden:
+            fixed_stage = option_kind == "current_stage" and value in CASE_STAGE_OPTIONS
+            if not value or value in seen or (value in hidden and not fixed_stage):
                 continue
             if query and not option_matches(query, value):
                 continue
             seen.add(value)
-            items.append({"value": value, "use_count": counts.get(value, 0)})
+            items.append({"value": value, "use_count": counts.get(value, 0), "fixed": fixed_stage})
         items.sort(key=lambda item: (-int(item["use_count"]), item["value"]))
         return items
 
@@ -4924,6 +4922,8 @@ end tell
         new_value = norm(body.get("new_value"))
         if not old_value or not new_value:
             raise HTTPException(status_code=400, detail="原名称和新名称不能为空")
+        if option_kind == "current_stage" and old_value in CASE_STAGE_OPTIONS and old_value != new_value:
+            raise HTTPException(status_code=400, detail="固定阶段不能修改，可创建自定义阶段")
         if old_value == new_value:
             return {"updated": 0, "value": new_value}
         stamp = now_iso()
@@ -4974,6 +4974,8 @@ end tell
         value = norm(body.get("value"))
         if not value:
             raise HTTPException(status_code=400, detail="名称不能为空")
+        if option_kind == "current_stage" and value in CASE_STAGE_OPTIONS:
+            raise HTTPException(status_code=400, detail="固定阶段不能删除")
         stamp = now_iso()
         with get_db() as conn:
             if option_kind == "case_type":
@@ -5788,10 +5790,12 @@ end tell
     async def create_case(request: Request):
         body = await request.json()
         saved_case_numbers: List[Dict[str, Any]] = []
-        requested_stage = norm(body.get("current_stage")) or next(
-            (norm(item.get("number_type")) for item in reversed(body.get("case_numbers") or []) if norm(item.get("number_type"))),
-            "",
-        )
+        requested_stage = norm(body.get("current_stage"))
+        if not requested_stage and body.get("stage_selection_explicit") is not True:
+            requested_stage = next(
+                (norm(item.get("number_type")) for item in reversed(body.get("case_numbers") or []) if norm(item.get("number_type"))),
+                "",
+            )
         with get_db() as conn:
             existing_case = db_get_case(conn, norm(body.get("title")))
             if existing_case and body.get("require_new_case"):

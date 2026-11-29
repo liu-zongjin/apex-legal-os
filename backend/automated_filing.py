@@ -29,6 +29,7 @@ from .court_online_service import (
     _active_account_id, automated_filing_api_call, automated_filing_upload_file, filing_account_scope,
 )
 from .court_filing_ocr import _proven_organisation_ocr_variant
+from .cause_catalog import _cause_from_document_roles
 
 
 logger = logging.getLogger(__name__)
@@ -187,35 +188,6 @@ def _role_label(role: str, terms: dict[str, str]) -> str:
     return mapping.get(role, role)
 
 
-def _cause_from_document_roles(complaint_text: str) -> tuple[str, str]:
-    """Resolve only an unambiguous cause subtype stated by party capacities.
-
-    A pleading will often use the court's *party capacities* instead of
-    printing an exact cause name.  This is especially important where the
-    court presents sibling causes with nearly identical words.  The rule below
-    does not inspect names, courts, or file paths: it uses the litigation
-    relationship printed in the pleading and applies only where that
-    relationship determines a court taxonomy label without legal guesswork.
-    Other causes stay open for AI extraction and lawyer confirmation.
-    """
-    text = str(complaint_text or "")
-    if "执行异议" not in text:
-        return "", ""
-    roles: dict[str, list[str]] = {"原告": [], "被告": []}
-    for role, capacity in re.findall(r"(?m)^\s*(原告|被告)\s*(?:[（(]([^）)]{1,32})[）)])?\s*[：:]", text):
-        if capacity:
-            roles[role].append(re.sub(r"\s+", "", capacity))
-    plaintiffs = " ".join(roles["原告"])
-    defendants = " ".join(roles["被告"])
-    applicant = any(term in plaintiffs for term in ("申请执行人", "执行申请人", "保全申请人"))
-    outsider = "案外人" in defendants
-    if applicant and outsider:
-        return "申请执行人执行异议之诉", "起诉状载明原告为申请人、被告为案外人，并围绕排除执行/继续保全提出请求"
-    outsider = "案外人" in plaintiffs
-    applicant = any(term in defendants for term in ("申请执行人", "执行申请人", "保全申请人"))
-    if outsider and applicant:
-        return "案外人执行异议之诉", "起诉状载明原告为案外人、被告为申请人"
-    return "", ""
 
 
 CAUSE_DICT_TABLE = "automated_filing_cause_dict"

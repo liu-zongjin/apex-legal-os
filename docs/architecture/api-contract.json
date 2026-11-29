@@ -1058,6 +1058,16 @@
     },
     {
       "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/folder-binding/recover",
+      "source": "backend/case_automation.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/folder-binding/recovery-notice",
+      "source": "backend/case_automation.py"
+    },
+    {
+      "method": "POST",
       "path": "/api/case-manager/cases/{case_id}/folder-binding/select",
       "source": "backend/case_automation.py"
     },

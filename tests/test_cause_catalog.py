@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import unittest
 
-from backend.cause_catalog import document_cause_label
+from backend.cause_catalog import document_cause_label, material_cause_label
 from scripts.build_cause_catalog import civil_parts, parse, validate
 
 
@@ -53,3 +53,12 @@ class CauseCatalogTests(unittest.TestCase):
             self.assertEqual(document_cause_label(name, FRONTEND), name)
         self.assertEqual(document_cause_label("  自定义民事事由  ", FRONTEND), "自定义民事事由纠纷")
         self.assertEqual(document_cause_label("", FRONTEND), "")
+
+    def test_material_cause_keeps_catalog_parentheses_but_drops_explanatory_notes(self):
+        official = '企业名称（商号）合同纠纷'
+        self.assertEqual(material_cause_label(official, FRONTEND), official)
+        self.assertEqual(material_cause_label(official + '（根据合同）', FRONTEND), official)
+        self.assertEqual(material_cause_label('买卖合同纠纷（合同付款）', FRONTEND), '买卖合同纠纷')
+        self.assertEqual(material_cause_label('不在目录的类型（备注）', FRONTEND), '')
+        complaint = '原告（保全申请人）：甲\n被告（案外人）：乙\n执行异议之诉。'
+        self.assertEqual(material_cause_label('执行异议之诉', FRONTEND, complaint=complaint), '执行异议之诉')

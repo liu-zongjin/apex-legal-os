@@ -1,9 +1,31 @@
 # APEX System Map
 
+## Court and arbitration selector (2026-11-29)
+
+The shared selector reads the existing court-directory hierarchy and a source-dated
+static arbitration catalog, with prior local choices and explicitly added names.
+The catalog is a partial compilation; historical entries are marked for checking.
+Case intake, ordinary and series cases, contract and document tools reuse the same
+selector. Automated filing limits it to courts and still resolves official codes
+separately. Forms retain their existing text and save contracts. The shell caches
+the selector and arbitration catalog, not user-specific court-directory responses.
+
 Source update checks distinguish Git availability, checkout validity and GitHub
 revision lookup. The macOS source menu and Windows source workspace expose a
 copyable deployment prompt even on failure. Windows automatic checks continue
 to update the toolbar without opening a dialog.
+
+## Case folder rename recovery (2026-11-29)
+
+The shared case-folder binding checks a missing directory against bounded direct
+siblings in its original parent. A complete scan with one matching device and
+directory identifier repairs the binding and its owned archive paths atomically;
+on macOS a creation time later than the original binding blocks inode reuse.
+Name similarity is only a suggestion, with explicit confirmation and fresh
+identity/binding checks. Replaced paths, unavailable parents, symlinks and
+truncated scans do not auto-bind. A persistent single-use notice survives
+background verification until the case panel displays it. Ordinary and series
+child panels share the behavior, and relative file indexes remain intact.
 
 ## Windows source browser launcher (2026-11-27)
 
@@ -495,7 +517,7 @@ pages and images use a capable model. Visual batches do not repeat native text.
 The intake model can be configured independently in AI API management; when unset
 it follows the AI Enhance default. OCR fallback requires separate consent. Text quotations are checked against the
 extracted text; visual/OCR evidence is labeled for verification against the original.
-Suggested fields and parties can be edited directly before user confirmation; original evidence remains visible and changing a party name clears the prior company lookup. Multiple recognized case numbers are confirmed one per row and written to separate rows of the case-number card instead of one combined text field. Selected
+Suggested fields and parties can be edited directly before user confirmation; original evidence remains visible and changing a party name clears the prior company lookup. Recognition reuses the article summary glow in a bounded wait panel and pauses it when the case page is inactive. The review groups parties, case numbers and other fields with explicit selection states and keyboard focus retained after a choice. Multiple recognized case numbers are confirmed one per row and written to separate rows of the case-number card instead of one combined text field. Intake matches case causes to the shared catalog and removes explanatory notes without stripping official parentheses; a specific execution-objection subtype requires supporting party capacities and corresponding relief. Court and arbitration names must be supported by the selected material, and abbreviations expand only to a unique evidenced directory name. Unmatched suggestions remain for manual review. The grouped fixed stage catalog and explicit custom stages reuse the shared cause picker; fixed options cannot be renamed or deleted. New case creation can explicitly leave the current stage blank rather than inheriting an older case-number type; legacy API clients keep their existing fallback. Selected
 parties use the existing client/opponent archive APIs and the folder is bound only
 after case creation. A duplicate case title is rejected for this flow. Sessions
 are in-memory and expire; no schema migration or temporary case is created.

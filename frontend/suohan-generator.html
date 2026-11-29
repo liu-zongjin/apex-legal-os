@@ -900,7 +900,10 @@
 <script src="/static/apex-appearance.js?v=2026102003" defer></script>
 
   <link rel="stylesheet" href="/static/apex-cause-picker.css?v=2">
-  <script src="/static/apex-cause-picker.js?v=3"></script>
+  <script src="/static/apex-cause-picker.js?v=4"></script>
+  <link rel="stylesheet" href="/static/apex-tribunal-picker.css?v=1">
+  <script src="/static/apex-tribunal-picker.js?v=1"></script>
+  <script src="/static/apex-case-stage-picker.js?v=2"></script>
 </head>
 <body>
   <div class="page-wrapper">
@@ -917,11 +920,11 @@
           <!-- 法院名称 -->
           <div class="form-section full-width">
             <label class="form-label">
-              法院名称<span class="required">*</span>
+              法院 / 仲裁机构<span class="required">*</span>
               <button class="manage-btn" onclick="openManageModal('court')">管理</button>
             </label>
             <div class="input-wrapper">
-              <input type="text" id="courtInput" class="form-input" placeholder="输入法院名称">
+              <input type="text" id="courtInput" data-apex-tribunal class="form-input" placeholder="输入或选择法院 / 仲裁机构" autocomplete="off">
               <div id="courtSuggestions" class="suggestions-dropdown"></div>
             </div>
             <div id="courtTags" class="selected-tags"></div>
@@ -995,8 +998,7 @@
               <button class="manage-btn" onclick="openManageModal('stage')">管理</button>
             </label>
             <div class="input-wrapper">
-              <input type="text" id="stageInput" class="form-input" placeholder="输入代理阶段">
-              <div id="stageSuggestions" class="suggestions-dropdown"></div>
+              <button type="button" id="stageInput" class="form-input" aria-label="选择代理阶段" aria-haspopup="dialog" aria-expanded="false" style="display:flex;align-items:center;justify-content:space-between;text-align:left;cursor:pointer"><span>选择或创建代理阶段</span><span aria-hidden="true">⌄</span></button>
             </div>
             <div id="stageTags" class="selected-tags"></div>
           </div>
@@ -2296,7 +2298,6 @@
       await applyCurrentCaseContext();
       initDateDisplay();
       
-      setupSuggestions('courtInput', 'courtSuggestions', 'court', false, 1);
       setupSuggestions('clientInput', 'clientSuggestions', 'client', true, 0);
       setupSuggestions('lawyerInput', 'lawyerSuggestions', 'lawyer', true, 0);
       setupSuggestions('partyInput', 'partySuggestions', 'party', true, 0);
@@ -2304,7 +2305,23 @@
         items: () => data.caseType,
         onCustom: name => addNewItem('caseType', name)
       });
-      setupSuggestions('stageInput', 'stageSuggestions', 'stage', true, 0);
+      document.getElementById('stageInput').addEventListener('click', async function() {
+        try {
+          await ApexCaseStagePicker.open(this, {
+            customValues: [...(data.stage || []).map(item => item.name || item), ...currentSelections.stages],
+            onChange(value) {
+              if (value) selectItem('stage', value, true, 0);
+              else { currentSelections.stages = []; updateTagsDisplay('stages'); updatePreview(); }
+            },
+            onCustom(value) {
+              ApexCaseStagePicker.saveCustom(value).then(() => {
+                if (!(data.stage || []).some(item => (item.name || item) === value)) data.stage.push({name:value});
+              }).catch(error => showToast(error.message, 'error'));
+            }
+          });
+        } catch (_) { showToast('阶段目录暂不可用，请稍后重试', 'error'); }
+      });
+      document.getElementById('stageInput').dataset.stagePickerReady = '1';
 
       initPreviewEditable();
       bindFormPreviewUpdates();

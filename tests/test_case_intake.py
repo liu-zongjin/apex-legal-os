@@ -49,7 +49,7 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(response.json()['parties'][0]['name'], '甲公司')
 
     def test_multiple_recognized_case_numbers_are_returned_as_separate_entries(self):
-        quote = '甲公司与乙公司签署合同。（2026）穗仲案字第7213号、（2026）粤0104民初14215号、（2026）粤0106民初28118号'
+        quote = '甲公司与乙公司签署合同。广州仲裁委员会、广州市越秀区人民法院处理：（2026）穗仲案字第7213号、（2026）粤0104民初14215号、（2026）粤0106民初28118号'
         (self.root / 'contract.txt').write_text(quote, encoding='utf-8')
         async def model(_model, _messages):
             return json.dumps({'parties': [], 'case_numbers': [
@@ -68,6 +68,53 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual([x['court'] for x in numbers], ['广州仲裁委员会', '广州市越秀区人民法院', ''])
         self.assertEqual([x['number_type'] for x in numbers], ['仲裁', '一审', ''])
         self.assertEqual(response.json()['questions'], [])
+
+    def test_cause_stage_and_institution_use_material_and_catalog(self):
+        content = ('原告（保全申请人）：甲公司\n被告（案外人）：乙公司\n'
+                   '现依法提起执行异议之诉，请求准许继续保全查封。荔湾区法院作出（2026）粤0103执异79号裁定。\n'
+                   '此致广州市荔湾区人民法院')
+        (self.root / 'contract.txt').write_text(content, encoding='utf-8')
+        async def model(name, messages):
+            return json.dumps({'parties': [], 'case_numbers': [
+                {'case_no':'（2026）粤0103执异79号','court':'荔湾区法院','number_type':'执行异议（历史案件）',
+                 'file':'contract.txt','source':'荔湾区法院作出（2026）粤0103执异79号裁定'}],
+                'questions': [
+                    {'field':'case_type','value':'执行异议之诉（要求继续保全）','file':'contract.txt','source':'现依法提起执行异议之诉'},
+                    {'field':'current_stage','value':'一审起诉（民事起诉状）','file':'contract.txt','source':'现依法提起执行异议之诉'}]}, ensure_ascii=False), '', name
+        app = FastAPI()
+        case_intake.register_case_intake_routes(app, parse_file=lambda path, consent:{'content':path.read_text()},
+                                                call_ai=model, require_management=lambda _:None)
+        response = TestClient(app).post('/api/case-manager/intake/recognize', json={'session':self.token,'paths':['contract.txt']})
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result['case_numbers'][0]['court'], '广州市荔湾区人民法院')
+        self.assertEqual(result['case_numbers'][0]['number_type'], '执行异议')
+        self.assertEqual({q['field']:q['value'] for q in result['questions']},
+                         {'case_type':'申请执行人执行异议之诉','current_stage':'一审'})
+
+    def test_ambiguous_or_unverified_values_remain_for_manual_review(self):
+        self.assertEqual(case_intake._full_institution('朝阳区法院',
+            '北京市朝阳区人民法院和长春市朝阳区人民法院',
+            {'北京市朝阳区人民法院','长春市朝阳区人民法院'}), '')
+        self.assertEqual(case_intake._full_institution('荔湾区法院', '荔湾区法院', {'广州市荔湾区人民法院'}), '')
+        self.assertEqual(case_intake._full_institution('荔湾区法院', '荔湾区法院，广州市荔湾区人民法院',
+            {'荔湾区法院','广州市荔湾区人民法院'}), '广州市荔湾区人民法院')
+        self.assertEqual(case_intake._full_institution('荔湾区人民法院', '荔湾区人民法院', {'荔湾区人民法院'}), '')
+        content = '甲公司与乙公司签署合同。某法院处理（2026）某1号。'
+        (self.root / 'contract.txt').write_text(content, encoding='utf-8')
+        async def model(name, messages):
+            return json.dumps({'parties': [], 'case_numbers': [
+                {'case_no':'（2026）某1号','court':'某法院','number_type':'不明程序','file':'contract.txt','source':'某法院处理（2026）某1号'}],
+                'questions':[{'field':'case_type','value':'未知案件类型（说明）','file':'contract.txt','source':'甲公司与乙公司签署合同'}]}, ensure_ascii=False), '', name
+        app = FastAPI()
+        case_intake.register_case_intake_routes(app, parse_file=lambda path, consent:{'content':path.read_text()},
+                                                call_ai=model, require_management=lambda _:None)
+        result = TestClient(app).post('/api/case-manager/intake/recognize', json={'session':self.token,'paths':['contract.txt']}).json()
+        self.assertEqual(result['case_numbers'][0]['court'], '')
+        self.assertEqual(result['case_numbers'][0]['court_hint'], '某法院')
+        self.assertEqual(result['case_numbers'][0]['number_type'], '')
+        self.assertEqual(result['questions'][0]['value'], '')
+        self.assertEqual(result['questions'][0]['unmatched_value'], '未知案件类型（说明）')
 
     def test_legacy_combined_case_number_value_is_split_into_separate_entries(self):
         (self.root / 'contract.txt').write_text('甲公司与乙公司签署合同。（2026）穗仲案字第7213号、（2026）粤0104民初14215号。', encoding='utf-8')

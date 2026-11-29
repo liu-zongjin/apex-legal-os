@@ -796,7 +796,10 @@
 <script src="/static/apex-appearance.js?v=2026102003" defer></script>
 
   <link rel="stylesheet" href="/static/apex-cause-picker.css?v=2">
-  <script src="/static/apex-cause-picker.js?v=3"></script>
+  <script src="/static/apex-cause-picker.js?v=4"></script>
+  <link rel="stylesheet" href="/static/apex-tribunal-picker.css?v=1">
+  <script src="/static/apex-tribunal-picker.js?v=1"></script>
+  <script src="/static/apex-case-stage-picker.js?v=2"></script>
 </head>
 <body>
   <div class="page-wrapper">
@@ -886,9 +889,9 @@
           <div class="form-grid">
             <!-- 受理法院 -->
             <div class="form-section">
-              <label class="form-label">受理法院 <span class="required">*</span></label>
+              <label class="form-label">法院 / 仲裁机构 <span class="required">*</span></label>
               <div class="input-wrapper">
-                <input type="text" class="form-input" id="courtInput" placeholder="输入或选择受理法院，例如：广州市中级人民法院" autocomplete="off">
+                <input type="text" class="form-input" id="courtInput" data-apex-tribunal placeholder="输入或选择法院 / 仲裁机构" autocomplete="off">
                 <div class="suggestions-dropdown" id="courtSuggestions"></div>
               </div>
             </div>
@@ -910,8 +913,7 @@
             <div class="form-section">
               <label class="form-label">代理阶段 <span class="required">*</span></label>
               <div class="input-wrapper">
-                <input type="text" class="form-input" id="stageInput" placeholder="输入或选择代理阶段（仅可选一项），例如：一审" autocomplete="off">
-                <div class="suggestions-dropdown" id="stageSuggestions"></div>
+                <button type="button" class="form-input" id="stageInput" aria-label="选择代理阶段" aria-haspopup="dialog" aria-expanded="false" style="display:flex;align-items:center;justify-content:space-between;text-align:left;cursor:pointer"><span>选择或创建代理阶段（单选）</span><span aria-hidden="true">⌄</span></button>
               </div>
               <div class="selected-tags" id="selectedStages"></div>
             </div>
@@ -1583,7 +1585,7 @@
       if (key === 'stages' && !selectedStages.includes(name)) selectedStages = [name];
       if (key === 'courts') document.getElementById('courtInput').value = name;
       const suggestionsId = { parties: 'partySuggestions', stages: 'stageSuggestions', courts: 'courtSuggestions' }[key];
-      if (suggestionsId) document.getElementById(suggestionsId).classList.remove('active');
+      if (suggestionsId) document.getElementById(suggestionsId)?.classList.remove('active');
       renderSelectedTags();
       if (key === 'stages') onStageChange();
       updatePreview();
@@ -2443,11 +2445,27 @@
     }
 
     setupTagInput('partyInput', 'partySuggestions', 'parties');
-    setupTagInput('stageInput', 'stageSuggestions', 'stages');
+    document.getElementById('stageInput').addEventListener('click', async function() {
+      try {
+        await ApexCaseStagePicker.open(this, {
+          value: selectedStages[0] || '',
+          customValues: [...(optionsData.stages || []).map(item => item.name || item), ...selectedStages],
+          onChange(value) {
+            selectedStages = value ? [value] : [];
+            renderSelectedTags();
+            onStageChange();
+            updatePreview();
+          },
+          onCustom(value) {
+            ApexCaseStagePicker.saveCustom(value).catch(error => alert(error.message));
+          }
+        });
+      } catch (_) { alert('阶段目录暂不可用，请稍后重试'); }
+    });
+    document.getElementById('stageInput').dataset.stagePickerReady = '1';
     ApexCausePicker.attach(document.getElementById('caseTypeInput'), {
       items: () => optionsData.caseTypes, onReady: updatePreview
     });
-    setupPickInput('courtInput', 'courtSuggestions', 'courts');
     // 手动输入其他案号时，同步刷新待选列表的选中状态。
     document.getElementById('caseNumber').addEventListener('input', () => renderCaseNumberCandidates());
   </script>

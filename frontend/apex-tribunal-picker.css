@@ -1,0 +1,6 @@
+.apex-tribunal-picker .apex-tribunal-tree-row { display: grid; grid-template-columns: var(--cause-gutter) minmax(0, 1fr); align-items: start; }
+.apex-tribunal-picker .apex-tribunal-spacer { width: var(--cause-gutter); }
+.apex-tribunal-picker .apex-tribunal-tree-row .apex-cause-option { grid-column: 2; }
+.apex-tribunal-picker .apex-tribunal-remove { flex: none; color: var(--apex-text-secondary); }
+.apex-tribunal-picker .apex-cause-footer { max-height: 110px; overflow: auto; }
+.apex-tribunal-picker .apex-tribunal-source { align-self: center; padding: var(--apex-space-2); color: var(--apex-text-secondary); font-size: 11px; text-decoration: underline; }

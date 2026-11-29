@@ -9,6 +9,7 @@ async function check(engine) {
   const browser = await engine.launch(chrome && engine === chromium ? { executablePath: chrome } : {});
   try {
     const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 1280, height: 860 } });
+    await page.addInitScript(() => localStorage.setItem('stella.welcome.dismissed.v1', '1'));
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -60,6 +61,7 @@ async function check(engine) {
 
     for (const route of ['power-attorney-generator', 'suohan-generator', 'document-bundle-generator']) {
       await page.goto(origin + '/' + route);
+      if (route === 'suohan-generator') await page.locator('#stageInput[data-stage-picker-ready="1"]').waitFor();
       await open(input);
       await popup.getByRole('button', { name: '刑事罪名', exact: true }).click();
       await search.fill('盗窃罪');
@@ -69,6 +71,7 @@ async function check(engine) {
       assert.equal(await page.evaluate(() => ApexCausePicker.documentLabel('盗窃罪')), '盗窃罪');
     }
     await page.goto(origin + '/suohan-generator');
+    await page.locator('#stageInput[data-stage-picker-ready="1"]').waitFor();
     await open(input);
     const custom = '本地测试自定义案由（' + engine.name() + ' ' + Date.now() + '）';
     const localTab = popup.getByRole('button', { name: '本地备选', exact: true });
@@ -83,6 +86,7 @@ async function check(engine) {
     assert.ok((await customOptions.json()).caseType.some(item => item.name === custom));
 
     await page.reload();
+    await page.locator('#stageInput[data-stage-picker-ready="1"]').waitFor();
     await open(input);
     await search.fill(custom);
     for (const name of ['全部', '民事', '行政', '刑事罪名']) {
@@ -107,6 +111,40 @@ async function check(engine) {
     await pick('建设工程规划许可').click();
     assert.equal(await input.inputValue(), '建设工程规划许可');
     assert.equal(await page.evaluate(() => ApexCausePicker.documentLabel('建设工程规划许可')), '建设工程规划许可');
+
+    // The same stage catalog is shared by document tools; 所函 keeps multiple stages.
+    await page.goto(origin + '/suohan-generator');
+    await page.locator('#stageInput[data-stage-picker-ready="1"]').waitFor();
+    const stageInput = page.locator('#stageInput');
+    const selectStage = async label => {
+      await open(stageInput);
+      await search.fill(label);
+      await popup.locator('.apex-cause-option').filter({hasText: label}).first().click();
+    };
+    await selectStage('执行异议之诉');
+    await selectStage('申请仲裁');
+    assert.deepEqual(await page.evaluate(() => collectSuohanRequestData().stages), ['执行异议之诉', '申请仲裁']);
+    assert.match(await page.locator('#previewDocument').innerText(), /执行异议之诉、申请仲裁/);
+    const customStage = '文书自定义阶段' + engine.name() + Date.now();
+    await open(stageInput);
+    await search.fill(customStage);
+    const stageSaved = page.waitForResponse(response =>
+      response.url().endsWith('/api/suohan/options') && response.request().method() === 'POST');
+    await popup.getByRole('button', {name: '创建自定义阶段：' + customStage}).click();
+    assert.ok((await stageSaved).ok());
+    assert.deepEqual(await page.evaluate(() => collectSuohanRequestData().stages), ['执行异议之诉', '申请仲裁', customStage]);
+
+    // 文书合集 replaces the previous stage and immediately refreshes its preview.
+    await page.goto(origin + '/document-bundle-generator');
+    await page.locator('#stageInput[data-stage-picker-ready="1"]').waitFor();
+    await selectStage(customStage);
+    assert.deepEqual(await page.evaluate(() => collectRequestData().stages), [customStage]);
+    await selectStage('执行异议之诉');
+    assert.deepEqual(await page.evaluate(() => collectRequestData().stages), ['执行异议之诉']);
+    assert.match(await page.locator('#previewSuohan').innerText(), /执行异议之诉/);
+    await open(stageInput);
+    await popup.getByRole('button', {name:'清除阶段',exact:true}).click();
+    assert.deepEqual(await page.evaluate(() => collectRequestData().stages), []);
 
     // Verify the real case panel saves the selected text to the isolated database.
     const fixtureTitle = '案由回归测试（' + engine.name() + '）';
@@ -147,10 +185,51 @@ async function check(engine) {
       await editCaseSection('basic');
     }, id);
     assert.equal(await caseInput.inputValue(), '商品房销售合同纠纷');
+    const sharedStage = cases.locator('[name="current_stage"]');
+    await sharedStage.click();
+    await linkedPopup.getByRole('searchbox').fill(customStage);
+    await linkedPopup.getByRole('button', {name: new RegExp('^' + customStage)}).first().click();
+    assert.equal(await sharedStage.evaluate(el => el.value), customStage);
+    await frame.evaluate(() => saveCaseSection('basic'));
+    await frame.evaluate(async id => { await openDetail('cases', id); await editCaseSection('numbers'); }, id);
+    await cases.locator('[name="number_type"]').first().click();
+    await linkedPopup.getByRole('searchbox').fill('申请执行');
+    await linkedPopup.getByRole('button', {name:/^申请执行/}).first().click();
+    assert.equal(await cases.locator('[name="number_type"]').first().evaluate(el => el.value), '申请执行');
+    await cases.locator('[name="case_no"]').first().fill('（2026）粤0103执1号');
+    await frame.evaluate(() => saveCaseSection('numbers'));
+    await frame.evaluate(async id => { await openDetail('cases', id); await editCaseSection('numbers'); }, id);
+    assert.equal(await cases.locator('[name="number_type"]').first().evaluate(el => el.value), '申请执行');
+    await frame.evaluate(() => closeEditor());
+    await frame.evaluate(async id => { await openContractWorkspace(id); }, id);
+    await cases.locator('#contractStage').click();
+    await linkedPopup.getByRole('searchbox').fill('执行异议之诉');
+    await linkedPopup.getByRole('button', {name:/^执行异议之诉/}).first().click();
+    assert.equal(await cases.locator('#contractStage').evaluate(el => el.value), '执行异议之诉');
+    await cases.locator('#contractBackgroundStage').click();
+    await linkedPopup.waitFor({state:'visible'});
+    await linkedPopup.getByRole('searchbox').fill('申请仲裁');
+    await linkedPopup.getByRole('button', {name:/^申请仲裁/}).first().click();
+    assert.equal(await cases.locator('#contractBackgroundStage').evaluate(el => el.value), '申请仲裁');
+    await cases.locator('input[name="contractFeePlan"][value="staged_fixed"]').check();
+    await cases.getByRole('button', {name:'＋ 添加收费阶段'}).click();
+    await linkedPopup.waitFor({state:'visible'});
+    await linkedPopup.getByRole('searchbox').fill('申请确认仲裁协议无效');
+    await linkedPopup.getByRole('button', {name:/^申请确认仲裁协议无效/}).first().click();
+    const feeStage = '申请确认仲裁协议无效';
+    await cases.locator(`[data-stage-fee-amount][data-stage="${feeStage}"]`).fill('1200');
+    assert.ok((await frame.evaluate(() => contractFeeConfigPayload().stage_fees)).some(item => item.stage === feeStage && item.amount === '1200'));
+    await frame.evaluate(() => renderContractFeeFields());
+    assert.equal(await cases.locator(`[data-stage-fee-amount][data-stage="${feeStage}"]`).inputValue(), '1200');
+    assert.equal(await cases.locator(`[data-stage-fee-check][data-stage="${feeStage}"]`).isChecked(), true);
     await frame.evaluate(() => { closeEditor(); openNewSeries(); });
     await cases.locator('#seriesFormCaseType').click();
     await linkedPopup.getByRole('searchbox').fill('买卖合同纠纷');
     await linkedPopup.getByRole('button', { name: /^买卖合同纠纷/ }).first().click();
+    await cases.locator('#seriesFormStage').click();
+    await linkedPopup.getByRole('searchbox').fill('仲裁');
+    await linkedPopup.locator('.apex-cause-option').filter({hasText:/^仲裁/}).first().click();
+    assert.equal(await cases.locator('#seriesFormStage').evaluate(el => el.value), '仲裁');
     await cases.locator('#seriesFormTitle').fill('案由系列回归 ' + engine.name() + ' ' + Date.now());
     await frame.evaluate(() => createSeriesFromForm());
     assert.equal(await frame.evaluate(() => state.seriesWorkspace.case_type), '买卖合同纠纷');
@@ -163,6 +242,12 @@ async function check(engine) {
     await linkedPopup.getByRole('button', { name: /^商品房销售合同纠纷/ }).first().click();
     await frame.evaluate(() => saveSeriesPublicField('case_type'));
     assert.equal(await frame.evaluate(() => state.seriesWorkspace.case_type), '商品房销售合同纠纷');
+    await frame.evaluate(() => openSeriesPublicFieldEditor('current_stage'));
+    await cases.locator('#seriesPublicInlineValue').click();
+    await linkedPopup.getByRole('searchbox').fill('申请检察监督');
+    await linkedPopup.getByRole('button', {name:/^申请检察监督/}).first().click();
+    await frame.evaluate(() => saveSeriesPublicField('current_stage'));
+    assert.equal(await frame.evaluate(() => state.seriesWorkspace.current_stage), '申请检察监督');
 
     await frame.evaluate(async () => {
       await switchSeriesWorkspaceTab('children');
@@ -173,15 +258,60 @@ async function check(engine) {
     await childCause.click();
     await linkedPopup.getByRole('searchbox').fill('使用权 出让');
     await linkedPopup.getByRole('button', { name: /建设用地使用权出让合同纠纷/ }).first().click();
+    const childStage = '自定义子案阶段' + engine.name() + Date.now();
+    await cases.locator('#childFormStage').click();
+    await linkedPopup.getByRole('searchbox').fill(childStage);
+    const childStageSaved = page.waitForResponse(response =>
+      response.url().endsWith('/api/suohan/options') && response.request().method() === 'POST');
+    await linkedPopup.getByRole('button', { name: '创建自定义阶段：' + childStage }).click();
+    assert.ok((await childStageSaved).ok());
+    const stageOptions = await page.request.get(origin + '/api/suohan/options?type=stage');
+    assert.ok((await stageOptions.json()).stage.some(item => item.name === childStage));
+    await cases.locator('[data-series-lookup="number_types"]').first().click();
+    await linkedPopup.waitFor({state:'visible'});
+    await linkedPopup.getByRole('searchbox').fill('财产保全');
+    await linkedPopup.getByRole('button', {name:/^财产保全/}).first().click();
+    await cases.locator('[data-number-case-no]').first().fill('（2026）粤0103财保1号');
     await cases.locator('#childFormName').fill('示例子案');
     await frame.evaluate(() => saveSeriesChild(0));
     const child = await frame.evaluate(() => state.seriesWorkspace.children[0]);
     assert.equal(child.case_type, '建设用地使用权出让合同纠纷');
+    assert.equal(child.current_stage, childStage);
+    await frame.evaluate(async id => openSeriesChildEditor(id), child.id);
+    assert.equal(await cases.locator('[data-series-lookup="number_types"]').first().evaluate(el => el.value), '财产保全');
+    await frame.evaluate(() => closeSeriesSide());
     await frame.evaluate(() => toggleSeriesTableEditMode());
     await cases.locator('td[data-series-column-key="case_type"]').getByRole('button', { name: '选择案由' }).click();
     await linkedPopup.getByRole('searchbox').fill('民间借贷');
     await linkedPopup.getByRole('button', { name: /^民间借贷纠纷/ }).first().click();
     await frame.waitForFunction(() => state.seriesWorkspace.children[0]?.case_type === '民间借贷纠纷');
+    await cases.locator('td[data-series-column-key="current_stage"]').getByRole('button', {name:'选择阶段'}).click();
+    await linkedPopup.getByRole('searchbox').fill('再审审查');
+    await linkedPopup.getByRole('button', {name:/^再审审查/}).first().click();
+    await frame.waitForFunction(() => state.seriesWorkspace.children[0]?.current_stage === '再审审查');
+    await frame.evaluate(() => { state.seriesSelectedChildIds.add(Number(state.seriesWorkspace.children[0].id)); openSeriesBatchPanel(); });
+    await cases.locator('#seriesBatchStage').click();
+    await linkedPopup.getByRole('searchbox').fill('恢复执行');
+    await linkedPopup.getByRole('button', {name:/^恢复执行/}).first().click();
+    await cases.locator('#seriesBatchField').selectOption('memo');
+    assert.equal(await cases.locator('#seriesBatchValue').isVisible(), true);
+    await cases.locator('#seriesBatchField').selectOption('current_stage');
+    assert.equal(await cases.locator('#seriesBatchStage').evaluate(el => el.value), '恢复执行');
+    page.once('dialog', dialog => dialog.accept());
+    await frame.evaluate(() => runSeriesBatch());
+    assert.equal(await frame.evaluate(() => state.seriesWorkspace.children[0].current_stage), '恢复执行');
+    await frame.evaluate(() => { state.seriesSelectedChildIds.add(Number(state.seriesWorkspace.children[0].id)); openSeriesBatchPanel(); });
+    await cases.locator('#seriesBatchOperation').selectOption('add_milestone');
+    await cases.locator('#seriesBatchType').fill('测试节点');
+    await cases.locator('#seriesBatchTitle').fill('测试进度');
+    await cases.locator('#seriesBatchSyncStage').check();
+    await cases.locator('#seriesBatchStage').click();
+    await linkedPopup.waitFor({state:'visible'});
+    await linkedPopup.getByRole('searchbox').fill('申请仲裁');
+    await linkedPopup.getByRole('button', {name:/^申请仲裁/}).first().click();
+    page.once('dialog', dialog => dialog.accept());
+    await frame.evaluate(() => runSeriesBatch());
+    assert.equal(await frame.evaluate(() => state.seriesWorkspace.children[0].current_stage), '申请仲裁');
 
     await page.route('**/api/automated-filing/jobs/latest', route => route.fulfill({
       json: { job: { id: 'browser-fixture', status: 'review_ready', materials: [],

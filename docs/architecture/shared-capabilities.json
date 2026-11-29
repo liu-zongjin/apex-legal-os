@@ -2,6 +2,71 @@
   "schema_version": 1,
   "capabilities": [
     {
+      "id": "tribunal-picker",
+      "kind": "component",
+      "source": [
+        "frontend/apex-tribunal-picker.js",
+        "frontend/apex-tribunal-picker.css",
+        "frontend/apex-cause-picker.css"
+      ],
+      "data_source": [
+        "frontend/apex-tribunal-arbitration.json",
+        "backend/court_directory.py",
+        "backend/case_manager.py",
+        "backend/document_generators.py",
+        "docs/architecture/TRIBUNAL_CATALOG.md"
+      ],
+      "consumers": [
+        "frontend/case-manager.js",
+        "frontend/case-intake.js",
+        "frontend/case-manager.html",
+        "frontend/case-manager-sw.js",
+        "frontend/suohan-generator.html",
+        "frontend/document-bundle-generator.html",
+        "frontend/automation-filing.html"
+      ],
+      "tests": [
+        "tests/test_tribunal_catalog.py",
+        "tests/tribunal_picker_browser.js",
+        "tests/test_offline_app_shell.py",
+        "tests/tribunal_picker_integration.js"
+      ],
+      "compatibility": "Court hierarchy comes from the local court directory, whose coverage depends on the installation. Arbitration entries carry official source and year; older names and incomplete coverage are visibly identified. Custom names stay local and forms keep their existing save contracts. Filing retains its separate official-code verification."
+    },
+    {
+      "id": "case-folder-rename-recovery",
+      "kind": "service",
+      "source": [
+        "backend/case_folder_recovery.py",
+        "backend/case_automation.py",
+        "frontend/case-manager.js",
+        "frontend/case-manager.css"
+      ],
+      "data_source": [
+        "case_manager_folder_bindings",
+        "case_manager_folder_recovery_notices",
+        "case_manager_files"
+      ],
+      "consumers": [
+        "backend/case_files.py",
+        "backend/case_archive.py",
+        "backend/case_workflows.py",
+        "backend/court_online_service.py",
+        "backend/download_center.py",
+        "backend/scanner_inbox.py",
+        "backend/judicial_messages.py",
+        "frontend/case-manager.html",
+        "frontend/case-manager-sw.js"
+      ],
+      "tests": [
+        "tests/test_case_folder_recovery.py",
+        "tests/case_folder_recovery_ui.js",
+        "tests/test_case_automation.py",
+        "tests/test_offline_app_shell.py"
+      ],
+      "compatibility": "Existing binding remains the source for case file consumers. Only a missing original with a unique matching nonzero device and inode in the same fully scanned parent is automatically rebound; creation time rules out a newer recycled inode where available. No symlinks, cross-parent searches or automatic matches from names. Inaccessible, replaced, ambiguous, changed-device or over-limit directories require review or manual selection. Suggestions are bounded, escape displayed paths and are revalidated by identity and old binding before confirmation. An atomic change updates owned archive file paths, preserves relative indexes for verified identity matches, clears them for manually confirmed candidates, and stores a single-use notice until the case is opened. Competing reads cannot restore stale identities. Parent-unavailable volumes remain offline. Shell 428 refreshes both ordinary and series child panels. Filesystem identifiers may be unstable on network filesystems; when identity cannot be established users confirm manually."
+    },
+    {
       "id": "calculator-case-memos",
       "kind": "service",
       "source": [
@@ -39,15 +104,22 @@
       "kind": "component",
       "source": [
         "frontend/apex-cause-picker.js",
+        "frontend/apex-case-stage-picker.js",
+        "backend/case_stages.py",
         "frontend/apex-cause-picker.css",
         "backend/cause_catalog.py"
       ],
       "data_source": [
         "frontend/apex-cause-catalog.json",
-        "scripts/build_cause_catalog.py"
+        "frontend/apex-case-stage-catalog.json",
+        "scripts/build_cause_catalog.py",
+        "GET /api/case-manager/case-stages",
+        "GET/POST /api/suohan/options"
       ],
       "consumers": [
         "frontend/case-manager.js",
+        "frontend/case-intake.js",
+        "backend/case_intake.py",
         "frontend/case-manager.html",
         "frontend/case-manager-sw.js",
         "frontend/index.html",
@@ -60,11 +132,13 @@
       ],
       "tests": [
         "tests/test_cause_catalog.py",
+        "tests/test_case_stage_catalog.py",
+        "tests/case_intake_full_ui.js",
         "tests/cause_picker_browser.js",
         "tests/test_offline_app_shell.py",
         "tests/service_worker_runtime_harness.js"
       ],
-      "compatibility": "Keep existing text fields and local custom options. Stable catalog IDs and source locations support paths and browser usage. Filing candidates retain their court-specific verification. Local and filing choices have separate tabs from the catalog. Shell 390 caches the catalog and the updated picker. Tree labels reserve the same disclosure column for branches and leaves."
+      "compatibility": "Keep existing cause fields and local custom options. Stable catalog IDs and source locations support paths and browser usage. Filing candidates retain their court-specific verification. The stage adapter supplies grouped fixed options and an explicit custom action for case and series editing, batch operations, contracts and document generators. The firm letter retains multiple stages; the document bundle retains one. Stage names already saved in cases or the firm-letter option library remain discoverable. Series table direct editing and paste remain available. Shell 434 caches the stage catalog and adapter."
     },
     {
       "id": "frontend-display-layout",
@@ -140,8 +214,11 @@
       "kind": "service",
       "source": [
         "backend/case_intake.py",
+        "backend/case_stages.py",
+        "backend/cause_catalog.py",
         "backend/case_manager.py",
         "frontend/case-intake.js",
+        "frontend/case-manager.css",
         "frontend/case-manager.js"
       ],
       "data_source": [
@@ -154,13 +231,14 @@
       ],
       "tests": [
         "tests/test_case_intake.py",
+        "tests/test_case_stage_catalog.py",
         "tests/case_intake_ui.js",
         "tests/case_intake_full_ui.js",
         "tests/test_file_vision.py",
         "tests/test_offline_app_shell.py",
         "tests/test_client_picker_contract.py"
       ],
-      "compatibility": "The existing case-folder card contains pre-case recognition and a hierarchical file/folder selector. The model can be set independently and otherwise follows the AI default; selection is temporary until a case is saved. Reads only explicit selected files, uses native PDF text and model vision for necessary scanned pages, avoids repeating text between vision batches, requires OCR consent when vision is unavailable, distinguishes verified extracted text from visual/OCR citations, allows corrections before confirmation, invalidates company lookup on name changes, and stores user-selected parties in the existing client/opponent archives. Existing profiles keep their values; confirmed lookup fills only blank fields; same-title case creation is rejected for a pending folder. Multiple recognized case numbers are confirmed one per row and stored as separate rows of the existing case-number card. No schema migration."
+      "compatibility": "The existing case-folder card contains pre-case recognition and a hierarchical file/folder selector. The model can be set independently and otherwise follows the AI default; selection is temporary until a case is saved. Reads only explicit selected files, uses native PDF text and model vision for necessary scanned pages, avoids repeating text between vision batches, requires OCR consent when vision is unavailable, distinguishes verified extracted text from visual/OCR citations, allows corrections before confirmation, invalidates company lookup on name changes, and stores user-selected parties in the existing client/opponent archives. Existing profiles keep their values; confirmed lookup fills only blank fields; same-title case creation is rejected for a pending folder. Multiple recognized case numbers are confirmed one per row and stored as separate rows of the existing case-number card. The recognition wait reuses the article summary glow in a bounded panel and pauses it with page visibility; the review groups editable parties, case numbers and fields with explicit selection states and their original evidence. Cause suggestions match the shared cause catalog and preserve catalog parentheses while removing explanatory notes; a specific execution-objection subtype is used only when the material supports both party capacities and the corresponding relief. Institutions are expanded only when the full name is evidenced and the directory match is unique; unmatched suggestions stay visible for review. Stage suggestions resolve fixed names or explicit aliases, with unmatched values requiring user selection. Fixed stages are protected, custom stages remain supported, and stage_selection_explicit lets new case forms keep an intentionally blank stage without changing legacy clients. Shell 430 caches the new resources. No schema migration."
     },
     {
       "id": "hearing-case-number-sync",
@@ -555,7 +633,7 @@
         "tests/test_court_online_service.py",
         "tests/ask_case_whole_folder_ui.js"
       ],
-      "compatibility": "Preserve Finder copy/paste, upload, download, and private-mode restrictions. Local file list and search responses may add Finder tag metadata; the case-files page and AI file picker render the seven macOS tag colors, while the case-files context menu may update the selected file or folder's Finder tag color and recursively apply it to descendants when a folder is selected. Scanner case imports reuse store_case_file with download_material under #下载材料, retain source metadata and the existing import response, and validate the binding before retrieval and again at write. Judicial-delivery archive folders default to #Stella电子送达归档 and the Important/red Finder tag on creation or legacy migration; reuse the Finder metadata helpers, preserve other tags and later user edits, and do not tag descendants by default. Finder archive-folder decoration is best effort: missing optional helper/search dependencies or unsupported filesystem tags must not redirect successfully downloaded court attachments away from an available bound case folder. Court-service tests isolate default downloads and browser profiles in anonymous temporary directories. Explicit file research with multiple numbered class headings separates bounded issue searches, reports unsearched or failed classes, and retains the original question and file text for the final answer. Specific unrelated questions keep their own search scope. Case file preparation passes the current selected model, falling back to the configured default when no model is specified; root selection remains case-scoped and fails explicitly above the supported file limit."
+      "compatibility": "Preserve Finder copy/paste, upload, download, and private-mode restrictions. Local file list and search responses may add Finder tag metadata; the case-files page and AI file picker render the seven macOS tag colors, while the case-files context menu may update the selected file or folder's Finder tag color and recursively apply it to descendants when a folder is selected. Scanner case imports reuse store_case_file with download_material under #下载材料, retain source metadata and the existing import response, and validate the binding before retrieval and again at write. Judicial-delivery archive folders default to #Stella电子送达归档 and the Important/red Finder tag on creation or legacy migration; reuse the Finder metadata helpers, preserve other tags and later user edits, and do not tag descendants by default. Finder archive-folder decoration is best effort: missing optional helper/search dependencies or unsupported filesystem tags must not redirect successfully downloaded court attachments away from an available bound case folder. Court-service tests isolate default downloads and browser profiles in anonymous temporary directories. Explicit file research with multiple numbered class headings separates bounded issue searches, reports unsearched or failed classes, and retains the original question and file text for the final answer. Specific unrelated questions keep their own search scope. Case file preparation passes the current selected model, falling back to the configured default when no model is specified; root selection remains case-scoped and fails explicitly above the supported file limit. Renamed case folders use case-folder-rename-recovery before the existing file consumers read the bound path."
     },
     {
       "id": "download-records",
@@ -1695,15 +1773,21 @@
         "backend/library_law_review.py",
         "frontend/app.js",
         "frontend/style.css",
+        "frontend/summary-generation-glow.js",
+        "frontend/summary-generation-glow.css",
         "backend/article_editor.py",
         "backend/article_notes.py"
       ],
       "consumers": [
         "frontend/index.html",
+        "frontend/case-manager.html",
+        "frontend/case-workflows.html",
         "frontend/case-manager-sw.js"
       ],
       "tests": [
         "tests/test_article_ai_layout.py",
+        "tests/case_intake_full_ui.js",
+        "tests/timeline_progress_browser.py",
         "tests/article_ai_layout_browser.py",
         "tests/test_web_article_fidelity.py",
         "tests/test_weixin_image_import.py",
@@ -1716,7 +1800,7 @@
         "tests/test_national_law_scan_lifecycle.py",
         "tests/web_article_fidelity_browser.py"
       ],
-      "compatibility": "Read-only model layout plan contains numbered boundaries and roles. The reader corrects clear numbering, subitem and punctuation boundaries after planning. Web tails identified by multiple footer cues remain visible in place and are excluded from model reflow. Preview reuses source inline HTML, checks text and note positions, and only saves on confirmation using the optional atomic base_content guard on the existing content endpoint. Explicit layout bypasses automatic structure inference. Legacy saves, notes, and original media/table blocks remain compatible. No schema migration. Web imports use sanitized DOM fragments with source TOC roles and anchor references. Reader navigation is derived from body headings, and editor saves preserve native lists and visual source blocks. Legacy web TOC recovery, case compilation navigation and responsive sizing of full-article web wrappers are display-only. Search snippet and title clicks use the same reader; exact hits select the nearest rendered occurrence to the stored offset. The link inbox reuses the summary animation and receives optional NDJSON progress on the existing URL submit route. JSON clients keep the original response contract. Empty uploaded PDF bodies can display the original pages through an article-scoped preview. Legal scan results distinguish a verified newer publication from uncertain local text differences. Shell 400 refreshes the shared reader."
+      "compatibility": "Read-only model layout plan contains numbered boundaries and roles. The reader corrects clear numbering, subitem and punctuation boundaries after planning. Web tails identified by multiple footer cues remain visible in place and are excluded from model reflow. Preview reuses source inline HTML, checks text and note positions, and only saves on confirmation using the optional atomic base_content guard on the existing content endpoint. Explicit layout bypasses automatic structure inference. Legacy saves, notes, and original media/table blocks remain compatible. No schema migration. Web imports use sanitized DOM fragments with source TOC roles and anchor references. Reader navigation is derived from body headings, and editor saves preserve native lists and visual source blocks. Legacy web TOC recovery, case compilation navigation and responsive sizing of full-article web wrappers are display-only. Search snippet and title clicks use the same reader; exact hits select the nearest rendered occurrence to the stored offset. The link inbox reuses the summary animation and receives optional NDJSON progress on the existing URL submit route. JSON clients keep the original response contract. Empty uploaded PDF bodies can display the original pages through an article-scoped preview. Legal scan results distinguish a verified newer publication from uncertain local text differences. Case material intake and timeline progress also reuse the same glow, with their own task text and page lifecycle handling. Shell 429 caches it for the case drawer."
     },
     {
       "id": "article-spreadsheets",

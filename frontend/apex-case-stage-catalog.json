@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "as_of": "2026-11-29",
+  "sources": [
+    "https://www.court.gov.cn/zixun/xiangqing/16420.html",
+    "https://www.court.gov.cn/zixun/xiangqing/471731.html",
+    "https://www.spp.gov.cn/spp/xwfbh/wsfbh/202107/t20210726_524858.shtml",
+    "https://www.court.gov.cn/fabu/xiangqing/338601.html",
+    "https://www.spp.gov.cn/tt/202509/t20250912_706461.shtml",
+    "https://www.spp.gov.cn/spp/jczdal/202406/t20240613_656910.shtml"
+  ],
+  "groups": [
+    {"label": "诉讼审判", "items": [
+      {"label":"诉前调解","aliases":["诉前联调"]},
+      {"label":"立案审查"},
+      {"label":"一审","aliases":["第一审","一审起诉","民事一审","行政一审"]},
+      {"label":"二审","aliases":["第二审","民事二审","行政二审"]},
+      {"label":"发回重审","aliases":["重审"]},
+      {"label":"再审审查","aliases":["申请再审","申请再审审查"]},
+      {"label":"再审","aliases":["审判监督再审"]},
+      {"label":"第三人撤销之诉"},
+      {"label":"特别程序"},
+      {"label":"督促程序"},
+      {"label":"公示催告"}
+    ]},
+    {"label": "执行与保全", "items": [
+      {"label":"诉前财产保全","aliases":["诉前保全"]},
+      {"label":"财产保全","aliases":["保全","诉讼保全"]},
+      {"label":"申请执行"},
+      {"label":"执行","aliases":["首次执行","强制执行"]},
+      {"label":"恢复执行"},
+      {"label":"执行异议"},
+      {"label":"执行复议"},
+      {"label":"执行异议之诉"},
+      {"label":"执行监督"},
+      {"label":"执行回转"}
+    ]},
+    {"label": "检察监督", "items": [
+      {"label":"申请检察监督","aliases":["申请检察建议或者抗诉"]},
+      {"label":"检察监督审查"},
+      {"label":"再审检察建议"},
+      {"label":"抗诉"},
+      {"label":"抗诉再审审查"}
+    ]},
+    {"label": "仲裁", "items": [
+      {"label":"申请仲裁"},
+      {"label":"仲裁","aliases":["仲裁审理"]},
+      {"label":"重新仲裁"},
+      {"label":"劳动人事争议仲裁"}
+    ]},
+    {"label": "仲裁司法审查", "items": [
+      {"label":"仲裁司法审查"},
+      {"label":"申请确认仲裁协议效力","aliases":["确认仲裁协议效力"]},
+      {"label":"申请确认仲裁协议无效","aliases":["确认仲裁协议无效"]},
+      {"label":"申请撤销仲裁裁决","aliases":["撤销仲裁裁决"]},
+      {"label":"申请不予执行仲裁裁决","aliases":["不予执行仲裁裁决"]},
+      {"label":"申请认可和执行港澳台仲裁裁决"},
+      {"label":"申请承认和执行外国仲裁裁决"}
+    ]},
+    {"label": "刑事", "items": [
+      {"label":"刑事侦查","aliases":["侦查阶段"]},
+      {"label":"审查逮捕"},
+      {"label":"审查起诉"},
+      {"label":"刑事一审"},
+      {"label":"刑事二审"},
+      {"label":"刑事申诉再审审查","aliases":["刑事申诉"]},
+      {"label":"刑事抗诉再审审查"},
+      {"label":"刑事再审"},
+      {"label":"死刑复核"}
+    ]},
+    {"label": "其他程序", "items": [
+      {"label":"破产听证"},
+      {"label":"破产清算"},
+      {"label":"破产重整"},
+      {"label":"破产和解"},
+      {"label":"结案"}
+    ]}
+  ]
+}

@@ -17,9 +17,59 @@ from .ai_config import effective_purpose_model
 from .ai_capabilities import resolve_image_input
 from .file_vision import VISUAL_SUFFIXES, profile as visual_profile
 from .platform_files import has_picker, run as run_desktop
+from .case_stages import normalize_stage
+from .cause_catalog import material_cause_label
+from .court_directory import GUANGDONG_BASIC, GUANGDONG_COURTS, PROVINCES
 
 _SESSIONS = {}
 _MAX_FILES = 100
+_FRONTEND = Path(__file__).resolve().parent.parent / 'frontend'
+
+
+def _court_names(get_db):
+    """Use the existing court directory, without modifying or seeding it."""
+    names = (set(GUANGDONG_BASIC) | {row[0] for row in GUANGDONG_COURTS} |
+             {province + '高级人民法院' for province, _ in PROVINCES} | {'最高人民法院'})
+    if get_db:
+        try:
+            with get_db() as conn:
+                names.update(str(row[0]) for row in conn.execute(
+                    "SELECT name FROM court_directory_courts WHERE court_level<>'分组'"
+                ).fetchall() if row[0])
+        except Exception:
+            # An uninitialised directory must not block intake.
+            pass
+    return names
+
+
+def _full_institution(value, evidence, court_names):
+    """Expand an abbreviation only when a matching full name is in the material."""
+    name = re.sub(r'\s+', '', str(value or ''))
+    text = re.sub(r'\s+', '', str(evidence or ''))
+    if not name:
+        return ''
+    simplify = lambda s: s.replace('人民法院', '法院')
+    candidates = {full for full in court_names if full in text and simplify(name) in simplify(full)}
+    # A directory can contain an old abbreviated entry as well as the full
+    # court name. Prefer a longer evidenced name, but never choose between
+    # two different full courts that share the same abbreviated district.
+    candidates = {full for full in candidates if not any(
+        other != full and simplify(other).endswith(simplify(full)) for other in candidates
+    )}
+    candidates = {full for full in candidates if not re.search(r'(?:区|县|市)法院$', full)}
+    trusted_special = set(GUANGDONG_BASIC) | {row[0] for row in GUANGDONG_COURTS}
+    candidates = {full for full in candidates if full in trusted_special or
+                  not (re.fullmatch(r'[\u4e00-\u9fff]{1,8}(?:区|县)人民法院', full) and
+                       not re.search(r'省|市|自治区', full))}
+    if len(candidates) == 1:
+        return next(iter(candidates))
+    if len(candidates) > 1:
+        return ''
+    # Preserve a full, verbatim institution outside the locally known directory.
+    if name in text and (re.search(r'(?:省|市|自治区).*(?:市|区|县|中级|高级|海事|知识产权|铁路).*人民法院$', name)
+                         or re.search(r'(?:仲裁委员会|仲裁院)$', name)):
+        return name
+    return ''
 
 
 def _session(token):
@@ -90,7 +140,7 @@ def _split_case_numbers(value):
     return [text]
 
 
-def register_case_intake_routes(app, *, parse_file, call_ai, require_management):
+def register_case_intake_routes(app, *, parse_file, call_ai, require_management, get_db=None):
     @app.post('/api/case-manager/intake/folder')
     def select_folder(request: Request):
         require_management(request)
@@ -170,7 +220,7 @@ def register_case_intake_routes(app, *, parse_file, call_ai, require_management)
  "questions":[{"field":"case_type/current_stage/court_contact/party_contact/memo 中之一","question":"根据材料提出的确认问题","value":"材料支持的候选值","file":"材料相对路径","page":1,"source":"原文逐字摘录"}]}。
 file 必须是所选材料的完整相对路径，source 必须是该文件中连续的原文逐字摘录。
 视觉页面必须准确提供 page 页码，文字文件没有页码时 page 可以为空。识别不清的内容不得猜测。
-当事人仅列确实出现的主体，不判断委托关系。案号一律放入 case_numbers：识别到几个案号就输出几条，每条只写一个完整案号，禁止把多个案号合并进一个字符串或一条记录；受理机构和审级能对应时逐条填写。每个非空字段最多一题（案号除外），缺少依据的字段不要出题。联系方式仅在有明确原文时提出，不要推断。'''
+当事人仅列确实出现的主体，不判断委托关系。案号一律放入 case_numbers：识别到几个案号就输出几条，每条只写一个完整案号，禁止把多个案号合并进一个字符串或一条记录；受理机构须写材料中可确认的法院或仲裁机构全称，不能确认全称时留空。案件类型填写规范、具体的案由或罪名，不要在名称中添加括号备注；诉讼阶段填写简洁的程序名称，不要附解释或括号备注。每个非空字段最多一题（案号除外），缺少依据的字段不要出题。联系方式仅在有明确原文时提出，不要推断。'''
         from . import ai_context, ai_input
         context_token = ai_context.CURRENT.set(None)
         input_token = ai_input.SCOPE.set(ai_input.new_scope(question))
@@ -215,6 +265,7 @@ file 必须是所选材料的完整相对路径，source 必须是该文件中�
         def reference(proof):
             return proof['quote'] if proof['mode'] == 'vision' else source_texts[proof['file']]
 
+        court_names = _court_names(get_db)
         clean_numbers = []
         seen_numbers = set()
         def add_number(item, proof, case_no, court='', number_type=''):
@@ -223,8 +274,13 @@ file 必须是所选材料的完整相对路径，source 必须是该文件中�
             if not key or key in seen_numbers:
                 return
             seen_numbers.add(key)
-            clean_numbers.append({'case_no': case_no[:200], 'court': str(court or '').strip()[:200],
-                                  'number_type': str(number_type or '').strip()[:50],
+            raw_court, raw_type = str(court or '').strip(), str(number_type or '').strip()
+            full_court = _full_institution(raw_court, reference(proof), court_names)
+            stage = normalize_stage(raw_type)
+            clean_numbers.append({'case_no': case_no[:200], 'court': full_court[:200],
+                                  'number_type': stage[:50],
+                                  'court_hint': raw_court[:200] if raw_court and not full_court else '',
+                                  'number_type_hint': raw_type[:200] if raw_type and not stage else '',
                                   'source': source_label(item, proof), 'source_mode': proof['mode']})
 
         for item in suggested_numbers[:50]:
@@ -260,8 +316,17 @@ file 必须是所选材料的完整相对路径，source 必须是该文件中�
                 pending_court = (item, proof)
                 continue
             seen.add(field)
+            raw_value = value
+            if field == 'case_type':
+                complaint = '' if proof['mode'] == 'vision' else '\n'.join(
+                    row['chunk_text'] for row in rows if row['relative_path'] == proof['file']
+                )
+                value = material_cause_label(value, _FRONTEND, proof['quote'], complaint)
+            elif field == 'current_stage':
+                value = normalize_stage(value)
             clean_questions.append({'field': field, 'question': str(item.get('question') or field)[:300],
-                                    'value': value[:2000], 'source': source_label(item, proof), 'source_mode': proof['mode']})
+                                    'value': value[:2000], 'unmatched_value': raw_value[:500] if not value else '',
+                                    'source': source_label(item, proof), 'source_mode': proof['mode']})
         total_parts = sum(len(parts) for _, _, parts in pending_numbers)
         for item, proof, parts in pending_numbers:
             for part in parts:
@@ -270,13 +335,15 @@ file 必须是所选材料的完整相对路径，source 必须是该文件中�
         # A court suggestion that cannot be tied to one number is dropped rather
         # than becoming a number-less row; the new prompt asks for court per number.
         if pending_court:
-            court_value = str(pending_court[0].get('value') or '').strip()
+            court_value = _full_institution(pending_court[0].get('value'), reference(pending_court[1]), court_names)
             if len(clean_numbers) == 1 and not clean_numbers[0]['court'] and court_value:
                 clean_numbers[0]['court'] = court_value[:200]
             elif not clean_numbers:
                 item, proof = pending_court
                 clean_questions.append({'field': 'court', 'question': str(item.get('question') or '受理机构')[:300],
-                                        'value': court_value[:2000], 'source': source_label(item, proof),
+                                        'value': court_value[:2000],
+                                        'unmatched_value': str(item.get('value') or '').strip()[:500] if not court_value else '',
+                                        'source': source_label(item, proof),
                                         'source_mode': proof['mode']})
         clean_parties = []
         for item in parties[:50]:

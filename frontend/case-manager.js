@@ -569,7 +569,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=427', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=434', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -4366,15 +4366,101 @@ function openCaseArchive(caseId, caseTitle) {
   location.href = `/?open_case_archive=${id}`;
 }
 
+const caseFolderRecoveryChoices = new Map();
+const caseFolderClaimedNotices = new Map();
+
+async function refreshVisibleCaseFolder(caseId, context = '') {
+  const panel = $(context === 'seriesChild' ? 'seriesChildFolderPanel' : 'caseAutomationPanel');
+  if (!panel || panel.dataset.folderCaseId !== String(Number(caseId))) return;
+  if (context === 'seriesChild') await renderSeriesChildFolderPanel(caseId);
+  else await loadCaseAutomationPanel(caseId);
+}
+
+function caseFolderRecoveryMarkup(caseId, binding, context = '') {
+  if (!binding.bound || binding.available) return '';
+  const recovery = binding.recovery || {};
+  const candidates = recovery.candidates || [];
+  caseFolderRecoveryChoices.set(context === 'seriesChild' ? 'seriesChild' : 'case', {caseId:Number(caseId), old_path:binding.real_path, candidates});
+  const choose = `selectCaseFolder(${Number(caseId)}, '${context}')`;
+  const message = recovery.parent_available === false
+    ? '原位置暂时无法访问，请检查磁盘连接，或手动选择文件夹。'
+    : candidates.length
+      ? '原文件夹无法访问。以下文件夹可能是原来的案件文件夹，请核对后确认。'
+      : '未找到可确认的原文件夹，请检查磁盘连接或手动选择。';
+  return `<div class="case-folder-recovery" role="status"><p>${esc(message)}</p>
+    ${candidates.length ? `<ul>${candidates.map((candidate, index) => `<li><div><strong>${esc(candidate.name)}</strong><small>${esc(candidate.path)} · ${esc(candidate.reason)}</small></div><button class="btn" type="button" onclick="confirmCaseFolderRecovery(${Number(caseId)}, ${index}, '${context}')">确认绑定</button></li>`).join('')}</ul>` : ''}
+    ${recovery.truncated ? '<p>原目录项目较多，仅检查了前 2000 项；可手动选择。</p>' : ''}
+    <button class="btn" type="button" onclick="${choose}">手动选择文件夹</button></div>`;
+}
+
+async function confirmCaseFolderRecovery(caseId, index, context = '') {
+  if (!requireOnlineAction()) return;
+  const slot = context === 'seriesChild' ? 'seriesChild' : 'case';
+  const choice = caseFolderRecoveryChoices.get(slot);
+  const candidate = choice?.candidates?.[index];
+  if (!candidate || choice.caseId !== Number(caseId)) return toast('候选文件夹已变化，请重新检查');
+  try {
+    await api(`/api/case-manager/cases/${Number(caseId)}/folder-binding/recover`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({old_path:choice.old_path, path:candidate.path, device_id:candidate.device_id, inode:candidate.inode})
+    });
+    caseFolderRecoveryChoices.delete(slot);
+    toast('案件文件夹已重新绑定');
+    await refreshVisibleCaseFolder(caseId, context);
+  } catch (e) {
+    toast(e.message || '绑定失败，请重新检查');
+    await refreshVisibleCaseFolder(caseId, context);
+  }
+}
+
+async function showCaseFolderRecoveryNotice(panel, caseId, binding, context = '') {
+  const id = Number(caseId);
+  const isVisible = () => panel.isConnected && panel.getClientRects().length
+    && document.visibilityState !== 'hidden'
+    && panel.closest('#drawer, #seriesSide')?.classList.contains('show')
+    && panel.dataset.folderCaseId === String(id);
+  let notice = caseFolderClaimedNotices.get(id);
+  if (notice && notice.new_path !== binding.real_path) {
+    caseFolderClaimedNotices.delete(id);
+    notice = null;
+  }
+  if (!isVisible()) return;
+  if (!notice && binding.recovery_notice?.token) {
+    try {
+      const result = await api(`/api/case-manager/cases/${id}/folder-binding/recovery-notice`, {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({token:binding.recovery_notice.token})
+      });
+      notice = result.notice;
+      if (notice) {
+        caseFolderClaimedNotices.set(id, notice);
+        if (caseFolderClaimedNotices.size > 32) caseFolderClaimedNotices.delete(caseFolderClaimedNotices.keys().next().value);
+      }
+    } catch (_) { return; }
+  }
+  if (!notice || !isVisible()) return;
+  if (panel.dataset.folderCasePath !== notice.new_path) { caseFolderClaimedNotices.delete(id); return; }
+  const element = document.createElement('div');
+  element.className = 'case-folder-recovery case-folder-recovery-notice';
+  element.setAttribute('role', 'status');
+  element.innerHTML = `<p>检测到原路径文件夹名称变化，Stella 已自动路由至新文件夹。若路由有误，请手动修改。</p><small>${esc(notice.old_path)} → ${esc(notice.new_path)}</small><div><button class="btn" type="button" onclick="selectCaseFolder(${id}, '${context}')">手动修改</button><button class="btn" type="button" onclick="this.closest('.case-folder-recovery').remove()">知道了</button></div>`;
+  panel.querySelector('.case-folder-summary')?.after(element);
+  caseFolderClaimedNotices.delete(id);
+}
+
 async function loadCaseAutomationPanel(caseId) {
   const panel = $('caseAutomationPanel');
   if (!panel) return;
+  const request = panel._folderRequest = {};
+  panel.dataset.folderCaseId = String(caseId);
   try {
-    const [binding, files, contracts] = await Promise.all([
+    const [binding, contracts] = await Promise.all([
       api(`/api/case-manager/cases/${caseId}/folder-binding`),
-      api(`/api/case-manager/cases/${caseId}/files`),
       api(`/api/case-manager/cases/${caseId}/contracts`)
     ]);
+    if ($('caseAutomationPanel') !== panel || panel._folderRequest !== request) return;
+    const files = await api(`/api/case-manager/cases/${caseId}/files`);
+    if ($('caseAutomationPanel') !== panel || panel._folderRequest !== request) return;
     const archivedFiles = files.items || [];
     const fileRows = archivedFiles.slice(0, 8).map(file => `
       <tr><td>${esc(file.category === 'court_document' ? '法院文书' : '委托合同及授权')}</td>
@@ -4383,22 +4469,27 @@ async function loadCaseAutomationPanel(caseId) {
     const folderPath = binding.real_path || '';
     const folderName = folderPath ? folderPath.split(/[\\\\/]/).filter(Boolean).pop() : '尚未绑定案件文件夹';
     const folderState = binding.bound
-      ? (binding.available ? { text: '已连接', className: '' } : { text: '不可用', className: 'offline' })
+      ? (binding.available ? { text: '已连接', className: '' } : { text: binding.recovery?.candidates?.length ? '待确认' : '暂不可访问', className: 'offline' })
       : { text: '未绑定', className: 'unbound' };
+    panel.dataset.folderCaseId = String(caseId);
+    panel.dataset.folderCasePath = folderPath;
     panel.innerHTML = `${!caseId && state.editing?.isNew && !pendingFolder ? `<div class="intake-welcome"><div><span class="intake-eyebrow">从案件材料开始</span><h4>让 AI 帮你填写案件信息</h4><p>选择本地案件文件夹，再勾选起诉状、答辩状或合同等材料。识别后逐项核对，最后保存创建案件。</p></div><button class="btn primary" type="button" onclick="selectIntakeFolder(true)">选择案件材料 →</button></div>` : ''}<h3>案件文件夹与文书</h3>
       <div class="case-folder-summary">
         <span class="case-folder-name" title="${esc(folderPath)}">${esc(folderName)}</span>
         <span class="case-folder-status ${folderState.className}">${folderState.text}</span>
         ${folderPath ? `<details class="case-folder-path"><summary title="${esc(folderPath)}">${esc(folderPath)}</summary><code>${esc(folderPath)}</code></details>` : ''}
         <div class="case-folder-actions">
-          ${binding.bound ? '<button class="btn primary" onclick="openCaseFolder(' + caseId + ')">在 Finder 中打开</button>' : ''}
+          ${binding.available ? '<button class="btn primary" onclick="openCaseFolder(' + caseId + ')">在 Finder 中打开</button>' : ''}
           ${!binding.bound ? `<button class="btn primary" type="button" onclick="selectCaseFolder(${caseId})">绑定案件文件夹</button>` : ''}
           <button class="btn case-folder-more-btn" type="button" aria-haspopup="menu" aria-expanded="false" onmouseenter="openCaseFolderMenuOnHover(this, ${caseId}, ${!!binding.bound})" onmouseleave="scheduleCaseFolderMenuClose()" onkeydown="if(event.key==='ArrowDown'){event.preventDefault();showCaseFolderMenu(this, ${caseId}, ${!!binding.bound}, true)}" onclick="hideCaseFolderMenu();openCaseWorkflows(${caseId})">案件中台 <span aria-hidden="true">⌄</span></button>
         </div>
       </div>
+      ${caseFolderRecoveryMarkup(caseId, binding)}
       ${fileRows ? `<details class="case-archive-list"><summary>已归档 ${archivedFiles.length} 份文书</summary><div class="mini-table-wrap"><table class="mini-table"><thead><tr><th>类别</th><th>归档路径</th><th>生成/归档时间</th><th>状态</th></tr></thead><tbody>${fileRows}</tbody></table></div></details>` : ''}`;
     makeDetailFieldsCopyable(panel);
+    showCaseFolderRecoveryNotice(panel, caseId, binding);
   } catch (e) {
+    if ($('caseAutomationPanel') !== panel || panel._folderRequest !== request) return;
     panel.innerHTML = `${!caseId && state.editing?.isNew && !pendingFolder ? `<div class="intake-welcome"><div><span class="intake-eyebrow">从案件材料开始</span><h4>让 AI 帮你填写案件信息</h4><p>选择本地案件文件夹，再勾选起诉状、答辩状或合同等材料。识别后逐项核对，最后保存创建案件。</p></div><button class="btn primary" type="button" onclick="selectIntakeFolder(true)">选择案件材料 →</button></div>` : ''}<h3>案件文件夹与文书</h3><p class="danger">${esc(e.message || '读取失败')}</p>`;
   }
 }
@@ -4498,6 +4589,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 async function selectCaseFolder(caseId, refresh) {
+  if (!requireOnlineAction()) return;
   try {
     const selected = await api(`/api/case-manager/cases/${caseId}/folder-binding/select`, {method:'POST'});
     if (selected.cancelled) return;
@@ -4507,8 +4599,7 @@ async function selectCaseFolder(caseId, refresh) {
     });
     startCaseTimelineDiscovery(caseId);
     toast('案件文件夹已绑定；子目录将在首次保存时创建');
-    await loadCaseAutomationPanel(caseId);
-    if (refresh === 'seriesChild') await renderSeriesChildFolderPanel(caseId);
+    await refreshVisibleCaseFolder(caseId, refresh);
   } catch (e) { toast(e.message || '绑定失败'); }
 }
 function startCaseTimelineDiscovery(caseId) {
@@ -4530,24 +4621,26 @@ async function renderSeriesChildFolderPanel(caseId) {
   if (!panel) return;
   const id = Number(caseId || 0);
   if (!id) { panel.innerHTML = '<p class="muted">无法识别子案</p>'; return; }
+  const request = panel._folderRequest = {};
+  panel.dataset.folderCaseId = String(id);
   const seriesId = Number(state.seriesWorkspace?.id || 0);
   try {
     const requests = [api(`/api/case-manager/cases/${id}/folder-binding`)];
     if (seriesId) requests.push(api(`/api/case-manager/cases/${seriesId}/folder-binding`));
     const [binding, seriesBinding] = await Promise.all(requests);
-    if (!$('seriesChildFolderPanel')) return;
+    if ($('seriesChildFolderPanel') !== panel || panel._folderRequest !== request) return;
     const folderPath = binding.real_path || '';
     const folderName = folderPath ? folderPath.split(/[\\/]/).filter(Boolean).pop() : '尚未绑定案件文件夹';
     const folderState = binding.bound
-      ? (binding.available ? { text: '已连接', className: '' } : { text: '不可用', className: 'offline' })
+      ? (binding.available ? { text: '已连接', className: '' } : { text: binding.recovery?.candidates?.length ? '待确认' : '暂不可访问', className: 'offline' })
       : { text: '未绑定', className: 'unbound' };
     const seriesReady = Boolean(seriesBinding?.bound && seriesBinding?.available);
     const readonly = isOfflineReadonly();
     let actions = '';
     if (readonly) {
-      actions = binding.bound ? `<button class="btn primary" type="button" onclick="openCaseFolder(${id})">在 Finder 中打开</button>` : '';
+      actions = binding.available ? `<button class="btn primary" type="button" onclick="openCaseFolder(${id})">在 Finder 中打开</button>` : '';
     } else if (binding.bound) {
-      actions = `<button class="btn primary" type="button" onclick="openCaseFolder(${id})">在 Finder 中打开</button>
+      actions = `${binding.available ? `<button class="btn primary" type="button" onclick="openCaseFolder(${id})">在 Finder 中打开</button>` : ''}
         <button class="btn" type="button" onclick="selectCaseFolder(${id}, 'seriesChild')">重新绑定</button>
         <button class="btn danger" type="button" onclick="unbindSeriesChildFolder(${id})">解绑</button>`;
     } else {
@@ -4556,13 +4649,18 @@ async function renderSeriesChildFolderPanel(caseId) {
           ? `<button class="btn" type="button" onclick="bindSeriesChildFolderInSeries(${id})">在系列案文件夹内新建或选择</button>`
           : '<span class="series-paste-help">系列案件尚未绑定文件夹；可先在“系列案公共信息”绑定，或直接选择任意文件夹。</span>'}`;
     }
+    panel.dataset.folderCaseId = String(id);
+    panel.dataset.folderCasePath = folderPath;
     panel.innerHTML = `<div class="case-folder-summary">
         <span class="case-folder-name" title="${esc(folderPath)}">${esc(folderName)}</span>
         <span class="case-folder-status ${folderState.className}">${folderState.text}</span>
         ${folderPath ? `<details class="case-folder-path"><summary title="${esc(folderPath)}">${esc(folderPath)}</summary><code>${esc(folderPath)}</code></details>` : ''}
         <div class="case-folder-actions">${actions}</div>
-      </div>`;
-  } catch (e) { panel.innerHTML = `<p class="danger">${esc(e.message || '读取失败')}</p>`; }
+      </div>${readonly ? '' : caseFolderRecoveryMarkup(id, binding, 'seriesChild')}`;
+    showCaseFolderRecoveryNotice(panel, id, binding, 'seriesChild');
+  } catch (e) {
+    if ($('seriesChildFolderPanel') === panel && panel._folderRequest === request) panel.innerHTML = `<p class="danger">${esc(e.message || '读取失败')}</p>`;
+  }
 }
 
 function unbindSeriesChildFolder(caseId) {
@@ -4817,12 +4915,6 @@ async function openContractWorkspace(caseId) {
       (profile.authority_lines && profile.authority_lines.length)
         ? profile.authority_lines : (activeEntrust.authority_lines || [])
     );
-    const stageOptions = [...new Set([
-      profile.representation_stage,
-      caseData.stage,
-      ...(context.stages||[]).map(x=>x.name),
-      ...entrustTypes.map(x=>x.stage)
-    ].filter(Boolean))];
     const courtOptions = [...new Set([
       caseData.court,
       ...(context.case_numbers||[]).map(x=>x.court),
@@ -4870,9 +4962,9 @@ async function openContractWorkspace(caseId) {
         <section class="contract-card" data-preview-section="background">
           <div class="contract-card-head"><div><h3>合同订立背景</h3><span>对应“甲方因……聘请乙方律师作为……”</span></div></div>
           <div class="contract-form-grid">
-            <div data-preview-section="background"><label>代理阶段</label><select id="contractStage" onchange="contractFormChanged()">${stageOptions.map(x=>`<option value="${esc(x)}" ${(profile.representation_stage||caseData.stage)===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
+            <div data-preview-section="background"><label>代理阶段</label>${ApexCaseStagePicker.markup(profile.representation_stage||caseData.stage||'', 'id="contractStage" aria-label="代理阶段" onchange="contractFormChanged()"')}</div>
             <div class="wide" data-preview-section="background"><label>合同背景中的纠纷／事项（“甲方因 XXX”）</label><input class="input" id="contractBackgroundMatter" value="${esc(profile.background_matter||(caseData.type?`${caseData.type}一案`:''))}" placeholder="例如：建设工程施工合同纠纷一案" oninput="contractFormChanged()"></div>
-            <div data-preview-section="background"><label>合同背景中的代理阶段（“作为 XXX 阶段”）</label><input class="input" id="contractBackgroundStage" value="${esc(profile.background_stage||profile.representation_stage||caseData.stage||'')}" oninput="contractFormChanged()"></div>
+            <div data-preview-section="background"><label>合同背景中的代理阶段（“作为 XXX 阶段”）</label>${ApexCaseStagePicker.markup(profile.background_stage||profile.representation_stage||caseData.stage||'', 'id="contractBackgroundStage" aria-label="合同背景中的代理阶段" onchange="contractFormChanged()"')}</div>
           </div>
         </section>
         <section class="contract-card" data-preview-section="matter">
@@ -4884,7 +4976,7 @@ async function openContractWorkspace(caseId) {
           <div class="contract-form-grid">
             <div data-preview-section="matter"><label>委托身份／程序</label><select id="contractEntrustType" onchange="contractEntrustTypeChanged()"><option value="">按案件当前阶段</option>${entrustTypes.map(item=>`<option value="${esc(item.id)}" ${profile.entrust_type===item.id?'selected':''}>${esc(item.label)}</option>`).join('')}</select></div>
             <div data-preview-section="matter"><label>固定条款选择</label><select id="contractMatterKind" onchange="contractFormChanged()"><option value="case" ${(profile.matter_kind||'case')==='case'?'selected':''}>案件</option><option value="matter" ${profile.matter_kind==='matter'?'selected':''}>事项</option></select></div>
-            <div data-preview-section="matter-court"><label>3. 审判／仲裁机构</label><input class="input" id="contractCourt" list="contractCourtOptions" value="${esc(profile.custom_values?.['case.court']||caseData.court||'')}" placeholder="从本案案号与机构库选择" oninput="contractFormChanged()"><datalist id="contractCourtOptions">${courtOptions.map(x=>`<option value="${esc(x)}"></option>`).join('')}</datalist></div>
+            <div data-preview-section="matter-court"><label>3. 审判／仲裁机构</label><input class="input" id="contractCourt" data-apex-tribunal autocomplete="off" value="${esc(profile.custom_values?.['case.court']||caseData.court||'')}" placeholder="从本案案号与机构库选择" oninput="contractFormChanged()"></div>
             <div data-preview-section="matter-subject"><label>4. 争议标的额</label><input class="input" id="contractSubjectAmount" value="${esc(profile.subject_amount||'')}" placeholder="例如：人民币500万元" oninput="contractFormChanged()"></div>
           </div>
           <div class="contract-form-grid" style="margin-top:10px"><div class="wide" data-preview-section="matter"><label>具体委托代理事项</label><textarea id="contractScope" rows="2" placeholder="选择委托身份后自动生成，也可补充特别限制" oninput="contractFormChanged()">${esc(profile.engagement_scope||'')}</textarea></div></div>
@@ -4937,6 +5029,7 @@ async function openContractWorkspace(caseId) {
     });
     $('drawerBody').querySelector('.contract-editor')?.addEventListener('pointerdown', () => {
       const editor = $('drawerBody')?.querySelector('.contract-editor');
+      state.contractWorkspace.editorScrollRevision = (state.contractWorkspace.editorScrollRevision || 0) + 1;
       state.contractWorkspace.lockedEditorScrollTop = editor?.scrollTop ?? 0;
       state.contractWorkspace.lockEditorScrollUntil = Date.now() + 1800;
     }, true);
@@ -4957,6 +5050,31 @@ function selectedContractFeePlan() {
   return document.querySelector('input[name="contractFeePlan"]:checked')?.value || 'fixed';
 }
 
+function contractStageFeeRow(stage, amount = '', checked = false) {
+  return `<label class="contract-stage-fee"><input type="checkbox" data-stage-fee-check data-stage="${esc(stage)}" ${checked?'checked':''} onchange="contractFormChanged()"><span>${esc(stage)}</span><input class="input" data-stage-fee-amount data-stage="${esc(stage)}" value="${esc(amount)}" placeholder="律师费/元" oninput="this.closest('label').querySelector('[data-stage-fee-check]').checked=true;contractFormChanged()"></label>`;
+}
+
+async function addContractStageFee(button) {
+  try {
+    await ApexCaseStagePicker.open(button, {
+      customValues: [...(state.caseStages || []), ...(state.contractWorkspace?.context?.stages || []).map(item => item.name || item)],
+      onCustom: saveCustomCaseStage,
+      onChange(value) {
+        if (!value) return;
+        const holder = $('contractStageFees');
+        if (!holder) return;
+        let check = [...holder.querySelectorAll('[data-stage-fee-check]')].find(item => item.dataset.stage === value);
+        if (!check) {
+          holder.insertAdjacentHTML('beforeend', contractStageFeeRow(value, '', true));
+          check = holder.lastElementChild?.querySelector('[data-stage-fee-check]');
+        }
+        if (check) check.checked = true;
+        contractFormChanged();
+      }
+    });
+  } catch (_) { toast('阶段目录暂不可用，请稍后重试'); }
+}
+
 function renderContractFeeFields() {
   const holder = $('contractFeeFields'); if (!holder) return;
   const workspace = state.contractWorkspace || {};
@@ -4970,13 +5088,15 @@ function renderContractFeeFields() {
       {stage:'一审',amount:config.first_amount||''},{stage:'二审',amount:config.second_amount||''}
     ];
     const stageNames = [...new Set([
+      ...configured.map(item=>item.stage),
       ...(workspace.context?.stages||[]).map(item=>item.name),
       ...(workspace.context?.entrust_types||[]).map(item=>item.stage),
       '一审','仲裁','二审','再审审查','申请再审','强制执行','执行异议','执行复议','破产程序'
     ].filter(Boolean))];
     const stageMap = new Map(configured.map(item=>[item.stage,item.amount]));
     specific = `<div class="wide"><label>选择收费阶段（仅勾选的阶段写入合同）</label>
-      <div class="contract-stage-fees">${stageNames.map(stage=>`<label class="contract-stage-fee"><input type="checkbox" data-stage-fee-check data-stage="${esc(stage)}" ${stageMap.has(stage)?'checked':''} onchange="contractFormChanged()"><span>${esc(stage)}</span><input class="input" data-stage-fee-amount data-stage="${esc(stage)}" value="${esc(stageMap.get(stage)||'')}" placeholder="律师费/元" oninput="this.closest('label').querySelector('[data-stage-fee-check]').checked=true;contractFormChanged()"></label>`).join('')}</div>
+      <div class="contract-stage-fees" id="contractStageFees">${stageNames.map(stage=>contractStageFeeRow(stage, stageMap.get(stage)||'', stageMap.has(stage))).join('')}</div>
+      <button class="btn" type="button" style="margin-top:8px" onclick="addContractStageFee(this)">＋ 添加收费阶段</button>
     </div>`;
   } else if (plan === 'base_risk') {
     specific = `<div><label>基础代理费（元）</label><input class="input" id="feeBaseAmount" value="${esc(config.base_amount||'')}" placeholder="例如：30000" oninput="contractFormChanged()"></div>
@@ -5080,7 +5200,7 @@ function contractEntrustTypeChanged(refresh=true) {
   const typeId = $('contractEntrustType')?.value || '';
   const rule = (workspace.context?.entrust_types || []).find(item => item.id === typeId);
   if (rule) {
-    if ($('contractStage')) $('contractStage').value = rule.stage || '';
+    if ($('contractStage')) ApexCaseStagePicker.setValue($('contractStage'), rule.stage || '');
     if ($('contractScope')) $('contractScope').value = rule.matter || '';
     const holder = $('contractAuthorityLines');
     if (holder) holder.innerHTML = (rule.authority_lines || []).map(line =>
@@ -5150,14 +5270,19 @@ function contractProfilePayload() {
 
 function contractFormChanged() {
   if (!state.contractWorkspace) return;
+  const workspace = state.contractWorkspace;
+  const scrollRevision = workspace.editorScrollRevision;
   const editor = $('drawerBody')?.querySelector('.contract-editor');
   const locked = state.contractWorkspace.lockEditorScrollUntil > Date.now()
     ? state.contractWorkspace.lockedEditorScrollTop : null;
   state.contractWorkspace.editorScrollTop = Number.isFinite(locked)
     ? locked : (editor?.scrollTop ?? 0);
   if (Number.isFinite(locked)) {
-    requestAnimationFrame(() => { if (editor) editor.scrollTop = locked; });
-    setTimeout(() => { if (editor) editor.scrollTop = locked; }, 120);
+    const restore = () => {
+      if (editor && state.contractWorkspace === workspace && workspace.editorScrollRevision === scrollRevision) editor.scrollTop = locked;
+    };
+    requestAnimationFrame(restore);
+    setTimeout(restore, 120);
   }
   state.contractWorkspace.previewCurrent = false;
   state.contractWorkspace.profile = {...state.contractWorkspace.profile,...contractProfilePayload()};
@@ -5170,18 +5295,18 @@ function contractFocusSection(section) {
   const workspace = state.contractWorkspace;
   if (!workspace || !section) return;
   workspace.focusSection = section;
+  const focusRevision = workspace.focusRevision = (workspace.focusRevision || 0) + 1;
   const editor = $('drawerBody')?.querySelector('.contract-editor');
   const editorTop = editor?.scrollTop;
   const frame = $('contractLivePreview')?.querySelector('iframe');
   if (frame?.contentWindow) {
     frame.contentWindow.postMessage({type:'contract-focus', section}, '*');
   }
-  requestAnimationFrame(() => {
-    if (editor && Number.isFinite(editorTop)) editor.scrollTop = editorTop;
-  });
-  setTimeout(() => {
-    if (editor && Number.isFinite(editorTop)) editor.scrollTop = editorTop;
-  }, 180);
+  const restore = () => {
+    if (editor && Number.isFinite(editorTop) && state.contractWorkspace === workspace && workspace.focusRevision === focusRevision) editor.scrollTop = editorTop;
+  };
+  requestAnimationFrame(restore);
+  setTimeout(restore, 180);
 }
 
 function previewValue(value, label='待填写') {
@@ -5944,7 +6069,7 @@ function caseSectionEditorHtml(section, item) {
     <dl class="detail-list detail-edit-list">
       <dt>案件名称</dt><dd class="case-name-cell" style="display:flex;gap:6px;align-items:center"><input class="input" name="title" value="${esc(item.title || '')}" placeholder="可自动生成（委托人、对方当事人、案由）" oninput="onCaseTitleInput(this)"><button class="btn case-name-gov" type="button" onclick="autoFillCaseTitle()" title="根据当事人与案由自动生成案件名称">自动生成</button></dd>
       <dt>案件类型（案由）</dt><dd><div class="lookup-field detail-edit-lookup"><input class="input" name="case_type" value="${esc(item.case_type || '')}" placeholder="搜索或输入案件类型" autocomplete="off" data-apex-cause data-manager-cause oninput="caseTypeChanged()"></div></dd>
-      <dt>当前阶段</dt><dd><div class="lookup-field detail-edit-lookup"><input class="input" name="current_stage" value="${esc(item.current_stage || '')}" placeholder="搜索或输入当前阶段" autocomplete="off" oninput="lookupCaseStages(this)" onfocus="lookupCaseStages(this)"><div class="lookup-results stage-lookup-results"></div></div></dd>
+      <dt>当前阶段</dt><dd><div class="lookup-field detail-edit-lookup">${ApexCaseStagePicker.markup(item.current_stage, 'name="current_stage" aria-label="当前阶段"')}</div></dd>
       <dt>提交时间</dt><dd>${esc(fmt(item.created_at))}</dd>
       <dt>更新时间</dt><dd>${esc(fmt(item.updated_at))}</dd>
     </dl>`;
@@ -6148,7 +6273,7 @@ function updatedCaseFromSection(section) {
   } else if (section === 'parties') next.parties = readInlineParties(section);
   else if (section === 'numbers') {
     next.case_numbers = readInlineCaseNumbers();
-    if (!String(next.current_stage || '').trim()) {
+    if (!state.editing.isNew && !String(next.current_stage || '').trim()) {
       next.current_stage = next.case_numbers.find(n => n.number_type)?.number_type || '';
     }
     saveCaseNumbersSelection(state.editing.item.id || 'new', readCaseNumberShowSelection());
@@ -6167,6 +6292,7 @@ function caseSavePayload(item, editor = state.editing) {
   const payload = {
     title: item.title || '未命名案件', case_type: item.case_type || '', current_stage: item.current_stage || '',
     require_new_case: Boolean(editor?.isNew && editor?.intake?.folderPath),
+    stage_selection_explicit: Boolean(editor?.isNew),
     court_contact: item.court_contact || '', party_contact: item.party_contact || '', memo: item.memo || '',
     parties: item.parties || [], case_numbers: item.case_numbers || []
   };
@@ -7032,11 +7158,11 @@ function renderManagedOptions() {
   }
   $('optionManagerList').innerHTML = items.map((item, index) => `
     <div class="option-manager-row">
-      <input class="input" id="managedOptionValue${index}" value="${esc(item.value)}" aria-label="名称">
-      <span class="option-use-count">${item.use_count ? `已用于 ${esc(item.use_count)} 个案件` : '尚未使用'}</span>
+      <input class="input" id="managedOptionValue${index}" value="${esc(item.value)}" aria-label="名称" ${item.fixed ? 'readonly' : ''}>
+      <span class="option-use-count">${item.fixed ? '固定阶段' : (item.use_count ? `已用于 ${esc(item.use_count)} 个案件` : '尚未使用')}</span>
       <div class="option-row-actions">
-        <button class="btn" type="button" onclick="saveManagedOption(${index})">保存修改</button>
-        <button class="btn danger" type="button" onclick="deleteManagedOption(${index})">删除</button>
+        ${item.fixed ? '' : `<button class="btn" type="button" onclick="saveManagedOption(${index})">保存修改</button>
+        <button class="btn danger" type="button" onclick="deleteManagedOption(${index})">删除</button>`}
       </div>
     </div>`).join('');
   $('optionManagerList')._visibleItems = items;
@@ -7045,7 +7171,11 @@ function updateOpenFormManagedValue(kind, oldValue, newValue) {
   if (!$('drawer')?.classList.contains('show')) return;
   if (kind === 'case_type' || kind === 'current_stage') {
     const input = $('drawerBody')?.querySelector(`[name="${kind}"]`);
-    if (input && input.value.trim() === oldValue) input.value = newValue;
+    if (input && input.value.trim() === oldValue) {
+      input.value = newValue;
+      const label = input.querySelector?.('[data-stage-value]');
+      if (label) label.textContent = newValue || '选择或创建阶段';
+    }
   } else {
     document.querySelectorAll('[data-inline-party-row]').forEach(row => {
       if (row.querySelector('[data-party-group]')?.value === 'client') return;
@@ -8255,10 +8385,36 @@ async function loadCaseStages() {
   const data = await api('/api/case-manager/case-stages?limit=300');
   state.caseStages = data.items || [];
 }
+function saveCustomCaseStage(value) {
+  ApexCaseStagePicker.saveCustom(value).catch(error => toast(`阶段已选中，备选库保存失败：${error.message}`));
+}
+async function openCaseStagePicker(button) {
+  try {
+    if (!state.caseStages.length) await loadCaseStages();
+    if ((button.name === 'number_type' || button.dataset.seriesLookup === 'number_types') && !state.caseNumberTypes.length) await loadCaseNumberTypes();
+  } catch (_) { /* Fixed stages are also available from the cached catalog. */ }
+  if (!button.isConnected) return;
+  try {
+    await ApexCaseStagePicker.open(button, {
+      value:button.value, customValues:[...state.caseStages,
+        ...((button.name === 'number_type' || button.dataset.seriesLookup === 'number_types') ? state.caseNumberTypes : []),
+        ...(state.contractWorkspace?.context?.stages || []).map(item => item.name || item),
+        ...(state.contractWorkspace?.context?.entrust_types || []).map(item => item.stage).filter(Boolean)],
+      searchCustom:async query => (await api(`/api/case-manager/case-stages?q=${encodeURIComponent(query)}&limit=300`)).items || [],
+      onCustom:saveCustomCaseStage,
+      onChange(value) {
+        if (!button.isConnected) return;
+        ApexCaseStagePicker.setValue(button, value);
+        if (button.dataset.intakeStageQuestion !== undefined) updateIntakeQuestion(Number(button.dataset.intakeStageQuestion), value, button);
+        if (button.dataset.intakeStageNumber !== undefined) updateIntakeCaseNumber(Number(button.dataset.intakeStageNumber), 'number_type', value, button);
+        button.dispatchEvent(new Event('change', {bubbles:true}));
+      }
+    });
+  } catch (_) { toast('阶段目录暂不可用，请稍后重试'); }
+}
 function currentStageField(value = '') {
   return `<div class="field lookup-field"><label class="field-label-actions"><span>当前阶段</span><button class="field-manage-button" type="button" onclick="openOptionManager('current_stage')">管理</button></label>
-    <input class="input" name="current_stage" value="${esc(value || '')}" oninput="lookupCaseStages(this)" onfocus="lookupCaseStages(this)" onclick="lookupCaseStages(this)" autocomplete="new-case-stage" placeholder="搜索或选择当前阶段">
-    <div class="lookup-results stage-lookup-results"></div>
+    ${ApexCaseStagePicker.markup(value, 'name="current_stage" aria-label="当前阶段"')}
   </div>`;
 }
 function lookupCaseStages(input) {
@@ -8341,7 +8497,7 @@ function courtOptionsHtml() {
 }
 function courtField(name, label, value = '', cls = '') {
   return `<div class="field ${cls} lookup-field"><label>${label}</label>
-    <input class="input" name="${name}" value="${esc(value || '')}" oninput="lookupCourts(this)" onfocus="lookupCourts(this)" autocomplete="new-court" placeholder="搜索法院或仲裁委员会">
+    <input class="input" name="${name}" value="${esc(value || '')}" data-apex-tribunal autocomplete="off" placeholder="搜索法院或仲裁机构">
     <div class="lookup-results court-lookup-results"></div>
   </div>`;
 }
@@ -8503,9 +8659,9 @@ function caseNoRow(c = {}, selection = new Set()) {
   return `<tr data-case-number-row ondragover="caseNoDragOver(event)" ondragleave="caseNoDragLeave(event)" ondrop="caseNoDrop(event)">
     <td class="case-no-drag-cell"><button class="btn case-no-drag-handle" type="button" draggable="true" aria-label="拖动排序" title="按住并拖动排序" ondragstart="caseNoDragStart(event)" ondragend="caseNoDragEnd(event)">⋮⋮</button></td>
     <td class="case-no-show-cell"><input type="checkbox" class="case-no-show-toggle" data-case-no-show${selection.has(key) ? ' checked' : ''} title="勾选后在详情页展示该案号"></td>
-      <td><input class="input" name="number_type" placeholder="性质" value="${esc(c.number_type || '')}" autocomplete="new-number-type" oninput="lookupCaseNumberTypes(this)" onfocus="lookupCaseNumberTypes(this)"></td>
+      <td>${ApexCaseStagePicker.markup(c.number_type || '', 'name="number_type" aria-label="案号性质或阶段"')}</td>
     <td><input class="input" name="case_no" placeholder="案号" value="${esc(c.case_no || '')}"></td>
-    <td><input class="input" name="court" placeholder="受理机构" value="${esc(c.court || '')}" oninput="lookupCourts(this)" onfocus="lookupCourts(this)" autocomplete="new-court"></td>
+    <td><input class="input" name="court" placeholder="受理机构" value="${esc(c.court || '')}" data-apex-tribunal autocomplete="off"></td>
     <td><input class="input" name="first_filing_at" type="date" value="${esc(dateOnly(c.first_filing_at))}"></td>
     <td><input class="input" name="first_judgment_served_at" type="date" value="${esc(dateOnly(c.first_judgment_served_at))}"></td>
     <td><input class="input" name="second_filing_at" type="date" value="${esc(dateOnly(c.second_filing_at))}"></td>
@@ -9340,10 +9496,11 @@ let seriesEditorRowSeed = 0;
 let seriesFilterOutsideHandler = null;
 const seriesLookupTimers = new WeakMap();
 function seriesLookupInput(id,value,kind,placeholder='搜索或直接输入') {
-  return `<div class="lookup-field series-lookup-field"><input class="input" id="${id}" value="${esc(value||'')}" placeholder="${esc(placeholder)}" ${kind === 'case_types' ? 'data-apex-cause data-manager-cause' : `data-series-lookup="${esc(kind)}"`} autocomplete="off"><div class="lookup-results"></div></div>`;
+  if (kind === 'stages' || kind === 'number_types') return `<div class="lookup-field series-lookup-field">${ApexCaseStagePicker.markup(value, `id="${esc(id)}" aria-label="${esc(placeholder)}"${kind === 'number_types' ? ' data-series-lookup="number_types"' : ''}`)}</div>`;
+  return `<div class="lookup-field series-lookup-field"><input class="input" id="${id}" value="${esc(value||'')}" placeholder="${esc(placeholder)}" ${kind === 'case_types' ? 'data-apex-cause data-manager-cause' : `data-series-lookup="${esc(kind)}"${kind === 'courts' ? ' data-apex-tribunal' : ''}`} autocomplete="off"><div class="lookup-results"></div></div>`;
 }
 function activateSeriesLookups(root=document) {
-  root.querySelectorAll?.('[data-series-lookup]').forEach(input => {
+  root.querySelectorAll?.('[data-series-lookup]:not(button):not([data-apex-tribunal])').forEach(input => {
     if (input.dataset.seriesLookupReady) return;
     input.dataset.seriesLookupReady = '1';
     input.addEventListener('focus',()=>loadSeriesLookupInput(input));
@@ -9966,7 +10123,7 @@ function seriesPublicInfoHtml(data) {
       ${inline==='parties'?`<section class="series-public-section series-public-inline-edit full" ${fieldAttrs('parties')}><h3>${esc(seriesPublicFieldLabel('parties','共同当事人'))}</h3>${seriesLookupInput('seriesPublicClientNames',parties.filter(item=>item.party_group==='client').map(item=>item.name).filter(Boolean).join('、'),'clients','搜索委托人管理库，可用“、”分隔多个委托人').replace('autocomplete="off"','autocomplete="off" oninput="previewSeriesPublicClients(this.value)"')}<div class="series-public-parties" id="seriesPublicClientPreview"></div><p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesPublicField('parties')">保存</button></p></section>`:`<section class="series-public-section full" ${fieldAttrs('parties')}><h3>${esc(seriesPublicFieldLabel('parties','共同当事人'))} <button class="btn" type="button" onclick="openSeriesPublicFieldEditor('parties')">编辑</button></h3><div class="series-public-parties">${partyHtml}</div></section>`}
       ${textSection('title','系列案件名称',data.title||'')}
       ${inline==='case_type'?`<section class="series-public-section series-public-inline-edit" ${fieldAttrs('case_type')}><h3>${esc(seriesPublicFieldLabel('case_type','案件类型（案由）'))}</h3>${seriesLookupInput('seriesPublicCaseType',data.case_type||'','case_types','搜索或选择案件类型')}<p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesPublicField('case_type')">保存</button></p></section>`:textSection('case_type','案件类型（案由）',data.case_type||'')}
-      ${textSection('current_stage','当前阶段（系列层）',data.current_stage||'')}
+      ${seriesPublicFieldHidden('current_stage')?'':inline==='current_stage'?`<section class="series-public-section series-public-inline-edit" ${fieldAttrs('current_stage')}><h3>${esc(seriesPublicFieldLabel('current_stage','当前阶段（系列层）'))}</h3>${seriesLookupInput('seriesPublicInlineValue',data.current_stage||'','stages','选择当前阶段')}<p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesPublicField('current_stage')">保存</button></p></section>`:textSection('current_stage','当前阶段（系列层）',data.current_stage||'')}
       ${textSection('common_facts','共同基本案情',profile.common_facts||'')}
       ${textSection('common_contract_terms','共同合同条款',profile.common_contract_terms||'')}
       ${textSection('common_claims','共同诉讼／仲裁请求',seriesCommonClaimsText(data.common_claims||[]),`<ol class="series-public-list">${claims}</ol>`)}
@@ -10077,15 +10234,16 @@ function seriesEditorTableFieldHtml(item,column,index){
   const id=`childTableField${index}${String(column.key).replace(/[^a-zA-Z0-9]/g,'')}`;
   const lookupKinds=['clients','opponents','parties','case_types','stages','courts','party_roles','number_types'];
   const cause=column.source==='case_types'?' data-apex-cause data-manager-cause autocomplete="off"':'';
-  const lookup=!cause&&lookupKinds.includes(column.source)?` data-series-lookup="${esc(column.source)}" list="${id}List" autocomplete="off"`:'';
+  const lookup=!cause&&lookupKinds.includes(column.source)?` data-series-lookup="${esc(column.source)}" ${column.source==='courts'?'data-apex-tribunal':`list="${id}List"`} autocomplete="off"`:'';
   const target=SERIES_EDITOR_DIRECT_DYNAMIC_KEYS.has(column.key)?'direct':'custom';
   const multiline=value.includes('\n');
   const full=column.field_type==='textarea'||multiline||value.length>60?' full':'';
   if(readonly)return `<div class="${full.trim()}"><label>${esc(column.label)} <span class="tag">${seriesDetailDisplayColumn(column.key)?'详情页展示':'系统汇总'}</span></label><div class="series-editor-readonly">${formatMulti(value||'—')}</div></div>`;
   const attrs=`data-series-editor-field="${esc(column.key)}" data-series-editor-target="${target}"`;
   const hint=column.semantic_type==='amount'?` <span class="series-paste-help">${esc(column.currency||'CNY')} · 纳入顶部汇总</span>`:'';
-  if(column.field_type==='textarea'||multiline||value.length>60)return `<div class="full"><label>${esc(column.label)}${hint}</label><textarea class="input" id="${id}" ${attrs}${cause}>${esc(value)}</textarea></div>`;
-  return `<div><label>${esc(column.label)}${hint}</label><input class="input" id="${id}" value="${esc(value)}" ${attrs}${column.semantic_type==='amount'?' inputmode="decimal"':''}${lookup}${cause}>${lookup?`<datalist id="${id}List"></datalist>`:''}</div>`;
+  if(column.source==='stages')return `<div><label>${esc(column.label)}${hint}</label>${ApexCaseStagePicker.markup(value, `id="${id}" ${attrs} aria-label="${esc(column.label)}"`)}</div>`;
+  if(column.field_type==='textarea'||multiline||value.length>60)return `<div class="full"><label>${esc(column.label)}${hint}</label><textarea class="input" id="${id}" ${attrs}${cause}${column.source==='courts'?' data-apex-tribunal':''}>${esc(value)}</textarea></div>`;
+  return `<div><label>${esc(column.label)}${hint}</label><input class="input" id="${id}" value="${esc(value)}" ${attrs}${column.semantic_type==='amount'?' inputmode="decimal"':''}${lookup}${cause}>${lookup&&column.source!=='courts'?`<datalist id="${id}List"></datalist>`:''}</div>`;
 }
 function seriesEditorTableFieldsHtml(item={}){
   const columns=currentSeriesVisibleColumns().filter(column=>!SERIES_EDITOR_FIXED_KEYS.has(column.key));
@@ -11301,6 +11459,30 @@ function chooseSeriesCellCause(button, childId, field) {
     }
   });
 }
+async function chooseSeriesCellStage(button, childId, field) {
+  const editor = button.parentElement.querySelector('[contenteditable]');
+  if (!editor) return;
+  try {
+    await ApexCaseStagePicker.open(button, {
+      value: seriesRichEditorValue(editor), customValues: state.caseStages || [],
+      onCustom: saveCustomCaseStage,
+      onChange(value) {
+        if (!editor.isConnected || value === seriesRichEditorValue(editor)) return;
+        editor.textContent = value;
+        saveSeriesRichCell(editor, childId, field);
+      }
+    });
+  } catch (_) { toast('阶段目录暂不可用，请稍后重试'); }
+}
+async function chooseSeriesCellTribunal(button, childId, field) {
+  const editor = button.parentElement.querySelector('[contenteditable]');
+  if (!editor) return;
+  await ApexTribunalPicker.open(button, {value:seriesRichEditorValue(editor), onChange(value) {
+    if (!editor.isConnected || value === seriesRichEditorValue(editor)) return;
+    editor.textContent = value;
+    saveSeriesRichCell(editor, childId, field);
+  }});
+}
 document.addEventListener('pointerdown',event=>{const menu=$('seriesTableContextMenu');if(menu?.classList.contains('show')&&!menu.contains(event.target))closeSeriesTableContextMenu();});
 document.addEventListener('keydown',event=>{if(event.key==='Escape')closeSeriesTableContextMenu();});
 function seriesCellHtml(item,column){
@@ -11310,7 +11492,10 @@ function seriesCellHtml(item,column){
   const id=`seriesCell${Number(item.id)}${String(column.key).replace(/[^a-zA-Z0-9]/g,'')}`;
   const causePicker = column.source === 'case_types' && column.validation?.type !== 'choice'
     ? `<button class="series-choice-button btn" type="button" onclick="event.stopPropagation();chooseSeriesCellCause(this,${Number(item.id)},'${esc(column.key)}')">选择案由</button>` : '';
-  return `${causePicker}${column.validation?.type==='choice'?`<button class="series-choice-button btn" type="button" aria-label="选择${esc(column.label)}候选值" onclick="event.stopPropagation();openSeriesChoicePanel(${Number(item.id)},'${esc(column.key)}')">选择候选值</button>`:''}<div class="series-cell-rich-input" id="${id}" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="true" style="${alignStyle}" data-original="${esc(String(value??''))}" title="直接编辑；选中文字后右键可设置格式；从单元格拖动可多选" onclick="event.stopPropagation()" onmousedown="beginSeriesEditorSelection(event,${Number(item.id)},'${esc(column.key)}')" onfocus="selectSeriesCellFromEditor(${Number(item.id)},'${esc(column.key)}')" onblur="saveSeriesRichCell(this,${Number(item.id)},'${esc(column.key)}')" onkeydown="handleSeriesEditorKeydown(event)">${seriesRichTextHtml(String(value??''),format)}</div>`;
+  const stagePicker = column.source === 'stages' && column.validation?.type !== 'choice'
+    ? `<button class="series-choice-button btn" type="button" aria-label="选择${esc(column.label)}" onclick="event.stopPropagation();chooseSeriesCellStage(this,${Number(item.id)},'${esc(column.key)}')">选择阶段</button>` : '';
+  const tribunalPicker = column.source === 'courts' && column.validation?.type !== 'choice' ? `<button class="series-choice-button btn" type="button" onclick="event.stopPropagation();chooseSeriesCellTribunal(this,${Number(item.id)},'${esc(column.key)}')">选择机构</button>` : '';
+  return `${causePicker}${stagePicker}${tribunalPicker}${column.validation?.type==='choice'?`<button class="series-choice-button btn" type="button" aria-label="选择${esc(column.label)}候选值" onclick="event.stopPropagation();openSeriesChoicePanel(${Number(item.id)},'${esc(column.key)}')">选择候选值</button>`:''}<div class="series-cell-rich-input" id="${id}" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="true" style="${alignStyle}" data-original="${esc(String(value??''))}" title="直接编辑；选中文字后右键可设置格式；从单元格拖动可多选" onclick="event.stopPropagation()" onmousedown="beginSeriesEditorSelection(event,${Number(item.id)},'${esc(column.key)}')" onfocus="selectSeriesCellFromEditor(${Number(item.id)},'${esc(column.key)}')" onblur="saveSeriesRichCell(this,${Number(item.id)},'${esc(column.key)}')" onkeydown="handleSeriesEditorKeydown(event)">${seriesRichTextHtml(String(value??''),format)}</div>`;
 }
 function seriesCellVerticalAlignStyle(item,column){
   const value=item.cell_formats?.[column.key]?.vertical_align;
@@ -11807,15 +11992,15 @@ function renderSeriesBatchFields() {
   const host = $('seriesBatchFields');
   if (!host) return;
   if (op === 'set_fields') {
-    host.innerHTML = `<div class="series-batch-panel"><label>字段或关联记录操作</label><select class="input" id="seriesBatchField">
+    host.innerHTML = `<div class="series-batch-panel"><label>字段或关联记录操作</label><select class="input" id="seriesBatchField" onchange="toggleSeriesBatchStage()">
       <option value="current_stage">当前阶段</option><option value="case_focus">案件侧重点</option><option value="other_differences">其他差异</option><option value="memo">备忘</option>
       <option value="court_contact">裁判机关联系方式</option><option value="party_contact">当事人联系方式</option><option value="facts_difference">案情差异</option><option value="contract_difference">合同差异</option>
       <option value="parties_append">追加当事人</option><option value="parties_replace">替换当事人</option><option value="parties_remove">移除当事人</option>
       <option value="case_numbers_append">追加案号</option><option value="case_numbers_replace">替换案号</option><option value="case_numbers_remove">移除案号</option>
       <option value="claims_append">追加请求项</option><option value="claims_replace">替换请求项</option><option value="claims_remove">移除请求项</option>
-    </select><label style="margin-top:9px">新值/关联记录</label><textarea class="input" id="seriesBatchValue" placeholder="普通字段直接填写；当事人、案号和请求项使用与子案编辑页相同的 Tab 分列格式"></textarea></div>`;
+    </select><label style="margin-top:9px">新值/关联记录</label><div id="seriesBatchStageWrap">${seriesLookupInput('seriesBatchStage','','stages','选择当前阶段')}</div><textarea class="input" id="seriesBatchValue" hidden placeholder="普通字段直接填写；当事人、案号和请求项使用与子案编辑页相同的 Tab 分列格式"></textarea></div>`;
   } else if (op === 'add_milestone') {
-    host.innerHTML = `<div class="series-batch-panel"><input class="input" id="seriesBatchType" placeholder="节点类型"><input class="input" id="seriesBatchTitle" placeholder="节点标题"><select class="input" id="seriesBatchStatus"><option value="completed">已完成</option><option value="planned">计划中</option><option value="cancelled">已取消</option></select><input class="input" id="seriesBatchDate" type="datetime-local"><textarea class="input" id="seriesBatchNotes" placeholder="备注"></textarea><label><input type="checkbox" id="seriesBatchSyncStage"> 同时把当前阶段改为节点类型</label></div>`;
+    host.innerHTML = `<div class="series-batch-panel"><input class="input" id="seriesBatchType" placeholder="节点类型"><input class="input" id="seriesBatchTitle" placeholder="节点标题"><select class="input" id="seriesBatchStatus"><option value="completed">已完成</option><option value="planned">计划中</option><option value="cancelled">已取消</option></select><input class="input" id="seriesBatchDate" type="datetime-local"><textarea class="input" id="seriesBatchNotes" placeholder="备注"></textarea><label><input type="checkbox" id="seriesBatchSyncStage" onchange="toggleSeriesBatchStage()"> 同时更新当前阶段</label><div id="seriesBatchStageWrap" hidden>${seriesLookupInput('seriesBatchStage','','stages','选择当前阶段')}</div></div>`;
   } else if (op === 'add_todo') {
     host.innerHTML = `<div class="series-batch-panel"><input class="input" id="seriesBatchTitle" placeholder="待办事项"><input class="input" id="seriesBatchDate" type="datetime-local"><textarea class="input" id="seriesBatchNotes" placeholder="备注"></textarea></div>`;
   } else if (op === 'add_hearing') {
@@ -11823,6 +12008,13 @@ function renderSeriesBatchFields() {
   } else {
     host.innerHTML = `<div class="series-batch-panel">该操作将影响已选择的 ${state.seriesSelectedChildIds.size} 个子案，提交前会再次确认。</div>`;
   }
+}
+function toggleSeriesBatchStage() {
+  const stage = $('seriesBatchStageWrap'), value = $('seriesBatchValue');
+  const show = $('seriesBatchOperation')?.value === 'set_fields'
+    ? $('seriesBatchField')?.value === 'current_stage' : Boolean($('seriesBatchSyncStage')?.checked);
+  if (stage) stage.hidden = !show;
+  if (value) value.hidden = show;
 }
 async function runSeriesBatch() {
   const session = state.seriesSideSession, workspace = state.seriesWorkspace;
@@ -11832,14 +12024,17 @@ async function runSeriesBatch() {
   let payload = {};
   if (op === 'set_fields') {
     const field = $('seriesBatchField').value;
-    const value = $('seriesBatchValue').value;
+    const value = field === 'current_stage' ? $('seriesBatchStage').value : $('seriesBatchValue').value;
     const [kind, operation] = field.split('_').length > 1 && /_(append|replace|remove)$/.test(field)
       ? [field.replace(/_(append|replace|remove)$/, ''), field.match(/(append|replace|remove)$/)[1]] : ['', ''];
     if (kind === 'parties') payload = { parties:parseSeriesParties(value), party_operation:operation };
     else if (kind === 'case_numbers') payload = { case_numbers:tabLines(value).map(c=>({number_type:c[0]||'',case_no:c[1]||'',court:c[2]||'',handler_contact:c[3]||''})), number_operation:operation };
     else if (kind === 'claims') payload = { claims:tabLines(value).map(c=>({claim_mode:c[0]||'add',parent_claim_id:Number(c[1])||null,claim_code:c[2]||'',claim_text:c[3]||'',amount_text:c[4]||'',currency:c[5]||'CNY'})), claim_operation:operation };
     else payload = {[field]:value};
-  } else if (op === 'add_milestone') payload = {milestone:{milestone_type:$('seriesBatchType').value||'自定义',title:$('seriesBatchTitle').value,milestone_status:$('seriesBatchStatus').value,happened_at:$('seriesBatchDate').value,notes:$('seriesBatchNotes').value},sync_stage:$('seriesBatchSyncStage').checked,current_stage:$('seriesBatchType').value};
+  } else if (op === 'add_milestone') {
+    if ($('seriesBatchSyncStage').checked && !$('seriesBatchStage').value) return toast('请选择要同步的当前阶段');
+    payload = {milestone:{milestone_type:$('seriesBatchType').value||'自定义',title:$('seriesBatchTitle').value,milestone_status:$('seriesBatchStatus').value,happened_at:$('seriesBatchDate').value,notes:$('seriesBatchNotes').value},sync_stage:$('seriesBatchSyncStage').checked,current_stage:$('seriesBatchStage').value};
+  }
   else if (op === 'add_todo') payload = {todo_title:$('seriesBatchTitle').value,remind_at:$('seriesBatchDate').value,notes:$('seriesBatchNotes').value};
   else if (op === 'add_hearing') payload = {reminder_type:$('seriesBatchType').value||'开庭',hearing_at:$('seriesBatchDate').value,location:$('seriesBatchLocation').value,court:$('seriesBatchCourt').value,notes:$('seriesBatchNotes').value};
   if (!confirm(`确认对 ${ids.length} 个子案执行该操作？`)) return;
