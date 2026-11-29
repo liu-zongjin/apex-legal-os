@@ -93,6 +93,9 @@ def main():
         revision = run(['git', '-C', root, 'rev-parse', '--verify', 'HEAD']).strip()
         print(f'\n指定应用源码：{root}\n当前提交：{revision}\n未提交变更：')
         print(status if status else '  无', end='\n' if not status else '')
+        if status:
+            print('已跟踪文件差异摘要（未跟踪文件见上方清单）：')
+            print(run(['git', '-C', root, 'diff', '--stat', 'HEAD', '--']) or '  无', end='\n')
         if args.patch_dir:
             # Do not create an apparently successful export if Git fails.
             def git_diff(*args):

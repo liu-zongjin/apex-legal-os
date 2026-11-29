@@ -56,6 +56,8 @@ jobs:
         run: .venv/bin/python -m unittest tests.test_macos_source_update tests.test_macos_one_click_update tests.test_source_constraints tests.test_windows_source_storage -v
       - name: Check anonymous startup, data and shutdown
         run: .venv/bin/python scripts/macos/test_source_client.py
+      - name: Verify source client in a disposable profile
+        run: bash scripts/macos/source-install.sh verify
       - name: Verify staged update and data preservation
         run: |
           candidate="$RUNNER_TEMP/stella-source-candidate"

@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Verify an app with a disposable profile; never inspect or change live data."""
+import json
+import os
+from pathlib import Path
+import plistlib
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+
+def request(url):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(url, timeout=3) as response:
+        return response.status, response.read()
+
+
+def verify(app, root):
+    checks = {}
+    with (app / 'Contents/Info.plist').open('rb') as stream:
+        info = plistlib.load(stream)
+    if info.get('CFBundleIdentifier') != 'com.stella.source.native' or Path(info.get('StellaSourceRoot', '')).resolve() != root.resolve():
+        raise RuntimeError('应用与指定源码目录不一致')
+    checks['app_identity'] = True
+    revision = subprocess.check_output(['git', '-C', str(root), 'rev-parse', '--verify', 'HEAD'], text=True).strip()
+    changes = subprocess.check_output(['git', '-C', str(root), 'status', '--porcelain', '--untracked-files=normal'])
+    if changes:
+        raise RuntimeError('源码有未提交变更，无法验证版本标记；请先处理变更')
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        port = sock.getsockname()[1]
+    with tempfile.TemporaryDirectory(prefix='stella-source-verify-') as folder:
+        runtime = Path(folder)
+        env = dict(os.environ, STELLA_SOURCE_RUNTIME=folder, STELLA_SOURCE_TEST_PORT=str(port),
+                   STELLA_SOURCE_TEST_AUTO_QUIT='20', STELLA_SOURCE_TEST_DISABLE_STATISTICS='1')
+        for name in ('PYTHONHOME', 'PYTHONPATH', '__PYVENV_LAUNCHER__', 'VIRTUAL_ENV', 'STELLA_SOURCE_UPDATE_CHECK_TOKEN'):
+            env.pop(name, None)
+        with (runtime / 'verify.log').open('w') as log:
+            child = subprocess.Popen([str(app / 'Contents/MacOS/Stella')], env=env,
+                                     stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+            try:
+                deadline = time.monotonic() + 120
+                while time.monotonic() < deadline and child.poll() is None:
+                    try:
+                        status, body = request(f'http://127.0.0.1:{port}/')
+                        if status == 200 and b'<html' in body.lower():
+                            break
+                    except (OSError, urllib.error.URLError):
+                        pass
+                    time.sleep(.5)
+                else:
+                    raise RuntimeError('测试客户端未能启动或首页未就绪')
+                checks['home'] = True
+                status, body = request(f'http://127.0.0.1:{port}/api/case-manager/cases')
+                if status != 200 or not isinstance(json.loads(body).get('items'), list):
+                    raise RuntimeError('案件接口未通过检查')
+                checks['case_api'] = True
+                marker = (runtime / 'source-ready-revision').read_text(encoding='ascii').strip()
+                if marker != revision:
+                    raise RuntimeError('就绪版本标记与源码不一致')
+                checks['ready_revision'] = marker
+                db = runtime / 'legal_kb.db'
+                with sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True) as connection:
+                    result = connection.execute('PRAGMA quick_check').fetchall()
+                if result != [('ok',)]:
+                    raise RuntimeError('空白资料数据库完整性检查失败')
+                checks['database_quick_check'] = 'ok'
+                if child.wait(timeout=150) != 0:
+                    raise RuntimeError('测试客户端未正常退出')
+                checks['normal_exit'] = True
+                with socket.socket() as sock:
+                    # HTTP connections may leave TIME_WAIT after a clean exit.
+                    # Match the server's reusable bind while still rejecting a listener.
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    sock.bind(('127.0.0.1', port))
+                checks['port_released'] = True
+            finally:
+                if child.poll() is None:
+                    child.terminate()
+                    try:
+                        child.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait()
+    return checks
+
+
+def main():
+    try:
+        checks = verify(Path(sys.argv[1]).expanduser(), Path(sys.argv[2]).expanduser())
+        print(json.dumps({'ok': True, 'scope': 'disposable_profile', 'checks': checks}, ensure_ascii=False))
+        return 0
+    except (OSError, ValueError, KeyError, IndexError, RuntimeError, subprocess.SubprocessError, sqlite3.Error) as exc:
+        print(json.dumps({'ok': False, 'scope': 'disposable_profile', 'error': str(exc)}, ensure_ascii=False))
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

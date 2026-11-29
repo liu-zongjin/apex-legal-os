@@ -8,8 +8,8 @@ APP="${STELLA_SOURCE_APP_DIR:-$HOME/Applications/Stella Source.app}"
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 case "$ACTION" in
-  check|install|diagnose|client) ;;
-  *) fail '使用方式：bash scripts/macos/source-install.sh check|install|diagnose|client' ;;
+  check|install|diagnose|client|verify) ;;
+  *) fail '使用方式：bash scripts/macos/source-install.sh check|install|diagnose|client|verify' ;;
 esac
 [[ "$(uname -s)" == Darwin ]] || fail '此流程仅适用于 macOS。'
 [[ "$(uname -m)" == arm64 || "$(uname -m)" == x86_64 ]] || fail '需要 Apple 芯片或 Intel Mac。'
@@ -67,6 +67,9 @@ if [[ "$ACTION" == diagnose ]]; then
   "$VENV/bin/python" -m pip check
   "$VENV/bin/python" -c 'import fastapi,uvicorn,fitz,docx,openpyxl,playwright'
   exit 0
+fi
+if [[ "$ACTION" == verify ]]; then
+  exec "$VENV/bin/python" "$ROOT/scripts/macos/source-verify.py" "$APP" "$ROOT"
 fi
 [[ ! -e "$APP" && ! -L "$APP" ]] || fail '目标应用已存在，未覆盖；请使用更新流程或检查该应用。'
 xcrun --find swiftc >/dev/null 2>&1 || fail '请先安装 Apple 命令行开发工具。'
