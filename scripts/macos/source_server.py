@@ -1,6 +1,8 @@
 """macOS source client backend, using a separate user profile and lifecycle lock."""
 import argparse
 import fcntl
+import datetime
+import json
 import os
 from pathlib import Path
 import sys
@@ -26,6 +28,10 @@ def main():
     with (runtime / 'source.lock').open('a+b') as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         revision = source_revision()
+        print(json.dumps({'event': 'source_server_start',
+                          'time': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                          'revision': revision, 'runtime': str(runtime), 'port': args.port},
+                         ensure_ascii=False), flush=True)
         prepare_runtime(runtime, args.port, revision)
         if os.environ.get('STELLA_SOURCE_TEST_DISABLE_STATISTICS') == '1':
             os.environ['STELLA_SOURCE_STATISTICS'] = '0'
@@ -38,6 +44,8 @@ def main():
                 await super().startup(sockets=sockets)
                 if self.started:
                     mark_source_ready(runtime, revision)
+                    print(json.dumps({'event': 'source_ready_marker', 'revision': revision,
+                                      'written': bool(revision)}, ensure_ascii=False), flush=True)
                     ready.touch()
         try:
             Server(uvicorn.Config('backend.main:app', host='127.0.0.1', port=args.port,

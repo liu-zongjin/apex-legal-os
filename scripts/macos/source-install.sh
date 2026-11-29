@@ -8,8 +8,8 @@ APP="${STELLA_SOURCE_APP_DIR:-$HOME/Applications/Stella Source.app}"
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 case "$ACTION" in
-  check|install|diagnose|client) ;;
-  *) fail '使用方式：bash scripts/macos/source-install.sh check|install|diagnose|client' ;;
+  check|install|diagnose|client|verify) ;;
+  *) fail '使用方式：bash scripts/macos/source-install.sh check|install|diagnose|client|verify' ;;
 esac
 [[ "$(uname -s)" == Darwin ]] || fail '此流程仅适用于 macOS。'
 [[ "$(uname -m)" == arm64 || "$(uname -m)" == x86_64 ]] || fail '需要 Apple 芯片或 Intel Mac。'
@@ -68,6 +68,9 @@ if [[ "$ACTION" == diagnose ]]; then
   "$VENV/bin/python" -c 'import fastapi,uvicorn,fitz,docx,openpyxl,playwright'
   exit 0
 fi
+if [[ "$ACTION" == verify ]]; then
+  exec "$VENV/bin/python" "$ROOT/scripts/macos/source-verify.py" "$APP" "$ROOT"
+fi
 [[ ! -e "$APP" && ! -L "$APP" ]] || fail '目标应用已存在，未覆盖；请使用更新流程或检查该应用。'
 xcrun --find swiftc >/dev/null 2>&1 || fail '请先安装 Apple 命令行开发工具。'
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/stella-source-build.XXXXXXXX")"
@@ -93,7 +96,7 @@ xcrun swiftc -O -whole-module-optimization -D STELLA_SOURCE -target "$ARCH-apple
 xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -framework EventKit "$ROOT/backend/calendar_bridge.swift" -o "$BUNDLE/Contents/MacOS/APEXCalendarBridge"
 xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -framework Contacts "$ROOT/backend/contacts_bridge.swift" -o "$BUNDLE/Contents/MacOS/APEXContactsBridge"
 xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -framework Cocoa -framework Vision "$ROOT/backend/court_directory_vision_ocr.swift" -o "$BUNDLE/Contents/MacOS/APEXVisionOCR"
-xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -framework Cocoa "$ROOT/native-shell/Sources/SourceUpdateHelper.swift" -o "$BUNDLE/Contents/MacOS/SourceUpdateHelper"
+xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -framework Cocoa "$ROOT/native-shell/Sources/SourceUpdateProgress.swift" "$ROOT/native-shell/Sources/SourceUpdateHelper.swift" -o "$BUNDLE/Contents/MacOS/SourceUpdateHelper"
 cp "$ROOT/native-shell/StellaIcon.png" "$BUNDLE/Contents/Resources/StellaBrand.png"
 xcrun swiftc "$ROOT/native-shell/create_stella_icon.swift" -o "$STAGE/create-stella-icon"
 "$STAGE/create-stella-icon" "$ROOT/native-shell/StellaIcon.png" "$STAGE/icon.png"

@@ -24,6 +24,7 @@ import traceback
 import urllib.error
 import urllib.request
 import uuid
+import importlib.util
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts import source_checkout, source_constraints
@@ -50,8 +51,15 @@ class ErrorLog:
         return False
 
 
-def status(message):
-    print('STATUS ' + message.replace('\n', ' '), flush=True)
+def status(message, *, step=None, log=None):
+    message = message.replace('\n', ' ')
+    # STATUS remains for previously installed helpers. STAGE is a step count,
+    # not a prediction of bytes downloaded or remaining time.
+    print('STATUS ' + message, flush=True)
+    if step is not None:
+        print(f'STAGE {step} 8 {message}', flush=True)
+    if log is not None:
+        print(time.strftime('%Y-%m-%d %H:%M:%S') + ' ' + message, file=log, flush=True)
 
 
 def git(*args, cwd=None, timeout=60):
@@ -160,6 +168,14 @@ class RuntimeLock:
 
 
 def prepare_checkout(base, root, current, expected):
+    # A known ancestor of the current source cannot be a newer stable update.
+    # This is safe even in shallow repositories; missing history falls through
+    # to the complete checkout verification.
+    older = subprocess.run(['/usr/bin/git', '-C', str(root), 'merge-base', '--is-ancestor', expected, current],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=60, check=False)
+    if current != expected and older.returncode == 0:
+        raise UpdateError('当前稳定版本早于本机源码，已停止更新以避免降级并保留本机修改。')
     try:
         return source_checkout.prepare(base / 'versions', root, current, expected,
                                        official=OFFICIAL, executable='/usr/bin/git')
@@ -353,7 +369,7 @@ def launch_updated(app, runtime, expected):
     token = str(uuid.uuid4())
     marker = runtime / ('update-client-ready-' + token)
     env = dict(os.environ, STELLA_SOURCE_RUNTIME=str(runtime), STELLA_SOURCE_UPDATE_CHECK_TOKEN=token)
-    for key in ('STELLA_SOURCE_TEST_PORT', 'STELLA_SOURCE_TEST_AUTO_QUIT',
+    for key in ('STELLA_SOURCE_TEST_PORT', 'STELLA_SOURCE_TEST_AUTO_QUIT', 'STELLA_SOURCE_TEST_UPDATE_QUIT',
                 'STELLA_SOURCE_TEST_DISABLE_STATISTICS', 'PYTHONHOME', 'PYTHONPATH',
                 '__PYVENV_LAUNCHER__', 'VIRTUAL_ENV'):
         env.pop(key, None)
@@ -395,22 +411,22 @@ def main():
     print('LOG ' + str(log_path), flush=True)
     descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, 'w', encoding='utf-8', buffering=1) as log, ErrorLog(log):
-        status('正在等待 Stella 保存并退出…')
+        status('正在等待 Stella 保存并退出…', step=1, log=log)
         wait_for_exit(args.parent_pid)
         with RuntimeLock(runtime):
             # The app may have been moved or the checkout edited during shutdown.
             _, _, _, checked = identify(root, app, runtime)
             if checked != current:
                 raise UpdateError('原源码版本已改变，未继续更新。')
-            status('正在获取已验证的稳定源码…')
+            status('正在获取稳定源码并核对版本…', step=2, log=log)
             candidate = prepare_checkout(base, root, current, args.revision)
             candidate_app = app.parent / ('.Stella-update-' + uuid.uuid4().hex + '.app')
-            status('正在准备依赖并编译新版本…')
+            status('正在准备依赖并编译新版本…', step=3, log=log)
             build_candidate(candidate, candidate_app, base, log, root)
-            status('正在使用空白资料验证新版本…')
+            status('正在使用空白资料验证新版本…', step=4, log=log)
             smoke_test(candidate_app, base, log)
             verify_candidate(candidate, candidate_app, args.revision)
-            status('正在备份现有案件、附件和设置…')
+            status('正在备份现有案件、附件和设置…', step=5, log=log)
             backup = backup_profile(runtime, base)
             print('BACKUP ' + str(backup), flush=True)
             _, _, _, checked = identify(root, app, runtime)
@@ -418,14 +434,27 @@ def main():
                 raise UpdateError('原源码版本已改变，未切换应用。')
             verify_candidate(candidate, candidate_app, args.revision)
             ensure_browser_stopped(runtime)
-            status('正在切换到新版本…')
+            status('正在切换到新版本…', step=6, log=log)
             atomic_swap(app, candidate_app)
             # After the swap candidate_app is the complete previous bundle.
             print('PREVIOUS ' + str(candidate_app), flush=True)
-        status('正在打开新版 Stella…')
+        status('正在打开新版 Stella…', step=7, log=log)
         if not launch_updated(app, runtime, args.revision):
             raise UpdateError('新版启动尚未确认。旧应用和完整资料备份均已保留；请查看日志并让 AI 协助检查，勿直接覆盖数据库。')
-    status('更新完成。请检查原有案件与设置。')
+        status('正在核对迁移资料并清理旧版本…', step=8, log=log)
+        try:
+            # The updater runs from the old checkout: cleanup is loaded before
+            # old source removal and never relies on the new checkout's code.
+            spec = importlib.util.spec_from_file_location('stella_source_cleanup', root / 'scripts/macos/source_cleanup.py')
+            cleanup = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(cleanup)
+            report = cleanup.clean_after_confirmation(runtime, base, backup, root, candidate, app, candidate_app, args.revision)
+            print('CLEANUP ' + ('已清理旧版本和备份' if report['confirmed'] and not report['retained'] else '部分项目保留，请查看更新日志'), flush=True)
+            print('CLEANUP_REPORT ' + str(report), file=log, flush=True)
+        except Exception as exc:
+            print('CLEANUP 验收或清理未完成，请查看日志和清理记录', flush=True)
+            traceback.print_exception(type(exc), exc, exc.__traceback__, file=log)
+        status('更新完成。请检查原有案件与设置。', log=log)
     return 0
 
 

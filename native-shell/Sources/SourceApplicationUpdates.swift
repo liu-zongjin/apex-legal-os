@@ -1,6 +1,15 @@
 import Cocoa
 import Foundation
 
+// NSApplication may spin a nested run loop while awaiting terminateLater.
+// Never enter that loop from a main-dispatch callback: the backend shutdown
+// reply is delivered on that same serial queue. Return to AppKit first.
+func sourceRequestUpdateTermination() {
+    Timer.scheduledTimer(withTimeInterval: 0.01, repeats: false) { _ in
+        NSApp.terminate(nil)
+    }
+}
+
 // Source installations follow only the explicitly promoted stable source ref.
 // Developer and modified checkouts are never replaced automatically.
 final class ApplicationUpdates: NSObject {
@@ -105,7 +114,7 @@ final class ApplicationUpdates: NSObject {
                             String(ProcessInfo.processInfo.processIdentifier), "stella-source-update-v1"]
         do {
             try helper.run()
-            NSApp.terminate(nil)
+            sourceRequestUpdateTermination()
         } catch {
             let alert = NSAlert()
             alert.messageText = "无法打开更新窗口"
@@ -144,6 +153,14 @@ final class ApplicationUpdates: NSObject {
         }
         guard current != remote else {
             return Result(title: "Stella 已是最新稳定版本", detail: "", revision: nil, offerInstructions: false)
+        }
+        // A known ancestor is strictly older, even in a shallow checkout.
+        // Missing objects or incomplete history are handled by the updater's
+        // full ancestry check; do not infer that they indicate a downgrade.
+        if git(["-C", root, "merge-base", "--is-ancestor", remote, current], timeout: 15) != nil {
+            return Result(title: "本机源码包含较新的修改",
+                          detail: "当前稳定版本早于本机源码。为保留已有修复，暂不进行更新。",
+                          revision: nil, offerInstructions: false)
         }
         return Result(title: "Stella 有可用更新", detail: "稳定源码版本：\(remote.prefix(8))。请先保存工作；更新前会验证新版并备份资料。", revision: remote, offerInstructions: false)
     }

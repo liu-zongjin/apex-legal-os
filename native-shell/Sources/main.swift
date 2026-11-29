@@ -1785,7 +1785,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 #if STELLA_SOURCE
         if let text = ProcessInfo.processInfo.environment["STELLA_SOURCE_TEST_AUTO_QUIT"],
            let seconds = Double(text), seconds >= 10, seconds <= 120 {
-            Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in NSApp.terminate(nil) }
+            Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in
+                if sourceIsSmokeTest() && ProcessInfo.processInfo.environment["STELLA_SOURCE_TEST_UPDATE_QUIT"] == "1" {
+                    DispatchQueue.main.async { sourceRequestUpdateTermination() }
+                } else {
+                    NSApp.terminate(nil)
+                }
+            }
         }
 #endif
         NotificationCenter.default.addObserver(
