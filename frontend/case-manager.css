@@ -8331,6 +8331,23 @@
       .list-hero-wrap ~ .table-wrap { display: block; overflow-y: auto; padding: 0; background: var(--panel); }
       .list-hero-wrap ~ .table-wrap > .empty { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
     }
+    /* 列表页的头部和表格各自成层，外层仅保留布局与高度约束。 */
+    @media (min-width:901px) {
+      #content:has(> .list-hero-wrap) {
+        overflow: visible;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+      }
+      #content > .list-hero-wrap { padding: 0 0 12px; }
+      #content > .list-hero-wrap .jm-aurora { inset: 0 0 12px; overflow: hidden; }
+      #content > .list-hero-wrap ~ .table-wrap {
+        overflow: visible;
+        padding: 0;
+        background: transparent;
+      }
+    }
     /* —— 司法短信列表：与列表页玻璃清单同一材质 —— */
     .jm-list-wrap { padding: 4px 16px 16px; }
     .jm-list {

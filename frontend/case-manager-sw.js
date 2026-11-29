@@ -1,4 +1,4 @@
-const SHELL_VERSION = '434';
+const SHELL_VERSION = '435';
 const CACHE_PREFIX = 'legal-kb-app-shell-v';
 const CACHE_NAME = `${CACHE_PREFIX}${SHELL_VERSION}`;
 const STAGING_CACHE = `legal-kb-app-shell-staging-v${SHELL_VERSION}`;
@@ -22,9 +22,9 @@ const SHELL_URLS = [
   '/static/judicial-document-glow.js?v=1',
   '/static/summary-generation-glow.css?v=1',
   '/static/summary-generation-glow.js?v=1',
-  '/static/case-manager.css?v=434&rev=20261129stage',
+  '/static/case-manager.css?v=435&rev=20261129flat',
   '/static/series-table-advanced.js?v=403',
-  '/static/case-manager.js?v=434&rev=20261129stage',
+  '/static/case-manager.js?v=435&rev=20261129stage',
   '/static/case-intake.js?v=11',
   '/static/apex-downloads.js?v=20261128word',
   '/static/apex-downloads.js?v=2026101903',
