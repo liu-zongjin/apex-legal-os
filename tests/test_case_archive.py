@@ -90,7 +90,9 @@ def _check_litigation_catalog_matches_compiled_pdf_and_preserves_sources(tmp_pat
     export = root / result.json()["directory"]
     pdf = fitz.open(export / "结案材料.pdf")
     assert len(pdf) == 4
-    assert "第4 页" in pdf[-1].get_text()
+    # PyMuPDF versions differ in whether they insert whitespace around the
+    # digit when extracting the same rendered page label.
+    assert "第4页" in "".join(pdf[-1].get_text().split())
     pdf.close()
     catalog = Document(export / "卷内目录.docx")
     assert catalog.tables[0].cell(1, 4).text == "1-2"

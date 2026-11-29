@@ -49,7 +49,8 @@ def mark_source_ready(runtime, revision):
 def prepare_runtime(path, port, revision=None):
     runtime = configure(path)
     os.environ['PORT'] = str(port)
-    os.environ['STELLA_SOURCE_STATISTICS'] = '1'
+    os.environ['STELLA_SOURCE_STATISTICS'] = ('0' if os.environ.get('STELLA_SOURCE_TEST_DISABLE_STATISTICS') == '1' else '1')
+    os.environ['STELLA_SOURCE_REVISION'] = revision or ''
     os.environ['JUDICIAL_SMS_SCHEDULER_DISABLED'] = '1'
     database = runtime / 'legal_kb.db'
     marker = runtime / 'source-ready-revision'
@@ -119,6 +120,10 @@ def serve(runtime, port, open_browser, listener):
     if os.name == 'nt':
         install_shutdown_recovery()
     import uvicorn
+    from backend.main import app
+    if os.name == 'nt' and (ROOT / '.venv/.stella-source-managed').is_file():
+        from scripts.windows.browser_source_updates import install_routes
+        install_routes(app, ROOT, runtime, port)
 
     class Server(uvicorn.Server):
         async def startup(self, sockets=None):
@@ -138,7 +143,7 @@ def serve(runtime, port, open_browser, listener):
                     return
                 await asyncio.sleep(0.5)
 
-    server = Server(uvicorn.Config('backend.main:app', host='127.0.0.1', port=port, workers=1))
+    server = Server(uvicorn.Config(app, host='127.0.0.1', port=port, workers=1))
     try:
         server.run(sockets=[listener])
     except KeyboardInterrupt:
@@ -152,10 +157,13 @@ def main():
     parser.add_argument('--port', type=int, default=18865)
     parser.add_argument('--open-browser', action='store_true')
     parser.add_argument('--stop', action='store_true')
+    parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error('port must be between 1 and 65535')
     runtime = args.runtime.resolve()
+    if args.check:
+        return 0 if is_running_workspace(runtime, args.port) else 1
     if args.stop:
         if is_running_workspace(runtime, args.port):
             (runtime / 'stop-request').touch()

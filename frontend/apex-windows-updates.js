@@ -4,22 +4,38 @@
   if(window.top!==window)return;
   const sourcePrompt='请根据 https://github.com/liu-zongjin/apex-legal-os 中 docs/WINDOWS_SOURCE_DEPLOYMENT.md 的源码更新步骤，将此 Windows 电脑上的 Stella 源码版更新到 GitHub main。先检查 Git、现有源码目录和 GitHub 连通性，保留旧版本、案件、附件、数据库和设置。验证新版能正常打开、读取原有资料并退出，失败时保留旧入口并说明具体原因。';
   let initialized=false,busy=false,lastCheck=0,button,availableVersion='',availableRevision='',sourceUpdate=false;
-  function init(){
-    if(initialized||!window.StellaWindows)return;
+  async function init(){
+    const bridge=window.StellaWindows||window.StellaBrowserUpdates;
+    if(initialized||!bridge)return;
+    const capabilities=await window.StellaPlatformReady?.catch(()=>null);
+    if(initialized)return;
     const host=document.querySelector('.tab-bar-actions');if(!host)return;
     initialized=true;
     button=document.createElement('button');button.type='button';button.className='tab-bar-action-btn';
     button.id='stella-windows-update-btn';
     button.innerHTML='<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.5 6A5.8 5.8 0 1 0 14 10M13.5 2.5V6H10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     const setStatus=(label, title=label)=>{button.setAttribute('aria-label',label);button.title=title;};
-    setStatus('检查更新');host.prepend(button);
+    const revisionKey=capabilities?.source_revision;
+    const cacheKey=revisionKey&&bridge.source?`stella.source.update-check.v1:${revisionKey}`:'';
+    const saveCheck=()=>{if(cacheKey)try{localStorage.setItem(cacheKey,JSON.stringify({lastCheck,availableVersion,availableRevision,sourceUpdate}));}catch{}};
+    if(cacheKey)try{
+      const saved=JSON.parse(localStorage.getItem(cacheKey)||'null');
+      if(saved&&Date.now()-saved.lastCheck<24*60*60*1000){
+        lastCheck=Number(saved.lastCheck)||0;availableVersion=String(saved.availableVersion||'');
+        availableRevision=String(saved.availableRevision||'');sourceUpdate=!!saved.sourceUpdate;
+      }
+    }catch{}
+    setStatus(availableVersion?`更新至 ${availableVersion}`:'检查更新');
+    button.classList.toggle('active',!!availableVersion);host.prepend(button);
     async function check(manual=false){
-      if(busy||document.hidden||(!manual&&Date.now()-lastCheck<30*60*1000))return;
+      if(busy||document.hidden||(!manual&&Date.now()-lastCheck<24*60*60*1000))return;
       busy=true;lastCheck=Date.now();button.disabled=true;
+      saveCheck();
       setStatus('正在检查更新');
       try{
-        const result=await window.StellaWindows.invoke('check_stella_update');
+        const result=await bridge.invoke('check_stella_update');
         availableVersion=result.available?result.version:'';availableRevision=result.available?String(result.build||''):'';sourceUpdate=!!result.source;
+        saveCheck();
         button.classList.toggle('active',!!result.available);
         setStatus(result.available?`更新至 ${result.version}`:'检查更新',
           result.available?`Stella ${result.version} 已可用，点击查看`:'已是最新版本，点击重新检查');
@@ -27,18 +43,19 @@
           const noticeKey='stella.windows.update-notified.v1';let notified='';
           try{notified=localStorage.getItem(noticeKey)||'';}catch{}
           const revision=String(result.build);
-          if(notified!==revision)try{
-            await window.StellaWindows.invoke('notify_stella',{title:'Stella 有新版本',body:sourceUpdate?`${result.version} 已可用。保存工作后可从检查更新入口进行更新。`:`${result.version} 已可用。保存工作后可从更新入口进入维护界面。`});
+          if(!bridge.browser&&notified!==revision)try{
+            await bridge.invoke('notify_stella',{title:'Stella 有新版本',body:sourceUpdate?`${result.version} 已可用。保存工作后可从检查更新入口进行更新。`:`${result.version} 已可用。保存工作后可从更新入口进入维护界面。`});
             try{localStorage.setItem(noticeKey,revision);}catch{}
           }catch{}
         }
         if(manual&&result.available&&sourceUpdate)showAvailable();
       }catch(error){
         availableVersion='';availableRevision='';
+        saveCheck();
         button.classList.remove('active');
         setStatus('重试检查更新','暂时无法检查更新，点击重试');
         button.disabled=false;
-        if(manual&&(window.StellaWindows.source||sourceUpdate)){
+        if(manual&&(bridge.source||sourceUpdate)){
           const detail=typeof error==='string'?error:error?.message;
           showDialog('暂时无法检查源码更新',detail||'更新检查未完成，请让 AI 检查本机源码安装。',true);
         }
@@ -46,10 +63,10 @@
       finally{busy=false;button.disabled=false;}
     }
     function showAvailable(){
-      const description=sourceUpdate?'请先保存正在编辑的内容。继续后将关闭 Stella 并打开更新窗口，在独立目录下载、编译和检查新版本。':'请先保存正在编辑的内容。继续后将安全关闭本地服务并进入组件更新界面。';
+      const description=sourceUpdate?'请先保存正在编辑的内容。继续后将关闭 Stella，在独立目录验证新版本并备份资料；'+(bridge.browser?'完成后将重新打开。':'完成后请从桌面快捷方式重新打开。'):'请先保存正在编辑的内容。继续后将安全关闭本地服务并进入组件更新界面。';
       const isSource=sourceUpdate,revision=availableRevision;
       showDialog(`Stella ${availableVersion} 已可用`,description,isSource,async()=>{
-        await window.StellaWindows.invoke(isSource?'update_source':'return_to_installer',isSource?{expectedRevision:revision}:{});
+        await bridge.invoke(isSource?'update_source':'return_to_installer',isSource?{expectedRevision:revision}:{});
       });
     }
     function showDialog(heading,description,offerCopy,update){
@@ -59,7 +76,7 @@
       const head=document.createElement('header');head.className='stella-messages-head';
       const title=document.createElement('h2');title.textContent=heading;head.append(title);
       const content=document.createElement('p');content.style.padding='20px';content.textContent=description;
-      const actions=document.createElement('div');actions.className='stella-messages-tools';
+      const actions=document.createElement('div');actions.className='stella-messages-tools';actions.style.flexWrap='wrap';
       const cancel=document.createElement('button');cancel.textContent=update?'稍后':'关闭';
       const close=()=>{mask.remove();button.focus();};cancel.onclick=close;
       actions.append(cancel);
@@ -82,9 +99,14 @@
         };
         actions.append(copy);
       }
+      if(update&&sourceUpdate){
+        const notes=document.createElement('button');notes.textContent='查看更新记录';
+        notes.onclick=()=>window.open('https://github.com/liu-zongjin/apex-legal-os/blob/stella-stable/CHANGELOG.md','_blank','noopener,noreferrer');
+        actions.append(notes);
+      }
       if(update){
         const proceed=document.createElement('button');proceed.textContent='已保存，前往更新';
-        proceed.onclick=async()=>{proceed.disabled=true;try{await update();}catch{content.textContent='暂时无法结束后台任务或启动更新，请重启 Stella 后重试。';proceed.disabled=false;}};
+        proceed.onclick=async()=>{proceed.disabled=true;try{await update();content.textContent='更新已开始，请留意更新窗口。';}catch(error){content.textContent=(typeof error==='string'?error:error?.message)||'暂时无法结束后台任务或启动更新，请重启 Stella 后重试。';proceed.disabled=false;}};
         actions.append(proceed);
       }
       panel.addEventListener('keydown',event=>{
@@ -103,21 +125,48 @@
     const startupCheck=setTimeout(()=>check(),3000);
     const scheduledCheck=()=>{if(!document.hidden && lastCheck)check();};
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)check();});
-    window.addEventListener('online',()=>check(true));
+    window.addEventListener('online',()=>check());
     window.addEventListener('focus',scheduledCheck);
-    const updateTimer=setInterval(()=>check(),30*60*1000);
     window.addEventListener('pagehide',event=>{
-      if(!event.persisted){clearTimeout(startupCheck);clearInterval(updateTimer);}
+      if(!event.persisted)clearTimeout(startupCheck);
     });
     window.addEventListener('stella:system-messages',event=>{
+      if(bridge.browser)return;
       const messages=event.detail?.messages||[];if(!messages.length)return;
       let seen=[];
       try{seen=JSON.parse(localStorage.getItem('stella.windows.notified.v1')||'[]');}catch{}
       const fresh=messages.filter(m=>!seen.includes(m.id));if(!fresh.length)return;
       const latest=fresh[0];
-      window.StellaWindows.invoke('notify_stella',{title:fresh.length>1?`Stella · ${fresh.length} 条系统消息`:latest.title,body:latest.body.slice(0,200)}).catch(()=>{});
+      bridge.invoke('notify_stella',{title:fresh.length>1?`Stella · ${fresh.length} 条系统消息`:latest.title,body:latest.body.slice(0,200)}).catch(()=>{});
       try{localStorage.setItem('stella.windows.notified.v1',JSON.stringify(messages.map(m=>m.id)));}catch{}
     });
   }
-  window.addEventListener('stella:windows-ready',init);init();
+  async function attachBrowserBridge(){
+    try{
+      const capabilities=await window.StellaPlatformReady;
+      if(capabilities?.platform!=='windows'||window.StellaWindows)return;
+      const header={'X-Stella-Source-Update':'browser-v1'};
+      const response=await fetch('/api/source-update/session',{headers:header,cache:'no-store',credentials:'same-origin'});
+      if(!response.ok)return;
+      const session=await response.json();
+      if(!session.enabled||typeof session.token!=='string'||window.StellaWindows)return;
+      const invoke=async(name,args={})=>{
+        const isUpdate=name==='update_source';
+        if(!isUpdate&&name!=='check_stella_update')throw Error('不支持的操作');
+        const result=await fetch(isUpdate?'/api/source-update/install':'/api/source-update/status',{
+          method:isUpdate?'POST':'GET',cache:'no-store',credentials:'same-origin',
+          headers:{...header,'X-Stella-Source-Token':session.token,...(isUpdate?{'Content-Type':'application/json'}:{})},
+          ...(isUpdate?{body:JSON.stringify(args)}:{})
+        });
+        const data=await result.json().catch(()=>({}));
+        if(!result.ok)throw Error(data.detail||'更新操作未完成');
+        return data;
+      };
+      window.StellaBrowserUpdates={source:true,browser:true,invoke};
+      window.dispatchEvent(new Event('stella:browser-updates-ready'));
+    }catch{}
+  }
+  window.addEventListener('stella:windows-ready',init);
+  window.addEventListener('stella:browser-updates-ready',init);
+  init();attachBrowserBridge();
 })();

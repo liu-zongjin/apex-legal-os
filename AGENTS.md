@@ -4,11 +4,19 @@ These rules apply to every coding assistant and developer changing this reposito
 
 ## Source-only distribution
 
-User-confirmed policy (2026-11-21): distribute and update Stella on Windows and
-macOS through the instructions users give their AI assistant to install or update
-from the public GitHub source repository. Use source-deployment CI for desktop
-validation. Historical binary release procedures below describe legacy artifacts.
-They do not authorize new installers, binary updates, or update feeds.
+User-confirmed policy (2026-11-21; source-update workflow updated 2026-11-29):
+initial installation on Windows and macOS remains AI-assisted from the public
+GitHub source repository. Managed source clients may offer user-confirmed in-app
+source updates; exceptional or older installations can still use AI assistance.
+Only an explicitly promoted, tested `stella-stable` source ref is offered for
+automatic updates. User-confirmed Windows distribution policy (2026-11-29): the
+official Windows offering is the browser-based source installation. The retired
+Windows native client is not routinely compiled, tested, or offered; retain its
+historical source and existing user data unless explicitly instructed otherwise.
+Users may independently choose their browser's install-as-app option. Validate
+Windows source changes through browser-mode CI and macOS changes through source
+desktop CI. Historical binary release procedures below describe legacy artifacts
+and do not authorize new installers, binary updates, or update feeds.
 
 ## Fixed local development and historical public release policy
 

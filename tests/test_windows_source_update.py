@@ -26,10 +26,20 @@ class WindowsSourceUpdateCheckTests(unittest.TestCase):
             root = Path(path)
             (root / '.git').mkdir()
             with patch('shutil.which', return_value='git.exe'), patch('subprocess.run') as run:
-                run.side_effect = [success('git version 2.50.0'), success(current), subprocess.TimeoutExpired('git', 30)]
+                run.side_effect = [success('git version 2.50.0'), success(current), success(''), subprocess.TimeoutExpired('git', 30)]
                 self.assertIn('无法从 GitHub', check_source_update(root)['message'])
                 for revision in (current, remote):
-                    run.side_effect = [success('git version 2.50.0'), success(current), success(revision + '\trefs/heads/main')]
+                    run.side_effect = [success('git version 2.50.0'), success(current), success(''), success(revision + '\trefs/heads/stella-stable')]
                     result = check_source_update(root)
                     self.assertEqual(result['available'], revision != current)
                     self.assertEqual(result['build'], revision)
+
+    def test_dirty_or_unreadable_checkout_never_offers_update(self):
+        success = lambda output: subprocess.CompletedProcess([], 0, output, '')
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            (root / '.git').mkdir()
+            with patch('shutil.which', return_value='git.exe'), patch('subprocess.run') as run:
+                run.side_effect = [success('git version 2.50.0'), success('a' * 40), success(' M case.py')]
+                self.assertIn('本地源码包含修改', check_source_update(root)['message'])
+                self.assertEqual(run.call_count, 3)

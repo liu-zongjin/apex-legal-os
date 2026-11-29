@@ -10,7 +10,7 @@ import Darwin
 // 每次进程启动生成唯一首页 URL，避免 WKWebView 按路径复用旧 HTML 文档。
 private let legalKBFrontendVersion = "2026101601"
 #if STELLA_SOURCE
-private let legalKBPort = 18866
+private let legalKBPort = sourceRuntimePort()
 #elseif STELLA_PUBLIC
 private let legalKBPort = 18865
 #else
@@ -505,7 +505,11 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
 
     override init() {
         let configuration = WKWebViewConfiguration()
+#if STELLA_SOURCE
+        configuration.websiteDataStore = sourceIsSmokeTest() ? .nonPersistent() : .default()
+#else
         configuration.websiteDataStore = .default()
+#endif
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
         configuration.applicationNameForUserAgent = "LegalKB-NativeShell"
 
@@ -539,7 +543,12 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
         window.title = "Stella"
         window.minSize = NSSize(width: 960, height: 620)
         window.center()
+#if STELLA_SOURCE
+        if sourceIsSmokeTest() { window.isRestorable = false }
+        else { window.setFrameAutosaveName("LegalKBMainWindow") }
+#else
         window.setFrameAutosaveName("LegalKBMainWindow")
+#endif
         window.delegate = self
         window.contentView = webView
         window.backgroundColor = NSColor(calibratedWhite: 0.97, alpha: 1)
@@ -550,7 +559,11 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
         webView.allowsMagnification = true
 
         configureSelectionContextMenu()
+#if STELLA_SOURCE
+        if !sourceIsSmokeTest() { requestCalendarAccess() }
+#else
         requestCalendarAccess()
+#endif
         configureFrontendMonitor()
         loadApplication()
     }
@@ -1763,7 +1776,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         controller = LegalKBWindowController()
         buildMainMenu()
         buildStatusItem()
+#if STELLA_SOURCE
+        if !sourceIsSmokeTest() { configureCourtNotifications() }
+#else
         configureCourtNotifications()
+#endif
         controller?.showWindow()
 #if STELLA_SOURCE
         if let text = ProcessInfo.processInfo.environment["STELLA_SOURCE_TEST_AUTO_QUIT"],

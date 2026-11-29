@@ -25,7 +25,8 @@ def source_chromium_install_hint(error: Exception) -> str:
 def snapshot():
     return {"platform": "windows" if sys.platform == "win32" else sys.platform,
             "disabled": sorted(WINDOWS_DISABLED) if sys.platform == "win32" else [],
-            "judicial_message_input": "manual" if sys.platform == "win32" else "messages"}
+            "judicial_message_input": "manual" if sys.platform == "win32" else "messages",
+            "source_revision": os.environ.get("STELLA_SOURCE_REVISION", "")}
 
 
 def register_routes(app):

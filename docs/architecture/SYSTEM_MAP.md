@@ -10,10 +10,17 @@ selector. Automated filing limits it to courts and still resolves official codes
 separately. Forms retain their existing text and save contracts. The shell caches
 the selector and arbitration catalog, not user-specific court-directory responses.
 
-Source update checks distinguish Git availability, checkout validity and GitHub
-revision lookup. The macOS source menu and Windows source workspace expose a
-copyable deployment prompt even on failure. Windows automatic checks continue
-to update the toolbar without opening a dialog.
+Managed macOS and Windows source clients check the explicitly promoted
+`stella-stable` Git ref at most once per 24 hours while active; users confirm
+installation. A shared object cache incrementally prepares an isolated checkout
+and rejects non-descendant revisions. Candidate startup is tested against a
+disposable profile. The updater checks source identity and local modifications,
+waits for normal shutdown and the profile lock, and creates a complete profile
+backup before switching the entry. macOS atomically swaps bundles; Windows
+replaces verified shortcuts and retains backups. Windows browser mode exposes a
+loopback-only, same-origin, per-session-token bridge and a separate update
+window. Old applications, source and backups remain available; database rollback
+after migration is explicit. Errors retain the copyable AI recovery path.
 
 ## Case folder rename recovery (2026-11-29)
 
@@ -33,10 +40,10 @@ Quick installation provisions Git and Python, prepares the per-checkout
 environment, and creates a browser shortcut. The standalone service shares the
 native source profile and its lifecycle lock. It opens the fixed loopback
 workspace after Uvicorn reports readiness and retains the existing revision
-backup. Browser updates reuse staged source validation and switch only their
-own shortcut after a successful anonymous-profile check. Chromium for court
-automation is installed separately. The opt-in Tauri route keeps its native
-checks and update behavior.
+backup. Browser updates reuse staged source validation, back up the profile,
+and switch only their own shortcut after an anonymous-profile check. Chromium for court
+automation is installed separately. The public Windows offering is browser-based;
+the retired native client is not part of routine build or acceptance checks.
 
 ## First civil filing through Court Online Service (2026-11-27)
 

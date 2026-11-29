@@ -16,15 +16,20 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--runtime', type=Path, required=True)
     parser.add_argument('--ready-token', required=True)
+    parser.add_argument('--port', type=int, default=18866)
     args = parser.parse_args()
+    if not 1024 <= args.port <= 65535:
+        parser.error('port must be between 1024 and 65535')
     token = str(uuid.UUID(args.ready_token))
     runtime = args.runtime.expanduser().resolve()
     runtime.mkdir(parents=True, exist_ok=True)
     with (runtime / 'source.lock').open('a+b') as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         revision = source_revision()
-        prepare_runtime(runtime, 18866, revision)
-        os.environ['LEGAL_KB_CORS_ORIGINS'] = 'http://localhost:18866,http://127.0.0.1:18866'
+        prepare_runtime(runtime, args.port, revision)
+        if os.environ.get('STELLA_SOURCE_TEST_DISABLE_STATISTICS') == '1':
+            os.environ['STELLA_SOURCE_STATISTICS'] = '0'
+        os.environ['LEGAL_KB_CORS_ORIGINS'] = f'http://localhost:{args.port},http://127.0.0.1:{args.port}'
         os.chdir(ROOT)
         import uvicorn
         ready = runtime / ('server-ready-' + token)
@@ -35,7 +40,7 @@ def main():
                     mark_source_ready(runtime, revision)
                     ready.touch()
         try:
-            Server(uvicorn.Config('backend.main:app', host='127.0.0.1', port=18866,
+            Server(uvicorn.Config('backend.main:app', host='127.0.0.1', port=args.port,
                                   access_log=False, log_level='warning')).run()
         finally:
             ready.unlink(missing_ok=True)

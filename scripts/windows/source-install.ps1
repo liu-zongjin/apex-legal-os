@@ -6,6 +6,8 @@
     [switch]$NoLaunch
 )
 $ErrorActionPreference = 'Stop'
+$env:PYTHONUTF8 = '1'
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $runtime = Join-Path $env:LOCALAPPDATA 'StellaSource'
 $venvPython = Join-Path $root '.venv\Scripts\python.exe'
@@ -42,6 +44,7 @@ try {
     if (Test-Path $venvPython) { Write-Host '项目虚拟环境已存在。' }
     if ($Action -in @('install', 'quick')) {
         $venvDir = Join-Path $root '.venv'
+        $createdEnvironment = -not (Test-Path -LiteralPath $venvDir)
         if (-not (Test-Path $venvPython) -and -not $python) { throw '请从 python.org 安装 64 位 Python 3.12，或让 Agent 使用官方渠道安装后重试。' }
         if (-not (Test-Path -LiteralPath $venvDir)) {
             # Only touch a directory created by this invocation. NTFS compression
@@ -53,9 +56,18 @@ try {
             } catch { Write-Host '文件系统压缩不可用，将继续普通安装。' }
         }
         if (-not (Test-Path $venvPython)) { & $python -m venv $venvDir; if ($LASTEXITCODE -ne 0) { throw '创建虚拟环境失败。' } }
+        if ($createdEnvironment) { Set-Content -LiteralPath (Join-Path $venvDir '.stella-source-managed') -Value 'Stella source environment v1' -Encoding ASCII }
         & $venvPython -c 'import sys,struct; assert sys.version_info[:2] == (3,12) and sys.maxsize > 2**32'
         if ($LASTEXITCODE -ne 0) { throw '现有虚拟环境不是 64 位 Python 3.12；请保留数据并检查该环境。' }
-        & $venvPython -m pip install --no-cache-dir -r (Join-Path $PSScriptRoot 'requirements-runtime.txt')
+        $pipCacheArgs = @('--no-cache-dir')
+        if ($env:STELLA_SOURCE_PIP_CACHE) { $pipCacheArgs = @('--cache-dir', $env:STELLA_SOURCE_PIP_CACHE) }
+        $pipLockArgs = @()
+        if ($env:STELLA_SOURCE_PIP_LOCK) {
+            $lockItem = Get-Item -LiteralPath $env:STELLA_SOURCE_PIP_LOCK -Force
+            if ($lockItem.PSIsContainer -or ($lockItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '依赖版本记录无效，未继续安装。' }
+            $pipLockArgs = @('-r', $env:STELLA_SOURCE_PIP_LOCK)
+        }
+        & $venvPython -m pip install @pipCacheArgs -r (Join-Path $PSScriptRoot 'requirements-runtime.txt') @pipLockArgs
         if ($LASTEXITCODE -ne 0) { throw '依赖安装失败；请检查上方 pip 输出和网络连接。' }
         & $venvPython -m pip check
         if ($LASTEXITCODE -ne 0) { throw '依赖检查失败。' }

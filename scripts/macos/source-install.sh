@@ -36,7 +36,19 @@ if [[ "$ACTION" == install ]]; then
     : > "$VENV/.stella-source-managed"
   fi
   "$VENV/bin/python" -c 'import sys; assert sys.version_info[:2] == (3, 12)' || fail '现有虚拟环境不是 Python 3.12。'
-  "$VENV/bin/python" -m pip install --no-cache-dir -r "$ROOT/requirements-private.txt" 'playwright==1.64.0' 'Send2Trash==1.8.3'
+  PIP_CACHE_ARGS=(--no-cache-dir)
+  if [[ -n "${STELLA_SOURCE_PIP_CACHE:-}" ]]; then
+    mkdir -p "$STELLA_SOURCE_PIP_CACHE"
+    PIP_CACHE_ARGS=(--cache-dir "$STELLA_SOURCE_PIP_CACHE")
+  fi
+  # Prefer compatible wheels to avoid expensive source builds on Intel Macs.
+  # An update lock still requires the exact already-installed package versions.
+  PIP_INSTALL_ARGS=(install --prefer-binary "${PIP_CACHE_ARGS[@]}" -r "$ROOT/scripts/macos/requirements-source.txt")
+  if [[ -n "${STELLA_SOURCE_PIP_LOCK:-}" ]]; then
+    [[ -f "$STELLA_SOURCE_PIP_LOCK" && ! -L "$STELLA_SOURCE_PIP_LOCK" ]] || fail '依赖版本记录无效，未继续安装。'
+    PIP_INSTALL_ARGS+=(-r "$STELLA_SOURCE_PIP_LOCK")
+  fi
+  "$VENV/bin/python" -m pip "${PIP_INSTALL_ARGS[@]}"
   "$VENV/bin/python" -m pip check
   # Let Playwright register this environment in its shared-cache registry. If
   # cache cleanup fails, accept it only after testing both required browsers.
@@ -70,7 +82,7 @@ path = Path(sys.argv[1])
 info = plistlib.loads(path.read_bytes())
 info.update(CFBundleIdentifier='com.stella.source.native', CFBundleName='Stella Source',
             CFBundleDisplayName='Stella Source', LegalKBFrontendPath=str(Path(sys.argv[2])/'frontend'),
-            StellaSourceRoot=sys.argv[2], LSMinimumSystemVersion='12.0')
+            StellaSourceRoot=sys.argv[2], StellaManagedSourceUpdate=True, LSMinimumSystemVersion='12.0')
 path.write_bytes(plistlib.dumps(info))
 PY
 ARCH="$(uname -m)"
@@ -81,6 +93,7 @@ xcrun swiftc -O -whole-module-optimization -D STELLA_SOURCE -target "$ARCH-apple
 xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -framework EventKit "$ROOT/backend/calendar_bridge.swift" -o "$BUNDLE/Contents/MacOS/APEXCalendarBridge"
 xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -framework Contacts "$ROOT/backend/contacts_bridge.swift" -o "$BUNDLE/Contents/MacOS/APEXContactsBridge"
 xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -framework Cocoa -framework Vision "$ROOT/backend/court_directory_vision_ocr.swift" -o "$BUNDLE/Contents/MacOS/APEXVisionOCR"
+xcrun swiftc -O -target "$ARCH-apple-macosx12.0" -framework Cocoa "$ROOT/native-shell/Sources/SourceUpdateHelper.swift" -o "$BUNDLE/Contents/MacOS/SourceUpdateHelper"
 cp "$ROOT/native-shell/StellaIcon.png" "$BUNDLE/Contents/Resources/StellaBrand.png"
 xcrun swiftc "$ROOT/native-shell/create_stella_icon.swift" -o "$STAGE/create-stella-icon"
 "$STAGE/create-stella-icon" "$ROOT/native-shell/StellaIcon.png" "$STAGE/icon.png"

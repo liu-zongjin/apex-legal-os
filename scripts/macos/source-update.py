@@ -1,0 +1,438 @@
+#!/usr/bin/env python3
+"""Update a managed macOS source installation without touching its live profile.
+
+This process is started by the installed source client, after the user confirms.
+It runs from the old checkout, waits for the old app to quit, holds the runtime
+lock, tests a separate candidate, backs up the profile, and atomically swaps the
+two app bundles. Failures before the swap leave the original entry untouched.
+"""
+import argparse
+import ctypes
+import fcntl
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+import urllib.error
+import urllib.request
+import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts import source_checkout, source_constraints
+
+OFFICIAL = 'https://github.com/liu-zongjin/apex-legal-os.git'
+STABLE_REF = 'refs/heads/stella-stable'
+REVISION = re.compile(r'^[0-9a-f]{40}$')
+
+
+class UpdateError(Exception):
+    pass
+
+
+class ErrorLog:
+    def __init__(self, log):
+        self.log = log
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, value, trace):
+        if kind is not None:
+            traceback.print_exception(kind, value, trace, file=self.log)
+        return False
+
+
+def status(message):
+    print('STATUS ' + message.replace('\n', ' '), flush=True)
+
+
+def git(*args, cwd=None, timeout=60):
+    environment = dict(os.environ, GIT_TERMINAL_PROMPT='0')
+    try:
+        result = subprocess.run(
+            ['/usr/bin/git', '-c', 'core.hooksPath=/dev/null', *args], cwd=cwd,
+            env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, timeout=timeout, check=True)
+        return result.stdout.strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise UpdateError('Git 操作未完成，请检查源码目录、GitHub 连接或代理。') from exc
+
+
+def identify(root, app, runtime):
+    """Reject developer, modified, ambiguous or overlapping installations."""
+    for path in (root, app, runtime):
+        if not path.is_absolute() or path.is_symlink() or not path.is_dir():
+            raise UpdateError('安装路径或资料目录无效，请保留现状并检查。')
+    root, app, runtime = (path.resolve(strict=True) for path in (root, app, runtime))
+    if root == runtime or root in runtime.parents or runtime in root.parents or runtime in app.parents:
+        raise UpdateError('源码、应用和资料目录存在重叠，已停止更新。')
+    try:
+        with (app / 'Contents/Info.plist').open('rb') as stream:
+            info = plistlib.load(stream)
+        if (info.get('CFBundleIdentifier') != 'com.stella.source.native'
+                or info.get('StellaManagedSourceUpdate') is not True
+                or Path(info.get('StellaSourceRoot', '')).resolve(strict=True) != root):
+            raise UpdateError('当前应用不是可自动更新的受管源码安装。')
+    except (OSError, ValueError, TypeError, plistlib.InvalidFileException) as exc:
+        raise UpdateError('无法确认当前应用与源码的对应关系。') from exc
+    if not (root / '.git').exists():
+        raise UpdateError('当前源码不是完整的 Git 安装。')
+    revision = git('-C', str(root), 'rev-parse', '--verify', 'HEAD')
+    if not REVISION.fullmatch(revision):
+        raise UpdateError('无法确认当前源码版本。')
+    if git('-C', str(root), 'status', '--porcelain', '--untracked-files=normal'):
+        raise UpdateError('源码中存在本地修改，未自动切换；请先请 AI 协助检查。')
+    return root, app, runtime, revision
+
+
+def managed_directory(runtime):
+    base = runtime.parent / 'StellaSourceUpdates'
+    if base.exists() or base.is_symlink():
+        marker = base / '.stella-managed'
+        if base.is_symlink() or not base.is_dir() or marker.is_symlink() or not marker.is_file():
+            raise UpdateError('更新工作目录已存在但无法确认来源，已保留。')
+        details = base.stat()
+        if details.st_uid != os.getuid() or details.st_mode & 0o022:
+            raise UpdateError('更新工作目录的所有者或权限不安全。')
+    else:
+        base.mkdir(mode=0o700)
+        (base / '.stella-managed').write_text('Stella source updates v1\n', encoding='utf-8')
+        os.chmod(base / '.stella-managed', 0o600)
+    for name in ('versions', 'backups', 'logs', 'pip-cache', 'pip-locks'):
+        path = base / name
+        if path.is_symlink():
+            raise UpdateError('更新工作目录包含链接，已停止更新。')
+        path.mkdir(mode=0o700, exist_ok=True)
+        if not path.is_dir() or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o022:
+            raise UpdateError('更新工作目录的所有者或权限不安全。')
+    return base
+
+
+def wait_for_exit(pid, timeout=45):
+    if pid <= 1 or pid == os.getpid():
+        raise UpdateError('无法确认原应用进程。')
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        except PermissionError as exc:
+            raise UpdateError('无法确认原应用是否退出。') from exc
+        time.sleep(.25)
+    raise UpdateError('Stella 尚未正常退出；未进行更新。')
+
+
+class RuntimeLock:
+    def __init__(self, runtime):
+        self.path = runtime / 'source.lock'
+        self.file = None
+
+    def __enter__(self):
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0)
+        descriptor = os.open(self.path, flags, 0o600)
+        self.file = os.fdopen(descriptor, 'r+b')
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            self.file.close()
+            raise UpdateError('资料锁文件无效。')
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    self.file.close()
+                    raise UpdateError('后台仍在使用资料，未进行更新。')
+                time.sleep(.25)
+
+    def __exit__(self, *_):
+        fcntl.flock(self.file.fileno(), fcntl.LOCK_UN)
+        self.file.close()
+
+
+def prepare_checkout(base, root, current, expected):
+    try:
+        return source_checkout.prepare(base / 'versions', root, current, expected,
+                                       official=OFFICIAL, executable='/usr/bin/git')
+    except source_checkout.CheckoutError as exc:
+        raise UpdateError(str(exc)) from exc
+
+
+def run_step(command, env, log, timeout):
+    try:
+        result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
+                                stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise UpdateError('准备新版本超时或无法启动，请查看本地日志。') from exc
+    if result.returncode:
+        raise UpdateError('准备新版本失败，请查看本地日志。')
+
+
+def build_candidate(candidate, candidate_app, base, log, current_root):
+    env = dict(os.environ, STELLA_SOURCE_APP_DIR=str(candidate_app),
+               STELLA_SOURCE_PIP_CACHE=str(base / 'pip-cache'))
+    for key in ('PYTHONHOME', 'PYTHONPATH', '__PYVENV_LAUNCHER__', 'VIRTUAL_ENV'):
+        env.pop(key, None)
+    env.pop('STELLA_SOURCE_PIP_LOCK', None)
+    lock = base / 'pip-locks' / (uuid.uuid4().hex + '.txt')
+    try:
+        if source_constraints.create(current_root, candidate, current_root / '.venv/bin/python', 'macos', lock):
+            env['STELLA_SOURCE_PIP_LOCK'] = str(lock)
+    except source_constraints.ConstraintError as exc:
+        raise UpdateError(str(exc)) from exc
+    script = candidate / 'scripts/macos/source-install.sh'
+    if not script.is_file():
+        raise UpdateError('候选源码缺少安装脚本。')
+    for action, timeout in (('check', 120), ('install', 3600), ('diagnose', 120), ('client', 1800)):
+        run_step(['/bin/bash', str(script), action], env, log, timeout)
+    if not (candidate_app / 'Contents/MacOS/Stella').is_file():
+        raise UpdateError('候选客户端未生成。')
+
+
+def verify_candidate(candidate, candidate_app, expected):
+    if (git('-C', str(candidate), 'rev-parse', '--verify', 'HEAD') != expected
+            or git('-C', str(candidate), 'status', '--porcelain', '--untracked-files=normal')):
+        raise UpdateError('候选源码在准备期间发生变化，未切换应用。')
+    try:
+        with (candidate_app / 'Contents/Info.plist').open('rb') as stream:
+            info = plistlib.load(stream)
+        if (info.get('CFBundleIdentifier') != 'com.stella.source.native'
+                or info.get('StellaManagedSourceUpdate') is not True
+                or Path(info.get('StellaSourceRoot', '')).resolve(strict=True) != candidate):
+            raise UpdateError('候选应用与源码目录不一致。')
+        for name in ('Stella', 'SourceUpdateHelper'):
+            executable = candidate_app / 'Contents/MacOS' / name
+            if executable.is_symlink() or not executable.is_file() or not os.access(executable, os.X_OK):
+                raise UpdateError('候选应用缺少必要的执行文件。')
+        subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(candidate_app)],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=120, check=True)
+    except (OSError, ValueError, TypeError, plistlib.InvalidFileException, subprocess.SubprocessError) as exc:
+        raise UpdateError('候选应用校验失败，未切换。') from exc
+
+
+def local_request(url, timeout):
+    # Health checks must never send the recipient's loopback traffic to a proxy.
+    return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=timeout)
+
+
+def free_port():
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        return listener.getsockname()[1]
+
+
+def smoke_test(candidate_app, base, log):
+    port = free_port()
+    with tempfile.TemporaryDirectory(prefix='smoke-', dir=base) as folder:
+        env = dict(os.environ, STELLA_SOURCE_RUNTIME=folder,
+                   STELLA_SOURCE_TEST_AUTO_QUIT='12', STELLA_SOURCE_TEST_PORT=str(port),
+                   STELLA_SOURCE_TEST_DISABLE_STATISTICS='1')
+        child = subprocess.Popen([str(candidate_app / 'Contents/MacOS/Stella')],
+                                 env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        ready = False
+        try:
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline and child.poll() is None:
+                try:
+                    with local_request(f'http://127.0.0.1:{port}/', timeout=2) as response:
+                        ready = response.status == 200 and b'<html' in response.read(8192).lower()
+                    if ready:
+                        break
+                except (OSError, urllib.error.URLError):
+                    time.sleep(.5)
+            if not ready:
+                raise UpdateError('候选客户端未能在空白资料中正常启动。')
+            if child.wait(timeout=150) != 0:
+                raise UpdateError('候选客户端未能正常退出。')
+        except subprocess.TimeoutExpired as exc:
+            raise UpdateError('候选客户端退出超时。') from exc
+        finally:
+            # This is only the child launched above with a newly created empty
+            # profile. Never terminate the user's existing application/server.
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+
+
+CHROMIUM_PROFILE = Path('data/court_online_service/browser-profile')
+CHROMIUM_LINKS = frozenset(('RunningChromeVersion', 'SingletonSocket', 'SingletonCookie', 'SingletonLock'))
+
+
+def ensure_browser_stopped(runtime):
+    lock = runtime / CHROMIUM_PROFILE / 'SingletonLock'
+    if not lock.is_symlink():
+        return
+    value = os.readlink(lock)
+    hostname, separator, pid = value.rpartition('-')
+    if not separator or not pid.isdigit() or hostname not in (socket.gethostname(), socket.gethostname().split('.')[0]):
+        raise UpdateError('法院服务浏览器的状态无法确认，请关闭浏览器后重试。')
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return
+    except PermissionError as exc:
+        raise UpdateError('无法确认法院服务浏览器是否已关闭。') from exc
+    raise UpdateError('法院服务浏览器仍在使用资料，请关闭后重试。')
+
+
+def profile_snapshot(runtime, include_inode=True):
+    total = 0
+    entries = {}
+    for parent, dirs, files in os.walk(runtime, followlinks=False):
+        for name in dirs + files:
+            path = Path(parent) / name
+            relative = path.relative_to(runtime)
+            entry = path.lstat()
+            if stat.S_ISLNK(entry.st_mode):
+                if relative.parent != CHROMIUM_PROFILE or name not in CHROMIUM_LINKS:
+                    raise UpdateError('资料目录包含无法自动备份的链接，请让 AI 协助检查。')
+                entries[str(relative)] = ('link', os.readlink(path))
+            elif stat.S_ISREG(entry.st_mode):
+                total += entry.st_size
+                entries[str(relative)] = ('file', entry.st_size, entry.st_mtime_ns,
+                                          entry.st_ino if include_inode else None)
+            elif stat.S_ISDIR(entry.st_mode):
+                entries[str(relative)] = ('dir',)
+            else:
+                raise UpdateError('资料目录包含链接或特殊文件，无法自动完整备份，请让 AI 协助检查。')
+    return total, entries
+
+
+def backup_profile(runtime, base):
+    ensure_browser_stopped(runtime)
+    size, before = profile_snapshot(runtime)
+    if shutil.disk_usage(base).free < size + 256 * 1024 * 1024:
+        raise UpdateError('磁盘空间不足，无法完整备份资料。')
+    container = base / 'backups' / (time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex)
+    container.mkdir(mode=0o700)
+    # A partial copy is retained for diagnosis and is never labelled complete.
+    target = container / 'profile'
+    shutil.copytree(runtime, target, symlinks=True, copy_function=shutil.copy2)
+    ensure_browser_stopped(runtime)
+    after_size, after = profile_snapshot(runtime)
+    copied_size, copied = profile_snapshot(target, include_inode=False)
+    comparable = {key: (value[:3] + (None,) if value[0] == 'file' else value)
+                  for key, value in before.items()}
+    if after_size != size or after != before or copied_size != size or copied != comparable:
+        raise UpdateError('资料备份期间文件发生变化；未切换应用。')
+    (container / 'backup-complete').write_text('complete\n', encoding='ascii')
+    return target
+
+
+def atomic_swap(first, second):
+    """Use macOS rename swap so interruption cannot leave the entry missing."""
+    if first.is_symlink() or second.is_symlink() or not first.is_dir() or not second.is_dir():
+        raise UpdateError('应用入口或候选应用不是普通目录。')
+    libc = ctypes.CDLL(None, use_errno=True)
+    try:
+        rename = libc.renamex_np
+    except AttributeError as exc:
+        raise UpdateError('此系统不支持安全切换应用。') from exc
+    rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(os.fsencode(first), os.fsencode(second), 0x00000002) != 0:  # RENAME_SWAP
+        error = ctypes.get_errno()
+        raise UpdateError('无法安全切换应用：' + os.strerror(error))
+
+
+def launch_updated(app, runtime, expected):
+    token = str(uuid.uuid4())
+    marker = runtime / ('update-client-ready-' + token)
+    env = dict(os.environ, STELLA_SOURCE_RUNTIME=str(runtime), STELLA_SOURCE_UPDATE_CHECK_TOKEN=token)
+    for key in ('STELLA_SOURCE_TEST_PORT', 'STELLA_SOURCE_TEST_AUTO_QUIT',
+                'STELLA_SOURCE_TEST_DISABLE_STATISTICS', 'PYTHONHOME', 'PYTHONPATH',
+                '__PYVENV_LAUNCHER__', 'VIRTUAL_ENV'):
+        env.pop(key, None)
+    child = subprocess.Popen([str(app / 'Contents/MacOS/Stella')], env=env,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline and child.poll() is None:
+            try:
+                revision = (runtime / 'source-ready-revision').read_text(encoding='ascii').strip()
+                if revision == expected and marker.is_file() and not marker.is_symlink():
+                    with local_request('http://127.0.0.1:18866/', timeout=2) as response:
+                        if response.status == 200:
+                            return True
+            except (OSError, UnicodeError, urllib.error.URLError):
+                pass
+            time.sleep(.5)
+        return False
+    finally:
+        marker.unlink(missing_ok=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--root', type=Path, required=True)
+    parser.add_argument('--app', type=Path, required=True)
+    parser.add_argument('--runtime', type=Path, required=True)
+    parser.add_argument('--revision', required=True)
+    parser.add_argument('--parent-pid', type=int, required=True)
+    args = parser.parse_args()
+    if not REVISION.fullmatch(args.revision):
+        raise UpdateError('目标版本无效。')
+    root, app, runtime, current = identify(args.root, args.app, args.runtime)
+    if current == args.revision:
+        raise UpdateError('当前源码已经是所选版本。')
+    base = managed_directory(runtime)
+    log_path = base / 'logs' / ('update-' + uuid.uuid4().hex + '.log')
+    print('LOG ' + str(log_path), flush=True)
+    descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, 'w', encoding='utf-8', buffering=1) as log, ErrorLog(log):
+        status('正在等待 Stella 保存并退出…')
+        wait_for_exit(args.parent_pid)
+        with RuntimeLock(runtime):
+            # The app may have been moved or the checkout edited during shutdown.
+            _, _, _, checked = identify(root, app, runtime)
+            if checked != current:
+                raise UpdateError('原源码版本已改变，未继续更新。')
+            status('正在获取已验证的稳定源码…')
+            candidate = prepare_checkout(base, root, current, args.revision)
+            candidate_app = app.parent / ('.Stella-update-' + uuid.uuid4().hex + '.app')
+            status('正在准备依赖并编译新版本…')
+            build_candidate(candidate, candidate_app, base, log, root)
+            status('正在使用空白资料验证新版本…')
+            smoke_test(candidate_app, base, log)
+            verify_candidate(candidate, candidate_app, args.revision)
+            status('正在备份现有案件、附件和设置…')
+            backup = backup_profile(runtime, base)
+            print('BACKUP ' + str(backup), flush=True)
+            _, _, _, checked = identify(root, app, runtime)
+            if checked != current:
+                raise UpdateError('原源码版本已改变，未切换应用。')
+            verify_candidate(candidate, candidate_app, args.revision)
+            ensure_browser_stopped(runtime)
+            status('正在切换到新版本…')
+            atomic_swap(app, candidate_app)
+            # After the swap candidate_app is the complete previous bundle.
+            print('PREVIOUS ' + str(candidate_app), flush=True)
+        status('正在打开新版 Stella…')
+        if not launch_updated(app, runtime, args.revision):
+            raise UpdateError('新版启动尚未确认。旧应用和完整资料备份均已保留；请查看日志并让 AI 协助检查，勿直接覆盖数据库。')
+    status('更新完成。请检查原有案件与设置。')
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        message = str(exc) if isinstance(exc, UpdateError) else '更新未完成；旧版本和现有资料已保留。'
+        print('ERROR ' + message.replace('\n', ' '), flush=True)
+        sys.exit(1)
