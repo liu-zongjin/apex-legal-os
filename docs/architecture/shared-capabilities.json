@@ -1529,7 +1529,8 @@
         "services/public-admin/public/website-admin.js",
         "services/public-admin/public/admin.js",
         "services/public-admin/migrations/0004_website_channels.sql",
-        "services/public-admin/migrations/0007_website_copy_success.sql"
+        "services/public-admin/migrations/0007_website_copy_success.sql",
+        "services/public-admin/public/admin.css"
       ],
       "data_source": [
         "POST /v1/website-events",
