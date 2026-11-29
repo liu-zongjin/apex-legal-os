@@ -577,6 +577,7 @@ html.dark-mode .timeline-progress-glow .summary-glow-spinner::after, html[data-t
 .timeline-badge.status-amended { color: var(--workflow-accent); background: var(--workflow-picked); }
 .timeline-badge.status-pending { color: var(--workflow-warning); background: color-mix(in srgb, var(--workflow-warning) 10%, var(--apex-surface-solid)); }
 .timeline-card-lane { display: none; }
+.side-unknown .timeline-card-lane { display: inline-block; color: var(--text-secondary); font-size: 12px; }
 .timeline-card-alert { display: flex; align-items: center; gap: 5px; margin-top: var(--apex-space-2); color: var(--workflow-warning); font-size: 12px; font-weight: 650; }
 .timeline-card-alert .workflow-icon { width: 14px; height: 14px; }
 .timeline-actor { display: block; margin-top: var(--apex-space-3); font-size: 13px; font-weight: 650; }

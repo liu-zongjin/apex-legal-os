@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory(prefix='timeline-layout-') as d:
    assert page.locator('.side-client').count()==1
    assert page.locator('.side-other').count()==1
    assert page.locator('.timeline-entry').first.bounding_box()['y']<600
-   assert page.locator('.timeline-legend strong').all_text_contents()==['我方材料','对方材料']
+   assert page.locator('.timeline-legend strong').all_text_contents()==['我方材料','对方、其他方及待确认来源']
    assert page.locator('.timeline-legend').evaluate("el=>getComputedStyle(el).position")=='sticky'
    page.wait_for_function('''() => {
      const nav = document.querySelector('.case-bar').getBoundingClientRect();
@@ -194,6 +194,19 @@ with tempfile.TemporaryDirectory(prefix='timeline-layout-') as d:
    page.locator('[data-time-event="fixture-29"]').evaluate('(node)=>node.scrollIntoView({block:"center"})')
    page.wait_for_function("document.querySelector('[data-mini-target=fixture-29]').getAttribute('aria-current')==='true'")
    assert page.locator('.timeline-mini').evaluate('(node)=>node.scrollTop>0')
+   page.set_viewport_size({'width':1440,'height':900})
+   page.locator('#timelineMore').click()
+   page.locator('#topTimelineRegenerate').click()
+   assert page.locator('#sources .timeline-source-choice').count()==2
+   page.locator('#sources summary').first.click()
+   page.locator('#sources [data-source-party="被告方"]').first.click()
+   assert '被告方' in page.locator('#sources summary').first.inner_text()
+   assert '不' in page.locator('#formIntro').inner_text()
+   page.locator('[data-delete-event]').first.click()
+   page.wait_for_function("document.getElementById('toast').textContent.includes('已移至')")
+   page.locator('#refresh').click()
+   page.locator('[data-time-filter="excluded"]').click()
+   assert page.locator('[data-restore-event]').count() == 1
    assert not errors,errors
    unselected=browser.new_page(viewport={'width':390,'height':844})
    unselected.goto(f'http://127.0.0.1:{port}/case-workflows')

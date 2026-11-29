@@ -158,6 +158,26 @@ class AutoTimelineTests(unittest.TestCase):
         job=self.done(created.json()); self.assertEqual(job['status'],'completed',job)
         self.assertEqual(next(row for row in job['timeline_events'] if row['evidence'][0]['path']==path)['party'],'原告方')
         self.assertEqual(next(row for row in job['sources'] if row['path']==path)['party'],'原告方')
+
+    def test_remove_event_and_regenerate_same_material_with_corrected_party(self):
+        path = '材料.txt'
+        (self.root/path).write_text('fixture')
+        endpoint = '/api/case-workflows/cases/1/tasks'
+        first = self.done(self.client.post(endpoint, json={'kind':'timeline','paths':[path],
+                                                           'source_parties':{path:'被告方'}}).json())
+        event = first['timeline_events'][0]
+        removed = self.client.put(f'{endpoint}/{first["id"]}/timeline', json={
+            'revision':first['revision'], 'events':[{'id':event['id'],'status':'excluded','note':'用户从时间轴移出'}]})
+        self.assertEqual(removed.status_code, 200, removed.text)
+        self.assertEqual(removed.json()['timeline_events'][0]['review_status'], 'excluded')
+        created = self.client.post(endpoint, json={'kind':'timeline','paths':[path],
+                                                    'source_parties':{path:'原告方'}})
+        self.assertEqual(created.status_code, 200, created.text)
+        regenerated = self.done(created.json())
+        self.assertEqual(regenerated['status'], 'completed', regenerated)
+        self.assertEqual(regenerated['timeline_events'][0]['party'], '原告方')
+        self.assertEqual(regenerated['timeline_events'][0]['review_status'], 'pending')
+        self.assertEqual(self.client.get(f'{endpoint}/{first["id"]}').json()['timeline_events'][0]['review_status'], 'excluded')
     def test_vision_model_reads_pages_without_cloud_ocr(self):
         import asyncio
         import fitz
