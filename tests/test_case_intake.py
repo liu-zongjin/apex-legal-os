@@ -92,6 +92,82 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual({q['field']:q['value'] for q in result['questions']},
                          {'case_type':'申请执行人执行异议之诉','current_stage':'一审'})
 
+    def test_prior_contract_cause_does_not_replace_current_objection_suit(self):
+        content = ('民事起诉状\n原告（保全申请人）：甲公司\n被告（案外人）：乙\n'
+                   '第三人（被保全人）：丙公司\n诉讼请求：\n'
+                   '一、判决准许对案涉财产继续保全查封；\n二、诉讼费由被告负担。\n'
+                   '事实与理由：\n原告与第三人建设工程合同纠纷一案，法院此前作出保全裁定。\n'
+                   '被告申请排除执行，法院作出执行异议裁定，中止执行。原告认为原裁定错误，现依法提起本案诉讼。')
+        (self.root / 'contract.txt').write_text(content, encoding='utf-8')
+        messages_seen = []
+        async def model(name, messages):
+            messages_seen.append(messages)
+            return json.dumps({'parties': [], 'questions': [{
+                'field':'case_type', 'value':'建设工程合同纠纷', 'file':'contract.txt',
+                'source':'原告与第三人建设工程合同纠纷一案'}]}, ensure_ascii=False), '', name
+        app = FastAPI()
+        case_intake.register_case_intake_routes(app, parse_file=lambda path, consent:{'content':path.read_text()},
+                                                call_ai=model, require_management=lambda _:None)
+        response = TestClient(app).post('/api/case-manager/intake/recognize', json={'session':self.token,'paths':['contract.txt']})
+        self.assertEqual(response.status_code, 200, response.text)
+        question = response.json()['questions'][0]
+        self.assertEqual(question['value'], '申请执行人执行异议之诉')
+        self.assertEqual(question['source_mode'], 'text')
+        for excerpt in ('原告（保全申请人）', '被告（案外人）', '继续保全查封', '执行异议', '现依法提起本案诉讼'):
+            self.assertIn(excerpt, question['source'])
+        self.assertIn('多处原文', question['source'])
+        self.assertNotIn('建设工程合同纠纷一案', question['source'])
+        self.assertIn('不要把事实中提及的基础合同案件', json.dumps(messages_seen, ensure_ascii=False))
+
+    def test_current_execution_objection_requires_capacities_relief_and_linked_suit(self):
+        applicant = ('民事起诉状\n原告（保全申请人）：甲\n被告（案外人）：乙\n'
+                     '诉讼请求：判决继续保全查封。\n'
+                     '事实与理由：法院作出执行异议裁定，现依法提起本案诉讼。')
+        outsider = ('民事起诉状\n原告（案外人）：甲\n被告（申请执行人）：乙\n'
+                    '诉讼请求：判决停止对案涉财产的执行。\n'
+                    '事实与理由：法院作出执行异议裁定，现依法提起本案诉讼。')
+        for text, expected in ((applicant, '申请执行人执行异议之诉'), (outsider, '案外人执行异议之诉')):
+            with self.subTest(expected=expected):
+                cause, excerpts = case_intake._current_execution_objection(text)
+                self.assertEqual(cause, expected)
+                self.assertTrue(all(excerpt in text for excerpt in excerpts))
+        self.assertIsNotNone(case_intake._current_execution_objection(
+            applicant.replace('继续保全查封', '对不动产继续保全查封')))
+        ambiguous = [
+            applicant.replace('民事起诉状', '民事判决书'),
+            applicant.replace('保全申请人', '当事人'),
+            applicant.replace('被告（案外人）', '被告（申请执行人）'),
+            applicant.replace('判决继续保全查封', '判决支付合同工程款'),
+            applicant.replace('判决继续保全查封', '判决不得继续保全查封'),
+            applicant.replace('判决继续保全查封', '判决不支持继续保全查封'),
+            applicant.replace('判决继续保全查封', '判决继续保全查封的裁定不予执行'),
+            applicant.replace('法院作出执行异议裁定，现依法提起本案诉讼', '此前提起执行异议之诉，本次就合同纠纷提起诉讼'),
+            outsider.replace('判决停止对案涉财产的执行', '判决不得排除对案涉财产的执行'),
+        ]
+        for text in ambiguous:
+            with self.subTest(text=text):
+                self.assertIsNone(case_intake._current_execution_objection(text))
+
+    def test_ocr_derived_cause_keeps_original_review_warning(self):
+        (self.root / 'scan.png').write_bytes(b'fake')
+        content = ('民事起诉状\n原告（保全申请人）：甲\n被告（案外人）：乙\n'
+                   '诉讼请求：判决继续执行。\n事实与理由：\n'
+                   '原告与第三人建设工程合同纠纷一案。执行异议裁定错误，现依法提起本案诉讼。')
+        async def model(name, messages):
+            return json.dumps({'questions':[{'field':'case_type','value':'建设工程合同纠纷',
+                'file':'scan.png','source':'原告与第三人建设工程合同纠纷一案'}]}, ensure_ascii=False), '', name
+        app = FastAPI()
+        case_intake.register_case_intake_routes(app, parse_file=lambda *_:{'content':content,'ocr_used':True},
+                                                call_ai=model, require_management=lambda _:None)
+        with patch.object(case_intake, 'resolve_image_input', AsyncMock(return_value=False)):
+            response = TestClient(app).post('/api/case-manager/intake/recognize',
+                                            json={'session':self.token,'paths':['scan.png'],'allow_cloud_ocr':True})
+        self.assertEqual(response.status_code, 200, response.text)
+        question = response.json()['questions'][0]
+        self.assertEqual(question['value'], '申请执行人执行异议之诉')
+        self.assertEqual(question['source_mode'], 'ocr')
+        self.assertIn('OCR识别文字，请核对原件，多处原文', question['source'])
+
     def test_ambiguous_or_unverified_values_remain_for_manual_review(self):
         self.assertEqual(case_intake._full_institution('朝阳区法院',
             '北京市朝阳区人民法院和长春市朝阳区人民法院',

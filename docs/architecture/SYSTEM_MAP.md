@@ -522,6 +522,13 @@ parties use the existing client/opponent archive APIs and the folder is bound on
 after case creation. A duplicate case title is rejected for this flow. Sessions
 are in-memory and expire; no schema migration or temporary case is created.
 
+The intake prompt distinguishes the current cause from earlier and related
+cases. For a text or OCR pleading, intake can correct a conflicting model cause
+when the same cited pleading unambiguously connects party capacities, current
+relief and an objection ruling to the present suit. The review shows separate
+verbatim excerpts for that decision; OCR retains its original-review warning.
+Visual-only material continues through the model and its marked visual citation.
+
 ## Runtime
 
 APEX is a single-user hybrid macOS application distributed as `dist/Stella.app`. The AppKit shell

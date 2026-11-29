@@ -18,7 +18,7 @@ from .ai_capabilities import resolve_image_input
 from .file_vision import VISUAL_SUFFIXES, profile as visual_profile
 from .platform_files import has_picker, run as run_desktop
 from .case_stages import normalize_stage
-from .cause_catalog import material_cause_label
+from .cause_catalog import _cause_from_document_roles, material_cause_label
 from .court_directory import GUANGDONG_BASIC, GUANGDONG_COURTS, PROVINCES
 
 _SESSIONS = {}
@@ -140,6 +140,79 @@ def _split_case_numbers(value):
     return [text]
 
 
+def _current_execution_objection(complaint):
+    """Recognize a current pleading from its capacities, relief and context.
+
+    A prior contract case often appears earlier in the facts.  It is not the
+    cause of this suit.  Only override the model when all three independent
+    signals are present in one pleading; a stray mention in another document,
+    a historical request, or uncertain party capacities is not enough.
+    """
+    text = str(complaint or '')
+    titles = list(re.finditer(r'(?m)^[ \t　]*(?:民事)?起诉(?:状|书)[ \t　]*$', text))
+    if len(titles) != 1:
+        return None
+    pleading = text[titles[0].start():]
+    requests = list(re.finditer(r'(?m)^[ \t　]*(?:诉讼请求|请求事项)[ \t　]*[：:]?', pleading))
+    facts_headers = list(re.finditer(r'(?m)^[ \t　]*事实(?:与|和|及)理由[ \t　]*[：:]?', pleading))
+    if len(requests) != 1 or len(facts_headers) != 1 or requests[0].end() >= facts_headers[0].start():
+        return None
+    roles = pleading[:requests[0].start()]
+    claim = pleading[requests[0].end():facts_headers[0].start()]
+    facts = pleading[facts_headers[0].end():]
+    if '执行异议' not in facts:
+        return None
+    specific, _ = _cause_from_document_roles(roles + '\n执行异议')
+    if specific not in {'申请执行人执行异议之诉', '案外人执行异议之诉'}:
+        return None
+
+    # The request, not an earlier case's relief in the facts, must support the
+    # direction of this claim.  Abstain on negative/contradictory wording.
+    relief = None
+    for part in re.finditer(r'[^。；;！？\n]+', claim):
+        sentence = part.group()
+        if specific == '申请执行人执行异议之诉':
+            match = re.search(r'(?:继续|恢复).{0,100}?(?:执行|保全|查封)', sentence)
+            if match and not re.search(r'(?:不(?:予|准|得|能|应|可|宜|支持|允许|继续|再)|无须|无需|拒绝|禁止|停止|中止|排除|撤销|解除)', sentence):
+                relief = sentence[max(0, match.start() - 40):min(len(sentence), match.end() + 40)].strip()
+                break
+        else:
+            match = re.search(r'(?:排除|停止|中止|不得|不予|禁止|解除).{0,100}?(?:执行|保全|查封)', sentence)
+            negated = re.search(r'(?:不予|不准|不得|不能|不应|禁止|拒绝).{0,8}(?:排除|停止|中止|解除)', sentence)
+            if match and not negated and not re.search(r'(?:不予|不准|不得|不能|不应|禁止|拒绝)', sentence[:match.start()]):
+                relief = sentence[max(0, match.start() - 40):min(len(sentence), match.end() + 40)].strip()
+                break
+    if not relief:
+        return None
+
+    # Link the objection/ruling to the current suit; a historical objection or
+    # a citation to an interpretation elsewhere in the material is insufficient.
+    linked = re.search(
+        r'(?P<objection>执行异议|执行裁定|异议裁定|执异[^\n。；;]{0,20}号)[\s\S]{0,240}?'
+        r'(?P<action>(?:现|故|遂|特)(?:依法)?(?:向[^\n。；;]{0,30})?提起[^\n。；;]{0,20}?(?:本案诉讼|本诉|诉讼|执行异议之诉))',
+        facts,
+    )
+    if not linked:
+        linked = re.search(r'(?P<action>(?:现|故|遂|特)(?:依法)?提起[^\n。；;]{0,20}?执行异议之诉)', facts)
+    if not linked:
+        return None
+
+    role_matches = list(re.finditer(
+        r'(?m)^[ \t　]*(原告|被告)[ \t　]*[（(]([^）)\n]{1,32})[）)][ \t　]*[：:]', roles
+    ))
+    applicant = ('申请执行人', '执行申请人', '保全申请人')
+    capacities = {'原告': applicant if specific.startswith('申请执行人') else ('案外人',),
+                  '被告': ('案外人',) if specific.startswith('申请执行人') else applicant}
+    role_quotes = [next((m.group().strip() for m in role_matches
+                         if m.group(1) == role and any(term in re.sub(r'\s+', '', m.group(2)) for term in terms)), '')
+                   for role, terms in capacities.items()]
+    if not all(role_quotes):
+        return None
+    context_quotes = ([linked.group('objection')] if 'objection' in linked.groupdict() else []) + [linked.group('action')]
+    # Each excerpt remains an exact substring of the same source document.
+    return specific, [*role_quotes, relief, *context_quotes]
+
+
 def register_case_intake_routes(app, *, parse_file, call_ai, require_management, get_db=None):
     @app.post('/api/case-manager/intake/folder')
     def select_folder(request: Request):
@@ -186,7 +259,7 @@ def register_case_intake_routes(app, *, parse_file, call_ai, require_management,
                            (path.suffix.lower() != '.pdf' or inspections[relative].get('visual_pages'))
                            for relative, path in selected)
         can_see = await resolve_image_input(selected_model) if needs_vision else False
-        rows, visual_files, needs_ocr, source_texts, visual_pages, text_modes = [], [], [], {}, {}, {}
+        rows, visual_files, needs_ocr, source_texts, source_contents, visual_pages, text_modes = [], [], [], {}, {}, {}, {}
         for relative, path in selected:
             native_pdf = path.suffix.lower() == '.pdf' and not inspections[relative].get('visual_pages')
             text_modes[relative] = 'text'
@@ -207,6 +280,7 @@ def register_case_intake_routes(app, *, parse_file, call_ai, require_management,
                     text_modes[relative] = 'ocr'
                 pages = []
             source_texts[relative] = re.sub(r'\s+', '', content)
+            source_contents[relative] = content
             chunks = _located_chunks(content)
             if not chunks and not pages:
                 raise HTTPException(400, f'文件无法提取文字：{relative}')
@@ -220,7 +294,7 @@ def register_case_intake_routes(app, *, parse_file, call_ai, require_management,
  "questions":[{"field":"case_type/current_stage/court_contact/party_contact/memo 中之一","question":"根据材料提出的确认问题","value":"材料支持的候选值","file":"材料相对路径","page":1,"source":"原文逐字摘录"}]}。
 file 必须是所选材料的完整相对路径，source 必须是该文件中连续的原文逐字摘录。
 视觉页面必须准确提供 page 页码，文字文件没有页码时 page 可以为空。识别不清的内容不得猜测。
-当事人仅列确实出现的主体，不判断委托关系。案号一律放入 case_numbers：识别到几个案号就输出几条，每条只写一个完整案号，禁止把多个案号合并进一个字符串或一条记录；受理机构须写材料中可确认的法院或仲裁机构全称，不能确认全称时留空。案件类型填写规范、具体的案由或罪名，不要在名称中添加括号备注；诉讼阶段填写简洁的程序名称，不要附解释或括号备注。每个非空字段最多一题（案号除外），缺少依据的字段不要出题。联系方式仅在有明确原文时提出，不要推断。'''
+当事人仅列确实出现的主体，不判断委托关系。案号一律放入 case_numbers：识别到几个案号就输出几条，每条只写一个完整案号，禁止把多个案号合并进一个字符串或一条记录；受理机构须写材料中可确认的法院或仲裁机构全称，不能确认全称时留空。案件类型填写当前拟新建案件的规范、具体案由或罪名，不要把事实中提及的基础合同案件、此前裁判或关联案件案由当作本案案由；结合当前起诉状中的当事人诉讼地位、诉讼请求和提起本案的原因判断。执行异议之诉应区分申请执行人和案外人提起的诉讼；不能确定时不要猜测。case_type 的 source 应摘录支持本案而非关联案件的原文。名称不要添加括号备注；诉讼阶段填写简洁的程序名称，不要附解释或括号备注。每个非空字段最多一题（案号除外），缺少依据的字段不要出题。联系方式仅在有明确原文时提出，不要推断。'''
         from . import ai_context, ai_input
         context_token = ai_context.CURRENT.set(None)
         input_token = ai_input.SCOPE.set(ai_input.new_scope(question))
@@ -257,10 +331,13 @@ file 必须是所选材料的完整相对路径，source 必须是该文件中�
                 return None
             return {'mode': 'vision', 'file': file, 'quote': quote, 'page': page}
 
-        def source_label(item, proof):
+        def source_label(item, proof, excerpts=None):
             suffix = (f"第 {proof['page']} 页，模型视觉识别，请核对原件" if proof['mode'] == 'vision'
                       else ('OCR识别文字，请核对原件' if proof['mode'] == 'ocr' else '文字层核对'))
-            return f"{proof['file']}（{suffix}）：{str(item['source']).strip()}"[:700]
+            if excerpts:
+                suffix += '，多处原文'
+            quote = '；'.join(excerpts) if excerpts else str(item['source']).strip()
+            return f"{proof['file']}（{suffix}）：{quote}"[:700]
 
         def reference(proof):
             return proof['quote'] if proof['mode'] == 'vision' else source_texts[proof['file']]
@@ -317,16 +394,20 @@ file 必须是所选材料的完整相对路径，source 必须是该文件中�
                 continue
             seen.add(field)
             raw_value = value
+            derived_excerpts = None
             if field == 'case_type':
-                complaint = '' if proof['mode'] == 'vision' else '\n'.join(
-                    row['chunk_text'] for row in rows if row['relative_path'] == proof['file']
-                )
-                value = material_cause_label(value, _FRONTEND, proof['quote'], complaint)
+                complaint = '' if proof['mode'] == 'vision' else source_contents[proof['file']]
+                derived = _current_execution_objection(complaint)
+                if derived and material_cause_label(derived[0], _FRONTEND):
+                    value, derived_excerpts = derived
+                else:
+                    value = material_cause_label(value, _FRONTEND, proof['quote'], complaint)
             elif field == 'current_stage':
                 value = normalize_stage(value)
-            clean_questions.append({'field': field, 'question': str(item.get('question') or field)[:300],
+            question_text = '本案的案由是什么？' if derived_excerpts else str(item.get('question') or field)[:300]
+            clean_questions.append({'field': field, 'question': question_text,
                                     'value': value[:2000], 'unmatched_value': raw_value[:500] if not value else '',
-                                    'source': source_label(item, proof), 'source_mode': proof['mode']})
+                                    'source': source_label(item, proof, derived_excerpts), 'source_mode': proof['mode']})
         total_parts = sum(len(parts) for _, _, parts in pending_numbers)
         for item, proof, parts in pending_numbers:
             for part in parts:
