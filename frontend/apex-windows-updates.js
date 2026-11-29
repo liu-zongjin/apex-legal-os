@@ -76,7 +76,7 @@
       const head=document.createElement('header');head.className='stella-messages-head';
       const title=document.createElement('h2');title.textContent=heading;head.append(title);
       const content=document.createElement('p');content.style.padding='20px';content.textContent=description;
-      const actions=document.createElement('div');actions.className='stella-messages-tools';
+      const actions=document.createElement('div');actions.className='stella-messages-tools';actions.style.flexWrap='wrap';
       const cancel=document.createElement('button');cancel.textContent=update?'稍后':'关闭';
       const close=()=>{mask.remove();button.focus();};cancel.onclick=close;
       actions.append(cancel);

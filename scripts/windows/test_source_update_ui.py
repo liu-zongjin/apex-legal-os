@@ -86,5 +86,24 @@ with sync_playwright() as playwright:
     browser_page.get_by_role('button', name='更新至 源码 bbbbbbbb').wait_for()
     browser_page.wait_for_timeout(3500)
     assert sum(1 for kind, _ in requests if kind == 'status') == status_count
+
+    narrow = browser.new_page(viewport={'width': 320, 'height': 640})
+    narrow.set_content('<div class="tab-bar-actions"></div>')
+    narrow.add_style_tag(content=Path('frontend/apex-system-messages.css').read_text(encoding='utf-8'))
+    narrow.evaluate("""revision => {
+      window.StellaWindows={invoke:async name => name==='check_stella_update'
+        ? {source:true,available:true,version:'源码 aaaaaaaa',build:revision} : {}};
+    }""", revision)
+    narrow.add_script_tag(content=script)
+    narrow.get_by_role('button', name='更新至 源码 aaaaaaaa').click()
+    bounds = narrow.get_by_role('dialog').evaluate("""dialog => ({
+      panel: dialog.getBoundingClientRect().toJSON(),
+      buttons: [...dialog.querySelectorAll('.stella-messages-tools button')]
+        .map(button => button.getBoundingClientRect().toJSON())
+    })""")
+    assert len(bounds['buttons']) == 4
+    assert all(button['left'] >= bounds['panel']['left'] and button['right'] <= bounds['panel']['right']
+               and button['top'] >= bounds['panel']['top'] and button['bottom'] <= bounds['panel']['bottom']
+               for button in bounds['buttons']), bounds
     browser.close()
 print('Source update user interface: OK')
