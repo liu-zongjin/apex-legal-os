@@ -178,6 +178,15 @@ class AutoTimelineTests(unittest.TestCase):
         self.assertEqual(regenerated['timeline_events'][0]['party'], '原告方')
         self.assertEqual(regenerated['timeline_events'][0]['review_status'], 'pending')
         self.assertEqual(self.client.get(f'{endpoint}/{first["id"]}').json()['timeline_events'][0]['review_status'], 'excluded')
+
+        # Editing the historical timeline must not make it the active one again.
+        old = self.client.get(f'{endpoint}/{first["id"]}').json()
+        restored = self.client.put(f'{endpoint}/{first["id"]}/timeline', json={
+            'revision':old['revision'], 'events':[{'id':event['id'],'status':'pending','note':''}]})
+        self.assertEqual(restored.status_code,200,restored.text)
+        active = self.client.post('/api/case-workflows/cases/1/timeline-auto',json={})
+        self.assertEqual(active.status_code,200,active.text)
+        self.assertEqual(active.json()['job']['id'],regenerated['id'])
     def test_vision_model_reads_pages_without_cloud_ocr(self):
         import asyncio
         import fitz

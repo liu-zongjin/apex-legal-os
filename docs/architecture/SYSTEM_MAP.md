@@ -1106,7 +1106,9 @@ Timeline export offers explicit file-format selection and writes a unique set un
 `Stella办案成果/时间轴成果`, with download-center records. The dual-sided
 option outputs PDF only; portrait and landscape previews render each actual PDF
 page through the same renderer as export. Existing task versions and the legacy
-dual-PDF endpoint remain available.
+dual-PDF endpoint remain available. Automatic selection uses the timeline's
+creation time rather than the last modification time, and selected-format
+exports invoke only their requested renderers.
 Its picker messages are version-1 `apex:workflow-status`, `-assign`, `-selection`,
 `-clear-selection` and `-picker-ready` (same caseId/paths/itemCode shape as archive
 picker messages). Host opening uses `apex:open-case-workflows`, accepted only from

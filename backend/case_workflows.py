@@ -467,6 +467,9 @@ class CaseWorkflowService:
                'timeline_events':[], 'timeline_batches':[], 'timeline_rejections':0,
                'message': '等待办理', 'steps': [], 'error': ''}
         if kind in {'timeline', 'material_analysis'}:job['export_options']=export_options
+        if kind == 'timeline':
+            # Preserve creation ordering even if an older timeline is reviewed later.
+            job['timeline_created_at'] = dt.datetime.now(dt.timezone.utc).isoformat(timespec='microseconds')
         if parent_timeline:
             job['parent_timeline_id'] = parent_timeline['id']
             job['parent_revision'] = parent_timeline['revision']
@@ -1318,7 +1321,14 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 root = service.root(case_id, writable=True)
                 timelines = [row for row in service.list(case_id)['items'] if row.get('kind') == 'timeline']
                 parent_ids = {row.get('parent_timeline_id') for row in timelines if row.get('parent_timeline_id')}
-                existing = next((row for row in timelines if row['id'] not in parent_ids), None)
+                def creation_time(row):
+                    try:
+                        value = dt.datetime.fromisoformat(row.get('timeline_created_at') or row.get('created_at') or '')
+                        return value.timestamp() if value.tzinfo else value.replace(tzinfo=dt.timezone.utc).timestamp()
+                    except (TypeError, ValueError, OverflowError):
+                        return 0
+                leaves = [row for row in timelines if row['id'] not in parent_ids]
+                existing = max(leaves, key=creation_time, default=None)
                 if existing and existing['status'] != 'completed':
                     return root, existing, None, False
                 scan = discover(root, service.parties(case_id))
@@ -1737,9 +1747,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                         # Preserve the task's immutable review and existing artifact contract.
                         copy = json.loads(json.dumps(job, ensure_ascii=False))
                         copy['export_options'] = {'style': style, 'include_evidence': include}
-                        artifacts(copy, staging)
-                        for file in staging.iterdir():
-                            if file.suffix.lstrip('.').lower() not in formats: file.unlink()
+                        artifacts(copy, staging, formats=set(formats))
                     for source in sources: service.source(root, source['path'], source['sha256'])
                     for event in events:
                         if event.get('manual_unverified') and event.get('review_status') != 'excluded':

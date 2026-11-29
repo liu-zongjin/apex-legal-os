@@ -404,6 +404,11 @@ class WorkflowTests(unittest.TestCase):
             all_formats = self.client.post(prefix+'/timeline-export-files', json={**body,'formats':['pdf','svg','docx','xlsx','md']})
             self.assertEqual(all_formats.status_code, 200, all_formats.text)
             self.assertEqual({Path(item['name']).suffix for item in all_formats.json()['records']}, {'.pdf','.svg','.docx','.xlsx','.md'})
+            # An unselected renderer must not run or prevent the selected export.
+            with patch('backend.timeline_presentation.pdf', side_effect=RuntimeError('unselected PDF')):
+                only_markdown = self.client.post(prefix+'/timeline-export-files',json={**body,'formats':['md']})
+            self.assertEqual(only_markdown.status_code,200,only_markdown.text)
+            self.assertEqual([Path(item['name']).suffix for item in only_markdown.json()['records']], ['.md'])
             for orientation in ('landscape', 'portrait'):
                 dual = {'revision':job['revision'],'style':'dual','formats':['pdf'],'include_evidence':True,'orientation':orientation}
                 preview = self.client.get(prefix+'/timeline-preview', params={k:v for k,v in dual.items() if k != 'formats'})
@@ -429,6 +434,8 @@ class WorkflowTests(unittest.TestCase):
         prefix=f'/api/case-workflows/cases/1/tasks/{job["id"]}'
         with patch('backend.download_center.get_store') as store:
             response=self.client.post(prefix+'/timeline-export-pdf',json={'revision':job['revision']})
+            self.assertEqual(response.status_code,409,response.text)
+            response=self.client.post(prefix+'/timeline-export-files',json={'revision':job['revision'],'style':'axis','formats':['md']})
             self.assertEqual(response.status_code,409,response.text)
             store.assert_not_called()
         self.assertEqual(list(outside.iterdir()),[])

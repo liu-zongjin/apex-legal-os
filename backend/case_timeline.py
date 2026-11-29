@@ -141,38 +141,44 @@ def review_events(events,updates,party_subjects=None):
     return ordered(output)
 
 
-def artifacts(job,folder):
-    from openpyxl import Workbook
-    from .case_timeline_document import write_document
+def artifacts(job,folder,formats=None):
     from .timeline_presentation import DATE_NOTE, TITLE, presentation, svg, pdf, confirmed_position
+    requested = {'pdf','svg','docx','xlsx','md','json'} if formats is None else set(formats)
     events=ordered(job['timeline_events']);active={row['id'] for row in events if row['review_status']!='excluded' and row.get('evidence') and numeric_claims_supported(row.get('description',''),row['evidence'][0].get('quote',''))}
     conflicts=[{**item,'event_ids':[event_id for event_id in item.get('event_ids',[]) if event_id in active]}
                for item in job.get('timeline_conflicts',[])]
     job['timeline_issues']=issues(events)+[item for item in conflicts if len(item['event_ids']) >= 2]
     rows,refs,settings=presentation(events,job.get('export_options'));job['export_options']=settings
-    wb=Workbook();ws=wb.active;ws.title='事实经过';ws.append(['序号','日期','主体','事实经过']+(['尾注'] if settings['include_evidence'] else []))
+    wb = ws = None
+    if 'xlsx' in requested:
+        from openpyxl import Workbook
+        wb=Workbook();ws=wb.active;ws.title='事实经过';ws.append(['序号','日期','主体','事实经过']+(['尾注'] if settings['include_evidence'] else []))
     lines=[f'# {TITLE}', f'共 {len(rows)} 项事件。{DATE_NOTE}']
     for index,row in enumerate(rows,1):
         markers='、'.join(str(n) for n in row['note_numbers'])
-        ws.append([index,row['date_text'] or '日期不明',row['actors'],row['description']]+([markers] if settings['include_evidence'] else []))
+        if ws: ws.append([index,row['date_text'] or '日期不明',row['actors'],row['description']]+([markers] if settings['include_evidence'] else []))
         lines.append(f'## {index}. {row["date_text"] or "日期不明"}')
         if row['actors']:lines.append('**主体**  '+row['actors'])
         lines.append(row['description']+''.join(f'[^{n}]' for n in row['note_numbers']))
-    _style_timeline_sheet(ws, [9, 24, 24, 92] + ([12] if settings['include_evidence'] else []), {1, 2, 5})
+    if ws: _style_timeline_sheet(ws, [9, 24, 24, 92] + ([12] if settings['include_evidence'] else []), {1, 2, 5})
     if refs:
-        notes=wb.create_sheet('原文依据');notes.append(['尾注编号','来源文件','已核实位置','原文引句'])
+        notes=wb.create_sheet('原文依据') if wb else None
+        if notes: notes.append(['尾注编号','来源文件','已核实位置','原文引句'])
         for number,ref in enumerate(refs,1):
-            notes.append([number,ref['path'],confirmed_position(ref),ref['quote']])
+            if notes: notes.append([number,ref['path'],confirmed_position(ref),ref['quote']])
             lines.append(f'[^{number}]: '+ref['path']+(' · '+confirmed_position(ref) if confirmed_position(ref) else '')+'\n    '+ref['quote'].replace('\n','\n    '))
-        _style_timeline_sheet(notes, [12, 44, 24, 92], {1})
-    wb.save(folder/'事实经过表.xlsx')
-    write_document(events,folder/'事实经过表.docx',REVIEW,settings)
-    (folder/'事实经过.md').write_text('\n\n'.join(lines),encoding='utf-8')
-    from .case_workflows import public_job
-    audit = public_job(job)
-    (folder/'时间轴核验底稿.json').write_text(json.dumps({key:audit.get(key) for key in ('case_id','revision','sources','timeline_events','timeline_issues','timeline_coverage','claims','results','export_options')},ensure_ascii=False,indent=2),encoding='utf-8')
-    (folder/'事实时间轴.svg').write_text(svg(events,settings),encoding='utf-8')
-    pdf(events,settings,folder/'事实时间轴.pdf')
+        if notes: _style_timeline_sheet(notes, [12, 44, 24, 92], {1})
+    if wb: wb.save(folder/'事实经过表.xlsx')
+    if 'docx' in requested:
+        from .case_timeline_document import write_document
+        write_document(events,folder/'事实经过表.docx',REVIEW,settings)
+    if 'md' in requested: (folder/'事实经过.md').write_text('\n\n'.join(lines),encoding='utf-8')
+    if 'json' in requested:
+        from .case_workflows import public_job
+        audit = public_job(job)
+        (folder/'时间轴核验底稿.json').write_text(json.dumps({key:audit.get(key) for key in ('case_id','revision','sources','timeline_events','timeline_issues','timeline_coverage','claims','results','export_options')},ensure_ascii=False,indent=2),encoding='utf-8')
+    if 'svg' in requested: (folder/'事实时间轴.svg').write_text(svg(events,settings),encoding='utf-8')
+    if 'pdf' in requested: pdf(events,settings,folder/'事实时间轴.pdf')
 
 
 def _style_timeline_sheet(sheet, widths, centered_columns):
