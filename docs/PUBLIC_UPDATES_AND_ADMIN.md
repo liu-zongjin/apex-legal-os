@@ -513,7 +513,7 @@ GitHub 源码仓库流量仍每天北京时间 10:17 尝试同步，不是停止
 用户确认后已部署源码提交 225643d 至 stella-public-admin；生产版本 854432eb-eb56-4990-acf3-85c45a78a6ca。Pages 入口通过既有 Service Binding 生效，无需重复部署入口。正式域名鉴权后 HTML、导航资源、summary、website 与 source-traffic 接口均返回 200，系统分类总和与 active_month 一致。无数据库迁移或生产数据改写。
 
 
-## Statistics integrity and daily activity (2026-11-30; prepared locally)
+## Statistics integrity and daily activity (2026-11-30)
 
 The application dashboard uses distinct saved installation samples since midnight
 in Asia/Shanghai for `today_active`. The existing `online` and rolling `active_day`
@@ -555,3 +555,5 @@ retroactively distinguish automated or embedded pageviews.
 No database migration, data deletion, installer, Sparkle archive, update feed,
 or source-stable promotion is part of this work. Backend and website deployment
 remain separate from the local preview and require the applicable review.
+
+Configured clean-sample cutoff: 2026-11-30 01:56:15 Asia/Shanghai (Unix 1795974975).
