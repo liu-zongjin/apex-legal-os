@@ -63,7 +63,7 @@
       finally{busy=false;button.disabled=false;}
     }
     function showAvailable(){
-      const description=sourceUpdate?'请先保存正在编辑的内容。继续后将关闭 Stella，在独立目录验证新版本并备份资料；完成后重新打开。':'请先保存正在编辑的内容。继续后将安全关闭本地服务并进入组件更新界面。';
+      const description=sourceUpdate?'请先保存正在编辑的内容。继续后将关闭 Stella，在独立目录验证新版本并备份资料；'+(bridge.browser?'完成后将重新打开。':'完成后请从桌面快捷方式重新打开。'):'请先保存正在编辑的内容。继续后将安全关闭本地服务并进入组件更新界面。';
       const isSource=sourceUpdate,revision=availableRevision;
       showDialog(`Stella ${availableVersion} 已可用`,description,isSource,async()=>{
         await bridge.invoke(isSource?'update_source':'return_to_installer',isSource?{expectedRevision:revision}:{});
