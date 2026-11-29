@@ -1,16 +1,19 @@
 name: Windows source deployment test
 on:
   push:
-    branches: [main]
+    branches: [main, 'feature/source-*']
     paths:
       - scripts/windows/**
       - scripts/source_checkout.py
       - tests/test_windows_browser_source_update.py
       - tests/test_windows_source_update.py
       - backend/platform_capabilities.py
+      - backend/pwa.py
       - frontend/apex-windows-updates.js
       - frontend/index.html
       - frontend/case-manager-sw.js
+      - frontend/case-manager.html
+      - frontend/case-manager.js
       - windows-installer/**
       - requirements-private.txt
       - .github/workflows/windows-source-test.yml
@@ -21,9 +24,12 @@ on:
       - tests/test_windows_browser_source_update.py
       - tests/test_windows_source_update.py
       - backend/platform_capabilities.py
+      - backend/pwa.py
       - frontend/apex-windows-updates.js
       - frontend/index.html
       - frontend/case-manager-sw.js
+      - frontend/case-manager.html
+      - frontend/case-manager.js
       - windows-installer/**
       - requirements-private.txt
       - .github/workflows/windows-source-test.yml
