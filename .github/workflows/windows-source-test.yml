@@ -164,7 +164,8 @@ jobs:
                 try { $page = Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:18865/' -TimeoutSec 2; if ($page.StatusCode -eq 200) { $updated = $true; break } } catch { }
               }
             }
-            $failedLog = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'StellaSourceUpdateLogs') -Filter 'update-*.log' -ErrorAction SilentlyContinue | Select-String -SimpleMatch '更新暂停'
+            $failureText = ([string][char]0x66F4) + ([char]0x65B0) + ([char]0x6682) + ([char]0x505C)
+            $failedLog = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'StellaSourceUpdateLogs') -Filter 'update-*.log' -ErrorAction SilentlyContinue | Select-String -SimpleMatch $failureText -Encoding UTF8
             if ($failedLog) {
               Get-ChildItem (Join-Path $env:LOCALAPPDATA 'StellaSourceUpdateLogs') -Filter '*.log' -ErrorAction SilentlyContinue | Get-Content -Encoding UTF8
               throw 'Browser update reported a failure'
