@@ -128,7 +128,8 @@ def app_references(root, app, previous):
     # infer that an old source directory is unreferenced.
     result = subprocess.run(['/usr/bin/mdfind', "kMDItemCFBundleIdentifier == 'com.stella.source.native'"],
                             capture_output=True, text=True, timeout=30, check=True)
-    paths = {Path(line) for line in result.stdout.splitlines() if line}
+    indexed = {Path(line) for line in result.stdout.splitlines() if line}
+    paths = set(indexed)
     paths.add(app)
     dock = Path.home() / 'Library/Preferences/com.apple.dock.plist'
     if dock.is_file():
@@ -144,11 +145,21 @@ def app_references(root, app, previous):
         if path == previous or not path.exists():
             continue
         try:
-            if app_root(path) == root:
-                return True
-        except (OSError, ValueError, KeyError, plistlib.InvalidFileException):
-            # Non-Stella Dock entries do not have a source root.
+            with (path / 'Contents/Info.plist').open('rb') as stream:
+                info = plistlib.load(stream)
+        except (OSError, ValueError, plistlib.InvalidFileException):
+            if path in indexed:
+                raise ValueError('无法检查已发现的源码客户端引用')
             continue
+        for key in ('StellaSourceRoot', 'LegalKBFrontendPath'):
+            value = info.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, str) or not Path(value).is_absolute():
+                raise ValueError('应用的源码引用无效')
+            reference = Path(value).resolve()
+            if reference == root or root in reference.parents:
+                return True
     return False
 
 

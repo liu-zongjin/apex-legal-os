@@ -168,6 +168,17 @@ class CleanupTests(unittest.TestCase):
         self.assertFalse(managed.exists())
         self.assertTrue(cache.exists())
 
+    def test_frontend_reference_protects_old_source(self):
+        other = self.root / 'Other.app'
+        (other / 'Contents').mkdir(parents=True)
+        (other / 'Contents/Info.plist').write_bytes(plistlib.dumps({
+            'CFBundleIdentifier': 'com.stella.source.native',
+            'LegalKBFrontendPath': str(self.source / 'frontend'),
+        }))
+        with patch.object(cleanup.subprocess, 'run') as run, patch.object(Path, 'home', return_value=self.root):
+            run.return_value.stdout = str(other) + '\n'
+            self.assertTrue(cleanup.app_references(self.source.resolve(), self.app, self.previous))
+
     def test_invalid_marker_preserves_backup(self):
         (self.runtime / 'source-ready-revision').write_text('wrong')
         report = self.run_cleanup()
