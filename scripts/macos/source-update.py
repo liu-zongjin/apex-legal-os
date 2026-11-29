@@ -353,7 +353,7 @@ def launch_updated(app, runtime, expected):
     token = str(uuid.uuid4())
     marker = runtime / ('update-client-ready-' + token)
     env = dict(os.environ, STELLA_SOURCE_RUNTIME=str(runtime), STELLA_SOURCE_UPDATE_CHECK_TOKEN=token)
-    for key in ('STELLA_SOURCE_TEST_PORT', 'STELLA_SOURCE_TEST_AUTO_QUIT',
+    for key in ('STELLA_SOURCE_TEST_PORT', 'STELLA_SOURCE_TEST_AUTO_QUIT', 'STELLA_SOURCE_TEST_UPDATE_QUIT',
                 'STELLA_SOURCE_TEST_DISABLE_STATISTICS', 'PYTHONHOME', 'PYTHONPATH',
                 '__PYVENV_LAUNCHER__', 'VIRTUAL_ENV'):
         env.pop(key, None)

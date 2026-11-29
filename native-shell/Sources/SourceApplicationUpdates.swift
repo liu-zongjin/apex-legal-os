@@ -1,6 +1,15 @@
 import Cocoa
 import Foundation
 
+// NSApplication may spin a nested run loop while awaiting terminateLater.
+// Never enter that loop from a main-dispatch callback: the backend shutdown
+// reply is delivered on that same serial queue. Return to AppKit first.
+func sourceRequestUpdateTermination() {
+    Timer.scheduledTimer(withTimeInterval: 0.01, repeats: false) { _ in
+        NSApp.terminate(nil)
+    }
+}
+
 // Source installations follow only the explicitly promoted stable source ref.
 // Developer and modified checkouts are never replaced automatically.
 final class ApplicationUpdates: NSObject {
@@ -105,7 +114,7 @@ final class ApplicationUpdates: NSObject {
                             String(ProcessInfo.processInfo.processIdentifier), "stella-source-update-v1"]
         do {
             try helper.run()
-            NSApp.terminate(nil)
+            sourceRequestUpdateTermination()
         } catch {
             let alert = NSAlert()
             alert.messageText = "无法打开更新窗口"

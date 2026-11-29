@@ -37,7 +37,8 @@ def verify(app, root):
     with tempfile.TemporaryDirectory(prefix='stella-source-verify-') as folder:
         runtime = Path(folder)
         env = dict(os.environ, STELLA_SOURCE_RUNTIME=folder, STELLA_SOURCE_TEST_PORT=str(port),
-                   STELLA_SOURCE_TEST_AUTO_QUIT='20', STELLA_SOURCE_TEST_DISABLE_STATISTICS='1')
+                   STELLA_SOURCE_TEST_AUTO_QUIT='20', STELLA_SOURCE_TEST_UPDATE_QUIT='1',
+                   STELLA_SOURCE_TEST_DISABLE_STATISTICS='1')
         for name in ('PYTHONHOME', 'PYTHONPATH', '__PYVENV_LAUNCHER__', 'VIRTUAL_ENV', 'STELLA_SOURCE_UPDATE_CHECK_TOKEN'):
             env.pop(name, None)
         with (runtime / 'verify.log').open('w') as log:
