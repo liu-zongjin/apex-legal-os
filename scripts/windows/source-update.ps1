@@ -4,6 +4,9 @@
     [switch]$BrowserMode
 )
 $ErrorActionPreference = 'Stop'
+$env:PYTHONUTF8 = '1'
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
+. (Join-Path $PSScriptRoot 'source-atomic-replace.ps1')
 $root = (Resolve-Path -LiteralPath $CurrentRoot).Path
 $runtime = Join-Path $env:LOCALAPPDATA 'StellaSource'
 $versions = Join-Path $env:LOCALAPPDATA 'StellaSourceVersions'
@@ -53,7 +56,9 @@ try {
     if (-not (Test-Path -LiteralPath $checkout)) { throw '缺少受管源码更新组件；旧版本未变。' }
     $folderOutput = @(& $currentPython $checkout --versions $versions --root $root --current $currentRevision --expected $ExpectedRevision)
     if ($LASTEXITCODE -ne 0 -or $folderOutput.Count -ne 1) { throw '源码准备失败；旧版本未变。' }
-    $folder = (Resolve-Path -LiteralPath $folderOutput[0]).Path
+    $folderInfo = $folderOutput[0] | ConvertFrom-Json
+    if (-not $folderInfo.candidate) { throw '候选目录无效，旧版本未变。' }
+    $folder = (Resolve-Path -LiteralPath $folderInfo.candidate).Path
     if ((Split-Path -Parent $folder) -ne (Resolve-Path -LiteralPath $versions).Path -or (Split-Path -Leaf $folder) -notlike 'candidate-*') { throw '候选目录无效，旧版本未变。' }
     $downloadedRevision = (& git.exe -C $folder rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $downloadedRevision -ne $ExpectedRevision) { throw '下载期间源码版本发生变化，请重新检查更新。旧版本未变。' }
@@ -65,6 +70,13 @@ try {
         if (-not $cacheItem.PSIsContainer -or ($cacheItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '依赖缓存路径无效，旧版本未变。' }
     } else { New-Item -ItemType Directory -Path $pipCache | Out-Null }
     $env:STELLA_SOURCE_PIP_CACHE = $pipCache
+    Remove-Item Env:STELLA_SOURCE_PIP_LOCK -ErrorAction SilentlyContinue
+    $pipLock = Join-Path $versions ('pip-lock-' + [guid]::NewGuid().ToString('N') + '.txt')
+    $constraintTool = Join-Path (Split-Path -Parent $PSScriptRoot) 'source_constraints.py'
+    if (-not (Test-Path -LiteralPath $constraintTool)) { throw '缺少依赖核对组件，旧版本未变。' }
+    $constraintResult = @(& $currentPython $constraintTool --current $root --candidate $folder --python $currentPython --platform windows --output $pipLock)
+    if ($LASTEXITCODE -ne 0 -or $constraintResult.Count -ne 1 -or $constraintResult[0] -notin @('locked', 'changed')) { throw '无法核对依赖版本，旧版本未变。' }
+    if ($constraintResult[0] -eq 'locked') { $env:STELLA_SOURCE_PIP_LOCK = $pipLock }
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -Action install @installOptions
     if ($LASTEXITCODE -ne 0) { throw '新版本依赖准备失败，旧版本未变。' }
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -Action diagnose
@@ -116,13 +128,22 @@ try {
             if ($LASTEXITCODE -ne 0) { throw '退出快捷方式发生变化，未切换。' }
             $previousStop = Join-Path $runtime ('stop-shortcut-before-update-' + [guid]::NewGuid().ToString('N') + '.lnk')
             Copy-Item -LiteralPath $stopLink -Destination $previousStop
-            [IO.File]::Replace($tempStopLink, $stopLink, $null)
+            $stopSwapBackup = Join-Path $desktop ('.Stella-stop-swap-' + [guid]::NewGuid().ToString('N') + '.lnk')
+            Replace-StellaEntry -Candidate $tempStopLink -Current $stopLink -Backup $stopSwapBackup
         } else { [IO.File]::Move($tempStopLink, $stopLink) }
     }
-    try { [IO.File]::Replace($tempLink, $link, $null) }
+    $swapBackup = Join-Path $desktop ('.Stella-swap-' + [guid]::NewGuid().ToString('N') + '.lnk')
+    try { Replace-StellaEntry -Candidate $tempLink -Current $link -Backup $swapBackup }
     catch {
-        if ($BrowserMode -and $previousStop) { Copy-Item -LiteralPath $previousStop -Destination $stopLink -Force }
-        throw '切换快捷方式失败，原入口和备份已保留。'
+        $detail = $_.Exception.Message
+        if ($BrowserMode) {
+            & $currentPython (Join-Path $folder 'scripts\windows\source_browser_shortcut.py') verify $stopLink --root $folder --stop
+            if ($LASTEXITCODE -eq 0) {
+                if ($previousStop) { Copy-Item -LiteralPath $previousStop -Destination $stopLink -Force }
+                else { Remove-Item -LiteralPath $stopLink -Force }
+            }
+        }
+        throw ('切换快捷方式失败，原入口和备份已保留：' + $detail)
     }
     try {
         & (Join-Path $root '.venv\Scripts\python.exe') $storage prune --versions $versions --runtime $runtime --current (Split-Path -Leaf $folder) --previous (Split-Path -Leaf $root)

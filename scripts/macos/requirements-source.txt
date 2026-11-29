@@ -1,0 +1,3 @@
+-r ../../requirements-private.txt
+playwright==1.64.0
+Send2Trash==1.8.3

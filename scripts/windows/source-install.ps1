@@ -6,6 +6,8 @@
     [switch]$NoLaunch
 )
 $ErrorActionPreference = 'Stop'
+$env:PYTHONUTF8 = '1'
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $runtime = Join-Path $env:LOCALAPPDATA 'StellaSource'
 $venvPython = Join-Path $root '.venv\Scripts\python.exe'
@@ -59,7 +61,13 @@ try {
         if ($LASTEXITCODE -ne 0) { throw '现有虚拟环境不是 64 位 Python 3.12；请保留数据并检查该环境。' }
         $pipCacheArgs = @('--no-cache-dir')
         if ($env:STELLA_SOURCE_PIP_CACHE) { $pipCacheArgs = @('--cache-dir', $env:STELLA_SOURCE_PIP_CACHE) }
-        & $venvPython -m pip install @pipCacheArgs -r (Join-Path $PSScriptRoot 'requirements-runtime.txt')
+        $pipLockArgs = @()
+        if ($env:STELLA_SOURCE_PIP_LOCK) {
+            $lockItem = Get-Item -LiteralPath $env:STELLA_SOURCE_PIP_LOCK -Force
+            if ($lockItem.PSIsContainer -or ($lockItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '依赖版本记录无效，未继续安装。' }
+            $pipLockArgs = @('-r', $env:STELLA_SOURCE_PIP_LOCK)
+        }
+        & $venvPython -m pip install @pipCacheArgs -r (Join-Path $PSScriptRoot 'requirements-runtime.txt') @pipLockArgs
         if ($LASTEXITCODE -ne 0) { throw '依赖安装失败；请检查上方 pip 输出和网络连接。' }
         & $venvPython -m pip check
         if ($LASTEXITCODE -ne 0) { throw '依赖检查失败。' }

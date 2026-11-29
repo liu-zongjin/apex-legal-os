@@ -1,5 +1,6 @@
 """Prepare an independent stable source worktree using a private Git cache."""
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -99,7 +100,7 @@ def main():
     parser.add_argument('--current', required=True)
     parser.add_argument('--expected', required=True)
     args = parser.parse_args()
-    print(prepare(args.versions, args.root, args.current, args.expected))
+    print(json.dumps({'candidate': str(prepare(args.versions, args.root, args.current, args.expected))}, ensure_ascii=True))
 
 
 if __name__ == '__main__':

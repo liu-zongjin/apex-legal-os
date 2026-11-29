@@ -11,7 +11,7 @@ final class UpdateWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let closeButton = NSButton(title: "关闭", target: nil, action: nil)
     private let revealButton = NSButton(title: "查看旧版本", target: nil, action: nil)
     private var process: Process?
-    private var buffer = ""
+    private var buffer = Data()
     private var logPath = ""
     private var previousPath = ""
     private var finished = false
@@ -93,8 +93,8 @@ final class UpdateWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
         child.standardInput = FileHandle.nullDevice
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
-            DispatchQueue.main.async { self?.consume(text) }
+            guard !data.isEmpty else { return }
+            DispatchQueue.main.async { self?.consume(data) }
         }
         child.terminationHandler = { [weak self] child in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
@@ -111,10 +111,10 @@ final class UpdateWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func consume(_ text: String) {
-        buffer += text
-        while let newline = buffer.firstIndex(of: "\n") {
-            let line = String(buffer[..<newline])
+    private func consume(_ data: Data) {
+        buffer.append(data)
+        while let newline = buffer.firstIndex(of: 0x0a) {
+            let line = String(decoding: buffer[..<newline], as: UTF8.self)
             buffer.removeSubrange(...newline)
             if line.hasPrefix("STATUS ") { message.stringValue = String(line.dropFirst(7)) }
             else if line.hasPrefix("ERROR ") { message.stringValue = String(line.dropFirst(6)) }

@@ -41,7 +41,12 @@ if [[ "$ACTION" == install ]]; then
     mkdir -p "$STELLA_SOURCE_PIP_CACHE"
     PIP_CACHE_ARGS=(--cache-dir "$STELLA_SOURCE_PIP_CACHE")
   fi
-  "$VENV/bin/python" -m pip install "${PIP_CACHE_ARGS[@]}" -r "$ROOT/requirements-private.txt" 'playwright==1.64.0' 'Send2Trash==1.8.3'
+  PIP_INSTALL_ARGS=(install "${PIP_CACHE_ARGS[@]}" -r "$ROOT/scripts/macos/requirements-source.txt")
+  if [[ -n "${STELLA_SOURCE_PIP_LOCK:-}" ]]; then
+    [[ -f "$STELLA_SOURCE_PIP_LOCK" && ! -L "$STELLA_SOURCE_PIP_LOCK" ]] || fail '依赖版本记录无效，未继续安装。'
+    PIP_INSTALL_ARGS+=(-r "$STELLA_SOURCE_PIP_LOCK")
+  fi
+  "$VENV/bin/python" -m pip "${PIP_INSTALL_ARGS[@]}"
   "$VENV/bin/python" -m pip check
   # Let Playwright register this environment in its shared-cache registry. If
   # cache cleanup fails, accept it only after testing both required browsers.

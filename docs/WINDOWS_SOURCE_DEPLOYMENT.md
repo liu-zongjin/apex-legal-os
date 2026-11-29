@@ -36,7 +36,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows\source-ins
 
 包含更新器的受管源码客户端可通过工作台“检查更新”查看经确认的稳定版本，保存工作后选择“已保存，前往更新”。后台正常退出，独立窗口准备并验证候选源码，备份资料后切换快捷方式，再启动并检查新版。自动检查在启动或重新激活时进行，最多每 24 小时一次；手动检查不受限制。稳定版本以官方仓库 `stella-stable` 为准，缺少稳定分支时不会自动切换。
 
-资料备份位于 `%LOCALAPPDATA%\StellaSourceBackups`，更新日志位于 `%LOCALAPPDATA%\StellaSourceUpdateLogs`。旧源码和快捷方式备份保留。浏览器仍使用资料、源码存在修改、版本先后关系无法确认、资料含不明链接、备份或候选验证失败时会停止。更新后的数据库若已迁移，回退前须核对旧程序和备份的兼容性，不自动覆盖数据库。向他人提供日志前请去除私人信息。
+资料备份位于 `%LOCALAPPDATA%\StellaSourceBackups`，更新日志位于 `%LOCALAPPDATA%\StellaSourceUpdateLogs`。旧源码和快捷方式备份保留。更新时保留当前环境的精确依赖版本；新版要求与之冲突时暂停并请 AI 协助。浏览器仍使用资料、源码存在修改、版本先后关系无法确认、资料含不明链接、备份或候选验证失败时会停止。更新后的数据库若已迁移，回退前须核对旧程序和备份的兼容性，不自动覆盖数据库。向他人提供日志前请去除私人信息。
 
 旧版浏览器客户端需要先通过 AI 或手动方式更新一次，才能获得应用内入口。人工处理时先读取桌面 **Stella Source (Browser)** 快捷方式指向的旧源码目录，检查现有资料并停止正在运行的 Stella，备份整个 `%LOCALAPPDATA%\StellaSource`。从官方 `main` 获取独立的引导源码，确认其中包含新版 `scripts/source_checkout.py`，核对官方稳定分支的 40 位提交号，再从引导源码运行新版脚本：
 

@@ -26,7 +26,7 @@ import urllib.request
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts import source_checkout
+from scripts import source_checkout, source_constraints
 
 OFFICIAL = 'https://github.com/liu-zongjin/apex-legal-os.git'
 STABLE_REF = 'refs/heads/stella-stable'
@@ -106,7 +106,7 @@ def managed_directory(runtime):
         base.mkdir(mode=0o700)
         (base / '.stella-managed').write_text('Stella source updates v1\n', encoding='utf-8')
         os.chmod(base / '.stella-managed', 0o600)
-    for name in ('versions', 'backups', 'logs', 'pip-cache'):
+    for name in ('versions', 'backups', 'logs', 'pip-cache', 'pip-locks'):
         path = base / name
         if path.is_symlink():
             raise UpdateError('更新工作目录包含链接，已停止更新。')
@@ -177,11 +177,18 @@ def run_step(command, env, log, timeout):
         raise UpdateError('准备新版本失败，请查看本地日志。')
 
 
-def build_candidate(candidate, candidate_app, base, log):
+def build_candidate(candidate, candidate_app, base, log, current_root):
     env = dict(os.environ, STELLA_SOURCE_APP_DIR=str(candidate_app),
                STELLA_SOURCE_PIP_CACHE=str(base / 'pip-cache'))
     for key in ('PYTHONHOME', 'PYTHONPATH', '__PYVENV_LAUNCHER__', 'VIRTUAL_ENV'):
         env.pop(key, None)
+    env.pop('STELLA_SOURCE_PIP_LOCK', None)
+    lock = base / 'pip-locks' / (uuid.uuid4().hex + '.txt')
+    try:
+        if source_constraints.create(current_root, candidate, current_root / '.venv/bin/python', 'macos', lock):
+            env['STELLA_SOURCE_PIP_LOCK'] = str(lock)
+    except source_constraints.ConstraintError as exc:
+        raise UpdateError(str(exc)) from exc
     script = candidate / 'scripts/macos/source-install.sh'
     if not script.is_file():
         raise UpdateError('候选源码缺少安装脚本。')
@@ -399,7 +406,7 @@ def main():
             candidate = prepare_checkout(base, root, current, args.revision)
             candidate_app = app.parent / ('.Stella-update-' + uuid.uuid4().hex + '.app')
             status('正在准备依赖并编译新版本…')
-            build_candidate(candidate, candidate_app, base, log)
+            build_candidate(candidate, candidate_app, base, log, root)
             status('正在使用空白资料验证新版本…')
             smoke_test(candidate_app, base, log)
             verify_candidate(candidate, candidate_app, args.revision)

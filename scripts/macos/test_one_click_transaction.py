@@ -87,7 +87,7 @@ with DiagnosticTemporaryDirectory(prefix='stella-real-update-', dir=RUNNER) as f
     target = git('-C', author, 'rev-parse', 'HEAD')
     git('-C', author, 'push', str(bare), 'HEAD:' + update.STABLE_REF)
 
-    def build_using_test_environment(candidate, candidate_app, managed, log):
+    def build_using_test_environment(candidate, candidate_app, managed, log, current_root):
         # Reuse the fixture's existing dependencies only inside this disposable
         # integration test. Production builds its own independent environment.
         venv = candidate / '.venv'

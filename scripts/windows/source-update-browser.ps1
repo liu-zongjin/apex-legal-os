@@ -4,6 +4,8 @@
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{32}$')][string]$AuthorizationNonce
 )
 $ErrorActionPreference = 'Stop'
+$env:PYTHONUTF8 = '1'
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
 $logDirectory = Join-Path $env:LOCALAPPDATA 'StellaSourceUpdateLogs'
 New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
 $logPath = Join-Path $logDirectory ('update-' + $AuthorizationNonce + '.log')
@@ -33,8 +35,23 @@ try {
         throw '未收到完整更新授权，旧入口未改变。'
     }
     Remove-Item -LiteralPath $authorization
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $CurrentRoot 'scripts\windows\source-update.ps1') -CurrentRoot $CurrentRoot -ExpectedRevision $ExpectedRevision -BrowserMode
-    if ($LASTEXITCODE -ne 0) { throw '更新未完成；旧入口和现有资料已保留。' }
+    $stepLog = Join-Path $logDirectory ('update-steps-' + $AuthorizationNonce + '.log')
+    $stepErrors = Join-Path $logDirectory ('update-errors-' + $AuthorizationNonce + '.log')
+    $updateScript = Join-Path $CurrentRoot 'scripts\windows\source-update.ps1'
+    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $updateScript + '"'),
+                   '-CurrentRoot', ('"' + $CurrentRoot + '"'), '-ExpectedRevision', $ExpectedRevision, '-BrowserMode')
+    Write-Host '正在准备依赖、验证新版并备份资料，所需时间取决于网络和磁盘速度。'
+    $updateProcess = Start-Process -FilePath powershell.exe -ArgumentList $arguments -NoNewWindow -PassThru `
+        -RedirectStandardOutput $stepLog -RedirectStandardError $stepErrors
+    while (-not $updateProcess.WaitForExit(1000)) {
+        Write-Progress -Activity '更新 Stella' -Status '正在准备和验证，请保持窗口打开'
+    }
+    Write-Progress -Activity '更新 Stella' -Completed
+    if (Test-Path -LiteralPath $stepLog) { Get-Content -LiteralPath $stepLog -Encoding UTF8 }
+    if ($updateProcess.ExitCode -ne 0) {
+        if (Test-Path -LiteralPath $stepErrors) { Get-Content -LiteralPath $stepErrors -Encoding UTF8 }
+        throw '更新未完成；旧入口和现有资料已保留。'
+    }
     $shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Stella Source (Browser).lnk'
     Write-Host '正在重新打开 Stella。请检查原有案件与设置。'
     Start-Process -FilePath $shortcut

@@ -91,6 +91,28 @@ class UpdateFixture(unittest.TestCase):
                 update.prepare_checkout(base, self.current, self.first, 'a' * 40)
         self.assertEqual(list((base / 'versions').glob('candidate-*')), [])
 
+    def test_candidate_build_receives_exact_old_environment_lock(self):
+        base = update.managed_directory(self.runtime)
+        candidate = self.base / 'prepared'
+        script = candidate / 'scripts/macos/source-install.sh'
+        script.parent.mkdir(parents=True)
+        script.touch()
+        app = self.base / 'Candidate.app'
+        commands = []
+
+        def run_step(command, env, log, timeout):
+            commands.append((command, env.copy()))
+            if command[-1] == 'client':
+                executable = app / 'Contents/MacOS/Stella'
+                executable.parent.mkdir(parents=True)
+                executable.touch()
+
+        with patch.object(update.source_constraints, 'create', return_value=True), \
+             patch.object(update, 'run_step', side_effect=run_step):
+            update.build_candidate(candidate, app, base, io.StringIO(), self.current)
+        self.assertEqual([command[-1] for command, _ in commands], ['check', 'install', 'diagnose', 'client'])
+        self.assertTrue(all(env['STELLA_SOURCE_PIP_LOCK'].startswith(str(base / 'pip-locks')) for _, env in commands))
+
     def test_profile_backup_preserves_chromium_links_without_following_them(self):
         profile = self.runtime / update.CHROMIUM_PROFILE
         profile.mkdir(parents=True)
@@ -139,7 +161,7 @@ class UpdateFixture(unittest.TestCase):
         (self.app / 'old-app').write_text('old')
         (self.runtime / 'case.txt').write_text('anonymous case')
 
-        def build(candidate, candidate_app, base, log):
+        def build(candidate, candidate_app, base, log, current_root):
             candidate_app.mkdir()
             (candidate_app / 'new-app').write_text('new')
 
@@ -161,7 +183,7 @@ class UpdateFixture(unittest.TestCase):
     def test_backup_failure_does_not_switch_the_original_app(self):
         (self.app / 'old-app').write_text('old')
 
-        def build(candidate, candidate_app, base, log):
+        def build(candidate, candidate_app, base, log, current_root):
             candidate_app.mkdir()
             (candidate_app / 'new-app').write_text('new')
 

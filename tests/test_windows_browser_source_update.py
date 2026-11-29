@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from scripts.windows.browser_source_updates import install_routes
+from scripts.windows.browser_source_updates import install_routes, launch_helper
 from scripts.windows import source_profile_backup
 
 
@@ -89,6 +89,16 @@ class BrowserUpdateRoutesTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.launcher.assert_called_once()
         self.assertEqual(list(self.runtime.glob('update-authorization-*')), [])
+
+    def test_helper_opens_a_console_without_inheriting_null_standard_handles(self):
+        script = self.root / 'scripts/windows/source-update-browser.ps1'
+        script.parent.mkdir(parents=True)
+        script.touch()
+        with patch('subprocess.CREATE_NEW_CONSOLE', 0x10, create=True), patch('subprocess.Popen') as popen:
+            launch_helper(self.root, REVISION, 'a' * 32)
+        self.assertEqual(popen.call_args.kwargs['creationflags'], 0x10)
+        self.assertNotIn('stdin', popen.call_args.kwargs)
+        self.assertIn(str(script), popen.call_args.args[0])
 
 
 class WindowsProfileBackupTests(unittest.TestCase):

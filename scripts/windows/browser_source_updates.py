@@ -44,7 +44,7 @@ def launch_helper(root, revision, nonce):
     return subprocess.Popen(['powershell.exe', '-NoExit', '-NoProfile', '-ExecutionPolicy', 'Bypass',
                              '-File', str(script), '-CurrentRoot', str(root), '-ExpectedRevision', revision,
                              '-AuthorizationNonce', nonce],
-                            stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NEW_CONSOLE)
+                            creationflags=subprocess.CREATE_NEW_CONSOLE)
 
 
 def install_routes(app, root, runtime, port=18865, *, checker=check_source_update,
