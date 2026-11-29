@@ -557,3 +557,16 @@ or source-stable promotion is part of this work. Backend and website deployment
 remain separate from the local preview and require the applicable review.
 
 Configured clean-sample cutoff: 2026-11-30 01:56:15 Asia/Shanghai (Unix 1795974975).
+
+### Production verification (2026-11-30)
+
+The user approved deployment. Worker source `88ebdd6` was deployed as version
+`5de32106-5b25-4ce9-bea3-7746591ce2d6`, retaining the existing D1 binding,
+secrets and schedules. The authenticated production dashboard, summary, website
+statistics and source-traffic endpoints returned successfully; the daily count
+matched the preserved D1 samples after the configured cutoff. The production
+website was published from `stella-downloads` commit `5ed1c86`; GitHub Pages
+reported a successful build and the public homepage, download guide, video page
+and analytics script served the revised version. An automated browser verified
+the dashboard and site without sending website telemetry. No historical records
+were deleted, and no installer, update archive, feed or stable source ref changed.
