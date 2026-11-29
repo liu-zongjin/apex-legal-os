@@ -41,7 +41,9 @@ if [[ "$ACTION" == install ]]; then
     mkdir -p "$STELLA_SOURCE_PIP_CACHE"
     PIP_CACHE_ARGS=(--cache-dir "$STELLA_SOURCE_PIP_CACHE")
   fi
-  PIP_INSTALL_ARGS=(install "${PIP_CACHE_ARGS[@]}" -r "$ROOT/scripts/macos/requirements-source.txt")
+  # Prefer compatible wheels to avoid expensive source builds on Intel Macs.
+  # An update lock still requires the exact already-installed package versions.
+  PIP_INSTALL_ARGS=(install --prefer-binary "${PIP_CACHE_ARGS[@]}" -r "$ROOT/scripts/macos/requirements-source.txt")
   if [[ -n "${STELLA_SOURCE_PIP_LOCK:-}" ]]; then
     [[ -f "$STELLA_SOURCE_PIP_LOCK" && ! -L "$STELLA_SOURCE_PIP_LOCK" ]] || fail '依赖版本记录无效，未继续安装。'
     PIP_INSTALL_ARGS+=(-r "$STELLA_SOURCE_PIP_LOCK")
