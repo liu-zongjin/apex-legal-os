@@ -21,6 +21,12 @@ if ($BrowserMode) {
 }
 if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) { throw '缺少 Git，请先安装官方 Git for Windows。' }
 if ($ExpectedRevision -notmatch '^[0-9a-f]{40}$') { throw '目标源码版本无效。' }
+if (-not (Test-Path -LiteralPath $currentPython)) { throw '找不到当前源码环境，已保留原入口。' }
+$env:GIT_TERMINAL_PROMPT = '0'
+$currentRevision = (& git.exe -C $root rev-parse --verify HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $currentRevision -notmatch '^[0-9a-f]{40}$') { throw '无法读取当前源码版本。' }
+$currentChanges = @(& git.exe -C $root status --porcelain --untracked-files=normal)
+if ($LASTEXITCODE -ne 0 -or $currentChanges.Count -gt 0) { throw '本地源码存在修改或无法检查；未自动切换。' }
 if (-not (Test-Path -LiteralPath $link)) { throw '未找到源码版桌面快捷方式，请先检查现有安装。' }
 if ($BrowserMode) {
     & $currentPython $browserShortcut verify $link --root $root
@@ -42,14 +48,23 @@ $lock = [System.IO.File]::Open((Join-Path $runtime 'source.lock'), [System.IO.Fi
     [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::ReadWrite)
 try {
     try { $lock.Lock(0, 1) } catch { throw '请先关闭 Stella，等待后台完成保存后再更新。' }
-    $folder = Join-Path $versions ('candidate-' + [guid]::NewGuid().ToString('N'))
-    Write-Host '正在下载官方主分支源码到独立目录；旧版本和用户资料会保留。'
-    & git.exe clone --depth 1 --branch main --single-branch https://github.com/liu-zongjin/apex-legal-os.git $folder
-    if ($LASTEXITCODE -ne 0) { throw "下载失败；旧版本未变。候选目录：$folder" }
+    Write-Host '正在准备官方稳定源码；旧版本和用户资料会保留。'
+    $checkout = Join-Path (Split-Path -Parent $PSScriptRoot) 'source_checkout.py'
+    if (-not (Test-Path -LiteralPath $checkout)) { throw '缺少受管源码更新组件；旧版本未变。' }
+    $folderOutput = @(& $currentPython $checkout --versions $versions --root $root --current $currentRevision --expected $ExpectedRevision)
+    if ($LASTEXITCODE -ne 0 -or $folderOutput.Count -ne 1) { throw '源码准备失败；旧版本未变。' }
+    $folder = (Resolve-Path -LiteralPath $folderOutput[0]).Path
+    if ((Split-Path -Parent $folder) -ne (Resolve-Path -LiteralPath $versions).Path -or (Split-Path -Leaf $folder) -notlike 'candidate-*') { throw '候选目录无效，旧版本未变。' }
     $downloadedRevision = (& git.exe -C $folder rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $downloadedRevision -ne $ExpectedRevision) { throw '下载期间源码版本发生变化，请重新检查更新。旧版本未变。' }
     $installer = Join-Path $folder 'scripts\windows\source-install.ps1'
     if (-not (Test-Path $installer)) { throw '新源码不包含兼容的源码安装脚本，旧版本未变。' }
+    $pipCache = Join-Path $versions 'pip-cache'
+    if (Test-Path -LiteralPath $pipCache) {
+        $cacheItem = Get-Item -LiteralPath $pipCache -Force
+        if (-not $cacheItem.PSIsContainer -or ($cacheItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '依赖缓存路径无效，旧版本未变。' }
+    } else { New-Item -ItemType Directory -Path $pipCache | Out-Null }
+    $env:STELLA_SOURCE_PIP_CACHE = $pipCache
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -Action install @installOptions
     if ($LASTEXITCODE -ne 0) { throw '新版本依赖准备失败，旧版本未变。' }
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -Action diagnose
@@ -62,6 +77,13 @@ try {
     }
     & $currentPython (Join-Path $PSScriptRoot 'source-update-smoke.py') $folder
     if ($LASTEXITCODE -ne 0) { throw '新版本启动检查失败，旧版本未变。' }
+    $candidateChanges = @(& git.exe -C $folder status --porcelain --untracked-files=normal)
+    if ($LASTEXITCODE -ne 0 -or $candidateChanges.Count -gt 0 -or (& git.exe -C $folder rev-parse --verify HEAD).Trim() -ne $ExpectedRevision) { throw '候选源码发生变化，旧版本未变。' }
+    Write-Host '正在完整备份现有案件、附件和设置。'
+    & $currentPython (Join-Path $PSScriptRoot 'source_profile_backup.py') --runtime $runtime --destination (Join-Path $env:LOCALAPPDATA 'StellaSourceBackups')
+    if ($LASTEXITCODE -ne 0) { throw '资料备份失败，旧版本未变。' }
+    $currentChanges = @(& git.exe -C $root status --porcelain --untracked-files=normal)
+    if ($LASTEXITCODE -ne 0 -or $currentChanges.Count -gt 0 -or (& git.exe -C $root rev-parse --verify HEAD).Trim() -ne $currentRevision) { throw '原源码发生变化，旧版本未变。' }
     $storage = Join-Path $PSScriptRoot 'source_storage.py'
     try {
         & (Join-Path $root '.venv\Scripts\python.exe') $storage record --versions $versions --runtime $runtime --current (Split-Path -Leaf $folder)
@@ -85,8 +107,23 @@ try {
         $next.Description = 'Stella 源码工作空间'
         $next.Save()
     }
-    Move-Item -LiteralPath $tempLink -Destination $link -Force
-    if ($BrowserMode) { Move-Item -LiteralPath $tempStopLink -Destination $stopLink -Force }
+    $previousStop = $null
+    if ($BrowserMode) {
+        & $currentPython $browserShortcut verify $link --root $root
+        if ($LASTEXITCODE -ne 0) { throw '原快捷方式发生变化，未切换。' }
+        if (Test-Path -LiteralPath $stopLink) {
+            & $currentPython $browserShortcut verify $stopLink --root $root --stop
+            if ($LASTEXITCODE -ne 0) { throw '退出快捷方式发生变化，未切换。' }
+            $previousStop = Join-Path $runtime ('stop-shortcut-before-update-' + [guid]::NewGuid().ToString('N') + '.lnk')
+            Copy-Item -LiteralPath $stopLink -Destination $previousStop
+            [IO.File]::Replace($tempStopLink, $stopLink, $null)
+        } else { [IO.File]::Move($tempStopLink, $stopLink) }
+    }
+    try { [IO.File]::Replace($tempLink, $link, $null) }
+    catch {
+        if ($BrowserMode -and $previousStop) { Copy-Item -LiteralPath $previousStop -Destination $stopLink -Force }
+        throw '切换快捷方式失败，原入口和备份已保留。'
+    }
     try {
         & (Join-Path $root '.venv\Scripts\python.exe') $storage prune --versions $versions --runtime $runtime --current (Split-Path -Leaf $folder) --previous (Split-Path -Leaf $root)
         if ($LASTEXITCODE -ne 0) { Write-Warning '旧环境检查未完成，已保留剩余文件。' }

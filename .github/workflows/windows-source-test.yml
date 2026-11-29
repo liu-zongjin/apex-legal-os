@@ -4,15 +4,30 @@ on:
     branches: [main]
     paths:
       - scripts/windows/**
+      - scripts/source_checkout.py
+      - tests/test_windows_browser_source_update.py
+      - tests/test_windows_source_update.py
+      - backend/platform_capabilities.py
+      - frontend/apex-windows-updates.js
+      - frontend/index.html
+      - frontend/case-manager-sw.js
       - windows-installer/**
       - requirements-private.txt
       - .github/workflows/windows-source-test.yml
   pull_request:
     paths:
       - scripts/windows/**
+      - scripts/source_checkout.py
+      - tests/test_windows_browser_source_update.py
+      - tests/test_windows_source_update.py
+      - backend/platform_capabilities.py
+      - frontend/apex-windows-updates.js
+      - frontend/index.html
+      - frontend/case-manager-sw.js
       - windows-installer/**
       - requirements-private.txt
       - .github/workflows/windows-source-test.yml
+  workflow_dispatch:
   workflow_dispatch:
 permissions:
   contents: read
@@ -99,18 +114,61 @@ jobs:
           $bare = Join-Path $env:RUNNER_TEMP 'stella-browser-update.git'
           git clone --bare . $bare
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C $bare update-ref refs/heads/main $env:GITHUB_SHA
+          $fixture = Join-Path $env:RUNNER_TEMP 'stella-browser-new-source'
+          git clone $bare $fixture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $fixture -c user.name=CI -c user.email=ci@example.invalid commit --allow-empty -qm 'browser update fixture'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $fixture push $bare HEAD:refs/heads/stella-stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $stable = (git -C $fixture rev-parse HEAD).Trim()
           $env:GIT_CONFIG_GLOBAL = Join-Path $env:RUNNER_TEMP 'stella-browser-gitconfig'
           $url = 'file:///' + ($bare -replace '\\','/')
           git config --global ("url." + $url + ".insteadOf") 'https://github.com/liu-zongjin/apex-legal-os.git'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $before = (Get-BrowserShortcut).root
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/source-update.ps1 -CurrentRoot $PWD.Path -ExpectedRevision $env:GITHUB_SHA -BrowserMode
+          .venv/Scripts/python.exe -m unittest tests.test_windows_browser_source_update tests.test_windows_source_update -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $original = Get-BrowserShortcut
+          $live = Start-Process -FilePath $original.target -ArgumentList $original.arguments -WorkingDirectory $original.root -PassThru
+          $headers = @{ 'X-Stella-Source-Update' = 'browser-v1'; 'Sec-Fetch-Site' = 'same-origin' }
+          $session = $null
+          for ($attempt = 0; $attempt -lt 120; $attempt++) {
+            try { $session = Invoke-RestMethod -Uri 'http://127.0.0.1:18865/api/source-update/session' -Headers $headers -TimeoutSec 2; break } catch { Start-Sleep -Seconds 1 }
+          }
+          if (-not $session.token) { throw 'Browser source update session unavailable' }
+          $headers['X-Stella-Source-Token'] = $session.token
+          $state = Invoke-RestMethod -Uri 'http://127.0.0.1:18865/api/source-update/status' -Headers $headers -TimeoutSec 60
+          if (-not $state.available -or $state.build -ne $stable) { throw 'Stable browser revision was not offered' }
+          $headers['Origin'] = 'http://127.0.0.1:18865'
+          $body = @{ expectedRevision = $stable } | ConvertTo-Json -Compress
+          $started = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18865/api/source-update/install' -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 60
+          if (-not $started.started) { throw 'Browser source update did not start' }
+          $updated = $false
+          for ($attempt = 0; $attempt -lt 600; $attempt++) {
+            $after = (Get-BrowserShortcut).root
+            if ($after -ne $before -and (Test-Path (Join-Path $runtime 'source-ready-revision'))) {
+              $readyRevision = (Get-Content -LiteralPath (Join-Path $runtime 'source-ready-revision') -Raw).Trim()
+              if ($readyRevision -eq $stable) {
+                try { $page = Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:18865/' -TimeoutSec 2; if ($page.StatusCode -eq 200) { $updated = $true; break } } catch { }
+              }
+            }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $updated) {
+            Get-ChildItem (Join-Path $env:LOCALAPPDATA 'StellaSourceUpdateLogs') -Filter '*.log' -ErrorAction SilentlyContinue | Get-Content
+            throw 'Browser update did not switch and reopen'
+          }
           $after = (Get-BrowserShortcut).root
           if ($before -eq $after -or -not (Test-Path -LiteralPath $after)) { throw 'Browser shortcut was not switched' }
           if (-not (Get-ChildItem $runtime -Filter 'shortcut-before-update-*.lnk')) { throw 'Previous shortcut backup missing' }
+          if (-not (Get-ChildItem (Join-Path $env:LOCALAPPDATA 'StellaSourceBackups') -Recurse -Filter 'backup-complete')) { throw 'Full profile backup missing' }
+          $stopLink = Join-Path $desktop (([string][char]0x9000) + ([char]0x51FA) + ' Stella.lnk')
+          $stop = (& .venv/Scripts/python.exe scripts/windows/source_browser_shortcut.py read $stopLink --stop | ConvertFrom-Json)
+          Start-Process -FilePath $stop.target -ArgumentList $stop.arguments -WorkingDirectory $stop.root -Wait
+          for ($attempt = 0; $attempt -lt 30; $attempt++) {
+            try { Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:18865/' -TimeoutSec 1 | Out-Null; Start-Sleep -Seconds 1 } catch { break }
+          }
           Test-BrowserShortcut
           if ((Get-Content -LiteralPath $marker) -ne 'preserve') { throw 'Update did not preserve the runtime' }
           if (Test-Path $env:PLAYWRIGHT_BROWSERS_PATH) { throw 'Browser mode update downloaded Chromium' }
@@ -299,7 +357,7 @@ jobs:
           $bare = Join-Path $env:RUNNER_TEMP 'stella-update-fixture.git'
           git clone --bare . $bare
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C $bare update-ref refs/heads/main $env:GITHUB_SHA
+          git -C $bare update-ref refs/heads/stella-stable $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:GIT_CONFIG_GLOBAL = Join-Path $env:RUNNER_TEMP 'stella-gitconfig'
           $url = 'file:///' + ($bare -replace '\\','/')

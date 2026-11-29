@@ -1,13 +1,29 @@
 import Cocoa
 import Foundation
 
-// Source clients check the source revision and update through the deployment guide.
+// Source installations follow only the explicitly promoted stable source ref.
+// Developer and modified checkouts are never replaced automatically.
 final class ApplicationUpdates: NSObject {
     static let shared = ApplicationUpdates()
-    private let updatePrompt = "请根据 https://github.com/liu-zongjin/apex-legal-os 中 docs/MACOS_SOURCE_DEPLOYMENT.md 的源码更新步骤，将此 Mac 上的 Stella 源码版更新到 GitHub main。请先检查 Git、现有源码目录和 GitHub 连通性，保留旧源码、案件、附件、数据库和设置。验证新版能正常打开、读取原有资料并退出，失败时保留旧入口并说明具体原因。"
+    private let updatePrompt = "请根据 https://github.com/liu-zongjin/apex-legal-os 中 docs/MACOS_SOURCE_DEPLOYMENT.md 的源码更新步骤，检查此 Mac 上的 Stella 源码版。请先检查 Git、现有源码目录和 GitHub 连通性，保留旧源码、案件、附件、数据库和设置。验证新版能正常打开、读取原有资料并退出，失败时保留旧入口并说明具体原因。"
+    private let lastCheckKey = "StellaSourceStableLastCheck"
     private var checking = false
 
-    func start() { }
+    private struct Result {
+        let title: String
+        let detail: String
+        let revision: String?
+        let offerInstructions: Bool
+    }
+
+    func start() {
+        guard ProcessInfo.processInfo.environment["STELLA_SOURCE_TEST_AUTO_QUIT"] == nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { self.check(manual: false) }
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            self?.check(manual: false)
+        }
+    }
 
     func addMenuItem(to menu: NSMenu) {
         let item = NSMenuItem(title: "检查更新…", action: #selector(checkUpdates), keyEquivalent: "")
@@ -15,63 +31,121 @@ final class ApplicationUpdates: NSObject {
         menu.addItem(item)
     }
 
-    @objc func checkUpdates() {
+    @objc func checkUpdates() { check(manual: true) }
+
+    private func check(manual: Bool) {
         guard !checking else { return }
+        let now = Date().timeIntervalSince1970
+        if !manual && now - UserDefaults.standard.double(forKey: lastCheckKey) < 24 * 60 * 60 { return }
+        UserDefaults.standard.set(now, forKey: lastCheckKey)
         checking = true
         let root = Bundle.main.object(forInfoDictionaryKey: "StellaSourceRoot") as? String
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = Self.checkSource(root: root)
+        let managed = Bundle.main.object(forInfoDictionaryKey: "StellaManagedSourceUpdate") as? Bool == true
+        DispatchQueue.global(qos: .utility).async {
+            let result = Self.checkSource(root: root, managed: managed)
             DispatchQueue.main.async {
                 defer { self.checking = false }
-                let alert = NSAlert()
-                alert.messageText = result.title
-                alert.informativeText = result.detail
-                if result.offerInstructions {
-                    alert.addButton(withTitle: "复制更新指令")
-                    alert.addButton(withTitle: "关闭")
-                    if alert.runModal() == .alertFirstButtonReturn {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(self.updatePrompt, forType: .string)
-                    }
-                } else {
-                    alert.addButton(withTitle: "知道了")
-                    alert.runModal()
-                }
+                if manual || result.revision != nil { self.show(result, root: root) }
             }
         }
     }
 
-    private static func checkSource(root: String?) -> (title: String, detail: String, offerInstructions: Bool) {
+    private func show(_ result: Result, root: String?) {
+        let alert = NSAlert()
+        alert.messageText = result.title
+        alert.informativeText = result.detail
+        if let revision = result.revision, let root = root {
+            alert.addButton(withTitle: "立即更新")
+            alert.addButton(withTitle: "稍后")
+            alert.addButton(withTitle: "查看更新记录")
+            let choice = alert.runModal()
+            if choice == .alertFirstButtonReturn { beginUpdate(root: root, revision: revision) }
+            else if choice == .alertThirdButtonReturn,
+                    let url = URL(string: "https://github.com/liu-zongjin/apex-legal-os/blob/stella-stable/CHANGELOG.md") {
+                NSWorkspace.shared.open(url)
+            }
+        } else if result.offerInstructions {
+            alert.addButton(withTitle: "复制检查指令")
+            alert.addButton(withTitle: "关闭")
+            if alert.runModal() == .alertFirstButtonReturn {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(updatePrompt, forType: .string)
+            }
+        } else {
+            alert.addButton(withTitle: "知道了")
+            alert.runModal()
+        }
+    }
+
+    private func beginUpdate(root: String, revision: String) {
+        let confirmation = NSAlert()
+        confirmation.messageText = "保存工作并更新 Stella"
+        confirmation.informativeText = "继续后 Stella 将正常退出。更新程序会准备并验证新版本，完整备份现有资料，再切换应用。备份可能需要较多磁盘空间。"
+        confirmation.addButton(withTitle: "已保存，开始更新")
+        confirmation.addButton(withTitle: "稍后")
+        guard confirmation.runModal() == .alertFirstButtonReturn else { return }
+
+        guard let executable = Bundle.main.executableURL?.deletingLastPathComponent()
+                .appendingPathComponent("SourceUpdateHelper"),
+              FileManager.default.isExecutableFile(atPath: executable.path),
+              FileManager.default.isExecutableFile(atPath: root + "/.venv/bin/python"),
+              FileManager.default.fileExists(atPath: root + "/scripts/macos/source-update.py") else {
+            let alert = NSAlert()
+            alert.messageText = "无法启动更新程序"
+            alert.informativeText = "请保留当前安装，并让 AI 检查源码客户端。"
+            alert.runModal()
+            return
+        }
+        let runtime = ProcessInfo.processInfo.environment["STELLA_SOURCE_RUNTIME"]
+            ?? FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/StellaSource", isDirectory: true).path
+        let helper = Process()
+        helper.executableURL = executable
+        helper.arguments = [root, Bundle.main.bundlePath, runtime, revision,
+                            String(ProcessInfo.processInfo.processIdentifier), "stella-source-update-v1"]
+        do {
+            try helper.run()
+            NSApp.terminate(nil)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "无法打开更新窗口"
+            alert.informativeText = "当前应用和资料未更改。"
+            alert.runModal()
+        }
+    }
+
+    private static func checkSource(root: String?, managed: Bool) -> Result {
         let failed = "暂时无法检查源码更新"
+        guard managed else {
+            return Result(title: "当前应用保留本地源码连接", detail: "此应用不是受管源码安装，不能自动替换。请保留现有工作区和资料。", revision: nil, offerInstructions: true)
+        }
         var directory: ObjCBool = false
         guard let root = root, !root.isEmpty,
               FileManager.default.fileExists(atPath: root, isDirectory: &directory), directory.boolValue else {
-            return (failed, "找不到 Stella 连接的源码目录。请检查源码目录是否已移动或删除。", true)
+            return Result(title: failed, detail: "找不到 Stella 连接的源码目录。", revision: nil, offerInstructions: true)
         }
-        guard git(["--version"], timeout: 10) != nil else {
-            return (failed, "Stella 无法运行系统 Git。请检查 Apple 命令行开发工具是否已安装并可用。", true)
-        }
-        guard FileManager.default.fileExists(atPath: URL(fileURLWithPath: root).appendingPathComponent(".git").path) else {
-            return (failed, "源码目录缺少 Git 仓库信息（.git）。请让 AI 检查原安装并按源码更新步骤恢复。", true)
-        }
-        guard let current = revision(in: git(["-C", root, "rev-parse", "HEAD"], timeout: 10)),
+        guard git(["--version"], timeout: 10) != nil,
+              FileManager.default.fileExists(atPath: URL(fileURLWithPath: root).appendingPathComponent(".git").path),
+              let current = revision(in: git(["-C", root, "rev-parse", "HEAD"], timeout: 10)),
               let changes = git(["-C", root, "status", "--porcelain", "--untracked-files=normal"], timeout: 15) else {
-            return (failed, "无法读取本地源码版本。请检查源码目录权限和 Git 仓库是否完整。", true)
+            return Result(title: failed, detail: "无法读取本地 Git 源码版本，请检查 Git 与源码目录。", revision: nil, offerInstructions: true)
+        }
+        guard changes.isEmpty else {
+            return Result(title: "本地源码包含修改", detail: "为保留这些修改，Stella 不会自动切换。请先检查或请 AI 协助。", revision: nil, offerInstructions: true)
         }
         let remoteArgs = ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=15", "ls-remote", "--refs",
-                          "https://github.com/liu-zongjin/apex-legal-os.git", "refs/heads/main"]
+                          "https://github.com/liu-zongjin/apex-legal-os.git", "refs/heads/stella-stable"]
         let remoteOutput = git(remoteArgs, timeout: 30)
         let remote = revision(in: remoteOutput?.components(separatedBy: "\t").first)
             ?? revision(in: git(["-c", "http.version=HTTP/1.1"] + remoteArgs, timeout: 30)?
                 .components(separatedBy: "\t").first)
         guard let remote = remote else {
-            return (failed, "无法从 GitHub 读取主分支版本。请检查 GitHub 网络连接或代理设置。", true)
+            return Result(title: failed, detail: "尚未读取到稳定版本。请检查 GitHub 网络或稍后重试。", revision: nil, offerInstructions: true)
         }
-        if current == remote && changes.isEmpty {
-            return ("源码已是 GitHub 主分支最新版本", "", false)
+        guard current != remote else {
+            return Result(title: "Stella 已是最新稳定版本", detail: "", revision: nil, offerInstructions: false)
         }
-        return (current == remote ? "本地源码包含修改" : "GitHub 主分支有更新",
-                "可将更新指令复制给 AI。开始更新前请保存工作并退出 Stella。", true)
+        return Result(title: "Stella 有可用更新", detail: "稳定源码版本：\(remote.prefix(8))。请先保存工作；更新前会验证新版并备份资料。", revision: remote, offerInstructions: false)
     }
 
     private static func revision(in value: String?) -> String? {
@@ -91,7 +165,6 @@ final class ApplicationUpdates: NSObject {
         environment["GIT_TERMINAL_PROMPT"] = "0"
         child.environment = environment
         do { try child.run() } catch { return nil }
-
         let deadline = DispatchWorkItem { if child.isRunning { child.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
         defer { deadline.cancel() }

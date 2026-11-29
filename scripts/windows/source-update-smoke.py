@@ -17,7 +17,7 @@ root = Path(sys.argv[1]).resolve()
 python = root / '.venv' / 'Scripts' / 'python.exe'
 worker = root / 'scripts' / 'windows' / 'source_worker.py'
 with tempfile.TemporaryDirectory(prefix='stella-source-update-check-') as profile:
-    env = dict(os.environ, LOCALAPPDATA=profile)
+    env = dict(os.environ, LOCALAPPDATA=profile, STELLA_SOURCE_TEST_DISABLE_STATISTICS='1')
     child = subprocess.Popen([str(python), str(worker), 'launch'], cwd=str(root), env=env,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:

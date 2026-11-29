@@ -25,7 +25,7 @@ def check_source_update(root):
             stdin=subprocess.DEVNULL, check=False,
             env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'},
         )
-        return result.stdout.strip() if result.returncode == 0 else ''
+        return result.stdout.strip() if result.returncode == 0 else None
 
     if not root.is_dir():
         return error('找不到 Stella 连接的源码目录。请检查目录是否已移动或删除。')
@@ -44,16 +44,26 @@ def check_source_update(root):
         current = git('-C', str(root), 'rev-parse', 'HEAD')
     except (OSError, subprocess.SubprocessError):
         current = ''
-    if not re.fullmatch(r'[0-9a-f]{40}', current):
+    if not re.fullmatch(r'[0-9a-f]{40}', current or ''):
         return error('无法读取本地源码版本。请检查源码目录权限和 Git 仓库是否完整。')
 
     try:
-        remote, _, _ = git('ls-remote', '--refs', 'https://github.com/liu-zongjin/apex-legal-os.git',
-                           'refs/heads/main', timeout=30).partition('\t')
+        changes = git('-C', str(root), 'status', '--porcelain', '--untracked-files=normal')
+    except (OSError, subprocess.SubprocessError):
+        changes = None
+    if changes is None:
+        return error('无法检查本地源码修改。请保留现有安装并检查 Git 仓库。')
+    if changes:
+        return error('本地源码包含修改，已暂停自动更新。请先检查或请 AI 协助。')
+
+    try:
+        output = git('ls-remote', '--refs', 'https://github.com/liu-zongjin/apex-legal-os.git',
+                     'refs/heads/stella-stable', timeout=30)
+        remote, _, _ = (output or '').partition('\t')
     except (OSError, subprocess.SubprocessError):
         remote = ''
     if not re.fullmatch(r'[0-9a-f]{40}', remote):
-        return error('无法从 GitHub 读取主分支版本。请检查 GitHub 网络连接或代理设置。')
+        return error('无法从 GitHub 读取稳定版本。请检查 GitHub 网络连接或代理设置。')
     return {'event': 'check', 'source': True, 'available': current != remote,
             'version': '源码 ' + remote[:8], 'build': remote}
 

@@ -1,5 +1,7 @@
 # Public macOS updates and application statistics
 
+> 当前分发方式以源码为准：首次安装使用 AI 辅助，受管客户端的后续应用内源码更新见 [源码稳定更新通道](SOURCE_UPDATE_CHANNEL.md)。下文二进制安装包与 Sparkle 流程为历史记录，不构成新的打包或发布授权。
+
 ## 固定发布规则（用户于 2026-10-20 明确确认）
 
 所有迭代、优化、修复和测试默认在本地 Stella 的同一套项目源码中进行，

@@ -1,6 +1,25 @@
 import Cocoa
 import Foundation
 
+// An updater smoke test uses a disposable profile and an unused port. Normal
+// source clients continue to use the fixed port, even if only one test setting
+// is accidentally present in their environment.
+func sourceIsSmokeTest() -> Bool {
+    let environment = ProcessInfo.processInfo.environment
+    guard let runtime = environment["STELLA_SOURCE_RUNTIME"], !runtime.isEmpty,
+          let secondsText = environment["STELLA_SOURCE_TEST_AUTO_QUIT"],
+          let seconds = Double(secondsText), (10...120).contains(seconds) else { return false }
+    return true
+}
+
+func sourceRuntimePort() -> Int {
+    let environment = ProcessInfo.processInfo.environment
+    guard sourceIsSmokeTest(),
+          let portText = environment["STELLA_SOURCE_TEST_PORT"],
+          let port = Int(portText), (1024...65535).contains(port) else { return 18866 }
+    return port
+}
+
 // Source installs own their backend and never use the developer's existing profile.
 final class SourceDistribution: NSObject {
     static let shared = SourceDistribution()
@@ -37,7 +56,8 @@ final class SourceDistribution: NSObject {
                 child.executableURL = URL(fileURLWithPath: "/usr/bin/env")
                 child.arguments = [root.appendingPathComponent(".venv/bin/python").path,
                                    root.appendingPathComponent("scripts/macos/source_server.py").path,
-                                   "--runtime", self.runtime.path, "--ready-token", token]
+                                   "--runtime", self.runtime.path, "--ready-token", token,
+                                   "--port", String(sourceRuntimePort())]
                 var environment = ProcessInfo.processInfo.environment
                 for name in ["__PYVENV_LAUNCHER__", "PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"] {
                     environment.removeValue(forKey: name)
@@ -60,6 +80,11 @@ final class SourceDistribution: NSObject {
                     if !child.isRunning { break }
                     if FileManager.default.fileExists(atPath: marker.path) {
                         try? FileManager.default.removeItem(at: marker)
+                        if let text = environment["STELLA_SOURCE_UPDATE_CHECK_TOKEN"],
+                           let token = UUID(uuidString: text) {
+                            let ready = self.runtime.appendingPathComponent("update-client-ready-" + token.uuidString.lowercased())
+                            FileManager.default.createFile(atPath: ready.path, contents: Data())
+                        }
                         DispatchQueue.main.async { completion(true) }
                         return
                     }

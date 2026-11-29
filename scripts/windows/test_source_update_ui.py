@@ -1,5 +1,6 @@
 """Exercise the source update button with an isolated native bridge fixture."""
 from pathlib import Path
+import json
 from playwright.sync_api import sync_playwright
 
 script = Path('frontend/apex-windows-updates.js').read_text(encoding='utf-8')
@@ -43,5 +44,45 @@ with sync_playwright() as playwright:
     assert 'WINDOWS_SOURCE_DEPLOYMENT.md' in box.input_value()
     box.press('Escape')
     assert dialog.count() == 0
+
+    browser_page = browser.new_page()
+    requests = []
+    browser_revision = 'b' * 40
+    def fake_service(route):
+        request = route.request
+        path = request.url.split('stella.invalid', 1)[-1]
+        if path == '/':
+            route.fulfill(status=200, content_type='text/html', body='<div class="tab-bar-actions"></div>')
+        elif path == '/api/source-update/session':
+            requests.append(('session', None))
+            route.fulfill(status=200, content_type='application/json', body=json.dumps({'enabled': True, 'token': 'fixture-token'}))
+        elif path == '/api/source-update/status':
+            requests.append(('status', None))
+            assert request.headers.get('x-stella-source-token') == 'fixture-token'
+            route.fulfill(status=200, content_type='application/json', body=json.dumps({
+                'source': True, 'available': True, 'version': '源码 bbbbbbbb', 'build': browser_revision}))
+        elif path == '/api/source-update/install':
+            requests.append(('install', request.post_data_json))
+            assert request.headers.get('x-stella-source-token') == 'fixture-token'
+            route.fulfill(status=200, content_type='application/json', body='{"started":true}')
+        else:
+            route.fulfill(status=404, body='missing')
+    browser_page.route('**/*', fake_service)
+    browser_page.goto('http://stella.invalid/')
+    browser_page.evaluate("() => { window.StellaPlatformReady=Promise.resolve({platform:'windows',source_revision:'" + 'a' * 40 + "'}); }")
+    browser_page.add_script_tag(content=script)
+    browser_page.get_by_role('button', name='更新至 源码 bbbbbbbb').click()
+    browser_dialog = browser_page.get_by_role('dialog', name='Stella 源码 bbbbbbbb 已可用')
+    assert browser_dialog.get_by_role('button', name='查看更新记录').is_visible()
+    browser_dialog.get_by_role('button', name='已保存，前往更新').click()
+    browser_page.wait_for_function("document.querySelector('#stella-windows-update-dialog')?.textContent.includes('更新已开始')")
+    assert ('install', {'expectedRevision': browser_revision}) in requests
+    status_count = sum(1 for kind, _ in requests if kind == 'status')
+    browser_page.goto('http://stella.invalid/')
+    browser_page.evaluate("() => { window.StellaPlatformReady=Promise.resolve({platform:'windows',source_revision:'" + 'a' * 40 + "'}); }")
+    browser_page.add_script_tag(content=script)
+    browser_page.get_by_role('button', name='更新至 源码 bbbbbbbb').wait_for()
+    browser_page.wait_for_timeout(3500)
+    assert sum(1 for kind, _ in requests if kind == 'status') == status_count
     browser.close()
 print('Source update user interface: OK')
