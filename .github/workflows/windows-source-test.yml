@@ -34,7 +34,6 @@ on:
       - requirements-private.txt
       - .github/workflows/windows-source-test.yml
   workflow_dispatch:
-  workflow_dispatch:
 permissions:
   contents: read
 jobs:
