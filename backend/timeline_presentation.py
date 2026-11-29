@@ -243,12 +243,14 @@ def pdf(events, settings, destination):
         writer.close()
 
 
-def fishbone_pdf(events, sides, destination, include_evidence=True, conflict_ids=()):
+def fishbone_pdf(events, sides, destination, include_evidence=True, conflict_ids=(), orientation='landscape'):
     """Render the workbench's two-sided chronology with paginated source text."""
     import fitz
     from collections import deque
     from functools import lru_cache
     from .case_timeline import numeric_claims_supported
+    if orientation not in ('landscape', 'portrait'):
+        raise ValueError('请选择横版或竖版')
     rows, _, _ = presentation(events, {'style':'axis','include_evidence':include_evidence})
     def unsupported(row):
         return bool(row.get('evidence')) and not (row.get('manual_unverified') and not row['evidence'][0].get('quote')) and not numeric_claims_supported(row.get('description',''),row['evidence'][0].get('quote',''))
@@ -267,6 +269,7 @@ def fishbone_pdf(events, sides, destination, include_evidence=True, conflict_ids
     def rgb(hex_color):
         return tuple(int(hex_color[index:index + 2], 16) / 255 for index in (0, 2, 4))
     ink, muted, rule, paper, accent = map(rgb, (INK, MUTED, RULE, PAPER, ACCENT))
+    own_color, other_color = rgb('385F7C'), rgb('A43A34')
     def runs(text):
         return re.findall(r'[\x00-\x7f]+|[^\x00-\x7f]+',text)
     def text_width(text,size):
@@ -276,8 +279,11 @@ def fishbone_pdf(events, sides, destination, include_evidence=True, conflict_ids
             ascii_run=ord(part[0])<128
             page.insert_text((x,baseline),part,fontname='helv' if ascii_run else 'china-s',fontsize=size,color=color)
             x+=(latin if ascii_run else font).text_length(part,fontsize=size)
-    left_x, right_x, card_width, spine = 38, 440, 364, 421
-    content_top, content_bottom = 109, 546
+    page_width, page_height = (842, 595) if orientation == 'landscape' else (595, 842)
+    spine = page_width / 2
+    left_x, right_x = 38, spine + 19
+    card_width = spine - 57
+    content_top, content_bottom = 109, page_height - 49
     line_inset, vertical_inset = 12, 9
 
     @lru_cache(maxsize=4096)
@@ -322,18 +328,19 @@ def fishbone_pdf(events, sides, destination, include_evidence=True, conflict_ids
         return result
     def new_page():
         nonlocal page,y
-        page = doc.new_page(width=842, height=595)
+        page = doc.new_page(width=page_width, height=page_height)
+        page.draw_rect(page.rect, color=None, fill=rgb('F8F9FB'))
         y = content_top
         subtitle = f'双侧时间轴  ·  共 {len(rows)} 项事件  ·  {DATE_NOTE}'
         draw_text(spine - text_width(TITLE, 21) / 2, 42, TITLE, 21, ink)
         draw_text(spine - text_width(subtitle, 9) / 2, 60, subtitle, 9, muted)
-        for x, label in [(left_x, '我方材料'), (right_x, '对方、其他方及待确认来源')]:
+        for x, label, color in [(left_x, '我方材料', own_color), (right_x, '对方、其他方及待确认来源', other_color)]:
             page.draw_rect(fitz.Rect(x, 74, x + card_width, 98), color=None, fill=paper)
-            draw_text(x + (card_width - text_width(label, 10)) / 2, 90, label, 10, ink)
+            draw_text(x + (card_width - text_width(label, 10)) / 2, 90, label, 10, color)
         page.draw_line((spine, 100), (spine, content_bottom), color=rule, width=1)
-        page.draw_line((left_x, 557), (right_x + card_width, 557), color=rule, width=.5)
+        page.draw_line((left_x, page_height-38), (right_x + card_width, page_height-38), color=rule, width=.5)
         page_number = f'第 {len(doc)} 页'
-        draw_text(right_x + card_width - text_width(page_number, 8), 573, page_number, 8, muted)
+        draw_text(right_x + card_width - text_width(page_number, 8), page_height-22, page_number, 8, muted)
     def take(queue,available):
         result=[];height=0
         while queue and height+queue[0][3]<=available:
@@ -341,8 +348,21 @@ def fishbone_pdf(events, sides, destination, include_evidence=True, conflict_ids
         return result,height
     def draw_card(x,entries,height,warning=False):
         if not entries:return
-        page.draw_rect(fitz.Rect(x, y, x + card_width, y + height + vertical_inset * 2),
-                       color=accent if warning else rule, fill=paper if warning else (1, 1, 1), width=.6)
+        right = x + card_width
+        bottom = y + height + vertical_inset * 2
+        radius = min(8, (bottom-y)/2)
+        k = .55228475 * radius
+        shape = page.new_shape()
+        shape.draw_line((x+radius,y),(right-radius,y))
+        shape.draw_bezier((right-radius,y),(right-radius+k,y),(right,y+radius-k),(right,y+radius))
+        shape.draw_line((right,y+radius),(right,bottom-radius))
+        shape.draw_bezier((right,bottom-radius),(right,bottom-radius+k),(right-radius+k,bottom),(right-radius,bottom))
+        shape.draw_line((right-radius,bottom),(x+radius,bottom))
+        shape.draw_bezier((x+radius,bottom),(x+radius-k,bottom),(x,bottom-radius+k),(x,bottom-radius))
+        shape.draw_line((x,bottom-radius),(x,y+radius))
+        shape.draw_bezier((x,y+radius),(x,y+radius-k),(x+radius-k,y),(x+radius,y))
+        shape.finish(color=accent if warning else rule, fill=(1, 1, 1), width=.7, closePath=True)
+        shape.commit()
         cursor = y + vertical_inset
         for text,size,color,step in entries:
             if text:
@@ -375,9 +395,10 @@ def fishbone_pdf(events, sides, destination, include_evidence=True, conflict_ids
             draw_card(left_x,lchunk,lh,bool(left and (unsupported(left) or left['id'] in conflict_ids)))
             draw_card(right_x,rchunk,rh,bool(right and (unsupported(right) or right['id'] in conflict_ids)))
             junction = y + 16
-            page.draw_circle((spine,junction),3.3,color=accent,fill=(1,1,1),width=1.1)
-            if lchunk:page.draw_line((left_x+card_width,junction),(spine-3.3,junction),color=rule,width=.7)
-            if rchunk:page.draw_line((spine+3.3,junction),(right_x,junction),color=rule,width=.7)
+            node_color = own_color if lchunk and not rchunk else other_color
+            page.draw_circle((spine,junction),3.3,color=node_color,fill=(1,1,1),width=1.1)
+            if lchunk:page.draw_line((left_x+card_width,junction),(spine-3.3,junction),color=own_color,width=.7)
+            if rchunk:page.draw_line((spine+3.3,junction),(right_x,junction),color=other_color,width=.7)
             y += height + vertical_inset * 2 + 11
             if left_lines or right_lines:
                 new_page()

@@ -1102,6 +1102,11 @@ heavy worker runs at a time. Cancelled synchronous conversions may finish only
 in unpublished staging, never register a downloadable artifact. Task/artifact
 identity is independent of display filenames. Previous export revisions remain
 downloadable. The workbench reuses the registered case picker and file browser.
+Timeline export offers explicit file-format selection and writes a unique set under
+`Stella办案成果/时间轴成果`, with download-center records. The dual-sided
+option outputs PDF only; portrait and landscape previews render each actual PDF
+page through the same renderer as export. Existing task versions and the legacy
+dual-PDF endpoint remain available.
 Its picker messages are version-1 `apex:workflow-status`, `-assign`, `-selection`,
 `-clear-selection` and `-picker-ready` (same caseId/paths/itemCode shape as archive
 picker messages). Host opening uses `apex:open-case-workflows`, accepted only from

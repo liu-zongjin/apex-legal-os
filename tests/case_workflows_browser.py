@@ -297,32 +297,26 @@ def run(output):
                 assert image.evaluate('(image)=>image.naturalWidth')>0
                 assert 'style=cards' in image.get_attribute('src')
                 assert 'include_evidence=false' in image.get_attribute('src')
-                page.locator('#saveTimeline').click()
-                page.get_by_text('当前成果版本：5',exact=False).wait_for()
-                page.reload();page.locator('#tasks [data-job]').first.wait_for();page.locator('#tasks [data-job]').first.click();page.locator('#saveTimeline').wait_for(state='attached');page.locator('.timeline-delivery > summary').click()
-                assert page.locator('[data-export-style="cards"]').get_attribute('aria-pressed')=='true'
-                assert not page.locator('#timelineEvidence').is_checked()
-                page.locator('[data-export-style="table"]').click()
-                page.locator('#timelineEvidence').check()
-                page.locator('#saveTimeline').click()
-                page.get_by_text('当前成果版本：6',exact=False).wait_for()
                 export_calls=[]
                 def fake_export(route):
                     export_calls.append(route.request.post_data_json)
-                    route.fulfill(status=200,content_type='application/json',body=json.dumps({'id':'fixture-export','name':'案件事实时间轴.pdf'},ensure_ascii=False))
-                page.route('**/timeline-export-pdf',fake_export)
-                open_calls=[]
-                def fake_open(route):
-                    open_calls.append(True)
-                    route.fulfill(status=200,content_type='application/json',body='{"ok":true}')
-                page.route('**/api/download-center/records/fixture-export/open',fake_open)
-                page.locator('#exportTimelinePDF').click()
-                page.get_by_text('已导出：案件事实时间轴.pdf',exact=False).wait_for()
-                assert export_calls and export_calls[0]['revision']==6 and export_calls[0]['filter']=='all'
+                    route.fulfill(status=200,content_type='application/json',body=json.dumps({'records':[{'id':'fixture-export','name':'事实时间轴.pdf'}]},ensure_ascii=False))
+                page.route('**/timeline-export-files',fake_export)
+                page.locator('[data-timeline-format="svg"]').uncheck()
+                page.locator('#saveTimeline').click()
+                page.get_by_text('已导出：事实时间轴.pdf',exact=False).wait_for()
+                assert export_calls[-1]['revision']==4 and 'svg' not in export_calls[-1]['formats']
+                page.locator('#timelineSelectAllFormats').click()
+                assert page.locator('[data-timeline-format]:checked').count()==5
+                page.locator('[data-export-style="dual"]').click()
+                page.locator('[data-timeline-orientation="portrait"]').click()
+                page.wait_for_function("document.querySelector('.export-paper img')?.getAttribute('src')?.startsWith('blob:')")
+                page.locator('.export-paper img').evaluate('(image)=>image.decode()')
+                assert 'orientation=portrait' in page.locator('.export-paper img').get_attribute('data-preview-src')
+                page.locator('#saveTimeline').click()
+                page.wait_for_function("document.getElementById('toast').textContent.includes('已保存')")
+                assert export_calls[-1]['style']=='dual' and export_calls[-1]['formats']==['pdf'] and export_calls[-1]['orientation']=='portrait'
                 assert page.locator('#timelineExportFolder').is_visible()
-                page.wait_for_function("document.getElementById('toast').textContent.includes('已打开所在文件夹')")
-                page.locator('#timelineExportFolder').click()
-                assert len(open_calls)==2
                 assert page.locator('.export-preview').get_attribute('open') is not None
                 page.locator('.export-paper img').evaluate('(image)=>image.decode()')
                 page.screenshot(path=str(output/'时间轴-样式选择与预览.png'),full_page=True)

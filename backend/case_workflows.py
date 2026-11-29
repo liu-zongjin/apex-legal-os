@@ -41,6 +41,23 @@ REVIEW_LABELS = {'pending':'待复核','confirmed':'确认初核','rejected':'�
 STATEMENT_LABELS = {'fact':'事实','legal':'法律观点','request':'请求','opinion':'推测'}
 LABELS = {'supported': 'AI初核支持', 'contradicted': 'AI初核矛盾', 'not_found': '未找到出处', 'inference': '推断／待核'}
 
+def timeline_conflict_ids(job):
+    from .case_timeline import numeric_claims_supported
+    valid = {row['id'] for row in job.get('timeline_events', []) if row.get('review_status') != 'excluded'
+             and row.get('evidence') and numeric_claims_supported(row.get('description', ''), row['evidence'][0].get('quote', ''))}
+    return {identity for issue in job.get('timeline_issues', []) if issue.get('type') == 'possible_conflict'
+            and len(set(issue.get('event_ids', [])) & valid) >= 2 for identity in issue['event_ids'] if identity in valid}
+
+def timeline_selected_events(events, scope, party, category):
+    from .case_timeline import ordered
+    if (scope not in ('all', 'unknown', 'pending', 'excluded') or not isinstance(party, str) or len(party) > 100
+            or not isinstance(category, str) or len(category) > 100):
+        raise HTTPException(422, '时间轴筛选无效')
+    return [row for row in ordered(events) if row['review_status'] != 'excluded' and scope != 'excluded'
+            and (scope == 'all' or (scope == 'unknown' and row.get('date_precision') == 'unknown') or row['review_status'] == scope)
+            and (not party or (row.get('party') or (row.get('evidence') or [{}])[0].get('party') or '待确认') == party)
+            and (not category or (row.get('category') or '其他') == category)]
+
 
 TIMELINE_PARTY_ROLES = {
     '被告': '被告方', '原告': '原告方', '被上诉人': '被上诉人', '上诉人': '上诉人',
@@ -1673,13 +1690,96 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                     Path(tmp).unlink(missing_ok=True)
         return await _run_in_thread(export)
 
+    @app.post('/api/case-workflows/cases/{case_id}/tasks/{job_id}/timeline-export-files')
+    async def export_timeline_files(case_id: int, job_id: str, request: Request):
+        require_action(request)
+        body = await request.json()
+        formats = body.get('formats') if isinstance(body, dict) else None
+        style = body.get('style') if isinstance(body, dict) else None
+        orientation = body.get('orientation', 'landscape') if isinstance(body, dict) else None
+        include = body.get('include_evidence', True) if isinstance(body, dict) else None
+        valid = {'pdf', 'svg', 'docx', 'xlsx', 'md'}
+        if (not isinstance(body, dict) or type(body.get('revision')) is not int or
+                style not in ('axis', 'table', 'cards', 'dual') or type(include) is not bool or
+                orientation not in ('landscape', 'portrait') or not isinstance(formats, list) or
+                not formats or any(not isinstance(item, str) or item not in valid for item in formats) or
+                len(set(formats)) != len(formats) or (style == 'dual' and formats != ['pdf'])):
+            raise HTTPException(422, '请选择有效的样式和文件格式')
+        def export():
+            from .case_timeline import artifacts, ordered
+            from .timeline_presentation import fishbone_pdf
+            from .download_center import get_store
+            with service.lock:
+                root, job = service.load(case_id, job_id)
+                if job['kind'] != 'timeline' or job['status'] != 'completed' or job['revision'] != body['revision']:
+                    raise HTTPException(409, '请先载入当前已保存的时间轴')
+                sources = job['sources'] + ([job['draft_source']] if job.get('draft_source') else [])
+                for source in sources: service.source(root, source['path'], source['sha256'])
+                for event in job['timeline_events']:
+                    if event.get('manual_unverified') and event.get('review_status') != 'excluded':
+                        for ref in event['evidence']: service.reference_source(root, ref)
+                events = (timeline_selected_events(job['timeline_events'], body.get('filter', 'all'), body.get('party', ''), body.get('category', ''))
+                          if style == 'dual' else ordered(job['timeline_events']))
+                if not any(row['review_status'] != 'excluded' for row in events):
+                    raise HTTPException(422, '没有可导出的事件')
+                base = service.directory(root, create=True)
+                output = base / '时间轴成果'
+                if output.is_symlink(): raise HTTPException(409, '时间轴成果目录不能是符号链接')
+                try: output.mkdir(exist_ok=True)
+                except FileExistsError: raise HTTPException(409, '时间轴成果位置被文件占用，请先调整名称')
+                if not output.is_dir() or output.resolve().parent != base.resolve(): raise HTTPException(409, '时间轴成果目录不可用')
+                staging = Path(tempfile.mkdtemp(prefix='.时间轴-', dir=output))
+                target = None
+                try:
+                    if style == 'dual':
+                        fishbone_pdf(events, timeline_party_sides(service.parties(case_id)), staging/'双侧时间轴.pdf', include_evidence=include, conflict_ids=timeline_conflict_ids(job), orientation=orientation)
+                    else:
+                        # Preserve the task's immutable review and existing artifact contract.
+                        copy = json.loads(json.dumps(job, ensure_ascii=False))
+                        copy['export_options'] = {'style': style, 'include_evidence': include}
+                        artifacts(copy, staging)
+                        for file in staging.iterdir():
+                            if file.suffix.lstrip('.').lower() not in formats: file.unlink()
+                    for source in sources: service.source(root, source['path'], source['sha256'])
+                    for event in events:
+                        if event.get('manual_unverified') and event.get('review_status') != 'excluded':
+                            for ref in event['evidence']: service.reference_source(root, ref)
+                    if service.root(case_id, writable=True) != root: raise HTTPException(409, '案件文件夹绑定已变化')
+                    target = output / (dt.datetime.now().strftime('%Y-%m-%d %H-%M-%S') + '-' + uuid.uuid4().hex[:8])
+                    staging.rename(target)
+                    with service.get_db() as conn: case = conn.execute('SELECT title FROM case_manager_cases WHERE id=?', (case_id,)).fetchone()
+                    records = []
+                    for file in sorted(target.iterdir()):
+                        size = file.stat().st_size
+                        record = get_store().create(name=file.name, source='案件时间轴', category='case', purpose='case', status='completed', phase='导出完成', case_id=case_id, case_title=case[0] if case else '', case_saved=True, path=str(file), destination=str(file), received_bytes=size, total_bytes=size, completed_files=1)
+                        records.append({'id': record['id'], 'name': file.name})
+                    return {'records': records}
+                finally:
+                    if staging.exists(): shutil.rmtree(staging, ignore_errors=True)
+        return await _run_in_thread(export)
+
     @app.get('/api/case-workflows/cases/{case_id}/tasks/{job_id}/timeline-preview')
-    def timeline_preview(case_id: int,job_id: str,revision: int,style: str='axis',include_evidence: bool=True):
+    def timeline_preview(case_id: int,job_id: str,revision: int,style: str='axis',include_evidence: bool=True,orientation: str='landscape',page: int=1,filter: str='all',party: str='',category: str=''):
         from .timeline_presentation import options,svg
         from .case_timeline import ordered
         root,job=service.load(case_id,job_id)
         if job['kind']!='timeline' or job['status']!='completed' or job['revision']!=revision:raise HTTPException(409,'请载入当前已保存的时间轴版本')
         for source in job['sources']+([job['draft_source']] if job.get('draft_source') else []):service.source(root,source['path'],source['sha256'])
+        if style == 'dual':
+            import fitz
+            from .timeline_presentation import fishbone_pdf
+            if orientation not in ('landscape', 'portrait'): raise HTTPException(422, '请选择横版或竖版')
+            for event in job['timeline_events']:
+                if event.get('manual_unverified') and event.get('review_status') != 'excluded':
+                    for ref in event['evidence']: service.reference_source(root, ref)
+            with tempfile.TemporaryDirectory(prefix='timeline-preview-') as temp:
+                path = Path(temp)/'preview.pdf'
+                fishbone_pdf(timeline_selected_events(job['timeline_events'], filter, party, category), timeline_party_sides(service.parties(case_id)), path, include_evidence=include_evidence, conflict_ids=timeline_conflict_ids(job), orientation=orientation)
+                with fitz.open(path) as document:
+                    count = len(document)
+                    if page < 1 or page > count: raise HTTPException(404, '预览页不存在')
+                    data = document[page-1].get_pixmap(matrix=fitz.Matrix(1.5, 1.5), alpha=False).tobytes('png')
+            return Response(data, media_type='image/png', headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Timeline-Pages':str(count)})
         try:settings=options({'style':style,'include_evidence':include_evidence})
         except ValueError as error:raise HTTPException(422,str(error))
         return Response(svg(ordered(job['timeline_events']),settings,preview=True),media_type='image/svg+xml',headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; sandbox"})

@@ -387,6 +387,41 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(),original)
             self.assertEqual(len(list(target.parent.iterdir())),2)
 
+    def test_selected_timeline_files_and_actual_dual_preview(self):
+        from backend import download_center as dc
+        job = self.done(self.create({'kind':'timeline','paths':['合同.txt']}).json())
+        prefix = f'/api/case-workflows/cases/1/tasks/{job["id"]}'
+        store = dc.DownloadStore(self.folder/'selected-downloads')
+        with patch.object(dc, '_store', store):
+            body = {'revision':job['revision'], 'style':'table', 'formats':['pdf','docx'], 'include_evidence':False}
+            result = self.client.post(prefix+'/timeline-export-files', json=body)
+            self.assertEqual(result.status_code, 200, result.text)
+            records = result.json()['records']
+            self.assertEqual({Path(item['name']).suffix for item in records}, {'.pdf','.docx'})
+            files = [Path(store.get(item['id'])['path']) for item in records]
+            self.assertTrue(all(file.is_file() and file.parent.parent.name == '时间轴成果' for file in files))
+            self.assertEqual({file.name for file in files}, {file.name for file in files[0].parent.iterdir()})
+            all_formats = self.client.post(prefix+'/timeline-export-files', json={**body,'formats':['pdf','svg','docx','xlsx','md']})
+            self.assertEqual(all_formats.status_code, 200, all_formats.text)
+            self.assertEqual({Path(item['name']).suffix for item in all_formats.json()['records']}, {'.pdf','.svg','.docx','.xlsx','.md'})
+            for orientation in ('landscape', 'portrait'):
+                dual = {'revision':job['revision'],'style':'dual','formats':['pdf'],'include_evidence':True,'orientation':orientation}
+                preview = self.client.get(prefix+'/timeline-preview', params={k:v for k,v in dual.items() if k != 'formats'})
+                self.assertEqual(preview.status_code,200,preview.text)
+                self.assertGreaterEqual(int(preview.headers['X-Timeline-Pages']), 1)
+                self.assertEqual(self.client.get(prefix+'/timeline-preview', params={**{k:v for k,v in dual.items() if k != 'formats'}, 'page':999}).status_code,404)
+                response = self.client.post(prefix+'/timeline-export-files',json=dual)
+                self.assertEqual(response.status_code,200,response.text)
+                path = Path(store.get(response.json()['records'][0]['id'])['path'])
+                with fitz.open(path) as document:
+                    page = document[0]
+                    self.assertEqual(page.rect.width > page.rect.height, orientation == 'landscape')
+                    self.assertEqual(preview.content, page.get_pixmap(matrix=fitz.Matrix(1.5,1.5),alpha=False).tobytes('png'))
+            self.assertEqual(self.client.post(prefix+'/timeline-export-files',json={**body,'formats':[]}).status_code,422)
+            self.assertEqual(self.client.post(prefix+'/timeline-export-files',json={**body,'style':'dual'}).status_code,422)
+            self.assertEqual(self.client.post(prefix+'/timeline-export-files',json={**body,'revision':0}).status_code,409)
+            self.assertEqual(self.client.post(prefix+'/timeline-export-files',json={'revision':job['revision'],'style':'dual','formats':['pdf'],'filter':'excluded'}).status_code,422)
+
     def test_timeline_pdf_export_rejects_symlink_output_directory(self):
         job=self.done(self.create({'kind':'timeline','paths':['合同.txt']}).json())
         outside=self.folder/'outside';outside.mkdir()

@@ -739,7 +739,7 @@ html.dark-mode .timeline-progress-glow .summary-glow-spinner::after, html[data-t
   border: 1px solid var(--apex-border-subtle);
   border-radius: var(--apex-radius-lg);
 }
-.export-styles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--apex-space-2); margin-top: var(--apex-space-3); }
+.export-styles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--apex-space-2); margin-top: var(--apex-space-3); }
 .export-style {
   display: grid;
   gap: 5px;
@@ -796,6 +796,12 @@ html.dark-mode .timeline-progress-glow .summary-glow-spinner::after, html[data-t
 .sketch-cards .sketch-paper { gap: 3px; grid-template-columns: repeat(2,minmax(0,1fr)); align-content: center; }
 .sketch-cards i { height: 11px; border-left: 2px solid color-mix(in srgb,var(--workflow-accent) 52%,transparent); }
 .sketch-cards i:last-child { display: none; }
+.sketch-dual .sketch-paper { grid-template-columns: repeat(2,minmax(0,1fr)); align-content: center; column-gap: 10px; }
+.sketch-dual .sketch-paper::after { content: ''; position: absolute; left: 50%; top: 17px; bottom: 5px; width: 1px; background: var(--apex-border-subtle); }
+.sketch-dual i { height: 9px; border-left: 2px solid var(--workflow-accent); }
+.timeline-format-controls { display: flex; align-items: center; flex-wrap: wrap; gap: var(--apex-space-2); margin-top: var(--apex-space-4); }
+.timeline-format-controls label { display: inline-flex; align-items: center; gap: 3px; }
+.timeline-format-controls [aria-pressed=true] { color: var(--workflow-accent); border-color: var(--workflow-accent); background: var(--workflow-picked); }
 .timeline-export-option { display: flex; align-items: flex-start; gap: var(--apex-space-2); margin: var(--apex-space-4) 0 var(--apex-space-3); cursor: pointer; }
 .timeline-export-option input { margin-top: 2px; flex: none; }
 .timeline-export-option small { display: block; margin-top: 3px; color: var(--apex-text-secondary); }
@@ -809,6 +815,7 @@ html.dark-mode .timeline-progress-glow .summary-glow-spinner::after, html[data-t
 .export-paper { max-height: min(460px, 57vh); padding: var(--apex-space-2); overflow: auto; border-top: 1px solid var(--apex-border-subtle); border-radius: 0 0 var(--apex-radius-md) var(--apex-radius-md); background: var(--apex-surface-muted); }
 .export-paper:focus-visible { outline: 2px solid var(--apex-accent); outline-offset: -2px; }
 .export-paper img { display: block; width: 100%; max-width: 920px; margin: 0 auto; border-radius: 3px; background: white; box-shadow: var(--apex-shadow-sm); }
+.timeline-preview-pages { display: flex; justify-content: center; align-items: center; gap: var(--apex-space-3); padding: var(--apex-space-2); }
 .timeline-delivery-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--apex-space-2); margin-top: var(--apex-space-4); }
 .timeline-delivery .downloads { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); margin: var(--apex-space-2) 0; padding-bottom: var(--apex-space-3); }
 .timeline-delivery .downloads a { display: flex; align-items: center; gap: var(--apex-space-2); min-width: 0; background: var(--apex-surface-solid); color: var(--apex-text); padding: var(--apex-space-2); border-radius: var(--apex-radius-md); }

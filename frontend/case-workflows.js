@@ -527,7 +527,7 @@
       refresh();
     } else { clearTimeout(state.timer); stopTimelineGlow(); }
   });
-  addEventListener('beforeunload',()=>{clearTimeout(state.timer);stopTimelineGlow();});
+  addEventListener('beforeunload',()=>{clearTimeout(state.timer);stopTimelineGlow();if(state.timelinePreviewUrl)URL.revokeObjectURL(state.timelinePreviewUrl);});
   function jobName(row){return {fact_check:'文书事实核对',evidence_plan:'证据编排草案',evidence_book:'证据册',timeline:'案件事实时间轴',knowledge_match:'案件关联知识'}[row.kind]||row.kind;}
   function renderTasks(){ $('tasks').innerHTML=state.tasks.map(row=>`<div class="task-row"><span>${jobName(row)} · ${esc(statusNames[row.status])}<small class="note"> ${esc(displayTime(row.created_at))} · ${row.sources.length}份材料</small></span><button class="button" type="button" data-job="${row.id}">查看</button></div>`).join('')||'<p class="note">尚未交办任务。</p>'; }
   $('tasks').onclick=event=>{const button=event.target.closest('[data-job]');if(!button||state.busy)return;if(state.reviewDirty||state.planDirty)return toast('请先保存复核意见或编排草稿，再切换任务');state.timelineSequence++;state.job=state.tasks.find(row=>row.id===button.dataset.job);if(state.job.kind==='knowledge_match')setMode('knowledge_match');else if(state.job.kind==='timeline'){setMode('timeline');$('inputStage').open=false;}else if(state.job.kind==='fact_check')setMode('fact_check');else if(state.job.kind==='evidence_book'){$('planPanel').hidden=true;$('inputStage').open=false;}renderDetail();if(state.job.kind==='evidence_plan'&&state.job.status==='completed')loadPlan(state.job);};
@@ -539,19 +539,17 @@
   const timelineExportStyles = {
     axis: ['纵向时间轴', '按日期顺序阅读'],
     table: ['精简对照表', '逐项比较和打印'],
-    cards: ['纪事卡片', '逐条呈现事件']
+    cards: ['纪事卡片', '逐条呈现事件'],
+    dual: ['双侧时间轴', '我方与其他来源分侧 · 仅 PDF']
   };
   function renderTimelineExport(job, visibleCount) {
     const settings = state.timelineExportDraft || job.export_options || {style:'axis',include_evidence:true};
-    const preview = `${base()}/${job.id}/timeline-preview?revision=${job.revision}&style=${settings.style}&include_evidence=${settings.include_evidence}`;
+    const preview = `${base()}/${job.id}/timeline-preview?revision=${job.revision}&style=${settings.style}&include_evidence=${settings.include_evidence}&orientation=${state.timelineOrientation || 'landscape'}&page=${state.timelinePreviewPage || 1}&filter=${encodeURIComponent(timelineFilter)}&party=${encodeURIComponent(timelineParty)}&category=${encodeURIComponent(timelineCategory)}`;
     const delivered = state.timelineExportRecord?.jobId === job.id ? `<div class="timeline-export-done" role="status">${icon('check')}<span>已导出：${esc(state.timelineExportRecord.name)}</span><button id="timelineExportFolder" class="button small" type="button">查看所在文件夹</button><button id="timelineDownloadCenter" class="button small" type="button">下载中心</button></div>` : '';
+    const formats = state.timelineFormats || ['pdf','svg','docx','xlsx','md'];
+    const dual = settings.style === 'dual';
     const sketch = style => `<span class="style-sketch sketch-${style}" aria-hidden="true"><span class="sketch-paper"><i></i><i></i><i></i></span></span>`;
     return `
-      <div class="timeline-pdf-export">
-        <span class="workflow-icon-tile">${icon('download')}</span>
-        <div><h3>双侧时间轴 PDF</h3><p class="note">${visibleCount ? `当前筛选 · ${visibleCount} 项事件 · 随文保留出处与引句` : '当前筛选没有可导出的事件'}</p></div>
-        <button id="exportTimelinePDF" class="button workflow-tool" type="button" ${visibleCount?'':'disabled'}>${icon('download')}导出 PDF</button>
-      </div>
       ${delivered}
       <section class="timeline-export">
         <div class="timeline-export-settings">
@@ -562,12 +560,13 @@
                 ${sketch(key)}<span class="export-style-label"><strong>${label}</strong><span class="export-style-check">${icon('check')}</span></span><small>${description}</small>
               </button>`).join('')}
           </div>
+          ${dual ? `<div class="timeline-format-controls" role="group" aria-label="页面方向"><strong>页面方向</strong>${[['landscape','横版'],['portrait','竖版']].map(([value,label])=>`<button type="button" class="button small" data-timeline-orientation="${value}" aria-pressed="${(state.timelineOrientation||'landscape')===value}">${label}</button>`).join('')}</div><p class="note">双侧时间轴提供 PDF 格式。</p>` : `<div class="timeline-format-controls" role="group" aria-label="选择文件格式"><strong>选择文件格式</strong><button type="button" class="button small" id="timelineSelectAllFormats">全选格式</button>${[['pdf','PDF'],['svg','SVG'],['docx','Word'],['xlsx','Excel'],['md','Markdown']].map(([value,label])=>`<label><input type="checkbox" data-timeline-format="${value}" ${formats.includes(value)?'checked':''}> ${label}</label>`).join('')}</div>`}
           <label class="timeline-export-option"><input id="timelineEvidence" type="checkbox" ${settings.include_evidence?'checked':''}><span><strong>附上原文依据</strong><small>随文件保留出处与引句，Word 使用尾注。</small></span></label>
-          <div class="timeline-export-submit"><p class="note">PDF、SVG、Word 应用所选样式。Excel 和 Markdown 保留各自格式。<br>生成文件涵盖已保存且纳入时间轴的全部事件。</p><button id="saveTimeline" class="button primary" type="button">生成文件</button></div>
+          <div class="timeline-export-submit"><p class="note">生成文件自动保存到案件文件夹的 Stella办案成果 / 时间轴成果。<br>${dual ? `按当前筛选导出 ${visibleCount} 项已保存事件。` : '涵盖已保存且纳入时间轴的全部事件。'}</p><button id="saveTimeline" class="button primary" type="button">生成文件</button></div>
         </div>
         <details class="export-preview" ${state.exportPreviewOpen?'open':''}>
-          <summary><span>${icon('document')}实际预览</span><span class="note">最多 8 项 ${icon('chevron')}</span></summary>
-          <div class="export-paper" tabindex="0" aria-label="滚动查看样式预览"><img data-preview-src="${esc(preview)}" alt="已保存事件的导出排版预览"><p class="note preview-error" hidden>当前预览不可用，请确认材料和版本后重试。</p></div>
+          <summary><span>${icon('document')}实际预览</span><span class="note">${dual ? 'PDF 分页预览' : '最多 8 项'} ${icon('chevron')}</span></summary>
+          <div class="export-paper" tabindex="0" aria-label="滚动查看样式预览"><img data-preview-src="${esc(preview)}" data-dual="${dual}" alt="已保存事件的导出排版预览" hidden><p class="note preview-loading">正在加载预览…</p><p class="note preview-error" hidden>当前预览不可用，请确认材料和版本后重试。</p></div>${dual?`<div class="timeline-preview-pages"><button type="button" class="button small" id="timelinePreviewPrevious" disabled>上一页</button><span class="note" id="timelinePreviewPage">加载页数…</span><button type="button" class="button small" id="timelinePreviewNext" disabled>下一页</button></div>`:''}
         </details>
       </section>`;
   }
@@ -577,8 +576,21 @@
     if (!panel?.open || !preview?.open) return;
     const image = preview.querySelector('img');
     if (image.hasAttribute('src')) return;
-    image.addEventListener('error', () => { image.hidden = true; image.nextElementSibling.hidden = false; }, {once:true});
-    image.src = image.dataset.previewSrc;
+    image.addEventListener('load', () => { image.hidden = false; preview.querySelector('.preview-loading').hidden = true; }, {once:true});
+    image.addEventListener('error', () => { image.hidden = true; preview.querySelector('.preview-loading').hidden = true; preview.querySelector('.preview-error').hidden = false; }, {once:true});
+    if (image.dataset.dual !== 'true') { if(state.timelinePreviewUrl){URL.revokeObjectURL(state.timelinePreviewUrl);state.timelinePreviewUrl=null;} image.src = image.dataset.previewSrc; return; }
+    fetch(image.dataset.previewSrc, {cache:'no-store'}).then(response => {
+      if (!response.ok) throw Error('预览不可用');
+      const pages = Number(response.headers.get('X-Timeline-Pages')) || 1;
+      return response.blob().then(blob => ({blob,pages}));
+    }).then(({blob,pages}) => {
+      if (!image.isConnected) return;
+      if (state.timelinePreviewUrl) URL.revokeObjectURL(state.timelinePreviewUrl);
+      state.timelinePreviewUrl = URL.createObjectURL(blob); image.src = state.timelinePreviewUrl;
+      const page = state.timelinePreviewPage || 1;
+      $('timelinePreviewPage').textContent = `第 ${page} / ${pages} 页`;
+      $('timelinePreviewPrevious').disabled = page <= 1; $('timelinePreviewNext').disabled = page >= pages;
+    }).catch(() => { if (image.isConnected) {image.hidden=true;preview.querySelector('.preview-loading').hidden=true;preview.querySelector('.preview-error').hidden=false;} });
   }
   function renderTimelineDelivery(job, visibleCount) {
     const links = (items, revision) => items.map((row,index)=>({row,index})).filter(({row})=>!row.name.endsWith('.json')).map(({row,index})=>`
@@ -589,7 +601,7 @@
     return `<details id="timelineDelivery" class="timeline-delivery" ${state.timelineDeliveryOpen?'open':''}>
       <summary>${icon('download')}<span>导出时间轴</span>${icon('chevron')}</summary>
       ${renderTimelineExport(job, visibleCount)}
-      <div class="timeline-delivery-heading"><h3>已生成文件</h3><span class="note">当前成果版本：${job.revision} · ${timelineExportStyles[job.export_options?.style || 'axis'][0]}</span></div>
+      <div class="timeline-delivery-heading"><h3>时间轴历史成果</h3><span class="note">当前成果版本：${job.revision} · ${timelineExportStyles[job.export_options?.style || 'axis'][0]}</span></div>
       <div class="downloads">${links(job.artifacts,job.revision)}</div>
       ${history.length?`<details class="timeline-versions" ${state.timelineVersionsOpen?'open':''}><summary>${icon('chevron')}历史成果版本</summary>${history.map(version=>`<p class="note">第 ${version.revision} 版</p><div class="downloads">${links(version.artifacts,version.revision)}</div>`).join('')}</details>`: ''}
     </details>`;
@@ -772,6 +784,7 @@
   function renderTimeline(job, visible) {
     if (timelineJob !== job.id) {
       timelineJob = job.id;
+      state.timelinePreviewPage = 1;
       timelineReviewOpen = false;
       timelineSelection = '';
       timelineFilter = 'all';
@@ -992,7 +1005,7 @@
   async function handleTimeline(event){
     if(state.job?.kind!=='timeline'||state.busy)return false;
     if(event.target.matches('[data-time-select]')){if(event.target.checked)timelineSelected.add(event.target.dataset.timeSelect);else timelineSelected.delete(event.target.dataset.timeSelect);syncTimelineSelection();return true;}
-    const button = event.target.closest('[data-duplicate-event],[data-mini-target],[data-time-event],[data-time-filter],[data-time-party],[data-time-category],[data-time-status],[data-time-source],[data-delete-event],[data-restore-event],[data-purge-event],#exportTimelinePDF,#timelineExportFolder,#timelineDownloadCenter,#closeTimelineReview,#emptyTimelineAction,#resetTimelineFilters,#removeTimelineSelected,#clearTimelineSelection,#restoreTimelineSelected,#purgeTimelineSelected,#saveTimeline,#saveTimelineReview,#restoreTimeline,[data-export-style]');
+    const button = event.target.closest('[data-duplicate-event],[data-mini-target],[data-time-event],[data-time-filter],[data-time-party],[data-time-category],[data-time-status],[data-time-source],[data-delete-event],[data-restore-event],[data-purge-event],#timelineExportFolder,#timelineDownloadCenter,#closeTimelineReview,#emptyTimelineAction,#resetTimelineFilters,#removeTimelineSelected,#clearTimelineSelection,#restoreTimelineSelected,#purgeTimelineSelected,#saveTimeline,#saveTimelineReview,#restoreTimeline,[data-export-style],[data-timeline-orientation],#timelineSelectAllFormats,#timelinePreviewPrevious,#timelinePreviewNext');
     if (!button) return false;
     if (button.dataset.duplicateEvent) {
       captureTimeline();
@@ -1014,7 +1027,6 @@
     }
     if(button.id==='timelineDownloadCenter'){window.ApexDownloads?.openCenter();return true;}
     if(button.id==='timelineExportFolder'){const record=state.timelineExportRecord;if(record)try{await send(`/api/download-center/records/${encodeURIComponent(record.id)}/open`,'POST',{});}catch(error){toast(error.message);}return true;}
-    if(button.id==='exportTimelinePDF'){if(state.reviewDirty){toast('请先保存时间轴修改后再导出');return true;}const job=state.job;busy(true);try{const record=await send(`${base()}/${job.id}/timeline-export-pdf`,'POST',{revision:job.revision,filter:timelineFilter,party:timelineParty,category:timelineCategory});if(state.job?.id!==job.id)return true;state.timelineExportRecord={...record,jobId:job.id};renderDetail();try{await send(`/api/download-center/records/${encodeURIComponent(record.id)}/open`,'POST',{});toast('已导出 PDF，已打开所在文件夹');}catch(error){toast('PDF 已导出，可在下载中心查看所在文件夹');}}catch(error){toast(error.message);}finally{busy(false);}return true;}
     if (button.id === 'closeTimelineReview') { dismissTimelineReview(true); return true; }
     if (button.id === 'emptyTimelineAction' && timelineFilter === 'all' && !timelineParty && !timelineCategory) {
       $('topTimelineManual').click();
@@ -1023,6 +1035,7 @@
     const filter = ['timeFilter','timeParty','timeCategory'].find(key => button.dataset[key]);
     if (filter || ['resetTimelineFilters','emptyTimelineAction'].includes(button.id)) {
       captureTimeline();
+      state.timelinePreviewPage = 1;
       timelineSelected.clear();
       if (!filter) { timelineFilter = 'all'; timelineParty = timelineCategory = ''; }
       if (filter === 'timeFilter') timelineFilter = button.dataset.timeFilter;
@@ -1036,7 +1049,20 @@
       }
       return true;
     }
+    if (button.id === 'timelinePreviewPrevious' || button.id === 'timelinePreviewNext') {
+      state.timelinePreviewPage = (state.timelinePreviewPage || 1) + (button.id === 'timelinePreviewNext' ? 1 : -1);
+      renderDetail(); return true;
+    }
+    if (button.id === 'timelineSelectAllFormats') {
+      state.timelineFormats = ['pdf','svg','docx','xlsx','md'];
+      renderDetail(); $('timelineSelectAllFormats')?.focus({preventScroll:true}); return true;
+    }
+    if (button.dataset.timelineOrientation) {
+      state.timelineOrientation = button.dataset.timelineOrientation; state.timelinePreviewPage = 1;
+      renderDetail(); $('detail').querySelector(`[data-timeline-orientation="${button.dataset.timelineOrientation}"]`)?.focus({preventScroll:true}); return true;
+    }
     if (button.dataset.exportStyle) {
+      state.timelinePreviewPage = 1;
       state.timelineExportDraft = {...(state.timelineExportDraft || state.job.export_options || {include_evidence:true}), style:button.dataset.exportStyle};
       renderDetail();
       $('detail').querySelector(`[data-export-style="${button.dataset.exportStyle}"]`)?.focus({preventScroll:true});
@@ -1104,6 +1130,21 @@
       toast('请先保存或撤销事件修改，再生成文件');
       return true;
     }
+    if (generating) {
+      const job = state.job;
+      const settings = state.timelineExportDraft || job.export_options || {style:'axis',include_evidence:true};
+      const formats = settings.style === 'dual' ? ['pdf'] : (state.timelineFormats || ['pdf','svg','docx','xlsx','md']);
+      if (!formats.length) { toast('请至少选择一种文件格式'); return true; }
+      busy(true);
+      try {
+        const result = await send(`${base()}/${job.id}/timeline-export-files`, 'POST', {revision:job.revision,style:settings.style,include_evidence:settings.include_evidence,orientation:state.timelineOrientation||'landscape',formats,filter:timelineFilter,party:timelineParty,category:timelineCategory});
+        if (state.job?.id !== job.id) return true;
+        const records = result.records || [];
+        state.timelineExportRecord = {jobId:job.id,id:records[0]?.id,name:records.map(row=>row.name).join('、')};
+        renderDetail(); toast(`已保存 ${records.length} 个文件到时间轴成果`);
+      } catch(error) { toast(error.message); } finally { busy(false); }
+      return true;
+    }
     busy(true);
     try {
       if (button.id === 'restoreTimeline') {
@@ -1112,13 +1153,11 @@
         renderDetail();
         toast('已撤销未保存的修改');
       } else {
-        const options = generating ? state.timelineExportDraft || state.job.export_options : state.job.export_options;
-        state.job = await send(`${base()}/${state.job.id}/timeline`, 'PUT', {revision:state.job.revision,events:timelineUpdates(!generating),export_options:options});
-        if (generating) state.timelineExportDraft = null;
+        state.job = await send(`${base()}/${state.job.id}/timeline`, 'PUT', {revision:state.job.revision,events:timelineUpdates(true),export_options:state.job.export_options});
         state.timelineExportRecord = null;
         state.reviewDirty = false;
         renderDetail();
-        toast(generating ? '导出文件已生成' : '时间轴已保存，导出文件已更新');
+        toast('时间轴已保存，导出文件已更新');
         await refresh();
       }
     } catch(error) { toast(error.message); }
@@ -1145,7 +1184,13 @@
 
   function captureReviews(){if(!state.job)return;document.querySelectorAll('[data-result]').forEach(el=>{const row=state.job.results.find(item=>item.id===el.dataset.result);if(row)row.review_note=el.querySelector('[data-note]').value;});}
   $('detail').addEventListener('input', event => {
+    if (event.target.matches('[data-timeline-format]')) {
+      const selected = new Set(state.timelineFormats || ['pdf','svg','docx','xlsx','md']);
+      if (event.target.checked) selected.add(event.target.dataset.timelineFormat); else selected.delete(event.target.dataset.timelineFormat);
+      state.timelineFormats = [...selected]; return;
+    }
     if (event.target.id === 'timelineEvidence') {
+      state.timelinePreviewPage = 1;
       state.timelineExportDraft = {...(state.timelineExportDraft || state.job.export_options || {style:'axis'}), include_evidence:event.target.checked};
       renderDetail();
       $('timelineEvidence')?.focus({preventScroll:true});
