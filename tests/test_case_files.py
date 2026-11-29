@@ -35,6 +35,53 @@ from backend.case_files import (
 
 
 class CaseFilesTests(unittest.TestCase):
+    def test_file_ask_uses_injected_planning_without_the_main_module(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from unittest.mock import AsyncMock
+        from backend import ask_context, case_files, user_memory
+
+        with self.get_db() as conn:
+            user_memory.add_schema(conn)
+        plan = {'status': 'ready', 'tasks': ['合同期限', '付款条件'], 'uncertainties': []}
+        plan_call = AsyncMock(return_value=plan)
+        review_call = AsyncMock(return_value={'status': 'reviewed', 'items': [
+            {'task': '合同期限', 'status': 'addressed'}, {'task': '付款条件', 'status': 'missing'},
+        ]})
+        completion_states = []
+
+        async def answer(model, messages):
+            completion_states.append(ask_context.DEFER_COMPLETION.get())
+            return '合同期限已核对。', '', model
+
+        app = FastAPI()
+        events = []
+        case_files.register_case_file_routes(
+            app, self.get_db, self.root, parse_file=lambda path, consent: {'content': path.read_text()},
+            call_ai=answer, plan_intent=plan_call, review_intent=review_call,
+            needs_intent=lambda question: True,
+            progress_event=lambda request_id, stage, message, **kwargs: events.append(stage),
+        )
+        with patch.object(case_files, '_AI_ATTACHMENT_ROOT', self.root / 'sessions'), \
+             patch.dict('sys.modules', {'backend.main': None}):
+            client = TestClient(app)
+            prepared = client.post('/api/ai-ask/local-files/prepare',
+                                   files=[('files', ('a.txt', '匿名合同材料'.encode(), 'text/plain'))])
+            self.assertEqual(prepared.status_code, 200, prepared.text)
+            response = client.post('/api/ai-ask/local-files/ask', data={
+                'question': '比较合同期限并说明付款条件', 'model': 'deepseek-flash',
+                'session_id': prepared.json()['session_id'], 'request_id': 'fixture_file_boundary',
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result['task_understanding'], plan)
+        self.assertEqual(result['task_coverage_review']['items'][1]['status'], 'missing')
+        self.assertTrue(any('付款条件' in warning for warning in result['warnings']))
+        self.assertEqual(completion_states, [True])
+        self.assertEqual(plan_call.await_args.args[3], set())
+        self.assertEqual(review_call.await_count, 1)
+        self.assertIn('coverage_review', events)
+
     def test_case_citation_preview_uses_bound_file_and_word_paragraphs(self):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient

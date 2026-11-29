@@ -5,6 +5,17 @@ import json
 import httpx
 
 
+def extract_choice(data: dict) -> tuple[str, str, str]:
+    """Read the shared chat-choice shape used by all provider adapters."""
+    choice = (data.get("choices") or [{}])[0] or {}
+    message = choice.get("message") or {}
+    return (
+        message.get("content") or "",
+        message.get("reasoning_content") or "",
+        choice.get("finish_reason") or "",
+    )
+
+
 def normalize_response(data, streamed_text=''):
     if not isinstance(data, dict) or data.get('error') or data.get('status') not in {'completed', 'incomplete'}:
         raise httpx.RemoteProtocolError('模型未返回完整的 Responses 结果')

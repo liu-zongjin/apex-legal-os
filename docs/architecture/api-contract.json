@@ -1229,7 +1229,7 @@
     {
       "method": "POST",
       "path": "/api/case-manager/contacts/ai-split",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_contacts.py"
     },
     {
       "method": "POST",

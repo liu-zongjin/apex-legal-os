@@ -33,6 +33,8 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 
 from .case_automation import get_folder_binding
 from .ask_cancel import register_current_task
+from .ask_context import DEFER_COMPLETION as _ASK_DEFER_COMPLETION
+from . import ask_intent
 from .skill_manager import load_skill_instruction
 from .ai_artifacts import INSTRUCTION as AI_ARTIFACT_INSTRUCTION, extract_artifacts, require_deliverable_answer, ensure_requested_document
 from . import user_memory, ai_context
@@ -1360,7 +1362,17 @@ def register_case_file_routes(
     store_ask_result: Callable[[str, Any], None] | None = None,
     progress_event: Callable[..., None] | None = None,
     require_management: Callable[[Request], Any] | None = None,
+    plan_intent: Callable[..., Any] | None = None,
+    review_intent: Callable[..., Any] | None = None,
+    needs_intent: Callable[[str], bool] | None = None,
 ) -> None:
+    if plan_intent is None or review_intent is None:
+        # Standalone route registrations use the shared client; the application
+        # injects its full provider/fallback policy explicitly.
+        from .ai_client import call_ai_with_fallback
+        plan_intent = plan_intent or functools.partial(ask_intent.plan_ask_intent, call_ai=call_ai_with_fallback)
+        review_intent = review_intent or functools.partial(ask_intent.review_task_coverage, call_ai=call_ai_with_fallback)
+    needs_intent = needs_intent or ask_intent.needs_intent_plan
     _ensure_schema(get_db)
 
     def track_ask_task(request_id: str) -> None:
@@ -1465,7 +1477,6 @@ def register_case_file_routes(
             track_ask_task(request_id)
             token = ai_context.CURRENT.set(None)
             from . import ai_input
-            from .main import _ASK_DEFER_COMPLETION
             completion_token = _ASK_DEFER_COMPLETION.set(True)
             input_token = ai_input.SCOPE.set(ai_input.new_scope(str(form.get('question') or '')))
             ai_input.SCOPE.get()['reasoning_effort'] = reasoning_effort
@@ -1478,12 +1489,11 @@ def register_case_file_routes(
                 ai_context.CURRENT.set(state)
                 # Only question and permitted conversational context are sent to
                 # planning; selected file contents remain in the file workflow.
-                from .main import _plan_ask_intent, _review_ask_task_coverage, _ask_needs_intent_plan
                 history = ai_context.current_history() or []
-                if progress_event and _ask_needs_intent_plan(str(form.get('question') or '')):
+                if progress_event and needs_intent(str(form.get('question') or '')):
                     progress_event(request_id, 'intent_start', '正在分析用户原话和所选文件范围')
-                intent_plan = await _plan_ask_intent(str(form.get('question') or ''), history,
-                                                     _selected_model(form.get('model')), set())
+                intent_plan = await plan_intent(str(form.get('question') or ''), history,
+                                                _selected_model(form.get('model')), set())
                 ai_input.SCOPE.get()['intent_plan'] = intent_plan
                 if progress_event and intent_plan['status'] != 'skipped':
                     progress_event(request_id, 'intent_plan', '已提取原话中的任务要点' if intent_plan['status'] == 'ready' else '任务分析暂不可用，将保留原话继续处理', data={'tasks': intent_plan.get('tasks', []), 'uncertainties': intent_plan.get('uncertainties', [])})
@@ -1502,8 +1512,8 @@ def register_case_file_routes(
                     if intent_plan['status'] == 'ready':
                         if progress_event and len(intent_plan.get('tasks') or []) >= 2 and len(result.get('answer') or '') <= 12000:
                             progress_event(request_id, 'coverage_start', '正在检查回答是否回应已识别的任务要点')
-                        review = await _review_ask_task_coverage(str(form.get('question') or ''), intent_plan,
-                                                                 result.get('answer') or '', _selected_model(form.get('model')))
+                        review = await review_intent(str(form.get('question') or ''), intent_plan,
+                                                     result.get('answer') or '', _selected_model(form.get('model')))
                         if review['status'] != 'skipped':
                             result['task_coverage_review'] = review
                             if progress_event:

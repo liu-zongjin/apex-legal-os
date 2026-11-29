@@ -6,6 +6,7 @@ import json
 import re
 
 from .case_research import search_cases_structured, CASE_SOURCE_PUBLIC
+from .ask_context import normalise_conversation_context
 from .public_case_planning import generic_case_plan
 
 
@@ -40,7 +41,6 @@ def _evidence_identity(case):
 
 async def answer_public_cases(question, model, history, request_id, *, resolve, call_plan, extract, call_answer, progress, reasoning_effort=''):
     import time
-    from .main import _normalise_ask_conversation_context
     from .public_case_semantics import (
         ASSESS_PROMPT, assessment_batches, complete_fact_checks, evidence_cases,
         json_value, research_paths, validate_assessments,
@@ -48,7 +48,7 @@ async def answer_public_cases(question, model, history, request_id, *, resolve, 
     from .case_research import deduplicate_cases
     from .public_case_discovery import rank_web_links, supplied_document_urls
     from .ai_reasoning import RESEARCH_STAGE_TIMEOUTS, RESEARCH_TOTAL_TIMEOUTS, RESEARCH_BUDGETS
-    resolved = await resolve(question, _normalise_ask_conversation_context(history))
+    resolved = await resolve(question, normalise_conversation_context(history))
     plan = generic_case_plan(resolved)
     paths = research_paths(resolved)
     warnings, trace, assessments = [], [], {}

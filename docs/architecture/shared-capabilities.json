@@ -896,12 +896,16 @@
         "backend/ai_responses.py",
         "backend/ai_client.py",
         "backend/ai_artifacts.py",
+        "backend/ask_context.py",
+        "backend/ask_intent.py",
+        "backend/ask_single_source.py",
         "backend/main.py",
         "backend/case_files.py",
         "backend/public_web_search.py",
         "backend/ai_custom.py",
         "backend/judicial_messages.py",
         "backend/case_manager.py",
+        "backend/case_contacts.py",
         "backend/ai_input.py",
         "backend/ai_capabilities.py",
         "backend/file_text.py",
@@ -961,6 +965,8 @@
         "tests/test_file_vision.py",
         "tests/test_skill_prompt_budget.py",
         "tests/test_ai_intent_evidence.py",
+        "tests/test_ask_boundaries.py",
+        "tests/test_ask_single_source.py",
         "tests/ai_progress_ui.js",
         "tests/ai_input_ime_ui.js",
         "tests/test_case_research.py",
@@ -1029,6 +1035,7 @@
         "frontend/user-memory.js",
         "frontend/user-memory.css",
         "backend/ai_context.py",
+        "backend/ask_context.py",
         "backend/skill_manager.py"
       ],
       "data_source": [
@@ -1834,7 +1841,8 @@
       "source": [
         "frontend/case-manager.js",
         "frontend/case-manager.css",
-        "backend/case_manager.py"
+        "backend/case_manager.py",
+        "backend/case_contacts.py"
       ],
       "consumers": [
         "frontend/case-manager.html"
@@ -1983,6 +1991,8 @@
       "kind": "service",
       "source": [
         "backend/ask_combined.py",
+        "backend/ask_context.py",
+        "backend/ask_intent.py",
         "backend/case_files.py",
         "backend/main.py"
       ],

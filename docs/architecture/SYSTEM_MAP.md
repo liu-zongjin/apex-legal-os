@@ -541,6 +541,19 @@ functions as the desktop routes. Both knowledge library statistics templates
 live in `frontend/`. The statistics route uses the alternate template when the
 primary file is absent.
 
+AI question workflows share request-local completion state and validated
+conversation history in `ask_context.py`, and advisory task planning and
+coverage review in `ask_intent.py`. The application supplies its existing model
+fallback policy to the case-file routes explicitly. The single-source drive and
+mail responses live in `ask_single_source.py`; their source scope, progress and
+response contracts remain unchanged. Public-case answering and file questions
+do not import the application entry point for these shared capabilities.
+
+`case_contacts.py` owns the case contact parser and source-validated row
+splitting and registers the contact split endpoint at its original position.
+`case_manager.py` keeps its existing contact parsing exports;
+saved records and the contact response shapes are unchanged.
+
 Article-library domain and custom-tag HTTP routes live in `domain_routes.py`
 and `tag_routes.py`. Domain review and the background classifier reuse the
 same rule proposal, and both routers use the existing SQLite adapter. The tag

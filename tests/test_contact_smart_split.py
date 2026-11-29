@@ -75,22 +75,16 @@ class ContactSplitSafetyTests(unittest.TestCase):
 class ContactSplitRouteTests(unittest.TestCase):
     """Exercise the real request handler with a stub model, without a database."""
     def client(self, response=None, fail=False):
-        import ast
         import json
-        from pathlib import Path
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
-        from backend import case_manager as module
+        from backend.case_contacts import register_contact_routes
         async def fake_model(*args, **kwargs):
             if fail:
                 raise RuntimeError('offline')
             return {'choices':[{'message':{'content':json.dumps(response)}}]}, 'stub'
         app = FastAPI()
-        tree = ast.parse(Path(module.__file__).read_text())
-        register = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'register_case_manager_routes')
-        functions = [n for n in register.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in ('norm', 'ai_split_contact')]
-        scope = {**vars(module), 'app':app, 'ai_call':fake_model}
-        exec(compile(ast.Module(body=functions,type_ignores=[]), '<contact-route>', 'exec'),scope)
+        register_contact_routes(app, lambda value: str(value).strip() if value is not None else '', ai_call=fake_model)
         return TestClient(app)
 
     def test_bad_model_output_and_outage_preserve_extraction(self):
@@ -107,6 +101,15 @@ class ContactSplitRouteTests(unittest.TestCase):
         response=client.post('/api/case-manager/contacts/ai-split',json={'text':'张三 020-81234567 '+'待核对'*900})
         self.assertEqual(response.status_code,200)
         self.assertGreater(len(response.json()['contact']['notes']),2000)
+
+    def test_application_registers_the_contact_endpoint(self):
+        from fastapi.testclient import TestClient
+        from unittest.mock import patch
+        from backend import main
+        with patch.object(main, 'runtime_source_status', return_value={'restart_required': False}):
+            response = TestClient(main.app).post('/api/case-manager/contacts/ai-split', json={'text': ''})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['detail'], '请先输入需要分列的联系人信息')
 
 class ContactMultiRowTests(unittest.TestCase):
     def rows(self, text):
