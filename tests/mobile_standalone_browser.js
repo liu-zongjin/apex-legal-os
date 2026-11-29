@@ -26,7 +26,7 @@ const server=http.createServer((req,res)=>{
  if(u.pathname==='/case-manager-sw.js')file='case-manager-sw.js';
  if(u.pathname.includes('manifest')){res.setHeader('Content-Type','application/manifest+json');return res.end(JSON.stringify({id:'/case-manager',start_url:'/',name:'Stella',display:'standalone'}));}
  const f=path.join(root,'frontend',file);if(!fs.existsSync(f)||fs.statSync(f).isDirectory()){res.statusCode=404;return res.end();}
- res.setHeader('Content-Type',({'.js':'application/javascript','.css':'text/css','.html':'text/html','.png':'image/png'})[path.extname(f)]||'application/octet-stream');
+ res.setHeader('Content-Type',({'.js':'application/javascript','.css':'text/css','.html':'text/html','.json':'application/json','.png':'image/png'})[path.extname(f)]||'application/octet-stream');
  if(file==='index.html'||file==='case-manager.html')res.setHeader('X-APEX-Shell-Version',version);
  if(file==='case-manager-sw.js')res.setHeader('Service-Worker-Allowed','/');res.end(fs.readFileSync(f));
 });
@@ -35,6 +35,9 @@ const useWebKit=process.env.STELLA_QA_WEBKIT==='1';
 const browser=await (useWebKit?webkit:chromium).launch(useWebKit?{headless:true,timeout:30000}:{headless:true,executablePath:process.env.STELLA_CHROME_EXECUTABLE || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
 const desktopReview=process.env.STELLA_QA_DESKTOP_DISPLAY==='1';
 const context=await browser.newContext({viewport:desktopReview?{width:1440,height:900}:{width:390,height:phoneHeight},...(desktopReview?{userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15 LegalKB-NativeShell'}:{}),hasTouch:process.env.STELLA_QA_TOUCH==='1',reducedMotion:'reduce'});
+// Desktop display checks exercise a returning user; the delayed first-run guide
+// would otherwise intercept clicks after the AI panel has already opened.
+if(desktopReview)await context.addInitScript(()=>localStorage.setItem('stella.welcome.dismissed.v1','1'));
 if(!desktopReview)await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true}));
 const page=await context.newPage();const errors=[],transportErrors=[];
 page.on('pageerror',e=>{
@@ -62,6 +65,9 @@ await page.waitForURL('**/login?next=*');assert.equal(await page.title(),'登录
 await page.locator('button').click();await page.waitForURL(origin+'/');
 await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
 await page.waitForFunction(()=>typeof initKnowledgeDirectory==='function' && appStartupComplete);
+// Start from fresh storage, then close the real first-run guide as a user would.
+const welcome=page.locator('#stella-welcome');
+try{await welcome.waitFor({state:'visible',timeout:3000});await page.locator('#welcome-dismiss').check();await welcome.locator('.welcome-close').click();}catch(error){if(await welcome.isVisible())throw error;}
 if(process.env.STELLA_QA_DISPLAY==='1'){await require('./display_layout_review_ui')(page,useWebKit?'webkit':'chrome');assert.deepEqual(errors,[]);await browser.close();server.close();return;}
 if(process.env.STELLA_QA_EFFICIENCY==='1'){await require('./mobile_efficiency_menu_ui')(page,useWebKit?'webkit':'chrome');assert.deepEqual(errors,[]);await browser.close();server.close();return;}
 
@@ -81,6 +87,13 @@ for(const width of (process.env.STELLA_QA_WIDTH?[Number(process.env.STELLA_QA_WI
    const bounds=await page.locator(selector).evaluate(n=>{const r=n.getBoundingClientRect();return {left:r.left,right:r.right,width:n.clientWidth,scroll:n.scrollWidth};});
 
    assert(bounds.left>=-2&&bounds.right<=width+2&&bounds.scroll<=bounds.width+2,JSON.stringify({width,dark,selector,bounds}));
+   if(selector==='#ask-panel'&&width<=760){
+    const inaccessible=await page.locator('.ask-file-actions .ask-file-action:not(:disabled)').evaluateAll(nodes=>nodes.filter(n=>{
+     const r=n.getBoundingClientRect(),top=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+     return r.width>0&&r.height>0&&(r.left<0||r.right>innerWidth+2||r.top<0||r.bottom>innerHeight+2||!(top===n||n.contains(top)));
+    }).map(n=>n.textContent.trim()));
+    assert.deepEqual(inaccessible,[],JSON.stringify({width,dark,inaccessible}));
+   }
    if(process.env.STELLA_MOBILE_QA_OUTPUT){fs.mkdirSync(process.env.STELLA_MOBILE_QA_OUTPUT,{recursive:true});await page.screenshot({path:path.join(process.env.STELLA_MOBILE_QA_OUTPUT,`${useWebKit?'webkit':'chrome'}-${open}-${width}-${dark?'dark':'light'}.png`)});}
    await page.evaluate(name=>window[name](),close);
   }

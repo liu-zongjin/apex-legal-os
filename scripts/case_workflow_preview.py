@@ -9,7 +9,6 @@ import json
 import re
 import sqlite3
 import tempfile
-from contextlib import contextmanager
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -21,6 +20,16 @@ from backend.case_files import register_case_file_routes
 from backend.case_automation import get_folder_binding
 from backend.agent_tasks import add_schema, register_agent_task_routes
 from backend.agent_policy import before_request
+from backend import ai_context, user_memory
+
+
+class PreviewConnection(sqlite3.Connection):
+    """Support both direct connection users and closing context managers."""
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            self.close()
 
 
 def create_preview_app(runtime=None):
@@ -45,11 +54,14 @@ def create_preview_app(runtime=None):
         conn.execute('CREATE TABLE IF NOT EXISTS case_manager_folder_bindings(case_id INTEGER PRIMARY KEY,real_path TEXT,inode INTEGER,device_id INTEGER)')
         conn.execute('INSERT OR REPLACE INTO case_manager_folder_bindings VALUES(1,?,?,?)',(str(root),root.stat().st_ino,root.stat().st_dev))
         conn.execute('INSERT OR REPLACE INTO case_manager_folder_bindings VALUES(2,?,?,?)',(str(root),root.stat().st_ino,root.stat().st_dev))
-    @contextmanager
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='user_memory_settings'").fetchone():
+            user_memory.add_schema(conn)
+        ai_context.add_schema(conn)
+        conn.execute('UPDATE user_memory_settings SET enabled=0,auto_save=0 WHERE id=1')
+
     def get_db():
-        conn=sqlite3.connect(db);conn.row_factory=sqlite3.Row
-        try:yield conn
-        finally:conn.close()
+        conn=sqlite3.connect(db, factory=PreviewConnection);conn.row_factory=sqlite3.Row
+        return conn
     for name,lines in [('01_合同.pdf',['匿名合同','价款为10000元。','付款日期为2026年1月1日。']),('02_付款凭证.pdf',['匿名付款凭证','2026年1月1日付款10000元。'])]:
         if not (root/name).exists():
             with fitz.open() as document:
@@ -113,9 +125,20 @@ def create_preview_app(runtime=None):
             quote = source['text'].strip() if source else ''
             rows.append({'id':claim['id'],'status':'supported' if source else 'not_found','reason':'匿名演示：逐字匹配；不代表真实AI能力。','evidence':[{'source_id':source['id'],'quote':quote}] if source else []})
         return json.dumps({'results':rows}), '', '匿名演示模型'
+    async def file_ai(model, messages):
+        before_request(model)
+        return '匿名演示：已读取所选匿名材料，该回答仅用于调试。[FILE:1]', '', '匿名演示模型'
+
+    async def skip_intent_plan(question, history, model, allowed_sources):
+        return {'status': 'skipped', 'tasks': [], 'uncertainties': []}
+
+    async def skip_intent_review(question, plan, answer, model):
+        return {'status': 'skipped', 'items': []}
+
     frontend=Path(__file__).resolve().parents[1]/'frontend'
     app=FastAPI();app.state.preview_temp=temporary;app.state.preview_root=root
-    register_case_file_routes(app,get_db,frontend,parse_file=parse,call_ai=ai)
+    register_case_file_routes(app,get_db,frontend,parse_file=parse,call_ai=file_ai,
+        plan_intent=skip_intent_plan,review_intent=skip_intent_review,needs_intent=lambda question:False)
     workflows=register_case_workflow_routes(app,get_db,frontend,parse_file=parse,call_ai=ai,require_action=lambda request:None)
     register_agent_task_routes(app,get_db,workflows,require_action=lambda request:None,
         models=lambda:{'items':[{'value':'fixture-model','label':'匿名演示模型'}],'default_model':'fixture-model'})

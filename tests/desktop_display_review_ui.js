@@ -24,20 +24,32 @@ module.exports=async function desktopReview(page,engine){
      const panel=el('#ask-panel'),input=el('#ask-input'),history=el('.ask-history-sidebar'),chat=el('#ask-chat-area'),style=getComputedStyle(input),r=rect(input);
      const nodes={actions:el('.ask-file-actions'),reason:el('#ask-reasoning-picker'),send:el('#ask-send-btn'),files:el('#ask-selected-files')};
      const regions=Object.fromEntries(Object.entries(nodes).filter(([k,n])=>visible(n)&&!n.hidden).map(([k,n])=>[k,rect(n)]));
-     const buttons=[...el('.ask-file-actions').querySelectorAll('.ask-file-action')].map(n=>({text:n.textContent.trim(),...rect(n)}));
+     const actionStrip=el('.ask-file-actions'),initialScroll=actionStrip.scrollLeft;
+     const buttons=[...actionStrip.querySelectorAll('.ask-file-action')].map(n=>({text:n.textContent.trim(),...rect(n)}));
      const text={left:r.left+parseFloat(style.paddingLeft),right:r.right-parseFloat(style.paddingRight),top:r.top+parseFloat(style.paddingTop),bottom:r.bottom-parseFloat(style.paddingBottom)};
      const hit=n=>{const r=n.getBoundingClientRect(),top=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return n===top||n.contains(top);};
      const send=nodes.send;send.disabled=false;const sendHit=hit(send);
      const hint=el('#ask-panel-hint'),hintControls=[...hint.querySelectorAll(':scope > button,:scope > label,:scope > .ask-mcp-source-picker')].map(n=>({text:n.textContent.trim(),...rect(n)}));
-     return{panel:rect(panel),input:r,text,regions,buttons,hint:rect(hint),hintControls,fileActionsHit:[...el('.ask-file-actions').querySelectorAll('.ask-file-action')].every(hit),history:visible(history)?rect(history):null,chat:rect(chat),sendHit,inputAreaHeight:el('.ask-input-area').getBoundingClientRect().height,ariaHidden:panel.getAttribute('aria-hidden')};
+     // Desktop action strips can scroll horizontally in narrow panels. Verify
+     // each control is reachable and clickable after scrolling, rather than
+     // treating off-screen controls inside that strip as clipped controls.
+     const actionChecks=[...actionStrip.querySelectorAll('.ask-file-action')].map(n=>{
+      const strip=actionStrip.getBoundingClientRect(),before=n.getBoundingClientRect();
+      if(before.left<strip.left)actionStrip.scrollLeft+=before.left-strip.left;
+      else if(before.right>strip.right)actionStrip.scrollLeft+=before.right-strip.right;
+      const after=n.getBoundingClientRect();
+      return {text:n.textContent.trim(),inside:after.left>=strip.left-1&&after.right<=strip.right+1,hit:hit(n)};
+     });
+     actionStrip.scrollLeft=initialScroll;
+     return{panel:rect(panel),input:r,text,regions,buttons,actionChecks,hint:rect(hint),hintControls,history:visible(history)?rect(history):null,chat:rect(chat),sendHit,inputAreaHeight:el('.ask-input-area').getBoundingClientRect().height,ariaHidden:panel.getAttribute('aria-hidden')};
     });
     const data={engine,width,height,dark,mode:mode.name,attached,...result};measurements.push(data);
     const record=(ok,message)=>{if(!ok)failures.push({...data,message});};
     const disjoint=(a,b)=>!a||!b||a.right<=b.left+1||b.right<=a.left+1||a.bottom<=b.top+1||b.bottom<=a.top+1;
     const inside=(a,b)=>a.left>=b.left-1&&a.right<=b.right+1&&a.top>=b.top-1&&a.bottom<=b.bottom+1;
     record(result.panel.left>=-1&&result.panel.right<=width+1&&result.panel.top>=-1&&result.panel.bottom<=height+1,'panel outside desktop window');
-    record(result.buttons.every(b=>inside(b,result.regions.actions)),'file action clipped by its own action strip');
-    record(result.fileActionsHit,'file action obscured by another desktop region');
+    record(result.actionChecks.every(b=>b.inside),'file action cannot be reached within its scrollable strip');
+    record(result.actionChecks.every(b=>b.hit),'file action obscured after scrolling into view');
     record(result.hintControls.every(b=>inside(b,result.hint)&&b.height<=40),'hint controls wrap vertically or leave toolbar');
     if(mode.history)record(result.input.left>=result.history.right-1,'history covers desktop composer');
     record(result.text.bottom-result.text.top>=40,'less than two visible text lines');

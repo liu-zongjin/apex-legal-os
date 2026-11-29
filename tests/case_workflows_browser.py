@@ -318,6 +318,8 @@ def run(output):
                 assert export_calls[-1]['style']=='dual' and export_calls[-1]['formats']==['pdf'] and export_calls[-1]['orientation']=='portrait'
                 assert page.locator('#timelineExportFolder').is_visible()
                 assert page.locator('.export-preview').get_attribute('open') is not None
+                # Export re-renders the preview and fetches a new blob asynchronously.
+                page.locator('.export-paper img').wait_for(state='visible')
                 page.locator('.export-paper img').evaluate('(image)=>image.decode()')
                 page.screenshot(path=str(output/'时间轴-样式选择与预览.png'),full_page=True)
                 page.evaluate('window.scrollTo(0,0)');page.screenshot(path=str(output/'时间轴-1440-dark.png'),full_page=True)

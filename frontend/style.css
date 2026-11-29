@@ -37195,6 +37195,9 @@ body.dark-mode .ask-brain-tick { background:rgba(255,255,255,.28); }
   }
   .ask-panel .ask-file-actions > * { flex-shrink:0; }
   .ask-panel .ask-file-actions .ask-file-action { white-space:nowrap; }
+  .ask-panel .ask-combine-sources { max-width:100%; min-width:0; flex-wrap:wrap; }
+  .ask-panel .ask-welcome-badge { max-width:100%; height:auto; aspect-ratio:364/187; }
+  .ask-panel .ask-welcome-badge .ask-welcome-logo { width:100%; height:100%; }
   .ask-panel .ask-input-area .ask-reasoning-picker {
     position:static; grid-column:1; grid-row:4; min-width:0;
     max-width:100%; flex-wrap:wrap; justify-self:start;
