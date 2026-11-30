@@ -1,5 +1,6 @@
 import io
 from contextlib import closing
+import json
 import os
 from pathlib import Path
 import shutil
@@ -131,6 +132,15 @@ class WindowsUpdateCleanupTests(unittest.TestCase):
         self.assertTrue(self.old.exists())
         self.assertTrue(self.backup.exists())
         self.assertTrue(self.shortcut.exists())
+
+    def test_cleanup_failure_keeps_the_full_profile_backup(self):
+        with patch.object(cleanup, 'remove_source', side_effect=OSError('locked file')):
+            report = cleanup.cleanup(self.transaction, restarted=True)
+        self.assertTrue(self.backup.exists())
+        self.assertTrue(self.shortcut.exists())
+        self.assertIn(str(self.backup.parent), report['retained'])
+        entries = [json.loads(line) for line in Path(report['audit']).read_text(encoding='utf-8').splitlines()]
+        self.assertTrue(any('其他清理步骤失败' in entry['reason'] for entry in entries))
 
     def test_old_source_with_extra_git_ref_is_retained(self):
         self.git(self.old, 'branch', 'private-work')

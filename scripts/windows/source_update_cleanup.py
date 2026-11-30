@@ -275,7 +275,7 @@ def cleanup(transaction, restarted=False):
         raise ValueError('无法创建安全的清理记录')
     audit_path = logs / ('cleanup-' + uuid.uuid4().hex + '.jsonl')
     fd = os.open(str(audit_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    removed, retained = [], []
+    removed, retained, cleanup_errors = [], [], []
     with os.fdopen(fd, 'w', encoding='utf-8', buffering=1) as audit:
         def log(action, path='', size=None, reason=''):
             entry = {'time': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'action': action,
@@ -291,6 +291,10 @@ def cleanup(transaction, restarted=False):
                 return
             try:
                 size = directory_size(path)
+                if cleanup_errors:
+                    retained.append(str(path))
+                    log('retained', path, size, '其他清理步骤失败，剩余项目已保留')
+                    return
                 log('planned', path, size)
                 why = reason()
                 if why:
@@ -302,6 +306,7 @@ def cleanup(transaction, restarted=False):
                 log('removed', path, size)
             except Exception as exc:
                 retained.append(str(path))
+                cleanup_errors.append(str(path))
                 log('retained', path, None, str(exc))
 
         cache = versions / 'source-cache.git'
@@ -329,8 +334,10 @@ def cleanup(transaction, restarted=False):
                     return '' if history_sidecars_safe(path) else '数据库辅助文件仍有数据或身份不明'
                 remove(path, history_reason, lambda path=path: remove_history(path))
         remove(cache, lambda: '' if cache_unreferenced(cache) else '缓存仍被源码 worktree 引用或身份不明', lambda: remove_tree(cache))
-        # Delete the verified full backup last, only after the audit exists.
-        remove(backup.parent, lambda: '', lambda: remove_tree(backup.parent))
+        # Delete the verified full backup last. An actual cleanup error, unlike
+        # an intentionally retained unknown artifact, keeps this recovery copy.
+        remove(backup.parent, lambda: '其他清理步骤失败，本次完整资料备份已保留' if cleanup_errors else '',
+               lambda: remove_tree(backup.parent))
         log('complete', reason='已删除的副本不能再用于回退；未能确认归属的文件已保留')
     return {'audit': str(audit_path), 'removed': removed, 'retained': retained}
 
