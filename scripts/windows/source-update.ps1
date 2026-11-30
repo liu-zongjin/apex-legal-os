@@ -8,6 +8,15 @@
 $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
+if ($BrowserMode -and -not $TransactionPath) {
+    # A direct manual invocation must run the same restart, real-profile
+    # verification and cleanup transaction as the in-app update window.
+    $wrapper = Join-Path $PSScriptRoot 'source-update-browser.ps1'
+    if (-not (Test-Path -LiteralPath $wrapper -PathType Leaf)) { throw '缺少完整更新流程，未切换旧入口。' }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wrapper -CurrentRoot $CurrentRoot `
+        -ExpectedRevision $ExpectedRevision -Channel $Channel -Manual
+    exit $LASTEXITCODE
+}
 . (Join-Path $PSScriptRoot 'source-atomic-replace.ps1')
 $root = (Resolve-Path -LiteralPath $CurrentRoot).Path
 $runtime = Join-Path $env:LOCALAPPDATA 'StellaSource'

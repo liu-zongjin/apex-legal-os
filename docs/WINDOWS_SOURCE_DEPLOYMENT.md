@@ -60,10 +60,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows\source-ins
 旧版浏览器客户端需要先通过 AI 或手动方式更新一次。人工处理时先核对桌面 **Stella Source (Browser)** 指向的旧源码目录、检查源码修改并按上文停服。从官方 `main` 获取**独立引导源码**，核对所选分支的 40 位提交号，再从引导源码运行完整流程。该流程会把新版本放进 `%LOCALAPPDATA%\StellaSourceVersions\candidate-<32位标识>`，即使旧版本位于其他目录也可以更新；非受管旧目录只报告并保留：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "<引导源码目录>\scripts\windows\source-update-browser.ps1" -CurrentRoot "<实际旧源码目录>" -ExpectedRevision <所选分支的40位提交号> -Channel main -Manual
+powershell -NoProfile -ExecutionPolicy Bypass -File "<引导源码目录>\scripts\windows\source-update.ps1" -CurrentRoot "<实际旧源码目录>" -ExpectedRevision <所选分支的40位提交号> -Channel main -BrowserMode
 ```
 
-将 `main` 改为 `stable` 即选择稳定分支。可用 `git ls-remote --refs https://github.com/liu-zongjin/apex-legal-os.git refs/heads/main` 核对 main 提交；stable 对应 `refs/heads/stella-stable`。`source-update.ps1` 是准备和切换入口的底层步骤，单独调用不会执行真实资料重启验收及自动清理，请使用上述完整流程。更新后可查看 `%LOCALAPPDATA%\StellaSource\source-ready-channel.json`，仅当其 revision 与就绪版本一致时有效；旧版或手工安装没有该文件时来源未知。
+将 `main` 改为 `stable` 即选择稳定分支。可用 `git ls-remote --refs https://github.com/liu-zongjin/apex-legal-os.git refs/heads/main` 核对 main 提交；stable 对应 `refs/heads/stella-stable`。带 `-BrowserMode` 直接调用会执行完整的备份、切换、真实资料验收和清理流程。更新后可查看 `%LOCALAPPDATA%\StellaSource\source-ready-channel.json`，仅当其 revision 与就绪版本一致时有效；旧版或手工安装没有该文件时来源未知。
 
 `-Action quick -NoLaunch` 可修复**已经指向同一源码目录**的入口。如果旧入口指向另一套源码，先核实并停服，再从新源码目录显式运行 `-Action quick -NoLaunch -TakeoverFrom "<实际旧源码目录>"`；只接管与该旧目录完全匹配的 Stella 快捷方式，备份存放在 `%LOCALAPPDATA%\StellaSourceShortcutBackups`。自行接管的备份不属于自动更新事务，核实后可自行处理。
 

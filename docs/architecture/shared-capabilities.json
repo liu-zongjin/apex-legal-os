@@ -47,6 +47,7 @@
         "tests/test_macos_source_cleanup.py",
         "tests/test_source_constraints.py",
         "scripts/windows/test_source_atomic_replace.ps1",
+        "scripts/windows/test_source_update_manual_dispatch.ps1",
         "tests/test_macos_source_update.py",
         "tests/test_windows_browser_source_update.py",
         "tests/test_windows_source_update.py",
