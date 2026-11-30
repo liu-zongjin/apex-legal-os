@@ -12,6 +12,12 @@
 
 </div>
 
+## 快速导航
+
+- **安装或更新**：[官网安装指引](https://liu-zongjin.github.io/stella-downloads/download.html) · [macOS 源码部署](docs/MACOS_SOURCE_DEPLOYMENT.md) · [Windows 源码部署](docs/WINDOWS_SOURCE_DEPLOYMENT.md)
+- **了解项目结构**：[源码目录](#开发) · [系统地图](docs/architecture/SYSTEM_MAP.md)
+- **参与开发或反馈**：[贡献指南](CONTRIBUTING.md) · [开发约定](AGENTS.md) · [问题反馈](https://github.com/liu-zongjin/apex-legal-os/issues)
+
 ## Stella 能做什么
 
 Stella 面向律师和法律工作者，将办案资料、知识与常用工具放在同一个工作空间，减少在多个应用之间切换。项目以单用户本地使用为主；案件、知识和附件保存在使用者自己的电脑上。
@@ -48,7 +54,18 @@ Stella 面向律师和法律工作者，将办案资料、知识与常用工具�
 
 ## 开发
 
-Stella 的 macOS 桌面端采用 AppKit 与 WKWebView，业务服务由 FastAPI 和 SQLite 支撑；Windows 客户端使用相同的业务服务与前端。更多架构信息见 [系统地图](docs/architecture/SYSTEM_MAP.md)。
+macOS 用 AppKit 与 WKWebView 显示工作台，Windows 源码版在本机浏览器打开同一套界面。两端共用本地 FastAPI 业务服务和 SQLite 存储。界面入口见 [`frontend/index.html`](frontend/index.html)，后端服务组装见 [`backend/main.py`](backend/main.py)。
+
+| 想了解什么 | 从这里看 |
+| --- | --- |
+| 界面、页面和共享组件 | [`frontend/`](frontend/) |
+| 案件、文书、知识库的业务逻辑及数据接口 | [`backend/`](backend/) |
+| Mac 桌面外壳 | [`native-shell/`](native-shell/) |
+| 安装、更新和维护工具 | [`scripts/`](scripts/)，各平台以[源码部署说明](#开始使用)为准 |
+| 自动化测试 | [`tests/`](tests/) |
+| 架构、设计与部署文档 | [`docs/`](docs/)，先读[系统地图](docs/architecture/SYSTEM_MAP.md) |
+
+根目录保留了以往的安装说明和排障记录，[`windows-installer/`](windows-installer/) 也保留了旧版 Windows 原生客户端相关源码。首次安装或更新请从上方「快速导航」进入，以当前平台的源码部署说明为准。
 
 本地启动服务的基本方式：
 
@@ -61,15 +78,6 @@ python3 start.py
 ```
 
 默认访问 `http://localhost:8000`，可通过 `PORT` 环境变量调整端口。完整依赖、原生客户端构建及平台差异请参阅对应的源码部署文档。
-
-| 目录 | 用途 |
-| --- | --- |
-| `frontend/` | 工作空间界面与共享组件 |
-| `backend/` | 业务 API、数据库、集成与后台任务 |
-| `native-shell/` | macOS 原生外壳 |
-| `windows-installer/` | Windows 客户端与安装组件 |
-| `tests/`、`scripts/` | 测试和维护工具 |
-| `docs/` | 部署、架构与设计文档 |
 
 提交改动前请阅读 [开发约定](AGENTS.md) 和 [贡献指南](CONTRIBUTING.md)。仓库提供 `python3 scripts/apex_guard.py preflight`、`fast` 和 `extended` 检查，按变更范围使用。
 
