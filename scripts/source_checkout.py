@@ -7,6 +7,7 @@ from pathlib import Path
 import queue
 import re
 import shlex
+import signal
 import shutil
 import stat
 import subprocess
@@ -67,7 +68,7 @@ def git(*arguments, timeout=60, allow_failure=False, executable=None):
     return result
 
 
-def network_fetch(*arguments, executable=None, timeout=3600, attempts=3, progress=None):
+def network_fetch(*arguments, executable=None, timeout=3600, attempts=3, progress=None, http1_fallback=False):
     """Fetch with bounded retries and progress without exposing credentials."""
     executable = executable or shutil.which('git')
     if not executable:
@@ -77,7 +78,8 @@ def network_fetch(*arguments, executable=None, timeout=3600, attempts=3, progres
     env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_HTTP_LOW_SPEED_LIMIT='1024',
                GIT_HTTP_LOW_SPEED_TIME='180')
     transient = re.compile(r'early eof|unexpected (?:disconnect|eof)|timed? out|connection (?:was )?(?:reset|refused)|'
-                           r'failed to connect|could not resolve host|operation too slow|http (?:429|5\d\d)|network|unable to access', re.I)
+                           r'failed to connect|could not resolve host|operation too slow|http (?:429|5\d\d)|'
+                           r'http/?2|curl 92|network|unable to access', re.I)
     def emit(message):
         if progress:
             try:
@@ -87,11 +89,15 @@ def network_fetch(*arguments, executable=None, timeout=3600, attempts=3, progres
     last = ''
     for attempt in range(1, attempts + 1):
         started = time.monotonic()
+        # A per-command HTTP/1.1 retry addresses common HTTP/2 proxy failures
+        # without changing the user's Git or proxy configuration.
+        attempt_command = ([command[0], '-c', 'http.version=HTTP/1.1', *command[1:]]
+                           if http1_fallback and attempt > 1 else command)
         emit(f'获取官方源码：第 {attempt}/{attempts} 次，最多等待 {timeout} 秒；弱网时请保持窗口打开。')
         output = queue.Queue()
         try:
-            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                       stderr=subprocess.PIPE, env=env)
+            process = subprocess.Popen(attempt_command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.PIPE, env=env, start_new_session=os.name != 'nt')
         except OSError as exc:
             raise CheckoutError('无法启动 Git：' + str(exc)) from exc
         def read_error(stream=process.stderr, destination=output):
@@ -123,6 +129,21 @@ def network_fetch(*arguments, executable=None, timeout=3600, attempts=3, progres
                                        stderr=subprocess.DEVNULL, timeout=10)
                     except (OSError, subprocess.SubprocessError):
                         pass
+                elif process.poll() is None:
+                    # Git may have spawned git-remote-https; terminate the
+                    # process group started for this fetch, never other Git jobs.
+                    try:
+                        os.killpg(process.pid, signal.SIGTERM)
+                        process.wait(timeout=5)
+                    except ProcessLookupError:
+                        pass
+                    except subprocess.TimeoutExpired:
+                        pass
+                    # A child may ignore SIGTERM after Git itself has exited.
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
                 if process.poll() is None:
                     process.kill()
                 break
@@ -140,14 +161,14 @@ def network_fetch(*arguments, executable=None, timeout=3600, attempts=3, progres
         reason = f'Git 退出码 {process.returncode}，用时 {elapsed} 秒。' + ('达到等待上限。' if timed_out else '')
         if attempt == attempts or not (timed_out or transient.search(last)):
             raise CheckoutError('Git 获取失败：' + reason + '\n命令：' +
-                                re.sub(r'(https?://)[^/@\s]+@', r'\1[redacted]@', subprocess.list2cmdline(command)) +
+                                re.sub(r'(https?://)[^/@\s]+@', r'\1[redacted]@', subprocess.list2cmdline(attempt_command)) +
                                 '\n错误输出：' + (last or '（无）'))
         emit(reason + '将重试；已完成的 Git 对象可复用，未完成的下载可能需要重新传输。')
         time.sleep(min(2 ** attempt, 8))
 
 
 def _prepare(versions, root, current, expected, *, official=OFFICIAL, executable=None,
-             channel='stable', independent=False, cache_override=None):
+             channel='stable', independent=False, cache_override=None, progress=None):
     if not all(re.fullmatch(r'[0-9a-f]{40}', revision or '') for revision in (current, expected)):
         raise CheckoutError('源码版本无效。')
     if channel not in CHANNELS:
@@ -175,8 +196,10 @@ def _prepare(versions, root, current, expected, *, official=OFFICIAL, executable
         if progress_path:
             with open(progress_path, 'a', encoding='utf-8', buffering=1) as stream:
                 stream.write(message + '\n')
+        if progress:
+            progress(message)
     def fetch(*options):
-        if progress_path:
+        if progress_path or progress:
             try:
                 timeout = int(os.environ.get('STELLA_SOURCE_FETCH_TIMEOUT', '3600'))
             except ValueError as exc:
@@ -184,7 +207,8 @@ def _prepare(versions, root, current, expected, *, official=OFFICIAL, executable
             if not 60 <= timeout <= 14400:
                 raise CheckoutError('下载等待时间必须在 60 到 14400 秒之间。')
             network_fetch('--git-dir', str(cache), 'fetch', '--progress', '--no-tags', *options,
-                          official, refspec, executable=executable, timeout=timeout, progress=report)
+                          official, refspec, executable=executable, timeout=timeout, progress=report,
+                          http1_fallback=not independent)
         else:
             run('--git-dir', str(cache), 'fetch', '--no-tags', *options, official, refspec, timeout=1200)
     fetch('--depth=1')
@@ -242,7 +266,7 @@ def _prepare(versions, root, current, expected, *, official=OFFICIAL, executable
 
 
 def prepare(versions, root, current, expected, *, official=OFFICIAL, executable=None,
-            channel='stable', independent=False):
+            channel='stable', independent=False, progress=None):
     cache = versions / 'source-cache.git'
     alternate = None
     if (independent and not is_link(cache) and (cache / 'shallow.lock').exists()
@@ -251,15 +275,15 @@ def prepare(versions, root, current, expected, *, official=OFFICIAL, executable=
         # Use a private cache for this invocation and leave the old one for
         # the post-verification cleanup once no Git process is active.
         alternate = versions / ('source-cache-recovery-' + uuid.uuid4().hex + '.git')
-        progress = os.environ.get('STELLA_SOURCE_PROGRESS_FILE')
-        if progress:
-            with open(progress, 'a', encoding='utf-8') as stream:
+        progress_path = os.environ.get('STELLA_SOURCE_PROGRESS_FILE')
+        if progress_path:
+            with open(progress_path, 'a', encoding='utf-8') as stream:
                 stream.write('发现源码缓存锁，已保留原缓存并使用本次独立缓存继续。\n')
         cache = alternate
     cache_existed = cache.exists() or is_link(cache)
     try:
         result = _prepare(versions, root, current, expected, official=official, executable=executable,
-                          channel=channel, independent=independent, cache_override=alternate)
+                          channel=channel, independent=independent, cache_override=alternate, progress=progress)
         if alternate and cache.exists():
             try:
                 remove_tree(cache)

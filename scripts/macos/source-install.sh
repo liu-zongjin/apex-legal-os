@@ -3,10 +3,25 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 ACTION="${1:-check}"
 VENV="$ROOT/.venv"
-PYTHON="${STELLA_PYTHON:-$(command -v python3.12 || true)}"
 APP="${STELLA_SOURCE_APP_DIR:-$HOME/Applications/Stella Source.app}"
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
+valid_python() { [[ -n "$1" ]] && "$1" -c 'import sys; assert sys.version_info[:2] == (3, 12)' 2>/dev/null; }
+find_python() {
+  local candidate
+  # Finder-launched applications do not inherit a user's shell PATH. Include
+  # the standard user, Homebrew and python.org locations, validating each one.
+  for candidate in "$(command -v python3.12 || true)" "$HOME/.local/bin/python3.12" \
+      /opt/homebrew/bin/python3.12 /usr/local/bin/python3.12 \
+      /Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12; do
+    if valid_python "$candidate"; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 0
+}
+PYTHON="${STELLA_PYTHON:-$(find_python)}"
 case "$ACTION" in
   check|install|diagnose|client|verify) ;;
   *) fail '使用方式：bash scripts/macos/source-install.sh check|install|diagnose|client|verify' ;;
@@ -17,7 +32,7 @@ MACOS_VERSION="$(sw_vers -productVersion)"
 MACOS_MAJOR="${MACOS_VERSION%%.*}"
 [[ "$MACOS_MAJOR" =~ ^[0-9]+$ && "$MACOS_MAJOR" -ge 12 ]] || fail '需要 macOS 12 或更新版本。'
 printf '源码目录：%s\n应用入口：%s\n' "$ROOT" "$APP"
-if [[ -n "$PYTHON" ]] && "$PYTHON" -c 'import sys; assert sys.version_info[:2] == (3, 12)' 2>/dev/null; then
+if valid_python "$PYTHON"; then
   printf 'Python 3.12：%s\n' "$PYTHON"
 else
   PYTHON=''
@@ -48,7 +63,25 @@ if [[ "$ACTION" == install ]]; then
     [[ -f "$STELLA_SOURCE_PIP_LOCK" && ! -L "$STELLA_SOURCE_PIP_LOCK" ]] || fail '依赖版本记录无效，未继续安装。'
     PIP_INSTALL_ARGS+=(-r "$STELLA_SOURCE_PIP_LOCK")
   fi
-  "$VENV/bin/python" -m pip "${PIP_INSTALL_ARGS[@]}"
+  # Large wheels can stall mid-download. Reuse completed cached downloads and
+  # retry only recognizable network errors, never dependency conflicts.
+  export PIP_DEFAULT_TIMEOUT="${PIP_DEFAULT_TIMEOUT:-120}"
+  PIP_ATTEMPT=1
+  while :; do
+    PIP_LOG="$(mktemp "${TMPDIR:-/tmp}/stella-pip.XXXXXXXX")"
+    if "$VENV/bin/python" -m pip "${PIP_INSTALL_ARGS[@]}" 2>&1 | tee "$PIP_LOG"; then
+      rm -f "$PIP_LOG"
+      break
+    fi
+    if [[ "$PIP_ATTEMPT" -ge 3 ]] || ! grep -Eiq 'ReadTimeoutError|ConnectTimeout|ConnectionError|connection (reset|aborted|refused)|IncompleteRead|RemoteDisconnected|ChunkedEncodingError|Temporary failure|SSLEOFError' "$PIP_LOG"; then
+      rm -f "$PIP_LOG"
+      fail '依赖安装未完成；请查看上方错误或本地更新日志。'
+    fi
+    rm -f "$PIP_LOG"
+    printf '依赖下载中断，正在重试（%s/3）；已完成的下载会继续复用。\n' "$((PIP_ATTEMPT + 1))" >&2
+    PIP_ATTEMPT=$((PIP_ATTEMPT + 1))
+    sleep 2
+  done
   "$VENV/bin/python" -m pip check
   # Let Playwright register this environment in its shared-cache registry. If
   # cache cleanup fails, accept it only after testing both required browsers.
