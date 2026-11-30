@@ -137,11 +137,6 @@ try {
     }
     $previousStop = $null
     $stopSwapBackup = $null
-    $historyBefore = @()
-    $historyDir = Join-Path $runtime 'data\history_backups'
-    if (Test-Path -LiteralPath $historyDir -PathType Container) {
-        $historyBefore = @(Get-ChildItem -LiteralPath $historyDir -File | ForEach-Object { $_.Name })
-    }
     $swapBackup = Join-Path $desktop ('.Stella-swap-' + [guid]::NewGuid().ToString('N') + '.lnk')
     if ($BrowserMode) {
         & $currentPython $browserShortcut verify $link --root $root
@@ -162,7 +157,6 @@ try {
         $transaction = @{
             runtime = $runtime; versions = $versions; desktop = $desktop; root = $root; candidate = $folder
             expected = $ExpectedRevision; channel = $Channel; backup = $profileBackup
-            history_before = @($historyBefore)
             shortcut_backups = @(@($backup, $previousStop, $swapBackup, $stopSwapBackup) | Where-Object { $_ })
         }
         try { $transaction | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $TransactionPath -Encoding UTF8 }

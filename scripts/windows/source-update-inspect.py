@@ -32,6 +32,10 @@ def inventory(path):
     return entries
 
 
+def matching_files(directory, pattern):
+    return [{'path': str(path), 'bytes': path.lstat().st_size} for path in directory.glob(pattern)]
+
+
 def main():
     import psutil
     import pythoncom
@@ -80,6 +84,8 @@ def main():
               'profile_backups': inventory(local / 'StellaSourceBackups'),
               'shortcut_backups': inventory(local / 'StellaSourceShortcutBackups'),
               'startup_database_backups': inventory(runtime / 'data/history_backups'),
+              'runtime_shortcut_backups': matching_files(runtime, '*shortcut-before-update-*.lnk'),
+              'desktop_swap_backups': matching_files(desktop, '.Stella-*swap-*.lnk'),
               'update_logs': str(local / 'StellaSourceUpdateLogs')}
     print(json.dumps(result, ensure_ascii=False, indent=2))
     print('以上可能包含私人路径与命令行；分享前请脱敏。')

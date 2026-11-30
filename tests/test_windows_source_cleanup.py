@@ -68,8 +68,7 @@ class WindowsUpdateCleanupTests(unittest.TestCase):
         self.transaction = {'runtime': str(self.runtime), 'versions': str(self.versions),
                             'candidate': str(self.candidate), 'root': str(self.old),
                             'desktop': str(self.desktop), 'backup': str(self.backup),
-                            'expected': self.expected, 'shortcut_backups': [str(self.shortcut)],
-                            'history_before': []}
+                            'expected': self.expected, 'shortcut_backups': [str(self.shortcut)]}
         self.env = patch.dict(os.environ, {'LOCALAPPDATA': str(self.local)})
         self.env.start()
         self.addCleanup(self.env.stop)
@@ -141,6 +140,46 @@ class WindowsUpdateCleanupTests(unittest.TestCase):
         self.assertIn(str(self.backup.parent), report['retained'])
         entries = [json.loads(line) for line in Path(report['audit']).read_text(encoding='utf-8').splitlines()]
         self.assertTrue(any('其他清理步骤失败' in entry['reason'] for entry in entries))
+
+    def test_completed_old_backups_are_cleaned_but_incomplete_ones_are_retained(self):
+        old_backup = self.backup.parent.parent / ('20261129-120000-' + 'f' * 32)
+        shutil.copytree(self.backup.parent, old_backup)
+        incomplete = self.backup.parent.parent / ('20261129-130000-' + '1' * 32)
+        incomplete.mkdir()
+        (incomplete / 'unfinished.txt').write_text('keep', encoding='utf-8')
+        history = self.runtime / 'data/history_backups'
+        history.mkdir(parents=True)
+        old_db = history / ('before-source-start-20261129-120000-' + '2' * 32 + '.db')
+        shutil.copy2(self.runtime / 'legal_kb.db', old_db)
+        report = cleanup.cleanup(self.transaction, restarted=True)
+        self.assertFalse(old_backup.exists())
+        self.assertFalse(old_db.exists())
+        self.assertTrue((incomplete / 'unfinished.txt').is_file())
+        self.assertIn(str(incomplete), report['retained'])
+
+    def test_old_identified_shortcut_backups_are_cleaned(self):
+        previous = self.runtime / ('shortcut-before-update-' + '3' * 32 + '.lnk')
+        unknown = self.desktop / ('.Stella-swap-' + '4' * 32 + '.lnk')
+        previous.write_text('verified fixture', encoding='utf-8')
+        unknown.write_text('unknown fixture', encoding='utf-8')
+        with patch.object(cleanup, 'historical_shortcut_reason', side_effect=lambda path: '' if path == previous else '来源不明'):
+            report = cleanup.cleanup(self.transaction, restarted=True)
+        self.assertFalse(previous.exists())
+        self.assertTrue(unknown.exists())
+        self.assertIn(str(unknown), report['retained'])
+
+    def test_shortcut_changed_after_validation_is_retained(self):
+        previous = self.runtime / ('shortcut-before-update-' + '5' * 32 + '.lnk')
+        previous.write_text('original', encoding='utf-8')
+        original_remove = cleanup.remove_source
+        def change_then_remove(root, cache):
+            previous.write_text('changed by user', encoding='utf-8')
+            original_remove(root, cache)
+        with patch.object(cleanup, 'historical_shortcut_reason', return_value=''), \
+             patch.object(cleanup, 'remove_source', side_effect=change_then_remove):
+            report = cleanup.cleanup(self.transaction, restarted=True)
+        self.assertEqual(previous.read_text(encoding='utf-8'), 'changed by user')
+        self.assertIn(str(previous), report['retained'])
 
     def test_old_source_with_extra_git_ref_is_retained(self):
         self.git(self.old, 'branch', 'private-work')

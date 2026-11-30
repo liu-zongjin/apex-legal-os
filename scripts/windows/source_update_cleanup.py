@@ -151,6 +151,8 @@ def shortcut_references(root, desktop, excluded):
             raise ValueError('快捷方式目录是链接：' + str(location))
         for path in location.rglob('*.lnk'):
             if path in excluded:
+                if not ordinary(path) or path.read_bytes() != excluded[path]:
+                    raise ValueError('快捷方式备份发生变化：' + str(path))
                 continue
             if not ordinary(path):
                 raise ValueError('快捷方式是链接：' + str(path))
@@ -243,6 +245,21 @@ def remove_history(path):
         Path(str(path) + suffix).unlink(missing_ok=True)
 
 
+def historical_backup_reason(path):
+    if not BACKUP.fullmatch(path.name) or not path.is_dir() or not ordinary(path):
+        return '不是可确认的受管资料备份'
+    if {entry.name for entry in path.iterdir()} != {'profile', 'backup-complete'}:
+        return '备份容器包含额外文件或缺少完成标记'
+    marker, profile = path / 'backup-complete', path / 'profile'
+    if not marker.is_file() or not ordinary(marker) or not profile.is_dir() or not ordinary(profile):
+        return '备份未完成或包含链接'
+    try:
+        database_summary(profile / 'legal_kb.db')
+    except (ValueError, OSError, sqlite3.Error):
+        return '备份数据库未通过完整性检查'
+    return ''
+
+
 def validate_active_shortcuts(candidate, desktop):
     script = ROOT / 'scripts/windows/source_browser_shortcut.py'
     for name, options in (('Stella Source (Browser).lnk', []), ('退出 Stella.lnk', ['--stop'])):
@@ -250,6 +267,27 @@ def validate_active_shortcuts(candidate, desktop):
                                  '--root', str(candidate), *options], capture_output=True, text=True, timeout=30)
         if result.returncode:
             raise ValueError('新版快捷方式校验失败：' + name + ' ' + result.stderr[-2000:])
+
+
+def historical_shortcut_reason(path):
+    if not path.is_file() or not ordinary(path):
+        return '快捷方式备份不是普通文件'
+    script = ROOT / 'scripts/windows/source_browser_shortcut.py'
+    try:
+        read = subprocess.run([sys.executable, str(script), 'read', str(path)], capture_output=True,
+                              text=True, timeout=30, check=True)
+        source = json.loads(read.stdout).get('root', '')
+        if not Path(source).is_absolute():
+            return '快捷方式来源不明'
+        stop = path.name.startswith(('stop-shortcut-', '.Stella-stop-swap-'))
+        args = [sys.executable, str(script), 'verify', str(path), '--root', source]
+        if stop:
+            args.append('--stop')
+        if subprocess.run(args, capture_output=True, text=True, timeout=30).returncode:
+            return '快捷方式不符合 Stella 备份格式'
+        return ''
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return '无法核对快捷方式备份'
 
 
 def cleanup(transaction, restarted=False):
@@ -310,8 +348,35 @@ def cleanup(transaction, restarted=False):
                 log('retained', path, None, str(exc))
 
         cache = versions / 'source-cache.git'
-        excluded = {Path(value) for value in transaction.get('shortcut_backups', [])
-                    if Path(value).parent == desktop and SWAP.fullmatch(Path(value).name)}
+        transaction_shortcuts = {Path(value) for value in transaction.get('shortcut_backups', [])}
+        historical_shortcuts = [path for directory in (runtime, desktop) for path in directory.iterdir()
+                                if path not in transaction_shortcuts and
+                                ((directory == runtime and SHORTCUT.fullmatch(path.name)) or
+                                 (directory == desktop and SWAP.fullmatch(path.name)))]
+        shortcut_checks = {}
+        for path in historical_shortcuts:
+            try:
+                if not path.is_file() or not ordinary(path) or path.stat().st_size > 1024 * 1024:
+                    shortcut_checks[path] = ('快捷方式备份不是可核验的普通文件', b'')
+                    continue
+                content = path.read_bytes()
+                reason = historical_shortcut_reason(path)
+                if path.read_bytes() != content:
+                    reason = '快捷方式备份在核验期间发生变化'
+                shortcut_checks[path] = (reason, content)
+            except OSError as exc:
+                shortcut_checks[path] = ('无法读取快捷方式备份：' + str(exc), b'')
+
+        def shortcut_reason(path):
+            reason, content = shortcut_checks[path]
+            if reason:
+                return reason
+            return '' if path.read_bytes() == content else '快捷方式备份在清理前发生变化'
+
+        excluded = {path: path.read_bytes() for path in transaction_shortcuts
+                    if path.parent == desktop and SWAP.fullmatch(path.name) and path.is_file() and ordinary(path)}
+        excluded.update({path: shortcut_checks[path][1] for path in historical_shortcuts
+                         if path.parent == desktop and not shortcut_checks[path][0]})
         remove(root, lambda: safe_old_source(root, candidate, versions, runtime, desktop, excluded), lambda: remove_source(root, cache))
         if str(root) in removed:
             manifest = runtime / 'source-environment-inventories' / (root.name + '.json')
@@ -321,11 +386,12 @@ def cleanup(transaction, restarted=False):
             valid = ((path.parent == runtime and SHORTCUT.fullmatch(path.name)) or
                      (path.parent == desktop and SWAP.fullmatch(path.name)))
             remove(path, lambda valid=valid: '' if valid else '快捷方式备份路径不受管', path.unlink)
+        for path in historical_shortcuts:
+            remove(path, lambda path=path: shortcut_reason(path), path.unlink)
         history = runtime / 'data/history_backups'
-        before = set(transaction.get('history_before', []))
         if history.is_dir() and ordinary(history):
             for path in history.iterdir():
-                if not HISTORY.fullmatch(path.name) or path.name in before:
+                if not HISTORY.fullmatch(path.name):
                     continue
                 def history_reason(path=path):
                     if not history_sidecars_safe(path):
@@ -334,6 +400,13 @@ def cleanup(transaction, restarted=False):
                     return '' if history_sidecars_safe(path) else '数据库辅助文件仍有数据或身份不明'
                 remove(path, history_reason, lambda path=path: remove_history(path))
         remove(cache, lambda: '' if cache_unreferenced(cache) else '缓存仍被源码 worktree 引用或身份不明', lambda: remove_tree(cache))
+        # Completed backups with the updater's exact layout can be reclaimed
+        # after a later successful real-profile verification. Unknown and
+        # incomplete containers are reported and left untouched.
+        backup_root = backup.parent.parent
+        for path in sorted(backup_root.iterdir()):
+            if path != backup.parent and BACKUP.fullmatch(path.name):
+                remove(path, lambda path=path: historical_backup_reason(path), lambda path=path: remove_tree(path))
         # Delete the verified full backup last. An actual cleanup error, unlike
         # an intentionally retained unknown artifact, keeps this recovery copy.
         remove(backup.parent, lambda: '其他清理步骤失败，本次完整资料备份已保留' if cleanup_errors else '',

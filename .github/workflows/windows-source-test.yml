@@ -138,6 +138,12 @@ jobs:
           if ((Get-Content -LiteralPath $marker) -ne 'preserve') { throw 'Restart did not preserve the runtime' }
           if (-not (Get-ChildItem $runtime/data/history_backups -Filter 'before-source-start-*.db')) { throw 'Database backup missing' }
           if (Test-Path $env:PLAYWRIGHT_BROWSERS_PATH) { throw 'Starting Stella downloaded Chromium' }
+          $historicalShortcut = Join-Path $runtime ('shortcut-before-update-' + ('3' * 32) + '.lnk')
+          $historicalSwap = Join-Path $desktop ('.Stella-swap-' + ('4' * 32) + '.lnk')
+          .venv/Scripts/python.exe scripts/windows/source_browser_shortcut.py create $historicalShortcut --root (Get-Location).Path
+          if ($LASTEXITCODE -ne 0) { throw 'Could not prepare historical shortcut fixture' }
+          .venv/Scripts/python.exe scripts/windows/source_browser_shortcut.py create $historicalSwap --root (Get-Location).Path
+          if ($LASTEXITCODE -ne 0) { throw 'Could not prepare historical swap fixture' }
           $env:STELLA_FIXTURE_RUNTIME = $runtime
           $fixtureScript = @'
           import os, sqlite3
@@ -235,6 +241,7 @@ jobs:
             throw 'Real-profile restart or cleanup validation did not complete'
           }
           if (Get-ChildItem $runtime -Filter 'shortcut-before-update-*.lnk') { throw 'Verified shortcut backup was not cleaned' }
+          if (Test-Path -LiteralPath $historicalSwap) { throw 'Verified historical swap was not cleaned' }
           if (Get-ChildItem (Join-Path $env:LOCALAPPDATA 'StellaSourceBackups') -Recurse -Filter 'backup-complete') { throw 'Verified profile backup was not cleaned' }
           $cases = Invoke-RestMethod 'http://127.0.0.1:18865/api/case-manager/cases' -TimeoutSec 10
           if (-not ($cases.items | Where-Object { $_.title -eq 'CI anonymous case' })) { throw 'Real-profile case was not readable after restart' }
