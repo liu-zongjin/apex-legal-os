@@ -78,6 +78,67 @@ class ChromiumProbeTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('python3.12') and sys.platform == 'darwin', 'requires macOS and Python 3.12')
 class InstallFallbackTests(unittest.TestCase):
+    def test_finder_path_finds_a_valid_user_interpreter_after_an_invalid_path_entry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            user_python = home / '.local/bin/python3.12'
+            user_python.parent.mkdir(parents=True)
+            user_python.symlink_to(shutil.which('python3.12'))
+            bad_bin = home / 'bad-bin'
+            bad_bin.mkdir()
+            bad_python = bad_bin / 'python3.12'
+            bad_python.write_text('#!/bin/sh\nexit 1\n')
+            bad_python.chmod(0o755)
+            env = dict(os.environ, HOME=str(home), PATH=str(bad_bin) + ':/usr/bin:/bin:/usr/sbin:/sbin')
+            env.pop('STELLA_PYTHON', None)
+            result = subprocess.run(['/bin/bash', str(ROOT / 'scripts/macos/source-install.sh'), 'check'],
+                                    env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('Python 3.12：' + str(user_python), result.stdout)
+            self.assertNotIn('尚未找到 Python 3.12', result.stdout)
+
+    def test_finder_path_respects_explicit_interpreter(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            explicit_python = home / 'custom-python'
+            explicit_python.symlink_to(shutil.which('python3.12'))
+            env = dict(os.environ, HOME=str(home), PATH='/usr/bin:/bin:/usr/sbin:/sbin',
+                       STELLA_PYTHON=str(explicit_python))
+            result = subprocess.run(['/bin/bash', str(ROOT / 'scripts/macos/source-install.sh'), 'check'],
+                                    env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('Python 3.12：' + str(explicit_python), result.stdout)
+
+    def test_dependency_network_errors_retry_but_conflicts_do_not(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / 'scripts/macos/source-install.sh'
+            script.parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / 'scripts/macos/source-install.sh', script)
+            python = root / '.venv/bin/python'
+            python.parent.mkdir(parents=True)
+            (root / '.venv/.stella-source-managed').touch()
+            python.write_text('''#!/bin/bash
+if [[ "$1" == "-m" && "$2" == "pip" && "$3" == "install" ]]; then
+  n=0
+  [[ ! -f "$TEST_ATTEMPTS" ]] || n=$(cat "$TEST_ATTEMPTS")
+  n=$((n + 1))
+  printf '%s' "$n" > "$TEST_ATTEMPTS"
+  if [[ "$n" -eq 1 ]]; then printf '%s\\n' "$TEST_FAILURE"; exit 1; fi
+fi
+exit 0
+''')
+            python.chmod(0o755)
+            counter = root / 'attempts'
+            env = dict(os.environ, STELLA_PYTHON=shutil.which('python3.12'), TEST_ATTEMPTS=str(counter))
+            for failure, expected, attempts in [('ReadTimeoutError: Read timed out', 0, '2'),
+                                                ('ERROR: conflicting dependencies', 1, '1')]:
+                counter.unlink(missing_ok=True)
+                result = subprocess.run(['/bin/bash', str(script), 'install'],
+                                        env=dict(env, TEST_FAILURE=failure), text=True, capture_output=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                self.assertEqual(counter.read_text(), attempts)
+
     def test_failed_browser_install_requires_successful_browser_probe(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

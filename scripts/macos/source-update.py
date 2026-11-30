@@ -167,7 +167,7 @@ class RuntimeLock:
         self.file.close()
 
 
-def prepare_checkout(base, root, current, expected):
+def prepare_checkout(base, root, current, expected, log=None):
     # A known ancestor of the current source cannot be a newer stable update.
     # This is safe even in shallow repositories; missing history falls through
     # to the complete checkout verification.
@@ -178,7 +178,8 @@ def prepare_checkout(base, root, current, expected):
         raise UpdateError('当前稳定版本早于本机源码，已停止更新以避免降级并保留本机修改。')
     try:
         return source_checkout.prepare(base / 'versions', root, current, expected,
-                                       official=OFFICIAL, executable='/usr/bin/git')
+                                       official=OFFICIAL, executable='/usr/bin/git',
+                                       progress=lambda message: status(message, log=log))
     except source_checkout.CheckoutError as exc:
         raise UpdateError(str(exc)) from exc
 
@@ -198,6 +199,13 @@ def build_candidate(candidate, candidate_app, base, log, current_root):
                STELLA_SOURCE_PIP_CACHE=str(base / 'pip-cache'))
     for key in ('PYTHONHOME', 'PYTHONPATH', '__PYVENV_LAUNCHER__', 'VIRTUAL_ENV'):
         env.pop(key, None)
+    # This updater already runs in the existing installation's venv. Pass its
+    # base interpreter to the candidate, including older install scripts that
+    # only search PATH. Do not point the new venv at the old venv, which may
+    # be removed after the update.
+    base_python = getattr(sys, '_base_executable', None)
+    if not env.get('STELLA_PYTHON') and base_python:
+        env['STELLA_PYTHON'] = base_python
     env.pop('STELLA_SOURCE_PIP_LOCK', None)
     lock = base / 'pip-locks' / (uuid.uuid4().hex + '.txt')
     try:
@@ -209,7 +217,12 @@ def build_candidate(candidate, candidate_app, base, log, current_root):
     if not script.is_file():
         raise UpdateError('候选源码缺少安装脚本。')
     for action, timeout in (('check', 120), ('install', 3600), ('diagnose', 120), ('client', 1800)):
-        run_step(['/bin/bash', str(script), action], env, log, timeout)
+        try:
+            run_step(['/bin/bash', str(script), action], env, log, timeout)
+        except UpdateError as exc:
+            if action == 'install':
+                raise UpdateError('依赖准备未完成，请检查本地日志中的网络连接或依赖冲突。旧版本未更改。') from exc
+            raise
     if not (candidate_app / 'Contents/MacOS/Stella').is_file():
         raise UpdateError('候选客户端未生成。')
 
@@ -419,7 +432,7 @@ def main():
             if checked != current:
                 raise UpdateError('原源码版本已改变，未继续更新。')
             status('正在获取稳定源码并核对版本…', step=2, log=log)
-            candidate = prepare_checkout(base, root, current, args.revision)
+            candidate = prepare_checkout(base, root, current, args.revision, log=log)
             candidate_app = app.parent / ('.Stella-update-' + uuid.uuid4().hex + '.app')
             status('正在准备依赖并编译新版本…', step=3, log=log)
             build_candidate(candidate, candidate_app, base, log, root)

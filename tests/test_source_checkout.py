@@ -4,6 +4,7 @@ import itertools
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -66,6 +67,54 @@ class SourceCheckoutTests(unittest.TestCase):
             self.assertEqual(counter.read_text(), '3')
             self.assertEqual(sum('将重试' in message for message in messages), 2)
             self.assertIn('源码获取完成', messages[-1])
+
+    def test_macos_fetch_retries_http2_failure_with_per_command_http1(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            counter, script = base / 'counter', base / 'fake_git.py'
+            script.write_text("import os, pathlib, sys\np=pathlib.Path(os.environ['TEST_STELLA_FETCH_COUNTER'])\n"
+                              "n=int(p.read_text())+1 if p.exists() else 1\np.write_text(str(n))\n"
+                              "sys.stderr.write('curl 92 HTTP/2 stream error\\n' if n == 1 else 'done\\n')\n"
+                              "sys.exit(1 if n == 1 else 0)\n")
+            popen = subprocess.Popen
+            commands = []
+            def fake_popen(command, **kwargs):
+                commands.append(command)
+                kwargs['env']['TEST_STELLA_FETCH_COUNTER'] = str(counter)
+                return popen([sys.executable, str(script)], **kwargs)
+            messages = []
+            with patch('scripts.source_checkout.subprocess.Popen', side_effect=fake_popen), \
+                 patch('scripts.source_checkout.time.sleep'):
+                source_checkout.network_fetch('fetch', 'https://example.invalid/repo', executable='git',
+                                              progress=messages.append, http1_fallback=True)
+            self.assertEqual(len(commands), 2)
+            self.assertNotIn('http.version=HTTP/1.1', commands[0])
+            self.assertIn('http.version=HTTP/1.1', commands[1])
+            self.assertTrue(any('将重试' in message for message in messages))
+
+    @unittest.skipIf(os.name == 'nt', 'requires POSIX process groups')
+    def test_timed_out_fetch_stops_its_child_process(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            marker, script = base / 'child-state', base / 'fake_git.py'
+            child = ("import pathlib,signal,sys,time\n"
+                     "p=pathlib.Path(sys.argv[1])\n"
+                     "def stop(*args):\n p.write_text('stopped'); sys.exit(0)\n"
+                     "signal.signal(signal.SIGTERM, stop)\np.write_text('started')\n"
+                     "time.sleep(60)\n")
+            script.write_text("import subprocess,sys,time\n"
+                              "subprocess.Popen([sys.executable,'-c'," + repr(child) + ",sys.argv[1]])\n"
+                              "time.sleep(60)\n")
+            popen = subprocess.Popen
+            def fake_popen(_command, **kwargs):
+                return popen([sys.executable, str(script), str(marker)], **kwargs)
+            with patch('scripts.source_checkout.subprocess.Popen', side_effect=fake_popen):
+                with self.assertRaisesRegex(source_checkout.CheckoutError, '达到等待上限'):
+                    source_checkout.network_fetch('fetch', executable='git', timeout=2, attempts=1)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and (not marker.exists() or marker.read_text() != 'stopped'):
+                time.sleep(.05)
+            self.assertEqual(marker.read_text(), 'stopped')
 
     def test_slow_fetch_reports_real_git_progress_before_completion(self):
         with tempfile.TemporaryDirectory() as directory:

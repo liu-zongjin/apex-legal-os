@@ -68,7 +68,10 @@ class UpdateFixture(unittest.TestCase):
     def test_reuses_private_git_objects_and_only_updates_to_a_descendant(self):
         base = update.managed_directory(self.runtime)
         with patch.object(update, 'OFFICIAL', self.remote.as_uri()):
-            candidate = update.prepare_checkout(base, self.current, self.first, self.second)
+            progress = io.StringIO()
+            with redirect_stdout(progress):
+                candidate = update.prepare_checkout(base, self.current, self.first, self.second)
+            self.assertIn('STATUS 获取官方源码', progress.getvalue())
             self.assertEqual((candidate / 'code.txt').read_text(), 'second\n')
             self.assertEqual(git('-C', str(candidate), 'rev-parse', 'HEAD'), self.second)
             self.assertEqual((self.current / 'code.txt').read_text(), 'first\n')
@@ -123,11 +126,50 @@ class UpdateFixture(unittest.TestCase):
                 executable.parent.mkdir(parents=True)
                 executable.touch()
 
-        with patch.object(update.source_constraints, 'create', return_value=True), \
+        with patch.dict(os.environ, {'STELLA_PYTHON': '', 'PATH': '/usr/bin:/bin'}), \
+             patch.object(update.sys, '_base_executable', '/existing/base/python3.12'), \
+             patch.object(update.source_constraints, 'create', return_value=True), \
              patch.object(update, 'run_step', side_effect=run_step):
             update.build_candidate(candidate, app, base, io.StringIO(), self.current)
         self.assertEqual([command[-1] for command, _ in commands], ['check', 'install', 'diagnose', 'client'])
         self.assertTrue(all(env['STELLA_SOURCE_PIP_LOCK'].startswith(str(base / 'pip-locks')) for _, env in commands))
+        self.assertTrue(all(env['STELLA_PYTHON'] == '/existing/base/python3.12' for _, env in commands))
+
+    def test_candidate_build_respects_an_explicit_python(self):
+        base = update.managed_directory(self.runtime)
+        candidate = self.base / 'prepared'
+        script = candidate / 'scripts/macos/source-install.sh'
+        script.parent.mkdir(parents=True)
+        script.touch()
+        app = self.base / 'Candidate.app'
+        interpreters = []
+
+        def run_step(command, env, log, timeout):
+            interpreters.append(env['STELLA_PYTHON'])
+            if command[-1] == 'client':
+                executable = app / 'Contents/MacOS/Stella'
+                executable.parent.mkdir(parents=True)
+                executable.touch()
+
+        with patch.dict(os.environ, {'STELLA_PYTHON': '/custom/python3.12'}), \
+             patch.object(update.source_constraints, 'create', return_value=False), \
+             patch.object(update, 'run_step', side_effect=run_step):
+            update.build_candidate(candidate, app, base, io.StringIO(), self.current)
+        self.assertEqual(interpreters, ['/custom/python3.12'] * 4)
+
+    def test_dependency_install_failure_identifies_the_failing_stage(self):
+        base = update.managed_directory(self.runtime)
+        candidate = self.base / 'prepared'
+        script = candidate / 'scripts/macos/source-install.sh'
+        script.parent.mkdir(parents=True)
+        script.touch()
+        def run_step(command, env, log, timeout):
+            if command[-1] == 'install':
+                raise update.UpdateError('准备新版本失败，请查看本地日志。')
+        with patch.object(update.source_constraints, 'create', return_value=False), \
+             patch.object(update, 'run_step', side_effect=run_step):
+            with self.assertRaisesRegex(update.UpdateError, '依赖准备.*网络连接或依赖冲突'):
+                update.build_candidate(candidate, self.base / 'Candidate.app', base, io.StringIO(), self.current)
 
     def test_profile_backup_preserves_chromium_links_without_following_them(self):
         profile = self.runtime / update.CHROMIUM_PROFILE

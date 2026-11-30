@@ -24,6 +24,13 @@ transaction artifacts; modified, referenced or unknown sources remain. Windows
 manual updates can explicitly select main while in-app updates remain stable-only.
 Browser mode exposes a loopback-only, same-origin, per-session-token bridge and a
 separate update window. Database rollback after migration is explicit.
+On macOS the updater passes the existing virtual environment's base Python to
+the candidate, even when Finder supplies a minimal PATH; initial source checks
+also validate Python 3.12 in common user and system installation locations.
+Mac Git fetches report progress and bounded retries, using a per-command
+HTTP/1.1 fallback without changing the user's proxy or Git configuration.
+Interrupted dependency downloads receive bounded retries and reuse the pip
+cache; dependency conflicts still fail immediately without changing old data.
 
 Windows manual and browser source updates expose a separate flushed download
 progress log, bounded network retries and a configurable deadline. A locked
