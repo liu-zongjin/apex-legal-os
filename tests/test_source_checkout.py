@@ -36,8 +36,7 @@ class SourceCheckoutTests(unittest.TestCase):
             self.assertTrue((candidate / '.git').is_dir())
             self.assertEqual(git('-C', candidate, 'rev-parse', 'HEAD'), second)
             # The candidate remains usable even after its cache is removed.
-            import shutil
-            shutil.rmtree(versions / 'source-cache.git')
+            source_checkout.remove_tree(versions / 'source-cache.git')
             self.assertEqual(git('-C', candidate, 'rev-parse', 'HEAD'), second)
 
     def test_git_error_includes_command_exit_code_and_stderr(self):

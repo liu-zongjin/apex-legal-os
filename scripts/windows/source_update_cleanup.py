@@ -1,11 +1,11 @@
 """Verify a restarted Windows source update before reclaiming its own artifacts."""
 import argparse
+from contextlib import closing
 import itertools
 import json
 import os
 from pathlib import Path
 import re
-import shutil
 import sqlite3
 import stat
 import subprocess
@@ -16,7 +16,8 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from scripts.macos.source_cleanup import critical_files, database_summary
+from scripts.macos.source_cleanup import critical_files
+from scripts.source_checkout import remove_tree
 from scripts.windows.source_storage import NAME, clean_source, inventory, ordinary
 
 BACKUP = re.compile(r'\d{8}-\d{6}-[0-9a-f]{32}\Z')
@@ -25,6 +26,22 @@ SHORTCUT = re.compile(r'(?:shortcut-before-update-|stop-shortcut-before-update-)
 SWAP = re.compile(r'\.Stella-(?:stop-)?swap-[0-9a-f]{32}\.lnk\Z')
 KEY_TABLES = {'case_manager_cases', 'case_manager_parties', 'case_manager_case_numbers',
               'case_manager_files', 'app_preferences'}
+COUNT_TABLES = ('case_manager_cases', 'case_manager_parties', 'case_manager_case_numbers')
+
+
+def database_summary(path):
+    if not path.is_file() or not ordinary(path):
+        raise ValueError('数据库不存在或不是普通文件')
+    # sqlite3 connection context managers commit/rollback but do not close the
+    # handle. Windows cannot remove a verified backup while that handle is open.
+    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=10)) as db:
+        db.execute('BEGIN')
+        if db.execute('PRAGMA quick_check').fetchall() != [('ok',)]:
+            raise ValueError('数据库完整性检查失败')
+        existing = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not set(COUNT_TABLES).issubset(existing):
+            raise ValueError('关键数据表缺失')
+        return {name: db.execute('SELECT count(*) FROM "' + name + '"').fetchone()[0] for name in COUNT_TABLES}
 
 
 def validate_files(root):
@@ -50,8 +67,8 @@ def validate_files(root):
 
 
 def compare_rows(before, after):
-    with sqlite3.connect(before.resolve().as_uri() + '?mode=ro', uri=True) as old, \
-         sqlite3.connect(after.resolve().as_uri() + '?mode=ro', uri=True) as new:
+    with closing(sqlite3.connect(before.resolve().as_uri() + '?mode=ro', uri=True)) as old, \
+         closing(sqlite3.connect(after.resolve().as_uri() + '?mode=ro', uri=True)) as new:
         old.execute('BEGIN')
         new.execute('BEGIN')
         tables = {row[0] for row in old.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -178,7 +195,7 @@ def remove_source(root, cache):
             raise ValueError('旧 worktree 不属于此缓存')
         subprocess.run(['git', '--git-dir', str(cache), 'worktree', 'remove', '--force', str(root)], check=True, timeout=300)
     elif (root / '.git').is_dir() and ordinary(root / '.git'):
-        shutil.rmtree(root)
+        remove_tree(root)
     else:
         raise ValueError('旧 Git 仓库身份不明')
 
@@ -209,6 +226,15 @@ def remove_history(path):
         Path(str(path) + suffix).unlink(missing_ok=True)
 
 
+def validate_active_shortcuts(candidate, desktop):
+    script = ROOT / 'scripts/windows/source_browser_shortcut.py'
+    for name, options in (('Stella Source (Browser).lnk', []), ('退出 Stella.lnk', ['--stop'])):
+        result = subprocess.run([sys.executable, str(script), 'verify', str(desktop / name),
+                                 '--root', str(candidate), *options], capture_output=True, text=True, timeout=30)
+        if result.returncode:
+            raise ValueError('新版快捷方式校验失败：' + name + ' ' + result.stderr[-2000:])
+
+
 def cleanup(transaction, restarted=False):
     raw_paths = [Path(transaction[key]) for key in ('runtime', 'versions', 'candidate', 'root', 'backup')]
     if any(not ordinary(path) for path in raw_paths + [raw_paths[4].parent, raw_paths[4].parent.parent]):
@@ -222,6 +248,10 @@ def cleanup(transaction, restarted=False):
             or backup.name != 'profile' or backup.parent.parent != local / 'StellaSourceBackups'
             or not BACKUP.fullmatch(backup.parent.name)):
         raise ValueError('更新记录中的路径不符合受管范围')
+    actual = subprocess.check_output(['git', '-C', str(candidate), 'rev-parse', '--verify', 'HEAD'], text=True, timeout=30).strip()
+    if actual != transaction['expected'] or not clean_source(candidate):
+        raise ValueError('新版源码版本或内容已变化')
+    validate_active_shortcuts(candidate, desktop)
     checks = confirm(runtime, backup, transaction['expected'], restarted)
     logs = local / 'StellaSourceUpdateLogs'
     if not logs.is_dir() or not ordinary(logs):
@@ -278,9 +308,9 @@ def cleanup(transaction, restarted=False):
                     database_summary(path)
                     return '' if history_sidecars_safe(path) else '数据库辅助文件仍有数据或身份不明'
                 remove(path, history_reason, lambda path=path: remove_history(path))
-        remove(cache, lambda: '' if cache_unreferenced(cache) else '缓存仍被源码 worktree 引用或身份不明', lambda: shutil.rmtree(cache))
+        remove(cache, lambda: '' if cache_unreferenced(cache) else '缓存仍被源码 worktree 引用或身份不明', lambda: remove_tree(cache))
         # Delete the verified full backup last, only after the audit exists.
-        remove(backup.parent, lambda: '', lambda: shutil.rmtree(backup.parent))
+        remove(backup.parent, lambda: '', lambda: remove_tree(backup.parent))
         log('complete', reason='已删除的副本不能再用于回退；未能确认归属的文件已保留')
     return {'audit': str(audit_path), 'removed': removed, 'retained': retained}
 
@@ -294,7 +324,7 @@ def main():
         transaction = json.loads(args.transaction.read_text(encoding='utf-8-sig'))
         result = cleanup(transaction, restarted=args.confirmed_restart)
         print('清理记录：' + result['audit'])
-        print('上一把源码和备份一起删干净。已删除的副本不能再用于回退；未能确认归属或仍被引用的项目已保留。')
+        print('清理规则：上一把源码和备份一起删干净。已删除的副本不能再用于回退；未能确认归属或仍被引用的项目已保留。')
         return 0
     except Exception as exc:
         print('真实资料验收或清理未完成；未清理的项目已保留，请查看记录：' + str(exc), file=sys.stderr)

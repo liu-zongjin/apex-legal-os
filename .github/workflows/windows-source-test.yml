@@ -136,6 +136,26 @@ jobs:
           if ((Get-Content -LiteralPath $marker) -ne 'preserve') { throw 'Restart did not preserve the runtime' }
           if (-not (Get-ChildItem $runtime/data/history_backups -Filter 'before-source-start-*.db')) { throw 'Database backup missing' }
           if (Test-Path $env:PLAYWRIGHT_BROWSERS_PATH) { throw 'Starting Stella downloaded Chromium' }
+          $env:STELLA_FIXTURE_RUNTIME = $runtime
+          $fixtureScript = @'
+          import os, sqlite3
+          from pathlib import Path
+          runtime = Path(os.environ['STELLA_FIXTURE_RUNTIME'])
+          db = sqlite3.connect(runtime / 'legal_kb.db')
+          try:
+              stamp = '2026-01-01T00:00:00'
+              case = db.execute('INSERT INTO case_manager_cases (title,created_at,updated_at) VALUES (?,?,?)', ('CI anonymous case', stamp, stamp)).lastrowid
+              db.execute('INSERT INTO case_manager_parties (case_id,name,created_at,updated_at) VALUES (?,?,?,?)', (case,'CI anonymous party',stamp,stamp))
+              db.execute('INSERT INTO case_manager_case_numbers (case_id,case_no,created_at,updated_at) VALUES (?,?,?,?)', (case,'CI-001',stamp,stamp))
+              db.execute('INSERT OR REPLACE INTO app_preferences (preference_key,value_json,updated_at) VALUES (?,?,?)', ('ci.update.fixture','{"fixture":true}',stamp))
+              db.commit()
+          finally:
+              db.close()
+          (runtime / 'uploads').mkdir(exist_ok=True)
+          (runtime / 'uploads' / 'ci-update-fixture.txt').write_text('anonymous attachment', encoding='utf-8')
+          '@
+          $fixtureScript | .venv/Scripts/python.exe -
+          if ($LASTEXITCODE -ne 0) { throw 'Could not prepare anonymous update fixtures' }
 
           $bare = Join-Path $env:RUNNER_TEMP 'stella-browser-update.git'
           git clone --bare . $bare
@@ -214,6 +234,9 @@ jobs:
           }
           if (Get-ChildItem $runtime -Filter 'shortcut-before-update-*.lnk') { throw 'Verified shortcut backup was not cleaned' }
           if (Get-ChildItem (Join-Path $env:LOCALAPPDATA 'StellaSourceBackups') -Recurse -Filter 'backup-complete') { throw 'Verified profile backup was not cleaned' }
+          $cases = Invoke-RestMethod 'http://127.0.0.1:18865/api/case-manager/cases' -TimeoutSec 10
+          if (-not ($cases.items | Where-Object { $_.title -eq 'CI anonymous case' })) { throw 'Real-profile case was not readable after restart' }
+          if ((Get-Content -LiteralPath (Join-Path $runtime 'uploads/ci-update-fixture.txt') -Raw) -ne 'anonymous attachment') { throw 'Fixture attachment changed during update' }
           if (-not (Test-Path -LiteralPath (Join-Path $after '.git') -PathType Container)) { throw 'New checkout still depends on the Git cache' }
           if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'StellaSourceVersions/source-cache.git')) { throw 'Unreferenced cache was not cleaned' }
           $stopLink = Join-Path $desktop (([string][char]0x9000) + ([char]0x51FA) + ' Stella.lnk')

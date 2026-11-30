@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import uuid
@@ -25,6 +26,16 @@ def is_link(path):
     except FileNotFoundError:
         return False
     return path.is_symlink() or bool(getattr(info, 'st_file_attributes', 0) & 0x400)
+
+
+def remove_tree(path):
+    """Remove a verified tree, including Git's read-only objects on Windows."""
+    def retry(function, name, error):
+        if not isinstance(error[1], PermissionError) or is_link(Path(name)):
+            raise error[1]
+        os.chmod(name, stat.S_IREAD | stat.S_IWRITE)
+        function(name)
+    shutil.rmtree(path, onerror=retry)
 
 
 def git(*arguments, timeout=60, allow_failure=False, executable=None):
@@ -114,7 +125,10 @@ def _prepare(versions, root, current, expected, *, official=OFFICIAL, executable
             run('-C', str(candidate), 'remote', 'add', 'origin', official)
         except Exception:
             if candidate.is_dir() and not is_link(candidate):
-                shutil.rmtree(candidate, ignore_errors=True)
+                try:
+                    remove_tree(candidate)
+                except OSError as exc:
+                    print('未能清理本次候选目录：' + str(candidate) + '；' + str(exc), file=sys.stderr)
             raise
     else:
         run('--git-dir', str(cache), 'worktree', 'add', '--detach', str(candidate), expected, timeout=600)
@@ -135,7 +149,7 @@ def prepare(versions, root, current, expected, *, official=OFFICIAL, executable=
         # contain the Git metadata of other installed worktrees.
         if independent and not cache_existed and not is_link(cache) and (cache / '.stella-managed').is_file():
             try:
-                shutil.rmtree(cache)
+                remove_tree(cache)
                 print('已清理本次失败时新建的源码缓存：' + str(cache), file=sys.stderr)
             except OSError as exc:
                 print('未能清理本次新建的源码缓存：' + str(cache) + '；' + str(exc), file=sys.stderr)

@@ -65,6 +65,13 @@ try {
     $reader = Join-Path $PSScriptRoot 'source_browser_shortcut.py'
     $shortcutInfo = (& $oldPython $reader read $shortcut | ConvertFrom-Json)
     if ($LASTEXITCODE -ne 0 -or -not $shortcutInfo.root) { throw '新版入口无法核对；旧入口和资料备份已保留。' }
+    $transactionInfo = Get-Content -LiteralPath $transaction -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not $transactionInfo.candidate -or $shortcutInfo.root -ne $transactionInfo.candidate) { throw '新版入口与本次候选源码不一致；旧入口和备份已保留。' }
+    & $oldPython $reader verify $shortcut --root $transactionInfo.candidate
+    if ($LASTEXITCODE -ne 0) { throw '新版浏览器入口校验失败；旧入口和备份已保留。' }
+    $stopShortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) '退出 Stella.lnk'
+    & $oldPython $reader verify $stopShortcut --root $transactionInfo.candidate --stop
+    if ($LASTEXITCODE -ne 0) { throw '新版退出入口校验失败；旧入口和备份已保留。' }
     $newPython = Join-Path $shortcutInfo.root '.venv\Scripts\python.exe'
     $newPythonw = Join-Path $shortcutInfo.root '.venv\Scripts\pythonw.exe'
     $newServer = Join-Path $shortcutInfo.root 'scripts\windows\source_server.py'

@@ -1,4 +1,5 @@
 import io
+from contextlib import closing
 import os
 from pathlib import Path
 import shutil
@@ -42,13 +43,17 @@ class WindowsUpdateCleanupTests(unittest.TestCase):
         (self.old / '.venv').mkdir()
         (self.old / '.venv' / '.stella-source-managed').write_text('managed', encoding='utf-8')
         self.git(self.candidate, 'init')
+        (self.candidate / '.gitignore').write_text('.venv/\n', encoding='utf-8')
+        self.git(self.candidate, 'add', '.gitignore')
+        self.git(self.candidate, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'fixture')
         record(self.versions, self.runtime, self.old.name)
-        self.expected = 'd' * 40
+        self.expected = subprocess.check_output(['git', '-C', str(self.candidate), 'rev-parse', 'HEAD'], text=True).strip()
         (self.runtime / 'source-ready-revision').write_text(self.expected, encoding='ascii')
-        with sqlite3.connect(self.runtime / 'legal_kb.db') as db:
+        with closing(sqlite3.connect(self.runtime / 'legal_kb.db')) as db:
             for table in ('case_manager_cases', 'case_manager_parties', 'case_manager_case_numbers', 'app_preferences'):
                 db.execute('CREATE TABLE "' + table + '" (id INTEGER, value TEXT)')
                 db.execute('INSERT INTO "' + table + '" VALUES (1, ?)', ('anonymous',))
+            db.commit()
         (self.runtime / 'uploads').mkdir()
         (self.runtime / 'uploads' / 'attachment.txt').write_text('fixture', encoding='utf-8')
         shutil.copy2(self.runtime / 'legal_kb.db', self.backup / 'legal_kb.db')
@@ -70,6 +75,9 @@ class WindowsUpdateCleanupTests(unittest.TestCase):
         self.references = patch.object(cleanup, 'shortcut_references', return_value='')
         self.references.start()
         self.addCleanup(self.references.stop)
+        self.shortcuts = patch.object(cleanup, 'validate_active_shortcuts')
+        self.shortcuts.start()
+        self.addCleanup(self.shortcuts.stop)
 
     @staticmethod
     def git(path, *args):
@@ -91,11 +99,13 @@ class WindowsUpdateCleanupTests(unittest.TestCase):
         for failure in ('restart', 'settings', 'attachment'):
             with self.subTest(failure=failure):
                 if failure == 'settings':
-                    with sqlite3.connect(self.runtime / 'legal_kb.db') as db:
+                    with closing(sqlite3.connect(self.runtime / 'legal_kb.db')) as db:
                         db.execute("UPDATE app_preferences SET value='different'")
+                        db.commit()
                 if failure == 'attachment':
-                    with sqlite3.connect(self.runtime / 'legal_kb.db') as db:
+                    with closing(sqlite3.connect(self.runtime / 'legal_kb.db')) as db:
                         db.execute("UPDATE app_preferences SET value='anonymous'")
+                        db.commit()
                     (self.runtime / 'uploads/attachment.txt').write_text('different', encoding='utf-8')
                 with self.assertRaises(ValueError):
                     cleanup.cleanup(self.transaction, restarted=failure != 'restart')
@@ -109,6 +119,14 @@ class WindowsUpdateCleanupTests(unittest.TestCase):
         report = cleanup.cleanup(self.transaction, restarted=True)
         self.assertTrue((self.old / 'personal.txt').is_file())
         self.assertIn(str(self.old), report['retained'])
+
+    def test_changed_candidate_prevents_any_cleanup(self):
+        (self.candidate / 'new-untracked.txt').write_text('changed', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, '新版源码'):
+            cleanup.cleanup(self.transaction, restarted=True)
+        self.assertTrue(self.old.exists())
+        self.assertTrue(self.backup.exists())
+        self.assertTrue(self.shortcut.exists())
 
 
 if __name__ == '__main__':
