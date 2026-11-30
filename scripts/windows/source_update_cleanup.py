@@ -167,12 +167,29 @@ def safe_old_source(root, candidate, versions, runtime, desktop, excluded):
         return '不是本流程可确认归属的旧源码目录'
     if not clean_source(root):
         return '源码有修改或无法核对'
+    references = subprocess.check_output(['git', '-C', str(root), 'for-each-ref', '--format=%(refname)'],
+                                         text=True, timeout=30).splitlines()
+    allowed = {'refs/remotes/stella/stable', 'refs/remotes/stella/main'} if (root / '.git').is_file() else set()
+    if any(ref not in allowed for ref in references):
+        return '旧源码包含额外 Git 分支、标签或暂存记录'
+    current = subprocess.check_output(['git', '-C', str(root), 'rev-parse', '--verify', 'HEAD'], text=True, timeout=30).strip()
+    reflog = subprocess.check_output(['git', '-C', str(root), 'reflog', 'show', '--format=%H', 'HEAD'],
+                                     text=True, timeout=30).splitlines()
+    if any(revision != current for revision in reflog):
+        return '旧源码包含其他本地版本历史'
     status = subprocess.run(['git', '-C', str(root), 'status', '--porcelain', '--ignored', '--untracked-files=normal'],
                             capture_output=True, text=True, timeout=60, check=True).stdout.splitlines()
     for line in status:
         item = line[3:].rstrip('/')
         if not line.startswith('!! ') or not (item == '.venv' or item == '__pycache__' or item.endswith('/__pycache__')):
             return '源码中有未确认的文件：' + line
+        if item != '.venv':
+            cache_dir = root / item
+            if not cache_dir.is_dir() or not ordinary(cache_dir):
+                return '源码缓存目录身份不明：' + item
+            for cached in cache_dir.iterdir():
+                if not cached.is_file() or not ordinary(cached) or cached.suffix not in ('.pyc', '.pyo'):
+                    return '源码缓存中有未确认的文件：' + str(cached)
     manifest = runtime / 'source-environment-inventories' / (root.name + '.json')
     if not manifest.is_file() or not ordinary(manifest):
         return '没有可核对的旧环境记录'
@@ -291,6 +308,9 @@ def cleanup(transaction, restarted=False):
         excluded = {Path(value) for value in transaction.get('shortcut_backups', [])
                     if Path(value).parent == desktop and SWAP.fullmatch(Path(value).name)}
         remove(root, lambda: safe_old_source(root, candidate, versions, runtime, desktop, excluded), lambda: remove_source(root, cache))
+        if str(root) in removed:
+            manifest = runtime / 'source-environment-inventories' / (root.name + '.json')
+            remove(manifest, lambda: '', manifest.unlink)
         for value in transaction.get('shortcut_backups', []):
             path = Path(value)
             valid = ((path.parent == runtime and SHORTCUT.fullmatch(path.name)) or

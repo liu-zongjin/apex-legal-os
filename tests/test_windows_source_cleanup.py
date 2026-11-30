@@ -37,9 +37,12 @@ class WindowsUpdateCleanupTests(unittest.TestCase):
         for path in (self.runtime, self.old, self.candidate, self.desktop, self.logs, self.backup):
             path.mkdir(parents=True)
         self.git(self.old, 'init')
-        (self.old / '.gitignore').write_text('.venv/\n', encoding='utf-8')
+        (self.old / '.gitignore').write_text('.venv/\n__pycache__/\n', encoding='utf-8')
         self.git(self.old, 'add', '.gitignore')
         self.git(self.old, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'fixture')
+        branch = subprocess.check_output(['git', '-C', str(self.old), 'symbolic-ref', 'HEAD'], text=True).strip()
+        self.git(self.old, 'checkout', '--detach')
+        self.git(self.old, 'update-ref', '-d', branch)
         (self.old / '.venv').mkdir()
         (self.old / '.venv' / '.stella-source-managed').write_text('managed', encoding='utf-8')
         self.git(self.candidate, 'init')
@@ -88,6 +91,7 @@ class WindowsUpdateCleanupTests(unittest.TestCase):
         self.assertFalse(self.old.exists())
         self.assertFalse(self.backup.parent.exists())
         self.assertFalse(self.shortcut.exists())
+        self.assertFalse((self.runtime / 'source-environment-inventories' / (self.old.name + '.json')).exists())
         self.assertTrue(self.candidate.exists())
         self.assertEqual((self.runtime / 'uploads/attachment.txt').read_text(), 'fixture')
         audit = Path(report['audit']).read_text(encoding='utf-8')
@@ -127,6 +131,20 @@ class WindowsUpdateCleanupTests(unittest.TestCase):
         self.assertTrue(self.old.exists())
         self.assertTrue(self.backup.exists())
         self.assertTrue(self.shortcut.exists())
+
+    def test_old_source_with_extra_git_ref_is_retained(self):
+        self.git(self.old, 'branch', 'private-work')
+        report = cleanup.cleanup(self.transaction, restarted=True)
+        self.assertTrue(self.old.exists())
+        self.assertIn(str(self.old), report['retained'])
+
+    def test_ignored_personal_file_in_cache_is_retained(self):
+        folder = self.old / '__pycache__'
+        folder.mkdir()
+        (folder / 'personal.txt').write_text('keep', encoding='utf-8')
+        report = cleanup.cleanup(self.transaction, restarted=True)
+        self.assertTrue((folder / 'personal.txt').exists())
+        self.assertIn(str(self.old), report['retained'])
 
 
 if __name__ == '__main__':
