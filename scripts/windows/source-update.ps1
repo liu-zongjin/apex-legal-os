@@ -3,18 +3,22 @@
     [Parameter(Mandatory=$true)][string]$ExpectedRevision,
     [switch]$BrowserMode,
     [ValidateSet('stable', 'main')][string]$Channel = 'stable',
-    [string]$TransactionPath
+    [string]$TransactionPath,
+    [switch]$AdoptPrevious
 )
 $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
+if ($AdoptPrevious -and -not $BrowserMode) { throw '接管旧源码仅支持手工浏览器模式更新。' }
 if ($BrowserMode -and -not $TransactionPath) {
     # A direct manual invocation must run the same restart, real-profile
     # verification and cleanup transaction as the in-app update window.
     $wrapper = Join-Path $PSScriptRoot 'source-update-browser.ps1'
     if (-not (Test-Path -LiteralPath $wrapper -PathType Leaf)) { throw '缺少完整更新流程，未切换旧入口。' }
+    $manualOptions = @()
+    if ($AdoptPrevious) { $manualOptions += '-AdoptPrevious' }
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wrapper -CurrentRoot $CurrentRoot `
-        -ExpectedRevision $ExpectedRevision -Channel $Channel -Manual
+        -ExpectedRevision $ExpectedRevision -Channel $Channel -Manual @manualOptions
     exit $LASTEXITCODE
 }
 . (Join-Path $PSScriptRoot 'source-atomic-replace.ps1')
@@ -156,7 +160,9 @@ try {
     if ($TransactionPath -and $BrowserMode) {
         $transaction = @{
             runtime = $runtime; versions = $versions; desktop = $desktop; root = $root; candidate = $folder
-            expected = $ExpectedRevision; channel = $Channel; backup = $profileBackup
+            expected = $ExpectedRevision; previous_revision = $currentRevision; channel = $Channel; backup = $profileBackup
+            bootstrap = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+            adopt_previous = [bool]$AdoptPrevious
             shortcut_backups = @(@($backup, $previousStop, $swapBackup, $stopSwapBackup) | Where-Object { $_ })
         }
         try { $transaction | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $TransactionPath -Encoding UTF8 }

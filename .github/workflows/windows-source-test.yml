@@ -1,7 +1,7 @@
 name: Windows source deployment test
 on:
   push:
-    branches: [main, 'feature/source-*', 'fix/windows-source-*']
+    branches: [main, 'feature/source-*', 'fix/windows-source-*', 'fix/windows-update-*']
     paths:
       - scripts/windows/**
       - scripts/source_checkout.py
@@ -240,6 +240,8 @@ jobs:
             Get-ChildItem (Join-Path $env:LOCALAPPDATA 'StellaSourceUpdateLogs') -Filter '*.log' -ErrorAction SilentlyContinue | Get-Content -Encoding UTF8
             throw 'Real-profile restart or cleanup validation did not complete'
           }
+          $progressFiles = @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'StellaSourceUpdateLogs') -Filter 'update-progress-*.log' -ErrorAction SilentlyContinue)
+          if (-not $progressFiles -or $progressFiles[0].Length -eq 0) { throw 'Download progress log is missing or empty' }
           if (Get-ChildItem $runtime -Filter 'shortcut-before-update-*.lnk') { throw 'Verified shortcut backup was not cleaned' }
           if (Test-Path -LiteralPath $historicalSwap) { throw 'Verified historical swap was not cleaned' }
           if (Get-ChildItem (Join-Path $env:LOCALAPPDATA 'StellaSourceBackups') -Recurse -Filter 'backup-complete') { throw 'Verified profile backup was not cleaned' }

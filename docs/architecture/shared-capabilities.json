@@ -20,6 +20,7 @@
         "scripts/windows/source_update_cleanup.py",
         "scripts/windows/source-update-inspect.py",
         "scripts/windows/source-update.ps1",
+        "scripts/windows/source-process.ps1",
         "scripts/windows/source-atomic-replace.ps1",
         "scripts/windows/source-update-browser.ps1",
         "scripts/windows/source_server.py",
@@ -47,6 +48,7 @@
         "tests/test_macos_source_cleanup.py",
         "tests/test_source_constraints.py",
         "scripts/windows/test_source_atomic_replace.ps1",
+        "scripts/windows/test_source_process.ps1",
         "scripts/windows/test_source_update_manual_dispatch.ps1",
         "tests/test_macos_source_update.py",
         "tests/test_windows_browser_source_update.py",
@@ -59,7 +61,7 @@
         ".github/workflows/macos-source-test.yml",
         ".github/workflows/windows-source-test.yml"
       ],
-      "compatibility": "In-app updates use only the promoted stable source ref, while Windows manual updates can explicitly select the official main ref. Checks are foreground and limited to one attempt per 24 hours except explicit manual checks. Both validate an exact descendant; Windows candidates have independent Git metadata so unreferenced caches can be removed. Git failures identify the command, exit code and stderr with URL credentials redacted. The macOS helper reports progress and verifies disposable-profile startup. Exact installed dependency versions are retained; incompatible requirements, source modifications, ambiguous identity, active browser profiles, backup failure and version divergence fail closed. Full profile backups precede switching. Windows starts the new service privately, stops and restarts it, validates the real profile including key rows, settings and attachment hashes, and audits cleanup of identifiable transaction artifacts; unknown, modified or referenced sources are retained. Browser-mode writes require loopback, fixed host, same origin and a per-session token. Database rollback after migration remains explicit. The canonical development shell retains its source identity and is not replaced by a public binary. Old clients require one AI-assisted or manual transition. Source promotion is separate from binary packaging."
+      "compatibility": "In-app updates use only the promoted stable source ref, while Windows manual updates can explicitly select the official main ref. Checks are foreground and limited to one attempt per 24 hours except explicit manual checks. Both validate an exact descendant; Windows candidates have independent Git metadata so unreferenced caches can be removed. Git failures identify the command, exit code and stderr with URL credentials redacted. Windows fetches expose flushed progress with bounded retries and a configurable deadline; locked caches are bypassed and only unreferenced caches without active Git processes are reclaimed. Explicit manual adoption and temporary bootstrap cleanup require source identity, unchanged revision, no extra files or references and no active processes. The macOS helper reports progress and verifies disposable-profile startup. Exact installed dependency versions are retained; incompatible requirements, source modifications, ambiguous identity, active browser profiles, backup failure and version divergence fail closed. Full profile backups precede switching. Windows starts the new service privately, stops and restarts it, validates the real profile including key rows, settings and attachment hashes, and audits cleanup of identifiable transaction artifacts; unknown, modified or referenced sources are retained. Browser-mode writes require loopback, fixed host, same origin and a per-session token. Database rollback after migration remains explicit. The canonical development shell retains its source identity and is not replaced by a public binary. Old clients require one AI-assisted or manual transition. Source promotion is separate from binary packaging."
     },
     {
       "id": "tribunal-picker",

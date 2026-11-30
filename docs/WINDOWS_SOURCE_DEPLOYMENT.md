@@ -47,6 +47,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows\source-ins
 
 ### 浏览器模式的源码更新
 
+请先从官方 `stella-stable` 分支获取新版引导源码；不要使用旧安装里的脚本。临时引导目录建议按下面的受管名称创建，完成真实资料验收后可自动检查并清理：
+
+```powershell
+$bootstrap = Join-Path ([IO.Path]::GetTempPath()) ('StellaSourceBootstrap-' + [guid]::NewGuid().ToString('N'))
+git clone --progress --depth 1 --single-branch --branch stella-stable https://github.com/liu-zongjin/apex-legal-os.git $bootstrap
+```
+
+若下载慢，请保持窗口打开；更新器每 30 秒输出耗时和 Git 实际返回的接收进度，自动重试网络中断。默认每次最多等待 3600 秒，可设置进程环境变量 `STELLA_SOURCE_FETCH_TIMEOUT` 为 60–14400 秒。已完成的 Git 对象可复用；不完整的 pack 不保证断点续传。`update-progress-*.log` 和步骤日志位于 `%LOCALAPPDATA%\StellaSourceUpdateLogs`。失败记录包含阶段、命令、退出码和错误尾部。上传或转发日志前请脱敏。
+
 包含更新器的受管源码客户端可通过工作台“检查更新”查看经确认的稳定版本，保存工作后选择“已保存，前往更新”。后台正常退出，独立窗口准备并验证候选源码，备份资料后切换快捷方式，再启动并检查新版。自动检查在启动、重新激活或网络恢复时进行，最多每 24 小时一次；手动检查不受限制。稳定版本以官方仓库 `stella-stable` 为准，缺少稳定分支时不会自动切换。
 
 资料备份位于 `%LOCALAPPDATA%\StellaSourceBackups`，更新及清理记录位于 `%LOCALAPPDATA%\StellaSourceUpdateLogs`。更新时保留当前环境的精确依赖版本；新版要求与之冲突时暂停并请 AI 协助。浏览器仍使用资料、源码存在修改、版本关系无法确认、资料含不明链接、备份或候选验证失败时会停止。Git 错误记录命令、退出码和错误输出；分享日志前请去除私人信息。
@@ -64,6 +73,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<引导源码目录>\script
 ```
 
 将 `main` 改为 `stable` 即选择稳定分支。可用 `git ls-remote --refs https://github.com/liu-zongjin/apex-legal-os.git refs/heads/main` 核对 main 提交；stable 对应 `refs/heads/stella-stable`。带 `-BrowserMode` 直接调用会执行完整的备份、切换、真实资料验收和清理流程。更新后可查看 `%LOCALAPPDATA%\StellaSource\source-ready-channel.json`，仅当其 revision 与就绪版本一致时有效；旧版或手工安装没有该文件时来源未知。
+
+若旧源码是手工克隆，且已确认应删除，可在上述命令后额外指定 `-AdoptPrevious`。该选项仅适用于手工浏览器更新，先验证真实资料，再检查旧目录的官方 Git 来源、未提交和忽略文件、额外引用、受管虚拟环境、正在使用的进程及其他快捷方式；不能确认时保留并记明原因。只有位于系统临时目录、名称符合 `StellaSourceBootstrap-<32位标识>` 且源码、来源与目标版本均可确认的引导源码才会自动清理，其他引导目录需自行核对。执行更新前应让其他终端离开旧源码和引导源码目录，否则会因仍被使用而保留。清理日志逐项记录大小，并输出删除及保留总量。
+
+### 更新中断后的恢复
+
+保留日志和资料，先确认没有其他更新正在运行。若受管源码缓存残留 `shallow.lock`，新版会保留原缓存并使用独立缓存继续；验收通过后，仅在没有 Git 进程和 worktree 引用时检查清理原缓存及可识别的临时缓存。不要仅凭锁文件存在就手工删除，更不要删除运行资料目录。若锁仍被占用、缓存来源不明或下载失败，请保留日志并检查 `failure-*.json`。强制终止进程可能无法写入失败记录，但进度日志会保留最后心跳。
+
+下载包文件名中的提交号本身不能证明包内容与 Git 提交一致，因此不自动用未验证的源码压缩包替代 Git 历史和版本校验。
 
 `-Action quick -NoLaunch` 可修复**已经指向同一源码目录**的入口。如果旧入口指向另一套源码，先核实并停服，再从新源码目录显式运行 `-Action quick -NoLaunch -TakeoverFrom "<实际旧源码目录>"`；只接管与该旧目录完全匹配的 Stella 快捷方式，备份存放在 `%LOCALAPPDATA%\StellaSourceShortcutBackups`。自行接管的备份不属于自动更新事务，核实后可自行处理。
 

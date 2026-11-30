@@ -10,6 +10,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 import uuid
@@ -17,7 +18,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.macos.source_cleanup import critical_files
-from scripts.source_checkout import remove_tree
+from scripts.source_checkout import OFFICIAL, remove_tree
 from scripts.windows.source_storage import NAME, clean_source, inventory, ordinary
 
 BACKUP = re.compile(r'\d{8}-\d{6}-[0-9a-f]{32}\Z')
@@ -27,6 +28,11 @@ SWAP = re.compile(r'\.Stella-(?:stop-)?swap-[0-9a-f]{32}\.lnk\Z')
 KEY_TABLES = {'case_manager_cases', 'case_manager_parties', 'case_manager_case_numbers',
               'case_manager_files', 'app_preferences'}
 COUNT_TABLES = ('case_manager_cases', 'case_manager_parties', 'case_manager_case_numbers')
+
+
+def repository_url(value):
+    value = value.rstrip('/')
+    return value[:-4] if value.endswith('.git') else value
 
 
 def database_summary(path):
@@ -204,6 +210,109 @@ def safe_old_source(root, candidate, versions, runtime, desktop, excluded):
     return ''
 
 
+def source_in_use(root):
+    import psutil
+    for process in psutil.process_iter(['pid', 'name', 'exe', 'cmdline']):
+        if process.info.get('pid') == os.getpid():
+            continue
+        name = (process.info.get('name') or '').lower()
+        try:
+            paths = [process.info.get('exe'), *(process.info.get('cmdline') or [])[:2], process.cwd()]
+            for value in paths:
+                if value and Path(value).is_absolute():
+                    lexical = Path(os.path.abspath(value))
+                    resolved = Path(value).resolve()
+                    if lexical == root or root in lexical.parents or resolved == root or root in resolved.parents:
+                        return '仍有进程使用源码：PID ' + str(process.info.get('pid'))
+        except psutil.NoSuchProcess:
+            continue
+        except (psutil.AccessDenied, OSError):
+            if name in ('python', 'python.exe', 'pythonw.exe', 'git', 'git.exe') or name.startswith('git-remote-'):
+                return '无法核对其他 Python 或 Git 进程'
+    return ''
+
+
+def safe_adopt_source(root, candidate, versions, runtime, desktop, excluded, previous_revision):
+    # This is only available for the exact old root captured in an explicitly
+    # authorised manual update, never for an arbitrary post-update path.
+    for protected in (candidate, versions, runtime, desktop):
+        if root == protected or root in protected.parents or protected in root.parents:
+            return '旧源码与现用目录重叠'
+    if root == Path.home().resolve() or not ordinary(root) or not (root / '.git').is_dir() or not ordinary(root / '.git'):
+        return '旧源码不是可核验的独立 Git 目录'
+    busy = source_in_use(root)
+    if busy:
+        return busy
+    if not clean_source(root):
+        return '旧源码有修改或无法核对'
+    origin = subprocess.check_output(['git', '-C', str(root), 'remote', 'get-url', 'origin'], text=True, timeout=30).strip()
+    if repository_url(origin) != repository_url(OFFICIAL):
+        return '旧源码并非官方仓库'
+    current = subprocess.check_output(['git', '-C', str(root), 'rev-parse', '--verify', 'HEAD'], text=True, timeout=30).strip()
+    if not re.fullmatch(r'[0-9a-f]{40}', previous_revision or '') or current != previous_revision:
+        return '旧源码版本与切换前记录不一致'
+    refs = subprocess.check_output(['git', '-C', str(root), 'for-each-ref', '--format=%(refname) %(objectname)'], text=True, timeout=30).splitlines()
+    allowed = {'refs/heads/main', 'refs/heads/stella-stable', 'refs/remotes/origin/main',
+               'refs/remotes/origin/stella-stable', 'refs/remotes/origin/HEAD'}
+    if any(len(row.split()) != 2 or row.split()[0] not in allowed or row.split()[1] != current for row in refs):
+        return '旧源码含额外分支、标签、暂存或不同版本'
+    reflog = subprocess.check_output(['git', '-C', str(root), 'reflog', 'show', '--format=%H', 'HEAD'], text=True, timeout=30).splitlines()
+    if any(revision != current for revision in reflog):
+        return '旧源码含其他本地版本历史'
+    status = subprocess.check_output(['git', '-C', str(root), 'status', '--porcelain', '--ignored', '--untracked-files=normal'], text=True, timeout=60).splitlines()
+    for line in status:
+        item = line[3:].rstrip('/')
+        if not line.startswith('!! ') or not (item == '.venv' or item == '__pycache__' or item.endswith('/__pycache__')):
+            return '旧源码含未确认文件：' + line
+        if item != '.venv':
+            folder = root / item
+            if not ordinary(folder) or not folder.is_dir() or any(not ordinary(p) or not p.is_file() or p.suffix not in ('.pyc', '.pyo') for p in folder.iterdir()):
+                return '旧源码缓存中存在未确认文件'
+    env = root / '.venv'
+    if not env.is_dir() or not ordinary(env) or not (env / '.stella-source-managed').is_file() or not ordinary(env / '.stella-source-managed'):
+        return '旧虚拟环境来源不明'
+    inventory(env)  # Reject links and special files before deletion.
+    reference = shortcut_references(root, desktop, excluded)
+    return '仍有快捷方式引用：' + reference if reference else ''
+
+
+def safe_bootstrap(path, candidate, root, runtime, versions, expected, desktop, excluded):
+    temp = Path(tempfile.gettempdir()).resolve()
+    protected = (candidate, root, runtime, versions)
+    if (path.parent != temp or not re.fullmatch(r'StellaSourceBootstrap-[0-9a-f]{32}', path.name)
+            or any(path == item or path in item.parents or item in path.parents for item in protected) or not ordinary(path)):
+        return '引导源码不是本次受管临时目录'
+    if (path / '.venv').exists() or not clean_source(path):
+        return '引导源码包含环境或修改'
+    busy = source_in_use(path)
+    if busy:
+        return busy
+    reference = shortcut_references(path, desktop, excluded)
+    if reference:
+        return '仍有快捷方式引用：' + reference
+    actual = subprocess.check_output(['git', '-C', str(path), 'rev-parse', '--verify', 'HEAD'], text=True, timeout=30).strip()
+    origin = subprocess.check_output(['git', '-C', str(path), 'remote', 'get-url', 'origin'], text=True, timeout=30).strip()
+    if actual != expected or repository_url(origin) != repository_url(OFFICIAL):
+        return '引导源码版本或来源不匹配'
+    refs = subprocess.check_output(['git', '-C', str(path), 'for-each-ref', '--format=%(refname) %(objectname)'], text=True, timeout=30).splitlines()
+    allowed = {'refs/heads/main', 'refs/heads/stella-stable', 'refs/remotes/origin/main',
+               'refs/remotes/origin/stella-stable', 'refs/remotes/origin/HEAD'}
+    if any(len(row.split()) != 2 or row.split()[0] not in allowed or row.split()[1] != expected for row in refs):
+        return '引导源码包含额外 Git 引用'
+    reflog = subprocess.check_output(['git', '-C', str(path), 'reflog', 'show', '--format=%H', 'HEAD'], text=True, timeout=30).splitlines()
+    if any(revision != expected for revision in reflog):
+        return '引导源码包含其他本地版本历史'
+    status = subprocess.check_output(['git', '-C', str(path), 'status', '--porcelain', '--ignored', '--untracked-files=normal'], text=True, timeout=60).splitlines()
+    for line in status:
+        item = line[3:].rstrip('/')
+        if not line.startswith('!! ') or not (item == '__pycache__' or item.endswith('/__pycache__')):
+            return '引导源码包含未确认文件：' + line
+        folder = path / item
+        if not ordinary(folder) or not folder.is_dir() or any(not ordinary(p) or not p.is_file() or p.suffix not in ('.pyc', '.pyo') for p in folder.iterdir()):
+            return '引导源码缓存中存在未确认文件'
+    return ''
+
+
 def remove_source(root, cache):
     if (root / '.git').is_file():
         if not (cache / '.stella-managed').is_file() or not ordinary(cache):
@@ -222,6 +331,13 @@ def remove_source(root, cache):
 def cache_unreferenced(cache):
     if not ordinary(cache) or not (cache / '.stella-managed').is_file() or not ordinary(cache / '.stella-managed'):
         return False
+    # A surviving git-remote-https child may still be writing a pack even when
+    # no worktree references the cache. Do not race any other Git process.
+    import psutil
+    for process in psutil.process_iter(['pid', 'name']):
+        name = (process.info.get('name') or '').lower()
+        if name in ('git', 'git.exe') or name.startswith(('git-remote-', 'git-index-pack')):
+            return False
     listing = subprocess.check_output(['git', '--git-dir', str(cache), 'worktree', 'list', '--porcelain'], text=True, timeout=30)
     paths = [Path(line[9:]) for line in listing.splitlines() if line.startswith('worktree ')]
     return all(path.resolve() == cache.resolve() or not path.exists() for path in paths)
@@ -314,6 +430,7 @@ def cleanup(transaction, restarted=False):
     audit_path = logs / ('cleanup-' + uuid.uuid4().hex + '.jsonl')
     fd = os.open(str(audit_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     removed, retained, cleanup_errors = [], [], []
+    totals = {'removed_bytes': 0, 'retained_bytes': 0, 'unknown_sizes': 0}
     with os.fdopen(fd, 'w', encoding='utf-8', buffering=1) as audit:
         def log(action, path='', size=None, reason=''):
             entry = {'time': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'action': action,
@@ -327,24 +444,32 @@ def cleanup(transaction, restarted=False):
         def remove(path, reason, action):
             if not path.exists() and not path.is_symlink():
                 return
+            size = None
             try:
                 size = directory_size(path)
                 if cleanup_errors:
                     retained.append(str(path))
+                    totals['retained_bytes'] += size
                     log('retained', path, size, '其他清理步骤失败，剩余项目已保留')
                     return
                 log('planned', path, size)
                 why = reason()
                 if why:
                     retained.append(str(path))
+                    totals['retained_bytes'] += size
                     log('retained', path, size, why)
                     return
                 action()
                 removed.append(str(path))
+                totals['removed_bytes'] += size
                 log('removed', path, size)
             except Exception as exc:
                 retained.append(str(path))
                 cleanup_errors.append(str(path))
+                if size is None:
+                    totals['unknown_sizes'] += 1
+                else:
+                    totals['retained_bytes'] += size
                 log('retained', path, None, str(exc))
 
         cache = versions / 'source-cache.git'
@@ -377,8 +502,12 @@ def cleanup(transaction, restarted=False):
                     if path.parent == desktop and SWAP.fullmatch(path.name) and path.is_file() and ordinary(path)}
         excluded.update({path: shortcut_checks[path][1] for path in historical_shortcuts
                          if path.parent == desktop and not shortcut_checks[path][0]})
-        remove(root, lambda: safe_old_source(root, candidate, versions, runtime, desktop, excluded), lambda: remove_source(root, cache))
-        if str(root) in removed:
+        def old_source_reason():
+            if transaction.get('adopt_previous') is True and root.parent != versions:
+                return safe_adopt_source(root, candidate, versions, runtime, desktop, excluded, transaction.get('previous_revision'))
+            return safe_old_source(root, candidate, versions, runtime, desktop, excluded)
+        remove(root, old_source_reason, lambda: remove_source(root, cache))
+        if str(root) in removed and root.parent == versions and NAME.fullmatch(root.name):
             manifest = runtime / 'source-environment-inventories' / (root.name + '.json')
             remove(manifest, lambda: '', manifest.unlink)
         for value in transaction.get('shortcut_backups', []):
@@ -400,6 +529,11 @@ def cleanup(transaction, restarted=False):
                     return '' if history_sidecars_safe(path) else '数据库辅助文件仍有数据或身份不明'
                 remove(path, history_reason, lambda path=path: remove_history(path))
         remove(cache, lambda: '' if cache_unreferenced(cache) else '缓存仍被源码 worktree 引用或身份不明', lambda: remove_tree(cache))
+        for recovery_cache in versions.glob('source-cache-recovery-*.git'):
+            if not re.fullmatch(r'source-cache-recovery-[0-9a-f]{32}\.git', recovery_cache.name):
+                continue
+            remove(recovery_cache, lambda p=recovery_cache: '' if cache_unreferenced(p) else '独立缓存仍被使用或身份不明',
+                   lambda p=recovery_cache: remove_tree(p))
         # Completed backups with the updater's exact layout can be reclaimed
         # after a later successful real-profile verification. Unknown and
         # incomplete containers are reported and left untouched.
@@ -407,12 +541,24 @@ def cleanup(transaction, restarted=False):
         for path in sorted(backup_root.iterdir()):
             if path != backup.parent and BACKUP.fullmatch(path.name):
                 remove(path, lambda path=path: historical_backup_reason(path), lambda path=path: remove_tree(path))
+        bootstrap_value = transaction.get('bootstrap')
+        if bootstrap_value:
+            bootstrap = Path(bootstrap_value)
+            if (bootstrap.parent == Path(tempfile.gettempdir()).resolve() and
+                    re.fullmatch(r'StellaSourceBootstrap-[0-9a-f]{32}', bootstrap.name) and
+                    bootstrap not in (root, candidate)):
+                remove(bootstrap, lambda: safe_bootstrap(bootstrap, candidate, root, runtime, versions, transaction['expected'], desktop, excluded),
+                       lambda: remove_tree(bootstrap))
         # Delete the verified full backup last. An actual cleanup error, unlike
         # an intentionally retained unknown artifact, keeps this recovery copy.
         remove(backup.parent, lambda: '其他清理步骤失败，本次完整资料备份已保留' if cleanup_errors else '',
                lambda: remove_tree(backup.parent))
         log('complete', reason='已删除的副本不能再用于回退；未能确认归属的文件已保留')
-    return {'audit': str(audit_path), 'removed': removed, 'retained': retained}
+        log('summary', reason=json.dumps({'removed': len(removed), 'retained': len(retained), **totals}, ensure_ascii=True))
+        print('清理汇总：已删除 {} 项 / {:.2f} MiB；保留 {} 项 / {:.2f} MiB；大小未知 {} 项。'.format(
+            len(removed), totals['removed_bytes'] / 1048576, len(retained), totals['retained_bytes'] / 1048576,
+            totals['unknown_sizes']), flush=True)
+    return {'audit': str(audit_path), 'removed': removed, 'retained': retained, **totals}
 
 
 def main():

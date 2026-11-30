@@ -1,5 +1,8 @@
 from pathlib import Path
+import os
+import itertools
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -32,8 +35,52 @@ class SourceCheckoutTests(unittest.TestCase):
             expected = git('-C', fixture, 'rev-parse', 'HEAD')
             git('-C', fixture, 'push', remote, 'HEAD:refs/heads/stella-stable')
             versions.mkdir()
-            candidate = source_checkout.prepare(versions, root, current, expected, official=str(remote), independent=True)
+            progress = base / 'progress.log'
+            with patch.dict(os.environ, {'STELLA_SOURCE_PROGRESS_FILE': str(progress)}):
+                candidate = source_checkout.prepare(versions, root, current, expected, official=str(remote), independent=True)
             self.assertEqual(git('-C', candidate, 'rev-parse', 'HEAD'), expected)
+            self.assertIn('源码获取完成', progress.read_text(encoding='utf-8'))
+            lock = versions / 'source-cache.git' / 'shallow.lock'
+            lock.write_text('possibly active', encoding='ascii')
+            with patch.dict(os.environ, {'STELLA_SOURCE_PROGRESS_FILE': str(progress)}):
+                replacement = source_checkout.prepare(versions, root, current, expected, official=str(remote), independent=True)
+            self.assertEqual(git('-C', replacement, 'rev-parse', 'HEAD'), expected)
+            self.assertTrue(lock.exists())
+            self.assertEqual(list(versions.glob('source-cache-recovery-*.git')), [])
+            self.assertIn('发现源码缓存锁', progress.read_text(encoding='utf-8'))
+
+    def test_transient_fetch_failure_retries_and_reports_progress(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            counter, script = base / 'counter', base / 'fake_git.py'
+            script.write_text("import os, pathlib, sys\np=pathlib.Path(os.environ['TEST_STELLA_FETCH_COUNTER'])\n"
+                              "n=int(p.read_text())+1 if p.exists() else 1\np.write_text(str(n))\n"
+                              "sys.stderr.write('fatal: early EOF\\n' if n < 3 else 'done\\n')\nsys.exit(1 if n < 3 else 0)\n")
+            popen = subprocess.Popen
+            def fake_popen(_command, **kwargs):
+                kwargs['env']['TEST_STELLA_FETCH_COUNTER'] = str(counter)
+                return popen([sys.executable, str(script)], **kwargs)
+            messages = []
+            with patch('scripts.source_checkout.subprocess.Popen', side_effect=fake_popen), patch('scripts.source_checkout.time.sleep'):
+                source_checkout.network_fetch('fetch', 'https://example.invalid/repo', executable='git', progress=messages.append)
+            self.assertEqual(counter.read_text(), '3')
+            self.assertEqual(sum('将重试' in message for message in messages), 2)
+            self.assertIn('源码获取完成', messages[-1])
+
+    def test_slow_fetch_reports_real_git_progress_before_completion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / 'slow_git.py'
+            script.write_text("import sys,time\nsys.stderr.write('Receiving objects: 50% (1/2), 1.5 MiB | 30 KiB/s\\r')\n"
+                              "sys.stderr.flush()\ntime.sleep(1.5)\n")
+            popen = subprocess.Popen
+            def fake_popen(_command, **kwargs):
+                return popen([sys.executable, str(script)], **kwargs)
+            messages = []
+            clock = itertools.count(0, 31)
+            with patch('scripts.source_checkout.subprocess.Popen', side_effect=fake_popen), \
+                 patch('scripts.source_checkout.time.monotonic', side_effect=lambda: next(clock)):
+                source_checkout.network_fetch('fetch', 'https://example.invalid/repo', executable='git', progress=messages.append)
+            self.assertTrue(any('1.5 MiB' in message and '30 KiB/s' in message for message in messages))
 
     def test_explicit_main_and_stable_mismatch_and_independent_clone(self):
         with tempfile.TemporaryDirectory(prefix='stella-checkout-') as tmp:

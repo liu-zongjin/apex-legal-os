@@ -25,6 +25,13 @@ manual updates can explicitly select main while in-app updates remain stable-onl
 Browser mode exposes a loopback-only, same-origin, per-session-token bridge and a
 separate update window. Database rollback after migration is explicit.
 
+Windows manual and browser source updates expose a separate flushed download
+progress log, bounded network retries and a configurable deadline. A locked
+shared Git cache is preserved while an independent recovery cache is used;
+post-verification cleanup refuses caches while Git processes exist. Explicit
+manual adoption and disposable bootstrap cleanup require verified identity,
+unchanged source and no known references, with auditable size totals.
+
 ## Case folder rename recovery (2026-11-29)
 
 The shared case-folder binding checks a missing directory against bounded direct

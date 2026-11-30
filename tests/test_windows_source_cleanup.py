@@ -6,11 +6,14 @@ from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from scripts.windows import source_update_cleanup as cleanup
+from scripts.source_checkout import OFFICIAL
 from scripts.windows.source_storage import record
 
 
@@ -44,6 +47,7 @@ class WindowsUpdateCleanupTests(unittest.TestCase):
         branch = subprocess.check_output(['git', '-C', str(self.old), 'symbolic-ref', 'HEAD'], text=True).strip()
         self.git(self.old, 'checkout', '--detach')
         self.git(self.old, 'update-ref', '-d', branch)
+        previous_revision = subprocess.check_output(['git', '-C', str(self.old), 'rev-parse', 'HEAD'], text=True).strip()
         (self.old / '.venv').mkdir()
         (self.old / '.venv' / '.stella-source-managed').write_text('managed', encoding='utf-8')
         self.git(self.candidate, 'init')
@@ -68,7 +72,7 @@ class WindowsUpdateCleanupTests(unittest.TestCase):
         self.transaction = {'runtime': str(self.runtime), 'versions': str(self.versions),
                             'candidate': str(self.candidate), 'root': str(self.old),
                             'desktop': str(self.desktop), 'backup': str(self.backup),
-                            'expected': self.expected, 'shortcut_backups': [str(self.shortcut)]}
+                            'expected': self.expected, 'previous_revision': previous_revision, 'shortcut_backups': [str(self.shortcut)]}
         self.env = patch.dict(os.environ, {'LOCALAPPDATA': str(self.local)})
         self.env.start()
         self.addCleanup(self.env.stop)
@@ -140,6 +144,69 @@ class WindowsUpdateCleanupTests(unittest.TestCase):
         self.assertIn(str(self.backup.parent), report['retained'])
         entries = [json.loads(line) for line in Path(report['audit']).read_text(encoding='utf-8').splitlines()]
         self.assertTrue(any('其他清理步骤失败' in entry['reason'] for entry in entries))
+
+    def test_git_process_prevents_cache_cleanup(self):
+        cache = self.versions / 'source-cache.git'
+        cache.mkdir()
+        (cache / '.stella-managed').write_text('managed', encoding='ascii')
+        stub = SimpleNamespace(process_iter=lambda _fields: [SimpleNamespace(info={'name': 'git-remote-https.exe'})])
+        with patch.dict(sys.modules, {'psutil': stub}):
+            self.assertFalse(cleanup.cache_unreferenced(cache))
+
+    def test_explicit_adoption_cleans_only_verified_manual_checkout(self):
+        manual = self.local / 'manual-old-source'
+        self.old.rename(manual)
+        self.git(manual, 'remote', 'add', 'origin', OFFICIAL)
+        self.transaction['root'] = str(manual)
+        self.transaction['adopt_previous'] = True
+        report = cleanup.cleanup(self.transaction, restarted=True)
+        self.assertFalse(manual.exists())
+        self.assertIn(str(manual), report['removed'])
+
+    def test_adoption_keeps_manual_checkout_with_extra_files(self):
+        manual = self.local / 'manual-old-source'
+        self.old.rename(manual)
+        self.git(manual, 'remote', 'add', 'origin', OFFICIAL)
+        (manual / 'personal.txt').write_text('keep', encoding='utf-8')
+        self.transaction['root'] = str(manual)
+        self.transaction['adopt_previous'] = True
+        report = cleanup.cleanup(self.transaction, restarted=True)
+        self.assertTrue((manual / 'personal.txt').exists())
+        self.assertIn(str(manual), report['retained'])
+
+    def test_adoption_keeps_checkout_if_process_still_uses_it(self):
+        manual = self.local / 'manual-old-source'
+        self.old.rename(manual)
+        self.git(manual, 'remote', 'add', 'origin', OFFICIAL)
+        self.transaction['root'] = str(manual)
+        self.transaction['adopt_previous'] = True
+        with patch.object(cleanup, 'source_in_use', return_value='仍有进程使用源码：PID 123'):
+            report = cleanup.cleanup(self.transaction, restarted=True)
+        self.assertTrue(manual.exists())
+        self.assertIn(str(manual), report['retained'])
+
+    def test_adoption_requires_recorded_old_revision(self):
+        manual = self.local / 'manual-old-source'
+        self.old.rename(manual)
+        self.git(manual, 'remote', 'add', 'origin', OFFICIAL)
+        self.transaction['root'] = str(manual)
+        self.transaction['adopt_previous'] = True
+        self.transaction['previous_revision'] = '0' * 40
+        report = cleanup.cleanup(self.transaction, restarted=True)
+        self.assertTrue(manual.exists())
+        self.assertIn(str(manual), report['retained'])
+
+    def test_verified_temporary_bootstrap_is_cleaned(self):
+        bootstrap = self.local / ('StellaSourceBootstrap-' + 'f' * 32)
+        self.git(self.candidate, 'branch', '-m', 'main')
+        subprocess.run(['git', 'clone', '--no-hardlinks', str(self.candidate), str(bootstrap)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.git(bootstrap, 'remote', 'set-url', 'origin', OFFICIAL)
+        self.transaction['bootstrap'] = str(bootstrap)
+        with patch('tempfile.gettempdir', return_value=str(self.local)):
+            report = cleanup.cleanup(self.transaction, restarted=True)
+        self.assertFalse(bootstrap.exists())
+        self.assertIn(str(bootstrap), report['removed'])
 
     def test_completed_old_backups_are_cleaned_but_incomplete_ones_are_retained(self):
         old_backup = self.backup.parent.parent / ('20261129-120000-' + 'f' * 32)

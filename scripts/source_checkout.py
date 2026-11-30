@@ -1,14 +1,18 @@
 """Prepare a verified source checkout using a private Git cache."""
 import argparse
+from collections import deque
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import shlex
 import shutil
 import stat
 import subprocess
 import sys
+import threading
+import time
 import uuid
 
 OFFICIAL = 'https://github.com/liu-zongjin/apex-legal-os.git'
@@ -63,8 +67,87 @@ def git(*arguments, timeout=60, allow_failure=False, executable=None):
     return result
 
 
+def network_fetch(*arguments, executable=None, timeout=3600, attempts=3, progress=None):
+    """Fetch with bounded retries and progress without exposing credentials."""
+    executable = executable or shutil.which('git')
+    if not executable:
+        raise CheckoutError('找不到 Git。')
+    command = [executable, '-c', 'core.hooksPath=' + ('NUL' if os.name == 'nt' else '/dev/null'),
+               *arguments]
+    env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_HTTP_LOW_SPEED_LIMIT='1024',
+               GIT_HTTP_LOW_SPEED_TIME='180')
+    transient = re.compile(r'early eof|unexpected (?:disconnect|eof)|timed? out|connection (?:was )?(?:reset|refused)|'
+                           r'failed to connect|could not resolve host|operation too slow|http (?:429|5\d\d)|network|unable to access', re.I)
+    def emit(message):
+        if progress:
+            try:
+                progress(message)
+            except OSError as exc:
+                print('进度日志写入失败：' + str(exc), file=sys.stderr)
+    last = ''
+    for attempt in range(1, attempts + 1):
+        started = time.monotonic()
+        emit(f'获取官方源码：第 {attempt}/{attempts} 次，最多等待 {timeout} 秒；弱网时请保持窗口打开。')
+        output = queue.Queue()
+        try:
+            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.PIPE, env=env)
+        except OSError as exc:
+            raise CheckoutError('无法启动 Git：' + str(exc)) from exc
+        def read_error(stream=process.stderr, destination=output):
+            while True:
+                chunk = os.read(stream.fileno(), 1024)
+                if not chunk:
+                    break
+                destination.put(chunk)
+        thread = threading.Thread(target=read_error, daemon=True)
+        thread.start()
+        chunks, last_heartbeat, timed_out = deque(maxlen=64), started, False
+        while process.poll() is None:
+            try:
+                chunks.append(output.get(timeout=1))
+            except queue.Empty:
+                pass
+            now = time.monotonic()
+            if now - last_heartbeat >= 30:
+                tail = b''.join(chunks)[-2048:].decode('utf-8', 'replace').replace('\r', '\n').strip().splitlines()
+                latest = next((line.strip() for line in reversed(tail) if 'receiving objects' in line.lower()), '')
+                latest = re.sub(r'(https?://)[^/@\s]+@', r'\1[redacted]@', latest)
+                emit(f'源码下载仍在进行，已用时 {int(now-started)} 秒。' + ((' Git 进度：' + latest) if latest else '等待 Git 返回数据。'))
+                last_heartbeat = now
+            if now - started >= timeout:
+                timed_out = True
+                if os.name == 'nt':
+                    try:
+                        subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, timeout=10)
+                    except (OSError, subprocess.SubprocessError):
+                        pass
+                if process.poll() is None:
+                    process.kill()
+                break
+        process.wait()
+        thread.join(timeout=5)
+        if not thread.is_alive():
+            process.stderr.close()
+        while not output.empty():
+            chunks.append(output.get_nowait())
+        last = re.sub(r'(https?://)[^/@\s]+@', r'\1[redacted]@', b''.join(chunks).decode('utf-8', 'replace'))[-6000:]
+        elapsed = int(time.monotonic() - started)
+        if process.returncode == 0 and not timed_out:
+            emit(f'源码获取完成，用时 {elapsed} 秒。')
+            return
+        reason = f'Git 退出码 {process.returncode}，用时 {elapsed} 秒。' + ('达到等待上限。' if timed_out else '')
+        if attempt == attempts or not (timed_out or transient.search(last)):
+            raise CheckoutError('Git 获取失败：' + reason + '\n命令：' +
+                                re.sub(r'(https?://)[^/@\s]+@', r'\1[redacted]@', subprocess.list2cmdline(command)) +
+                                '\n错误输出：' + (last or '（无）'))
+        emit(reason + '将重试；已完成的 Git 对象可复用，未完成的下载可能需要重新传输。')
+        time.sleep(min(2 ** attempt, 8))
+
+
 def _prepare(versions, root, current, expected, *, official=OFFICIAL, executable=None,
-             channel='stable', independent=False):
+             channel='stable', independent=False, cache_override=None):
     if not all(re.fullmatch(r'[0-9a-f]{40}', revision or '') for revision in (current, expected)):
         raise CheckoutError('源码版本无效。')
     if channel not in CHANNELS:
@@ -75,7 +158,7 @@ def _prepare(versions, root, current, expected, *, official=OFFICIAL, executable
     root = root.resolve(strict=True)
     def run(*args, **options):
         return git(*args, executable=executable, **options)
-    cache = versions / 'source-cache.git'
+    cache = cache_override or versions / 'source-cache.git'
     if is_link(cache):
         raise CheckoutError('源码缓存路径无效。')
     if not cache.exists():
@@ -87,7 +170,24 @@ def _prepare(versions, root, current, expected, *, official=OFFICIAL, executable
         run('--git-dir', str(cache), 'fetch', '--no-tags', '--depth=1', str(root), 'HEAD', timeout=600)
     remote_ref = 'refs/remotes/stella/' + channel
     refspec = '+' + CHANNELS[channel] + ':' + remote_ref
-    run('--git-dir', str(cache), 'fetch', '--no-tags', '--depth=1', official, refspec, timeout=1200)
+    progress_path = os.environ.get('STELLA_SOURCE_PROGRESS_FILE') if independent else None
+    def report(message):
+        if progress_path:
+            with open(progress_path, 'a', encoding='utf-8', buffering=1) as stream:
+                stream.write(message + '\n')
+    def fetch(*options):
+        if progress_path:
+            try:
+                timeout = int(os.environ.get('STELLA_SOURCE_FETCH_TIMEOUT', '3600'))
+            except ValueError as exc:
+                raise CheckoutError('下载等待时间必须是秒数。') from exc
+            if not 60 <= timeout <= 14400:
+                raise CheckoutError('下载等待时间必须在 60 到 14400 秒之间。')
+            network_fetch('--git-dir', str(cache), 'fetch', '--progress', '--no-tags', *options,
+                          official, refspec, executable=executable, timeout=timeout, progress=report)
+        else:
+            run('--git-dir', str(cache), 'fetch', '--no-tags', *options, official, refspec, timeout=1200)
+    fetch('--depth=1')
 
     def check_remote():
         actual = run('--git-dir', str(cache), 'rev-parse', '--verify', remote_ref).stdout.strip()
@@ -108,7 +208,7 @@ def _prepare(versions, root, current, expected, *, official=OFFICIAL, executable
     for amount in (64, 256, 1024):
         if verified:
             break
-        run('--git-dir', str(cache), 'fetch', '--no-tags', '--deepen=' + str(amount), official, refspec, timeout=1200)
+        fetch('--deepen=' + str(amount))
         check_remote()
         verified = is_ancestor()
     if not verified:
@@ -144,10 +244,28 @@ def _prepare(versions, root, current, expected, *, official=OFFICIAL, executable
 def prepare(versions, root, current, expected, *, official=OFFICIAL, executable=None,
             channel='stable', independent=False):
     cache = versions / 'source-cache.git'
+    alternate = None
+    if (independent and not is_link(cache) and (cache / 'shallow.lock').exists()
+            and not is_link(cache / '.stella-managed') and (cache / '.stella-managed').is_file()):
+        # Never delete a lock that might belong to a surviving Git process.
+        # Use a private cache for this invocation and leave the old one for
+        # the post-verification cleanup once no Git process is active.
+        alternate = versions / ('source-cache-recovery-' + uuid.uuid4().hex + '.git')
+        progress = os.environ.get('STELLA_SOURCE_PROGRESS_FILE')
+        if progress:
+            with open(progress, 'a', encoding='utf-8') as stream:
+                stream.write('发现源码缓存锁，已保留原缓存并使用本次独立缓存继续。\n')
+        cache = alternate
     cache_existed = cache.exists() or is_link(cache)
     try:
-        return _prepare(versions, root, current, expected, official=official, executable=executable,
-                        channel=channel, independent=independent)
+        result = _prepare(versions, root, current, expected, official=official, executable=executable,
+                          channel=channel, independent=independent, cache_override=alternate)
+        if alternate and cache.exists():
+            try:
+                remove_tree(cache)
+            except OSError as exc:
+                print('独立源码缓存未能清理：' + str(cache) + '；' + str(exc), file=sys.stderr)
+        return result
     except Exception:
         # Only discard a cache created by this invocation. Existing caches can
         # contain the Git metadata of other installed worktrees.
