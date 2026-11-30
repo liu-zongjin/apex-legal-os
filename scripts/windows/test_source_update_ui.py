@@ -77,6 +77,7 @@ with sync_playwright() as playwright:
     browser_page.get_by_role('button', name='更新至 源码 bbbbbbbb').click()
     browser_dialog = browser_page.get_by_role('dialog', name='Stella 源码 bbbbbbbb 已可用')
     assert browser_dialog.get_by_text('完成后将重新打开', exact=False).is_visible()
+    assert browser_dialog.get_by_text('删除后不能再用于回退', exact=False).is_visible()
     assert browser_dialog.get_by_role('button', name='查看更新记录').is_visible()
     browser_dialog.get_by_role('button', name='已保存，前往更新').click()
     browser_page.wait_for_function("document.querySelector('#stella-windows-update-dialog')?.textContent.includes('更新已开始')")

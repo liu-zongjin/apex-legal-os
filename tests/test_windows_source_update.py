@@ -48,6 +48,16 @@ class WindowsSourceUpdateCheckTests(unittest.TestCase):
                                    success('a' * 40 + '\trefs/heads/stella-stable'), success('')]
                 self.assertIn('领先于稳定通道', check_source_update(root)['message'])
 
+    def test_shallow_current_main_is_not_misreported_as_a_stable_upgrade(self):
+        success = lambda output: subprocess.CompletedProcess([], 0, output, '')
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            (root / '.git').mkdir()
+            with patch('shutil.which', return_value='git.exe'), patch('subprocess.run') as run:
+                run.side_effect = [success('git version 2.50.0'), success('b' * 40), success(''),
+                                   success('a' * 40 + '\trefs/heads/stella-stable\n' + 'b' * 40 + '\trefs/heads/main')]
+                self.assertIn('已是 main 的最新提交', check_source_update(root)['message'])
+
     def test_dirty_or_unreadable_checkout_never_offers_update(self):
         success = lambda output: subprocess.CompletedProcess([], 0, output, '')
         with tempfile.TemporaryDirectory() as path:

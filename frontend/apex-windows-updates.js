@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   if(window.top!==window)return;
-  const sourcePrompt='请根据 https://github.com/liu-zongjin/apex-legal-os 中 docs/WINDOWS_SOURCE_DEPLOYMENT.md 的源码更新步骤，将此 Windows 电脑上的 Stella 源码版更新到 GitHub main。先检查 Git、现有源码目录和 GitHub 连通性，保留旧版本、案件、附件、数据库和设置。验证新版能正常打开、读取原有资料并退出，失败时保留旧入口并说明具体原因。';
+  const sourcePrompt='请根据 https://github.com/liu-zongjin/apex-legal-os 中 docs/WINDOWS_SOURCE_DEPLOYMENT.md 的源码更新步骤，将此 Windows 电脑上的 Stella 源码版更新到 GitHub main。先检查 Git、现有源码目录和 GitHub 连通性，备份案件、附件、数据库和设置。验收真实资料和退出重启后，按文档清理可确认归属的旧源码及本次备份；失败时保留旧源码和备份并说明具体原因。';
   let initialized=false,busy=false,lastCheck=0,button,availableVersion='',availableRevision='',sourceUpdate=false;
   async function init(){
     const bridge=window.StellaWindows||window.StellaBrowserUpdates;
@@ -63,7 +63,7 @@
       finally{busy=false;button.disabled=false;}
     }
     function showAvailable(){
-      const description=sourceUpdate?'请先保存正在编辑的内容。继续后将关闭 Stella，在独立目录验证新版本并备份资料；'+(bridge.browser?'完成后将重新打开。':'完成后请从桌面快捷方式重新打开。'):'请先保存正在编辑的内容。继续后将安全关闭本地服务并进入组件更新界面。';
+      const description=sourceUpdate?'请先保存正在编辑的内容。继续后将关闭 Stella，在独立目录验证新版本并备份资料；'+(bridge.browser?'完成后将重新打开。真实资料和退出重启验收通过后，将清理可确认归属的旧源码及本次备份；这些副本删除后不能再用于回退。':'完成后请从桌面快捷方式重新打开。'):'请先保存正在编辑的内容。继续后将安全关闭本地服务并进入组件更新界面。';
       const isSource=sourceUpdate,revision=availableRevision;
       showDialog(`Stella ${availableVersion} 已可用`,description,isSource,async()=>{
         await bridge.invoke(isSource?'update_source':'return_to_installer',isSource?{expectedRevision:revision}:{});

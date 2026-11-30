@@ -58,13 +58,20 @@ def check_source_update(root):
 
     try:
         output = git('ls-remote', '--refs', 'https://github.com/liu-zongjin/apex-legal-os.git',
-                     'refs/heads/stella-stable', timeout=30)
-        remote, _, _ = (output or '').partition('\t')
+                     'refs/heads/stella-stable', 'refs/heads/main', timeout=30)
+        refs = {}
+        for line in (output or '').splitlines():
+            revision, separator, name = line.partition('\t')
+            if separator:
+                refs[name] = revision
+        remote = refs.get('refs/heads/stella-stable', '')
     except (OSError, subprocess.SubprocessError):
         remote = ''
     if not re.fullmatch(r'[0-9a-f]{40}', remote):
         return error('无法从 GitHub 读取稳定版本。请检查 GitHub 网络连接或代理设置。')
     if current != remote:
+        if current == refs.get('refs/heads/main'):
+            return error('当前源码已是 main 的最新提交，稳定通道与其不同。请继续使用 main 更新，或等待稳定通道追上。')
         try:
             # This only asserts ancestry when the stable commit is already in
             # the local object database; an unavailable object is inconclusive.

@@ -120,8 +120,12 @@ def _prepare(versions, root, current, expected, *, official=OFFICIAL, executable
         # survive cache cleanup and is still staged at the exact verified commit.
         try:
             run('init', str(candidate))
-            run('-C', str(candidate), 'fetch', '--no-tags', str(cache), expected, timeout=600)
-            run('-C', str(candidate), 'checkout', '--detach', 'FETCH_HEAD', timeout=600)
+            # The cache itself may be shallow, especially when the installed
+            # source was originally cloned with --depth=1. Without this flag
+            # Git can exit successfully but silently reject the shallow ref.
+            run('-C', str(candidate), 'fetch', '--update-shallow', '--no-tags', str(cache), expected, timeout=600)
+            run('-C', str(candidate), 'cat-file', '-e', expected + '^{commit}')
+            run('-C', str(candidate), 'checkout', '--detach', expected, timeout=600)
             run('-C', str(candidate), 'remote', 'add', 'origin', official)
         except Exception:
             if candidate.is_dir() and not is_link(candidate):

@@ -165,7 +165,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C $fixture -c user.name=CI -c user.email=ci@example.invalid commit --allow-empty -qm 'browser update fixture'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C $fixture push $bare HEAD:refs/heads/stella-stable
+          git -C $fixture push $bare HEAD:refs/heads/stella-stable HEAD:refs/heads/main
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $stable = (git -C $fixture rev-parse HEAD).Trim()
           $env:GIT_CONFIG_GLOBAL = Join-Path $env:RUNNER_TEMP 'stella-browser-gitconfig'

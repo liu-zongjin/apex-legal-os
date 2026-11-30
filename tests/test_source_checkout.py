@@ -12,6 +12,29 @@ def git(*args):
 
 
 class SourceCheckoutTests(unittest.TestCase):
+    def test_independent_checkout_from_a_shallow_remote_cache(self):
+        with tempfile.TemporaryDirectory(prefix='stella-shallow-') as tmp:
+            base = Path(tmp)
+            author, root, remote, fixture, versions = (base / name for name in
+                                                        ('author', 'current', 'remote.git', 'fixture', 'versions'))
+            git('init', author)
+            (author / 'source.txt').write_text('fixture', encoding='utf-8')
+            git('-C', author, 'add', 'source.txt')
+            git('-C', author, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'first')
+            git('-C', author, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'current')
+            current = git('-C', author, 'rev-parse', 'HEAD')
+            git('clone', '--depth=1', author.resolve().as_uri(), root)
+            self.assertTrue((root / '.git/shallow').is_file())
+            git('clone', '--bare', root, remote)
+            self.assertTrue((remote / 'shallow').is_file())
+            git('clone', remote, fixture)
+            git('-C', fixture, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'next')
+            expected = git('-C', fixture, 'rev-parse', 'HEAD')
+            git('-C', fixture, 'push', remote, 'HEAD:refs/heads/stella-stable')
+            versions.mkdir()
+            candidate = source_checkout.prepare(versions, root, current, expected, official=str(remote), independent=True)
+            self.assertEqual(git('-C', candidate, 'rev-parse', 'HEAD'), expected)
+
     def test_explicit_main_and_stable_mismatch_and_independent_clone(self):
         with tempfile.TemporaryDirectory(prefix='stella-checkout-') as tmp:
             base = Path(tmp)
