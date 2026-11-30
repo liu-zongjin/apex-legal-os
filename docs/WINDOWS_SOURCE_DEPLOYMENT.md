@@ -4,7 +4,7 @@
 
 ## 给 AI Agent 的任务
 
-> 请从 https://github.com/liu-zongjin/apex-legal-os 的 main 分支在这台 Windows 电脑上安装 Stella 源码版。阅读仓库的 `docs/WINDOWS_SOURCE_DEPLOYMENT.md`，使用源码网页版。保留现有安装、快捷方式、数据库、附件和配置。验证桌面快捷方式能启动本机服务并打开工作台，退出后端口释放。失败时报告实际错误和最后完成的步骤。
+> 请从 https://github.com/liu-zongjin/apex-legal-os 的 main 分支在这台 Windows 电脑上安装 Stella 源码版。阅读仓库的 `docs/WINDOWS_SOURCE_DEPLOYMENT.md`，使用源码网页版。保留数据库、附件和配置；更新前备份并按下述真实资料验收和清理规则处理旧版本。验证桌面快捷方式能启动本机服务并打开工作台，退出后等待 18865 的 LISTEN 消失。失败时报告实际错误和最后完成的步骤。
 
 ## 源码网页版
 
@@ -16,7 +16,20 @@
    ```
 
    安装会检查本机依赖，仅在需要时通过 winget 补装 Git 和 Python，准备项目内 `.venv`，创建桌面快捷方式 **Stella Source (Browser)** 和 **退出 Stella**，并启动 Stella。已有依赖和指向同一源码目录的快捷方式可复用。若 winget 不可用，通过官方渠道补齐 Python 3.12 x64 和 Git 后重试。执行策略仅用于这一次 PowerShell 进程。
-3. 确认浏览器实际显示工作台首页，地址是 `http://127.0.0.1:18865/`。日常双击 Stella 快捷方式，服务在后台启动，准备就绪后打开浏览器；首次启动和数据备份仍需时间。只关闭浏览器标签页会让本地服务继续运行；保存工作后双击桌面 **退出 Stella** 可正常关闭服务。请验证退出后端口释放、双击重开可以读取已有资料。启动失败时查看 `%LOCALAPPDATA%\StellaSource\browser-server.log`，分享前去除个人信息。端口占用时先核实占用者。
+3. 确认浏览器实际显示工作台首页，地址是 `http://127.0.0.1:18865/`。日常双击 Stella 快捷方式，服务在后台启动，准备就绪后打开浏览器；首次启动和数据备份仍需时间。只关闭浏览器标签页会让本地服务继续运行；保存工作后双击桌面 **退出 Stella** 可正常关闭服务。退出后轮询 18865 的 `Listen` 状态直至消失，再双击重开并确认资料可读；`TIME_WAIT` 不是监听，不代表服务仍在运行。启动失败时查看 `%LOCALAPPDATA%\StellaSource\browser-server.log`，分享前去除个人信息。端口占用时先核实占用者。
+
+若没有 **退出 Stella**，可从 PowerShell 使用旧安装自己的 Python 正常停服（不要凭端口强杀其他进程）：
+
+```powershell
+& "<实际旧源码目录>\.venv\Scripts\python.exe" "<实际旧源码目录>\scripts\windows\source_server.py" --runtime (Join-Path $env:LOCALAPPDATA 'StellaSource') --stop
+for ($i = 0; $i -lt 30; $i++) {
+    if (-not (Get-NetTCPConnection -LocalPort 18865 -State Listen -ErrorAction SilentlyContinue)) { break }
+    Start-Sleep -Seconds 1
+}
+Get-NetTCPConnection -LocalPort 18865 -State Listen -ErrorAction SilentlyContinue
+```
+
+如果仍有监听，检查其 PID 和命令行，确认归属后再处理。更新时若缺少退出入口，更新器会新建并提示。
 
 已有源码和 Python 环境时，也可用 `-Action browser` 直接启动并自动打开页面。没有 Git 时，先从官方来源获取源码 ZIP，在临时目录运行 `-Action provision -BrowserMode`，安装后重新打开终端再克隆。此方式同样会补装缺失的 Python。
 
@@ -36,19 +49,33 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows\source-ins
 
 包含更新器的受管源码客户端可通过工作台“检查更新”查看经确认的稳定版本，保存工作后选择“已保存，前往更新”。后台正常退出，独立窗口准备并验证候选源码，备份资料后切换快捷方式，再启动并检查新版。自动检查在启动、重新激活或网络恢复时进行，最多每 24 小时一次；手动检查不受限制。稳定版本以官方仓库 `stella-stable` 为准，缺少稳定分支时不会自动切换。
 
-资料备份位于 `%LOCALAPPDATA%\StellaSourceBackups`，更新日志位于 `%LOCALAPPDATA%\StellaSourceUpdateLogs`。旧源码和快捷方式备份保留。更新时保留当前环境的精确依赖版本；新版要求与之冲突时暂停并请 AI 协助。浏览器仍使用资料、源码存在修改、版本先后关系无法确认、资料含不明链接、备份或候选验证失败时会停止。更新后的数据库若已迁移，回退前须核对旧程序和备份的兼容性，不自动覆盖数据库。向他人提供日志前请去除私人信息。
+资料备份位于 `%LOCALAPPDATA%\StellaSourceBackups`，更新及清理记录位于 `%LOCALAPPDATA%\StellaSourceUpdateLogs`。更新时保留当前环境的精确依赖版本；新版要求与之冲突时暂停并请 AI 协助。浏览器仍使用资料、源码存在修改、版本关系无法确认、资料含不明链接、备份或候选验证失败时会停止。Git 错误记录命令、退出码和错误输出；分享日志前请去除私人信息。
 
-更新会复用受管下载缓存，但各源码版本保留独立 Python 环境。成功更新后，只会清理由此流程记录且内容未被修改的更早受管环境；当前版本、上一版本和存在新增或修改的环境均保留。资料备份不会因此自动删除，更新时仍需预留足够磁盘空间。
+**上一把源码和备份一起删干净。** 默认不为回退而保留上一版。更新器先用临时空白资料冒烟，切换前完整备份真实资料；随后用真实资料启动新版，正常退出再重启，并核对首页、案件接口、版本标记、两份数据库的 `quick_check`、关键表记录及资料目录内的设置和附件。外部案件文件夹的文件不由此流程移动或删除。只有这些检查通过，才清理本次可确认归属的旧受管源码、快捷方式备份、本次完整资料备份、本次启动前数据库备份，以及不再被其他 worktree 引用的受管源码缓存。记录包含路径、字节数、时间、删除或保留原因；已删除的副本不能再用于回退。更新时仍需预留足够备份空间。
 
-旧版浏览器客户端需要先通过 AI 或手动方式更新一次，才能获得应用内入口。人工处理时先读取桌面 **Stella Source (Browser)** 快捷方式指向的旧源码目录，检查现有资料并停止正在运行的 Stella，备份整个 `%LOCALAPPDATA%\StellaSource`。从官方 `main` 获取独立的引导源码，确认其中包含新版 `scripts/source_checkout.py`，核对官方稳定分支的 40 位提交号，再从引导源码运行新版脚本：
+清理不会把任意目录当作旧版本：缺少环境清单、存在额外文件、仍有已发现快捷方式引用或身份不明确的目录会保留并记录；此前失败留下的其他资料备份、手工克隆、`baseline.db` 等无法确认归属的文件不会被批量删除。若验收失败，旧源码及尚未清理的备份保留，按日志排查；数据库已迁移时不能只用旧入口直接回退。空白资料冒烟不能代替真实资料验收。
+
+首次安装文档示例使用 `main`；应用内更新始终只检查经过验证的 `stella-stable`。如果当前安装领先于 stable，不会降级：继续使用下面的手工 `main` 更新，或等待 stable 推进并包含当前提交。手工更新同样只允许所选官方分支的精确提交及其后继关系，不支持任意 URL 或任意提交回退。
+
+旧版浏览器客户端需要先通过 AI 或手动方式更新一次。人工处理时先核对桌面 **Stella Source (Browser)** 指向的旧源码目录、检查源码修改并按上文停服。从官方 `main` 获取**独立引导源码**，核对所选分支的 40 位提交号，再从引导源码运行完整流程。该流程会把新版本放进 `%LOCALAPPDATA%\StellaSourceVersions\candidate-<32位标识>`，即使旧版本位于其他目录也可以更新；非受管旧目录只报告并保留：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "<引导源码目录>\scripts\windows\source-update.ps1" -CurrentRoot "<实际旧源码目录>" -ExpectedRevision <稳定分支提交号> -BrowserMode
+powershell -NoProfile -ExecutionPolicy Bypass -File "<引导源码目录>\scripts\windows\source-update-browser.ps1" -CurrentRoot "<实际旧源码目录>" -ExpectedRevision <所选分支的40位提交号> -Channel main -Manual
 ```
 
-将占位符替换成已核实的路径和提交号；旧目录中的脚本可能尚不支持稳定分支，不应误用。若稳定分支尚未建立，可由 AI 按旧版部署说明先将官方 `main` 安装到独立目录，保留旧入口和资料。更新会在独立目录下载和验证候选版本，用临时空白资料检查首页、启动与退出，通过后才切换浏览器快捷方式。重新打开并确认原有案件可读。旧源码与快捷方式备份可用于排查；如已发生数据库迁移，回退前须核对备份与数据库兼容性。
+将 `main` 改为 `stable` 即选择稳定分支。可用 `git ls-remote --refs https://github.com/liu-zongjin/apex-legal-os.git refs/heads/main` 核对 main 提交；stable 对应 `refs/heads/stella-stable`。`source-update.ps1` 是准备和切换入口的底层步骤，单独调用不会执行真实资料重启验收及自动清理，请使用上述完整流程。更新后可查看 `%LOCALAPPDATA%\StellaSource\source-ready-channel.json`，仅当其 revision 与就绪版本一致时有效；旧版或手工安装没有该文件时来源未知。
 
-从仍显示黑色窗口的旧版首次更新后，如果桌面入口仍指向 `python.exe`，请在已核实的新源码目录执行 `-Action quick -NoLaunch`，升级同一安装的桌面入口并创建退出入口；不要覆盖指向其他安装的快捷方式。
+`-Action quick -NoLaunch` 可修复**已经指向同一源码目录**的入口。如果旧入口指向另一套源码，先核实并停服，再从新源码目录显式运行 `-Action quick -NoLaunch -TakeoverFrom "<实际旧源码目录>"`；只接管与该旧目录完全匹配的 Stella 快捷方式，备份存放在 `%LOCALAPPDATA%\StellaSourceShortcutBackups`。自行接管的备份不属于自动更新事务，核实后可自行处理。
+
+### 检查本机版本与占用
+
+在新版引导源码中，使用已有安装的 Python 运行：
+
+```powershell
+& "<实际旧源码目录>\.venv\Scripts\python.exe" "<引导源码目录>\scripts\windows\source-update-inspect.py"
+```
+
+它只读取桌面入口及 Git 状态、就绪版本与通道、18865 的监听进程、受管源码和备份清单及体积；输出可能含私人路径、命令行和修改文件名，分享前应脱敏。非受管的其他目录需要另行核对。
 
 ## 历史 Windows 原生客户端
 

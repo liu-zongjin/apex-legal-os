@@ -1,5 +1,6 @@
 """Back up a stopped source profile before switching the Windows shortcut."""
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
@@ -97,9 +98,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--runtime', type=Path, required=True)
     parser.add_argument('--destination', type=Path, required=True)
+    parser.add_argument('--json', action='store_true')
     arguments = parser.parse_args()
     try:
-        print('资料备份：' + str(backup(arguments.runtime, arguments.destination)))
+        path = backup(arguments.runtime, arguments.destination)
+        print(json.dumps({'backup': str(path)}, ensure_ascii=True) if arguments.json else '资料备份：' + str(path))
     except (BackupError, OSError) as exc:
         print(str(exc), file=sys.stderr)
         sys.exit(1)

@@ -17,10 +17,13 @@ and rejects non-descendant revisions. Candidate startup is tested against a
 disposable profile. The updater checks source identity and local modifications,
 waits for normal shutdown and the profile lock, and creates a complete profile
 backup before switching the entry. macOS atomically swaps bundles; Windows
-replaces verified shortcuts and retains backups. Windows browser mode exposes a
-loopback-only, same-origin, per-session-token bridge and a separate update
-window. Old applications, source and backups remain available; database rollback
-after migration is explicit. Errors retain the copyable AI recovery path.
+replaces verified shortcuts, then privately starts, stops and restarts the new
+service against the real profile before comparing database records, attachments
+and settings. Successful Windows checks permit audited cleanup of identified
+transaction artifacts; modified, referenced or unknown sources remain. Windows
+manual updates can explicitly select main while in-app updates remain stable-only.
+Browser mode exposes a loopback-only, same-origin, per-session-token bridge and a
+separate update window. Database rollback after migration is explicit.
 
 ## Case folder rename recovery (2026-11-29)
 
@@ -41,7 +44,8 @@ environment, and creates a browser shortcut. The standalone service shares the
 native source profile and its lifecycle lock. It opens the fixed loopback
 workspace after Uvicorn reports readiness and retains the existing revision
 backup. Browser updates reuse staged source validation, back up the profile,
-and switch only their own shortcut after an anonymous-profile check. Chromium for court
+and switch only their own shortcut after an anonymous-profile check. Cleanup also
+requires real-profile verification and a successful restart. Chromium for court
 automation is installed separately. The public Windows offering is browser-based;
 the retired native client is not part of routine build or acceptance checks.
 

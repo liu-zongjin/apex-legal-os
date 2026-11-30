@@ -30,9 +30,23 @@ class WindowsSourceUpdateCheckTests(unittest.TestCase):
                 self.assertIn('无法从 GitHub', check_source_update(root)['message'])
                 for revision in (current, remote):
                     run.side_effect = [success('git version 2.50.0'), success(current), success(''), success(revision + '\trefs/heads/stella-stable')]
+                    if revision != current:
+                        run.side_effect = [success('git version 2.50.0'), success(current), success(''),
+                                           success(revision + '\trefs/heads/stella-stable'),
+                                           subprocess.CompletedProcess([], 1, '', '')]
                     result = check_source_update(root)
                     self.assertEqual(result['available'], revision != current)
                     self.assertEqual(result['build'], revision)
+
+    def test_main_ahead_of_known_stable_is_not_offered_as_update(self):
+        success = lambda output: subprocess.CompletedProcess([], 0, output, '')
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            (root / '.git').mkdir()
+            with patch('shutil.which', return_value='git.exe'), patch('subprocess.run') as run:
+                run.side_effect = [success('git version 2.50.0'), success('b' * 40), success(''),
+                                   success('a' * 40 + '\trefs/heads/stella-stable'), success('')]
+                self.assertIn('领先于稳定通道', check_source_update(root)['message'])
 
     def test_dirty_or_unreadable_checkout_never_offers_update(self):
         success = lambda output: subprocess.CompletedProcess([], 0, output, '')

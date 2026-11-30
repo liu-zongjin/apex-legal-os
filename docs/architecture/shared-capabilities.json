@@ -15,6 +15,10 @@
         "scripts/macos/source_server.py",
         "scripts/windows/browser_source_updates.py",
         "scripts/windows/source_profile_backup.py",
+        "scripts/windows/source_browser_shortcut.py",
+        "scripts/windows/source_storage.py",
+        "scripts/windows/source_update_cleanup.py",
+        "scripts/windows/source-update-inspect.py",
         "scripts/windows/source-update.ps1",
         "scripts/windows/source-atomic-replace.ps1",
         "scripts/windows/source-update-browser.ps1",
@@ -28,7 +32,7 @@
         "backend/platform_capabilities.py"
       ],
       "data_source": [
-        "official stella-stable source ref and managed Git object cache",
+        "official stella-stable source ref for in-app updates and explicit main ref for manual Windows updates",
         "per-user source runtime and verified pre-update profile backup"
       ],
       "consumers": [
@@ -47,12 +51,14 @@
         "tests/test_windows_browser_source_update.py",
         "tests/test_windows_source_update.py",
         "tests/test_windows_source_storage.py",
+        "tests/test_windows_source_cleanup.py",
+        "tests/test_source_checkout.py",
         "scripts/windows/test_source_update_ui.py",
         "scripts/macos/test_source_client.py",
         ".github/workflows/macos-source-test.yml",
         ".github/workflows/windows-source-test.yml"
       ],
-      "compatibility": "Managed source clients offer user-confirmed updates only from the promoted stable source ref. Checks are foreground and limited to one attempt per 24 hours except explicit manual checks. A shared Git object cache stages an exact descendant revision, with separate environments and disposable-profile startup verification. The macOS helper reports completed steps and elapsed time, and reports process failure or an unconfirmed result instead of leaving a stale status. Known older stable revisions are rejected without switching. macOS update termination returns to the AppKit run loop before requesting exit, allowing the backend shutdown reply to run on the main dispatch queue. The macOS verify command checks app identity, home, cases API, revision marker, database integrity and the update-triggered exit path in a disposable profile; it does not validate migration of live data. Exact installed dependency versions are retained; incompatible new requirements fail closed. Source modifications, ambiguous identity, active browser profiles, backup failure and version divergence fail closed. Full user-profile backups precede switching; macOS atomically swaps app bundles, verifies migrated data, and removes identifiable old versions and completed backups by default; uncertain artifacts are retained and reported, while Windows verifies and replaces shortcuts and preserves their backups. Browser-mode writes require loopback, fixed host, same origin and a per-session token. Database rollback after migration remains explicit. The canonical development shell retains its source identity and is not replaced by a public binary. Old clients require one AI-assisted or manual transition. Source promotion is separate from binary packaging."
+      "compatibility": "In-app updates use only the promoted stable source ref, while Windows manual updates can explicitly select the official main ref. Checks are foreground and limited to one attempt per 24 hours except explicit manual checks. Both validate an exact descendant; Windows candidates have independent Git metadata so unreferenced caches can be removed. Git failures identify the command, exit code and stderr with URL credentials redacted. The macOS helper reports progress and verifies disposable-profile startup. Exact installed dependency versions are retained; incompatible requirements, source modifications, ambiguous identity, active browser profiles, backup failure and version divergence fail closed. Full profile backups precede switching. Windows starts the new service privately, stops and restarts it, validates the real profile including key rows, settings and attachment hashes, and audits cleanup of identifiable transaction artifacts; unknown, modified or referenced sources are retained. Browser-mode writes require loopback, fixed host, same origin and a per-session token. Database rollback after migration remains explicit. The canonical development shell retains its source identity and is not replaced by a public binary. Old clients require one AI-assisted or manual transition. Source promotion is separate from binary packaging."
     },
     {
       "id": "tribunal-picker",

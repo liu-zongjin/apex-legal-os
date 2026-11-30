@@ -1,4 +1,5 @@
 import os
+import json
 import sqlite3
 import subprocess
 from contextlib import closing
@@ -13,6 +14,16 @@ from scripts.windows.proactor_shutdown import _close_with_reset_recovery
 
 
 class SourceBackupTests(unittest.TestCase):
+    def test_channel_marker_does_not_describe_a_later_manual_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            channel = runtime / 'source-ready-channel.json'
+            channel.write_text(json.dumps({'revision': 'a' * 40, 'channel': 'main'}))
+            mark_source_ready(runtime, 'a' * 40)
+            self.assertTrue(channel.exists())
+            mark_source_ready(runtime, 'b' * 40)
+            self.assertFalse(channel.exists())
+
     def test_ci_and_disposable_profiles_do_not_enable_live_statistics(self):
         for settings, expected in [({}, '1'), ({'GITHUB_ACTIONS': 'true'}, '0'),
                                    ({'STELLA_SOURCE_TEST_AUTO_QUIT': '120'}, '0'),

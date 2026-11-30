@@ -1,0 +1,305 @@
+"""Verify a restarted Windows source update before reclaiming its own artifacts."""
+import argparse
+import itertools
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import time
+import urllib.request
+import uuid
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from scripts.macos.source_cleanup import critical_files, database_summary
+from scripts.windows.source_storage import NAME, clean_source, inventory, ordinary
+
+BACKUP = re.compile(r'\d{8}-\d{6}-[0-9a-f]{32}\Z')
+HISTORY = re.compile(r'before-source-start-\d{8}-\d{6}-[0-9a-f]{32}\.db\Z')
+SHORTCUT = re.compile(r'(?:shortcut-before-update-|stop-shortcut-before-update-)[0-9a-f]{32}\.lnk\Z')
+SWAP = re.compile(r'\.Stella-(?:stop-)?swap-[0-9a-f]{32}\.lnk\Z')
+KEY_TABLES = {'case_manager_cases', 'case_manager_parties', 'case_manager_case_numbers',
+              'case_manager_files', 'app_preferences'}
+
+
+def validate_files(root):
+    """Reject Windows junctions and other special files before hashing data."""
+    for name in ('uploads', 'userdata', 'article_images', 'data', 'fada-wang',
+                 'local_ai_prefs.json', 'local_ai_secrets.py'):
+        path = root / name
+        if not path.exists() and not path.is_symlink():
+            continue
+        if not ordinary(path):
+            raise ValueError('关键资料包含链接或重解析点：' + str(path))
+        if path.is_dir():
+            for parent, dirs, files in os.walk(path, followlinks=False):
+                directory = Path(parent)
+                dirs[:] = [item for item in dirs if (directory / item).relative_to(root) != Path('data/history_backups')]
+                for name in dirs + files:
+                    entry = directory / name
+                    mode = entry.lstat().st_mode
+                    if not ordinary(entry) or not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+                        raise ValueError('关键资料包含链接或特殊文件：' + str(entry))
+        elif not path.is_file():
+            raise ValueError('关键资料包含特殊文件：' + str(path))
+
+
+def compare_rows(before, after):
+    with sqlite3.connect(before.resolve().as_uri() + '?mode=ro', uri=True) as old, \
+         sqlite3.connect(after.resolve().as_uri() + '?mode=ro', uri=True) as new:
+        old.execute('BEGIN')
+        new.execute('BEGIN')
+        tables = {row[0] for row in old.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        new_tables = {row[0] for row in new.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        chosen = {name for name in tables if name in KEY_TABLES or any(
+            word in name.lower() for word in ('settings', 'config', 'preferences', 'attachment'))}
+        if not {'case_manager_cases', 'case_manager_parties', 'case_manager_case_numbers'}.issubset(chosen):
+            raise ValueError('备份缺少关键案件表')
+        for name in sorted(chosen):
+            if name not in new_tables:
+                raise ValueError('迁移后缺少资料表：' + name)
+            quoted = '"' + name.replace('"', '""') + '"'
+            columns = [row[1] for row in old.execute('PRAGMA table_info(' + quoted + ')')]
+            new_columns = {row[1] for row in new.execute('PRAGMA table_info(' + quoted + ')')}
+            if not columns or not set(columns).issubset(new_columns):
+                raise ValueError('迁移后表结构无法核对：' + name)
+            fields = ', '.join('"' + column.replace('"', '""') + '"' for column in columns)
+            query = 'SELECT ' + fields + ' FROM ' + quoted + ' ORDER BY ' + fields
+            sentinel = object()
+            for left, right in itertools.zip_longest(old.execute(query), new.execute(query), fillvalue=sentinel):
+                if left != right:
+                    raise ValueError('迁移前后资料或设置不一致：' + name)
+        return sorted(chosen)
+
+
+def confirm(runtime, backup, expected, restarted):
+    if not restarted:
+        raise ValueError('尚未确认新版正常退出并重新启动')
+    if not ordinary(backup.parent) or not (backup.parent / 'backup-complete').is_file() or not ordinary(backup.parent / 'backup-complete'):
+        raise ValueError('资料备份未完成')
+    if (runtime / 'source-ready-revision').read_text(encoding='ascii').strip() != expected:
+        raise ValueError('版本就绪标记不匹配')
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open('http://127.0.0.1:18865/', timeout=10) as response:
+        if response.status != 200 or b'<html' not in response.read().lower():
+            raise ValueError('新版首页不可读')
+    with opener.open('http://127.0.0.1:18865/api/case-manager/cases', timeout=10) as response:
+        if response.status != 200 or not isinstance(json.load(response).get('items'), list):
+            raise ValueError('新版案件接口不可读')
+    before = backup / 'legal_kb.db'
+    after = runtime / 'legal_kb.db'
+    old_counts, new_counts = database_summary(before), database_summary(after)
+    if old_counts != new_counts:
+        raise ValueError('迁移前后关键表记录数不一致')
+    tables = compare_rows(before, after)
+    validate_files(backup)
+    validate_files(runtime)
+    if critical_files(backup) != critical_files(runtime):
+        raise ValueError('迁移前后附件或设置文件不一致')
+    return {'revision': expected, 'quick_check': 'ok', 'table_counts': new_counts,
+            'compared_tables': tables, 'attachments_and_settings': 'sha256-match', 'restart': 'ok'}
+
+
+def directory_size(path):
+    info = path.lstat()
+    if not ordinary(path):
+        raise ValueError('包含链接或重解析点')
+    if stat.S_ISREG(info.st_mode):
+        return info.st_size
+    if not stat.S_ISDIR(info.st_mode):
+        raise ValueError('包含特殊文件')
+    return sum(directory_size(child) for child in path.iterdir())
+
+
+def shortcut_references(root, desktop, excluded):
+    # Search the user's normal launch locations; failure to inspect any shortcut
+    # conservatively prevents source removal.
+    import pythoncom
+    from win32com.shell import shell
+    locations = [desktop, Path(os.environ['USERPROFILE']) / 'Desktop',
+                 Path(os.environ['PUBLIC']) / 'Desktop',
+                 Path(os.environ['APPDATA']) / 'Microsoft/Windows/Start Menu',
+                 Path(os.environ['PROGRAMDATA']) / 'Microsoft/Windows/Start Menu',
+                 Path(os.environ['APPDATA']) / 'Microsoft/Internet Explorer/Quick Launch/User Pinned']
+    target = os.path.normcase(str(root.resolve()))
+    for location in locations:
+        if not location.exists():
+            continue
+        if not ordinary(location):
+            raise ValueError('快捷方式目录是链接：' + str(location))
+        for path in location.rglob('*.lnk'):
+            if path in excluded:
+                continue
+            if not ordinary(path):
+                raise ValueError('快捷方式是链接：' + str(path))
+            link = pythoncom.CoCreateInstance(shell.CLSID_ShellLink, None, pythoncom.CLSCTX_INPROC_SERVER, shell.IID_IShellLink)
+            link.QueryInterface(pythoncom.IID_IPersistFile).Load(str(path))
+            values = (link.GetWorkingDirectory(), link.GetPath(0)[0], link.GetArguments())
+            if any(target in os.path.normcase(value or '') for value in values):
+                return str(path)
+    return ''
+
+
+def safe_old_source(root, candidate, versions, runtime, desktop, excluded):
+    if root == candidate or root.parent != versions or not NAME.fullmatch(root.name) or not ordinary(root):
+        return '不是本流程可确认归属的旧源码目录'
+    if not clean_source(root):
+        return '源码有修改或无法核对'
+    status = subprocess.run(['git', '-C', str(root), 'status', '--porcelain', '--ignored', '--untracked-files=normal'],
+                            capture_output=True, text=True, timeout=60, check=True).stdout.splitlines()
+    for line in status:
+        item = line[3:].rstrip('/')
+        if not line.startswith('!! ') or not (item == '.venv' or item == '__pycache__' or item.endswith('/__pycache__')):
+            return '源码中有未确认的文件：' + line
+    manifest = runtime / 'source-environment-inventories' / (root.name + '.json')
+    if not manifest.is_file() or not ordinary(manifest):
+        return '没有可核对的旧环境记录'
+    data = json.loads(manifest.read_text(encoding='utf-8'))
+    if data.get('version') != 1 or data.get('candidate') != root.name or inventory(root / '.venv') != data.get('files'):
+        return '旧环境与记录不一致'
+    reference = shortcut_references(root, desktop, excluded)
+    if reference:
+        return '仍有快捷方式引用：' + reference
+    return ''
+
+
+def remove_source(root, cache):
+    if (root / '.git').is_file():
+        if not (cache / '.stella-managed').is_file() or not ordinary(cache):
+            raise ValueError('旧 worktree 的缓存身份不明')
+        common = subprocess.check_output(['git', '-C', str(root), 'rev-parse', '--git-common-dir'], text=True, timeout=30).strip()
+        common = (root / common).resolve() if not Path(common).is_absolute() else Path(common).resolve()
+        if common != cache.resolve():
+            raise ValueError('旧 worktree 不属于此缓存')
+        subprocess.run(['git', '--git-dir', str(cache), 'worktree', 'remove', '--force', str(root)], check=True, timeout=300)
+    elif (root / '.git').is_dir() and ordinary(root / '.git'):
+        shutil.rmtree(root)
+    else:
+        raise ValueError('旧 Git 仓库身份不明')
+
+
+def cache_unreferenced(cache):
+    if not ordinary(cache) or not (cache / '.stella-managed').is_file() or not ordinary(cache / '.stella-managed'):
+        return False
+    listing = subprocess.check_output(['git', '--git-dir', str(cache), 'worktree', 'list', '--porcelain'], text=True, timeout=30)
+    paths = [Path(line[9:]) for line in listing.splitlines() if line.startswith('worktree ')]
+    return all(path.resolve() == cache.resolve() or not path.exists() for path in paths)
+
+
+def history_sidecars_safe(path):
+    for suffix in ('-wal', '-shm', '-journal'):
+        sidecar = Path(str(path) + suffix)
+        if sidecar.is_symlink() or (sidecar.exists() and (not ordinary(sidecar) or not sidecar.is_file())):
+            return False
+        if suffix != '-shm' and sidecar.exists() and sidecar.stat().st_size:
+            return False
+    return True
+
+
+def remove_history(path):
+    if not history_sidecars_safe(path):
+        raise ValueError('数据库辅助文件仍有数据或身份不明')
+    path.unlink()
+    for suffix in ('-wal', '-shm', '-journal'):
+        Path(str(path) + suffix).unlink(missing_ok=True)
+
+
+def cleanup(transaction, restarted=False):
+    raw_paths = [Path(transaction[key]) for key in ('runtime', 'versions', 'candidate', 'root', 'backup')]
+    if any(not ordinary(path) for path in raw_paths + [raw_paths[4].parent, raw_paths[4].parent.parent]):
+        raise ValueError('更新记录包含链接或重解析点')
+    runtime, versions, candidate, root, backup = (path.resolve(strict=True) for path in raw_paths)
+    local = Path(os.environ['LOCALAPPDATA']).resolve(strict=True)
+    desktop = Path(transaction['desktop']).resolve(strict=True)
+    if (runtime != local / 'StellaSource' or versions != local / 'StellaSourceVersions'
+            or candidate.parent != versions or not NAME.fullmatch(candidate.name)
+            or not (candidate / '.git').is_dir() or not ordinary(candidate / '.git')
+            or backup.name != 'profile' or backup.parent.parent != local / 'StellaSourceBackups'
+            or not BACKUP.fullmatch(backup.parent.name)):
+        raise ValueError('更新记录中的路径不符合受管范围')
+    checks = confirm(runtime, backup, transaction['expected'], restarted)
+    logs = local / 'StellaSourceUpdateLogs'
+    if not logs.is_dir() or not ordinary(logs):
+        raise ValueError('无法创建安全的清理记录')
+    audit_path = logs / ('cleanup-' + uuid.uuid4().hex + '.jsonl')
+    fd = os.open(str(audit_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    removed, retained = [], []
+    with os.fdopen(fd, 'w', encoding='utf-8', buffering=1) as audit:
+        def log(action, path='', size=None, reason=''):
+            entry = {'time': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'action': action,
+                     'path': str(path), 'bytes': size, 'reason': reason}
+            audit.write(json.dumps(entry, ensure_ascii=True) + '\n')
+            audit.flush()
+            os.fsync(audit.fileno())
+            print(json.dumps(entry, ensure_ascii=False), flush=True)
+        log('validated', reason=json.dumps(checks, ensure_ascii=True))
+
+        def remove(path, reason, action):
+            if not path.exists() and not path.is_symlink():
+                return
+            try:
+                size = directory_size(path)
+                log('planned', path, size)
+                why = reason()
+                if why:
+                    retained.append(str(path))
+                    log('retained', path, size, why)
+                    return
+                action()
+                removed.append(str(path))
+                log('removed', path, size)
+            except Exception as exc:
+                retained.append(str(path))
+                log('retained', path, None, str(exc))
+
+        cache = versions / 'source-cache.git'
+        excluded = {Path(value) for value in transaction.get('shortcut_backups', [])
+                    if Path(value).parent == desktop and SWAP.fullmatch(Path(value).name)}
+        remove(root, lambda: safe_old_source(root, candidate, versions, runtime, desktop, excluded), lambda: remove_source(root, cache))
+        for value in transaction.get('shortcut_backups', []):
+            path = Path(value)
+            valid = ((path.parent == runtime and SHORTCUT.fullmatch(path.name)) or
+                     (path.parent == desktop and SWAP.fullmatch(path.name)))
+            remove(path, lambda valid=valid: '' if valid else '快捷方式备份路径不受管', path.unlink)
+        history = runtime / 'data/history_backups'
+        before = set(transaction.get('history_before', []))
+        if history.is_dir() and ordinary(history):
+            for path in history.iterdir():
+                if not HISTORY.fullmatch(path.name) or path.name in before:
+                    continue
+                def history_reason(path=path):
+                    if not history_sidecars_safe(path):
+                        return '数据库备份仍有辅助文件数据或身份不明'
+                    database_summary(path)
+                    return '' if history_sidecars_safe(path) else '数据库辅助文件仍有数据或身份不明'
+                remove(path, history_reason, lambda path=path: remove_history(path))
+        remove(cache, lambda: '' if cache_unreferenced(cache) else '缓存仍被源码 worktree 引用或身份不明', lambda: shutil.rmtree(cache))
+        # Delete the verified full backup last, only after the audit exists.
+        remove(backup.parent, lambda: '', lambda: shutil.rmtree(backup.parent))
+        log('complete', reason='已删除的副本不能再用于回退；未能确认归属的文件已保留')
+    return {'audit': str(audit_path), 'removed': removed, 'retained': retained}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--transaction', type=Path, required=True)
+    parser.add_argument('--confirmed-restart', action='store_true')
+    args = parser.parse_args()
+    try:
+        transaction = json.loads(args.transaction.read_text(encoding='utf-8-sig'))
+        result = cleanup(transaction, restarted=args.confirmed_restart)
+        print('清理记录：' + result['audit'])
+        print('上一把源码和备份一起删干净。已删除的副本不能再用于回退；未能确认归属或仍被引用的项目已保留。')
+        return 0
+    except Exception as exc:
+        print('真实资料验收或清理未完成；未清理的项目已保留，请查看记录：' + str(exc), file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

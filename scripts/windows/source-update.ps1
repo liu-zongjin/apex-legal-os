@@ -1,7 +1,9 @@
 ﻿param(
     [Parameter(Mandatory=$true)][string]$CurrentRoot,
     [Parameter(Mandatory=$true)][string]$ExpectedRevision,
-    [switch]$BrowserMode
+    [switch]$BrowserMode,
+    [ValidateSet('stable', 'main')][string]$Channel = 'stable',
+    [string]$TransactionPath
 )
 $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
@@ -49,16 +51,18 @@ New-Item -ItemType Directory -Path $runtime -Force | Out-Null
 New-Item -ItemType Directory -Path $versions -Force | Out-Null
 $lock = [System.IO.File]::Open((Join-Path $runtime 'source.lock'), [System.IO.FileMode]::OpenOrCreate,
     [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::ReadWrite)
+$folder = $null
 try {
     try { $lock.Lock(0, 1) } catch { throw '请先关闭 Stella，等待后台完成保存后再更新。' }
-    Write-Host '正在准备官方稳定源码；旧版本和用户资料会保留。'
+    Write-Host "正在准备官方 $Channel 通道源码；旧版本和用户资料会保留。"
     $checkout = Join-Path (Split-Path -Parent $PSScriptRoot) 'source_checkout.py'
     if (-not (Test-Path -LiteralPath $checkout)) { throw '缺少受管源码更新组件；旧版本未变。' }
-    $folderOutput = @(& $currentPython $checkout --versions $versions --root $root --current $currentRevision --expected $ExpectedRevision)
+    $folderOutput = @(& $currentPython $checkout --versions $versions --root $root --current $currentRevision --expected $ExpectedRevision --channel $Channel --independent)
     if ($LASTEXITCODE -ne 0 -or $folderOutput.Count -ne 1) { throw '源码准备失败；旧版本未变。' }
     $folderInfo = $folderOutput[0] | ConvertFrom-Json
     if (-not $folderInfo.candidate) { throw '候选目录无效，旧版本未变。' }
     $folder = (Resolve-Path -LiteralPath $folderInfo.candidate).Path
+    Write-Host "本次候选源码：$folder"
     if ((Split-Path -Parent $folder) -ne (Resolve-Path -LiteralPath $versions).Path -or (Split-Path -Leaf $folder) -notlike 'candidate-*') { throw '候选目录无效，旧版本未变。' }
     $downloadedRevision = (& git.exe -C $folder rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $downloadedRevision -ne $ExpectedRevision) { throw '下载期间源码版本发生变化，请重新检查更新。旧版本未变。' }
@@ -92,8 +96,11 @@ try {
     $candidateChanges = @(& git.exe -C $folder status --porcelain --untracked-files=normal)
     if ($LASTEXITCODE -ne 0 -or $candidateChanges.Count -gt 0 -or (& git.exe -C $folder rev-parse --verify HEAD).Trim() -ne $ExpectedRevision) { throw '候选源码发生变化，旧版本未变。' }
     Write-Host '正在完整备份现有案件、附件和设置。'
-    & $currentPython (Join-Path $PSScriptRoot 'source_profile_backup.py') --runtime $runtime --destination (Join-Path $env:LOCALAPPDATA 'StellaSourceBackups')
-    if ($LASTEXITCODE -ne 0) { throw '资料备份失败，旧版本未变。' }
+    $backupOutput = @(& $currentPython (Join-Path $PSScriptRoot 'source_profile_backup.py') --runtime $runtime --destination (Join-Path $env:LOCALAPPDATA 'StellaSourceBackups') --json)
+    if ($LASTEXITCODE -ne 0 -or $backupOutput.Count -ne 1) { throw '资料备份失败，旧版本未变。' }
+    $profileBackup = ($backupOutput[0] | ConvertFrom-Json).backup
+    if (-not $profileBackup) { throw '无法读取资料备份位置，旧版本未变。' }
+    Write-Host "资料备份：$profileBackup"
     $currentChanges = @(& git.exe -C $root status --porcelain --untracked-files=normal)
     if ($LASTEXITCODE -ne 0 -or $currentChanges.Count -gt 0 -or (& git.exe -C $root rev-parse --verify HEAD).Trim() -ne $currentRevision) { throw '原源码发生变化，旧版本未变。' }
     $storage = Join-Path $PSScriptRoot 'source_storage.py'
@@ -120,6 +127,13 @@ try {
         $next.Save()
     }
     $previousStop = $null
+    $stopSwapBackup = $null
+    $historyBefore = @()
+    $historyDir = Join-Path $runtime 'data\history_backups'
+    if (Test-Path -LiteralPath $historyDir -PathType Container) {
+        $historyBefore = @(Get-ChildItem -LiteralPath $historyDir -File | ForEach-Object { $_.Name })
+    }
+    $swapBackup = Join-Path $desktop ('.Stella-swap-' + [guid]::NewGuid().ToString('N') + '.lnk')
     if ($BrowserMode) {
         & $currentPython $browserShortcut verify $link --root $root
         if ($LASTEXITCODE -ne 0) { throw '原快捷方式发生变化，未切换。' }
@@ -130,9 +144,27 @@ try {
             Copy-Item -LiteralPath $stopLink -Destination $previousStop
             $stopSwapBackup = Join-Path $desktop ('.Stella-stop-swap-' + [guid]::NewGuid().ToString('N') + '.lnk')
             Replace-StellaEntry -Candidate $tempStopLink -Current $stopLink -Backup $stopSwapBackup
-        } else { [IO.File]::Move($tempStopLink, $stopLink) }
+        } else {
+            [IO.File]::Move($tempStopLink, $stopLink)
+            Write-Host '原来没有退出快捷方式，已创建“退出 Stella”。'
+        }
     }
-    $swapBackup = Join-Path $desktop ('.Stella-swap-' + [guid]::NewGuid().ToString('N') + '.lnk')
+    if ($TransactionPath -and $BrowserMode) {
+        $transaction = @{
+            runtime = $runtime; versions = $versions; desktop = $desktop; root = $root; candidate = $folder
+            expected = $ExpectedRevision; channel = $Channel; backup = $profileBackup
+            history_before = @($historyBefore)
+            shortcut_backups = @(@($backup, $previousStop, $swapBackup, $stopSwapBackup) | Where-Object { $_ })
+        }
+        try { $transaction | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $TransactionPath -Encoding UTF8 }
+        catch {
+            if ($BrowserMode) {
+                if ($previousStop) { Copy-Item -LiteralPath $previousStop -Destination $stopLink -Force }
+                else { Remove-Item -LiteralPath $stopLink -Force -ErrorAction SilentlyContinue }
+            }
+            throw '无法记录更新事务，原入口和备份已保留。'
+        }
+    }
     try { Replace-StellaEntry -Candidate $tempLink -Current $link -Backup $swapBackup }
     catch {
         $detail = $_.Exception.Message
@@ -145,12 +177,11 @@ try {
         }
         throw ('切换快捷方式失败，原入口和备份已保留：' + $detail)
     }
-    try {
-        & (Join-Path $root '.venv\Scripts\python.exe') $storage prune --versions $versions --runtime $runtime --current (Split-Path -Leaf $folder) --previous (Split-Path -Leaf $root)
-        if ($LASTEXITCODE -ne 0) { Write-Warning '旧环境检查未完成，已保留剩余文件。' }
-    } catch { Write-Warning '旧环境检查未完成，已保留剩余文件。' }
     Write-Host "更新已准备完成。请打开桌面快捷方式：$link。旧入口备份：$backup"
-    Write-Host '首次启动会在迁移前备份数据库；若启动失败，请保留资料并查看诊断日志。'
+    Write-Host '首次启动会在迁移前备份数据库；只有完成真实资料验证和退出重启后才能清理备份。'
+} catch {
+    if ($folder) { Write-Warning "本次候选源码保留在：$folder；失败时旧源码和资料备份不会自动删除。" }
+    throw
 } finally {
     try { $lock.Unlock(0, 1) } catch {}
     $lock.Dispose()

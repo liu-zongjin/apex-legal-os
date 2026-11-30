@@ -3,7 +3,8 @@
     [int]$Port = 18865,
     [switch]$BuildOnly,
     [switch]$BrowserMode,
-    [switch]$NoLaunch
+    [switch]$NoLaunch,
+    [string]$TakeoverFrom
 )
 $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
@@ -13,6 +14,7 @@ $runtime = Join-Path $env:LOCALAPPDATA 'StellaSource'
 $venvPython = Join-Path $root '.venv\Scripts\python.exe'
 Set-Location $root
 try {
+    if ($TakeoverFrom -and $Action -ne 'quick') { throw '-TakeoverFrom 只能与 -Action quick 一起使用。' }
     if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { throw '仅支持 Intel/AMD 64 位 Windows。' }
     if ([Environment]::OSVersion.Version.Build -lt 17763) { throw '需要 Windows 10 1809 或更新版本。' }
     if ($Port -lt 1 -or $Port -gt 65535) { throw '端口必须在 1 到 65535 之间。' }
@@ -43,6 +45,7 @@ try {
     }
     if (Test-Path $venvPython) { Write-Host '项目虚拟环境已存在。' }
     if ($Action -in @('install', 'quick')) {
+        Write-Host '阶段 1/3：准备 Python 虚拟环境。'
         $venvDir = Join-Path $root '.venv'
         $createdEnvironment = -not (Test-Path -LiteralPath $venvDir)
         if (-not (Test-Path $venvPython) -and -not $python) { throw '请从 python.org 安装 64 位 Python 3.12，或让 Agent 使用官方渠道安装后重试。' }
@@ -67,13 +70,15 @@ try {
             if ($lockItem.PSIsContainer -or ($lockItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '依赖版本记录无效，未继续安装。' }
             $pipLockArgs = @('-r', $env:STELLA_SOURCE_PIP_LOCK)
         }
+        Write-Host '阶段 2/3：下载并安装运行依赖，速度取决于网络，pip 会显示详细进度。'
         & $venvPython -m pip install @pipCacheArgs -r (Join-Path $PSScriptRoot 'requirements-runtime.txt') @pipLockArgs
-        if ($LASTEXITCODE -ne 0) { throw '依赖安装失败；请检查上方 pip 输出和网络连接。' }
+        if ($LASTEXITCODE -ne 0) { throw '依赖安装失败；请检查上方 pip 输出和网络连接后重试。不要删除资料目录。' }
+        Write-Host '阶段 3/3：检查已安装的依赖。'
         & $venvPython -m pip check
         if ($LASTEXITCODE -ne 0) { throw '依赖检查失败。' }
         Write-Host 'Stella 运行依赖已就绪。'
     }
-    if ($Action -eq 'install-browser' -or ($Action -eq 'install' -and -not $BrowserMode)) {
+    if ($Action -eq 'install-browser') {
         if (-not (Test-Path -LiteralPath $venvPython)) { throw '请先安装 Stella 的运行依赖。' }
         & $venvPython -m playwright install chromium
         if ($LASTEXITCODE -ne 0) { throw '法院服务浏览器安装失败，请检查网络连接后重试。' }
@@ -84,10 +89,23 @@ try {
         if (-not $desktop) { throw '无法定位桌面目录。' }
         if (-not (Test-Path -LiteralPath $desktop)) { New-Item -ItemType Directory -Path $desktop -Force | Out-Null }
         $link = Join-Path $desktop 'Stella Source (Browser).lnk'
-        & $venvPython (Join-Path $PSScriptRoot 'source_browser_shortcut.py') create $link
-        if ($LASTEXITCODE -ne 0) { throw '无法创建浏览器快捷方式，请检查上方错误。' }
         $stopLink = Join-Path $desktop '退出 Stella.lnk'
-        & $venvPython (Join-Path $PSScriptRoot 'source_browser_shortcut.py') create $stopLink --stop
+        $takeoverOptions = @()
+        if ($TakeoverFrom) {
+            $verifiedOld = (Resolve-Path -LiteralPath $TakeoverFrom).Path
+            if (Test-Path -LiteralPath $link) {
+                & $venvPython (Join-Path $PSScriptRoot 'source_browser_shortcut.py') verify $link --root $verifiedOld
+                if ($LASTEXITCODE -ne 0) { throw '现有浏览器快捷方式不属于指定的旧源码，未切换。' }
+            }
+            if (Test-Path -LiteralPath $stopLink) {
+                & $venvPython (Join-Path $PSScriptRoot 'source_browser_shortcut.py') verify $stopLink --root $verifiedOld --stop
+                if ($LASTEXITCODE -ne 0) { throw '现有退出快捷方式不属于指定的旧源码，未切换。' }
+            }
+            $takeoverOptions = @('--takeover-from', $verifiedOld)
+        }
+        & $venvPython (Join-Path $PSScriptRoot 'source_browser_shortcut.py') create $link @takeoverOptions
+        if ($LASTEXITCODE -ne 0) { throw '无法创建浏览器快捷方式，请检查上方错误。' }
+        & $venvPython (Join-Path $PSScriptRoot 'source_browser_shortcut.py') create $stopLink --stop @takeoverOptions
         if ($LASTEXITCODE -ne 0) { throw '无法创建退出快捷方式，请检查上方错误。' }
         Write-Host "桌面快捷方式：$link"
         if (-not $NoLaunch) { Invoke-Item -LiteralPath $link }

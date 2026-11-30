@@ -1,0 +1,115 @@
+import io
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from scripts.windows import source_update_cleanup as cleanup
+from scripts.windows.source_storage import record
+
+
+class Response(io.BytesIO):
+    status = 200
+
+
+class Opener:
+    def open(self, url, timeout):
+        return Response(b'{"items":[]}' if url.endswith('/cases') else b'<html></html>')
+
+
+class WindowsUpdateCleanupTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='stella-cleanup-')
+        self.addCleanup(self.temp.cleanup)
+        self.local = Path(self.temp.name).resolve()
+        self.runtime = self.local / 'StellaSource'
+        self.versions = self.local / 'StellaSourceVersions'
+        self.desktop = self.local / 'Desktop'
+        self.logs = self.local / 'StellaSourceUpdateLogs'
+        self.old = self.versions / ('candidate-' + 'a' * 32)
+        self.candidate = self.versions / ('candidate-' + 'b' * 32)
+        self.backup = self.local / 'StellaSourceBackups' / ('20261130-120000-' + 'c' * 32) / 'profile'
+        for path in (self.runtime, self.old, self.candidate, self.desktop, self.logs, self.backup):
+            path.mkdir(parents=True)
+        self.git(self.old, 'init')
+        (self.old / '.gitignore').write_text('.venv/\n', encoding='utf-8')
+        self.git(self.old, 'add', '.gitignore')
+        self.git(self.old, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'fixture')
+        (self.old / '.venv').mkdir()
+        (self.old / '.venv' / '.stella-source-managed').write_text('managed', encoding='utf-8')
+        self.git(self.candidate, 'init')
+        record(self.versions, self.runtime, self.old.name)
+        self.expected = 'd' * 40
+        (self.runtime / 'source-ready-revision').write_text(self.expected, encoding='ascii')
+        with sqlite3.connect(self.runtime / 'legal_kb.db') as db:
+            for table in ('case_manager_cases', 'case_manager_parties', 'case_manager_case_numbers', 'app_preferences'):
+                db.execute('CREATE TABLE "' + table + '" (id INTEGER, value TEXT)')
+                db.execute('INSERT INTO "' + table + '" VALUES (1, ?)', ('anonymous',))
+        (self.runtime / 'uploads').mkdir()
+        (self.runtime / 'uploads' / 'attachment.txt').write_text('fixture', encoding='utf-8')
+        shutil.copy2(self.runtime / 'legal_kb.db', self.backup / 'legal_kb.db')
+        shutil.copytree(self.runtime / 'uploads', self.backup / 'uploads')
+        (self.backup.parent / 'backup-complete').write_text('complete', encoding='ascii')
+        self.shortcut = self.runtime / ('shortcut-before-update-' + 'e' * 32 + '.lnk')
+        self.shortcut.write_text('old entry', encoding='utf-8')
+        self.transaction = {'runtime': str(self.runtime), 'versions': str(self.versions),
+                            'candidate': str(self.candidate), 'root': str(self.old),
+                            'desktop': str(self.desktop), 'backup': str(self.backup),
+                            'expected': self.expected, 'shortcut_backups': [str(self.shortcut)],
+                            'history_before': []}
+        self.env = patch.dict(os.environ, {'LOCALAPPDATA': str(self.local)})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.http = patch('urllib.request.build_opener', return_value=Opener())
+        self.http.start()
+        self.addCleanup(self.http.stop)
+        self.references = patch.object(cleanup, 'shortcut_references', return_value='')
+        self.references.start()
+        self.addCleanup(self.references.stop)
+
+    @staticmethod
+    def git(path, *args):
+        subprocess.run(['git', '-C', str(path), *args], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def test_verified_restart_cleans_only_recorded_artifacts_and_audits(self):
+        report = cleanup.cleanup(self.transaction, restarted=True)
+        self.assertFalse(self.old.exists())
+        self.assertFalse(self.backup.parent.exists())
+        self.assertFalse(self.shortcut.exists())
+        self.assertTrue(self.candidate.exists())
+        self.assertEqual((self.runtime / 'uploads/attachment.txt').read_text(), 'fixture')
+        audit = Path(report['audit']).read_text(encoding='utf-8')
+        self.assertIn('"action": "planned"', audit)
+        self.assertIn('"action": "removed"', audit)
+        self.assertIn('"bytes":', audit)
+
+    def test_restart_and_real_settings_and_attachments_are_required(self):
+        for failure in ('restart', 'settings', 'attachment'):
+            with self.subTest(failure=failure):
+                if failure == 'settings':
+                    with sqlite3.connect(self.runtime / 'legal_kb.db') as db:
+                        db.execute("UPDATE app_preferences SET value='different'")
+                if failure == 'attachment':
+                    with sqlite3.connect(self.runtime / 'legal_kb.db') as db:
+                        db.execute("UPDATE app_preferences SET value='anonymous'")
+                    (self.runtime / 'uploads/attachment.txt').write_text('different', encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    cleanup.cleanup(self.transaction, restarted=failure != 'restart')
+                self.assertTrue(self.old.exists())
+                self.assertTrue(self.backup.exists())
+                self.assertTrue(self.shortcut.exists())
+                self.assertEqual(list(self.logs.iterdir()), [])
+
+    def test_untracked_or_referenced_old_source_is_retained(self):
+        (self.old / 'personal.txt').write_text('keep', encoding='utf-8')
+        report = cleanup.cleanup(self.transaction, restarted=True)
+        self.assertTrue((self.old / 'personal.txt').is_file())
+        self.assertIn(str(self.old), report['retained'])
+
+
+if __name__ == '__main__':
+    unittest.main()

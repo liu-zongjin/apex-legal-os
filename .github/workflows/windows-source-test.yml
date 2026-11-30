@@ -1,7 +1,7 @@
 name: Windows source deployment test
 on:
   push:
-    branches: [main, 'feature/source-*']
+    branches: [main, 'feature/source-*', 'fix/windows-source-*']
     paths:
       - scripts/windows/**
       - scripts/source_checkout.py
@@ -9,6 +9,8 @@ on:
       - tests/test_source_constraints.py
       - tests/test_windows_browser_source_update.py
       - tests/test_windows_source_update.py
+      - tests/test_windows_source_cleanup.py
+      - tests/test_source_checkout.py
       - backend/platform_capabilities.py
       - backend/pwa.py
       - frontend/apex-windows-updates.js
@@ -26,6 +28,8 @@ on:
       - tests/test_source_constraints.py
       - tests/test_windows_browser_source_update.py
       - tests/test_windows_source_update.py
+      - tests/test_windows_source_cleanup.py
+      - tests/test_source_checkout.py
       - backend/platform_capabilities.py
       - backend/pwa.py
       - frontend/apex-windows-updates.js
@@ -41,7 +45,7 @@ permissions:
 jobs:
   browser:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       PYTHONUTF8: "1"
       STELLA_SOURCE_TEST_DISABLE_STATISTICS: "1"
@@ -69,6 +73,16 @@ jobs:
           $desktop = [Environment]::GetFolderPath('DesktopDirectory')
           $link = Join-Path $desktop 'Stella Source (Browser).lnk'
           if (-not (Test-Path -LiteralPath $link)) { throw 'Browser shortcut was not created' }
+          $testLink = Join-Path $env:RUNNER_TEMP 'stella-takeover-test.lnk'
+          $otherRoot = Join-Path $env:RUNNER_TEMP 'Stella Other Source'
+          New-Item -ItemType Directory -Path $otherRoot -Force | Out-Null
+          .venv/Scripts/python.exe scripts/windows/source_browser_shortcut.py create $testLink --root (Get-Location).Path
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create takeover fixture' }
+          .venv/Scripts/python.exe scripts/windows/source_browser_shortcut.py create $testLink --root $otherRoot --takeover-from (Get-Location).Path
+          if ($LASTEXITCODE -ne 0) { throw 'Verified shortcut takeover failed' }
+          $taken = (& .venv/Scripts/python.exe scripts/windows/source_browser_shortcut.py read $testLink | ConvertFrom-Json)
+          if ($taken.root -ne $otherRoot) { throw 'Takeover did not update the shortcut' }
+          if (-not (Get-ChildItem (Join-Path $env:LOCALAPPDATA 'StellaSourceShortcutBackups') -Filter '*.lnk')) { throw 'Takeover backup missing' }
           $runtime = Join-Path $env:LOCALAPPDATA 'StellaSource'
           $marker = Join-Path $runtime 'preserve-browser-test.txt'
           function Get-BrowserShortcut {
@@ -139,7 +153,7 @@ jobs:
           git config --global ("url." + $url + ".insteadOf") 'https://github.com/liu-zongjin/apex-legal-os.git'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $before = (Get-BrowserShortcut).root
-          .venv/Scripts/python.exe -m unittest tests.test_windows_browser_source_update tests.test_windows_source_update tests.test_source_constraints tests.test_automated_filing tests.test_court_online_service tests.test_platform_files tests.test_windows_source_storage -v
+          .venv/Scripts/python.exe -m unittest tests.test_windows_browser_source_update tests.test_windows_source_update tests.test_windows_source_cleanup tests.test_source_checkout tests.test_source_constraints tests.test_automated_filing tests.test_court_online_service tests.test_platform_files tests.test_windows_source_storage -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $edgeCandidates = @(
             (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
@@ -188,8 +202,20 @@ jobs:
           }
           $after = (Get-BrowserShortcut).root
           if ($before -eq $after -or -not (Test-Path -LiteralPath $after)) { throw 'Browser shortcut was not switched' }
-          if (-not (Get-ChildItem $runtime -Filter 'shortcut-before-update-*.lnk')) { throw 'Previous shortcut backup missing' }
-          if (-not (Get-ChildItem (Join-Path $env:LOCALAPPDATA 'StellaSourceBackups') -Recurse -Filter 'backup-complete')) { throw 'Full profile backup missing' }
+          $cleaned = $false
+          for ($attempt = 0; $attempt -lt 180; $attempt++) {
+            $audits = @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'StellaSourceUpdateLogs') -Filter 'cleanup-*.jsonl' -ErrorAction SilentlyContinue)
+            if ($audits -and (Select-String -LiteralPath $audits[0].FullName -Pattern '"action": "complete"' -SimpleMatch)) { $cleaned = $true; break }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $cleaned) {
+            Get-ChildItem (Join-Path $env:LOCALAPPDATA 'StellaSourceUpdateLogs') -Filter '*.log' -ErrorAction SilentlyContinue | Get-Content -Encoding UTF8
+            throw 'Real-profile restart or cleanup validation did not complete'
+          }
+          if (Get-ChildItem $runtime -Filter 'shortcut-before-update-*.lnk') { throw 'Verified shortcut backup was not cleaned' }
+          if (Get-ChildItem (Join-Path $env:LOCALAPPDATA 'StellaSourceBackups') -Recurse -Filter 'backup-complete') { throw 'Verified profile backup was not cleaned' }
+          if (-not (Test-Path -LiteralPath (Join-Path $after '.git') -PathType Container)) { throw 'New checkout still depends on the Git cache' }
+          if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'StellaSourceVersions/source-cache.git')) { throw 'Unreferenced cache was not cleaned' }
           $stopLink = Join-Path $desktop (([string][char]0x9000) + ([char]0x51FA) + ' Stella.lnk')
           $stop = (& .venv/Scripts/python.exe scripts/windows/source_browser_shortcut.py read $stopLink --stop | ConvertFrom-Json)
           Start-Process -FilePath $stop.target -ArgumentList $stop.arguments -WorkingDirectory $stop.root -Wait

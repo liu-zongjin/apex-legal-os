@@ -97,6 +97,7 @@ class BrowserUpdateRoutesTests(unittest.TestCase):
         with patch('subprocess.CREATE_NEW_CONSOLE', 0x10, create=True), patch('subprocess.Popen') as popen:
             launch_helper(self.root, REVISION, 'a' * 32)
         self.assertEqual(popen.call_args.kwargs['creationflags'], 0x10)
+        self.assertEqual(popen.call_args.kwargs['cwd'], str(self.root.parent))
         self.assertNotIn('stdin', popen.call_args.kwargs)
         self.assertIn(str(script), popen.call_args.args[0])
 

@@ -64,6 +64,14 @@ def check_source_update(root):
         remote = ''
     if not re.fullmatch(r'[0-9a-f]{40}', remote):
         return error('无法从 GitHub 读取稳定版本。请检查 GitHub 网络连接或代理设置。')
+    if current != remote:
+        try:
+            # This only asserts ancestry when the stable commit is already in
+            # the local object database; an unavailable object is inconclusive.
+            if git('-C', str(root), 'merge-base', '--is-ancestor', remote, current) is not None:
+                return error('当前源码领先于稳定通道，不能回退。请继续使用 main 通道，或等待稳定通道追上。')
+        except (OSError, subprocess.SubprocessError):
+            pass
     return {'event': 'check', 'source': True, 'available': current != remote,
             'version': '源码 ' + remote[:8], 'build': remote}
 

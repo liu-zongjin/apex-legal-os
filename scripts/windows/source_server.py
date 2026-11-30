@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 from contextlib import closing
+import json
 import os
 from pathlib import Path
 import socket
@@ -44,6 +45,15 @@ def mark_source_ready(runtime, revision):
         temporary = runtime / 'source-ready-revision.tmp'
         temporary.write_text(revision, encoding='ascii')
         os.replace(temporary, marker)
+        channel = runtime / 'source-ready-channel.json'
+        if channel.is_file():
+            try:
+                recorded = json.loads(channel.read_text(encoding='utf-8-sig'))
+                if recorded.get('revision') != revision:
+                    channel.unlink()
+            except (OSError, ValueError, AttributeError):
+                # An unreadable marker is not evidence of this revision's channel.
+                pass
 
 
 def prepare_runtime(path, port, revision=None):
