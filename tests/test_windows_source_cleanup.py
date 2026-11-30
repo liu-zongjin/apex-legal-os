@@ -196,6 +196,34 @@ class WindowsUpdateCleanupTests(unittest.TestCase):
         self.assertTrue(manual.exists())
         self.assertIn(str(manual), report['retained'])
 
+    def test_post_update_adoption_requires_matching_completed_audit(self):
+        manual = self.local / 'manual-old-source'
+        self.old.rename(manual)
+        self.git(manual, 'remote', 'add', 'origin', OFFICIAL)
+        self.git(self.candidate, 'fetch', str(manual), 'HEAD')
+        self.git(self.candidate, 'checkout', '--detach', 'FETCH_HEAD')
+        self.git(self.candidate, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'new version')
+        self.expected = subprocess.check_output(['git', '-C', str(self.candidate), 'rev-parse', 'HEAD'], text=True).strip()
+        (self.runtime / 'source-ready-revision').write_text(self.expected, encoding='ascii')
+        self.transaction.update(root=str(manual), expected=self.expected)
+        transaction_file = self.logs / ('transaction-' + 'f' * 32 + '.json')
+        transaction_file.write_text(json.dumps(self.transaction), encoding='utf-8')
+        report = cleanup.cleanup(self.transaction, restarted=True)
+        audit = Path(report['audit'])
+        self.assertTrue(manual.exists())
+        with self.assertRaises(ValueError):
+            cleanup.adopt_after_confirmation(transaction_file, audit, self.candidate)
+        self.assertTrue(manual.exists())
+        with patch.object(cleanup, 'source_in_use', return_value='busy'):
+            with self.assertRaisesRegex(ValueError, 'busy'):
+                cleanup.adopt_after_confirmation(transaction_file, audit, manual)
+        self.assertTrue(manual.exists())
+        with patch.object(cleanup, 'source_in_use', return_value=''):
+            cleanup.adopt_after_confirmation(transaction_file, audit, manual)
+        self.assertFalse(manual.exists())
+        events = [json.loads(line)['action'] for line in audit.read_text(encoding='utf-8').splitlines()]
+        self.assertEqual(events[-2:], ['adopt-planned', 'adopt-removed'])
+
     def test_verified_temporary_bootstrap_is_cleaned(self):
         bootstrap = self.local / ('StellaSourceBootstrap-' + 'f' * 32)
         self.git(self.candidate, 'branch', '-m', 'main')

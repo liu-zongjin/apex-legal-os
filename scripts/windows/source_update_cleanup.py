@@ -245,7 +245,7 @@ def safe_adopt_source(root, candidate, versions, runtime, desktop, excluded, pre
         return busy
     if not clean_source(root):
         return '旧源码有修改或无法核对'
-    origin = subprocess.check_output(['git', '-C', str(root), 'remote', 'get-url', 'origin'], text=True, timeout=30).strip()
+    origin = subprocess.check_output(['git', '-C', str(root), 'config', '--local', '--get', 'remote.origin.url'], text=True, timeout=30).strip()
     if repository_url(origin) != repository_url(OFFICIAL):
         return '旧源码并非官方仓库'
     current = subprocess.check_output(['git', '-C', str(root), 'rev-parse', '--verify', 'HEAD'], text=True, timeout=30).strip()
@@ -291,7 +291,7 @@ def safe_bootstrap(path, candidate, root, runtime, versions, expected, desktop, 
     if reference:
         return '仍有快捷方式引用：' + reference
     actual = subprocess.check_output(['git', '-C', str(path), 'rev-parse', '--verify', 'HEAD'], text=True, timeout=30).strip()
-    origin = subprocess.check_output(['git', '-C', str(path), 'remote', 'get-url', 'origin'], text=True, timeout=30).strip()
+    origin = subprocess.check_output(['git', '-C', str(path), 'config', '--local', '--get', 'remote.origin.url'], text=True, timeout=30).strip()
     if actual != expected or repository_url(origin) != repository_url(OFFICIAL):
         return '引导源码版本或来源不匹配'
     refs = subprocess.check_output(['git', '-C', str(path), 'for-each-ref', '--format=%(refname) %(objectname)'], text=True, timeout=30).splitlines()
@@ -528,7 +528,7 @@ def cleanup(transaction, restarted=False):
                     database_summary(path)
                     return '' if history_sidecars_safe(path) else '数据库辅助文件仍有数据或身份不明'
                 remove(path, history_reason, lambda path=path: remove_history(path))
-        remove(cache, lambda: '' if cache_unreferenced(cache) else '缓存仍被源码 worktree 引用或身份不明', lambda: remove_tree(cache))
+        remove(cache, lambda: '' if cache_unreferenced(cache) else '缓存仍被 Git 进程或 worktree 使用，或身份不明', lambda: remove_tree(cache))
         for recovery_cache in versions.glob('source-cache-recovery-*.git'):
             if not re.fullmatch(r'source-cache-recovery-[0-9a-f]{32}\.git', recovery_cache.name):
                 continue
@@ -561,12 +561,102 @@ def cleanup(transaction, restarted=False):
     return {'audit': str(audit_path), 'removed': removed, 'retained': retained, **totals}
 
 
+def adopt_after_confirmation(transaction_path, audit_path, requested):
+    local = Path(os.environ['LOCALAPPDATA']).resolve(strict=True)
+    logs = local / 'StellaSourceUpdateLogs'
+    transaction_path, audit_path, requested = (Path(path) for path in (transaction_path, audit_path, requested))
+    if (not logs.is_dir() or not ordinary(logs) or transaction_path.parent.resolve() != logs.resolve()
+            or audit_path.parent.resolve() != logs.resolve()
+            or not re.fullmatch(r'transaction-[0-9a-f]{32}\.json', transaction_path.name)
+            or not re.fullmatch(r'cleanup-[0-9a-f]{32}\.jsonl', audit_path.name)
+            or not transaction_path.is_file() or not audit_path.is_file()
+            or not ordinary(transaction_path) or not ordinary(audit_path) or not ordinary(requested)):
+        raise ValueError('事务、验收记录或旧源码路径无效')
+    transaction = json.loads(transaction_path.read_text(encoding='utf-8-sig'))
+    root = requested.resolve(strict=True)
+    if root != Path(transaction['root']).resolve(strict=True):
+        raise ValueError('只能接管该更新事务记录的旧源码目录')
+    paths = [Path(transaction[key]) for key in ('runtime', 'versions', 'candidate', 'desktop')]
+    if any(not ordinary(path) or not path.is_dir() for path in paths):
+        raise ValueError('事务中的现用目录不是普通目录')
+    runtime, versions, candidate, desktop = (path.resolve(strict=True) for path in paths)
+    expected = transaction['expected']
+    if (runtime != local / 'StellaSource' or versions != local / 'StellaSourceVersions'
+            or candidate.parent != versions or not NAME.fullmatch(candidate.name)
+            or not re.fullmatch(r'[0-9a-f]{40}', expected or '')):
+        raise ValueError('事务中的现用目录或版本无效')
+    events = [json.loads(line) for line in audit_path.read_text(encoding='utf-8').splitlines() if line.strip()]
+    verified = []
+    for event in events:
+        if event.get('action') == 'validated':
+            try:
+                verified.append(json.loads(event.get('reason', '')))
+            except (ValueError, TypeError):
+                continue
+    if not any(item.get('revision') == expected and item.get('quick_check') == 'ok'
+               and item.get('restart') == 'ok' and item.get('attachments_and_settings') == 'sha256-match'
+               for item in verified):
+        raise ValueError('缺少通过真实资料及重启验收的记录')
+    if not any(event.get('action') == 'complete' for event in events):
+        raise ValueError('清理事务尚未完成')
+    if not any(event.get('action') == 'retained' and Path(event.get('path', '')) == root for event in events):
+        raise ValueError('验收记录未将该旧目录列为保留项')
+    if not any(event.get('action') == 'planned' and Path(event.get('path', '')) == Path(transaction['backup']).parent for event in events):
+        raise ValueError('验收记录与资料备份事务不匹配')
+    if (runtime / 'source-ready-revision').read_text(encoding='ascii').strip() != expected:
+        raise ValueError('当前就绪版本已变化')
+    current = subprocess.check_output(['git', '-C', str(candidate), 'rev-parse', '--verify', 'HEAD'], text=True, timeout=30).strip()
+    if current != expected or not clean_source(candidate):
+        raise ValueError('当前源码发生变化')
+    validate_active_shortcuts(candidate, desktop)
+    database_summary(runtime / 'legal_kb.db')
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open('http://127.0.0.1:18865/api/case-manager/cases', timeout=10) as response:
+        if response.status != 200 or not isinstance(json.load(response).get('items'), list):
+            raise ValueError('当前案件接口不可读')
+    old_revision = subprocess.check_output(['git', '-C', str(root), 'rev-parse', '--verify', 'HEAD'], text=True, timeout=30).strip()
+    if transaction.get('previous_revision') and transaction['previous_revision'] != old_revision:
+        raise ValueError('旧源码与事务中的原始版本不一致')
+    ancestor = subprocess.run(['git', '-C', str(candidate), 'merge-base', '--is-ancestor', old_revision, expected],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+    if ancestor.returncode:
+        raise ValueError('无法确认旧源码位于当前版本之前')
+    reason = safe_adopt_source(root, candidate, versions, runtime, desktop, {}, old_revision)
+    if reason:
+        raise ValueError(reason)
+    size = directory_size(root)
+    with audit_path.open('a', encoding='utf-8', buffering=1) as audit:
+        def record(action, message=''):
+            entry = {'time': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'action': action,
+                     'path': str(root), 'bytes': size, 'reason': message}
+            audit.write(json.dumps(entry, ensure_ascii=True) + '\n')
+            audit.flush()
+            os.fsync(audit.fileno())
+            print(json.dumps(entry, ensure_ascii=False), flush=True)
+        record('adopt-planned', '显式接管，已核对原事务及当前资料')
+        try:
+            remove_source(root, versions / 'source-cache.git')
+        except Exception as exc:
+            record('adopt-retained', str(exc))
+            raise
+        record('adopt-removed', '已删除的副本不能再用于回退')
+    return size
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--transaction', type=Path, required=True)
     parser.add_argument('--confirmed-restart', action='store_true')
+    parser.add_argument('--adopt', type=Path, help='显式接管事务记录的旧源码目录')
+    parser.add_argument('--audit', type=Path, help='该事务的 cleanup JSONL 验收记录')
     args = parser.parse_args()
     try:
+        if args.adopt:
+            if not args.audit:
+                raise ValueError('接管旧源码需要指定原事务及清理验收记录')
+            size = adopt_after_confirmation(args.transaction, args.audit, args.adopt)
+            print('旧源码已接管清理：{:.2f} MiB；已写入原清理记录。'.format(size / 1048576))
+            return 0
         transaction = json.loads(args.transaction.read_text(encoding='utf-8-sig'))
         result = cleanup(transaction, restarted=args.confirmed_restart)
         print('清理记录：' + result['audit'])
