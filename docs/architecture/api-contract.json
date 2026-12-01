@@ -4610,6 +4610,11 @@
       "method": "GET",
       "path": "/user-manual.md",
       "source": "backend/main.py"
+    },
+    {
+      "method": "GET",
+      "path": "/workbuddy-manager",
+      "source": "backend/main.py"
     }
   ]
 }

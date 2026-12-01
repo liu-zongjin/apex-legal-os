@@ -1,4 +1,4 @@
-const SHELL_VERSION = '439';
+const SHELL_VERSION = '440';
 const CACHE_PREFIX = 'legal-kb-app-shell-v';
 const CACHE_NAME = `${CACHE_PREFIX}${SHELL_VERSION}`;
 const STAGING_CACHE = `legal-kb-app-shell-staging-v${SHELL_VERSION}`;
@@ -22,9 +22,9 @@ const SHELL_URLS = [
   '/static/judicial-document-glow.js?v=1',
   '/static/summary-generation-glow.css?v=1',
   '/static/summary-generation-glow.js?v=1',
-  '/static/case-manager.css?v=439&rev=20261129flat',
+  '/static/case-manager.css?v=440&rev=20261129flat',
   '/static/series-table-advanced.js?v=403',
-  '/static/case-manager.js?v=439&rev=20261129firstclick',
+  '/static/case-manager.js?v=440&rev=20261129firstclick',
   '/static/case-intake.js?v=11',
   '/static/apex-downloads.js?v=20261128word',
   '/static/apex-downloads.js?v=2026101903',
@@ -64,8 +64,8 @@ const HOME_RESOURCES = [
   '/static/apex-platform.js?v=2026102001',
   '/static/apex-windows-updates.js?v=20261130source',
   '/static/apex-windows-statistics.js?v=2026112102',
-  '/static/workbuddy-settings.css?v=2',
-  '/static/workbuddy-settings.js?v=4',
+  '/static/workbuddy-settings.css?v=3',
+  '/static/workbuddy-settings.js?v=5',
   '/static/workbuddy-guide/sidebar.jpg',
   '/static/workbuddy-guide/custom.jpg',
   '/static/workbuddy-guide/enabled.jpg',
@@ -78,9 +78,9 @@ const HOME_RESOURCES = [
   '/static/apex-appearance.js?v=2026102003',
   '/static/apex-appearance.css?v=2026102003',
   '/static/apex-design-tokens.css?v=2026102505',
-  '/static/apex-feature-loader.js?v=2026120102',
+  '/static/apex-feature-loader.js?v=2026120103',
   '/static/ask-reasoning-slider.js?v=2026111410',
-  '/static/app-bootstrap.js?v=2026120102',
+  '/static/app-bootstrap.js?v=2026120103',
   '/static/search-shortcut.js?v=2',
   '/static/work-sidebar.css?v=20261128rail',
   '/static/work-sidebar.js?v=20261128rail',
@@ -88,7 +88,7 @@ const HOME_RESOURCES = [
   '/static/home-workbench.js?v=2026111501',
   '/static/home-workbench.css?v=2026112101',
   '/static/settings-accordion.js?v=2026112201',
-  '/static/settings-accordion.css?v=2026112402',
+  '/static/settings-accordion.css?v=2026120103',
   '/static/stella-welcome.js?v=15',
   '/static/stella-welcome.css?v=14',
   '/static/welcome-shots/after-case-contact-entry.webp?v=4',
@@ -138,7 +138,7 @@ const HOME_RESOURCES = [
   '/static/native-overlay-stability.js?v=2026112401',
   '/static/article-tables.js?v=2026102801',
   '/static/article-tables.css?v=2026102801',
-  '/static/app-ai-lazy.js?v=2026120102',
+  '/static/app-ai-lazy.js?v=2026120103',
   '/static/style.min.css?v=2026120102',
   '/static/summary-generation-glow.css?v=1',
   '/static/summary-generation-glow.js?v=1',

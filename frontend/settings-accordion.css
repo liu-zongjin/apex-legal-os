@@ -49,7 +49,8 @@
 .backup-original-name { display: block; color: var(--text-muted); overflow-wrap: anywhere; }
 #backup-files-status:empty { display: none; }
 
-/* WorkBuddy uses the extension list card and the shared security form. */
-.settings-modal #workbuddy-card[hidden],
-.settings-modal #settings-workbuddy-panel[hidden] { display: none; }
-.settings-modal #workbuddy-card[aria-expanded="true"] .settings-list-arrow { transform: rotate(90deg); }
+/* Extension settings are easier to scan in two columns. */
+.settings-modal #settings-section-manage.active { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.settings-modal #settings-section-manage .settings-list-item + .settings-list-item { margin-top:0; }
+.settings-modal #workbuddy-card[hidden] { display:none; }
+@media (max-width: 680px) { .settings-modal #settings-section-manage.active { grid-template-columns:1fr; } }

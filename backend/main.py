@@ -722,6 +722,7 @@ async def disable_frontend_asset_cache(request: Request, call_next):
         "/static/fee-calculator.js",
         "/ai-api-manager",
         "/search-api-manager",
+        "/workbuddy-manager",
         "/mcp-manager",
         "/skill-manager",
     } or request.url.path.startswith("/api/calculator-history"):
@@ -19140,6 +19141,16 @@ async def search_api_manager_page():
     file_path = FRONTEND_DIR / 'search-api-manager.html'
     if not file_path.exists():
         raise HTTPException(status_code=404, detail='搜索引擎 API 管理页面不存在')
+    async with aiofiles.open(str(file_path), mode='r', encoding='utf-8') as file:
+        content = await file.read()
+    return HTMLResponse(content=content, headers={'Cache-Control': 'no-cache, no-store, must-revalidate'})
+
+
+@app.get('/workbuddy-manager')
+async def workbuddy_manager_page():
+    file_path = FRONTEND_DIR / 'workbuddy-manager.html'
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail='WorkBuddy 连接器页面不存在')
     async with aiofiles.open(str(file_path), mode='r', encoding='utf-8') as file:
         content = await file.read()
     return HTMLResponse(content=content, headers={'Cache-Control': 'no-cache, no-store, must-revalidate'})

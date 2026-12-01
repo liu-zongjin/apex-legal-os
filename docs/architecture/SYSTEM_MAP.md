@@ -1,5 +1,14 @@
 # APEX System Map
 
+## AI and extension settings navigation (2026-12-01)
+
+The extension settings menu is a responsive two-column grid. WorkBuddy opens in
+its own settings tab while retaining the existing localhost-only authorization
+flow and linked-article entry. Each extension page supplies the shared return
+control; the host accepts its message only from the active, same-origin settings
+iframe, closes that tab and reopens the extension settings menu. Standalone page
+navigation returns through the same menu after the application starts.
+
 ## Search engine APIs (2026-12-01)
 
 Settings exposes a dedicated search API manager for Yuanbao, Bocha and Tavily.

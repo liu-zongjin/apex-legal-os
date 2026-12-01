@@ -1,0 +1,11 @@
+/* Shared navigation for standalone pages opened from settings. */
+.apex-settings-return {
+  --settings-return-accent:var(--accent,var(--search-accent,var(--theme-primary,var(--apex-accent,#8b1f1f))));
+  display:inline-flex; align-items:center; gap:8px; min-height:40px;
+  margin:0 0 24px; padding:0 15px; border:1px solid var(--line-strong,var(--border,var(--border-light,var(--line,var(--apex-border-subtle,rgba(29,29,31,.16))))));
+  border-radius:var(--apex-radius-md,10px); background:var(--surface-solid,var(--surface,var(--bg-card,var(--apex-surface-solid,#fff))));
+  color:var(--text,var(--apex-text,#1d1d1f)); font:inherit; font-size:13px; font-weight:700; cursor:pointer;
+}
+.apex-settings-return:hover { border-color:var(--settings-return-accent); }
+.apex-settings-return:focus-visible { outline:2px solid var(--settings-return-accent); outline-offset:3px; }
+.apex-settings-return span { color:var(--settings-return-accent); font-size:18px; line-height:1; }

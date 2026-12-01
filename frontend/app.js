@@ -185,6 +185,7 @@ const TAB_TYPES = {
   OCR_SETTINGS: 'ocr_settings', // OCR 配置与测试
   MCP_MANAGER: 'mcp_manager', // MCP 服务管理
   SKILL_MANAGER: 'skill_manager', // Skill 管理
+  WORKBUDDY_MANAGER: 'workbuddy_manager', // WorkBuddy 连接器
   RECORDING: 'recording',     // 会议录音 · 实时转写
   QQ_MAIL: 'qq_mail',        // QQ 邮箱邮件管理
   QQ_EXMAIL: 'qq_exmail',    // 腾讯企业邮箱邮件管理
@@ -309,6 +310,7 @@ const SETTINGS_TAB_TYPES = new Set([
   TAB_TYPES.OCR_SETTINGS,
   TAB_TYPES.MCP_MANAGER,
   TAB_TYPES.SKILL_MANAGER,
+  TAB_TYPES.WORKBUDDY_MANAGER,
   TAB_TYPES.USER_MANUAL,
 ]);
 
@@ -389,6 +391,7 @@ const TAB_ICONS = {
   [TAB_TYPES.CASE_AI]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M11.4 1H2.6a1 1 0 00-1 1v6.4a1 1 0 001 1h2V11l2.4-2.6h4.4a1 1 0 001-1V2a1 1 0 00-1-1z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M4.2 5.3h5.6M4.2 7.7h3.6" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.AI_API_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="2.5" width="11" height="9" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M4 7h6M5.2 4.8v4.4M8.8 4.8v4.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.SEARCH_API_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><circle cx="6" cy="6" r="4" stroke="currentColor" stroke-width="1.2"/><path d="m9 9 3 3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+  [TAB_TYPES.WORKBUDDY_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M5.5 8.5a2.5 2.5 0 0 0 3.5 0l1.7-1.7a2.5 2.5 0 0 0-3.5-3.5L6.2 4.4M8.5 5.5a2.5 2.5 0 0 0-3.5 0L3.3 7.2a2.5 2.5 0 0 0 3.5 3.5l1.1-1.1" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
   [TAB_TYPES.OCR_SETTINGS]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="2.5" width="11" height="9" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M4 7h6M5.2 4.8v4.4M8.8 4.8v4.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.MCP_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.6" y="3.4" width="4" height="4" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="8.4" y="3.4" width="4" height="4" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="1.6" y="8.6" width="4" height="3.6" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="8.4" y="8.6" width="4" height="3.6" rx="1" stroke="currentColor" stroke-width="1.2"/></svg>',
   [TAB_TYPES.SKILL_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M3 1.8h8v10.4H3z" stroke="currentColor" stroke-width="1.2"/><path d="M5 4.4h4M5 7h4M5 9.6h2.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
@@ -484,6 +487,7 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
        (type === TAB_TYPES.OCR_SETTINGS) ||
        (type === TAB_TYPES.MCP_MANAGER) ||
         (type === TAB_TYPES.SKILL_MANAGER) ||
+        (type === TAB_TYPES.WORKBUDDY_MANAGER) ||
         (type === TAB_TYPES.RECORDING) ||
         (type === TAB_TYPES.QQ_MAIL) ||
         (type === TAB_TYPES.QQ_EXMAIL) ||
@@ -728,6 +732,10 @@ function createTabPage(tab, articleSearchMatch = null) {
 
     case TAB_TYPES.SKILL_MANAGER:
       pageEl.innerHTML = '<iframe src="/skill-manager" class="tab-iframe skill-manager-frame" frameborder="0" title="Skill 管理"></iframe>';
+      break;
+
+    case TAB_TYPES.WORKBUDDY_MANAGER:
+      pageEl.innerHTML = '<iframe src="/workbuddy-manager" class="tab-iframe" frameborder="0" title="WorkBuddy 连接器"></iframe>';
       break;
 
     case TAB_TYPES.RECORDING:
@@ -5034,6 +5042,7 @@ function getOpenPageTypeLabel(type) {
     [TAB_TYPES.OCR_SETTINGS]: 'OCR 配置与测试',
     [TAB_TYPES.MCP_MANAGER]: 'MCP 服务管理',
     [TAB_TYPES.SKILL_MANAGER]: 'Skill 管理',
+    [TAB_TYPES.WORKBUDDY_MANAGER]: 'WorkBuddy 连接器',
     [TAB_TYPES.RECORDING]: '会议录音',
     [TAB_TYPES.SCANNER_INBOX]: '打印机扫描盘',
     [TAB_TYPES.TEAM_EXPENSES]: '团队费用管理',
@@ -19924,6 +19933,7 @@ const SHORTCUT_TAB_ACTION_META = Object.freeze({
   [TAB_TYPES.OCR_SETTINGS]: { id: 'ocr_settings', label: 'OCR 配置与测试', category: '界面与管理' },
   [TAB_TYPES.MCP_MANAGER]: { id: 'mcp_manager', label: 'MCP 服务管理', category: '界面与管理' },
   [TAB_TYPES.SKILL_MANAGER]: { id: 'skill_manager', label: 'Skill 管理', category: '界面与管理' },
+  [TAB_TYPES.WORKBUDDY_MANAGER]: { id: 'workbuddy_manager', label: 'WorkBuddy 连接器', category: '界面与管理' },
   [TAB_TYPES.USER_MANUAL]: { id: 'user_manual', label: '使用说明书', category: '界面与管理' },
   [TAB_TYPES.PERSONAL_CENTER]: { id: 'personal_center', label: '个人中心', category: '界面与管理' },
 });
@@ -25039,6 +25049,31 @@ function openSkillManagerFromSettings() {
   openSkillManagerTab();
 }
 
+function openWorkbuddyFromSettings() {
+  closeSettingsModal();
+  settingsReturnTabType = TAB_TYPES.WORKBUDDY_MANAGER;
+  openTab(TAB_TYPES.WORKBUDDY_MANAGER, 'WorkBuddy 连接器');
+}
+
+function handleExtensionSettingsReturn(event) {
+  if (event.origin !== location.origin || event.data?.type !== 'apex:return-extension-settings' || event.data.version !== 1) return;
+  const tab = tabState.tabs.find(item => item.id === tabState.activeTabId
+    && SETTINGS_TAB_TYPES.has(item.type) && item.type !== TAB_TYPES.USER_MANUAL
+    && document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === event.source);
+  if (!tab) return;
+  settingsReturnTabType = tab.type;
+  closeTab(tab.id);
+}
+window.addEventListener('message', handleExtensionSettingsReturn);
+
+function openRequestedExtensionSettings() {
+  const url = new URL(location.href);
+  if (url.searchParams.get('settings') !== 'ai-extensions') return;
+  url.searchParams.delete('settings');
+  history.replaceState(null, '', url);
+  openSettingsModal('manage');
+}
+
 function openUserManualFromSettings() {
   closeSettingsModal();
   openTab(TAB_TYPES.USER_MANUAL, '使用说明书');
@@ -26449,6 +26484,7 @@ async function initApp() {
     else openCaseManagerTab();
   }
   appStartupComplete = true;
+  openRequestedExtensionSettings();
   window.dispatchEvent(new CustomEvent('apex:app-ready'));
   if (!restoredWorkspace && hasOfflineCases && (serverReachable === false || startupOffline) && tabState.activeTabId === 'main') {
     openCaseManagerTab();

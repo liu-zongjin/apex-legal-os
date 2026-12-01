@@ -1,0 +1,134 @@
+/* Isolated UI checks for extension settings, using fictional WorkBuddy permissions. */
+const {chromium}=require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
+const fs=require('fs'),path=require('path'),http=require('http'),assert=require('assert'),acorn=require('acorn');
+const root=path.resolve(__dirname,'..');
+const index=fs.readFileSync(path.join(root,'frontend/index.html'),'utf8');
+const app=fs.readFileSync(path.join(root,'frontend/app.js'),'utf8'),tree=acorn.parse(app,{ecmaVersion:'latest'});
+const func=name=>{const node=tree.body.find(n=>n.type==='FunctionDeclaration'&&n.id.name===name);assert(node,name);return app.slice(node.start,node.end)};
+const start=index.indexOf('        <section class="settings-section settings-group-leading active" data-settings-group="ai-extensions"');
+const end=index.indexOf('\n        <div class="settings-group-intro" id="settings-group-intro-workspace"',start);
+const list=index.slice(start,end);
+assert(!index.includes("closeAskPanel();openCaseWorkflowsTab(0, '', 'tasks')"));
+const pages={'/ai-api-manager':'ai-api-manager.html','/search-api-manager':'search-api-manager.html','/ocr-settings':'ocr-settings.html','/mcp-manager':'mcp-manager.html','/skill-manager':'skill-manager.html','/workbuddy-manager':'workbuddy-manager.html'};
+let permissions={knowledge:true,cases:false,schedule:false,contacts:false,case_records:false,case_materials:false,deadlines:false,business_finance:false,documents:false,saved_memories:false,article_details:false}, saves=[];
+const server=http.createServer(async(req,res)=>{
+ const url=new URL(req.url,'http://fixture'),pathname=url.pathname;
+ const json=data=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(data))};
+ if(pathname==='/real'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(index);return;}
+ if(pathname==='/fixture'){
+  res.setHeader('Content-Type','text/html; charset=utf-8');
+  res.end(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/static/style.min.css"><link rel="stylesheet" href="/static/settings-accordion.css"><style>body{display:block;overflow:auto}.settings-modal{display:block;position:static;width:900px;max-width:100%;padding:30px;background:var(--bg-card)}iframe{width:100%;height:760px;border:0}</style><div class="settings-modal" id="settings-fixture">${list}</div><script>
+   const TAB_TYPES={ARTICLE:'article',RESEARCH_PROJECTS:'research',CASE_FILES:'casefiles',CASE_MANAGER:'case',AI_ASK:'ask',CASE_AI:'caseai',USER_MANUAL:'manual',AI_API_MANAGER:'ai',SEARCH_API_MANAGER:'search',OCR_SETTINGS:'ocr',MCP_MANAGER:'mcp',SKILL_MANAGER:'skill',WORKBUDDY_MANAGER:'workbuddy'};
+   const SETTINGS_TAB_TYPES=new Set([TAB_TYPES.AI_API_MANAGER,TAB_TYPES.SEARCH_API_MANAGER,TAB_TYPES.OCR_SETTINGS,TAB_TYPES.MCP_MANAGER,TAB_TYPES.SKILL_MANAGER,TAB_TYPES.WORKBUDDY_MANAGER,TAB_TYPES.USER_MANUAL]);
+   let tabState={tabs:[],activeTabId:'main'},settingsReturnTabType=null,appStartupComplete=true;const hibernatedTabState=new Map(),askCitationReturnByTabId=new Map();
+   const routes={ai:'/ai-api-manager',search:'/search-api-manager',ocr:'/ocr-settings',mcp:'/mcp-manager',skill:'/skill-manager',workbuddy:'/workbuddy-manager'};
+   function $(id){return document.getElementById(id)}function isAskWorkspaceTab(){return false}function detachAskPanelFromTab(){}function saveTabsState(){}function renderTabs(){}function switchTab(id){tabState.activeTabId=id}function showToast(){}function closeSettingsModal(){document.getElementById('settings-fixture').hidden=true}function openSettingsModal(section){window.returnedSection=section;document.getElementById('settings-fixture').hidden=false}function openArticleInTab(id){window.openedArticle=id}
+   function openTab(type,title){const tab={id:'setting-tab',type,title,data:{}};tabState.tabs=[tab];tabState.activeTabId=tab.id;const el=document.createElement('div');el.id=tab.id;const f=document.createElement('iframe');f.src=routes[type];el.append(f);document.body.append(el)}
+   ${func('closeTab')}\n${func('openWorkbuddyFromSettings')}\n${func('handleExtensionSettingsReturn')}\n${func('openRequestedExtensionSettings')}
+   window.addEventListener('message',handleExtensionSettingsReturn);
+   </script><script defer src="/static/workbuddy-settings.js?v=5"></script>`);return;
+ }
+ if(pathname==='/api/workbuddy/settings'){
+  if(req.method==='PUT'){let body='';for await(const part of req)body+=part;permissions=JSON.parse(body);saves.push(permissions);}
+  if(req.method==='DELETE')permissions=Object.fromEntries(Object.keys(permissions).map(k=>[k,k==='knowledge']));
+  return json({enabled:saves.length>0,registered:false,permissions});
+ }
+ if(pathname.startsWith('/api/')){
+  if(pathname==='/api/search-providers')return json({selected:'builtin',providers:[]});
+  if(pathname==='/api/ocr-settings')return json({key_mode:'shared',configured:true,key_masked:'••••',managed_mode:false,managed_key:false});
+  if(pathname==='/api/skills')return json({skills:[],summary:{total:0,created:0,applied:0,plugins:0}});
+  return json({providers:[],configured_count:0,models:[],summary:{},categories:[]});
+ }
+ const file=pages[pathname] ? path.join(root,'frontend',pages[pathname]) : pathname.startsWith('/static/') ? path.join(root,'frontend',pathname.slice(8)) : '';
+ if(file && fs.existsSync(file) && fs.statSync(file).isFile()){
+  const ext=path.extname(file);res.setHeader('Content-Type',ext==='.css'?'text/css':ext==='.js'?'application/javascript':ext==='.jpg'?'image/jpeg':'text/html; charset=utf-8');res.end(fs.readFileSync(file));return;
+ }
+ if(pathname==='/'){res.setHeader('Content-Type','text/html');res.end('<main>fixture</main>');return;}
+ res.writeHead(404);res.end();
+});
+(async()=>{
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({headless:true,executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
+ try{
+  const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
+  await page.goto(origin+'/fixture?open_article=8');
+  await page.locator('#workbuddy-card:visible').waitFor();
+  assert.equal(await page.evaluate(()=>window.openedArticle),8);
+  assert(!page.url().includes('open_article'));
+  const cards=page.locator('#settings-section-manage > button');assert.equal(await cards.count(),7);
+  const boxes=await cards.evaluateAll(els=>els.map(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width}}));
+  assert(Math.abs(boxes[0].y-boxes[1].y)<2 && boxes[1].x>boxes[0].x,'settings cards should use two columns');
+  assert(boxes[2].y>boxes[0].y && Math.abs(boxes[0].width-boxes[1].width)<2);
+  await page.screenshot({path:'/private/tmp/stella-extension-grid.png'});
+  await page.locator('#workbuddy-card').click();
+  let frame=page.frameLocator('#setting-tab iframe');
+  await frame.getByRole('heading',{name:'WorkBuddy 连接器'}).waitFor();
+  await frame.getByText('尚未授权',{exact:true}).first().waitFor();
+  await frame.locator('[data-workbuddy-scope="cases"]').click();
+  await frame.getByRole('button',{name:'连接 WorkBuddy'}).click();
+  await frame.getByRole('button',{name:'保存权限'}).waitFor();
+  assert.equal(saves.length,1);assert.equal(saves[0].cases,true);assert.equal(saves[0].knowledge,true);
+  await page.locator('#setting-tab iframe').evaluate(el=>el.contentWindow.location.reload());
+  await frame.locator('[data-workbuddy-scope="cases"][aria-checked="true"]').waitFor();
+  await frame.getByRole('button',{name:'返回设置'}).click();
+  await page.locator('#setting-tab').waitFor({state:'detached'});
+  assert.equal(await page.evaluate(()=>window.returnedSection),'manage');
+  for(const [type,route] of [['ai','/ai-api-manager'],['search','/search-api-manager'],['ocr','/ocr-settings'],['mcp','/mcp-manager?mail=qq_exmail'],['mcp','/mcp-manager'],['skill','/skill-manager']]){
+   await page.evaluate(({type,route})=>{openTab(type,type);document.querySelector('#setting-tab iframe').src=route;window.returnedSection='';}, {type,route});
+   frame=page.frameLocator('#setting-tab iframe');
+   await frame.getByRole('button',{name:'返回设置'}).waitFor();
+   await frame.locator('body').evaluate(el=>el.classList.add('dark','dark-mode'));
+   const colors=await frame.getByRole('button',{name:'返回设置'}).evaluate(el=>{const s=getComputedStyle(el);return {text:s.color,background:s.backgroundColor}});
+   const luminance=value=>{const rgb=value.match(/[\d.]+/g).slice(0,3).map(Number).map(x=>{x/=255;return x<=0.04045?x/12.92:((x+0.055)/1.055)**2.4});return rgb[0]*0.2126+rgb[1]*0.7152+rgb[2]*0.0722};
+   const light=[luminance(colors.text),luminance(colors.background)].sort((a,b)=>b-a);
+   assert((light[0]+0.05)/(light[1]+0.05)>=4.5,`${route}: dark return button needs readable contrast`);
+   await page.evaluate(()=>handleExtensionSettingsReturn({origin:'https://other.invalid',data:{type:'apex:return-extension-settings',version:1},source:document.querySelector('#setting-tab iframe').contentWindow}));
+   assert.equal(await page.locator('#setting-tab').count(),1,'foreign origin must be ignored');
+   await page.evaluate(()=>handleExtensionSettingsReturn({origin:location.origin,data:{type:'apex:return-extension-settings',version:1},source:window}));
+   assert.equal(await page.locator('#setting-tab').count(),1,'unrelated frame must be ignored');
+   await frame.getByRole('button',{name:'返回设置'}).click();
+   await page.locator('#setting-tab').waitFor({state:'detached'});
+   assert.equal(await page.evaluate(()=>window.returnedSection),'manage');
+  }
+  await page.setViewportSize({width:600,height:900});
+  const small=await cards.evaluateAll(els=>els.slice(0,2).map(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y}}));
+  assert(small[1].y>small[0].y && Math.abs(small[1].x-small[0].x)<2,'narrow settings should use one column');
+  await page.evaluate(()=>document.body.classList.add('dark-mode'));
+  assert(await cards.first().isVisible());
+  await page.goto(origin+'/fixture?settings=ai-extensions');
+  await page.evaluate(()=>openRequestedExtensionSettings());
+  assert.equal(await page.evaluate(()=>window.returnedSection),'manage');assert(!page.url().includes('settings='));
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto(origin+'/workbuddy-manager');
+  await page.getByRole('heading',{name:'WorkBuddy 连接器'}).waitFor();
+  await page.screenshot({path:'/private/tmp/stella-workbuddy-settings.png'});
+  await page.setViewportSize({width:390,height:844});
+  await page.evaluate(()=>document.body.classList.add('dark-mode'));
+  assert(await page.getByRole('button',{name:'返回设置'}).isVisible());
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'WorkBuddy should fit a narrow viewport');
+  await page.screenshot({path:'/private/tmp/stella-workbuddy-settings-mobile.png'});
+  await page.getByRole('button',{name:'返回设置'}).click();
+  await page.waitForURL(url=>url.pathname==='/' && url.searchParams.get('settings')==='ai-extensions');
+  const appPage=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce',serviceWorkers:'block'});
+  await appPage.route('**/*',route=>new URL(route.request().url()).origin===origin ? route.continue() : route.abort());
+  await appPage.addInitScript(()=>localStorage.setItem('stella.welcome.dismissed.v1','1'));
+  await appPage.goto(origin+'/real');
+  await appPage.waitForFunction(()=>typeof appStartupComplete!=='undefined' && appStartupComplete,null,{timeout:15000});
+  await appPage.evaluate(()=>openSettingsModal('manage'));
+  for(const [name,selector] of [
+   ['AI API 管理','iframe.ai-api-manager-frame'],['搜索引擎 API','iframe[title="搜索引擎 API"]'],
+   ['OCR 配置与测试','iframe.ocr-settings-frame'],['邮箱配置','iframe.mcp-manager-frame'],
+   ['MCP 服务管理','iframe.mcp-manager-frame'],['Skill 管理','iframe.skill-manager-frame'],
+   ['WorkBuddy 连接器','iframe[title="WorkBuddy 连接器"]']
+  ]){
+   await appPage.locator('#settings-section-manage button').filter({hasText:name}).click();
+   const realFrame=appPage.frameLocator(selector);
+   await realFrame.getByRole('button',{name:'返回设置'}).click();
+   await appPage.locator('#settings-modal-overlay.open #settings-section-manage.active').waitFor();
+   assert.equal(await appPage.locator(selector).count(),0,`${name} tab should close`);
+  }
+  assert.equal(await appPage.locator('#ask-panel').getByRole('button',{name:'执行任务',exact:true}).count(),0);
+  await appPage.close();
+  console.log('extension settings grid, WorkBuddy and return navigation passed');
+ }finally{await browser.close();server.close();}
+})().catch(error=>{console.error(error);server.close();process.exitCode=1});
