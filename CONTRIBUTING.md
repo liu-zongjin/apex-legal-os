@@ -8,10 +8,10 @@ tokens, private paths and identifying screenshots. Prefer a minimal reproduction
 with fictional data. Report security concerns privately as described in SECURITY.
 
 For a proposed change, explain the problem and expected behavior, search existing
-issues and read AGENTS.md and the architecture documents. Keep the change focused
-and consider every consumer of a shared component. Run the repository's preflight
-and the checks relevant to the change. Use temporary databases and synthetic
-fixtures. Never test against a real user's database or browser session.
+issues and read AGENTS.md and the relevant architecture documents. Keep the change
+focused and consider consumers of behavior that actually changes. Use temporary
+databases and synthetic fixtures when needed. Never test against a real user's
+database or browser session.
 
 ## Where to start
 
@@ -37,10 +37,13 @@ editing. Common starting points:
 
 ## Verification and review
 
-Run `python3 scripts/apex_guard.py preflight` to check the scope before editing.
-Then follow the checks in [AGENTS.md](AGENTS.md) for the type of change.
-For documentation-only changes, verify relative links, commands and referenced
-paths, and confirm the diff does not include runtime files.
+Follow [AGENTS.md](AGENTS.md) to choose checks for the actual change and its risk.
+Prefer an existing behavior test or direct interaction to a new test file. A registry
+match is a lead to inspect, not a requirement to run every related test. Use
+`python3 scripts/apex_guard.py impact --details <paths>` for the full candidate
+list; run `preflight` before synchronizing public source. CI runs `fast` on pushes
+and pull requests. For documentation-only changes, verify relevant links, commands
+and referenced paths, and confirm the diff does not include runtime files.
 
 Pull requests should include the reason for the change, relevant validation and
 any workflows that were not exercised. Changes remain subject to maintainer

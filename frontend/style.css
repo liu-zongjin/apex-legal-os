@@ -37485,6 +37485,7 @@ body.dark-mode .body-web-import.body-web-palette {
 .ask-panel .ask-search-menu .ask-skill-menu-item small { color:var(--text-secondary); }
 .ask-panel .ask-search-menu .ask-search-empty { padding:12px; color:var(--text-secondary); font-size:12px; }
 .ask-panel .ask-search-console { display:block; padding:8px 10px 0; color:var(--ask-accent); font-size:12px; text-decoration:none; }
+.ask-panel .ask-search-console[hidden] { display:none; }
 .ask-panel .ask-search-console:hover { text-decoration:underline; }
 .ask-panel .ask-search-settings { display:block; width:100%; margin-top:8px; padding:10px; border:0; border-top:1px solid var(--border); background:transparent; color:var(--ask-accent); text-align:left; font:inherit; font-size:12px; cursor:pointer; }
 .ask-panel .ask-search-settings:focus-visible { outline:2px solid var(--ask-accent); outline-offset:-2px; }

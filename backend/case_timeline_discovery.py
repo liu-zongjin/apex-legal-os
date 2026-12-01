@@ -5,6 +5,8 @@ import os
 import re
 from pathlib import Path
 
+from .case_automation import CASE_FOLDER_NAMES
+
 # Larger PDFs are usually exhibits; never read them automatically as pleadings.
 MAX_PDF_BYTES = 12 * 1024 * 1024
 MAX_WORD_BYTES = 12 * 1024 * 1024
@@ -60,12 +62,13 @@ def _content_head(path):
     return ''
 
 
-def discover(root, parties=()):
+def discover(root, parties=(), *, output_name=CASE_FOLDER_NAMES['ai_answer'][0]):
     candidates, evidence, skipped_large = [], [], 0
     count = 0
     for current, dirs, names in os.walk(root, followlinks=False):
         folder = Path(current)
-        dirs[:] = sorted(name for name in dirs if not name.startswith('.') and name != 'Stella办案成果' and not (folder/name).is_symlink())
+        dirs[:] = sorted(name for name in dirs if not name.startswith('.') and name != output_name
+                         and not (folder / name).is_symlink())
         for name in sorted(names):
             path = folder/name
             if name.startswith('.') or path.is_symlink() or not path.is_file():

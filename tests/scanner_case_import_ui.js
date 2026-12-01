@@ -16,7 +16,7 @@ const { chromium } = require('playwright');
       let body = ''; for await (const chunk of req) body += chunk;
       requests.push(JSON.parse(body));
       await new Promise(resolve => setTimeout(resolve, 250));
-      return fail ? json(res, {detail:'案件文件夹当前不可用'}, 409) : json(res, {ok:true,items:[{source_id:'9554',path:'/匿名目录/案件/#下载材料/扫描.pdf'}]});
+      return fail ? json(res, {detail:'案件文件夹当前不可用'}, 409) : json(res, {ok:true,items:[{source_id:'9554',path:'/匿名目录/案件/#自定义扫描材料/扫描.pdf'}]});
     }
     if (url.pathname === '/api/scanner-inbox/download') {
       let body = ''; for await (const chunk of req) body += chunk;
@@ -42,13 +42,13 @@ const { chromium } = require('playwright');
     assert.equal(requests.length, 0);
     await page.fill('#case-search', '匿名案件');
     await page.locator('#case-results button').filter({hasText:'匿名案件'}).first().click();
-    await page.waitForFunction(() => document.querySelector('#case-status').textContent.includes('#下载材料'));
+    await page.waitForFunction(() => document.querySelector('#case-status').textContent.includes('下载与扫描材料文件夹'));
     await page.click('#import-case');
     assert(await page.locator('#import-case').isDisabled());
     assert(await page.locator('#transfer-progress').isVisible());
     assert.equal(await page.getAttribute('#transfer-track','aria-valuenow'), null);
     await page.evaluate(() => importCase());
-    await page.waitForFunction(() => document.querySelector('#case-status').textContent.includes('已将 1 个 PDF 保存到'));
+    await page.waitForFunction(() => document.querySelector('#case-status').textContent.includes('已将 1 个 PDF 保存到 匿名案件 的案件文件夹（#自定义扫描材料）'));
     assert.equal(requests.length, 1);
     assert.deepEqual(requests[0].source_ids, ['9554']);
     assert.equal(requests[0].case_id, 1);

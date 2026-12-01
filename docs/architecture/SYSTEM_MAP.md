@@ -1,5 +1,14 @@
 # APEX System Map
 
+## AI and extension settings navigation (2026-12-01)
+
+The extension settings menu is a responsive two-column grid. WorkBuddy opens in
+its own settings tab while retaining the existing localhost-only authorization
+flow and linked-article entry. Each extension page supplies the shared return
+control; the host accepts its message only from the active, same-origin settings
+iframe, closes that tab and reopens the extension settings menu. Standalone page
+navigation returns through the same menu after the application starts.
+
 ## Search engine APIs (2026-12-01)
 
 Settings exposes a dedicated search API manager for Yuanbao, Bocha and Tavily.
@@ -105,6 +114,16 @@ blank draft or repeats the create request. Tasks with an existing draft ID can
 resume that draft. Draft work runs under the
 same court account and stops before final submission. The service confirmation
 uses the previously designated signature or the account's sole saved signature.
+Recognition preserves reviewed facts and protects its final write against concurrent
+changes. Source selection includes filing-specific agent documents; stored lawyer
+certificates are read only when selected or matched to the authorization. Mixed
+PDF pages use local OCR with partial-source warnings. A retry keeps current edits.
+Court read-back exposes field mismatches without claiming that stage counts prove
+field completeness. Rerecognition fills empty fields and retains prior values.
+Facts/reasons, hearing procedure and related cases are flagged for court review
+because the existing basic-info API does not write them separately. A service
+confirmation chooses a uniquely matched saved court address; an opaque sole address
+is flagged for review and ambiguous addresses pause.
 
 
 ## Automatic case chronology and visual files (2026-11-28)
@@ -171,6 +190,19 @@ scope rejects more than 100 supported files rather than silently truncating;
 OCR requires explicit per-session consent. Research results are bounded and do
 not imply exhaustive legal research. The knowledge pack exports every lexical
 match as a separate complete Word file, with its query and coverage caveat.
+
+The workbench's 案件研究 tab uses existing case research projects and their
+article links. On opening the tab it loads the linked articles and requests
+recommendations separately. A recommendation never writes a link. Single and
+batch binding share the same case-scoped association API. The historical Q&A
+entry continues to open the original case research history for the selected case.
+The workbench host accepts version-1 `apex:case-hub-knowledge` with optional
+`scope: "case_articles"` from the registered iframe for that case and opens the
+combined AI panel with the linked knowledge source selected. On each question,
+`/api/ask-combined` resolves the case's current live article links server-side.
+The request can run with only those articles, without a case-file selection.
+The history entry uses `apex:case-hub-research-history` with the same source and
+case validation.
 
 ## Multi-source AI ask (2026-11-27)
 
@@ -1055,7 +1087,8 @@ from their original tables with source and case context, never guessed from name
 
 Mailbox jobs explicitly separate invoice, case and other attachments. Case jobs
 validate the chosen binding before dispatch and again at write, reusing
-`store_case_file` with `#邮箱案件材料`; generic confirmed copies use `#下载材料`.
+`store_case_file` with the configured mail folder (default `#邮箱案件材料`);
+generic confirmed copies use the configured downloads folder (default `#下载材料`).
 Mail attachments saved into either case destination use a Shanghai download-date
 prefix (`YYYYMMDD_`). A deferred save uses the staged record's download time.
 The download record uses the final basename, including any collision suffix.
@@ -1073,14 +1106,27 @@ This provides accurate Finder locations for user-selected directories without
 an API that accepts arbitrary readable file paths. Existing download routes and
 case file indexing remain intact. Cleaning completed display history never removes
 files, active jobs or unassigned/pending case materials.
-## Judicial delivery archive folder
+## Managed case folder names
 
-Judicial SMS and court-online attachments share `#Stella电子送达归档`.
-Folder creation and legacy APEX/court-document migration apply the macOS Important
-red tag to the folder only, preserving other tags. Binding reads migrate legacy
-folders without overwriting collisions and update stored file paths. Existing
-Stella folders retain later user tag edits; unsupported volumes may archive
-without Finder tags.
+The main settings page uses localhost-only GET and PUT
+`/api/case-manager/folder-names`. Each installation stores six first-level names
+in `app_preferences`: work products, mailbox materials, electronic delivery,
+downloads and scanner imports, contracts and authorizations, and case archives.
+Binding rows track the names already applied on disk. Save applies the new names
+to existing available bindings immediately and leaves folders that have never
+been used uncreated. Binding access retries changes for unavailable or busy
+folders and reports name collisions without merging unrelated directories.
+
+Renames preserve generated files and update live paths in case files, local
+indexes, archive entries, local shortcuts and court-online attachments. Recorded
+path changes allow older download and workflow records to locate moved files.
+An interrupted filesystem move is reconciled using the recorded directory
+identity before its corresponding database paths are updated.
+Judicial SMS and court-online attachments share the default
+`#Stella电子送达归档`. Folder creation and migration of legacy court directories
+retain the existing Important Finder tag behavior. Renaming a current directory
+preserves its existing tags. Timeline output stays inside the work-products
+directory. Series child bindings keep their own directory names.
 
 ## Matter local shortcuts
 
@@ -1778,9 +1824,11 @@ article body windows are indexed (220 characters, 180-character stride), alongsi
 separate title/summary fields. Approved knowledge indexes issue, statement,
 conditions, exceptions and source titles. Text hashes reuse unchanged documents;
 changed documents replace chunks atomically, and deleted records are pruned.
-Request-driven sweeps are throttled to once a minute; article paragraph and claim
-edit/review paths mark the index dirty. Startup performs an initial finite sweep;
-there is no idle polling. No numbered business schema migration is required for
+Startup performs an initial finite sweep. Successful article imports, edits,
+deletions and restores queue the changed IDs on the same worker. A write during a
+sweep stays queued until the worker can read the latest committed version. Claim
+edit/review paths mark the index dirty. Request-driven sweeps are throttled to
+once a minute, and there is no idle polling. No numbered business schema migration is required for
 this disposable derived cache. It contains private source excerpts and vectors
 and must never enter source or release artifacts.
 
@@ -1794,7 +1842,9 @@ and per-hit `search_match` (channel, field, verbatim excerpt, offset). UI excerp
 are escaped, content matches reuse existing quote navigation, and knowledge cards
 retain conditions/exceptions. Semantic similarity does not establish legal support.
 Missing models, unavailable/incomplete indexes and offline fallback retain text
-search with honest status. Models are reused locally without implicit downloads,
+search with honest status. With the optional local relevance model unavailable,
+case recommendations can retain stronger BGE matches at cosine 0.68 or higher
+and report the threshold fallback. Models are reused locally without implicit downloads,
 cloud inference or paid per-search calls. Shell 328 updates canonical generated
 assets without deleting business/offline data.
 

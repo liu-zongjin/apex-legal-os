@@ -49,8 +49,11 @@ rows regardless of monitor width. Text, attachments and controls reserve separat
 space, and hint actions wrap as whole buttons. Test both sides of responsive
 boundaries, attached files, multiline input, light/dark and Chromium/WebKit.
 
-Visual regression uses 1440×900 and 1024×768 in light and dark appearance. The
-baseline set covers the home page, case manager, client picker, a document
-generator, AI workspace, and personal center. Real client and case data must be
-replaced with anonymous fixtures before capturing a baseline.
+For changes to shared visual tokens or controls, visual regression uses 1440×900
+and 1024×768 in light and dark appearance. Review the relevant consumers among the
+home page, case manager, client picker, a document generator, AI workspace, and
+personal center. For a feature-only visual change, check the affected screen and
+the viewports or appearance modes relevant to that change; do not create a new
+project-wide screenshot baseline by default. Replace real client and case data
+with anonymous fixtures whenever screenshots or visual tests require test data.
 

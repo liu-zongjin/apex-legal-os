@@ -569,7 +569,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=439', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=443', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -12564,7 +12564,7 @@ async function openJudicialMessage(messageId) {
       <section class="detail-section jm-detail-section"><div class="jm-document-heading"><h3>送达文书</h3><div class="jm-document-heading-actions">${documentBatchActions.join('')}</div></div><div class="jm-section-content">
         <div id="jmDownloadProgress" hidden></div>
         ${documentRows?`<div class="jm-document-glow-host"><div class="jm-document-glow-content"><div class="mini-table-wrap jm-document-table"><table class="mini-table"><thead><tr><th>文件/来源</th><th>状态</th><th>提示/归档位置</th><th>操作</th></tr></thead><tbody>${documentRows}</tbody></table></div></div></div>`:'<p class="muted">这条短信中暂未发现文书链接或附件。</p>'}
-        <p class="jm-help">人民法院在线服务短信文书自动获取时，会向法院反馈签收回执，可能影响签收时间；文件状态与回执状态分别显示。已识别的广州仲裁委短信会经官网验证后下载全部材料。案件未确认或尚未绑定本地文件夹时，文件会保存在应用暂存区，绑定后点击“确认案件并归档”即可写入案件文件夹；正式归档时才按需创建 <code>#Stella电子送达归档</code>。</p>
+        <p class="jm-help">人民法院在线服务短信文书自动获取时，会向法院反馈签收回执，可能影响签收时间；文件状态与回执状态分别显示。已识别的广州仲裁委短信会经官网验证后下载全部材料。案件未确认或尚未绑定本地文件夹时，文件会保存在应用暂存区，绑定后点击“确认案件并归档”即可写入案件文件夹。正式归档时会按需创建短信送达归档文件夹，名称以主设置中的“案件文件夹命名”为准。</p>
       </div></section>
       <section class="detail-section jm-detail-section"><h3>${item.workflow_status === 'auto_written' ? '自动写入结果' : '确认分类与关联'}</h3><div class="jm-confirm-grid jm-section-content">
         <div class="full case-picker jm-case-picker"><label>关联案件</label><input type="hidden" id="jmCaseId" value="${selectedCase || ''}"><input class="input" id="jmCaseSearch" value="${esc(selectedCaseTitle)}" placeholder="输入案件名称、案号或当事人搜索" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="jmCaseLookupResults"><div class="lookup-results" id="jmCaseLookupResults" role="listbox"></div><p class="jm-help">可按案件名称、案号、当事人、案由或系列子案信息搜索。</p></div>

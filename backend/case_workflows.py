@@ -27,12 +27,15 @@ from xml.etree.ElementTree import ParseError
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
-from .case_files import _bound_root, _resolve_inside, _located_chunks, _plain_text, SUPPORTED_AI_SUFFIXES, _run_in_thread
+from .case_automation import (
+    case_folder_in_use, case_folder_lock, get_case_folder_names, get_folder_binding,
+    resolve_moved_case_path,
+)
+from .case_files import _bound_root, _resolve_inside, _located_chunks, _plain_text, _safe_relative, SUPPORTED_AI_SUFFIXES, _run_in_thread
 from .pdf_assembly import append_document, numbered_copy
 from .case_archive import _convert_word
 from .citation_locations import display_locator
 
-OUTPUT_DIR = 'Stella办案成果'
 MAX_FILES = 40
 MAX_SOURCE_CHARS = 240000
 MAX_CLAIMS = 80
@@ -205,6 +208,7 @@ class CaseWorkflowService:
         from .case_knowledge import ArticleRepository
         self.article_repository = article_repository or ArticleRepository(get_db)
         self.jobs = {}
+        self.writers = {}
         self.pending = {}
         self.manual_selections = {}
         self.lock = threading.RLock()
@@ -228,10 +232,29 @@ class CaseWorkflowService:
         except sqlite3.OperationalError:
             return []  # Compatibility with older anonymous fixtures.
 
+    def output_name(self, root):
+        return get_case_folder_names(self.get_db, root)['ai_answer']
+
+    def release_folders(self, root, case_id, reservations):
+        with case_folder_lock:
+            for key in reservations:
+                case_folder_in_use[key] -= 1
+                if not case_folder_in_use[key]:
+                    del case_folder_in_use[key]
+            if get_case_folder_names(self.get_db, root) != get_case_folder_names(self.get_db):
+                get_folder_binding(self.get_db, case_id, required=False)
+
+    async def write_artifacts(self, job, writer, *args):
+        task = asyncio.create_task(_run_in_thread(writer, *args))
+        self.writers[job['id']] = task
+        await asyncio.shield(task)
+
     def directory(self, root, job_id=None, create=False):
-        base = root / OUTPUT_DIR
+        base = root / self.output_name(root)
         if base.is_symlink():
             raise HTTPException(409, '成果目录不能是符号链接')
+        if base.exists() and not base.is_dir():
+            raise HTTPException(409, '成果目录名称已被文件占用')
         if create:
             base.mkdir(exist_ok=True)
         if job_id is None:
@@ -247,11 +270,11 @@ class CaseWorkflowService:
 
     def save(self, root, job):
         job['updated_at'] = stamp()
-        with self.lock:
+        with self.lock, case_folder_lock:
             _atomic_json(self.directory(root, job['id']) / 'task.json', {k:v for k,v in job.items() if not k.startswith('_')})
 
     def load(self, case_id, job_id):
-        with self.lock:
+        with self.lock, case_folder_lock:
             return self._load_locked(case_id,job_id)
 
     def _load_locked(self, case_id, job_id):
@@ -275,55 +298,64 @@ class CaseWorkflowService:
         return root, job
 
     def list(self, case_id):
-        root = self.root(case_id)
-        base = self.directory(root)
-        rows = []
-        if base.exists():
-            for path in sorted(base.glob('*/task.json'), key=lambda p: p.stat().st_mtime, reverse=True)[:100]:
-                try:
-                    _, row = self.load(case_id, path.parent.name)
-                    if not row.get('owner_task'):
-                        rows.append(row)
-                except HTTPException:
-                    continue
+        with self.lock, case_folder_lock:
+            root = self.root(case_id)
+            base = self.directory(root)
+            rows = []
+            if base.exists():
+                for path in sorted(base.glob('*/task.json'), key=lambda p: p.stat().st_mtime, reverse=True)[:100]:
+                    try:
+                        _, row = self._load_locked(case_id, path.parent.name)
+                        if not row.get('owner_task'):
+                            rows.append(row)
+                    except HTTPException:
+                        continue
         return {'items': rows}
 
-    def source(self, root, path, expected=None):
+    def relative_source(self, root, path, recorded_at=None):
+        relative = _safe_relative(path, allow_root=False)
+        if recorded_at or not os.path.lexists(root / relative):
+            with self.get_db() as conn:
+                moved = Path(resolve_moved_case_path(conn, str(root / relative), recorded_at))
+            try:
+                relative = moved.relative_to(root)
+            except ValueError as exc:
+                raise HTTPException(404, '材料已离开当前案件文件夹') from exc
+        return relative
+
+    def _source_path(self, root, path, recorded_at=None):
         # Reject symlinks in every component, even if resolving inside the case.
-        normalized = str(path).replace('\\', '/')
-        resolved = _resolve_inside(root, normalized, allow_root=False)
-        relative = resolved.relative_to(root)
+        relative = self.relative_source(root, path, recorded_at)
         cursor = root
-        for part in Path(normalized).parts:
+        for part in relative.parts:
             cursor = cursor / part
             if cursor.is_symlink():
                 raise HTTPException(409, '不能使用符号链接材料')
-        if relative.parts[0] == OUTPUT_DIR or not resolved.is_file():
-            raise HTTPException(422, '请选择案件原始文件，不能将任务成果作为原件')
-        if resolved.stat().st_size > 100 * 1024 * 1024:
-            raise HTTPException(413, '单份材料不能超过100 MB')
-        sha = digest(resolved)
-        if expected and sha != expected:
-            raise HTTPException(409, f'材料已变化，请创建新任务：{relative}')
-        return resolved, {'path': relative.as_posix(), 'sha256': sha}
+        return _resolve_inside(root, relative.as_posix(), allow_root=False), relative
+
+    def source(self, root, path, expected=None, recorded_at=None):
+        with case_folder_lock:
+            resolved, relative = self._source_path(root, path, recorded_at)
+            if relative.parts[0] == self.output_name(root) or not resolved.is_file():
+                raise HTTPException(422, '请选择案件原始文件，不能将任务成果作为原件')
+            if resolved.stat().st_size > 100 * 1024 * 1024:
+                raise HTTPException(413, '单份材料不能超过100 MB')
+            sha = digest(resolved)
+            if expected and sha != expected:
+                raise HTTPException(409, f'材料已变化，请创建新任务：{relative}')
+        return resolved, {'path': _safe_relative(path, allow_root=False).as_posix(), 'sha256': sha}
 
     def manual_case_source(self, root, path, expected=None):
         """A user may bind a case file or folder without analyzing its contents."""
-        normalized = str(path).replace('\\', '/')
-        resolved = _resolve_inside(root, normalized, allow_root=False)
-        relative = resolved.relative_to(root)
-        cursor = root
-        for part in Path(normalized).parts:
-            cursor = cursor / part
-            if cursor.is_symlink():
-                raise HTTPException(409, '不能关联符号链接材料')
-        if relative.parts[0] == OUTPUT_DIR or not (resolved.is_file() or resolved.is_dir()):
-            raise HTTPException(422, '请选择案件原始文件或文件夹')
-        kind = 'case_folder' if resolved.is_dir() else 'case_file'
-        sha = '' if kind == 'case_folder' else digest(resolved)
-        if expected is not None and expected != sha:
-            raise HTTPException(409, '关联的文件已变化，请重新选择')
-        return resolved, {'path': relative.as_posix(), 'sha256': sha, 'source_kind': kind}
+        with case_folder_lock:
+            resolved, relative = self._source_path(root, path)
+            if relative.parts[0] == self.output_name(root) or not (resolved.is_file() or resolved.is_dir()):
+                raise HTTPException(422, '请选择案件原始文件或文件夹')
+            kind = 'case_folder' if resolved.is_dir() else 'case_file'
+            sha = '' if kind == 'case_folder' else digest(resolved)
+            if expected is not None and expected != sha:
+                raise HTTPException(409, '关联的文件已变化，请重新选择')
+        return resolved, {'path': _safe_relative(path, allow_root=False).as_posix(), 'sha256': sha, 'source_kind': kind}
 
     def manual_external_source(self, path, expected=None):
         try:
@@ -355,7 +387,7 @@ class CaseWorkflowService:
     def input_path(self, root, job, item):
         """Read a hash-verified private copy; legacy tasks retain live-file checks."""
         if not item.get('snapshot'):
-            return self.source(root, item['path'], item['sha256'])[0]
+            return self.source(root, item['path'], item['sha256'], job.get('created_at'))[0]
         folder = self.directory(root, job['id'])
         path = _resolve_inside(folder, item['snapshot'], allow_root=False)
         if any(p.is_symlink() for p in [path, path.parent, path.parent.parent]) or not path.is_file() or digest(path) != item['sha256']:
@@ -366,7 +398,7 @@ class CaseWorkflowService:
         """Only the durable coordinator can create a stable, privately owned child."""
         if not all(isinstance(value, str) and re.fullmatch(r'[a-f0-9]{32}', value) for value in (task_id, job_id)):
             raise HTTPException(422, '任务标识无效')
-        with self.creation_lock:
+        with self.creation_lock, self.lock, case_folder_lock:
             root = self.root(case_id, writable=True)
             folder = self.directory(root, job_id)
             if folder.exists():
@@ -380,6 +412,13 @@ class CaseWorkflowService:
 
     def create(self, case_id, body, *, owner_task=None, job_id=None, expected_sources=None, source_details=None,
                expected_root=None, auto_discovery=None):
+        with self.lock, case_folder_lock:
+            return self._create_locked(case_id, body, owner_task=owner_task, job_id=job_id,
+                                       expected_sources=expected_sources, source_details=source_details,
+                                       expected_root=expected_root, auto_discovery=auto_discovery)
+
+    def _create_locked(self, case_id, body, *, owner_task, job_id, expected_sources, source_details,
+                       expected_root, auto_discovery):
         kind = body.get('kind')
         if not isinstance(kind,str) or kind not in {'fact_check', 'evidence_book', 'evidence_plan', 'timeline', 'knowledge_match', 'material_analysis'}:
             raise HTTPException(422, '请选择文书核对、证据册或案件时间轴')
@@ -535,7 +574,7 @@ class CaseWorkflowService:
             job['coverage'] = parent_plan.get('coverage',{})
         self.directory(root, create=True)
         final_folder = self.directory(root, job['id'])
-        folder = root / OUTPUT_DIR / ('.preparing-' + uuid.uuid4().hex) if owner_task else final_folder
+        folder = final_folder.parent / ('.preparing-' + uuid.uuid4().hex) if owner_task else final_folder
         folder.mkdir()
         try:
             total_bytes = sum(self.source(root, item['path'], item['sha256'])[0].stat().st_size for item in snapshots)
@@ -718,7 +757,14 @@ class CaseWorkflowService:
                 'layout_exclusions': exclusions}
 
     async def run(self, root, job):
-        staging = self.directory(root, job['id']) / ('.building-' + uuid.uuid4().hex)
+        inputs = job['sources'] + ([job['draft_source']] if job.get('draft_source') else [])
+        with case_folder_lock:
+            staging = self.directory(root, job['id']) / ('.building-' + uuid.uuid4().hex)
+            # Legacy tasks still read live case files. Modern tasks use their
+            # verified copies inside the work-products directory.
+            keys = get_case_folder_names(self.get_db, root) if any(not item.get('snapshot') for item in inputs) else ('ai_answer',)
+            reservations = [(root, key) for key in keys]
+            case_folder_in_use.update(reservations)
         try:
             if self.slots is None:
                 self.slots = asyncio.Semaphore(1)
@@ -726,8 +772,8 @@ class CaseWorkflowService:
                 job['status'] = 'running'
                 job['error'] = ''
                 self.event(root, job, '核对原件版本', 2)
-                for item in job['sources'] + ([job['draft_source']] if job.get('draft_source') else []):
-                    await _run_in_thread(self.source, root, item['path'], item['sha256'])
+                for item in inputs:
+                    await _run_in_thread(self.source, root, item['path'], item['sha256'], job.get('created_at'))
                 staging.mkdir()
                 if job['kind']=='knowledge_match':
                     from .case_knowledge import run
@@ -744,12 +790,12 @@ class CaseWorkflowService:
                         await self.plan_evidence(root, job, staging)
                 else:
                     job['_writer_active'] = True
-                    await _run_in_thread(self.build_evidence, root, job, staging)
+                    await self.write_artifacts(job, self.build_evidence, root, job, staging)
                 # Recheck binding and inputs before any artifact is published.
                 if self.root(job['case_id']) != root:
                     raise HTTPException(409, '案件文件夹绑定已变化，未发布成果')
-                for item in job['sources'] + ([job['draft_source']] if job.get('draft_source') else []):
-                    await _run_in_thread(self.source, root, item['path'], item['sha256'])
+                for item in inputs:
+                    await _run_in_thread(self.source, root, item['path'], item['sha256'], job.get('created_at'))
                 # Version names are unique; files become downloadable only via task.json.
                 final = self.directory(root, job['id']) / ('v' + str(job['revision']) + '-' + uuid.uuid4().hex[:8])
                 staging.rename(final)
@@ -767,10 +813,18 @@ class CaseWorkflowService:
             job['error'] = str(exc.detail)[:400] if isinstance(exc, HTTPException) else '办理失败，请检查材料、AI配置或转换组件后重试。'
             self.event(root, job, job['error'])
         finally:
-            # A cancelled asyncio.to_thread job may still be writing. Evidence
-            # build only touches its own unpublished staging directory.
-            if job['status'] != 'cancelled' or not job.get('_writer_active'):
+            # A cancelled request can leave its evidence worker writing locally.
+            def finish_staging(worker=None):
+                if worker is not None and not worker.cancelled():
+                    worker.exception()
                 shutil.rmtree(staging, ignore_errors=True)
+                self.release_folders(root, job['case_id'], reservations)
+
+            writer = self.writers.pop(job['id'], None)
+            if writer is not None and not writer.done():
+                writer.add_done_callback(finish_staging)
+            else:
+                finish_staging(writer)
 
     async def read_sources(self, root, job):
         if job.get('material_input_version') == 1 and job.get('draft', '') != job.get('owned_request', {}).get('draft', ''):
@@ -892,7 +946,7 @@ class CaseWorkflowService:
         job['results'].sort(key=lambda p: int(p['id']))
         self.event(root, job, '生成逐条核对表及原文清单', 95)
         job['_writer_active'] = True
-        await _run_in_thread(self.build_fact, job, staging)
+        await self.write_artifacts(job, self.build_fact, job, staging)
 
     async def timeline(self, root, job, folder):
         from .case_timeline import grounded_event, ordered, MAX_EVENTS, artifacts
@@ -940,7 +994,7 @@ class CaseWorkflowService:
         if job['claims']:await self.fact_check(root,job,folder)
         self.event(root,job,'生成事实经过表及可编辑时间轴',95)
         job['_writer_active']=True
-        await _run_in_thread(self.build_timeline,job,folder)
+        await self.write_artifacts(job, self.build_timeline, job, folder)
 
     async def compare_timeline_sources(self, root, job, sources):
         """Compare distinct source accounts; AI conflicts are review candidates only."""
@@ -1329,9 +1383,10 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         def classify():
             from .case_files import _expand_ai_paths
             root=service.root(case_id); parties=service.parties(case_id); rows=[]
-            if any(path == OUTPUT_DIR or path.startswith(OUTPUT_DIR+'/') for path in paths):
+            output_name = service.output_name(root)
+            if any(path == output_name or path.startswith(output_name + '/') for path in paths):
                 raise HTTPException(422,'请选择案件原始材料，不能添加办案成果')
-            expanded=_expand_ai_paths(root,paths,limit=MAX_FILES+1)
+            expanded=_expand_ai_paths(root, paths, limit=MAX_FILES+1, output_name=output_name)
             if len(expanded)>MAX_FILES: raise HTTPException(413,'所选文件夹超过40份可识别材料，请缩小范围')
             for path in expanded:
                 source,item=service.source(root,path)
@@ -1380,9 +1435,11 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 if existing and request_body.get('confirm_selection') is True:
                     # A competing confirmation already created this case's timeline.
                     return root, existing, None, False, ''
-                scan = discover(root, service.parties(case_id))
-                prior_paths = {item['path'] for item in existing.get('sources', [])} if existing else set()
-                excluded_paths = set(existing.get('auto_discovery', {}).get('excluded_paths', [])) if existing else set()
+                scan = discover(root, service.parties(case_id), output_name=service.output_name(root))
+                prior_paths = {service.relative_source(root, item['path'], existing.get('created_at')).as_posix()
+                               for item in existing.get('sources', [])} if existing else set()
+                excluded_paths = {service.relative_source(root, path, existing.get('created_at')).as_posix()
+                                  for path in existing.get('auto_discovery', {}).get('excluded_paths', [])} if existing else set()
                 additions = [item for item in scan['candidates'] if item['path'] not in prior_paths and item['path'] not in excluded_paths]
                 scan['unadded_count'] = len(additions)
                 needs_confirmation = (not existing and len(additions) > 3
@@ -1483,7 +1540,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         if job['status'] not in {'cancelled', 'failed', 'interrupted'}:
             raise HTTPException(409, '该任务无需继续')
         for item in job['sources'] + ([job['draft_source']] if job.get('draft_source') else []):
-            await _run_in_thread(service.source, root, item['path'], item['sha256'])
+            await _run_in_thread(service.source, root, item['path'], item['sha256'], job.get('created_at'))
         service.launch(root, job)
         return public_job(job)
 
@@ -1494,7 +1551,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         if not isinstance(body, dict):
             raise HTTPException(422, '复核参数无效')
         def save_review():
-            with service.lock:
+            with service.lock, case_folder_lock:
                 root, job = service.load(case_id, job_id)
                 if job['kind'] != 'fact_check' or job['status'] != 'completed':
                     raise HTTPException(409, '请等待事实核对完成')
@@ -1615,7 +1672,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 chunk_index, locator = match if match else (0, '引句已匹配，具体位置待确认')
             prepared[index] = (ref, quote, locator, chunk_index)
         def save_review():
-            with service.lock:
+            with service.lock, case_folder_lock:
                 root,job=service.load(case_id,job_id)
                 if job['kind']!='timeline' or job['status']!='completed' or body.get('revision')!=job['revision']:
                     raise HTTPException(409,'时间轴尚未完成或版本已变化，请重新载入')
@@ -1680,7 +1737,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
             raise HTTPException(422, '请选择要彻底删除的事件')
         def purge():
             from .case_timeline import artifacts
-            with service.lock:
+            with service.lock, case_folder_lock:
                 root, job = service.load(case_id, job_id)
                 if job.get('kind') != 'timeline' or job.get('status') != 'completed' or job['revision'] != body['revision']:
                     raise HTTPException(409, '时间轴已变化，请重新载入后再删除')
@@ -1722,7 +1779,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
             from .timeline_presentation import fishbone_pdf
             from .case_timeline import ordered
             from .download_center import get_store
-            with service.lock:
+            with service.lock, case_folder_lock:
                 root,job=service.load(case_id,job_id)
                 if job['kind']!='timeline' or job['status']!='completed' or body['revision']!=job['revision']:
                     raise HTTPException(409,'请先载入当前已保存的时间轴')
@@ -1790,7 +1847,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
             from .case_timeline import artifacts, ordered
             from .timeline_presentation import fishbone_pdf
             from .download_center import get_store
-            with service.lock:
+            with service.lock, case_folder_lock:
                 root, job = service.load(case_id, job_id)
                 if job['kind'] != 'timeline' or job['status'] != 'completed' or job['revision'] != body['revision']:
                     raise HTTPException(409, '请先载入当前已保存的时间轴')
@@ -1914,7 +1971,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
             raise HTTPException(422,'编排参数无效')
         from .evidence_planning import normalize_entries
         def save_draft():
-            with service.lock:
+            with service.lock, case_folder_lock:
                 root, job = service.load(case_id,job_id)
                 if job['kind']!='evidence_plan' or job['status']!='completed' or job['revision']!=body.get('revision'):
                     raise HTTPException(409,'编排草案已变化或尚未完成，请重新载入')
@@ -1969,6 +2026,10 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         return root, item, verified_preview_source(root,job,item,request), event_ref or {}
 
     def material_pdf(root,job_id,item,original):
+        with service.build_lock, case_folder_lock:
+            return material_pdf_locked(root, job_id, item, original)
+
+    def material_pdf_locked(root,job_id,item,original):
         import fitz
 
         if original.suffix.lower()=='.pdf':
@@ -1982,28 +2043,26 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
             manifest=folder/'preview.json'
             if result.is_symlink() or manifest.is_symlink():
                 raise HTTPException(409,'预览文件不可用')
-            # The lock avoids duplicate concurrent conversion of the same snapshot.
-            with service.build_lock:
-                if result.exists() and manifest.exists():
-                    try:
-                        expected=json.loads(manifest.read_text(encoding='utf-8'))['sha256']
-                    except (ValueError,KeyError,TypeError):
-                        raise HTTPException(409,'预览校验记录不可用，请重新创建编排任务')
-                    if digest(result)!=expected:
-                        raise HTTPException(409,'预览副本已变化，请重新创建编排任务')
+            if result.exists() and manifest.exists():
+                try:
+                    expected=json.loads(manifest.read_text(encoding='utf-8'))['sha256']
+                except (ValueError,KeyError,TypeError):
+                    raise HTTPException(409,'预览校验记录不可用，请重新创建编排任务')
+                if digest(result)!=expected:
+                    raise HTTPException(409,'预览副本已变化，请重新创建编排任务')
+            else:
+                # Old unverified previews are disposable: regenerate from the verified input.
+                result.unlink(missing_ok=True)
+                if original.suffix.lower() in {'.doc','.docx'}:
+                    converted=_convert_word(original,folder)
+                    if converted!=result:
+                        shutil.copyfile(converted,result)
+                elif original.suffix.lower() in {'.png','.jpg','.jpeg'}:
+                    with fitz.open(original) as image:
+                        result.write_bytes(image.convert_to_pdf())
                 else:
-                    # Old unverified previews are disposable: regenerate from the verified input.
-                    result.unlink(missing_ok=True)
-                    if original.suffix.lower() in {'.doc','.docx'}:
-                        converted=_convert_word(original,folder)
-                        if converted!=result:
-                            shutil.copyfile(converted,result)
-                    elif original.suffix.lower() in {'.png','.jpg','.jpeg'}:
-                        with fitz.open(original) as image:
-                            result.write_bytes(image.convert_to_pdf())
-                    else:
-                        raise HTTPException(422,'此格式不能编入PDF证据册')
-                    _atomic_json(manifest,{'sha256':digest(result)})
+                    raise HTTPException(422,'此格式不能编入PDF证据册')
+                _atomic_json(manifest,{'sha256':digest(result)})
         if result.is_symlink():
             raise HTTPException(409,'预览文件不可用')
         with fitz.open(result) as document:
@@ -2093,7 +2152,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         root, job = service.load(case_id, job_id)
         if job.get('owner_task'):
             for source in job['sources']:
-                service.source(root, source['path'], source['sha256'])
+                service.source(root, source['path'], source['sha256'], job.get('created_at'))
         artifacts = job['artifacts'] if not revision else next((v['artifacts'] for v in job['versions'] if v['revision'] == revision), [])
         if not 0 <= artifact_index < len(artifacts):
             raise HTTPException(404, '成果不存在')
@@ -2121,7 +2180,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
             if job.get('material_input_version') == 1 and hashlib.sha256(job['draft'].encode()).hexdigest() != ref['sha256']:
                 raise HTTPException(409, '引用对应的补充文字已变化，不能作为旧引用打开')
             return Response(job['draft'], media_type='text/plain', headers={'Cache-Control':'no-store'})
-        path, _ = service.source(root, ref['path'], ref['sha256'])
+        path, _ = service.source(root, ref['path'], ref['sha256'], job.get('created_at'))
         return FileResponse(path, headers={'Cache-Control': 'no-store'})
 
     @app.get('/api/case-workflows/cases/{case_id}/tasks/{job_id}/knowledge-articles/{article_id}')

@@ -318,7 +318,7 @@ async def run(service, root, job, folder):
     service.event(root, job, '整理推荐及两侧原文依据', 94)
     # Synchronous publication follows the owning service's cancellation discipline.
     job['_writer_active'] = True
-    await _run_in_thread(build, service, job, folder)
+    await service.write_artifacts(job, build, service, job, folder)
 
 
 def build(service, job, folder):

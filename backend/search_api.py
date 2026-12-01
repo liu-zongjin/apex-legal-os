@@ -55,7 +55,7 @@ def _path() -> Path:
 def _read() -> dict:
     path = _path()
     if not path.exists():
-        return {'selected': 'builtin', 'keys': {}}
+        return {'selected': 'builtin', 'keys': {}, 'visibility': {}}
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError) as exc:
@@ -65,7 +65,9 @@ def _read() -> dict:
     selected = data.get('selected', 'builtin')
     return {'selected': selected if selected in PROVIDERS or selected == 'builtin' else 'builtin',
             'keys': {k: v for k, v in data.get('keys', {}).items()
-                     if k in PROVIDERS and isinstance(v, str)}}
+                     if k in PROVIDERS and isinstance(v, str)},
+            'visibility': {k: v for k, v in (data.get('visibility') or {}).items()
+                           if k in PROVIDERS and isinstance(v, bool)} if isinstance(data.get('visibility', {}), dict) else {}}
 
 
 def _write(data: dict) -> None:
@@ -101,12 +103,13 @@ def public_config() -> dict:
         return {'selected': data['selected'], 'providers': [
             {'id': identifier, 'name': item['name'], 'caption': item['caption'],
              'configured': bool(_key(data, identifier)), 'key_masked': _masked(_key(data, identifier)),
+             'show_in_ai': data['visibility'].get(identifier, True),
              'managed_key': bool(os.environ.get(item['env'])), 'test': TEST_RESULTS.get(identifier)}
             for identifier, item in PROVIDERS.items()]}
 
 
 def save_provider(provider_id: str, *, api_key: str | None = None,
-                  clear_key: bool = False, enable: bool = False) -> dict:
+                  clear_key: bool = False, enable: bool = False, show_in_ai: bool | None = None) -> dict:
     if provider_id not in PROVIDERS:
         raise ValueError('未找到该搜索服务')
     if api_key is not None and (not isinstance(api_key, str) or len(api_key) > 4096 or
@@ -122,13 +125,18 @@ def save_provider(provider_id: str, *, api_key: str | None = None,
                 data['selected'] = 'builtin'
         elif api_key and api_key.strip():
             data['keys'][provider_id] = api_key.strip()
+        if show_in_ai is not None:
+            data['visibility'][provider_id] = show_in_ai
+            if not show_in_ai and data['selected'] == provider_id:
+                data['selected'] = 'builtin'
         if enable:
             if not _key(data, provider_id):
                 raise ValueError('请先填写并保存 API 密钥')
             data['selected'] = provider_id
+            data['visibility'][provider_id] = True
         _write(data)
-        TEST_RESULTS.pop(provider_id, None)
         if clear_key or (api_key or '').strip():
+            TEST_RESULTS.pop(provider_id, None)
             USAGE_CACHE.pop(provider_id, None)
         return public_config()
 
@@ -140,6 +148,8 @@ def select(provider_id: str) -> dict:
             raise ValueError('未找到该搜索服务')
         if provider_id != 'builtin' and not _key(data, provider_id):
             raise ValueError('请先配置此搜索服务的密钥')
+        if provider_id != 'builtin' and not data['visibility'].get(provider_id, True):
+            raise ValueError('请先在搜索引擎 API 设置中显示此服务')
         data['selected'] = provider_id
         _write(data)
         return public_config()

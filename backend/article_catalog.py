@@ -402,6 +402,7 @@ def create_router(
             purge_expired_articles(conn)
             result = restore_trashed_articles(conn, ids)
             conn.commit()
+            knowledge_search.after_article_commit(conn, result['article_ids'])
             return {"success": True, **result}
         except TrashRestoreConflict as exc:
             conn.rollback()
@@ -521,6 +522,7 @@ def create_router(
             conn.execute("BEGIN IMMEDIATE")
             result = move_articles_to_trash(conn, article_ids)
             conn.commit()
+            knowledge_search.after_article_commit(conn, [item['article_id'] for item in result['items']])
             return {"success": True, **result}
         except Exception as e:
             conn.rollback()
@@ -537,6 +539,8 @@ def create_router(
             conn.execute("BEGIN IMMEDIATE")
             result = move_articles_to_trash(conn, [article_id])
             conn.commit()
+            if result['deleted_count']:
+                knowledge_search.after_article_commit(conn, [article_id])
             return {"success": True, **result}
         except Exception as exc:
             conn.rollback()

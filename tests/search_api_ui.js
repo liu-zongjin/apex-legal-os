@@ -27,7 +27,7 @@ const server = http.createServer(async (req,res) => {
       if (match && req.method==='PUT') {
         const provider=providers.find(item=>item.id===match[1]);
         if (payload.clear_key) {provider.configured=false;provider.key_masked='';if(selected===provider.id)selected='builtin';}
-        else {if(payload.api_key){lastKey=payload.api_key;provider.configured=true;provider.key_masked='fix••••••••1234';}if(payload.enable)selected=provider.id;}
+        else {if(payload.api_key){lastKey=payload.api_key;provider.configured=true;provider.key_masked='fix••••••••1234';}if(payload.show_in_ai !== undefined){provider.show_in_ai=payload.show_in_ai;if(!provider.show_in_ai && selected===provider.id)selected='builtin';}if(payload.enable){selected=provider.id;provider.show_in_ai=true;}}
       }
       if (match && match[2]) {res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:true,message:'连接成功，返回 1 条结果'}));return;}
     }
@@ -46,16 +46,24 @@ const server = http.createServer(async (req,res) => {
     await page.getByText('元宝搜索',{exact:true}).waitFor();
     assert(await page.getByText('Stella 原有搜索',{exact:true}).isVisible());
     assert.equal(await page.locator('article.provider').count(),3);
+    assert(await page.getByRole('switch',{name:'在 AI 增强中显示元宝搜索'}).isDisabled());
     await page.locator('[data-id="yuanbao"] summary').click();
     assert(await page.locator('[data-id="yuanbao"] details').getByText('第一次使用，按以下步骤操作').isVisible());
     assert(await page.getByText(/服务 API KEY 方式/).isVisible());
     await page.locator('#key-yuanbao').fill('fixture-search-key-1234');
     await page.locator('[data-form="yuanbao"] button[type=submit]').click();
-    await page.getByText('已保存并启用，联网搜索时立即生效').waitFor();
+    await page.getByText('已保存并启用，已在联网搜索菜单中显示').waitFor();
     assert.equal(lastKey,'fixture-search-key-1234');
     assert.equal(await page.locator('#selectedName').textContent(),'元宝搜索');
     assert.equal(await page.locator('#key-yuanbao').inputValue(),'');
     assert(!((await page.locator('body').innerText()).includes('fixture-search-key-1234')));
+    await page.getByRole('switch',{name:'在 AI 增强中显示元宝搜索'}).click();
+    await page.waitForFunction(()=>document.getElementById('selectedName').textContent==='Stella 原有搜索');
+    assert.equal(await page.locator('#selectedName').textContent(),'Stella 原有搜索');
+    assert.equal(await page.getByRole('switch',{name:'在 AI 增强中显示元宝搜索'}).getAttribute('aria-checked'),'false');
+    await page.getByRole('switch',{name:'在 AI 增强中显示元宝搜索'}).click();
+    await page.waitForFunction(()=>document.querySelector('[data-visibility="yuanbao"]').getAttribute('aria-checked')==='true');
+    assert.equal(await page.getByRole('switch',{name:'在 AI 增强中显示元宝搜索'}).getAttribute('aria-checked'),'true');
     await page.locator('[data-test="yuanbao"]').click();
     await page.getByText('连接成功，返回 1 条结果',{exact:true}).first().waitFor();
     await page.locator('[data-id="bocha"] summary').click();

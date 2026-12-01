@@ -342,6 +342,8 @@
         "frontend/app.js",
         "frontend/settings-accordion.js",
         "frontend/settings-accordion.css",
+        "frontend/settings-return.js",
+        "frontend/settings-return.css",
         "frontend/stella-welcome.js",
         "frontend/stella-welcome.css",
         "scripts/backup_private.sh"
@@ -366,6 +368,7 @@
         "tests/settings_audit_ui.js",
         "tests/settings_reload_ui.js",
         "tests/settings_sections_ui.js",
+        "tests/extension_settings_ui.js",
         "tests/test_offline_app_shell.py"
       ],
       "compatibility": "Additive display metadata and optional revision checks preserve original file identities and API paths. Backup management combines scheduled backups and rollback snapshots. The inventory counts each canonical regular-file path once by logical byte length. Browser offline data is estimated separately. Old databases and Feishu queues are protected. The local welcome guide can be dismissed and reopened from settings. Six topics remain directly selectable, and settings targets reuse their existing forms. Closing a destination or returning home resumes the guide at the same slide. Shell 401 caches the guide and case workspace."
@@ -699,6 +702,39 @@
         "tests/ask_case_whole_folder_ui.js"
       ],
       "compatibility": "Preserve Finder copy/paste, upload, download, and private-mode restrictions. Local file list and search responses may add Finder tag metadata; the case-files page and AI file picker render the seven macOS tag colors, while the case-files context menu may update the selected file or folder's Finder tag color and recursively apply it to descendants when a folder is selected. Scanner case imports reuse store_case_file with download_material under #下载材料, retain source metadata and the existing import response, and validate the binding before retrieval and again at write. Judicial-delivery archive folders default to #Stella电子送达归档 and the Important/red Finder tag on creation or legacy migration; reuse the Finder metadata helpers, preserve other tags and later user edits, and do not tag descendants by default. Finder archive-folder decoration is best effort: missing optional helper/search dependencies or unsupported filesystem tags must not redirect successfully downloaded court attachments away from an available bound case folder. Court-service tests isolate default downloads and browser profiles in anonymous temporary directories. Explicit file research with multiple numbered class headings separates bounded issue searches, reports unsearched or failed classes, and retains the original question and file text for the final answer. Specific unrelated questions keep their own search scope. Case file preparation passes the current selected model, falling back to the configured default when no model is specified; root selection remains case-scoped and fails explicitly above the supported file limit. Renamed case folders use case-folder-rename-recovery before the existing file consumers read the bound path."
+    },
+    {
+      "id": "case-folder-names",
+      "kind": "service",
+      "source": [
+        "backend/case_automation.py",
+        "frontend/case-folder-settings.js",
+        "frontend/index.html"
+      ],
+      "data_source": [
+        "GET /api/case-manager/folder-names",
+        "PUT /api/case-manager/folder-names",
+        "app_preferences",
+        "case_manager_folder_bindings.subdirs_json",
+        "case_manager_folder_path_changes"
+      ],
+      "consumers": [
+        "backend/case_archive.py",
+        "backend/case_files.py",
+        "backend/case_workflows.py",
+        "backend/court_online_service.py",
+        "backend/download_center.py",
+        "backend/judicial_messages.py",
+        "backend/scanner_inbox.py"
+      ],
+      "tests": [
+        "tests/test_case_automation.py",
+        "tests/test_case_archive.py",
+        "tests/test_court_online_service.py",
+        "tests/test_download_center.py",
+        "tests/test_case_workflows.py"
+      ],
+      "compatibility": "The authenticated local settings route updates six first-level output names without changing existing defaults. Save applies available bindings immediately and records applied names and historical paths. Unavailable, occupied and actively used paths remain intact and retry on binding access. Live file and archive references follow successful moves. Directory creation remains lazy. Legacy judicial and archive paths remain supported, as do existing series child names."
     },
     {
       "id": "download-records",
@@ -1286,6 +1322,8 @@
         "backend/file_text.py",
         "backend/case_knowledge.py",
         "frontend/case-knowledge.js",
+        "backend/research_routes.py",
+        "frontend/case-research-workbench.js",
         "backend/case_timeline.py",
         "backend/case_timeline_document.py",
         "backend/timeline_presentation.py",
@@ -1304,7 +1342,10 @@
         "GET/POST /api/case-workflows/cases/{case_id}/tasks",
         "POST /api/case-workflows/cases/{case_id}/timeline-classify",
         "POST /api/case-workflows/cases/{case_id}/tasks/{job_id}/timeline-export-files",
-        "POST /api/case-workflows/cases/{case_id}/timeline-auto"
+        "POST /api/case-workflows/cases/{case_id}/timeline-auto",
+        "GET /api/case-research/cases/{case_id}/articles",
+        "POST /api/case-research/cases/{case_id}/articles/batch",
+        "PUT /api/case-research/cases/{case_id}/brief"
       ],
       "consumers": [
         "backend/main.py",
@@ -1322,6 +1363,7 @@
         "tests/case_workflows_browser.py",
         "tests/test_case_knowledge.py",
         "tests/case_knowledge_browser.py",
+        "tests/test_research_routes.py",
         "tests/test_agent_tasks.py",
         "tests/test_pdf_body.py",
         "tests/test_workbench_asset_versions.py",
@@ -1661,9 +1703,11 @@
       ],
       "tests": [
         "tests/test_automated_filing.py",
+        "tests/test_automated_filing_recognition.py",
+        "tests/filing_recognition_browser.py",
         "tests/test_court_online_service.py"
       ],
-      "compatibility": "Existing Token API routes and seven execution stages are retained. Initial civil draft creation reads the official court, available types, cause tree and current account profile without synced cases. Only read methods are accepted for the metadata routes. New job facts checkpoint the account and verified draft metadata. Uncertain creates pause for official review instead of guessing a draft ID or issuing another write. Older locally saved jobs can resume. A single saved account signature can generate a service confirmation. Final filing remains a lawyer action."
+      "compatibility": "Existing Token API routes and seven execution stages are retained. Initial civil draft creation reads the official court, available types, cause tree and current account profile without synced cases. Only read methods are accepted for the metadata routes. New job facts checkpoint the account and verified draft metadata. Uncertain creates pause for official review instead of guessing a draft ID or issuing another write. Older locally saved jobs can resume. Recognition retains current edits and rejects stale concurrent writes, reports incomplete source/OCR coverage, and reads only authorized or explicitly selected stored lawyer certificates. Court read-back exposes field warnings; a uniquely matched saved service address is used, an opaque sole address requires review, and ambiguous addresses pause. A single saved account signature can generate a service confirmation. Final filing remains a lawyer action."
     },
     {
       "id": "local-business-profile",
@@ -1946,6 +1990,8 @@
         "backend/main.py",
         "backend/knowledge_reranker.py",
         "backend/article_catalog.py",
+        "backend/article_editor.py",
+        "backend/article_spreadsheets.py",
         "backend/knowledge_center.py"
       ],
       "data_source": [
@@ -1955,7 +2001,8 @@
       "consumers": [
         "frontend/app.js",
         "frontend/index.html",
-        "frontend/legal-knowledge.html"
+        "frontend/legal-knowledge.html",
+        "backend/research_routes.py"
       ],
       "tests": [
         "tests/test_knowledge_search.py",
@@ -1964,7 +2011,7 @@
         "tests/knowledge_search_ui.js",
         "scripts/verify_knowledge_search.py"
       ],
-      "compatibility": "Additive semantic boolean defaults false for legacy API clients; both current search pages opt in. Existing fuzzy=false, identifier lookups and author/tag/note scopes retain literal behavior. Independent corpus-wide local dense and segmented FTS5/BM25 recall is fused by RRF, within existing eligible IDs and field scope. Source digests reject stale candidates. A bounded single background worker incrementally builds a disposable sidecar outside the business DB, with no implicit downloads, paid calls or new business migration. Unavailable/incomplete indexes visibly fall back to existing text retrieval. Existing personal/case ranking cannot admit an unrelated knowledge card. Semantic similarity is not a legal entailment claim; excerpts, conditions and exceptions remain visible. Local BGE cross-encoder reviews at most 48 fused candidates, rejects negative semantic-only hits and reorders reviewed results; missing/busy relevance inference falls back to text hits. Relevance is topical, not legal entailment. Its pinned ~279MB model and ~17MB tokenizer are installed explicitly; a small tokenizer dependency can be isolated in the model cache. Inference has two CPU threads, a bounded cache and one five-minute idle-unload timer. Knowledge cards index before long articles. No per-query model download or paid inference."
+      "compatibility": "Additive semantic boolean defaults false for legacy API clients; both current search pages opt in. Existing fuzzy=false, identifier lookups and author/tag/note scopes retain literal behavior. Independent corpus-wide local dense and segmented FTS5/BM25 recall is fused by RRF, within existing eligible IDs and field scope. Source digests reject stale candidates. A bounded single background worker incrementally builds a disposable sidecar outside the business DB, with no implicit downloads, paid calls or new business migration. Unavailable/incomplete indexes visibly fall back to existing text retrieval. Existing personal/case ranking cannot admit an unrelated knowledge card. Semantic similarity is not a legal entailment claim; excerpts, conditions and exceptions remain visible. Local BGE cross-encoder reviews at most 48 fused candidates, rejects negative semantic-only hits and reorders reviewed results; missing/busy relevance inference falls back to text hits. Relevance is topical, not legal entailment. Its pinned ~279MB model and ~17MB tokenizer are installed explicitly; a small tokenizer dependency can be isolated in the model cache. Inference has two CPU threads, a bounded cache and one five-minute idle-unload timer. Knowledge cards index before long articles during startup. Committed article imports, edits, deletions and restores queue the changed IDs on the same worker, including changes committed during an active sweep. Case research recommendations can keep stronger local BGE candidates when the optional cross-encoder is unavailable and disclose the fallback. No per-query model download or paid inference."
     },
     {
       "id": "workbuddy-local-connector",
@@ -1975,6 +2022,7 @@
         "backend/workbuddy_stdio.py",
         "frontend/workbuddy-settings.js",
         "frontend/workbuddy-settings.css",
+        "frontend/workbuddy-manager.html",
         "frontend/workbuddy-guide/*.jpg",
         "scripts/private_server.py",
         "native-shell/Sources/SourceDistribution.swift",
@@ -1994,7 +2042,8 @@
         "backend/main.py"
       ],
       "tests": [
-        "tests/test_workbuddy_connector.py"
+        "tests/test_workbuddy_connector.py",
+        "tests/extension_settings_ui.js"
       ],
       "compatibility": "Opt-in localhost connector, independent scopes, no cloud endpoint or data migration. Existing WorkBuddy entries are retained. The shared settings card can launch WorkBuddy through the verified local browser session. An ambiguous installation or an unreadable WorkBuddy configuration is surfaced to the user. Legacy grants keep their original scope. Newly selectable sources are off by default, validated against a public type enum and projected through fixed local queries. All authorization replaces the scope selection on explicit user action. The existing Stella library query routes retain their default behavior."
     },
@@ -2083,6 +2132,7 @@
       "data_source": [
         "articles",
         "fada_wang_entries",
+        "research_project_articles",
         "research_case_ledgers",
         "uploaded attachments and case folders"
       ],

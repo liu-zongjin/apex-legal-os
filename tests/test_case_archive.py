@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 import backend.case_archive as archive
 from backend.case_archive import _classify, register_case_archive_routes
+from backend.case_automation import bind_case_folder, ensure_case_automation_schema, register_case_automation_routes
 from backend.migrations import _add_case_archive_workbench
 
 
@@ -41,10 +42,6 @@ def _client(tmp_path: Path, category: str = "民事") -> tuple[TestClient, Path]
     conn = sqlite3.connect(db_path)
     conn.execute("CREATE TABLE case_manager_cases(id INTEGER PRIMARY KEY,title TEXT,case_type TEXT,source_status TEXT)")
     conn.execute("INSERT INTO case_manager_cases VALUES(1,'匿名案件',?,'active')", (category,))
-    conn.execute("""CREATE TABLE case_manager_folder_bindings
-        (case_id INTEGER PRIMARY KEY,real_path TEXT,inode INTEGER,device_id INTEGER)""")
-    conn.execute("INSERT INTO case_manager_folder_bindings VALUES(1,?,?,?)",
-                 (str(root), root.stat().st_ino, root.stat().st_dev))
     _add_case_archive_workbench(conn)
     conn.commit()
     conn.close()
@@ -59,8 +56,13 @@ def _client(tmp_path: Path, category: str = "民事") -> tuple[TestClient, Path]
             db.close()
 
     app = FastAPI()
+    ensure_case_automation_schema(get_db)
+    bind_case_folder(get_db, 1, str(root), root.resolve(), root.stat())
+    with patch("backend.case_automation.TEMPLATE_DIR", tmp_path / "templates"), \
+         patch("backend.case_automation.PREVIEW_DIR", tmp_path / "previews"):
+        register_case_automation_routes(app, get_db)
     register_case_archive_routes(app, get_db, tmp_path, lambda _request: None)
-    return TestClient(app), root
+    return TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)), root
 
 
 def _check_litigation_catalog_matches_compiled_pdf_and_preserves_sources(tmp_path: Path) -> None:
@@ -106,6 +108,18 @@ def _check_litigation_catalog_matches_compiled_pdf_and_preserves_sources(tmp_pat
     assert {path.name: _sha(path) for path in root.glob("*.pdf")} == before
     assert client.post("/api/case-archive/cases/1/exports").status_code == 200
     assert len(list((root / "Stella案卷归档").glob("*/结案材料.pdf"))) == 2
+
+    settings = client.get("/api/case-manager/folder-names")
+    assert settings.status_code == 200 and len(settings.json()["folders"]) == 6
+    blocked = client.put("/api/case-manager/folder-names", json={"names": {"case_archive": "外部改名"}},
+                         headers={"X-Forwarded-Host": "example.invalid"})
+    assert blocked.status_code == 403 and export.is_dir()
+    renamed = client.put("/api/case-manager/folder-names", json={"names": {"case_archive": "已整理案卷"}})
+    assert renamed.status_code == 200 and renamed.json()["renamed_count"] == 1
+    assert not export.exists()
+    moved = root / "已整理案卷" / export.name / "结案材料.pdf"
+    download = client.get(f"/api/case-archive/cases/1/exports/{result.json()['id']}/pdf")
+    assert download.status_code == 200 and download.content == moved.read_bytes()
 
 
 def _check_non_litigation_uses_eight_items_and_flags_changed_or_duplicate(tmp_path: Path) -> None:

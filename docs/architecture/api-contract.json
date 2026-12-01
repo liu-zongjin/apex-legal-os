@@ -1548,6 +1548,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/case-manager/folder-names",
+      "source": "backend/case_automation.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/case-manager/folder-names",
+      "source": "backend/case_automation.py"
+    },
+    {
+      "method": "GET",
       "path": "/api/case-manager/hearings",
       "source": "backend/case_manager.py"
     },
@@ -2118,12 +2128,32 @@
     },
     {
       "method": "GET",
+      "path": "/api/case-research/cases/{case_id}/articles",
+      "source": "backend/research_routes.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-research/cases/{case_id}/articles/batch",
+      "source": "backend/research_routes.py"
+    },
+    {
+      "method": "GET",
       "path": "/api/case-research/cases/{case_id}/articles/export",
+      "source": "backend/research_routes.py"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/case-research/cases/{case_id}/articles/{article_id}",
       "source": "backend/research_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/case-research/cases/{case_id}/articles/{article_id}",
+      "source": "backend/research_routes.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/case-research/cases/{case_id}/brief",
       "source": "backend/research_routes.py"
     },
     {
@@ -4609,6 +4639,11 @@
     {
       "method": "GET",
       "path": "/user-manual.md",
+      "source": "backend/main.py"
+    },
+    {
+      "method": "GET",
+      "path": "/workbuddy-manager",
       "source": "backend/main.py"
     }
   ]

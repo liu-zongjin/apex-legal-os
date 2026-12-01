@@ -85,28 +85,54 @@ existing installers still send every minute. Track completion in
   divergent local refs privately, then synchronize the canonical local main to the
   exact verified remote revision and check both commit IDs and working-tree status.
 
+## Proportionate development
+
+- Start with the requested behavior and the simplest implementation that fits
+  existing code. Reuse an existing helper when useful; do not add layers, generic
+  frameworks, speculative fallback chains, or checks for impossible internal
+  states solely for hypothetical future uses.
+- Handle failures at the boundary where they can occur. Catch expected exceptions
+  only when there is a useful recovery or error message; let unexpected failures
+  surface. A broad catch needs a concrete purpose, such as isolating an external
+  integration or task, and must not silently hide failures that affect important
+  data, output, or safety. Report or record those failures as appropriate. A
+  fallback that changes the meaning or source of a result must be disclosed,
+  especially for legal research and source material.
+- Start with an existing behavior test or a direct manual check. Add coverage for
+  a specific failure or important new behavior those checks miss. When possible,
+  extend an existing suite. Test observed behavior. Check exact source spelling
+  or CSS formatting only when it is part of a public contract.
+- Do not create extra baselines, backups, snapshots, hashes, probes, evidence
+  bundles, or checkpoint commits for ordinary reversible edits. Use the existing
+  Git history for source recovery. Make a checkpoint only when it addresses a
+  concrete recovery risk, and never include unrelated work. The data, migration,
+  privacy, source-update and release safeguards below remain mandatory.
+
 ## Before changing code
 
-1. Read `docs/architecture/SYSTEM_MAP.md`, `docs/design/DESIGN_SYSTEM.md`, and
-   `docs/architecture/shared-capabilities.json`.
-2. Run `python3 scripts/apex_guard.py preflight` and inspect the reported impact.
-3. Check `git status`. Preserve unrelated work. Create a checkpoint commit before
-   a risky or cross-module change.
-4. Search for every consumer of the component, field, route, event, or text being
-   changed. A shared change is incomplete until every registered consumer is
-   considered.
+1. Check `git status` and preserve unrelated work. Read the relevant portions of
+   `docs/architecture/SYSTEM_MAP.md`, `docs/design/DESIGN_SYSTEM.md`, and the
+   shared-capability registry when the change involves those areas; there is no
+   need to reread every document for a small independent change.
+2. Search consumers of the behavior, component, field, route, or event actually
+   changed. A file-level match in `apex_guard.py impact` is a candidate, not proof
+   that every capability in that file is affected or requires its entire suite.
+3. Use `python3 scripts/apex_guard.py preflight` when its impact or privacy checks
+   are relevant, and before synchronizing public source. It is not mandatory for
+   every local documentation or small feature edit.
 
 ## Change classification
 
-- A focused change touches one feature and no shared component, API contract,
-  database schema, native shell behavior, or global visual token. Run the fast
-  checks and the feature tests. After they pass, create one clear commit and
-  push it to `origin/main`.
-- A cross-module change touches any shared capability, API shape, migration,
-  native shell behavior, global CSS/token, or multiple features. Use a separate
-  branch, run the extended checks, review all affected screens, and push the
-  branch to GitHub. Do not merge it into `main` until the user has confirmed the
-  relevant pages or behavior.
+- A focused change affects one feature without changing shared behavior, an API
+  contract, database schema, native shell behavior, or a global visual token.
+  Verify the feature, then use one clear commit and push to `origin/main` when
+  synchronizing. An edit in a large shared file is not automatically cross-module.
+- A cross-module change actually changes a shared behavior or contract, a migration,
+  native shell behavior, a global visual token, or multiple features. Use a separate
+  branch, review affected screens and behavior, and push the branch to GitHub. Do
+  not merge it into `main` until the user has confirmed the relevant pages or
+  behavior. Select extended verification according to the risk described below;
+  a file-level registry match alone does not require the entire extended suite.
 - Do not mix unrelated cleanup or refactoring into a requested change.
 
 ## Compatibility and data safety
@@ -134,8 +160,9 @@ existing installers still send every minute. Track completion in
 
 - Reuse registered shared components and data adapters. Do not create a second
   implementation that is merely similar.
-- When a shared capability changes, update its registry entry and run the tests
-  listed there.
+- When shared behavior changes, consider its actual consumers and run the relevant
+  registered tests. Update the registry only if its recorded sources, consumers,
+  tests, or compatibility contract need to change.
 - Cross-frame messages use namespaced `apex:*` event names and documented payloads.
 - The case-management client archive is the single source of truth for client
   choices. Document generators may adapt its records but must not maintain a
@@ -158,9 +185,24 @@ existing installers still send every minute. Track completion in
 
 ## Verification and handoff
 
-1. Run `python3 scripts/apex_guard.py fast`; use `extended` for cross-module work.
-2. Review the impact report and every affected consumer.
-3. Update `CHANGELOG.md` only for user-visible behavior and update architecture
-   records only when a contract or decision changed.
-4. Report what changed, affected pages, checks run, real workflows not exercised,
-   and the Git recovery point.
+1. Verify the actual change with the smallest useful existing test or direct
+   interaction. For documentation-only edits, check the diff and relevant links
+   or commands. For UI changes, review the affected interaction and layout; expand
+   coverage when shared behavior, responsiveness, or accessibility actually changes.
+   Stop once the scoped check passes and any required checks below are complete.
+   Repeat or broaden a check only when a later edit can affect its result or a
+   specific risk from the current change still needs verification. If unrelated
+   work blocks a broad check, report the limitation and finish the scoped checks.
+2. Before public source synchronization, run `preflight` and inspect the staged
+   files. CI runs `python3 scripts/apex_guard.py fast` on pushes and pull requests;
+   run it locally when it adds useful coverage rather than repeating it for every
+   small edit. Run `extended` and the relevant integration checks for changes to
+   data migration or recovery, writes that could damage case records,
+   authentication or privacy boundaries, installers or source updates, or
+   comparably consequential shared contracts. Preserve the platform CI and
+   authorized-release checks required above.
+3. Update `CHANGELOG.md` only for user-visible behavior and architecture records
+   only when a contract or decision changed.
+4. Report the outcome, meaningful checks and any material unverified behavior
+   concisely. Include a recovery point, backup, hash or other detail only when it
+   is relevant to the change or requested by the user.

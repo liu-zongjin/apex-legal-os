@@ -12,13 +12,13 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.testclient import TestClient
 from backend import download_center as dc
 from backend import qq_mail_mcp
-from backend.case_automation import ensure_case_automation_schema
+from backend.case_automation import ensure_case_automation_schema, save_case_folder_names
 
 
 class DownloadCenterTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.database = self.root / 'test.db'
         @contextmanager
         def get_db():
@@ -68,6 +68,23 @@ class DownloadCenterTests(unittest.TestCase):
         self.assertEqual(output.parent, self.case_root / 'Stella办案成果')
         (self.case_root / '原始材料.txt').write_text('匿名材料')
         self.assertEqual(_expand_ai_paths(self.case_root, ['__CASE_ROOT__']), ['原始材料.txt'])
+
+    def test_legacy_download_record_keeps_its_file_after_case_folder_rename(self):
+        previous = self.case_root / 'Stella办案成果' / '时间轴成果' / '输出.pdf'
+        previous.parent.mkdir(parents=True)
+        previous.write_bytes(b'%PDF-original')
+        record = self.store.create(name=previous.name, path=str(previous), destination=str(previous),
+                                   category='case', purpose='case', status='completed', case_id=1,
+                                   case_saved=True, created_at='2025-01-01T00:00:00Z')
+        save_case_folder_names(self.get_db, {'ai_answer': '新成果'})
+        previous.parent.mkdir(parents=True)
+        previous.write_bytes(b'%PDF-unrelated')
+
+        endpoint = '/api/download-center/records/' + record['id']
+        updated = self.client.get(endpoint).json()
+        self.assertEqual(Path(updated['path']), self.case_root / '新成果' / '时间轴成果' / previous.name)
+        self.assertEqual(updated['destination'], updated['path'])
+        self.assertEqual(self.client.get(endpoint + '/file').content, b'%PDF-original')
 
     def test_staged_file_case_confirmation_exact_destination_and_no_overwrite(self):
         identity=self.create();item=self.upload(identity)

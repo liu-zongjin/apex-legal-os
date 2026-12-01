@@ -58,6 +58,22 @@ class SearchConfigurationTests(unittest.TestCase):
         self.assertIsNone(search_api.selected_provider('builtin'))
         self.assertEqual(search_api.selected_provider()[0], 'yuanbao')
 
+    def test_visibility_persists_and_hiding_selected_restores_builtin(self):
+        self.assertTrue(search_api.public_config()['providers'][0]['show_in_ai'])
+        search_api.save_provider('yuanbao', api_key='fixture-yuanbao', enable=True)
+        result = search_api.save_provider('yuanbao', show_in_ai=False)
+        self.assertEqual(result['selected'], 'builtin')
+        self.assertFalse(result['providers'][0]['show_in_ai'])
+        search_api.save_provider('yuanbao', api_key='fixture-replacement')
+        self.assertFalse(search_api.public_config()['providers'][0]['show_in_ai'])
+        with self.assertRaises(ValueError):
+            search_api.select('yuanbao')
+        result = search_api.save_provider('yuanbao', enable=True)
+        self.assertTrue(result['providers'][0]['show_in_ai'])
+        self.assertEqual(result['selected'], 'yuanbao')
+        search_api.save_provider('yuanbao', clear_key=True)
+        self.assertEqual(search_api.public_config()['selected'], 'builtin')
+
 
 class SearchUsageTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

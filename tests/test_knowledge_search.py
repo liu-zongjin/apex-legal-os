@@ -1,7 +1,9 @@
 import json
 import sqlite3
 import tempfile
+import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -77,6 +79,41 @@ class CorpusIndexTests(unittest.TestCase):
         with self.index.connect() as cache:
             self.assertIsNone(cache.execute("SELECT 1 FROM documents WHERE kind='article' AND id=2").fetchone())
 
+    def test_article_committed_during_an_existing_sweep_gets_a_follow_up(self):
+        self.conn.execute('PRAGMA journal_mode=WAL')
+        self.conn.execute("UPDATE articles SET title='触发重新编码' WHERE id=1")
+        self.conn.commit()
+        started = threading.Event()
+        release = threading.Event()
+
+        def gated_encoder(texts):
+            if '触发重新编码' in texts:
+                started.set()
+                release.wait(5)
+            return encoder(texts)
+
+        self.index.encoder = gated_encoder
+        search.CorpusIndex.schedule(self.index)
+        try:
+            self.assertTrue(started.wait(5))
+            worker = self.index.thread
+            self.conn.execute("UPDATE articles SET title='保存后自动向量化' WHERE id=2")
+            self.conn.execute('DELETE FROM articles WHERE id=3')
+            self.conn.commit()
+            self.index.articles_changed([2, 3])
+        finally:
+            release.set()
+        worker.join(5)
+        self.assertFalse(worker.is_alive())
+        with closing(self.index.connect()) as cache:
+            saved = cache.execute(
+                "SELECT vector FROM chunks WHERE kind='article' AND doc_id=2 AND text='保存后自动向量化'"
+            ).fetchone()
+            deleted = cache.execute("SELECT 1 FROM documents WHERE kind='article' AND id=3").fetchone()
+            self.assertIsNotNone(saved)
+            self.assertIsNotNone(saved['vector'])
+            self.assertIsNone(deleted)
+
     def test_reopened_index_is_persistent_and_source_is_unchanged(self):
         before = self.conn.execute("SELECT sql FROM sqlite_master WHERE type='table'").fetchall()
         reopened = search.CorpusIndex(self.db, self.index.path.parent, encoder)
@@ -107,6 +144,24 @@ class CorpusIndexTests(unittest.TestCase):
         self.assertIn('复核暂不可用', info['notice'])
         hits, _ = self.index.search('劳动关系', 'article', [1], ['content'])
         self.assertEqual([h['id'] for h in hits], [1])
+
+    def test_recommendation_fallback_keeps_only_strong_unreviewed_vectors(self):
+        self.conn.execute("INSERT INTO articles VALUES(4,'办案札记','','考勤案例')")
+        self.conn.commit()
+
+        def encode_with_weak_match(texts):
+            return np.array([[.6, .8, 0.] if text == '考勤案例' else encoder([text])[0] for text in texts])
+
+        def broken(query, texts):
+            raise FileNotFoundError('not installed')
+
+        self.index.encoder = encode_with_weak_match
+        self.index.refresh([4])
+        self.index.reranker = broken
+        hits, info = self.index.search('每日打卡', 'article', [1, 4], ['content'], allow_unreranked_dense=True)
+        self.assertEqual([h['id'] for h in hits], [1])
+        self.assertEqual(info['relevance_review'], 'vector_score_threshold')
+        self.assertIn('高相似度', info['notice'])
 
     def test_relevance_review_cannot_see_content_outside_title_scope(self):
         received = []
@@ -158,6 +213,35 @@ class SearchApiTests(unittest.TestCase):
         self.index.refresh()
         self.index_patch = patch.object(search, 'index_for', return_value=self.index)
         self.index_patch.start(); self.addCleanup(self.index_patch.stop)
+
+    def test_article_add_edit_delete_and_restore_automatically_refresh_the_index(self):
+        def indexed_title(article_id):
+            worker = self.index.thread
+            if worker:
+                worker.join(5)
+                self.assertFalse(worker.is_alive())
+            with closing(self.index.connect(initialize=False)) as cache:
+                row = cache.execute(
+                    "SELECT text,vector FROM chunks WHERE kind='article' AND doc_id=? AND field='title'",
+                    (article_id,),
+                ).fetchone()
+                if row:
+                    self.assertIsNotNone(row['vector'])
+                    return row['text']
+
+        created = self.client.post('/api/articles/blank', json={'title': '自动入库文章'})
+        self.assertEqual(created.status_code, 200)
+        article_id = created.json()['id']
+        self.assertEqual(indexed_title(article_id), '自动入库文章')
+        edited = self.client.put(f'/api/articles/{article_id}/title', data={'title': '修改后自动入库'})
+        self.assertEqual(edited.status_code, 200)
+        self.assertEqual(indexed_title(article_id), '修改后自动入库')
+        moved = self.client.delete(f'/api/articles/{article_id}')
+        self.assertEqual(moved.status_code, 200)
+        self.assertIsNone(indexed_title(article_id))
+        restored = self.client.post('/api/articles/trash/restore', json={'trash_ids': [moved.json()['items'][0]['id']]})
+        self.assertEqual(restored.status_code, 200)
+        self.assertEqual(indexed_title(article_id), '修改后自动入库')
 
     def test_article_api_can_recall_without_keyword_match_and_preserves_filters(self):
         result = self.client.get('/api/articles', params={'q': '每日打卡', 'semantic': 'true', 'domain': '劳动法'}).json()

@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 import httpx
 
 from backend import ai_capabilities, ai_custom, ai_input, ai_context, ai_responses, case_files, cc2api_bridge, main
+from backend.case_automation import bind_case_folder, ensure_case_automation_schema
 
 
 class FileVisionTests(unittest.TestCase):
@@ -22,6 +23,8 @@ class FileVisionTests(unittest.TestCase):
         main.init_db()
         with main.get_db() as conn:
             conn.execute("INSERT INTO case_manager_cases(id,title,created_at,updated_at) VALUES(901,'匿名案件','2026-10-28','2026-10-28')")
+        ensure_case_automation_schema(main.get_db)
+        bind_case_folder(main.get_db, 901, str(self.root), self.root, self.root.stat())
         import fitz
         doc = fitz.open()
         from PIL import Image
@@ -41,10 +44,9 @@ class FileVisionTests(unittest.TestCase):
             call_ai=call)
         self.client = TestClient(app)
         self.attach_patch = patch.object(case_files, '_AI_ATTACHMENT_ROOT', self.root / 'sessions'); self.attach_patch.start()
-        self.bound_patch = patch.object(case_files, '_bound_root', return_value=self.root); self.bound_patch.start()
 
     def tearDown(self):
-        self.bound_patch.stop(); self.attach_patch.stop(); self.db_patch.stop(); self.temp.cleanup()
+        self.attach_patch.stop(); self.db_patch.stop(); self.temp.cleanup()
 
     def assert_visual_request(self, result):
         self.assertEqual(result.status_code, 200, result.text)

@@ -135,24 +135,25 @@ def matching_capabilities(paths: Iterable[str]) -> List[dict]:
     return matches
 
 
-def impact_report(paths: Sequence[str]) -> None:
+def impact_report(paths: Sequence[str], *, details: bool = False) -> None:
+    explicit_paths = bool(paths)
     paths = list(paths) or changed_files()
-    print("变更文件：")
+    print("指定文件：" if explicit_paths else "已跟踪的变更文件（新文件可手动指定）：")
     if not paths:
         print("  （当前没有已跟踪的修改）")
     for path in paths:
         print(f"  - {path}")
     matches = matching_capabilities(paths)
-    print("受影响的共享能力：")
+    print("文件关联的共享能力（候选，需根据实际改动判断）：")
     if not matches:
         print("  （未匹配登记项；仍需搜索符号和接口引用）")
     for item in matches:
         print(f"  - {item['id']} [{item['kind']}]")
-        print("    消费方：" + ", ".join(item["consumers"]))
-        print("    检查：" + ", ".join(item["tests"]))
-    cross_module_markers = ("backend/main.py", "native-shell/", "frontend/style.css", "frontend/color-theme", "frontend/apex-")
-    cross_module = bool(matches) or any(path.startswith(cross_module_markers) for path in paths)
-    print("变更级别：" + ("跨模块" if cross_module else "局部"))
+        if details:
+            print("    消费方：" + ", ".join(item["consumers"]))
+            print("    检查：" + ", ".join(item["tests"]))
+    if matches and not details:
+        print("  使用 impact --details 查看候选消费方和检查；按实际改动和风险选择验证。")
 
 
 def secret_check() -> None:
@@ -233,7 +234,8 @@ def unit_tests(extended: bool) -> None:
     else:
         command = [
             sys.executable, "-m", "unittest",
-            "tests.test_shared_capabilities",
+            # registry_check already validates unique IDs and referenced paths.
+            "tests.test_shared_capabilities.SharedCapabilityRegistryTests.test_shared_capabilities_document_compatibility",
             "tests.test_public_source_boundary",
             "tests.test_client_picker_contract",
             "tests.test_database_migrations",
@@ -261,6 +263,7 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("preflight")
     impact = sub.add_parser("impact")
+    impact.add_argument("--details", action="store_true", help="显示候选能力的消费方和检查")
     impact.add_argument("paths", nargs="*")
     sub.add_parser("secrets")
     sub.add_parser("registry")
@@ -273,7 +276,7 @@ def main() -> int:
         if args.command == "preflight":
             registry_check(); private_research_check(); secret_check(); impact_report([])
         elif args.command == "impact":
-            impact_report(args.paths)
+            impact_report(args.paths, details=args.details)
         elif args.command == "secrets":
             secret_check()
         elif args.command == "registry":

@@ -103,7 +103,7 @@
       selectedCaseId=id; setCaseStatus('正在读取案件文件夹…'); $('case-search').value=item.title||'';
       const selected=currentCase();
       try{selected.binding=await(await api(`/api/case-manager/cases/${id}/folder-binding`)).json();}catch(_){selected.binding={bound:false,available:false};}
-      if(selectedCaseId===id){renderSelectedCase();setCaseStatus(selected.binding?.bound&&selected.binding.available!==false?'归入后将直接保存到案件文件夹的 #下载材料。':'请先为该案件绑定可用的本地文件夹。',!selected.binding?.bound||selected.binding.available===false);}
+      if(selectedCaseId===id){renderSelectedCase();setCaseStatus(selected.binding?.bound&&selected.binding.available!==false?'归入后将直接保存到该案件的下载与扫描材料文件夹。':'请先为该案件绑定可用的本地文件夹。',!selected.binding?.bound||selected.binding.available===false);}
     }
     const scannerCasePicker=ApexCasePicker.attach({input:$('case-search'),menu:$('case-results'),onSelect:chooseCase});
     function clearCase(){selectedCaseId=null;scannerCasePicker.setValue(null);$('case-search').value='';renderSelectedCase();$('case-search').focus();}
@@ -144,7 +144,15 @@
       if(!item.binding?.bound||item.binding.available===false)return setCaseStatus('请先为该案件绑定可用的本地文件夹。',true);
       if(!beginTransfer('正在取出 PDF 并归入案件…',selected()))return;
       importingCase=true;syncSelection();$('import-case').textContent='正在归入…';setCaseStatus('正在下载到案件文件夹…');
-      try{const data=await importCall('case');transferStage('PDF 已保存，正在更新列表…');await loadDocuments();finishTransfer(`已将 ${data.items.length} 个 PDF 保存到案件文件夹`);setCaseStatus(`已将 ${data.items.length} 个 PDF 保存到 ${caseTitle(item)} 的案件文件夹（#下载材料）。`);}
+      try{
+        const data=await importCall('case');
+        const directories=[...new Set(data.items.map(file=>String(file.path||'').split(/[\\/]/).at(-2)).filter(Boolean))];
+        transferStage('PDF 已保存，正在更新列表…');
+        await loadDocuments();
+        finishTransfer(`已将 ${data.items.length} 个 PDF 保存到案件文件夹`);
+        const destination=directories.length===1?`（${directories[0]}）`:'';
+        setCaseStatus(`已将 ${data.items.length} 个 PDF 保存到 ${caseTitle(item)} 的案件文件夹${destination}。`);
+      }
       catch(error){finishTransfer(error.message,true);setCaseStatus(error.message,true);}
       finally{importingCase=false;$('import-case').textContent='归入案件';syncSelection();}
     }

@@ -24,7 +24,7 @@
   const send = (url, method, body) => api(url, {method, headers:{'Content-Type':'application/json'},body:JSON.stringify(body || {})});
   const base = (id = state.caseId) => `/api/case-workflows/cases/${id}/tasks`;
   function toast(text) { $('toast').textContent = text; $('toast').classList.add('visible'); clearTimeout(toast.timer); toast.timer = setTimeout(() => $('toast').classList.remove('visible'), 4000); }
-  function busy(value) { $('agentMode').disabled=value; state.busy = value; $('submit').disabled = value || !state.caseId; $('caseSearch').disabled = value; $('caseTitleSwitch').disabled = value; $('factMode').disabled = value; $('bookMode').disabled = value;$('timelineMode').disabled=value;$('knowledgeMode').disabled=value;$('knowledgePosition').disabled=value;$('knowledgeFocus').disabled=value; $('draft').disabled=value;$('ocrConsent').disabled=value;$('savePlan').disabled=value;$('restorePlan').disabled=value;$('bookConfirmed').disabled=value;$('gapsAcknowledged').disabled=value;document.querySelectorAll('#entries input,#entries textarea,#entries button,#detail input,#detail textarea,#detail button').forEach(el=>{if(value){el.dataset.busyDisabled=String(el.disabled);el.disabled=true;}else if(el.dataset.busyDisabled!==undefined){el.disabled=el.dataset.busyDisabled==='true';delete el.dataset.busyDisabled;}});if(value)$('compileBook').disabled=true;else if(state.plan)updateLayout();syncTimelineToolbar(); }
+  function busy(value) { $('agentMode').disabled=value; $('researchMode').disabled=value; state.busy = value; $('submit').disabled = value || !state.caseId; $('caseSearch').disabled = value; $('caseTitleSwitch').disabled = value; $('factMode').disabled = value; $('bookMode').disabled = value;$('timelineMode').disabled=value;$('knowledgeMode').disabled=value;$('knowledgePosition').disabled=value;$('knowledgeFocus').disabled=value; $('draft').disabled=value;$('ocrConsent').disabled=value;$('savePlan').disabled=value;$('restorePlan').disabled=value;$('bookConfirmed').disabled=value;$('gapsAcknowledged').disabled=value;document.querySelectorAll('#entries input,#entries textarea,#entries button,#detail input,#detail textarea,#detail button').forEach(el=>{if(value){el.dataset.busyDisabled=String(el.disabled);el.disabled=true;}else if(el.dataset.busyDisabled!==undefined){el.disabled=el.dataset.busyDisabled==='true';delete el.dataset.busyDisabled;}});if(value)$('compileBook').disabled=true;else if(state.plan)updateLayout();syncTimelineToolbar(); }
   const picker = ApexCasePicker.attach({input:$('caseSearch'),menu:$('caseResults'),value:state.caseId,onSelect:item => selectCase(item)});
   function closeCasePicker(restoreFocus = false) {
     const open = !$('casePickerPopover').hidden;
@@ -54,11 +54,29 @@
       if (!$('casePickerPopover').hidden) closeCasePicker();
     });
   }
-  $('knowledgePlus').addEventListener('click', () => {
+  function openCaseHubKnowledge(scope) {
     if (!state.caseId) return toast('请先选择案件');
     if (parent === window) return toast('请在 Stella 主窗口中使用知识库+');
-    parent.postMessage({type:'apex:case-hub-knowledge',version:1,caseId:state.caseId,caseTitle:state.caseTitle}, location.origin);
-  });
+    parent.postMessage({type:'apex:case-hub-knowledge',version:1,caseId:state.caseId,caseTitle:state.caseTitle,scope}, location.origin);
+  }
+  const research = StellaCaseResearchWorkbench.attach({ $, api, send, esc, icon, toast, openAsk: openCaseHubKnowledge });
+  $('knowledgePlus').addEventListener('click', () => openCaseHubKnowledge());
+  function syncModeUrl() {
+    const params = new URLSearchParams(location.search);
+    if (state.caseId) params.set('case_id', state.caseId);
+    if (state.kind === 'material_analysis') params.set('mode', 'tasks');
+    else if (state.kind === 'case_research') params.set('mode', 'research');
+    else params.delete('mode');
+    const query = params.toString();
+    history.replaceState(null, '', query ? `?${query}` : location.pathname);
+  }
+  function syncFilePickerCase() {
+    const frame = $('filePicker');
+    if (state.kind === 'case_research' || !state.caseTitle || frame.dataset.caseId === String(state.caseId)) return;
+    frame.dataset.caseId = state.caseId;
+    frame.classList.add('picker-loading');
+    frame.src = `/case-files?case_id=${state.caseId}&workflow_picker=1&title=${encodeURIComponent(state.caseTitle)}`;
+  }
   const contextBar=document.querySelector('.case-bar');
   let titleCause = '';
   let titleFrame = 0;
@@ -129,6 +147,10 @@
   }
   function selectCase(item) {
     if(state.reviewDirty||state.planDirty){closeCasePicker(true);return toast('请先保存复核意见或编排草稿，再切换案件');}
+    if (Number(item.id) !== state.caseId && research.hasDraft()) {
+      closeCasePicker(true);
+      return toast('请先保存或取消案件要点修改');
+    }
     stopTimelineGlow();
     document.body.classList.remove('timeline-progress-active');
     captureEntries();
@@ -153,10 +175,14 @@
     scheduleCaseTitle();
     closeCasePicker();
     closeTimelinePopovers();
-    history.replaceState(null, '', `?case_id=${state.caseId}${state.kind==='material_analysis'?'&mode=tasks':''}`);
-    $('empty').hidden = true; $('work').hidden = false; $('detailPanel').hidden = true;document.body.classList.remove('reviewing-result');
-    $('filePicker').classList.add('picker-loading');$('filePicker').src = `/case-files?case_id=${state.caseId}&workflow_picker=1&title=${encodeURIComponent(ApexCasePicker.caseName(item))}`;
-    closePreview(); window.StellaAgentTasks.setCase(state.caseId);renderInputs();if(saved.plan){state.plan=saved.plan;state.pageCounts=saved.pageCounts||{};$('planPanel').hidden=state.kind!=='evidence_book';$('inputStage').open=state.kind!=='evidence_book';renderPlan();}if(state.kind==='timeline')activateTimeline();else refresh(); busy(false);
+    syncModeUrl();
+    $('empty').hidden = true; $('work').hidden = state.kind === 'case_research'; $('detailPanel').hidden = true;document.body.classList.remove('reviewing-result');
+    syncFilePickerCase();
+    closePreview(); window.StellaAgentTasks.setCase(state.caseId);renderInputs();if(saved.plan){state.plan=saved.plan;state.pageCounts=saved.pageCounts||{};$('planPanel').hidden=state.kind!=='evidence_book';$('inputStage').open=state.kind!=='evidence_book';renderPlan();}
+    research.setCase(state.caseId);
+    if (state.kind === 'timeline') activateTimeline();
+    else if (state.kind !== 'case_research') refresh();
+    busy(false);
     if (parent !== window) parent.postMessage({type:'apex:case-workflow-case-selected',version:1,caseId:state.caseId,caseTitle:item.title || ''}, location.origin);
   }
   function setMode(kind) {
@@ -166,6 +192,7 @@
     }
     captureEntries(); state.kind = kind;state.sequence++;
     const materialMode=kind==='material_analysis';
+    const researchMode = kind === 'case_research';
     const consent=$('ocrConsent').closest('label');consent.hidden=kind==='timeline';if(kind==='timeline')updateTimelineVision();
     document.body.classList.toggle('timeline-mode',kind==='timeline');
     document.body.classList.toggle('fact-mode',kind==='fact_check');
@@ -176,6 +203,26 @@
     syncConfirmationPickerVisibility();
     if(state.job && state.job.kind!==kind) $('detailPanel').hidden=true;
     document.body.classList.toggle('material-mode',materialMode);
+    document.body.classList.toggle('case-research-mode', researchMode);
+    const caseReady = Boolean(state.caseTitle);
+    $('work').hidden = researchMode || !caseReady;
+    $('empty').hidden = caseReady;
+    clearTimeout(state.timer);
+    syncModeUrl();
+    window.StellaAgentTasks.setActive(materialMode);
+    $('researchMode').setAttribute('aria-pressed', String(researchMode));
+    $('agentMode').setAttribute('aria-pressed', String(materialMode));
+    $('timelineMode').setAttribute('aria-pressed', String(kind === 'timeline'));
+    $('knowledgeMode').setAttribute('aria-pressed', String(kind === 'knowledge_match'));
+    $('factMode').setAttribute('aria-pressed', String(kind === 'fact_check'));
+    $('bookMode').setAttribute('aria-pressed', String(kind === 'evidence_book'));
+    research.setActive(researchMode);
+    if (researchMode) {
+      $('empty').textContent = '先选择案件，再查看和关联知识库文章。';
+      syncTimelineToolbar();
+      return;
+    }
+    syncFilePickerCase();
     document.querySelector('.history-panel').hidden=materialMode;
     $('draftOptions').open=!materialMode;
     $('draftOptions').querySelector('summary').textContent=materialMode?'粘贴补充文字（选填）':['timeline','knowledge_match'].includes(kind)?'参考文书文字（可选）':'文书内容';
@@ -188,15 +235,8 @@
     $('materialsHint').textContent=materialMode?'选中文件，点击“添加到本次任务”。支持多选。':'选中文件后，点击“添加到本次任务”，选择文书或材料。支持多选材料。';
     $('formIntro').textContent=materialMode?'确认材料，写下想解决的问题，即可开始。':'左侧添加文件，或在下方粘贴文书；确认材料后开始办理。';
     $('inputStageTitle').textContent=materialMode?'选择材料与分析目标':'文书与候选材料';
-    clearTimeout(state.timer);
-    const params=new URLSearchParams(location.search);
-    if(kind==='material_analysis')params.set('mode','tasks');else params.delete('mode');
-    history.replaceState(null,'',`?${params}`);
-    window.StellaAgentTasks.setActive(kind==='material_analysis');
-    $('agentMode').setAttribute('aria-pressed',String(kind==='material_analysis'));
     if(kind==='material_analysis')$('detailPanel').hidden=true;
-    $('timelineMode').setAttribute('aria-pressed',String(kind==='timeline'));$('knowledgeMode').setAttribute('aria-pressed',String(kind==='knowledge_match'));$('knowledgeOptions').hidden=kind!=='knowledge_match';$('analysisDisclosure').textContent=kind==='knowledge_match'?'所选案件材料及候选知识库文章片段会发送至当前配置的AI模型。仅检索现有知识库，不联网核验法条。推荐供专业复核。':'分析会将所选文书与材料内容发送至当前配置的AI模型。摘要与关联均为建议，须回看原文确认。';
-    $('factMode').setAttribute('aria-pressed', String(kind === 'fact_check')); $('bookMode').setAttribute('aria-pressed', String(kind === 'evidence_book'));
+    $('knowledgeOptions').hidden=kind!=='knowledge_match';$('analysisDisclosure').textContent=kind==='knowledge_match'?'所选案件材料及候选知识库文章片段会发送至当前配置的AI模型。仅检索现有知识库，不联网核验法条。推荐供专业复核。':'分析会将所选文书与材料内容发送至当前配置的AI模型。摘要与关联均为建议，须回看原文确认。';
     $('factForm').hidden = kind === 'evidence_book'; $('bookForm').hidden = kind !== 'evidence_book';
     $('formTitle').textContent = kind === 'fact_check' ? '待核对的法律文书' : '编排依据：定稿法律文书';
     $('submit').textContent = kind === 'fact_check' ? '开始对照核对' : '按定稿文书拟定目录';
@@ -230,7 +270,7 @@
     }
     setMode(kind);
     if (kind === 'timeline') activateTimeline();
-    else refresh();
+    else if (kind !== 'case_research') refresh();
   }
   $('agentMode').onclick = () => switchMode('material_analysis');
   document.addEventListener('stella-agent-copy',event=>{
@@ -242,6 +282,7 @@
   $('timelineMode').onclick = () => switchMode('timeline');
   $('factMode').onclick = () => switchMode('fact_check');
   $('bookMode').onclick = () => switchMode('evidence_book');
+  $('researchMode').onclick = () => switchMode('case_research');
   function syncFileTheme() {
     const dark = document.documentElement.classList.contains('dark-mode') || document.documentElement.dataset.theme === 'dark';
     for (const id of ['inlinePreview', 'filePicker', 'sourcePreview']) $(id).contentWindow?.postMessage({type:'theme',dark},location.origin);
@@ -250,6 +291,7 @@
   $('filePicker').addEventListener('load',()=>{syncFileTheme();sendPickerRoles();});
   new MutationObserver(syncFileTheme).observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme']});
   function sendPickerRoles() {
+    if (state.kind === 'case_research') return;
     const roles = state.kind==='material_analysis' ? [{code:'source',name:'分析这些材料',description:'固定本次分析范围 · 可多选'}] : state.kind === 'knowledge_match' ? [{code:'source',name:'分析这些材料的关联知识',description:'法律文书或证据 · 可多选，不要求另选文书'}] : state.kind === 'timeline'
       ? [{code:'source',name:'添加材料',description:'选择后可确认来源方'}]
       : state.kind === 'fact_check'
@@ -261,9 +303,9 @@
     if (event.origin !== location.origin || event.source !== $('filePicker').contentWindow || event.data?.version !== 1 || Number(event.data.caseId) !== state.caseId) return;
     if (event.data.type === 'apex:workflow-picker-ready') {$('filePicker').classList.remove('picker-loading');return sendPickerRoles();}
     if(event.data.type==='apex:workflow-selection'&&Array.isArray(event.data.paths)){const notice=$('timelineDuplicateNotice');const selected=event.data.paths.filter(path=>typeof path==='string');const previous=state.kind==='timeline'&&!state.timelineRegenerate&&state.job?.kind==='timeline'&&state.job.status==='completed'?state.job.sources.map(row=>row.path):[];const repeated=previous.filter(path=>selected.some(item=>path===item||path.startsWith(item.replace(/\/$/,'')+'/')));notice.hidden=!repeated.length;notice.textContent=repeated.length?`已分析过 ${repeated.length} 份所选材料：${repeated.slice(0,3).map(path=>path.split('/').pop()).join('、')}${repeated.length>3?' 等':''}。再次添加时会自动跳过。`:'';return;}
-    if (event.data.type !== 'apex:workflow-assign' || state.busy || !Array.isArray(event.data.paths)) return;
-    const paths = [...new Set(event.data.paths.filter(path => typeof path === 'string' && !path.startsWith('Stella办案成果/')))];
-    if(paths.length!==new Set(event.data.paths).size)return toast('请选择原始材料；办案成果需另存到材料目录后使用');
+    if (event.data.type !== 'apex:workflow-assign' || state.busy || state.kind === 'case_research' || !Array.isArray(event.data.paths)) return;
+    const paths = [...new Set(event.data.paths.filter(path => typeof path === 'string'))];
+    if(!paths.length)return;
     captureEntries();
     if (event.data.itemCode === 'draft') {
       if (paths.length !== 1) return toast('请选择一份法律文书');
@@ -530,6 +572,7 @@
     return changed;
   }
   async function refresh() {
+    if (state.kind === 'case_research') return research.refresh();
     if(state.kind==='material_analysis'){clearTimeout(state.timer);return window.StellaAgentTasks.refresh();}
     if (!state.caseId) return;
     const id=state.caseId,sequence=++state.sequence;
@@ -561,7 +604,7 @@
     const count = complete ? Number(timelineFilter !== 'all') + Number(!!timelineParty) + Number(!!timelineCategory) : 0;
     const refresh = $('refresh');
     $('refreshGlyph').querySelector('use').setAttribute('href', complete ? '#wf-filter' : '#wf-refresh');
-    $('refreshLabel').textContent = complete ? '筛选' : '刷新记录';
+    $('refreshLabel').textContent = complete ? '筛选' : state.kind === 'case_research' ? '刷新研究' : '刷新记录';
     $('timelineFilterCount').textContent = count;
     $('timelineFilterCount').hidden = !count;
     if (complete) {
@@ -669,7 +712,7 @@
     refresh();
   };
   $('timelineTopFilters').addEventListener('click', event => handleTimeline(event));
-  function schedule(){clearTimeout(state.timer);if(state.kind!=='material_analysis'&&window.ApexLifecycle?.active!==false&&document.visibilityState==='visible'&&state.tasks.some(row=>['running','queued'].includes(row.status)))state.timer=setTimeout(refresh,1500);}
+  function schedule(){clearTimeout(state.timer);if(!['material_analysis','case_research'].includes(state.kind)&&window.ApexLifecycle?.active!==false&&document.visibilityState==='visible'&&state.tasks.some(row=>['running','queued'].includes(row.status)))state.timer=setTimeout(refresh,1500);}
   window.ApexLifecycle?.onChange(active=>{
     $('filePicker').contentWindow?.postMessage({type:'apex:workflow-visibility',version:1,caseId:state.caseId,active},location.origin);
     syncConfirmationPickerVisibility();
@@ -720,7 +763,7 @@
           </div>
           ${dual ? `<div class="timeline-format-controls" role="group" aria-label="页面方向"><strong>页面方向</strong>${[['landscape','横版'],['portrait','竖版']].map(([value,label])=>`<button type="button" class="button small" data-timeline-orientation="${value}" aria-pressed="${(state.timelineOrientation||'landscape')===value}">${label}</button>`).join('')}</div><p class="note">双侧时间轴提供 PDF 格式。</p>` : `<div class="timeline-format-controls" role="group" aria-label="选择文件格式"><strong>选择文件格式</strong><button type="button" class="button small" id="timelineSelectAllFormats">全选格式</button>${[['pdf','PDF'],['svg','SVG'],['docx','Word'],['xlsx','Excel'],['md','Markdown']].map(([value,label])=>`<label><input type="checkbox" data-timeline-format="${value}" ${formats.includes(value)?'checked':''}> ${label}</label>`).join('')}</div>`}
           <label class="timeline-export-option"><input id="timelineEvidence" type="checkbox" ${settings.include_evidence?'checked':''}><span><strong>附上原文依据</strong><small>随文件保留出处与引句，Word 使用尾注。</small></span></label>
-          <div class="timeline-export-submit"><p class="note">生成文件自动保存到案件文件夹的 Stella办案成果 / 时间轴成果。<br>${dual ? `按当前筛选导出 ${visibleCount} 项已保存事件。` : '涵盖已保存且纳入时间轴的全部事件。'}</p><button id="saveTimeline" class="button primary" type="button">生成文件</button></div>
+          <div class="timeline-export-submit"><p class="note">生成文件自动保存到办案成果文件夹内的“时间轴成果”。<br>${dual ? `按当前筛选导出 ${visibleCount} 项已保存事件。` : '涵盖已保存且纳入时间轴的全部事件。'}</p><button id="saveTimeline" class="button primary" type="button">生成文件</button></div>
         </div>
         <details class="export-preview" ${state.exportPreviewOpen?'open':''}>
           <summary><span>${icon('document')}实际预览</span><span class="note">${dual ? 'PDF 分页预览' : '最多 8 项'} ${icon('chevron')}</span></summary>
@@ -1588,7 +1631,8 @@
       event.preventDefault();
     }
   });
-  setMode(new URLSearchParams(location.search).get('mode')==='tasks'?'material_analysis':'timeline');
+  const initialMode = new URLSearchParams(location.search).get('mode');
+  setMode(initialMode === 'tasks' ? 'material_analysis' : initialMode === 'research' ? 'case_research' : 'timeline');
   busy(false);
   if(state.caseId){api(`/api/case-workflows/cases/${state.caseId}`).then(item=>selectCase(item)).catch(error=>{toast(error.message);busy(false);});}
 })();

@@ -26,11 +26,17 @@ from typing import Any, Callable
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
+from .case_automation import (
+    CASE_ARCHIVE_SUBDIR as OUTPUT_DIR,
+    LEGACY_CASE_ARCHIVE_SUBDIR as LEGACY_OUTPUT_DIR,
+    case_folder_in_use,
+    case_folder_lock,
+    ensure_case_output_directory,
+    get_folder_binding,
+)
 from .case_files import _bound_root, _resolve_inside
 
 
-OUTPUT_DIR = "Stella案卷归档"
-LEGACY_OUTPUT_DIR = "APEX案卷归档"
 SUPPORTED = {".pdf", ".png", ".jpg", ".jpeg", ".doc", ".docx"}
 INTERNAL_NAMES = ("结案提成表", "卷内目录", ".ds_store")
 COMPILED_NAMES = ("合并打印", "结案材料")
@@ -173,10 +179,10 @@ def _project(get_db: Callable[[], Any], case_id: int, case_type: str) -> tuple[s
     return category, _default_checklist(category)
 
 
-def _walk(root: Path) -> list[Path]:
+def _walk(root: Path, output_name: str = OUTPUT_DIR) -> list[Path]:
     results: list[Path] = []
     for directory, dirs, files in os.walk(root, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in (OUTPUT_DIR, LEGACY_OUTPUT_DIR) and not d.startswith(".")
+        dirs[:] = sorted(d for d in dirs if d not in (output_name, OUTPUT_DIR, LEGACY_OUTPUT_DIR) and not d.startswith(".")
                          and not (Path(directory) / d).is_symlink())
         for name in sorted(files):
             source = Path(directory) / name
@@ -190,11 +196,12 @@ def _walk(root: Path) -> list[Path]:
     return results
 
 
-def _workspace(get_db: Callable[[], Any], case_id: int, *, scan: bool = False) -> dict[str, Any]:
+def _workspace(get_db: Callable[[], Any], case_id: int, *, scan: bool = False, binding: dict | None = None) -> dict[str, Any]:
     case = _case(get_db, case_id)
     category, checklist = _project(get_db, case_id, case["case_type"])
     try:
-        root = _bound_root(get_db, case_id)
+        binding = binding or get_folder_binding(get_db, case_id, required=True)
+        root = Path(binding["real_path"])
     except HTTPException as exc:
         if exc.status_code == 409:
             return {"case": case, "category": category, "checklist": checklist, "bound": False,
@@ -217,7 +224,7 @@ def _workspace(get_db: Callable[[], Any], case_id: int, *, scan: bool = False) -
     seen_hashes: dict[str, str] = {}
     materials: list[dict[str, Any]] = []
     updates: list[tuple[Any, ...]] = []
-    for source in _walk(root):
+    for source in _walk(root, binding["subdirs"]["case_archive"]):
         relative = source.relative_to(root).as_posix()
         prior = stored.pop(relative, None)
         stat = source.stat()
@@ -685,16 +692,32 @@ def register_case_archive_routes(app: Any, get_db: Callable[[], Any], frontend_d
     @app.post("/api/case-archive/cases/{case_id}/exports")
     def create_export(case_id: int, request: Request):
         require_action(request)
-        state = _workspace(get_db, case_id)
-        if not state["bound"]:
-            raise HTTPException(status_code=409, detail=state["message"])
+        with case_folder_lock:
+            binding = get_folder_binding(get_db, case_id, required=True)
+            root = Path(binding["real_path"])
+            reservations = [(root, key) for key in binding["subdirs"]]
+            case_folder_in_use.update(reservations)
+        try:
+            result = compile_export(case_id, binding, root)
+        finally:
+            with case_folder_lock:
+                for key in reservations:
+                    case_folder_in_use[key] -= 1
+                    if not case_folder_in_use[key]:
+                        del case_folder_in_use[key]
+        with case_folder_lock:
+            current = get_folder_binding(get_db, case_id)
+            if current.get("real_path") == str(root):
+                result["directory"] = (Path(current["subdirs"]["case_archive"]) / Path(result["directory"]).name).as_posix()
+        return result
+
+    def compile_export(case_id: int, binding: dict, root: Path):
+        state = _workspace(get_db, case_id, binding=binding)
         stale = [item["name"] for item in state["materials"] if item["state"] in {"changed", "missing"} and item["item_code"]]
         if stale:
             raise HTTPException(status_code=409, detail=f"已入卷材料发生变化，请重新核对：{stale[0]}")
         case = state["case"]
-        root = _bound_root(get_db, case_id, writable=True)
-        output_root = root / OUTPUT_DIR
-        output_root.mkdir(exist_ok=True)
+        output_root = ensure_case_output_directory(root, binding["subdirs"]["case_archive"])
         version = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
         staging = Path(tempfile.mkdtemp(prefix=".apex-archive-", dir=output_root))
         try:
@@ -726,12 +749,12 @@ def register_case_archive_routes(app: Any, get_db: Callable[[], Any], frontend_d
         if kind not in {"pdf", "catalog", "summary", "manifest"}:
             raise HTTPException(status_code=404, detail="导出文件不存在")
         _case(get_db, case_id)
+        root = _bound_root(get_db, case_id)
         with get_db() as conn:
             row = conn.execute("SELECT relative_directory FROM case_archive_exports WHERE id=? AND case_id=?",
                                (export_id, case_id)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="导出版本不存在")
-        root = _bound_root(get_db, case_id)
         filename = {"pdf": "结案材料.pdf", "catalog": "卷内目录.docx",
                     "summary": "办案小结.docx", "manifest": "材料清单.json"}[kind]
         path = _resolve_inside(root, f"{row['relative_directory']}/{filename}", allow_root=False)

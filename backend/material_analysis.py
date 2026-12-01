@@ -6,8 +6,6 @@ import re
 
 from fastapi import HTTPException
 
-from .case_files import _run_in_thread
-
 VERSION = 2
 MAX_REPAIR_ATTEMPTS = 1
 
@@ -188,7 +186,7 @@ async def analyze(service, root, job, folder):
     job['analysis_complete'] = True
     service.save(root, job)
     service.event(root, job, '检查材料覆盖并生成分析草稿', 96)
-    await _run_in_thread(build_artifacts, job, folder)
+    await service.write_artifacts(job, build_artifacts, job, folder)
 
 
 def build_artifacts(job, folder):

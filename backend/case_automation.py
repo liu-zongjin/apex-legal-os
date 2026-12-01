@@ -6,6 +6,7 @@ import base64
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -15,24 +16,41 @@ import subprocess
 from .platform_files import run as run_desktop, has_picker
 import sys
 import tempfile
+import unicodedata
 import uuid
 import zipfile
+from collections import Counter
 from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from threading import RLock
+from typing import AbstractSet, Any, Callable, Dict, Iterable
 
 from fastapi import File, HTTPException, Request, UploadFile
 from .business_profile import firm_defaults
 from .case_folder_recovery import find_candidates, recover_binding, pending_notice, consume_notice
+from .matter_local_links import local as require_local_request
 from fastapi.responses import FileResponse
 
 
-# Judicial-message attachments are kept separate from other case material.  Keep
-# this constant as the single source of truth for both new bindings and writes.
 COURT_DOCUMENT_SUBDIR = "#Stella电子送达归档"
 LEGACY_COURT_DOCUMENT_SUBDIRS = ("#APEX电子送达归档", "#法院文书")
 CONTRACT_SUBDIR = "#委托合同及授权"
+CASE_ARCHIVE_SUBDIR = "Stella案卷归档"
+LEGACY_CASE_ARCHIVE_SUBDIR = "APEX案卷归档"
+CASE_FOLDER_NAMES = {
+    "ai_answer": ("Stella办案成果", "Stella 办案成果", "案件问答、时间轴及工作流生成的文件"),
+    "mail_material": ("#邮箱案件材料", "邮箱案件材料", "电子邮箱收取并归档到案件的附件"),
+    "court_document": (COURT_DOCUMENT_SUBDIR, "电子送达归档", "司法短信、仲裁短信及法院在线服务文书"),
+    "download_material": ("#下载材料", "下载材料", "下载中心保存到案件的材料和扫描仪导入件"),
+    "contract": (CONTRACT_SUBDIR, "委托合同及授权", "委托合同、授权文书及文书合集"),
+    "case_archive": (CASE_ARCHIVE_SUBDIR, "案卷归档", "结案材料、卷内目录和办案小结"),
+}
+_DEFAULT_FOLDER_NAMES = {key: spec[0] for key, spec in CASE_FOLDER_NAMES.items()}
+_FOLDER_NAMES_PREFERENCE = "case_folder_names"
+case_folder_lock = RLock()
+case_folder_in_use: Counter[tuple[Path, str]] = Counter()
+_LOG = logging.getLogger(__name__)
 DATA_DIR = Path(os.environ.get("LEGAL_KB_DATA_DIR", str(Path(__file__).resolve().parent)))
 TEMPLATE_DIR = DATA_DIR / "contract_templates"
 PREVIEW_DIR = DATA_DIR / "contract_previews"
@@ -241,6 +259,11 @@ def ensure_case_automation_schema(get_db: Callable[[], Any]) -> None:
     with get_db() as conn:
         conn.executescript(
             """
+            CREATE TABLE IF NOT EXISTS app_preferences (
+                preference_key TEXT PRIMARY KEY,
+                value_json TEXT NOT NULL DEFAULT 'null',
+                updated_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS case_manager_folder_bindings (
                 case_id INTEGER PRIMARY KEY,
                 folder_path TEXT NOT NULL,
@@ -261,6 +284,17 @@ def ensure_case_automation_schema(get_db: Callable[[], Any]) -> None:
                 new_path TEXT NOT NULL,
                 FOREIGN KEY(case_id) REFERENCES case_manager_cases(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS case_manager_folder_path_changes (
+                id INTEGER PRIMARY KEY,
+                root_path TEXT NOT NULL,
+                old_path TEXT NOT NULL,
+                new_path TEXT NOT NULL,
+                source_inode TEXT NOT NULL,
+                applied_names_json TEXT,
+                completed_at REAL
+            );
+            CREATE INDEX IF NOT EXISTS idx_case_manager_folder_path_changes_old
+                ON case_manager_folder_path_changes(old_path, id);
             CREATE TABLE IF NOT EXISTS case_manager_files (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 case_id INTEGER NOT NULL,
@@ -367,6 +401,24 @@ def ensure_case_automation_schema(get_db: Callable[[], Any]) -> None:
             );
             """
         )
+        # Earlier versions recorded only the old and new paths. Preserve those
+        # records, but do not treat them as resumable moves: their root, inode
+        # and completion time were never recorded.
+        change_columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(case_manager_folder_path_changes)")
+        }
+        for column, declaration in {
+            "root_path": "TEXT",
+            "source_inode": "TEXT",
+            "applied_names_json": "TEXT",
+            "completed_at": "REAL",
+        }.items():
+            if column not in change_columns:
+                conn.execute(f"ALTER TABLE case_manager_folder_path_changes ADD COLUMN {column} {declaration}")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_case_manager_folder_path_changes_pending "
+            "ON case_manager_folder_path_changes(root_path) WHERE completed_at IS NULL"
+        )
         profile_columns = {
             row[1] for row in conn.execute("PRAGMA table_info(case_manager_contract_profiles)").fetchall()
         }
@@ -429,6 +481,60 @@ def _folder_identity_from_db(value: Any) -> int:
     return int(value or 0)
 
 
+def _folder_names(conn: Any) -> dict[str, str]:
+    row = conn.execute(
+        "SELECT value_json FROM app_preferences WHERE preference_key=?", (_FOLDER_NAMES_PREFERENCE,),
+    ).fetchone()
+    return _applied_folder_names(row[0] if row else None)
+
+
+def get_case_folder_names(get_db: Callable[[], Any], root: Path | None = None) -> dict[str, str]:
+    with get_db() as conn:
+        if root is None:
+            return _folder_names(conn)
+        row = conn.execute(
+            "SELECT subdirs_json FROM case_manager_folder_bindings WHERE real_path=? LIMIT 1", (str(root),),
+        ).fetchone()
+        return _applied_folder_names(row[0] if row else None)
+
+
+def _applied_folder_names(raw: str | None) -> dict[str, str]:
+    stored = _loads(raw, {})
+    return {key: stored.get(key, default) for key, default in _DEFAULT_FOLDER_NAMES.items()}
+
+
+def _folder_name_key(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _validate_folder_names(value: Any, current: dict[str, str]) -> dict[str, str]:
+    if not isinstance(value, dict) or not value or value.keys() - CASE_FOLDER_NAMES.keys():
+        raise HTTPException(status_code=400, detail="请提供有效的案件子文件夹名称")
+    reserved = {_folder_name_key(name): key for key, name in _DEFAULT_FOLDER_NAMES.items()}
+    reserved.update({_folder_name_key(name): None for name in (*LEGACY_COURT_DOCUMENT_SUBDIRS, LEGACY_CASE_ARCHIVE_SUBDIR)})
+    names = dict(current)
+    for key, name in value.items():
+        label = CASE_FOLDER_NAMES[key][1]
+        if (not isinstance(name, str) or not name or name != name.strip()
+                or name.startswith(".") or name.endswith(".")
+                or re.search(r'[<>:"/\\|?*\x00-\x1f\x7f]', name)
+                or re.match(r"(?i)^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", name)
+                or len(name.encode("utf-8", errors="replace")) > 255
+                or re.search(r"[\ud800-\udfff]", name)):
+            raise HTTPException(status_code=400, detail=f"“{label}”请输入有效的文件夹名称，不能包含路径或文件系统保留字符")
+        normalized = _folder_name_key(name)
+        if normalized in reserved and reserved[normalized] != key:
+            raise HTTPException(status_code=400, detail=f"“{name}”已保留给其他案件目录或旧版归档")
+        names[key] = name
+    if len({_folder_name_key(name) for name in names.values()}) != len(names):
+        raise HTTPException(status_code=400, detail="各类案件子文件夹的名称不能重复")
+    for key, name in names.items():
+        if name != current[key] and any(other != key and _folder_name_key(previous) == _folder_name_key(name)
+                                        for other, previous in current.items()):
+            raise HTTPException(status_code=400, detail=f"“{name}”当前用于另一类材料，请先为原目录另设名称并保存")
+    return names
+
+
 def bind_case_folder(
     get_db: Callable[[], Any],
     case_id: int,
@@ -438,11 +544,15 @@ def bind_case_folder(
 ) -> None:
     """Insert or refresh one case's folder binding row (shared by all bind paths)."""
     stamp = _now()
-    subdirs = {"court_document": COURT_DOCUMENT_SUBDIR, "contract": CONTRACT_SUBDIR}
-    with get_db() as conn:
+    with case_folder_lock, get_db() as conn:
         previous = conn.execute(
             "SELECT real_path FROM case_manager_folder_bindings WHERE case_id=?", (case_id,)
         ).fetchone()
+        same_root = conn.execute(
+            "SELECT subdirs_json FROM case_manager_folder_bindings WHERE real_path=? ORDER BY updated_at DESC LIMIT 1",
+            (str(real),),
+        ).fetchone()
+        subdirs = _applied_folder_names(same_root[0] if same_root else None)
         conn.execute(
             """INSERT INTO case_manager_folder_bindings
                (case_id,folder_path,real_path,device_id,inode,status,subdirs_json,
@@ -488,6 +598,11 @@ def validate_case_folder(path_text: str) -> tuple[Path, os.stat_result]:
 
 
 def get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool = False, *, _retry: bool = True) -> dict[str, Any]:
+    with case_folder_lock:
+        return _get_folder_binding(get_db, case_id, required, _retry)
+
+
+def _get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool, retry: bool) -> dict[str, Any]:
     with get_db() as conn:
         row = conn.execute(
             "SELECT * FROM case_manager_folder_bindings WHERE case_id=?", (case_id,)
@@ -499,7 +614,7 @@ def get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool =
     item = dict(row)
     path = Path(item["real_path"])
     original_device, original_inode = item.get("device_id"), item.get("inode")
-    available = path.is_dir() and os.access(path, os.R_OK | os.W_OK | os.X_OK)
+    available = not path.is_symlink() and path.is_dir() and os.access(path, os.R_OK | os.W_OK | os.X_OK)
     status = "offline"
     if available:
         try:
@@ -535,7 +650,7 @@ def get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool =
             except (HTTPException, sqlite3.Error, OSError):
                 pass
             # Another caller may have rebound the same case while we scanned.
-            if _retry:
+            if retry:
                 with get_db() as conn:
                     current = conn.execute("SELECT real_path FROM case_manager_folder_bindings WHERE case_id=?", (case_id,)).fetchone()
                 if current and current['real_path'] != item['real_path']:
@@ -547,19 +662,18 @@ def get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool =
         with get_db() as conn:
             updated = conn.execute(
                 """UPDATE case_manager_folder_bindings
-                   SET device_id=?,inode=?,status=?,subdirs_json=?,last_verified_at=?
+                   SET device_id=?,inode=?,status=?,last_verified_at=?
                    WHERE case_id=? AND real_path=? AND device_id IS ? AND inode IS ?""",
                 (
                     _folder_identity_to_db(item.get("device_id")),
                     _folder_identity_to_db(item.get("inode")),
                     status if available or status == "replaced" else "offline",
-                    _json({"court_document": COURT_DOCUMENT_SUBDIR, "contract": CONTRACT_SUBDIR}),
                     stamp, case_id, item['real_path'], original_device, original_inode,
                 ),
             )
             conn.commit()
             if not updated.rowcount:
-                if _retry:
+                if retry:
                     return get_folder_binding(get_db, case_id, required=required, _retry=False)
                 raise HTTPException(status_code=409, detail="案件文件夹绑定正在变化，请重试")
     except sqlite3.Error:
@@ -574,97 +688,266 @@ def get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool =
     item['recovery'] = ({key: recovery[key] for key in ('parent_available', 'truncated', 'candidates')}
                         if recovery is not None else None)
     item['recovery_notice'] = pending_notice(get_db, case_id)
+    names = _applied_folder_names(item.pop("subdirs_json", None))
+    item["subdirs"] = names
+    with get_db() as conn:
+        desired = _folder_names(conn)
+        changes = conn.execute(
+            "SELECT * FROM case_manager_folder_path_changes WHERE root_path=? AND completed_at IS NULL ORDER BY id",
+            (str(path),),
+        ).fetchall()
     if available:
-        _migrate_court_document_directory(get_db, case_id, path)
-    item["subdirs"] = _loads(item.pop("subdirs_json", "{}"), {})
-    item["subdirs"]["court_document"] = COURT_DOCUMENT_SUBDIR
-    item["subdirs"].setdefault("contract", CONTRACT_SUBDIR)
+        renamed, issues = _reconcile_case_folders(get_db, path, names, desired, changes)
+        item["renamed_subdirs"] = renamed
+        item["folder_name_issues"] = issues
+    elif names != desired or changes:
+        item["folder_name_issues"] = ["案件文件夹当前不可访问"]
     if required and not available:
         raise HTTPException(status_code=409, detail="案件文件夹当前不可访问，请在案件详情检查候选文件夹或重新绑定")
     return item
 
 
-def _unique_destination(directory: Path, filename: str) -> Path:
+def _unique_destination(directory: Path, filename: str, *, reserved: AbstractSet[str] = frozenset()) -> Path:
     stem = Path(filename).stem
     suffix = Path(filename).suffix
     candidate = directory / filename
     index = 2
-    while candidate.exists():
+    while _folder_name_key(candidate.name) in reserved or os.path.lexists(candidate):
         candidate = directory / f"{stem}_{index}{suffix}"
         index += 1
     return candidate
 
 
-def _migrate_court_document_directory(get_db: Callable[[], Any], case_id: int, root: Path) -> None:
-    """Rename the legacy judicial-delivery folder without losing colliding files.
+def resolve_moved_case_path(conn: Any, path: str, recorded_at: str | None = None) -> str:
+    """Resolve historical references stored outside the managed file tables."""
+    candidate = Path(path)
+    try:
+        recorded = dt.datetime.fromisoformat((recorded_at or "").replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        recorded = None
+    if (not candidate.is_absolute() or (recorded is None and candidate.exists()) or not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='case_manager_folder_path_changes'",
+    ).fetchone()):
+        return path
+    change_id = 0
+    while True:
+        prefixes = [str(part) for part in (candidate, *candidate.parents)]
+        markers = ",".join("?" for _ in prefixes)
+        change = conn.execute(
+            f"SELECT id,old_path,new_path FROM case_manager_folder_path_changes "
+            f"WHERE id>? AND completed_at>? AND old_path IN ({markers}) ORDER BY id LIMIT 1",
+            (change_id, recorded or 0, *prefixes),
+        ).fetchone()
+        if not change:
+            return str(candidate) if change_id else path
+        change_id, old, new = change
+        suffix = candidate.relative_to(old)
+        candidate = Path(new) / suffix
 
-    A user can already have a new-named folder (for example after manually
-    preparing a case folder).  In that case, move legacy entries in one at a
-    time and give only colliding entries a suffix, rather than overwriting them.
-    File-index rows are then adjusted to the actual destination paths.
-    """
-    target = root / COURT_DOCUMENT_SUBDIR
-    if target.is_symlink() or (target.exists() and not target.is_dir()):
-        return
-    moved: list[tuple[Path, Path]] = []
-    for legacy_name in LEGACY_COURT_DOCUMENT_SUBDIRS:
-        legacy = root / legacy_name
-        if not legacy.is_dir() or legacy.is_symlink():
-            continue
-        try:
-            if not target.exists():
-                legacy.rename(target)
-                moved.append((legacy, target))
-            else:
-                for source in list(legacy.iterdir()):
-                    destination = _unique_destination(target, source.name)
-                    shutil.move(str(source), str(destination))
-                    moved.append((source, destination))
-                legacy.rmdir()
-        except OSError:
-            # Keep successful moves indexed even if the remaining entries must
-            # wait for a later retry (for example on an unavailable volume).
-            break
-    if not moved:
-        return
-    _set_court_document_default_tag(target)
 
+def _rewrite_path_prefix(conn: Any, table: str, column: str, old: str, new: str, case_id: int | None = None) -> None:
+    # Both identifiers are internal constants. Compare a literal prefix so names
+    # containing SQL wildcard characters remain ordinary folder names.
+    separator = os.sep if Path(old).is_absolute() else "/"
+    scope = "case_id=? AND " if case_id is not None else ""
+    params = (case_id,) if case_id is not None else ()
+    conn.execute(
+        f"UPDATE {table} SET {column}=? || substr({column}, ?) WHERE {scope}"
+        f"({column}=? OR substr({column},1,?)=?)",
+        (new, len(old) + 1, *params, old, len(old) + 1, old + separator),
+    )
+
+
+def _move_managed_folder(
+    get_db: Callable[[], Any], root: Path, source: Path, target: Path, bindings: list,
+    applied: dict[str, str] | None = None,
+) -> None:
     with get_db() as conn:
-        rows = conn.execute(
-            "SELECT id,relative_path,absolute_path FROM case_manager_files "
-            "WHERE case_id=? AND category='court_document'",
-            (case_id,),
-        ).fetchall()
-        for row in rows:
-            old_path = Path(str(row["absolute_path"] or "")).resolve()
-            new_path: Path | None = None
-            for source, destination in moved:
+        change = conn.execute(
+            "INSERT INTO case_manager_folder_path_changes "
+            "(root_path,old_path,new_path,source_inode,applied_names_json) VALUES (?,?,?,?,?)",
+            (str(root), str(source), str(target), str(source.lstat().st_ino), _json(applied) if applied else None),
+        ).lastrowid
+        conn.commit()
+    _complete_managed_folder_move(get_db, change, source, target, bindings, applied)
+
+
+def _complete_managed_folder_move(
+    get_db: Callable[[], Any], change: int, source: Path, target: Path, bindings: list,
+    applied: dict[str, str] | None, *, already_moved: bool = False,
+) -> None:
+    with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        for row in bindings:
+            case_id, bound_path = row
+            bound_root = Path(bound_path)
+            if bound_root not in source.parents:
+                continue
+            old, new = source.relative_to(bound_root).as_posix(), target.relative_to(bound_root).as_posix()
+            if "case_manager_local_file_index" in tables:
+                _rewrite_path_prefix(conn, "case_manager_local_file_index", "relative_path", old, new, case_id)
+            if "case_archive_exports" in tables:
+                _rewrite_path_prefix(conn, "case_archive_exports", "relative_directory", old, new, case_id)
+            if "case_archive_materials" in tables:
+                _rewrite_path_prefix(conn, "case_archive_materials", "relative_path", old, new, case_id)
+            old_relative = str(source.relative_to(bound_root))
+            rows = conn.execute(
+                "SELECT id,absolute_path FROM case_manager_files WHERE case_id=? "
+                "AND (relative_path=? OR substr(relative_path,1,?)=?)",
+                (case_id, old_relative, len(old_relative) + 1, old_relative + os.sep),
+            )
+            for file in rows.fetchall():
+                previous = Path(file["absolute_path"])
                 try:
-                    suffix = old_path.relative_to(source)
+                    suffix = (previous.parent.resolve() / previous.name).relative_to(source)
                 except ValueError:
-                    continue
-                new_path = destination / suffix
-                break
-            if new_path is None:
-                # The row may predate file indexing; still update the standard
-                # legacy prefix when its physical directory was renamed.
-                relative = str(row["relative_path"] or "")
-                for legacy_name in LEGACY_COURT_DOCUMENT_SUBDIRS:
-                    if relative == legacy_name or relative.startswith(legacy_name + os.sep):
-                        candidate = target / Path(relative).relative_to(legacy_name)
-                        if not (root / relative).exists() and candidate.exists():
-                            new_path = candidate
-                        break
-            if new_path is not None:
+                    continue  # A former binding may retain files with the same relative path.
+                destination = target / suffix
                 conn.execute(
                     "UPDATE case_manager_files SET relative_path=?,absolute_path=? WHERE id=?",
-                    (str(new_path.relative_to(root)), str(new_path), int(row["id"])),
+                    (str(destination.relative_to(bound_root)), str(destination), file["id"]),
                 )
+        if "case_manager_court_online_attachments" in tables:
+            _rewrite_path_prefix(conn, "case_manager_court_online_attachments", "staging_path", str(source), str(target))
+        if "case_manager_matter_local_links" in tables:
+            _rewrite_path_prefix(conn, "case_manager_matter_local_links", "path", str(source), str(target))
+            conn.execute(
+                "UPDATE case_manager_matter_local_links SET name=? WHERE path=? AND name=?",
+                (target.name, str(target), source.name),
+            )
         conn.execute(
-            "UPDATE case_manager_folder_bindings SET subdirs_json=?,updated_at=? WHERE case_id=?",
-            (_json({"court_document": COURT_DOCUMENT_SUBDIR, "contract": CONTRACT_SUBDIR}), _now(), case_id),
+            "UPDATE case_manager_folder_path_changes SET completed_at=? WHERE id=?",
+            (dt.datetime.now().timestamp(), change),
         )
-        conn.commit()
+        if applied is not None:
+            conn.execute(
+                "UPDATE case_manager_folder_bindings SET subdirs_json=? WHERE real_path=?",
+                (_json(applied), str(source.parent)),
+            )
+        if not already_moved:
+            if os.path.lexists(target) and not source.samefile(target):
+                raise FileExistsError(target)
+            source.rename(target)
+        try:
+            conn.commit()
+        except sqlite3.Error:
+            if not already_moved:
+                target.rename(source)
+            raise
+
+
+def _recover_managed_folder_moves(
+    get_db: Callable[[], Any], changes: list, bindings: list, applied: dict[str, str],
+) -> tuple[int, list[str]]:
+    recovered = 0
+    issues = []
+    for change in changes:
+        source, target = Path(change["old_path"]), Path(change["new_path"])
+        inode = change["source_inode"]
+        try:
+            source_here = os.path.lexists(source) and str(source.lstat().st_ino) == inode
+            target_here = os.path.lexists(target) and str(target.lstat().st_ino) == inode
+            if source_here and target_here and _folder_name_key(source.name) == _folder_name_key(target.name):
+                source_here = source.name in os.listdir(source.parent)
+            if source_here:
+                with get_db() as conn:
+                    conn.execute("DELETE FROM case_manager_folder_path_changes WHERE id=?", (change["id"],))
+                    conn.commit()
+            elif target_here:
+                saved_names = _loads(change["applied_names_json"], None)
+                _complete_managed_folder_move(
+                    get_db, change["id"], source, target, bindings, saved_names, already_moved=True,
+                )
+                if saved_names:
+                    applied.update(saved_names)
+                    recovered += 1
+            else:
+                issues.append(f"“{source.name}”的上次改名尚待恢复，请核对原目录与目标目录")
+        except (OSError, sqlite3.Error):
+            _LOG.warning("Could not resume pending case folder rename", exc_info=True)
+            issues.append(f"暂时无法恢复“{source.name}”的上次改名")
+    return recovered, issues
+
+
+def _reconcile_case_folders(
+    get_db: Callable[[], Any], root: Path, applied: dict[str, str], desired: dict[str, str], changes: list,
+) -> tuple[int, list[str]]:
+    legacy_names = {"court_document": LEGACY_COURT_DOCUMENT_SUBDIRS}
+    if applied["case_archive"] != desired["case_archive"]:
+        legacy_names["case_archive"] = (LEGACY_CASE_ARCHIVE_SUBDIR,)
+    legacy_present = {key: [root / name for name in names if (root / name).is_dir() and not (root / name).is_symlink()]
+                      for key, names in legacy_names.items()}
+    if not changes and applied == desired and not any(legacy_present.values()):
+        return 0, []
+    with get_db() as conn:
+        bindings = conn.execute("SELECT case_id,real_path FROM case_manager_folder_bindings").fetchall()
+    renamed, issues = _recover_managed_folder_moves(get_db, changes, bindings, applied)
+    if issues:
+        return renamed, issues
+    persisted = dict(applied)
+    bound_paths = [Path(row["real_path"]) for row in bindings]
+
+    def contains_binding(folder: Path) -> bool:
+        # Compare names as well so case-only aliases on an insensitive volume
+        # cannot accidentally turn a series child into an output directory.
+        folder_parts = tuple(map(_folder_name_key, folder.parts))
+        return any(tuple(map(_folder_name_key, path.parts[:len(folder_parts)])) == folder_parts for path in bound_paths)
+
+    for key, name in desired.items():
+        old, new = root / applied[key], root / name
+        aliases = legacy_present.get(key, [])
+        changed = applied[key] != name
+        if not changed and not aliases:
+            continue
+        if case_folder_in_use[root, key]:
+            issues.append(f"“{old.name}”正在使用，当前任务结束后重试")
+            continue
+        try:
+            if any(contains_binding(path) for path in (old, new, *aliases)):
+                issues.append(f"“{old.name}”或“{new.name}”涉及其他已绑定的案件文件夹")
+                continue
+            if any(path.is_symlink() or (path.exists() and not path.is_dir()) for path in (old, new)):
+                issues.append(f"“{old.name}”或“{new.name}”已被同名文件或链接占用")
+                continue
+            if changed and any(other != key and _folder_name_key(current) == _folder_name_key(name)
+                               for other, current in applied.items()):
+                issues.append(f"“{new.name}”仍用于其他类型的材料")
+                continue
+            if changed and new.exists() and (not old.exists() or not old.samefile(new)):
+                issues.append(f"“{new.name}”已存在，请先处理同名文件夹再重试")
+                continue
+            for legacy in aliases:
+                if old.exists():
+                    for entry in legacy.iterdir():
+                        _move_managed_folder(get_db, root, entry, _unique_destination(old, entry.name), bindings)
+                    legacy.rmdir()
+                else:
+                    _move_managed_folder(get_db, root, legacy, old, bindings)
+            if aliases and key == "court_document":
+                _set_court_document_default_tag(old)
+            if not changed:
+                continue
+            updated = {**applied, key: name}
+            if old.exists():
+                _move_managed_folder(get_db, root, old, new, bindings, updated)
+                persisted = updated
+                renamed += 1
+            applied[key] = name
+        except sqlite3.IntegrityError:
+            _LOG.warning("Conflicting references for case output folder %s", key, exc_info=True)
+            issues.append(f"“{old.name}”存在同名的历史文件记录，原目录已保留")
+        except (OSError, sqlite3.Error):
+            _LOG.warning("Could not apply case output folder name for %s", key, exc_info=True)
+            issues.append(f"暂时无法更新“{old.name}”，请检查文件夹访问权限后重试")
+    if applied != persisted:
+        with get_db() as conn:
+            conn.execute(
+                "UPDATE case_manager_folder_bindings SET subdirs_json=? WHERE real_path=?",
+                (_json(applied), str(root)),
+            )
+            conn.commit()
+    return renamed, issues
 
 
 def _set_court_document_default_tag(directory: Path) -> None:
@@ -693,17 +976,61 @@ def _set_court_document_default_tag(directory: Path) -> None:
         pass
 
 
-def ensure_court_document_directory(root: Path) -> Path:
-    directory = root / COURT_DOCUMENT_SUBDIR
+def ensure_case_output_directory(root: Path, name: str, *, court: bool = False) -> Path:
+    directory = root / name
     if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
         raise HTTPException(status_code=400, detail="非法的案件子目录")
     created = not directory.exists()
     directory.mkdir(parents=False, exist_ok=True)
     if directory.resolve().parent != root.resolve():
         raise HTTPException(status_code=400, detail="非法的案件子目录")
-    if created:
+    if court and created:
         _set_court_document_default_tag(directory)
     return directory
+
+
+def ensure_court_document_directory(root: Path, name: str = COURT_DOCUMENT_SUBDIR) -> Path:
+    return ensure_case_output_directory(root, name, court=True)
+
+
+def _folder_settings_payload(names: dict[str, str]) -> dict[str, Any]:
+    return {"folders": [
+        {"key": key, "name": names[key], "default_name": default, "label": label, "description": description}
+        for key, (default, label, description) in CASE_FOLDER_NAMES.items()
+    ]}
+
+
+def save_case_folder_names(get_db: Callable[[], Any], requested: Any) -> dict[str, Any]:
+    with case_folder_lock:
+        with get_db() as conn:
+            current = _folder_names(conn)
+            names = _validate_folder_names(requested, current)
+            if names != current:
+                conn.execute(
+                    """INSERT INTO app_preferences(preference_key,value_json,updated_at) VALUES (?,?,?)
+                       ON CONFLICT(preference_key) DO UPDATE SET
+                           value_json=excluded.value_json,updated_at=excluded.updated_at""",
+                    (_FOLDER_NAMES_PREFERENCE, _json(names), _now()),
+                )
+                conn.commit()
+            bindings = conn.execute(
+                """SELECT b.case_id,c.title FROM case_manager_folder_bindings b
+                   JOIN case_manager_cases c ON c.id=b.case_id ORDER BY b.case_id""",
+            ).fetchall()
+        pending = []
+        renamed = 0
+        for case_id, title in bindings:
+            try:
+                binding = get_folder_binding(get_db, case_id)
+                renamed += binding.get("renamed_subdirs", 0)
+                issues = binding.get("folder_name_issues", [])
+            except (OSError, sqlite3.Error, HTTPException):
+                _LOG.warning("Could not verify case folder during settings save", exc_info=True)
+                issues = ["暂时无法验证案件文件夹"]
+            if issues:
+                pending.append({"case_id": case_id, "case_label": title, "reason": "；".join(issues)})
+        return {**_folder_settings_payload(names), "renamed_count": renamed,
+                "pending_count": len(pending), "pending_cases": pending}
 
 
 def store_case_file(
@@ -719,55 +1046,51 @@ def store_case_file(
     original_filename: str = "",
     metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    binding = get_folder_binding(get_db, case_id, required=True)
-    subdir = {"mail_material": "#邮箱案件材料", "download_material": "#下载材料", "ai_answer": "Stella办案成果"}.get(
-        category, COURT_DOCUMENT_SUBDIR if category == "court_document" else CONTRACT_SUBDIR
-    )
-    root = Path(binding["real_path"])
-    directory = ensure_court_document_directory(root) if category == "court_document" else root / subdir
-    directory.mkdir(parents=False, exist_ok=True)
-    if directory.resolve().parent != root.resolve():
-        raise HTTPException(status_code=400, detail="非法的案件子目录")
-    final_path = _unique_destination(directory, safe_filename(filename))
-    fd, temporary = tempfile.mkstemp(prefix=".legal-kb-", suffix=".tmp", dir=str(directory))
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, final_path)
-    except Exception:
+    with case_folder_lock:
+        binding = get_folder_binding(get_db, case_id, required=True)
+        root = Path(binding["real_path"])
+        name = binding["subdirs"].get(category, binding["subdirs"]["contract"])
+        directory = ensure_case_output_directory(root, name, court=category == "court_document")
+        final_path = _unique_destination(directory, safe_filename(filename))
+        fd, temporary = tempfile.mkstemp(prefix=".legal-kb-", suffix=".tmp", dir=str(directory))
         try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
-    relative = str(final_path.relative_to(root))
-    stamp = _now()
-    digest = _hash_bytes(content)
-    with get_db() as conn:
-        cur = conn.execute(
-            """INSERT INTO case_manager_files
-               (case_id,category,relative_path,absolute_path,original_filename,sha256,size_bytes,
-                mime_type,source_type,source_id,metadata_json,created_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (
-                case_id, category, relative, str(final_path), original_filename, digest, len(content),
-                mime_type, source_type, source_id, _json(metadata or {}), stamp,
-            ),
-        )
-        conn.commit()
-        file_id = int(cur.lastrowid)
-    return {
-        "id": file_id,
-        "case_id": case_id,
-        "category": category,
-        "relative_path": relative,
-        "absolute_path": str(final_path),
-        "sha256": digest,
-        "size_bytes": len(content),
-        "created_at": stamp,
-    }
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, final_path)
+        except Exception:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+        relative = str(final_path.relative_to(root))
+        stamp = _now()
+        digest = _hash_bytes(content)
+        with get_db() as conn:
+            cur = conn.execute(
+                """INSERT INTO case_manager_files
+                   (case_id,category,relative_path,absolute_path,original_filename,sha256,size_bytes,
+                    mime_type,source_type,source_id,metadata_json,created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    case_id, category, relative, str(final_path), original_filename, digest, len(content),
+                    mime_type, source_type, source_id, _json(metadata or {}), stamp,
+                ),
+            )
+            conn.commit()
+            file_id = int(cur.lastrowid)
+        return {
+            "id": file_id,
+            "case_id": case_id,
+            "category": category,
+            "relative_path": relative,
+            "absolute_path": str(final_path),
+            "sha256": digest,
+            "size_bytes": len(content),
+            "created_at": stamp,
+        }
 
 
 def _iter_doc_paragraphs(doc: Any) -> Iterable[tuple[dict[str, Any], Any]]:
@@ -2267,21 +2590,40 @@ def register_case_automation_routes(
     TEMPLATE_DIR.mkdir(parents=True, exist_ok=True)
     PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
 
+    @app.get("/api/case-manager/folder-names")
+    def read_folder_names(request: Request):
+        require_local_request(request)
+        with case_folder_lock, get_db() as conn:
+            names = _folder_names(conn)
+            rows = conn.execute(
+                """SELECT b.subdirs_json, EXISTS(SELECT 1 FROM case_manager_folder_path_changes p
+                    WHERE p.root_path=b.real_path AND p.completed_at IS NULL)
+                   FROM case_manager_folder_bindings b""",
+            )
+            pending = sum(bool(row[1]) or _applied_folder_names(row[0]) != names for row in rows)
+        return {**_folder_settings_payload(names), "pending_count": pending}
+
+    @app.put("/api/case-manager/folder-names")
+    def update_folder_names(request: Request, body: Dict[str, Any]):
+        require_local_request(request)
+        return save_case_folder_names(get_db, body.get("names"))
+
     @app.get("/api/case-manager/cases/{case_id}/folder-binding")
     def read_folder_binding(case_id: int):
         return get_folder_binding(get_db, case_id)
 
     def apply_folder_recovery(case_id: int, body: dict[str, Any]):
-        binding = get_folder_binding(get_db, case_id)
-        if not binding.get('bound') or binding.get('available') or binding.get('real_path') != body.get('old_path'):
-            raise HTTPException(status_code=409, detail='原绑定已变化，请重新检查')
-        candidates = find_candidates(binding)['candidates']
-        candidate = next((entry for entry in candidates if entry['path'] == body.get('path')
-                          and entry['device_id'] == str(body.get('device_id', ''))
-                          and entry['inode'] == str(body.get('inode', ''))), None)
-        if not candidate or not recover_binding(get_db, binding, candidate, automatic=False):
-            raise HTTPException(status_code=409, detail='候选文件夹或原绑定已变化，请重新检查')
-        return get_folder_binding(get_db, case_id)
+        with case_folder_lock:
+            binding = get_folder_binding(get_db, case_id)
+            if not binding.get('bound') or binding.get('available') or binding.get('real_path') != body.get('old_path'):
+                raise HTTPException(status_code=409, detail='原绑定已变化，请重新检查')
+            candidates = find_candidates(binding)['candidates']
+            candidate = next((entry for entry in candidates if entry['path'] == body.get('path')
+                              and entry['device_id'] == str(body.get('device_id', ''))
+                              and entry['inode'] == str(body.get('inode', ''))), None)
+            if not candidate or not recover_binding(get_db, binding, candidate, automatic=False):
+                raise HTTPException(status_code=409, detail='候选文件夹或原绑定已变化，请重新检查')
+            return get_folder_binding(get_db, case_id)
 
     @app.post("/api/case-manager/cases/{case_id}/folder-binding/recover")
     async def confirm_folder_recovery(case_id: int, request: Request):
@@ -2318,15 +2660,22 @@ def register_case_automation_routes(
             raise HTTPException(status_code=409, detail=unbound_detail)
         return case_row, parent_binding
 
+    def reserved_case_output_names(binding: dict[str, Any]) -> set[str]:
+        return {_folder_name_key(name) for name in (
+            *binding["subdirs"].values(), *get_case_folder_names(get_db).values(),
+            *LEGACY_COURT_DOCUMENT_SUBDIRS, LEGACY_CASE_ARCHIVE_SUBDIR,
+        )}
+
     @app.put("/api/case-manager/cases/{case_id}/folder-binding")
     async def save_folder_binding(case_id: int, request: Request):
         body = await request.json()
-        with get_db() as conn:
-            if not _case_exists(conn, case_id):
-                raise HTTPException(status_code=404, detail="案件不存在")
-        real, stat = validate_case_folder(str(body.get("folder_path") or ""))
-        bind_case_folder(get_db, case_id, str(body.get("folder_path") or real), real, stat)
-        return get_folder_binding(get_db, case_id)
+        with case_folder_lock:
+            with get_db() as conn:
+                if not _case_exists(conn, case_id):
+                    raise HTTPException(status_code=404, detail="案件不存在")
+            real, stat = validate_case_folder(str(body.get("folder_path") or ""))
+            bind_case_folder(get_db, case_id, str(body.get("folder_path") or real), real, stat)
+            return get_folder_binding(get_db, case_id)
 
     @app.post("/api/case-manager/cases/{case_id}/folder-binding/create-in-series")
     async def create_series_child_folder_binding(case_id: int, request: Request):
@@ -2336,23 +2685,24 @@ def register_case_automation_routes(
         asking the user to pick the same parent tree again in the folder dialog.
         """
         body = await request.json()
-        case_row, parent_binding = require_series_child_binding(
-            case_id, "请先为系列案件绑定可用的本地文件夹，再为子案创建文件夹"
-        )
-        name = (
-            safe_subfolder_name(str(body.get("name") or ""))
-            or series_child_folder_name(case_row["parent_title"], case_row["title"])
-            or f"子案-{case_id}"
-        )
-        root = Path(parent_binding["real_path"])
-        directory = _unique_destination(root, name)
-        try:
-            directory.mkdir(parents=True)
-        except OSError as exc:
-            raise HTTPException(status_code=500, detail=f"创建子案文件夹失败：{exc}") from exc
-        real = directory.resolve()
-        bind_case_folder(get_db, case_id, str(directory), real, real.stat())
-        return get_folder_binding(get_db, case_id)
+        with case_folder_lock:
+            case_row, parent_binding = require_series_child_binding(
+                case_id, "请先为系列案件绑定可用的本地文件夹，再为子案创建文件夹"
+            )
+            name = (
+                safe_subfolder_name(str(body.get("name") or ""))
+                or series_child_folder_name(case_row["parent_title"], case_row["title"])
+                or f"子案-{case_id}"
+            )
+            root = Path(parent_binding["real_path"])
+            directory = _unique_destination(root, name, reserved=reserved_case_output_names(parent_binding))
+            try:
+                directory.mkdir(parents=True)
+            except OSError as exc:
+                raise HTTPException(status_code=500, detail=f"创建子案文件夹失败：{exc}") from exc
+            real = directory.resolve()
+            bind_case_folder(get_db, case_id, str(directory), real, real.stat())
+            return get_folder_binding(get_db, case_id)
 
     @app.get("/api/case-manager/cases/{case_id}/folder-binding/series-options")
     def series_folder_options(case_id: int):
@@ -2370,11 +2720,11 @@ def register_case_automation_routes(
         if not (parent.get("bound") and parent.get("available")):
             return {"bound": False, "real_path": "", "folders": []}
         root = Path(parent["real_path"])
-        reserved = {COURT_DOCUMENT_SUBDIR, CONTRACT_SUBDIR}
+        reserved = reserved_case_output_names(parent)
         folders: list[dict[str, str]] = []
         try:
             for entry in sorted(root.iterdir()):
-                if entry.name in reserved or entry.name.startswith("."):
+                if _folder_name_key(entry.name) in reserved or entry.name.startswith("."):
                     continue
                 # Only real directories; symlinks could point outside the series folder.
                 if not entry.is_dir() or entry.is_symlink():
@@ -2388,23 +2738,26 @@ def register_case_automation_routes(
     async def bind_existing_series_folder(case_id: int, request: Request):
         """Bind one of the existing folders inside the series folder to this child."""
         body = await request.json()
-        case_row, parent_binding = require_series_child_binding(
-            case_id, "请先为系列案件绑定可用的本地文件夹，再为子案选择文件夹"
-        )
-        name = safe_subfolder_name(str(body.get("name") or ""))
-        if not name:
-            raise HTTPException(status_code=400, detail="请选择总文件夹内的文件夹")
-        root = Path(parent_binding["real_path"])
-        target = root / name
-        if not target.is_dir() or target.is_symlink():
-            raise HTTPException(status_code=404, detail="总文件夹内找不到该子文件夹")
-        real = target.resolve()
-        bind_case_folder(get_db, case_id, str(target), real, real.stat())
-        return get_folder_binding(get_db, case_id)
+        with case_folder_lock:
+            case_row, parent_binding = require_series_child_binding(
+                case_id, "请先为系列案件绑定可用的本地文件夹，再为子案选择文件夹"
+            )
+            name = safe_subfolder_name(str(body.get("name") or ""))
+            if not name:
+                raise HTTPException(status_code=400, detail="请选择总文件夹内的文件夹")
+            if _folder_name_key(name) in reserved_case_output_names(parent_binding):
+                raise HTTPException(status_code=409, detail="此文件夹用于保存系列案件材料，请选择子案文件夹")
+            root = Path(parent_binding["real_path"])
+            target = root / name
+            if not target.is_dir() or target.is_symlink():
+                raise HTTPException(status_code=404, detail="总文件夹内找不到该子文件夹")
+            real = target.resolve()
+            bind_case_folder(get_db, case_id, str(target), real, real.stat())
+            return get_folder_binding(get_db, case_id)
 
     @app.delete("/api/case-manager/cases/{case_id}/folder-binding")
     def delete_folder_binding(case_id: int):
-        with get_db() as conn:
+        with case_folder_lock, get_db() as conn:
             cur = conn.execute("DELETE FROM case_manager_folder_bindings WHERE case_id=?", (case_id,))
             conn.execute("DELETE FROM case_manager_folder_recovery_notices WHERE case_id=?", (case_id,))
             try:
@@ -2441,6 +2794,7 @@ def register_case_automation_routes(
 
     @app.get("/api/case-manager/cases/{case_id}/files")
     def list_case_files(case_id: int):
+        get_folder_binding(get_db, case_id)
         with get_db() as conn:
             rows = conn.execute(
                 "SELECT * FROM case_manager_files WHERE case_id=? ORDER BY datetime(created_at) DESC,id DESC",

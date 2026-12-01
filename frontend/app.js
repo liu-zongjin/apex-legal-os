@@ -185,6 +185,7 @@ const TAB_TYPES = {
   OCR_SETTINGS: 'ocr_settings', // OCR 配置与测试
   MCP_MANAGER: 'mcp_manager', // MCP 服务管理
   SKILL_MANAGER: 'skill_manager', // Skill 管理
+  WORKBUDDY_MANAGER: 'workbuddy_manager', // WorkBuddy 连接器
   RECORDING: 'recording',     // 会议录音 · 实时转写
   QQ_MAIL: 'qq_mail',        // QQ 邮箱邮件管理
   QQ_EXMAIL: 'qq_exmail',    // 腾讯企业邮箱邮件管理
@@ -309,6 +310,7 @@ const SETTINGS_TAB_TYPES = new Set([
   TAB_TYPES.OCR_SETTINGS,
   TAB_TYPES.MCP_MANAGER,
   TAB_TYPES.SKILL_MANAGER,
+  TAB_TYPES.WORKBUDDY_MANAGER,
   TAB_TYPES.USER_MANUAL,
 ]);
 
@@ -389,6 +391,7 @@ const TAB_ICONS = {
   [TAB_TYPES.CASE_AI]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M11.4 1H2.6a1 1 0 00-1 1v6.4a1 1 0 001 1h2V11l2.4-2.6h4.4a1 1 0 001-1V2a1 1 0 00-1-1z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M4.2 5.3h5.6M4.2 7.7h3.6" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.AI_API_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="2.5" width="11" height="9" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M4 7h6M5.2 4.8v4.4M8.8 4.8v4.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.SEARCH_API_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><circle cx="6" cy="6" r="4" stroke="currentColor" stroke-width="1.2"/><path d="m9 9 3 3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+  [TAB_TYPES.WORKBUDDY_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M5.5 8.5a2.5 2.5 0 0 0 3.5 0l1.7-1.7a2.5 2.5 0 0 0-3.5-3.5L6.2 4.4M8.5 5.5a2.5 2.5 0 0 0-3.5 0L3.3 7.2a2.5 2.5 0 0 0 3.5 3.5l1.1-1.1" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
   [TAB_TYPES.OCR_SETTINGS]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="2.5" width="11" height="9" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M4 7h6M5.2 4.8v4.4M8.8 4.8v4.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.MCP_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.6" y="3.4" width="4" height="4" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="8.4" y="3.4" width="4" height="4" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="1.6" y="8.6" width="4" height="3.6" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="8.4" y="8.6" width="4" height="3.6" rx="1" stroke="currentColor" stroke-width="1.2"/></svg>',
   [TAB_TYPES.SKILL_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M3 1.8h8v10.4H3z" stroke="currentColor" stroke-width="1.2"/><path d="M5 4.4h4M5 7h4M5 9.6h2.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
@@ -484,6 +487,7 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
        (type === TAB_TYPES.OCR_SETTINGS) ||
        (type === TAB_TYPES.MCP_MANAGER) ||
         (type === TAB_TYPES.SKILL_MANAGER) ||
+        (type === TAB_TYPES.WORKBUDDY_MANAGER) ||
         (type === TAB_TYPES.RECORDING) ||
         (type === TAB_TYPES.QQ_MAIL) ||
         (type === TAB_TYPES.QQ_EXMAIL) ||
@@ -728,6 +732,10 @@ function createTabPage(tab, articleSearchMatch = null) {
 
     case TAB_TYPES.SKILL_MANAGER:
       pageEl.innerHTML = '<iframe src="/skill-manager" class="tab-iframe skill-manager-frame" frameborder="0" title="Skill 管理"></iframe>';
+      break;
+
+    case TAB_TYPES.WORKBUDDY_MANAGER:
+      pageEl.innerHTML = '<iframe src="/workbuddy-manager" class="tab-iframe" frameborder="0" title="WorkBuddy 连接器"></iframe>';
       break;
 
     case TAB_TYPES.RECORDING:
@@ -4566,6 +4574,9 @@ function switchTab(tabId, { sidebarState = null } = {}) {
   }
 
   const switchingTab = tabState.tabs.find(tab => tab.id === tabId);
+  if (previousActiveTabId !== tabId && isAskWorkspaceTab(switchingTab)) {
+    void loadAskSearchProviders().catch(() => {});
+  }
   if (switchingTab?.type === TAB_TYPES.RESEARCH_PROJECTS) {
     activateResearchStateForTab(tabId);
   }
@@ -5034,6 +5045,7 @@ function getOpenPageTypeLabel(type) {
     [TAB_TYPES.OCR_SETTINGS]: 'OCR 配置与测试',
     [TAB_TYPES.MCP_MANAGER]: 'MCP 服务管理',
     [TAB_TYPES.SKILL_MANAGER]: 'Skill 管理',
+    [TAB_TYPES.WORKBUDDY_MANAGER]: 'WorkBuddy 连接器',
     [TAB_TYPES.RECORDING]: '会议录音',
     [TAB_TYPES.SCANNER_INBOX]: '打印机扫描盘',
     [TAB_TYPES.TEAM_EXPENSES]: '团队费用管理',
@@ -19924,6 +19936,7 @@ const SHORTCUT_TAB_ACTION_META = Object.freeze({
   [TAB_TYPES.OCR_SETTINGS]: { id: 'ocr_settings', label: 'OCR 配置与测试', category: '界面与管理' },
   [TAB_TYPES.MCP_MANAGER]: { id: 'mcp_manager', label: 'MCP 服务管理', category: '界面与管理' },
   [TAB_TYPES.SKILL_MANAGER]: { id: 'skill_manager', label: 'Skill 管理', category: '界面与管理' },
+  [TAB_TYPES.WORKBUDDY_MANAGER]: { id: 'workbuddy_manager', label: 'WorkBuddy 连接器', category: '界面与管理' },
   [TAB_TYPES.USER_MANUAL]: { id: 'user_manual', label: '使用说明书', category: '界面与管理' },
   [TAB_TYPES.PERSONAL_CENTER]: { id: 'personal_center', label: '个人中心', category: '界面与管理' },
 });
@@ -25039,6 +25052,31 @@ function openSkillManagerFromSettings() {
   openSkillManagerTab();
 }
 
+function openWorkbuddyFromSettings() {
+  closeSettingsModal();
+  settingsReturnTabType = TAB_TYPES.WORKBUDDY_MANAGER;
+  openTab(TAB_TYPES.WORKBUDDY_MANAGER, 'WorkBuddy 连接器');
+}
+
+function handleExtensionSettingsReturn(event) {
+  if (event.origin !== location.origin || event.data?.type !== 'apex:return-extension-settings' || event.data.version !== 1) return;
+  const tab = tabState.tabs.find(item => item.id === tabState.activeTabId
+    && SETTINGS_TAB_TYPES.has(item.type) && item.type !== TAB_TYPES.USER_MANUAL
+    && document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === event.source);
+  if (!tab) return;
+  settingsReturnTabType = tab.type;
+  closeTab(tab.id);
+}
+window.addEventListener('message', handleExtensionSettingsReturn);
+
+function openRequestedExtensionSettings() {
+  const url = new URL(location.href);
+  if (url.searchParams.get('settings') !== 'ai-extensions') return;
+  url.searchParams.delete('settings');
+  history.replaceState(null, '', url);
+  openSettingsModal('manage');
+}
+
 function openUserManualFromSettings() {
   closeSettingsModal();
   openTab(TAB_TYPES.USER_MANUAL, '使用说明书');
@@ -26205,10 +26243,12 @@ async function initApp() {
     } else if (e.origin === location.origin && e.data?.type === 'apex:open-case-workflows' && e.data.version === 1) {
       if (!getCaseManagerTabForMessageSource(e.source)) return;
       openCaseWorkflowsTab(e.data.caseId, e.data.caseTitle || '');
-    } else if (e.origin === location.origin && e.data?.type === 'apex:case-hub-knowledge' && e.data.version === 1) {
+    } else if (e.origin === location.origin && ['apex:case-hub-knowledge', 'apex:case-hub-research-history'].includes(e.data?.type) && e.data.version === 1) {
       const tab = tabState.tabs.find(item => item.type === TAB_TYPES.CASE_WORKFLOWS && document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === e.source);
       const caseId = Number(e.data.caseId);
-      if (tab && Number.isSafeInteger(caseId) && caseId > 0 && Number(tab.data?.caseId) === caseId) openCaseHubKnowledge(caseId, String(e.data.caseTitle || '当前案件'));
+      if (!tab || !Number.isSafeInteger(caseId) || caseId <= 0 || Number(tab.data?.caseId) !== caseId) return;
+      if (e.data.type === 'apex:case-hub-research-history') void openCaseResearchForCase(caseId, 'qa');
+      else openCaseHubKnowledge(caseId, String(e.data.caseTitle || '当前案件'), e.data.scope);
     } else if (e.origin === location.origin && e.data?.type === 'apex:workflow-open-article' && e.data.version === 1) {
       const tab = tabState.tabs.find(item => item.type === TAB_TYPES.CASE_WORKFLOWS && document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === e.source);
       const articleId = Number(e.data.articleId);
@@ -26449,6 +26489,7 @@ async function initApp() {
     else openCaseManagerTab();
   }
   appStartupComplete = true;
+  openRequestedExtensionSettings();
   window.dispatchEvent(new CustomEvent('apex:app-ready'));
   if (!restoredWorkspace && hasOfflineCases && (serverReachable === false || startupOffline) && tabState.activeTabId === 'main') {
     openCaseManagerTab();
@@ -27198,10 +27239,12 @@ function renderAskSearchMenu() {
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.searchProvider : null;
   if (!askSearchProviderState) { list.innerHTML = '<div class="ask-search-empty">正在读取搜索引擎…</div>'; return; }
   const enabled = askWebEnabled(), selected = askSearchProviderState.selected;
-  const providers = [{id:'builtin',name:'原有搜索',configured:true}, ...askSearchProviderState.providers];
+  const providers = [{id:'builtin',name:'原有搜索',configured:true}, ...askSearchProviderState.providers.filter(provider => provider.configured && provider.show_in_ai !== false)];
+  const yuanbaoConsole = document.querySelector('#ask-search-menu .ask-search-console');
+  if (yuanbaoConsole) yuanbaoConsole.hidden = !providers.some(provider => provider.id === 'yuanbao');
   list.innerHTML = providers.map(provider => {
     const active = enabled && selected === provider.id;
-    const description = provider.configured ? askSearchUsageText(provider.id) + (askSearchUsage.get(provider.id)?.kind === 'credits' ? '（基础搜索 1 次／积分）' : '') : '尚未配置，点击前往设置';
+    const description = askSearchUsageText(provider.id) + (askSearchUsage.get(provider.id)?.kind === 'credits' ? '（基础搜索 1 次／积分）' : '');
     return `<button type="button" class="ask-skill-menu-item${active ? ' selected' : ''}" role="menuitemradio" aria-checked="${active}" data-search-provider="${escapeHtml(provider.id)}" onclick="selectAskSearchProvider(this.dataset.searchProvider)"><span class="ask-skill-menu-check" aria-hidden="true">✓</span><span><strong>${escapeHtml(provider.name)}</strong><small>${escapeHtml(description)}</small></span></button>`;
   }).join('') + (enabled ? '<button type="button" class="ask-skill-menu-item ask-skill-menu-reset" role="menuitem" onclick="disableAskWebSearch()"><span class="ask-skill-menu-check" aria-hidden="true">×</span><span><strong>关闭联网搜索</strong><small>本次回答不检索互联网网页</small></span></button>' : '');
   if (focused) list.querySelector(`[data-search-provider="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
@@ -27227,7 +27270,7 @@ async function toggleAskSearchMenu(event) {
     renderAskSearchMenu(); positionAskPopupMenu(button, menu, {above:true, align:'left'});
     const focused = menu.querySelector('[aria-checked="true"]') || menu.querySelector('button');
     setTimeout(() => { if (!menu.hidden) focused?.focus({preventScroll:true}); }, 0);
-    for (const provider of state.providers) if (provider.configured) void loadAskSearchUsage(provider.id);
+    for (const provider of state.providers) if (provider.configured && provider.show_in_ai !== false) void loadAskSearchUsage(provider.id);
   } catch (_) {
     const list = document.getElementById('ask-search-menu-list');
     if (list) list.innerHTML = '<div class="ask-search-empty">无法读取配置，请到搜索引擎 API 管理中检查。</div>';
@@ -27237,7 +27280,7 @@ async function toggleAskSearchMenu(event) {
 async function selectAskSearchProvider(providerId) {
   if (askIsLoading) return showToast('当前回答仍在生成，请完成后再切换搜索引擎', 'warning');
   const item = askSearchProviderState?.providers?.find(provider => provider.id === providerId);
-  if (providerId !== 'builtin' && !item?.configured) return openAskSearchSettings();
+  if (providerId !== 'builtin' && (!item?.configured || item.show_in_ai === false)) return openAskSearchSettings();
   try {
     const response = await fetch('/api/search-providers/selection', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:providerId})});
     const data = await response.json();
@@ -27265,7 +27308,7 @@ function openAskSearchSettings() {
 const ASK_KB_SCOPE_TYPES = new Set(['article', 'tag', 'category', 'domain', 'author', 'section', 'results']);
 const ASK_KB_SCOPE_LABELS = {
   article: '指定文章', tag: '指定标签', category: '指定目录', domain: '指定领域',
-  author: '指定作者', results: '检索结果', section: '全库',
+  author: '指定作者', results: '检索结果', section: '全库', case_articles: '本案已绑定文章',
 };
 
 /** 把当前范围读成「哪些来源在用」的统一视图。 */
@@ -27314,7 +27357,7 @@ function syncAskSourceModeFromSources() {
 function askSourcesToContext(state) {
   const kinds = ['knowledge', 'fada', 'files', 'publicweb', 'web'].filter(kind => state.kinds.has(kind));
   if (!kinds.length) return null;
-  if (kinds.length === 1 && !['publicweb', 'web'].includes(kinds[0]) && !askContext?.caseHub) {
+  if (kinds.length === 1 && !['publicweb', 'web'].includes(kinds[0]) && !askContext?.caseHub && state.kb?.type !== 'case_articles') {
     if (kinds[0] === 'knowledge') return state.kb || null;
     if (kinds[0] === 'fada') return {type: 'fada', ids: state.fada?.ids ?? null, title: state.fada?.title || '全部答问'};
     return state.files || null;
@@ -27412,6 +27455,7 @@ function askCombinedKbScope(context) {
   if (ctx.type === 'domain') return {type: 'domain', domain: String(ctx.domain || '')};
   if (ctx.type === 'author') return {type: 'author', author: String(ctx.author || '')};
   if (ctx.type === 'results') return {type: 'results', ids: (ctx.ids || []).map(Number).filter(Boolean)};
+  if (ctx.type === 'case_articles') return {type: 'case_articles', caseId: Number(ctx.caseId || 0)};
   return {type: 'section'};
 }
 
@@ -28262,6 +28306,7 @@ function updateAskSkillUI() {
 
 function applyAskSkillMcpLinkage(notify) {
   if (['case_database', 'fada'].includes(askContext?.type)) return;
+  if (!notify && askContext?.kb?.type === 'case_articles') return;
   if (askSkillId !== ASK_SKILL_QUARK_DRIVE_ID) return;
   if (askSourceMode === 'mcp:quark_drive') return;
   setSelectedAskMcpSources(['quark_drive']);
@@ -31088,7 +31133,7 @@ function _updateAskContextBar() {
 
   if (askContext?.type === 'combined') {
     bar.style.display = 'flex';
-    if (prefixEl) prefixEl.textContent = '同时基于';
+    if (prefixEl) prefixEl.textContent = askContext.kinds?.length > 1 ? '同时基于' : '基于';
     if (titleEl) titleEl.textContent = askCombinedSummary(askContext);
     if (suffixEl) suffixEl.textContent = '回答';
   } else if (askContext?.type === 'fada') {
@@ -31155,13 +31200,23 @@ const CASE_HUB_QUESTIONS = [
   '基于互联网及用户勾选的专业法律数据库，检索支持原告观点的类案，并形成案例检索报告。',
   '将与本案争议相关的知识库文章及法答网精选问答原文导出为知识包。',
 ];
-function openCaseHubKnowledge(caseId, caseTitle) {
-  askContext = {type:'combined', kinds:['knowledge','files'], caseHub:true, mcpSources:[],
-    kb:null, fada:{ids:null,title:'全部答问'},
-    files:{type:'case_files',caseId,caseTitle,wholeCase:true,paths:['__CASE_ROOT__'],files:[]}};
+function openCaseHubKnowledge(caseId, caseTitle, scope) {
+  const returnTabId = tabState.activeTabId;
+  if (scope === 'case_articles') {
+    askLocalSourceMemory = null;
+    askContext = {type: 'combined', kinds: ['knowledge'], kb: {type: 'case_articles', caseId}};
+  } else {
+    askContext = {type:'combined', kinds:['knowledge','files'], caseHub:true, mcpSources:[],
+      kb:null, fada:{ids:null,title:'全部答问'},
+      files:{type:'case_files',caseId,caseTitle,wholeCase:true,paths:['__CASE_ROOT__'],files:[]}};
+  }
   askSourceMode = 'local_only';
   openAskPanel();
-  renderCaseHubQuestions();
+  const tab = currentAskWorkspaceTab();
+  if (tab && tab.id !== returnTabId && tab.data?.returnTabId !== returnTabId) {
+    tab.data = {...tab.data, returnTabId};
+    saveTabsState();
+  }
 }
 function renderCaseHubQuestions() {
   const box = document.getElementById('ask-case-hub-prompts');

@@ -10,7 +10,8 @@ from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 
-from backend import main, series_manager
+from backend import article_trash, knowledge_search, main, series_manager
+from backend.research_routes import case_linked_article_ids
 
 
 class ResearchRouteTests(unittest.TestCase):
@@ -75,6 +76,84 @@ class ResearchRouteTests(unittest.TestCase):
         document = self.request("GET", path + "?format=docx")
         with ZipFile(BytesIO(document.content)) as archive:
             self.assertIn("匿名答案", archive.read("word/document.xml").decode())
+
+    def test_case_article_recommendations_reuse_live_exact_case_links(self):
+        case = f"/api/case-research/cases/{self.case_id}"
+        endpoint = f"{case}/articles"
+        old_project = self.request("POST", "/api/research-projects", json={
+            "case_id": self.case_id, "name": "早期项目",
+        }).json()["project"]["id"]
+        linked = main.save_article("已关联资料", "匿名真实正文甲", "摘要甲", [], "url")
+        candidate = main.save_article("合同期限参考", "匿名真实正文乙", "摘要乙", [], "url")
+        unrelated = main.save_article("其他资料", "匿名真实正文丙", "摘要丙", [], "url")
+        trashed = main.save_article("已移除资料", "匿名真实正文丁", "摘要丁", [], "url")
+        self.request("POST", f"{endpoint}/{linked}")
+        current_project = self.request("POST", "/api/research-projects", json={
+            "case_id": self.case_id, "name": "当前项目", "notes": "已有项目笔记",
+        }).json()["project"]["id"]
+        with main.get_db() as conn:
+            other_case = conn.execute(
+                "INSERT INTO case_manager_cases (title,created_at,updated_at) VALUES ('其他案件','2026-01-01','2026-01-01')"
+            ).lastrowid
+            article_trash.move_articles(conn, [trashed])
+            self.assertEqual(case_linked_article_ids(conn, self.case_id), [linked])
+            self.assertNotEqual(old_project, current_project)
+        self.request("POST", f"/api/case-research/cases/{other_case}/articles/{candidate}")
+        brief = self.request("PUT", f"{case}/brief", json={"issues": "  合同履行期限争议  "}).json()["project"]
+        self.assertEqual((brief["id"], brief["issues"], brief["notes"]),
+                         (current_project, "合同履行期限争议", "已有项目笔记"))
+        semantic_hit = {"id": candidate, "text": "匿名真实正文乙", "label": "正文", "channels": ["semantic"]}
+        weak_hit = {"id": unrelated, "text": "其他争议", "label": "正文", "channels": ["keyword"]}
+        with patch.object(knowledge_search, "retrieve", return_value=([semantic_hit, weak_hit], {
+            "method": "bm25+dense_rrf", "indexed_documents": 2, "building": False,
+        })) as retrieve:
+            listing = self.request("GET", endpoint, params={"recommend": "false"}).json()
+            self.assertEqual(listing["recommendations"], [])
+            retrieve.assert_not_called()
+            suggestions = self.request("GET", endpoint).json()
+            _, query, kind, eligible = retrieve.call_args.args
+        self.assertIn("合同履行期限争议", query)
+        self.assertEqual((kind, eligible), ("article", {candidate, unrelated}))
+        self.assertEqual([item["id"] for item in suggestions["articles"]], [linked])
+        self.assertEqual([(item["id"], item["excerpt"]) for item in suggestions["recommendations"]],
+                         [(candidate, "匿名真实正文乙")])
+        self.assertEqual(self.client.post(f"{endpoint}/batch", json={
+            "article_ids": [candidate, trashed],
+        }).status_code, 404)
+        self.assertEqual([item["id"] for item in self.request("GET", endpoint, params={
+            "recommend": "false",
+        }).json()["articles"]], [linked])
+        batch = {"article_ids": [candidate, linked, candidate]}
+        for expected in ([candidate], []):
+            result = self.request("POST", f"{endpoint}/batch", json=batch).json()
+            self.assertEqual(result["linked_article_ids"], expected)
+            self.assertEqual({item["id"] for item in result["articles"]}, {candidate, linked})
+        document = self.request("GET", f"{endpoint}/export", params={"case_scope": "true"})
+        with ZipFile(BytesIO(document.content)) as archive:
+            xml = archive.read("word/document.xml").decode()
+            self.assertIn("合同期限参考", xml)
+            self.assertIn("已关联资料", xml)
+        self.assertEqual([item["id"] for item in self.request("DELETE", f"{endpoint}/{candidate}").json()["articles"]], [linked])
+        with main.get_db() as conn:
+            self.assertEqual(case_linked_article_ids(conn, other_case), [candidate])
+            conn.execute("UPDATE case_manager_cases SET source_status='deleted' WHERE id=?", (self.case_id,))
+            self.assertEqual(case_linked_article_ids(conn, self.case_id), [])
+        self.assertEqual(self.client.get(endpoint).status_code, 404)
+
+    def test_case_recommendations_find_matching_article_during_initial_index(self):
+        endpoint = f"/api/case-research/cases/{self.case_id}/articles"
+        with main.get_db() as conn:
+            conn.execute("UPDATE case_manager_cases SET case_type='工程结算纠纷' WHERE id=?", (self.case_id,))
+        article = main.save_article("工程结算纠纷要点", "新导入的建设工程资料", "", [], "url")
+        main.save_article("租赁参考", "不同案由的匿名资料", "", [], "url")
+        with patch.object(knowledge_search, "retrieve", return_value=([], {
+            "method": "keywords", "notice": "本地索引正在准备", "building": True,
+        })):
+            payload = self.request("GET", endpoint).json()
+        self.assertIsNone(payload["project"])
+        self.assertTrue(payload["search_info"]["building"])
+        self.assertEqual([(item["id"], item["channels"]) for item in payload["recommendations"]],
+                         [(article, ["keyword"])])
 
     def test_watch_import_can_attach_to_project_and_schedule_summary(self):
         project = self.request("POST", "/api/research-projects", json={"name": "匿名订阅研究"}).json()["project"]

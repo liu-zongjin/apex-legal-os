@@ -3,6 +3,7 @@ import asyncio
 import json
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import contextmanager
@@ -15,6 +16,7 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from docx import Document
 
+from backend.case_automation import bind_case_folder, ensure_case_automation_schema, save_case_folder_names
 from backend.case_workflows import register_case_workflow_routes, validate_classification, claims_from_draft
 
 
@@ -32,21 +34,21 @@ class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='stella-workflow-tests-')
         self.folder = Path(self.temp.name)
-        self.root = self.folder / 'case'
+        self.root = (self.folder / 'case').resolve()
         self.root.mkdir()
         db = self.folder / 'test.db'
         conn = sqlite3.connect(db)
         conn.execute('CREATE TABLE case_manager_cases(id INTEGER PRIMARY KEY,title TEXT,case_type TEXT,source_status TEXT)')
         conn.executemany('INSERT INTO case_manager_cases VALUES(?,?,?,?)', [(1,'匿名案件','民事','active'),(2,'另案','民事','active')])
-        conn.execute('CREATE TABLE case_manager_folder_bindings(case_id INTEGER PRIMARY KEY,real_path TEXT,inode INTEGER,device_id INTEGER)')
-        conn.execute('INSERT INTO case_manager_folder_bindings VALUES(1,?,?,?)',(str(self.root),self.root.stat().st_ino,self.root.stat().st_dev))
-        conn.execute('INSERT INTO case_manager_folder_bindings VALUES(2,?,?,?)',(str(self.root),self.root.stat().st_ino,self.root.stat().st_dev))
         conn.commit();conn.close()
         @contextmanager
         def get_db():
             conn = sqlite3.connect(db);conn.row_factory=sqlite3.Row
             try:yield conn
             finally:conn.close()
+        ensure_case_automation_schema(get_db)
+        for case_id in (1, 2):
+            bind_case_folder(get_db, case_id, str(self.root), self.root, self.root.stat())
         def parse(path, consent):
             return {'content':path.read_text()}
         async def ai(model, messages):
@@ -84,6 +86,45 @@ class WorkflowTests(unittest.TestCase):
         response=self.create({'kind':'fact_check','paths':['合同.txt'],'draft':'价款10000元。付款日为2026年1月1日。'})
         self.assertEqual(response.status_code,200,response.text)
         return self.done(response.json())
+
+    def test_existing_workflow_artifacts_are_readable_after_output_folder_rename(self):
+        job = self.fact()
+        endpoint = f'/api/case-workflows/cases/1/tasks/{job["id"]}'
+        original = self.client.get(endpoint + '/artifacts/0')
+        self.assertEqual(original.status_code, 200)
+
+        save_case_folder_names(self.service.get_db, {'ai_answer': '匿名成果目录'})
+
+        self.assertFalse((self.root / 'Stella办案成果').exists())
+        self.assertTrue((self.root / '匿名成果目录' / job['id'] / 'task.json').is_file())
+        response = self.client.get(endpoint + '/artifacts/0')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, original.content)
+
+    def test_running_workflow_finishes_before_its_output_folder_is_moved(self):
+        started, resume = threading.Event(), threading.Event()
+        call_ai = self.service.call_ai
+
+        async def paused_ai(*args):
+            started.set()
+            while not resume.is_set():
+                await asyncio.sleep(.01)
+            return await call_ai(*args)
+
+        self.service.call_ai = paused_ai
+        try:
+            created = self.create({'kind':'fact_check','paths':['合同.txt'],'draft':'价款10000元。'})
+            self.assertEqual(created.status_code, 200, created.text)
+            self.assertTrue(started.wait(5))
+            save_case_folder_names(self.service.get_db, {'ai_answer': '匿名成果目录'})
+            self.assertTrue((self.root / 'Stella办案成果').is_dir())
+        finally:
+            resume.set()
+
+        job = self.done(created.json())
+        self.assertEqual(job['status'], 'completed', job)
+        self.assertFalse((self.root / 'Stella办案成果').exists())
+        self.assertTrue((self.root / '匿名成果目录' / job['id'] / 'task.json').is_file())
 
     def plan(self):
         pdf(self.root/'证据A.pdf',3)

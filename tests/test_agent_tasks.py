@@ -14,25 +14,25 @@ from fastapi.testclient import TestClient
 
 from backend import agent_policy
 from backend.agent_tasks import add_schema, register_agent_task_routes
+from backend.case_automation import bind_case_folder, ensure_case_automation_schema
 from backend.case_workflows import register_case_workflow_routes
 
 
 class AgentTaskTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='stella-agent-tests-')
-        self.root = Path(self.temp.name) / 'case'
+        self.root = (Path(self.temp.name) / 'case').resolve()
         self.root.mkdir()
         self.path = Path(self.temp.name) / 'fixture.db'
         with self.db() as conn:
             conn.executescript('''CREATE TABLE case_manager_cases(id INTEGER PRIMARY KEY,title TEXT);
                 INSERT INTO case_manager_cases VALUES(1,'匿名合同纠纷'),(2,'另案');
                 CREATE TABLE research_projects(id INTEGER PRIMARY KEY,case_id INTEGER,name TEXT);
-                INSERT INTO research_projects VALUES(1,1,'匿名研究项目'),(2,2,'另案研究项目');
-                CREATE TABLE case_manager_folder_bindings(case_id INTEGER PRIMARY KEY,real_path TEXT,inode INTEGER,device_id INTEGER);''')
-            for case_id in (1, 2):
-                conn.execute('INSERT INTO case_manager_folder_bindings VALUES(?,?,?,?)',
-                             (case_id, str(self.root), self.root.stat().st_ino, self.root.stat().st_dev))
+                INSERT INTO research_projects VALUES(1,1,'匿名研究项目'),(2,2,'另案研究项目');''')
             add_schema(conn)
+        ensure_case_automation_schema(self.db)
+        for case_id in (1, 2):
+            bind_case_folder(self.db, case_id, str(self.root), self.root, self.root.stat())
         (self.root / 'contract.txt').write_text('2026年1月1日，甲方在合同中约定价款10000元。乙方否认已收到价款。', encoding='utf-8')
         self.calls = []
         self.block = False

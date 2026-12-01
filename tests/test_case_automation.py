@@ -25,7 +25,9 @@ from backend.case_automation import (
     fill_contract_docx,
     get_folder_binding,
     register_case_automation_routes,
+    resolve_moved_case_path,
     safe_subfolder_name,
+    save_case_folder_names,
     series_child_folder_name,
     store_case_file,
     validate_case_folder,
@@ -61,6 +63,22 @@ class CaseAutomationTests(unittest.TestCase):
 
     def tearDown(self):
         self.temporary.cleanup()
+
+    def test_legacy_path_change_table_is_upgraded_without_losing_records(self):
+        with self.get_db() as connection:
+            connection.execute("DROP TABLE case_manager_folder_path_changes")
+            connection.execute("CREATE TABLE case_manager_folder_path_changes (id INTEGER PRIMARY KEY, old_path TEXT NOT NULL, new_path TEXT NOT NULL)")
+            connection.execute("INSERT INTO case_manager_folder_path_changes VALUES (1, '/old', '/new')")
+            connection.commit()
+        ensure_case_automation_schema(self.get_db)
+        ensure_case_automation_schema(self.get_db)
+        with self.get_db() as connection:
+            row = connection.execute("SELECT * FROM case_manager_folder_path_changes").fetchone()
+            self.assertEqual((row['old_path'], row['new_path']), ('/old', '/new'))
+            self.assertIsNone(row['root_path'])
+            self.assertIsNone(row['completed_at'])
+            connection.execute("INSERT INTO case_manager_folder_path_changes (root_path, old_path, new_path, source_inode) VALUES ('/root', '/root/a', '/root/b', '123')")
+            self.assertEqual(connection.execute("SELECT count(*) FROM case_manager_folder_path_changes WHERE root_path='/root' AND completed_at IS NULL").fetchone()[0], 1)
 
     def test_large_filesystem_identifiers_round_trip_and_detect_replacement(self):
         real_stat = self.case_folder.stat()
@@ -107,6 +125,110 @@ class CaseAutomationTests(unittest.TestCase):
         self.assertEqual(Path(first["absolute_path"]).name, "裁定书.pdf")
         self.assertEqual(Path(second["absolute_path"]).name, "裁定书_2.pdf")
         self.assertEqual(Path(first["absolute_path"]).read_bytes(), b"%PDF-test")
+
+    def test_folder_names_rename_existing_material_and_apply_to_all_bindings(self):
+        with self.get_db() as connection:
+            connection.execute("INSERT INTO case_manager_cases VALUES (2,'另一个案件')")
+        second = self.root / "另一个案件"
+        second.mkdir()
+        bind_case_folder(self.get_db, 2, str(second), second.resolve(), second.stat())
+        original = store_case_file(self.get_db, 1, "mail_material", "材料.pdf", b"mail")
+        court = store_case_file(self.get_db, 2, "court_document", "送达.pdf", b"court")
+        old_path = Path(original["absolute_path"])
+        with self.get_db() as connection:
+            connection.execute("CREATE TABLE case_manager_court_online_attachments(staging_path TEXT)")
+            connection.execute("INSERT INTO case_manager_court_online_attachments VALUES (?)", (court["absolute_path"],))
+            connection.execute("CREATE TABLE case_archive_materials(case_id INTEGER,relative_path TEXT)")
+            connection.execute("INSERT INTO case_archive_materials VALUES (1,?)", (original["relative_path"],))
+
+        result = save_case_folder_names(self.get_db, {"mail_material": "邮件_%收件", "court_document": "送达材料",
+                                                       "contract": "本案授权"})
+        self.assertEqual(result["renamed_count"], 2)
+        self.assertEqual(result["pending_count"], 0)
+        self.assertFalse(old_path.exists())
+        expected = self.case_folder.resolve() / "邮件_%收件" / "材料.pdf"
+        self.assertEqual(expected.read_bytes(), b"mail")
+        self.assertFalse((self.case_folder / "本案授权").exists())
+        with self.get_db() as connection:
+            self.assertEqual(resolve_moved_case_path(connection, str(old_path)), str(expected))
+            old_path.parent.mkdir()
+            old_path.write_bytes(b"reused name")
+            self.assertEqual(resolve_moved_case_path(connection, str(old_path), "2000-01-01T00:00:00+08:00"),
+                             str(expected))
+            self.assertEqual(resolve_moved_case_path(connection, str(old_path), "2099-01-01T00:00:00+08:00"),
+                             str(old_path))
+            row = connection.execute("SELECT relative_path,absolute_path FROM case_manager_files WHERE id=?",
+                                     (original["id"],)).fetchone()
+            self.assertEqual(tuple(row), ("邮件_%收件/材料.pdf", str(expected)))
+            path = connection.execute("SELECT staging_path FROM case_manager_court_online_attachments").fetchone()[0]
+            self.assertEqual(Path(path).read_bytes(), b"court")
+            self.assertEqual(Path(path).parent.name, "送达材料")
+            self.assertEqual(connection.execute("SELECT relative_path FROM case_archive_materials").fetchone()[0],
+                             "邮件_%收件/材料.pdf")
+        authorization = store_case_file(self.get_db, 2, "authorization", "授权.docx", b"authorization")
+        self.assertEqual(Path(authorization["absolute_path"]).parent.name, "本案授权")
+
+    def test_folder_name_collision_preserves_sources_and_is_retried(self):
+        stored = store_case_file(self.get_db, 1, "mail_material", "资料.pdf", b"stella")
+        other = self.case_folder / "新材料"
+        other.mkdir()
+        (other / "资料.pdf").write_bytes(b"manual")
+        result = save_case_folder_names(self.get_db, {"mail_material": "新材料"})
+        self.assertEqual(result["pending_count"], 1)
+        self.assertEqual(Path(stored["absolute_path"]).read_bytes(), b"stella")
+        self.assertEqual((other / "资料.pdf").read_bytes(), b"manual")
+        other.rename(self.case_folder / "手工材料")
+        self.assertEqual(get_folder_binding(self.get_db, 1)["subdirs"]["mail_material"], "新材料")
+        self.assertEqual((other / "资料.pdf").read_bytes(), b"stella")
+        self.assertEqual((self.case_folder / "手工材料" / "资料.pdf").read_bytes(), b"manual")
+
+    def test_offline_folder_applies_most_recent_names_when_remounted(self):
+        volume = self.root / "测试卷"
+        case = volume / "测试案"
+        case.mkdir(parents=True)
+        bind_case_folder(self.get_db, 1, str(case), case.resolve(), case.stat())
+        store_case_file(self.get_db, 1, "download_material", "扫描.pdf", b"scan")
+        detached = self.root / "离线卷"
+        volume.rename(detached)
+        result = save_case_folder_names(self.get_db, {"download_material": "本案扫描"})
+        self.assertEqual(result["pending_count"], 1)
+        self.assertEqual(save_case_folder_names(self.get_db, {"download_material": "收件"})["pending_count"], 1)
+        detached.rename(volume)
+        self.assertEqual(get_folder_binding(self.get_db, 1)["subdirs"]["download_material"], "收件")
+        self.assertEqual((case / "收件" / "扫描.pdf").read_bytes(), b"scan")
+        self.assertFalse((case / "本案扫描").exists())
+
+    def test_invalid_or_duplicate_folder_names_are_rejected_before_rename(self):
+        original = store_case_file(self.get_db, 1, "mail_material", "材料.pdf", b"mail")
+        for names in ({"mail_material": "../其他"}, {"mail_material": "CON"},
+                      {"mail_material": "资料", "download_material": "资料"}):
+            with self.assertRaises(HTTPException) as error:
+                save_case_folder_names(self.get_db, names)
+            self.assertEqual(error.exception.status_code, 400)
+        self.assertEqual(Path(original["absolute_path"]).read_bytes(), b"mail")
+
+    def test_pending_rename_recovers_paths_after_interrupted_database_commit(self):
+        stored = store_case_file(self.get_db, 1, "mail_material", "材料.pdf", b"mail")
+        source = Path(stored["absolute_path"]).parent
+        target = source.parent / "新邮件目录"
+        with self.get_db() as connection:
+            names = get_folder_binding(self.get_db, 1)["subdirs"]
+            names["mail_material"] = target.name
+            connection.execute("INSERT INTO app_preferences VALUES ('case_folder_names',?, '')", (json.dumps(names),))
+            connection.execute(
+                "INSERT INTO case_manager_folder_path_changes "
+                "(root_path,old_path,new_path,source_inode,applied_names_json) VALUES (?,?,?,?,?)",
+                (str(source.parent), str(source), str(target), str(source.stat().st_ino), json.dumps(names)),
+            )
+        source.rename(target)
+        binding = get_folder_binding(self.get_db, 1)
+        self.assertEqual(binding["renamed_subdirs"], 1)
+        self.assertEqual(binding["subdirs"]["mail_material"], target.name)
+        self.assertEqual((target / "材料.pdf").read_bytes(), b"mail")
+        with self.get_db() as connection:
+            row = connection.execute("SELECT absolute_path FROM case_manager_files WHERE id=?", (stored["id"],)).fetchone()
+            self.assertEqual(row[0], str(target / "材料.pdf"))
+            self.assertIsNotNone(connection.execute("SELECT completed_at FROM case_manager_folder_path_changes").fetchone()[0])
 
     def test_legacy_judicial_delivery_folder_is_renamed_and_index_is_updated(self):
         legacy = self.case_folder / "#法院文书"

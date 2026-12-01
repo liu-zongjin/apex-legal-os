@@ -49,7 +49,30 @@
 .backup-original-name { display: block; color: var(--text-muted); overflow-wrap: anywhere; }
 #backup-files-status:empty { display: none; }
 
-/* WorkBuddy uses the extension list card and the shared security form. */
-.settings-modal #workbuddy-card[hidden],
-.settings-modal #settings-workbuddy-panel[hidden] { display: none; }
-.settings-modal #workbuddy-card[aria-expanded="true"] .settings-list-arrow { transform: rotate(90deg); }
+/* Extension settings are easier to scan in two columns. */
+.settings-modal #settings-section-manage.active { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.settings-modal #settings-section-manage .settings-list-item + .settings-list-item { margin-top:0; }
+.settings-modal #workbuddy-card[hidden] { display:none; }
+@media (max-width: 680px) { .settings-modal #settings-section-manage.active { grid-template-columns:1fr; } }
+
+.settings-case-folders { margin-top: var(--apex-space-3); }
+.settings-case-folder-field {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: var(--apex-space-2) var(--apex-space-4);
+  padding: var(--apex-space-3) 0;
+  border-bottom: 1px solid var(--border-light);
+}
+.settings-case-folder-field label { display: block; color: var(--text); font-size: 14px; font-weight: 650; }
+.settings-case-folder-field small,
+.settings-case-folder-status { color: var(--text-muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.settings-case-folder-field small { display: block; margin-top: var(--apex-space-1); }
+.settings-case-folder-field input { width: 100%; min-width: 0; }
+.settings-case-folder-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--apex-space-2); margin-top: var(--apex-space-4); }
+.settings-case-folder-actions button:disabled { opacity: .55; cursor: default; transform: none; }
+.settings-case-folder-status:not(:empty) { margin-top: var(--apex-space-2); }
+.settings-case-folders ul { padding-inline-start: var(--apex-space-5); }
+.settings-case-folder-retry { margin-top: var(--apex-space-2); }
+.settings-case-folder-retry[hidden] { display: none; }
+@media (max-width: 680px) { .settings-case-folder-field { grid-template-columns: 1fr; } }

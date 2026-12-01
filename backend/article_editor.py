@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from . import ai_config as ai_config_module
+from . import knowledge_search
 from .article_notes import _decode_note_selection_anchor
 from .legal_knowledge import is_knowledge_article, mark_article_claims_needs_review
 
@@ -370,6 +371,7 @@ def create_router(
             (summary, article_id)
         )
         conn.commit()
+        knowledge_search.after_article_commit(conn, [article_id])
         conn.close()
         return {"success": True, "summary": summary}
 
@@ -401,6 +403,7 @@ def create_router(
         try:
             conn.execute("UPDATE articles SET summary=? WHERE id=?", (summary, article_id))
             conn.commit()
+            knowledge_search.after_article_commit(conn, [article_id])
         finally:
             conn.close()
         return {"success": True, "summary": summary, "ai_summary": True}
@@ -415,6 +418,7 @@ def create_router(
             (title, article_id)
         )
         conn.commit()
+        knowledge_search.after_article_commit(conn, [article_id])
         conn.close()
         return {"success": True, "title": title}
 
@@ -532,6 +536,7 @@ def create_router(
             conn.execute("UPDATE articles SET content=? WHERE id=?", (content, article_id))
             rebuild_article_paragraphs(conn, article_id, content)
             conn.commit()
+            knowledge_search.after_article_commit(conn, [article_id])
         finally:
             conn.close()
         job_id = None
@@ -610,6 +615,8 @@ def create_router(
                         ON CONFLICT(preference_key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at""",
                          (f"article_editor_margins:{article_id}", json.dumps(margins), datetime.datetime.now().isoformat()))
             conn.commit()
+            if changed or title != (current["title"] or ""):
+                knowledge_search.after_article_commit(conn, [article_id])
         except Exception:
             conn.rollback()
             raise

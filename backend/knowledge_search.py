@@ -21,9 +21,11 @@ from .case_hybrid import terms
 from .legal_knowledge import article_processing_text
 
 VERSION = 'knowledge-v1-' + MODEL_SHA256[:12]
-# Loose candidate gate only: high BGE cosine does not establish relevance.
-# The separate cross-encoder below checks semantic-only candidates before display.
+MAX_PENDING_ARTICLE_IDS = 900
+# Global search uses a loose recall gate and the separate relevance model.
 MIN_DENSE_SIMILARITY = .50
+# Use a tighter gate for article suggestions when that model is unavailable.
+MIN_RECOMMENDATION_SIMILARITY = .68
 FIELDS = ('title', 'summary', 'content')
 KNOWLEDGE_FIELDS = ('issue_titles', 'statement', 'conditions_text', 'exceptions_text', 'source_titles')
 LABELS = {'title': '标题', 'summary': '摘要', 'content': '正文', 'issue_titles': '争点',
@@ -56,6 +58,26 @@ def document_fields(row, kind):
 
 def fingerprint(fields):
     return hashlib.sha256(json.dumps(fields, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def _fuse_hits(sparse, dense, limit):
+    sparse_order = list(sparse)[:limit]
+    dense_order = sorted(dense, key=lambda i: -dense[i]['cosine'])[:limit]
+    scores = {}
+    matches = {}
+    for channel, ids in (('keyword', sparse_order), ('semantic', dense_order)):
+        for rank, doc_id in enumerate(ids):
+            scores[doc_id] = scores.get(doc_id, 0) + 1 / (60 + rank + 1)
+            if doc_id not in matches or channel == 'semantic':
+                matches[doc_id] = sparse[doc_id] if channel == 'keyword' else dense[doc_id]
+    hits = []
+    for doc_id in sorted(scores, key=lambda i: (-scores[i], i))[:limit]:
+        row = matches[doc_id]
+        hits.append({'id': doc_id, 'score': scores[doc_id], 'digest': row['digest'],
+            'channels': [c for c, values in (('keyword', sparse), ('semantic', dense)) if doc_id in values],
+            'field': row['field'], 'label': LABELS[row['field']], 'text': row['text'],
+            'offset': row['start'], 'cosine': dense.get(doc_id, {}).get('cosine')})
+    return hits
 
 
 def passages(fields):
@@ -91,6 +113,8 @@ class CorpusIndex:
         self.thread = None
         self.last_run = 0.0
         self.dirty = True
+        self.full_refresh_pending = False
+        self.pending_articles = set()
         self.error = ''
         self.vector_error = ''
         self.processed = 0
@@ -120,33 +144,68 @@ class CorpusIndex:
 
     def schedule(self):
         with self.lock:
-            if self.stop.is_set() or (self.thread and self.thread.is_alive()):
+            if self.stop.is_set() or self.thread:
                 return
             if not self.dirty and time.monotonic() - self.last_run < 60:
                 return
-            self.dirty = False
-            self.last_run = time.monotonic()
-            self.thread = threading.Thread(target=self._run, name='stella-knowledge-index', daemon=True)
-            self.thread.start()
+            self.full_refresh_pending = True
+            self._start_worker()
 
-    def _run(self):
+    def articles_changed(self, article_ids):
+        with self.lock:
+            if self.stop.is_set():
+                return
+            self.pending_articles.update(article_ids)
+            if len(self.pending_articles) > MAX_PENDING_ARTICLE_IDS:
+                self.pending_articles.clear()
+                self.full_refresh_pending = True
+            if self.pending_articles or self.full_refresh_pending:
+                self._start_worker()
+
+    def _start_worker(self):
+        if self.thread:
+            return
+        self.thread = threading.Thread(target=self._run, name='stella-knowledge-index', daemon=True)
         try:
-            self.refresh()
-            self.error = ''
-        except Exception as exc:
+            self.thread.start()
+        except RuntimeError as exc:
+            self.thread = None
             self.error = type(exc).__name__
 
-    def refresh(self):
+    def _run(self):
+        while True:
+            with self.lock:
+                if self.stop.is_set() or not (self.full_refresh_pending or self.pending_articles):
+                    self.thread = None
+                    return
+                full_refresh = self.full_refresh_pending
+                self.full_refresh_pending = False
+                article_ids = sorted(self.pending_articles)
+                self.pending_articles.clear()
+                if full_refresh:
+                    self.dirty = False
+                    self.last_run = time.monotonic()
+            try:
+                self.refresh(None if full_refresh else article_ids)
+                self.error = ''
+            except Exception as exc:
+                self.error = type(exc).__name__
+                self.invalidate()
+
+    def refresh(self, article_ids=None):
         """Finite incremental sweep, no idle polling; callable synchronously by tests."""
         import numpy as np
         self.processed = 0
         self.vector_error = ''
         source = sqlite3.connect(self.db_path.as_uri() + '?mode=ro', uri=True, timeout=2)
         source.row_factory = sqlite3.Row
-        target = self.connect()
+        target = None
         try:
-            tables = {r[0] for r in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            target = self.connect()
             queries = []
+            tables = set()
+            if article_ids is None:
+                tables = {r[0] for r in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if {'knowledge_claims', 'knowledge_claim_issues', 'knowledge_issues', 'knowledge_claim_evidence'} <= tables:
                 queries.append(('claim', '''SELECT c.id,c.statement,c.conditions_text,c.exceptions_text,
                     GROUP_CONCAT(DISTINCT i.title) issue_titles,
@@ -157,12 +216,15 @@ class CorpusIndex:
                     LEFT JOIN knowledge_claim_evidence e ON e.claim_id=c.id
                     LEFT JOIN articles a ON a.id=e.article_id
                     WHERE c.review_status='approved' AND i.status='active'
-                    GROUP BY c.id'''))
+                    GROUP BY c.id''', []))
             # Make the compact knowledge cards available before long article bodies.
-            queries.append(('article', 'SELECT id,title,summary,content FROM articles'))
+            article_sql = 'SELECT id,title,summary,content FROM articles'
+            if article_ids is not None:
+                article_sql += ' WHERE id IN (' + ','.join('?' for _ in article_ids) + ')'
+            queries.append(('article', article_sql, article_ids or []))
             seen = set()
-            for kind, sql in queries:
-                for row in source.execute(sql):
+            for kind, sql, params in queries:
+                for row in source.execute(sql, params):
                     if self.stop.is_set():
                         return
                     doc_id = int(row['id']); seen.add((kind, doc_id))
@@ -195,12 +257,18 @@ class CorpusIndex:
                             target.execute('INSERT INTO chunk_fts(rowid,tokens) VALUES (?,?)', (cursor.lastrowid, ' '.join(terms(text))))
                         target.execute('INSERT OR REPLACE INTO documents VALUES (?,?,?,?)', (kind, doc_id, digest, int(ready)))
                     self.processed += 1
-            for row in target.execute('SELECT kind,id FROM documents').fetchall():
-                if (row['kind'], row['id']) not in seen:
+            if article_ids is None:
+                indexed = [(row['kind'], row['id']) for row in target.execute('SELECT kind,id FROM documents')]
+            else:
+                indexed = [('article', article_id) for article_id in article_ids]
+            for kind, doc_id in indexed:
+                if (kind, doc_id) not in seen:
                     with target:
-                        self._delete(target, row['kind'], row['id'])
+                        self._delete(target, kind, doc_id)
         finally:
-            source.close(); target.close()
+            source.close()
+            if target is not None:
+                target.close()
 
     @staticmethod
     def _delete(conn, kind, doc_id):
@@ -208,13 +276,16 @@ class CorpusIndex:
         conn.execute('DELETE FROM chunks WHERE kind=? AND doc_id=?', (kind, doc_id))
         conn.execute('DELETE FROM documents WHERE kind=? AND id=?', (kind, doc_id))
 
-    def search(self, query, kind, allowed_ids, fields=None, limit=100):
+    def search(self, query, kind, allowed_ids, fields=None, limit=100, *, allow_unreranked_dense=False):
         """Each channel searches the eligible corpus independently, then RRF fuses."""
         self.schedule()
-        status = {'method': 'keywords', 'building': bool(self.thread and self.thread.is_alive()),
+        status = {'method': 'keywords', 'building': bool(self.thread),
                   'indexed_documents': 0, 'vector_documents': 0, 'notice': ''}
+        if self.error:
+            status['index_error'] = self.error
         if not allowed_ids or not self.path.exists():
-            status['notice'] = '本地索引正在准备，当前使用关键词搜索'
+            status['notice'] = ('本地索引暂不可用，当前使用关键词搜索' if self.error else
+                                '本地索引正在准备，当前使用关键词搜索')
             return [], status
         conn = None
         try:
@@ -265,22 +336,7 @@ class CorpusIndex:
                         dense = dict(heapq.nlargest(limit * 2, dense.items(), key=lambda pair: pair[1]['cosine']))
             except Exception as exc:
                 vector_failure = type(exc).__name__
-            sparse_order = list(sparse)[:limit]
-            dense_order = sorted(dense, key=lambda i: -dense[i]['cosine'])[:limit]
-            scores = {}; matches = {}
-            for channel, ids in (('keyword', sparse_order), ('semantic', dense_order)):
-                for rank, doc_id in enumerate(ids):
-                    scores[doc_id] = scores.get(doc_id, 0) + 1 / (60 + rank + 1)
-                    match = sparse.get(doc_id) if channel == 'keyword' else dense[doc_id]
-                    if doc_id not in matches or channel == 'semantic':
-                        matches[doc_id] = match
-            hits = []
-            for doc_id in sorted(scores, key=lambda i: (-scores[i], i))[:limit]:
-                row = matches[doc_id]
-                hits.append({'id': doc_id, 'score': scores[doc_id], 'digest': row['digest'],
-                    'channels': [c for c, values in (('keyword', sparse), ('semantic', dense)) if doc_id in values],
-                    'field': row['field'], 'label': LABELS[row['field']], 'text': row['text'],
-                    'offset': row['start'], 'cosine': dense.get(doc_id, {}).get('cosine')})
+            hits = _fuse_hits(sparse, dense, limit)
             if self.reranker and hits:
                 try:
                     reviewed = hits[:48]
@@ -308,16 +364,27 @@ class CorpusIndex:
                     hits = kept + tail
                     status['relevance_review'] = 'local_cross_encoder'
                 except Exception as exc:
-                    # Preserve text retrieval; don't promote unreviewed vector-only hits.
-                    hits = [h for h in hits if 'keyword' in h['channels']]
                     status['relevance_error'] = type(exc).__name__
                     status['notice'] = '本地相关性复核暂不可用，当前仅展示文字匹配结果'
+                    if allow_unreranked_dense:
+                        # Case recommendations are suggestions. Keep only stronger local
+                        # vector matches when the optional cross-encoder is unavailable.
+                        strong = {doc_id: row for doc_id, row in dense.items()
+                                  if row['cosine'] >= MIN_RECOMMENDATION_SIMILARITY}
+                        hits = _fuse_hits(sparse, strong, limit)
+                        if any('semantic' in hit['channels'] for hit in hits):
+                            status['relevance_review'] = 'vector_score_threshold'
+                            status['notice'] = '本地相关性复核暂不可用，推荐结合关键词与高相似度向量'
+                    else:
+                        hits = [h for h in hits if 'keyword' in h['channels']]
             status['method'] = 'bm25+dense_rrf' if status['vector_documents'] and not vector_failure else 'bm25'
-            if status.get('relevance_error'):
+            if status.get('relevance_error') and not status.get('relevance_review'):
                 status['method'] = 'bm25'
-            elif vector_failure or self.vector_error:
+            elif not status['notice'] and (vector_failure or self.vector_error):
                 status['notice'] = '本地语义模型暂不可用，当前使用关键词搜索'
-            elif status['indexed_documents'] < len(allowed_ids) or status['building']:
+            elif not status['notice'] and self.error:
+                status['notice'] = '本地索引暂未更新，当前使用可用的索引结果'
+            elif not status['notice'] and (status['indexed_documents'] < len(allowed_ids) or status['building']):
                 status['notice'] = '本地索引正在更新，部分内容暂仅参与关键词搜索'
             status['vector_error'] = vector_failure or self.vector_error
             return hits, status
@@ -331,8 +398,10 @@ class CorpusIndex:
 
     def close(self):
         self.stop.set()
-        if self.thread:
-            self.thread.join(timeout=2)
+        with self.lock:
+            thread = self.thread
+        if thread:
+            thread.join(timeout=2)
 
 
 def index_for(conn, create=True):
@@ -357,12 +426,21 @@ def invalidate(conn):
         index.invalidate()
 
 
-def retrieve(conn, query, kind, eligible, scope='all'):
+def after_article_commit(conn, article_ids):
+    """Queue committed article changes on the runtime's existing local worker."""
+    if not article_ids or os.environ.get('STELLA_SEARCH_INDEX_DISABLED') == '1':
+        return
+    index = index_for(conn, create=False)
+    if index:
+        index.articles_changed(article_ids)
+
+
+def retrieve(conn, query, kind, eligible, scope='all', *, limit=100, allow_unreranked_dense=False):
     index = index_for(conn)
     if not index:
         return [], {'method': 'keywords', 'notice': '当前存储不支持持久语义索引'}
     fields = [scope] if kind == 'article' and scope in FIELDS else None
-    hits, status = index.search(query, kind, eligible, fields)
+    hits, status = index.search(query, kind, eligible, fields, limit, allow_unreranked_dense=allow_unreranked_dense)
     if not hits:
         return hits, status
     if kind == 'article':

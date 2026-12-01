@@ -31,7 +31,7 @@ from bs4 import BeautifulSoup
 from fastapi import File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 
-from .case_automation import get_folder_binding
+from .case_automation import CASE_FOLDER_NAMES, case_folder_lock, get_case_folder_names, get_folder_binding
 from .ask_cancel import register_current_task
 from .ask_context import DEFER_COMPLETION as _ASK_DEFER_COMPLETION
 from . import ask_intent
@@ -80,7 +80,8 @@ async def _run_in_thread(function: Callable[..., Any], *args: Any, **kwargs: Any
     return await loop.run_in_executor(None, functools.partial(function, *args, **kwargs))
 
 
-def _expand_ai_paths(root: Path, values: list[Any], *, limit: int = MAX_AI_FILES) -> list[str]:
+def _expand_ai_paths(root: Path, values: list[Any], *, limit: int = MAX_AI_FILES,
+                     output_name: str = CASE_FOLDER_NAMES['ai_answer'][0]) -> list[str]:
     """Expand selected files/folders without following links or leaving the binding root."""
     whole_case = values == ["__CASE_ROOT__"]
     if whole_case:
@@ -112,7 +113,7 @@ def _expand_ai_paths(root: Path, values: list[Any], *, limit: int = MAX_AI_FILES
                 directory_names[:] = [
                     name for name in directory_names
                     if not name.startswith(".") and name not in TEMPORARY_NAMES
-                    and not (whole_case and current == root and name == 'Stella办案成果')
+                    and not (whole_case and current == root and name == output_name)
                     and not (current / name).is_symlink()
                 ]
                 for name in sorted(file_names, key=str.casefold):
@@ -1301,7 +1302,7 @@ async def collect_ai_file_rows(get_db, parse_file, *, case_id=None, paths=None, 
     warnings: list[str] = []
     if case_id:
         root = _bound_root(get_db, int(case_id))
-        normalized = _expand_ai_paths(root, list(paths or []))
+        normalized = _expand_ai_paths(root, list(paths or []), output_name=get_case_folder_names(get_db, root)['ai_answer'])
         if not normalized:
             raise HTTPException(status_code=400, detail="所选项目中没有支持 AI增强的文件")
         semaphore = asyncio.Semaphore(3)
@@ -1739,17 +1740,19 @@ def register_case_file_routes(
 
     @app.get("/api/case-manager/cases/{case_id}/local-files/list")
     def list_local_files(case_id: int, path: str = "", show_hidden: bool = False):
-        root = _bound_root(get_db, case_id)
-        _prune_missing_indexes(get_db, case_id, root)
-        directory = _resolve_inside(root, path, allow_root=True)
-        if not directory.is_dir():
-            raise HTTPException(status_code=400, detail="所选路径不是文件夹")
-        return {
-            "case_id": case_id,
-            "path": _relative(root, directory),
-            "folder_finder_tags": _finder_tags_for_path(directory),
-            "items": _directory_items(root, directory, show_hidden),
-        }
+        with case_folder_lock:
+            root = _bound_root(get_db, case_id)
+            _prune_missing_indexes(get_db, case_id, root)
+            directory = _resolve_inside(root, path, allow_root=True)
+            if not directory.is_dir():
+                raise HTTPException(status_code=400, detail="所选路径不是文件夹")
+            return {
+                "case_id": case_id,
+                "path": _relative(root, directory),
+                "work_output_name": get_case_folder_names(get_db, root)['ai_answer'],
+                "folder_finder_tags": _finder_tags_for_path(directory),
+                "items": _directory_items(root, directory, show_hidden),
+            }
 
     @app.post("/api/case-manager/cases/{case_id}/local-files/finder-tags")
     async def set_local_file_finder_tags(case_id: int, request: Request):
@@ -2368,7 +2371,7 @@ end run"""
         paths = body.get("paths") if isinstance(body.get("paths"), list) else []
         if not paths:
             raise HTTPException(status_code=400, detail="请至少选择一个文件或文件夹")
-        expanded = _expand_ai_paths(root, paths)
+        expanded = _expand_ai_paths(root, paths, output_name=get_case_folder_names(get_db, root)['ai_answer'])
         if not expanded:
             raise HTTPException(status_code=400, detail="所选项目中没有支持 AI增强的文件")
         semaphore = asyncio.Semaphore(3)
@@ -2414,7 +2417,7 @@ end run"""
         if not isinstance(paths, list) or not paths:
             raise HTTPException(status_code=400, detail="请至少选择一个文件或文件夹")
         root = _bound_root(get_db, case_id)
-        normalized = _expand_ai_paths(root, paths)
+        normalized = _expand_ai_paths(root, paths, output_name=get_case_folder_names(get_db, root)['ai_answer'])
         if not normalized:
             raise HTTPException(status_code=400, detail="所选项目中没有支持 AI增强的文件")
         allow_cloud_ocr = bool(str(form.get("allow_cloud_ocr") or "").lower() in {"1", "true", "yes"})

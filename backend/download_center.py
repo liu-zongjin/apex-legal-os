@@ -166,7 +166,7 @@ def update_judicial_tracker(identity, progress):
 
 
 def register_download_center_routes(app, get_db):
-    from .case_automation import get_folder_binding, store_case_file
+    from .case_automation import case_folder_lock, get_folder_binding, resolve_moved_case_path, store_case_file
     from . import qq_mail_mcp
     store = get_store()
     mail_case_write_lock = threading.Lock()
@@ -185,7 +185,26 @@ def register_download_center_routes(app, get_db):
                 raise HTTPException(409, '案件绑定的本地文件夹不可用，请先检查绑定')
         return {'case_id': case_id, 'case_title': row[0]}
 
-    def history():
+    def current_case_paths(records):
+        linked = [record for record in records if record.get('case_saved') and record.get('path')]
+        if not linked:
+            return records
+        with get_db() as conn:
+            has_case_files = conn.execute("SELECT 1 FROM sqlite_master WHERE name='case_manager_files'").fetchone()
+            for record in linked:
+                old = record['path']
+                case_file_id = record.get('case_file_id')
+                row = conn.execute('SELECT absolute_path FROM case_manager_files WHERE id=? AND case_id=?',
+                                   (case_file_id, record.get('case_id'))).fetchone() if case_file_id and has_case_files else None
+                path = row[0] if row else resolve_moved_case_path(conn, old, record.get('created_at'))
+                if path != old:
+                    record['path'] = path
+                    if record.get('destination') == old:
+                        record['destination'] = path
+        return records
+
+    def history(managed=None):
+        managed_paths = {record.get('path') for record in (managed if managed is not None else current_case_paths(store.all()))}
         records = []
         with get_db() as conn:
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -204,9 +223,9 @@ def register_download_center_routes(app, get_db):
                         'category': 'judicial', 'purpose':'case', 'source':'司法短信', 'status':'completed' if r['status'] in ('archived','waiting_confirmation','downloaded','verified') else r['status'],
                         'case_id':r.get('case_id') or r.get('matched_case_id') or 0, 'case_title':r.get('case_title') or '',
                         'path':path, 'destination':'案件文件夹' if r['status']=='archived' else '应用暂存区（待确认）',
-                        'case_saved':r['status']=='archived', 'created_at':r['created_at'], 'error':r.get('last_error') or '', 'file_url':f"/api/download-center/records/judicial-{r['id']}/file"})
+                        'case_saved':r['status']=='archived', 'case_file_id':r.get('file_id'),
+                        'created_at':r['created_at'], 'error':r.get('last_error') or '', 'file_url':f"/api/download-center/records/judicial-{r['id']}/file"})
             if {'case_manager_files','case_manager_cases'} <= tables:
-                managed_paths={record.get('path') for record in store.all()}
                 sources={'suohan_generator':'文书生成 · 所函','power_attorney_generator':'文书生成 · 授权委托书',
                     'rep_identity_cert_generator':'文书生成 · 法定代表人身份证明','business_approval_generator':'文书生成 · 业务审批表',
                     'document_bundle_generator':'文书生成 · 文书合集','qq_mail':'QQ邮箱','netease_exmail':'网易企业邮箱','qq_exmail':'腾讯企业邮箱'}
@@ -217,11 +236,10 @@ def register_download_center_routes(app, get_db):
                     if item['absolute_path'] in managed_paths: continue
                     records.append({'id':'casefile-'+str(item['id']),'name':Path(item['absolute_path']).name,'source':sources[item['source_type']],
                         'category':'mail' if item['source_type'] in ('qq_mail','netease_exmail','qq_exmail') else 'document',
-                        'purpose':'case','status':'completed','case_id':item['case_id'],'case_title':item['case_title'], 'case_saved':True,
+                        'purpose':'case','status':'completed','case_id':item['case_id'],'case_title':item['case_title'], 'case_saved':True, 'case_file_id':item['id'],
                         'path':item['absolute_path'],'destination':item['absolute_path'],'created_at':item['created_at'],
                         'received_bytes':item['size_bytes'],'total_bytes':item['size_bytes']})
             if {'case_archive_exports','case_manager_folder_bindings','case_manager_cases'} <= tables:
-                managed_paths={r.get('path') for r in store.all()}
                 rows=conn.execute("""SELECT e.*,c.title AS case_title,b.real_path FROM case_archive_exports e
                     JOIN case_manager_cases c ON c.id=e.case_id
                     JOIN case_manager_folder_bindings b ON b.case_id=e.case_id
@@ -257,12 +275,9 @@ def register_download_center_routes(app, get_db):
             item = next((r for r in history() if r['id']==identity), None)
             if not item: raise HTTPException(404, '历史文件记录不存在')
             return item
-        return store.get(identity)
+        return current_case_paths([store.get(identity)])[0]
 
     def trusted_file(item):
-        path = Path(item.get('path') or '')
-        if not path.is_file():
-            raise HTTPException(404, '文件已不在原保存位置。'+retry_hint(item))
         from .judicial_messages import JUDICIAL_STAGING_DIR
         allowed = [JUDICIAL_STAGING_DIR, store.root, qq_mail_mcp._BASE_DIR / 'uploads' / '邮箱附件', *[c['attachment_root'] for c in qq_mail_mcp.MAILBOX_CONFIGS.values()],
                    Path(__file__).resolve().parent / 'judicial_downloads', Path.home() / 'Downloads']
@@ -276,6 +291,11 @@ def register_download_center_routes(app, get_db):
         if item.get('case_id'):
             binding = get_folder_binding(get_db, int(item['case_id']), required=False)
             if binding.get('available'): allowed.append(Path(binding['real_path']))
+        path = Path(item.get('path') or '')
+        if not path.is_file():
+            path = Path(current_case_paths([item])[0].get('path') or '')
+        if not path.is_file():
+            raise HTTPException(404, '文件已不在原保存位置。'+retry_hint(item))
         path = path.resolve()
         if not any(path == Path(root).resolve() or Path(root).resolve() in path.parents for root in allowed):
             raise HTTPException(403, '文件已离开授权保存目录')
@@ -295,9 +315,10 @@ def register_download_center_routes(app, get_db):
                 return result
             result.update(file_state='present', size_bytes=stat.st_size)
             try:
-                trusted_file(item)
+                path = trusted_file(item)
                 from .storage_exports import file_revision
-                result.update(file_available=True, file_revision=file_revision(path))
+                result.update(file_available=True, file_revision=file_revision(path), path=str(path),
+                              destination=item.get('destination'))
             except HTTPException:
                 result['file_state'] = 'unavailable'
         except FileNotFoundError:
@@ -340,7 +361,8 @@ def register_download_center_routes(app, get_db):
         if date_to and len(date_to)==10: end += 86400 - .000001
         if start and end and start>end: raise HTTPException(400,'开始时间不能晚于结束时间')
         if max_bytes>=0 and min_bytes>max_bytes: raise HTTPException(400,'最小大小不能超过最大大小')
-        rows = store.all() + history()
+        managed = await in_thread(lambda: current_case_paths(store.all()))
+        rows = managed + history(managed)
         summary = {'total':len(rows), 'active':sum(r.get('status') in ACTIVE for r in rows),
                    'failed':sum(r.get('status') in ('failed','partial','interrupted') for r in rows),
                    'unassigned':sum(r.get('purpose')=='case' and not r.get('case_id') for r in rows)}
@@ -359,7 +381,8 @@ def register_download_center_routes(app, get_db):
         return {'items':rows[(page-1)*size:page*size], 'total':len(rows), 'page':page, 'summary':summary, 'categories':CATEGORIES}
 
     def missing_candidates():
-        return [r for r in store.all()+history() if r.get('status') not in ACTIVE and file_state(r)['file_state']=='missing']
+        managed = current_case_paths(store.all())
+        return [r for r in managed+history(managed) if r.get('status') not in ACTIVE and file_state(r)['file_state']=='missing']
 
     @app.post('/api/download-center/analyze')
     async def analyze():
@@ -373,7 +396,7 @@ def register_download_center_routes(app, get_db):
         if body.get('confirmed') is not True or not isinstance(identities,list) or len(identities)>2000 or any(not isinstance(identity,str) for identity in identities):
             raise HTTPException(400,'请确认要移除的失效记录')
         removed = 0
-        with store.lock:
+        with case_folder_lock, store.lock:
             eligible={r['id'] for r in missing_candidates()}
             for identity in set(identities)&eligible:
                 if identity in store.records: store.records.pop(identity)
@@ -489,6 +512,7 @@ def register_download_center_routes(app, get_db):
         finally:
             if Path(temp).exists(): Path(temp).unlink()
         return store.update(identity, name=filename(file.filename or item['name']), path=str(target),
+                            case_file_id=None,
                             status='saving' if await_native else 'completed',
                             phase='正在打开系统保存窗口' if await_native else '文件已就绪',
                             received_bytes=0 if await_native else size,total_bytes=size,completed_files=0 if await_native else 1,
@@ -587,7 +611,7 @@ def register_download_center_routes(app, get_db):
     @app.post('/api/download-center/records/{identity}/native-saved')
     async def native_saved(identity: str, request: Request):
         body=await request.json()
-        item=store.get(identity)
+        item=resolve(identity)
         original=trusted_file(item)
         candidate=Path(str(body.get('path') or '')).resolve()
         def verify():
@@ -615,7 +639,7 @@ def register_download_center_routes(app, get_db):
                 context={**case_info(closest[0]),'case_saved':True}
                 if item.get('case_id') and item['case_id']!=context['case_id']:
                     context.update(source_case_id=item['case_id'],source_case_title=item.get('case_title') or '')
-        return store.update(identity,path=str(candidate),user_saved_directory=str(candidate.parent),name=candidate.name,
+        return store.update(identity,path=str(candidate),case_file_id=None,user_saved_directory=str(candidate.parent),name=candidate.name,
             destination=str(candidate),status='completed',phase='已保存到所选位置',received_bytes=candidate.stat().st_size,completed_files=1,**context)
 
 
@@ -626,11 +650,11 @@ def register_download_center_routes(app, get_db):
         if not row: raise HTTPException(404,'案件文件不存在')
         row = dict(row)
         info = case_info(row['case_id'])
-        item = {'path':row['absolute_path'],**info}
+        item = {'path':row['absolute_path'],'case_file_id':file_id,'case_saved':True,**info}
         path = trusted_file(item)
         body=await request.json()
         values=dict(name=path.name,source='文书生成',category='document',purpose='case',status='completed',phase='已保存到案件文件夹',
-            **info,path=str(path),destination=str(path),case_saved=True,received_bytes=path.stat().st_size,total_bytes=path.stat().st_size,completed_files=1)
+            **info,path=str(path),destination=str(path),case_file_id=file_id,case_saved=True,received_bytes=path.stat().st_size,total_bytes=path.stat().st_size,completed_files=1)
         if body.get('identity'): return store.update(str(body['identity']),**values)
         return store.create(**values)
 
@@ -665,7 +689,7 @@ def register_download_center_routes(app, get_db):
                         failed+=1;continue
                     info = case_info(file.get('linked_case_id'))
                     store.create(name=file['filename'],source='一张网',category='court',purpose='case',status='completed',
-                        **info,path=file['path'],destination=file['path'],case_saved=bool(file.get('saved_to_case')),parent_id=item['id'],received_bytes=file['size_bytes'],total_bytes=file['size_bytes'],completed_files=1)
+                        **info,path=file['path'],destination=file['path'],case_file_id=file.get('case_file_id'),case_saved=bool(file.get('saved_to_case')),parent_id=item['id'],received_bytes=file['size_bytes'],total_bytes=file['size_bytes'],completed_files=1)
                     success+=1
                 store.update(item['id'],status='partial' if failed and success else 'completed' if success else 'failed',
                     completed_files=success,failed_files=failed,total_files=len(results),phase='法院材料获取完成',case_saved=bool(results) and all(f.get('saved_to_case') for f in results),
@@ -707,18 +731,20 @@ def register_download_center_routes(app, get_db):
                     path, name = saved['path'], saved['filename']
                     child_info = info
                     case_write_failed=False
+                    case_file_id=None
                     if purpose=='case':
                         try:
                             stored = save_mail_case_file(info['case_id'], 'mail_material', name, downloaded_at, path,
                                                          source_type=account, metadata={'mail_uid':uid,'download_id':item['id']})
                             path = stored['absolute_path']
+                            case_file_id = stored['id']
                             name = Path(path).name
                         except Exception as exc:
                             failures.append(str(exc.detail if isinstance(exc,HTTPException) else exc))
                             case_write_failed=True
                     store.create(name=name,created_at=downloaded_at,source=account_name,category='invoice' if purpose=='invoice' else 'mail',purpose=purpose,
                         **child_info,path=path,status='partial' if case_write_failed else 'completed',received_bytes=saved['size'],total_bytes=saved['size'],completed_files=1,
-                        parent_id=item['id'], destination=path,case_saved=purpose=='case' and not case_write_failed, error=failures[-1] if case_write_failed else '')
+                        parent_id=item['id'], destination=path,case_file_id=case_file_id,case_saved=purpose=='case' and not case_write_failed, error=failures[-1] if case_write_failed else '')
                     saved_count += 1
                 skipped = result.get('skipped') or []
                 failed_count = len(failures)+len(skipped)

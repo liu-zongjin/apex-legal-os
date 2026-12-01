@@ -17,6 +17,8 @@ from openpyxl.cell.cell import MergedCell
 from openpyxl.styles import Border, Side
 from openpyxl.utils import get_column_letter, range_boundaries
 
+from . import knowledge_search
+
 MAX_CELLS = 200_000
 MAX_BYTES = 20 * 1024 * 1024
 
@@ -323,7 +325,8 @@ def register_article_spreadsheet_routes(app, get_db, upload_dir, frontend_dir, r
                     created = target
                 finally:
                     temporary.unlink(missing_ok=True)
-            if content != (article.get('content') or ''):
+            content_changed = content != (article.get('content') or '')
+            if content_changed:
                 invalidate(conn, article_id, '原电子表格已修改，需重新核验')
                 conn.execute('UPDATE articles SET content=?,summary=? WHERE id=?', (content, '', article_id))
                 rebuild(conn, article_id, content)
@@ -331,6 +334,8 @@ def register_article_spreadsheet_routes(app, get_db, upload_dir, frontend_dir, r
                 ON CONFLICT(preference_key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at''',
                          (key, json.dumps({'revision': digest}), datetime.datetime.now().isoformat()))
             conn.commit()
+            if content_changed:
+                knowledge_search.after_article_commit(conn, [article_id])
             return {'success': True, 'revision': digest + ':' + sha256(content.encode()).hexdigest(), 'content': content}
         except Exception:
             conn.rollback()

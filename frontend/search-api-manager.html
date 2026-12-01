@@ -39,6 +39,11 @@
     .provider-name p { margin:3px 0 0; color:var(--muted); font-size:12px; }
     .provider-state { color:var(--muted); font-size:12px; white-space:nowrap; }
     .provider-state.active { color:var(--success); font-weight:650; }
+    .visibility { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:0 22px 16px; font-size:13px; }
+    .visibility small { display:block; color:var(--muted); font-size:12px; }
+    .visibility-toggle { flex:none; min-width:76px; min-height:34px; padding:0 12px; border:1px solid var(--line); border-radius:9px; background:var(--surface); color:var(--text); font-weight:650; }
+    .visibility-toggle[aria-checked="true"] { border-color:var(--search-accent); color:var(--search-accent); }
+    .visibility-toggle:disabled { opacity:.55; cursor:default; }
     details { border-top:1px solid var(--line); }
     summary { list-style:none; padding:14px 22px; color:var(--search-accent); cursor:pointer; font-size:13px; font-weight:650; }
     summary::-webkit-details-marker { display:none; }
@@ -62,6 +67,8 @@
     @media(max-width:640px) { .page { width:calc(100% - 32px); padding-top:32px; } .overview { align-items:flex-start; flex-direction:column; } .provider-head { flex-wrap:wrap; } .provider-state { width:100%; padding-left:60px; } }
     @media(prefers-reduced-motion:reduce) { * { scroll-behavior:auto!important; transition:none!important; } }
   </style>
+  <link rel="stylesheet" href="/static/settings-return.css?v=2">
+  <script defer src="/static/settings-return.js?v=2"></script>
 </head>
 <body>
 <main class="page">
@@ -119,6 +126,7 @@
       const active=state.selected===provider.id;
       const status=active ? '当前使用' : provider.configured ? '已配置' : '尚未配置';
       return `<article class="provider" data-id="${escape(provider.id)}"><div class="provider-head"><div class="mark" aria-hidden="true">${guide.mark}</div><div class="provider-name"><h3>${escape(provider.name)}</h3><p>${escape(provider.caption)}</p></div><span class="provider-state ${active?'active':''}">${status}</span></div>
+      <div class="visibility"><div>在 AI 增强的联网搜索菜单中显示<small>${provider.configured ? '隐藏后仍可在此管理配置；若正在使用，将切回原有搜索。' : '配置密钥后可选择显示或隐藏。'}</small></div><button class="visibility-toggle" type="button" role="switch" aria-label="在 AI 增强中显示${escape(provider.name)}" aria-checked="${provider.configured && provider.show_in_ai !== false}" data-visibility="${escape(provider.id)}" ${!provider.configured?'disabled':''}>${provider.configured && provider.show_in_ai !== false?'显示':'隐藏'}</button></div>
       <details data-id="${escape(provider.id)}" ${open.has(provider.id)?'open':''}><summary>配置与使用指引</summary><div class="details"><div class="guide"><h4>第一次使用，按以下步骤操作</h4><ol>${guide.steps.map(step=>`<li>${step}</li>`).join('')}</ol><p>${guide.note}</p><p>${guide.links}</p></div>
       <form data-form="${escape(provider.id)}"><div class="field"><label for="key-${escape(provider.id)}">API 密钥</label><input id="key-${escape(provider.id)}" type="password" autocomplete="off" spellcheck="false" placeholder="${provider.configured?'留空可保留已保存的密钥':'粘贴服务商提供的 API 密钥'}" ${provider.managed_key?'disabled':''}><small>${provider.managed_key?'由本机环境变量管理':provider.key_masked?'已保存：'+escape(provider.key_masked):'请先在服务商控制台创建密钥'}</small></div>
       <div class="actions"><button class="btn primary" type="submit">保存并启用</button><button class="btn" type="button" data-test="${escape(provider.id)}" ${!provider.configured?'disabled':''}>测试连接</button><button class="btn" type="button" data-clear="${escape(provider.id)}" ${!provider.configured || provider.managed_key?'disabled':''}>清除密钥</button></div><p class="test-result">${provider.test ? escape(provider.test.message) : '测试会使用“中华人民共和国民法典”作为搜索词。'}</p></form></div></details></article>`;
@@ -129,10 +137,18 @@
   list.addEventListener('submit',async event=>{
     const form=event.target.closest('form[data-form]'); if(!form)return; event.preventDefault();
     const id=form.dataset.form,input=form.querySelector('input'),button=form.querySelector('button[type=submit]');button.disabled=true;
-    try { state=await api('/api/search-providers/'+encodeURIComponent(id),{method:'PUT',body:JSON.stringify({api_key:input.value || null,enable:true})}); input.value=''; render(); show('已保存并启用，联网搜索时立即生效'); }
+    try { state=await api('/api/search-providers/'+encodeURIComponent(id),{method:'PUT',body:JSON.stringify({api_key:input.value || null,enable:true})}); input.value=''; render(); show('已保存并启用，已在联网搜索菜单中显示'); }
     catch(error){show(error.message);} finally{button.disabled=false;}
   });
   list.addEventListener('click',async event=>{
+    const visibility=event.target.closest('button[data-visibility]');
+    if(visibility && !visibility.disabled){
+      const id=visibility.dataset.visibility, next=visibility.getAttribute('aria-checked')!=='true';
+      visibility.disabled=true;
+      try { state=await api('/api/search-providers/'+encodeURIComponent(id),{method:'PUT',body:JSON.stringify({show_in_ai:next})});render();show(next?'已在联网搜索菜单中显示':'已从联网搜索菜单隐藏'); }
+      catch(error){visibility.disabled=false;show(error.message);}
+      return;
+    }
     const button=event.target.closest('button[data-test],button[data-clear]');if(!button || button.disabled)return;
     const id=button.dataset.test || button.dataset.clear;
     if(button.dataset.clear && button.dataset.confirm!=='yes'){button.dataset.confirm='yes';button.textContent='确认清除';return;}

@@ -85,6 +85,11 @@ def article_ids_for_scope(conn, scope):
     if kind == "results":
         ids = scope.get("ids")
         return [int(value) for value in ids if re.fullmatch(r"[0-9]{1,18}", str(value).strip())] if isinstance(ids, list) else []
+    if kind == "case_articles":
+        from .research_routes import case_linked_article_ids
+
+        case_id = str(scope.get("caseId") or "")
+        return case_linked_article_ids(conn, int(case_id)) if re.fullmatch(r"[1-9][0-9]{0,17}", case_id) else []
     if kind == "tag":
         escaped = _escape_like(scope.get("tag"))
         return [row[0] for row in conn.execute(
@@ -114,11 +119,28 @@ def article_ids_for_scope(conn, scope):
 def knowledge_evidence(question, conn, scope, budget, progress=None):
     """Ranked local articles, trimmed to the knowledge share of the budget."""
     from . import main
+    case_articles = isinstance(scope, dict) and scope.get("type") == "case_articles"
     ids = article_ids_for_scope(conn, scope)
     if ids is not None and not ids:
-        return [], ["所选知识库范围中没有可用的文章，本次未提供知识库材料。"]
+        return [], ["本案没有可用的已绑定文章。" if case_articles else "所选知识库范围中没有可用的文章，本次未提供知识库材料。"]
     articles, _counts = main._search_ask_articles(
         question, conn, top_k=MAX_KNOWLEDGE_ARTICLES, article_ids=ids, original_question=question)
+    notes = []
+    if not articles and case_articles:
+        # Broad prompts such as “总结这些文章” may contain none of the terms in the texts.
+        candidates = ids[:MAX_KNOWLEDGE_ARTICLES]
+        placeholders = ",".join("?" for _ in candidates)
+        rows = conn.execute(
+            f"SELECT id, title, content, summary, source_url, source_filename FROM articles WHERE id IN ({placeholders})",
+            candidates,
+        ).fetchall()
+        articles_by_id = {
+            article_id: {"id": article_id, "title": title, "content": main._plain_article_text(content or summary or "")[:6000],
+                         "source": url or filename or ""}
+            for article_id, title, content, summary, url, filename in rows
+        }
+        articles = [articles_by_id[article_id] for article_id in candidates if article_id in articles_by_id]
+        notes.append("检索词未命中已绑定文章，已按关联顺序选取本案文章供本次回答使用。")
     if not articles:
         return [], ["本次在所选知识库范围内没有检索到相关文章。"]
     if progress:
@@ -139,7 +161,8 @@ def knowledge_evidence(question, conn, scope, budget, progress=None):
             "excerpt": span[:400],
             "block": block,
             })
-    notes = ['知识库回答上下文最多纳入 12 篇候选，不能据此认定已穷尽相关文章。'] if len(articles) >= MAX_KNOWLEDGE_ARTICLES else []
+    if len(articles) >= MAX_KNOWLEDGE_ARTICLES:
+        notes.append("知识库回答上下文最多纳入 12 篇候选，不能据此认定已穷尽相关文章。")
     return items, notes
 
 

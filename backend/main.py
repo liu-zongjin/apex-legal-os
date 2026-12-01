@@ -558,6 +558,7 @@ async def private_basic_auth(request: Request, call_next):
         "/static/home-workbench.js",
         "/static/home-workbench.css",
         "/static/settings-accordion.js",
+        "/static/case-folder-settings.js",
         "/static/workbuddy-settings.js",
         "/static/workbuddy-settings.css",
         "/static/workbuddy-guide/sidebar.jpg",
@@ -722,6 +723,7 @@ async def disable_frontend_asset_cache(request: Request, call_next):
         "/static/fee-calculator.js",
         "/ai-api-manager",
         "/search-api-manager",
+        "/workbuddy-manager",
         "/mcp-manager",
         "/skill-manager",
     } or request.url.path.startswith("/api/calculator-history"):
@@ -911,6 +913,7 @@ class SearchProviderUpdate(BaseModel):
     api_key: Optional[str] = None
     clear_key: bool = False
     enable: bool = False
+    show_in_ai: Optional[bool] = None
 
 
 class SearchProviderSelection(BaseModel):
@@ -949,7 +952,8 @@ async def save_search_provider(provider_id: str, payload: SearchProviderUpdate, 
     from . import search_api
     try:
         return search_api.save_provider(provider_id, api_key=payload.api_key,
-                                        clear_key=payload.clear_key, enable=payload.enable)
+                                        clear_key=payload.clear_key, enable=payload.enable,
+                                        show_in_ai=payload.show_in_ai)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
 
@@ -6357,7 +6361,6 @@ def _split_article_paragraphs(content: str) -> list:
 
 
 def rebuild_article_paragraphs(conn: sqlite3.Connection, article_id: int, content: str = None) -> int:
-    knowledge_search.invalidate(conn)
     if content is None:
         row = conn.execute("SELECT content FROM articles WHERE id=?", (article_id,)).fetchone()
         if not row:
@@ -6436,6 +6439,7 @@ def save_article(title, content, summary, domains, source_type, source_url=None,
     )
     conn.commit()
     article_id = cur.lastrowid
+    knowledge_search.after_article_commit(conn, [article_id])
     try:
         rebuild_article_paragraphs(conn, article_id, content)
         conn.commit()
@@ -9015,6 +9019,7 @@ def save_fada_case_links(item_id: str, payload: FadaCaseLinksPayload):
         )
         conn.execute("UPDATE research_projects SET updated_at=? WHERE id=?", (now, project_id))
     conn.commit()
+    knowledge_search.after_article_commit(conn, [article_id])
     conn.close()
     return {
         "success": True,
@@ -10007,6 +10012,7 @@ async def _generate_and_store_ai_summary(
         )
         conn.commit()
         if cur.rowcount:
+            knowledge_search.after_article_commit(conn, [article_id])
             print(f"[AI摘要] 文章 {article_id} 已在后台更新")
             return True
         else:
@@ -12163,6 +12169,7 @@ async def _write_national_law_article(
             _upsert_national_law_metadata(conn, existing_article_id, detail, content_hash)
             rebuild_article_paragraphs(conn, existing_article_id, content)
             conn.commit()
+            knowledge_search.after_article_commit(conn, [existing_article_id])
             knowledge_job_id = None
             if invalidated_claims or is_knowledge_article(
                 {"title": title, "summary": summary, "domains": domains, "content": content}
@@ -12698,6 +12705,7 @@ async def _replace_court_minutes_article(item, detail_data: dict) -> dict:
         conn.execute('UPDATE articles SET content=?,source_hash=? WHERE id=?', (content, source_hash, article_id))
         rebuild_article_paragraphs(conn, article_id, content)
         conn.commit()
+        knowledge_search.after_article_commit(conn, [article_id])
     return {'success': True, 'article_id': article_id, 'snapshot_id': snapshot_id,
             'knowledge_claims_invalidated': invalidated}
 
@@ -12796,6 +12804,7 @@ async def rollback_national_law_update(update_id: int):
         if snapshot['update_item_id']:
             conn.execute("UPDATE national_law_update_items SET status='rolled_back' WHERE id=?", (snapshot['update_item_id'],))
         conn.commit()
+        knowledge_search.after_article_commit(conn, [snapshot['article_id']])
     knowledge_job_id, _ = _enqueue_knowledge_job(snapshot["article_id"], "national_law_rollback", force=True)
     return {
         "success": True, "article_id": snapshot["article_id"], "snapshot_id": snapshot["id"],
@@ -18958,9 +18967,11 @@ async def _automated_filing_call_ai(model: str, messages: List[Dict[str, str]]):
     if requested not in ALLOWED_MODELS:
         raise RuntimeError("自动化立案未配置可用的 AI API 或模型")
     result, actual = await _call_ai_with_fallback(
-        requested, messages, temperature=0.0, max_tokens=1800
+        requested, messages, temperature=0.0, max_tokens=4000
     )
-    answer, _, _ = _extract_ai_choice(result)
+    answer, _, finish_reason = _extract_ai_choice(result)
+    if finish_reason in {"length", "max_tokens"}:
+        raise HTTPException(status_code=502, detail="AI 识别结果超过输出长度限制，可能不完整；请减少材料后重试")
     return answer, "", actual or requested
 
 
@@ -19140,6 +19151,16 @@ async def search_api_manager_page():
     file_path = FRONTEND_DIR / 'search-api-manager.html'
     if not file_path.exists():
         raise HTTPException(status_code=404, detail='搜索引擎 API 管理页面不存在')
+    async with aiofiles.open(str(file_path), mode='r', encoding='utf-8') as file:
+        content = await file.read()
+    return HTMLResponse(content=content, headers={'Cache-Control': 'no-cache, no-store, must-revalidate'})
+
+
+@app.get('/workbuddy-manager')
+async def workbuddy_manager_page():
+    file_path = FRONTEND_DIR / 'workbuddy-manager.html'
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail='WorkBuddy 连接器页面不存在')
     async with aiofiles.open(str(file_path), mode='r', encoding='utf-8') as file:
         content = await file.read()
     return HTMLResponse(content=content, headers={'Cache-Control': 'no-cache, no-store, must-revalidate'})

@@ -41,7 +41,13 @@ import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response
 
-from .case_automation import COURT_DOCUMENT_SUBDIR, ensure_court_document_directory, get_folder_binding, store_case_file
+from .case_automation import (
+    _unique_destination,
+    case_folder_lock,
+    ensure_court_document_directory,
+    get_folder_binding,
+    store_case_file,
+)
 from .platform_capabilities import source_chromium_install_hint
 
 COURT_ORIGIN = "https://zxfw.court.gov.cn"
@@ -3684,41 +3690,41 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any]) ->
         saved_to_case = False
         case_file_id = None
         target: Path
-        if linked_case_id:
-            # 已关联案件时，下载本身就是归档动作。这样“下载”和“下载全部”
-            # 共享同一条路径选择规则，不会再落入一张网的默认目录。
-            try:
-                binding = get_folder_binding(get_db, linked_case_id, required=False)
-                if binding.get("available"):
-                    case_file = store_case_file(
-                        get_db,
-                        linked_case_id,
-                        "court_document",
-                        name,
-                        response.content,
-                        mime_type=content_type,
-                        source_type="court_online_attachment",
-                        source_id=attachment_id,
-                        original_filename=str(item.get("filename") or name),
-                        metadata={
-                            "court_online_record_id": int(item.get("record_id") or 0),
-                            "court_online_attachment_id": attachment_id,
-                            "remote_id": str(item.get("remote_id") or ""),
-                        },
-                    )
-                    target = Path(case_file["absolute_path"])
-                    saved_to_case = True
-                    case_file_id = int(case_file["id"])
-                else:
-                    log("warning", f"附件 #{attachment_id} 的关联案件文件夹不可用，已保存到一张网默认目录")
-            except Exception as exc:
-                # 下载不能因为已失效的案件绑定而丢失；保留既有的默认目录作为安全回退。
-                log("warning", f"附件 #{attachment_id} 未能保存至关联案件文件夹：{getattr(exc, 'detail', exc)}")
-        if not saved_to_case:
-            target = download_directory() / f"{attachment_id}-{name}"
-            target.write_bytes(response.content)
-        with get_db() as conn:
-            conn.execute("UPDATE case_manager_court_online_attachments SET staging_path=?,size_bytes=?,status='downloaded',downloaded_at=?,last_error='' WHERE id=?", (str(target), len(response.content), _now(), attachment_id)); conn.commit()
+        with case_folder_lock:
+            if linked_case_id:
+                # 已关联案件时，“下载”和“下载全部”按相同规则直接归档。
+                try:
+                    binding = get_folder_binding(get_db, linked_case_id, required=False)
+                    if binding.get("available"):
+                        case_file = store_case_file(
+                            get_db,
+                            linked_case_id,
+                            "court_document",
+                            name,
+                            response.content,
+                            mime_type=content_type,
+                            source_type="court_online_attachment",
+                            source_id=attachment_id,
+                            original_filename=str(item.get("filename") or name),
+                            metadata={
+                                "court_online_record_id": int(item.get("record_id") or 0),
+                                "court_online_attachment_id": attachment_id,
+                                "remote_id": str(item.get("remote_id") or ""),
+                            },
+                        )
+                        target = Path(case_file["absolute_path"])
+                        saved_to_case = True
+                        case_file_id = int(case_file["id"])
+                    else:
+                        log("warning", f"附件 #{attachment_id} 的关联案件文件夹不可用，已保存到一张网默认目录")
+                except Exception as exc:
+                    # Keep the download available when the case binding cannot be used.
+                    log("warning", f"附件 #{attachment_id} 未能保存至关联案件文件夹：{getattr(exc, 'detail', exc)}")
+            if not saved_to_case:
+                target = download_directory() / f"{attachment_id}-{name}"
+                target.write_bytes(response.content)
+            with get_db() as conn:
+                conn.execute("UPDATE case_manager_court_online_attachments SET staging_path=?,size_bytes=?,status='downloaded',downloaded_at=?,last_error='' WHERE id=?", (str(target), len(response.content), _now(), attachment_id)); conn.commit()
         from .download_center import current_transfer, get_store
         if transfer := current_transfer.get():
             parent=get_store().get(transfer["id"])
@@ -3758,19 +3764,18 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any]) ->
     def archive_attachment(attachment_id: int, body: Dict[str, Any]):
         case_id = int(body.get("case_id") or 0)
         if not case_id: raise HTTPException(status_code=422, detail="请选择要归档的案件")
-        with get_db() as conn:
-            row = conn.execute("SELECT a.staging_path,a.filename FROM case_manager_court_online_attachments a JOIN case_manager_court_online_records r ON r.id=a.record_id WHERE a.id=? AND r.account_id=?", (attachment_id, _active_account_id())).fetchone()
-        if not row or not row[0] or not Path(row[0]).is_file(): raise HTTPException(status_code=409, detail="请先下载附件")
-        try: root = get_folder_binding(get_db, case_id, required=True)["real_path"]
-        except HTTPException: raise HTTPException(status_code=409, detail="该案件尚未绑定本地文件夹")
-        destination = ensure_court_document_directory(Path(root))
-        source = Path(row[0])
-        try:
+        with case_folder_lock:
+            binding = get_folder_binding(get_db, case_id, required=True)
+            with get_db() as conn:
+                row = conn.execute("SELECT a.staging_path,a.filename FROM case_manager_court_online_attachments a JOIN case_manager_court_online_records r ON r.id=a.record_id WHERE a.id=? AND r.account_id=?", (attachment_id, _active_account_id())).fetchone()
+            if not row or not row[0] or not Path(row[0]).is_file():
+                raise HTTPException(status_code=409, detail="请先下载附件")
+            destination = ensure_court_document_directory(Path(binding['real_path']), binding['subdirs']['court_document'])
+            source = Path(row[0])
             if source.resolve().parent == destination.resolve():
                 return {"ok": True, "path": str(source), "already_archived": True}
-        except OSError:
-            pass
-        target = destination / _safe_filename(row[1]); shutil.copy2(row[0], target)
+            target = _unique_destination(destination, _safe_filename(row[1]))
+            shutil.copy2(source, target)
         return {"ok": True, "path": str(target)}
 
     @app.get("/api/case-manager/court-online/logs")

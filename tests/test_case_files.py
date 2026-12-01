@@ -269,7 +269,9 @@ class CaseFilesTests(unittest.TestCase):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         from backend import case_files, user_memory
+        from backend.case_automation import ensure_case_automation_schema
         import json
+        ensure_case_automation_schema(self.get_db)
         with self.get_db() as conn:
             user_memory.add_schema(conn)
         captured = []

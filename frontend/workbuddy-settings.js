@@ -1,13 +1,29 @@
 (() => {
   const card = document.getElementById('workbuddy-card');
   const panel = document.getElementById('settings-workbuddy-panel');
-  if (!card || !panel) return;
-  if (!['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
-    card.remove();
-    panel.remove();
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  if (card) {
+    if (!local) card.remove();
+    else {
+      card.hidden = false;
+      card.addEventListener('click', () => openWorkbuddyFromSettings());
+      function openLinkedArticle() {
+        const url = new URL(location.href);
+        const articleId = Number(url.searchParams.get('open_article'));
+        if (!Number.isSafeInteger(articleId) || articleId < 1) return;
+        url.searchParams.delete('open_article');
+        history.replaceState(null, '', url);
+        openArticleInTab(articleId, '文章详情');
+      }
+      if (typeof appStartupComplete !== 'undefined' && appStartupComplete) openLinkedArticle();
+      else window.addEventListener('apex:app-ready', openLinkedArticle, { once: true });
+    }
+  }
+  if (!panel) return;
+  if (!local) {
+    panel.textContent = 'WorkBuddy 连接器仅支持在本机打开和配置。';
     return;
   }
-  card.hidden = false;
   const connect = document.getElementById('workbuddy-connect');
   const openApp = document.getElementById('workbuddy-open-app');
   const revoke = document.getElementById('workbuddy-revoke');
@@ -104,14 +120,6 @@
       : '已请求打开 WorkBuddy。配置仍需按下方提示完成。';
   }
 
-  card.addEventListener('click', () => {
-    panel.hidden = !panel.hidden;
-    card.setAttribute('aria-expanded', String(!panel.hidden));
-    if (!panel.hidden) {
-      panel.scrollIntoView({ block: 'nearest' });
-      if (!loaded) void load();
-    }
-  });
   for (const element of switches) {
     element.addEventListener('click', () => {
       element.setAttribute('aria-checked', String(element.getAttribute('aria-checked') !== 'true'));
@@ -176,14 +184,5 @@
     });
   });
 
-  function openLinkedArticle() {
-    const url = new URL(location.href);
-    const articleId = Number(url.searchParams.get('open_article'));
-    if (!Number.isSafeInteger(articleId) || articleId < 1) return;
-    url.searchParams.delete('open_article');
-    history.replaceState(null, '', url);
-    openArticleInTab(articleId, '文章详情');
-  }
-  if (typeof appStartupComplete !== 'undefined' && appStartupComplete) openLinkedArticle();
-  else window.addEventListener('apex:app-ready', openLinkedArticle, { once: true });
+  void load();
 })();

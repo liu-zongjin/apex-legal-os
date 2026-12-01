@@ -1,7 +1,9 @@
 import json
 import sqlite3
+import sys
+import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from backend import ask_combined
 
@@ -42,6 +44,39 @@ class ArticleScopeTests(unittest.TestCase):
 
     def test_whole_library_returns_none(self):
         self.assertIsNone(ask_combined.article_ids_for_scope(self.conn, {'type': 'section'}))
+
+    def test_case_article_scope_reads_live_links_and_handles_broad_questions(self):
+        self.conn.executescript("""
+            ALTER TABLE articles ADD COLUMN content TEXT;
+            ALTER TABLE articles ADD COLUMN summary TEXT;
+            ALTER TABLE articles ADD COLUMN source_url TEXT;
+            ALTER TABLE articles ADD COLUMN source_filename TEXT;
+            UPDATE articles SET content = '本案原文' WHERE id=1;
+            UPDATE articles SET content = '另案原文' WHERE id=2;
+            CREATE TABLE case_manager_cases (id INTEGER PRIMARY KEY, source_status TEXT);
+            CREATE TABLE research_projects (id INTEGER PRIMARY KEY, case_id INTEGER, updated_at TEXT);
+            CREATE TABLE research_project_articles (project_id INTEGER, article_id INTEGER, created_at TEXT);
+            INSERT INTO case_manager_cases VALUES (61,'active'), (62,'active');
+            INSERT INTO research_projects VALUES (10,61,'2026-01-01'), (20,62,'2026-01-01');
+            INSERT INTO research_project_articles VALUES
+                (10,1,'2026-01-01'),(10,99,'2026-01-01'),(20,2,'2026-01-01');
+        """)
+        scope = {'type': 'case_articles', 'caseId': 61}
+        self.assertEqual(ask_combined.article_ids_for_scope(self.conn, scope), [1])
+        search = Mock(return_value=([], []))
+        main = types.ModuleType('backend.main')
+        main._search_ask_articles = search
+        main._plain_article_text = str
+        with patch.dict(sys.modules, {'backend.main': main}), patch('backend.main', main, create=True):
+            evidence, notes = ask_combined.knowledge_evidence('概括这些文章', self.conn, scope, 6000)
+            self.assertEqual([entry['article_id'] for entry in evidence], [1])
+            self.assertIn('本案原文', evidence[0]['block'])
+            self.assertTrue(notes)
+            self.assertEqual(search.call_args.kwargs['article_ids'], [1])
+            self.conn.execute('DELETE FROM research_project_articles WHERE project_id=10')
+            self.assertEqual(ask_combined.knowledge_evidence('概括这些文章', self.conn, scope, 6000),
+                             ([], ['本案没有可用的已绑定文章。']))
+            search.assert_called_once()
 
 
 class CitationTests(unittest.TestCase):

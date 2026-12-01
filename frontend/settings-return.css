@@ -1,0 +1,21 @@
+/* Shared navigation for standalone pages opened from settings. */
+.apex-settings-title-row {
+  display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px;
+  max-width:100%;
+}
+.apex-settings-title-row h1 { min-width:0; }
+.apex-settings-return {
+  --settings-return-accent:var(--accent,var(--search-accent,var(--theme-primary,var(--apex-accent,#8b1f1f))));
+  display:inline-flex; align-items:center; gap:8px; min-height:40px;
+  flex:none; margin:0; padding:0 15px; border:1px solid var(--line-strong,var(--border,var(--border-light,var(--line,var(--apex-border-subtle,rgba(29,29,31,.16))))));
+  border-radius:var(--apex-radius-md,10px); background:var(--surface-solid,var(--surface,var(--bg-card,var(--apex-surface-solid,#fff))));
+  color:var(--text,var(--apex-text,#1d1d1f)); font:inherit; font-size:13px; font-weight:700; cursor:pointer;
+}
+.apex-settings-return:hover { border-color:var(--settings-return-accent); }
+.apex-settings-return:focus-visible { outline:2px solid var(--settings-return-accent); outline-offset:3px; }
+.apex-settings-return span { color:var(--settings-return-accent); font-size:18px; line-height:1; }
+@media (max-width:520px) {
+  .apex-settings-title-row { gap:8px 12px; }
+  .apex-settings-return { min-height:36px; padding:0 11px; }
+  .workbuddy-page-header .apex-settings-title-row h1 { font-size:26px; }
+}

@@ -5,17 +5,132 @@ import json
 import re
 import sqlite3
 import zipfile
+from contextlib import closing
 from io import BytesIO
-from typing import Callable, NamedTuple, Optional, Tuple, Type
+from typing import Callable, List, NamedTuple, Optional, Tuple, Type
 from urllib.parse import quote
 
 import openpyxl
 from bs4 import BeautifulSoup
 from fastapi import APIRouter, Form, HTTPException, Query
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from typing_extensions import Annotated
 
 from . import ai_config as ai_config_module
+from . import knowledge_search
+from .case_hybrid import terms as retrieval_terms
+from .search_index import search_article_ids
+
+
+_CASE_LINKED_ARTICLES = """
+    FROM research_project_articles rpa
+    JOIN research_projects rp ON rp.id=rpa.project_id
+    JOIN case_manager_cases c ON c.id=rp.case_id
+    JOIN articles a ON a.id=rpa.article_id
+    WHERE rp.case_id=? AND COALESCE(c.source_status, 'active')='active'
+"""
+_ARTICLE_LIST_FIELDS = "a.id, a.title, a.summary, a.domains, a.source_type, a.source_url, a.source_filename, a.created_at"
+_ARTICLE_RECOMMENDATION_LIMIT = 12
+
+
+def case_linked_article_ids(conn: sqlite3.Connection, case_id: int) -> List[int]:
+    """Current, live knowledge-base articles for exactly this active case."""
+    return [row[0] for row in conn.execute(
+        "SELECT a.id " + _CASE_LINKED_ARTICLES + " GROUP BY a.id ORDER BY MAX(rpa.created_at) DESC,a.id DESC",
+        (case_id,),
+    )]
+
+
+def _active_research_case(conn, case_id):
+    case = conn.execute(
+        "SELECT id,title,case_type,memo FROM case_manager_cases WHERE id=? AND COALESCE(source_status,'active')='active'",
+        (case_id,),
+    ).fetchone()
+    if not case:
+        raise HTTPException(status_code=404, detail="案件不存在或已移出办理中")
+    return dict(case)
+
+
+def _case_article_project(conn, case_id):
+    project = conn.execute(
+        "SELECT * FROM research_projects WHERE case_id=? ORDER BY updated_at DESC,id DESC LIMIT 1", (case_id,)
+    ).fetchone()
+    return dict(project) if project else None
+
+
+def _unique_articles(rows):
+    articles = {}
+    for row in rows:
+        articles.setdefault(row["id"], dict(row))
+    return list(articles.values())
+
+
+def _case_bound_articles(conn, case_id):
+    return _unique_articles(conn.execute(
+        "SELECT " + _ARTICLE_LIST_FIELDS + ", rpa.added_from, rpa.created_at AS added_at " +
+        _CASE_LINKED_ARTICLES + " ORDER BY rpa.created_at DESC,a.id DESC,rp.id DESC", (case_id,)
+    ))
+
+
+def _case_article_recommendations(conn, case, project, linked_ids):
+    eligible = {row[0] for row in conn.execute("SELECT id FROM articles")} - linked_ids
+    if not eligible:
+        return [], {}
+    case_id = case["id"]
+    numbers = [row[0] for row in conn.execute(
+        "SELECT case_no FROM case_manager_case_numbers WHERE case_id=? AND case_no<>'' ORDER BY sort_order,id LIMIT 3",
+        (case_id,),
+    )]
+    parties = [row[0] for row in conn.execute(
+        "SELECT name FROM case_manager_parties WHERE case_id=? AND name<>'' ORDER BY sort_order,id LIMIT 4",
+        (case_id,),
+    )]
+    project = project or {}
+    issue = knowledge_search.plain_text(project.get("issues") or case["memo"] or project.get("case_info"))
+    title = (case["title"] or "").strip()
+    case_type = (case["case_type"] or "").strip()
+    context = list(dict.fromkeys(part for part in [case_type, issue[:90], title[:90], *numbers, *parties] if part))
+    query = "\n".join(context)[:220]
+    if len(query) < 3:
+        return [], {}
+    hits, status = knowledge_search.retrieve(
+        conn, query, "article", eligible, limit=_ARTICLE_RECOMMENDATION_LIMIT * 2, allow_unreranked_dense=True
+    )
+    matches = {hit["id"]: hit for hit in hits if hit["id"] in eligible}
+    if status.get("indexed_documents", 0) < len(eligible) and len(matches) < _ARTICLE_RECOMMENDATION_LIMIT:
+        # The transactional article FTS can see imports while their vectors are being built.
+        fallback_query = " ".join(
+            [case_type, *numbers, *parties, *re.split(r"[\s，、。；：！？]+", issue[:120]), title[:120]]
+        )
+        for article_id in search_article_ids(conn, fallback_query, limit=100):
+            if article_id in eligible:
+                matches.setdefault(article_id, {"channels": ["keyword"]})
+    ids = list(matches)
+    if not ids:
+        return [], status
+    marks = ",".join("?" for _ in ids)
+    rows = {row["id"]: dict(row) for row in conn.execute(
+        f"SELECT {_ARTICLE_LIST_FIELDS} FROM articles a WHERE a.id IN ({marks})", ids
+    )}
+    anchors = {part.lower() for part in [case_type, *numbers, *parties] if len(part.strip()) >= 3}
+    anchors.update(word for word in retrieval_terms(query) if len(word) >= 3 and not word.startswith("c2:"))
+    recommendations = []
+    for article_id in ids:
+        article = rows.get(article_id)
+        if not article:
+            continue
+        hit = matches[article_id]
+        excerpt = hit.get("text", "")
+        if excerpt and "semantic" not in hit["channels"] and hit.get("relevance_logit", -1) < 0:
+            # A bare shared bigram such as “争议” should not suggest an unrelated article.
+            text = "\n".join([article["title"] or "", knowledge_search.plain_text(article["summary"]), excerpt]).lower()
+            if not any(anchor in text for anchor in anchors):
+                continue
+        recommendations.append(dict(article, excerpt=excerpt, matched_field=hit.get("label", ""), channels=hit["channels"]))
+        if len(recommendations) == _ARTICLE_RECOMMENDATION_LIMIT:
+            break
+    return recommendations, status
 
 
 class ResearchProjectPayload(BaseModel):
@@ -26,6 +141,14 @@ class ResearchProjectPayload(BaseModel):
     issues: str = ""
     status: str = "active"
     notes: str = ""
+
+
+class CaseArticleBatchPayload(BaseModel):
+    article_ids: List[Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]] = Field(min_length=1, max_length=50)
+
+
+class CaseResearchBriefPayload(BaseModel):
+    issues: str
 
 
 class ResearchMemoPayload(BaseModel):
@@ -544,22 +667,82 @@ def create_router(
         return detail
 
 
+    @router.get("/api/case-research/cases/{case_id}/articles")
+    def get_case_articles(case_id: int, recommend: bool = True):
+        with closing(get_db()) as conn:
+            case = _active_research_case(conn, case_id)
+            project = _case_article_project(conn, case_id)
+            articles = _case_bound_articles(conn, case_id)
+            recommendations, search_info = [], {}
+            if recommend:
+                recommendations, search_info = _case_article_recommendations(
+                    conn, case, project, {article["id"] for article in articles}
+                )
+        return {"case": case, "project": project, "articles": articles,
+                "recommendations": recommendations, "search_info": search_info}
+
+
+    @router.post("/api/case-research/cases/{case_id}/articles/batch")
+    def link_case_articles(case_id: int, payload: CaseArticleBatchPayload):
+        article_ids = list(dict.fromkeys(payload.article_ids))
+        marks = ",".join("?" for _ in article_ids)
+        with closing(get_db()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            _active_research_case(conn, case_id)
+            live = conn.execute(f"SELECT COUNT(*) FROM articles WHERE id IN ({marks})", article_ids).fetchone()[0]
+            if live != len(article_ids):
+                raise HTTPException(status_code=404, detail="部分文章已移除，请刷新推荐后再关联")
+            project_id = ensure_case_research_project(conn, case_id)
+            already_linked = set(case_linked_article_ids(conn, case_id))
+            linked = [article_id for article_id in article_ids if article_id not in already_linked]
+            if linked:
+                now = datetime.datetime.now().isoformat()
+                conn.executemany(
+                    "INSERT INTO research_project_articles (project_id,article_id,added_from,created_at) VALUES (?,?,?,?)",
+                    [(project_id, article_id, "case_recommendation", now) for article_id in linked],
+                )
+                conn.execute("UPDATE research_projects SET updated_at=? WHERE id=?", (now, project_id))
+            return {"articles": _case_bound_articles(conn, case_id), "linked_article_ids": linked,
+                    "project": _case_article_project(conn, case_id)}
+
+
+    @router.put("/api/case-research/cases/{case_id}/brief")
+    def save_case_research_brief(case_id: int, payload: CaseResearchBriefPayload):
+        with closing(get_db()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            _active_research_case(conn, case_id)
+            project_id = ensure_case_research_project(conn, case_id)
+            conn.execute("UPDATE research_projects SET issues=?,updated_at=? WHERE id=?",
+                         (payload.issues.strip(), datetime.datetime.now().isoformat(), project_id))
+            return {"project": _case_article_project(conn, case_id)}
+
+
     @router.post("/api/case-research/cases/{case_id}/articles/{article_id}")
     def add_article_to_case_research(case_id: int, article_id: int, added_from: str = Form(default="manual")):
-        now = datetime.datetime.now().isoformat()
-        conn = get_db()
-        project_id = ensure_case_research_project(conn, case_id)
-        if not conn.execute("SELECT id FROM articles WHERE id=?", (article_id,)).fetchone():
-            conn.close()
-            raise HTTPException(status_code=404, detail="文章不存在")
-        conn.execute(
-            "INSERT OR IGNORE INTO research_project_articles (project_id, article_id, added_from, created_at) VALUES (?, ?, ?, ?)",
-            (project_id, article_id, added_from or "manual", now),
-        )
-        conn.execute("UPDATE research_projects SET updated_at=? WHERE id=?", (now, project_id))
-        conn.commit()
-        conn.close()
+        with closing(get_db()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute("SELECT id FROM articles WHERE id=?", (article_id,)).fetchone():
+                raise HTTPException(status_code=404, detail="文章不存在")
+            project_id = ensure_case_research_project(conn, case_id)
+            now = datetime.datetime.now().isoformat()
+            conn.execute(
+                "INSERT OR IGNORE INTO research_project_articles (project_id, article_id, added_from, created_at) VALUES (?, ?, ?, ?)",
+                (project_id, article_id, added_from or "manual", now),
+            )
+            conn.execute("UPDATE research_projects SET updated_at=? WHERE id=?", (now, project_id))
         return {"success": True, "project_id": project_id}
+
+
+    @router.delete("/api/case-research/cases/{case_id}/articles/{article_id}")
+    def unlink_case_article(case_id: int, article_id: int):
+        with closing(get_db()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            _active_research_case(conn, case_id)
+            conn.execute(
+                "DELETE FROM research_project_articles WHERE article_id=? AND project_id IN "
+                "(SELECT id FROM research_projects WHERE case_id=?)", (article_id, case_id),
+            )
+            return {"articles": _case_bound_articles(conn, case_id), "project": _case_article_project(conn, case_id)}
 
 
     @router.post("/api/case-research/cases/{case_id}/questions/import")
@@ -1074,12 +1257,18 @@ def create_router(
 
 
     @router.get("/api/case-research/cases/{case_id}/articles/export")
-    def export_case_research_articles(case_id: int):
+    def export_case_research_articles(case_id: int, case_scope: bool = False):
         from fastapi.responses import StreamingResponse
 
-        conn = get_db()
-        case, articles = _case_research_articles(conn, case_id)
-        conn.close()
+        with closing(get_db()) as conn:
+            if case_scope:
+                case = _active_research_case(conn, case_id)
+                articles = _unique_articles(conn.execute(
+                    "SELECT " + _ARTICLE_LIST_FIELDS + ", a.content, a.source_localpath, rpa.created_at AS linked_at " +
+                    _CASE_LINKED_ARTICLES + " ORDER BY rpa.created_at,a.id,rp.id", (case_id,),
+                ))
+            else:
+                case, articles = _case_research_articles(conn, case_id)
         if not articles:
             raise HTTPException(status_code=404, detail="该案件尚未关联文章")
         case_title = case["title"] if case else "案件"

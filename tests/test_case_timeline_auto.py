@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from docx import Document
 
+from backend.case_automation import bind_case_folder, ensure_case_automation_schema
 from backend.case_timeline_discovery import discover, side_for
 from backend.case_workflows import register_case_workflow_routes
 from backend import ask_combined
@@ -19,13 +20,11 @@ from backend import ask_combined
 class AutoTimelineTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='timeline-auto-fixture-')
-        self.root = Path(self.tmp.name) / 'case'; self.root.mkdir()
+        self.root = (Path(self.tmp.name) / 'case').resolve(); self.root.mkdir()
         db = str(Path(self.tmp.name) / 'case.sqlite')
         conn = sqlite3.connect(db)
         conn.execute('CREATE TABLE case_manager_cases(id INTEGER PRIMARY KEY,title TEXT)')
         conn.execute("INSERT INTO case_manager_cases VALUES(1,'匿名案件')")
-        conn.execute('CREATE TABLE case_manager_folder_bindings(case_id INTEGER PRIMARY KEY,real_path TEXT,inode INTEGER,device_id INTEGER)')
-        conn.execute('INSERT INTO case_manager_folder_bindings VALUES(1,?,?,?)',(str(self.root),self.root.stat().st_ino,self.root.stat().st_dev))
         conn.execute('CREATE TABLE case_manager_parties(case_id INTEGER,name TEXT,role TEXT,party_group TEXT,sort_order INTEGER,id INTEGER)')
         conn.executemany('INSERT INTO case_manager_parties VALUES(?,?,?,?,?,?)',[(1,'甲公司','原告','client',0,1),(1,'乙公司','被告','other',1,2)])
         conn.commit(); conn.close()
@@ -34,6 +33,8 @@ class AutoTimelineTests(unittest.TestCase):
             conn=sqlite3.connect(db);conn.row_factory=sqlite3.Row
             try: yield conn
             finally: conn.close()
+        ensure_case_automation_schema(get_db)
+        bind_case_folder(get_db, 1, str(self.root), self.root, self.root.stat())
         async def ai(model, messages):
             data=json.loads(messages[-1]['content'])
             if 'events' in data:

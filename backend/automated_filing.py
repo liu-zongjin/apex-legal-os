@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 from .platform_files import run as run_desktop, has_picker
 import zipfile
 from decimal import Decimal, InvalidOperation
@@ -41,6 +42,7 @@ AI_EXTRACTION_TIMEOUT_SECONDS = 75
 AI_PARSE_TIMEOUT_SECONDS = 8
 AI_OCR_TIMEOUT_SECONDS = 28
 AI_DOCUMENT_MAX_CHARS = 7000
+AI_MAX_SOURCE_DOCUMENTS = 20
 ALLOWED_SUFFIXES = {".pdf", ".doc", ".docx", ".jpg", ".jpeg", ".png"}
 MATERIAL_DESTINATIONS = {
     "complaint": ("民事起诉状", "立案信息 · 起诉状"),
@@ -529,6 +531,7 @@ def _extract_full_facts_reason(complaint_text: str) -> str:
 
 
 _VISION_OCR_BIN: str = ""
+_VISION_OCR_LOCK = threading.Lock()
 
 
 def _vision_ocr_text(image_bytes: bytes) -> str:
@@ -548,19 +551,21 @@ def _vision_ocr_text(image_bytes: bytes) -> str:
     if not binary and (not helper.is_file() or not shutil.which("swift")):
         return ""
     if not _VISION_OCR_BIN or not Path(_VISION_OCR_BIN).is_file():
-        try:
-            cache_dir = Path(os.environ.get('LEGAL_KB_RUNTIME_DIR', str(Path(__file__).resolve().parent.parent))) / ".swift-bin"
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            target = cache_dir / "vision_ocr"
-            compiled = run_desktop(
-                ["swiftc", "-O", str(helper), "-o", str(target)],
-                text=True, capture_output=True, timeout=90,
-            )
-            if compiled.returncode != 0:
-                return ""
-            _VISION_OCR_BIN = str(target)
-        except Exception:
-            return ""
+        with _VISION_OCR_LOCK:
+            if not _VISION_OCR_BIN or not Path(_VISION_OCR_BIN).is_file():
+                try:
+                    cache_dir = Path(os.environ.get('LEGAL_KB_RUNTIME_DIR', str(Path(__file__).resolve().parent.parent))) / ".swift-bin"
+                    cache_dir.mkdir(parents=True, exist_ok=True)
+                    target = cache_dir / "vision_ocr"
+                    compiled = run_desktop(
+                        ["swiftc", "-O", str(helper), "-o", str(target)],
+                        text=True, capture_output=True, timeout=90,
+                    )
+                    if compiled.returncode != 0:
+                        return ""
+                    _VISION_OCR_BIN = str(target)
+                except Exception:
+                    return ""
     try:
         run = run_desktop([_VISION_OCR_BIN], input=image_bytes, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, timeout=30)
@@ -594,7 +599,7 @@ def _vision_ocr_text(image_bytes: bytes) -> str:
     return "\n".join(" ".join(value[3] for value in sorted(row, key=lambda value: value[1])) for row in rows)
 
 
-def _local_ocr_text(path: Path) -> str:
+def _local_ocr_text(path: Path, page_numbers: list[int] | None = None) -> str:
     """Read a scanned core filing document locally before sending text to AI.
 
     Identity materials and signed powers of attorney are frequently image-only
@@ -615,7 +620,9 @@ def _local_ocr_text(path: Path) -> str:
         if suffix == ".pdf":
             document = fitz.open(path)
             try:
-                for page in list(document)[:8]:
+                indexes = [number - 1 for number in page_numbers or [] if 0 < number <= len(document)] if page_numbers else list(range(min(len(document), 8)))
+                for index in indexes[:8]:
+                    page = document[index]
                     pixmap = page.get_pixmap(matrix=fitz.Matrix(3.0, 3.0), colorspace=fitz.csRGB)
                     text = _vision_ocr_text(pixmap.tobytes("png"))
                     if text.strip():
@@ -654,7 +661,9 @@ def _local_ocr_text(path: Path) -> str:
                 # Identity documents normally have one page; powers of attorney
                 # are short.  The cap prevents a mistaken evidence volume from
                 # tying up the confirmation screen.
-                for page in list(document)[:8]:
+                indexes = [number - 1 for number in page_numbers or [] if 0 < number <= len(document)] if page_numbers else list(range(min(len(document), 8)))
+                for index in indexes[:8]:
+                    page = document[index]
                     pixmap = page.get_pixmap(matrix=fitz.Matrix(2.4, 2.4), colorspace=fitz.csGRAY)
                     images.append(Image.open(BytesIO(pixmap.tobytes("png"))).copy())
             finally:
@@ -836,21 +845,17 @@ async def _generate_case_short_title(facts: dict[str, Any], call_ai: Any) -> str
 
 
 def _ai_source_materials(materials: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Read only the documents that establish filing facts and representation.
-
-    Evidence books and evidence indexes are deliberately excluded.  The filing
-    complaint, power of attorney, and every party identity/qualification file
-    are the minimum sufficient source set for parties, agent, and claims.
-    """
+    """Choose bounded, relevant sources; never include unrelated library files."""
     selected: list[dict[str, Any]] = []
-    for category in ("complaint", "authority", "identity"):
-        candidates = [item for item in materials if item.get("category") == category and item.get("path") and item.get("readable")]
+    for category in ("complaint", "authority", "agent_identity", "lawyer_certificate", "law_firm_letter", "identity"):
+        candidates = [item for item in materials if item.get("category") == category and item.get("path") and item.get("readable")
+                      and (not item.get("persistent") or item.get("selected"))]
         candidates.sort(key=lambda item: (
             0 if str(item.get("name") or "").lower().endswith(".docx") else 1,
             int(item.get("size_bytes") or 0),
         ))
-        selected.extend(candidates[:1] if category in {"complaint", "authority"} else candidates[:5])
-    return selected
+        selected.extend(candidates)
+    return selected[:AI_MAX_SOURCE_DOCUMENTS]
 
 
 def _authority_agent_names(text: str, profiles: dict | None = None) -> list[str]:
@@ -1634,6 +1639,100 @@ def _service_address_signature(signatures: list[dict[str, Any]]) -> dict[str, An
     return designated or (next(iter(available.values())) if len(available) == 1 else None)
 
 
+def _filing_basic_warnings(facts: dict[str, Any], layy: dict[str, Any]) -> list[str]:
+    warnings = []
+    if _norm(facts.get("api_cause_code")) and _norm(facts.get("api_cause_code")) != _norm(layy.get("laayMz")):
+        warnings.append("官网案由代码未回读一致")
+    for local, official, label in (("case_name", "ajmc", "案件名称"), ("lawsuit_request", "ssqq", "诉讼请求")):
+        if _norm(facts.get(local)) and re.sub(r"\s+", "", _norm(facts.get(local))) != re.sub(r"\s+", "", _norm(layy.get(official))):
+            warnings.append(f"官网{label}未回读一致")
+    expected_amount = _official_claim_amount(facts.get("claim_amount"))
+    if expected_amount and _official_claim_amount(layy.get("sqbdje")) != expected_amount:
+        warnings.append("官网标的额未回读一致")
+    for key, label in (("facts_reason", "事实与理由"), ("hearing_procedure", "程序/审判请求"), ("prior_case", "既往关联案件")):
+        if _norm(facts.get(key)):
+            warnings.append(f"{label}未单独写入官网，请在官网核对")
+    return warnings
+
+
+def _filing_party_warnings(facts: dict[str, Any], rows: list[dict[str, Any]]) -> list[str]:
+    warnings: list[str] = []
+    details = facts.get("party_details") if isinstance(facts.get("party_details"), dict) else {}
+    for role in PARTY_ROLE_CODES:
+        for index, party in enumerate(_dedupe_parties(details.get(role)), 1):
+            name = _norm(party.get("name"))
+            number = _party_document_number(party)
+            row = _match_official_party(rows, PARTY_ROLE_CODES[role], name, number)
+            prefix = f"{PARTY_ROLE_LABELS[role]}{index}"
+            if not row:
+                warnings.append(f"官网{prefix}未回读到")
+                continue
+            try:
+                expected = _party_payload(party, role, {"id": "verification", "fyid": "verification"})
+            except HTTPException:
+                warnings.append(f"本地{prefix}资料不完整，无法逐项比对")
+                continue
+            fields = [("dwmc" if party.get("identity_type") == "legal_entity" else "xm", "姓名/名称"),
+                      ("zzhm" if party.get("identity_type") == "legal_entity" else "zjhm", "证件号码"),
+                      ("zzlx" if party.get("identity_type") == "legal_entity" else "zjlx", "证件类型"),
+                      ("dwzsd" if party.get("identity_type") == "legal_entity" else "dz", "住所地"),
+                      ("dsrlx", "主体类型"), ("cgj", "国别或地区")]
+            if party.get("identity_type") == "legal_entity":
+                fields.extend((("fddbrxm", "负责人姓名"), ("fddbrzw", "负责人职务"),
+                               ("fddbrzjhm", "负责人证件号码"), ("fddbrsjhm", "负责人电话")))
+            else:
+                fields.extend((("sjhm", "联系电话"), ("xb", "性别")))
+            for key, label in fields:
+                if _norm(expected.get(key)) and re.sub(r"\s+", "", _norm(expected.get(key))).upper() != re.sub(r"\s+", "", _norm(row.get(key))).upper():
+                    warnings.append(f"官网{prefix}{label}未回读一致")
+    return warnings
+
+
+def _filing_agent_warnings(facts: dict[str, Any], rows: list[dict[str, Any]]) -> list[str]:
+    if _norm(facts.get("representation_mode")) != "lawyer_agent":
+        return []
+    warnings = []
+    for index, agent in enumerate(_dedupe_agents(facts.get("agents") or [facts.get("agent")]), 1):
+        row = next((item for item in rows if
+                    (_norm(agent.get("document_number")) and _norm(agent.get("document_number")) == _norm(item.get("zjhm"))) or
+                    (_norm(agent.get("practice_number")) and _norm(agent.get("practice_number")) == _norm(item.get("zyzh"))) or
+                    (_norm(agent.get("name")) and _norm(agent.get("name")) == _norm(item.get("xm")))), None)
+        if not row:
+            warnings.append(f"官网代理人{index}未回读到")
+            continue
+        for local, official, label in (("name", "xm", "姓名"), ("document_number", "zjhm", "证件号码"),
+                                       ("practice_number", "zyzh", "执业证号"), ("law_firm", "zyjg", "律师事务所"),
+                                       ("mobile", "sjhm", "手机号码")):
+            if _norm(agent.get(local)) and re.sub(r"\s+", "", _norm(agent.get(local))).upper() != re.sub(r"\s+", "", _norm(row.get(official))).upper():
+                warnings.append(f"官网代理人{index}{label}未回读一致")
+    return warnings
+
+
+def _service_address_choice(addresses: Any, service: Any) -> tuple[str, str]:
+    """Only pick a uniquely matching saved address, or flag an opaque sole record."""
+    records = [item for item in addresses if isinstance(item, dict) and _norm(item.get("bh"))] if isinstance(addresses, list) else []
+    if not records:
+        raise HTTPException(status_code=422, detail="当前一张网账号没有已保存的邮寄送达地址，请先在官网个人信息中保存后继续")
+    service = service if isinstance(service, dict) else {}
+    wanted = re.sub(r"\s+", "", _norm(service.get("address")))
+    address_keys = ("address", "dz", "sddz", "yjdz", "xxdz", "mailAddress", "mailingAddress", "detailAddress")
+    phone_keys = ("mobile", "phone", "sjhm", "lxdh")
+    def values(item: dict[str, Any], keys: tuple[str, ...]) -> set[str]:
+        return {re.sub(r"\s+", "", _norm(item.get(key))) for key in keys if _norm(item.get(key))}
+    matches = [item for item in records if wanted and wanted in values(item, address_keys)]
+    mobile = re.sub(r"\s+", "", _norm(service.get("mobile")))
+    if len(matches) > 1 and mobile:
+        matches = [item for item in matches if mobile in values(item, phone_keys)]
+    if len(matches) == 1:
+        return _norm(matches[0]["bh"]), ""
+    if len(records) == 1 and not matches:
+        exposed = [_norm(records[0].get(key)) for key in address_keys if _norm(records[0].get(key))]
+        if wanted and exposed:
+            raise HTTPException(status_code=422, detail="确认页送达地址与官网保存的地址不一致，请先核对官网地址")
+        return _norm(records[0]["bh"]), "官网只返回一条保存的送达地址，但无法自动核对其内容，请在官网确认"
+    raise HTTPException(status_code=422, detail="无法唯一匹配确认页送达地址，请在官网选择地址并生成确认书后继续")
+
+
 FILING_API_PATH = "/yzw-zxfw-lafw/api/v3"
 CIVIL_CAUSE_TREE_GROUP = "0300"
 CIVIL_CASE_CATEGORY = "sp"
@@ -2088,8 +2187,8 @@ def register_automated_filing_routes(
         nonlocal cause_dict_refreshing
         body = await request.json()
         root, materials, _local_facts, warnings = _scan_folder(_norm(body.get("folder_path")))
-        # Folder scanning is only an inventory step.  Filing fields are filled
-        # exclusively by Stella AI from the source materials, not local rules.
+        # Folder scanning is only an inventory step. Preserve previously
+        # reviewed facts for the same task; a retry must not erase them.
         facts: dict[str, Any] = {}
         with get_db() as conn:
             # Expose the official cause dictionary from the first scan so the
@@ -2105,14 +2204,32 @@ def register_automated_filing_routes(
             existing = conn.execute("SELECT * FROM automated_filing_jobs WHERE real_path=?", (str(root),)).fetchone()
             if existing:
                 existing_facts = _loads(existing["facts_json"], {})
+                if int(existing["id"]) in running_api_jobs or _norm(existing["status"]) in interrupted_api_stages:
+                    raise HTTPException(status_code=409, detail="官网执行进行中，请等待当前步骤结束后再操作")
                 if existing_facts.get("api_draft_id"):
                     raise HTTPException(
                         status_code=409,
                         detail="该文件夹已创建一张网官网草稿。为避免覆盖已写入的信息，当前不允许重新扫描；请继续查看 API 执行状态。",
                     )
                 job_id = int(existing["id"])
-                conn.execute("UPDATE automated_filing_jobs SET folder_path=?,folder_name=?,status='review_ready',facts_json=?,materials_json=?,warnings_json=?,updated_at=? WHERE id=?",
-                             (str(root), root.name, _json(facts), _json(materials), _json(warnings), stamp, job_id))
+                candidates = facts.get("court_cause_candidates", [])
+                facts = existing_facts if isinstance(existing_facts, dict) else {}
+                facts["court_cause_candidates"] = candidates
+                if body.get("job_id") == job_id and isinstance(body.get("facts"), dict):
+                    facts.update({key: value for key, value in body["facts"].items()
+                                  if isinstance(key, str) and not key.startswith("api_")})
+                old_materials = _loads(existing["materials_json"], [])
+                selections = {str(item.get("path")): bool(item.get("selected")) for item in old_materials if isinstance(item, dict)}
+                if body.get("job_id") == job_id and isinstance(body.get("materials"), list):
+                    selections.update({str(item.get("path")): bool(item.get("selected")) for item in body["materials"] if isinstance(item, dict)})
+                for item in materials:
+                    if item.get("path") in selections:
+                        item["selected"] = selections[item["path"]]
+                updated = conn.execute("UPDATE automated_filing_jobs SET folder_path=?,folder_name=?,status='review_ready',facts_json=?,materials_json=?,warnings_json=?,ai_json='{}',confirmed_at='',updated_at=? WHERE id=? AND facts_json IS ? AND materials_json IS ? AND ai_json IS ? AND status IS ?",
+                                       (str(root), root.name, _json(facts), _json(materials), _json(warnings), stamp, job_id,
+                                        existing["facts_json"], existing["materials_json"], existing["ai_json"], existing["status"]))
+                if updated.rowcount != 1:
+                    raise HTTPException(status_code=409, detail="扫描期间任务已更改，已保留现有资料；请重新操作")
             else:
                 cursor = conn.execute("INSERT INTO automated_filing_jobs(folder_path,real_path,folder_name,status,facts_json,materials_json,warnings_json,created_at,updated_at) VALUES(?,?,?,'review_ready',?,?,?,?,?)",
                                       (str(root), str(root), root.name, _json(facts), _json(materials), _json(warnings), stamp, stamp))
@@ -2161,44 +2278,111 @@ def register_automated_filing_routes(
         if not parse_file or not call_ai:
             raise HTTPException(status_code=503, detail="当前未配置 Stella AI 识别能力")
         with get_db() as conn:
-            job = _job_dict(conn, conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone())
+            row = conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone()
+            job = _job_dict(conn, row)
+            if job["facts"].get("api_draft_id") or job["status"] == "confirmed" or str(job["status"]).startswith("api_"):
+                raise HTTPException(status_code=409, detail="任务已确认或已进入官网执行，不能覆盖已确认信息")
+            baseline = (row["facts_json"], row["materials_json"], row["ai_json"], row["status"])
         source_materials = _ai_source_materials(job["materials"])
-        async def read_source(item: dict[str, Any]) -> dict[str, Any] | None:
+        eligible = [item for item in job["materials"] if item.get("category") in {
+            "complaint", "authority", "identity", "agent_identity", "lawyer_certificate", "law_firm_letter"
+        } and item.get("path") and item.get("readable") and (not item.get("persistent") or item.get("selected"))]
+        selected_paths = {str(item.get("path")) for item in source_materials}
+        source_issues = [f"材料超过识别数量上限，未读取：{item.get('name', '')}"
+                         for item in eligible if str(item.get("path")) not in selected_paths]
+        ocr_slots = asyncio.Semaphore(4)
+
+        async def run_local_ocr(path: Path, pages: list[int] | None = None) -> str:
+            async with ocr_slots:
+                loop = asyncio.get_running_loop()
+                if pages is None:
+                    return await loop.run_in_executor(None, _local_ocr_text, path)
+                return await loop.run_in_executor(None, _local_ocr_text, path, pages)
+
+        async def read_source(item: dict[str, Any]) -> dict[str, Any]:
             path = Path(str(item["path"]))
+            name = str(item["name"])
             if not path.is_file():
-                return None
+                return {"name": name, "warning": f"未能读取材料：{name}"}
             native_text = _read_text(path).strip()
+            parsed: dict[str, Any] = {}
             try:
                 parsed = await asyncio.wait_for(
                     asyncio.get_running_loop().run_in_executor(None, parse_file, path),
                     timeout=AI_PARSE_TIMEOUT_SECONDS,
                 )
+                if not isinstance(parsed, dict):
+                    parsed = {}
                 text = str(parsed.get("content") or "").strip()
             except Exception:
+                parsed = {}
                 text = ""
-            # The common file parser may not expose selectable text from a
-            # perfectly readable local PDF/DOCX.  Keep a local fallback before
-            # giving up on a core filing document.
-            if not text:
-                text = native_text
+                if native_text:
+                    source_issues.append(f"{name} 的完整解析未完成，仅使用直接提取的文字，请核对")
             ocr_used = False
-            if not text:
-                text = await asyncio.wait_for(
-                    asyncio.get_running_loop().run_in_executor(None, _local_ocr_text, path),
-                    timeout=AI_OCR_TIMEOUT_SECONDS,
-                )
-                text = _norm(text)
-                ocr_used = bool(text)
+            warnings: list[str] = []
+            if parsed.get("needs_ocr") or not (text or native_text):
+                page_numbers = [number for number in (parsed.get("ocr_pages") or []) if isinstance(number, int) and number > 0]
+                requested_pages = page_numbers[:8]
+                try:
+                    if path.suffix.lower() == ".pdf" and requested_pages:
+                        results = await asyncio.wait_for(asyncio.gather(*(
+                            run_local_ocr(path, [number]) for number in requested_pages
+                        )), timeout=AI_OCR_TIMEOUT_SECONDS)
+                        ocr_pages = {number: _norm(value) for number, value in zip(requested_pages, results)}
+                        missing_pages = [number for number in page_numbers if not ocr_pages.get(number)]
+                        if missing_pages:
+                            warnings.append(f"{name} 的扫描页未完整识别：" + "、".join(map(str, missing_pages)))
+                        # Reassemble the document in page order so original
+                        # text and scanned pages both reach the model.
+                        import fitz
+                        with fitz.open(path) as pdf:
+                            chunks = [ocr_pages.get(index + 1) or (page.get_text() or "")
+                                      for index, page in enumerate(pdf)]
+                        text = "\n\n".join(chunk for chunk in chunks if chunk.strip()) or native_text
+                        native_text = text
+                        ocr_used = any(ocr_pages.values())
+                    else:
+                        ocr_text = await asyncio.wait_for(run_local_ocr(path), timeout=AI_OCR_TIMEOUT_SECONDS)
+                        ocr_used = bool(_norm(ocr_text))
+                        text = _norm(ocr_text) or native_text
+                        if parsed.get("needs_ocr") and not ocr_used:
+                            warnings.append(f"{name} 的扫描页未能完成本机 OCR")
+                except (asyncio.TimeoutError, OSError, ValueError, RuntimeError):
+                    text = native_text
+                    warnings.append(f"{name} 的本机 OCR 未完成")
+            elif not text:
+                text = native_text
             if text:
-                # ``text`` is best for the AI prompt (and may be HTML from the
-                # shared parser).  The native text retains the original Word/
-                # PDF paragraph structure needed to reproduce facts/reasons.
-                return {"name": str(item["name"]), "category": item.get("category", ""), "text": text,
-                        "native_text": native_text or text, "ocr_used": ocr_used}
-            return None
+                if len(text) > AI_DOCUMENT_MAX_CHARS:
+                    warnings.append(f"{name} 仅前 {AI_DOCUMENT_MAX_CHARS} 字参与 AI 识别，请核对其余内容")
+                return {"name": name, "category": item.get("category", ""), "text": text,
+                        "native_text": native_text or text, "ocr_used": ocr_used, "warnings": warnings}
+            return {"name": name, "warning": f"未能从材料提取文字：{name}"}
 
         parsed_sources = await asyncio.gather(*(read_source(item) for item in source_materials))
-        documents = [item for item in parsed_sources if item]
+        documents = [item for item in parsed_sources if item.get("text")]
+        for item in parsed_sources:
+            source_issues.extend(item.get("warnings") or [])
+            if item.get("warning"):
+                source_issues.append(item["warning"])
+        # A stored certificate is relevant only when the authorization itself
+        # identifies that lawyer (or the user has explicitly selected it).
+        authorized = {re.sub(r"\s+", "", name) for document in documents if document.get("category") == "authority"
+                      for name in _authority_agent_names(document.get("native_text") or document.get("text") or "")}
+        matching_certificates = [item for item in job["materials"] if item.get("persistent") and item.get("readable")
+                                 and item.get("category") == "lawyer_certificate" and item.get("path")
+                                 and str(item.get("path")) not in selected_paths
+                                 and re.sub(r"\s+", "", _norm(item.get("agent_name"))) in authorized]
+        available = max(0, AI_MAX_SOURCE_DOCUMENTS - len(source_materials))
+        for item in matching_certificates[available:]:
+            source_issues.append(f"材料超过识别数量上限，未读取：{item.get('name', '')}")
+        for item in await asyncio.gather(*(read_source(item) for item in matching_certificates[:available])):
+            source_issues.extend(item.get("warnings") or [])
+            if item.get("warning"):
+                source_issues.append(item["warning"])
+            if item.get("text"):
+                documents.append(item)
         if not documents:
             if not source_materials:
                 raise HTTPException(status_code=422, detail=(
@@ -2211,6 +2395,8 @@ def register_automated_filing_routes(
                 "当事人主体资料的扫描件清晰可读；本次已尝试识别："
                 + "、".join(str(item.get("name")) for item in source_materials)))
         complaint_document = next((item for item in documents if item.get("category") == "complaint"), None)
+        if not complaint_document:
+            source_issues.append("未读取到起诉状或申请书，案件基本信息可能不完整；请检查文件名和内容")
         complaint_text = (complaint_document.get("native_text") or complaint_document.get("text") or "") if complaint_document else ""
         document_facts = _extract_facts(complaint_text)
         with get_db() as conn:
@@ -2225,9 +2411,17 @@ def register_automated_filing_routes(
             extracted = _model_json(str(answer or ""))
         except asyncio.TimeoutError as exc:
             raise HTTPException(status_code=504, detail="AI 识别超过 75 秒未完成，已停止本次请求；请重试或检查起诉状、授权委托书和主体资料是否清晰") from exc
+        except HTTPException:
+            raise
         except Exception as exc:
             raise HTTPException(status_code=502, detail="Stella AI 识别失败，请检查当前模型配置后重试") from exc
-        if not extracted:
+        useful_scalars = ("court_name", "cause", "lawsuit_request", "claim_amount", "case_name", "facts_reason")
+        has_facts = any(_norm(extracted.get(key)) for key in useful_scalars)
+        has_people = any(isinstance(item, dict) and _norm(item.get("name")) or isinstance(item, str) and _norm(item)
+                         for key in ("plaintiffs", "defendants", "third_parties", "agents")
+                         for item in (extracted.get(key) if isinstance(extracted.get(key), list) else []))
+        contact = extracted.get("service_contact") if isinstance(extracted.get("service_contact"), dict) else {}
+        if not (has_facts or has_people or any(_norm(contact.get(key)) for key in ("mobile", "address"))):
             raise HTTPException(status_code=502, detail="AI 未返回可用的结构化识别结果")
         # A role-qualified cause from the pleading outranks a model's choice of
         # a neighbouring label.  This is deliberately narrow: if the document
@@ -2313,7 +2507,9 @@ def register_automated_filing_routes(
                 authority_names.extend(_authority_agent_names(document.get("native_text") or document.get("text") or "", profiles))
         authority_names = list(dict.fromkeys(authority_names))
         if authority_names:
-            agents = [{"name": name} for name in authority_names]
+            by_name = {re.sub(r"\s+", "", _norm(item.get("name"))): item
+                       for item in agents if isinstance(item, dict) and _norm(item.get("name"))}
+            agents = [{**by_name.get(re.sub(r"\s+", "", name), {}), "name": name} for name in authority_names]
         if not agents and isinstance(extracted.get("agent"), dict):
             agents = [extracted["agent"]]
         agents = _dedupe_agents([
@@ -2321,41 +2517,72 @@ def register_automated_filing_routes(
             for item in agents if isinstance(item, dict) and _norm(item.get("name"))
         ])
         if agents:
+            previous_agents = _dedupe_agents(job["facts"].get("agents") or [job["facts"].get("agent")])
+            previous_by_name = {re.sub(r"\s+", "", _norm(item.get("name"))): item for item in previous_agents}
+            agents = [_merge_party(previous_by_name.get(re.sub(r"\s+", "", _norm(item.get("name")))) or {}, item) for item in agents]
+            current_names = {re.sub(r"\s+", "", _norm(item.get("name"))) for item in agents}
+            agents.extend(item for item in previous_agents if re.sub(r"\s+", "", _norm(item.get("name"))) not in current_names)
             extracted["agents"] = agents
             extracted["agent"] = agents[0]
         if _norm(extracted.get("cause")):
             extracted["cause"] = _normalise_cause(extracted["cause"])
         facts = dict(job["facts"])
+        previous_facts_reason = _norm(facts.get("facts_reason"))
         full_facts_reason = _extract_full_facts_reason(
             complaint_document.get("native_text") or complaint_document.get("text") if complaint_document else ""
         )
-        for key in ("court_name", "case_type", "cause", "lawsuit_request", "claim_amount", "case_name", "facts_reason", "hearing_procedure", "representation_mode", "agent", "agents", "service_contact"):
+        preserved_existing = False
+        for key in ("court_name", "case_type", "cause", "lawsuit_request", "claim_amount", "case_name", "facts_reason", "hearing_procedure", "representation_mode", "agent", "agents"):
             value = extracted.get(key)
             if value not in (None, "", [], {}):
-                facts[key] = value
-        if full_facts_reason:
+                if key in {"agent", "agents"} or facts.get(key) in (None, "", [], {}, "unknown"):
+                    facts[key] = value
+                elif facts[key] != value:
+                    preserved_existing = True
+        if isinstance(extracted.get("service_contact"), dict):
+            service = dict(facts.get("service_contact") or {})
+            for key, value in extracted["service_contact"].items():
+                if _norm(value) and not _norm(service.get(key)):
+                    service[key] = value
+            facts["service_contact"] = service
+        if full_facts_reason and not previous_facts_reason:
             facts["facts_reason"] = full_facts_reason
         if cause_candidates:
             facts["court_cause_candidates"] = cause_candidates
-        if isinstance(extracted.get("cause_decision"), dict):
+        if isinstance(extracted.get("cause_decision"), dict) and _normalise_cause(extracted.get("cause")) == _normalise_cause(facts.get("cause")):
             facts["cause_decision"] = extracted["cause_decision"]
+        party_details = dict(facts.get("party_details") or {})
         for key in ("plaintiffs", "defendants", "third_parties"):
             value = extracted.get(key)
-            if isinstance(value, list) and value:
-                facts[key] = [str(item.get("name") or "").strip() if isinstance(item, dict) else str(item).strip()
-                              for item in value]
-                facts[key] = [item for item in facts[key] if item]
-        if any(isinstance(extracted.get(key), list) for key in ("plaintiffs", "defendants", "third_parties")):
-            facts["party_details"] = {
-                "plaintiffs": _dedupe_parties(extracted.get("plaintiffs")),
-                "defendants": _dedupe_parties(extracted.get("defendants")),
-                "third_parties": _dedupe_parties(extracted.get("third_parties")),
-            }
+            if not isinstance(value, list) or not value:
+                continue
+            previous = _dedupe_parties(party_details.get(key))
+            incoming = _dedupe_parties([item if isinstance(item, dict) else {"name": str(item)} for item in value])
+            combined: list[dict[str, Any]] = []
+            used: set[int] = set()
+            for item in incoming:
+                number = _party_document_number(item)
+                name = re.sub(r"\s+", "", _norm(item.get("name")))
+                match = next((old for old in previous if id(old) not in used and
+                              ((number and _party_document_number(old) == number) or
+                               (name and name == re.sub(r"\s+", "", _norm(old.get("name"))) and
+                                not (number and _party_document_number(old) and number != _party_document_number(old))))), None)
+                if match:
+                    used.add(id(match))
+                old = dict(match or {})
+                if old.get("identity_type") == "unknown":
+                    old.pop("identity_type")
+                combined.append(_merge_party(old, item))
+            combined.extend(item for item in previous if id(item) not in used)
+            party_details[key] = _dedupe_parties(combined)
+            facts[key] = [item["name"] for item in party_details[key]]
+        if party_details:
+            facts["party_details"] = party_details
         materials = list(job["materials"])
-        recognized_agent_names = {_norm(item.get("name")) for item in extracted.get("agents") or [] if isinstance(item, dict)}
+        recognized_agent_names = {re.sub(r"\s+", "", _norm(item.get("name"))) for item in extracted.get("agents") or [] if isinstance(item, dict)}
         for material in materials:
             if material.get("persistent") and material.get("category") == "lawyer_certificate":
-                material["selected"] = _norm(material.get("agent_name")) in recognized_agent_names
+                material["selected"] = bool(material.get("selected")) or re.sub(r"\s+", "", _norm(material.get("agent_name"))) in recognized_agent_names
         valid_categories = set(MATERIAL_DESTINATIONS)
         material_by_name = {str(item.get("name")): item for item in materials}
         for item in extracted.get("material_classifications") or []:
@@ -2369,6 +2596,12 @@ def register_automated_filing_routes(
                                "ai_confidence": float(item.get("confidence") or 0), "ai_reason": str(item.get("reason") or "")})
         actual_model = result[2] if isinstance(result, (tuple, list)) and len(result) > 2 else "workbuddy"
         review_notes = [str(note).strip() for note in (extracted.get("review_notes") or []) if str(note).strip()]
+        review_notes.extend(source_issues)
+        if preserved_existing:
+            review_notes.append("已保留本页原有填写；如需重新识别某字段，可清空该字段后重试")
+        missing_fields = _missing_official_required_fields(facts)
+        if missing_fields:
+            review_notes.append("仍需核对或补充必填项：" + "、".join(missing_fields[:8]) + ("等" if len(missing_fields) > 8 else ""))
         for correction in name_corrections:
             role_label = _role_label(correction["role"], _case_terms(facts.get("cause")))
             review_notes.append(f"{role_label}名称已按本地资料库的统一社会信用代码/证件号校正：{correction['from']} → {correction['to']}")
@@ -2376,13 +2609,26 @@ def register_automated_filing_routes(
         cause_decision = facts.get("cause_decision") if isinstance(facts.get("cause_decision"), dict) else {}
         if cause_decision.get("needs_review") and _norm(cause_decision.get("basis")):
             review_notes.append("案由需核对：" + _norm(cause_decision["basis"]))
-        ai_data = {"model": str(actual_model or "当前 AI API 设置"), "field_confidence": extracted.get("field_confidence") or {},
+        ai_data = {"model": str(actual_model or "当前 AI API 设置"), "status": "partial" if source_issues or missing_fields else "complete", "field_confidence": extracted.get("field_confidence") or {},
                    "review_notes": list(dict.fromkeys(review_notes)), "documents": [item["name"] for item in documents], "updated_at": _now()}
         ai_data["ocr_documents"] = [item["name"] for item in documents if item.get("ocr_used")]
         with get_db() as conn:
-            conn.execute("UPDATE automated_filing_jobs SET facts_json=?,materials_json=?,ai_json=?,updated_at=? WHERE id=?",
-                         (_json(facts), _json(materials), _json(ai_data), _now(), job_id))
-            _event(conn, job_id, "ai_extract", "Stella AI 已完成起诉状、授权委托书及主体资料的结构化识别", {"documents": ai_data["documents"], "model": ai_data["model"]})
+            current_row = conn.execute("SELECT facts_json,materials_json,ai_json,status FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone()
+            if current_row and tuple(current_row) != baseline:
+                old_facts, current_facts = _loads(baseline[0], {}), _loads(current_row["facts_json"], {})
+                metadata = ("case_short_name", "case_short_name_for")
+                if (isinstance(old_facts, dict) and isinstance(current_facts, dict)
+                        and {k: v for k, v in old_facts.items() if k not in metadata} == {k: v for k, v in current_facts.items() if k not in metadata}
+                        and tuple(current_row)[1:] == baseline[1:]):
+                    for key in metadata:
+                        if key in current_facts:
+                            facts[key] = current_facts[key]
+                    baseline = tuple(current_row)
+            updated = conn.execute("UPDATE automated_filing_jobs SET facts_json=?,materials_json=?,ai_json=?,updated_at=? WHERE id=? AND facts_json IS ? AND materials_json IS ? AND ai_json IS ? AND status IS ?",
+                                   (_json(facts), _json(materials), _json(ai_data), _now(), job_id, *baseline))
+            if updated.rowcount != 1:
+                raise HTTPException(status_code=409, detail="识别期间任务已更改，已保留现有资料；请重新识别")
+            _event(conn, job_id, "ai_extract", "Stella AI 已完成结构化识别，请核对待补充字段", {"documents": ai_data["documents"], "model": ai_data["model"], "status": ai_data["status"]})
             conn.commit()
             return _job_dict(conn, conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone())
 
@@ -2606,13 +2852,14 @@ def register_automated_filing_routes(
         layy, _parties, _agents, _materials = _filing_detail_sections(verified)
         if _norm(layy.get("laayMz")) != cause_code:
             raise HTTPException(status_code=502, detail="官网草稿未回读到已确认的案由，请稍后继续或到官网核对草稿")
+        field_warnings = _filing_basic_warnings(facts, layy)
         with get_db() as conn:
             row = conn.execute("SELECT facts_json FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone()
             current = _loads(row["facts_json"], {})
             current.update({"api_cause_for": cause, "api_cause_label": cause_label, "api_cause_code": cause_code})
             conn.execute("UPDATE automated_filing_jobs SET status='api_basic_info_written',facts_json=?,updated_at=? WHERE id=?",
                          (_json(current), _now(), job_id))
-            _event(conn, job_id, "api_basic_info", "已通过 Token API 写入并回读官网基本信息", {"draft_id": draft_id, "cause_code": cause_code, "official_case_name": _norm(layy.get("ajmc")), "claim_amount_yuan": official_claim_amount})
+            _event(conn, job_id, "api_basic_info", "已通过 Token API 写入并回读官网基本信息", {"draft_id": draft_id, "cause_code": cause_code, "official_case_name": _norm(layy.get("ajmc")), "claim_amount_yuan": official_claim_amount, "field_warnings": field_warnings})
             conn.commit()
             return _job_dict(conn, conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone())
 
@@ -2875,7 +3122,7 @@ def register_automated_filing_routes(
             )
         with get_db() as conn:
             conn.execute("UPDATE automated_filing_jobs SET status='api_parties_written',updated_at=? WHERE id=?", (_now(), job_id))
-            _event(conn, job_id, "api_parties", "已通过 Token API 写入并回读官网草稿当事人", {"created": created, "updated": updated, "already_present": skipped, "expected_count": expected_count, "official_count": len(verified_parties), "party_roles": count_parts, "ocr_state": ocr_state, "unmatched_ocr_card_count": len(extra_rows), "removed_placeholder_cards": removed_placeholders, "removed_exact_duplicate_cards": removed_exact_duplicates, "duplicate_delete_errors": exact_cleanup.get("delete_errors", [])})
+            _event(conn, job_id, "api_parties", "已通过 Token API 写入并回读官网草稿当事人", {"created": created, "updated": updated, "already_present": skipped, "expected_count": expected_count, "official_count": len(verified_parties), "party_roles": count_parts, "ocr_state": ocr_state, "unmatched_ocr_card_count": len(extra_rows), "removed_placeholder_cards": removed_placeholders, "removed_exact_duplicate_cards": removed_exact_duplicates, "duplicate_delete_errors": exact_cleanup.get("delete_errors", []), "field_warnings": _filing_party_warnings(facts, verified_parties)})
             conn.commit()
             return _job_dict(conn, conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone())
 
@@ -2935,7 +3182,7 @@ def register_automated_filing_routes(
             )
         with get_db() as conn:
             conn.execute("UPDATE automated_filing_jobs SET status='api_agent_written',updated_at=? WHERE id=?", (_now(), job_id))
-            _event(conn, job_id, "api_agent", "已通过 Token API 写入并回读官网草稿代理人", {"created": created, "updated": updated, "expected_count": len(agents), "official_count": len(verified_agents)})
+            _event(conn, job_id, "api_agent", "已通过 Token API 写入并回读官网草稿代理人", {"created": created, "updated": updated, "expected_count": len(agents), "official_count": len(verified_agents), "field_warnings": _filing_agent_warnings(facts, verified_agents)})
             conn.commit()
             return _job_dict(conn, conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone())
 
@@ -3066,15 +3313,18 @@ def register_automated_filing_routes(
             raise HTTPException(status_code=422, detail="官网草稿没有送达地址确认书上传栏位")
         already_attached = _service_address_is_attached(slots)
         signature, address_id = None, ""
+        address_warning = "官网已有送达地址确认书，无法自动核对其内容，请在官网确认" if already_attached and not replace else ""
         if not already_attached or replace:
             addresses_page = await automated_filing_api_call("POST", "/yzw-zxfw-yhfw/api/v1/grxx/yjsd/list", {"pageNum": 1, "pageSize": 1000})
             signatures_page = await automated_filing_api_call("POST", "/yzw-zxfw-ajfw/api/v1/dzqm/dzqmList", {"pageNum": 1, "pageSize": 1000})
             addresses = addresses_page.get("data", addresses_page.get("records")) if isinstance(addresses_page, dict) else addresses_page
             signatures = signatures_page.get("data", signatures_page.get("records")) if isinstance(signatures_page, dict) else signatures_page
-            address_id = next((_norm(item.get("bh")) for item in addresses or [] if isinstance(item, dict) and _norm(item.get("bh"))), "")
+            if isinstance(addresses, dict):
+                addresses = addresses.get("records") or addresses.get("data") or []
+            if isinstance(signatures, dict):
+                signatures = signatures.get("records") or signatures.get("data") or []
+            address_id, address_warning = _service_address_choice(addresses, facts.get("service_contact"))
             signatures = [item for item in signatures or [] if isinstance(item, dict) and _norm(item.get("osspath"))]
-            if not address_id:
-                raise HTTPException(status_code=422, detail="当前一张网账号没有已保存的邮寄送达地址，请先在官网个人信息中保存后继续")
             if not signatures:
                 raise HTTPException(status_code=422, detail="当前一张网账号没有已保存的电子签名，请先在官网完成签名后继续")
             signature = _service_address_signature(signatures)
@@ -3107,9 +3357,10 @@ def register_automated_filing_routes(
             # It posts the configured upload slot to this endpoint, which both
             # creates the PDF and attaches it to the draft's required slot.
             payload = dict(service_slot)
+            service = facts.get("service_contact") if isinstance(facts.get("service_contact"), dict) else {}
             payload.update({
                 "qmPath": _norm(signature.get("osspath")), "sddzxxId": address_id,
-                "sjhm": "", "email": "", "layyid": _norm(layy.get("id")),
+                "sjhm": _norm(service.get("mobile")), "email": "", "layyid": _norm(layy.get("id")),
                 "fyId": _norm(layy.get("fyid") or layy.get("fyId")), "ssclid": _norm(service_slot.get("ssclid") or service_slot.get("id")),
             })
             await automated_filing_api_call("POST", "/yzw-zxfw-lafw/api/v3/layy/ssclfj/upload", payload)
@@ -3123,6 +3374,7 @@ def register_automated_filing_routes(
                 "already_present": already_attached, "replaced": replace,
                 "signature_version": _norm((signature or {}).get("version")),
                 "signature_time": _norm((signature or {}).get("qssj")),
+                "verification_warning": address_warning,
             })
             conn.commit()
             return _job_dict(conn, conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone())
@@ -3227,6 +3479,13 @@ def register_automated_filing_routes(
             layy, official_parties, official_agents, materials = _filing_detail_sections(detail)
         effective_parties = _effective_official_parties(official_parties)
         service_made = _service_address_is_attached(materials)
+        field_warnings = (_filing_basic_warnings(facts, layy) + _filing_party_warnings(facts, official_parties)
+                          + _filing_agent_warnings(facts, official_agents))
+        address_event = next((event for event in job.get("events", []) if event.get("stage") == "api_service_address" and event.get("status") == "done"), None)
+        if address_event:
+            warning = (address_event.get("detail") or {}).get("verification_warning")
+            if warning:
+                field_warnings.append(str(warning))
         return {
             "checked_at": _now(), "draft_ready": True,
             "court_name": _norm(layy.get("fymc")), "case_type": _norm(layy.get("cajlx")),
@@ -3234,7 +3493,7 @@ def register_automated_filing_routes(
             # The official detail currently returns a cause code in laayMz.  The
             # lawyer-confirmed cause name is more useful for the review screen;
             # retain the official code separately for traceability.
-            "cause": _norm(facts.get("cause")) or _norm(layy.get("laaymc")) or _norm(layy.get("laayMz")),
+            "cause": _norm(layy.get("laay")) or _norm(layy.get("laaymc")) or _norm(facts.get("cause")) or _norm(layy.get("laayMz")),
             "official_cause_code": _norm(layy.get("laayMz")),
             # Include named, incomplete OCR duplicates in the visible count;
             # otherwise a failed cleanup can misleadingly report 4 / 4.
@@ -3259,6 +3518,7 @@ def register_automated_filing_routes(
             "material_count": sum(len(slot.get("wjs") or []) for slot in materials if isinstance(slot, dict)),
             "material_slots": sum(bool(slot.get("wjs")) for slot in materials if isinstance(slot, dict)),
             "service_address_generated": service_made,
+            "field_warnings": list(dict.fromkeys(field_warnings)),
             "service_address_file_count": len((_service_address_slot(materials) or {}).get("wjs") or []),
             "expected_party_count": sum(len(_dedupe_parties((facts.get("party_details") or {}).get(role))) for role in PARTY_ROLE_CODES),
             "expected_agent_count": len(_dedupe_agents(facts.get("agents"))) if _norm(facts.get("representation_mode")) == "lawyer_agent" else 0,
@@ -3316,6 +3576,12 @@ def register_automated_filing_routes(
                 "detail": event.get("detail", {}) if event else {},
             })
         completed = sum(item["state"] == "done" for item in steps)
+        field_warnings = list(dict.fromkeys(
+            warning for item in steps for warning in (
+                list((item.get("detail") or {}).get("field_warnings") or [])
+                + ([str((item.get("detail") or {}).get("verification_warning"))] if (item.get("detail") or {}).get("verification_warning") else [])
+            ) if warning
+        ))
         active = next((item for item in steps if item["state"] == "running"), None)
         failed = next((item for item in steps if item["state"] == "failed"), None)
         if active:
@@ -3329,7 +3595,8 @@ def register_automated_filing_routes(
             summary = "信息已确认，尚未发起 Token API 写入；当前没有后台接口请求在运行。"
         elif completed == len(steps):
             phase, is_running = "complete", False
-            summary = "Token API 各阶段已完成，等待律师在官网进行最终提交前核对。"
+            summary = ("Token API 各阶段已完成，但部分字段未回读一致，请到官网逐项核对。" if field_warnings
+                       else "Token API 各阶段已完成，等待律师在官网进行最终提交前核对。")
         elif completed:
             phase, is_running = "paused_between_steps", False
             summary = "已有阶段完成；当前等待下一分项 API 校准，不代表后台请求卡住。"
@@ -3340,5 +3607,5 @@ def register_automated_filing_routes(
             "job_id": job_id, "job_status": job["status"], "updated_at": job["updated_at"],
             "confirmed_at": job["confirmed_at"], "draft_id": _norm(job["facts"].get("api_draft_id")),
             "phase": phase, "is_running": is_running, "completed_count": completed,
-            "total_count": len(steps), "summary": summary, "steps": steps,
+            "total_count": len(steps), "summary": summary, "steps": steps, "field_warnings": field_warnings,
         }

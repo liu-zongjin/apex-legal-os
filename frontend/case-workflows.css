@@ -904,3 +904,45 @@ html.dark-mode .timeline-progress-glow .summary-glow-spinner::after, html[data-t
   .timeline-legend::before { background: var(--apex-surface-solid); backdrop-filter: none; -webkit-backdrop-filter: none; }
   .source-dialog::backdrop { backdrop-filter: none; }
 }
+
+.case-research-mode .workflow-guide { display: none; }
+.case-research { display: grid; gap: var(--apex-space-4); margin-top: var(--apex-space-4); }
+.case-research .panel { min-width: 0; margin: 0; box-shadow: var(--apex-shadow-sm); }
+.case-research-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--apex-space-4); align-items: start; }
+.case-research-heading, .case-research-actions, .case-research-ask {
+  display: flex; align-items: center; gap: var(--apex-space-3); flex-wrap: wrap;
+}
+.case-research-heading { justify-content: space-between; }
+.case-research-heading h2 { margin: 0; }
+.case-research-heading h2 .note { margin-inline-start: var(--apex-space-1); font-weight: 500; }
+.case-research .button { min-height: 34px; padding-inline: var(--apex-space-3); white-space: nowrap; }
+.case-research .button .workflow-icon { width: var(--apex-icon-sm); height: var(--apex-icon-sm); }
+.case-research-ask { margin-top: var(--apex-space-4); }
+.case-research-brief-text { margin: var(--apex-space-2) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; }
+.case-research-brief textarea { display: block; width: 100%; margin-top: var(--apex-space-3); line-height: 1.65; resize: vertical; }
+.case-research-actions { justify-content: flex-end; margin-top: var(--apex-space-3); }
+.case-research-status { margin: var(--apex-space-3) 0 0; overflow-wrap: anywhere; line-height: 1.65; }
+.case-research-status:empty { margin: 0; }
+.case-research-list { padding: 0; margin: var(--apex-space-3) 0 0; list-style: none; }
+.case-research-list:empty { margin: 0; }
+.case-research-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--apex-space-3);
+  padding: var(--apex-space-3) 0; border-top: 1px solid var(--apex-border-subtle);
+}
+.case-research-row:last-child { padding-bottom: 0; }
+.case-research-article-link {
+  display: inline-flex; align-items: flex-start; gap: var(--apex-space-2);
+  width: 100%; padding: var(--apex-space-1) 0; border: 0; background: transparent; color: var(--apex-text);
+  text-align: start; font-weight: 600; line-height: 1.55; overflow-wrap: anywhere; cursor: pointer;
+}
+.case-research-article-link:hover { color: var(--workflow-accent); }
+.case-research-article-link .workflow-icon { color: var(--workflow-accent); margin-top: 2px; }
+.case-research-article-link span { min-width: 0; }
+.case-research-article p { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 0 0 0 var(--apex-space-6); line-height: 1.65; overflow-wrap: anywhere; }
+.case-research-bind { color: var(--workflow-accent); }
+.case-research-more { margin-top: var(--apex-space-4); }
+#caseResearchUnlinkMessage { overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .case-research-columns { grid-template-columns: minmax(0, 1fr); }
+}
