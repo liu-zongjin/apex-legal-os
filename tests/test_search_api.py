@@ -51,6 +51,87 @@ class SearchConfigurationTests(unittest.TestCase):
             search_api.select('yuanbao')
             self.assertEqual(search_api.selected_provider(), ('yuanbao', 'fixture-env-key'))
 
+    def test_explicit_provider_does_not_change_the_shared_default(self):
+        search_api.save_provider('yuanbao', api_key='fixture-yuanbao', enable=True)
+        search_api.save_provider('tavily', api_key='fixture-tavily')
+        self.assertEqual(search_api.selected_provider('tavily'), ('tavily', 'fixture-tavily'))
+        self.assertIsNone(search_api.selected_provider('builtin'))
+        self.assertEqual(search_api.selected_provider()[0], 'yuanbao')
+
+
+class SearchUsageTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = patch.object(ai_config, 'configuration_directory', return_value=Path(self.temp.name))
+        self.path.start()
+        self.env = patch.dict(os.environ, {item['env']: '' for item in search_api.PROVIDERS.values()})
+        self.env.start()
+        search_api.USAGE_CACHE.clear()
+
+    def tearDown(self):
+        self.env.stop()
+        self.path.stop()
+        self.temp.cleanup()
+        search_api.USAGE_CACHE.clear()
+
+    async def test_tavily_reports_plan_and_key_credits_and_caches(self):
+        search_api.save_provider('tavily', api_key='fixture-tavily-key')
+        calls = []
+        def handler(request):
+            calls.append(request)
+            return httpx.Response(200, json={'account':{'plan_limit':1000,'plan_usage':271},
+                                              'key':{'limit':800,'usage':100}})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            usage = await search_api.provider_usage(client, 'tavily')
+            again = await search_api.provider_usage(client, 'tavily')
+        self.assertEqual((usage['kind'], usage['remaining'], usage['key_remaining']), ('credits',729,700))
+        self.assertEqual(usage, again)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(str(calls[0].url), 'https://api.tavily.com/usage')
+        self.assertNotIn('fixture-tavily-key', json.dumps(usage))
+
+    async def test_bocha_balance_and_yuanbao_unknown_quota_are_not_counts(self):
+        search_api.save_provider('bocha', api_key='fixture-bocha-key')
+        search_api.save_provider('yuanbao', api_key='fixture-yuanbao-key')
+        calls = []
+        def handler(request):
+            calls.append(request)
+            return httpx.Response(200, json={'success':True,'data':{'remaining':2.35}})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            balance = await search_api.provider_usage(client, 'bocha')
+            quota = await search_api.provider_usage(client, 'yuanbao')
+        self.assertEqual((balance['kind'], balance['remaining']), ('balance_cny',2.35))
+        self.assertEqual(quota['status'], 'console')
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0].headers['Authorization'], 'Bearer fixture-bocha-key')
+
+    async def test_usage_failure_never_discloses_key_and_key_change_invalidates_cache(self):
+        search_api.save_provider('tavily', api_key='fixture-old-key')
+        seen = []
+        def handler(request):
+            seen.append(request)
+            return httpx.Response(401, json={'detail':'fixture-old-key'})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            failed = await search_api.provider_usage(client, 'tavily')
+            await search_api.provider_usage(client, 'tavily')
+            search_api.save_provider('tavily', api_key='fixture-new-key')
+            await search_api.provider_usage(client, 'tavily')
+        self.assertEqual(failed['status'], 'unavailable')
+        self.assertNotIn('fixture-old-key', json.dumps(failed))
+        self.assertEqual(len(seen), 2)
+
+    async def test_quota_is_clamped_and_missing_data_is_not_fabricated(self):
+        search_api.save_provider('tavily', api_key='fixture-tavily-key')
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={
+            'account':{'plan_limit':1000,'plan_usage':1005}, 'key':{'limit':None,'usage':5}}))) as client:
+            result = await search_api.provider_usage(client, 'tavily')
+        self.assertEqual(result['remaining'], 0)
+        self.assertNotIn('key_remaining', result)
+        search_api.USAGE_CACHE.clear()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={
+            'account':{'plan_limit':None,'plan_usage':20}}))) as client:
+            self.assertEqual((await search_api.provider_usage(client, 'tavily'))['status'], 'unavailable')
+
 
 class SearchTransportTests(unittest.IsolatedAsyncioTestCase):
     async def call(self, identifier, data, status=200):
@@ -124,6 +205,23 @@ class SearchTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('已使用备用搜索', warning)
         self.assertNotIn('fixture-key', warning)
 
+    async def test_explicit_provider_is_used_for_this_request(self):
+        calls = []
+        def handle(request):
+            calls.append(request.url.host)
+            if request.url.host == 'api.tavily.com':
+                return httpx.Response(200, json={'results':[{'title':'匿名合同公告','url':'https://example.org/a','content':'匿名合同规定'}]})
+            return httpx.Response(200, headers={'Content-Type':'text/html'}, text='<main>匿名合同的规定和适用条件。</main>')
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+        with patch.object(public_web_search.httpx, 'AsyncClient', return_value=client), \
+             patch.object(public_web_search, 'public_host', return_value=True), \
+             patch.object(search_api, 'selected_provider', return_value=('tavily','fixture-key')) as selected:
+            _, sources, _ = await public_web_search.general_web_context('匿名合同',
+                plan={'queries':['匿名合同'],'required_terms':['匿名合同']}, provider_override='tavily')
+        selected.assert_called_once_with('tavily')
+        self.assertEqual(sources[0]['search_provider'], 'Tavily')
+        self.assertEqual(calls.count('api.tavily.com'), 1)
+
     async def test_combined_web_evidence_and_sources(self):
         text = '[WEB:1] 匿名公告\n网址：https://example.org/a\n公开内容节选：匿名合同内容。'
         sources = [{'title':'匿名公告','url':'https://example.org/a','search_provider':'元宝搜索'}]
@@ -134,6 +232,16 @@ class SearchTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['cited_sources'][0]['url'], 'https://example.org/a')
         self.assertEqual(result['external_sources'][0]['search_provider'], '元宝搜索')
         self.assertIn('匿名合同内容', call.call_args.args[1][1]['content'])
+
+    async def test_combined_question_keeps_the_selected_engine(self):
+        text = '[WEB:1] 匿名公告\n网址：https://example.org/a\n公开内容节选：匿名合同内容。'
+        sources = [{'title':'匿名公告','url':'https://example.org/a','search_provider':'Tavily'}]
+        retrieval = AsyncMock(return_value=(text, sources, ''))
+        call = AsyncMock(return_value=('结论【依据1】', '', 'fixture-model'))
+        with patch.object(public_web_search, 'general_web_context', retrieval):
+            await ask_combined.answer_combined('匿名合同', 'fixture-model', {'web'},
+                get_db=lambda: None, call_ai=call, parse_file=lambda *a: None, search_provider='tavily')
+        self.assertEqual(retrieval.call_args.kwargs['provider_override'], 'tavily')
 
     async def test_routes_do_not_return_secret_and_reject_cross_origin(self):
         with tempfile.TemporaryDirectory() as directory, \

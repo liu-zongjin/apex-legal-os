@@ -27109,6 +27109,159 @@ function sourceModeForAskContext(context) {
    勾选任何 MCP 时按 MCP 数据隔离承诺独占，本地来源临时收起。 */
 
 const ASK_COMBINED_LABELS = {knowledge: '知识库', fada: '法答网', publicweb: '公开案例', web: '联网搜索', files: '文件'};
+let askSearchProviderState = null;
+let askSearchProviderLoad = null;
+const askSearchUsage = new Map();
+const askSearchUsageLoads = new Map();
+
+function askWebEnabled() {
+  return askContext?.type === 'combined' && (askContext.kinds || []).includes('web');
+}
+
+function askSearchUsageText(providerId) {
+  if (providerId === 'builtin') return '无需配置 API';
+  const usage = askSearchUsage.get(providerId);
+  if (!usage) return '正在读取额度…';
+  if (usage.status === 'console') return '额度请到控制台查看';
+  if (usage.status !== 'ok') return '额度暂不可用，到控制台查看';
+  if (usage.kind === 'balance_cny') return `余额 ¥${Number(usage.remaining).toFixed(2)}`;
+  if (usage.kind === 'credits') {
+    const plan = Number(usage.remaining), key = usage.key_remaining;
+    return key != null && Number(key) < plan
+      ? `密钥约余 ${Number(key).toLocaleString('zh-CN')} 次`
+      : `套餐约余 ${plan.toLocaleString('zh-CN')} 次`;
+  }
+  return '额度请到控制台查看';
+}
+
+function updateAskSearchButton() {
+  const button = document.getElementById('ask-web-search-btn');
+  const label = document.getElementById('ask-web-search-label');
+  const quota = document.getElementById('ask-web-search-quota');
+  if (!button || !label || !quota) return;
+  const enabled = askWebEnabled();
+  const selected = askSearchProviderState?.selected || 'builtin';
+  const provider = askSearchProviderState?.providers?.find(item => item.id === selected);
+  const shortName = {yuanbao:'元宝', bocha:'博查', tavily:'Tavily'}[selected] || provider?.name || '原有';
+  label.textContent = enabled && askSearchProviderState ? `联网搜索 · ${shortName}` : '联网搜索';
+  const usage = askSearchUsage.get(selected);
+  const canShow = enabled && usage && usage.status !== 'not_configured';
+  quota.hidden = !canShow;
+  const credits = usage?.kind === 'credits' ? Math.min(Number(usage.remaining), usage.key_remaining == null ? Infinity : Number(usage.key_remaining)) : null;
+  quota.textContent = !canShow ? '' : usage.status !== 'ok' ? '额度待查' : credits != null
+    ? `约 ${credits.toLocaleString('zh-CN')} 次` : `¥${Number(usage.remaining).toFixed(2)}`;
+  if (!button.disabled) button.title = enabled ? '选择搜索引擎或关闭联网搜索；搜索词会发送给所选服务商' : '选择搜索引擎并开启联网搜索';
+  if (usage?.status === 'ok' && enabled) button.title += `；${askSearchUsageText(selected)}，最近查询于 ${new Date(usage.checked_at).toLocaleString('zh-CN')}，可能因其他调用变化`;
+}
+
+async function loadAskSearchUsage(providerId) {
+  if (!providerId || providerId === 'builtin') return;
+  if (askSearchUsageLoads.has(providerId)) return askSearchUsageLoads.get(providerId);
+  const request = (async () => {
+    try {
+      const response = await fetch(`/api/search-providers/${encodeURIComponent(providerId)}/usage`, {cache:'no-store'});
+      const data = await response.json();
+      if (!response.ok) throw new Error('usage unavailable');
+      askSearchUsage.set(providerId, data);
+    } catch (_) {
+      askSearchUsage.set(providerId, {status:'unavailable'});
+    }
+    updateAskSearchButton();
+    if (!document.getElementById('ask-search-menu')?.hidden) renderAskSearchMenu();
+  })();
+  askSearchUsageLoads.set(providerId, request);
+  try { await request; } finally { askSearchUsageLoads.delete(providerId); }
+}
+
+async function loadAskSearchProviders() {
+  if (askSearchProviderLoad) return askSearchProviderLoad;
+  askSearchProviderLoad = (async () => {
+    const response = await fetch('/api/search-providers', {cache:'no-store'});
+    const data = await response.json();
+    if (!response.ok || !Array.isArray(data.providers)) throw new Error('无法读取搜索引擎配置');
+    for (const item of data.providers) {
+      const previous = askSearchProviderState?.providers?.find(provider => provider.id === item.id);
+      if (previous && (previous.configured !== item.configured || previous.key_masked !== item.key_masked)) askSearchUsage.delete(item.id);
+    }
+    askSearchProviderState = data;
+    updateAskSearchButton();
+    if (askWebEnabled()) void loadAskSearchUsage(data.selected);
+    return data;
+  })();
+  try { return await askSearchProviderLoad; }
+  finally { askSearchProviderLoad = null; }
+}
+
+function renderAskSearchMenu() {
+  const list = document.getElementById('ask-search-menu-list');
+  if (!list) return;
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.searchProvider : null;
+  if (!askSearchProviderState) { list.innerHTML = '<div class="ask-search-empty">正在读取搜索引擎…</div>'; return; }
+  const enabled = askWebEnabled(), selected = askSearchProviderState.selected;
+  const providers = [{id:'builtin',name:'原有搜索',configured:true}, ...askSearchProviderState.providers];
+  list.innerHTML = providers.map(provider => {
+    const active = enabled && selected === provider.id;
+    const description = provider.configured ? askSearchUsageText(provider.id) + (askSearchUsage.get(provider.id)?.kind === 'credits' ? '（基础搜索 1 次／积分）' : '') : '尚未配置，点击前往设置';
+    return `<button type="button" class="ask-skill-menu-item${active ? ' selected' : ''}" role="menuitemradio" aria-checked="${active}" data-search-provider="${escapeHtml(provider.id)}" onclick="selectAskSearchProvider(this.dataset.searchProvider)"><span class="ask-skill-menu-check" aria-hidden="true">✓</span><span><strong>${escapeHtml(provider.name)}</strong><small>${escapeHtml(description)}</small></span></button>`;
+  }).join('') + (enabled ? '<button type="button" class="ask-skill-menu-item ask-skill-menu-reset" role="menuitem" onclick="disableAskWebSearch()"><span class="ask-skill-menu-check" aria-hidden="true">×</span><span><strong>关闭联网搜索</strong><small>本次回答不检索互联网网页</small></span></button>' : '');
+  if (focused) list.querySelector(`[data-search-provider="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
+}
+
+function closeAskSearchMenu() {
+  const menu = document.getElementById('ask-search-menu');
+  if (menu) menu.hidden = true;
+  document.getElementById('ask-web-search-btn')?.setAttribute('aria-expanded', 'false');
+}
+
+async function toggleAskSearchMenu(event) {
+  event?.stopPropagation();
+  const menu = document.getElementById('ask-search-menu'), button = document.getElementById('ask-web-search-btn');
+  if (!menu || !button) return;
+  if (!menu.hidden) return closeAskSearchMenu();
+  closeAskMcpMenu(); closeAskModelMenu(); closeAskSkillMenu(); closeAskPresetMenu(); closeAskReasoningMenu();
+  menu.hidden = false; button.setAttribute('aria-expanded', 'true');
+  renderAskSearchMenu(); positionAskPopupMenu(button, menu, {above:true, align:'left'});
+  try {
+    const state = await loadAskSearchProviders();
+    if (menu.hidden) return;
+    renderAskSearchMenu(); positionAskPopupMenu(button, menu, {above:true, align:'left'});
+    const focused = menu.querySelector('[aria-checked="true"]') || menu.querySelector('button');
+    setTimeout(() => { if (!menu.hidden) focused?.focus({preventScroll:true}); }, 0);
+    for (const provider of state.providers) if (provider.configured) void loadAskSearchUsage(provider.id);
+  } catch (_) {
+    const list = document.getElementById('ask-search-menu-list');
+    if (list) list.innerHTML = '<div class="ask-search-empty">无法读取配置，请到搜索引擎 API 管理中检查。</div>';
+  }
+}
+
+async function selectAskSearchProvider(providerId) {
+  if (askIsLoading) return showToast('当前回答仍在生成，请完成后再切换搜索引擎', 'warning');
+  const item = askSearchProviderState?.providers?.find(provider => provider.id === providerId);
+  if (providerId !== 'builtin' && !item?.configured) return openAskSearchSettings();
+  try {
+    const response = await fetch('/api/search-providers/selection', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:providerId})});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || '切换失败');
+    askSearchProviderState = data;
+    if (!askWebEnabled()) toggleAskCombinedSource('web');
+    updateAskSearchButton(); closeAskSearchMenu();
+    void loadAskSearchUsage(providerId);
+  } catch (error) { showToast(error.message || '切换搜索引擎失败', 'warning'); }
+}
+
+function disableAskWebSearch() {
+  if (askIsLoading) return showToast('当前回答仍在生成，请完成后再关闭联网搜索', 'warning');
+  const state = askEffectiveSources();
+  state.kinds.delete('web');
+  if (!state.kinds.size) state.kinds.add('knowledge');
+  setAskCombinedSources(state);
+  closeAskSearchMenu();
+}
+
+function openAskSearchSettings() {
+  closeAskSearchMenu();
+  openTab(TAB_TYPES.SEARCH_API_MANAGER, '搜索引擎 API');
+}
 const ASK_KB_SCOPE_TYPES = new Set(['article', 'tag', 'category', 'domain', 'author', 'section', 'results']);
 const ASK_KB_SCOPE_LABELS = {
   article: '指定文章', tag: '指定标签', category: '指定目录', domain: '指定领域',
@@ -27999,6 +28152,7 @@ function updateAskSourceModeUI() {
     if (locked) item.title = '当前范围不支持切换数据源';
     else if (isMcpOnly) item.title = '点一下会取消 MCP 来源，改为按所选本地数据源回答';
   });
+  updateAskSearchButton();
   document.querySelectorAll('#ask-mcp-source-menu [data-mcp-source]').forEach(item => {
     const source = item.dataset.mcpSource;
     const selected = selectedSources.includes(source);
@@ -28154,9 +28308,9 @@ function positionAskSkillMenu(button, menu) {
 }
 
 function repositionAskPopupMenus() {
-  for (const [menuId, buttonId] of [['ask-model-menu', 'ask-model-picker-btn'], ['ask-reasoning-menu', 'ask-reasoning-btn'], ['ask-preset-menu', 'ask-preset-btn'], ['ask-mcp-source-menu', 'ask-mcp-source-btn'], ['ask-skill-menu', 'ask-skill-btn']]) {
+  for (const [menuId, buttonId] of [['ask-model-menu', 'ask-model-picker-btn'], ['ask-reasoning-menu', 'ask-reasoning-btn'], ['ask-preset-menu', 'ask-preset-btn'], ['ask-mcp-source-menu', 'ask-mcp-source-btn'], ['ask-skill-menu', 'ask-skill-btn'], ['ask-search-menu', 'ask-web-search-btn']]) {
     const menu = document.getElementById(menuId);
-    if (menu && !menu.hidden) positionAskPopupMenu(document.getElementById(buttonId), menu, { above: ['ask-skill-menu','ask-reasoning-menu','ask-preset-menu'].includes(menuId), align: menuId === 'ask-skill-menu' ? 'left' : 'right' });
+    if (menu && !menu.hidden) positionAskPopupMenu(document.getElementById(buttonId), menu, { above: ['ask-skill-menu','ask-reasoning-menu','ask-preset-menu','ask-search-menu'].includes(menuId), align: ['ask-skill-menu','ask-search-menu'].includes(menuId) ? 'left' : 'right' });
   }
 }
 window.addEventListener('resize', repositionAskPopupMenus);
@@ -28174,6 +28328,7 @@ async function toggleAskSkillMenu(event) {
     // 打开期间先保持不可见，待列表渲染并定位完成后再显示，避免菜单在
     // 未定位的 static 位置闪一下再跳到目标位置。
     menu.style.visibility = 'hidden';
+    closeAskSearchMenu();
     closeAskModelMenu();
     closeAskMcpMenu();
     try {
@@ -28595,6 +28750,7 @@ function toggleAskMcpMenu(event) {
   menu.hidden = !opening;
   button.setAttribute('aria-expanded', opening ? 'true' : 'false');
   if (opening) {
+    closeAskSearchMenu();
     closeAskModelMenu();
     updateAskSourceModeUI();
     loadCaseSearchSourceDefault();
@@ -28743,6 +28899,7 @@ document.addEventListener('click', event => {
   if (!event.target.closest('#ask-reasoning-picker, #ask-reasoning-menu')) closeAskReasoningMenu();
   if (!event.target.closest('#ask-preset-picker, #ask-preset-menu')) closeAskPresetMenu();
   if (!event.target.closest('#ask-skill-picker') && !event.target.closest('#ask-skill-menu')) closeAskSkillMenu();
+  if (!event.target.closest('#ask-web-search-btn, #ask-search-menu')) closeAskSearchMenu();
 });
 
 document.addEventListener('keydown', event => {
@@ -28763,6 +28920,7 @@ document.addEventListener('keydown', event => {
     closeAskModelMenu();
     closeAskReasoningMenu();
     closeAskPresetMenu();
+    closeAskSearchMenu();
   }
 });
 
@@ -31072,6 +31230,7 @@ function openAskPanel(opts) {
   }
   updateAskPanelAccessibility();
   initAskModelSelect();
+  void loadAskSearchProviders().catch(() => {});
   _updateAskContextBar();
   updateAskSourceModeUI();
   updateAskSkillUI();
@@ -31148,6 +31307,7 @@ function mountAskPanelInTab(tab, pageEl) {
     btn.title = '退出标签页全屏';
   }
   initAskModelSelect();
+  void loadAskSearchProviders().catch(() => {});
   _updateAskContextBar();
   updateAskSourceModeUI();
   updateAskSkillUI();
@@ -32565,6 +32725,7 @@ function toggleAskModelMenu(event) {
   if (!menu || !button) return;
   const willOpen = menu.hidden;
   if (willOpen) {
+    closeAskSearchMenu();
     const columns = document.getElementById('ask-model-menu-columns');
     if (columns && !columns.children.length) renderAskModelMenu();
     closeAskMcpMenu();
@@ -32628,7 +32789,7 @@ function toggleAskReasoningMenu(event) {
   if (!menu || !button) return;
   const opening = menu.hidden;
   if (!opening) return closeAskReasoningMenu();
-  closeAskModelMenu(); closeAskMcpMenu();
+  closeAskSearchMenu(); closeAskModelMenu(); closeAskMcpMenu();
   menu.hidden = !opening;
   button.setAttribute('aria-expanded', String(opening));
   if (opening) {
@@ -32662,7 +32823,7 @@ async function toggleAskPresetMenu(event) {
   const menu = document.getElementById('ask-preset-menu'), button = document.getElementById('ask-preset-btn');
   if (!menu || !button) return;
   if (!menu.hidden) return closeAskPresetMenu();
-  closeAskModelMenu(); closeAskReasoningMenu(); closeAskMcpMenu(); closeAskSkillMenu();
+  closeAskSearchMenu(); closeAskModelMenu(); closeAskReasoningMenu(); closeAskMcpMenu(); closeAskSkillMenu();
   menu.hidden = false; button.setAttribute('aria-expanded','true');
   positionAskPopupMenu(button, menu, {above:true});
   const list = document.getElementById('ask-preset-list');
@@ -32864,6 +33025,7 @@ async function sendAskQuestion() {
   const modelSelect = document.getElementById('ask-model-select');
   const selectedModel = modelSelect ? modelSelect.value : DEFAULT_AI_ASK_MODEL;
   const requestContext = cloneAskContext(askContext);
+  const requestSearchProvider = askSearchProviderState?.selected || null;
   const requestHistoryKey = getAskHistoryKey(requestContext);
   if (askConversationTasks.has(requestHistoryKey)) return;
   if (askConversationTasks.size>=4) return showToast('最多同时生成 4 个回答，请稍候再发送。','warning');
@@ -32937,6 +33099,7 @@ async function sendAskQuestion() {
       apiUrl = '/api/ask-combined';
       const kinds = requestContext.kinds || [];
       formData.append('sources', kinds.join(','));
+      if (kinds.includes('web') && requestSearchProvider) formData.append('search_provider', requestSearchProvider);
       if (requestContext.caseHub) formData.append('case_hub', 'true');
       if (requestContext.caseHub && requestContext.mcpSources?.length) formData.append('case_mcp_sources', requestContext.mcpSources.join(','));
       if (kinds.includes('knowledge')) {

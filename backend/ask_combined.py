@@ -330,7 +330,8 @@ def citation_payload(item, index):
 
 async def answer_combined(question, model, sources, *, get_db, call_ai, parse_file,
                           kb_scope=None, fada_scope=None, file_scope=None,
-                          skill_instruction="", progress=None, case_hub=False, case_mcp_sources=None):
+                          skill_instruction="", progress=None, case_hub=False, case_mcp_sources=None,
+                          search_provider=None):
     """Collect every selected source, then answer once with unified citations."""
     from .ai_context import model_budget
     wanted = [name for name in ("knowledge", "fada", "files", "publicweb", "web") if name in sources]
@@ -391,8 +392,10 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
             from .public_web_search import general_web_context
             if progress:
                 progress('正在检索互联网网页')
-            web_text, web_sources, web_warning = await general_web_context(
-                search_question, max_bytes=min(12000, max(1000, shares['web'])))
+            web_options = {'max_bytes': min(12000, max(1000, shares['web']))}
+            if search_provider is not None:
+                web_options['provider_override'] = search_provider
+            web_text, web_sources, web_warning = await general_web_context(search_question, **web_options)
             for index, source in enumerate(web_sources, 1):
                 marker = f'[WEB:{index}]'
                 start = web_text.find(marker)

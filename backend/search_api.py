@@ -6,9 +6,13 @@ kept in memory for the current request; credentials never enter API payloads.
 from __future__ import annotations
 
 import json
+import hashlib
+import math
 import os
 import tempfile
 import threading
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -36,6 +40,8 @@ PROVIDERS = {
 }
 LOCK = threading.RLock()
 TEST_RESULTS = {}
+USAGE_CACHE = {}
+USAGE_CACHE_SECONDS = 300
 
 
 class SearchServiceError(Exception):
@@ -122,6 +128,8 @@ def save_provider(provider_id: str, *, api_key: str | None = None,
             data['selected'] = provider_id
         _write(data)
         TEST_RESULTS.pop(provider_id, None)
+        if clear_key or (api_key or '').strip():
+            USAGE_CACHE.pop(provider_id, None)
         return public_config()
 
 
@@ -137,12 +145,14 @@ def select(provider_id: str) -> dict:
         return public_config()
 
 
-def selected_provider():
+def selected_provider(override: str | None = None):
     with LOCK:
         data = _read()
-        identifier = data['selected']
+        identifier = override if override is not None else data['selected']
         if identifier == 'builtin':
             return None
+        if identifier not in PROVIDERS:
+            raise ValueError('未找到该搜索服务')
         return identifier, _key(data, identifier)
 
 
@@ -151,6 +161,63 @@ def provider_key(provider_id: str) -> str:
         raise ValueError('未找到该搜索服务')
     with LOCK:
         return _key(_read(), provider_id)
+
+
+async def provider_usage(client: httpx.AsyncClient, provider_id: str) -> dict:
+    """Read supported provider quotas without exposing credentials or guessing counts."""
+    if provider_id not in PROVIDERS:
+        raise ValueError('未找到该搜索服务')
+    key = provider_key(provider_id)
+    if not key:
+        return {'status': 'not_configured'}
+    if provider_id == 'yuanbao':
+        return {'status': 'console', 'message': '免费额度请在腾讯云控制台查看'}
+    signature = hashlib.sha256(key.encode('utf-8')).hexdigest()
+    now = time.monotonic()
+    with LOCK:
+        cached = USAGE_CACHE.get(provider_id)
+        if cached and cached['signature'] == signature and now < cached['expires']:
+            return dict(cached['value'])
+    endpoint = ('https://api.tavily.com/usage' if provider_id == 'tavily'
+                else 'https://api.bochaai.com/v1/fund/remaining')
+    try:
+        response = await client.get(endpoint, headers={'Authorization': 'Bearer ' + key}, timeout=8)
+        response.raise_for_status()
+        if len(response.content) > 100_000:
+            raise ValueError('响应过大')
+        data = response.json()
+        if not isinstance(data, dict):
+            raise ValueError('响应格式不正确')
+        if provider_id == 'tavily':
+            account = data.get('account')
+            if not isinstance(account, dict):
+                raise ValueError('响应缺少账户用量')
+            limit, used = account.get('plan_limit'), account.get('plan_usage')
+            if any(isinstance(x, bool) or not isinstance(x, int) or x < 0 for x in (limit, used)):
+                raise ValueError('响应缺少套餐额度')
+            value = {'status': 'ok', 'kind': 'credits', 'remaining': max(0, limit - used)}
+            key_data = data.get('key')
+            if isinstance(key_data, dict):
+                key_limit, key_used = key_data.get('limit'), key_data.get('usage')
+                if all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in (key_limit, key_used)):
+                    value['key_remaining'] = max(0, key_limit - key_used)
+        else:
+            payload = data.get('data')
+            amount = payload.get('remaining') if isinstance(payload, dict) else None
+            if data.get('success') is False or isinstance(amount, bool):
+                raise ValueError('余额不可用')
+            amount = float(amount)
+            if not math.isfinite(amount) or abs(amount) > 1_000_000_000:
+                raise ValueError('余额格式不正确')
+            value = {'status': 'ok', 'kind': 'balance_cny', 'remaining': round(amount, 2)}
+        value['checked_at'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
+        cache_seconds = USAGE_CACHE_SECONDS
+    except (httpx.HTTPError, ValueError, TypeError, OverflowError):
+        value = {'status': 'unavailable', 'message': '暂时无法读取，请到服务商控制台查看'}
+        cache_seconds = 60
+    with LOCK:
+        USAGE_CACHE[provider_id] = {'signature': signature, 'expires': now + cache_seconds, 'value': dict(value)}
+    return value
 
 
 def _safe_url(value) -> str:

@@ -4023,6 +4023,11 @@
     },
     {
       "method": "GET",
+      "path": "/api/search-providers/{provider_id}/usage",
+      "source": "backend/main.py"
+    },
+    {
+      "method": "GET",
       "path": "/api/server-status",
       "source": "backend/main.py"
     },

@@ -187,7 +187,7 @@ def pack_web_context(pages, required_terms, retrieved_at, max_bytes=7000, limit=
     return '\n\n'.join(blocks), sources
 
 
-async def _general_web_context_impl(question: str, limit: int = 5, *, plan=None, max_bytes=None):
+async def _general_web_context_impl(question: str, limit: int = 5, *, plan=None, max_bytes=None, provider_override=None):
     plan = plan or default_plan(question)
     if max_bytes is None:
         max_bytes = evidence_budget(question, plan)
@@ -242,7 +242,8 @@ async def _general_web_context_impl(question: str, limit: int = 5, *, plan=None,
         from . import search_api
         provider_name, provider_warning, found = '', '', []
         try:
-            selected = search_api.selected_provider()
+            selected = (search_api.selected_provider() if provider_override is None
+                        else search_api.selected_provider(provider_override))
         except ValueError:
             selected = None
             provider_warning = '搜索引擎配置无法读取，已使用备用搜索'
@@ -306,8 +307,8 @@ async def _general_web_context_impl(question: str, limit: int = 5, *, plan=None,
     return text, sources, warning
 
 
-async def general_web_context(question: str, limit: int = 5, *, plan=None, max_bytes=None):
+async def general_web_context(question: str, limit: int = 5, *, plan=None, max_bytes=None, provider_override=None):
     try:
-        return await asyncio.wait_for(_general_web_context_impl(question, limit, plan=plan, max_bytes=max_bytes), timeout=45)
+        return await asyncio.wait_for(_general_web_context_impl(question, limit, plan=plan, max_bytes=max_bytes, provider_override=provider_override), timeout=45)
     except asyncio.TimeoutError:
         return "", [], "联网检索超时，无法据此核验实时信息"

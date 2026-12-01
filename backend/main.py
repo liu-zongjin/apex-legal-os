@@ -954,6 +954,17 @@ async def save_search_provider(provider_id: str, payload: SearchProviderUpdate, 
         raise HTTPException(400, str(exc)) from None
 
 
+@app.get('/api/search-providers/{provider_id}/usage')
+async def search_provider_usage(provider_id: str, request: Request):
+    _check_search_config_access(request)
+    from . import search_api
+    try:
+        async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
+            return await search_api.provider_usage(client, provider_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
 @app.post('/api/search-providers/{provider_id}/test')
 async def test_search_provider(provider_id: str, request: Request):
     _check_search_config_access(request)
@@ -13194,6 +13205,7 @@ async def ask_combined_sources(
     source_mode: str = Form("combined"),
     case_hub: bool = Form(False),
     case_mcp_sources: str = Form(""),
+    search_provider: Optional[str] = Form(None),
 ):
     """AI 增强：将选中的本地材料、公开案例或网页组合为一份带引用的回答。
 
@@ -13207,6 +13219,12 @@ async def ask_combined_sources(
     invalid = wanted - {"knowledge", "fada", "files", "publicweb", "web"}
     if invalid or not wanted:
         raise HTTPException(status_code=400, detail="数据源参数无效：" + "、".join(sorted(invalid) or ["空选择"]))
+    if search_provider:
+        from .search_api import PROVIDERS
+        if search_provider != 'builtin' and search_provider not in PROVIDERS:
+            raise HTTPException(status_code=400, detail='搜索引擎参数无效')
+        if 'web' not in wanted:
+            raise HTTPException(status_code=400, detail='请先选择联网搜索')
     case_mcps = {value for value in case_mcp_sources.split(',') if value}
     if case_mcps - {'aluris', 'yuandian_case', 'yuandian_law', 'national_law', 'pkulaw_case', 'pkulaw_law', 'qcc_case', 'qcc_law'} or (case_mcps and not case_hub):
         raise HTTPException(status_code=400, detail="不支持的案件中台 MCP 来源")
@@ -13265,6 +13283,7 @@ async def ask_combined_sources(
         progress=lambda text: _ask_progress_event(request_id, "combined_search", text),
         case_hub=case_hub,
         case_mcp_sources=case_mcps,
+        search_provider=search_provider or None,
     )
     if resolved_question != original_question:
         result["research_trace"] = list(result.get("research_trace") or []) + [

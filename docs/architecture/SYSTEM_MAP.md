@@ -16,6 +16,14 @@ and public-case isolation remain unchanged. File questions requesting public-web
 research reuse the same adapter. Search results are untrusted data; provider raw
 responses are not separately cached. Existing answer history can store citations
 and generated text, and provider-specific retention terms remain applicable.
+The AI composer anchors its search-provider menu to the existing web-search
+control. Selection updates the shared default and each combined question freezes
+the chosen provider at submission, so concurrent conversations cannot change an
+in-flight request. Usage reads use fixed provider endpoints and the existing
+management access checks; successful responses are cached for five minutes and
+failures for one minute. Tavily displays the remaining plan or key credits as
+approximate basic-search counts, Bocha reports its CNY balance without inventing
+search counts, and Yuanbao links to its console rather than guessing free quota.
 
 ## Court and arbitration selector (2026-11-29)
 
