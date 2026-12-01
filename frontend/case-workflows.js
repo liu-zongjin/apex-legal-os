@@ -904,7 +904,8 @@
     if (completed) {
       stopTimelineGlow();
       const visible = visibleTimelineEvents(job.timeline_events || []);
-      $('detail').innerHTML = renderTimeline(job, visible) + renderTimelineDelivery(job, timelineFilter === 'excluded' ? 0 : visible.length);
+      const cards = timelineDisplayEvents(job, visible);
+      $('detail').innerHTML = renderTimeline(job, visible, cards) + renderTimelineDelivery(job, timelineFilter === 'excluded' ? 0 : cards.length);
       if (visible.length && window.ApexLifecycle?.active !== false) timelineAnimationPending = false;
       const editor = $('detail').querySelector('.timeline-editor:not([hidden])');
       if (editor && editor.dataset.reviewId === existingReview?.dataset.reviewId) editor.querySelector('.timeline-review-body').scrollTop = previousReviewScroll;
@@ -939,7 +940,31 @@
         && (!timelineCategory || (row.category || '其他') === timelineCategory);
     });
   }
-  function renderTimeline(job, visible) {
+  function timelineDisplayEvents(job, visible) {
+    const byId = new Map(visible.map(row => [row.id, row]));
+    const members = new Map();
+    for (const group of job.timeline_duplicate_groups || []) {
+      const rows = group.map(id => byId.get(id)).filter(row => row &&
+        ['pending','confirmed'].includes(row.review_status) &&
+        ['date_text','description','actors'].every(key => (row[key] || '') === (row.original?.[key] || '')));
+      if (rows.length > 1) rows.forEach(row => members.set(row.id, rows));
+    }
+    const used = new Set(), result = [];
+    for (const row of visible) {
+      if (used.has(row.id)) continue;
+      const rows = members.get(row.id) || [row];
+      rows.forEach(item => used.add(item.id));
+      const primary = rows[0];
+      result.push(rows.length === 1 ? primary : {...primary, _duplicateRows:rows,
+        review_status:rows.some(item => item.review_status === 'pending') ? 'pending' : primary.review_status,
+        requires_review:rows.some(item => item.requires_review)});
+    }
+    return result;
+  }
+  function timelineDateKey(row) {
+    return row.sort_start ? `${row.date_precision}:${row.sort_start}:${row.sort_end}` : `unknown:${(row.date_text || '').normalize('NFKC').replace(/\s+/g,'')}`;
+  }
+  function renderTimeline(job, visible, cards = timelineDisplayEvents(job, visible)) {
     if (timelineJob !== job.id) {
       timelineJob = job.id;
       state.timelinePreviewPage = 1;
@@ -959,17 +984,18 @@
     }
     const selected = visible.find(row => row.id === timelineSelection);
     const numberTokens=value=>new Set((String(value||'').replace(/(?<=\d)[,，](?=\d{3}(?:\D|$))/g,'').match(/\d+(?:\.\d+)?/g)||[]));
-    const unsupportedNumbers=row=>{if(row.manual_unverified&&!row.evidence?.[0]?.quote)return false;const origin=numberTokens(row.evidence?.[0]?.quote);return [...numberTokens(row.description)].some(value=>!origin.has(value));};
+    const unsupportedNumbers=row=>{if(typeof row.numeric_supported==='boolean')return !row.numeric_supported;if(row.manual_unverified&&!row.evidence?.[0]?.quote)return false;const origin=numberTokens(row.evidence?.[0]?.quote);return [...numberTokens(row.description)].some(value=>!origin.has(value));};
     const reliableIds=new Set(events.filter(row=>row.review_status!=='excluded'&&!unsupportedNumbers(row)).map(row=>row.id));
     const safeIssues=(job.timeline_issues||[]).filter(issue=>issue.type!=='date_difference').map(issue=>({...issue,event_ids:(issue.event_ids||[]).filter(id=>reliableIds.has(id))})).filter(issue=>issue.event_ids.length>=2);
-    const visibleIds = new Set(visible.map(row => row.id));
+    const visibleIds = new Set(cards.map(row => row.id));
     for (const id of timelineSelected) if (!visibleIds.has(id)) timelineSelected.delete(id);
-    const activeCount=events.filter(row=>row.review_status!=='excluded').length;
+    const activeCount=timelineDisplayEvents(job,events.filter(row=>row.review_status!=='excluded')).length;
     const parties=[...new Set(events.map(row=>row.party||row.evidence?.[0]?.party||'待确认'))];
     const categories=[...new Set(events.map(row=>row.category||'其他'))];
     const sides=state.timelineSides||{};
     const eventSide=row=>sides[row.party||row.evidence?.[0]?.party]||'unknown';
-    const duplicateGroups=safeIssues.filter(issue=>issue.type==='possible_duplicate');
+    const collapsedGroups=job.timeline_duplicate_groups || [];
+    const duplicateGroups=safeIssues.filter(issue=>issue.type==='possible_duplicate' && !collapsedGroups.some(group=>issue.event_ids.every(id=>group.includes(id))));
     const duplicateControls=duplicateGroups.length?`<details class="timeline-duplicates"><summary>查看可能重复的记录 · ${duplicateGroups.length}组</summary><p class="note">系统按事项、主体及可用日期初步分组，可能是同一件事的不同材料，也可能是独立事件；不会自动合并。查看时显示全部来源。</p>${duplicateGroups.map((issue,index)=>`<section><strong>第 ${index+1} 组</strong>${issue.event_ids.map(id=>events.find(row=>row.id===id)).filter(Boolean).map(row=>`<button class="timeline-duplicate-item" type="button" data-duplicate-event="${esc(row.id)}"><b>${esc(row.date_text||'日期不明')}</b><span>${esc(row.description)}</span><small>${esc(row.evidence?.[0]?.path||'来源待确认')}</small><em>查看事件 ›</em></button>`).join('')}</section>`).join('')}</details>`:'';
     $('timelineTopFilters').innerHTML=`<div class="filter-heading"><strong id="timelineFiltersTitle">筛选事件</strong><button id="resetTimelineFilters" class="button small text-button" type="button" ${timelineFilter==='all'&&!timelineParty&&!timelineCategory?'disabled':''}>重置</button></div><div class="segmented timeline-filters" role="group" aria-label="事件状态">${Object.entries(timelineFilters).map(([key,label])=>`<button class="button small" type="button" data-time-filter="${key}" aria-pressed="${timelineFilter===key}">${label}</button>`).join('')}</div>
       <div class="timeline-facet" role="group" aria-label="按材料方筛选"><span>来源方</span><button class="button small" type="button" data-time-party="*" aria-pressed="${!timelineParty}">全部</button>${parties.map(party=>`<button class="button small" type="button" data-time-party="${esc(party)}" aria-pressed="${timelineParty===party}">${esc(party)}</button>`).join('')}</div>
@@ -981,16 +1007,17 @@
     const eventBadges=row=>{const parts=[];const precision={month:'精确到月',year:'精确到年',range:'时间范围'}[row.date_precision];if(precision)parts.push(`<span class="timeline-badge precision">${precision}</span>`);const status=row.review_status==='pending'?(row.requires_review===true||conflicts.has(row.id)||unsupportedNumbers(row)||row.date_precision==='unknown'?'待复核':''):({confirmed:'已确认',amended:'人工修改',excluded:'已删除'}[row.review_status]||'');if(status)parts.push(`<span class="timeline-badge status-${esc(row.review_status)}">${status}</span>`);return parts.join('');};
     const eventAlert=row=>unsupportedNumbers(row)?'数值与引文不一致':conflicts.has(row.id)?'有关联记录需对照':'';
     const grouped=[];const used=new Set();
-    for(const row of visible){if(used.has(row.id))continue;used.add(row.id);const side=eventSide(row);const peer=row.sort_start&&row.sort_start===row.sort_end&&row.topic&&side!=='unknown'?visible.find(other=>!used.has(other.id)&&other.sort_start===row.sort_start&&other.sort_end===row.sort_end&&other.topic===row.topic&&eventSide(other)!=='unknown'&&eventSide(other)!==side):null;if(peer)used.add(peer.id);grouped.push(peer?[row,peer]:[row]);}
+    for(const row of cards){if(used.has(row.id))continue;used.add(row.id);const side=eventSide(row);const peer=row.sort_start&&row.sort_start===row.sort_end&&row.topic&&side!=='unknown'?cards.find(other=>!used.has(other.id)&&other.sort_start===row.sort_start&&other.sort_end===row.sort_end&&other.topic===row.topic&&eventSide(other)!=='unknown'&&eventSide(other)!==side):null;if(peer)used.add(peer.id);grouped.push(peer?[row,peer]:[row]);}
+    const dates = [...new Map(cards.map(row => [timelineDateKey(row), row]).reverse()).values()].reverse();
     const filterLabel = [timelineFilters[timelineFilter], timelineParty, timelineCategory].filter(Boolean).join(' · ');
     const filtered = timelineFilter !== 'all' || timelineParty || timelineCategory;
-    const count = timelineFilter === 'excluded' ? `${visible.length} 项已删除` : `显示 ${visible.length} / ${activeCount} 项事件`;
+    const count = timelineFilter === 'excluded' ? `${cards.length} 项已删除` : `显示 ${cards.length} / ${activeCount} 项事件`;
     const empty = filtered ? '当前筛选没有事件' : '暂无时间轴事件';
     return `<section class="timeline-workbench ${timelineAnimationPending && window.ApexLifecycle?.active !== false && visible.length?'timeline-animate':''}" aria-label="案件事实时间轴">
       ${filtered?`<p class="timeline-filter-note note">${count} · ${esc(filterLabel)}</p>`:''}
       ${job.timeline_coverage?.conflict_warning?`<p class="timeline-coverage note">${icon('warning')}${esc(job.timeline_coverage.conflict_warning)}</p>`:''}
       <aside class="timeline-rail" aria-label="时间轴索引" ${visible.length?'':'hidden'}>
-        <nav class="timeline-mini" aria-label="按日期跳转">${visible.map((row,index)=>`<button type="button" data-mini-target="${esc(row.id)}" ${index===0?'aria-current="true"':''} aria-label="跳转至 ${esc(row.date_text||'日期不明')}"><i aria-hidden="true"></i><span>${esc(row.date_text||'日期不明')}</span></button>`).join('')}</nav>
+        <nav class="timeline-mini" aria-label="按日期跳转">${dates.map((row,index)=>`<button type="button" data-mini-target="${esc(row.id)}" data-mini-key="${esc(timelineDateKey(row))}" ${index===0?'aria-current="true"':''} aria-label="跳转至 ${esc(row.date_text||'日期不明')}"><i aria-hidden="true"></i><span>${esc(row.date_text||'日期不明')}</span></button>`).join('')}</nav>
       </aside>
       <div id="timelineSelectionBar" class="timeline-selection-bar" role="toolbar" aria-label="批量操作" ${timelineSelected.size?'':'hidden'}>
         <strong id="timelineSelectionCount">已选择 ${timelineSelected.size} 项</strong><button id="clearTimelineSelection" class="button small" type="button">取消选择</button>
@@ -1014,11 +1041,14 @@
     const id = esc(row.id);
     const path = ref?.path || '';
     const locator = ref ? timelineSourceLocation(ref, row.id) : '';
-    const lane = side === 'client' ? '我方材料' : side === 'other' ? '对方材料' : '来源待确认';
-    const reviewing = timelineReviewOpen && row.id === timelineSelection;
+    const sources = row._duplicateRows || [row];
+    const sourceParties = new Set(sources.map(item => item.party || item.evidence?.[0]?.party || '待确认'));
+    const lane = sourceParties.size > 1 ? '多方材料' : side === 'client' ? '我方材料' : side === 'other' ? '对方材料' : '来源待确认';
+    const reviewing = timelineReviewOpen && sources.some(item => item.id === timelineSelection);
+    const deletionLabel = sources.length > 1 ? `将此事件的 ${sources.length} 条来源记录移至已删除` : '移至已删除';
     return `<article class="timeline-entry side-${side} ${alert?'has-conflict':''}">
       <label class="timeline-select" title="选择此事件进行批量操作"><input type="checkbox" data-time-select="${id}" aria-label="选择此事件进行批量操作" ${timelineSelected.has(row.id)?'checked':''}></label>
-      <button class="timeline-event" type="button" data-time-event="${id}" aria-expanded="${reviewing}" aria-controls="timelineEventReview">
+      <button class="timeline-event" type="button" data-time-event="${id}" data-date-key="${esc(timelineDateKey(row))}" aria-expanded="${reviewing}" aria-controls="timelineEventReview">
         <span class="timeline-date-line"><span class="timeline-date">${esc(row.date_text||'日期不明')}</span>${badges}<span class="timeline-card-lane">${lane}</span></span>
         ${alert?`<span class="timeline-card-alert">${icon('warning')}${esc(alert)}</span>`:''}
         ${row.actors?`<strong class="timeline-actor">${esc(row.actors)}</strong>`:''}
@@ -1029,8 +1059,9 @@
         ${ref?`<button class="button small text-button timeline-source-link" type="button" data-time-source="${id}">${icon(ref.source_kind==='case_folder'?'folder':'document')}${ref.source_kind==='case_folder'?'打开关联文件夹':'核对关联原文'}${icon('chevron')}</button>`:''}
         <div class="timeline-card-management">${row.review_status==='excluded'
           ? `<button class="button small text-button" type="button" data-restore-event="${id}">恢复</button><button class="button small text-button danger" type="button" data-purge-event="${id}">彻底删除</button>`
-          : `<button class="button small icon-button text-button timeline-delete" type="button" data-delete-event="${id}" aria-label="移至已删除" title="移至已删除">${icon('trash')}</button>`}</div>
+          : `<button class="button small icon-button text-button timeline-delete" type="button" data-delete-event="${id}" aria-label="${esc(deletionLabel)}" title="${esc(deletionLabel)}">${icon('trash')}</button>`}</div>
       </div>
+      ${sources.length > 1 ? `<details class="timeline-comparison"><summary>查看 ${sources.length} 条材料记载</summary>${sources.map(item=>`<div class="timeline-comparison-peer"><strong>${esc(item.party || item.evidence?.[0]?.party || '来源待确认')} · ${esc(item.evidence?.[0]?.path || '来源待确认')}</strong><span>${esc(item.description)}</span><small>${esc(item.date_text || '日期不明')} · ${esc(item.review_status === 'confirmed' ? '已确认' : '待复核')}</small><div><button class="button small" type="button" data-time-source="${esc(item.id)}">查看原文</button><button class="button small" type="button" data-group-review="${esc(item.id)}">复核此记录</button></div></div>`).join('')}</details>` : ''}
       ${comparison}
     </article>`;
   }
@@ -1075,11 +1106,16 @@
     </section>`;
   }
   function timelineCard(id) {
-    return [...$('detail').querySelectorAll('[data-time-event]')].find(node => node.dataset.timeEvent === id);
+    const cards = [...$('detail').querySelectorAll('[data-time-event]')];
+    const direct = cards.find(node => node.dataset.timeEvent === id);
+    if (direct) return direct;
+    const group = (state.job?.timeline_duplicate_groups || []).find(ids => ids.includes(id));
+    return group && cards.find(node => group.includes(node.dataset.timeEvent));
   }
   function highlightTimelineDate(rail, id) {
+    const key = timelineCard(id)?.dataset.dateKey;
     for (const marker of rail.querySelectorAll('[data-mini-target]')) {
-      if (marker.dataset.miniTarget !== id) {
+      if (marker.dataset.miniKey !== key) {
         marker.removeAttribute('aria-current');
         continue;
       }
@@ -1163,7 +1199,7 @@
   async function handleTimeline(event){
     if(state.job?.kind!=='timeline'||state.busy)return false;
     if(event.target.matches('[data-time-select]')){if(event.target.checked)timelineSelected.add(event.target.dataset.timeSelect);else timelineSelected.delete(event.target.dataset.timeSelect);syncTimelineSelection();return true;}
-    const button = event.target.closest('[data-duplicate-event],[data-mini-target],[data-time-event],[data-time-filter],[data-time-party],[data-time-category],[data-time-status],[data-time-source],[data-delete-event],[data-restore-event],[data-purge-event],#timelineExportFolder,#timelineDownloadCenter,#closeTimelineReview,#emptyTimelineAction,#resetTimelineFilters,#removeTimelineSelected,#clearTimelineSelection,#restoreTimelineSelected,#purgeTimelineSelected,#saveTimeline,#saveTimelineReview,#restoreTimeline,[data-export-style],[data-timeline-orientation],#timelineSelectAllFormats,#timelinePreviewPrevious,#timelinePreviewNext');
+    const button = event.target.closest('[data-duplicate-event],[data-group-review],[data-mini-target],[data-time-event],[data-time-filter],[data-time-party],[data-time-category],[data-time-status],[data-time-source],[data-delete-event],[data-restore-event],[data-purge-event],#timelineExportFolder,#timelineDownloadCenter,#closeTimelineReview,#emptyTimelineAction,#resetTimelineFilters,#removeTimelineSelected,#clearTimelineSelection,#restoreTimelineSelected,#purgeTimelineSelected,#saveTimeline,#saveTimelineReview,#restoreTimeline,[data-export-style],[data-timeline-orientation],#timelineSelectAllFormats,#timelinePreviewPrevious,#timelinePreviewNext');
     if (!button) return false;
     if (button.dataset.duplicateEvent) {
       captureTimeline();
@@ -1181,6 +1217,14 @@
     if (button.dataset.miniTarget) {
       highlightTimelineDate(button.closest('.timeline-mini'), button.dataset.miniTarget);
       timelineCard(button.dataset.miniTarget)?.scrollIntoView({behavior:scrollBehavior(),block:'center'});
+      return true;
+    }
+    if (button.dataset.groupReview) {
+      captureTimeline();
+      timelineSelection = button.dataset.groupReview;
+      timelineReviewOpen = true;
+      renderDetail();
+      $('closeTimelineReview')?.focus({preventScroll:true});
       return true;
     }
     if(button.id==='timelineDownloadCenter'){window.ApexDownloads?.openCenter();return true;}
@@ -1261,7 +1305,9 @@
     if(button.dataset.deleteEvent||button.id==='removeTimelineSelected'||button.dataset.restoreEvent||button.id==='restoreTimelineSelected'){
       if(state.reviewDirty){toast('请先保存或撤销未保存的修改');return true;}
       const restoring=!!button.dataset.restoreEvent||button.id==='restoreTimelineSelected';
-      const ids=new Set(button.dataset.deleteEvent?[button.dataset.deleteEvent]:button.dataset.restoreEvent?[button.dataset.restoreEvent]:timelineSelected);
+      const chosen=button.dataset.deleteEvent?[button.dataset.deleteEvent]:button.dataset.restoreEvent?[button.dataset.restoreEvent]:[...timelineSelected];
+      const visible=timelineDisplayEvents(state.job,visibleTimelineEvents(state.job.timeline_events));
+      const ids=new Set(chosen.flatMap(id => (visible.find(row=>row.id===id)?._duplicateRows || [{id}]).map(row=>row.id)));
       if(!ids.size)return true;
       busy(true);
       try {

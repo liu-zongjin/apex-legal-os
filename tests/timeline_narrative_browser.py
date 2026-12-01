@@ -100,7 +100,8 @@ with tempfile.TemporaryDirectory(prefix='timeline-layout-') as d:
    assert editor.get_by_label('主体',exact=True).input_value()=='乙'
    panel=editor.bounding_box();assert panel['x']+panel['width']<=axis['x']+axis['width']/2+2, (axis,panel)
    page.locator('#closeTimelineReview').click()
-   assert page.locator('.timeline-mini [data-mini-target]').count()==2
+   # Both records lack a usable date, so the rail has one unknown-date entry.
+   assert page.locator('.timeline-mini [data-mini-target]').count()==1
    page.set_viewport_size({'width':1440,'height':500})
    page.locator('.timeline-mini [data-mini-target]').last.click()
    page.wait_for_function("document.querySelector('.timeline-mini [data-mini-target]:last-child').getAttribute('aria-current')==='true'")

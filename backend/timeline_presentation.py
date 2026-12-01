@@ -31,7 +31,8 @@ def options(value=None):
 
 
 def presentation(events,settings=None):
-    settings=options(settings);visible=[row for row in events if row['review_status']!='excluded']
+    from .case_timeline import collapse_events
+    settings=options(settings);visible=collapse_events([row for row in events if row['review_status']!='excluded'])
     references=[];keys={};rows=[]
     for row in visible:
         numbers=[]
@@ -251,6 +252,8 @@ def fishbone_pdf(events, sides, destination, include_evidence=True, conflict_ids
     from .case_timeline import numeric_claims_supported
     if orientation not in ('landscape', 'portrait'):
         raise ValueError('请选择横版或竖版')
+    blocked=set(conflict_ids)
+    events=[{**row,'_timeline_no_group':True} if row['id'] in blocked else row for row in events]
     rows, _, _ = presentation(events, {'style':'axis','include_evidence':include_evidence})
     def unsupported(row):
         return bool(row.get('evidence')) and not (row.get('manual_unverified') and not row['evidence'][0].get('quote')) and not numeric_claims_supported(row.get('description',''),row['evidence'][0].get('quote',''))

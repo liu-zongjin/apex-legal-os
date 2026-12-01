@@ -4,6 +4,7 @@ import datetime as dt
 import hashlib
 import json
 import re
+import unicodedata
 from collections import defaultdict
 from fastapi import HTTPException
 from .citation_locations import display_locator
@@ -12,25 +13,83 @@ MAX_EVENTS=300
 REVIEW={'pending':'待复核','confirmed':'已确认','amended':'人工修改','excluded':'不纳入时间轴'}
 CATEGORIES={'诉讼程序','合同订立','履行付款','交付验收','沟通通知','财产处置','其他'}
 
+_CN_DIGITS = {'零':0, '〇':0, '一':1, '二':2, '三':3, '四':4, '五':5, '六':6, '七':7, '八':8, '九':9}
+_DATE_PART = r'(?:(?:\d\s*){1,2}|[零〇一二三四五六七八九十](?:\s*[零〇一二三四五六七八九十]){0,2})'
+_YEAR_PART = r'(?:(?:\d\s*){4}|(?:[零〇一二三四五六七八九]\s*){4})'
+_NUMBER_PART = r'(?:\d\s*){1,2}'
+_DATE_OCCURRENCE = re.compile(
+    r'(?<![\d零〇一二三四五六七八九])' + _YEAR_PART +
+    r'(?:年\s*' + _DATE_PART + r'\s*月(?:\s*' + _DATE_PART + r'\s*[日号])?'
+    r'|年\s*' + _NUMBER_PART + r'[./\-．／－]\s*' + _NUMBER_PART + r'[日号]?'
+    r'|年'
+    r'|[./\-．／－]\s*' + _NUMBER_PART + r'(?:月|[./\-．／－])\s*' + _NUMBER_PART + r'[日号]?'
+    r'|[/\-／－]\s*' + _NUMBER_PART + r')(?![\d元])')
+_SOURCE_PREFIX = re.compile(
+    r'^(?:(?:民事|行政|刑事|一审|二审|再审)?(?:起诉状|答辩状|上诉状|申请书|判决书|裁定书|调解书|证据清单|合同|协议|文书|材料))'
+    r'(?:中)?(?:记载|载明|显示|写明)[,:：，]')
+
+
+def _chinese_number(value):
+    if value.isdigit():
+        return int(value)
+    if all(char in _CN_DIGITS for char in value):
+        return int(''.join(str(_CN_DIGITS[char]) for char in value))
+    match = re.fullmatch(r'([一二三]?)十([一二三四五六七八九]?)', value)
+    if match:
+        return (_CN_DIGITS.get(match[1], 1) * 10 + _CN_DIGITS.get(match[2], 0))
+    raise ValueError('invalid date number')
+
+
+def _date_key_text(text):
+    """Normalize complete date expressions inside text without changing other facts."""
+    text = unicodedata.normalize('NFKC', str(text or ''))
+    def replace(match):
+        bounds = date_bounds(match.group())
+        if not bounds['sort_start']:
+            return match.group()
+        return '[' + bounds['date_precision'] + ':' + bounds['sort_start'] + ':' + bounds['sort_end'] + ']'
+    return _DATE_OCCURRENCE.sub(replace, text)
+
 def numeric_claims_supported(description, quote):
-    """Reject changed numeric facts; exact numeric tokens prevent 10 matching 10000."""
-    def numbers(text):
-        text=re.sub(r'(?<=\d)[,，](?=\d{3}(?:\D|$))','',str(text))
-        return set(re.findall(r'(?<![\d.])\d+(?:\.\d+)?(?![\d.])',text))
-    return numbers(description) <= numbers(quote)
+    """Match date precision separately from amounts and other literal numbers."""
+    def extract(text):
+        dates=[]
+        text=unicodedata.normalize('NFKC', str(text or ''))
+        def take_date(match):
+            bounds=date_bounds(match.group())
+            if not bounds['sort_start']:
+                dates.append((None,re.sub(r'\s+', '', match.group())))
+                return ' '
+            dates.append((bounds['sort_start'],bounds['sort_end']))
+            return ' '
+        text=_DATE_OCCURRENCE.sub(take_date,text)
+        text=re.sub(r'(?<=\d)[,，](?=\d{3}(?:\D|$))','',text)
+        return dates,set(re.findall(r'(?<![\d.])\d+(?:\.\d+)?(?![\d.])',text))
+    claimed_dates,claimed_numbers=extract(description)
+    source_dates,source_numbers=extract(quote)
+    # A quoted day can support the same month/year, but not the reverse.
+    return (claimed_numbers <= source_numbers and
+            all(any((source_start is None and source_end == end) if start is None
+                    else (source_start is not None and start <= source_start and source_end <= end)
+                    for source_start,source_end in source_dates)
+                for start,end in claimed_dates))
 
 
 def date_bounds(value):
     """Bounds only support sorting; displayed text retains source precision."""
-    value=value.strip()
+    value=re.sub(r'\s+', '', unicodedata.normalize('NFKC', str(value or '')))
     def one(text):
-        patterns=[(r'(\d{4})[年/-](\d{1,2})[月/-](\d{1,2})日?', 'day'),
-                  (r'(\d{4})年(\d{1,2})月','month'),(r'(\d{4})年?','year')]
+        year=r'(\d{4}|[零〇一二三四五六七八九]{4})'
+        part=r'(\d{1,2}|[零〇一二三四五六七八九十]{1,3})'
+        patterns=[(year+r'年'+part+r'月'+part+r'[日号]?', 'day'),
+                  (r'(\d{4})[年./-](\d{1,2})[月./-](\d{1,2})[日号]?', 'day'),
+                  (year+r'年'+part+r'月','month'),
+                  (r'(\d{4})[./-](\d{1,2})','month'),(year+r'年?','year')]
         for pattern,precision in patterns:
             match=re.fullmatch(pattern,text.strip())
             if not match:continue
-            parts=[int(p) for p in match.groups()]
             try:
+                parts=[_chinese_number(p) for p in match.groups()]
                 if precision=='day':start=end=dt.date(*parts)
                 elif precision=='month':
                     year,month=parts;start=dt.date(year,month,1);end=dt.date(year,month,calendar.monthrange(year,month)[1])
@@ -47,6 +106,18 @@ def date_bounds(value):
     return {'sort_start':'','sort_end':'','date_precision':'unknown','date_warning':'日期不确定，保留原始表述；不补写具体日期。'}
 
 
+def _date_in_quote(date_text, quote):
+    if not date_text or date_text in quote:
+        return date_text
+    target = date_bounds(date_text)
+    if not target['sort_start'] or target['date_precision'] == 'range':
+        return ''
+    matches = [match.group() for match in _DATE_OCCURRENCE.finditer(quote)
+               if all(date_bounds(match.group())[key] == target[key]
+                      for key in ('sort_start', 'sort_end', 'date_precision'))]
+    return matches[0] if len(set(matches)) == 1 else ''
+
+
 def grounded_event(proposal,sources):
     from .case_workflows import plain
     if not isinstance(proposal,dict):raise HTTPException(422,'事件格式无效')
@@ -61,7 +132,8 @@ def grounded_event(proposal,sources):
     date_text=plain(proposal.get('date_text',''),100)
     warning=''
     if date_text and date_text not in quote:
-        date_text='';warning='AI日期未出现在引句中，未采用；请回看原件。'
+        date_text=_date_in_quote(date_text, quote)
+        if not date_text:warning='AI日期未出现在引句中，未采用；请回看原件。'
     actors=plain(proposal.get('actors',''),300)
     if actors and actors not in source['text']:
         actors=''
@@ -78,7 +150,113 @@ def grounded_event(proposal,sources):
 
 
 def ordered(events):
-    return sorted(events,key=lambda row:(not bool(row['sort_start']),row['sort_start'],row['sort_end'],row['id']))
+    rows=[]
+    for event in events:
+        bounds=date_bounds(event.get('date_text', ''))
+        row={**event, **{key:bounds[key] for key in ('sort_start','sort_end','date_precision')}}
+        if bounds['sort_start'] and row.get('date_warning') == '日期不确定，保留原始表述；不补写具体日期。':
+            row['date_warning']=''
+        rows.append(row)
+    return sorted(rows,key=lambda row:(not bool(row['sort_start']),row['sort_start'],row['sort_end'],row.get('id', '')))
+
+
+def conflict_event_ids(job):
+    return {identity for issue in job.get('timeline_issues', []) + job.get('timeline_conflicts', [])
+            if issue.get('type') == 'possible_conflict' for identity in issue.get('event_ids', [])}
+
+
+def _duplicate_key(row):
+    """Only group unedited, cited accounts of the same complete, dated statement."""
+    if (not row.get('id') or row.get('_timeline_no_group') or row.get('origin') == 'manual' or row.get('manual_unverified')
+            or row.get('review_status') not in ('pending', 'confirmed') or row.get('date_precision') != 'day'):
+        return None
+    original = row.get('original') or {}
+    if any(row.get(key, '') != original.get(key, '') for key in ('date_text', 'description', 'actors')):
+        return None
+    refs = row.get('evidence') or []
+    if not refs or not refs[0].get('quote') or not numeric_claims_supported(row.get('description', ''), refs[0]['quote']):
+        return None
+    description = re.sub(r'\s+', '', _date_key_text(row.get('description', '')))
+    description = _SOURCE_PREFIX.sub('', description).rstrip('。.;；')
+    substantive = re.sub(r'\[[^\]]+\]|[^\w\u3400-\u9fff]', '', description)
+    if len(substantive) < 4:
+        return None
+    actors = re.sub(r'\s+', '', unicodedata.normalize('NFKC', row.get('actors') or ''))
+    quote = re.sub(r'\s+', '', _date_key_text(refs[0]['quote']))
+    quote = re.sub(r'^(?:【第\d+页】)+', '', quote)
+    return row['sort_start'], row['sort_end'], actors, description, quote
+
+
+def _same_dated_statement(left, right, left_key, right_key):
+    if left_key[:3] != right_key[:3] or left_key[4] != right_key[4]:
+        return False
+    if left_key[3] == right_key[3]:
+        return True
+    # When the quoted passage itself is identical, allow only an omitted
+    # case-context qualifier. Never discard numbers, negation or changed verbs.
+    left_text, right_text = left_key[3], right_key[3]
+    start=0
+    while start < min(len(left_text),len(right_text)) and left_text[start] == right_text[start]:
+        start += 1
+    end=0
+    while (end < min(len(left_text)-start,len(right_text)-start)
+           and left_text[-1-end] == right_text[-1-end]):
+        end += 1
+    left_change=left_text[start:len(left_text)-end if end else len(left_text)]
+    right_change=right_text[start:len(right_text)-end if end else len(right_text)]
+    change=left_change or right_change
+    return bool(change and not (left_change and right_change)
+                and re.fullmatch(r'就(?:案涉|涉案|本案)[\u3400-\u9fff]{1,12}', change)
+                and not re.search(r'[未不无非否]', change))
+
+
+def duplicate_groups(events, blocked_ids=()):
+    blocked=set(blocked_ids)
+    groups=[];buckets=defaultdict(list)
+    for row in ordered(events):
+        if row.get('id') in blocked:
+            continue
+        key=_duplicate_key(row)
+        if not key:
+            continue
+        bucket=(key[0],key[1],key[2],key[4])
+        group=next((items for items in buckets[bucket] if all(_same_dated_statement(row, other, key, other_key)
+                                                               for other, other_key in items)), None)
+        if group is None:
+            group=[(row,key)];groups.append(group);buckets[bucket].append(group)
+        else:
+            group.append((row,key))
+    return [[row['id'] for row, key in sorted(items, key=lambda item:(-len(item[1][3]), item[0]['id']))]
+            for items in groups if len(items) > 1]
+
+
+def collapse_events(events, blocked_ids=()):
+    """Return a reversible display projection; the original records remain untouched."""
+    rows=ordered(events)
+    groups=duplicate_groups(rows, blocked_ids)
+    by_id={row['id']:row for row in rows if row.get('id')}
+    members={item:ids for ids in groups for item in ids}
+    seen=set();result=[]
+    for row in rows:
+        if not row.get('id'):
+            result.append(row);continue
+        if row['id'] in seen:
+            continue
+        ids=members.get(row['id'], [row['id']]);seen.update(ids)
+        if len(ids) == 1:
+            result.append(row);continue
+        row=by_id[ids[0]]
+        refs=[];ref_keys=set()
+        for identity in ids:
+            for ref in by_id[identity].get('evidence', []):
+                key=(ref.get('path'),ref.get('locator'),ref.get('quote'),ref.get('source_kind'))
+                if key not in ref_keys:
+                    ref_keys.add(key);refs.append(ref)
+        pending=any(by_id[identity].get('review_status') == 'pending' for identity in ids)
+        result.append({**row,'evidence':refs,'duplicate_event_ids':ids,
+                       'review_status':'pending' if pending else row['review_status'],
+                       'requires_review':any(by_id[identity].get('requires_review') for identity in ids)})
+    return result
 
 
 def issues(events):
@@ -144,7 +322,9 @@ def review_events(events,updates,party_subjects=None):
 def artifacts(job,folder,formats=None):
     from .timeline_presentation import DATE_NOTE, TITLE, presentation, svg, pdf, confirmed_position
     requested = {'pdf','svg','docx','xlsx','md','json'} if formats is None else set(formats)
-    events=ordered(job['timeline_events']);active={row['id'] for row in events if row['review_status']!='excluded' and row.get('evidence') and numeric_claims_supported(row.get('description',''),row['evidence'][0].get('quote',''))}
+    blocked=conflict_event_ids(job)
+    events=[{**row,'_timeline_no_group':True} if row['id'] in blocked else row for row in ordered(job['timeline_events'])]
+    active={row['id'] for row in events if row['review_status']!='excluded' and row.get('evidence') and numeric_claims_supported(row.get('description',''),row['evidence'][0].get('quote',''))}
     conflicts=[{**item,'event_ids':[event_id for event_id in item.get('event_ids',[]) if event_id in active]}
                for item in job.get('timeline_conflicts',[])]
     job['timeline_issues']=issues(events)+[item for item in conflicts if len(item['event_ids']) >= 2]
@@ -176,7 +356,7 @@ def artifacts(job,folder,formats=None):
     if 'json' in requested:
         from .case_workflows import public_job
         audit = public_job(job)
-        (folder/'时间轴核验底稿.json').write_text(json.dumps({key:audit.get(key) for key in ('case_id','revision','sources','timeline_events','timeline_issues','timeline_coverage','claims','results','export_options')},ensure_ascii=False,indent=2),encoding='utf-8')
+        (folder/'时间轴核验底稿.json').write_text(json.dumps({key:audit.get(key) for key in ('case_id','revision','sources','timeline_events','timeline_duplicate_groups','timeline_issues','timeline_coverage','claims','results','export_options')},ensure_ascii=False,indent=2),encoding='utf-8')
     if 'svg' in requested: (folder/'事实时间轴.svg').write_text(svg(events,settings),encoding='utf-8')
     if 'pdf' in requested: pdf(events,settings,folder/'事实时间轴.pdf')
 

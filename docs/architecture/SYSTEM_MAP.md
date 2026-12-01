@@ -1235,6 +1235,22 @@ and the destination after completion. Device originals remain read-only.
 
 `backend/case_timeline.py` provides literal-citation validation, date precision, review normalization and deterministic chronological exports. `timeline` jobs reuse workflow material snapshots and parsed-source hashes, process every chunk in checkpointed batches, and optionally compare a reference legal document using the existing fact-check engine. Sorting bounds for month/year/ranges are internal only; unknown and relative dates are not inferred. Date differences and duplicate candidates require human review.
 
+Current and historical timeline records are normalized on read without changing
+their saved dates or records. Whitespace, full-width digits, Chinese numerals and
+common complete date formats map to precision-preserving bounds; an AI date may
+only be realigned to an equivalent literal expression in its cited quote. The
+date index contains one entry per known date and one for each distinct unknown
+label. A shared, reversible display projection groups unedited extracted
+records only when their exact-day bounds, actors, cited passage and complete
+fact descriptions match; an omitted case-context qualifier is tolerated only
+for identical quoted passages. Conflicts, manual or amended records and
+uncertain dates stay separate. Every original ID, review and citation remains
+independently accessible, and group deletion moves all visible member records to
+the existing reversible deleted state. Formal previews and exports share the
+projection; the JSON audit retains raw records and group IDs. Historical
+artifacts and task snapshots are not rewritten. Similar but non-identical
+accounts remain review candidates rather than being assumed equivalent.
+
 Additive task routes `PUT .../timeline`, `GET .../timeline-source`, and `GET .../timeline-fragments` retain case scope and original hash checks. Reviews use optimistic revisions and immutable version folders. Manual additions must cite a literal fragment from the fixed task cache. Outputs include reviewed event tables and neutral numbered SVG/PDF chronologies; event spacing does not represent elapsed time. The host keeps its existing tab and opening event identifiers while its entry label now names timeline capability.
 
 ### Timeline export presentation
