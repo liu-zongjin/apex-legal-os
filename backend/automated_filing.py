@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import threading
+import unicodedata
 from .platform_files import run as run_desktop, has_picker
 import zipfile
 from decimal import Decimal, InvalidOperation
@@ -1714,19 +1715,46 @@ def _service_address_choice(addresses: Any, service: Any) -> tuple[str, str]:
     if not records:
         raise HTTPException(status_code=422, detail="当前一张网账号没有已保存的邮寄送达地址，请先在官网个人信息中保存后继续")
     service = service if isinstance(service, dict) else {}
-    wanted = re.sub(r"\s+", "", _norm(service.get("address")))
-    address_keys = ("address", "dz", "sddz", "yjdz", "xxdz", "mailAddress", "mailingAddress", "detailAddress")
+    def normalise_address(value: Any) -> str:
+        text = re.sub(r"\s+", "", unicodedata.normalize("NFKC", _norm(value))).lower()
+        return re.sub(r"(\d+)楼", r"\1层", text)
+
+    def comparable(item: dict[str, Any]) -> set[str]:
+        # The court's postal-address record stores an administrative code in
+        # dz, the region name in dzMc, and the street address in xxdz.
+        region, detail = normalise_address(item.get("dzMc")), normalise_address(item.get("xxdz"))
+        result = {normalise_address(item.get(key)) for key in
+                  ("address", "sddz", "yjdz", "mailAddress", "mailingAddress", "detailAddress")}
+        if region and detail:
+            result.add(detail if detail.startswith(region) else region + detail)
+        elif detail:
+            result.add(detail)
+        elif not region:
+            result.add(normalise_address(item.get("dz")))
+        return result - {""}
+
+    def same_address(left: str, right: str) -> bool:
+        if left == right:
+            return True
+        province = r"^[^省市区]{2,8}省"
+        left_province, right_province = re.match(province, left), re.match(province, right)
+        if bool(left_province) == bool(right_province):
+            return False
+        return (left[left_province.end():] == right if left_province
+                else right[right_province.end():] == left)
+
+    wanted = normalise_address(service.get("address"))
     phone_keys = ("mobile", "phone", "sjhm", "lxdh")
     def values(item: dict[str, Any], keys: tuple[str, ...]) -> set[str]:
         return {re.sub(r"\s+", "", _norm(item.get(key))) for key in keys if _norm(item.get(key))}
-    matches = [item for item in records if wanted and wanted in values(item, address_keys)]
+    matches = [item for item in records if wanted and any(same_address(wanted, address) for address in comparable(item))]
     mobile = re.sub(r"\s+", "", _norm(service.get("mobile")))
     if len(matches) > 1 and mobile:
         matches = [item for item in matches if mobile in values(item, phone_keys)]
     if len(matches) == 1:
         return _norm(matches[0]["bh"]), ""
     if len(records) == 1 and not matches:
-        exposed = [_norm(records[0].get(key)) for key in address_keys if _norm(records[0].get(key))]
+        exposed = comparable(records[0])
         if wanted and exposed:
             raise HTTPException(status_code=422, detail="确认页送达地址与官网保存的地址不一致，请先核对官网地址")
         return _norm(records[0]["bh"]), "官网只返回一条保存的送达地址，但无法自动核对其内容，请在官网确认"

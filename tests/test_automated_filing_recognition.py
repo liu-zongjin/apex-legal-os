@@ -349,12 +349,12 @@ assert call.await_args.kwargs["max_tokens"] == 4000
     def test_service_confirmation_uses_uniquely_matched_court_address(self):
         async def run():
             job = await self.scan()
-            self.save_facts(job["id"], {"api_draft_id": "draft", "service_contact": {"mobile": "13800000000", "address": "乙地", "email": "old@example.invalid"}})
+            self.save_facts(job["id"], {"api_draft_id": "draft", "service_contact": {"mobile": "13800000000", "address": "示例市示例区示例路8号A座16层", "email": "old@example.invalid"}})
             slot = {"id": "service", "ssclid": "service", "clmc": filing.MATERIAL_SLOT_NAMES["service_address"], "wjs": []}
             writes = []
             async def api(method, path, payload=None):
                 if path.endswith("/yjsd/list"):
-                    return [{"bh": "one", "address": "甲地"}, {"bh": "two", "address": "乙地"}]
+                    return [{"bh": "one", "address": "甲地"}, {"bh": "two", "dz": "440100000000", "dzMc": "示例省示例市示例区", "xxdz": "示例路8号Ａ座16楼"}]
                 if path.endswith("/dzqmList"):
                     return [{"version": "example", "osspath": "signature"}]
                 if path.endswith("/ssclfj/upload"):
@@ -371,6 +371,15 @@ assert call.await_args.kwargs["max_tokens"] == 4000
         self.assertEqual(writes[0]["sddzxxId"], "two")
         self.assertEqual(writes[0]["sjhm"], "13800000000")
         self.assertEqual(writes[0]["email"], "")
+
+    def test_split_court_address_rejects_real_conflicts_and_ambiguous_matches(self):
+        record = {"bh": "one", "dz": "440100000000", "dzMc": "示例省示例市示例区", "xxdz": "示例路8号Ａ座16楼"}
+        self.assertEqual(filing._service_address_choice([record], {"address": "示例市示例区示例路8号A座16层"}), ("one", ""))
+        for address in ("示例市示例区示例路8号A座17层", "另一省示例市示例区示例路8号A座16层", "示例市示例区示例路9号A座16层"):
+            with self.subTest(address=address), self.assertRaises(HTTPException):
+                filing._service_address_choice([record], {"address": address})
+        with self.assertRaises(HTTPException):
+            filing._service_address_choice([record, {**record, "bh": "two"}], {"address": "示例市示例区示例路8号A座16层"})
 
     def test_basic_info_stage_records_readback_warnings(self):
         async def run():
