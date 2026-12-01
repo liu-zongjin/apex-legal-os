@@ -9,6 +9,23 @@ from . import ai_config, ai_custom
 _DISCOVERED = {}
 
 
+def document_model(model=''):
+    """Resolve the provider that can actually receive document pages."""
+    selected = ai_config.canonical_model_id(model)
+    if selected not in ai_config.ALLOWED_MODELS:
+        selected = ai_config.effective_default_model()
+    if selected == 'workbuddy':
+        from .ai_client import fallback_model
+        return fallback_model()
+    return selected
+
+
+def has_image_input(messages):
+    return any(isinstance(message.get('content'), list) and any(
+        isinstance(part, dict) and part.get('type') in {'image_url', 'input_image'}
+        for part in message['content']) for message in messages)
+
+
 def image_input(model):
     model = ai_config.canonical_model_id(model)
     provider, _, name = model.partition(':')
@@ -37,6 +54,7 @@ def image_input(model):
 
 
 async def resolve_image_input(model):
+    model = document_model(model)
     if image_input(model):
         return True
     # Compatible gateways can advertise a capability even for unknown/new model
@@ -44,6 +62,7 @@ async def resolve_image_input(model):
     from .ai_client import api_config
     from .ai_transport import ai_http_client
     import httpx
+    cached = None
     try:
         url, key, real = api_config(model)
         if not key or model.startswith('cc2api:'):
@@ -57,21 +76,22 @@ async def resolve_image_input(model):
         async with ai_http_client(timeout=httpx.Timeout(4.0)) as client:
             response = await client.get(urlunsplit((parsed.scheme, parsed.netloc, path, '', '')),
                                         headers={'Authorization': 'Bearer ' + key})
+        if response.status_code != 200:
+            return bool(cached and cached[1])
         supported = False
-        if response.status_code == 200:
-            data = response.json()
-            for item in data.get('data', []) if isinstance(data, dict) else []:
-                if not isinstance(item, dict) or item.get('id') != real:
-                    continue
-                architecture = item.get('architecture') or {}
-                inputs = item.get('input_modalities') or architecture.get('input_modalities') or []
-                modalities = item.get('modalities') or {}
-                if isinstance(modalities, dict):
-                    inputs = modalities.get('input') or inputs
-                supported = 'image' in inputs or (item.get('capabilities') or {}).get('vision') is True
+        data = response.json()
+        entry = next((item for item in data.get('data', []) if isinstance(item, dict) and item.get('id') == real), None)
+        if entry is None:
+            return bool(cached and cached[1])
+        architecture = entry.get('architecture') or {}
+        inputs = entry.get('input_modalities') or architecture.get('input_modalities') or []
+        modalities = entry.get('modalities') or {}
+        if isinstance(modalities, dict):
+            inputs = modalities.get('input') or inputs
+        supported = 'image' in inputs or (entry.get('capabilities') or {}).get('vision') is True
         if len(_DISCOVERED) >= 128:
             _DISCOVERED.clear()
         _DISCOVERED[revision] = (time.monotonic(), supported)
         return supported
     except (httpx.HTTPError, ValueError, TypeError, AttributeError):
-        return False
+        return bool(cached and cached[1])

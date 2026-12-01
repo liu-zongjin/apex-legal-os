@@ -38,10 +38,10 @@ class CombinedCaseHubTests(unittest.IsolatedAsyncioTestCase):
              patch.object(ask_combined, 'knowledge_evidence', return_value=([article], [])) as knowledge, \
              patch.object(ask_combined, 'fada_evidence', return_value=([fada], [])) as fada_search, \
              patch('backend.case_research.search_cases_structured', search):
-            result = await ask_combined.answer_combined('生成报告','model',{'knowledge','fada','files','publicweb'},get_db=Connection,call_ai=ai,parse_file=None,file_scope={'case_id':1,'paths':['__CASE_ROOT__']},case_hub=True)
+            result = await ask_combined.answer_combined('生成报告','model',{'knowledge','fada','files','publicweb'},get_db=Connection,call_ai=ai,parse_file=None,file_scope={'case_id':1,'paths':['__CASE_ROOT__']},case_hub=True,original_question='检索支持被告观点的类案并生成报告')
         self.assertEqual(knowledge.call_args.args[0], '工程款支付争议')
         self.assertEqual(fada_search.call_args.args[0], '工程款支付争议')
-        self.assertEqual(search.call_args.args[0], '工程款支付争议')
+        self.assertEqual(search.call_args.args[0], '工程款支付争议\n检索目标：支持被告观点')
         self.assertEqual({item['source_type'] for item in result['cited_sources']}, {'local_file','article','fada','public_web'})
         self.assertEqual(next(item['url'] for item in result['cited_sources'] if item['source_type']=='public_web'), 'https://example.com/judgment')
 

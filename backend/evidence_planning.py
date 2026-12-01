@@ -74,8 +74,17 @@ def gaps(results, entries):
                 match = re.search(r'第\s*(\d+)\s*页', ref['locator'])
                 for entry in linked:
                     for material in entry['materials']:
-                        if material['path']==ref['path'] and (not material['pages'].strip() or material['pages'].strip()=='全部' or (match and int(match[1]) in page_selection(material['pages'],1500))):
+                        if material['path'] != ref['path']:
+                            continue
+                        if not material['pages'].strip() or material['pages'].strip() == '全部':
                             ref_included=True
+                        elif match:
+                            try:
+                                ref_included |= int(match[1]) in page_selection(material['pages'], 1500)
+                            except HTTPException:
+                                # Drafts may contain unfinished selections. Compilation
+                                # validates the actual page range before publishing.
+                                continue
                 included = included and ref_included
             if not included:
                 issue='关联材料或选页未包含全部已核对引用，请重新确认证明依据'

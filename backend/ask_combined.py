@@ -13,10 +13,12 @@ import re
 
 from fastapi import HTTPException
 
-SOURCE_LABELS = {"knowledge": "知识库文章", "fada": "法答网答问", "files": "所选文件", "publicweb": "互联网公开案例", "web": "互联网网页", "case_mcp": "专业案例数据库"}
+SOURCE_LABELS = {"knowledge": "知识库文章", "fada": "法答网答问", "files": "所选文件", "publicweb": "互联网公开案例", "web": "互联网网页", "case_mcp": "专业法律数据库"}
 # Shares of the free input budget. Verbatim file spans cost the most per unit of
 # evidence, but they stay first-class for case work.
 SHARES = {"knowledge": 0.40, "fada": 0.22, "files": 0.38, "publicweb": 0.30, "web": 0.30, "case_mcp": 0.30}
+CASE_HUB_MCP_SOURCES = ('aluris', 'national_law', 'yuandian_case', 'yuandian_law',
+                        'pkulaw_case', 'pkulaw_law', 'qcc_case', 'qcc_law')
 FIXED_RESERVE = 2600
 MAX_KNOWLEDGE_ARTICLES = 12
 MAX_FADA_ITEMS = 12
@@ -238,8 +240,9 @@ async def file_evidence(question, model, file_scope, budget, get_db, parse_file,
         question=question,
     )
     if visual_files:
+        from .ai_capabilities import document_model
         from .file_vision import read_visual_pages
-        rows.extend(await read_visual_pages(visual_files, model, call_ai, progress))
+        rows.extend(await read_visual_pages(visual_files, document_model(model), call_ai, progress))
         warnings.append("扫描页由所选模型直接识读，识读文字与引句尚未由文字层核验，请打开对应原页核对。")
     if not rows:
         return [], warnings
@@ -354,7 +357,7 @@ def citation_payload(item, index):
 async def answer_combined(question, model, sources, *, get_db, call_ai, parse_file,
                           kb_scope=None, fada_scope=None, file_scope=None,
                           skill_instruction="", progress=None, case_hub=False, case_mcp_sources=None,
-                          search_provider=None):
+                          search_provider=None, original_question=None):
     """Collect every selected source, then answer once with unified citations."""
     from .ai_context import model_budget
     wanted = [name for name in ("knowledge", "fada", "files", "publicweb", "web") if name in sources]
@@ -389,6 +392,11 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
                 {"role": "user", "content": _clip(prompt, min(shares['files'], 10000)) + "\n用户任务：" + question},
             ])
             search_question = str(search_question or '').strip() or question
+        case_search_question = search_question
+        if case_hub:
+            case_stance = re.search(r'(?:支持|不利于)(?:原告|被告)观点', original_question or question)
+            if case_stance and case_stance.group() not in search_question:
+                case_search_question = f'{search_question}\n检索目标：{case_stance.group()}'
         if "knowledge" in wanted:
             if progress:
                 progress("正在检索知识库文章")
@@ -436,7 +444,7 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
             from .case_research import search_cases_structured, CASE_SOURCE_PUBLIC
             if progress:
                 progress("正在检索互联网公开裁判文书")
-            result = await search_cases_structured(search_question, top_k=10, sources=CASE_SOURCE_PUBLIC, verify_sources=True)
+            result = await search_cases_structured(case_search_question, top_k=10, sources=CASE_SOURCE_PUBLIC, verify_sources=True)
             cases = result.get('cases') or []
             for case in cases:
                 url = str(case.get('source_url') or case.get('url') or '')
@@ -455,7 +463,7 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
             names = tuple('yuandian' if name == 'yuandian_case' else name for name in sorted(case_mcp_sources & {'aluris', 'yuandian_case'}))
             if progress:
                 progress('正在检索用户勾选的专业法律数据库')
-            result = await search_cases_structured(search_question, top_k=10, sources=names, verify_sources=True) if names else {'cases': [], 'errors': []}
+            result = await search_cases_structured(case_search_question, top_k=10, sources=names, verify_sources=True) if names else {'cases': [], 'errors': []}
             cases = result.get('cases') or []
             for case in cases:
                 body = '\n'.join(str(case.get(key) or '') for key in ('adjudicated_facts', 'factual_summary', 'holding_original', 'holding'))
@@ -471,9 +479,9 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
             adapters = {
                 'national_law': ('国家法规库', lambda: main._national_law_qa_context(search_question)),
                 'yuandian_law': ('元典法律法规', lambda: main.search_yuandian_mcp_laws(search_question, top_k=6)),
-                'pkulaw_case': ('北大法宝案例库', lambda: main.search_pkulaw_mcp_cases(search_question, top_k=10)),
+                'pkulaw_case': ('北大法宝案例库', lambda: main.search_pkulaw_mcp_cases(case_search_question, top_k=10)),
                 'pkulaw_law': ('北大法宝法律法规', lambda: main.search_pkulaw_mcp_laws(search_question, top_k=8)),
-                'qcc_case': ('企查查司法案例', lambda: main.search_qcc_mcp_cases(search_question, top_k=8)),
+                'qcc_case': ('企查查司法案例', lambda: main.search_qcc_mcp_cases(case_search_question, top_k=8)),
                 'qcc_law': ('企查查法律法规', lambda: main.search_qcc_mcp_laws(search_question, top_k=6)),
             }
             for source in sorted(case_mcp_sources & adapters.keys()):

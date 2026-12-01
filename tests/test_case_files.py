@@ -35,6 +35,35 @@ from backend.case_files import (
 
 
 class CaseFilesTests(unittest.TestCase):
+    def test_default_vision_model_stages_both_uploaded_and_bound_images_without_ocr(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from unittest.mock import Mock
+        from backend import case_files
+        from backend.case_automation import ensure_case_automation_schema
+
+        ensure_case_automation_schema(self.get_db)
+        source = self.root / '匿名附件.png'
+        source.write_bytes(b'visual fixture staged for the selected model')
+        parser = Mock(side_effect=AssertionError('vision input must bypass the OCR parser'))
+        app = FastAPI()
+        case_files.register_case_file_routes(app, self.get_db, self.root, parse_file=parser, call_ai=None)
+        with patch.object(case_files, '_AI_ATTACHMENT_ROOT', self.root / 'vision-sessions'), \
+             patch.object(case_files, '_bound_root', return_value=self.root), \
+             patch('backend.ai_config.effective_default_model', return_value='deepseek-flash'), TestClient(app) as client:
+            uploaded = client.post('/api/ai-ask/local-files/prepare',
+                                   files={'files': (source.name, source.read_bytes(), 'image/png')},
+                                   data={'allow_cloud_ocr': 'true'})
+            prepared = client.post('/api/case-manager/cases/1/local-files/ai/prepare',
+                                   json={'paths': [source.name], 'allow_cloud_ocr': True})
+            self.assertEqual(uploaded.status_code, 200, uploaded.text)
+            session = case_files._attachment_session(uploaded.json()['session_id'])
+            self.assertTrue(case_files._attachment_manifest(session)[0]['vision'])
+            self.assertEqual(prepared.status_code, 200, prepared.text)
+            self.assertTrue(prepared.json()['items'][0]['vision'])
+            self.assertEqual(prepared.json()['consent_required'], [])
+        parser.assert_not_called()
+
     def test_file_ask_uses_injected_planning_without_the_main_module(self):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient

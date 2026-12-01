@@ -15,7 +15,7 @@
 </head>
 <body>
 <main>
-  <header><p class="eyebrow">文字识别</p><h1>OCR 配置与测试</h1><p class="intro">将图片和扫描 PDF 转成可读文字，再交给所选模型分析。OCR 服务与大模型分别配置、分别测试。</p></header>
+  <header><p class="eyebrow">文字识别</p><h1>OCR 配置与测试</h1><p class="intro">支持视觉输入的模型直接读取图片和扫描页。使用文本模型分析时，可按功能提示授权云端 OCR 提取扫描材料的文字。</p></header>
   <div class="workspace">
     <div class="settings-column">
       <section class="panel" aria-labelledby="config-title">
@@ -52,7 +52,7 @@
       <p>保存后，新的图片及扫描 PDF 识别请求立即使用新配置。已开始的识别请求继续使用原配置。若显示由环境变量管理，请在部署配置中修改对应值并重启服务。</p>
       <details><summary>部署环境变量说明</summary><p><code>SCNET_OCR_KEY_MODE=shared</code> 表示复用 <code>SCNET_API_KEY</code>；设置为 <code>dedicated</code> 时使用 <code>SCNET_OCR_API_KEY</code>。环境变量优先于本机保存的配置；专用密钥不会覆盖大模型的密钥。普通桌面使用者直接在本页配置即可。</p></details>
       <h3>3. 点击实际识别测试</h3><p>点击「发送样例图并测试」，等待识别文字、耗时和测试时间。显示「OCR 识别正常」表示本次样例识别成功；「已配置」只表示有密钥。结果仅代表该次请求，重新保存配置后需再次测试。</p>
-      <h3>4. 在案件材料中使用</h3><p>选择图片或扫描 PDF，在需要识别的页面勾选「允许本次扫描件发送至已配置的云端 OCR 服务」，再开始处理。有可读文字层的 PDF 通常直接提取文字。该设置管理案件文件、办案工作台及知识库扫描 PDF 的共用云端 OCR，不改变各页面的上传授权。</p>
+      <h3>4. 在案件材料中使用</h3><p>有可读文字层的 PDF 优先直接提取文字。分析图片或扫描页时，支持视觉输入的模型可直接读取，页面无需询问云端 OCR 授权。使用文本模型且材料需要识别时，按页面提示授权后才会发往此处配置的云端 OCR。知识库等单独提取正文的入口沿用各自的上传提示。</p>
       <p>一张图片通常发起一次请求；扫描 PDF 会逐页识别，多页会产生多次请求。已提取并缓存的文字不会因为更换密钥而自动重新识别。自动化立案等已有的本机 OCR，以及官网验证码 OCR，沿用各自设置。</p>
       <details open><summary>常见错误与处理</summary><ul>
         <li><b>401：</b>密钥无效或失效，重新核对并保存。</li>

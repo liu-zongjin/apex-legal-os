@@ -4,9 +4,20 @@ import json
 import re
 import uuid
 from fastapi import HTTPException, Request
+from .ask_combined import CASE_HUB_MCP_SOURCES
 
 KEY = 'ai_ask_presets_v1'
 MODES = {'hybrid', 'local_only', 'direct_ai', 'direct_ai_web', 'public_web_cases', 'aluris_only', 'national_law_only', 'mcp_both'}
+COMBINABLE_SOURCES = ('knowledge', 'fada', 'publicweb', 'web')
+
+
+def _preset_sources(body, key, allowed):
+    if key not in body:
+        return None
+    sources = body[key]
+    if not isinstance(sources, list) or not all(source in allowed for source in sources):
+        raise HTTPException(400, '固定搭配的检索来源无效')
+    return [source for source in allowed if source in sources]
 
 
 def _read(conn):
@@ -47,7 +58,18 @@ def register_ask_presets(app, get_db, allowed_models):
         if not isinstance(skill, str) or len(skill) > 200: raise HTTPException(400, 'Skill 设置无效')
         if effort not in ('', 'fast', 'low', 'high', 'max') or (effort and model not in ('deepseek-flash', 'deepseek-v4-pro')): raise HTTPException(400, '思考深度设置无效')
         if case_source not in ('mcp', 'public_web', 'both'): raise HTTPException(400, '案例来源无效')
+        sources = _preset_sources(body, 'sources', COMBINABLE_SOURCES)
+        case_mcps = _preset_sources(body, 'case_mcp_sources', CASE_HUB_MCP_SOURCES)
+        if sources is not None and (mode not in ('local_only', 'public_web_cases')
+                                    or ('publicweb' in sources) != (mode == 'public_web_cases')):
+            raise HTTPException(400, '固定搭配的问答方式与检索来源不一致')
+        if case_mcps is not None and sources is None:
+            raise HTTPException(400, '案件组合来源设置不完整')
         item = {'id': uuid.uuid4().hex, 'name': name.strip(), 'source_mode': mode, 'model': model, 'skill_id': skill, 'reasoning_effort': effort, 'case_source': case_source}
+        if sources is not None:
+            item['sources'] = sources
+        if case_mcps is not None:
+            item['case_mcp_sources'] = case_mcps
         conn = get_db()
         try:
             conn.execute('BEGIN IMMEDIATE')

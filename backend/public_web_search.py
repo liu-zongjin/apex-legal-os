@@ -244,9 +244,9 @@ async def _general_web_context_impl(question: str, limit: int = 5, *, plan=None,
         try:
             selected = (search_api.selected_provider() if provider_override is None
                         else search_api.selected_provider(provider_override))
-        except ValueError:
+        except ValueError as exc:
             selected = None
-            provider_warning = '搜索引擎配置无法读取，已使用备用搜索'
+            provider_warning = f'{exc}，已使用备用搜索'
         if selected:
             provider_id, provider_key = selected
             provider_name = search_api.PROVIDERS[provider_id]['name']

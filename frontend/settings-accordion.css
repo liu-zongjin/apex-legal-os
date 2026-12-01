@@ -76,3 +76,11 @@
 .settings-case-folder-retry { margin-top: var(--apex-space-2); }
 .settings-case-folder-retry[hidden] { display: none; }
 @media (max-width: 680px) { .settings-case-folder-field { grid-template-columns: 1fr; } }
+
+/* Keep headings, dividers and expanded controls visually distinct. */
+.settings-modal .settings-section.active.settings-accordion-open > .settings-section-head { margin-bottom: 12px; }
+.settings-modal .settings-section.active .shortcut-section-head { display: flex; align-items: center; gap: 16px; }
+.settings-modal .shortcut-section-head > div:first-child { flex: 1 1 auto; min-width: 0; }
+.settings-modal .shortcut-bound-summary { margin-right: 12px; }
+.settings-modal .settings-launch-control .setting-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 12px 0; font-size: 13px; }
+@media (max-width: 700px) { .settings-modal .shortcut-section-head { flex-wrap: wrap; } }

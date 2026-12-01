@@ -42,13 +42,13 @@ class KnowledgeTests(unittest.TestCase):
             return json.dumps({'topics':[{'question':'先向保证人主张后向债务人主张的请求路径',
                 'terms':['保证','主张顺序','请求路径','抗辩'],
                 'evidence':[{'source_id':source['id'],'quote':source['text'].strip()}]}]}),'','fixture'
-        a=data['article'];source=data['sources'][0];f=a['fragments'][0]
+        a=data['article'];sources=data['sources'];f=a['fragments'][0]
         if a['id']==4:return json.dumps({'article_id':4,'applicability':'exclude'}),'','fixture'
         return json.dumps({'article_id':a['id'],'applicability':'direct','types':['risk' if a['id']==2 else 'support'],
             'topic_ids':[data['topics'][0]['id']], 'reason':'文章区分主张路径与实体责任，可用于研究本案先向保证人主张再向债务人主张的问题，并提示需要核对既有程序和责任成立条件。',
             'limits':'文章讨论的程序阶段与本案尚需对照，所引法源效力未核验。',
             'article_evidence':[{'fragment_id':f['id'],'quote':f['text'][:80]}],
-            'case_evidence':[{'source_id':source['id'],'quote':source['text'].strip()}]}),'','fixture'
+            'case_evidence':[{'source_id':sources[0]['id'],'quote':sources[0]['text'].strip()}] if sources else []}),'','fixture'
 
     def knowledge(self, **extra):
         body={'kind':'knowledge_match','paths':['合同.txt']};body.update(extra)
@@ -85,6 +85,82 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(job['status'],'completed',job)
         self.assertEqual(len(job['sources']),1)
 
+    def test_explicit_question_only_matches_articles_without_case_evidence(self):
+        question = '先向保证人主张的顺序如何判断？'
+        job = self.knowledge(paths=[], knowledge_focus=question, knowledge_question_only=True)
+        self.assertEqual(job['status'], 'completed', job)
+        self.assertTrue(job['knowledge_question_only'])
+        self.assertEqual(job['sources'], [])
+        self.assertEqual(job['knowledge_topics'][0]['question'], question)
+        self.assertEqual(job['knowledge_topics'][0]['evidence'], [])
+        rows = job['knowledge_recommendations']
+        self.assertTrue(rows)
+        self.assertTrue(all(row['article_evidence'] and not row['case_evidence'] for row in rows))
+        self.assertIn('未核对案件材料', job['knowledge_coverage']['limitation'])
+        for messages in self.calls:
+            data = json.loads(messages[-1]['content'])
+            self.assertIn('article', data)
+            self.assertEqual(data['sources'], [])
+
+        for fields in ({'paths': ['合同.txt']}, {'draft': '不应被当成研究问题'},
+                       {'draft_path': '合同.txt'}, {'knowledge_focus': '   '}):
+            body = {'kind': 'knowledge_match', 'paths': [], 'knowledge_focus': question,
+                    'knowledge_question_only': True, **fields}
+            self.assertEqual(self.create(body).status_code, 422)
+
+        async def unsupported(model, messages):
+            result, _, _ = await self.ai(model, messages)
+            value = json.loads(result)
+            value['article_evidence'] = [{'fragment_id': '1-0', 'quote': '这句不在任何文章原文中'}]
+            return json.dumps(value), '', 'fixture'
+
+        self.service.call_ai = unsupported
+        unverified = self.knowledge(paths=[], knowledge_focus=question, knowledge_question_only=True)
+        self.assertEqual(unverified['knowledge_coverage']['failed'], len(rows))
+        self.assertEqual(unverified['knowledge_recommendations'], [])
+
+    def test_rerun_reuses_verified_inputs_and_rejects_changed_material(self):
+        job = self.knowledge()
+        rerun = {'kind': 'knowledge_match', 'paths': ['合同.txt'],
+                 'knowledge_reference_task_id': job['id'], 'knowledge_topic_override': '主张路径如何核对？'}
+        result = self.create(rerun)
+        self.assertEqual(result.status_code, 200, result.text)
+        repeated = self.done(result.json())
+        self.assertEqual(repeated['status'], 'completed', repeated)
+        self.assertEqual(repeated['knowledge_reference_task_id'], job['id'])
+        (self.root/'合同.txt').write_text('当前文书记载的主张对象已经改变。')
+        result = self.create(rerun)
+        self.assertEqual(result.status_code, 409, result.text)
+        self.assertIn('请新建检索', result.json()['detail'])
+
+        direct = self.knowledge(paths=[], knowledge_focus='保证主张顺序', knowledge_question_only=True)
+        revised = self.knowledge(paths=[], knowledge_focus='保证责任成立条件', knowledge_question_only=True,
+                                 knowledge_reference_task_id=direct['id'])
+        self.assertEqual(revised['status'], 'completed', revised)
+        self.assertEqual(revised['knowledge_topics'][0]['question'], '保证责任成立条件')
+
+    def test_pasted_source_rejects_change_after_citation(self):
+        job = self.knowledge(paths=[], draft='债权人已向保证人主张，现拟向债务人主张。')
+        ref = job['knowledge_topics'][0]['evidence'][0]
+        path = f'/api/case-workflows/cases/1/tasks/{job["id"]}/source'
+        root, saved = self.service.load(1, job['id'])
+        saved['draft'] = '改动后的文书不能对应旧引句。'
+        self.service.save(root, saved)
+        result = self.client.get(path, params={'source_id': ref['id']})
+        self.assertEqual(result.status_code, 409)
+
+    def test_question_only_empty_report_describes_article_evidence(self):
+        with self.service.get_db() as conn:
+            conn.execute('DELETE FROM articles')
+            conn.commit()
+        job = self.knowledge(paths=[], knowledge_focus='保证主张顺序', knowledge_question_only=True)
+        self.assertEqual(job['status'], 'completed', job)
+        index = next(i for i, artifact in enumerate(job['artifacts']) if artifact['name'].endswith('.docx'))
+        response = self.client.get(f'/api/case-workflows/cases/1/tasks/{job["id"]}/artifacts/{index}')
+        document = '\n'.join(p.text for p in Document(io.BytesIO(response.content)).paragraphs)
+        self.assertIn('未找到与研究问题匹配且通过引用核对的文章', document)
+        self.assertNotIn('双向依据', document)
+
     def test_empty_library_and_no_match_are_successful_honest_results(self):
         with self.service.get_db() as conn:conn.execute('DELETE FROM articles');conn.commit()
         job=self.knowledge()
@@ -100,7 +176,7 @@ class KnowledgeTests(unittest.TestCase):
         old=self.client.get(prefix+'2').json();self.assertEqual(old['current']['state'],'deleted');self.assertTrue(old['fragments'])
         self.assertEqual(self.client.get(prefix+'999').status_code,404)
         self.assertEqual(self.client.get(prefix.replace('/cases/1/','/cases/2/')+'1').status_code,404)
-        cache=self.root/'Stella办案成果'/job['id']/'knowledge-snapshot.json';cache.write_text('{}')
+        cache=self.root/'#Stella办案成果'/job['id']/'knowledge-snapshot.json';cache.write_text('{}')
         self.assertEqual(self.client.get(prefix+'1').status_code,409)
 
     def test_invalid_quotes_and_wrong_article_are_not_recommended(self):

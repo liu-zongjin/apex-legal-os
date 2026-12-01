@@ -112,7 +112,6 @@ function bindDirectoryChildHover(group, row, content, arrow, key) {
     directoryState.hoverOpen[open ? 'add' : 'delete'](key);
     content.hidden = !directoryPathOpen(key);
     arrow.setAttribute('aria-expanded', String(!content.hidden));
-    arrow.setAttribute('aria-label', `${content.hidden ? '展开' : '收起'}${row.querySelector('.directory-label span')?.textContent || ''}`);
   };
   row.addEventListener('pointerenter', (event) => {
     if (!eligible(event)) return;
@@ -157,7 +156,6 @@ function initKnowledgeDirectory() {
   const nav = $('sidebar-nav');
   if (!nav || nav.dataset.directoryReady) return;
   nav.dataset.directoryReady = 'true';
-  nav.classList.add('knowledge-directory');
   ['domain', 'customLib', 'author'].forEach((key) => bindDirectoryHover($(`nav-sec-${key}`), key));
   $('directory-search').addEventListener('input', (event) => {
     clearDirectoryTimers();
@@ -202,16 +200,20 @@ function directoryNode(
   if (key) group.dataset.directoryKey = key;
   const row = document.createElement('div');
   row.className = 'directory-row';
+  row.classList.toggle('is-current', active);
   const arrow = document.createElement('button');
   arrow.type = 'button';
   arrow.className = 'directory-arrow';
-  arrow.dataset.directoryFocus = `arrow:${path}/${name}`;
-  arrow.textContent = children.length ? '›' : '·';
   arrow.disabled = !children.length;
   const open = directoryPathOpen(key, !!query && matchedChildren.length > 0);
-  arrow.setAttribute('aria-expanded', String(open));
-  arrow.setAttribute('aria-label', `${open ? '收起' : '展开'}${name}`);
-  arrow.onclick = () => toggleDirectoryPath(key);
+  if (arrow.disabled) {
+    arrow.setAttribute('aria-hidden', 'true');
+  } else {
+    arrow.dataset.directoryFocus = `arrow:${path}/${name}`;
+    arrow.setAttribute('aria-expanded', String(open));
+    arrow.setAttribute('aria-label', `${name}子目录`);
+    arrow.onclick = () => toggleDirectoryPath(key);
+  }
   row.append(arrow);
   const label = document.createElement('button');
   label.type = 'button';
@@ -243,6 +245,8 @@ function directoryNode(
   if (children.length) {
     const content = document.createElement('div');
     content.className = 'directory-children';
+    content.id = `directory-branch-${key.replace(':', '-')}`;
+    arrow.setAttribute('aria-controls', content.id);
     content.hidden = !open;
     matchedChildren.forEach((child) => {
       const node = directoryNode(
@@ -358,15 +362,17 @@ renderTagGroups = function (categories) {
 };
 function applyDirectorySections() {
   for (const key of ['domain', 'customLib', 'author']) {
-    const host = $(`section-${key}`),
-      heading = $(`nav-sec-${key}`)?.querySelector('.directory-section-heading');
+    const section = $(`nav-sec-${key}`),
+      host = $(`section-${key}`),
+      heading = section?.querySelector('.directory-section-heading');
     if (!host || !heading) continue;
     const hits = !!host.querySelector('.directory-node');
     const open = directoryPathOpen(key, hits);
     host.classList.toggle('collapsed', !open);
     host.hidden = !open;
     heading.setAttribute('aria-expanded', String(open));
-    $(`nav-sec-${key}`).hidden = !!directoryState.query && !hits;
+    section.classList.toggle('is-open', open);
+    section.hidden = !!directoryState.query && !hits;
   }
   const empty = $('directory-no-results');
   if (empty)

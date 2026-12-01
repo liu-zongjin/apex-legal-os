@@ -827,7 +827,9 @@ def register_scanner_inbox_routes(
                     stored.append({"source_id": source_id, "path": file_item["absolute_path"]})
                 return {"ok": True, "destination": "case", "items": stored}
             if destination == "ai":
-                items = await files_for(source_ids)
+                model = body.get("model", "")
+                if not isinstance(model, str) or len(model) > 150:
+                    raise HTTPException(status_code=422, detail="AI 增强模型参数无效")
                 with get_db() as conn:
                     already_sent = [
                         source_id for source_id in source_ids
@@ -838,7 +840,11 @@ def register_scanner_inbox_routes(
                     ]
                 if already_sent:
                     raise HTTPException(status_code=409, detail="选中的扫描件中包含已发送至 AI 的文件")
-                result = await prepare_ai_attachment_paths([path for _, path in items], parse_file=parse_file, allow_cloud_ocr=bool(body.get("allow_cloud_ocr")))
+                items = await files_for(source_ids)
+                result = await prepare_ai_attachment_paths(
+                    [path for _, path in items], parse_file=parse_file,
+                    allow_cloud_ocr=body.get("allow_cloud_ocr") is True, model=model,
+                )
                 for source_id, _ in items:
                     record_import(source_id, "ai", "已发送至 AI 增强")
                 return {"ok": True, "destination": "ai", **result}

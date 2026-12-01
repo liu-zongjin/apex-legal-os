@@ -130,7 +130,7 @@
     width: 256px;
     max-height: calc(100% - 44px - var(--apex-space-2));
     padding: var(--apex-space-3);
-    border: 1px solid var(--border);
+    border: 1px solid var(--directory-outline, var(--apex-border-subtle));
     border-radius: var(--apex-radius-lg);
     background: var(--bg-card);
     box-shadow: var(--shadow-lg);

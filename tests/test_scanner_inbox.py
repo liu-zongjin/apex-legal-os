@@ -1,8 +1,9 @@
 import unittest
+import json
 import sqlite3
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
 from backend.case_automation import ensure_case_automation_schema
@@ -252,6 +253,35 @@ class ScannerCaseImportTests(unittest.IsolatedAsyncioTestCase):
         response = await self.import_scans()
         self.assertEqual(response.status_code, 409)
         self.assertEqual(self.calls, [])
+
+    async def test_ai_import_uses_vision_even_when_ocr_is_allowed(self):
+        with patch("backend.case_files._AI_ATTACHMENT_ROOT", self.root / "attachments"), \
+                patch("backend.ai_capabilities.resolve_image_input", new_callable=AsyncMock, return_value=True) as capability, \
+                patch("backend.case_files._parse_ai_file", side_effect=AssertionError("must stage the original")):
+            response = await self.client.post("/api/scanner-inbox/import", json={
+                "source_ids": ["9554"], "destination": "ai", "model": "deepseek-flash", "allow_cloud_ocr": True,
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        capability.assert_awaited_once_with("deepseek-flash")
+        session = self.root / "attachments" / response.json()["session_id"]
+        item, = json.loads((session / "manifest.json").read_text())
+        self.assertTrue(item["vision"])
+        self.assertEqual(item["chunks"], [])
+        self.assertEqual((session / item["stored_name"]).read_bytes(), b"%PDF-fixture")
+
+    async def test_text_model_requires_boolean_ocr_consent(self):
+        async def parse(_parse_file, _path, consent):
+            return {"content": "扫描文字"} if consent else {"needs_ocr": True}
+        body = {"source_ids": ["9554"], "destination": "ai", "model": "deepseek-chat"}
+        with patch("backend.case_files._AI_ATTACHMENT_ROOT", self.root / "attachments"), \
+                patch("backend.ai_capabilities.resolve_image_input", new_callable=AsyncMock, return_value=False), \
+                patch("backend.case_files._parse_ai_file", side_effect=parse) as parser:
+            response = await self.client.post("/api/scanner-inbox/import", json={**body, "allow_cloud_ocr": "false"})
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.json()["detail"]["code"], "OCR_CONSENT_REQUIRED")
+            permitted = await self.client.post("/api/scanner-inbox/import", json={**body, "allow_cloud_ocr": True})
+        self.assertEqual(permitted.status_code, 200, permitted.text)
+        self.assertEqual([call.args[-1] for call in parser.await_args_list], [False, True])
 
     async def test_unbound_or_unavailable_folder_is_rejected_before_download(self):
         self.folder.rmdir()

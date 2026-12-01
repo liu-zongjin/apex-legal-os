@@ -8,7 +8,7 @@ from typing import Callable, NamedTuple
 
 from anyio import from_thread
 from fastapi import APIRouter, Form, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class AuthorityWatchTaskPayload(BaseModel):
@@ -16,8 +16,8 @@ class AuthorityWatchTaskPayload(BaseModel):
     domains: list = []
     keywords: list = []
     sources: list = []
-    frequency_hours: int = 24
-    enabled: int = 1
+    frequency_hours: int = Field(default=24, ge=0, le=8760)
+    enabled: int = Field(default=1, ge=0, le=1)
 
 
 class AuthorityWatchRoutes(NamedTuple):
@@ -29,8 +29,11 @@ def create_router(
     get_db: Callable[[], sqlite3.Connection],
     *,
     run_radar_task,
+    delete_radar_task,
     fetch_webpage,
     plain_article_text,
+    normalize_content,
+    compute_hash,
     classify_domains,
     extract_summary,
     save_article,
@@ -52,20 +55,9 @@ def create_router(
 
     @router.get("/api/authority-watch/tasks")
     def list_authority_watch_tasks():
-        conn = get_db()
-        rows = conn.execute("SELECT * FROM authority_watch_tasks ORDER BY updated_at DESC").fetchall()
-        tasks = [_watch_task_to_dict(r) for r in rows]
-        if not tasks:
-            now = datetime.datetime.now().isoformat()
-            conn.execute(
-                "INSERT INTO authority_watch_tasks (name, domains, keywords, sources, frequency_hours, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
-                ("默认权威来源监控", json.dumps(["公司法", "破产法", "建设工程"], ensure_ascii=False), json.dumps(["司法解释", "指导性案例", "裁判规则"], ensure_ascii=False), json.dumps([], ensure_ascii=False), 24, now, now)
-            )
-            conn.commit()
+        with get_db() as conn:
             rows = conn.execute("SELECT * FROM authority_watch_tasks ORDER BY updated_at DESC").fetchall()
-            tasks = [_watch_task_to_dict(r) for r in rows]
-        conn.close()
-        return {"tasks": tasks}
+        return {"tasks": [_watch_task_to_dict(row) for row in rows]}
 
 
     @router.post("/api/authority-watch/tasks")
@@ -87,7 +79,8 @@ def create_router(
         now = datetime.datetime.now().isoformat()
         conn = get_db()
         cur = conn.execute(
-            "UPDATE authority_watch_tasks SET name=?, domains=?, keywords=?, sources=?, frequency_hours=?, enabled=?, updated_at=? WHERE id=?",
+            """UPDATE authority_watch_tasks SET name=?, domains=?, keywords=?, sources=?, frequency_hours=?, enabled=?,
+               updated_at=CASE WHEN last_status='running' THEN updated_at ELSE ? END WHERE id=?""",
             (payload.name, json.dumps(payload.domains, ensure_ascii=False), json.dumps(payload.keywords, ensure_ascii=False), json.dumps(payload.sources, ensure_ascii=False), payload.frequency_hours or 24, int(payload.enabled), now, task_id)
         )
         if cur.rowcount == 0:
@@ -101,11 +94,7 @@ def create_router(
 
     @router.delete("/api/authority-watch/tasks/{task_id}")
     def delete_authority_watch_task(task_id: int):
-        conn = get_db()
-        conn.execute("DELETE FROM authority_watch_tasks WHERE id=?", (task_id,))
-        conn.commit()
-        conn.close()
-        return {"success": True}
+        return delete_radar_task(task_id)
 
 
     @router.post("/api/authority-watch/tasks/{task_id}/run")
@@ -137,61 +126,78 @@ def create_router(
 
     @router.post("/api/authority-watch/results/{result_id}/import")
     def import_authority_watch_result(result_id: int):
-        conn = get_db()
-        row = conn.execute("SELECT * FROM authority_watch_results WHERE id=?", (result_id,)).fetchone()
-        if not row:
-            conn.close()
-            raise HTTPException(status_code=404, detail="监控结果不存在")
-        if row["verification_level"] == "structured_data" or str(row["url"] or "").startswith("finchina://"):
-            conn.close()
-            raise HTTPException(status_code=400, detail="企业结构化情报用于风险跟踪，不作为法律操作系统正文入库")
-        if row["is_imported"] and row["imported_article_id"]:
-            conn.close()
-            return {"success": True, "article_id": row["imported_article_id"], "already_imported": True}
-        conn.close()
-        try:
-            article_data = fetch_webpage(row["url"])
-            content = article_data.get("content") or row["body_text"] or row["summary"] or row["title"]
-            title = article_data.get("title") or row["title"]
-        except Exception:
-            content = row["body_text"] or row["summary"] or row["title"]
-            title = row["title"]
-        domains = classify_domains(title + " " + plain_article_text(content))
-        if domains == ["综合法律"]:
-            domains = [row["domain"]] if row["domain"] else []
-        summary = extract_summary(plain_article_text(content))
-        try:
-            article_id = save_article(title, content, summary, domains, "url", source_url=row["url"], tags=[row["source_name"]] if row["source_name"] else [])
-        except ValueError:
-            with get_db() as conn2:
-                existing = conn2.execute("SELECT id FROM articles WHERE source_url=?", (row["url"],)).fetchone()
-                article_id = existing["id"] if existing else None
-        conn = get_db()
-        conn.execute(
-            "UPDATE authority_watch_results SET is_imported=1, imported_article_id=?, is_read=1 WHERE id=?",
-            (article_id, result_id)
-        )
-        conn.commit()
-        conn.close()
-        if article_id:
-            article_text = plain_article_text(content)
-            if is_meaningful_article_text(article_text, min_len=80):
-                def schedule_summary():
-                    asyncio.create_task(generate_and_store_ai_summary(article_id, title, article_text, summary))
+        with get_db() as conn:
+            row = conn.execute("SELECT * FROM authority_watch_results WHERE id=?", (result_id,)).fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="监控结果不存在")
+            if row["verification_level"] == "structured_data" or not row["url"].startswith(("http://", "https://")):
+                raise HTTPException(status_code=400, detail="仅带原文链接的法律资料可以入库")
+            existing = conn.execute(
+                "SELECT id FROM articles WHERE id=? OR source_url=? ORDER BY id DESC LIMIT 1",
+                (row["imported_article_id"], row["url"]),
+            ).fetchone()
 
-                # The legacy HTTP endpoints run in an AnyIO worker. Radar batch imports
-                # call this same operation from the server loop.
+        article_id = existing["id"] if existing else None
+        already_imported = bool(article_id)
+        if not article_id:
+            title, content = row["title"], row["body_text"] or ""
+            cached_excerpt = "\n\n" in content and content.split("\n\n", 1)[1].strip() == (row["summary"] or "").strip()
+            if (row["verification_level"] != "content_verified" or cached_excerpt
+                    or not is_meaningful_article_text(plain_article_text(content), min_len=80)):
+                # The source may be temporarily inaccessible. A cached verified body can
+                # still be imported; titles and search snippets are never substituted.
                 try:
-                    asyncio.get_running_loop()
-                except RuntimeError:
-                    from_thread.run_sync(schedule_summary)
-                else:
-                    schedule_summary()
-        return {"success": True, "article_id": article_id}
+                    article_data = fetch_webpage(row["url"])
+                    content = article_data.get("content") or ""
+                    title = article_data.get("title") or title
+                except Exception as exc:
+                    raise HTTPException(status_code=422, detail="暂未能取得可入库的原文，请打开来源核验后重试") from exc
+            content = normalize_content(content)
+            article_text = plain_article_text(content)
+            if not is_meaningful_article_text(article_text, min_len=80):
+                raise HTTPException(status_code=422, detail="原文正文不足，请打开来源核验后重试")
+            domains = classify_domains(title + " " + article_text)
+            if domains == ["综合法律"]:
+                domains = [row["domain"]] if row["domain"] else []
+            summary = extract_summary(article_text)
+            try:
+                article_id = save_article(title, content, summary, domains, "url", source_url=row["url"],
+                                          tags=[row["source_name"]] if row["source_name"] else [])
+            except (ValueError, sqlite3.IntegrityError):
+                with get_db() as conn:
+                    existing = conn.execute(
+                        "SELECT id FROM articles WHERE source_url=? OR source_hash=? ORDER BY id DESC LIMIT 1",
+                        (row["url"], compute_hash(content[:2000])),
+                    ).fetchone()
+                if not existing:
+                    raise
+                article_id = existing["id"]
+                already_imported = True
+        with get_db() as conn:
+            conn.execute(
+                "UPDATE authority_watch_results SET is_imported=1, imported_article_id=?, is_read=1 WHERE id=?",
+                (article_id, result_id),
+            )
+            conn.commit()
+        if not already_imported:
+            def schedule_summary():
+                asyncio.create_task(generate_and_store_ai_summary(article_id, title, article_text, summary))
+
+            # Both legacy HTTP and radar batch imports use an AnyIO worker.
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                from_thread.run_sync(schedule_summary)
+            else:
+                schedule_summary()
+        return {"success": True, "article_id": article_id, "already_imported": already_imported}
 
 
     @router.post("/api/authority-watch/results/{result_id}/add-to-project")
     def add_watch_result_to_project(result_id: int, project_id: int = Form(...)):
+        with get_db() as conn:
+            if not conn.execute("SELECT 1 FROM research_projects WHERE id=?", (project_id,)).fetchone():
+                raise HTTPException(status_code=404, detail="研究项目不存在")
         imported = import_authority_watch_result(result_id)
         article_id = imported.get("article_id")
         if not article_id:

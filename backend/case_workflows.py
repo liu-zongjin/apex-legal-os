@@ -277,14 +277,23 @@ class CaseWorkflowService:
         with self.lock, case_folder_lock:
             return self._load_locked(case_id,job_id)
 
-    def _load_locked(self, case_id, job_id):
-        root = self.root(case_id)
+    def _read_task(self, root, case_id, job_id):
+        record = self.directory(root, job_id) / 'task.json'
+        if record.is_symlink():
+            raise HTTPException(404, '任务记录不可用')
         try:
-            job = json.loads((self.directory(root, job_id) / 'task.json').read_text(encoding='utf-8'))
+            job = json.loads(record.read_text(encoding='utf-8'))
         except (OSError, ValueError):
+            raise HTTPException(404, '任务记录不可用')
+        if not isinstance(job, dict):
             raise HTTPException(404, '任务记录不可用')
         if job.get('case_id') != case_id:
             raise HTTPException(404, '任务不属于本案')
+        return job
+
+    def _load_locked(self, case_id, job_id):
+        root = self.root(case_id)
+        job = self._read_task(root, case_id, job_id)
         if job.get('kind')=='evidence_book' and any('materials' not in entry for entry in job.get('entries',[])):
             from .evidence_planning import normalize_entries
             job['entries']=normalize_entries(job['entries'],job['sources'],job.get('claims',[]))
@@ -311,6 +320,34 @@ class CaseWorkflowService:
                     except HTTPException:
                         continue
         return {'items': rows}
+
+    def brief_records(self, case_id, analysis_id=None):
+        """Reuse completed case snapshots without recovering or reopening a task."""
+        with self.lock, case_folder_lock:
+            binding = get_folder_binding(self.get_db, case_id)
+            if not binding.get('available'):
+                return {}, {}
+            root = Path(binding['real_path'])
+            base = self.directory(root)
+            latest_timeline = {}
+            latest_time = ""
+            for path in sorted(base.glob('*/task.json'), key=lambda item: item.stat().st_mtime, reverse=True)[:100]:
+                try:
+                    job = self._read_task(root, case_id, path.parent.name)
+                except HTTPException:
+                    continue
+                if job.get('kind') == 'timeline' and job.get('status') == 'completed' and not job.get('owner_task'):
+                    created = job.get('timeline_created_at') or job.get('created_at') or ""
+                    if not latest_timeline or created > latest_time:
+                        latest_timeline, latest_time = job, created
+            analysis = {}
+            if analysis_id:
+                try:
+                    analysis = self._read_task(root, case_id, analysis_id)
+                except HTTPException as exc:
+                    if exc.status_code not in (404, 409):
+                        raise
+            return latest_timeline, analysis
 
     def relative_source(self, root, path, recorded_at=None):
         relative = _safe_relative(path, allow_root=False)
@@ -394,6 +431,55 @@ class CaseWorkflowService:
             raise HTTPException(409, '任务材料副本已变化或不可用，请创建新任务')
         return path
 
+    def material_pdf(self, root, job_id, item, original):
+        with self.build_lock, case_folder_lock:
+            return self._material_pdf_locked(root, job_id, item, original)
+
+    def _material_pdf_locked(self, root, job_id, item, original, *, staging=None):
+        import fitz
+
+        if original.suffix.lower()=='.pdf':
+            result=original
+        else:
+            folder=self.directory(root,job_id)/('preview-'+item['sha256'][:20])
+            if folder.is_symlink():
+                raise HTTPException(409,'预览目录不可用')
+            result=folder/'material.pdf'
+            manifest=folder/'preview.json'
+            if result.is_symlink() or manifest.is_symlink():
+                raise HTTPException(409,'预览文件不可用')
+            if result.exists() and manifest.exists():
+                try:
+                    expected=json.loads(manifest.read_text(encoding='utf-8'))['sha256']
+                except (ValueError,KeyError,TypeError):
+                    raise HTTPException(409,'预览校验记录不可用，请重新创建编排任务')
+                if digest(result)!=expected:
+                    raise HTTPException(409,'预览副本已变化，请重新创建编排任务')
+            else:
+                # Generate missing previews in the draft, or keep a compile-only
+                # conversion inside unpublished staging if no preview exists.
+                folder = staging if staging is not None else folder
+                folder.mkdir(exist_ok=True)
+                result = folder/'material.pdf'
+                result.unlink(missing_ok=True)
+                if original.suffix.lower() in {'.doc','.docx'}:
+                    converted=_convert_word(original,folder)
+                    if converted!=result:
+                        shutil.copyfile(converted,result)
+                elif original.suffix.lower() in {'.png','.jpg','.jpeg'}:
+                    with fitz.open(original) as image:
+                        result.write_bytes(image.convert_to_pdf())
+                else:
+                    raise HTTPException(422,'此格式不能编入PDF证据册')
+                if staging is None:
+                    _atomic_json(manifest,{'sha256':digest(result)})
+        if result.is_symlink():
+            raise HTTPException(409,'预览文件不可用')
+        with fitz.open(result) as document:
+            if document.needs_pass or not len(document):
+                raise HTTPException(422,'材料有密码或为空')
+            return result,len(document)
+
     def create_owned(self, case_id, body, task_id, job_id, expected_sources):
         """Only the durable coordinator can create a stable, privately owned child."""
         if not all(isinstance(value, str) and re.fullmatch(r'[a-f0-9]{32}', value) for value in (task_id, job_id)):
@@ -458,7 +544,14 @@ class CaseWorkflowService:
             if body.get('draft_path') and body['draft_path'] not in paths:
                 paths.append(body['draft_path'])
         text_material = kind == 'material_analysis' and body.get('material_input_version') == 1
-        minimum = 0 if (kind == 'knowledge_match' or text_material) and isinstance(body.get('draft'),str) and body['draft'].strip() else 1
+        knowledge_question_only = kind == 'knowledge_match' and body.get('knowledge_question_only') is True
+        if knowledge_question_only:
+            if not plain(body.get('knowledge_focus', ''), 2000):
+                raise HTTPException(422, '请填写想查的案件问题')
+            if paths != [] or plain(body.get('draft', ''), 40000) or body.get('draft_path'):
+                raise HTTPException(422, '仅按问题检索时不能同时附带材料')
+        has_text = (kind == 'knowledge_match' or text_material) and isinstance(body.get('draft'), str) and body['draft'].strip()
+        minimum = 0 if knowledge_question_only or has_text else 1
         if not isinstance(paths, list) or not minimum <= len(paths) <= MAX_FILES or not all(isinstance(p, str) for p in paths):
             raise HTTPException(422, '请选择1至40份材料')
         if len(set(paths)) != len(paths):
@@ -501,7 +594,21 @@ class CaseWorkflowService:
                 self.source(root, item['path'], item['sha256'])
             if {i['path'] for i in snapshots} != {i['path'] for i in parent_plan['sources']}:
                 raise HTTPException(422, '编册材料与编排方案不一致')
+            if {(item['path'], item['sha256']) for item in snapshots} != {(item['path'], item['sha256']) for item in parent_plan['sources']}:
+                raise HTTPException(409, '编册材料与已核对的原件版本不一致，请重新编排')
         draft = plain(parent_plan['draft'] if parent_plan else body.get('draft', ''), 40000)
+        knowledge_reference_id = body.get('knowledge_reference_task_id') if kind == 'knowledge_match' else None
+        if knowledge_reference_id is not None:
+            if not isinstance(knowledge_reference_id, str) or not re.fullmatch(r'[a-f0-9]{32}', knowledge_reference_id):
+                raise HTTPException(422, '原知识检索任务标识无效')
+            _, reference = self.load(case_id, knowledge_reference_id)
+            if reference['kind'] != 'knowledge_match' or reference['status'] != 'completed':
+                raise HTTPException(409, '原知识检索尚无可沿用的材料')
+            source_fingerprints = [(item['path'], item['sha256']) for item in snapshots]
+            prior_fingerprints = [(item['path'], item['sha256']) for item in reference['sources']]
+            if (knowledge_question_only != bool(reference.get('knowledge_question_only'))
+                    or draft != reference['draft'] or source_fingerprints != prior_fingerprints):
+                raise HTTPException(409, '原检索的文书或材料已变化，请新建检索并重新选择材料')
         draft_source = None
         if kind in {'fact_check', 'evidence_plan','timeline'} and not draft and body.get('draft_path'):
             draft_path, draft_source = self.source(root, body['draft_path'])
@@ -522,8 +629,8 @@ class CaseWorkflowService:
             entries = normalize_entries(entries, snapshots, claims, confirmed=True)
             if parent_plan and gaps(parent_plan['results'], entries) and body.get('gaps_acknowledged') is not True:
                 raise HTTPException(422, '尚有依据缺口或矛盾，请审阅后确认继续编册')
-        from .ai_config import effective_default_model
-        chosen_model = plain(body.get('model', ''), 150) or effective_default_model()
+        from .ai_capabilities import document_model
+        chosen_model = document_model(plain(body.get('model', ''), 150))
         job = {'id': job_id or uuid.uuid4().hex, 'case_id': case_id, 'kind': kind, 'status': 'queued',
                'created_at': stamp(), 'revision': 1, 'sources': snapshots, 'draft': draft,
                'entries': entries, 'claims': claims, 'results': [], 'artifacts': [], 'versions': [],
@@ -561,11 +668,17 @@ class CaseWorkflowService:
         if kind == 'knowledge_match':
             job['knowledge_position'] = plain(body.get('knowledge_position', ''), 500)
             job['knowledge_focus'] = plain(body.get('knowledge_focus', ''), 2000)
+            if knowledge_question_only:
+                job['knowledge_question_only'] = True
+            if knowledge_reference_id is not None:
+                job['knowledge_reference_task_id'] = knowledge_reference_id
             job['knowledge_topic_override'] = plain(body.get('knowledge_topic_override', ''), 4000)
         if kind=='evidence_plan' and body.get('reference_task_id'):
             _, reference = self.load(case_id, body['reference_task_id'])
             if reference['kind']!='fact_check' or reference['status']!='completed' or draft!=reference['draft'].strip() or {(i['path'],i['sha256']) for i in snapshots}!={(i['path'],i['sha256']) for i in reference['sources']}:
                 raise HTTPException(409,'核对结果与当前文书或材料不一致，请重新核对或直接拟定目录')
+            if 'reference_revision' in body and body['reference_revision'] != reference['revision']:
+                raise HTTPException(409, '文书核对结果已在其他窗口更新，请重新载入核对结果')
             job['claims']=reference['claims']
             job['results']=json.loads(json.dumps(reference['results']))
             job['reference_task_id'], job['reference_revision']=reference['id'],reference['revision']
@@ -642,14 +755,15 @@ class CaseWorkflowService:
         job['steps'] = (job['steps'] + [{'at': stamp(), 'message': message}])[-120:]
         self.save(root, job)
 
-    async def parse(self, path, consent, model=''):
+    async def parse(self, path, consent, model='', *, evidence_preview=None):
         async def invoke(target):
             if inspect.iscoroutinefunction(self.parse_file):
                 return await self.parse_file(target, consent)
             return await _run_in_thread(self.parse_file, target, consent)
         from .file_vision import VISUAL_SUFFIXES, profile, read_visual_pages
         from .ai_capabilities import resolve_image_input
-        if model and path.suffix.lower() in VISUAL_SUFFIXES and await resolve_image_input(model):
+        use_vision = bool(model and path.suffix.lower() in VISUAL_SUFFIXES and await resolve_image_input(model))
+        if use_vision:
             inspection = await _run_in_thread(profile, path, '')
             visual_pages = inspection.get('visual_pages') or []
             if visual_pages:
@@ -711,8 +825,11 @@ class CaseWorkflowService:
             # Page positions come from an actual conversion, never text chunk numbers.
             with tempfile.TemporaryDirectory(prefix='stella-workflow-word-pages-') as temporary:
                 try:
-                    converted=await _run_in_thread(_convert_word,path,Path(temporary))
-                except Exception:
+                    if evidence_preview:
+                        converted, _ = await _run_in_thread(self.material_pdf, *evidence_preview, path)
+                    else:
+                        converted = await _run_in_thread(_convert_word, path, Path(temporary))
+                except (OSError, RuntimeError, subprocess.TimeoutExpired):
                     parsed=await invoke(path)
                     return {**parsed,'location_basis':'unlocated_text'}
                 parsed=await self.parse(converted,consent,model)
@@ -728,7 +845,7 @@ class CaseWorkflowService:
             for index, page in enumerate(document):
                 text = page.get_text().strip()
                 page_lines = None
-                if not text or (len(text) < 50 and page.get_images()):
+                if not use_vision and (not text or (len(text) < 50 and page.get_images())):
                     if not consent:
                         return {'needs_ocr': True}
                     with tempfile.TemporaryDirectory(prefix='stella-fact-page-') as temporary:
@@ -771,7 +888,7 @@ class CaseWorkflowService:
             async with self.slots:
                 job['status'] = 'running'
                 job['error'] = ''
-                self.event(root, job, '核对原件版本', 2)
+                self.event(root, job, '读取研究问题' if job.get('knowledge_question_only') else '核对原件版本', 2)
                 for item in inputs:
                     await _run_in_thread(self.source, root, item['path'], item['sha256'], job.get('created_at'))
                 staging.mkdir()
@@ -803,7 +920,7 @@ class CaseWorkflowService:
                                      'sha256': digest(p)} for p in sorted(final.iterdir()) if p.is_file()]
                 job['versions'].append({'revision': job['revision'], 'artifacts': job['artifacts'], 'at': stamp()})
                 job['status'] = 'completed'
-                self.event(root, job, '材料分析草稿已生成，来源与分析均待专业复核。' if job['kind']=='material_analysis' else ('关联文章分析已完成，请核对两侧原文及适用边界。' if job['kind']=='knowledge_match' else ('已生成核对草稿，请逐条复核。' if job['kind'] == 'fact_check' else ('编排草案已生成，请审阅文书对应关系和证据目录。' if job['kind']=='evidence_plan' else ('时间轴已生成，请核对日期、事件及原文。' if job['kind']=='timeline' else '证据册已生成，请检查页码和目录。')))), 100)
+                self.event(root, job, '材料分析草稿已生成，来源与分析均待专业复核。' if job['kind']=='material_analysis' else (('按研究问题检索已完成，请核对文章原文和适用条件。' if job.get('knowledge_question_only') else '关联文章分析已完成，请核对两侧原文及适用边界。') if job['kind']=='knowledge_match' else ('已生成核对草稿，请逐条复核。' if job['kind'] == 'fact_check' else ('编排草案已生成，请审阅文书对应关系和证据目录。' if job['kind']=='evidence_plan' else ('时间轴已生成，请核对日期、事件及原文。' if job['kind']=='timeline' else '证据册已生成，请检查页码和目录。')))), 100)
         except asyncio.CancelledError:
             job['status'] = 'cancelled'
             self.event(root, job, '任务已停止；可继续办理。')
@@ -829,9 +946,11 @@ class CaseWorkflowService:
     async def read_sources(self, root, job):
         if job.get('material_input_version') == 1 and job.get('draft', '') != job.get('owned_request', {}).get('draft', ''):
             raise HTTPException(409, '任务补充文字已变化，不能沿用旧解析，请创建新任务')
+        from .ai_capabilities import document_model
+        model = document_model(job.get('model', ''))
         if job.get('draft_source') and not job['claims']:
             path = self.input_path(root, job, job['draft_source'])
-            parsed = await self.parse(path, job['allow_cloud_ocr'], job.get('model',''))
+            parsed = await self.parse(path, job['allow_cloud_ocr'], model)
             if parsed.get('needs_ocr'):
                 raise HTTPException(409, '草稿扫描件需要云端OCR授权，请创建新任务')
             draft_text = _plain_text(str(parsed.get('content') or ''))
@@ -842,6 +961,8 @@ class CaseWorkflowService:
             for claim in job['claims']:
                 matches=[locator for chunk,locator in _located_chunks(draft_text) if claim['claim'] in chunk]
                 if matches:
+                    vision_locators = {f'第 {page} 页' for page in parsed.get('visual_pages', [])}
+                    matches = [loc + '（模型视觉识读，待核对）' if loc in vision_locators else loc for loc in matches]
                     claim['document_locator']=' / '.join(dict.fromkeys(matches))+' · 事项'+claim['id']
             self.save(root, job)
         sources = []
@@ -864,7 +985,10 @@ class CaseWorkflowService:
         for index, item in enumerate(pending_sources):
             path = self.input_path(root, job, item)
             self.event(root, job, f'读取材料 {index + 1}/{len(pending_sources)}：{item["path"]}', 5 + int(index / len(pending_sources) * 25))
-            parsed = await self.parse(path, job['allow_cloud_ocr'], job.get('model',''))
+            if job['kind'] == 'evidence_plan' and path.suffix.lower() in {'.doc', '.docx'}:
+                parsed = await self.parse(path, job['allow_cloud_ocr'], model, evidence_preview=(root, job['id'], item))
+            else:
+                parsed = await self.parse(path, job['allow_cloud_ocr'], model)
             if parsed.get('needs_ocr'):
                 raise HTTPException(409, '扫描件需要确认云端OCR授权后创建新任务')
             text = _plain_text(str(parsed.get('content') or ''))
@@ -1213,32 +1337,25 @@ class CaseWorkflowService:
                     snapshot = sources[material['path']]
                     source = self.input_path(root, job, snapshot)
                     self.event(root, job, f'编入证据{index+1}：{material["path"]}',5 + int(index / len(job['entries']) * 80))
+                    # Use the same verified conversion as the draft preview. The original
+                    # bytes may stay unchanged while the Word pagination environment changes.
                     work = folder / f'convert-{index}-{material_index}'
-                    work.mkdir()
-                    converted = _convert_word(source, work) if source.suffix.lower() in {'.doc','.docx'} else source
+                    converted, count = self._material_pdf_locked(root, job.get('plan_id') or job['id'], snapshot, source, staging=work)
                     with fitz.open(converted) as document:
-                        if document.needs_pass or len(document)==0:
-                            raise HTTPException(422, f'材料有密码或为空：{material["path"]}')
-                        # Convert images before measuring page count and selecting pages.
-                        image = fitz.open('pdf', document.convert_to_pdf()) if source.suffix.lower() in {'.png','.jpg','.jpeg'} else None
-                        selected_doc = image or document
-                        try:
-                            selected = page_selection(material['pages'], len(selected_doc))
-                            if len(merged)+len(selected)>1500:
-                                raise HTTPException(413, '证据册超过1500页，请分册生成')
-                            start_page = len(merged)+1
-                            with fitz.open() as subset:
-                                # Select on a copy after baking annotations/widgets through shared insertion.
-                                append_document(subset, selected_doc, Path('material.pdf'))
-                                subset.select([page-1 for page in selected])
-                                append_document(merged, subset, Path('material.pdf'))
-                            material_map.append({**snapshot,'selected_pages':selected,'source_page_start':selected[0],
-                                'source_page_end':selected[-1], 'start':start_page,'end':len(merged),
-                                'page_basis':'Word转换后PDF页码' if source.suffix.lower() in {'.doc','.docx'} else '原件物理页码'})
-                        finally:
-                            if image:
-                                image.close()
-                    shutil.rmtree(work)
+                        selected = page_selection(material['pages'], count)
+                        if len(merged)+len(selected)>1500:
+                            raise HTTPException(413, '证据册超过1500页，请分册生成')
+                        start_page = len(merged)+1
+                        with fitz.open() as subset:
+                            # Select on a copy after baking annotations/widgets through shared insertion.
+                            append_document(subset, document, Path('material.pdf'))
+                            subset.select([page-1 for page in selected])
+                            append_document(merged, subset, Path('material.pdf'))
+                        material_map.append({**snapshot,'selected_pages':selected,'source_page_start':selected[0],
+                            'source_page_end':selected[-1], 'start':start_page,'end':len(merged),
+                            'page_basis':'Word转换后PDF页码' if source.suffix.lower() in {'.doc','.docx'} else '原件物理页码'})
+                    if work.exists():
+                        shutil.rmtree(work)
                 mapping.append({**entry, 'number':index+1,'start':first,'end':len(merged),'pages':len(merged)-first+1,
                     'path':'\n'.join(item['path'] for item in material_map),
                     'sha256':'\n'.join(item['sha256'] for item in material_map), 'source_mappings':material_map})
@@ -1337,6 +1454,8 @@ class CaseWorkflowService:
 def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call_ai, require_action, article_repository=None):
     service = CaseWorkflowService(get_db, parse_file, call_ai, article_repository)
     app.state.case_workflows = service
+    from .case_visualization import register_case_visualization_routes
+    register_case_visualization_routes(app, service, require_action)
 
     @app.get('/case-workflows')
     def page():
@@ -1400,11 +1519,10 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         return await _run_in_thread(classify)
 
     @app.get('/api/case-workflows/timeline-model-capability')
-    async def timeline_model_capability():
-        from .ai_config import effective_default_model
-        from .ai_capabilities import resolve_image_input
-        model=effective_default_model()
-        return {'model':model,'vision':await resolve_image_input(model)}
+    async def timeline_model_capability(model: str = ''):
+        from .ai_capabilities import document_model, resolve_image_input
+        model = document_model(plain(model, 150))
+        return {'model': model, 'vision': await resolve_image_input(model)}
 
     @app.post('/api/case-workflows/cases/{case_id}/timeline-auto')
     async def auto_timeline(case_id: int, request: Request):
@@ -2025,55 +2143,10 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
             raise HTTPException(404,'材料不属于本次任务')
         return root, item, verified_preview_source(root,job,item,request), event_ref or {}
 
-    def material_pdf(root,job_id,item,original):
-        with service.build_lock, case_folder_lock:
-            return material_pdf_locked(root, job_id, item, original)
-
-    def material_pdf_locked(root,job_id,item,original):
-        import fitz
-
-        if original.suffix.lower()=='.pdf':
-            result=original
-        else:
-            folder=service.directory(root,job_id)/('preview-'+item['sha256'][:20])
-            if folder.is_symlink():
-                raise HTTPException(409,'预览目录不可用')
-            folder.mkdir(exist_ok=True)
-            result=folder/'material.pdf'
-            manifest=folder/'preview.json'
-            if result.is_symlink() or manifest.is_symlink():
-                raise HTTPException(409,'预览文件不可用')
-            if result.exists() and manifest.exists():
-                try:
-                    expected=json.loads(manifest.read_text(encoding='utf-8'))['sha256']
-                except (ValueError,KeyError,TypeError):
-                    raise HTTPException(409,'预览校验记录不可用，请重新创建编排任务')
-                if digest(result)!=expected:
-                    raise HTTPException(409,'预览副本已变化，请重新创建编排任务')
-            else:
-                # Old unverified previews are disposable: regenerate from the verified input.
-                result.unlink(missing_ok=True)
-                if original.suffix.lower() in {'.doc','.docx'}:
-                    converted=_convert_word(original,folder)
-                    if converted!=result:
-                        shutil.copyfile(converted,result)
-                elif original.suffix.lower() in {'.png','.jpg','.jpeg'}:
-                    with fitz.open(original) as image:
-                        result.write_bytes(image.convert_to_pdf())
-                else:
-                    raise HTTPException(422,'此格式不能编入PDF证据册')
-                _atomic_json(manifest,{'sha256':digest(result)})
-        if result.is_symlink():
-            raise HTTPException(409,'预览文件不可用')
-        with fitz.open(result) as document:
-            if document.needs_pass or not len(document):
-                raise HTTPException(422,'材料有密码或为空')
-            return result,len(document)
-
     @app.get('/api/case-workflows/cases/{case_id}/tasks/{job_id}/material-info')
     def material_info(case_id: int,job_id: str,path: str):
         root,item,original,_=preview_material(case_id,job_id,path)
-        _,count=material_pdf(root,job_id,item,original)
+        _,count=service.material_pdf(root,job_id,item,original)
         return {'path':path,'pages':count,'page_basis':'Word转换后PDF页码' if Path(path).suffix.lower() in {'.doc','.docx'} else '原件物理页码'}
 
     @app.get('/api/case-workflows/cases/{case_id}/tasks/{job_id}/material-preview')
@@ -2115,7 +2188,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
             if hits or not verified_page:
                 return word_response()
         try:
-            _,count=material_pdf(root,job_id,item,original)
+            _,count=service.material_pdf(root,job_id,item,original)
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
             if is_word:
                 return word_response()
@@ -2133,7 +2206,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         from .case_source_preview import highlight_pdf_citation
 
         root,item,original,ref=preview_material(case_id,job_id,path,event_id,request)
-        pdf,count=material_pdf(root,job_id,item,original)
+        pdf,count=service.material_pdf(root,job_id,item,original)
         if not 1 <= page <= count:
             raise HTTPException(422,'预览页码超出范围')
         headers = {'Cache-Control':'no-store'}
@@ -2177,8 +2250,8 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
             raise HTTPException(404, '出处不存在')
         ref = refs[0]
         if (job['kind'] == 'knowledge_match' or job.get('material_input_version') == 1) and source_id.startswith('draft-') and ref['path'] == '本次粘贴文书':
-            if job.get('material_input_version') == 1 and hashlib.sha256(job['draft'].encode()).hexdigest() != ref['sha256']:
-                raise HTTPException(409, '引用对应的补充文字已变化，不能作为旧引用打开')
+            if hashlib.sha256(job['draft'].encode()).hexdigest() != ref['sha256']:
+                raise HTTPException(409, '引用对应的粘贴文字已变化，不能作为旧引用打开')
             return Response(job['draft'], media_type='text/plain', headers={'Cache-Control':'no-store'})
         path, _ = service.source(root, ref['path'], ref['sha256'], job.get('created_at'))
         return FileResponse(path, headers={'Cache-Control': 'no-store'})

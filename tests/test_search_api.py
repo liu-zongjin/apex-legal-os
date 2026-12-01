@@ -30,6 +30,8 @@ class SearchConfigurationTests(unittest.TestCase):
         self.assertEqual(search_api.public_config()['selected'], 'builtin')
         with self.assertRaises(ValueError):
             search_api.select('yuanbao')
+        with self.assertRaises(ValueError):
+            search_api.selected_provider('yuanbao')
         public = search_api.save_provider('yuanbao', api_key=key, enable=True)
         self.assertEqual(public['selected'], 'yuanbao')
         self.assertNotIn(key, json.dumps(public))
@@ -73,6 +75,8 @@ class SearchConfigurationTests(unittest.TestCase):
         self.assertEqual(result['selected'], 'yuanbao')
         search_api.save_provider('yuanbao', clear_key=True)
         self.assertEqual(search_api.public_config()['selected'], 'builtin')
+        with self.assertRaises(ValueError):
+            search_api.selected_provider('yuanbao')
 
 
 class SearchUsageTests(unittest.IsolatedAsyncioTestCase):

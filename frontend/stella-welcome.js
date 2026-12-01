@@ -461,9 +461,9 @@
             <article><span>01</span><h3>读懂案件材料</h3><p>在 AI 增强中选择材料，提问、梳理事实和提取要点，减少逐份翻找的时间。</p></article>
             <article><span>02</span><h3>整理案件与工作</h3><p>借助案件 AI 管理分析案件信息，辅助梳理进展、事项和下一步工作。</p></article>
             <article><span>03</span><h3>用好知识库</h3><p>生成文章摘要，围绕已收录的知识提问、检索和开展研究，让积累的资料更容易用起来。</p></article>
-            <article><span>04</span><h3>阅读扫描件与图片</h3><p>在支持视觉输入的文件分析场景中，选择视觉模型即可直接读取扫描页、图片和法院传票等材料，无需另配 OCR 服务。</p></article>
+            <article><span>04</span><h3>阅读扫描件与图片</h3><p>AI 分析材料时，可直接提取 PDF 的文字层。所用模型支持视觉输入时，还能直接读取扫描页、图片和法院传票。</p></article>
           </div>
-          <div class="welcome-ai-why-note"><strong>选择合适的模型</strong><p>例如 DeepSeek 的 deepseek-flash 支持图片输入。请在使用时选择支持视觉的模型；其他识别入口可能仍需单独配置或授权 OCR。识别和 AI 生成内容可能有误，请核对原件、日期和关键信息。</p></div>
+          <div class="welcome-ai-why-note"><strong>选择合适的模型</strong><p>例如 DeepSeek 的 deepseek-flash 支持图片输入。若所用模型仅接收文字，扫描材料需要 OCR 时会提示授权。请核对识读结果、日期和关键信息。</p></div>
           <p class="welcome-ai-why-foot">使用 AI 时，所选内容会发送给相应模型服务商，并按其规则计费。请根据材料敏感程度选择服务。</p>
         </div>
       </div></section>`;

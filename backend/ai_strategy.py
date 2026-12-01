@@ -22,7 +22,7 @@ ALL_MCP_SOURCES = (
 )
 
 DEFAULT_STRATEGY: Dict[str, Any] = {
-    "schema_version": 5,
+    "schema_version": 6,
     "classification": {
         "case_enabled": True,
         "law_enabled": True,
@@ -250,7 +250,6 @@ def validate_config(candidate: Any) -> Dict[str, Any]:
         errors.append({"path": "generation.additional_instruction", "message": "附加要求不能包含代码或可执行指令"})
     g["additional_instruction"] = instruction
     config["locked_security"] = copy.deepcopy(DEFAULT_STRATEGY["locked_security"])
-    config["schema_version"] = 5
     return {"valid": not errors, "errors": errors, "warnings": warnings, "normalized_config": config}
 
 

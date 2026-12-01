@@ -14,7 +14,14 @@ const { chromium } = require('playwright');
     if (url.pathname.endsWith('/folder-binding')) return json(res, {bound:true,available:true,real_path:'/匿名目录/案件'});
     if (url.pathname === '/api/scanner-inbox/import') {
       let body = ''; for await (const chunk of req) body += chunk;
-      requests.push(JSON.parse(body));
+      const data = JSON.parse(body);
+      requests.push(data);
+      if (data.destination === 'ai') {
+        if (data.model === 'deepseek-chat' && data.allow_cloud_ocr !== true) {
+          return json(res, {detail:{code:'OCR_CONSENT_REQUIRED',files:['匿名扫描件']}}, 409);
+        }
+        return json(res, {ok:true,session_id:'fixture',files:[{id:'0',name:'匿名扫描件'}]});
+      }
       await new Promise(resolve => setTimeout(resolve, 250));
       return fail ? json(res, {detail:'案件文件夹当前不可用'}, 409) : json(res, {ok:true,items:[{source_id:'9554',path:'/匿名目录/案件/#自定义扫描材料/扫描.pdf'}]});
     }
@@ -60,6 +67,29 @@ const { chromium } = require('playwright');
     assert(!(await page.locator('#import-case').isDisabled()));
     assert.equal(await page.getAttribute('#transfer-progress','data-state'), 'error');
     fail = false;
+
+    await page.evaluate(() => {
+      const model = document.createElement('input');
+      model.id = 'ask-model-select';
+      model.value = 'deepseek-flash';
+      document.body.append(model);
+    });
+    assert(await page.locator('#ocr-consent').isHidden());
+    await page.click('#send-ai');
+    await page.waitForFunction(() => document.querySelector('#status').textContent.includes('已发送至 AI 增强'));
+    assert.equal(requests.at(-1).model, 'deepseek-flash');
+    assert.equal(requests.at(-1).allow_cloud_ocr, false);
+    assert(await page.locator('#ocr-consent').isHidden());
+    await page.locator('#ask-model-select').fill('deepseek-chat');
+    await page.click('#send-ai');
+    await page.locator('#ocr-consent').waitFor();
+    assert.equal(requests.at(-1).allow_cloud_ocr, false);
+    await page.locator('#allow-ocr').check();
+    await page.click('#send-ai');
+    await page.waitForFunction(() => document.querySelector('#status').textContent.includes('已发送至 AI 增强'));
+    assert.equal(requests.at(-1).allow_cloud_ocr, true);
+    assert(await page.locator('#ocr-consent').isHidden());
+
     await page.click('#download');
     assert(await page.locator('#transfer-progress').isVisible());
     assert.equal(await page.getAttribute('#transfer-progress','aria-busy'), 'true');

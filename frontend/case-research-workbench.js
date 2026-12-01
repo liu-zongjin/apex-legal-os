@@ -6,6 +6,9 @@
     const panel = $('caseResearch');
     const briefForm = $('caseResearchBriefForm');
     const issues = $('caseResearchIssues');
+    const instruction = $('caseResearchInstruction');
+    const startAI = $('caseResearchStartAI');
+    const generateAI = $('caseResearchGenerateAI');
     const unlinkDialog = $('caseResearchUnlink');
     let current = null;
     let active = false;
@@ -22,10 +25,11 @@
     function setCase(id) {
       if (id === current?.id) return;
       current?.controller.abort();
+      current?.aiRequest?.abort();
       if (unlinkDialog.open) unlinkDialog.close();
       current = id ? {
         id, controller: new AbortController(), articles: null, recommendations: null, searchInfo: {},
-        brief: '', editing: false, shown: pageSize,
+        brief: '', starter: '', projectId: null, briefRevision: 0, editing: false, shown: pageSize,
       } : null;
       setVisible();
       if (!current) return;
@@ -43,18 +47,126 @@
     }
 
     function hasDraft() {
-      return current?.saving || (current?.editing && issues.value !== current.brief);
+      return Boolean(current?.saving || (current?.editing &&
+        (issues.value !== current.initialDraft || instruction.value.trim() || current.suggestion)));
+    }
+
+    function briefSnapshot(data) {
+      return {
+        projectId: data.project?.id ?? null,
+        brief: data.project?.issues || '',
+        starter: data.project?.case_info || data.case?.memo || '',
+      };
     }
 
     function renderBrief(view) {
-      $('caseResearchBrief').textContent = view.brief || (view.articles === null
-        ? (view.linkedError ? '案件要点读取失败。' : '正在读取案件要点…') : '暂无案件要点。');
-      $('caseResearchBrief').hidden = view.editing;
-      $('caseResearchEdit').hidden = view.editing;
-      $('caseResearchEdit').disabled = view.articles === null;
+      const brief = $('caseResearchBrief');
+      brief.textContent = view.brief || (view.articles === null
+        ? (view.linkedError ? '案件要点读取失败。可点击「刷新研究」重试。' : '正在读取案件要点…')
+        : '还没有整理案件要点。');
+      brief.classList.toggle('is-empty', !view.brief);
+      brief.hidden = view.editing;
+      $('caseResearchStart').hidden = view.editing;
+      $('caseResearchEdit').disabled = startAI.disabled = view.articles === null;
+      startAI.querySelector('span').textContent = view.brief ? 'AI 完善' : 'AI 起草';
       briefForm.hidden = !view.editing;
       issues.readOnly = Boolean(view.saving);
-      $('caseResearchSave').disabled = $('caseResearchCancel').disabled = Boolean(view.saving);
+      $('caseResearchSave').disabled = Boolean(view.saving || view.aiRequest || view.conflict || issues.value.trim() === view.brief.trim());
+      $('caseResearchCancel').disabled = Boolean(view.saving);
+      instruction.disabled = Boolean(view.aiRequest || view.saving);
+      generateAI.disabled = Boolean(view.aiRequest || view.saving || view.conflict);
+      const refining = Boolean(view.brief || (view.editing && issues.value.trim() !== view.initialDraft.trim()));
+      $('caseResearchAILabel').textContent = refining ? '修改指令（可选）' : '起草要求（可选）';
+      const suggestion = view.suggestion;
+      const canSave = !$('caseResearchSave').disabled;
+      generateAI.textContent = view.aiRequest ? '正在生成…' : suggestion ? '重新生成' : refining ? '生成 AI 修改稿' : '生成 AI 初稿';
+      generateAI.classList.toggle('primary', !view.aiRequest && !suggestion && !canSave);
+      $('caseResearchUseAI').classList.toggle('primary', !view.aiRequest && !canSave);
+      $('caseResearchStopAI').hidden = !view.aiRequest;
+      $('caseResearchUndoAI').hidden = !view.undo || issues.value !== view.undo.applied;
+      $('caseResearchUndoAI').disabled = Boolean(view.saving);
+      $('caseResearchAIStatus').textContent = view.aiStatus || '';
+      $('caseResearchSuggestion').hidden = !suggestion || Boolean(view.conflict);
+      $('caseResearchUseAI').disabled = $('caseResearchKeepDraft').disabled = Boolean(view.saving || view.aiRequest || view.conflict);
+      if (suggestion) {
+        $('caseResearchSuggestionText').textContent = suggestion.text;
+        $('caseResearchSuggestionDiverged').hidden = issues.value === suggestion.basedOn;
+        const sources = $('caseResearchSuggestionSources');
+        sources.hidden = !suggestion.sources.length;
+        sources.textContent = suggestion.sources.length ? '本次提供 ' + suggestion.sources.join('、') : '';
+      }
+      renderBriefConflict(view.conflict);
+    }
+
+    function renderBriefConflict(conflict) {
+      $('caseResearchBriefConflict').hidden = !conflict;
+      if (!conflict) return;
+      const latest = conflict.latest;
+      $('caseResearchBriefConflictStatus').textContent = latest ? '你的草稿仍在。请核对已保存的版本后再提交。' :
+        conflict.loading ? '正在读取最新保存的要点…' : '最新要点读取失败，你的草稿已保留。';
+      $('caseResearchLatestBrief').hidden = !latest;
+      $('caseResearchLatestBrief').textContent = latest ? latest.brief || '当前保存的要点为空。' : '';
+      $('caseResearchConfirmBaseline').hidden = !latest;
+      $('caseResearchRetryLatest').hidden = Boolean(latest || conflict.loading);
+    }
+
+    function editBrief(view, focusAI = false) {
+      if (!view || view.articles === null) return;
+      view.editing = true;
+      view.initialDraft = view.brief || view.starter;
+      issues.value = view.initialDraft;
+      instruction.value = '';
+      view.aiStatus = '';
+      view.suggestion = view.undo = view.conflict = null;
+      renderBrief(view);
+      (focusAI ? instruction : issues).focus();
+    }
+
+    function stopBriefAI(view) {
+      view.aiRequest?.abort();
+      view.aiRequest = null;
+    }
+
+    async function generateBriefAI() {
+      const view = current;
+      if (!view?.editing || view.aiRequest || view.saving || view.conflict) return;
+      const before = issues.value;
+      const draft = view.brief || before !== view.initialDraft ? before : '';
+      if (draft.length > issues.maxLength) {
+        view.aiStatus = '要点超过 6000 字，请缩短后再生成 AI 建议。';
+        renderBrief(view);
+        return;
+      }
+      const request = new AbortController();
+      view.aiRequest = request;
+      view.aiStatus = '正在整理本案要点。';
+      renderBrief(view);
+      try {
+        const data = await api(endpoint(view, 'brief/ai'), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ draft, instruction: instruction.value.trim() }),
+          signal: request.signal,
+        });
+        if (view !== current || view.aiRequest !== request) return;
+        if (typeof data.draft !== 'string' || !data.draft.trim()) throw new Error('AI 没有返回要点草稿。');
+        view.suggestion = {
+          text: data.draft,
+          basedOn: before,
+          sources: Array.isArray(data.sources) ? data.sources.filter(source => typeof source === 'string') : [],
+        };
+        view.aiStatus = 'AI 建议已生成，可先审阅再采用。';
+      } catch (error) {
+        if (view !== current || view.aiRequest !== request) return;
+        view.aiStatus = error.status ? error.message : '生成失败。可重试，或继续手动编辑。';
+      } finally {
+        if (view === current && view.aiRequest === request) {
+          view.aiRequest = null;
+          renderBrief(view);
+          if (view.suggestion && active && (document.activeElement === generateAI || document.activeElement === document.body)) {
+            $('caseResearchSuggestionTitle').focus();
+          }
+        }
+      }
     }
 
     function articleRow(article, recommended) {
@@ -113,16 +225,20 @@
     async function loadLinked(view) {
       if (view.loadingLinked || view.writing || view.saving) return;
       view.loadingLinked = true;
+      const briefRevision = view.briefRevision;
       syncActions(view);
       try {
         const data = await api(endpoint(view, 'articles?recommend=false'), { signal: view.controller.signal });
         if (view !== current) return;
         view.articles = data.articles;
-        if (!view.editing) view.brief = data.project?.issues || data.project?.case_info || data.case?.memo || '';
+        if (!view.editing && !view.saving && view.briefRevision === briefRevision) {
+          Object.assign(view, briefSnapshot(data));
+        }
         view.linkedError = '';
-      } catch (error) {
+      } catch {
         if (view !== current) return;
-        view.linkedError = `已关联文章读取失败。可点击「刷新研究」重试。${error.message ? ' ' + error.message : ''}`;
+        view.linkedError = view.articles === null ? '已关联文章读取失败。可点击「刷新研究」重试。' :
+          '刷新已关联文章失败，显示上次读取的列表。';
       } finally {
         view.loadingLinked = false;
         if (view === current) {
@@ -133,8 +249,11 @@
       }
     }
 
-    async function loadRecommendations(view) {
-      if (view.loadingRecommendations) return;
+    async function loadRecommendations(view, afterSave = false) {
+      if (view.loadingRecommendations) {
+        if (afterSave) view.recommendationsQueued = true;
+        return;
+      }
       view.loadingRecommendations = true;
       view.recommendationError = '';
       renderRecommendations(view);
@@ -143,18 +262,39 @@
         if (view !== current) return;
         view.recommendations = data.recommendations;
         view.searchInfo = data.search_info || {};
-      } catch (error) {
+      } catch {
         if (view !== current) return;
-        view.recommendationError = `推荐读取失败。可点击「刷新研究」重试。${error.message ? ' ' + error.message : ''}`;
+        view.recommendationError = view.recommendations === null ? '推荐文章读取失败。可点击「刷新研究」重试。' :
+          '刷新推荐失败，显示上次读取的列表。';
       } finally {
         view.loadingRecommendations = false;
-        if (view === current) renderRecommendations(view);
+        if (view === current) {
+          renderRecommendations(view);
+          if (view.recommendationsQueued && active) {
+            view.recommendationsQueued = false;
+            loadRecommendations(view);
+          }
+        }
       }
     }
 
     function refresh() {
       if (!active || !current || window.ApexLifecycle?.active === false) return;
       return Promise.all([loadLinked(current), loadRecommendations(current)]);
+    }
+
+    async function loadConflictingBrief(view, conflict) {
+      conflict.loading = true;
+      renderBrief(view);
+      try {
+        const data = await api(endpoint(view, 'articles?recommend=false'), { signal: view.controller.signal });
+        conflict.latest = briefSnapshot(data);
+      } catch {
+        conflict.latest = null;
+      } finally {
+        conflict.loading = false;
+        if (view === current && view.conflict === conflict) renderBrief(view);
+      }
     }
 
     function recoverFocus(button, next) {
@@ -197,38 +337,99 @@
       parent.postMessage({ type, version: 1, ...fields }, location.origin);
     }
 
-    $('caseResearchEdit').onclick = () => {
-      current.editing = true;
-      issues.value = current.brief;
+    $('caseResearchEdit').onclick = () => editBrief(current);
+    startAI.onclick = () => editBrief(current, true);
+    generateAI.onclick = generateBriefAI;
+    $('caseResearchStopAI').onclick = () => {
+      stopBriefAI(current);
+      current.aiStatus = '已取消等待，可继续编辑。';
+      renderBrief(current);
+      generateAI.focus();
+    };
+    $('caseResearchUseAI').onclick = () => {
+      const { text } = current.suggestion;
+      current.undo = { before: issues.value, applied: text };
+      issues.value = text;
+      current.suggestion = null;
+      current.aiStatus = '已替换草稿，检查内容后可保存。';
       renderBrief(current);
       issues.focus();
     };
+    $('caseResearchKeepDraft').onclick = () => {
+      current.suggestion = null;
+      current.aiStatus = '已保留原草稿。';
+      renderBrief(current);
+      instruction.focus();
+    };
+    $('caseResearchUndoAI').onclick = () => {
+      issues.value = current.undo.before;
+      current.undo = null;
+      current.aiStatus = '已恢复替换前的草稿。';
+      renderBrief(current);
+      issues.focus();
+    };
+    issues.addEventListener('input', () => {
+      if (current?.editing) renderBrief(current);
+    });
+    $('caseResearchConfirmBaseline').onclick = () => {
+      const latest = current?.conflict?.latest;
+      if (!latest) return;
+      Object.assign(current, latest);
+      current.briefRevision++;
+      current.conflict = null;
+      renderBrief(current);
+      issues.focus();
+    };
+    $('caseResearchRetryLatest').onclick = () => {
+      if (current?.conflict && !current.conflict.loading) loadConflictingBrief(current, current.conflict);
+    };
     $('caseResearchCancel').onclick = () => {
+      stopBriefAI(current);
+      const conflict = current.conflict;
+      if (conflict?.latest) {
+        Object.assign(current, conflict.latest);
+        current.briefRevision++;
+      }
       current.editing = false;
+      current.suggestion = current.undo = current.conflict = null;
       renderBrief(current);
       $('caseResearchEdit').focus();
+      if (conflict && !conflict.latest) loadLinked(current);
     };
     briefForm.onsubmit = async event => {
       event.preventDefault();
       const view = current;
-      if (view.saving) return;
+      if (!view?.editing || view.saving || view.aiRequest || view.conflict) return;
       const draft = issues.value.trim();
+      if (draft === view.brief.trim()) return;
       view.saving = true;
+      view.briefRevision++;
       renderBrief(view);
       try {
-        await send(endpoint(view, 'brief'), 'PUT', { issues: draft });
+        const result = await send(endpoint(view, 'brief'), 'PUT', {
+          issues: draft,
+          baseline: { project_id: view.projectId, issues: view.brief },
+        });
         if (view !== current) return;
-        view.brief = draft;
+        const saved = briefSnapshot(result);
+        view.brief = saved.brief;
+        view.projectId = saved.projectId;
         view.editing = false;
+        view.suggestion = view.undo = null;
         toast('案件要点已保存');
-        if (active) loadRecommendations(view);
+        if (active) loadRecommendations(view, true);
       } catch (error) {
-        if (view === current) toast(error.message);
+        if (view !== current) return;
+        if (error.status === 409) {
+          view.conflict = {};
+          loadConflictingBrief(view, view.conflict);
+        } else toast(error.message);
       } finally {
         view.saving = false;
         if (view === current) {
           renderBrief(view);
-          (view.editing ? issues : $('caseResearchEdit')).focus();
+          if (active) (view.conflict ? $('caseResearchBriefConflictTitle') :
+            view.editing ? issues : $('caseResearchEdit')).focus();
         }
       }
     };

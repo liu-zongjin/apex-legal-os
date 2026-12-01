@@ -167,6 +167,10 @@ existing installers still send every minute. Track completion in
 - The case-management client archive is the single source of truth for client
   choices. Document generators may adapt its records but must not maintain a
   separate client archive.
+- For image and scanned-document workflows, prefer usable native text. When
+  the effective configured model supports images, send the required pages
+  directly to that model. A vision error must not trigger cloud OCR. A
+  text-only model may use cloud OCR through the feature's existing authorization.
 
 ## Design and performance
 

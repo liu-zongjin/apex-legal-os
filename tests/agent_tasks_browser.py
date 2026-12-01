@@ -1,5 +1,6 @@
 """End-to-end workbench checks against an anonymous disposable server."""
 import argparse
+import os
 import socket
 import subprocess
 import sys
@@ -89,23 +90,24 @@ def recovery_scenarios(page, base):
     page.route(detail_url(second), polling)
     choose(second)
     page.locator('[data-agent-action="pause"]').wait_for()
-    for selector in ('.agent-audit', '.agent-evidence'):
-        detail = page.locator(selector).first
-        if detail.get_attribute('open') is None:
-            detail.locator(':scope > summary').click()
+    audit = page.locator('.agent-audit')
+    if audit.get_attribute('open') is None:
+        audit.locator(':scope > summary').click()
+    page.locator('[data-agent-filter="gap"]').click()
     # Wait across a failed poll and the next successful poll, without a manual refresh.
     page.wait_for_function('document.getElementById("agentMessage").textContent.includes("匿名临时轮询失败")', timeout=10000)
     page.wait_for_timeout(3400)
     assert len(reads) >= 3
     assert "匿名临时轮询失败" not in page.locator("#agentMessage").inner_text()
     assert page.locator('.agent-audit').get_attribute('open') is not None
-    assert page.locator('.agent-evidence').first.get_attribute('open') is not None
+    assert page.locator('[data-agent-filter="gap"]').get_attribute('aria-pressed') == 'true'
+    assert page.locator('.agent-reading .quote').is_visible()
 
     page.locator('#agentNew').click()
     page.locator('#agentGoal').fill('未提交的匿名分析目标')
     page.locator('#draftOptions > summary').click()
     page.locator('#draft').fill('补充说明：乙方否认已经收取价款。')
-    assert '补充文字' in page.locator('#sourceCount').inner_text()
+    assert page.locator('#draft').input_value().startswith('补充说明')
     page.wait_for_timeout(3400)
     assert page.locator('#inputStage').is_visible()
     assert not page.locator('#agentPanel').is_visible()
@@ -190,8 +192,11 @@ def run(output, engine="chromium"):
             else:
                 raise RuntimeError('anonymous fixture server did not start')
             with sync_playwright() as playwright:
+                options = {'headless': True}
+                if engine == 'webkit' and os.environ.get('STELLA_TEST_WEBKIT_PATH'):
+                    options['executable_path'] = os.environ['STELLA_TEST_WEBKIT_PATH']
                 try:
-                    browser = getattr(playwright, engine).launch(headless=True)
+                    browser = getattr(playwright, engine).launch(**options)
                 except Exception:
                     if engine != 'chromium':
                         raise
@@ -202,24 +207,34 @@ def run(output, engine="chromium"):
                 page.goto(base + '/case-workflows?case_id=1&mode=tasks')
                 page.locator('#agentModelLabel').filter(has_text='匿名演示模型').wait_for(state='attached')
                 page.locator('#submit').click()
-                assert '请先添加材料' in page.locator('#toast').inner_text()
+                assert '粘贴材料文字' in page.locator('#toast').inner_text()
                 page.locator('#toast').wait_for(state='hidden')
                 assert page.locator('#inputStage').is_visible()
                 assert not page.locator('#agentPanel').is_visible()
                 assert page.locator('#sourceSection #draftOptions').count() == 1
-                assert page.locator('.case-bar .segmented button').evaluate_all('(items)=>items.map(item=>item.id)') == ['timelineMode','agentMode','knowledgeMode','factMode','bookMode']
-                assert page.locator('.analysis-empty').is_visible()
-                assert page.locator('#sourceCount').inner_text() == '0 份文件'
+                modes = ['timelineMode','agentMode','knowledgeMode','factMode','bookMode','researchMode']
+                actual = page.locator('.case-bar .segmented button').evaluate_all('(items)=>items.map(item=>item.id)')
+                assert [item for item in actual if item in modes] == modes
+                assert page.locator('#analysisSourceMount #sources').is_visible()
+                assert page.locator('#analysisFocusMount #agentGoal').is_visible()
+                assert page.locator('#chooseSources').is_visible()
+                assert not page.locator('#filePicker').is_visible()
+                assert page.locator('#sourceCount').inner_text().startswith('0 份')
                 for dark in (False, True):
                     page.evaluate('(dark)=>{document.documentElement.classList.toggle("dark-mode",dark);document.documentElement.dataset.theme=dark?"dark":"light"}', dark)
                     page.evaluate('window.scrollTo(0,0)')
                     page.wait_for_timeout(250)
                     page.screenshot(path=str(output / f'agent-compose-{engine}-{"dark" if dark else "light"}.png'), full_page=True)
                 page.evaluate('document.documentElement.classList.remove("dark-mode");document.documentElement.dataset.theme="light"')
+                page.locator('#chooseSources').click()
                 frame = page.frame_locator('#filePicker')
                 frame.locator('.file-row').filter(has_text='01_合同.pdf').click()
                 frame.locator('#archiveAssignBtn').click()
                 page.locator('#sources .source-row').wait_for()
+                if page.locator('#closeMaterials').is_visible():
+                    page.locator('#closeMaterials').click()
+                page.locator('[data-agent-goal]').first.click()
+                assert '梳理事实经过' in page.locator('#agentGoal').input_value()
                 page.locator('#agentAdvanced > summary').click()
                 page.locator('#agentProjectMenu summary').click()
                 page.locator('[data-agent-project="1"]').click()
@@ -253,25 +268,34 @@ def run(output, engine="chromium"):
                 assert not page.locator('#inputStage').is_visible()
                 assert page.locator('#agentPanel').is_visible()
                 assert not page.locator('.history-panel').is_visible()
-                assert not page.locator('.agent-evidence .quote').first.is_visible()
+                assert page.locator('.agent-reading .quote').is_visible()
                 assert not page.locator('.agent-audit').get_attribute('open')
                 page.locator('.agent-audit > summary').click()
                 assert '2/40' in page.locator('#agentDetail').inner_text()
                 page.locator('.agent-audit > summary').click()
-                page.locator('.agent-evidence > summary').first.click()
-                assert page.locator('.agent-evidence .quote').first.is_visible()
-                page.locator('.agent-evidence > summary').first.click()
+                page.locator('[data-agent-open-source]').click()
+                page.locator('#preview[open] #previewQuote').wait_for(state='visible')
+                page.locator('#closePreview').click()
+                page.locator('#agentReviewSearch').fill('送达记录')
+                found = page.locator('.agent-index-button').all_inner_texts()
+                assert len(found) == 1, (found, page.locator('#agentReviewSearch').input_value(), page.locator('#agentReviewResults').inner_text())
+                assert '送达记录' in page.locator('.agent-item-heading h4').inner_text()
+                page.locator('#agentReviewSearch').fill('不存在的匿名关键词')
+                assert page.locator('.agent-review-empty').is_visible()
+                page.locator('[data-agent-clear-search]').click()
+                page.locator('[data-agent-filter="gap"]').click()
+                assert page.locator('.agent-index-button').count() == 2
                 page.locator('[data-agent-view="statement"]').click()
                 assert '材料要点' in page.locator('.agent-findings h3').inner_text()
                 page.locator('[data-agent-view="timeline"]').click()
                 assert '时间线' in page.locator('.agent-findings h3').inner_text()
                 page.locator('[data-agent-view="focus"]').click()
-                if page.locator('[data-agent-more]').count():
-                    before = page.locator('.agent-findings .agent-item').count()
-                    page.locator('[data-agent-more]').click()
-                    assert page.locator('.agent-findings .agent-item').count() > before
+                previous = page.locator('.agent-item-heading h4').inner_text()
+                page.locator('[data-agent-step="1"]').click()
+                assert page.locator('.agent-item-heading h4').inner_text() != previous
                 assert page.locator('#agentDetail .downloads a').count() >= 3
                 assert page.locator('#agentDetail .agent-reference a').first.get_attribute('href').startswith('/api/case-workflows/cases/1/tasks/')
+                page.locator('.agent-exports > summary').click()
                 with page.expect_download() as event:
                     page.locator('#agentDetail .downloads a').filter(has_text='材料分析草稿.docx').click()
                 download = event.value

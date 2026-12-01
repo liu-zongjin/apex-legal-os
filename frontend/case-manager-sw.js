@@ -1,4 +1,4 @@
-const SHELL_VERSION = '443';
+const SHELL_VERSION = '450';
 const CACHE_PREFIX = 'legal-kb-app-shell-v';
 const CACHE_NAME = `${CACHE_PREFIX}${SHELL_VERSION}`;
 const STAGING_CACHE = `legal-kb-app-shell-staging-v${SHELL_VERSION}`;
@@ -22,9 +22,9 @@ const SHELL_URLS = [
   '/static/judicial-document-glow.js?v=1',
   '/static/summary-generation-glow.css?v=1',
   '/static/summary-generation-glow.js?v=1',
-  '/static/case-manager.css?v=443&rev=20261129flat',
+  '/static/case-manager.css?v=450&rev=20261202cases',
   '/static/series-table-advanced.js?v=403',
-  '/static/case-manager.js?v=443&rev=20261129firstclick',
+  '/static/case-manager.js?v=450&rev=20261202cases',
   '/static/case-intake.js?v=11',
   '/static/apex-downloads.js?v=20261128word',
   '/static/apex-downloads.js?v=2026101903',
@@ -78,19 +78,19 @@ const HOME_RESOURCES = [
   '/static/apex-appearance.js?v=2026102003',
   '/static/apex-appearance.css?v=2026102003',
   '/static/apex-design-tokens.css?v=2026102505',
-  '/static/apex-feature-loader.js?v=2026120105',
+  '/static/apex-feature-loader.js?v=2026120206',
   '/static/ask-reasoning-slider.js?v=2026111410',
-  '/static/app-bootstrap.js?v=2026120105',
+  '/static/app-bootstrap.js?v=2026120206',
   '/static/search-shortcut.js?v=2',
-  '/static/work-sidebar.css?v=20261128rail',
+  '/static/work-sidebar.css?v=2026120201',
   '/static/work-sidebar.js?v=20261128rail',
   '/static/vendor/gsap-3.12.7.min.js',
   '/static/home-workbench.js?v=2026111501',
   '/static/home-workbench.css?v=2026112101',
   '/static/settings-accordion.js?v=2026112201',
-  '/static/settings-accordion.css?v=2026120104',
+  '/static/settings-accordion.css?v=2026120201',
   '/static/case-folder-settings.js?v=1',
-  '/static/stella-welcome.js?v=15',
+  '/static/stella-welcome.js?v=16',
   '/static/stella-welcome.css?v=14',
   '/static/welcome-shots/after-case-contact-entry.webp?v=4',
   '/static/welcome-shots/full-case-contact-entry.webp?v=4',
@@ -139,13 +139,13 @@ const HOME_RESOURCES = [
   '/static/native-overlay-stability.js?v=2026112401',
   '/static/article-tables.js?v=2026102801',
   '/static/article-tables.css?v=2026102801',
-  '/static/app-ai-lazy.js?v=2026120105',
-  '/static/style.min.css?v=2026120105',
+  '/static/app-ai-lazy.js?v=2026120206',
+  '/static/style.min.css?v=2026120209',
   '/static/summary-generation-glow.css?v=1',
   '/static/summary-generation-glow.js?v=1',
   '/static/user-memory.js?v=5',
   '/static/user-memory.css?v=4',
-  '/static/sidebar-directory.js?v=2026112201',
+  '/static/sidebar-directory.js?v=2026120202',
   '/static/apex-performance.js?v=2026101601',
   '/static/stella-brand.png?v=2026100701',
   '/static/distribution-brand.png?v=20261123',
@@ -179,7 +179,6 @@ self.addEventListener('fetch', event => {
     event.respondWith(imageFirst(request));
     return;
   }
-  if (url.pathname.endsWith('.json') && !contentType.includes('json')) throw new Error(`invalid JSON: ${path}`);
   if (url.pathname.includes('manifest')) {
     event.respondWith(fetch(request, {cache:'no-store'}).catch(() => shellResource(request)));
     return;

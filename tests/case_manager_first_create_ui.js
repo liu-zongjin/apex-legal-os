@@ -12,8 +12,12 @@ async function fixture(browser, width) {
   let releaseResponse;
   let requestArrived;
   const requestStarted = new Promise(resolve => { requestArrived = resolve; });
+  const cases = Array.from({ length: 40 }, (_, index) => ({
+    id: index + 1, title: `匿名测试案件 ${index + 1}`, current_stage: '一审',
+    updated_at: '2026-11-24T12:00:00+08:00', pinned: index < 3,
+  }));
   await context.route('**/*', async route => {
-    const pathname = new URL(route.request().url()).pathname;
+    const { pathname, searchParams } = new URL(route.request().url());
     if (pathname === '/case-manager') return route.fulfill({
       contentType: 'text/html; charset=utf-8', body: fs.readFileSync(path.join(root, 'frontend/case-manager.html')),
     });
@@ -33,6 +37,9 @@ async function fixture(browser, width) {
       requestArrived();
       await new Promise(resolve => { releaseResponse = resolve; });
       return route.fulfill({ json: { items: [] } });
+    }
+    if (pathname === '/api/case-manager/cases' && !searchParams.has('status')) {
+      return route.fulfill({ json: { items: cases, total: cases.length } });
     }
     if (pathname.startsWith('/api/')) return route.fulfill({
       json: pathname.endsWith('/offline-snapshot')
@@ -66,6 +73,22 @@ async function backgroundRefreshDuringClick(page, target, requestStarted, releas
   await page.mouse.up();
 }
 
+async function checkEditPosition(page, width) {
+  const desktop = width > 900;
+  const scroller = page.locator(desktop ? '.case-list-table-wrap .table-x-scroll' : '.case-list-table-wrap');
+  const enter = page.getByRole('button', { name: desktop ? '编辑列表' : '编辑', exact: true });
+  const finish = page.getByRole('button', { name: desktop ? '完成编辑' : '完成', exact: true });
+  await scroller.locator(desktop ? '.table-cases > tbody > tr' : '.mobile-record-cases').nth(39).waitFor({ state: 'attached' });
+  const startingTop = await scroller.evaluate(node => { node.scrollTop = 650; return node.scrollTop; });
+  assert.ok(startingTop > 0, 'the fixture must have enough rows to scroll');
+  await enter.click();
+  await finish.waitFor();
+  assert.ok(Math.abs(await scroller.evaluate(node => node.scrollTop) - startingTop) <= 1, 'entering edit mode preserves scroll');
+  await finish.click();
+  await enter.waitFor();
+  assert.ok(Math.abs(await scroller.evaluate(node => node.scrollTop) - startingTop) <= 1, 'leaving edit mode preserves scroll');
+}
+
 async function check(engine, name, width) {
   const browser = await engine.launch({
     headless: true,
@@ -73,6 +96,7 @@ async function check(engine, name, width) {
   });
   try {
     const f = await fixture(browser, width);
+    await checkEditPosition(f.page, width);
     await backgroundRefreshDuringClick(f.page, '#topAddBtn', f.requestStarted, f.release);
     assert.equal(await f.page.locator('#drawer').evaluate(el => el.classList.contains('show')), true,
       `${name} ${width}: first click must open the new case drawer`);
@@ -112,5 +136,5 @@ async function check(engine, name, width) {
   for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
     for (const width of [1440, 600]) await check(engine, name, width);
   }
-  console.log('case manager first-click and background refresh scenarios passed');
+  console.log('case manager edit position, first-click and background refresh scenarios passed');
 })().catch(error => { console.error(error); process.exit(1); });

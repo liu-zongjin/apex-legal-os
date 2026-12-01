@@ -117,16 +117,17 @@ module.exports = async function reviewDisplay(page, engine) {
     await page.evaluate(()=>{askPendingLocalFiles=[];renderAskSelectedFiles();});
     record(await page.locator('#ask-panel').evaluate((el,width)=>el.classList.contains('history-open')===(width>1100),width),
       'History defaults to an overlay on a narrow panel',{width,dark});
-    for(const [button,menu,close] of [
+    for(const [button,menu,close,group] of [
       ['#ask-model-picker-btn','#ask-model-menu','closeAskModelMenu'],
-      ['#ask-mcp-source-btn','#ask-mcp-source-menu','closeAskMcpMenu'],
+      ['#ask-mcp-source-btn','#ask-mcp-source-menu',null,'sources'],
       ['#ask-skill-btn','#ask-skill-menu','closeAskSkillMenu'],
     ]) {
+      if(group==='sources')await page.locator('#ask-sources-btn').click();
       await page.locator(button).click();
-      await checkSurface(menu,menu.slice(1),width,dark);
+      await checkSurface(group==='sources'?'#ask-sources-menu':menu,menu.slice(1),width,dark);
       if(menu==='#ask-mcp-source-menu') {
-        await page.locator(`${menu} .ask-mcp-menu-heading`).click();
-        record(await page.locator(menu).isVisible(),'Clicking a portalled menu header closes it',{width,dark});
+        await page.locator('#ask-mcp-menu-title').click();
+        record(await page.locator(menu).isVisible(),'Clicking a source submenu header closes it',{width,dark});
         const item=page.locator(`${menu} [data-mcp-source]`).first();
         const before=await item.getAttribute('aria-checked');
         await item.click();
@@ -138,7 +139,8 @@ module.exports = async function reviewDisplay(page, engine) {
         await page.locator(`${menu} [data-model-value]`).first().click();
         record(!(await page.locator(menu).isVisible()),'Model selection does not dismiss menu',{width,dark});
       }
-      await page.evaluate(name=>window[name](),close);
+      if(close)await page.evaluate(name=>window[name](),close);
+      if(group)await page.evaluate(name=>closeAskWorkspaceMenu(name),group);
     }
     await page.evaluate(()=>closeAskPanel());
   }

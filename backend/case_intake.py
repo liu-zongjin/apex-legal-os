@@ -14,7 +14,7 @@ from .case_automation import validate_case_folder
 from .case_files import (_answer_complete_files, _located_chunks, _parse_ai_file,
                          _plain_text, _resolve_inside, _run_in_thread, SUPPORTED_AI_SUFFIXES)
 from .ai_config import effective_purpose_model
-from .ai_capabilities import resolve_image_input
+from .ai_capabilities import document_model, resolve_image_input
 from .file_vision import VISUAL_SUFFIXES, profile as visual_profile
 from .platform_files import has_picker, run as run_desktop
 from .case_stages import normalize_stage
@@ -245,7 +245,7 @@ def register_case_intake_routes(app, *, parse_file, call_ai, require_management,
         allowed = set(_files(root))
         if any(not isinstance(p, str) or p not in allowed for p in paths):
             raise HTTPException(400, '所选文件已变更或不在案件文件夹中，请重新选择')
-        selected_model = effective_purpose_model('case_intake')
+        selected_model = document_model(effective_purpose_model('case_intake'))
         selected = [(relative, _resolve_inside(root, relative, allow_root=False)) for relative in dict.fromkeys(paths)]
         inspections, fingerprints = {}, {}
         for relative, path in selected:

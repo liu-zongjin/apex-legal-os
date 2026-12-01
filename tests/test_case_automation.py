@@ -64,6 +64,25 @@ class CaseAutomationTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
+    def test_folder_defaults_preserve_existing_bindings_until_reset(self):
+        expected = {"ai_answer": "#Stella办案成果", "mail_material": "#Stella邮箱材料",
+                    "court_document": "#Stella短信电子送达", "download_material": "#Stella下载材料",
+                    "contract": "#委托合同及授权", "case_archive": "#Stella案卷归档"}
+        self.assertEqual(get_folder_binding(self.get_db, 1)["subdirs"], expected)
+        legacy = {**expected, "ai_answer": "Stella办案成果", "mail_material": "#邮箱案件材料",
+                  "court_document": "#Stella电子送达归档", "download_material": "#下载材料",
+                  "case_archive": "Stella案卷归档"}
+        old = self.case_folder / legacy["mail_material"]
+        old.mkdir()
+        (old / "材料.txt").write_text("test")
+        with self.get_db() as connection:
+            connection.execute("DELETE FROM app_preferences WHERE preference_key='case_folder_names'")
+            connection.execute("UPDATE case_manager_folder_bindings SET subdirs_json='{}'")
+        self.assertEqual(get_folder_binding(self.get_db, 1)["subdirs"], legacy)
+        self.assertTrue((old / "材料.txt").exists())
+        save_case_folder_names(self.get_db, expected)
+        self.assertTrue((self.case_folder / expected["mail_material"] / "材料.txt").exists())
+
     def test_legacy_path_change_table_is_upgraded_without_losing_records(self):
         with self.get_db() as connection:
             connection.execute("DROP TABLE case_manager_folder_path_changes")
@@ -214,7 +233,7 @@ class CaseAutomationTests(unittest.TestCase):
         with self.get_db() as connection:
             names = get_folder_binding(self.get_db, 1)["subdirs"]
             names["mail_material"] = target.name
-            connection.execute("INSERT INTO app_preferences VALUES ('case_folder_names',?, '')", (json.dumps(names),))
+            connection.execute("UPDATE app_preferences SET value_json=? WHERE preference_key='case_folder_names'", (json.dumps(names),))
             connection.execute(
                 "INSERT INTO case_manager_folder_path_changes "
                 "(root_path,old_path,new_path,source_inode,applied_names_json) VALUES (?,?,?,?,?)",
@@ -290,7 +309,7 @@ class CaseAutomationTests(unittest.TestCase):
             first = store_case_file(self.get_db, 1, "court_document", "传票.pdf", b"first")
             store_case_file(self.get_db, 1, "court_document", "传票.pdf", b"second")
             tag.assert_called_once_with((self.case_folder / COURT_DOCUMENT_SUBDIR).resolve())
-        self.assertEqual(COURT_DOCUMENT_SUBDIR, "#Stella电子送达归档")
+        self.assertEqual(COURT_DOCUMENT_SUBDIR, "#Stella短信电子送达")
         self.assertEqual(Path(first["absolute_path"]).parent.name, COURT_DOCUMENT_SUBDIR)
 
     def test_archive_default_tag_is_important_red_and_retains_other_tags(self):

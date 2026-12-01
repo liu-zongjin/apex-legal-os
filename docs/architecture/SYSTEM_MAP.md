@@ -179,17 +179,47 @@ knowledge packages use the same direct visual input, label transcriptions as
 unverified and fail rather than silently drop pages. More than 100 whole-folder
 files or 100 visual pages requires a narrower selection, with an explicit error.
 
+## Case hub litigation visualization (2026-12-02)
+
+The case hub loads visualization drafts and the template catalog when its
+visualization entry opens. The catalog has 50 litigation templates mapped to
+seven deterministic renderers. The visualization mode uses the same case-files
+picker and assignment protocol as the other workbench modes. Recommendation
+and generation read a bounded selection from the current bound folder through
+the shared parser and use the selected vision model for scan pages when capable.
+New diagrams focus on one reader question. Dense relationship diagrams use
+independent directed rows, with supporting details below. The same editable
+elements can switch to the connections view and export in either presentation.
+The catalog exposes an opaque binding identifier so a file selection prepared
+for a previous folder cannot be reused after rebinding. Shared parsers read
+temporary verified copies of the selected files.
+Visualizations use plain structured elements and relative source paths. Factual
+elements retain quoted passages and qualified statuses for allegations, conflicts
+and uncertainties. Source previews compare the current file's version metadata
+with the saved citation and retain the original quoted passage for verification.
+The output distinguishes proportional periods from dates
+whose precision is insufficient to plot on a proportional scale.
+
+Local manual edits and scoped AI edit operations use the same document. Saves
+check the current revision, so edits in another window are preserved when a stale
+save or AI response arrives. Drafts are stored per case in the bound folder's
+work products directory. A browser session can recover unsaved editable fields
+after reloading without duplicating source excerpts in browser storage. A stale
+recovery stays separate from the current saved revision and can be exported.
+SVG and PNG export uses the same geometry as the canvas.
+
 ## Case hub knowledge research (2026-11-27)
 
-The case workbench opens AI enhancement with a case-bound folder scope and six
-editable research tasks. A case-specific extraction of the selected material
-precedes knowledge, Fada and public-case retrieval. Public cases can combine
-with those sources; case and legal MCPs are opt-in.
-All evidence shares the existing combined citation numbering. The full-folder
-scope rejects more than 100 supported files rather than silently truncating;
-OCR requires explicit per-session consent. Research results are bounded and do
-not imply exhaustive legal research. The knowledge pack exports every lexical
-match as a separate complete Word file, with its query and coverage caveat.
+The case workbench opens AI enhancement with a folder scope bound to the current
+case and grouped, editable research presets. Each preset checks its required
+sources at send time. The stance control appears when a case-search preset and a
+case source are active. The selected position stays in the case query after
+extraction of the facts and issues from the selected material. The eight legal
+and case MCP providers supplement the explicitly selected regular sources.
+Evidence shares one citation sequence. The file picker and reader enforce the
+100-file limit. Cloud OCR consent is explicit, applies to the selected material,
+and expires after one hour. The knowledge pack exports lexical matches as
+individual Word files with the query and coverage caveat.
 
 The workbench's 案件研究 tab uses existing case research projects and their
 article links. On opening the tab it loads the linked articles and requests
@@ -207,10 +237,9 @@ case validation.
 ## Multi-source AI ask (2026-11-27)
 
 One ask turn may now draw on knowledge articles, Fada Wang entries and local
-or case files at the same time. The source set is chosen as a checklist in the
-ask footer, replacing the implicit either/or choice between the old contexts.
-Single-source selections keep their previous context type and endpoint, so no
-existing ask route changes shape. Only two or more sources switch the request to
+or case files at the same time. The source checklist also covers public cases
+and internet search. Individual local sources keep their existing endpoints.
+Multiple sources and the checklist's public or internet modes use
 `/api/ask-combined`, which collects each source separately through the existing
 article search, Fada scoring and file chunk helpers, allocates one shared token
 budget, and generates a single answer. Evidence is renumbered once across all
@@ -224,19 +253,19 @@ Per-source breakdown, research trace and a warning list are returned alongside
 the answer; a turn that yields no material fails with 422 instead of answering
 from model priors.
 
-Source selection is now the only mode switch. The footer carries knowledge,
-Fada Wang and public-case toggles next to the local/case file pickers, and the
-MCP menu holds MCP sources alone. With no MCP ticked the request runs as
-`local_only`, so the former "hybrid" auto-selection of MCP sources is an explicit
-opt-in rather than a default: the MCP menu carries an "auto select MCP" row that
-sets `hybrid` for that turn. Ticking any MCP keeps the MCP-only data-isolation
-promise, and switching to a local source leaves MCP mode instead of being
-blocked. Auto selection is a footer toggle next to the source chips; it stashes
-the local scope, keeps the whole library as the only local source, and restores
-that scope when it is switched off or superseded by another source.
-Public case search can be combined with Fada Wang and case or local files.
-Selected files stay individually removable, and reopening the case-file picker
-resumes the previous selection.
+The composer separates regular sources and MCP into two views. Ordinary manual
+MCP uses the exact selected providers allowed by the current strategy and
+platform. Switching to a regular source restores the previous local scope.
+Automatic MCP is an explicit `hybrid` mode and the strategy allow-list applies
+to both planning and fallback. The default case-search preference is used for
+automatic searches without an explicit case source.
+
+Send captures the input, model, reasoning, memory, sources and search engine
+before waiting for history persistence. Fixed presets can store source kinds
+and supplemental case MCP provider IDs. On application they use the current
+document and file scopes and search engine. Existing presets retain their
+previous meaning. Selected files are individually removable, and the file
+picker can resume the current selection.
 
 
 ## Calculator workspace and case memos (2026-11-26)
@@ -664,6 +693,27 @@ same timeline save operation. `authority_watch_routes.py` connects legacy
 watch requests to the current radar runner and shares article import with
 the radar inbox. Both surfaces use the existing SQLite adapter.
 
+The Explore workspace groups legal search, enterprise due diligence and
+monitoring in the existing `/knowledge-expand` entry. A legal topic search
+requires the entered terms to match the result and keeps the publication
+window and source selections. Browsing by domain retains the saved domain
+keywords. Search history stores the query and reproducible conditions in the
+existing history row. `/api/knowledge-expand/workspace` loads unread counts,
+the latest brief and recent search metadata without fetching inbox bodies.
+Enterprise options reuse client and opposing-party archives. Search results
+use the article and research-project APIs for saving and linking. Monitoring
+uses the same search configuration and the existing radar scheduler, and the
+inbox supports paged reading and coverage feedback.
+
+Explore history keeps source coverage alongside the search conditions and
+uses the publication source's date in the Shanghai time zone. Built-in keyword
+exclusions are recorded in the existing keyword table and can be reversed by
+adding the keyword again. Explore imports reuse an article with the same source
+URL or identical stored content. Batch summaries run after import. Radar
+scheduled runs recheck eligibility when claimed, bulk read applies through
+the displayed inbox watermark, and a daily brief records successful Feishu
+delivery before accepting a later regeneration for the same issue.
+
 The standalone law-firm letter, power of attorney, and legal representative
 certificate pages and APIs are assembled by `document_generators.py`. The Word
 renderers in `document_rendering.py` also serve document bundles and case-folder
@@ -738,8 +788,12 @@ image/scanned-PDF parsing and manual synthetic-image tests use the same resolver
 Additive GET/PUT `/api/ocr-settings` and POST `/api/ocr-settings/test` retain local
 management and same-origin checks. One process-local test snapshot is tied to the
 current configuration; no polling or automatic paid OCR request is introduced.
-The sample test uploads no business files. Existing per-page material-upload
-consent and separate local/captcha OCR remain authoritative.
+The sample test uploads no business files. Document recognition first extracts
+usable native text and then resolves the effective model for the current task.
+For a vision-capable model, any remaining scan pages go to that model directly.
+The cloud OCR settings and existing consent paths apply to text-only models.
+A failed model vision request does not retry through cloud OCR. Dedicated local
+recognition and court sign-in verification use their own existing mechanisms.
 
 ## Ownership boundaries
 
@@ -1240,8 +1294,9 @@ Fact checking parses every selected file, retrieves bounded candidates for every
 draft sentence, validates literal model quotes against those candidates, and
 delivers Word/Excel/Markdown plus a JSON audit sheet. AI support/contradiction
 labels are preliminary; lawyer review is separate, revision-checked and creates
-new immutable files. Scanned PDF pages require explicit cloud-OCR consent; empty
-OCR pages and incomplete model responses fail visibly rather than silently
+new immutable files. Vision-capable models receive scan pages directly. Cloud
+OCR on a text-only model requires explicit consent. Empty scan reads and
+incomplete model responses fail visibly rather than silently
 omitting claims. Candidate retrieval is not proof of exhaustive semantic recall.
 
 Evidence books require an ordered, user-confirmed title/purpose list. They share
@@ -1268,6 +1323,34 @@ picker messages). Host opening uses `apex:open-case-workflows`, accepted only fr
 a case-manager frame; case changes use `apex:case-workflow-case-selected` from the
 registered workflow frame. Hidden pages pause bounded serial polling.
 
+The fact, evidence, and knowledge workspaces open the latest record by creation
+time when there is no prior selection in the current session. Each workspace
+keeps its own current-case history and input draft. Document and source buttons
+scope the existing v1 picker to one assignment role. Passing a fact result
+into evidence planning explicitly seeds its composer. Fact review keeps the
+drafted review state in memory until the existing revision-checked save.
+
+The evidence intake can seed that same transition from the latest completed
+fact check and retains any earlier unsent preparation for restoration. New
+handoffs pin the selected review revision. Workflow assignment events apply
+only to the active picker role, and timeline classifications are discarded
+after a case or workspace switch.
+
+Knowledge matching accepts an explicit question-only request
+without a case attachment, in addition to the existing material-backed job.
+Question-only results identify research leads. A rerun carrying a knowledge
+task ID checks the prior case, pasted text, and material fingerprints before
+using its sources again.
+
+The case research brief editor calls `POST /api/case-research/cases/{case_id}/brief/ai`
+to generate a proposal from bounded case records, available prior work and
+the editor draft. Case records and workflow text are model input data. The
+proposal has no persistence effect until the existing brief save operation
+is invoked from the editor. Workbench saves atomically compare the prior
+project ID and saved brief. A competing update returns a conflict and leaves
+the local draft available alongside the newer saved version. Legacy callers
+may omit the baseline.
+
 ### Document-led planning upgrade
 
 `backend/evidence_planning.py` normalizes one-to-many evidence/material relationships,
@@ -1292,6 +1375,9 @@ selected-source-page to compiled-page mapping, and an internal document/evidence
 sheet. Legacy one-file entries remain accepted. Task-scoped `material-info`,
 `material-preview` and `material-page` provide actual converted page counts and
 page-image reading without relying on a browser PDF viewer. No database migration.
+A verified Word conversion serves the selected evidence pages in both preview
+and compilation. Invalid page ranges remain editable in a saved draft;
+compilation validates them against the physical page count before publishing.
 
 ## Scanner case imports
 

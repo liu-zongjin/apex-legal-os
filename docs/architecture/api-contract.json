@@ -2158,6 +2158,11 @@
     },
     {
       "method": "POST",
+      "path": "/api/case-research/cases/{case_id}/brief/ai",
+      "source": "backend/research_routes.py"
+    },
+    {
+      "method": "POST",
       "path": "/api/case-research/cases/{case_id}/calculator-memos",
       "source": "backend/calculator_memos.py"
     },
@@ -2370,6 +2375,36 @@
       "method": "POST",
       "path": "/api/case-workflows/cases/{case_id}/timeline-classify",
       "source": "backend/case_workflows.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/case-workflows/cases/{case_id}/visualizations",
+      "source": "backend/case_visualization.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-workflows/cases/{case_id}/visualizations/generate",
+      "source": "backend/case_visualization.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-workflows/cases/{case_id}/visualizations/recommend",
+      "source": "backend/case_visualization.py"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/case-workflows/cases/{case_id}/visualizations/{diagram_id}",
+      "source": "backend/case_visualization.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/case-workflows/cases/{case_id}/visualizations/{diagram_id}",
+      "source": "backend/case_visualization.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-workflows/cases/{case_id}/visualizations/{diagram_id}/revise",
+      "source": "backend/case_visualization.py"
     },
     {
       "method": "GET",
@@ -2903,6 +2938,11 @@
     },
     {
       "method": "POST",
+      "path": "/api/knowledge-expand/radar-inbox/mark-all-read",
+      "source": "backend/main.py"
+    },
+    {
+      "method": "POST",
       "path": "/api/knowledge-expand/radar-inbox/{result_id}/status",
       "source": "backend/main.py"
     },
@@ -2964,6 +3004,11 @@
     {
       "method": "PUT",
       "path": "/api/knowledge-expand/sources/{source_id}/reset",
+      "source": "backend/main.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/knowledge-expand/workspace",
       "source": "backend/main.py"
     },
     {

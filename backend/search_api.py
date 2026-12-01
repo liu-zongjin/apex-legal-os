@@ -163,7 +163,10 @@ def selected_provider(override: str | None = None):
             return None
         if identifier not in PROVIDERS:
             raise ValueError('未找到该搜索服务')
-        return identifier, _key(data, identifier)
+        key = _key(data, identifier)
+        if not key or not data['visibility'].get(identifier, True):
+            raise ValueError(f"{PROVIDERS[identifier]['name']}当前不可用")
+        return identifier, key
 
 
 def provider_key(provider_id: str) -> str:

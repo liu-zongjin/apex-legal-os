@@ -23,10 +23,11 @@ const server=http.createServer((req,res)=>{
  if(u.pathname==='/api/case-manager/cases'&&u.searchParams.has('case_id')){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(sampleCase));}
  if(u.pathname.startsWith('/api/')){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(fixtures[u.pathname]||{}));}
  let file=(u.pathname==='/'||u.pathname==='/app-shell')?'index.html':u.pathname==='/case-manager'?'case-manager.html':u.pathname==='/brand-logo.png'?'stella-brand.png':u.pathname.replace(/^\/static\//,'').slice(u.pathname.startsWith('/static/')?0:1);
+ if(/^\/(app-icon-\d+|apple-touch-icon(?:-\d+x\d+)?)(?:-precomposed)?\.png$/.test(u.pathname))file='static/'+file.replace('-precomposed','');
  if(u.pathname==='/case-manager-sw.js')file='case-manager-sw.js';
  if(u.pathname.includes('manifest')){res.setHeader('Content-Type','application/manifest+json');return res.end(JSON.stringify({id:'/case-manager',start_url:'/',name:'Stella',display:'standalone'}));}
  const f=path.join(root,'frontend',file);if(!fs.existsSync(f)||fs.statSync(f).isDirectory()){res.statusCode=404;return res.end();}
- res.setHeader('Content-Type',({'.js':'application/javascript','.css':'text/css','.html':'text/html','.png':'image/png'})[path.extname(f)]||'application/octet-stream');
+ res.setHeader('Content-Type',({'.js':'application/javascript','.json':'application/json','.css':'text/css','.html':'text/html','.png':'image/png'})[path.extname(f)]||'application/octet-stream');
  if(file==='index.html'||file==='case-manager.html')res.setHeader('X-APEX-Shell-Version',version);
  if(file==='case-manager-sw.js')res.setHeader('Service-Worker-Allowed','/');res.end(fs.readFileSync(f));
 });
@@ -36,6 +37,7 @@ const browser=await (useWebKit?webkit:chromium).launch(useWebKit?{headless:true,
 const desktopReview=process.env.STELLA_QA_DESKTOP_DISPLAY==='1';
 const context=await browser.newContext({viewport:desktopReview?{width:1440,height:900}:{width:390,height:phoneHeight},...(desktopReview?{userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15 LegalKB-NativeShell'}:{}),hasTouch:process.env.STELLA_QA_TOUCH==='1',reducedMotion:'reduce'});
 if(!desktopReview)await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true}));
+await context.addInitScript(()=>localStorage.setItem('stella.welcome.dismissed.v1','1'));
 const page=await context.newPage();const errors=[],transportErrors=[];
 page.on('pageerror',e=>{
  // WebKit reports cancelled navigation requests and disconnected fixture API requests as transport events.
@@ -55,8 +57,13 @@ if(desktopReview){
 await page.goto(origin+'/case-manager'); await page.waitForFunction(()=>document.title==='登录法律操作系统');
 assert.equal(await page.locator('#tab-bar').count(),0);await page.locator('button').click();
 await page.waitForURL(origin+'/');
-await page.goto(origin+'/');await page.waitForFunction(async()=>{const names=await caches.keys(); for(const name of names){if(name.startsWith('legal-kb-app-shell-v')){const c=await caches.open(name);if(await c.match('/__stella_home_ready__/'+name.split('-v').pop()))return true;}} return false;},{},{timeout:30000});
-await page.waitForFunction(()=>!!navigator.serviceWorker.controller); // Expired cookie inside a case iframe must move the entire app to login.
+await page.goto(origin+'/');
+await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+assert(await page.evaluate(async shellVersion=>{
+ const cache=await caches.open('legal-kb-app-shell-v'+shellVersion);
+ return !!(await cache.match('/__stella_home_ready__/'+shellVersion));
+},version),'the active worker must have prepared the current home shell');
+// Expired cookie inside a case iframe must move the entire app to login.
 await context.clearCookies();await page.evaluate(()=>openCaseManagerTab());
 await page.waitForURL('**/login?next=*');assert.equal(await page.title(),'登录法律操作系统');
 await page.locator('button').click();await page.waitForURL(origin+'/');
@@ -131,6 +138,10 @@ if(useWebKit)serverUnavailable=true;else await context.setOffline(true);await pa
 const offlineFrame=await (await page.locator('.tab-page.active iframe[src*="case-manager"]').elementHandle()).contentFrame();
 await offlineFrame.waitForFunction(()=>window.__apexCaseManagerInteractive===true);
 assert((await offlineFrame.evaluate(()=>offlineCaseById(1).title)).startsWith('测试案件'));
+assert(await offlineFrame.evaluate(async()=>{
+ const response=await fetch('/static/apex-case-stage-catalog.json?v=1');
+ return response.ok && Number.isInteger((await response.json()).version);
+}),'case stage catalog must remain available offline');
 const bar=page.locator('#tab-bar');assert(await bar.isVisible());const rect=await bar.boundingBox();assert(rect.y>phoneHeight-144&&rect.y+rect.height<=phoneHeight,'existing floating bar must stay at bottom');
 await page.locator('#tab-bar-home-btn').click();await page.waitForFunction(()=>document.querySelector('#tab-page-main').classList.contains('active'));assert(await bar.isVisible());
 await page.reload();await page.waitForTimeout(2000);assert(await bar.isVisible());await page.locator('#tab-bar-home-btn').click();assert(await page.locator('#tab-page-main').isVisible());

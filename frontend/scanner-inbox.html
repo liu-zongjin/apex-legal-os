@@ -70,7 +70,7 @@
     <section class="card hidden" id="inbox-card">
       <div class="inbox-sticky-header">
         <div class="workspace">
-        <section class="case-dock"><div class="search-row"><div class="search-field case-picker"><label class="search-label" for="case-search">归入案件</label><input id="case-search" class="field case-search" type="search" autocomplete="off" placeholder="搜索案件名称、当事人或案号"><div id="case-results" class="case-results"></div></div><div class="search-field"><label class="search-label" for="file-search">筛选扫描件</label><div class="search-wrap"><input id="file-search" class="field file-search" type="search" autocomplete="off" placeholder="文件名、设备编号、扫描时间或备注" oninput="render()"></div></div></div><div class="case-actions"><span class="selection" id="selection-note">未选择文件</span><span class="status" id="case-status"></span><div id="selected-case" class="selected-case hidden"></div><button id="bind-folder" class="hidden" onclick="bindSelectedCase()">绑定本地文件夹</button><button id="import-case" onclick="importCase()">归入案件</button><span class="divider"></span><label class="ocr-label"><input type="checkbox" id="allow-ocr"> 允许必要时发送至 OCR 服务</label><button id="send-ai" onclick="sendToAi()">发送至 AI</button><label class="download-mode">下载为<select id="download-mode" title="选择下载到本机的形式"><option value="zip">压缩包 (.zip)</option><option value="files">独立文件</option></select></label><button id="download" class="primary" onclick="downloadSelected()">下载到本机</button></div><section id="transfer-progress" class="transfer-progress hidden" data-state="busy" aria-busy="false"><p id="transfer-label" role="status" aria-live="polite"></p><div id="transfer-track" class="transfer-track" role="progressbar" aria-labelledby="transfer-label"></div><small id="transfer-detail"></small></section></section>
+        <section class="case-dock"><div class="search-row"><div class="search-field case-picker"><label class="search-label" for="case-search">归入案件</label><input id="case-search" class="field case-search" type="search" autocomplete="off" placeholder="搜索案件名称、当事人或案号"><div id="case-results" class="case-results"></div></div><div class="search-field"><label class="search-label" for="file-search">筛选扫描件</label><div class="search-wrap"><input id="file-search" class="field file-search" type="search" autocomplete="off" placeholder="文件名、设备编号、扫描时间或备注" oninput="render()"></div></div></div><div class="case-actions"><span class="selection" id="selection-note">未选择文件</span><span class="status" id="case-status"></span><div id="selected-case" class="selected-case hidden"></div><button id="bind-folder" class="hidden" onclick="bindSelectedCase()">绑定本地文件夹</button><button id="import-case" onclick="importCase()">归入案件</button><span class="divider"></span><label id="ocr-consent" class="ocr-label hidden"><input type="checkbox" id="allow-ocr"> 同意将所选扫描件交给云端 OCR 识别</label><button id="send-ai" onclick="sendToAi()">发送至 AI</button><label class="download-mode">下载为<select id="download-mode" title="选择下载到本机的形式"><option value="zip">压缩包 (.zip)</option><option value="files">独立文件</option></select></label><button id="download" class="primary" onclick="downloadSelected()">下载到本机</button></div><section id="transfer-progress" class="transfer-progress hidden" data-state="busy" aria-busy="false"><p id="transfer-label" role="status" aria-live="polite"></p><div id="transfer-track" class="transfer-track" role="progressbar" aria-labelledby="transfer-label"></div><small id="transfer-detail"></small></section></section>
         </div>
       </div>
       <div class="workspace">
@@ -89,7 +89,15 @@
     async function api(path,options={}){const response=await fetch(path,options);if(!response.ok){const data=await response.json().catch(()=>({})),error=new Error(typeof data.detail==='string'?data.detail:'请求失败');error.detail=data.detail;error.status=response.status;throw error;}return response;}
     function selected(){return [...document.querySelectorAll('input[data-source]:checked:not(:disabled)')].map(node=>node.dataset.source);}
     function currentCase(){return cases.find(item=>Number(item.id)===Number(selectedCaseId))||null;}
-    function syncSelection(){const n=selected().length;$('selection-note').textContent=n?`已选择 ${n} 个扫描件`:'未选择文件';['import-case','send-ai','download'].forEach(id=>$(id).disabled=!n||importingCase||transferring);}
+    let ocrScope = '';
+    function askModel(){
+      try{return parent.document.getElementById('ask-model-select')?.value||'';}catch(_){return '';}
+    }
+    function scopeFor(sourceIds,model){return JSON.stringify([model,sourceIds]);}
+    function resetOcrConsent(){
+      ocrScope='';$('allow-ocr').checked=false;$('ocr-consent').classList.add('hidden');
+    }
+    function syncSelection(){const sourceIds=selected(),n=sourceIds.length;if(ocrScope&&ocrScope!==scopeFor(sourceIds,askModel()))resetOcrConsent();$('selection-note').textContent=n?`已选择 ${n} 个扫描件`:'未选择文件';['import-case','send-ai','download'].forEach(id=>$(id).disabled=!n||importingCase||transferring);}
     function visibleItems(){const q=$('file-search').value.trim().toLocaleLowerCase();return q?items.filter(item=>[item.name,item.source_id,item.scanned_at,item.note,item.imported_to?.join(' ')].join(' ').toLocaleLowerCase().includes(q)):items;}
     function render(){const rows=$('rows'),shown=visibleItems();$('select-all').checked=false;if(!shown.length){rows.innerHTML='<tr><td colspan="8" class="empty">没有匹配的扫描件</td></tr>';syncSelection();return;}rows.innerHTML=shown.map(item=>{const deleted=item.status==='deleted';const preview=deleted?'<button class="preview-button" disabled title="该文件已从服务器端删除，无法预览">在线预览</button>':`<button class="preview-button" onclick="openPreview('${esc(item.source_id)}')">在线预览</button>`;const imported=item.imported_to?.length?`<span class="badge">${esc(item.imported_to.join('、'))}</span>`:'';const statusCell=deleted?`<span class="badge deleted">已从服务器端删除</span>${imported}`:(item.status==='new'?`<span class="badge new">新增</span>${imported}`:(imported||'<span class="muted">未导入</span>'));return `<tr class="${deleted?'row-deleted':''}"><td><input type="checkbox" data-source="${esc(item.source_id)}" ${deleted?'disabled':''} onchange="syncSelection()"></td><td><div class="doc-name">${esc(item.name)}</div><div class="doc-meta">设备文件 #${esc(item.source_id)}</div></td><td>${esc(item.scanned_at||'—')}</td><td>${item.pages??'—'}</td><td>${esc(item.compression||'—')}</td><td>${preview}</td><td><button class="note-button ${item.note?'has-note':''}" title="${esc(item.note||'添加备注')}" onclick="openNote('${esc(item.source_id)}')">${esc(item.note||'添加备注')}</button></td><td>${statusCell}</td></tr>`;}).join('');syncSelection();}
     function toggleAll(checked){document.querySelectorAll('input[data-source]:not(:disabled)').forEach(node=>node.checked=checked);syncSelection();}
@@ -137,7 +145,14 @@
       $('transfer-label').textContent=message;$('transfer-detail').textContent=error?'请检查连接或文件状态后重试。':'打印机上的源文件保留。';
       if(error)$('transfer-track').removeAttribute('aria-valuenow');else $('transfer-track').setAttribute('aria-valuenow','100');
     }
-    async function importCall(destination){const source_ids=selected();if(!source_ids.length)return;setStatus('正在从扫描盘取出 PDF…');const body={source_ids,destination,allow_cloud_ocr:$('allow-ocr').checked};if(destination==='case')body.case_id=Number(selectedCaseId||0);return (await api('/api/scanner-inbox/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();}
+    async function importCall(destination,source_ids=selected(),model=''){
+      if(!source_ids.length)return;
+      setStatus('正在从扫描盘取出 PDF…');
+      const body={source_ids,destination};
+      if(destination==='case')body.case_id=Number(selectedCaseId||0);
+      else Object.assign(body,{model,allow_cloud_ocr:ocrScope===scopeFor(source_ids,model)&&$('allow-ocr').checked});
+      return (await api('/api/scanner-inbox/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
+    }
     async function importCase(){
       if(importingCase||transferring||!selected().length)return;
       const item=currentCase();if(!item)return setCaseStatus('请先搜索并选择案件。',true);
@@ -157,9 +172,20 @@
       finally{importingCase=false;$('import-case').textContent='归入案件';syncSelection();}
     }
     async function sendToAi(){
-      if(!beginTransfer('正在取出 PDF 并准备 AI 材料…',selected()))return;
-      try{const data=await importCall('ai');parent.postMessage({type:'scannerInboxAsk',sessionId:data.session_id,files:data.files||[]},location.origin);finishTransfer('已发送至 AI 增强');setStatus('已发送至 AI 增强');}
-      catch(error){const message=error.detail?.code==='OCR_CONSENT_REQUIRED'?'该扫描件为图片型 PDF，需要 OCR 才能发送至 AI。请先勾选“允许必要时发送至 OCR 服务”，再点击发送。':error.message;finishTransfer(message,true);setStatus(message,true);}
+      const sourceIds=selected(),model=askModel(),scope=scopeFor(sourceIds,model);
+      if(!beginTransfer('正在取出 PDF 并准备 AI 材料…',sourceIds))return;
+      try{
+        const data=await importCall('ai',sourceIds,model);
+        parent.postMessage({type:'scannerInboxAsk',sessionId:data.session_id,files:data.files||[]},location.origin);
+        resetOcrConsent();finishTransfer('已发送至 AI 增强');setStatus('已发送至 AI 增强');
+      }catch(error){
+        const needsConsent=error.detail?.code==='OCR_CONSENT_REQUIRED';
+        if(needsConsent&&scope===scopeFor(selected(),askModel())){
+          ocrScope=scope;$('ocr-consent').classList.remove('hidden');$('allow-ocr').focus();
+        }
+        const message=needsConsent?'当前模型无法直接读取扫描原页。请切换视觉模型，或确认使用云端 OCR 后重试。':error.message;
+        finishTransfer(message,true);setStatus(message,true);
+      }
     }
     async function downloadSelected(){
       const sourceIds=selected(),mode=$('download-mode').value;

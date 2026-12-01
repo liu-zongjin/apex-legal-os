@@ -61,6 +61,19 @@ class AIStrategyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             create_and_activate(self.conn, config, "过期页面保存", original["id"])
 
+    def test_netease_migration_runs_once_and_disabled_mcp_settings_persist(self):
+        original = active_strategy(self.conn)
+        config = copy.deepcopy(original["config"])
+        config["schema_version"] = 5
+        config["routing"]["allowed_sources"].remove("netease_exmail")
+        migrated = validate_config(config)["normalized_config"]
+        self.assertIn("netease_exmail", migrated["routing"]["allowed_sources"])
+        migrated["routing"]["allowed_sources"] = []
+        migrated["routing"]["mandatory"] = {key: [] for key in migrated["routing"]["mandatory"]}
+        saved = create_and_activate(self.conn, migrated, "停用全部 MCP", original["id"])
+        self.assertTrue(saved["valid"])
+        self.assertEqual(active_strategy(self.conn)["config"]["routing"]["allowed_sources"], [])
+
     def test_restore_creates_new_version(self):
         system = active_strategy(self.conn)
         config = copy.deepcopy(system["config"])

@@ -4,7 +4,10 @@
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const names = {queued:'排队中',running:'分析中',succeeded:'已交付 · 待复核',failed:'未完成',paused:'已暂停',cancelled:'已停止',interrupted:'已中断'};
   const kinds = {statement:'材料陈述',issue:'待研究争点',conflict:'矛盾候选',gap:'补证建议'};
-  const state = {caseId:0,active:false,visible:true,sequence:0,job:null,selectedId:null,selectionPending:false,models:[],model:'',projects:[],project:null,timer:null,busy:false,limit:6,offset:0,view:'focus',delivered:null,renderedJob:null,openDetails:new Set(),screen:'auto'};
+  const viewLabels = {focus:'关键事项与缺口',statement:'材料要点',timeline:'时间线'};
+  const focusTypes = ['issue','conflict','gap'];
+  const listPageSize = 12;
+  const state = {caseId:0,active:false,visible:true,sequence:0,job:null,selectedId:null,selectionPending:false,checkingHistory:false,models:[],model:'',projects:[],project:null,timer:null,busy:false,offset:0,view:'focus',filter:'',query:'',entry:0,reference:0,limit:listPageSize,renderedJob:null,openDetails:new Set(),screen:'auto'};
   const drafts = new Map();
   const base = () => `/api/agent-tasks/cases/${state.caseId}/tasks`;
   const time = value => new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
@@ -16,20 +19,29 @@
   }
   const send = (url, body) => api(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   function notice(message) { $('agentMessage').textContent=message; }
-  function syncControls() { $('agentDetail').querySelectorAll('button').forEach(button=>button.disabled=state.busy||state.selectionPending); }
+  function syncControls() {
+    const disabled=state.busy||state.selectionPending;
+    $('agentDetail').querySelectorAll('[data-agent-copy], [data-agent-action]').forEach(button=>button.disabled=disabled);
+    $('agentDetail').querySelector('[data-agent-open-source]')?.setAttribute('aria-disabled',String(disabled));
+  }
   function syncScreen() {
     if(!state.active)return;
-    const composing=state.screen==='compose'||(state.screen==='auto'&&!state.job);
+    const composing=state.screen==='compose'||(state.screen==='auto'&&!state.job&&!state.checkingHistory);
     // Keep submission feedback next to the action, including on a scrolled form.
     if(composing)$('analysisActions').insertBefore($('agentMessage'),$('submit'));
     else $('agentToolbar').appendChild($('agentMessage'));
     $('inputStage').hidden=!composing;
-    if(composing)$('inputStage').open=true;
+    $('inputStage').open=composing;
     $('agentPanel').hidden=composing;
     $('agentBack').hidden=!composing||!state.job;
     $('agentNew').hidden=composing;
+    $('agentWorkspaceTitle').textContent=composing?'新建材料分析':'材料分析';
     document.body.classList.toggle('material-composing',composing);
     document.body.classList.toggle('reviewing-result',!composing&&state.job?.status==='succeeded');
+  }
+  function resetReview() {
+    state.view='focus';state.filter='';state.query='';state.entry=0;state.reference=0;state.limit=listPageSize;
+    state.viewChosen=false;
   }
   function remember(id) { try { localStorage.setItem(`stella-agent-selected-${state.caseId}`,id); } catch (_) {} }
   function recalled() { try { return localStorage.getItem(`stella-agent-selected-${state.caseId}`); } catch (_) { return null; } }
@@ -41,16 +53,23 @@
     return id;
   }
   function clearPending() { try { sessionStorage.removeItem(`stella-agent-request-${state.caseId}`); } catch (_) {} }
+  let announcedModel;
   function menus() {
     $('agentModelLabel').textContent=state.models.find(item=>item.value===state.model)?.label || '暂无已配置模型';
     $('agentModels').innerHTML=state.models.map(item=>`<button class="button" role="menuitemradio" aria-checked="${item.value===state.model}" type="button" data-agent-model="${esc(item.value)}">${esc(item.label)}</button>`).join('');
     $('agentProjectLabel').textContent=state.projects.find(item=>item.id===state.project)?.name || '本案材料分析';
     $('agentProjects').innerHTML=[{id:0,name:'本案材料分析'},...state.projects].map(item=>`<button class="button" role="menuitemradio" aria-checked="${(state.project||0)===item.id}" type="button" data-agent-project="${item.id}">${esc(item.name)}</button>`).join('');
+    if (announcedModel !== state.model) {
+      announcedModel = state.model;
+      document.dispatchEvent(new Event('stella-agent-model-change'));
+    }
   }
   async function models() {
     if(state.models.length)return;
-    const data=await api('/api/agent-tasks/models');
-    state.models=data.items; state.model=state.model||data.default_model; menus();
+    if(!state.modelRequest)state.modelRequest=api('/api/agent-tasks/models').then(data=>{
+      state.models=data.items;state.defaultModel=data.default_model;state.model=state.model||state.defaultModel;menus();
+    }).finally(()=>{state.modelRequest=null;});
+    return state.modelRequest;
   }
   async function loadProjects(id,sequence) {
     const data=await api(`/api/agent-tasks/cases/${id}/projects`);
@@ -69,15 +88,15 @@
     const id=state.caseId,sequence=++state.sequence;
     let availabilityError='';
     try {
-      // Model/project availability must not prevent reading saved results.
-      try {await models();}catch(error){availabilityError=error.message;}
-      if(id!==state.caseId||sequence!==state.sequence)return;
+      // The saved result is available independently of the model catalogue.
+      const modelRequest = models().catch(error=>{availabilityError=error.message;});
       const data=await api(`${base()}?offset=${state.offset}`);
       if(id!==state.caseId||sequence!==state.sequence)return;
-      $('agentHistory').innerHTML=data.items.map(item=>`<div class="task-row"><div><strong>${esc(item.goal||'材料分析')}</strong><small>${esc(time(item.created_at))} · ${esc(names[item.status]||item.status)}</small></div><button class="button" type="button" data-agent-task="${item.id}">查看结果</button></div>`).join('')||'<p class="note">还没有分析记录。选择材料后即可开始。</p>';
-      $('agentHistoryCount').textContent=data.items.length?(state.offset?`第 ${state.offset+1}—${state.offset+data.items.length} 条`:`${data.items.length}${data.has_more?'+':''} 条`):'暂无';
-      $('agentHistory').innerHTML+=`<div class="entry-controls">${state.offset?'<button class="button" type="button" data-agent-page="previous">较新记录</button>':''}${data.has_more?'<button class="button" type="button" data-agent-page="next">更早记录</button>':''}</div>`;
       const selected=state.selectedId||state.job?.id||recalled()||data.items[0]?.id;
+      const historyRows=data.items.map(item=>`<div class="task-row"><div><strong>${esc(item.goal||'材料分析')}</strong><small>${esc(time(item.created_at))} · ${esc(names[item.status]||item.status)}</small></div><button class="button small" type="button" data-agent-task="${esc(item.id)}"${item.id===selected?' aria-current="true"':''}>${['queued','running'].includes(item.status)?'查看进度':'打开记录'}</button></div>`).join('')||'<p class="note">暂无分析记录。</p>';
+      $('agentHistoryCount').textContent=data.items.length?(state.offset?`第 ${state.offset+1}—${state.offset+data.items.length} 条`:`${data.items.length}${data.has_more?'+':''} 条`):'暂无';
+      const historyHtml=`${historyRows}<div class="entry-controls">${state.offset?'<button class="button" type="button" data-agent-page="previous">较新记录</button>':''}${data.has_more?'<button class="button" type="button" data-agent-page="next">更早记录</button>':''}</div>`;
+      if(state.historyHtml!==historyHtml){$('agentHistory').innerHTML=historyHtml;state.historyHtml=historyHtml;}
       if(selected) {
         let job;
         try {job=await api(`${base()}/${selected}`);}
@@ -87,9 +106,15 @@
           job=fallback&&fallback!==selected?await api(`${base()}/${fallback}`):null;
         }
         if(id!==state.caseId||sequence!==state.sequence)return;
-        state.job=job;state.selectedId=job?.id||null;state.selectionPending=false;if(job)remember(job.id);render();
+        if(job?.id!==state.job?.id)resetReview();
+        state.job=job;state.selectedId=job?.id||null;state.selectionPending=false;if(job)remember(job.id);
+        $('agentHistory').querySelectorAll('[data-agent-task]').forEach(button=>{
+          if(button.dataset.agentTask===state.selectedId)button.setAttribute('aria-current','true');
+          else button.removeAttribute('aria-current');
+        });
       }
-      try {await loadProjects(id,sequence);}catch(error){availabilityError=error.message;}
+      state.checkingHistory=false;render();
+      await Promise.all([modelRequest,loadProjects(id,sequence).catch(error=>{availabilityError=error.message;})]);
       if(id!==state.caseId||sequence!==state.sequence)return false;
       if(availabilityError){state.refreshError=availabilityError;notice(availabilityError);}
       else {if($('agentMessage').textContent===state.refreshError)notice('');state.refreshError='';}
@@ -97,62 +122,180 @@
       return true;
     } catch(error) {
       if(id===state.caseId&&sequence===state.sequence){
-        state.selectionPending=false;state.selectedId=state.job?.id||null;syncControls();state.refreshError=error.message;notice(error.message);
+        state.checkingHistory=false;state.selectionPending=false;state.selectedId=state.job?.id||null;render();state.refreshError=error.message;notice(error.message);
         schedule(state.job?[state.job]:[]);
       }
       return false;
     }
   }
   const filename = path => String(path||'').split('/').pop();
-  function refLink(ref,job) {
-    const prefix=`/api/case-workflows/cases/${state.caseId}/tasks/${job.child_id}`;
-    const page=String(ref.locator||'').match(/第\s*(\d+)\s*页/);
-    const url=`${prefix}/source?source_id=${encodeURIComponent(ref.id)}${page?'#page='+page[1]:''}`;
-    return `<div class="agent-reference"><a href="${url}" title="${esc(ref.path)}" target="_blank" rel="noopener">${esc(filename(ref.path))} · ${esc(ref.locator)} · 打开原文</a><blockquote class="quote">${esc(ref.quote)}</blockquote></div>`;
+  const icon = name => `<svg class="workflow-icon" aria-hidden="true"><use href="#wf-${name}"/></svg>`;
+  const emptyViews = {focus:'本次分析没有列出待研究争点、矛盾候选或补证建议。',statement:'本次分析没有列出材料要点。',timeline:'本次分析没有提取到可定位的时间线事件。'};
+  function groups(job) {
+    const items=job.child?.analysis_items||[];
+    return {focus:items.filter(item=>item.type!=='statement'),statement:items.filter(item=>item.type==='statement'),timeline:job.child?.timeline_events||[]};
   }
-  function evidence(refs,job,key) {
-    const unique=[...new Map(refs.map(ref=>[JSON.stringify([ref.path,ref.locator,ref.quote]),ref])).values()];
-    return unique.length?`<details class="agent-evidence" data-agent-disclosure="${key}"><summary>查看依据 · ${esc(filename(unique[0].path))} · ${esc(unique[0].locator)}${unique.length>1?` 等 ${unique.length} 处`:''}</summary>${unique.map(ref=>refLink(ref,job)).join('')}</details>`:'';
+  function rowTitle(item) {
+    return state.view==='timeline'?(item.date_text||'日期不明'):item.title;
+  }
+  function entries(data) {
+    const query=state.query.trim().toLocaleLowerCase();
+    return data[state.view].filter(item=>{
+      if(state.view==='focus'&&state.filter&&item.type!==state.filter)return false;
+      if(!query)return true;
+      const fields=[rowTitle(item),item.actors,item.description,item.analysis,item.follow_up,...(item.evidence||[]).map(ref=>`${ref.path} ${ref.quote}`)];
+      return fields.some(value=>String(value||'').toLocaleLowerCase().includes(query));
+    });
+  }
+  function references(item) {
+    return [...new Map((item.evidence||[]).map(ref=>[JSON.stringify([ref.path,ref.locator,ref.quote]),ref])).values()];
+  }
+  function sourceReading(refs,job) {
+    const ref=refs[state.reference];
+    if(!ref)return '<aside class="agent-reading"><h3>材料原文</h3><p class="note">此项没有关联引文。</p></aside>';
+    const prefix=`/api/case-workflows/cases/${state.caseId}/tasks/${job.child_id}`;
+    const page=String(ref.locator||'').match(/第\s*(\d+)\s*页/)?.[1];
+    const url=`${prefix}/source?source_id=${encodeURIComponent(ref.id)}${page?'#page='+page:''}`;
+    return `<aside class="agent-reading" aria-labelledby="agentReadingTitle">
+      <h3 id="agentReadingTitle">材料原文 <span class="analysis-count">${refs.length} 处</span></h3>
+      ${refs.length>1?`<div class="agent-reference-list" role="group" aria-label="选择关联原文">${refs.map((source,index)=>`<button class="button small" type="button" data-agent-reference="${index}" aria-pressed="${index===state.reference}" title="${esc(source.path)}">${esc(filename(source.path))} · ${esc(source.locator)}</button>`).join('')}</div>`:''}
+      <div class="agent-reference">
+        <div class="agent-source-title">${icon('document')}<div><strong title="${esc(ref.path)}">${esc(filename(ref.path))}</strong><p class="note">${esc(ref.locator)}</p></div></div>
+        <blockquote class="quote">${esc(ref.quote)}</blockquote>
+        <a class="button workflow-tool" href="${url}" target="_blank" rel="noopener" data-agent-open-source>${icon('external')}核对关联原文</a>
+      </div>
+    </aside>`;
+  }
+  function refreshReading(job=state.job) {
+    const rail=$('agentReviewResults');if(!rail)return;
+    const previousScroll=rail.querySelector('.agent-index-list')?.scrollTop||0;
+    const found=entries(groups(job));
+    if(!found[state.entry]){state.entry=0;state.reference=0;}
+    const item=found[state.entry];
+    $('agentReviewCount').textContent=`${found.length} 项`;
+    if(!item) {
+      rail.innerHTML=`<div class="agent-review-empty"><h3>${state.query.trim()?'没有匹配的事项':viewLabels[state.view]}</h3><p class="note">${state.query.trim()?'可改用人名、金额、材料名称或其他关键词。':state.filter?`本次分析没有列出${kinds[state.filter]}。`:emptyViews[state.view]}</p>${state.query.trim()?'<button class="button small" type="button" data-agent-clear-search>清除搜索</button>':''}</div>`;
+      return;
+    }
+    const refs=references(item);
+    if(!refs[state.reference])state.reference=0;
+    const shown=Math.min(found.length,Math.max(state.limit,state.entry+1));
+    rail.innerHTML=`<div class="agent-review-grid">
+      <nav class="agent-index" aria-label="${viewLabels[state.view]}目录">
+        <div class="agent-index-list">${found.slice(0,shown).map((entry,index)=>`<button class="agent-index-button" type="button" data-agent-entry="${index}" ${index===state.entry?'aria-current="true"':''}><span title="${esc(rowTitle(entry))}">${esc(rowTitle(entry))}</span><small>${esc(state.view==='timeline'?entry.actors||entry.description:kinds[entry.type]||'待复核')}</small></button>`).join('')}</div>
+        ${found.length>shown?`<button class="button small agent-list-more" type="button" data-agent-more>显示更多 · 还有 ${found.length-shown} 项</button>`:''}
+      </nav>
+      <div class="agent-review-pair">
+        <section class="agent-findings" aria-labelledby="agentFindingTitle">
+          <h3 id="agentFindingTitle">${viewLabels[state.view]}</h3>
+          <article class="agent-item">
+            <div class="agent-item-heading"><h4>${esc(rowTitle(item))}</h4>${item.type?`<span class="agent-badge">${esc(kinds[item.type])}</span>`:''}</div>
+            ${item.actors?`<p class="agent-actors">${esc(item.actors)}</p>`:''}
+            <p>${esc(state.view==='timeline'?item.description:item.analysis)}</p>
+            ${item.follow_up?`<div class="agent-next"><strong>建议核对</strong><p>${esc(item.follow_up)}</p></div>`:''}
+          </article>
+          ${found.length>1?`<div class="agent-review-paging" aria-label="依次阅读事项"><button class="button small" type="button" data-agent-step="-1" ${state.entry===0?'disabled':''}>上一项</button><span class="note">${state.entry+1} / ${found.length}</span><button class="button small" type="button" data-agent-step="1" ${state.entry===found.length-1?'disabled':''}>下一项</button></div>`:''}
+        </section>
+        ${sourceReading(refs,job)}
+      </div>
+    </div>`;
+    const list=rail.querySelector('.agent-index-list');
+    list.scrollTop=previousScroll;
+    const selected=list.querySelector('[aria-current]');
+    if(selected.offsetTop<list.scrollTop)list.scrollTop=selected.offsetTop;
+    if(selected.offsetTop+selected.offsetHeight>list.scrollTop+list.clientHeight)list.scrollTop=selected.offsetTop+selected.offsetHeight-list.clientHeight;
+    syncControls();
+  }
+  function review(job) {
+    const data=groups(job);
+    if(!Object.values(data).some(items=>items.length))return job.status==='succeeded'?'<div class="agent-review-empty"><h3>本次没有可复核的事项</h3><p class="note">可沿用材料调整范围，或填写具体问题后再分析。</p></div>':'';
+    if(!state.viewChosen)state.view=Object.keys(data).find(key=>data[key].length);
+    return `<section class="agent-result-workspace" aria-label="复核材料分析">
+      <div class="agent-result-tools">
+        <nav class="agent-views" aria-label="分析结果分类">${Object.entries(viewLabels).map(([value,label])=>`<button class="button" type="button" data-agent-view="${value}" aria-pressed="${state.view===value}">${label}<span>${data[value].length}</span></button>`).join('')}</nav>
+        <label class="agent-result-search">${icon('search')}<span class="workflow-sr-only">搜索当前分类</span><input id="agentReviewSearch" type="search" autocomplete="off" placeholder="搜索事项或材料" value="${esc(state.query)}"></label>
+      </div>
+      <div class="agent-refine">
+        <div class="agent-filters" role="group" aria-label="按问题类型筛选" ${state.view==='focus'?'':'hidden'}>
+          ${['',...focusTypes].map(type=>`<button class="button small" type="button" data-agent-filter="${type}" aria-pressed="${state.filter===type}">${kinds[type]||'全部'} <span>${type?data.focus.filter(item=>item.type===type).length:data.focus.length}</span></button>`).join('')}
+        </div>
+        <span id="agentReviewCount" role="status" class="note"></span>
+      </div>
+      <div id="agentReviewResults"></div>
+    </section>`;
+  }
+  function jobProgress(job) {
+    const completed=job.steps.filter(step=>step.status==='completed').length;
+    const step=job.steps.find(item=>item.status==='running');
+    const running=['queued','running'].includes(job.status);
+    if(!running&&!['failed','paused','interrupted','cancelled'].includes(job.status))return '';
+    return `<section class="agent-progress" aria-label="材料分析进度">
+      <div><strong role="status">${esc(step?.label||names[job.status])}</strong><span class="note">已完成 ${completed} / ${job.steps.length} 步</span></div>
+      <progress value="${completed}" max="${job.steps.length||1}" aria-label="已完成步骤"></progress>
+      <p class="note">${esc(running?job.message:'继续办理将复用已完成的步骤。')}</p>
+      <div class="entry-controls">${running?'<button class="button" type="button" data-agent-action="pause">暂停</button><button class="button" type="button" data-agent-action="cancel">停止</button>':'<button class="button primary" type="button" data-agent-action="resume">继续分析</button>'}</div>
+    </section>`;
+  }
+  function resultDownloads(job) {
+    const artifacts=job.source_warning||job.status!=='succeeded'?[]:job.child?.artifacts||[];
+    if(!artifacts.length)return '';
+    const priority=['材料分析草稿.docx','事实时间轴.pdf','事实经过表.xlsx'];
+    const order=name=>priority.includes(name)?priority.indexOf(name):priority.length;
+    const sorted=artifacts.map((item,index)=>({name:item.name,index})).sort((a,b)=>order(a.name)-order(b.name));
+    return `<details class="agent-exports" data-agent-disclosure="exports">
+      <summary class="button workflow-tool">${icon('download')}导出成果</summary>
+      <div class="downloads" aria-label="下载分析成果">${sorted.map(item=>`<a href="/api/case-workflows/cases/${state.caseId}/tasks/${job.child_id}/artifacts/${item.index}">${esc(item.name)}</a>`).join('')}</div>
+    </details>`;
+  }
+  function jobAudit(job,hasText) {
+    const child=job.child;
+    return `<details class="agent-audit" data-agent-disclosure="audit"><summary>分析范围与运行记录</summary>
+      <div class="agent-audit-body">
+        <section><h3>本次材料</h3><ul>${job.sources.map(source=>`<li title="${esc(source.path)}">${esc(filename(source.path))}</li>`).join('')}${hasText?`<li>补充文字 · ${job.config.draft.length} 字</li>`:''}</ul>
+        ${child?.coverage?`<p class="note">已解析 ${child.coverage.chunks} 个片段${child.coverage.layout_exclusions===undefined?'':`，排除 ${child.coverage.layout_exclusions} 行可识别的页眉页脚`}。</p>`:'<p class="note">尚未完成解析。</p>'}</section>
+        <section><h3>办理步骤</h3><p class="note">${esc(state.models.find(item=>item.value===job.config.model)?.label||job.config.model)} · 请求 ${job.calls_used}/${job.config.max_calls} 次（含重试）</p>
+        <ol class="agent-steps">${job.steps.map(step=>`<li data-step-status="${esc(step.status)}">${esc(step.label)} · ${step.status==='completed'?'已完成':step.status==='running'?'办理中':'待办理'}</li>`).join('')}</ol>
+        ${child?.analysis_diagnostics?.length?'<p class="note">曾校正模型输出格式或引用，纠正记录已保留。</p>':''}</section>
+      </div>
+    </details>`;
   }
   function render() {
-    const job=state.job;if(!job){$('agentDetail').innerHTML='<h2>从材料中找出需要关注的问题</h2><p class="note">先添加材料，再点击“开始分析”。完成后在这里查看重点、时间线和可下载的报告。</p>';syncScreen();return;}
+    const job=state.job,detail=$('agentDetail');
+    if(!job){
+      state.renderKey='';
+      detail.innerHTML=state.checkingHistory?'<p class="note agent-loading" role="status">正在读取材料分析记录…</p>':'';
+      syncScreen();return;
+    }
+    const renderKey=JSON.stringify([job.id,job.status,job.updated_at,job.generation,job.message,job.error,job.source_warning,job.child?.updated_at]);
+    if(renderKey===state.renderKey){syncControls();syncScreen();return;}
+    state.renderKey=renderKey;
     const sameJob=state.renderedJob===job.id;
-    const focusKey=sameJob&&document.activeElement?.matches('#agentDetail details[data-agent-disclosure] > summary')?document.activeElement.parentElement.dataset.agentDisclosure:null;
-    if(sameJob)$('agentDetail').querySelectorAll('[data-agent-disclosure]').forEach(detail=>{if(detail.open)state.openDetails.add(detail.dataset.agentDisclosure);else state.openDetails.delete(detail.dataset.agentDisclosure);});
-    else state.openDetails.clear();
+    const activeElement=sameJob&&detail.contains(document.activeElement)?document.activeElement:null;
+    if(sameJob){
+      detail.querySelectorAll('[data-agent-disclosure]').forEach(disclosure=>{if(disclosure.open)state.openDetails.add(disclosure.dataset.agentDisclosure);else state.openDetails.delete(disclosure.dataset.agentDisclosure);});
+    } else state.openDetails.clear();
     state.renderedJob=job.id;
-    const child=job.child,active=['running','queued'].includes(job.status);
-    const newlyDelivered=job.status==='succeeded'&&state.delivered!==job.id;
-    if(newlyDelivered){if(state.active)$('inputStage').open=false;state.delivered=job.id;notice('');}
-    if(state.active)document.body.classList.toggle('reviewing-result',job.status==='succeeded');
-    const artifacts=!job.source_warning&&job.status==='succeeded'?(child?.artifacts||[]):[];
-    const primary=new Set(['材料分析草稿.docx','事实时间轴.pdf','事实经过表.xlsx']);
-    const link=(item,index)=>`<a href="/api/case-workflows/cases/${state.caseId}/tasks/${job.child_id}/artifacts/${index}">${esc(item.name)}</a>`;
-    const mainLinks=[...primary].map(name=>{const index=artifacts.findIndex(item=>item.name===name);return index<0?'':link(artifacts[index],index);}).join('');
-    const otherLinks=artifacts.map((item,index)=>!primary.has(item.name)?link(item,index):'').join('');
-    const all=child?.analysis_items||[],events=child?.timeline_events||[];
-    const focus=all.filter(item=>item.type!=='statement'),statements=all.filter(item=>item.type==='statement');
-    if(newlyDelivered&&state.view==='focus'&&!focus.length)state.view=statements.length?'statement':events.length?'timeline':'focus';
-    const selected=state.view==='timeline'?events:state.view==='statement'?statements:focus;
-    const items=selected.slice(0,state.limit);
-    const views=[['focus','待关注',focus.length],['statement','材料要点',statements.length],['timeline','时间线',events.length]];
     const hasText=job.config.material_input_version===1&&!!job.config.draft;
-    $('agentDetail').innerHTML=`<header><div><p class="eyebrow">${esc(time(job.created_at))} · ${job.sources.length} 份文件${hasText?' + 补充文字':''}</p><h2>${job.status==='succeeded'?'分析结果 · ':''}${esc(names[job.status]||job.status)}</h2></div><button class="button" type="button" data-agent-copy>沿用材料再分析</button></header>
-      <p class="agent-goal">${esc(job.config.goal)}</p>
-      ${job.source_warning?`<p class="warning">${esc(job.source_warning)}</p>`:''}${job.error?`<p class="warning">${esc(job.error)}</p>`:''}
-      ${active?`<div class="agent-progress" role="status"><strong>${esc(job.message)}</strong><p class="note">可以离开此页，稍后从上方“分析记录”找回。服务重启后可继续。</p><div class="entry-controls"><button class="button" type="button" data-agent-action="pause">暂停</button><button class="button" type="button" data-agent-action="cancel">停止</button></div></div>`:''}
-      ${['failed','paused','interrupted','cancelled'].includes(job.status)?'<button class="button primary" type="button" data-agent-action="resume">继续分析</button><p class="note">已完成的步骤会保留。</p>':''}
-      ${mainLinks?`<div class="downloads agent-downloads" aria-label="下载分析成果">${mainLinks}</div>`:''}
-      ${all.length||events.length?`<nav class="agent-views" aria-label="分析结果分类">${views.map(([value,label,count])=>`<button class="button" type="button" data-agent-view="${value}" aria-pressed="${state.view===value}">${label}<span>${count}</span></button>`).join('')}</nav><section class="agent-findings"><h3>${state.view==='focus'?'关键事项与缺口（待复核）':state.view==='timeline'?'事实时间线（待复核）':'材料要点（材料陈述，待复核）'}</h3>${items.map((item,index)=>`<article class="agent-item"><div class="agent-item-heading"><span class="agent-number">${index+1}</span><strong>${esc(state.view==='timeline'?(item.date_text||'日期不明'):item.title)}</strong>${item.type?`<span class="agent-badge">${esc(kinds[item.type])}</span>`:''}</div><p>${esc(state.view==='timeline'?item.description:item.analysis)}</p>${item.follow_up?`<p class="agent-next"><strong>下一步</strong> ${esc(item.follow_up)}</p>`:''}${evidence(item.evidence,job,`${state.view}-${index}`)}</article>`).join('')||'<p class="note">本次未返回此类事项。可切换查看材料要点或时间线；未发现不代表不存在。</p>'}</section>${selected.length>state.limit?`<button class="button" type="button" data-agent-more>继续查看 · 还有 ${selected.length-state.limit} 项</button>`:''}`:job.status==='succeeded'?'<p class="note">本次未返回通过校验的分析事项。请回看材料，或缩小范围重新分析；这不代表没有问题。</p>':''}
-      <p class="note agent-review-note">以上为基于本次材料的待复核草稿。点击“查看依据”核对原文；不自动写入案件事实。</p>
-      <details class="agent-audit" data-agent-disclosure="audit"><summary>分析详情与其他格式</summary><p class="note">任务固定模型：${esc(state.models.find(item=>item.value===job.config.model)?.label||job.config.model)} · 请求 ${job.calls_used}/${job.config.max_calls} 次（含重试，不等于最终账单）</p>
-      <ol class="agent-steps">${job.steps.map(step=>`<li data-step-status="${esc(step.status)}">${esc(step.label)} · ${step.status==='completed'?'已完成':step.status==='running'?'办理中':'待办理'}</li>`).join('')}</ol>
-      ${child?.analysis_diagnostics?.length?'<p class="note">格式或引用曾不一致，纠正记录已保留；未通过校验的内容不进入草稿。</p>':''}
-      <h3>本次材料</h3>${job.sources.map(source=>`<p class="note">${esc(source.path)}</p>`).join('')}${hasText?`<p class="note">本次补充文字 · ${job.config.draft.length} 字</p>`:''}<p class="note">${child?.coverage?`已解析 ${child.coverage.chunks} 个片段。${child.coverage.layout_exclusions===undefined?'旧任务保留原解析底稿；需要重新识别时请沿用材料再分析。':`排除 ${child.coverage.layout_exclusions} 行可识别的页眉页脚。`}`:'尚未完成解析。'}未找到不代表事实不存在。原件与固定版本的引用保留。</p>${otherLinks?`<div class="downloads">${otherLinks}</div>`:''}</details>`;
-    $('agentDetail').querySelectorAll('[data-agent-disclosure]').forEach(detail=>{detail.open=state.openDetails.has(detail.dataset.agentDisclosure);});
+    detail.innerHTML=`<header class="agent-result-header">
+      <div><h2 tabindex="-1">${job.status==='succeeded'?'本次分析':'分析进度'} <span class="agent-status" data-status="${esc(job.status)}">${esc(names[job.status]||job.status)}</span></h2>
+      <p class="note">${esc(time(job.created_at))} · ${job.sources.length} 份文件${hasText?' · 含补充文字':''}</p>
+      ${job.config.goal?`<p class="agent-goal">${esc(job.config.goal)}</p>`:''}</div>
+      <div class="agent-result-actions"><button class="button workflow-tool" type="button" data-agent-copy>${icon('refresh')}沿用材料再分析</button>${resultDownloads(job)}</div>
+    </header>
+    ${job.source_warning?`<p class="warning">${esc(job.source_warning)}</p>`:''}${job.error?`<p class="warning">${esc(job.error)}</p>`:''}
+    ${jobProgress(job)}
+    ${review(job)}
+    ${jobAudit(job,hasText)}`;
+    detail.querySelectorAll('[data-agent-disclosure]').forEach(disclosure=>{disclosure.open=state.openDetails.has(disclosure.dataset.agentDisclosure);});
+    refreshReading(job);
     syncControls();
     syncScreen();
-    if(focusKey)$('agentDetail').querySelector(`[data-agent-disclosure="${focusKey}"] > summary`)?.focus({preventScroll:true});
+    if(activeElement?.id)$(activeElement.id)?.focus({preventScroll:true});
+    else if(activeElement?.matches('h2'))detail.querySelector('h2')?.focus({preventScroll:true});
+    else if(activeElement?.matches('summary')){
+      const key=activeElement.parentElement?.dataset.agentDisclosure;
+      if(key)detail.querySelector(`[data-agent-disclosure="${key}"] > summary`)?.focus({preventScroll:true});
+    }
   }
   async function submit(input) {
     if(state.busy)return;
@@ -163,32 +306,103 @@
       const config={paths,goal:$('agentGoal').value,model:state.model,max_calls:Number($('agentMaxCalls').value),allow_cloud_ocr:input.ocr,draft:input.draft,project_id:state.project};
       const job=await send(base(),{...config,request_key:pending(config)});
       if(id!==state.caseId)return;
-      clearPending();state.job=job;state.selectedId=job.id;state.screen='result';state.limit=6;state.view='focus';state.offset=0;remember(job.id);$('inputStage').open=false;render();$('agentPanel').scrollIntoView({block:'start'});notice(['queued','running'].includes(job.status)?'分析已开始，进度和结果会自动更新。':job.status==='succeeded'?'':job.message);
+      clearPending();state.job=job;state.selectedId=job.id;state.screen='result';state.composerHasSubmitted=true;resetReview();state.offset=0;remember(job.id);render();showResult();notice('');
     } catch(error) { if(id===state.caseId)notice(error.message); }
     finally { state.busy=false;syncControls();await refresh(); }
   }
   $('agentModels').onclick=event=>{const button=event.target.closest('[data-agent-model]');if(button){state.model=button.dataset.agentModel;menus();$('agentModelMenu').open=false;$('agentModelMenu').querySelector('summary').focus();}};
   $('agentProjects').onclick=event=>{const button=event.target.closest('[data-agent-project]');if(button){state.project=Number(button.dataset.agentProject)||null;menus();$('agentProjectMenu').open=false;$('agentProjectMenu').querySelector('summary').focus();}};
   document.querySelectorAll('.agent-menu').forEach(menu=>menu.addEventListener('keydown',event=>{const buttons=[...menu.querySelectorAll('button')];if(event.key==='Escape'){menu.open=false;menu.querySelector('summary').focus();}else if(['ArrowDown','ArrowUp'].includes(event.key)&&buttons.length){event.preventDefault();const i=buttons.indexOf(document.activeElement);buttons[(i+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length].focus();}}));
-  $('agentHistory').onclick=async event=>{if(state.busy)return;const page=event.target.closest('[data-agent-page]');if(page){state.offset=Math.max(0,state.offset+(page.dataset.agentPage==='next'?60:-60));await refresh();return;}const button=event.target.closest('[data-agent-task]');if(!button)return;state.selectedId=button.dataset.agentTask;state.selectionPending=true;state.screen='result';state.limit=6;state.view='focus';syncControls();syncScreen();if(await refresh()){$('agentRecords').open=false;$('agentPanel').scrollIntoView({block:'start'});}};
-  $('agentNew').onclick=()=>{if(state.selectionPending){state.sequence++;state.selectionPending=false;state.selectedId=state.job?.id||null;syncControls();}state.screen='compose';syncScreen();$('inputStage').scrollIntoView({block:'start'});$('agentGoal').focus({preventScroll:true});notice('选择要分析的材料，已有选择可移出或补充。');};
-  $('agentBack').onclick=()=>{state.screen='result';syncScreen();$('agentPanel').scrollIntoView({block:'start'});};
+  function showResult() {
+    $('agentPanel').scrollIntoView({block:'start'});
+    $('agentDetail').querySelector('h2')?.focus({preventScroll:true});
+  }
+  function showComposer() {
+    state.screen='compose';syncScreen();$('agentRecords').open=false;
+    $('inputStage').scrollIntoView({block:'start'});$('chooseSources').focus({preventScroll:true});
+  }
+  $('agentHistory').onclick=async event=>{
+    if(state.busy)return;
+    const page=event.target.closest('[data-agent-page]');
+    if(page){state.offset=Math.max(0,state.offset+(page.dataset.agentPage==='next'?60:-60));await refresh();$('agentHistory').querySelector('button')?.focus();return;}
+    const button=event.target.closest('[data-agent-task]');if(!button)return;
+    state.selectedId=button.dataset.agentTask;state.selectionPending=true;state.screen='result';syncControls();syncScreen();
+    if(await refresh()){$('agentRecords').open=false;showResult();}
+  };
+  $('agentNew').onclick=()=>{
+    if(state.selectionPending){state.sequence++;state.selectionPending=false;state.selectedId=state.job?.id||null;syncControls();}
+    if(state.composerHasSubmitted){
+      state.composerHasSubmitted=false;state.project=null;state.model=state.defaultModel||state.model;
+      $('agentGoal').value='';$('agentMaxCalls').value=40;$('ocrConsent').checked=false;clearPending();menus();
+      document.dispatchEvent(new CustomEvent('stella-agent-copy',{detail:{caseId:state.caseId,paths:[],draft:''}}));
+      $('draftOptions').open=false;
+    }
+    notice('');showComposer();
+  };
+  $('agentBack').onclick=()=>{notice('');state.screen='result';syncScreen();showResult();};
+  $('agentGoalPresets').onclick=event=>{
+    const option=event.target.closest('[data-agent-goal]');if(!option)return;
+    const goal=$('agentGoal'),value=option.dataset.agentGoal,current=goal.value.trim();
+    const wasPreset=[...$('agentGoalPresets').querySelectorAll('[data-agent-goal]')].some(item=>item.dataset.agentGoal===current);
+    if(!current||wasPreset)goal.value=value;
+    else if(!current.includes(value)&&current.length+value.length+1<=goal.maxLength)goal.value=`${current}\n${value}`;
+    goal.focus();goal.setSelectionRange(goal.value.length,goal.value.length);
+  };
+  $('agentDetail').oninput=event=>{
+    if(event.target.id!=='agentReviewSearch')return;
+    state.viewChosen=true;state.query=event.target.value;state.entry=0;state.reference=0;state.limit=listPageSize;refreshReading();
+  };
   $('agentDetail').onclick=async event=>{
-    if(state.busy||state.selectionPending||!state.job)return;
-    const view=event.target.closest('[data-agent-view]');if(view){state.view=view.dataset.agentView;state.limit=6;render();$('agentDetail').querySelector(`[data-agent-view="${state.view}"]`).focus({preventScroll:true});return;}
-    if(event.target.closest('[data-agent-more]')){state.limit+=6;render();return;}
-    if(event.target.closest('[data-agent-copy]')){const job=state.job;state.project=job.project_id;state.model=job.config.model;$('agentGoal').value=job.config.goal;$('agentMaxCalls').value=job.config.max_calls;clearPending();menus();state.screen='compose';syncScreen();document.dispatchEvent(new CustomEvent('stella-agent-copy',{detail:{caseId:state.caseId,paths:job.sources.map(row=>row.path),draft:job.config.draft}}));notice('已带入原设置；请核对当前材料和上限，再交办新任务。');return;}
+    const source=event.target.closest('[data-agent-open-source]');
+    if(state.busy||state.selectionPending||!state.job){if(source)event.preventDefault();return;}
+    if(source&&window.StellaAgentSource&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey){
+      const ref=references(entries(groups(state.job))[state.entry])[state.reference];
+      event.preventDefault();window.StellaAgentSource(ref,source,state.job.child_id);return;
+    }
+    const option=event.target.closest('[data-agent-view], [data-agent-filter]');
+    if(option){
+      state.viewChosen=true;
+      if(option.hasAttribute('data-agent-view')){state.view=option.dataset.agentView;state.filter='';state.query='';$('agentReviewSearch').value='';}
+      else state.filter=option.dataset.agentFilter;
+      $('agentDetail').querySelectorAll('[data-agent-view], [data-agent-filter]').forEach(button=>button.setAttribute('aria-pressed',String(button.hasAttribute('data-agent-view')?button.dataset.agentView===state.view:button.dataset.agentFilter===state.filter)));
+      $('agentDetail').querySelector('.agent-filters').hidden=state.view!=='focus';
+      state.entry=0;state.reference=0;state.limit=listPageSize;refreshReading();return;
+    }
+    const choice=event.target.closest('[data-agent-entry], [data-agent-step], [data-agent-reference]');
+    if(choice){
+      state.viewChosen=true;
+      if(choice.hasAttribute('data-agent-reference'))state.reference=Number(choice.dataset.agentReference);
+      else {state.entry=choice.hasAttribute('data-agent-entry')?Number(choice.dataset.agentEntry):state.entry+Number(choice.dataset.agentStep);state.reference=0;}
+      refreshReading();
+      const selector=choice.hasAttribute('data-agent-reference')?`[data-agent-reference="${state.reference}"]`:choice.hasAttribute('data-agent-step')?`[data-agent-step="${choice.dataset.agentStep}"]:not(:disabled)`:`[data-agent-entry="${state.entry}"]`;
+      ($('agentReviewResults').querySelector(selector)||$('agentReviewResults').querySelector('[aria-current]'))?.focus({preventScroll:true});return;
+    }
+    if(event.target.closest('[data-agent-clear-search]')){
+      const search=$('agentReviewSearch');search.value='';search.dispatchEvent(new Event('input',{bubbles:true}));search.focus();return;
+    }
+    if(event.target.closest('[data-agent-more]')){
+      const previous=state.limit;state.limit+=listPageSize;refreshReading();
+      $('agentReviewResults').querySelector(`[data-agent-entry="${previous}"]`)?.focus();return;
+    }
+    if(event.target.closest('[data-agent-copy]')){
+      const job=state.job;state.project=job.project_id;if(!state.models.length||state.models.some(item=>item.value===job.config.model))state.model=job.config.model;
+      $('agentGoal').value=job.config.goal;$('agentMaxCalls').value=job.config.max_calls;$('ocrConsent').checked=false;
+      state.composerHasSubmitted=false;clearPending();menus();
+      document.dispatchEvent(new CustomEvent('stella-agent-copy',{detail:{caseId:state.caseId,paths:job.sources.map(row=>row.path),draft:job.config.draft}}));
+      $('draftOptions').open=Boolean(job.config.draft);notice('');showComposer();return;
+    }
     const button=event.target.closest('[data-agent-action]');if(!button||state.busy||!state.job)return;
     const id=state.caseId,selected=state.job;state.busy=true;state.sequence++;render();
-    try { const job=await send(`${base()}/${selected.id}/${button.dataset.agentAction}`,{generation:selected.generation});if(id===state.caseId&&state.job?.id===selected.id){state.job=job;notice(job.status==='succeeded'?'':job.message);} }
+    try { const job=await send(`${base()}/${selected.id}/${button.dataset.agentAction}`,{generation:selected.generation});if(id===state.caseId&&state.job?.id===selected.id){state.job=job;notice('');} }
     catch(error){if(id===state.caseId)notice(error.message);}
     finally{state.busy=false;syncControls();if(id===state.caseId)render();await refresh();}
   };
-  window.StellaAgentTasks={submit,refresh,
+  window.StellaAgentTasks={submit,refresh,currentModel:()=>state.model,
     setCase(id){
       if(id===state.caseId)return;
-      if(state.caseId)drafts.set(state.caseId,{goal:$('agentGoal').value,project:state.project,calls:$('agentMaxCalls').value});
-      const saved=drafts.get(id)||{};state.sequence++;clearTimeout(state.timer);state.caseId=id;state.job=null;state.selectedId=null;state.selectionPending=false;state.delivered=null;state.renderedJob=null;state.openDetails.clear();state.screen='auto';state.projects=[];state.project=saved.project||null;state.limit=6;state.view='focus';state.offset=0;
+      if(state.caseId)drafts.set(state.caseId,{goal:$('agentGoal').value,project:state.project,calls:$('agentMaxCalls').value,submitted:state.composerHasSubmitted});
+      const saved=drafts.get(id)||{};state.sequence++;clearTimeout(state.timer);state.caseId=id;state.job=null;state.selectedId=null;state.selectionPending=false;state.checkingHistory=Boolean(id);state.renderedJob=null;state.openDetails.clear();state.screen='auto';state.projects=[];state.project=saved.project||null;state.composerHasSubmitted=Boolean(saved.submitted);state.offset=0;resetReview();
+      $('agentHistory').textContent='';$('agentHistoryCount').textContent='';$('agentRecords').open=false;state.historyHtml='';
       $('agentGoal').value=saved.goal||'';$('agentMaxCalls').value=saved.calls||40;notice('');menus();render();refresh();
     },
     setActive(active){state.sequence++;state.active=active;$('agentOptions').hidden=!active;$('agentPanel').hidden=!active;$('agentToolbar').hidden=!active;clearTimeout(state.timer);if(active){syncScreen();refresh();}else{$('agentToolbar').appendChild($('agentMessage'));$('inputStage').hidden=false;document.body.classList.remove('material-composing');}}

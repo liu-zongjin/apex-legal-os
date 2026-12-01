@@ -23,8 +23,8 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png?v=stella-20261007" />
   <link rel="icon" type="image/png" sizes="192x192" href="/app-icon-192.png?v=stella-20261007" />
   <link rel="manifest" href="/manifest.webmanifest?v=stella-20261007" />
-  <link rel="stylesheet" href="/static/style.min.css?v=2026120105" />
-  <link rel="stylesheet" href="/static/work-sidebar.css?v=20261128rail" />
+  <link rel="stylesheet" href="/static/style.min.css?v=2026120209" />
+  <link rel="stylesheet" href="/static/work-sidebar.css?v=2026120201" />
   <link rel="stylesheet" href="/static/home-workbench.css?v=2026112101" />
   <link rel="stylesheet" href="/static/article-tables.css?v=2026102801" />
   <link rel="stylesheet" href="/static/user-memory.css?v=4" />
@@ -347,7 +347,7 @@
       </div>
     </div>
 
-    <nav class="sidebar-nav" id="sidebar-nav">
+    <nav class="sidebar-nav knowledge-directory" id="sidebar-nav">
       <div class="nav-section" id="nav-sec-view" data-section="view">
         <div class="nav-section-header" onclick="toggleSection('view')">
           <span class="nav-section-title">知识库</span>
@@ -375,10 +375,23 @@
         </div>
       </div>
 
-      <div class="directory-tools"><label><span class="sr-only">搜索目录</span><input id="directory-search" type="search" placeholder="搜索目录" autocomplete="off"></label><button type="button" onclick="openKnowledgeDirectoryManager()" aria-label="管理目录" title="管理目录">管理</button></div>
+      <div class="directory-tools">
+        <div class="directory-toolbar">
+          <span class="directory-title">目录</span>
+          <button type="button" onclick="openKnowledgeDirectoryManager()" aria-label="管理目录" title="管理目录">管理</button>
+        </div>
+        <label class="directory-search-field">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><path d="m10 10 3.25 3.25"/></svg>
+          <span class="sr-only">搜索目录</span>
+          <input id="directory-search" type="search" placeholder="搜索目录" autocomplete="off" />
+        </label>
+      </div>
       <div class="nav-section directory-section" id="nav-sec-domain" data-section="domain">
-        <button type="button" class="directory-section-heading" aria-expanded="false" onclick="toggleDirectoryPath('domain')"><span>专业领域</span><span class="directory-chevron" aria-hidden="true">›</span></button>
-        <div class="nav-section-content collapsed" id="section-domain">
+        <button type="button" class="directory-section-heading" aria-expanded="false" aria-controls="section-domain" onclick="toggleDirectoryPath('domain')">
+          <svg class="directory-section-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="12" height="8.75" rx="1.5"/><path d="M5.5 5V3.6a1.35 1.35 0 0 1 1.35-1.35h2.3A1.35 1.35 0 0 1 10.5 3.6V5M2 8.5h12M7 8.5v1.25h2V8.5"/></svg>
+          <span>专业领域</span><span class="directory-chevron" aria-hidden="true"></span>
+        </button>
+        <div class="nav-section-content collapsed" id="section-domain" hidden>
           <div id="domain-list" class="domain-list">
         <div class="domain-skeleton"></div>
         <div class="domain-skeleton"></div>
@@ -388,8 +401,11 @@
       </div>
 
       <div class="nav-section directory-section" id="nav-sec-author" data-section="author">
-        <button type="button" class="directory-section-heading" aria-expanded="false" onclick="toggleDirectoryPath('author')"><span>作者</span><span class="directory-chevron" aria-hidden="true">›</span></button>
-        <div class="nav-section-content collapsed" id="section-author">
+        <button type="button" class="directory-section-heading" aria-expanded="false" aria-controls="section-author" onclick="toggleDirectoryPath('author')">
+          <svg class="directory-section-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="5.25" r="2.5"/><path d="M3 13.25a5 3.5 0 0 1 10 0"/></svg>
+          <span>作者</span><span class="directory-chevron" aria-hidden="true"></span>
+        </button>
+        <div class="nav-section-content collapsed" id="section-author" hidden>
           <div id="author-list" class="domain-list">
         <div class="domain-skeleton"></div>
         <div class="domain-skeleton"></div>
@@ -400,8 +416,11 @@
 
       <!-- 自定义库（包含所有自定义标签组） -->
       <div class="nav-section directory-section" id="nav-sec-customLib" data-section="customLib">
-        <button type="button" class="directory-section-heading" aria-expanded="false" onclick="toggleDirectoryPath('customLib')"><span>自定义库</span><span class="directory-chevron" aria-hidden="true">›</span></button>
-        <div class="nav-section-content collapsed" id="section-customLib">
+        <button type="button" class="directory-section-heading" aria-expanded="false" aria-controls="section-customLib" onclick="toggleDirectoryPath('customLib')">
+          <svg class="directory-section-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3L8 5h4.5A1.5 1.5 0 0 1 14 6.5v5.25a1.5 1.5 0 0 1-1.5 1.5h-9a1.5 1.5 0 0 1-1.5-1.5Z"/></svg>
+          <span>自定义库</span><span class="directory-chevron" aria-hidden="true"></span>
+        </button>
+        <div class="nav-section-content collapsed" id="section-customLib" hidden>
           <!-- 标签组列表，每个组是可展开的子 section -->
           <div id="tag-groups-container"></div>
         </div>
@@ -571,6 +590,11 @@
             </svg>
           </button>
 
+          <button type="button" class="btn-icon" id="topbar-explore-btn" onclick="openKnowledgeExpandTab()" aria-label="探索" title="探索 · 查最新规则、案例和企业动态">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.2"/><path d="m10.6 5.4-1.4 3.8-3.8 1.4 1.4-3.8 3.8-1.4Z" stroke-linejoin="round"/>
+            </svg>
+          </button>
           <button type="button" class="btn-primary tactile-add topbar-tactile-add" onclick="openSubmitModal()">
             <span class="tactile-add-outer"><span class="tactile-add-inner"><span class="tactile-add-label"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2.5v9m-4.5-4.5h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>添加知识</span></span></span>
           </button>
@@ -1855,143 +1879,58 @@
       </div>
     </aside>
 
-    <!-- 上下文模式提示条（文章/标签） -->
-    <div class="ask-article-context-bar" id="ask-article-context-bar" style="display:none;">
-      <svg width="13" height="13" viewBox="0 0 13 13" fill="none"><path d="M6.5 1.5L7.5 4.8H11L8.25 6.75L9.25 10L6.5 8.05L3.75 10L4.75 6.75L2 4.8H5.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
-      <span id="ask-article-context-prefix">仅基于</span><strong id="ask-article-context-title"></strong><span id="ask-article-context-suffix">回答</span>
-      <button class="ask-article-context-exit" onclick="exitArticleAskMode()" title="退出当前范围，切换为全库问答"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg> 退出</button>
+    <div class="ask-panel-hint" id="ask-panel-hint">
+      <div class="ask-scope-summary">
+        <span class="ask-scope-label">回答范围</span>
+        <span id="ask-source-mode-text" aria-live="polite">仅基于本地知识库回答，不调用任何 MCP</span>
+      </div>
+      <div class="ask-article-context-bar" id="ask-article-context-bar" style="display:none;">
+        <span class="ask-scope-context-copy"><span id="ask-article-context-prefix">仅基于</span><strong id="ask-article-context-title"></strong><span id="ask-article-context-suffix">回答</span></span>
+        <button class="ask-article-context-exit" type="button" onclick="exitArticleAskMode()" title="退出当前范围，切换为全库问答">退出范围</button>
+      </div>
+      <button class="ask-workspace-control" id="ask-options-btn" type="button" onclick="toggleAskWorkspaceMenu('options')" aria-expanded="false" aria-controls="ask-options-menu">对话设置 <span aria-hidden="true">⌄</span></button>
     </div>
 
-    <div class="ask-panel-hint" id="ask-panel-hint">
-      <span id="ask-source-mode-text">仅基于本地知识库回答，不调用任何 MCP</span>
-      <span class="ask-hint-model">当前：<span id="ask-model-label">DeepSeek V4.1 Flash</span></span>
-      <div class="ask-mcp-source-picker" id="ask-mcp-source-picker">
-        <button class="ask-mcp-source-btn" id="ask-mcp-source-btn" type="button"
-                onclick="toggleAskMcpMenu(event)" aria-haspopup="menu" aria-expanded="false">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.35"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
-          <span id="ask-mcp-source-btn-label">MCP 来源</span>
-          <svg class="ask-mcp-chevron" width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <section class="ask-workspace-menu" id="ask-options-menu" aria-label="对话设置" hidden>
+      <h3>对话设置</h3>
+      <section class="ask-options-group" aria-labelledby="ask-options-memory-title">
+        <h4 id="ask-options-memory-title">记忆</h4>
+        <label class="user-memory-request-toggle ask-options-row">
+          <span class="ask-options-copy">
+            <strong id="ask-options-memory-temporary-label">暂停跨对话记忆</strong>
+            <small id="ask-options-memory-temporary-description">勾选期间暂停长期记忆和跨对话召回，仍使用当前对话上下文</small>
+          </span>
+          <input type="checkbox" id="memory-temporary" aria-labelledby="ask-options-memory-temporary-label" aria-describedby="ask-options-memory-temporary-description">
+        </label>
+        <button class="ask-capability-map-btn ask-options-row" id="user-memory-btn" type="button"
+                onclick="closeAskWorkspaceMenu('options'); openUserMemory(document.getElementById('ask-options-btn'))"
+                aria-labelledby="ask-options-memory-manage-label" aria-describedby="ask-options-memory-manage-description">
+          <span class="ask-options-copy">
+            <strong id="ask-options-memory-manage-label">长期记忆</strong>
+            <small id="ask-options-memory-manage-description">管理个人偏好、案件背景和待确认内容</small>
+          </span>
         </button>
-        <div class="ask-mcp-source-menu" id="ask-mcp-source-menu" role="menu" hidden>
-          <div class="ask-mcp-menu-header">
-            <div class="ask-mcp-menu-heading">
-              <strong>MCP 扩展来源</strong>
-              <small>可多选；不勾选任何 MCP 时只使用下方所选数据源</small>
-            </div>
-            <button class="ask-mcp-select-all" id="ask-mcp-select-all" type="button"
-                    aria-pressed="false" onclick="toggleAllAskMcpSources(event)">
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.25" y="2.25" width="11.5" height="11.5" rx="3" stroke="currentColor" stroke-width="1.5"/><path d="M5 8l2 2 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>全选 MCP</span>
-            </button>
-          </div>
-          <div class="ask-mcp-menu-columns">
-            <div class="ask-mcp-menu-column">
-              <div class="ask-mcp-menu-col-title">法律法规</div>
-              <button type="button" role="menuitemcheckbox" data-mcp-source="national_law" aria-checked="false">
-                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><strong>国家法规库 MCP</strong><small>仅依据国家法律法规数据库回答</small></span>
-              </button>
-              <button type="button" role="menuitemcheckbox" data-mcp-source="yuandian_law" aria-checked="false">
-                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><strong>元典·法律法规 MCP <em class="ask-mcp-menu-balance" data-yuandian-balance hidden title="元典开放平台账户剩余可用积分"></em></strong><small>检索元典现行法律法规原文</small></span>
-              </button>
-              <button type="button" role="menuitemcheckbox" data-mcp-source="pkulaw_law" aria-checked="false">
-                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><strong>北大法宝·法律法规 MCP</strong><small>检索北大法宝现行法规与法条原文</small></span>
-              </button>
-              <button type="button" role="menuitemcheckbox" data-mcp-source="qcc_law" aria-checked="false">
-                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><strong>企查查·法律法规 MCP</strong><small>检索企查查法规法条与效力状态</small></span>
-              </button>
-            </div>
-            <div class="ask-mcp-menu-column">
-              <div class="ask-mcp-menu-col-title">司法案例</div>
-              <button type="button" role="menuitemcheckbox" data-mcp-source="aluris" aria-checked="false">
-                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><strong>法随·案例库 MCP</strong><small>仅依据权威案例库回答</small></span>
-              </button>
-              <button type="button" role="menuitemcheckbox" data-mcp-source="yuandian_case" aria-checked="false">
-                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><strong>元典·案例库 MCP <em class="ask-mcp-menu-balance" data-yuandian-balance hidden title="元典开放平台账户剩余可用积分"></em></strong><small>检索元典裁判案例与权威案例</small></span>
-              </button>
-              <button type="button" role="menuitemcheckbox" data-mcp-source="pkulaw_case" aria-checked="false">
-                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><strong>北大法宝·案例库 MCP</strong><small>检索北大法宝司法案例与裁判要点</small></span>
-              </button>
-              <button type="button" role="menuitemcheckbox" data-mcp-source="qcc_case" aria-checked="false">
-                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><strong>企查查·司法案例 MCP</strong><small>检索企查查普通与权威裁判文书</small></span>
-              </button>
-            </div>
-            <div class="ask-mcp-menu-column">
-              <div class="ask-mcp-menu-col-title">企业信息</div>
-              <button type="button" role="menuitemcheckbox" data-mcp-source="qcc_company" aria-checked="false">
-                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><strong>企查查·企业信息 MCP</strong><small>核验工商登记、股权与实控人</small></span>
-              </button>
-              <button type="button" role="menuitemcheckbox" data-mcp-source="qcc_risk" aria-checked="false">
-                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><strong>企查查·司法风险 MCP</strong><small>扫描涉诉、失信与信用风险</small></span>
-              </button>
-              <button type="button" role="menuitemcheckbox" data-mcp-source="finchina" aria-checked="false">
-                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><strong>万得财汇 MCP</strong><small>核验企业画像并扫描多维风险</small></span>
-              </button>
-            </div>
-            <div class="ask-mcp-menu-column">
-              <div class="ask-mcp-menu-col-title">个人资料</div>
-              <button type="button" role="menuitemcheckbox" data-mcp-source="quark_drive" aria-checked="false">
-                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><strong>夸克网盘 MCP</strong><small id="ask-quark-scope-summary">正在读取检索范围…</small></span>
-              </button>
-              <div class="ask-quark-scope-panel" id="ask-quark-scope-panel">
-                <button class="ask-quark-scope-toggle" type="button" onclick="openAskQuarkScopeModal(event)">
-                  <span>设置文件夹范围</span><svg class="ask-quark-scope-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6.5 4 4 4-4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                </button>
-              </div>
-              <button type="button" role="menuitemcheckbox" data-mcp-source="qq_mail" aria-checked="false">
-                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><strong>QQ邮箱 MCP</strong><small>查收邮件、收集发票附件</small></span>
-              </button>
-              <button type="button" role="menuitemcheckbox" data-mcp-source="qq_exmail" aria-checked="false">
-                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><strong>腾讯企业邮箱 MCP</strong><small>查收企业邮件、收集发票附件</small></span>
-              </button>
-              <button type="button" role="menuitemcheckbox" data-mcp-source="netease_exmail" aria-checked="false">
-                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><strong>网易企业邮箱 MCP</strong><small>查收网易企业邮件、收集发票附件</small></span>
-              </button>
-            </div>
-          </div>
-          <div class="ask-mcp-menu-footer">
-            <div class="ask-mcp-menu-default">
-              <span class="ask-mcp-menu-default-label">
-                <strong>案例检索默认来源</strong>
-                <small>保存到本机，下次提问自动沿用</small>
-              </span>
-              <div class="ask-mcp-seg" role="radiogroup" aria-label="案例检索默认来源">
-                <button type="button" role="radio" data-case-default="mcp" aria-checked="true" onclick="setCaseSearchSourceDefault('mcp')">法随 MCP</button>
-                <button type="button" role="radio" data-case-default="public_web" aria-checked="false" onclick="setCaseSearchSourceDefault('public_web')">公开互联网</button>
-                <button type="button" role="radio" data-case-default="both" aria-checked="false" onclick="setCaseSearchSourceDefault('both')">两者都用</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-      <label class="user-memory-request-toggle"><input type="checkbox" id="memory-temporary">本次不记忆</label>
-      <button class="ask-capability-map-btn" id="user-memory-btn" type="button" onclick="openUserMemory(this)" title="管理个人偏好、案件记忆和待确认内容">长期记忆</button>
-      <button class="ask-capability-map-btn" type="button" onclick="openAiContext()">上下文</button>
-      <button class="ask-capability-map-btn" id="ask-capability-map-btn" type="button"
-              onclick="openAskCapabilityMap()" title="查看 AI 增强的全部调用与检索策略">
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <circle cx="4" cy="4" r="1.5" stroke="currentColor" stroke-width="1.25"/>
-          <circle cx="12" cy="4" r="1.5" stroke="currentColor" stroke-width="1.25"/>
-          <circle cx="8" cy="12" r="1.5" stroke="currentColor" stroke-width="1.25"/>
-          <path d="M5.4 4.65 7.2 10.6M10.6 4.65 8.8 10.6M5.5 4h5" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>
-        </svg>
-        <span>策略总览</span>
-      </button>
-    </div>
+      </section>
+      <section class="ask-options-group" aria-labelledby="ask-options-reference-title">
+        <h4 id="ask-options-reference-title">回答依据</h4>
+        <button class="ask-capability-map-btn ask-options-row" id="ask-context-btn" type="button"
+                onclick="closeAskWorkspaceMenu('options', true); openAiContext()"
+                aria-labelledby="ask-options-context-label" aria-describedby="ask-options-context-description">
+          <span class="ask-options-copy">
+            <strong id="ask-options-context-label">上下文</strong>
+            <small id="ask-options-context-description">查看对话摘要和引用的历史消息</small>
+          </span>
+        </button>
+        <button class="ask-capability-map-btn ask-options-row" id="ask-capability-map-btn" type="button"
+                onclick="closeAskWorkspaceMenu('options'); openAskCapabilityMap()"
+                aria-labelledby="ask-options-strategy-label" aria-describedby="ask-options-strategy-description">
+          <span class="ask-options-copy">
+            <strong id="ask-options-strategy-label">策略总览</strong>
+            <small id="ask-options-strategy-description">查看检索、工具调用和答案生成规则</small>
+          </span>
+        </button>
+      </section>
+    </section>
 
     <div class="ask-capability-overlay" id="ask-capability-overlay" hidden onclick="closeAskCapabilityMap()">
       <section class="ask-capability-modal" role="dialog" aria-modal="true" aria-labelledby="ask-capability-title" onclick="event.stopPropagation()">
@@ -2125,6 +2064,7 @@
       <input id="ask-local-file-input" type="file" multiple
              accept=".txt,.md,.pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
              onchange="handleAskLocalFiles(this.files)" hidden>
+      <div class="ask-composer-card">
       <textarea
         id="ask-input"
         class="ask-input"
@@ -2136,7 +2076,10 @@
         oninput="autoResizeAskInput(this); saveAskDraft(this)"
       ></textarea>
       <div class="ask-selected-files" id="ask-selected-files" hidden></div>
-      <div class="ask-file-actions">
+      <div class="ask-composer-toolbar">
+        <div class="ask-file-actions">
+        <button class="ask-file-action ask-workspace-control" id="ask-sources-btn" type="button" onclick="toggleAskWorkspaceMenu('sources')" aria-expanded="false" aria-controls="ask-sources-menu">检索来源 <span aria-hidden="true">⌄</span></button>
+        <button class="ask-file-action ask-workspace-control" id="ask-files-btn" type="button" onclick="toggleAskWorkspaceMenu('files')" aria-expanded="false" aria-controls="ask-files-menu">添加文件 <span aria-hidden="true">⌄</span></button>
         <div class="ask-preset-picker" id="ask-preset-picker">
           <button type="button" class="ask-file-action" id="ask-preset-btn" onclick="toggleAskPresetMenu(event)" aria-haspopup="menu" aria-expanded="false" title="保存并调用常用设置">固定搭配 <span aria-hidden="true">⌄</span></button>
         </div>
@@ -2149,57 +2092,8 @@
             <svg class="ask-skill-chevron" width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
         </div>
-        <span class="ask-combine-sources" id="ask-combine-sources" role="group" aria-label="本次数据源">
-          <button type="button" class="ask-file-action ask-source-toggle" data-combine-source="knowledge"
-                  onclick="toggleAskCombinedSource('knowledge')" aria-pressed="true"
-                  title="本次是否使用本地知识库文章；可与文件、法答网同时使用">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 2.5h7.5L13 5v8.5H3z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.6 7h4.8M5.6 9.4h4.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
-            <span>知识库</span>
-          </button>
-          <button type="button" class="ask-file-action ask-source-toggle" data-combine-source="fada"
-                  onclick="toggleAskCombinedSource('fada')" aria-pressed="false"
-                  title="本次是否使用法答网精选答问；可与知识库、文件同时使用">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 3.5h11v7.2H8l-3.2 2.4v-2.4H2.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.4 6.2h5.2M5.4 8.2h3.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
-            <span>法答网</span>
-          </button>
-          <button type="button" class="ask-file-action ask-source-toggle" data-combine-source="publicweb"
-                  onclick="toggleAskPublicWebSource()" aria-pressed="false"
-                  title="按争点检索网络公开裁判文书案例数据库；可与知识库同时使用，不与文件和法答网叠加">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.6" stroke="currentColor" stroke-width="1.3"/><path d="M2.4 8h11.2M8 2.4c1.7 1.7 2.4 3.6 2.4 5.6S9.7 11.9 8 13.6C6.3 11.9 5.6 10 5.6 8S6.3 4.1 8 2.4Z" stroke="currentColor" stroke-width="1.2"/></svg>
-            <span>公开案例</span>
-          </button>
-          <button type="button" class="ask-file-action ask-source-toggle ask-web-search-btn" id="ask-web-search-btn" data-combine-source="web"
-                  onclick="toggleAskSearchMenu(event)" aria-pressed="false" aria-haspopup="menu" aria-expanded="false"
-                  title="选择联网搜索引擎；搜索词将发送给所选服务商">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.3"/><path d="m10.5 10.5 3.2 3.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
-            <span id="ask-web-search-label">联网搜索</span><span class="ask-web-search-quota" id="ask-web-search-quota" hidden></span><span aria-hidden="true">⌄</span>
-          </button>
-          <button type="button" class="ask-file-action ask-source-toggle" data-combine-source="automcp"
-                  onclick="toggleAskAutoMcpSource()" aria-pressed="false"
-                  title="允许 AI 按问题自行挑选相关 MCP；本地只保留知识库，可与手动勾选 MCP 互斥">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.2 9.1 5.3 12.2 6.4 9.1 7.5 8 10.6 6.9 7.5 3.8 6.4 6.9 5.3Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M12.2 10.4l.5 1.3 1.3.5-1.3.5-.5 1.3-.5-1.3-1.3-.5 1.3-.5Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>
-            <span>自动 MCP</span>
-          </button>
-        </span>
-        <button type="button" class="ask-file-action" id="ask-local-files-btn" onclick="chooseAskLocalFiles()" title="选择电脑中的文件">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2.5 4.5h4l1.2 1.4h5.8v6.6h-11z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
-          <span>本地文件</span>
-        </button>
-        <button type="button" class="ask-file-action" id="ask-case-files-btn" onclick="openAskCaseFilePicker()" title="从已绑定的案件文件夹选择">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2.5 4.5h4l1.2 1.4h5.8v6.6h-11zM5 2.8h5.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <span>案件文件</span>
-        </button>
       </div>
         <div class="ask-reasoning-picker" id="ask-reasoning-picker" hidden>
-          <div class="ask-brain-inline" id="ask-brain-inline" title="拖动或点击滑杆调整思考深度">
-            <div class="ask-brain-content">
-              <div class="ask-brain-control" id="ask-brain-inline-control" role="slider" tabindex="0" aria-label="直接调节思考深度" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="3" aria-valuenow="0" aria-valuetext="快速：关闭思考，适合简单问题">
-                <div class="ask-brain-track" aria-hidden="true"><div class="ask-brain-fill"></div><canvas class="ask-brain-pixels"></canvas><i class="ask-brain-tick" style="left:0%"></i><i class="ask-brain-tick" style="left:33.333%"></i><i class="ask-brain-tick" style="left:66.667%"></i><i class="ask-brain-tick" style="left:100%"></i></div>
-                <div class="ask-brain-thumb" aria-hidden="true"><svg class="ask-brain-svg" viewBox="0 0 64 64" aria-hidden="true"><path class="ask-brain-shape" d="M32 12C25 7 17 11 15 18C8 20 7 28 11 33C7 40 12 48 19 48C22 54 28 54 32 50C36 54 42 54 45 48C52 48 57 40 53 33C57 28 56 20 49 18C47 11 39 7 32 12Z"/><path class="ge-fold" d="M32 15C30 23 30 40 32 49"/><g class="ge-fold-layer" data-tier="1"><path class="ge-fold ge-fold--detail" pathLength="1" d="M20 26Q23 24 25 27"/></g><g class="ge-fold-layer" data-tier="2"><path class="ge-fold ge-fold--detail" pathLength="1" d="M39 27Q41 24 44 26"/></g><g class="ge-fold-layer" data-tier="3"><path class="ge-fold ge-fold--detail" pathLength="1" d="M19 37Q22 40 25 37"/></g><g class="ge-fold-layer" data-tier="4"><path class="ge-fold ge-fold--detail" pathLength="1" d="M39 37Q42 40 45 37"/></g><g class="ge-fold-layer" data-tier="5"><path class="ge-fold ge-fold--detail" pathLength="1" d="M27 19Q29 18 30 20"/></g></svg></div>
-              </div>
-              <canvas class="ask-brain-particles" aria-hidden="true"></canvas>
-            </div>
-          </div>
           <button class="ask-model-picker-btn" id="ask-reasoning-btn" type="button" onclick="toggleAskReasoningMenu(event)" aria-haspopup="dialog" aria-expanded="false" title="调节 DeepSeek 的思考深度">思考：<span id="ask-reasoning-label">快速</span><span aria-hidden="true">⌄</span></button>
           <div class="ask-reasoning-menu" id="ask-reasoning-menu" role="dialog" aria-label="思考深度" hidden>
             <div class="ask-brain-content" id="ask-brain-content">
@@ -2221,7 +2115,184 @@
           <path d="M2 9h14M9 2l7 7-7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
       </button>
+      </div>
+      </div>
     </div>
+    <section class="ask-workspace-menu" id="ask-sources-menu" aria-label="检索来源" hidden>
+      <div class="ask-sources-tabs" role="tablist" aria-label="检索来源视图" onkeydown="handleAskSourcesTabsKeydown(event)">
+        <button class="ask-sources-tab" id="ask-sources-overview-btn" type="button" role="tab"
+                aria-controls="ask-sources-overview" aria-selected="true"
+                onclick="selectAskSourcesView('overview')">常用来源</button>
+        <button class="ask-sources-tab" id="ask-mcp-source-btn" type="button" role="tab"
+                aria-controls="ask-mcp-source-menu" aria-selected="false" tabindex="-1"
+                onclick="selectAskSourcesView('mcp')">
+          <span id="ask-mcp-source-btn-label">MCP 来源</span>
+        </button>
+      </div>
+      <div class="ask-sources-content">
+        <section id="ask-sources-overview" role="tabpanel" aria-labelledby="ask-sources-overview-btn">
+          <div class="ask-combine-sources" id="ask-combine-sources">
+            <div class="ask-source-group" role="group" aria-labelledby="ask-source-library-title">
+              <h4 id="ask-source-library-title">知识资料</h4>
+              <button type="button" class="ask-file-action ask-source-toggle" data-combine-source="knowledge"
+                      onclick="toggleAskCombinedSource('knowledge')" aria-pressed="true"
+                      title="本次是否使用本地知识库文章；可与文件、法答网同时使用">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 2.5h7.5L13 5v8.5H3z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.6 7h4.8M5.6 9.4h4.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+                <span class="ask-source-row-copy"><strong>知识库</strong><small>检索本地知识文章</small></span>
+              </button>
+              <button type="button" class="ask-file-action ask-source-toggle" data-combine-source="fada"
+                      onclick="toggleAskCombinedSource('fada')" aria-pressed="false"
+                      title="本次是否使用法答网精选答问；可与知识库、文件同时使用">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 3.5h11v7.2H8l-3.2 2.4v-2.4H2.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.4 6.2h5.2M5.4 8.2h3.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+                <span class="ask-source-row-copy"><strong>法答网</strong><small>查找精选答问原文</small></span>
+              </button>
+            </div>
+            <div class="ask-source-group" role="group" aria-labelledby="ask-source-methods-title">
+              <h4 id="ask-source-methods-title">检索方式</h4>
+              <button type="button" class="ask-file-action ask-source-toggle" data-combine-source="publicweb"
+                      onclick="toggleAskPublicWebSource()" aria-pressed="false"
+                      title="按争点检索网络公开裁判文书；在本案研究中可与案件材料及其他来源同时使用">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.6" stroke="currentColor" stroke-width="1.3"/><path d="M2.4 8h11.2M8 2.4c1.7 1.7 2.4 3.6 2.4 5.6S9.7 11.9 8 13.6C6.3 11.9 5.6 10 5.6 8S6.3 4.1 8 2.4Z" stroke="currentColor" stroke-width="1.2"/></svg>
+                <span class="ask-source-row-copy"><strong>公开案例</strong><small>检索公开裁判文书</small></span>
+              </button>
+              <button type="button" class="ask-file-action ask-source-toggle ask-web-search-btn" id="ask-web-search-btn" data-combine-source="web"
+                      onclick="toggleAskSearchMenu(event)" aria-pressed="false" aria-haspopup="menu" aria-expanded="false"
+                      title="选择联网搜索引擎；搜索词将发送给所选服务商">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.3"/><path d="m10.5 10.5 3.2 3.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                <span class="ask-source-row-copy"><strong id="ask-web-search-label">联网搜索</strong><small>选择搜索引擎</small><span class="ask-web-search-quota" id="ask-web-search-quota" hidden></span></span><span aria-hidden="true">›</span>
+              </button>
+              <button type="button" class="ask-file-action ask-source-toggle" data-combine-source="automcp"
+                      onclick="toggleAskAutoMcpSource()" aria-pressed="false"
+                      title="允许 AI 按问题自行挑选相关 MCP；本地只保留知识库，可与手动勾选 MCP 互斥">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.2 9.1 5.3 12.2 6.4 9.1 7.5 8 10.6 6.9 7.5 3.8 6.4 6.9 5.3Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M12.2 10.4l.5 1.3 1.3.5-1.3.5-.5 1.3-.5-1.3-1.3-.5 1.3-.5Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>
+                <span class="ask-source-row-copy"><strong>自动 MCP</strong><small>按问题自动匹配扩展工具</small></span>
+              </button>
+            </div>
+          </div>
+        </section>
+        <section class="ask-mcp-source-menu" id="ask-mcp-source-menu" role="tabpanel" aria-labelledby="ask-mcp-source-btn" hidden>
+          <div class="ask-mcp-menu-header">
+            <p class="ask-mcp-menu-note" id="ask-mcp-selection-note" aria-live="polite">可跨分类多选</p>
+            <button class="ask-mcp-select-all" id="ask-mcp-select-all" type="button"
+                    aria-pressed="false" onclick="toggleAllAskMcpSources(event)">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.25" y="2.25" width="11.5" height="11.5" rx="3" stroke="currentColor" stroke-width="1.5"/><path d="M5 8l2 2 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>全选可选 MCP</span>
+            </button>
+          </div>
+          <div class="ask-mcp-menu-columns">
+            <div id="ask-mcp-group-law" role="group" aria-labelledby="ask-mcp-group-law-title" class="ask-mcp-menu-column">
+              <h4 id="ask-mcp-group-law-title">法律法规</h4>
+              <button type="button" role="checkbox" data-mcp-source="national_law" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>国家法规库</strong><small>检索国家法律法规数据库的条文原文</small></span>
+              </button>
+              <button type="button" role="checkbox" data-mcp-source="yuandian_law" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>元典·法律法规 <em class="ask-mcp-menu-balance" data-yuandian-balance hidden title="元典开放平台账户剩余可用积分"></em></strong><small>检索元典现行法律法规原文</small></span>
+              </button>
+              <button type="button" role="checkbox" data-mcp-source="pkulaw_law" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>北大法宝·法律法规</strong><small>检索北大法宝现行法规与法条原文</small></span>
+              </button>
+              <button type="button" role="checkbox" data-mcp-source="qcc_law" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>企查查·法律法规</strong><small>检索企查查法规法条与效力状态</small></span>
+              </button>
+            </div>
+            <div id="ask-mcp-group-cases" role="group" aria-labelledby="ask-mcp-group-cases-title" class="ask-mcp-menu-column">
+              <h4 id="ask-mcp-group-cases-title">司法案例</h4>
+              <button type="button" role="checkbox" data-mcp-source="aluris" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>法随·案例库</strong><small>检索权威裁判案例</small></span>
+              </button>
+              <button type="button" role="checkbox" data-mcp-source="yuandian_case" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>元典·案例库 <em class="ask-mcp-menu-balance" data-yuandian-balance hidden title="元典开放平台账户剩余可用积分"></em></strong><small>检索元典裁判案例与权威案例</small></span>
+              </button>
+              <button type="button" role="checkbox" data-mcp-source="pkulaw_case" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>北大法宝·案例库</strong><small>检索北大法宝司法案例与裁判要点</small></span>
+              </button>
+              <button type="button" role="checkbox" data-mcp-source="qcc_case" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>企查查·司法案例</strong><small>检索企查查普通与权威裁判文书</small></span>
+              </button>
+            </div>
+            <div id="ask-mcp-group-business" role="group" aria-labelledby="ask-mcp-group-business-title" class="ask-mcp-menu-column">
+              <h4 id="ask-mcp-group-business-title">企业信息</h4>
+              <button type="button" role="checkbox" data-mcp-source="qcc_company" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>企查查·企业信息</strong><small>核验工商登记、股权与实控人</small></span>
+              </button>
+              <button type="button" role="checkbox" data-mcp-source="qcc_history" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>企查查·历史信息</strong><small>检索历史工商变更、任职和风险记录</small></span>
+              </button>
+              <button type="button" role="checkbox" data-mcp-source="qcc_executive" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>企查查·董监高画像</strong><small>检索任职、持股和关联企业</small></span>
+              </button>
+              <button type="button" role="checkbox" data-mcp-source="qcc_risk" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>企查查·司法风险</strong><small>扫描涉诉、失信与信用风险</small></span>
+              </button>
+              <button type="button" role="checkbox" data-mcp-source="finchina" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>万得财汇</strong><small>核验企业画像并扫描多维风险</small></span>
+              </button>
+            </div>
+            <div id="ask-mcp-group-personal" role="group" aria-labelledby="ask-mcp-group-personal-title" class="ask-mcp-menu-column">
+              <h4 id="ask-mcp-group-personal-title">个人资料</h4>
+              <button type="button" role="checkbox" data-mcp-source="quark_drive" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>夸克网盘</strong><small id="ask-quark-scope-summary">正在读取检索范围…</small></span>
+              </button>
+              <div class="ask-quark-scope-panel" id="ask-quark-scope-panel">
+                <button class="ask-quark-scope-toggle" type="button" onclick="openAskQuarkScopeModal(event)">
+                  <span>设置文件夹范围</span><svg class="ask-quark-scope-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6.5 4 4 4-4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+              </div>
+              <button type="button" role="checkbox" data-mcp-source="qq_mail" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>QQ邮箱</strong><small>查收邮件、收集发票附件</small></span>
+              </button>
+              <button type="button" role="checkbox" data-mcp-source="qq_exmail" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>腾讯企业邮箱</strong><small>查收企业邮件、收集发票附件</small></span>
+              </button>
+              <button type="button" role="checkbox" data-mcp-source="netease_exmail" aria-checked="false">
+                <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><strong>网易企业邮箱</strong><small>查收网易企业邮件、收集发票附件</small></span>
+              </button>
+            </div>
+          </div>
+          <div class="ask-mcp-menu-footer">
+            <div class="ask-mcp-menu-default">
+              <span class="ask-mcp-menu-default-label">
+                <strong>案例检索默认来源</strong>
+                <small>供未指定来源的自动类案检索使用。</small>
+              </span>
+              <div class="ask-mcp-seg" role="radiogroup" aria-label="案例检索默认来源">
+                <button type="button" role="radio" data-case-default="mcp" aria-checked="true" onclick="setCaseSearchSourceDefault('mcp')">法随 MCP</button>
+                <button type="button" role="radio" data-case-default="public_web" aria-checked="false" onclick="setCaseSearchSourceDefault('public_web')">公开裁判文书</button>
+                <button type="button" role="radio" data-case-default="both" aria-checked="false" onclick="setCaseSearchSourceDefault('both')">两者都用</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+    <section class="ask-workspace-menu" id="ask-files-menu" aria-label="添加文件" hidden>
+      <h3>添加文件</h3>
+        <button type="button" class="ask-file-action" id="ask-local-files-btn" onclick="closeAskWorkspaceMenu('files', true); chooseAskLocalFiles()" title="选择电脑中的文件">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2.5 4.5h4l1.2 1.4h5.8v6.6h-11z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+          <span>本地文件</span>
+        </button>
+        <button type="button" class="ask-file-action" id="ask-case-files-btn" onclick="closeAskWorkspaceMenu('files', true); openAskCaseFilePicker()" title="从已绑定的案件文件夹选择">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2.5 4.5h4l1.2 1.4h5.8v6.6h-11zM5 2.8h5.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>案件文件</span>
+        </button>
+    </section>
     <div class="ask-skill-menu ask-search-menu" id="ask-search-menu" role="menu" aria-label="选择联网搜索引擎" hidden>
       <div class="ask-skill-menu-header"><div class="ask-skill-menu-heading"><strong>联网搜索</strong><small>选择引擎后启用；搜索词会发送给所选服务商</small></div></div>
       <div id="ask-search-menu-list" aria-live="polite"></div>
@@ -2229,7 +2300,7 @@
       <button type="button" class="ask-search-settings" onclick="openAskSearchSettings()">管理搜索引擎 API ›</button>
     </div>
     <div class="ask-preset-menu" id="ask-preset-menu" hidden>
-      <div class="ask-preset-heading"><strong>固定搭配</strong><small>保存问答方式、来源、模型、思考深度与 Skill；当前文章或文件仍由当前页面决定。</small></div>
+      <div class="ask-preset-heading"><strong>固定搭配</strong><small>保存来源、模型、思考深度和 Skill。文章范围、文件和搜索引擎沿用当前设置。</small></div>
       <form class="ask-preset-form" onsubmit="saveAskPreset(event)">
         <input id="ask-preset-name" maxlength="40" placeholder="为当前设置命名" aria-label="固定搭配名称" required>
         <button type="submit">保存当前设置</button>
@@ -2704,7 +2775,7 @@
               <label for="launch-duration-range">启动页显示时间</label>
               <output id="launch-duration-value" for="launch-duration-range">1.5 秒</output>
             </div>
-            <div class="setting-item"><span>页面就绪后立即进入</span><button id="launch-ready-switch" type="button" class="settings-switch" role="switch" aria-checked="true" onclick="toggleLaunchWhenReady()" aria-label="页面就绪后立即进入"></button></div>
+            <div class="setting-item"><span>页面就绪后立即进入</span><button id="launch-ready-switch" type="button" class="settings-switch" role="switch" aria-checked="true" onclick="toggleLaunchWhenReady()" aria-label="页面就绪后立即进入"><span class="settings-switch-thumb" aria-hidden="true"></span></button></div>
             <input id="launch-duration-range" type="range" min="0.5" max="5" step="0.5" value="1.5" oninput="setLaunchDuration(this.value)" />
             <div class="settings-launch-scale" aria-hidden="true"><span>0.5 秒</span><span>5 秒</span></div>
             <p class="settings-launch-note">调整后将在下次完全退出并重新启动时生效。</p>
@@ -2957,7 +3028,7 @@
             </button>
           </div>
         </section>
-        <section class="settings-section settings-group-leading" data-settings-group="workspace" id="settings-section-offline-cache"><div class="settings-section-head"><h3>离线缓存管理</h3><p>查看和管理本机离线文章。</p></div>
+        <section class="settings-section" data-settings-group="workspace" id="settings-section-offline-cache"><div class="settings-section-head"><h3>离线缓存管理</h3><p>查看和管理本机离线文章。</p></div>
           <div id="offline-cache-settings-host"></div>
         </section>
         <section class="settings-section" data-settings-group="workspace" id="settings-section-storage"><div class="settings-section-head"><h3>储存管理</h3><p>查看空间占用、备份和可清理项目。</p></div>
@@ -3227,29 +3298,29 @@
     </div>
   </div>
 
-  <link rel="stylesheet" href="/static/settings-accordion.css?v=2026120104">
+  <link rel="stylesheet" href="/static/settings-accordion.css?v=2026120201">
   <link rel="stylesheet" href="/static/stella-welcome.css?v=14">
-  <script defer src="/static/stella-welcome.js?v=15"></script>
+  <script defer src="/static/stella-welcome.js?v=16"></script>
   <script defer src="/static/settings-accordion.js?v=2026112201"></script>
   <script defer src="/static/case-folder-settings.js?v=1"></script>
   <script defer src="/static/home-workbench.js?v=2026111501"></script>
-  <script src="/static/apex-feature-loader.js?v=2026120105"></script>
+  <script src="/static/apex-feature-loader.js?v=2026120206"></script>
   <script src="/static/ask-reasoning-slider.js?v=2026111410"></script>
   <script src="/static/search-shortcut.js?v=2" data-workspace-host></script>
   <link rel="stylesheet" href="/static/workbuddy-settings.css?v=3">
   <script defer src="/static/workbuddy-settings.js?v=5"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=2026120105"></script>
+  <script src="/static/app-bootstrap.js?v=2026120206"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=5"></script>
-  <script src="/static/sidebar-directory.js?v=2026112201"></script>
+  <script src="/static/sidebar-directory.js?v=2026120202"></script>
   <script defer src="/static/vendor/gsap-3.12.7.min.js"></script>
   <script defer src="/static/work-sidebar.js?v=20261128rail"></script>
   <script src="/static/apex-performance.js?v=2026101601"></script>
   <script>
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell) {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=443', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=450', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

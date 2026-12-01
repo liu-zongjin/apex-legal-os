@@ -89,10 +89,12 @@ const server = http.createServer(async (req,res) => {
     assert.deepEqual(errors,[]);
     // Exercise the real source-selection functions with an isolated composer.
     const app=fs.readFileSync(path.join(root,'frontend/app.js'),'utf8'),tree=acorn.parse(app,{ecmaVersion:'latest'});
-    const names=['askEffectiveSources','askSourcesToContext','askSourceModeFromSources','syncAskSourceModeFromSources','setAskCombinedSources','toggleAskCombinedSource','askCombinedSummary'];
+    const names=['sourceModeForAskContext','askEffectiveSources','askChipSources','askSourcesToContext','askSourceModeFromSources','syncAskSourceModeFromSources','setAskCombinedSources','toggleAskCombinedSource','toggleAskPublicWebSource','askCombinedSummary'];
     const functions=names.map(name=>{const node=tree.body.find(item=>item.type==='FunctionDeclaration'&&item.id.name===name);assert(node,name);return app.slice(node.start,node.end);}).join('\n');
     const composer=await browser.newPage();
-    await composer.setContent('<button id="web" onclick="toggleAskCombinedSource(\'web\')">联网搜索</button><button id="kb" onclick="toggleAskCombinedSource(\'knowledge\')">知识库</button>');
+    await composer.setContent(`<button id="web" onclick="toggleAskCombinedSource('web')">联网搜索</button>
+      <button id="kb" onclick="toggleAskCombinedSource('knowledge')">知识库</button>
+      <button id="public" onclick="toggleAskPublicWebSource()">公开案例</button>`);
     await composer.addScriptTag({content:`let askContext=null,askSourceMode='local_only',askIsLoading=false;const ASK_COMBINED_LABELS={knowledge:'知识库',fada:'法答网',files:'文件',publicweb:'公开案例',web:'联网搜索'}, ASK_KB_SCOPE_TYPES=new Set(['article','tag','category','domain','author','section','results']),ASK_KB_SCOPE_LABELS={};function getSelectedAskMcpSources(){return []}function leaveAskAutoMcp(){return false}function setSelectedAskMcpSources(){}function syncAskContextToActiveTab(){}function _updateAskContextBar(){}function updateAskSourceModeUI(){}function renderAskSelectedFiles(){}function renderAskHistory(){}function showToast(text){window.lastToast=text}\n${functions}`});
     await composer.click('#web');
     assert.deepEqual(await composer.evaluate(()=>askContext.kinds),['knowledge','web']);
@@ -104,6 +106,14 @@ const server = http.createServer(async (req,res) => {
     await composer.click('#kb');await composer.click('#web');
     assert.equal(await composer.evaluate(()=>askContext),null);
     assert.equal(await composer.evaluate(()=>askSourceMode),'local_only');
+    await composer.click('#public');
+    await composer.click('#kb');
+    assert.deepEqual(await composer.evaluate(()=>[...askChipSources()]),['publicweb']);
+    await composer.click('#public');
+    assert.deepEqual(await composer.evaluate(()=>askContext.kinds),['publicweb']);
+    await composer.click('#kb');
+    await composer.click('#public');
+    assert.deepEqual(await composer.evaluate(()=>[...askChipSources()]),['knowledge']);
     await composer.close();
     console.log('search API settings UI passed');
   } finally {await browser.close();server.close();}

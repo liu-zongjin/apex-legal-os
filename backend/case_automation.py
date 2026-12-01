@@ -33,20 +33,21 @@ from .matter_local_links import local as require_local_request
 from fastapi.responses import FileResponse
 
 
-COURT_DOCUMENT_SUBDIR = "#Stella电子送达归档"
-LEGACY_COURT_DOCUMENT_SUBDIRS = ("#APEX电子送达归档", "#法院文书")
+COURT_DOCUMENT_SUBDIR = "#Stella短信电子送达"
+LEGACY_COURT_DOCUMENT_SUBDIRS = ("#Stella电子送达归档", "#APEX电子送达归档", "#法院文书")
 CONTRACT_SUBDIR = "#委托合同及授权"
-CASE_ARCHIVE_SUBDIR = "Stella案卷归档"
+CASE_ARCHIVE_SUBDIR = "#Stella案卷归档"
 LEGACY_CASE_ARCHIVE_SUBDIR = "APEX案卷归档"
 CASE_FOLDER_NAMES = {
-    "ai_answer": ("Stella办案成果", "Stella 办案成果", "案件问答、时间轴及工作流生成的文件"),
-    "mail_material": ("#邮箱案件材料", "邮箱案件材料", "电子邮箱收取并归档到案件的附件"),
+    "ai_answer": ("#Stella办案成果", "Stella 办案成果", "案件问答、时间轴及工作流生成的文件"),
+    "mail_material": ("#Stella邮箱材料", "邮箱案件材料", "电子邮箱收取并归档到案件的附件"),
     "court_document": (COURT_DOCUMENT_SUBDIR, "电子送达归档", "司法短信、仲裁短信及法院在线服务文书"),
-    "download_material": ("#下载材料", "下载材料", "下载中心保存到案件的材料和扫描仪导入件"),
+    "download_material": ("#Stella下载材料", "下载材料", "下载中心保存到案件的材料和扫描仪导入件"),
     "contract": (CONTRACT_SUBDIR, "委托合同及授权", "委托合同、授权文书及文书合集"),
     "case_archive": (CASE_ARCHIVE_SUBDIR, "案卷归档", "结案材料、卷内目录和办案小结"),
 }
 _DEFAULT_FOLDER_NAMES = {key: spec[0] for key, spec in CASE_FOLDER_NAMES.items()}
+_LEGACY_FOLDER_NAMES = {**_DEFAULT_FOLDER_NAMES, "ai_answer": "Stella办案成果", "mail_material": "#邮箱案件材料", "court_document": "#Stella电子送达归档", "download_material": "#下载材料", "case_archive": "Stella案卷归档"}
 _FOLDER_NAMES_PREFERENCE = "case_folder_names"
 case_folder_lock = RLock()
 case_folder_in_use: Counter[tuple[Path, str]] = Counter()
@@ -485,7 +486,11 @@ def _folder_names(conn: Any) -> dict[str, str]:
     row = conn.execute(
         "SELECT value_json FROM app_preferences WHERE preference_key=?", (_FOLDER_NAMES_PREFERENCE,),
     ).fetchone()
-    return _applied_folder_names(row[0] if row else None)
+    if row:
+        stored = _loads(row[0], {})
+        return {key: stored.get(key, default) for key, default in _DEFAULT_FOLDER_NAMES.items()}
+    existing = conn.execute("SELECT 1 FROM case_manager_folder_bindings LIMIT 1").fetchone()
+    return dict(_LEGACY_FOLDER_NAMES if existing else _DEFAULT_FOLDER_NAMES)
 
 
 def get_case_folder_names(get_db: Callable[[], Any], root: Path | None = None) -> dict[str, str]:
@@ -500,7 +505,7 @@ def get_case_folder_names(get_db: Callable[[], Any], root: Path | None = None) -
 
 def _applied_folder_names(raw: str | None) -> dict[str, str]:
     stored = _loads(raw, {})
-    return {key: stored.get(key, default) for key, default in _DEFAULT_FOLDER_NAMES.items()}
+    return {key: stored.get(key, default) for key, default in _LEGACY_FOLDER_NAMES.items()}
 
 
 def _folder_name_key(name: str) -> str:
@@ -552,7 +557,13 @@ def bind_case_folder(
             "SELECT subdirs_json FROM case_manager_folder_bindings WHERE real_path=? ORDER BY updated_at DESC LIMIT 1",
             (str(real),),
         ).fetchone()
-        subdirs = _applied_folder_names(same_root[0] if same_root else None)
+        subdirs = _applied_folder_names(same_root[0]) if same_root else _folder_names(conn)
+        # Freeze the initial defaults for a new installation before adding its first binding.
+        if not conn.execute("SELECT 1 FROM case_manager_folder_bindings LIMIT 1").fetchone():
+            conn.execute(
+                "INSERT OR IGNORE INTO app_preferences(preference_key,value_json,updated_at) VALUES (?,?,?)",
+                (_FOLDER_NAMES_PREFERENCE, _json(subdirs), stamp),
+            )
         conn.execute(
             """INSERT INTO case_manager_folder_bindings
                (case_id,folder_path,real_path,device_id,inode,status,subdirs_json,
@@ -876,7 +887,7 @@ def _reconcile_case_folders(
     legacy_names = {"court_document": LEGACY_COURT_DOCUMENT_SUBDIRS}
     if applied["case_archive"] != desired["case_archive"]:
         legacy_names["case_archive"] = (LEGACY_CASE_ARCHIVE_SUBDIR,)
-    legacy_present = {key: [root / name for name in names if (root / name).is_dir() and not (root / name).is_symlink()]
+    legacy_present = {key: [root / name for name in names if name not in (applied[key], desired[key]) and (root / name).is_dir() and not (root / name).is_symlink()]
                       for key, names in legacy_names.items()}
     if not changes and applied == desired and not any(legacy_present.values()):
         return 0, []

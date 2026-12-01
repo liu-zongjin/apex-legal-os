@@ -8,7 +8,7 @@ import time
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import fitz
 from fastapi import FastAPI, HTTPException
@@ -95,7 +95,7 @@ class WorkflowTests(unittest.TestCase):
 
         save_case_folder_names(self.service.get_db, {'ai_answer': '匿名成果目录'})
 
-        self.assertFalse((self.root / 'Stella办案成果').exists())
+        self.assertFalse((self.root / '#Stella办案成果').exists())
         self.assertTrue((self.root / '匿名成果目录' / job['id'] / 'task.json').is_file())
         response = self.client.get(endpoint + '/artifacts/0')
         self.assertEqual(response.status_code, 200)
@@ -117,13 +117,13 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(created.status_code, 200, created.text)
             self.assertTrue(started.wait(5))
             save_case_folder_names(self.service.get_db, {'ai_answer': '匿名成果目录'})
-            self.assertTrue((self.root / 'Stella办案成果').is_dir())
+            self.assertTrue((self.root / '#Stella办案成果').is_dir())
         finally:
             resume.set()
 
         job = self.done(created.json())
         self.assertEqual(job['status'], 'completed', job)
-        self.assertFalse((self.root / 'Stella办案成果').exists())
+        self.assertFalse((self.root / '#Stella办案成果').exists())
         self.assertTrue((self.root / '匿名成果目录' / job['id'] / 'task.json').is_file())
 
     def plan(self):
@@ -163,7 +163,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual((mapping['start'],mapping['end']),(1,3))
         self.assertEqual(mapping['source_mappings'][0]['selected_pages'],[1,3])
         self.assertEqual(mapping['source_mappings'][1]['start'],3)
-        directory=self.root/'Stella办案成果'/book['id']
+        directory=self.root/'#Stella办案成果'/book['id']
         with fitz.open(directory/next(a['path'] for a in book['artifacts'] if a['name']=='证据册.pdf')) as compiled:
             self.assertIn('page 1',compiled[0].get_text());self.assertIn('page 3',compiled[1].get_text());self.assertIn('page 2',compiled[2].get_text())
         workbook=load_workbook(directory/next(a['path'] for a in book['artifacts'] if a['name']=='证据目录.xlsx'))
@@ -172,6 +172,79 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(workbook['文书对应（内部）'].cell(2,6).value,'1-3')
         workbook.close()
         self.assertEqual(book['plan_revision'],2)
+
+    def test_evidence_book_uses_the_word_pages_reviewed_in_the_plan(self):
+        original = self.root/'匿名原件.docx'
+        Document().save(original)
+        conversions = []
+
+        def convert(path, folder):
+            conversions.append(path)
+            output = folder/'converted.pdf'
+            # Simulate a pagination change after the first conversion.
+            pdf(output, 3 if len(conversions) == 1 else 1)
+            return output
+
+        with patch('backend.case_workflows._convert_word', side_effect=convert):
+            created = self.create({'kind':'evidence_plan','paths':[original.name],'draft':'合同事实。'})
+            self.assertEqual(created.status_code,200,created.text)
+            plan = self.done(created.json())
+            self.assertEqual(plan['status'],'completed',plan)
+            prefix = f'/api/case-workflows/cases/1/tasks/{plan["id"]}'
+            self.assertEqual(self.client.get(prefix+'/material-info',params={'path':original.name}).json()['pages'],3)
+            self.assertEqual(self.client.get(prefix+'/material-page',params={'path':original.name,'page':3}).status_code,200)
+            entry = {**plan['plan_entries'][0], 'purpose':'证明原件内容','materials':[{'path':original.name,'pages':'3'}]}
+            saved = self.client.put(prefix+'/plan',json={'revision':1,'entries':[entry]})
+            self.assertEqual(saved.status_code,200,saved.text)
+            created = self.create({'kind':'evidence_book','plan_id':plan['id'],'plan_revision':2,'paths':[original.name],
+                'entries':[entry],'confirmed':True,'gaps_acknowledged':True})
+            self.assertEqual(created.status_code,200,created.text)
+            book = self.done(created.json())
+            self.assertEqual(book['status'],'completed',book)
+            artifact = next(row for row in book['artifacts'] if row['name']=='证据册.pdf')
+            with fitz.open(self.service.directory(self.root,book['id'])/artifact['path']) as compiled:
+                self.assertEqual(len(compiled),1)
+                self.assertIn('Anonymous evidence page 3',compiled[0].get_text())
+        self.assertEqual(len(conversions),1)
+
+    def test_evidence_plan_rejects_a_stale_fact_review_revision(self):
+        pdf(self.root/'合同凭证.pdf')
+        paths, draft = ['合同凭证.pdf'], '合同事实。'
+        created = self.create({'kind':'fact_check','paths':paths,'draft':draft})
+        self.assertEqual(created.status_code,200,created.text)
+        fact = self.done(created.json())
+        self.assertEqual(fact['status'],'completed',fact)
+        prefix = f'/api/case-workflows/cases/1/tasks/{fact["id"]}'
+        review = self.client.put(prefix+'/review',json={'revision':fact['revision'],'reviews':[
+            {'id':fact['results'][0]['id'],'status':'confirmed','note':'已核对匿名原文。'}]})
+        self.assertEqual(review.status_code,200,review.text)
+        details = {'kind':'evidence_plan','paths':paths,'draft':draft,'reference_task_id':fact['id']}
+        stale = self.create({**details,'reference_revision':fact['revision']})
+        self.assertEqual(stale.status_code,409,stale.text)
+        current = self.create({**details,'reference_revision':review.json()['revision']})
+        self.assertEqual(current.status_code,200,current.text)
+        plan = self.done(current.json())
+        self.assertEqual(plan['reference_revision'],review.json()['revision'])
+        self.assertEqual(plan['results'][0]['review_status'],'confirmed')
+
+    def test_invalid_page_ranges_can_be_saved_as_a_draft_but_cannot_compile(self):
+        plan = self.plan()
+        claim = plan['results'][0]
+        original = claim['evidence'][0]['path']
+        paths = [item['path'] for item in plan['sources']]
+        entry = {'title':'匿名原件','purpose':'证明材料内容','claim_ids':[claim['id']],
+            'materials':[{'path':original,'pages':'2,1'}]}
+        endpoint = f'/api/case-workflows/cases/1/tasks/{plan["id"]}'
+        saved = self.client.put(endpoint+'/plan',json={'revision':1,'entries':[entry]})
+        self.assertEqual(saved.status_code,200,saved.text)
+        self.assertEqual(saved.json()['plan_entries'][0]['materials'][0]['pages'],'2,1')
+        created = self.create({'kind':'evidence_book','plan_id':plan['id'],'plan_revision':2,'paths':paths,
+            'entries':[entry],'confirmed':True,'gaps_acknowledged':True})
+        self.assertEqual(created.status_code,200,created.text)
+        failed = self.done(created.json())
+        self.assertEqual(failed['status'],'failed',failed)
+        self.assertIn('选页',failed['message'])
+        self.assertFalse(failed['artifacts'])
 
     def test_pages_invalid_fail_without_publishing_partial_book(self):
         from backend.evidence_planning import page_selection
@@ -274,7 +347,7 @@ class WorkflowTests(unittest.TestCase):
         job['status']='cancelled';self.service.save(root,job)
         prefix=f'/api/case-workflows/cases/1/tasks/{job["id"]}'
         self.assertEqual(self.client.get(prefix+'/material-info',params={'path':'scan.png'}).status_code,200)
-        preview=root/'Stella办案成果'/job['id']/('preview-'+job['sources'][0]['sha256'][:20])/'material.pdf'
+        preview=root/'#Stella办案成果'/job['id']/('preview-'+job['sources'][0]['sha256'][:20])/'material.pdf'
         preview.write_bytes(b'not the original preview')
         self.assertEqual(self.client.get(prefix+'/material-info',params={'path':'scan.png'}).status_code,409)
 
@@ -471,7 +544,7 @@ class WorkflowTests(unittest.TestCase):
     def test_timeline_pdf_export_rejects_symlink_output_directory(self):
         job=self.done(self.create({'kind':'timeline','paths':['合同.txt']}).json())
         outside=self.folder/'outside';outside.mkdir()
-        (self.root/'Stella办案成果'/'时间轴成果').symlink_to(outside,target_is_directory=True)
+        (self.root/'#Stella办案成果'/'时间轴成果').symlink_to(outside,target_is_directory=True)
         prefix=f'/api/case-workflows/cases/1/tasks/{job["id"]}'
         with patch('backend.download_center.get_store') as store:
             response=self.client.post(prefix+'/timeline-export-pdf',json={'revision':job['revision']})
@@ -811,7 +884,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.client.get(prefix+'/artifacts/0?revision=99').status_code,404)
         self.assertEqual(self.client.put(prefix+'/review',json={'revision':1,'reviews':[]}).status_code,409)
         for artifact in response.json()['artifacts']:
-            path=self.root/'Stella办案成果'/job['id']/artifact['path']
+            path=self.root/'#Stella办案成果'/job['id']/artifact['path']
             if path.suffix=='.xlsx':
                 wb=load_workbook(path);self.assertEqual(wb.active.max_row,3);wb.close()
             if path.suffix=='.docx':self.assertIn('事实核对',Document(path).paragraphs[0].text)
@@ -891,7 +964,7 @@ class WorkflowTests(unittest.TestCase):
         for job in jobs:
             self.assertEqual(job['status'],'completed',job)
             self.assertEqual([(m['start'],m['end']) for m in job['mapping']],[(1,1),(2,3)])
-            directory=self.root/'Stella办案成果'/job['id']
+            directory=self.root/'#Stella办案成果'/job['id']
             artifact=next(a for a in job['artifacts'] if a['name']=='证据册.pdf')
             with fitz.open(directory/artifact['path']) as doc:
                 self.assertEqual(len(doc),3);self.assertEqual(len(doc.get_toc()),2)
@@ -902,7 +975,7 @@ class WorkflowTests(unittest.TestCase):
         for name,value in before.items():self.assertEqual((self.root/name).read_bytes(),value)
 
     def test_validation_traversal_symlinks_empty_and_unconfirmed(self):
-        for path in ['../outside.txt','/tmp/file','Stella办案成果/a']:
+        for path in ['../outside.txt','/tmp/file','#Stella办案成果/a']:
             self.assertGreaterEqual(self.create({'kind':'fact_check','paths':[path],'draft':'事实。'}).status_code,400)
         (self.root/'alias.txt').symlink_to(self.root/'合同.txt')
         self.assertEqual(self.create({'kind':'fact_check','paths':['alias.txt'],'draft':'事实。'}).status_code,409)
@@ -936,7 +1009,7 @@ class WorkflowTests(unittest.TestCase):
     def test_formula_text_is_not_executable_in_workbook(self):
         job=self.done(self.create({'kind':'fact_check','paths':['合同.txt'],'draft':'=HYPERLINK("bad","x")'}).json())
         artifact=next(a for a in job['artifacts'] if a['name'].endswith('.xlsx'))
-        wb=load_workbook(self.root/'Stella办案成果'/job['id']/artifact['path']);self.assertEqual(wb.active.cell(2,2).data_type,'s');wb.close()
+        wb=load_workbook(self.root/'#Stella办案成果'/job['id']/artifact['path']);self.assertEqual(wb.active.cell(2,2).data_type,'s');wb.close()
 
     def test_pdf_analysis_body_excludes_mastheads_and_keeps_original_pages(self):
         path = self.root / 'anonymous-letter.pdf'
@@ -1028,7 +1101,22 @@ class WorkflowTests(unittest.TestCase):
         with fitz.open() as document:
             page=document.new_page();page.insert_text((50,80),'Enough readable material in the first page of this anonymous document.')
             document.new_page();document.save(self.root/'mixed.pdf')
-        job=self.done(self.create({'kind':'fact_check','paths':['mixed.pdf'],'draft':'事实。'}).json())
+        with patch('backend.ai_capabilities.resolve_image_input', new_callable=AsyncMock, return_value=False):
+            job=self.done(self.create({'kind':'fact_check','paths':['mixed.pdf'],'draft':'事实。'}).json())
         self.assertEqual(job['status'],'failed');self.assertIn('OCR',job['error']);self.assertFalse(job['artifacts'])
+
+    def test_vision_keeps_native_text_and_blank_pages_without_cloud_ocr(self):
+        path = self.root / 'mixed.pdf'
+        with fitz.open() as document:
+            page = document.new_page()
+            page.insert_text((50, 80), 'Enough readable native material in this anonymous document.')
+            document.new_page()
+            document.save(path)
+        with patch('backend.ai_capabilities.resolve_image_input', new_callable=AsyncMock, return_value=True), \
+                patch.object(self.service, 'parse_file', side_effect=AssertionError('cloud OCR must not run')):
+            result = asyncio.run(self.service.parse(path, True, 'deepseek-flash'))
+        self.assertFalse(result.get('needs_ocr'))
+        self.assertIn('Enough readable native material', result['content'])
+        self.assertIn('【第 2 页】', result['content'])
 
 if __name__=='__main__':unittest.main()

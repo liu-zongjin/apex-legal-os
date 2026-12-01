@@ -19,6 +19,7 @@ import shutil
 import tempfile
 import zipfile
 import uuid
+import unicodedata
 import contextvars
 from contextlib import closing
 import threading
@@ -126,7 +127,7 @@ from .aluris_mcp import (
     search_authoritative_cases,
 )
 from .case_research import CASE_SOURCE_MCP, CASE_SOURCE_PUBLIC, search_cases_structured
-from .research_routes import create_router as create_research_router
+from .research_routes import create_case_brief_ai_router, create_router as create_research_router
 from .authority_watch_routes import create_router as create_authority_watch_router
 from .yuandian_cases import source_status as yuandian_case_source_status
 from .yuandian_mcp import (
@@ -5792,73 +5793,82 @@ def _ocr_page_image(img_bytes: bytes, filename: str = "page.png", retry_count: i
         return ""
 
 
+async def _read_scanned_pdf_with_model(path: Path, pages: List[int]):
+    """Return original-page readings; None means the configured model is text-only."""
+    from .ai_capabilities import document_model, resolve_image_input
+    from .ai_transport import close_ai_transport
+    from .file_vision import read_visual_pages
+
+    try:
+        model = document_model()
+        if not await resolve_image_input(model):
+            return None
+        readings = await read_visual_pages(
+            [{'path': path, 'name': path.name, 'visual_pages': pages}], model, _case_file_call_ai,
+        )
+    except HTTPException as exc:
+        if exc.status_code in (409, 413):
+            raise
+        raise HTTPException(502, '所选模型未能完整识读 PDF 原页，请核对扫描质量或拆分文件后重试。') from exc
+    except (RuntimeError, asyncio.TimeoutError, OSError, ValueError) as exc:
+        raise HTTPException(502, '所选模型未能完整识读 PDF 原页，请核对扫描质量或拆分文件后重试。') from exc
+    finally:
+        # parse_pdf opens a worker-local loop, so close its borrowed sockets
+        # before asyncio.run tears down that loop.
+        await close_ai_transport()
+    texts = {row['chunk_index']: row['chunk_text'] for row in readings}
+    if set(texts) != set(pages) or any(not text.replace('［无法辨认］', '').strip() for text in texts.values()):
+        raise HTTPException(422, '部分 PDF 原页无法辨认，请核对扫描质量或提交有可复制文字的版本。')
+    return texts
+
+
 def parse_pdf(file_path: str) -> dict:
-    """
-    解析 PDF 文档。
-    策略：先用 PyPDF2 提取文字层；若每页平均文字 < 50 字（扫描件特征），
-    自动启用超算互联网 OCR（将每页渲染为图片再识别），实现扫描件智能解析。
-    """
+    """Extract native text before reading sparse scanned pages with the configured model."""
     import PyPDF2
 
-    # ── 第一步：PyPDF2 提取文字层 ──────────────────────────────────
-    text_parts = []
-    page_count = 0
-    with open(file_path, 'rb') as f:
-        reader = PyPDF2.PdfReader(f)
-        page_count = len(reader.pages)
-        for page in reader.pages:
-            t = page.extract_text() or ""
-            text_parts.append(t)
+    path = Path(file_path)
+    with path.open('rb') as handle:
+        reader = PyPDF2.PdfReader(handle)
+        text_parts = [page.extract_text() or '' for page in reader.pages]
+    page_count = len(text_parts)
+    scanned = []
+    try:
+        import fitz
+    except ImportError:
+        fitz = None
+    if fitz is not None:
+        with fitz.open(path) as document:
+            for index, page in enumerate(document):
+                native = page.get_text(sort=True) or ''
+                if len(native.strip()) > len(text_parts[index].strip()):
+                    text_parts[index] = native
+                if len(text_parts[index].strip()) < 50 and (page.get_images() or page.get_drawings()):
+                    scanned.append(index)
 
-    total_chars = sum(len(t.strip()) for t in text_parts)
-    avg_chars_per_page = total_chars / max(page_count, 1)
+    ocr_pages = set()
+    vision_used = False
+    if scanned:
+        # The upload, local-path, and public-import entry points dispatch this
+        # synchronous reader to a worker, so its provider call owns its loop.
+        transcriptions = asyncio.run(_read_scanned_pdf_with_model(path, scanned))
+        if transcriptions is None:
+            import time
 
-    # ── 第二步：判断是否为扫描件 ───────────────────────────────────
-    # 每页平均文字 < 50 字 → 视为扫描件，启用 OCR
-    is_scanned = avg_chars_per_page < 50
+            with fitz.open(path) as document:
+                for offset, index in enumerate(scanned):
+                    pixmap = document[index].get_pixmap(matrix=fitz.Matrix(2, 2), colorspace=fitz.csGRAY)
+                    text = _ocr_page_image(pixmap.tobytes('png'), filename=f'page_{index + 1}.png')
+                    if not text.strip():
+                        raise HTTPException(422, f'第 {index + 1} 页云端 OCR 未读到文字，请核对 OCR 配置和扫描质量。')
+                    text_parts[index] = text
+                    ocr_pages.add(index)
+                    if offset + 1 < len(scanned):
+                        time.sleep(2)
+        else:
+            for index, text in transcriptions.items():
+                text_parts[index] = text
+            vision_used = True
 
-    if is_scanned:
-        # ── 第三步（OCR 路径）：PyMuPDF 渲染每页为图片 → 调超算互联网 OCR ──
-        try:
-            import fitz  # PyMuPDF
-        except ImportError:
-            # PyMuPDF 未安装，降级回文字提取结果（可能为空）
-            is_scanned = False
-
-        if is_scanned:
-            import time as _time
-            ocr_pages = []
-            all_meta_lines = []  # 收集所有页面的文头信息（通常只有第一页有）
-            doc = fitz.open(file_path)
-            for page_idx, page in enumerate(doc):
-                # 渲染为 2x 分辨率图片（提升 OCR 精度）
-                mat = fitz.Matrix(2.0, 2.0)
-                pix = page.get_pixmap(matrix=mat, colorspace=fitz.csGRAY)
-                img_bytes = pix.tobytes("png")
-                page_text = _ocr_page_image(img_bytes, filename=f"page_{page_idx+1}.png")
-                if page_text:
-                    # 对每页 OCR 输出做物理行合并和文头收集
-                    merged, page_meta = _merge_ocr_page_text(page_text, is_first_page=(page_idx == 0))
-                    if merged:
-                        ocr_pages.append(merged)
-                    # 仅第一页的文头信息需要保留
-                    if page_meta:
-                        all_meta_lines.extend(page_meta)
-                # 页间间隔，避免 OCR API 限流
-                if page_idx < len(doc) - 1:
-                    _time.sleep(2)
-            doc.close()
-
-            raw = _cross_page_join(ocr_pages)
-            # 将文头信息拼到正文最前面
-            if all_meta_lines:
-                header_text = '\n'.join(all_meta_lines)
-                raw = header_text + '\n\n' + raw
-            content = _clean_ocr_garbage(normalize_content(raw))
-            title = extract_title_from_text(content, Path(file_path).stem)
-            return {"title": title, "content": content, "ocr_used": True, "page_count": page_count}
-
-    # ── 第四步（普通路径）：合并文字层段落 ────────────────────────
     # 从第一页提取文档标题（第一行非空文字），用于识别和过滤后续各页重复的页眉行
     doc_title_full = ''
     doc_title_prefix = ''
@@ -5868,22 +5878,33 @@ def parse_pdf(file_path: str) -> dict:
             doc_title_full = first_lines[0]          # 完整标题
             doc_title_prefix = doc_title_full[:20]   # 前20字作为快速匹配前缀
 
-    merged_pages = [_merge_pdf_page_text(t, doc_title_prefix, doc_title_full) for t in text_parts if t.strip()]
     # 收集所有页面的文头信息，拼到正文最前面
     all_meta_lines = []
     merged_texts = []
-    for page_text, page_meta in merged_pages:
+    for index, text in enumerate(text_parts):
+        if not text.strip():
+            continue
+        if index in ocr_pages:
+            page_text, page_meta = _merge_ocr_page_text(text, is_first_page=(index == 0))
+            page_text = _clean_ocr_garbage(page_text)
+        else:
+            page_text, page_meta = _merge_pdf_page_text(text, doc_title_prefix, doc_title_full)
         merged_texts.append(page_text)
         all_meta_lines.extend(page_meta)
     raw = _cross_page_join(merged_texts)
+    if not raw.strip() and not all_meta_lines:
+        # A short single-line document may have no separate title. Keep its
+        # only readable line when the header de-duplication consumed it.
+        raw = '\n\n'.join(text.strip() for text in text_parts if text.strip())
     # 将文头信息拼到正文最前面
     if all_meta_lines:
         header_text = '\n'.join(all_meta_lines)
         raw = header_text + '\n\n' + raw
     content = normalize_content(raw)
     # 标题提取：优先使用 PDF 首行大标题（如果它像法规标题的话），否则从正文中提取
-    title = _extract_pdf_title(doc_title_full, content, Path(file_path).stem)
-    return {"title": title, "content": content, "ocr_used": False, "page_count": page_count}
+    title = _extract_pdf_title(doc_title_full, content, path.stem)
+    return {"title": title, "content": content, "ocr_used": bool(ocr_pages),
+            "vision_used": vision_used, "page_count": page_count}
 
 
 def _configure_tesseract_cmd(pytesseract_module: Any) -> None:
@@ -6774,6 +6795,8 @@ async def _submit_url(request, background_tasks, report=lambda _phase: None):
     保证排版与手动添加链接完全一致。
     """
     try:
+        explore_result = False
+        data = {}
         # 尝试解析 JSON 格式
         content_type = request.headers.get("content-type", "")
         if "application/json" in content_type:
@@ -6786,6 +6809,7 @@ async def _submit_url(request, background_tasks, report=lambda _phase: None):
             # 探索预抓取的正文（保留段落结构）
             pre_content = body.get("content", "")
             pre_author = body.get("author", "") or ""
+            explore_result = body.get("explore_result") is True
         else:
             data_form = await request.form()
             url = data_form.get("url", "")
@@ -6798,6 +6822,13 @@ async def _submit_url(request, background_tasks, report=lambda _phase: None):
 
         if not url:
             raise HTTPException(status_code=400, detail="URL不能为空")
+        if explore_result:
+            if not _valid_explore_original(url):
+                raise HTTPException(status_code=400, detail="探索结果的原文链接无效")
+            with get_db() as conn:
+                existing = _find_explore_article(conn, url)
+            if existing:
+                return {"success": False, "duplicate": True, "id": existing, "title": title_override}
         if fetch_url != url and not (is_authoritative_url(url) and is_authoritative_url(fetch_url)):
             raise HTTPException(status_code=400, detail="仅权威官网结果可使用独立文档提取地址")
 
@@ -6874,7 +6905,7 @@ async def _submit_url(request, background_tasks, report=lambda _phase: None):
                     status_code=400,
                     detail="该微信文章正文主要以图片或动态内容呈现，系统未能识别出足够的可检索文字；请尝试复制正文粘贴导入，或上传原始文档。"
                 )
-            if len(content) < 50:
+            if explore_result or len(content) < 50:
                 raise HTTPException(status_code=400, detail="无法提取有效正文，请检查链接是否可访问")
         # 先用规则摘要完成入库；AI 摘要在响应返回后于后台更新。
         summary_source = processing_text if processing_text else content
@@ -6924,8 +6955,18 @@ async def _submit_url(request, background_tasks, report=lambda _phase: None):
                 "summary": summary,
                 "ai_summary": False,
                 "ai_summary_pending": ai_summary_pending,
+                "ocr_used": data.get("ocr_used", False),
+                "vision_used": data.get("vision_used", False),
             }
-        except ValueError as e:
+        except (ValueError, sqlite3.IntegrityError) as e:
+            if explore_result:
+                with get_db() as conn:
+                    existing = _find_explore_article(conn, url, content)
+                if not existing:
+                    raise HTTPException(status_code=409, detail="无法定位相同正文，请先核对知识库中的相似文章")
+                return {"success": False, "duplicate": True, "id": existing, "title": title}
+            if isinstance(e, sqlite3.IntegrityError):
+                raise
             # 重复文章
             # 返回既有文章 id，供飞书在此前摘要生成失败时继续重试；普通前端
             # 仍可按 duplicate 字段维持原有交互。
@@ -7010,10 +7051,12 @@ async def submit_file(
             ocr_used = data.get("ocr_used", False)
             page_count = data.get("page_count", 0)
             if len(content) < 20 and not spreadsheet:
-                if ocr_used:
+                if data.get("vision_used"):
+                    raise HTTPException(status_code=400, detail="所选模型从 PDF 原页读取的文字过少，请检查扫描图像质量")
+                elif ocr_used:
                     raise HTTPException(status_code=400, detail="扫描件 OCR 识别结果为空，请检查 PDF 图像质量是否清晰")
                 elif suffix == '.pdf' and page_count > 0:
-                    raise HTTPException(status_code=400, detail="PDF 文档内容为空，若为扫描件请确认网络连接正常后重试（系统会自动调用 OCR 识别）")
+                    raise HTTPException(status_code=400, detail="PDF 文档没有可用正文，请检查文字层或扫描图像质量")
                 else:
                     raise HTTPException(status_code=400, detail="文档内容为空或无法解析")
             # 规则摘要随正文立即入库，AI 摘要改由后台生成。
@@ -7045,6 +7088,7 @@ async def submit_file(
                 "ai_summary": False,
                 "ai_summary_pending": True,
                 "ocr_used": ocr_used,
+                "vision_used": data.get("vision_used", False),
                 "pdf_pages": bool(pdf_image_mode and suffix == '.pdf'),
             }
         except ValueError as e:
@@ -7269,10 +7313,12 @@ async def submit_localpath(request: Request, background_tasks: BackgroundTasks, 
         page_count = data.get("page_count", 0)
 
         if len(content) < 20 and suffix not in ('.xlsx', '.xls'):
-            if ocr_used:
+            if data.get("vision_used"):
+                raise HTTPException(status_code=400, detail="所选模型从 PDF 原页读取的文字过少，请检查扫描图像质量")
+            elif ocr_used:
                 raise HTTPException(status_code=400, detail="扫描件 OCR 识别结果为空，请检查 PDF 图像质量是否清晰")
             elif suffix == '.pdf' and page_count > 0:
-                raise HTTPException(status_code=400, detail="PDF 文档内容为空，若为扫描件请确认网络连接正常后重试（系统会自动调用 OCR 识别）")
+                raise HTTPException(status_code=400, detail="PDF 文档没有可用正文，请检查文字层或扫描图像质量")
             else:
                 raise HTTPException(status_code=400, detail="文件内容为空或无法解析，请检查文件是否正常")
 
@@ -7309,6 +7355,7 @@ async def submit_localpath(request: Request, background_tasks: BackgroundTasks, 
                 "ai_summary": False,
                 "ai_summary_pending": True,
                 "ocr_used": ocr_used,
+                "vision_used": data.get("vision_used", False),
                 "source_localpath": str(local_path)
             }
         except ValueError as e:
@@ -13234,8 +13281,9 @@ async def ask_combined_sources(
             raise HTTPException(status_code=400, detail='搜索引擎参数无效')
         if 'web' not in wanted:
             raise HTTPException(status_code=400, detail='请先选择联网搜索')
+    from .ask_combined import CASE_HUB_MCP_SOURCES, answer_combined
     case_mcps = {value for value in case_mcp_sources.split(',') if value}
-    if case_mcps - {'aluris', 'yuandian_case', 'yuandian_law', 'national_law', 'pkulaw_case', 'pkulaw_law', 'qcc_case', 'qcc_law'} or (case_mcps and not case_hub):
+    if case_mcps.difference(CASE_HUB_MCP_SOURCES) or (case_mcps and not case_hub):
         raise HTTPException(status_code=400, detail="不支持的案件中台 MCP 来源")
 
     def json_argument(value, default):
@@ -13283,7 +13331,6 @@ async def ask_combined_sources(
         return await _call_ai_answer_with_continuation(
             selected_model, messages, max_tokens=6500, continuation_tokens=3500)
 
-    from .ask_combined import answer_combined
     result = await answer_combined(
         resolved_question, model, wanted,
         get_db=get_db, call_ai=combined_model_call, parse_file=_parse_case_local_file,
@@ -13293,6 +13340,7 @@ async def ask_combined_sources(
         case_hub=case_hub,
         case_mcp_sources=case_mcps,
         search_provider=search_provider or None,
+        original_question=original_question,
     )
     if resolved_question != original_question:
         result["research_trace"] = list(result.get("research_trace") or []) + [
@@ -14009,7 +14057,7 @@ async def _plan_auto_mcp_sources(
     model: Optional[str] = None,
 ) -> set:
     """按用户诉求从允许范围内选择实际需要调用的 MCP。"""
-    allowed = set(allowed_sources or _AUTO_MCP_SOURCE_CATALOG.keys())
+    allowed = _AUTO_MCP_SOURCE_CATALOG.keys() if allowed_sources is None else allowed_sources
     catalog = {
         source: description for source, description in _AUTO_MCP_SOURCE_CATALOG.items()
         if source in allowed
@@ -14067,7 +14115,7 @@ async def _plan_auto_mcp_sources(
             ]
             prioritized = [
                 source for source in _mandatory_auto_mcp_sources(question, mandatory)
-                if source in allowed
+                if source in catalog
             ] + selected
             return set(list(dict.fromkeys(prioritized))[:max(1, min(int(max_sources), 5))])
     except Exception:
@@ -14076,7 +14124,7 @@ async def _plan_auto_mcp_sources(
     # AI 路由暂不可用时，对高确定性的企业专项问题保底；这不是主路由。
     return {
         source for source in _mandatory_auto_mcp_sources(question, mandatory)
-        if source in allowed
+        if source in catalog
     }
 
 
@@ -14342,16 +14390,16 @@ async def ask_question(
         "mcp_both": {"aluris", "national_law"},
     }
     allowed_mcp_sources = set(strategy_config["routing"]["allowed_sources"])
+    if not platform_enabled("quark"):
+        allowed_mcp_sources.discard("quark_drive")
     if source_mode in ("hybrid", "local_only", "public_web_cases"):
         selected_mcp_sources = set()
-    elif source_mode in legacy_source_modes:
-        selected_mcp_sources = legacy_source_modes[source_mode]
-    elif source_mode.startswith("mcp:"):
+    elif source_mode in legacy_source_modes or source_mode.startswith("mcp:"):
         # MCP-only 是一个数据隔离承诺，不能因为前端传参异常就静默降级为
         # hybrid（否则会意外把本地知识库混入用户明确选定的来源中）。
-        requested_mcp_sources = {
-            value.strip() for value in source_mode[4:].split(",") if value.strip()
-        }
+        requested_mcp_sources = legacy_source_modes.get(source_mode)
+        if requested_mcp_sources is None:
+            requested_mcp_sources = {value.strip() for value in source_mode[4:].split(",") if value.strip()}
         invalid_mcp_sources = requested_mcp_sources - allowed_mcp_sources
         if not requested_mcp_sources or invalid_mcp_sources:
             invalid_text = "、".join(sorted(invalid_mcp_sources)) or "空选择"
@@ -14366,7 +14414,11 @@ async def ask_question(
     # 公开互联网案例模式与「仅本地知识库」一样，是用户明确的数据源承诺：
     # 该模式下不得自动补检任何 MCP，否则界面上写「仅用公开互联网」而实际夹带 MCP 数据。
     mcp_auto_allowed = _auto_mcp_allowed(source_mode, mcp_only)
-    permitted_for_plan = (selected_mcp_sources if mcp_only else set() if local_only or public_web_case_mode or article_ids else allowed_mcp_sources)
+    automatic_case_sources = CASE_SEARCH_SOURCE_SOURCES[_case_search_source_preference()] if mcp_auto_allowed else []
+    allowed_auto_mcp_sources = allowed_mcp_sources & _AUTO_MCP_SOURCE_CATALOG.keys()
+    if mcp_auto_allowed and "aluris" not in automatic_case_sources:
+        allowed_auto_mcp_sources -= {"aluris", "yuandian_case", "pkulaw_case", "qcc_case"}
+    permitted_for_plan = (selected_mcp_sources if mcp_only else set() if local_only or public_web_case_mode or article_ids else allowed_auto_mcp_sources)
     if _ask_needs_intent_plan(original_question):
         _ask_progress_event(request_id, 'intent_start', '正在分析用户原话和当前任务范围')
     intent_plan = await _plan_ask_intent(original_question, follow_up_context, model, permitted_for_plan)
@@ -14385,10 +14437,10 @@ async def ask_question(
             task_kind = intent_plan['task_kind']
             if task_kind == 'answer' and _explicit_external_lookup(original_question):
                 task_kind = 'research'
-            proposed = intent_plan.get('sources', [])
+            proposed = [source for source in intent_plan.get('sources', []) if source in allowed_auto_mcp_sources]
             mandatory = [] if task_kind == 'answer' and not proposed else [
                 source for source in _mandatory_auto_mcp_sources(question, strategy_config['routing']['mandatory'])
-                if source in allowed_mcp_sources]
+                if source in allowed_auto_mcp_sources]
             maximum = max(1, min(int(strategy_config['routing']['max_auto_sources']), 5))
             auto_mcp_sources = set(list(dict.fromkeys(mandatory + proposed))[:maximum])
             if ai_input.SCOPE.get() is not None:
@@ -14396,7 +14448,7 @@ async def ask_question(
         else:
             auto_mcp_sources = await _plan_auto_mcp_sources(
                 question,
-                allowed_sources=allowed_mcp_sources,
+                allowed_sources=allowed_auto_mcp_sources,
                 max_sources=strategy_config["routing"]["max_auto_sources"],
                 mandatory=strategy_config["routing"]["mandatory"],
                 model=model,
@@ -14405,7 +14457,7 @@ async def ask_question(
         if task_kind == 'answer' and _explicit_external_lookup(original_question):
             task_kind = 'research'
             auto_mcp_sources.update(source for source in _mandatory_auto_mcp_sources(
-                original_question, strategy_config['routing']['mandatory']) if source in allowed_mcp_sources)
+                original_question, strategy_config['routing']['mandatory']) if source in allowed_auto_mcp_sources)
         if not auto_mcp_sources and not case_search and not article_ids and task_kind in {'answer', 'web'} and not re.search(r'知识库|本地资料|本地文章', original_question):
             _ask_progress_event(request_id, 'task_route', '已按当前任务选择直接回答' if task_kind == 'answer' else '已按当前任务选择公开网页检索')
             result = await _ask_direct_ai(original_question, model, conversation_context, skill_id, request_id,
@@ -14769,14 +14821,18 @@ async def ask_question(
     case_library_context = ""
     case_library_error = ""
     gongbao_exact_hit = False
-    if use_aluris_mcp:
+    if mcp_only and use_aluris_mcp:
         case_search_sources = list(CASE_SOURCE_MCP)
     elif public_web_case_mode:
         case_search_sources = list(CASE_SOURCE_PUBLIC)
     else:
         # 混合问答里的案例检索跟随用户在设置中选定的默认召回层。
-        case_search_sources = list(CASE_SEARCH_SOURCE_SOURCES[_case_search_source_preference()])
+        case_search_sources = [
+            source for source in automatic_case_sources
+            if source not in CASE_SOURCE_MCP or source in allowed_mcp_sources
+        ]
     uses_case_mcp = "aluris" in case_search_sources
+    uses_public_cases = "wikisource" in case_search_sources
     should_search_case_library = (
         public_web_case_mode
         or use_aluris_mcp
@@ -14793,14 +14849,14 @@ async def ask_question(
             )
         )
     )
-    if should_search_case_library:
+    if should_search_case_library and case_search_sources:
         try:
             wants_case_research = public_web_case_mode or forced_case_search or use_aluris_mcp or any(
                 marker in question for marker in (
                     "案例", "裁判", "判决", "类案", "支持与不支持", "相反观点"
                 )
             )
-            if wants_case_research or not uses_case_mcp:
+            if wants_case_research or uses_public_cases:
                 case_research = await search_cases_structured(
                     question, top_k=6,
                     verify_sources=uses_case_mcp,
@@ -14825,13 +14881,18 @@ async def ask_question(
                     request_id, "aluris_cases", "法随权威案例检索与来源检查完成",
                     data={"result_chars": len(case_text)},
                 )
-            else:
-                case_header = "【公开互联网案例检索结果（网络公开裁判文书案例数据库）】"
-                case_note = (
-                    "以下案例来自网络公开裁判文书案例数据库，属社区搬运的裁判文书扫描/转录，不是法院官方发布；"
-                    "案号、法院与裁判理由均以页面原文为准，正式引用前必须点开原文核对。"
-                    "不得把存档案例说成指导性案例或公报案例，也不得补写页面中不存在的案号与裁判理由。"
+            if uses_public_cases:
+                public_case_note = (
+                    "标注为公开存档的案例来自网络公开裁判文书案例数据库，属社区搬运的裁判文书扫描或转录。"
+                    "引用时请注明“公开存档、非法院官方发布”，并打开原文核对案号、法院与裁判理由。"
+                    "不得把存档案例说成指导性案例或公报案例，也不得补写未提供的事实。"
                 )
+                if uses_case_mcp:
+                    case_header = "【法随·案例库 MCP 与公开互联网案例检索结果】"
+                    case_note = "请按每项检索结果标注的来源分别引用。" + public_case_note
+                else:
+                    case_header = "【公开互联网案例检索结果（网络公开裁判文书案例数据库）】"
+                    case_note = public_case_note
                 research_trace.append("按争点检索公开互联网案例存档，并标注来源与核验级别")
                 _ask_progress_event(
                     request_id, "public_cases", "公开互联网案例检索完成",
@@ -14863,7 +14924,8 @@ async def ask_question(
     should_search_national_laws = (
         use_national_law_mcp
         or (
-            mcp_auto_allowed and (not scoped_ids or scoped_provision_lookup) and not is_casual
+            mcp_auto_allowed and "national_law" in allowed_mcp_sources
+            and (not scoped_ids or scoped_provision_lookup) and not is_casual
             and (law_intent or case_intent)
             and not (is_meta and not any(marker in question for marker in ("法律", "法规", "法条", "规定", "效力")))
         )
@@ -14890,7 +14952,8 @@ async def ask_question(
     yuandian_case_context = ""
     yuandian_case_error = ""
     should_search_yuandian_cases = use_yuandian_case_mcp or (
-        mcp_auto_allowed and uses_case_mcp and not scoped_ids and not is_casual
+        mcp_auto_allowed and "yuandian_case" in allowed_mcp_sources
+        and uses_case_mcp and not scoped_ids and not is_casual
         and case_intent
         and not (is_meta and not any(marker in question for marker in ("案例", "裁判", "判决", "判例", "争点")))
     )
@@ -14925,7 +14988,8 @@ async def ask_question(
     pkulaw_case_context = ""
     pkulaw_case_error = ""
     should_search_pkulaw_cases = use_pkulaw_case_mcp or (
-        mcp_auto_allowed and uses_case_mcp and not scoped_ids and not is_casual
+        mcp_auto_allowed and "pkulaw_case" in allowed_mcp_sources
+        and uses_case_mcp and not scoped_ids and not is_casual
         and case_intent
         and not (is_meta and not any(marker in question for marker in ("案例", "裁判", "判决", "判例", "争点")))
     )
@@ -14957,7 +15021,8 @@ async def ask_question(
     yuandian_law_context = ""
     yuandian_law_error = ""
     should_search_yuandian_laws = use_yuandian_law_mcp or (
-        mcp_auto_allowed and (not scoped_ids or scoped_provision_lookup) and not is_casual
+        mcp_auto_allowed and "yuandian_law" in allowed_mcp_sources
+        and (not scoped_ids or scoped_provision_lookup) and not is_casual
         and (law_intent or case_intent)
         and not (is_meta and not any(marker in question for marker in ("法律", "法规", "法条", "规定", "效力", "原文")))
     )
@@ -14986,7 +15051,8 @@ async def ask_question(
     pkulaw_law_context = ""
     pkulaw_law_error = ""
     should_search_pkulaw_laws = use_pkulaw_law_mcp or (
-        mcp_auto_allowed and (not scoped_ids or scoped_provision_lookup) and not is_casual
+        mcp_auto_allowed and "pkulaw_law" in allowed_mcp_sources
+        and (not scoped_ids or scoped_provision_lookup) and not is_casual
         and (law_intent or case_intent)
         and not (is_meta and not any(marker in question for marker in ("法律", "法规", "法条", "规定", "效力", "原文")))
     )
@@ -15037,9 +15103,8 @@ async def ask_question(
     qcc_executive_context = ""
     qcc_executive_error = ""
     qcc_company_text = ""
-    # “企查查·企业信息”是用户最常选的企业入口。对明确的多主体历史/任职
-    # 比对，即使用户只勾选这一入口，也在同一 QCC 授权边界内补齐历史与
-    # 董监高 Server；这避免界面上一次选择导致证据链静默缺段。
+    # 自动模式可在策略允许的范围补齐历史与董监高证据。
+    # 手动模式各服务为独立选项，只调用用户勾选的服务。
     enterprise_has_history_request = bool(
         qcc_extract_company_names(question)
         and any(marker in question for marker in _AUTO_ENTERPRISE_HISTORY_MARKERS)
@@ -15082,12 +15147,16 @@ async def ask_question(
     )
     qcc_history_dependency = (
         use_qcc_company_mcp
+        and mcp_auto_allowed
+        and "qcc_history" in allowed_mcp_sources
         and enterprise_has_history_request
         and not use_qcc_history_mcp
         and not qcc_company_has_history_evidence
     )
     qcc_executive_dependency = (
         use_qcc_company_mcp
+        and mcp_auto_allowed
+        and "qcc_executive" in allowed_mcp_sources
         and enterprise_has_people_request
         and not use_qcc_executive_mcp
         and not qcc_company_has_people_evidence
@@ -15132,8 +15201,7 @@ async def ask_question(
         except QccMCPError as exc:
             qcc_executive_error = str(exc)
 
-    # 显式只选“企查查·企业信息”时，依赖能力仍必须进入该来源的证据包；
-    # 否则 MCP-only 的上下文筛选会把已经成功取得的历史/任职结果丢掉。
+    # 将自动补充的历史/任职证据并入企业信息证据包。
     if qcc_history_dependency and qcc_history_context:
         qcc_company_context += qcc_history_context
     if qcc_executive_dependency and qcc_executive_context:
@@ -15744,7 +15812,11 @@ C. 回答末尾用以下机器可解析格式列出所用本地来源（每篇�
                 "name": "法随·案例库 MCP",
                 "title": "法随·案例库 MCP",
                 "url": ALURIS_MCP_URL,
-            }] if case_library_context else []) + ([{
+            }] if case_library_context and uses_case_mcp else []) + ([{
+                "name": "公开互联网案例",
+                "title": "网络公开裁判文书案例数据库",
+                "url": "https://zh.wikisource.org/",
+            }] if case_library_context and uses_public_cases else []) + ([{
                 "name": "最高人民法院公报官网",
                 "title": "最高人民法院公报官网精确校验",
                 "url": GONGBAO_BASE_URL,
@@ -19543,10 +19615,12 @@ class InterestParameterRecognitionRequest(BaseModel):
 
 @app.post("/api/interest-calculator/recognize-image")
 async def recognize_interest_image(request: Request):
-    """Recognize a pasted screenshot through the configured OCR service."""
+    """Read a screenshot using the effective interest-parameter model."""
     from io import BytesIO
     from PIL import Image, ImageOps, UnidentifiedImageError
     from starlette.concurrency import run_in_threadpool
+    from .ai_capabilities import document_model, resolve_image_input
+    from .file_vision import read_visual_pages
     from .ocr_service import OcrError, recognize
 
     limit = 10 * 1024 * 1024
@@ -19556,7 +19630,7 @@ async def recognize_interest_image(request: Request):
             raise HTTPException(413, "截图不能超过 10 MB")
         image.extend(chunk)
 
-    def read_screenshot():
+    def normalize_screenshot():
         try:
             with Image.open(BytesIO(image), formats=["PNG", "JPEG", "WEBP"]) as source:
                 if source.width * source.height > 25_000_000:
@@ -19567,18 +19641,36 @@ async def recognize_interest_image(request: Request):
             raise HTTPException(400, "请粘贴有效的 PNG、JPEG 或 WebP 截图") from None
         if output.tell() > limit:
             raise HTTPException(413, "截图转换后超过 10 MB，请裁剪后重试")
+        return output.getvalue()
+
+    def cloud_read(payload):
         try:
-            return recognize(output.getvalue(), api_key=ocr_settings.key(),
+            return recognize(payload, api_key=ocr_settings.key(),
                              filename="interest-screenshot.png", retry_count=1).strip()
         except OcrError as exc:
             raise HTTPException(503, str(exc)) from None
 
-    text = await run_in_threadpool(read_screenshot)
-    if not text:
+    payload = await run_in_threadpool(normalize_screenshot)
+    model = document_model(ai_config_module.effective_purpose_model('interest_parameters'))
+    vision = await resolve_image_input(model)
+    if vision:
+        with tempfile.TemporaryDirectory(prefix='stella-interest-screenshot-') as folder:
+            path = Path(folder) / 'interest-screenshot.png'
+            await run_in_threadpool(path.write_bytes, payload)
+            try:
+                readings = await read_visual_pages(
+                    [{'path': path, 'name': path.name, 'visual_pages': [0]}], model, _case_file_call_ai,
+                )
+            except (HTTPException, RuntimeError, asyncio.TimeoutError, OSError, ValueError) as exc:
+                raise HTTPException(502, "所选模型未能识读截图，请核对图像质量或粘贴文字重试") from exc
+        text = readings[0]['chunk_text'] if readings else ''
+    else:
+        text = await run_in_threadpool(cloud_read, payload)
+    if not text.replace('［无法辨认］', '').strip():
         raise HTTPException(422, "截图中未识别到文字")
     if len(text) > MAX_DESCRIPTION_LENGTH:
         raise HTTPException(413, "截图文字过多，请裁剪出与计息有关的部分")
-    return {"text": text}
+    return {"text": text, "vision_used": vision, "ocr_used": not vision}
 
 
 @app.post("/api/interest-calculator/recognize")
@@ -19590,8 +19682,10 @@ async def recognize_interest_parameters(payload: InterestParameterRecognitionReq
     if len(description) > MAX_DESCRIPTION_LENGTH:
         raise HTTPException(status_code=400, detail=f"识别文字不能超过 {MAX_DESCRIPTION_LENGTH} 个字符")
 
+    from .ai_capabilities import document_model
+
     configured_model = ai_config_module.effective_purpose_model("interest_parameters")
-    request_model = _effective_fallback_model() if configured_model == "workbuddy" else configured_model
+    request_model = document_model(configured_model)
     try:
         result, actual_model = await ai_client_module.call_ai_with_fallback(
             request_model,
@@ -20473,17 +20567,17 @@ def knowledge_expand_enterprise_options(q: str = ""):
         candidates = []
         if "case_manager_clients" in existing_tables:
             candidates.append(
-                """SELECT id,name,identity_code,industry,region,updated_at,
+                """SELECT id,trim(name) AS name,upper(trim(identity_code)) AS identity_code,industry,region,updated_at,
                           '客户信息库' AS library,0 AS library_priority
                    FROM case_manager_clients
-                   WHERE trim(COALESCE(name,''))<>'' AND COALESCE(client_type,'')<>'个人'"""
+                   WHERE trim(COALESCE(name,''))<>'' AND trim(client_type)='单位'"""
             )
         if "case_manager_opponents" in existing_tables:
             candidates.append(
-                """SELECT id,name,identity_code,industry,region,updated_at,
+                """SELECT id,trim(name) AS name,upper(trim(identity_code)) AS identity_code,industry,region,updated_at,
                           '对方信息库' AS library,1 AS library_priority
                    FROM case_manager_opponents
-                   WHERE trim(COALESCE(name,''))<>'' AND COALESCE(opponent_type,'')<>'个人'"""
+                   WHERE trim(COALESCE(name,''))<>'' AND trim(opponent_type)='单位'"""
             )
 
         candidate_sql = " UNION ALL ".join(candidates)
@@ -20492,14 +20586,14 @@ def knowledge_expand_enterprise_options(q: str = ""):
         if keyword:
             escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             pattern = f"%{escaped}%"
-            filter_sql = "WHERE name LIKE ? ESCAPE '\\'"
-            params.append(pattern)
+            filter_sql = "WHERE name LIKE ? ESCAPE '\\' OR identity_code LIKE ? ESCAPE '\\'"
+            params.extend([pattern, pattern])
 
         cte = f"""WITH candidates AS ({candidate_sql}),
             filtered AS (SELECT * FROM candidates {filter_sql}),
             ranked AS (
                 SELECT *,ROW_NUMBER() OVER (
-                    PARTITION BY name ORDER BY library_priority ASC,updated_at DESC,id DESC
+                    PARTITION BY name ORDER BY COALESCE(identity_code,'')='',library_priority ASC,updated_at DESC,id DESC
                 ) AS name_rank
                 FROM filtered
             ),
@@ -20514,8 +20608,9 @@ def knowledge_expand_enterprise_options(q: str = ""):
         ).fetchone()[0]
         order_params = list(params)
         if keyword:
-            order_sql = "CASE WHEN r.name=? THEN 0 WHEN r.name LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END,"
-            order_params.extend([keyword, f"{escaped}%"])
+            order_sql = ("CASE WHEN r.identity_code=? COLLATE NOCASE OR r.name=? THEN 0 "
+                         "WHEN r.name LIKE ? ESCAPE '\\' OR r.identity_code LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END,")
+            order_params.extend([keyword, keyword, f"{escaped}%", f"{escaped}%"])
         else:
             order_sql = ""
         limit = 50 if keyword else 20
@@ -20534,17 +20629,85 @@ def knowledge_expand_enterprise_options(q: str = ""):
 async def knowledge_expand_enterprise_intelligence(request: Request):
     try:
         body = await request.json()
-        data = await query_company_intelligence(
-            body.get("companies") or [],
-            body.get("categories") or ["judicial", "penalty", "news"],
-            days=int(body.get("days") or 7),
-            limit_per_category=int(body.get("limit_per_category") or 50),
+        if not isinstance(body, dict):
+            raise ValueError("invalid request payload")
+        days = int(body.get("days") or 7)
+        limit = int(body.get("limit_per_category") or 50)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="企业情报查询参数无效") from exc
+    try:
+        return await query_company_intelligence(
+            body.get("companies", []),
+            body.get("categories", ["judicial", "penalty", "news"]),
+            days=days,
+            limit_per_category=limit,
         )
-        return data
     except FinChinaError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=400, detail="企业情报查询参数无效")
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+_EXPLORE_HISTORY_QUERY_KEY = "__explore_query__"
+_EXPLORE_HISTORY_COVERAGE_KEY = "__explore_coverage__"
+_EXPLORE_PUBLICATION_TZ = datetime.timezone(datetime.timedelta(hours=8), name="Asia/Shanghai")
+
+
+def _expand_date_from_match(match: re.Match) -> str:
+    try:
+        return datetime.date(*(int(part) for part in match.groups())).isoformat()
+    except ValueError:
+        return ""
+
+
+def _expand_date_metadata(raw: str) -> str:
+    try:
+        timestamp = datetime.datetime.fromisoformat(raw.strip())
+    except ValueError:
+        match = re.search(r'(\d{4})[年\-/]?(\d{1,2})[月\-/]?(\d{1,2})', raw)
+        return _expand_date_from_match(match) if match else ""
+    if timestamp.tzinfo is not None:
+        timestamp = timestamp.astimezone(_EXPLORE_PUBLICATION_TZ)
+    return timestamp.date().isoformat()
+
+
+def _expand_topic_groups(value: str) -> list[tuple[str, ...]]:
+    if not isinstance(value, str) or len(value) > 120:
+        raise HTTPException(status_code=400, detail="检索主题最多120个字符")
+    normalized = unicodedata.normalize("NFKC", value).strip().casefold()
+    groups = list(dict.fromkeys(
+        tuple(re.findall(r"[^\s\"“”《》]+", group))
+        for group in re.split(r"[,、;\n]+", normalized)
+    ))
+    groups = [group for group in groups if group]
+    if value.strip() and not groups:
+        raise HTTPException(status_code=400, detail="请输入有效的检索主题")
+    if len(groups) > 8 or any(len(group) > 8 for group in groups):
+        raise HTTPException(status_code=400, detail="最多输入8组主题，每组最多8个词")
+    return groups
+
+
+def _expand_topic_score(groups: list[tuple[str, ...]], title: str, text: str = "") -> int:
+    title = unicodedata.normalize("NFKC", title).casefold()
+    if any(all(term in title for term in group) for group in groups):
+        return 2
+    combined = title + " " + unicodedata.normalize("NFKC", text).casefold()
+    return int(any(all(term in combined for term in group) for group in groups))
+
+
+def _expand_saved_articles(conn, items: list[dict]) -> None:
+    urls = list(dict.fromkeys(item["url"] for item in items if isinstance(item.get("url"), str) and item["url"]))
+    saved = {}
+    if urls:
+        placeholders = ",".join("?" for _ in urls)
+        saved = dict(conn.execute(
+            f"SELECT source_url, MAX(id) FROM articles WHERE source_url IN ({placeholders}) GROUP BY source_url", urls
+        ).fetchall())
+    for item in items:
+        url = item.get("url")
+        article_id = saved.get(url) if isinstance(url, str) else None
+        if article_id:
+            item["article_id"] = article_id
+        else:
+            item.pop("article_id", None)
 
 
 @app.post("/api/knowledge-expand/search")
@@ -20558,83 +20721,74 @@ async def knowledge_expand_search(request: Request):
     - days: 近N天（如 3, 7, 30）
     - date_from: 自定义起始日期（YYYY-MM-DD）
     - date_to: 自定义结束日期（YYYY-MM-DD）
+    - query: 可选主题。空格连接共现词，逗号或顿号分隔备选主题。
     """
     try:
         body = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="请求格式错误")
 
-    domains = body.get("domains", [])
-    if not domains:
-        raise HTTPException(status_code=400, detail="请至少选择一个专业领域")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="请求格式错误")
+    raw_query = body.get("query")
+    if raw_query is None:
+        raw_query = ""
+    topic_groups = _expand_topic_groups(raw_query)
+    query = raw_query.strip()
 
-    # 获取时间范围参数
-    sources_filter = body.get("sources", [])  # 空列表表示所有来源
+    domains = body.get("domains", [])
+    sources_filter = body.get("sources", [])
+    req_keywords = body.get("keywords", {})
+    if (not isinstance(domains, list) or not all(isinstance(d, str) for d in domains)
+            or not isinstance(sources_filter, list) or not all(isinstance(s, str) for s in sources_filter)
+            or not isinstance(req_keywords, dict) or any(
+                not isinstance(domain, str)
+                or domain in {_EXPLORE_HISTORY_QUERY_KEY, _EXPLORE_HISTORY_COVERAGE_KEY}
+                or not domain.strip()
+                or not isinstance(terms, list)
+                or not all(isinstance(term, str) and term.strip() for term in terms)
+                for domain, terms in req_keywords.items()
+            )):
+        raise HTTPException(status_code=400, detail="检索来源、领域或关键词格式无效")
+    if any(not value.strip() for value in sources_filter):
+        raise HTTPException(status_code=400, detail="来源名称不能为空")
+    domains = list(dict.fromkeys(domain.strip() for domain in domains if domain.strip()))
+    sources_filter = list(dict.fromkeys(source.strip() for source in sources_filter))
+    if not domains and not topic_groups:
+        raise HTTPException(status_code=400, detail="请输入检索主题，或选择一个专业领域")
+
     days = body.get("days")
     date_from = body.get("date_from")
     date_to = body.get("date_to")
 
-    # 计算日期范围
-    now = datetime.datetime.now()
-
-    if date_from and date_to:
-        # 自定义日期范围
+    today = datetime.datetime.now(_EXPLORE_PUBLICATION_TZ).date()
+    if date_from not in (None, "") or date_to not in (None, ""):
+        if date_from in (None, "") or date_to in (None, ""):
+            raise HTTPException(status_code=400, detail="请选择完整的起止日期")
         try:
-            start_date = datetime.datetime.strptime(date_from, "%Y-%m-%d")
-            end_date = datetime.datetime.strptime(date_to, "%Y-%m-%d")
-            # 设置结束日期为当天结束
-            end_date = end_date.replace(hour=23, minute=59, second=59)
-            date_range_label = f"检索范围：{date_from} ~ {date_to}"
-        except ValueError:
+            start_date = datetime.datetime.strptime(date_from, "%Y-%m-%d").date()
+            end_date = datetime.datetime.strptime(date_to, "%Y-%m-%d").date()
+        except (TypeError, ValueError):
             raise HTTPException(status_code=400, detail="日期格式错误，请使用 YYYY-MM-DD 格式")
-    elif days:
-        # 近N天
-        days = int(days)
-        # 页面按“自然日”展示日期范围，起始日必须从 00:00 开始。
-        # 旧逻辑保留了当前时分秒，会误删起始日早些时候发布的文章。
-        start_date = (now - datetime.timedelta(days=days)).replace(
-            hour=0, minute=0, second=0, microsecond=0
-        )
-        end_date = now
-        day_names = {3: "三天", 7: "七天", 30: "一个月"}
-        date_range_label = f"检索近{day_names.get(days, str(days) + '天')}：{start_date.strftime('%Y-%m-%d')} ~ {end_date.strftime('%Y-%m-%d')}"
+        if end_date < start_date:
+            raise HTTPException(status_code=400, detail="结束日期须晚于或等于开始日期")
+        date_from, date_to = start_date.isoformat(), end_date.isoformat()
+        days = None
+        date_range_label = f"检索范围：{date_from} ~ {date_to}"
     else:
-        # 默认近三天
-        days = 3
-        start_date = (now - datetime.timedelta(days=3)).replace(
-            hour=0, minute=0, second=0, microsecond=0
-        )
-        end_date = now
-        date_range_label = f"检索范围：{start_date.strftime('%Y-%m-%d')} ~ {end_date.strftime('%Y-%m-%d')}"
+        if days in (None, ""):
+            days = 3
+        elif isinstance(days, str) and re.fullmatch(r"[0-9]{1,4}", days.strip()):
+            days = int(days)
+        elif type(days) is not int:
+            raise HTTPException(status_code=400, detail="检索天数无效")
+        if not 1 <= days <= 3650:
+            raise HTTPException(status_code=400, detail="检索天数应在1至3650天内")
+        start_date, end_date = today - datetime.timedelta(days=days), today
+        day_names = {3: "三天", 7: "七天", 30: "一个月"}
+        date_range_label = f"检索近{day_names.get(days, str(days) + '天')}：{start_date.isoformat()} ~ {end_date.isoformat()}"
 
-    # ── 从数据库加载领域关键词 ──────────────────────────────────────
-    # 用户在后台配置的领域关键词优先于内置关键词
-    db_keywords = {}  # {domain: [keyword1, keyword2, ...]}
-    try:
-        persist_history = body.get("_persist_history", True)
-    except Exception:
-        persist_history = True
-
-    try:
-        with get_db() as conn:
-            for domain in domains:
-                rows = conn.execute(
-                    "SELECT keyword FROM expand_domain_keywords WHERE domain = ?",
-                    (domain,)
-                ).fetchall()
-                kws = [r[0] for r in rows if r[0]]
-                if kws:
-                    db_keywords[domain] = kws
-    except Exception:
-        pass  # 数据库查不到不影响运行
-
-    # 优先用请求体中的 keywords，否则用数据库关键词，最后用内置关键词
-    req_keywords = body.get("keywords", {})
-    # 构建最终 keywords_map：请求体 > 数据库 > 内置
-    keywords_map = dict(req_keywords)
-    for domain, kws in db_keywords.items():
-        if domain not in keywords_map:
-            keywords_map[domain] = kws
+    persist_history = body.get("_persist_history") is not False
 
     # 领域关键词映射（扩充版）
     DOMAIN_KEYWORDS = {
@@ -20696,28 +20850,35 @@ async def knowledge_expand_search(request: Request):
         ],
     }
 
+    keywords_map = {domain: list(dict.fromkeys(term.strip() for term in terms))
+                    for domain, terms in req_keywords.items()}
+    unresolved = [domain for domain in domains if domain not in keywords_map]
+    if unresolved:
+        with get_db() as conn:
+            for domain in unresolved:
+                rows = conn.execute(
+                    "SELECT keyword, source FROM expand_domain_keywords WHERE domain=? ORDER BY id",
+                    (domain,),
+                ).fetchall()
+                excluded = {row["keyword"] for row in rows if row["source"] == "excluded"}
+                custom = [row["keyword"] for row in rows if row["source"] != "excluded" and row["keyword"]]
+                candidates = custom or DOMAIN_KEYWORDS.get(domain, [domain])
+                keywords_map[domain] = [term for term in candidates if term not in excluded]
+
+    # A selected field is evaluated independently of unrelated classifications.
+    classification_keywords = (
+        {domain: keywords_map[domain] for domain in domains}
+        if domains else {**DOMAIN_KEYWORDS, **keywords_map}
+    )
+
     def matches_domain(title: str, text: str = "", target_domain: str = "") -> str:
         """检查标题/摘要是否匹配指定领域"""
-        if not target_domain:
-            return ""
         combined = (title + " " + text).lower()
-        
-        # 获取该领域的关键词（优先级：请求体 > 数据库 > 内置）
-        domain_keywords = keywords_map.get(target_domain, [])
-        if not domain_keywords:
-            domain_keywords = DOMAIN_KEYWORDS.get(target_domain, [])
-        
-        if not domain_keywords:
-            return ""
-        
-        # 检查是否匹配该领域的关键词
-        for kw in domain_keywords:
-            if kw.lower() in combined:
-                return target_domain
-        return ""
+        return target_domain if any(kw.lower() in combined for kw in keywords_map.get(target_domain, [])) else ""
 
     all_results = []
     source_stats = {}
+    body_fetch_slots = asyncio.Semaphore(16)
 
     def extract_date_from_url(url: str) -> str:
         """从URL中提取日期，如 t20251227 或 /2025/12/27/"""
@@ -20731,12 +20892,8 @@ async def knowledge_expand_search(request: Request):
         for p in patterns:
             m = re.search(p, url)
             if m:
-                try:
-                    y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
-                    if 1 <= mo <= 12 and 1 <= d <= 31:
-                        return f"{y}-{mo:02d}-{d:02d}"
-                except Exception:
-                    pass
+                if date := _expand_date_from_match(m):
+                    return date
         return ''
 
     # ══════════════════════════════════════════════════════════════
@@ -20885,6 +21042,10 @@ async def knowledge_expand_search(request: Request):
         except Exception:
             return result
 
+    async def fetch_candidate_body(url: str) -> dict:
+        async with body_fetch_slots:
+            return await fetch_article_body(url)
+
     def _extract_date_from_body_html(soup: BeautifulSoup, url: str = '') -> str:
         """
         从正文 HTML 中提取发布日期，按优先级依次尝试：
@@ -20913,10 +21074,8 @@ async def knowledge_expand_search(request: Request):
                 soup.find('meta', attrs={'itemprop': name})
             )
             if tag and tag.get('content'):
-                raw = tag['content']
-                m = re.search(r'(\d{4})[年\-/]?(\d{1,2})[月\-/]?(\d{1,2})', str(raw))
-                if m:
-                    return f"{m.group(1)}-{m.group(2).zfill(2)}-{m.group(3).zfill(2)}"
+                if date := _expand_date_metadata(str(tag['content'])):
+                    return date
 
         # ── 优先级2：正文区域日期文本 ──
         # 先找到正文主体区域（排除导航、侧栏、页脚）
@@ -20929,29 +21088,19 @@ async def knowledge_expand_search(request: Request):
         if not body_area:
             body_area = soup.body or soup
 
-        body_text = body_area.get_text()
+        body_text = body_area.get_text(separator=' ', strip=True)[:1200]
 
         # 日期引导词 + 日期的正则（支持多种格式）
         lead_patterns = [
             # "发布时间：2025年12月27日" / "发布时间:2025-12-27"
-            r'发布(?:时间|日期|于)[:：]?\s*(\d{4})[年\-/](\d{1,2})[月\-/](\d{1,2})',
-            # "日期：2025-12-27"
-            r'日期[:：]\s*(\d{4})[年\-/](\d{1,2})[月\-/](\d{1,2})',
+            r'发布(?:时间|日期|于)\s*[:：]?\s*(\d{4})[年\-/](\d{1,2})[月\-/](\d{1,2})',
             # "2025年12月27日发布"
-            r'(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日\s*(?:发布|见)',
-            # "2025-12-27"（独立出现在正文中，YYYY-MM-DD 格式）
-            r'(?<![-\d])(\d{4})-(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])(?![-\d])',
-            # "2025/12/27"
-            r'(?<![/\d])(\d{4})/(0?[1-9]|1[0-2])/(0?[1-9]|[12]\d|3[01])(?![/\d])',
-            # "2025.12.27"
-            r'(?<![.\d])(\d{4})\.(0?[1-9]|1[0-2])\.(0?[1-9]|[12]\d|3[01])(?![.\d])',
+            r'(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日\s*发布',
         ]
         for pat in lead_patterns:
-            m = re.search(pat, body_text)
-            if m:
-                y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
-                if 1 <= mo <= 12 and 1 <= d <= 31 and 2000 <= y <= 2030:
-                    return f"{y}-{mo:02d}-{d:02d}"
+            for match in re.finditer(pat, body_text):
+                if date := _expand_date_from_match(match):
+                    return date
 
         # ── 优先级3：页脚元数据行 ──
         for sel in ['.info', '.meta', '.footer-info', '.article-info', '.source',
@@ -20959,15 +21108,14 @@ async def knowledge_expand_search(request: Request):
             info_el = soup.select_one(sel)
             if info_el:
                 info_text = info_el.get_text(separator=' ', strip=True)
-                # 来源、编辑、审核、发布时间等
+                # 页脚中明确标注的发布或日期字段。
                 meta_m = re.search(
-                    r'(?:发布|来源|编辑|审核|日期|时间)[:：\s]+(\d{4})[年\-/](\d{1,2})[月\-/](\d{1,2})',
+                    r'(?:发布日期|发布时间|发布于|日期|时间)[:：\s]+(\d{4})[年\-/](\d{1,2})[月\-/](\d{1,2})',
                     info_text
                 )
                 if meta_m:
-                    y, mo, d = int(meta_m.group(1)), int(meta_m.group(2)), int(meta_m.group(3))
-                    if 1 <= mo <= 12 and 1 <= d <= 31:
-                        return f"{y}-{mo:02d}-{d:02d}"
+                    if date := _expand_date_from_match(meta_m):
+                        return date
 
         # ── 优先级4：URL 兜底 ──
         return extract_date_from_url(url)
@@ -21019,43 +21167,32 @@ async def knowledge_expand_search(request: Request):
         text = re.sub(r'\s+', ' ', text).strip()
         return text[:50000]
 
-    def classify_by_body(body_text: str, title: str = '',
-                          custom_keywords_map: dict = None) -> list:
+    def classify_by_body(body_text: str, title: str, domain_keywords: dict) -> list:
         """
         基于正文文本 + 标题对文章进行领域分类。
         返回匹配上的领域列表（按置信度排序）。
         算法：统计各领域关键词在正文中出现的次数，考虑密度（每千字出现次数）
               和位置权重（标题区×4，前200字×2）
-        同时处理内置领域（DOMAIN_KEYWORDS）和自定义领域（custom_keywords_map额外领域）
+        仅在检索范围有效关键词中确定文章所属领域。
         """
         if not body_text and not title:
             return []
 
-        combined = (title + ' ' + body_text).lower()
+        body_text = body_text.lower()
+        combined = title.lower() + ' ' + body_text
         # 取前300字模拟"标题区"
         prefix = combined[:300]
 
         results = []  # [(domain, score)]
 
-        # 合并内置领域 + 自定义领域（custom_keywords_map中可能有DOMAIN_KEYWORDS没有的）
-        all_domain_kw = dict(DOMAIN_KEYWORDS)
-        if custom_keywords_map and isinstance(custom_keywords_map, dict):
-            for d, kws in custom_keywords_map.items():
-                if kws:
-                    all_domain_kw[d] = kws  # 自定义关键词覆盖内置
-
-        for domain, keywords in all_domain_kw.items():
-            kw_list = keywords
-            if not kw_list:
-                continue
-
+        for domain, keywords in domain_keywords.items():
             score = 0
             hit_count = 0
             # 统计标题区（前300字）的命中（权重×2）
-            for kw in kw_list:
+            for kw in keywords:
                 kw_l = kw.lower()
                 prefix_count = prefix.count(kw_l)
-                body_count = body_text.lower().count(kw_l) - prefix_count
+                body_count = body_text.count(kw_l) - prefix_count
                 body_count = max(0, body_count)
                 total = prefix_count * 2 + body_count
                 if total > 0:
@@ -21135,14 +21272,20 @@ async def knowledge_expand_search(request: Request):
             return False
         # 剥离URL中的#锚点（常见于政府网站，不影响内容）
         href = href.split('#')[0]
+        if not href:
+            return False
         href_lower = href.lower()
         # 跳过特殊协议和典型非文章路径
         for skip in _SKIP_URL_PARTS:
             if skip in href_lower:
                 return False
         # 跳过文件扩展名
-        from urllib.parse import urlparse
-        parsed = urlparse(href if href.startswith('http') else urljoin(base_url, href))
+        try:
+            parsed = urlparse(urljoin(base_url, href))
+        except ValueError:
+            return False
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return False
         path = parsed.path.lower()
         if parsed.netloc.endswith('mp.weixin.qq.com') and path in ('/s', '/s/'):
             return True
@@ -21180,13 +21323,12 @@ async def knowledge_expand_search(request: Request):
         m = re.search(r"timeConvert\(['\"]?(\d{10})['\"]?\)", text)
         if m:
             try:
-                ts_date = datetime.datetime.fromtimestamp(int(m.group(1)))
-                return ts_date.strftime('%Y-%m-%d')
-            except Exception:
+                return datetime.datetime.fromtimestamp(int(m.group(1)), _EXPLORE_PUBLICATION_TZ).date().isoformat()
+            except (OSError, OverflowError, ValueError):
                 pass
-        m = re.search(r'(\d{4})[年\-\/](\d{1,2})[月\-\/](\d{1,2})', text)
-        if m:
-            return f"{m.group(1)}-{m.group(2).zfill(2)}-{m.group(3).zfill(2)}"
+        for match in re.finditer(r'(\d{4})[年\-\/.](\d{1,2})[月\-\/.](\d{1,2})', text):
+            if date := _expand_date_from_match(match):
+                return date
         return extract_date_from_url(href)
 
     def _unwrap_search_url(href: str) -> str:
@@ -21216,49 +21358,55 @@ async def knowledge_expand_search(request: Request):
             (account_compact in compact and "mp.weixin.qq.com" in text)
         )
 
-    async def fetch_with_playwright(url: str, max_items: int = 60) -> list:
+    def _extract_listed_articles(page_html: str, page_url: str, limit: int) -> list[dict]:
+        soup = BeautifulSoup(page_html, 'html.parser')
+        items = []
+        seen_urls = set()
+        for tag in soup.find_all('a', href=True):
+            href = tag.get('href', '')
+            text = (tag.get('title') or tag.get_text(separator=' ', strip=True)).strip()
+            if not _is_valid_link(href, text, page_url):
+                continue
+            url = urljoin(page_url, href).split('#')[0].rstrip('/')
+            if url in seen_urls:
+                continue
+            seen_urls.add(url)
+            row = tag.find_parent(['li', 'tr']) or tag.parent
+            published = row.find('time', datetime=True) if row else None
+            row_text = " ".join(
+                part.strip() for part in row.strings
+                if part.strip() and not any(parent is tag for parent in part.parents)
+            ) if row else ""
+            date = _expand_date_metadata(published['datetime']) if published else ''
+            date = date or _extract_link_date(row_text, url)
+            items.append({'title': text[:200], 'url': url, 'date': date})
+            if len(items) == limit:
+                break
+        return items
+
+    async def fetch_with_playwright(url: str, max_items: int = 60) -> list | None:
         """用 Playwright 抓取列表页，返回 [{title, url, date}]，最多max_items条"""
         try:
             from playwright.async_api import async_playwright
-            from bs4 import BeautifulSoup
             async with async_playwright() as p:
                 browser = await p.chromium.launch(headless=True)
                 context = await browser.new_context(
                     user_agent='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
                 )
                 page = await context.new_page()
-                try:
-                    await page.goto(url, wait_until='domcontentloaded', timeout=30000)
-                    await asyncio.sleep(2)
-                except Exception:
-                    pass
+                response = await page.goto(url, wait_until='domcontentloaded', timeout=30000)
+                if response is None or not response.ok:
+                    return None
+                await asyncio.sleep(2)
                 content = await page.content()
+                page_url = page.url
                 await browser.close()
 
-            soup = BeautifulSoup(content, 'html.parser')
-            items = []
-            seen_urls = set()
-
-            for tag in soup.find_all('a', href=True):
-                href = tag.get('href', '')
-                text = (tag.get('title') or tag.get_text(separator=' ', strip=True)).strip()
-                if not _is_valid_link(href, text, url):
-                    continue
-                full_url = href if href.startswith('http') else urljoin(url, href)
-                # 剥离#锚点（同一文章内锚点，不影响内容）
-                full_url = full_url.split('#')[0].rstrip('/')
-                if full_url in seen_urls:
-                    continue
-                seen_urls.add(full_url)
-                parent_text = tag.parent.get_text(separator=' ', strip=True) if tag.parent else text
-                item_date = _extract_link_date(parent_text, full_url)
-                items.append({'title': text[:200], 'url': full_url, 'date': item_date})
-
-            return items[:max_items]
+            return _extract_listed_articles(content, page_url, max_items)
         except Exception:
-            return []
+            return None
 
-    async def fetch_with_httpx(url: str, max_items: int = 60) -> list:
+    async def fetch_with_httpx(url: str, max_items: int = 60) -> list | None:
         """用 httpx 直接请求（不依赖JS渲染的页面）"""
         try:
             async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
@@ -21266,30 +21414,12 @@ async def knowledge_expand_search(request: Request):
                     'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
                 })
                 if resp.status_code != 200:
-                    return []
-                from bs4 import BeautifulSoup
-                soup = BeautifulSoup(resp.text, 'html.parser')
-                items = []
-                seen_urls = set()
-                for tag in soup.find_all('a', href=True):
-                    href = tag.get('href', '')
-                    text = (tag.get('title') or tag.get_text(separator=' ', strip=True)).strip()
-                    if not _is_valid_link(href, text, url):
-                        continue
-                    full_url = href if href.startswith('http') else urljoin(url, href)
-                    # 剥离#锚点
-                    full_url = full_url.split('#')[0].rstrip('/')
-                    if full_url in seen_urls:
-                        continue
-                    seen_urls.add(full_url)
-                    parent_text = tag.parent.get_text(separator=' ', strip=True) if tag.parent else text
-                    item_date = _extract_link_date(parent_text, full_url)
-                    items.append({'title': text[:200], 'url': full_url, 'date': item_date})
-                return items[:max_items]
+                    return None
+                return _extract_listed_articles(resp.text, str(resp.url), max_items)
         except Exception:
-            return []
+            return None
 
-    async def fetch_wechat_search_fallback(src: dict, max_items: int = 60) -> list:
+    async def fetch_wechat_search_fallback(src: dict, max_items: int = 60) -> list | None:
         """
         微信公众号按“搜狗微信”作为统一信源处理：用领域关键词搜索微信文章，
         不再区分或校验具体公众号名称。
@@ -21302,21 +21432,26 @@ async def knowledge_expand_search(request: Request):
             if len(term) >= 2 and term not in seen_terms:
                 seen_terms.add(term)
                 terms.append(term)
-        for domain in domains:
-            add_term(domain)
-        for idx in range(4):
+        if topic_groups:
+            terms = [" ".join(group) for group in topic_groups]
+        else:
             for domain in domains:
-                domain_keywords = keywords_map.get(domain) or []
-                if idx < len(domain_keywords):
-                    add_term(domain_keywords[idx])
-        for term in ["典型案例", "司法解释", "指导性案例", "审理", "执行"]:
-            add_term(term)
+                add_term(domain)
+            for idx in range(4):
+                for domain in domains:
+                    domain_keywords = keywords_map.get(domain) or []
+                    if idx < len(domain_keywords):
+                        add_term(domain_keywords[idx])
+            for term in ["典型案例", "司法解释", "指导性案例", "审理", "执行"]:
+                add_term(term)
 
         priority_terms = list(terms)
 
         sogou_search_terms = []
         for term in priority_terms[:12]:
-            if term in ("案例", "典型案例", "指导性案例", "司法解释"):
+            if topic_groups:
+                sogou_search_terms.append(term)
+            elif term in ("案例", "典型案例", "指导性案例", "司法解释"):
                 sogou_search_terms.extend([
                     f"{term} 法院",
                     f"{term} 司法",
@@ -21337,7 +21472,10 @@ async def knowledge_expand_search(request: Request):
 
         queries = []
         for term in priority_terms[:5]:
-            if account:
+            if topic_groups:
+                quoted_terms = " ".join(f'"{word}"' for word in term.split())
+                queries.append(f"site:mp.weixin.qq.com/s {quoted_terms}")
+            elif account:
                 queries.append(f'"据{account}微信公众号消息" {term}')
                 queries.append(f'"来源：{account}微信公众号" {term}')
                 queries.append(f'"{account}微信公众号" {term} 法律')
@@ -21348,6 +21486,7 @@ async def knowledge_expand_search(request: Request):
 
         items = []
         seen_urls = set()
+        responded = False
 
         def sign_sogou_wechat_link(href: str) -> str:
             """模拟搜狗微信结果页点击时追加的 k/h 参数，否则部分链接会只返回中转页。"""
@@ -21422,6 +21561,9 @@ async def knowledge_expand_search(request: Request):
                     if resp.status_code != 200 or not resp.text:
                         print(f"[knowledge-expand] sogou wechat bad status {src.get('name')}: {resp.status_code}")
                         continue
+                    if any(marker in str(resp.url) for marker in ("antispider", "captcha")):
+                        continue
+                    responded = True
 
                     from bs4 import BeautifulSoup
                     soup = BeautifulSoup(resp.text, "html.parser")
@@ -21456,6 +21598,9 @@ async def knowledge_expand_search(request: Request):
                     if resp.status_code != 200 or not resp.text:
                         print(f"[knowledge-expand] wechat fallback bad status {src.get('name')}: {resp.status_code}")
                         continue
+                    if any(marker in str(resp.url) for marker in ("challenge", "captcha")):
+                        continue
+                    responded = True
 
                     from bs4 import BeautifulSoup
                     soup = BeautifulSoup(resp.text, "html.parser")
@@ -21485,7 +21630,7 @@ async def knowledge_expand_search(request: Request):
                             return items
         except Exception as e:
             print(f"[knowledge-expand] wechat fallback failed {src.get('name')}: {e}")
-        return items[:max_items]
+        return items[:max_items] if responded else None
 
     # ── 默认来源定义（URL可被数据库覆盖）──
     # ⚠️ 2026-04-30 重构：原最高人民法院(court.gov.cn/shenpan/*)已全部404，
@@ -21782,6 +21927,8 @@ async def knowledge_expand_search(request: Request):
             "fetched": 0,
             "matched": 0,
             "sourceOnly": 0,
+            "listFailures": 0,
+            "listChecked": 0,
             "rejected": {},
             "status": "ok",
         }
@@ -21792,10 +21939,15 @@ async def knowledge_expand_search(request: Request):
             seen_item_urls = set()
             if src.get("content_type") != "wechat_official":
                 for list_url in src.get("urls", []):
-                    if src["use_playwright"]:
-                        url_items = await fetch_with_playwright(list_url, max_items=60)
-                    else:
-                        url_items = await fetch_with_httpx(list_url, max_items=60)
+                    url_items = await fetch_with_httpx(list_url, max_items=60)
+                    if src["use_playwright"] and not url_items:
+                        rendered_items = await fetch_with_playwright(list_url, max_items=60)
+                        if rendered_items is not None:
+                            url_items = rendered_items
+                    if url_items is None:
+                        stats["listFailures"] += 1
+                        continue
+                    stats["listChecked"] += 1
                     for item in url_items:
                         u = item.get('url', '').strip().rstrip('/')
                         if u and u not in seen_item_urls:
@@ -21804,7 +21956,9 @@ async def knowledge_expand_search(request: Request):
 
             if src.get("content_type") == "wechat_official":
                 fallback_items = await fetch_wechat_search_fallback(src, max_items=36)
-                for item in fallback_items:
+                stats["listFailures"] += int(fallback_items is None)
+                stats["listChecked"] += int(fallback_items is not None)
+                for item in fallback_items or []:
                     u = item.get('url', '').strip().rstrip('/')
                     if u and u not in seen_item_urls:
                         seen_item_urls.add(u)
@@ -21813,7 +21967,7 @@ async def knowledge_expand_search(request: Request):
 
             stats["candidates"] = len(all_items)
             if not all_items:
-                stats["status"] = "no_candidates"
+                stats["status"] = "failed" if not stats["listChecked"] else "no_candidates"
                 if src.get("content_type") == "wechat_official":
                     print(f"[knowledge-expand] no wechat candidates: {src.get('name')}")
                 return []
@@ -21835,24 +21989,25 @@ async def knowledge_expand_search(request: Request):
                     if matches_domain(search_text if src.get("content_type") == "wechat_official" else title, target_domain=domain):
                         hit_domain = domain
                         break
-                if hit_domain:
+                topic_hint = _expand_topic_score(topic_groups, title, item.get('search_proof', '')) if topic_groups else 0
+                if hit_domain or topic_hint:
                     item['source'] = src["name"]
                     item['content_type'] = src.get("content_type", "")
                     item['list_date'] = item.get('date', '')
-                    item['pre_domain'] = hit_domain
+                    item['pre_domain'] = hit_domain or ''
+                    item['_topic_hint'] = topic_hint
                     pre_matched.append(item)
                     continue
 
                 # 2. 次之：含通用法律词汇（降级信任）
                 title_lower = search_text.lower() if src.get("content_type") == "wechat_official" else title.lower()
-                for gkw in GENERIC_LAW_KEYWORDS:
-                    if gkw in title_lower:
-                        item['source'] = src["name"]
-                        item['content_type'] = src.get("content_type", "")
-                        item['list_date'] = item.get('date', '')
-                        item['pre_domain'] = ''
-                        pre_matched.append(item)
-                        break
+                legal_title = any(word in title_lower for word in GENERIC_LAW_KEYWORDS)
+                if legal_title or (topic_groups and any(word in title for word in _ARTICLE_TITLE_HINTS)):
+                    item['source'] = src["name"]
+                    item['content_type'] = src.get("content_type", "")
+                    item['list_date'] = item.get('date', '')
+                    item['pre_domain'] = ''
+                    pre_matched.append(item)
 
             if not pre_matched:
                 stats["status"] = "no_relevant_candidates"
@@ -21868,22 +22023,35 @@ async def knowledge_expand_search(request: Request):
             def candidate_priority(item):
                 raw = (item.get('list_date') or item.get('date') or '')[:10]
                 try:
-                    candidate_date = datetime.datetime.strptime(raw, '%Y-%m-%d')
-                    return (2 if start_date <= candidate_date <= end_date else 0, candidate_date)
-                except Exception:
-                    return (1, datetime.datetime.min)
+                    candidate_date = datetime.date.fromisoformat(raw)
+                    freshness = 2 if start_date <= candidate_date <= end_date else 0
+                except ValueError:
+                    freshness, candidate_date = 1, datetime.date.min
+                return (freshness, item.get('_topic_hint', 0), candidate_date)
 
             pre_matched.sort(key=candidate_priority, reverse=True)
             fetch_limit = 36 if src.get("content_type") == "wechat_official" else 40
-            to_fetch = pre_matched[:fetch_limit]
+            if topic_groups:
+                to_fetch = []
+                body_budget = 14
+                for item in pre_matched:
+                    if not item.get('_topic_hint'):
+                        if body_budget == 0:
+                            continue
+                        body_budget -= 1
+                    to_fetch.append(item)
+                    if len(to_fetch) == fetch_limit:
+                        break
+            else:
+                to_fetch = pre_matched[:fetch_limit]
             stats["fetched"] = len(to_fetch)
             body_results = await asyncio.gather(
-                *[fetch_article_body(it['url']) for it in to_fetch],
+                *[fetch_candidate_body(it['url']) for it in to_fetch],
                 return_exceptions=True
             )
 
             matched = []
-            reject_stats = {"no_body": 0, "provenance": 0, "proof": 0, "low_quality": 0, "article_quality": 0, "domain": 0, "date": 0}
+            reject_stats = {"no_body": 0, "provenance": 0, "proof": 0, "low_quality": 0, "article_quality": 0, "domain": 0, "date": 0, "topic": 0}
             for i, item in enumerate(to_fetch):
                 body_data = body_results[i] if not isinstance(body_results[i], Exception) else {}
                 body_date = body_data.get('date', '')
@@ -21917,16 +22085,14 @@ async def knowledge_expand_search(request: Request):
 
                 # 即使正文随后因篇幅/版式门槛未通过，也保留正文分类结果，供检索页
                 # 的“来源已核验”候选使用；这不会绕过最终入库时的正文校验。
-                if body_text:
-                    item['_body_domains'] = classify_by_body(
-                        body_text, item.get('title', ''), keywords_map
-                    )
+                item['_body_domains'] = classify_by_body(body_text, item.get('title', ''), classification_keywords)
 
                 if src.get("content_type") == "wechat_official":
                     account_hint = (src.get("account_query") or "").strip()
                     provenance_text = f"{item.get('title', '')} {body_title} {body_text[:1500]} {item.get('search_proof', '')}"
                     if account_hint and account_hint not in provenance_text:
                         reject_stats["provenance"] += 1
+                        item['_deny_source_only'] = True
                         continue
                     weak_wechat_proof = False
                     if item.get("wechat_source_proof_required"):
@@ -21939,7 +22105,17 @@ async def knowledge_expand_search(request: Request):
                     ]
                     if any(marker in body_text[:2500] for marker in low_quality_markers):
                         reject_stats["low_quality"] += 1
+                        item['_deny_source_only'] = True
                         continue
+
+                if topic_groups:
+                    item['_topic_body_score'] = _expand_topic_score(topic_groups, item.get('title', ''), body_text)
+                    if not item['_topic_body_score']:
+                        reject_stats["topic"] += 1
+                        continue
+                if body_text_from_search:
+                    reject_stats["no_body"] += 1
+                    continue
 
                 # ── 阶段3：正文质量验证 ──
                 title_for_check = item.get('title', '')
@@ -21948,12 +22124,7 @@ async def knowledge_expand_search(request: Request):
                     body_text,
                     item.get('content_type', '')
                 ):
-                    if src.get("content_type") == "wechat_official" and body_text_from_search:
-                        legal_hits = sum(1 for kw in GENERIC_LAW_KEYWORDS if kw in (title_for_check + body_text[:1000]))
-                        if len(body_text) < 80 or legal_hits < 1:
-                            reject_stats["article_quality"] += 1
-                            continue
-                    elif src.get("content_type") == "wechat_official":
+                    if src.get("content_type") == "wechat_official":
                         generic_hits = sum(1 for kw in GENERIC_LAW_KEYWORDS if kw in (title_for_check + body_text[:2000]))
                         if len(body_text) < 600 or generic_hits < 2:
                             reject_stats["article_quality"] += 1
@@ -21967,31 +22138,18 @@ async def knowledge_expand_search(request: Request):
                 item['date'] = final_date
 
                 # ── 正文领域复核 ──
-                body_domains = classify_by_body(body_text, title_for_check, keywords_map)
-                search_hit_domain = None
-                if src.get("content_type") == "wechat_official" and body_text_from_search:
-                    search_domain_text = f"{title_for_check} {body_text} {item.get('search_proof', '')}"
-                    for domain in domains:
-                        domain_terms = []
-                        domain_terms.extend(keywords_map.get(domain) or [])
-                        domain_terms.extend(DOMAIN_KEYWORDS.get(domain) or [])
-                        domain_terms.append(domain)
-                        if any(term and term in search_domain_text for term in dict.fromkeys(domain_terms)):
-                            search_hit_domain = domain
-                            break
-                if body_domains:
+                body_domains = item['_body_domains']
+                if topic_groups and not domains:
+                    item['domain'] = body_domains[0] if body_domains else ''
+                elif body_domains:
                     matched_domains = [d for d in body_domains if d in domains]
                     if matched_domains:
                         item['domain'] = matched_domains[0]
-                    elif search_hit_domain:
-                        item['domain'] = search_hit_domain
                     elif item.get('pre_domain'):
                         item['domain'] = item['pre_domain']
                     else:
                         reject_stats["domain"] += 1
                         continue
-                elif search_hit_domain:
-                    item['domain'] = search_hit_domain
                 elif item.get('pre_domain'):
                     item['domain'] = item['pre_domain']
                 else:
@@ -22003,14 +22161,9 @@ async def knowledge_expand_search(request: Request):
                 if src.get("content_type") == "wechat_official" and item.get("wechat_source_proof_required") and weak_wechat_proof and not date_str:
                     reject_stats["proof"] += 1
                     continue
-                if date_str:
-                    try:
-                        d = datetime.datetime.strptime(date_str[:10], '%Y-%m-%d')
-                        if not (start_date <= d <= end_date):
-                            reject_stats["date"] += 1
-                            continue
-                    except Exception:
-                        pass
+                if not date_str or not (start_date.isoformat() <= date_str <= end_date.isoformat()):
+                    reject_stats["date"] += 1
+                    continue
 
                 # ── 核心修复：将预抓的正文和作者存入 item ──
                 # 前端 addToKB 传给 submit_url 的 content，跳过后端重复抓取
@@ -22035,16 +22188,20 @@ async def knowledge_expand_search(request: Request):
                     d for d in (item.get('_body_domains') or []) if d in domains
                 ]
                 fallback_domain = item.get('pre_domain') or (fallback_domains[0] if fallback_domains else '')
-                if not normalized_url or normalized_url in matched_urls or not fallback_domain:
+                if not normalized_url or normalized_url in matched_urls or item.get('_deny_source_only'):
+                    continue
+                if topic_groups:
+                    if not item.get('_topic_body_score', item.get('_topic_hint', 0)):
+                        continue
+                    if domains and not fallback_domain:
+                        continue
+                    fallback_domain = fallback_domain or next(iter(item.get('_body_domains') or []), '')
+                elif not fallback_domain:
                     continue
                 list_date = (
                     item.get('_resolved_date') or item.get('list_date') or item.get('date') or ''
                 )[:10]
-                try:
-                    published_at = datetime.datetime.strptime(list_date, '%Y-%m-%d')
-                except Exception:
-                    continue
-                if not (start_date <= published_at <= end_date):
+                if not list_date or not (start_date.isoformat() <= list_date <= end_date.isoformat()):
                     continue
                 fallback_item = dict(item)
                 fallback_item['date'] = list_date
@@ -22114,8 +22271,12 @@ async def knowledge_expand_search(request: Request):
             "最高人民法院微信公众号", "最高人民检察院微信公众号", "司法部微信公众号",
             "中国普法微信公众号", "人民法院报微信公众号", "检察日报微信公众号"
         }
-        if any(name in legacy_wechat_names for name in sources_filter) and "微信公众号文章（搜狗微信）" not in sources_filter:
-            sources_filter = list(sources_filter) + ["微信公众号文章（搜狗微信）"]
+        known_names = {source["name"] for source in source_map}
+        wechat_name = next(source["name"] for source in source_map if source["id"] == "wechat_sogou")
+        sources_filter = list(dict.fromkeys(
+            wechat_name if name in legacy_wechat_names and name not in known_names else name
+            for name in sources_filter
+        ))
         filtered_sources = [s for s in source_map if s["name"] in sources_filter]
     else:
         filtered_sources = source_map
@@ -22126,75 +22287,97 @@ async def knowledge_expand_search(request: Request):
     for source_results in results_by_source:
         all_results.extend(source_results)
 
-    # 去重（按 URL）
-    seen_urls = set()
-    unique_results = []
+    # 同一原文出现在多个列表时，保留取得正文的结果。
+    by_url = {}
     for r in all_results:
         url_key = r.get('url', '').strip().rstrip('/')
-        if url_key and url_key not in seen_urls:
-            seen_urls.add(url_key)
-            unique_results.append(r)
+        previous = by_url.get(url_key)
+        if url_key and (previous is None or (
+            r["verification_level"] == "content_verified" and previous["verification_level"] != "content_verified"
+        )):
+            by_url[url_key] = r
 
-    # 按日期倒序，最多返回100条；前端再做分组和渐进展示。
-    def parse_date(r):
-        try:
-            return datetime.datetime.strptime(r.get('date', '1900-01-01')[:10], '%Y-%m-%d')
-        except Exception:
-            return datetime.datetime.min
-
-    unique_results.sort(key=parse_date, reverse=True)
-    final_results = unique_results[:100]
+    final_results = sorted(by_url.values(), key=lambda item: item["date"], reverse=True)[:100]
 
     # 字段映射：前端期望 source_name / content_type / source_url
     # 同时保留 body_text（带段落结构的正文，用于添加到知识库时保持排版）
     for r in final_results:
         r['source_name'] = r.pop('source', '') or ''
         r['content_type'] = r.get('content_type', '')
+        r.pop('_topic_hint', None)
+        r.pop('_topic_body_score', None)
 
-    try:
-        if not persist_history:
-            raise RuntimeError("skip_history")
-        with get_db() as conn:
-            conn.execute(
-                """
-                INSERT INTO expand_search_history
-                (domains, sources, keywords, date_range, days, date_from, date_to, result_count, results_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    json.dumps(domains, ensure_ascii=False),
-                    json.dumps(sources_filter, ensure_ascii=False),
-                    json.dumps(keywords_map, ensure_ascii=False),
-                    date_range_label,
-                    int(days) if days else None,
-                    date_from or '',
-                    date_to or '',
-                    len(final_results),
-                    json.dumps(final_results, ensure_ascii=False),
+    stats = list(source_stats.values())
+    stats.extend({"source": source, "status": "unavailable"} for source in sources_filter if source not in source_stats)
+    total_candidates = sum(source.get("candidates", 0) for source in stats)
+    history_id = None
+    search_config = {"query": query, "domains": domains, "sources": sources_filter, "keywords": keywords_map}
+    if date_from and date_to:
+        search_config.update(date_from=date_from, date_to=date_to)
+    else:
+        search_config["days"] = days
+    if persist_history:
+        try:
+            with get_db() as conn:
+                _expand_saved_articles(conn, final_results)
+                history_keywords = {
+                    **keywords_map,
+                    _EXPLORE_HISTORY_QUERY_KEY: query,
+                    _EXPLORE_HISTORY_COVERAGE_KEY: {"source_stats": stats, "total_candidates": total_candidates},
+                }
+                history = conn.execute(
+                    """INSERT INTO expand_search_history
+                       (domains, sources, keywords, date_range, days, date_from, date_to, result_count, results_json)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        json.dumps(domains, ensure_ascii=False),
+                        json.dumps(sources_filter, ensure_ascii=False),
+                        json.dumps(history_keywords, ensure_ascii=False),
+                        date_range_label,
+                        days,
+                        date_from or '',
+                        date_to or '',
+                        len(final_results),
+                        json.dumps(final_results, ensure_ascii=False),
+                    ),
                 )
-            )
-            conn.commit()
-    except Exception as history_error:
-        if str(history_error) != "skip_history":
+                conn.commit()
+                history_id = history.lastrowid
+        except sqlite3.Error as history_error:
             print(f"[knowledge-expand] save history failed: {history_error}")
 
     return {
         "results": final_results,
+        "query": query,
+        "search_config": search_config,
+        "history_id": history_id,
         "dateRange": date_range_label,
         "totalScanned": len(all_results),
-        "totalMatched": len(unique_results),
-        "totalCandidates": sum(s.get("candidates", 0) for s in source_stats.values()),
-        "sourceStats": [
-            source_stats.get(s.get("name"), {
-                "source": s.get("name", ""), "status": "not_started"
-            })
-            for s in filtered_sources
-        ],
+        "totalMatched": len(by_url),
+        "totalCandidates": total_candidates,
+        "sourceStats": stats,
     }
 
 
+def _valid_explore_original(url: str) -> bool:
+    try:
+        parsed = urlparse(url)
+        return (parsed.scheme in ("https", "http") and bool(parsed.hostname)
+                and parsed.username is None and parsed.password is None)
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def _find_explore_article(conn, url: str, content: str = "") -> int | None:
+    row = conn.execute("SELECT id FROM articles WHERE source_url=? ORDER BY id DESC LIMIT 1", (url,)).fetchone()
+    if row is None and content:
+        row = conn.execute("SELECT id FROM articles WHERE source_hash=? AND content=?",
+                           (compute_hash(content[:2000]), content)).fetchone()
+    return row[0] if row else None
+
+
 @app.post("/api/knowledge-expand/import-batch")
-async def knowledge_expand_import_batch(request: Request):
+async def knowledge_expand_import_batch(request: Request, background_tasks: BackgroundTasks):
     """安全批量导入探索中已完成正文验证的结果，单次最多20条。"""
     try:
         payload = await request.json()
@@ -22220,8 +22403,14 @@ async def knowledge_expand_import_batch(request: Request):
         try:
             if item.get("verification_level") != "content_verified":
                 raise ValueError("仅正文已验证内容可批量入库")
-            if not url or not title:
-                raise ValueError("标题或原文链接缺失")
+            if not title or not _valid_explore_original(url):
+                raise ValueError("标题缺失或原文链接无效")
+            with get_db() as conn:
+                existing = _find_explore_article(conn, url)
+            if existing:
+                duplicates += 1
+                results.append({"url": url, "status": "duplicate", "article_id": existing})
+                continue
             if not pre_content or len(pre_content) > 200000:
                 raise ValueError("正文为空或超出单篇长度限制")
 
@@ -22236,11 +22425,6 @@ async def knowledge_expand_import_batch(request: Request):
                     author = author_match.group(1).strip()
 
             summary = extract_summary(processing_text)
-            ai_sum = None
-            if is_meaningful_article_text(processing_text, min_len=80):
-                ai_sum = await generate_ai_summary(title, processing_text)
-            if ai_sum:
-                summary = ai_sum
             domains = classify_domains(processing_text + " " + title)
             tags = [f"作者:{author}" if author else "作者:未知"]
             if source:
@@ -22257,11 +22441,17 @@ async def knowledge_expand_import_batch(request: Request):
                     tags=tags,
                     check_duplicate=True,
                 )
+                if is_meaningful_article_text(processing_text, min_len=80):
+                    background_tasks.add_task(_generate_and_store_ai_summary, article_id, title, processing_text, summary)
                 imported += 1
                 results.append({"url": url, "status": "imported", "article_id": article_id})
-            except ValueError as duplicate_error:
+            except (ValueError, sqlite3.IntegrityError):
+                with get_db() as conn:
+                    existing = _find_explore_article(conn, url, content)
+                if not existing:
+                    raise ValueError("无法定位相同正文，请先核对知识库中的相似文章")
                 duplicates += 1
-                results.append({"url": url, "status": "duplicate", "message": str(duplicate_error)})
+                results.append({"url": url, "status": "duplicate", "article_id": existing})
         except Exception as item_error:
             failed += 1
             results.append({"url": url, "status": "failed", "message": str(item_error)})
@@ -22297,37 +22487,87 @@ def _radar_task_dict(row) -> dict:
             data[key] = json.loads(data.get(key) or ("{}" if key == "search_config" else "[]"))
         except Exception:
             data[key] = {} if key == "search_config" else []
+    data["effective_search_config"] = _radar_search_config(data)
     return data
+
+
+def _radar_search_config(task: dict) -> dict:
+    config = task.get("search_config")
+    if isinstance(config, dict) and config:
+        return dict(config)
+    domains = task.get("domains") or ["民事诉讼程序"]
+    keywords = task.get("keywords") or []
+    return {
+        "domains": domains,
+        "sources": task.get("sources") or [],
+        "keywords": keywords if isinstance(keywords, dict) else {domain: keywords for domain in domains},
+        "days": max(3, int(task.get("frequency_hours") or 24) // 24 + 2),
+    }
 
 
 def _radar_now() -> datetime.datetime:
     """雷达调度固定使用北京时间，避免部署机器时区改变运行时刻。"""
-    return datetime.datetime.utcnow() + datetime.timedelta(hours=8)
+    shanghai = datetime.timezone(datetime.timedelta(hours=8))
+    return datetime.datetime.now(shanghai).replace(tzinfo=None)
 
 
 def _radar_next_run(hours: int = 24) -> str:
-    return (_radar_now() + datetime.timedelta(hours=max(1, hours or 24))).isoformat()
+    return (_radar_now() + datetime.timedelta(hours=max(1, min(8760, hours or 24)))).isoformat()
 
 
-async def _run_radar_task(task_id: int) -> dict:
-    with get_db() as conn:
-        row = conn.execute("SELECT * FROM authority_watch_tasks WHERE id=?", (task_id,)).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="雷达任务不存在")
-        task = _radar_task_dict(row)
-        config = dict(task.get("search_config") or {})
-        if not config:
-            kws = task.get("keywords") or []
-            config = {
-                "domains": task.get("domains") or ["民事诉讼程序"],
-                "sources": task.get("sources") or [],
-                "keywords": kws if isinstance(kws, dict) else {d: kws for d in (task.get("domains") or [])},
-                "days": max(3, int(task.get("frequency_hours") or 24) // 24 + 2),
-            }
-        conn.execute("UPDATE authority_watch_tasks SET last_status='running', last_error='', updated_at=? WHERE id=?", (_radar_now().isoformat(), task_id))
-        conn.commit()
+async def _radar_request_body(request: Request) -> dict:
     try:
-        if config.get("mode") == "finchina":
+        body = await request.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="请求格式错误") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="请求格式错误")
+    return body
+
+
+def _radar_coverage(data: dict, is_enterprise: bool) -> tuple[str, str]:
+    if is_enterprise:
+        status = data.get("coverage_status", "available")
+        missing = len(data.get("errors") or {})
+        if status == "failed":
+            return "failed", "财汇本次未返回所选维度，请检查连接后重试"
+        if status == "partial":
+            return "partial", f"{missing} 个查询维度部分或全部未返回"
+        return "success", ""
+    stats = data.get("sourceStats") or []
+    unavailable = [s for s in stats if s.get("status") in {"failed", "unavailable"}]
+    partial = [s for s in stats if s not in unavailable and s.get("listFailures")]
+    if stats and len(unavailable) == len(stats):
+        return "failed", "本次未能访问所选来源，请检查来源设置或网络后重试"
+    if unavailable or partial:
+        failed_sources = "、".join(s["source"] for s in [*unavailable, *partial][:4])
+        return "partial", f"{len(unavailable) + len(partial)} 个来源未完整返回（{failed_sources}）"
+    return "success", ""
+
+
+async def _run_radar_task(task_id: int, *, scheduled: bool = False) -> Optional[dict]:
+    start = _radar_now()
+    claimed_at = start.isoformat()
+    stale = (start - datetime.timedelta(hours=1)).isoformat()
+    due = "AND enabled=1 AND (next_run_at IS NULL OR next_run_at<=?)" if scheduled else ""
+    with get_db() as conn:
+        claimed = conn.execute(
+            f"""UPDATE authority_watch_tasks SET last_status='running', last_error='', updated_at=?
+                WHERE id=? AND (COALESCE(last_status,'')<>'running' OR updated_at<=?) {due}""",
+            (claimed_at, task_id, stale, claimed_at) if scheduled else (claimed_at, task_id, stale),
+        ).rowcount
+        if not claimed:
+            if scheduled:
+                return None
+            if not conn.execute("SELECT 1 FROM authority_watch_tasks WHERE id=?", (task_id,)).fetchone():
+                raise HTTPException(status_code=404, detail="雷达任务不存在")
+            raise HTTPException(status_code=409, detail="这项监测正在检查，请稍后查看结果")
+        task = _radar_task_dict(conn.execute("SELECT * FROM authority_watch_tasks WHERE id=?", (task_id,)).fetchone())
+        conn.commit()
+    config = task["effective_search_config"]
+    is_enterprise = config.get("mode") == "finchina"
+    try:
+        if is_enterprise:
             data = await query_company_intelligence(
                 config.get("companies") or [],
                 config.get("categories") or ["judicial", "penalty", "news"],
@@ -22336,50 +22576,90 @@ async def _run_radar_task(task_id: int) -> dict:
             )
         else:
             data = await _run_knowledge_expand_internal(config)
+        status, warning = _radar_coverage(data, is_enterprise)
+        if status == "failed":
+            raise HTTPException(status_code=502, detail=warning)
         now = _radar_now().isoformat()
         inserted = linked = 0
         with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = conn.execute(
+                "SELECT frequency_hours FROM authority_watch_tasks WHERE id=? AND last_status='running' AND updated_at=?",
+                (task_id, claimed_at),
+            ).fetchone()
+            if not current:
+                raise HTTPException(status_code=409, detail="本次检查已被更新的任务运行替代")
             for item in data.get("results", []):
-                url = str(item.get("url", "")).split("#")[0].rstrip("/")
+                original_url = str(item.get("url") or "")
+                url = original_url.split("#")[0].rstrip("/")
                 if not url:
                     continue
                 title = re.sub(r"\s+", " ", str(item.get("title", "") or "")).strip()
-                content_hash = compute_hash(url[:2000])
-                if config.get("mode") == "finchina":
+                published = item.get("date") or ""
+                body = item.get("body_text") or ""
+                verification = item.get("verification_level") or "source_verified"
+                if verification == "structured_data":
+                    # A provider may return the same disclosure link for separate company events.
+                    identity = json.dumps([url, title, published, body], ensure_ascii=False)
+                    content_hash = compute_hash("radar:company:" + identity)
                     existing = conn.execute(
-                        "SELECT id FROM authority_watch_results WHERE content_hash=? OR url=? ORDER BY id DESC LIMIT 1",
-                        (content_hash, url),
+                        """SELECT id,verification_level FROM authority_watch_results
+                           WHERE content_hash=? OR (verification_level='structured_data' AND url=?
+                               AND title=? AND COALESCE(published_at,'')=? AND COALESCE(body_text,'')=?)
+                           ORDER BY id DESC LIMIT 1""",
+                        (content_hash, original_url, title, published, body),
                     ).fetchone()
                 else:
+                    content_hash = compute_hash("radar:legal:" + url)
                     existing = conn.execute(
-                        "SELECT id FROM authority_watch_results WHERE content_hash=? OR url=? OR title=? ORDER BY id DESC LIMIT 1",
-                        (content_hash, url, title),
+                        """SELECT id,verification_level FROM authority_watch_results
+                           WHERE COALESCE(verification_level,'')<>'structured_data'
+                             AND (content_hash IN (?,?) OR url IN (?,?))
+                           ORDER BY id DESC LIMIT 1""",
+                        (content_hash, compute_hash(url[:2000]), url, original_url),
                     ).fetchone()
                 if existing:
                     result_id = existing["id"]
+                    if (item.get("verification_level") == "content_verified" and item.get("body_text")
+                            and existing["verification_level"] in (None, "", "unverified", "source_verified")):
+                        conn.execute(
+                            "UPDATE authority_watch_results SET verification_level='content_verified', body_text=? WHERE id=?",
+                            (item["body_text"], result_id),
+                        )
                 else:
                     cur = conn.execute(
                         """INSERT INTO authority_watch_results
                         (task_id,title,url,source_name,published_at,summary,domain,content_hash,body_text,created_at,verification_level)
                         VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                        (task_id, title, item.get("url", ""), item.get("source_name", ""), item.get("date", ""),
-                         (item.get("search_proof") or item.get("body_text") or "")[:500], item.get("domain", ""), content_hash,
-                         item.get("body_text", ""), now, item.get("verification_level", "source_verified"))
+                        (task_id, title, original_url, item.get("source_name", ""), published,
+                         (item.get("summary") or item.get("search_proof") or item.get("body_text") or "")[:500],
+                         item.get("domain", ""), content_hash,
+                         body, now, verification)
                     )
                     result_id = cur.lastrowid
                     inserted += 1
                 cur = conn.execute("INSERT OR IGNORE INTO authority_watch_result_tasks (result_id,task_id,first_seen_at) VALUES (?,?,?)", (result_id, task_id, now))
                 linked += cur.rowcount
-            conn.execute("UPDATE authority_watch_tasks SET last_checked_at=?,next_run_at=?,last_status='success',last_error='',updated_at=? WHERE id=?",
-                         (now, _radar_next_run(int(task.get("frequency_hours") or 24)), now, task_id))
+            interval = int(current["frequency_hours"] or 24)
+            conn.execute("UPDATE authority_watch_tasks SET last_checked_at=?,next_run_at=?,last_status=?,last_error=?,updated_at=? WHERE id=?",
+                         (now, _radar_next_run(interval), status, warning, now, task_id))
             conn.commit()
-        return {"success": True, "matched": len(data.get("results", [])), "inserted": inserted, "linked": linked, "checked_at": now}
-    except Exception as exc:
+        return {"success": True, "status": status, "warning": warning, "matched": len(data.get("results", [])),
+                "inserted": inserted, "linked": linked, "checked_at": now}
+    except (Exception, asyncio.CancelledError) as exc:
+        detail = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
+        now = _radar_now().isoformat()
+        interrupted = isinstance(exc, asyncio.CancelledError)
         with get_db() as conn:
-            now = _radar_now().isoformat()
-            conn.execute("UPDATE authority_watch_tasks SET last_status='failed',last_error=?,next_run_at=?,updated_at=? WHERE id=?",
-                         (str(exc)[:500], _radar_next_run(1), now, task_id))
+            conn.execute(
+                """UPDATE authority_watch_tasks SET last_status=?,last_error=?,next_run_at=?,updated_at=?
+                   WHERE id=? AND last_status='running' AND updated_at=?""",
+                ("idle" if interrupted else "failed", detail[:500], now if interrupted else _radar_next_run(1),
+                 now, task_id, claimed_at),
+            )
             conn.commit()
+        if isinstance(exc, FinChinaError):
+            raise HTTPException(status_code=502, detail=detail) from exc
         raise
 
 
@@ -22395,13 +22675,32 @@ def list_knowledge_radars():
 
 @app.post("/api/knowledge-expand/radars")
 async def create_knowledge_radar(request: Request):
-    body = await request.json()
+    body = await _radar_request_body(request)
     name = str(body.get("name", "")).strip()
     config = body.get("search_config") or {}
+    if not isinstance(config, dict):
+        raise HTTPException(status_code=400, detail="监测条件格式无效")
     is_enterprise = config.get("mode") == "finchina"
-    if not name or (is_enterprise and not config.get("companies")) or (not is_enterprise and not config.get("domains")):
-        detail = "雷达名称和法人客户不能为空" if is_enterprise else "雷达名称和专业领域不能为空"
-        raise HTTPException(status_code=400, detail=detail)
+    if not name:
+        raise HTTPException(status_code=400, detail="请输入监测名称")
+    if is_enterprise and not config.get("companies"):
+        raise HTTPException(status_code=400, detail="请至少选择一家企业")
+    if not is_enterprise:
+        topic_groups = _expand_topic_groups(config.get("query", ""))
+        if not topic_groups and not config.get("domains"):
+            raise HTTPException(status_code=400, detail="请输入检索主题，或选择一个专业领域")
+        if config.get("date_from") and config.get("date_to"):
+            try:
+                start = datetime.date.fromisoformat(config["date_from"])
+                end = datetime.date.fromisoformat(config["date_to"])
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail="日期范围无效") from exc
+            if end < start:
+                raise HTTPException(status_code=400, detail="日期范围无效")
+            # New monitoring tasks must move forward even when started from a fixed search interval.
+            config["days"] = max(1, min(3650, (end - start).days))
+            for key in ("date_from", "date_to"):
+                config.pop(key, None)
     now = _radar_now().isoformat()
     channels = body.get("delivery_channels") or ["in_app"]
     with get_db() as conn:
@@ -22418,17 +22717,32 @@ async def create_knowledge_radar(request: Request):
 
 @app.put("/api/knowledge-expand/radars/{task_id}")
 async def update_knowledge_radar(task_id: int, request: Request):
-    body = await request.json()
+    body = await _radar_request_body(request)
     fields, values = [], []
     for key in ("name", "enabled", "frequency_hours"):
-        if key in body:
-            fields.append(f"{key}=?"); values.append(int(body[key]) if key in ("enabled", "frequency_hours") else str(body[key]))
+        if key not in body:
+            continue
+        value = body[key]
+        if key == "name":
+            if not isinstance(value, str) or not (value := value.strip()) or len(value) > 120:
+                raise HTTPException(status_code=400, detail="请输入监测名称")
+        else:
+            try:
+                value = int(value)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise HTTPException(status_code=400, detail="关注状态或检查间隔无效") from exc
+            if (key == "enabled" and value not in (0, 1)) or (key == "frequency_hours" and not 1 <= value <= 8760):
+                raise HTTPException(status_code=400, detail="关注状态或检查间隔无效")
+        fields.append(f"{key}=?")
+        values.append(value)
     for key in ("delivery_channels", "search_config"):
         if key in body:
             fields.append(f"{key}=?"); values.append(json.dumps(body[key], ensure_ascii=False))
     if not fields:
         raise HTTPException(status_code=400, detail="没有可更新字段")
-    fields.append("updated_at=?"); values.append(_radar_now().isoformat()); values.append(task_id)
+    fields.append("updated_at=CASE WHEN last_status='running' THEN updated_at ELSE ? END")
+    values.append(_radar_now().isoformat())
+    values.append(task_id)
     with get_db() as conn:
         cur = conn.execute(f"UPDATE authority_watch_tasks SET {','.join(fields)} WHERE id=?", values)
         conn.commit()
@@ -22440,7 +22754,14 @@ async def update_knowledge_radar(task_id: int, request: Request):
 @app.delete("/api/knowledge-expand/radars/{task_id}")
 def delete_knowledge_radar(task_id: int):
     with get_db() as conn:
-        conn.execute("DELETE FROM authority_watch_tasks WHERE id=?", (task_id,)); conn.commit()
+        stale = (_radar_now() - datetime.timedelta(hours=1)).isoformat()
+        deleted = conn.execute(
+            "DELETE FROM authority_watch_tasks WHERE id=? AND (COALESCE(last_status,'')<>'running' OR updated_at<=?)",
+            (task_id, stale),
+        ).rowcount
+        if not deleted and conn.execute("SELECT 1 FROM authority_watch_tasks WHERE id=?", (task_id,)).fetchone():
+            raise HTTPException(status_code=409, detail="这项监测正在检查，请在检查结束后删除")
+        conn.commit()
     return {"success": True}
 
 
@@ -22516,41 +22837,107 @@ async def redirect_knowledge_expand_original(result_id: int):
     return RedirectResponse(url=url, status_code=302)
 
 
+def _radar_unread_count(conn) -> int:
+    return conn.execute("SELECT COUNT(*) FROM authority_watch_results WHERE is_read=0 AND is_ignored=0").fetchone()[0]
+
+
+def _radar_inbox_scope(status: str, task_id: int, domain: str, source: str, verification: str, q: str):
+    states = {
+        "unread": "r.is_read=0 AND r.is_ignored=0", "read": "r.is_read=1 AND r.is_ignored=0",
+        "ignored": "r.is_ignored=1", "imported": "r.is_imported=1",
+    }
+    where, args = [states.get(status, "1=1")], []
+    if task_id:
+        where.append("EXISTS (SELECT 1 FROM authority_watch_result_tasks rt WHERE rt.result_id=r.id AND rt.task_id=?)")
+        args.append(task_id)
+    for field, value in (("domain", domain), ("source_name", source), ("verification_level", verification)):
+        if value:
+            where.append(f"r.{field}=?")
+            args.append(value)
+    if query := q.strip()[:120]:
+        pattern = f"%{escape_like_pattern(query)}%"
+        where.append("(r.title LIKE ? ESCAPE '\\' OR r.summary LIKE ? ESCAPE '\\' OR r.source_name LIKE ? ESCAPE '\\')")
+        args.extend([pattern] * 3)
+    return " AND ".join(where), args
+
+
 @app.get("/api/knowledge-expand/radar-inbox")
-def radar_inbox(status: str = "unread", task_id: int = 0, domain: str = "", source: str = "", verification: str = ""):
-    where, args = ["1=1"], []
-    if status == "unread": where.append("r.is_read=0 AND r.is_ignored=0")
-    elif status == "ignored": where.append("r.is_ignored=1")
-    elif status == "imported": where.append("r.is_imported=1")
-    if task_id: where.append("rt.task_id=?"); args.append(task_id)
-    if domain: where.append("r.domain=?"); args.append(domain)
-    if source: where.append("r.source_name=?"); args.append(source)
-    if verification: where.append("r.verification_level=?"); args.append(verification)
-    sql = f"""SELECT r.*, group_concat(DISTINCT t.name) radar_names, group_concat(DISTINCT t.id) radar_ids
-      FROM authority_watch_results r JOIN authority_watch_result_tasks rt ON rt.result_id=r.id
-      JOIN authority_watch_tasks t ON t.id=rt.task_id WHERE {' AND '.join(where)}
-      GROUP BY r.id ORDER BY r.created_at DESC LIMIT 300"""
+def radar_inbox(status: str = "unread", task_id: int = 0, domain: str = "", source: str = "", verification: str = "",
+                q: str = "", offset: int = 0, limit: int = 300, brief: bool = False):
+    where, args = _radar_inbox_scope(status, task_id, domain, source, verification, q)
+    offset, limit = max(0, offset), max(1, min(300, limit))
+    fields = ("id,task_id,title,url,source_name,published_at,summary,domain,is_read,is_imported,"
+              "imported_article_id,is_ignored,created_at,verification_level") if brief else "r.*"
     with get_db() as conn:
-        rows = [dict(r) for r in conn.execute(sql, args).fetchall()]
-        unread = conn.execute("""SELECT count(DISTINCT r.id) FROM authority_watch_results r
-          JOIN authority_watch_result_tasks rt ON rt.result_id=r.id
-          WHERE r.is_read=0 AND r.is_ignored=0""").fetchone()[0]
+        conn.execute("BEGIN")
+        rows = [dict(r) for r in conn.execute(
+            f"""SELECT {fields} FROM authority_watch_results r WHERE {where}
+                ORDER BY r.created_at DESC, r.id DESC LIMIT ? OFFSET ?""", (*args, limit, offset)
+        ).fetchall()]
+        total, newest_id = conn.execute(
+            f"SELECT COUNT(*),COALESCE(MAX(id),0) FROM authority_watch_results r WHERE {where}", args
+        ).fetchone()
+        unread = _radar_unread_count(conn)
+        by_id = {row["id"]: row for row in rows}
+        for row in rows:
+            row.update(radar_names=[], radar_ids=None)
+        if by_id:
+            placeholders = ",".join("?" for _ in by_id)
+            associations = conn.execute(
+                f"""SELECT rt.result_id, t.id, t.name FROM authority_watch_result_tasks rt
+                    JOIN authority_watch_tasks t ON t.id=rt.task_id
+                    WHERE rt.result_id IN ({placeholders}) ORDER BY t.id""", list(by_id),
+            ).fetchall()
+            for result_id, task_id, name in associations:
+                row = by_id[result_id]
+                if name not in row["radar_names"]:
+                    row["radar_names"].append(name)
+                row["radar_ids"] = f"{row['radar_ids']},{task_id}" if row["radar_ids"] else str(task_id)
         facets = {
-            "tasks": [dict(r) for r in conn.execute("SELECT id,value AS name FROM (SELECT id,name AS value FROM authority_watch_tasks) ORDER BY value").fetchall()],
+            "tasks": [dict(r) for r in conn.execute("SELECT id,name FROM authority_watch_tasks ORDER BY name").fetchall()],
             "domains": [r[0] for r in conn.execute("SELECT DISTINCT domain FROM authority_watch_results WHERE domain<>'' ORDER BY domain").fetchall()],
             "sources": [r[0] for r in conn.execute("SELECT DISTINCT source_name FROM authority_watch_results WHERE source_name<>'' ORDER BY source_name").fetchall()],
             "verifications": [r[0] for r in conn.execute("SELECT DISTINCT verification_level FROM authority_watch_results WHERE verification_level<>'' ORDER BY verification_level").fetchall()],
         }
-    for row in rows:
-        row["radar_names"] = (row.get("radar_names") or "").split(",") if row.get("radar_names") else []
-    return {"results": rows, "unread": unread, "facets": facets}
+    next_offset = offset + len(rows)
+    return {"results": rows, "unread": unread, "facets": facets, "total": total, "newest_id": newest_id,
+            "next_offset": next_offset if rows and next_offset < total else None}
+
+
+class RadarReadScope(BaseModel):
+    task_id: int = 0
+    domain: str = ""
+    source: str = ""
+    verification: str = ""
+    q: str = ""
+    through_result_id: Optional[int] = None
+
+
+@app.post("/api/knowledge-expand/radar-inbox/mark-all-read")
+def mark_radar_inbox_read(scope: RadarReadScope):
+    where, args = _radar_inbox_scope("unread", scope.task_id, scope.domain, scope.source, scope.verification, scope.q)
+    if scope.through_result_id is not None:
+        where += " AND r.id<=?"
+        args.append(scope.through_result_id)
+    with get_db() as conn:
+        updated = conn.execute(f"UPDATE authority_watch_results AS r SET is_read=1 WHERE {where}", args).rowcount
+        unread = _radar_unread_count(conn)
+        conn.commit()
+    return {"success": True, "updated": updated, "unread": unread}
 
 
 @app.post("/api/knowledge-expand/radar-inbox/batch")
 async def batch_radar_inbox_action(request: Request):
-    body = await request.json()
+    body = await _radar_request_body(request)
     raw_ids = body.get("result_ids") or []
-    result_ids = list(dict.fromkeys(int(value) for value in raw_ids if str(value).isdigit()))
+    if not isinstance(raw_ids, list):
+        raise HTTPException(status_code=400, detail="动态编号格式无效")
+    try:
+        result_ids = list(dict.fromkeys(int(value) for value in raw_ids if type(value) is int or isinstance(value, str)))
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(status_code=400, detail="动态编号格式无效") from exc
+    if any(not 0 < value <= 2**63 - 1 for value in result_ids):
+        raise HTTPException(status_code=400, detail="动态编号格式无效")
     action = body.get("action")
     if not result_ids:
         raise HTTPException(status_code=400, detail="请至少选择一条情报")
@@ -22560,9 +22947,9 @@ async def batch_radar_inbox_action(request: Request):
     if action in ("read", "unread", "ignore"):
         updates = {"read": "is_read=1", "unread": "is_read=0,is_ignored=0", "ignore": "is_ignored=1,is_read=1"}
         with get_db() as conn:
-            conn.execute(f"UPDATE authority_watch_results SET {updates[action]} WHERE id IN ({placeholders})", result_ids)
+            updated = conn.execute(f"UPDATE authority_watch_results SET {updates[action]} WHERE id IN ({placeholders})", result_ids).rowcount
             conn.commit()
-        return {"success": True, "updated": len(result_ids)}
+        return {"success": True, "updated": updated}
     if action != "import":
         raise HTTPException(status_code=400, detail="无效批量操作")
 
@@ -22576,10 +22963,13 @@ async def batch_radar_inbox_action(request: Request):
             results.append({"id": result_id, "status": "failed", "message": "仅正文已验证内容可批量入库"})
             continue
         try:
-            imported = _authority_watch_routes.import_result(result_id)
-            results.append({"id": result_id, "status": "duplicate" if imported.get("already_imported") else "imported", "article_id": imported.get("article_id")})
-        except Exception as exc:
-            results.append({"id": result_id, "status": "failed", "message": str(exc)[:300]})
+            imported = await run_in_threadpool(_authority_watch_routes.import_result, result_id)
+            if imported.get("article_id"):
+                results.append({"id": result_id, "status": "duplicate" if imported.get("already_imported") else "imported", "article_id": imported["article_id"]})
+            else:
+                results.append({"id": result_id, "status": "failed", "message": "正文未保存到知识库"})
+        except HTTPException as exc:
+            results.append({"id": result_id, "status": "failed", "message": str(exc.detail)[:300]})
     return {
         "total": len(results),
         "imported": sum(r["status"] == "imported" for r in results),
@@ -22591,11 +22981,16 @@ async def batch_radar_inbox_action(request: Request):
 
 @app.post("/api/knowledge-expand/radar-inbox/{result_id}/status")
 async def update_radar_result_status(result_id: int, request: Request):
-    body = await request.json(); action = body.get("action")
+    body = await _radar_request_body(request)
+    action = body.get("action")
     updates = {"read": "is_read=1", "unread": "is_read=0", "ignore": "is_ignored=1,is_read=1"}
-    if action not in updates: raise HTTPException(status_code=400, detail="无效操作")
+    if not isinstance(action, str) or action not in updates:
+        raise HTTPException(status_code=400, detail="无效操作")
     with get_db() as conn:
-        conn.execute(f"UPDATE authority_watch_results SET {updates[action]} WHERE id=?", (result_id,)); conn.commit()
+        updated = conn.execute(f"UPDATE authority_watch_results SET {updates[action]} WHERE id=?", (result_id,)).rowcount
+        if not updated:
+            raise HTTPException(status_code=404, detail="情报不存在")
+        conn.commit()
     return {"success": True}
 
 
@@ -22606,10 +23001,11 @@ def _build_rule_digest(rows: list, digest_date: str) -> str:
         domain_counts[r["domain"] or "待分类"] = domain_counts.get(r["domain"] or "待分类", 0) + 1
     verified = sum(1 for r in rows if (r["verification_level"] or "") == "content_verified")
     source_verified = sum(1 for r in rows if (r["verification_level"] or "") == "source_verified")
+    enterprise = sum(1 for r in rows if (r["verification_level"] or "") == "structured_data")
     lines = [
         f"# 法律雷达晨报 · {digest_date}",
         "",
-        f"今日共发现 **{len(rows)}** 条新增法律情报，其中正文已验证 {verified} 条，来源已核验 {source_verified} 条。",
+        f"本期有 **{len(rows)}** 条更新。正文已核验 {verified} 条，来源已核验 {source_verified} 条，企业动态 {enterprise} 条。",
         "",
     ]
     if rows:
@@ -22633,22 +23029,73 @@ def _build_rule_digest(rows: list, digest_date: str) -> str:
     return "\n".join(lines)
 
 
+_radar_digest_lock = asyncio.Lock()
+
+
 async def _generate_daily_radar_digest(force: bool = False) -> Optional[dict]:
+    if _radar_digest_lock.locked():
+        if force:
+            raise HTTPException(status_code=409, detail="简报正在生成，请稍后查看")
+        return None
+    async with _radar_digest_lock:
+        return await _store_daily_radar_digest(force)
+
+
+async def _store_daily_radar_digest(force: bool) -> Optional[dict]:
     now = _radar_now(); digest_date = now.strftime("%Y-%m-%d")
     if not force and now.hour < 9: return None
+    stamp = now.isoformat()
+    webhook = os.environ.get("FEISHU_RADAR_WEBHOOK_URL", "").strip()
     with get_db() as conn:
         existing = conn.execute("SELECT * FROM radar_digests WHERE digest_date=?", (digest_date,)).fetchone()
         if existing and not force: return dict(existing)
-        since = (now - datetime.timedelta(hours=24)).isoformat()
-        rows = conn.execute("SELECT * FROM authority_watch_results WHERE created_at>=? AND is_ignored=0 ORDER BY created_at DESC", (since,)).fetchall()
-        markdown = _build_rule_digest(rows, digest_date)
-        task_ids = [r[0] for r in conn.execute(
-            "SELECT DISTINCT task_id FROM authority_watch_result_tasks WHERE first_seen_at>=? ORDER BY task_id", (since,)
-        ).fetchall()]
-        # AI 晨报失败时始终保留上面的规则版，通知与收件箱不会因此中断。
-        if rows and any((DEEPSEEK_API_KEY, SILICONFLOW_API_KEY, SCNET_API_KEY, ARK_API_KEY)):
+        previous = conn.execute(
+            "SELECT created_at FROM radar_digests WHERE digest_date<? ORDER BY digest_date DESC LIMIT 1", (digest_date,)
+        ).fetchone()
+        since = previous["created_at"] if previous else (now - datetime.timedelta(hours=24)).isoformat()
+        try:
+            previous_ids = json.loads(existing["result_ids_json"] or "[]") if existing else []
+        except (TypeError, ValueError):
+            previous_ids = []
+        if not isinstance(previous_ids, list):
+            previous_ids = []
+        # Refreshing the first day's digest keeps entries from its original lookback.
+        rows = conn.execute(
+            """SELECT id,title,source_name,published_at,summary,domain,verification_level FROM authority_watch_results
+               WHERE (created_at>? OR id IN (SELECT value FROM json_each(?))) AND created_at<=? AND is_ignored=0
+               ORDER BY created_at DESC,id DESC""", (since, json.dumps(previous_ids), stamp)
+        ).fetchall()
+        if not rows:
+            return dict(existing) if existing else None
+        result_ids = [row["id"] for row in rows]
+        changed = not existing or result_ids != previous_ids
+        status = (existing["feishu_status"] or "disabled") if existing else "disabled"
+        deliverable = []
+        task_ids = set()
+        association_rows = conn.execute(
+            """SELECT rt.result_id,t.id,t.delivery_channels FROM authority_watch_result_tasks rt
+               JOIN authority_watch_tasks t ON t.id=rt.task_id
+               WHERE rt.result_id IN (SELECT value FROM json_each(?))""", (json.dumps(result_ids),)
+        ).fetchall()
+        deliverable_ids = set()
+        for association in association_rows:
+            task_ids.add(association["id"])
             try:
-                source_text = "\n".join(f"- {r['title']}｜{r['source_name']}｜{r['domain']}｜{r['summary'][:180]}" for r in rows[:40])
+                channels = json.loads(association["delivery_channels"] or "[]")
+            except (TypeError, ValueError):
+                continue
+            if isinstance(channels, list) and "feishu" in channels:
+                deliverable_ids.add(association["result_id"])
+        if webhook and status not in {"sending", "sent"}:
+            deliverable = [row for row in rows if row["id"] in deliverable_ids]
+        if not changed and not deliverable:
+            return dict(existing)
+    if changed:
+        markdown = _build_rule_digest(rows, digest_date)
+        # AI 晨报失败时始终保留上面的规则版，通知与收件箱不会因此中断。
+        if any((DEEPSEEK_API_KEY, SILICONFLOW_API_KEY, SCNET_API_KEY, ARK_API_KEY)):
+            try:
+                source_text = "\n".join(f"- {r['title']}｜{r['source_name']}｜{r['domain']}｜{(r['summary'] or '')[:180]}" for r in rows[:40])
                 ai_data, _ = await _call_ai_with_fallback(
                     ai_config_module.effective_purpose_model("radar_digest"),
                     [
@@ -22663,38 +23110,64 @@ async def _generate_daily_radar_digest(force: bool = False) -> Optional[dict]:
                     markdown = ai_markdown
             except Exception as exc:
                 print(f"[radar] AI digest fallback: {exc}")
-        status = "disabled"
-        webhook = os.environ.get("FEISHU_RADAR_WEBHOOK_URL", "").strip()
-        feishu_enabled = bool(task_ids) and bool(conn.execute(
-            f"SELECT 1 FROM authority_watch_tasks WHERE id IN ({','.join('?' for _ in task_ids)}) AND delivery_channels LIKE '%feishu%' LIMIT 1",
-            task_ids,
-        ).fetchone())
-        if webhook and feishu_enabled:
-            try:
-                async with httpx.AsyncClient(timeout=12) as client:
-                    resp = await client.post(webhook, json={"msg_type":"text","content":{"text":markdown[:3500]}})
-                    status = "sent" if resp.is_success else "failed"
-            except Exception: status = "failed"
-        payload = (f"法律雷达晨报 · {digest_date}", markdown, json.dumps([r['id'] for r in rows]), json.dumps(task_ids), status, now.isoformat())
+    else:
+        markdown = existing["markdown"]
+    payload = (f"法律雷达晨报 · {digest_date}", markdown, json.dumps(result_ids),
+               json.dumps(sorted(task_ids)), "sending" if deliverable else status)
+    with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current = conn.execute("SELECT * FROM radar_digests WHERE digest_date=?", (digest_date,)).fetchone()
+        if current and (not existing or any(current[key] != existing[key] for key in ("created_at", "result_ids_json", "feishu_status"))):
+            return dict(current)
         if existing:
-            conn.execute("UPDATE radar_digests SET title=?, markdown=?, result_ids_json=?, task_ids_json=?, feishu_status=?, created_at=?, is_read=0 WHERE id=?",
-                         (*payload, existing["id"]))
+            conn.execute("""UPDATE radar_digests SET title=?,markdown=?,result_ids_json=?,task_ids_json=?,feishu_status=?,
+                            created_at=?,is_read=CASE WHEN ? THEN 0 ELSE is_read END WHERE id=?""",
+                         (*payload, stamp if changed else existing["created_at"], bool(set(result_ids) - set(previous_ids)), existing["id"]))
             digest_id = existing["id"]
         else:
             cur = conn.execute("INSERT INTO radar_digests (digest_date,title,markdown,result_ids_json,task_ids_json,feishu_status,created_at) VALUES (?,?,?,?,?,?,?)",
-              (digest_date, *payload))
+                               (digest_date, *payload, stamp))
             digest_id = cur.lastrowid
-        conn.execute("UPDATE authority_watch_tasks SET last_digest_at=?", (now.isoformat(),)); conn.commit()
+        conn.execute("UPDATE authority_watch_tasks SET last_digest_at=?", (stamp,))
+        conn.commit()
+    if deliverable:
+        # Store the local digest before making the external request. An interrupted
+        # send may already have reached Feishu, so leave it marked as sending.
+        status = "failed"
+        try:
+            async with httpx.AsyncClient(timeout=12) as client:
+                text = _build_rule_digest(deliverable, digest_date)[:3500]
+                resp = await client.post(webhook, json={"msg_type": "text", "content": {"text": text}})
+                response = resp.json() if resp.is_success else None
+                if isinstance(response, dict) and response.get("code", response.get("StatusCode")) == 0:
+                    status = "sent"
+        except (httpx.RequestError, ValueError):
+            pass
+        with get_db() as conn:
+            conn.execute("UPDATE radar_digests SET feishu_status=? WHERE id=?", (status, digest_id))
+            conn.commit()
+    with get_db() as conn:
         return dict(conn.execute("SELECT * FROM radar_digests WHERE id=?", (digest_id,)).fetchone())
 
 
 @app.get("/api/knowledge-expand/radar-digests")
-def list_radar_digests():
-    with get_db() as conn: rows = conn.execute("SELECT * FROM radar_digests ORDER BY digest_date DESC LIMIT 90").fetchall()
-    return {"digests": [dict(r) for r in rows]}
+def list_radar_digests(brief: bool = False):
+    with get_db() as conn:
+        if brief:
+            return {"digests": _radar_digest_index(conn, 90)}
+        rows = conn.execute("SELECT * FROM radar_digests ORDER BY digest_date DESC LIMIT 90").fetchall()
+        return {"digests": [dict(row) for row in rows]}
 
 
-def _radar_digest_with_results(conn, row) -> dict:
+def _radar_digest_index(conn, limit: int) -> list[dict]:
+    return [dict(row) for row in conn.execute(
+        """SELECT id, digest_date, title, is_read, feishu_status, created_at,
+                  CASE WHEN json_valid(result_ids_json) THEN COALESCE(json_array_length(result_ids_json), 0) ELSE 0 END AS result_count
+           FROM radar_digests ORDER BY digest_date DESC LIMIT ?""", (limit,)
+    ).fetchall()]
+
+
+def _radar_digest_with_results(conn, row, brief: bool = False) -> dict:
     data = dict(row)
     try:
         result_ids = [int(x) for x in json.loads(data.get("result_ids_json") or "[]") if str(x).isdigit()]
@@ -22703,13 +23176,13 @@ def _radar_digest_with_results(conn, row) -> dict:
     if not result_ids:
         data["results"] = []
         return data
-    placeholders = ",".join("?" for _ in result_ids)
+    body_field = "" if brief else "body_text,"
     rows = [dict(r) for r in conn.execute(
-        f"""SELECT id,title,url,source_name,published_at,summary,domain,body_text,
-                  verification_level,is_read,is_imported,is_ignored,created_at
+        f"""SELECT id,title,url,source_name,published_at,summary,domain,{body_field}
+                  verification_level,is_read,is_imported,imported_article_id,is_ignored,created_at
              FROM authority_watch_results
-             WHERE id IN ({placeholders})""",
-        result_ids,
+             WHERE id IN (SELECT value FROM json_each(?))""",
+        (json.dumps(result_ids),),
     ).fetchall()]
     by_id = {int(r["id"]): r for r in rows}
     data["results"] = [by_id[i] for i in result_ids if i in by_id]
@@ -22717,27 +23190,33 @@ def _radar_digest_with_results(conn, row) -> dict:
 
 
 @app.get("/api/knowledge-expand/radar-digests/{digest_id}")
-def get_radar_digest(digest_id: int):
+def get_radar_digest(digest_id: int, brief: bool = False):
     with get_db() as conn:
         row = conn.execute("SELECT * FROM radar_digests WHERE id=?", (digest_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="晨报不存在")
-        return _radar_digest_with_results(conn, row)
+        return _radar_digest_with_results(conn, row, brief)
 
 
 @app.post("/api/knowledge-expand/radar-digests/{digest_id}/read")
-def mark_radar_digest_read(digest_id: int):
+def mark_radar_digest_read(digest_id: int, through_created_at: str = ""):
     with get_db() as conn:
-        cur = conn.execute("UPDATE radar_digests SET is_read=1 WHERE id=?", (digest_id,))
+        cur = conn.execute(
+            "UPDATE radar_digests SET is_read=1 WHERE id=? AND (?='' OR created_at=?)",
+            (digest_id, through_created_at, through_created_at),
+        )
+        if not cur.rowcount:
+            if conn.execute("SELECT 1 FROM radar_digests WHERE id=?", (digest_id,)).fetchone():
+                raise HTTPException(status_code=409, detail="简报已更新，重新打开后可查看新增动态")
+            raise HTTPException(status_code=404, detail="晨报不存在")
         conn.commit()
-    if not cur.rowcount:
-        raise HTTPException(status_code=404, detail="晨报不存在")
     return {"success": True}
 
 
 @app.post("/api/knowledge-expand/radar-digests/generate")
 async def generate_radar_digest_now():
-    return await _generate_daily_radar_digest(True) or {"success": True}
+    digest = await _generate_daily_radar_digest(True)
+    return digest or {"success": True, "generated": False, "message": "过去24小时暂无新增更新"}
 
 
 _radar_scheduler_task = None
@@ -22797,7 +23276,7 @@ async def _radar_scheduler_loop():
             with get_db() as conn:
                 due = [r[0] for r in conn.execute("SELECT id FROM authority_watch_tasks WHERE enabled=1 AND (next_run_at IS NULL OR next_run_at<=?)", (now,)).fetchall()]
             for task_id in due:
-                try: await _run_radar_task(task_id)
+                try: await _run_radar_task(task_id, scheduled=True)
                 except Exception as exc: print(f"[radar] task {task_id} failed: {exc}")
             await _generate_daily_radar_digest(False)
             try:
@@ -22855,45 +23334,33 @@ DEFAULT_SOURCES = [
 
 @app.get("/api/knowledge-expand/sources")
 async def get_sources():
-    """获取所有检索来源（默认 + 自定义），应用来源覆盖"""
+    """获取生效的检索来源，包括用户修改。"""
     with get_db() as conn:
-        # 获取自定义来源
-        cursor = conn.execute("SELECT id, name, url, created_at FROM expand_custom_sources ORDER BY id ASC")
-        rows = cursor.fetchall()
-        custom_sources = [
-            {"id": f"custom_{r[0]}", "name": r[1], "url": r[2], "is_default": False, "created_at": r[3]}
-            for r in rows
-        ]
-        # 获取来源覆盖（用户对名称/URL的修改）
-        overrides = {}
-        ov_cursor = conn.execute("SELECT source_id, name, url FROM expand_source_overrides")
-        for row in ov_cursor.fetchall():
-            overrides[row[0]] = {"name": row[1], "url": row[2]}
+        return {"sources": _list_expand_sources(conn)}
 
-    # 合并默认来源 + 覆盖
-    result_sources = []
-    for s in DEFAULT_SOURCES:
-        ov = overrides.get(s["id"])
-        result_sources.append({
-            "id": s["id"],
-            "name": ov["name"] if ov else s["name"],
-            "url": ov["url"] if ov else s["url"],
-            "is_default": True,
-            "original_name": s["name"],  # 方便前端显示"恢复默认"
-            "original_url": s["url"],
+
+def _list_expand_sources(conn):
+    rows = conn.execute("SELECT id, name, url FROM expand_custom_sources ORDER BY id ASC")
+    sources = [{**source, "is_default": True} for source in DEFAULT_SOURCES]
+    sources.extend({"id": f"custom_{row[0]}", "name": row[1], "url": row[2], "is_default": False} for row in rows)
+    overrides = {row[0]: (row[1], row[2]) for row in conn.execute(
+        "SELECT source_id, name, url FROM expand_source_overrides"
+    )}
+    results = []
+    for source in sources:
+        original_name, original_url = source["name"], source["url"]
+        name, url = overrides.get(source["id"], (original_name, original_url))
+        results.append({
+            "id": source["id"], "name": name, "url": url, "is_default": source["is_default"],
+            "original_name": original_name, "original_url": original_url,
         })
-    # 合并自定义来源 + 覆盖
-    for s in custom_sources:
-        ov = overrides.get(s["id"])
-        result_sources.append({
-            "id": s["id"],
-            "name": ov["name"] if ov else s["name"],
-            "url": ov["url"] if ov else s["url"],
-            "is_default": False,
-            "original_name": s["name"],
-            "original_url": s["url"],
-        })
-    return {"sources": result_sources}
+    return results
+
+
+def _check_expand_source_name(conn, name, source_id=None):
+    if any(source["name"].casefold() == name.casefold() and source["id"] != source_id
+           for source in _list_expand_sources(conn)):
+        raise HTTPException(status_code=409, detail="该来源名称已被使用")
 
 
 @app.get("/api/knowledge-expand/history")
@@ -22901,35 +23368,58 @@ async def get_expand_search_history(limit: int = 80):
     """获取探索检索历史列表。"""
     limit = max(1, min(int(limit or 80), 200))
     with get_db() as conn:
-        rows = conn.execute(
-            """
-            SELECT id, searched_at, domains, sources, date_range, result_count
-            FROM expand_search_history
-            ORDER BY searched_at DESC, id DESC
-            LIMIT ?
-            """,
-            (limit,)
-        ).fetchall()
+        return {"history": _expand_history_rows(conn, limit)}
 
-    history = []
-    for r in rows:
+
+def _expand_history_value(raw, fallback):
+    try:
+        decoded = json.loads(raw or "")
+    except (TypeError, ValueError):
+        return fallback
+    return decoded if isinstance(decoded, type(fallback)) else fallback
+
+
+def _expand_history_entry(row, *, include_coverage=False) -> dict:
+    domains = _expand_history_value(row["domains"], [])
+    sources = _expand_history_value(row["sources"], [])
+    keywords = _expand_history_value(row["keywords"], {})
+    query = keywords.pop(_EXPLORE_HISTORY_QUERY_KEY, "")
+    if not isinstance(query, str):
+        query = ""
+    coverage = keywords.pop(_EXPLORE_HISTORY_COVERAGE_KEY, None)
+    config = {"query": query, "domains": domains, "sources": sources, "keywords": keywords}
+    if row["date_from"] and row["date_to"]:
+        config.update(date_from=row["date_from"], date_to=row["date_to"])
+    else:
+        config["days"] = row["days"] or 3
+    searched_at = row["searched_at"]
+    if searched_at:
         try:
-            domains_value = json.loads(r["domains"] or "[]")
-        except Exception:
-            domains_value = []
-        try:
-            sources_value = json.loads(r["sources"] or "[]")
-        except Exception:
-            sources_value = []
-        history.append({
-            "id": r["id"],
-            "searched_at": r["searched_at"],
-            "domains": domains_value,
-            "sources": sources_value,
-            "date_range": r["date_range"] or "",
-            "result_count": r["result_count"] or 0,
-        })
-    return {"history": history}
+            stamp = datetime.datetime.fromisoformat(searched_at)
+        except ValueError:
+            pass
+        else:
+            # SQLite's historical CURRENT_TIMESTAMP values are UTC.
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=datetime.timezone.utc)
+            searched_at = stamp.astimezone(_EXPLORE_PUBLICATION_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    entry = {
+        "id": row["id"], "searched_at": searched_at, "domains": domains,
+        "sources": sources, "date_range": row["date_range"] or "",
+        "result_count": row["result_count"] or 0, "query": query, "search_config": config,
+    }
+    if include_coverage and isinstance(coverage, dict):
+        entry.update(source_stats=coverage.get("source_stats", []), total_candidates=coverage.get("total_candidates", 0))
+    return entry
+
+
+def _expand_history_rows(conn, limit: int) -> list[dict]:
+    rows = conn.execute(
+        """SELECT id, searched_at, domains, sources, keywords, date_range, days, date_from, date_to, result_count
+           FROM expand_search_history ORDER BY searched_at DESC, id DESC LIMIT ?""",
+        (limit,),
+    ).fetchall()
+    return [_expand_history_entry(row) for row in rows]
 
 
 @app.get("/api/knowledge-expand/history/{history_id}")
@@ -22945,27 +23435,33 @@ async def get_expand_search_history_detail(history_id: int):
             """,
             (history_id,)
         ).fetchone()
-    if not row:
-        raise HTTPException(status_code=404, detail="检索历史不存在")
-
-    def _loads(value, fallback):
-        try:
-            return json.loads(value or "")
-        except Exception:
-            return fallback
+        if not row:
+            raise HTTPException(status_code=404, detail="检索历史不存在")
+        entry = _expand_history_entry(row, include_coverage=True)
+        results = [item for item in _expand_history_value(row["results_json"], []) if isinstance(item, dict)]
+        _expand_saved_articles(conn, results)
 
     return {
-        "id": row["id"],
-        "searched_at": row["searched_at"],
-        "domains": _loads(row["domains"], []),
-        "sources": _loads(row["sources"], []),
-        "keywords": _loads(row["keywords"], {}),
-        "date_range": row["date_range"] or "",
+        **entry,
+        "keywords": entry["search_config"]["keywords"],
         "days": row["days"],
         "date_from": row["date_from"] or "",
         "date_to": row["date_to"] or "",
-        "result_count": row["result_count"] or 0,
-        "results": _loads(row["results_json"], []),
+        "results": results,
+    }
+
+
+@app.get("/api/knowledge-expand/workspace")
+def knowledge_expand_workspace():
+    with get_db() as conn:
+        unread = _radar_unread_count(conn)
+        active_tasks = conn.execute("SELECT COUNT(*) FROM authority_watch_tasks WHERE enabled=1").fetchone()[0]
+        digest_count = conn.execute("SELECT COUNT(*) FROM radar_digests").fetchone()[0]
+        latest_digest = _radar_digest_index(conn, 1)
+        recent_history = _expand_history_rows(conn, 3)
+    return {
+        "unread": unread, "active_tasks": active_tasks, "digest_count": digest_count,
+        "latest_digest": latest_digest[0] if latest_digest else None, "recent_history": recent_history,
     }
 
 
@@ -22988,6 +23484,8 @@ async def add_source(request: Request):
         raise HTTPException(status_code=400, detail="网址必须以 http:// 或 https:// 开头")
 
     with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _check_expand_source_name(conn, name)
         # 检查是否已存在
         existing = conn.execute(
             "SELECT id FROM expand_custom_sources WHERE name = ? OR url = ?",
@@ -23053,6 +23551,8 @@ async def update_source(source_id: str, request: Request):
         raise HTTPException(status_code=400, detail="无效的来源ID")
 
     with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _check_expand_source_name(conn, name, source_id)
         if is_custom:
             # 自定义来源：同时更新主表和覆盖表
             try:
@@ -23079,10 +23579,12 @@ async def update_source(source_id: str, request: Request):
 @app.put("/api/knowledge-expand/sources/{source_id}/reset")
 async def reset_source(source_id: str):
     """将来源恢复为默认值（仅默认来源支持）"""
-    default_ids = {s["id"] for s in DEFAULT_SOURCES}
-    if source_id not in default_ids:
+    source = next((source for source in DEFAULT_SOURCES if source["id"] == source_id), None)
+    if not source:
         raise HTTPException(status_code=400, detail="仅支持重置默认来源")
     with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _check_expand_source_name(conn, source["name"], source_id)
         conn.execute("DELETE FROM expand_source_overrides WHERE source_id = ?", (source_id,))
     return {"ok": True}
 
@@ -23135,13 +23637,10 @@ async def add_custom_domain(request: Request):
 async def delete_custom_domain(domain_id: int):
     """删除自定义领域"""
     with get_db() as conn:
-        cursor = conn.execute("DELETE FROM expand_custom_domains WHERE id = ?", (domain_id,))
-        if cursor.rowcount == 0:
+        domain = conn.execute("DELETE FROM expand_custom_domains WHERE id = ? RETURNING name", (domain_id,)).fetchone()
+        if not domain:
             raise HTTPException(status_code=404, detail="领域不存在")
-        # 同时删除该领域的关键词
-        domain_name = conn.execute("SELECT name FROM expand_custom_domains WHERE id = ?", (domain_id,)).fetchone()
-        if domain_name:
-            conn.execute("DELETE FROM expand_domain_keywords WHERE domain = ?", (domain_name[0],))
+        conn.execute("DELETE FROM expand_domain_keywords WHERE domain = ?", (domain[0],))
 
     return {"ok": True}
 
@@ -23178,23 +23677,29 @@ async def save_domain_keywords(request: Request):
     except Exception:
         raise HTTPException(status_code=400, detail="请求格式错误")
     
-    keywords_data = body.get("keywords", {})  # {domain: [keyword]}
-    source = body.get("source", "user")  # 'user' 或 'ai'
-    
-    if not keywords_data:
+    keywords_data = body.get("keywords") if isinstance(body, dict) else None
+    if not isinstance(keywords_data, dict) or not keywords_data:
         raise HTTPException(status_code=400, detail="请提供关键词数据")
+    source = body.get("source", "user")
+    if source not in ("user", "ai"):
+        raise HTTPException(status_code=400, detail="关键词来源无效")
     
     with get_db() as conn:
         saved_count = 0
         for domain, keywords in keywords_data.items():
+            if not domain.strip() or not isinstance(keywords, list) or any(not isinstance(word, str) for word in keywords):
+                raise HTTPException(status_code=400, detail="领域关键词格式无效")
             for keyword in keywords:
                 keyword = keyword.strip()
                 if not keyword:
                     continue
-                # 使用 INSERT OR IGNORE 避免重复
+                if len(keyword) > 120:
+                    raise HTTPException(status_code=400, detail="单个关键词最多 120 字")
                 cursor = conn.execute(
-                    "INSERT OR IGNORE INTO expand_domain_keywords (domain, keyword, source) VALUES (?, ?, ?)",
-                    (domain, keyword, source)
+                    """INSERT INTO expand_domain_keywords (domain, keyword, source) VALUES (?, ?, ?)
+                       ON CONFLICT(domain, keyword) DO UPDATE SET source=excluded.source
+                       WHERE expand_domain_keywords.source='excluded'""",
+                    (domain.strip(), keyword, source)
                 )
                 if cursor.rowcount > 0:
                     saved_count += 1
@@ -23210,13 +23715,21 @@ async def delete_domain_keyword(request: Request):
     except Exception:
         raise HTTPException(status_code=400, detail="请求格式错误")
     
-    domain = body.get("domain", "").strip()
-    keyword = body.get("keyword", "").strip()
+    if not isinstance(body, dict) or not all(isinstance(body.get(field), str) for field in ("domain", "keyword")):
+        raise HTTPException(status_code=400, detail="请提供领域和关键词")
+    domain = body["domain"].strip()
+    keyword = body["keyword"].strip()
     
     if not domain or not keyword:
         raise HTTPException(status_code=400, detail="请提供领域和关键词")
     
     with get_db() as conn:
+        if body.get("exclude_default") is True:
+            conn.execute(
+                """INSERT INTO expand_domain_keywords (domain, keyword, source) VALUES (?, ?, 'excluded')
+                   ON CONFLICT(domain, keyword) DO UPDATE SET source='excluded'""", (domain, keyword)
+            )
+            return {"ok": True}
         cursor = conn.execute(
             "DELETE FROM expand_domain_keywords WHERE domain = ? AND keyword = ?",
             (domain, keyword)
@@ -23248,9 +23761,10 @@ async def generate_ai_keywords(request: Request):
     except Exception:
         raise HTTPException(status_code=400, detail="请求格式错误")
 
-    domains = body.get("domains", [])
-    if not domains:
+    domains = body.get("domains", []) if isinstance(body, dict) else []
+    if not isinstance(domains, list) or not domains or any(not isinstance(domain, str) or not domain.strip() for domain in domains):
         raise HTTPException(status_code=400, detail="请至少选择一个专业领域")
+    domains = list(dict.fromkeys(domain.strip() for domain in domains))
 
     # 默认关键词库
     default_keywords = {
@@ -23267,6 +23781,8 @@ async def generate_ai_keywords(request: Request):
 
     # 结果：按领域分组的关键词
     keywords_by_domain = {}
+    preset_domains = []
+    fallback_domains = []
 
     # 调用 AI 为每个领域生成关键词（使用硅基流动 API）
     try:
@@ -23276,6 +23792,7 @@ async def generate_ai_keywords(request: Request):
                 if domain in default_keywords:
                     # 使用默认关键词
                     keywords_by_domain[domain] = default_keywords[domain][:20]
+                    preset_domains.append(domain)
                     continue
 
                 # 为自定义领域调用 AI 生成关键词（使用硅基流动 API）
@@ -23316,6 +23833,8 @@ async def generate_ai_keywords(request: Request):
                             line = line.strip().strip("・、.。1234567890、●○》《")
                             if line and 2 <= len(line) <= 6:
                                 keywords.append(line)
+                        if not keywords:
+                            fallback_domains.append(domain)
 
                         # 确保包含领域名本身
                         if domain not in keywords:
@@ -23325,12 +23844,14 @@ async def generate_ai_keywords(request: Request):
                     else:
                         # API 失败，使用领域名本身
                         keywords_by_domain[domain] = [domain]
+                        fallback_domains.append(domain)
 
                 except Exception:
                     # 单个领域失败，使用领域名本身
                     keywords_by_domain[domain] = [domain]
+                    fallback_domains.append(domain)
 
-        return {"keywords": keywords_by_domain}
+        return {"keywords": keywords_by_domain, "preset_domains": preset_domains, "fallback_domains": fallback_domains}
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"AI 生成失败: {str(e)}")
@@ -23465,12 +23986,19 @@ _research_routes = create_research_router(
     article_docx_bytes=_article_docx_bytes,
 )
 app.include_router(_research_routes.router)
+app.include_router(create_case_brief_ai_router(
+    lambda: get_db(), workflows=case_workflow_service, call_ai=_case_file_call_ai,
+    require_action=lambda request: require_remote_management_enabled(request),
+))
 
 _authority_watch_routes = create_authority_watch_router(
     lambda: get_db(),
     run_radar_task=lambda task_id: _run_radar_task(task_id),
+    delete_radar_task=delete_knowledge_radar,
     fetch_webpage=lambda url: fetch_webpage(url),
     plain_article_text=_plain_article_text,
+    normalize_content=normalize_content,
+    compute_hash=compute_hash,
     classify_domains=classify_domains,
     extract_summary=extract_summary,
     save_article=save_article,

@@ -30,107 +30,177 @@ def run(output):
             else:raise RuntimeError('fixture server did not start')
             with sync_playwright() as p:
                 if os.environ.get('STELLA_TEST_WEBKIT') == '1':
-                    browser=p.webkit.launch(headless=True)
+                    options={'headless':True}
+                    if os.environ.get('STELLA_TEST_WEBKIT_PATH'):
+                        options['executable_path']=os.environ['STELLA_TEST_WEBKIT_PATH']
+                    browser=p.webkit.launch(**options)
                 else:
                     try:browser=p.chromium.launch(headless=True)
                     except Exception:browser=p.chromium.launch(headless=True,channel='chrome')
-                page=browser.new_page(viewport={'width':1440,'height':900})
+                page=browser.new_page(viewport={'width':1440,'height':900}, reduced_motion='reduce')
                 errors=[]
                 page.on('pageerror',lambda error:errors.append(str(error)))
                 page.goto(base+'/case-workflows?case_id=1')
                 frame=page.frame_locator('#filePicker')
                 frame.locator('.file-row').first.wait_for(state='attached')
                 assert page.locator('#timelineMode').get_attribute('aria-pressed')=='true'
+                # Delay timeline classification until another composer is active for the same case.
+                classifications=[]
+                page.route('**/timeline-classify',lambda route:classifications.append(route))
+                page.locator('#chooseTimelineEvidence').click()
+                frame.locator('.file-row').filter(has_text='01_合同.pdf').click()
+                with page.expect_request('**/timeline-classify'):
+                    frame.locator('#archiveAssignBtn').click()
                 page.locator('#factMode').click()
-                frame.locator('.file-row').first.wait_for()
+                page.locator('#chooseDraft').wait_for()
+                with page.expect_event('requestfinished',predicate=lambda request:request.url.endswith('/timeline-classify')):
+                    classifications.pop().fulfill(json={'items':[{'path':'01_合同.pdf','party':'原告方'}]})
+                page.evaluate('() => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+                assert page.locator('#sources .source-row').count()==0, 'late timeline response changed the fact intake'
+                page.unroute('**/timeline-classify')
+                # Neither a hidden picker nor a message for another role may change this composer.
+                page.evaluate("""() => {
+                    window.waitingAssignment = new Promise(resolve => window.addEventListener('message', event => {
+                        if (event.data?.type === 'apex:workflow-assign') resolve(true);
+                    }));
+                }""")
+                frame.locator('html').evaluate("""() => parent.postMessage({type:'apex:workflow-assign',version:1,
+                    caseId:1,itemCode:'source',paths:['01_合同.pdf']},location.origin)""")
+                assert page.evaluate('window.waitingAssignment')
+                assert page.locator('#sources .source-row').count()==0, 'closed picker assignment changed the fact intake'
                 parent = browser.new_page(viewport={'width':1440,'height':900})
-                parent.goto(base+'/case-workflows?case_id=1')
-                parent.evaluate('''() => { window.hubMessages=[]; window.addEventListener('message', e => window.hubMessages.push(e.data)); document.body.innerHTML='<iframe id="hub-frame" style="width:100%;height:800px" src="/case-workflows?case_id=1"></iframe>'; }''')
+                parent.route(base+'/workbench-test-parent',lambda route:route.fulfill(content_type='text/html',body=
+                             '<script>window.hubMessages=[];window.addEventListener("message",e=>window.hubMessages.push(e.data));</script>'
+                             '<iframe id="hub-frame" style="width:100%;height:800px" src="/case-workflows?case_id=1"></iframe>'))
+                parent.goto(base+'/workbench-test-parent')
                 hub_frame=parent.frame_locator('#hub-frame')
                 hub_frame.locator('#caseTitleSwitch').wait_for()
                 hub_frame.locator('#knowledgePlus').click()
                 parent.wait_for_function("window.hubMessages.some(x => x.type === 'apex:case-hub-knowledge' && x.caseId === 1)")
                 parent.close()
-                # Layout and menu geometry use anonymous materials at both required widths.
+                # The default screen shows the two inputs, then opens a picker scoped to the chosen role.
                 for width,height in [(1440,900),(1024,768)]:
                     page.set_viewport_size({'width':width,'height':height})
-                    page.evaluate('window.scrollTo(0,0)')
-                    cards=[page.locator(selector).bounding_box() for selector in ['.materials','.form']]
+                    cards=[page.locator(selector).bounding_box() for selector in ['#factDraftMount','#factSourceMount']]
                     assert abs(cards[0]['y']-cards[1]['y'])<1
                     assert abs(cards[0]['width']-cards[1]['width'])<1
-                    controls=[page.locator(selector).bounding_box() for selector in ['.case-bar-title h1','.case-bar .segmented']]
-                    assert controls[1]['y'] >= controls[0]['y'] + controls[0]['height']
-                    assert page.locator('#knowledgePlus').is_visible()
-                    assert page.locator('.workflow-guide').bounding_box()['height']<115
-                    assert cards[0]['y']<440  # Separate case context and ordered navigation rows.
+                    assert page.locator('#materialsPicker').is_hidden()
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                     for dark in [False,True]:
-                        page.evaluate('(dark)=>{document.documentElement.classList.toggle("dark-mode",dark);document.documentElement.dataset.theme=dark?"dark":"light"}',dark)
-                        frame.locator('.file-row').filter(has_text='01_合同.pdf').click()
-                        frame.locator('#archiveAssignBtn').click()
-                        assert '付款凭证' in frame.locator('[data-code="source"]').inner_text()
-                        assert '选一份' in frame.locator('[data-code="draft"]').inner_text()
-                        assert frame.locator('#archiveAssignmentMenu').evaluate('(menu)=>{const r=menu.getBoundingClientRect();return r.left>=7&&r.top>=7&&r.right<=innerWidth-7&&r.bottom<=innerHeight-7}')
-                        page.screenshot(path=str(output/f'材料选择-{width}-{"dark" if dark else "light"}.png'))
-                        frame.locator('[data-code="draft"]').press('ArrowDown')
-                        assert frame.locator('[data-code="source"]').evaluate('(el)=>el===document.activeElement')
-                        frame.locator('[data-code="source"]').press('Escape')
-                        assert not frame.locator('#archiveAssignmentMenu').is_visible()
-                        assert frame.locator('#archiveAssignBtn').evaluate('(el)=>el===document.activeElement')
-                page.evaluate("document.documentElement.classList.remove('dark-mode');document.documentElement.dataset.theme='light'")
+                        page.evaluate("dark=>window.postMessage({type:'theme',dark},location.origin)",dark)
+                        page.wait_for_function('dark=>document.documentElement.classList.contains("dark-mode")===dark',arg=dark)
+                        page.screenshot(path=str(output/f'核对准备-{width}-{"dark" if dark else "light"}.png'))
+                page.evaluate("window.postMessage({type:'theme',dark:false},location.origin)")
+                page.wait_for_function("!document.documentElement.classList.contains('dark-mode')")
                 page.set_viewport_size({'width':1440,'height':900})
-                # Tiny iframe: menu remains in bounds and can scroll; resizing repositions it.
-                page.locator('#filePicker').evaluate('(el)=>{el.style.minHeight="150px";el.style.height="150px";el.style.flex="none"}')
-                frame.locator('#archiveAssignBtn').click()
-                assert frame.locator('#archiveAssignmentMenu').evaluate('(el)=>{const r=el.getBoundingClientRect();return r.left>=7&&r.top>=7&&r.right<=innerWidth-7&&r.bottom<=innerHeight-7}')
-                frame.locator('[data-code="draft"]').press('Escape')
-                page.locator('#filePicker').evaluate('(el)=>el.removeAttribute("style")')
-                for mode,label in [('timelineMode','从这些材料提取事件'),('bookMode','把这些材料列为候选证据'),('factMode','用这些材料核对文书')]:
-                    page.locator('#'+mode).click()
-                    if mode=='timelineMode':
-                        page.locator('#chooseTimelineEvidence').click()
-                        continue
-                    frame.locator('#archiveAssignBtn').click()
-                    assert label in frame.locator('[data-code="source"]').inner_text()
-                    frame.locator('[data-code="source"]').press('Escape')
-                # Choose two PDFs as fact sources using the actual embedded file browser.
+                page.locator('#chooseDraft').click()
                 frame.locator('.file-row').filter(has_text='01_合同.pdf').click()
                 frame.locator('.file-row').filter(has_text='02_付款凭证.pdf').click(modifiers=['Meta'])
                 frame.locator('#archiveAssignBtn').click()
-                frame.locator('[data-code="draft"]').click()
                 page.wait_for_function("document.getElementById('toast').textContent.includes('请选择一份法律文书')")
-                assert not page.locator('#draftFile').inner_text()
                 assert '2' in frame.locator('#archiveSelectionCount').inner_text()
+                frame.locator('.file-row').filter(has_text='03_草稿.txt').click()
                 frame.locator('#archiveAssignBtn').click()
-                frame.locator('[data-code="source"]').press('Space')
+                page.get_by_text('03_草稿.txt',exact=True).wait_for()
+                assert page.locator('#draftFile').inner_text()=='03_草稿.txt'
+                page.locator('#materialsPicker').wait_for(state='hidden')
+                page.locator('#clearDraftFile').click()
+                page.locator('#chooseSources').click()
+                frame.locator('.file-row').filter(has_text='01_合同.pdf').click()
+                frame.locator('.file-row').filter(has_text='02_付款凭证.pdf').click(modifiers=['Meta'])
+                frame.locator('#archiveAssignBtn').click()
                 page.locator('#sources .source-row').nth(1).wait_for()
-                assert not frame.locator('#previewMask').evaluate('(el)=>el.classList.contains("show")')
-                page.locator('#draft').fill('价款为10000元。付款日期为2026年1月1日。已支付全部价款。')
+                page.locator('#closeMaterials').click()
+                page.locator('#draftOptions > summary').click()
+                pasted='价款为10000元。付款日期为2026年1月1日。已支付全部价款。'
+                page.locator('#draft').fill(pasted)
+                page.locator('#chooseDraft').click()
+                frame.locator('.file-row').filter(has_text='03_草稿.txt').click()
+                frame.locator('#archiveAssignBtn').click()
+                page.locator('#clearDraftFile').click()
+                assert page.locator('#draft').is_visible()
+                assert page.locator('#draft').input_value()==pasted
+                page.locator('#bookMode').click()
+                page.locator('#chooseDraft').wait_for()
+                assert not page.locator('#sources .source-row').count()
+                page.locator('#factMode').click()
+                page.locator('#sources .source-row').nth(1).wait_for()
+                assert '10000元' in page.locator('#draft').input_value()
                 page.locator('#submit').click()
                 page.locator('#saveReview').wait_for(timeout=20000)
-                assert page.locator('[data-result]').count()==3
-                page.locator('[data-result="1"] [data-review="confirmed"]').click()
+                assert page.locator('.fact-rail [data-fact-select]').count()==3
+                assert page.locator('#inputStage').is_hidden()
+                page.locator('[data-fact-filter="missing"]').click()
+                assert page.locator('[data-result="3"]').is_visible()
+                page.locator('[data-fact-filter="all"]').click()
+                page.locator('.fact-rail [data-fact-select="1"]').click()
+                page.locator('[data-review="amended"]').click()
                 page.locator('#saveReview').click()
-                page.get_by_text('当前成果版本：2',exact=False).wait_for()
+                assert page.locator('#factNote').evaluate('(element)=>element===document.activeElement')
+                page.locator('#factNote').fill('核对付款与合同约定。')
+                page.locator('.fact-rail [data-fact-select="2"]').click()
+                page.locator('.fact-rail [data-fact-select="1"]').click()
+                assert page.locator('#factNote').input_value()=='核对付款与合同约定。'
+                page.locator('#restoreFactReview').click()
+                page.wait_for_function("!document.getElementById('factNote').value")
+                page.locator('[data-review="confirmed"]').click()
+                page.locator('#saveReview').click()
+                page.get_by_text('当前成果第 2 版',exact=True).wait_for()
+                tasks_url=base+'/api/case-workflows/cases/1/tasks'
+                fact_job=next(row for row in page.request.get(tasks_url).json()['items'] if row['kind']=='fact_check')
+                # A second window has saved a newer revision. A rejected save retains the local draft,
+                # and explicit restore reloads the authoritative server version.
+                review_url=f"{tasks_url}/{fact_job['id']}/review"
+                updates=[{'id':row['id'],'status':row['review_status'],'note':'另一窗口保存的意见' if row['id']=='1' else row['review_note']}
+                         for row in fact_job['results']]
+                assert page.request.put(review_url,data={'revision':fact_job['revision'],'reviews':updates}).ok
+                page.locator('#factNote').fill('本窗口尚未保存的意见')
+                page.locator('#saveReview').click()
+                page.get_by_text('核对表已有新版。当前意见已保留',exact=False).wait_for()
+                assert page.locator('#factNote').input_value()=='本窗口尚未保存的意见'
+                page.locator('#restoreFactReview').click()
+                page.get_by_text('当前成果第 3 版',exact=True).wait_for()
+                assert page.locator('#factNote').input_value()=='另一窗口保存的意见'
                 page.locator('[data-source]').first.click()
                 assert page.locator('#preview').is_visible()
+                assert '文书事项' in page.locator('#previewEvent').inner_text()
                 page.keyboard.press('Escape')
                 assert not page.locator('#preview').is_visible()
                 page.screenshot(path=str(output/'事实核对-1440-light.png'),full_page=True)
-                downloads=page.locator('#detail > .downloads a').evaluate_all('(links)=>links.map(link=>({url:link.getAttribute("href"),name:link.textContent.trim()}))')
+                page.locator('.fact-exports > summary').click()
+                downloads=page.locator('.fact-export-links > .downloads:first-child a').evaluate_all('(links)=>links.map(link=>({url:link.getAttribute("href"),name:link.textContent.trim()}))')
+                assert downloads
                 for download in downloads:
                     assert download['name']
                     response=page.request.get(base+download['url']);assert response.ok
                     (output/download['name']).write_bytes(response.body())
-                # Carry the reviewed document/materials into the planning workflow.
+                # The evidence page offers the latest checked document without going back through the result.
+                page.locator('#bookMode').click()
+                page.locator('#reuseFactForEvidence').wait_for()
+                page.locator('#reuseFactForEvidence').click()
+                assert page.locator('#evidenceIntake').is_visible()
+                assert page.locator('#evidenceDraftMount #draft').input_value().startswith('价款为')
+                assert page.locator('#evidenceSourceMount .source-row').count()==2
+                assert page.locator('#evidenceReuseState').is_visible()
+                page.screenshot(path=str(output/'证据目录准备-1440-light.png'))
+                # Carrying a review into evidence preparation keeps a previous unsent version recoverable.
+                page.locator('#draftOptions > summary').click()
+                page.locator('#draft').fill('用户已经编辑的拟提交文书。')
+                page.locator('#factMode').click()
+                page.locator('#useForBook').click()
+                page.locator('#restoreEvidenceIntake').click()
+                assert page.locator('#draft').input_value()=='用户已经编辑的拟提交文书。'
+                assert page.locator('#sources .source-row').count()==2
+                page.locator('#factMode').click()
                 page.locator('#useForBook').click()
                 assert page.locator('#bookMode').get_attribute('aria-pressed')=='true'
                 page.locator('#submit').click()
                 page.locator('#planPanel:not([hidden])').wait_for(timeout=20000)
                 page.locator('[data-entry-select="1"]').wait_for()
-                page.wait_for_function("!document.getElementById('compileBook').disabled")
                 # AI has drafted objective summaries; the lawyer adjusts purposes/source/group.
                 assert page.locator('[data-entry="0"] [data-field="summary"]').input_value()
                 page.locator('[data-entry="0"] [data-field="purpose"]').fill('证明合同价款及付款日期')
+                page.get_by_text('证据来源与分组',exact=True).click()
                 page.locator('[data-entry="0"] [data-field="origin"]').fill('当事人提供')
                 page.locator('[data-entry="0"] [data-field="group"]').fill('合同与履行')
                 page.locator('[data-entry-select="1"]').click()
@@ -143,28 +213,32 @@ def run(output):
                 original.locator('#page').wait_for()
                 original.locator('#page').evaluate('(image)=>image.decode()')
                 assert original.locator('#page').evaluate('(image)=>image.naturalWidth')>0
+                page.locator('#entries .evidence-more > summary').click()
                 page.locator('[data-entry="0"] [data-entry-action="merge"]').click()
                 assert page.locator('[data-entry-select]').count()==1
                 assert page.locator('[data-entry="0"] [data-material]').count()==2
+                page.locator('#entries .evidence-more > summary').click()
                 page.locator('[data-entry="0"] [data-entry-action="split"]').click()
                 assert page.locator('[data-entry-select]').count()==2
                 assert page.locator('[data-entry="0"] [data-field="purpose"]').input_value()==''
                 page.locator('[data-entry="0"] [data-field="purpose"]').fill('证明合同约定')
-                page.locator('[data-entry="0"] [data-claim="1"]').check()
-                page.locator('[data-entry="0"] [data-claim="2"]').check()
+                page.locator('[data-edit-book-claims]').click()
+                page.locator('#basisItems [data-book-claim="1"]').check()
+                page.locator('#basisItems [data-book-claim="2"]').check()
                 page.locator('[data-entry-select="1"]').click()
                 page.locator('[data-entry="1"] [data-field="summary"]').fill('付款凭证载明付款金额与日期')
                 page.locator('[data-entry="1"] [data-field="purpose"]').fill('证明履行付款义务')
-                page.locator('[data-entry="1"] [data-claim="3"]').check()
+                page.locator('[data-edit-book-claims]').click()
+                page.locator('#basisItems [data-book-claim="3"]').check()
                 page.locator('[data-entry="1"] [data-entry-action="up"]').click()
                 assert '02_付款凭证.pdf' in page.locator('[data-entry="0"]').inner_text()
                 page.locator('[data-entry="0"] [data-pages]').fill('99')
-                assert page.locator('#compileBook').is_disabled()
+                assert page.locator('#reviewBook').is_disabled()
                 page.locator('[data-entry="0"] [data-pages]').fill('1')
                 page.locator('[data-entry-select="1"]').click()
                 page.locator('[data-entry="1"] [data-pages]').fill('99')
                 page.locator('[data-entry-select="0"]').click()
-                assert page.locator('#compileBook').is_disabled()  # Invalid pages in an inactive item still block export.
+                assert page.locator('#reviewBook').is_disabled()  # Invalid pages in an inactive item still block export.
                 page.locator('[data-entry-select="1"]').click()
                 page.locator('[data-entry="1"] [data-pages]').fill('')
                 page.locator('[data-entry-select="0"]').click()
@@ -178,45 +252,75 @@ def run(output):
                 page.locator('#planPanel').scroll_into_view_if_needed()
                 page.screenshot(path=str(output/'证据编排-阅读视图.png'))
                 # Persisted editing survives an actual page reload.
-                page.reload();page.locator('#factMode').click();frame=page.frame_locator('#filePicker');frame.locator('.file-row').first.wait_for()
-                page.locator('#tasks [data-job]').first.click()
+                page.reload()
+                frame=page.frame_locator('#filePicker')
                 page.locator('#planPanel:not([hidden])').wait_for()
                 assert page.locator('[data-entry="0"] [data-field="summary"]').input_value()=='付款凭证载明付款金额与日期'
-                page.wait_for_function("!document.getElementById('compileBook').disabled")
+                page.wait_for_function("!document.getElementById('reviewBook').disabled")
+                # A confirmation open in this window is invalid once another window saves a newer plan.
+                page.locator('#reviewBook').click()
+                page.locator('#bookConfirmed').check()
+                plan_endpoint=base+'/api/case-workflows/cases/1/tasks'
+                plan=next(row for row in page.request.get(plan_endpoint).json()['items'] if row['kind']=='evidence_plan')
+                entries=plan['plan_entries']
+                entries[0]['title']='另一个窗口已核对的付款凭证'
+                updated=page.request.put(f'{plan_endpoint}/{plan["id"]}/plan',data={'revision':plan['revision'],'entries':entries})
+                assert updated.ok,updated.text()
+                page.evaluate("window.postMessage({type:'apex:page-visibility',version:1,active:false}, location.origin)")
+                page.wait_for_function('window.ApexLifecycle.active===false')
+                page.evaluate("window.postMessage({type:'apex:page-visibility',version:1,active:true}, location.origin)")
+                page.locator('#bookCompileDialog').wait_for(state='hidden')
+                assert page.locator('[data-entry="0"] [data-field="title"]').input_value()==entries[0]['title']
+                assert not page.locator('#bookConfirmed').is_checked()
+                page.wait_for_function("!document.getElementById('reviewBook').disabled")
+                page.locator('#reviewBook').click()
                 page.locator('#bookConfirmed').check()
                 page.locator('#gapsAcknowledged').check()
                 page.locator('#compileBook').click()
-                page.get_by_text('证据册已生成，请检查页码和目录。',exact=True).wait_for(timeout=20000)
+                page.locator('#evidenceDeliveryTitle').wait_for(timeout=20000)
                 page.screenshot(path=str(output/'证据册-1440-light.png'),full_page=True)
                 # Download artifacts through actual registered routes.
-                downloads=page.locator('#detail > .downloads a').evaluate_all('(links)=>links.map(link=>({url:link.getAttribute("href"),name:link.textContent.trim()}))')
+                downloads=page.locator('.evidence-delivery-links a').evaluate_all('(links)=>links.map(link=>({url:link.getAttribute("href"),name:link.textContent.trim()}))')
                 for download in downloads:
                     assert download['name']
                     response=page.request.get(base+download['url']);assert response.ok
                     (output/download['name']).write_bytes(response.body())
                 page.set_viewport_size({'width':1024,'height':768})
-                page.evaluate("document.documentElement.classList.add('dark-mode'); document.documentElement.dataset.theme='dark'")
-                frame.locator('html.dark-mode').wait_for()
+                page.evaluate("window.postMessage({type:'theme',dark:true},location.origin)")
+                page.wait_for_function("document.documentElement.classList.contains('dark-mode')")
+                frame.locator('html.dark-mode').wait_for(state='attached')
                 page.wait_for_function("getComputedStyle(document.getElementById('refresh')).backgroundColor === 'rgb(25, 31, 42)'")
                 page.screenshot(path=str(output/'证据册-1024-dark.png'),full_page=True)
                 page.set_viewport_size({'width':1440,'height':900})
                 page.screenshot(path=str(output/'证据册-1440-dark.png'),full_page=True)
-                page.locator('#tasks [data-job]').last.click()
+                page.locator('#factMode').click()
+                page.locator('.fact-workbench').wait_for()
                 assert page.locator('#planPanel').is_hidden()
                 assert page.locator('#factMode').get_attribute('aria-pressed')=='true'
+                page.locator('#workflowNew').click()
+                assert page.locator('#inputStage').is_visible()
+                assert not page.locator('#sources .source-row').count()
+                page.locator('#workflowBack').click()
+                assert page.locator('#inputStage').is_hidden()
+                page.locator('#workspaceHistory > summary').click()
+                assert page.locator('#workspaceTasks [aria-current="true"]').count()==1
+                page.keyboard.press('Escape')
                 page.screenshot(path=str(output/'事实核对-1440-dark.png'),full_page=True)
                 page.set_viewport_size({'width':1024,'height':768})
                 page.screenshot(path=str(output/'事实核对-1024-dark.png'),full_page=True)
-                page.evaluate("document.documentElement.classList.remove('dark-mode'); document.documentElement.dataset.theme='light'")
-                frame.locator('html:not(.dark-mode)').wait_for()
+                page.evaluate("window.postMessage({type:'theme',dark:false},location.origin)")
+                page.wait_for_function("!document.documentElement.classList.contains('dark-mode')")
+                frame.locator('html:not(.dark-mode)').wait_for(state='attached')
                 page.wait_for_function("getComputedStyle(document.getElementById('refresh')).backgroundColor === 'rgb(255, 255, 255)'")
                 page.screenshot(path=str(output/'事实核对-1024-light.png'),full_page=True)
-                page.locator('#tasks [data-job]').first.click()
+                page.locator('#bookMode').click()
+                page.locator('#evidenceDeliveryTitle').wait_for()
                 page.screenshot(path=str(output/'证据册-1024-light.png'),full_page=True)
-                page.locator('#tasks [data-job]').nth(1).click()
-                page.wait_for_function("!document.getElementById('compileBook').disabled")
+                page.locator('[data-open-evidence-plan]').click()
+                page.wait_for_function("!document.getElementById('reviewBook').disabled")
                 page.emulate_media(reduced_motion='reduce')
-                page.evaluate("document.documentElement.classList.add('dark-mode'); document.documentElement.dataset.theme='dark'")
+                page.evaluate("window.postMessage({type:'theme',dark:true},location.origin)")
+                page.wait_for_function("document.documentElement.classList.contains('dark-mode')")
                 page.locator('#planPanel').scroll_into_view_if_needed()
                 page.frame_locator('#inlinePreview').locator('#page').evaluate('(image)=>image.decode()')
                 page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
@@ -228,6 +332,10 @@ def run(output):
                 page.locator('#timelineMode').click()
                 page.locator('#timelineDiscovery').wait_for()
                 page.locator('#chooseTimelineEvidence').click()
+                frame.locator('.file-row').filter(has_text='01_合同.pdf').click()
+                frame.locator('.file-row').filter(has_text='02_付款凭证.pdf').click(modifiers=['Meta'])
+                frame.locator('#archiveAssignBtn').click()
+                page.locator('.timeline-source-choice').nth(1).wait_for()
                 page.locator('#submit').click()
                 page.locator('#saveTimeline').wait_for(state='attached',timeout=20000)
                 page.locator('.timeline-delivery > summary').click()
@@ -311,17 +419,24 @@ def run(output):
                 page.locator('[data-export-style="dual"]').click()
                 page.locator('[data-timeline-orientation="portrait"]').click()
                 page.wait_for_function("document.querySelector('.export-paper img')?.getAttribute('src')?.startsWith('blob:')")
-                page.locator('.export-paper img').evaluate('(image)=>image.decode()')
+                page.wait_for_function("""() => {
+                    const image = document.querySelector('.export-paper img');
+                    return image && !image.hidden && image.complete && image.naturalWidth > 0;
+                }""")
                 assert 'orientation=portrait' in page.locator('.export-paper img').get_attribute('data-preview-src')
                 page.locator('#saveTimeline').click()
                 page.wait_for_function("document.getElementById('toast').textContent.includes('已保存')")
                 assert export_calls[-1]['style']=='dual' and export_calls[-1]['formats']==['pdf'] and export_calls[-1]['orientation']=='portrait'
                 assert page.locator('#timelineExportFolder').is_visible()
                 assert page.locator('.export-preview').get_attribute('open') is not None
-                page.locator('.export-paper img').evaluate('(image)=>image.decode()')
+                page.wait_for_function("""() => {
+                    const image = document.querySelector('.export-paper img');
+                    return image && !image.hidden && image.complete && image.naturalWidth > 0;
+                }""")
                 page.screenshot(path=str(output/'时间轴-样式选择与预览.png'),full_page=True)
                 page.evaluate('window.scrollTo(0,0)');page.screenshot(path=str(output/'时间轴-1440-dark.png'),full_page=True)
-                page.evaluate("document.documentElement.classList.remove('dark-mode'); document.documentElement.dataset.theme='light'")
+                page.evaluate("window.postMessage({type:'theme',dark:false},location.origin)")
+                page.wait_for_function("!document.documentElement.classList.contains('dark-mode')")
                 page.set_viewport_size({'width':1440,'height':900})
                 page.locator('#detailPanel').scroll_into_view_if_needed()
                 page.evaluate('window.scrollTo(0,0)');page.screenshot(path=str(output/'时间轴-1440-light.png'),full_page=True)

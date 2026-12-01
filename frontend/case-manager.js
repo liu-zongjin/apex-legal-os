@@ -569,7 +569,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=443', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=450', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -1551,7 +1551,7 @@ function listHeroHtml(tab) {
   const dueSegs = isCases ? '' : `<div class="jm-seg" role="tablist" aria-label="期限筛选">${LIST_DUE_OPTIONS.map(([value, label]) => `<button class="jm-seg-item ${state.due === value ? 'active' : ''}" role="tab" aria-selected="${state.due === value}" data-list-due="${value}" onclick="setListDue('${value}')">${label}</button>`).join('')}</div>`;
   const fieldLabel = (LIST_FIELD_OPTIONS.find(([value]) => value === state.searchField) || LIST_FIELD_OPTIONS[0])[1];
   const fieldDd = `<div class="jm-dd" id="listFieldDd"><button type="button" class="jm-field jm-dd-trigger" onclick="toggleListFieldDropdown(event)" aria-haspopup="listbox" aria-expanded="false"><span class="jm-dd-label">${esc(fieldLabel)}</span><i class="jm-dd-caret"></i></button><div class="jm-dd-menu" role="listbox" aria-label="筛选字段">${LIST_FIELD_OPTIONS.map(([value, label]) => `<button type="button" class="jm-dd-option${state.searchField === value ? ' active' : ''}" data-value="${value}">${esc(label)}</button>`).join('')}</div></div>`;
-  const searchField = `<label class="jm-search-field">${listHeroIcons.search}<input data-apex-page-search placeholder="${esc(listSearchPlaceholder(tab))}" value="${esc(state.q)}" oninput="state.q=this.value; debounceLoad()"></label>`;
+  const searchField = `<label class="jm-search-field">${listHeroIcons.search}<input data-apex-page-search aria-label="${esc(listSearchPlaceholder(tab))}" placeholder="${esc(listSearchPlaceholder(tab))}" value="${esc(state.q)}" oninput="state.q=this.value; debounceLoad()"></label>`;
   const overdueToggle = isCases ? '' : hideOverdueToggle();
   return `<div class="jm-hero-wrap list-hero-wrap">
       <div class="jm-aurora" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -1594,7 +1594,7 @@ function render() {
   if (activeTab === 'courtOnline') return renderCourtOnline();
   if (activeTab === 'prepaidExpenses') return renderPrepaidExpenses();
   $('content').innerHTML = `${listHeroHtml(activeTab)}
-    <div class="table-wrap"><div class="empty">加载中...</div></div>`;
+    <div class="table-wrap${activeTab === 'cases' ? ' case-list-table-wrap' : ''}"><div class="empty">加载中...</div></div>`;
   renderTable();
 }
 
@@ -2995,27 +2995,37 @@ function debounceLoadArchivedCases() {
 function toggleCaseSelection(id, checked) {
   if (checked) state.selectedCaseIds.add(id);
   else state.selectedCaseIds.delete(id);
+  syncCaseSelectAll();
+}
+function syncCaseSelectAll() {
+  const checkbox = document.querySelector('.table-cases thead .case-select-cell input');
+  if (!checkbox) return;
+  const items = state.items.cases || [];
+  const selected = items.filter(item => state.selectedCaseIds.has(item.id)).length;
+  checkbox.checked = selected === items.length;
+  checkbox.indeterminate = selected > 0 && !checkbox.checked;
 }
 function toggleAllCases(checked) {
   (state.items.cases || []).forEach(item => checked ? state.selectedCaseIds.add(item.id) : state.selectedCaseIds.delete(item.id));
-  renderTable();
+  document.querySelectorAll('.table-cases tbody .case-select-cell input').forEach(input => { input.checked = checked; });
 }
 function selectedCaseIds() {
   return [...state.selectedCaseIds];
 }
 function toggleCaseListEditing() {
   const content = $('content');
-  const wrap = content.querySelector('.table-wrap');
-  const horizontal = content.querySelector('.table-x-scroll');
-  const position = { contentTop: content.scrollTop, top: wrap?.scrollTop || 0, left: horizontal?.scrollLeft || 0 };
+  const actions = content.querySelector('.list-hero .jm-hero-actions');
+  const desktopEditHadFocus = document.activeElement === actions?.querySelector('.jm-scan-btn');
   state.caseListEditing = !state.caseListEditing;
   if (!state.caseListEditing) state.selectedCaseIds.clear();
-  render();
-  content.scrollTop = position.contentTop;
-  const newWrap = content.querySelector('.table-wrap');
-  const newHorizontal = content.querySelector('.table-x-scroll');
-  if (newWrap) newWrap.scrollTop = position.top;
-  if (newHorizontal) newHorizontal.scrollLeft = position.left;
+  if (actions) actions.outerHTML = listHeroActionsHtml('cases');
+  const mobileEdit = $('mobileFilters')?.querySelector('.mobile-edit-btn');
+  if (mobileEdit) {
+    mobileEdit.classList.toggle('active', state.caseListEditing);
+    mobileEdit.textContent = state.caseListEditing ? '完成' : '编辑';
+  }
+  renderTable({ keepCaseAnchor: true });
+  if (desktopEditHadFocus) content.querySelector('.list-hero .jm-scan-btn')?.focus({ preventScroll: true });
 }
 async function bulkDeleteCases() {
   if (!requireOnlineAction()) return;
@@ -3137,17 +3147,49 @@ function caseCollectionBlock(title, items, mode) {
   </section>`;
 }
 
-function renderTable() {
+function captureCaseListPosition(wrap, keepCaseAnchor) {
+  const scroller = wrap.querySelector('.table-x-scroll') || wrap;
+  const { scrollTop, scrollLeft } = scroller;
+  const openCollections = Array.from(wrap.querySelectorAll('.collapsed-list'), section => section.classList.contains('open'));
+  const getCaseRows = () => wrap.querySelectorAll('.table-cases > tbody > tr[data-stella-case-id], .mobile-record-cases[data-mobile-case-id]');
+  const rowId = row => row.dataset.stellaCaseId || row.dataset.mobileCaseId;
+  const top = scroller.getBoundingClientRect().top;
+  const headerHeight = scroller.querySelector('.table-cases > thead')?.offsetHeight || 0;
+  const anchor = keepCaseAnchor && scrollTop > 0
+    ? Array.from(getCaseRows()).find(row => row.getBoundingClientRect().bottom > top + headerHeight)
+    : null;
+  const anchorOffset = anchor?.getBoundingClientRect().top - top;
+
+  return () => {
+    const updatedScroller = wrap.querySelector('.table-x-scroll') || wrap;
+    wrap.querySelectorAll('.collapsed-list').forEach((section, index) => {
+      if (openCollections[index]) section.classList.add('open');
+    });
+    updatedScroller.scrollLeft = scrollLeft;
+    updatedScroller.scrollTop = scrollTop;
+    if (!anchor) return;
+    const updatedAnchor = Array.from(getCaseRows()).find(row => rowId(row) === rowId(anchor));
+    if (updatedAnchor) {
+      updatedScroller.scrollTop += updatedAnchor.getBoundingClientRect().top - updatedScroller.getBoundingClientRect().top - anchorOffset;
+    }
+  };
+}
+
+function renderTable({ keepCaseAnchor = false } = {}) {
   if (!['cases','todos','hearings','preservations','appeals'].includes(activeTab)) return;
   const items = state.items[activeTab] || [];
   updateListHeroMeta();
   const wrap = document.querySelector('.table-wrap');
   if (!wrap) return;
+  const restorePosition = activeTab === 'cases' && (keepCaseAnchor || state.caseListEditing)
+    ? captureCaseListPosition(wrap, keepCaseAnchor)
+    : null;
   if (isMobileCaseCardMode()) {
     const activeCards = items.length
       ? renderMobileRecordList(activeTab, items)
       : '<div class="empty">暂无数据</div>';
     wrap.innerHTML = `${activeCards}${activeTab === 'cases' ? renderCaseCollections() : ''}`;
+    restorePosition?.();
     return;
   }
   if (!items.length) {
@@ -3164,14 +3206,17 @@ function renderTable() {
   const bodyHtml = activeTab === 'cases' ? items.map(rowHtml).join('') : reminderRowsHtml(items, columns.length);
   const caseCountColumnStart = activeTab === 'cases' ? (state.caseListEditing ? 3 : 2) : -1;
   const headHtml = columns.map((c, index) => {
-    if (c === '') return `<th><input type="checkbox" onchange="toggleAllCases(this.checked)"></th>`;
+    if (c === '') return `<th class="case-select-cell"><input type="checkbox" aria-label="选择全部案件" onchange="toggleAllCases(this.checked)"></th>`;
     if (c === '剩余时间') return '<th aria-sort="ascending" title="按日期从早到晚排列；已过期记录在前，同日按具体时间排列">剩余时间 ↑</th>';
     const isCaseCountColumn = caseCountColumnStart >= 0 && index >= caseCountColumnStart && index < caseCountColumnStart + 3;
-    return `<th${isCaseCountColumn ? ' class="count-cell"' : ''}>${c}</th>`;
+    const alignment = isCaseCountColumn ? ' class="count-cell"' : activeTab === 'cases' && c === '操作' ? ' class="action-cell"' : '';
+    return `<th${alignment}>${c}</th>`;
   }).join('');
   const tableClass = activeTab === 'cases' ? `data-table table-cases ${state.caseListEditing ? 'case-editing' : 'case-readonly'}` : `data-table table-${activeTab}`;
   wrap.innerHTML = `<div class="table-x-scroll"><table class="${tableClass}">${tableColGroup(activeTab)}<thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table>${activeTab === 'cases' ? renderCaseCollections() : ''}</div>`;
   installAxisLockScroller(wrap.querySelector('.table-x-scroll'));
+  if (activeTab === 'cases' && state.caseListEditing) syncCaseSelectAll();
+  restorePosition?.();
 }
 
 function isMobileCaseCardMode() {
@@ -3217,11 +3262,12 @@ function mobileRecordCard(tab, item, archived = false) {
   let subline = '';
 
   if (tab === 'cases') {
+    const stage = item.current_stage || '待补充';
     tag = item.case_kind === 'series'
       ? `<span class="series-badge">系列案件 · ${Number(item.series_child_count || 0)}案</span><span class="tag stage-tag">${Number(item.series_active_count || 0)}案在办</span>`
-      : `<span class="tag stage-tag">${esc(item.current_stage || '待补充')}</span>`;
+      : `<span class="tag stage-tag" title="${esc(stage)}">${esc(stage)}</span>`;
     meta = `<span>更新 <strong>${esc(compactRecordDate(item.updated_at))}</strong></span>
-      <span class="mobile-card-counts"><span>开庭 ${Number(item.hearing_count || 0)}</span><span>保全 ${Number(item.preservation_count || 0)}</span><span>上诉 ${Number(item.appeal_count || 0)}</span></span>`;
+      <span class="mobile-card-counts">${[['开庭', item.hearing_count], ['保全', item.preservation_count], ['上诉', item.appeal_count]].map(([label, count]) => `<span>${label} ${caseListCount(count)}</span>`).join('')}</span>`;
   } else if (tab === 'todos') {
     const recurrence = TODO_RECURRENCE_LABELS[item.recurrence] || '';
     tag = `<span class="tag">${esc(item.todo_title || '待办')}</span>${recurrence ? `<span class="tag">${recurrence}</span>` : ''}${messageSourceBadge(item)}`;
@@ -3241,10 +3287,10 @@ function mobileRecordCard(tab, item, archived = false) {
     subline = [item.case_no, item.court].filter(Boolean).join(' · ');
   }
 
-  return `<article class="mobile-record-card mobile-record-${tab}${item.pinned ? ' pinned' : ''}${editing ? ' editing' : ''}${archived ? ' archived' : ''}" onclick="${detailClick}">
+  return `<article class="mobile-record-card mobile-record-${tab}${item.pinned ? ' pinned' : ''}${editing ? ' editing' : ''}${archived ? ' archived' : ''}"${tab === 'cases' ? ` data-mobile-case-id="${Number(item.id)}"` : ''} onclick="${detailClick}">
     ${editing ? `<input class="mobile-card-select" type="checkbox" aria-label="选择案件" ${state.selectedCaseIds.has(item.id) ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleCaseSelection(${Number(item.id)}, this.checked)">` : ''}
     <div class="mobile-card-content">
-      <div class="mobile-card-title-row"><strong class="mobile-card-title">${esc(item.title || (tab === 'todos' ? '普通待办' : '未命名案件'))}</strong></div>
+      <div class="mobile-card-title-row"><strong class="mobile-card-title"${tab === 'cases' ? ` title="${esc(item.title || '未命名案件')}"` : ''}>${esc(item.title || (tab === 'todos' ? '普通待办' : '未命名案件'))}</strong></div>
       <div class="mobile-card-meta">${tag}${meta}</div>
       ${tab === 'cases' && item.pinned ? pinnedCaseDetails(item, true) : ''}
       ${seriesReminderSummary(item)}
@@ -3399,14 +3445,18 @@ function pinnedCaseDetails(item, mobile = false) {
   const clientText = clients.join('、');
   const numberText = numbers.map(number => number.case_no).join('、');
   const primary = [
-    clientText ? `<span class="case-pin-detail"><span class="case-pin-detail-label">委托人</span>${esc(clientText)}</span>` : '',
-    item.case_type ? `<span class="case-pin-detail"><span class="case-pin-detail-label">案件类型</span>${esc(item.case_type)}</span>` : '',
+    clientText ? `<span class="case-pin-detail" title="${esc(clientText)}"><span class="case-pin-detail-label">委托人</span>${esc(clientText)}</span>` : '',
+    item.case_type ? `<span class="case-pin-detail" title="${esc(item.case_type)}"><span class="case-pin-detail-label">案件类型</span>${esc(item.case_type)}</span>` : '',
   ].filter(Boolean).join('');
   const secondary = numberText
-    ? `<div class="case-pin-detail-line"><span class="case-pin-detail"><span class="case-pin-detail-label">近期案号</span>${esc(numberText)}</span></div>`
+    ? `<div class="case-pin-detail-line"><span class="case-pin-detail" title="${esc(numberText)}"><span class="case-pin-detail-label">近期案号</span>${esc(numberText)}</span></div>`
     : '';
   if (!primary && !secondary) return '';
   return `<div class="${mobile ? 'mobile-pinned-details' : 'case-pin-details'}">${primary ? `<div class="case-pin-detail-line">${primary}</div>` : ''}${secondary}</div>`;
+}
+function caseListCount(value) {
+  const count = Number(value || 0);
+  return `<span class="case-list-count${count > 0 ? ' is-positive' : ''}">${count}</span>`;
 }
 function dueTag(value) {
   return `<span class="tag ${dueClass(value)}">${esc(dateOnly(value))}</span>`;
@@ -3495,22 +3545,27 @@ function rowHtml(item, archived = false) {
     return `<tr${rowCls} onclick='openSeriesReminderGroup(${itemJson})'><td colspan="${columnCount}"><div class="row-title"><span class="series-badge">系列汇总 · ${Number(item.group_count||0)}项</span>${esc(item.series_title||item.title||'')}</div><div class="series-row-summary">${esc(item.group_date||'')} · 涉及 ${(item.group_items||[]).map(x=>`${x.series_code||''} ${x.child_display_name||''}`).join('、')}</div></td></tr>`;
   }
   if (activeTab === 'cases') {
+    const isSeries = item.case_kind === 'series';
+    const stage = isSeries ? `${Number(item.series_active_count || 0)}案在办` : (item.current_stage || '待补充');
     return `<tr class="${item.pinned ? 'case-row-pinned' : ''}" data-stella-case-id="${Number(item.id)}" data-stella-case-title="${esc(item.title)}" onclick="openDetail('cases', ${item.id})">
-      ${state.caseListEditing ? `<td onclick="event.stopPropagation()"><input type="checkbox" ${state.selectedCaseIds.has(item.id) ? 'checked' : ''} onchange="toggleCaseSelection(${item.id}, this.checked)"></td>` : ''}
+      ${state.caseListEditing ? `<td class="case-select-cell" onclick="event.stopPropagation()"><input type="checkbox" aria-label="选择案件：${esc(item.title)}" ${state.selectedCaseIds.has(item.id) ? 'checked' : ''} onchange="toggleCaseSelection(${item.id}, this.checked)"></td>` : ''}
       <td class="title-cell">
         <div class="case-title-inline">
           ${state.caseListEditing ? `<button class="pin-case-btn ${item.pinned ? 'pinned' : ''}" type="button" ${isOfflineReadonly() ? 'disabled' : ''} onclick="event.stopPropagation(); toggleCasePinned(${item.id}, ${item.pinned ? 'false' : 'true'})">${item.pinned ? '取消置顶' : '置顶'}</button>` : ''}
           <div class="case-title-content">
-            <div class="case-title-heading"><div class="row-title" title="${esc(item.title)}">${item.case_kind === 'series' ? `<span class="series-badge">系列案件 · ${Number(item.series_child_count || 0)}案</span>` : ''}${esc(item.title)}</div></div>
-            ${item.case_kind === 'series' ? `<div class="series-row-summary">已结 ${Number(item.series_archived_count || 0)}/${Number(item.series_child_count || 0)} · ${esc(seriesStageText(item.series_stage_summary || {}))}</div>` : ''}
+            <div class="case-title-heading">
+              ${isSeries ? `<span class="series-badge">系列案件 · ${Number(item.series_child_count || 0)}案</span>` : ''}
+              <div class="row-title case-list-title" role="button" tabindex="0"${item.pinned ? ' aria-description="已置顶"' : ''} title="${esc(item.title)}" onclick="event.stopPropagation(); openDetail('cases', ${item.id})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();if(!event.repeat)this.click()}">${esc(item.title)}</div>
+            </div>
+            ${isSeries ? `<div class="series-row-summary">已结 ${Number(item.series_archived_count || 0)}/${Number(item.series_child_count || 0)} · ${esc(seriesStageText(item.series_stage_summary || {}))}</div>` : ''}
             ${item.pinned ? pinnedCaseDetails(item) : ''}
           </div>
         </div>
       </td>
-      <td><span class="tag stage-tag">${esc(item.case_kind === 'series' ? `${Number(item.series_active_count || 0)}案在办` : (item.current_stage || '待补充'))}</span></td>
-      <td class="count-cell"><span class="count-badge">${item.hearing_count || 0}</span></td>
-      <td class="count-cell"><span class="count-badge">${item.preservation_count || 0}</span></td>
-      <td class="count-cell"><span class="count-badge">${item.appeal_count || 0}</span></td>
+      <td><span class="tag stage-tag${!isSeries && !item.current_stage ? ' is-missing' : ''}" title="${esc(stage)}">${esc(stage)}</span></td>
+      <td class="count-cell">${caseListCount(item.hearing_count)}</td>
+      <td class="count-cell">${caseListCount(item.preservation_count)}</td>
+      <td class="count-cell">${caseListCount(item.appeal_count)}</td>
       <td>${dateBlock(item.updated_at)}</td>
       <td class="action-cell">${actions}</td>
     </tr>`;

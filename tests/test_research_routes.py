@@ -2,15 +2,17 @@
 
 from contextlib import ExitStack
 from io import BytesIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 
-from backend import article_trash, knowledge_search, main, series_manager
+from backend import article_trash, case_automation, knowledge_search, main, series_manager
 from backend.research_routes import case_linked_article_ids
 
 
@@ -154,6 +156,95 @@ class ResearchRouteTests(unittest.TestCase):
         self.assertTrue(payload["search_info"]["building"])
         self.assertEqual([(item["id"], item["channels"]) for item in payload["recommendations"]],
                          [(article, ["keyword"])])
+
+    def test_case_brief_save_rejects_a_stale_edit_and_allows_an_idempotent_retry(self):
+        case = f"/api/case-research/cases/{self.case_id}"
+        endpoint = case + "/brief"
+        initial = {"project_id": None, "issues": ""}
+        first_request = {"issues": "窗口甲保存的要点", "baseline": initial}
+        first = self.request("PUT", endpoint, json=first_request).json()["project"]
+
+        stale = self.client.put(endpoint, json={"issues": "窗口乙较早打开的草稿", "baseline": initial})
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(self.request("PUT", endpoint, json=first_request).json()["project"], first)
+        project = self.request("GET", case + "/articles", params={"recommend": "false"}).json()["project"]
+        self.assertEqual(project["issues"], first["issues"])
+
+        newer = {"project_id": project["id"], "issues": project["issues"]}
+        second = self.request("PUT", endpoint, json={"issues": "保留甲的要点并补充乙的内容", "baseline": newer})
+        self.assertEqual(second.json()["project"]["issues"], "保留甲的要点并补充乙的内容")
+
+    def test_case_brief_ai_uses_current_case_and_does_not_save(self):
+        case = f"/api/case-research/cases/{self.case_id}"
+        case_automation.ensure_case_automation_schema(main.get_db)
+        with main.get_db() as conn:
+            conn.execute("UPDATE case_manager_cases SET memo='本案合同按月验收' WHERE id=?", (self.case_id,))
+            other_case = conn.execute(
+                "INSERT INTO case_manager_cases(title,memo,source_status,created_at,updated_at) "
+                "VALUES ('匿名另案','无关卷宗内容','deleted','2026-01-01','2026-01-01')"
+            ).lastrowid
+        model = AsyncMock(return_value=("验收记录待复核。", "", "fixture-ai"))
+        with patch.object(main, "require_remote_management_enabled"), \
+             patch.object(main, "_call_ai_answer_with_continuation", model):
+            proposed = self.request("POST", case + "/brief/ai", json={}).json()
+            self.assertEqual(proposed, {"draft": "验收记录待复核。", "model": "fixture-ai", "sources": ["本案记录"]})
+            self.assertIsNone(self.request("GET", case + "/articles", params={"recommend": "false"}).json()["project"])
+            self.request("PUT", case + "/brief", json={"issues": "已保存的案件要点"})
+            self.request("POST", case + "/brief/ai", json={"draft": "尚未保存的手工文字", "instruction": "补充验收节点"})
+            messages = model.await_args.args[1]
+            prompt = json.loads(messages[-1]["content"])
+            self.assertEqual(prompt["现有草稿"], "尚未保存的手工文字")
+            self.assertEqual(prompt["修改要求"], "补充验收节点")
+            self.assertEqual(prompt["本案记录"]["案件备注"], "本案合同按月验收")
+            self.assertNotIn("无关卷宗内容", messages[-1]["content"])
+            self.assertEqual(self.client.post(f"/api/case-research/cases/{other_case}/brief/ai", json={}).status_code, 404)
+            self.assertEqual(self.client.post(case + "/brief/ai", json={"instruction": "字" * 2001}).status_code, 422)
+            self.assertEqual(model.await_count, 2)
+        persisted = self.request("GET", case + "/articles", params={"recommend": "false"}).json()["project"]
+        self.assertEqual(persisted["issues"], "已保存的案件要点")
+
+    def test_case_brief_ai_uses_only_completed_case_snapshots(self):
+        case = f"/api/case-research/cases/{self.case_id}"
+        workflow = main.case_workflow_service
+        case_automation.ensure_case_automation_schema(main.get_db)
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            case_automation.bind_case_folder(main.get_db, self.case_id, str(root), root, root.stat())
+            owner, material = uuid4().hex, uuid4().hex
+            with main.get_db() as conn:
+                conn.execute(
+                    """INSERT INTO agent_tasks (id,case_id,request_key,request_json,request_hash,input_json,child_id,
+                    status,message,created_at,updated_at) VALUES (?,?,'test','{}','','[]',?,'succeeded','','2026-02-01','2026-02-01')""",
+                    (owner, self.case_id, material),
+                )
+            def record(kind, status, job_id=None, **fields):
+                job_id = job_id or uuid4().hex
+                workflow.directory(root, job_id, create=True)
+                workflow.save(root, {"id": job_id, "case_id": self.case_id, "kind": kind, "status": status,
+                                      "created_at": "2026-02-01", **fields})
+                return job_id
+            evidence = [{"quote": "匿名原件写明已签订合同"}]
+            record("timeline", "completed", timeline_events=[
+                {"description": "合同签订", "review_status": "confirmed", "evidence": evidence},
+                {"description": "勿读已删除事件", "review_status": "excluded", "evidence": evidence},
+                {"description": "勿读外部事件", "evidence": [{"quote": "未授权外部资料", "source_kind": "external_file"}]},
+            ])
+            unfinished = record("timeline", "running", timeline_created_at="2026-03-01", timeline_events=[
+                {"description": "勿读未完成事件", "evidence": evidence},
+            ])
+            record("material_analysis", "completed", material, owner_task=owner,
+                   analysis_items=[{"title": "工程款支付", "analysis": "付款凭证需核验"}])
+            model = AsyncMock(return_value=("付款依据待核。", "", "fixture-ai"))
+            with patch.object(main, "require_remote_management_enabled"), \
+                 patch.object(main, "_call_ai_answer_with_continuation", model):
+                proposed = self.request("POST", case + "/brief/ai", json={}).json()
+            self.assertEqual(proposed["sources"], ["本案记录", "案件时间轴摘录", "材料分析摘要"])
+            raw_prompt = model.await_args.args[1][-1]["content"]
+            self.assertIn("合同签订", raw_prompt)
+            self.assertIn("付款凭证需核验", raw_prompt)
+            self.assertNotIn("勿读", raw_prompt)
+            self.assertNotIn("未授权外部资料", raw_prompt)
+            self.assertEqual(json.loads((workflow.directory(root, unfinished) / "task.json").read_text())["status"], "running")
 
     def test_watch_import_can_attach_to_project_and_schedule_summary(self):
         project = self.request("POST", "/api/research-projects", json={"name": "匿名订阅研究"}).json()["project"]

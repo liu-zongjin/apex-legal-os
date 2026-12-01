@@ -16,6 +16,7 @@ from .search_index import search_article_ids
 
 TYPES = {'support': '支持论证', 'risk': '风险提示', 'procedure': '程序取证', 'background': '背景参考'}
 LIMITATION = '仅检索本地现存知识库；有限候选及相关片段分析不等于逐篇通读全库。文章观点及所引法源未作现行效力核验。'
+QUESTION_LIMITATION = '本次仅按研究问题筛选文章，未核对案件材料。文章与本案的具体适用性有待核实。'
 
 
 def text(value, limit=2000):
@@ -152,7 +153,7 @@ def select_case_sources(article, topics, sources):
     return list(selected.values())
 
 
-def validate_assessment(data, article, sources, topics):
+def validate_assessment(data, article, sources, topics, *, question_only=False):
     if type(data.get('article_id')) is not int or data['article_id'] != article['id']:
         raise ValueError('文章编号不属于本次分析')
     applicability = data.get('applicability')
@@ -168,8 +169,10 @@ def validate_assessment(data, article, sources, topics):
         if fragment and isinstance(quote, str) and 4 <= len(quote.strip()) <= 800 and quote.strip() in fragment['text']:
             evidence.append({'fragment_id': fragment['id'], 'quote': quote.strip(), 'locator': fragment['locator']})
     case_evidence = references(data.get('case_evidence'), sources)
-    if not evidence or not case_evidence:
-        raise ValueError('未取得文章与案件两侧的有效逐字引句')
+    if not evidence:
+        raise ValueError('未取得文章有效逐字引句')
+    if not question_only and not case_evidence:
+        raise ValueError('未取得案件有效逐字引句')
     reason, limits = text(data.get('reason'), 1200), text(data.get('limits'), 1200)
     if len(reason) < 20 or not limits:
         raise ValueError('缺少具体用途或适用边界')
@@ -196,6 +199,13 @@ async def model_json(service, job, stage, data):
                   '如输入questions不为空，优先围绕用户修改后的这些问题寻找本批材料中的依据；问题本身不是案件事实。'
                   '问题必须关联案件原文；没有依据的推测不要返回。只返回JSON '
                   '{"topics":[{"question":"研究问题","terms":["术语","同义词"],"evidence":[{"source_id":"ID","quote":"逐字原文"}]}]}。')
+    elif job.get('knowledge_question_only'):
+        rules += ('本次只有用户研究问题，没有案件原文。不得将问题中的表述当成已知事实；不得声称结论适用本案。'
+                  '判断文章和问题的关系，支持、风险、程序、背景仅指文章对问题的用途。'
+                  'reason说明可从文章了解什么，limits写出适用条件及仍需核实的事项。'
+                  '只返回JSON {"article_id":整数,"applicability":"direct/background/exclude",'
+                  '"types":["support"],"topic_ids":["问题ID"],"reason":"具体用途","limits":"适用条件",'
+                  '"article_evidence":[{"fragment_id":"片段ID","quote":"逐字原文"}],"case_evidence":[]}。')
     else:
         rules += ('逐篇判断文章对本案的实质用途，支持support、不利risk、程序procedure和背景background均考虑，types可多选；同案由但问题不同用exclude，不强凑推荐。'
                   'reason用120至200字说明文章观点如何对应本案、用在哪里，limits说明差异与待核事项。'
@@ -216,13 +226,17 @@ async def model_json(service, job, stage, data):
 
 async def run(service, root, job, folder):
     from .case_workflows import _atomic_json, digest
-    sources = await service.read_sources(root, job)
+    question_only = bool(job.get('knowledge_question_only'))
+    sources = [] if question_only else await service.read_sources(root, job)
     if job.get('draft'):
         draft = job['draft']
         sources = sources + [{'id': f'draft-{i}', 'path': '本次粘贴文书', 'sha256': hashlib.sha256(draft.encode()).hexdigest(),
                               'locator': f'粘贴文书片段{i + 1}', 'chunk_index': i, 'text': draft[start:start + 3500]}
                              for i, start in enumerate(range(0, len(draft), 3500))]
     job.setdefault('knowledge_topics', [])
+    if question_only and not job['knowledge_topics']:
+        question = job['knowledge_focus']
+        job['knowledge_topics'].append({'id': '1', 'question': question, 'terms': keywords(question), 'evidence': []})
     job.setdefault('knowledge_batches', [])
     batches = [sources[i:i + 3] for i in range(0, len(sources), 3)]
     for i, batch in enumerate(batches):
@@ -282,7 +296,8 @@ async def run(service, root, job, folder):
         service.save(root, job)
     job['knowledge_coverage'] = {'library_total': snapshot['total'], 'candidate_count': snapshot['unique_candidates'],
                                'shortlisted': len(snapshot['shortlist']), 'insufficient_body': snapshot['insufficient_body'],
-                               'material_chunks': len(sources), 'omitted_topics': job.get('knowledge_omitted_topics', 0), 'limitation': LIMITATION}
+                               'material_chunks': len(sources), 'omitted_topics': job.get('knowledge_omitted_topics', 0),
+                               'limitation': QUESTION_LIMITATION + ' ' + LIMITATION if question_only else LIMITATION}
     job['knowledge_trace'] = snapshot['trace']
     job.setdefault('knowledge_assessments', [])
     done = {row['article_id'] for row in job['knowledge_assessments'] if row['state'] != 'failed'}
@@ -296,9 +311,9 @@ async def run(service, root, job, folder):
         try:
             value = await model_json(service, job, 'assessment', {'article': {k: article[k] for k in ('id', 'title', 'fragments')},
                                      'topics': assessed_topics, 'sources': selected, 'position': job['knowledge_position'], 'focus': job['knowledge_focus']})
-            result = validate_assessment(value, article, selected, assessed_topics)
+            result = validate_assessment(value, article, selected, assessed_topics, question_only=question_only)
         except Exception:
-            result = {'article_id': article['id'], 'state': 'failed', 'message': '该篇分析或双向引用检查未通过，未列为推荐'}
+            result = {'article_id': article['id'], 'state': 'failed', 'message': '该篇分析或引用检查未通过，未列为推荐'}
         result['analyzed_source_ids'] = [row['id'] for row in selected]
         result['analyzed_topic_ids'] = [row['id'] for row in assessed_topics]
         job['knowledge_assessments'].append(result)
@@ -315,7 +330,7 @@ async def run(service, root, job, folder):
         article = by_id[result['article_id']]
         recommendations.append({**result, 'title': article['title'], 'article_sha256': article['sha256']})
     job['knowledge_recommendations'] = sorted(recommendations, key=lambda r: r['applicability'] != 'direct')[:20]
-    service.event(root, job, '整理推荐及两侧原文依据', 94)
+    service.event(root, job, '整理文章及逐字引文' if question_only else '整理推荐及两侧原文依据', 94)
     # Synchronous publication follows the owning service's cancellation discipline.
     job['_writer_active'] = True
     await service.write_artifacts(job, build, service, job, folder)
@@ -328,8 +343,8 @@ def build(service, job, folder):
         doc = Document()
         _readable_template_fonts(doc)
         doc.add_heading('案件关联知识报告', 0)
-        doc.add_paragraph(LIMITATION)
         coverage = job['knowledge_coverage']
+        doc.add_paragraph(coverage['limitation'])
         doc.add_paragraph(f"知识库{coverage['library_total']}篇，召回{coverage['candidate_count']}篇，分析{coverage['assessed']}篇，失败{coverage['failed']}篇。")
         if coverage.get('omitted_topics'):
             doc.add_paragraph(f"研究问题上限48项，另有{coverage['omitted_topics']}项未进入检索，请拆分材料另行分析。")
@@ -337,7 +352,9 @@ def build(service, job, folder):
         for topic in job['knowledge_topics']:
             doc.add_paragraph(topic['id'] + '. ' + topic['question'])
         if not job['knowledge_recommendations']:
-            doc.add_paragraph('本次未取得有充分双向依据的相关文章，不代表知识库不存在相关内容。')
+            message = ('本次未找到与研究问题匹配且通过引用核对的文章。' if job.get('knowledge_question_only')
+                       else '本次未取得有充分双向依据的相关文章。')
+            doc.add_paragraph(message + '检索使用有限候选，知识库可能另有相关内容。')
         for i, row in enumerate(job['knowledge_recommendations'], 1):
             doc.add_heading(f"{i}. {row['title']}", 1)
             doc.add_paragraph('参考类型：' + '、'.join(TYPES[k] for k in row['types']))
@@ -350,7 +367,7 @@ def build(service, job, folder):
                 doc.add_paragraph('案件依据 · ' + ref['path'] + ' · ' + ref['locator'] + '：' + ref['quote'])
         doc.save(folder / '案件关联知识报告.docx')
         audit = {key: job.get(key) for key in ('case_id', 'sources', 'draft', 'knowledge_position', 'knowledge_focus', 'knowledge_topic_override', 'knowledge_topics',
-                    'knowledge_coverage', 'knowledge_trace', 'knowledge_assessments', 'knowledge_recommendations', 'knowledge_snapshot_sha256')}
+                    'knowledge_question_only', 'knowledge_reference_task_id', 'knowledge_coverage', 'knowledge_trace', 'knowledge_assessments', 'knowledge_recommendations', 'knowledge_snapshot_sha256')}
         (folder / '案件关联知识核验底稿.json').write_text(json.dumps(audit, ensure_ascii=False, indent=2), encoding='utf-8')
         if job['status'] == 'cancelled':
             import shutil

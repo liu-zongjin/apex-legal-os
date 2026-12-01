@@ -59,7 +59,7 @@ class AutoTimelineTests(unittest.TestCase):
         for folder,name in [('原告方材料','民事起诉状.docx'),('被告方材料','民事答辩状.docx')]:
             document=Document();document.add_paragraph('2026年1月1日甲公司付款。');document.save(self.root/folder/name)
         (self.root/'被告方材料'/'证据清单.docx').write_bytes(b'fixture')
-        (self.root/'Stella办案成果').mkdir();(self.root/'Stella办案成果'/'起诉状.docx').write_bytes(b'not input')
+        (self.root/'#Stella办案成果').mkdir();(self.root/'#Stella办案成果'/'起诉状.docx').write_bytes(b'not input')
         scan=discover(self.root,[{'name':'甲公司','role':'原告'},{'name':'乙公司','role':'被告'}])
         self.assertEqual({x['party'] for x in scan['candidates']},{'原告方','被告方'})
         self.assertEqual(len(scan['candidates']),2)
@@ -91,7 +91,7 @@ class AutoTimelineTests(unittest.TestCase):
         self.assertFalse(first['created']);self.assertIsNone(first['job'])
         self.assertEqual({row['path'] for row in first['scan']['candidates']},set(names))
         self.assertIn('合同.txt',{row['path'] for row in first['scan']['evidence']})
-        self.assertFalse((self.root/'Stella办案成果').exists())
+        self.assertFalse((self.root/'#Stella办案成果').exists())
         again=self.client.post(endpoint,json={}).json()
         self.assertTrue(again['confirmation_required']);self.assertIsNone(again['job'])
         selected=[name for name in names if name!='二审答辩状.docx']+['合同.txt']
@@ -161,7 +161,7 @@ class AutoTimelineTests(unittest.TestCase):
         endpoint='/api/case-workflows/cases/1/timeline-auto'
         pending=self.client.post(endpoint,json={}).json()
         payload={'confirm_selection':True,'confirmation_token':pending['confirmation_token'],'paths':['起诉状.pdf']}
-        for paths in ([],['起诉状.pdf','起诉状.pdf'],['../outside.pdf'],['Stella办案成果/old.pdf']):
+        for paths in ([],['起诉状.pdf','起诉状.pdf'],['../outside.pdf'],['#Stella办案成果/old.pdf']):
             response=self.client.post(endpoint,json={**payload,'paths':paths})
             self.assertIn(response.status_code,(400,404,409,422),response.text)
         (self.root/'答辩状.docx').write_text('已变化的文书')
@@ -181,7 +181,7 @@ class AutoTimelineTests(unittest.TestCase):
                          (str(replacement),replacement.stat().st_ino,replacement.stat().st_dev));conn.commit()
         response=self.client.post(endpoint,json={'confirm_selection':True,'confirmation_token':pending['confirmation_token'],'paths':names})
         self.assertEqual(response.status_code,409,response.text)
-        self.assertFalse((replacement/'Stella办案成果').exists())
+        self.assertFalse((replacement/'#Stella办案成果').exists())
 
     def test_simultaneous_confirmations_create_one_task(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -240,7 +240,7 @@ class AutoTimelineTests(unittest.TestCase):
     def test_whole_case_selection_avoids_reingesting_generated_outputs(self):
         from backend.case_files import _expand_ai_paths
         (self.root/'原件.txt').write_text('原件')
-        (self.root/'Stella办案成果').mkdir();(self.root/'Stella办案成果'/'生成.docx').write_text('生成结果')
+        (self.root/'#Stella办案成果').mkdir();(self.root/'#Stella办案成果'/'生成.docx').write_text('生成结果')
         self.assertEqual(_expand_ai_paths(self.root,['__CASE_ROOT__']),['原件.txt'])
     def test_incremental_job_preserves_user_exclusions_and_only_extracts_new_material(self):
         (self.root/'原告起诉状.docx').write_text('old')

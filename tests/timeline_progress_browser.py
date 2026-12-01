@@ -182,7 +182,7 @@ def run(output: Path) -> None:
                 page.locator('.summary-generation-glow').wait_for(state='detached')
                 page.wait_for_timeout(1800)
                 assert page.locator('#detailPanel').is_hidden()
-                page.locator('#tasks [data-job]').first.click()
+                page.locator('#timelineMode').click()
                 page.locator('.summary-generation-glow.is-visible').wait_for()
                 assert page.locator('#inputStage').get_attribute('open') is None
 
@@ -193,6 +193,7 @@ def run(output: Path) -> None:
                 page.locator('#refresh').click()
                 page.locator('[data-job="anonymous-older-task"]').wait_for()
                 page.evaluate('window.__holdNextTimelineAuto = true')
+                page.locator('#factMode').click()
                 page.locator('#timelineMode').click()
                 page.wait_for_function('window.__timelineAutoPending === true')
                 page.locator('[data-job="anonymous-older-task"]').click()

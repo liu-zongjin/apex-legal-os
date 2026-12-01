@@ -67,7 +67,7 @@ class DownloadCenterTests(unittest.TestCase):
         output = Path(result.json()['path'])
         self.assertEqual(output.parent, self.case_root / 'Stella办案成果')
         (self.case_root / '原始材料.txt').write_text('匿名材料')
-        self.assertEqual(_expand_ai_paths(self.case_root, ['__CASE_ROOT__']), ['原始材料.txt'])
+        self.assertEqual(_expand_ai_paths(self.case_root, ['__CASE_ROOT__'], output_name='Stella办案成果'), ['原始材料.txt'])
 
     def test_legacy_download_record_keeps_its_file_after_case_folder_rename(self):
         previous = self.case_root / 'Stella办案成果' / '时间轴成果' / '输出.pdf'

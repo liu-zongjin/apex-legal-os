@@ -75,17 +75,22 @@ def _decode_mcp_envelope(response: httpx.Response) -> Dict[str, Any]:
     """Decode a JSON-RPC/SSE envelope, including replies with no tool content."""
     response.raise_for_status()
     raw = response.text.strip()
-    values = [line[5:].strip() for line in raw.splitlines() if line.startswith("data:")]
+    values = []
+    for frame in re.split(r"\r?\n[ \t]*\r?\n", raw):
+        data = [line[5:].removeprefix(" ") for line in frame.splitlines() if line.startswith("data:")]
+        if data:
+            values.append("\n".join(data))
     for value in reversed(values or [raw]):
         try:
             envelope = json.loads(value)
         except (TypeError, json.JSONDecodeError):
             continue
-        if not isinstance(envelope, dict):
+        if not isinstance(envelope, dict) or not ("result" in envelope or "error" in envelope):
             continue
         if envelope.get("error"):
-            message = (envelope.get("error") or {}).get("message") or "财汇 MCP 调用失败"
-            raise FinChinaError(str(message))
+            error = envelope["error"]
+            message = error.get("message") if isinstance(error, dict) else None
+            raise FinChinaError(str(message or "财汇 MCP 调用失败"))
         return envelope
     raise FinChinaError("财汇服务返回了无法识别的数据")
 
@@ -102,7 +107,9 @@ async def _execute_tool(tool_name: str, arguments: Dict[str, Any], timeout: floa
         },
     }
     payload = await _call_finchina_mcp(rpc_payload, timeout)
-    status = payload.get("status") or {}
+    status = payload.get("status")
+    if not isinstance(status, dict):
+        raise FinChinaError("财汇服务未返回有效的查询状态")
     if status.get("code") not in (0, 1, "0", "1"):
         detail = status.get("info") or status.get("message") or "财汇查询失败"
         raise FinChinaError(str(detail))
@@ -110,29 +117,32 @@ async def _execute_tool(tool_name: str, arguments: Dict[str, Any], timeout: floa
 
 
 def _decode_mcp_response(response: httpx.Response) -> Dict[str, Any]:
-    response.raise_for_status()
-    raw = response.text.strip()
-    if raw.startswith("event:") or raw.startswith("data:"):
-        raw = "\n".join(line[6:] for line in raw.splitlines() if line.startswith("data: ")).strip()
-    try:
-        envelope = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise FinChinaError("财汇服务返回了无法识别的数据") from exc
-    if envelope.get("error"):
-        message = (envelope.get("error") or {}).get("message") or "财汇 MCP 调用失败"
-        raise FinChinaError(str(message))
-    content = (envelope.get("result") or {}).get("content") or []
+    result = _decode_mcp_envelope(response).get("result")
+    if not isinstance(result, dict):
+        raise FinChinaError("财汇工具没有返回有效的结果")
+    content = result.get("content") or []
+    if not isinstance(content, list):
+        raise FinChinaError("财汇工具结果格式异常")
     text = "".join(
         str(item.get("text") or "")
         for item in content
         if isinstance(item, dict) and item.get("type") == "text"
     )
-    if not text:
-        raise FinChinaError("财汇服务未返回企业信息")
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise FinChinaError("财汇企业信息格式异常") from exc
+    if result.get("isError"):
+        raise FinChinaError(text.strip()[:300] or "财汇工具查询失败")
+    payload = result.get("structuredContent")
+    if text:
+        try:
+            decoded = json.loads(text)
+        except json.JSONDecodeError as exc:
+            if not isinstance(payload, dict):
+                raise FinChinaError("财汇企业信息格式异常") from exc
+        else:
+            if isinstance(decoded, dict):
+                payload = decoded
+    if not isinstance(payload, dict):
+        raise FinChinaError("财汇服务未返回有效的企业信息")
+    return payload
 
 
 def _profile_rows(payload: Dict[str, Any]) -> Dict[str, str]:
@@ -307,6 +317,30 @@ def _record_dicts(payload: Dict[str, Any]) -> List[Dict[str, str]]:
     return result
 
 
+def _enterprise_tool_records(payload: dict) -> tuple[list[dict[str, str]], int, bool]:
+    """Distinguish a verified empty response from missing or malformed data."""
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise FinChinaError("数据源未返回可核验的记录")
+    summary = data.get("summary")
+    total_text = str(summary.get("total_records")) if isinstance(summary, dict) else ""
+    provider_total = int(total_text) if total_text.isascii() and total_text.isdecimal() and len(total_text) <= 15 else None
+    records = data.get("records")
+    if records is None and provider_total == 0:
+        return [], 0, False
+    if not isinstance(records, dict) or not isinstance(records.get("data"), list):
+        raise FinChinaError("数据源记录格式异常")
+    raw_rows = records["data"]
+    if not raw_rows and not provider_total:
+        return [], 0, False
+    if not isinstance(records.get("headInfo"), list) or not records["headInfo"]:
+        raise FinChinaError("数据源缺少记录字段")
+    rows = [row for row in _record_dicts(payload) if any(row.values())]
+    if not rows:
+        raise FinChinaError("数据源未返回可核验的记录")
+    return rows, max(len(rows), provider_total or 0), len(rows) != len(raw_rows)
+
+
 def _first(row: Dict[str, str], *keys: str) -> str:
     return next((str(row.get(key) or "").strip() for key in keys if str(row.get(key) or "").strip()), "")
 
@@ -330,7 +364,7 @@ def _event_url(category: str, row: Dict[str, str], title: str, published_at: str
     return f"finchina://{category}/{digest}"
 
 
-def _normalize_enterprise_event(category: str, row: Dict[str, str]) -> Dict[str, Any]:
+def _normalize_enterprise_event(category: str, row: Dict[str, str]) -> Dict[str, Any] | None:
     if category == "judicial":
         company = _first(row, "litigant_name", "当事人名称")
         cause = _first(row, "cause_of_action", "案由")
@@ -350,9 +384,6 @@ def _normalize_enterprise_event(category: str, row: Dict[str, str]) -> Dict[str,
         company = _first(row, "企业全称", "target_company")
         title = _first(row, "title", "资讯标题") or f"{company or '企业'} · 舆情动态"
         published = _first(row, "date", "发布日期")
-        related = _first(row, "related_companies", "关联企业集合")
-        if not company and related:
-            company = related.split("、", 1)[0]
         fields = ("资讯标题", "发布日期", "来源", "资讯摘要", "关联企业集合")
         domain = "企业舆情"
     elif category == "dishonest":
@@ -424,6 +455,8 @@ def _normalize_enterprise_event(category: str, row: Dict[str, str]) -> Dict[str,
         published = _first(row, "发布日期", "日期", "date")
         fields = tuple(key for key in row.keys() if not key.startswith("_"))
         domain = "企业情报"
+    if not any(value and value != company for key, value in row.items() if not key.startswith("_")):
+        return None
     body = _event_body(row, fields)
     summary = _first(row, "summary", "资讯摘要") or "；".join(body.splitlines()[1:5])
     risk_score = _enterprise_risk_score(category, row)
@@ -471,28 +504,37 @@ async def query_company_intelligence(
     companies: List[str], categories: List[str], days: int = 7, limit_per_category: int = 50,
 ) -> Dict[str, Any]:
     """Query the selected FinChina due-diligence dimensions for Explore/Radar."""
+    if not isinstance(companies, list) or not all(isinstance(name, str) for name in companies):
+        raise FinChinaError("企业列表格式无效")
+    if not isinstance(categories, list) or not all(isinstance(category, str) for category in categories):
+        raise FinChinaError("查询维度格式无效")
     normalized_companies = list(dict.fromkeys(str(name or "").strip() for name in companies if str(name or "").strip()))
     if not normalized_companies:
-        raise FinChinaError("请至少选择一家法人客户")
+        raise FinChinaError("请至少选择一家企业")
     if len(normalized_companies) > 20:
-        raise FinChinaError("单次最多查询20家法人客户")
+        raise FinChinaError("单次最多查询20家企业")
+    if any(len(name) > 120 for name in normalized_companies):
+        raise FinChinaError("企业名称最多120个字符")
     supported = {
         "judicial", "dishonest", "penalty", "changes", "ownership", "encumbrance",
         "guarantee", "overdue", "rating", "finance", "news",
     }
-    allowed = [value for value in dict.fromkeys(categories or []) if value in supported]
+    allowed = list(dict.fromkeys(categories))
     if not allowed:
         raise FinChinaError("请至少选择一类企业情报")
+    if any(category not in supported for category in allowed):
+        raise FinChinaError("查询项目包含未支持的企业情报类型")
     safe_days = max(1, min(int(days or 7), 3650))
     safe_limit = max(1, min(int(limit_per_category or 50), 100))
     date_text = f"近{safe_days}天"
+    controller_batches = [normalized_companies[start:start + 10] for start in range(0, len(normalized_companies), 10)]
     specs = {
         "judicial": [("get_company_judicial_case_list", {"target_company": normalized_companies, "publish_date": date_text, "sort_field": "publish_date:desc", "limit": safe_limit}, "司法案件")],
         "dishonest": [("get_company_dishonest_debtor_details", {"dishonest_debtor": normalized_companies, "publish_year": date_text, "limit": safe_limit}, "失信被执行人")],
         "penalty": [("get_company_regulatory_penalty_details", {"target_company": normalized_companies, "disclosure_date": date_text, "sort_field": "disclosure_date:desc", "limit": safe_limit}, "监管处罚")],
         "changes": [("get_company_business_registration_changes", {"target_company": normalized_companies, "change_time": date_text, "sort_field": "change_time:desc", "limit": safe_limit}, "工商变更")],
         "ownership": [
-            ("get_company_actual_controller", {"target_company": normalized_companies[:10]}, "实际控制人"),
+            *(("get_company_actual_controller", {"target_company": batch}, "实际控制人") for batch in controller_batches),
             ("get_company_beneficial_owners", {"target_company": normalized_companies}, "受益所有人"),
         ],
         "encumbrance": [
@@ -510,31 +552,48 @@ async def query_company_intelligence(
         "news": [("search_news", {"target_company": normalized_companies, "publish_date": date_text, "limit": min(safe_limit, 50)}, "企业舆情")],
     }
 
-    async def run(category: str) -> tuple[str, Dict[str, Any] | Exception]:
-        payloads = []
+    async def run(category: str) -> tuple[str, list[dict], int, str, str]:
+        events = []
+        provider_total = 0
+        successful_calls = 0
+        category_errors = []
         for tool_name, arguments, subtype in specs[category]:
             try:
-                payloads.append((subtype, await _execute_tool(tool_name, arguments)))
-            except Exception as exc:
-                payloads.append((subtype, exc))
-        return category, payloads
+                payload = await asyncio.wait_for(_execute_tool(tool_name, arguments), timeout=35)
+                rows, total, malformed = _enterprise_tool_records(payload)
+            except asyncio.TimeoutError:
+                category_errors.append(f"{subtype}：财汇查询超时，请稍后重试")
+                continue
+            except FinChinaError as exc:
+                category_errors.append(f"{subtype}：{exc}")
+                continue
+            entries = []
+            for row in rows:
+                event = _normalize_enterprise_event(category, {**row, "_subtype": subtype})
+                if event and (event["company"] or event["body_text"] or _first(row, "case_name", "title")):
+                    entries.append(event)
+            if malformed or len(entries) < len(rows):
+                category_errors.append(f"{subtype}：部分记录缺少可核验的内容" if entries else f"{subtype}：没有可核验的记录")
+            if entries or not rows:
+                successful_calls += 1
+                provider_total += total
+                events.extend(entries)
+        status = "failed" if not successful_calls else ("partial" if category_errors else "available")
+        events.sort(key=lambda item: str(item.get("published_at") or ""), reverse=True)
+        return category, events[:safe_limit], provider_total, status, "；".join(category_errors)
 
     responses = await asyncio.gather(*(run(category) for category in allowed))
-    results, errors, totals = [], {}, {}
-    for category, payloads in responses:
-        totals[category] = 0
-        category_errors = []
-        for subtype, payload in payloads:
-            if isinstance(payload, Exception):
-                category_errors.append(f"{subtype}：{payload}")
-                continue
-            rows = _record_dicts(payload)
-            totals[category] += int((((payload.get("data") or {}).get("summary") or {}).get("total_records")) or len(rows))
-            for row in rows:
-                row["_subtype"] = subtype
-                results.append(_normalize_enterprise_event(category, row))
-        if category_errors:
-            errors[category] = "；".join(category_errors)
+    results, errors, totals, coverage = [], {}, {}, {}
+    undated_categories = {"ownership", "encumbrance", "finance", "overdue"}
+    for category, events, total, status, error in responses:
+        results.extend(events)
+        totals[category] = total
+        coverage[category] = {"status": status, "returned": len(events), "provider_total": total}
+        if error:
+            errors[category] = error
+    coverage_status = "available"
+    if errors:
+        coverage_status = "failed" if all(category["status"] == "failed" for category in coverage.values()) else "partial"
     results.sort(key=lambda item: str(item.get("published_at") or ""), reverse=True)
     risk_counts = {
         level: sum(1 for item in results if item.get("risk_level") == level)
@@ -546,6 +605,9 @@ async def query_company_intelligence(
         "total_matches": sum(totals.values()),
         "totals": totals,
         "errors": errors,
+        "coverage": coverage,
+        "coverage_status": coverage_status,
+        "undated_categories": [category for category in allowed if category in undated_categories],
         "companies": normalized_companies,
         "categories": allowed,
         "days": safe_days,

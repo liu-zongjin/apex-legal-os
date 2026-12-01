@@ -1034,8 +1034,10 @@ def _file_question_messages(question, rows, selected, partial, skill_instruction
 async def _answer_complete_files(question, rows, model, skill_instruction, call_ai, external_text='', progress=None, visual_files=None, visual_repeat_text=False):
     """Read every selected span. Large inputs are processed in ordered batches."""
     if visual_files:
+        from .ai_capabilities import document_model
         from .file_vision import answer
-        return await answer(question, rows, visual_files, model, skill_instruction, call_ai, external_text, progress, repeat_text=visual_repeat_text)
+        return await answer(question, rows, visual_files, document_model(model), skill_instruction, call_ai,
+                            external_text, progress, repeat_text=visual_repeat_text)
     ordered = sorted((dict(row) for row in rows), key=lambda row: (row['relative_path'], row['chunk_index']))
     messages = _file_question_messages(question, ordered, ordered, False, skill_instruction, external_text)
     if _file_input_remaining(messages, model) >= 0:
@@ -1120,6 +1122,7 @@ async def prepare_ai_attachment_paths(
     *,
     parse_file: Callable[[Path, bool], Any],
     allow_cloud_ocr: bool = False,
+    model: str = '',
 ) -> dict[str, Any]:
     """Stage trusted local files for the existing AI-attachment workflow.
 
@@ -1130,6 +1133,11 @@ async def prepare_ai_attachment_paths(
         raise HTTPException(status_code=400, detail="请至少选择一个本地文件")
     if len(paths) > MAX_AI_FILES:
         raise HTTPException(status_code=400, detail=f"一次最多选择 {MAX_AI_FILES} 个文件")
+    from .ai_capabilities import document_model, resolve_image_input
+    from .file_vision import VISUAL_SUFFIXES
+    vision = await resolve_image_input(document_model(model)) if any(
+        Path(path).suffix.lower() in VISUAL_SUFFIXES for path in paths
+    ) else False
     _AI_ATTACHMENT_ROOT.mkdir(parents=True, exist_ok=True)
     session_id = uuid.uuid4().hex
     session = (_AI_ATTACHMENT_ROOT / session_id).resolve()
@@ -1151,16 +1159,18 @@ async def prepare_ai_attachment_paths(
                 raise HTTPException(status_code=413, detail=f"文件超过 100 MB：{original_name}")
             stored = session / f"{index:03d}{suffix}"
             shutil.copy2(source, stored, follow_symlinks=False)
-            parsed = await _parse_ai_file(parse_file, stored, bool(allow_cloud_ocr))
-            if parsed.get("needs_ocr"):
-                raise HTTPException(status_code=409, detail={"code": "OCR_CONSENT_REQUIRED", "files": [original_name]})
-            text = _plain_text(str(parsed.get("content") or ""))
-            pieces = _located_chunks(text)
-            if not pieces:
-                raise HTTPException(status_code=400, detail=f"文件内容为空或无法解析：{original_name}")
+            visual = vision and suffix in VISUAL_SUFFIXES
+            pieces = []
+            if not visual:
+                parsed = await _parse_ai_file(parse_file, stored, allow_cloud_ocr is True)
+                if parsed.get("needs_ocr"):
+                    raise HTTPException(status_code=409, detail={"code": "OCR_CONSENT_REQUIRED", "files": [original_name]})
+                pieces = _located_chunks(_plain_text(str(parsed.get("content") or "")))
+                if not pieces:
+                    raise HTTPException(status_code=400, detail=f"文件内容为空或无法解析：{original_name}")
             items.append({
                 "id": str(index), "name": original_name, "stored_name": stored.name,
-                "size": size, "parser_version": PARSER_VERSION,
+                "size": size, "parser_version": PARSER_VERSION, "vision": visual,
                 "chunks": [{"chunk_index": chunk_index, "chunk_text": chunk, "locator": locator}
                            for chunk_index, (chunk, locator) in enumerate(pieces)],
             })
@@ -1226,7 +1236,7 @@ async def prepare_case_file(get_db, parse_file, case_id: int, root: Path, relati
         raise HTTPException(status_code=413, detail=f"文件超过 100 MB，暂不支持直接用于 AI增强：{path.name}")
     from .ai_capabilities import resolve_image_input
     from .file_vision import VISUAL_SUFFIXES
-    if model and path.suffix.lower() in VISUAL_SUFFIXES and await resolve_image_input(model):
+    if path.suffix.lower() in VISUAL_SUFFIXES and await resolve_image_input(model):
         return {"path": relative_path, "name": path.name, "ready": True, "vision": True}
     cached = _cached_index(get_db, case_id, relative_path, path)
     if cached:
@@ -1427,7 +1437,8 @@ def register_case_file_routes(
         items: list[dict[str, Any]] = []
         from .ai_capabilities import resolve_image_input
         from .file_vision import VISUAL_SUFFIXES
-        vision_model = await resolve_image_input(model) if model else False
+        vision_model = await resolve_image_input(_selected_model(model)) if any(
+            Path(str(upload.filename or '')).suffix.lower() in VISUAL_SUFFIXES for upload in files) else False
         try:
             for index, upload in enumerate(files):
                 original_name = Path(str(upload.filename or f"文件-{index + 1}")).name
@@ -1922,6 +1933,7 @@ def register_case_file_routes(
             "path": relative_path,
             "size": None if target.is_dir() else stat.st_size,
             "modified_at": _iso_timestamp(stat.st_mtime),
+            "modified_ns": str(stat.st_mtime_ns),
             "created_at": _iso_timestamp(getattr(stat, "st_birthtime", stat.st_ctime)),
         }
         if target.is_dir():
@@ -2365,8 +2377,7 @@ end run"""
     async def prepare_local_files(case_id: int, request: Request):
         require_action(request)
         body = await request.json()
-        from .ai_config import effective_default_model
-        model = str(body.get('model') or '') or effective_default_model()
+        model = _selected_model(body.get('model'))
         root = _bound_root(get_db, case_id)
         paths = body.get("paths") if isinstance(body.get("paths"), list) else []
         if not paths:
@@ -2378,7 +2389,7 @@ end run"""
 
         async def prepare_limited(relative_path: str) -> dict[str, Any]:
             async with semaphore:
-                return await prepare_one(case_id, root, relative_path, bool(body.get("allow_cloud_ocr")), model)
+                return await prepare_one(case_id, root, relative_path, body.get("allow_cloud_ocr") is True, model)
 
         items = await asyncio.gather(*(prepare_limited(path) for path in expanded))
         return {

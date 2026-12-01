@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Tuple
 
 import httpx
 
+from .ai_capabilities import has_image_input
 from .cc2api_bridge import call_cc2api
 from .ai_transport import ai_http_client
 from .ai_responses import call_responses
@@ -125,7 +126,7 @@ async def call_ai_with_fallback(
     response = await request(model)
     actual_model = model
     fallback = fallback_model()
-    if response.status_code in FALLBACK_STATUS_CODES and model != fallback:
+    if response.status_code in FALLBACK_STATUS_CODES and model != fallback and not has_image_input(messages):
         response = await request(fallback)
         actual_model = fallback
     if response.status_code != 200:
