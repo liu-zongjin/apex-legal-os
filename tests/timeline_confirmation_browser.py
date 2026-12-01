@@ -16,6 +16,17 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_pending_layout(page):
+    page.evaluate('window.scrollTo(0, 0)')
+    page.wait_for_timeout(100)
+    navigation = page.locator('.case-bar').bounding_box()
+    card = page.locator('#timelineDiscovery').bounding_box()
+    history = page.locator('.history-panel').bounding_box()
+    assert 16 <= card['y'] - navigation['y'] - navigation['height'] <= 28, (navigation, card)
+    assert abs(history['width'] - card['width']) <= 1, (history, card)
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+
+
 def run():
     with tempfile.TemporaryDirectory(prefix='timeline-confirmation-') as temporary:
         runtime = Path(temporary)
@@ -37,10 +48,14 @@ def run():
                 raise RuntimeError('fixture server did not start')
             folder = runtime/'匿名材料'
             shutil.copyfile(folder/'01_合同.pdf', folder/'原告起诉状.pdf')
+            nested = folder/'庭审材料'
+            nested.mkdir()
             for name in ['被告答辩状.docx', '二审上诉状.docx', '二审答辩状.docx']:
                 document = Document()
                 document.add_paragraph('2026年1月1日付款10000元。')
-                document.save(folder/name)
+                document.save((nested if name.startswith('被告') else folder)/name)
+            long_name = '补充证据_' + '较长的材料说明' * 10 + '.pdf'
+            shutil.copyfile(folder/'01_合同.pdf', nested/long_name)
             with sync_playwright() as play:
                 if os.environ.get('STELLA_TEST_WEBKIT') == '1':
                     options = {'headless': True}
@@ -75,6 +90,13 @@ def run():
                 direct.route('**/api/case-*/**', direct_binding)
                 direct.goto(base+'/case-workflows?case_id=2')
                 direct.get_by_role('heading', name='绑定案件文件夹').wait_for()
+                for width, height in [(1440, 900), (1024, 768), (600, 850), (390, 844)]:
+                    direct.set_viewport_size({'width': width, 'height': height})
+                    for dark in (False, True):
+                        direct.evaluate("dark => document.documentElement.classList.toggle('dark-mode', dark)", dark)
+                        check_pending_layout(direct)
+                        if width == 1440 and not dark:
+                            direct.screenshot(path='/tmp/stella-timeline-folder-layout.png')
                 direct.get_by_role('button', name='绑定案件文件夹').click()
                 assert manual['selects'] == 1 and not manual['paths']
                 direct.get_by_role('button', name='绑定案件文件夹').click()
@@ -114,14 +136,28 @@ def run():
                                                 'device_id': '10', 'inode': '20'}
                 assert page.locator('#timelineConfirmList input:checked').count() == 4
                 assert not page.request.get(base+'/api/case-workflows/cases/1/tasks').json()['items']
-                for width, height in [(1440, 900), (1024, 768)]:
+                for width, height in [(1440, 900), (1024, 768), (600, 850), (390, 844)]:
                     page.set_viewport_size({'width': width, 'height': height})
                     for dark in (False, True):
                         page.evaluate("dark => document.documentElement.classList.toggle('dark-mode', dark)", dark)
-                        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+                        check_pending_layout(page)
                         assert page.locator('#timelineConfirmStart').is_visible()
+                        assert page.locator('.timeline-confirm-row').evaluate_all(
+                            'rows => rows.every(row => row.scrollWidth <= row.clientWidth + 1)')
                         if width == 1440 and not dark:
                             page.screenshot(path='/tmp/stella-timeline-confirmation.png')
+                        if width == 1024 and dark:
+                            page.screenshot(path='/tmp/stella-timeline-confirmation-dark.png')
+                            assert page.locator('#timelineConfirmSearch').evaluate(
+                                "el => getComputedStyle(el).backgroundColor") == 'rgba(0, 0, 0, 0)'
+                nested_row = page.locator('label.timeline-confirm-row').filter(has_text='被告答辩状.docx')
+                assert nested_row.locator('small').inner_text() == '庭审材料'
+                assert nested_row.locator('small').get_attribute('title') == '庭审材料/被告答辩状.docx'
+                page.locator('#timelineConfirmSearch').fill('庭审材料')
+                assert page.locator('.timeline-confirm-row').count() == 2
+                assert page.locator('#timelineConfirmList input:checked').count() == 1
+                assert '4 份' in page.locator('#timelineConfirmCount').inner_text()
+                page.locator('#timelineConfirmSearch').fill('')
                 page.locator('label.timeline-confirm-row').filter(has_text='二审答辩状.docx').locator('input').uncheck()
                 page.locator('label.timeline-confirm-row').filter(has_text='03_草稿.txt').locator('input').check()
                 # This file appears after discovery and is selected through the shared file picker.

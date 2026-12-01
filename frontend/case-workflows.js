@@ -343,6 +343,7 @@
     const id=state.caseId, sequence=++state.timelineSequence;
     state.timelineConfirmation=null;
     $('timelineDiscovery').onchange=null;
+    delete $('timelineDiscovery').dataset.state;
     $('timelineDiscovery').hidden=false;
     $('timelineDiscovery').innerHTML='<p class="note">正在查找本案诉讼文书与时间轴…</p>';
     $('inputStage').open=false;
@@ -398,13 +399,14 @@
       : recovery.parent_available === false ? '原位置暂时无法访问，请检查磁盘连接，或重新选择文件夹。'
       : candidates.length ? '原文件夹无法访问。以下文件夹可能是原来的案件文件夹，请核对后确认。'
       : '原文件夹无法访问，请检查磁盘连接或重新选择文件夹。';
-    panel.innerHTML=`<h2>绑定案件文件夹</h2><p>${esc(message)}</p>
-      ${binding.real_path ? `<p class="note timeline-folder-path">原绑定：${esc(binding.real_path)}</p>` : ''}
+    panel.dataset.state='folder';
+    panel.innerHTML=`<div class="timeline-folder-layout"><div class="timeline-folder-heading"><span class="workflow-icon-tile timeline-folder-icon">${icon('folder')}</span><div><h2>绑定案件文件夹</h2><p>${esc(message)}</p></div></div>
+      <div class="timeline-folder-body">${binding.real_path ? `<p class="timeline-folder-path"><span>原绑定路径</span><code>${esc(binding.real_path)}</code></p>` : ''}
       ${candidates.length ? `<ul class="timeline-folder-candidates">${candidates.map((candidate,index)=>`<li><div><strong>${esc(candidate.name)}</strong><small>${esc(candidate.path)} · ${esc(candidate.reason)}</small></div><button class="button" type="button" data-folder-candidate="${index}">确认绑定</button></li>`).join('')}</ul>` : ''}
       ${recovery.truncated ? '<p class="note">原目录项目较多，仅检查了前 2000 项；可手动选择。</p>' : ''}
       <div class="timeline-folder-actions"><button class="button primary" type="button" id="chooseTimelineFolder">${binding.bound?'重新选择文件夹':'绑定案件文件夹'}</button><button class="button" type="button" id="retryTimelineDiscovery">重试</button></div>
-      <details class="timeline-folder-manual"><summary>手动输入文件夹路径</summary><label for="timelineFolderPath">案件文件夹路径</label><div><input id="timelineFolderPath" type="text" autocomplete="off"><button class="button" type="button" id="bindTimelineFolderPath">绑定路径</button></div></details>
-      <p class="warning" id="timelineFolderError" role="alert" hidden></p>`;
+      <details class="timeline-folder-manual"><summary><span>手动输入文件夹路径</span>${icon('chevron')}</summary><label for="timelineFolderPath">案件文件夹路径</label><div><input id="timelineFolderPath" type="text" autocomplete="off"><button class="button" type="button" id="bindTimelineFolderPath">绑定路径</button></div></details>
+      <p class="warning" id="timelineFolderError" role="alert" hidden></p></div></div>`;
     const folderError = message => { $('timelineFolderError').textContent=message; $('timelineFolderError').hidden=false; };
     const runBinding = async action => {
       if (!currentTimeline(id, sequence)) return;
@@ -444,13 +446,13 @@
     const items=[...candidates.map(item=>({...item,automatic:true})),...(scan.evidence || []).map(item=>({...item,automatic:false}))];
     const confirmation=state.timelineConfirmation={id,sequence,token:result.confirmation_token,items,selected:new Set(candidates.map(item=>item.path)),limit:100,search:''};
     const panel=$('timelineDiscovery');
-    panel.innerHTML=`<div class="timeline-confirm-head"><div><h2>确认生成时间轴的材料</h2><p>已自动勾选识别出的诉讼文书。可调整勾选范围，确认后才开始生成。</p></div><span id="timelineConfirmCount" class="note" role="status" aria-live="polite"></span></div>
+    panel.dataset.state='confirmation';
+    panel.innerHTML=`<div class="timeline-confirm-head"><div class="timeline-confirm-heading"><span class="workflow-icon-tile timeline-confirm-icon">${icon('document')}</span><div><h2>确认生成时间轴的材料</h2><p>已自动勾选识别出的诉讼文书。可调整勾选范围，确认后才开始生成。</p></div></div><span id="timelineConfirmCount" class="timeline-confirm-count" role="status" aria-live="polite"></span></div>
       ${scan.scan_incomplete?'<p class="note">文件数量较多，自动扫描未完成；请浏览文件夹补选所需材料。</p>':''}
-      <div class="timeline-confirm-tools"><label for="timelineConfirmSearch">搜索材料</label><input type="search" id="timelineConfirmSearch" placeholder="搜索文件名或路径"><button class="button small" id="timelineConfirmClear" type="button">清空选择</button><button class="button small" id="timelineConfirmReset" type="button">恢复自动选择</button></div>
+      <div class="timeline-confirm-tools"><label class="workflow-sr-only" for="timelineConfirmSearch">搜索材料</label><div class="timeline-confirm-search">${icon('search')}<input type="search" id="timelineConfirmSearch" placeholder="搜索文件名或路径"></div><div class="timeline-confirm-bulk"><button class="button small" id="timelineConfirmClear" type="button">清空选择</button><button class="button small" id="timelineConfirmReset" type="button">恢复自动选择</button></div></div>
       <div id="timelineConfirmList" class="timeline-confirm-list" aria-label="时间轴材料"></div><button class="button small" id="timelineConfirmMore" type="button" hidden>显示更多</button>
-      <details class="timeline-confirm-picker" id="timelineConfirmPickerArea"><summary>浏览其他案件材料</summary><p class="note">在案件文件夹中选择文件或文件夹，再添加到本次范围。</p><iframe id="timelineConfirmPicker" title="浏览其他案件材料"></iframe></details>
-      <p class="note">所选材料内容将发送至当前配置的 AI 模型。一次最多选择 40 份。</p>
-      <div class="timeline-confirm-actions"><span id="timelineConfirmError" class="warning" role="alert" hidden></span><button class="button primary" id="timelineConfirmStart" type="button">确认并生成时间轴</button></div>`;
+      <details class="timeline-confirm-picker" id="timelineConfirmPickerArea"><summary>${icon('folder')}<span>浏览其他案件材料</span>${icon('chevron')}</summary><p class="note">在案件文件夹中选择文件或文件夹，再添加到本次范围。</p><iframe id="timelineConfirmPicker" title="浏览其他案件材料"></iframe></details>
+      <div class="timeline-confirm-footer"><p class="note">所选材料内容将发送至当前配置的 AI 模型。一次最多选择 40 份。</p><div class="timeline-confirm-actions"><span id="timelineConfirmError" class="warning" role="alert" hidden></span><button class="button primary" id="timelineConfirmStart" type="button">确认并生成时间轴</button></div></div>`;
     function updateCount() {
       const count=confirmation.selected.size;
       $('timelineConfirmCount').textContent=`已选择 ${count} 份材料`;
@@ -460,7 +462,10 @@
     }
     function renderList() {
       const filtered=confirmation.items.filter(item=>item.path.toLowerCase().includes(confirmation.search));
-      $('timelineConfirmList').innerHTML=filtered.slice(0,confirmation.limit).map(item=>`<label class="timeline-confirm-row"><input type="checkbox" data-confirm-path="${esc(item.path)}" ${confirmation.selected.has(item.path)?'checked':''}><span><strong>${esc(item.path.split('/').pop())}</strong><small>${esc(item.path.includes('/')?item.path:'案件文件夹')}${item.automatic?' · 自动识别':''}</small></span></label>`).join('') || '<p class="note">没有匹配的材料。</p>';
+      $('timelineConfirmList').innerHTML=filtered.slice(0,confirmation.limit).map(item=>{
+        const slash=item.path.lastIndexOf('/'), name=item.path.slice(slash+1), folder=slash<0?'案件文件夹':item.path.slice(0,slash);
+        return `<label class="timeline-confirm-row"><input type="checkbox" data-confirm-path="${esc(item.path)}" ${confirmation.selected.has(item.path)?'checked':''}><span class="timeline-confirm-file-icon">${icon('document')}</span><span class="timeline-confirm-file"><strong title="${esc(name)}">${esc(name)}</strong><small title="${esc(item.path)}">${esc(folder)}</small></span>${item.automatic?'<span class="timeline-confirm-auto">自动识别</span>':''}</label>`;
+      }).join('') || '<p class="note">没有匹配的材料。</p>';
       $('timelineConfirmMore').hidden=filtered.length<=confirmation.limit;
       updateCount();
     }
