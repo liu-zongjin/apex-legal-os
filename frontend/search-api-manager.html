@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f5f7">
+  <title>搜索引擎 API</title>
+  <script src="/static/color-theme.js?v=8"></script>
+  <link rel="stylesheet" href="/static/apex-design-tokens.css">
+  <link rel="stylesheet" href="/static/color-theme.css?v=12">
+  <style>
+    :root { --bg:#f5f5f7; --surface:#fff; --soft:#f7f7f9; --text:#1d1d1f; --muted:#6e6e73; --line:rgba(29,29,31,.12); --search-accent:var(--kb-theme-primary,#8b1f1f); --success:#25855a; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--text); background:var(--bg); font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; line-height:1.55; }
+    body.dark-mode { color-scheme:dark; --bg:#11151b; --surface:#1b222c; --soft:#151b23; --text:#f2f3f5; --muted:#aab0ba; --line:rgba(255,255,255,.14); --search-accent:#e0aaaa; --search-accent:color-mix(in srgb,var(--kb-theme-primary,#8b1f1f) 38%,white); --success:#62bf8d; }
+    button,input { font:inherit; }
+    button { cursor:pointer; }
+    a { color:var(--search-accent); text-underline-offset:3px; }
+    :focus-visible { outline:3px solid var(--search-accent); outline-offset:3px; }
+    .page { width:min(1060px,calc(100% - 56px)); margin:auto; padding:52px 0 80px; }
+    .eyebrow { color:var(--search-accent); font-size:12px; font-weight:700; letter-spacing:.11em; text-transform:uppercase; margin:0 0 10px; }
+    h1 { font-size:clamp(30px,4vw,44px); letter-spacing:-.035em; line-height:1.1; margin:0; }
+    .intro { max-width:760px; margin:14px 0 28px; color:var(--muted); font-size:15px; }
+    .overview,.provider { background:var(--surface); border:1px solid var(--line); border-radius:16px; box-shadow:0 14px 40px rgba(0,0,0,.04); }
+    .overview { padding:22px 24px; display:flex; align-items:center; justify-content:space-between; gap:20px; }
+    .overview h2,.section-head h2 { font-size:17px; margin:0; }
+    .overview p,.section-head p { color:var(--muted); margin:5px 0 0; font-size:13px; }
+    .overview strong { color:var(--search-accent); }
+    .btn { min-height:38px; border:1px solid var(--line); border-radius:var(--apex-radius-md); padding:0 15px; background:var(--surface); color:var(--text); font-size:13px; font-weight:650; }
+    .btn:hover { border-color:var(--search-accent); }
+    .btn:disabled { cursor:default; opacity:.52; }
+    .btn.primary { color:white; background:var(--kb-theme-primary,#8b1f1f); border-color:var(--kb-theme-primary,#8b1f1f); }
+    .section-head { margin:36px 0 14px; }
+    .provider { margin:12px 0; overflow:hidden; }
+    .provider-head { display:flex; align-items:center; gap:16px; padding:20px 22px; }
+    .mark { width:44px; height:44px; flex:none; display:grid; place-items:center; border-radius:12px; background:var(--soft); color:var(--search-accent); font-weight:750; }
+    .provider-name { flex:1; min-width:0; }
+    .provider-name h3 { margin:0; font-size:16px; }
+    .provider-name p { margin:3px 0 0; color:var(--muted); font-size:12px; }
+    .provider-state { color:var(--muted); font-size:12px; white-space:nowrap; }
+    .provider-state.active { color:var(--success); font-weight:650; }
+    details { border-top:1px solid var(--line); }
+    summary { list-style:none; padding:14px 22px; color:var(--search-accent); cursor:pointer; font-size:13px; font-weight:650; }
+    summary::-webkit-details-marker { display:none; }
+    summary::after { content:'⌄'; float:right; }
+    details[open] summary::after { content:'⌃'; }
+    .details { padding:0 22px 22px; }
+    .guide { background:var(--soft); border-radius:12px; padding:15px 18px; font-size:13px; }
+    .guide h4 { margin:0 0 5px; font-size:13px; }
+    .guide ol { margin:6px 0; padding-left:20px; }
+    .guide li { margin:6px 0; }
+    .guide p { color:var(--muted); margin:8px 0 0; }
+    .field { margin:17px 0 10px; }
+    .field label { display:block; font-size:13px; font-weight:650; margin-bottom:7px; }
+    .field input { width:100%; height:42px; padding:0 12px; border:1px solid var(--line); border-radius:10px; color:var(--text); background:var(--surface); }
+    .field small { display:block; color:var(--muted); margin-top:6px; }
+    .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+    .test-result { color:var(--muted); font-size:12px; margin:9px 0 0; min-height:18px; }
+    .disclosure { margin-top:24px; color:var(--muted); font-size:13px; }
+    .notice { position:fixed; right:24px; bottom:24px; max-width:min(440px,calc(100% - 48px)); background:var(--text); color:var(--surface); border-radius:10px; padding:10px 15px; box-shadow:0 8px 24px rgba(0,0,0,.2); }
+    .notice[hidden] { display:none; }
+    @media(max-width:640px) { .page { width:calc(100% - 32px); padding-top:32px; } .overview { align-items:flex-start; flex-direction:column; } .provider-head { flex-wrap:wrap; } .provider-state { width:100%; padding-left:60px; } }
+    @media(prefers-reduced-motion:reduce) { * { scroll-behavior:auto!important; transition:none!important; } }
+  </style>
+</head>
+<body>
+<main class="page">
+  <p class="eyebrow">Search providers</p>
+  <h1>搜索引擎 API</h1>
+  <p class="intro">为 AI 增强选择一个联网搜索服务。配置完成后，在提问框下方选择“联网搜索”，即可将公开网页与其他选中资料一起用于回答。</p>
+  <section class="overview" aria-label="当前搜索服务">
+    <div><h2>当前优先使用：<strong id="selectedName">正在读取</strong></h2><p>未配置时使用 Stella 原有搜索；所选服务失败或没有相关结果时会提示并尝试备用搜索。</p></div>
+    <button class="btn" id="builtin" type="button">使用原有搜索</button>
+  </section>
+  <div class="section-head"><h2>搜索服务</h2><p>每次联网提问通常调用一次；连接测试也会发起一次搜索，可能产生费用。</p></div>
+  <div id="providerList" aria-live="polite"></div>
+  <p class="disclosure">搜索词会发送给选定的搜索服务商。Stella 会保存问答、引用链接及引用的内容节选；请阅读各服务的价格、隐私政策和使用条款。元宝搜索服务条款限制留存搜索结果，当前引用和保存方式是否适用，请向腾讯云确认后再使用。密钥仅保存在本机，不显示完整内容。</p>
+</main>
+<div class="notice" id="notice" role="status" hidden></div>
+<script>
+(() => {
+  'use strict';
+  const guides = {
+    yuanbao: {mark:'元', steps:[
+      '打开 <a href="https://cloud.tencent.com/register" target="_blank" rel="noopener noreferrer">腾讯云注册页面</a>，注册或登录，并按提示完成个人或企业实名认证。',
+      '进入 <a href="https://console.cloud.tencent.com/wsapi/index" target="_blank" rel="noopener noreferrer">元宝搜索控制台</a>，点击“开通服务”，选择适合的版本和计费方式。标准版支持更多筛选功能。',
+      '在控制台“概览”中选择“服务 API KEY 方式”，点击“创建 API KEY”，输入名称后复制密钥。密钥明文通常只显示一次。',
+      '把密钥粘贴到下方，点击“保存并启用”，再点击“测试连接”。'
+    ], links:'<a href="https://cloud.tencent.com/document/product/1806/121798" target="_blank" rel="noopener noreferrer">查看费用</a> · <a href="https://console.cloud.tencent.com/wsapi/activity" target="_blank" rel="noopener noreferrer">查看免费额度</a> · <a href="https://cloud.tencent.com/document/product/301/122448" target="_blank" rel="noopener noreferrer">服务条款</a>', note:'腾讯云 API 与元宝网页版的信源可能不同；官方常见问题称 API 暂不支持微信公众号内容。'},
+    bocha: {mark:'博', steps:[
+      '打开 <a href="https://open.bochaai.com/" target="_blank" rel="noopener noreferrer">博查 AI 开放平台</a>，注册或登录账号，按平台要求完成认证。',
+      '在开放平台找到 API 密钥管理，创建并复制密钥；查看账户余额、免费额度和网页搜索 API 的价格。',
+      '把密钥粘贴到下方，点击“保存并启用”，再点击“测试连接”。'
+    ], links:'<a href="https://open.bochaai.com/" target="_blank" rel="noopener noreferrer">开放平台与产品说明</a> · <a href="https://open.bochaai.com/terms-of-service" target="_blank" rel="noopener noreferrer">服务条款</a>', note:'如提示余额不足，请在博查平台检查余额或额度。'},
+    tavily: {mark:'T', steps:[
+      '打开 <a href="https://app.tavily.com/" target="_blank" rel="noopener noreferrer">Tavily 控制台</a>，注册或登录账号。',
+      '在控制台找到 API Keys，创建并复制 API Key；在账户页面查看免费额度和计费方式。',
+      '把密钥粘贴到下方，点击“保存并启用”，再点击“测试连接”。'
+    ], links:'<a href="https://docs.tavily.com/" target="_blank" rel="noopener noreferrer">官方使用说明</a> · <a href="https://tavily.com/pricing" target="_blank" rel="noopener noreferrer">查看费用</a>', note:'Tavily 为国际服务，使用时搜索词会发送给该服务商。'}
+  };
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const list = document.getElementById('providerList');
+  const notice = document.getElementById('notice');
+  let state = {selected:'builtin',providers:[]};
+  function show(message) { notice.textContent=message; notice.hidden=false; clearTimeout(show.timer); show.timer=setTimeout(()=>notice.hidden=true,4000); }
+  async function api(path, options={}) {
+    const response=await fetch(path,{...options,headers:{'Content-Type':'application/json',...(options.headers || {})}});
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok) throw new Error(typeof result.detail==='string' ? result.detail : '操作失败，请稍后重试');
+    return result;
+  }
+  function render() {
+    const open = new Set([...list.querySelectorAll('details[open]')].map(el=>el.dataset.id));
+    const selected = state.providers.find(item=>item.id===state.selected);
+    document.getElementById('selectedName').textContent=selected ? selected.name : 'Stella 原有搜索';
+    document.getElementById('builtin').disabled=state.selected==='builtin';
+    list.innerHTML=state.providers.map(provider=>{
+      const guide=guides[provider.id]; if(!guide) return '';
+      const active=state.selected===provider.id;
+      const status=active ? '当前使用' : provider.configured ? '已配置' : '尚未配置';
+      return `<article class="provider" data-id="${escape(provider.id)}"><div class="provider-head"><div class="mark" aria-hidden="true">${guide.mark}</div><div class="provider-name"><h3>${escape(provider.name)}</h3><p>${escape(provider.caption)}</p></div><span class="provider-state ${active?'active':''}">${status}</span></div>
+      <details data-id="${escape(provider.id)}" ${open.has(provider.id)?'open':''}><summary>配置与使用指引</summary><div class="details"><div class="guide"><h4>第一次使用，按以下步骤操作</h4><ol>${guide.steps.map(step=>`<li>${step}</li>`).join('')}</ol><p>${guide.note}</p><p>${guide.links}</p></div>
+      <form data-form="${escape(provider.id)}"><div class="field"><label for="key-${escape(provider.id)}">API 密钥</label><input id="key-${escape(provider.id)}" type="password" autocomplete="off" spellcheck="false" placeholder="${provider.configured?'留空可保留已保存的密钥':'粘贴服务商提供的 API 密钥'}" ${provider.managed_key?'disabled':''}><small>${provider.managed_key?'由本机环境变量管理':provider.key_masked?'已保存：'+escape(provider.key_masked):'请先在服务商控制台创建密钥'}</small></div>
+      <div class="actions"><button class="btn primary" type="submit">保存并启用</button><button class="btn" type="button" data-test="${escape(provider.id)}" ${!provider.configured?'disabled':''}>测试连接</button><button class="btn" type="button" data-clear="${escape(provider.id)}" ${!provider.configured || provider.managed_key?'disabled':''}>清除密钥</button></div><p class="test-result">${provider.test ? escape(provider.test.message) : '测试会使用“中华人民共和国民法典”作为搜索词。'}</p></form></div></details></article>`;
+    }).join('');
+  }
+  async function refresh() { state=await api('/api/search-providers'); render(); }
+  document.getElementById('builtin').addEventListener('click',async()=>{try{state=await api('/api/search-providers/selection',{method:'PUT',body:JSON.stringify({provider:'builtin'})});render();show('已切换为原有搜索');}catch(error){show(error.message);}});
+  list.addEventListener('submit',async event=>{
+    const form=event.target.closest('form[data-form]'); if(!form)return; event.preventDefault();
+    const id=form.dataset.form,input=form.querySelector('input'),button=form.querySelector('button[type=submit]');button.disabled=true;
+    try { state=await api('/api/search-providers/'+encodeURIComponent(id),{method:'PUT',body:JSON.stringify({api_key:input.value || null,enable:true})}); input.value=''; render(); show('已保存并启用，联网搜索时立即生效'); }
+    catch(error){show(error.message);} finally{button.disabled=false;}
+  });
+  list.addEventListener('click',async event=>{
+    const button=event.target.closest('button[data-test],button[data-clear]');if(!button || button.disabled)return;
+    const id=button.dataset.test || button.dataset.clear;
+    if(button.dataset.clear && button.dataset.confirm!=='yes'){button.dataset.confirm='yes';button.textContent='确认清除';return;}
+    button.disabled=true;
+    try {
+      if(button.dataset.test){const result=await api('/api/search-providers/'+encodeURIComponent(id)+'/test',{method:'POST'});show(result.message);}
+      else {await api('/api/search-providers/'+encodeURIComponent(id),{method:'PUT',body:JSON.stringify({clear_key:true})});show('已清除密钥');}
+      await refresh();
+    } catch(error){show(error.message);await refresh().catch(()=>{});} finally{button.disabled=false;}
+  });
+  refresh().catch(error=>{list.textContent='无法读取配置：'+error.message;});
+})();
+</script>
+</body>
+</html>

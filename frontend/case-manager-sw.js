@@ -1,4 +1,4 @@
-const SHELL_VERSION = '437';
+const SHELL_VERSION = '438';
 const CACHE_PREFIX = 'legal-kb-app-shell-v';
 const CACHE_NAME = `${CACHE_PREFIX}${SHELL_VERSION}`;
 const STAGING_CACHE = `legal-kb-app-shell-staging-v${SHELL_VERSION}`;
@@ -22,9 +22,9 @@ const SHELL_URLS = [
   '/static/judicial-document-glow.js?v=1',
   '/static/summary-generation-glow.css?v=1',
   '/static/summary-generation-glow.js?v=1',
-  '/static/case-manager.css?v=437&rev=20261129flat',
+  '/static/case-manager.css?v=438&rev=20261129flat',
   '/static/series-table-advanced.js?v=403',
-  '/static/case-manager.js?v=437&rev=20261129firstclick',
+  '/static/case-manager.js?v=438&rev=20261129firstclick',
   '/static/case-intake.js?v=11',
   '/static/apex-downloads.js?v=20261128word',
   '/static/apex-downloads.js?v=2026101903',
@@ -80,7 +80,7 @@ const HOME_RESOURCES = [
   '/static/apex-design-tokens.css?v=2026102505',
   '/static/apex-feature-loader.js?v=20261128word',
   '/static/ask-reasoning-slider.js?v=2026111410',
-  '/static/app-bootstrap.js?v=20261128toolbar-menu',
+  '/static/app-bootstrap.js?v=2026120101',
   '/static/search-shortcut.js?v=2',
   '/static/work-sidebar.css?v=20261128rail',
   '/static/work-sidebar.js?v=20261128rail',

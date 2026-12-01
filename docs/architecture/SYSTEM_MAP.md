@@ -1,5 +1,22 @@
 # APEX System Map
 
+## Search engine APIs (2026-12-01)
+
+Settings exposes a dedicated search API manager for Yuanbao, Bocha and Tavily.
+The fixed official endpoints use a single provider-selected credential and return
+normalized public-web candidates. Credentials and the selected provider are stored
+in the ignored owner-only `local_search_engine_config.json`; environment-provided
+keys remain read-only. Management routes enforce same-origin and remote-management
+policy, return masked keys only, and connection tests use a non-sensitive query.
+General public-web retrieval makes at most one search API request per invocation;
+failure or no relevant hits is disclosed before the existing fallback engines run.
+The explicitly selectable `web` source participates in combined AI answers and
+retains searchable source links and provider labels; existing local-only, MCP-only
+and public-case isolation remain unchanged. File questions requesting public-web
+research reuse the same adapter. Search results are untrusted data; provider raw
+responses are not separately cached. Existing answer history can store citations
+and generated text, and provider-specific retention terms remain applicable.
+
 ## Court and arbitration selector (2026-11-29)
 
 The shared selector reads the existing court-directory hierarchy and a source-dated

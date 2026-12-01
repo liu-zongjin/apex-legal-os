@@ -236,9 +236,34 @@ async def _general_web_context_impl(question: str, limit: int = 5, *, plan=None,
                 return results
             except Exception:
                 return []
-        found = await asyncio.gather(*(search(q) for q in queries))
-        if sum(relevant(title+' '+url+' '+desc, terms) for group in found for title,url,desc in group) < 2:
-            found.extend(await asyncio.gather(*(secondary_search(q) for q in queries)))
+        # A configured API is the preferred discovery source.  One bounded
+        # request per question limits cost; retain the existing keyless engines
+        # as a transparent fallback if the service fails or yields no hits.
+        from . import search_api
+        provider_name, provider_warning, found = '', '', []
+        try:
+            selected = search_api.selected_provider()
+        except ValueError:
+            selected = None
+            provider_warning = '搜索引擎配置无法读取，已使用备用搜索'
+        if selected:
+            provider_id, provider_key = selected
+            provider_name = search_api.PROVIDERS[provider_id]['name']
+            api_query = next((q for q in (plan.get('queries') or []) if isinstance(q, str) and q.strip()), '') or focused or question
+            try:
+                hits = await search_api.search(client, provider_id, provider_key, api_query)
+                hits = [item for item in hits if relevant(item[0]+' '+item[1]+' '+item[2], terms[:1])]
+                if hits:
+                    found = [hits]
+                else:
+                    provider_warning = f'{provider_name}未返回相关结果，已使用备用搜索'
+            except search_api.SearchServiceError as exc:
+                provider_warning = f'{provider_name}检索未完成（{exc}），已使用备用搜索'
+        if not found:
+            provider_name = ''
+            found = await asyncio.gather(*(search(q) for q in queries))
+            if sum(relevant(title+' '+url+' '+desc, terms) for group in found for title,url,desc in group) < 2:
+                found.extend(await asyncio.gather(*(secondary_search(q) for q in queries)))
         candidates, seen = [], set()
         for group in found:
             for item in group:
@@ -270,9 +295,14 @@ async def _general_web_context_impl(question: str, limit: int = 5, *, plan=None,
         pages = await asyncio.gather(*(fetch(item) for item in candidates))
     pages.sort(key=lambda item: (item is None, not any(((urlparse(item[1]).hostname or '') == domain or (urlparse(item[1]).hostname or '').endswith('.'+domain)) for domain in domains) if item else True))
     text, sources = pack_web_context(pages, terms, retrieved_at, max_bytes, limit)
+    if provider_name:
+        for source in sources:
+            source['search_provider'] = provider_name
     warning = '' if sources else '联网检索未获得与问题相关的可用资料，无法据此核验实时信息'
     if sources and not relevant(text, terms):
         warning = '当前资料节选未覆盖全部检索要点，请补充来源或缩小单次问题范围'
+    if provider_warning:
+        warning = '；'.join(part for part in (provider_warning, warning) if part)
     return text, sources, warning
 
 

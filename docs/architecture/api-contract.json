@@ -4003,6 +4003,26 @@
     },
     {
       "method": "GET",
+      "path": "/api/search-providers",
+      "source": "backend/main.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/search-providers/selection",
+      "source": "backend/main.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/search-providers/{provider_id}",
+      "source": "backend/main.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/search-providers/{provider_id}/test",
+      "source": "backend/main.py"
+    },
+    {
+      "method": "GET",
       "path": "/api/server-status",
       "source": "backend/main.py"
     },
@@ -4560,6 +4580,11 @@
       "method": "GET",
       "path": "/scanner-inbox",
       "source": "backend/scanner_inbox.py"
+    },
+    {
+      "method": "GET",
+      "path": "/search-api-manager",
+      "source": "backend/main.py"
     },
     {
       "method": "GET",

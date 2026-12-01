@@ -181,6 +181,7 @@ const TAB_TYPES = {
   CASE_AI: 'case_ai',        // 全部案件数据库问答工作区
   AI_ASK: 'ai_ask',          // AI增强工作区
   AI_API_MANAGER: 'ai_api_manager', // AI API 管理
+  SEARCH_API_MANAGER: 'search_api_manager', // 搜索引擎 API
   OCR_SETTINGS: 'ocr_settings', // OCR 配置与测试
   MCP_MANAGER: 'mcp_manager', // MCP 服务管理
   SKILL_MANAGER: 'skill_manager', // Skill 管理
@@ -304,6 +305,7 @@ function startSmartHibernationMonitor() {
 // 后续新增设置页时只需在这里登记，即可同步进入两处导航。
 const SETTINGS_TAB_TYPES = new Set([
   TAB_TYPES.AI_API_MANAGER,
+  TAB_TYPES.SEARCH_API_MANAGER,
   TAB_TYPES.OCR_SETTINGS,
   TAB_TYPES.MCP_MANAGER,
   TAB_TYPES.SKILL_MANAGER,
@@ -386,6 +388,7 @@ const TAB_ICONS = {
   [TAB_TYPES.AI_ASK]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M11.4 1H2.6a1 1 0 00-1 1v6.4a1 1 0 001 1h2V11l2.4-2.6h4.4a1 1 0 001-1V2a1 1 0 00-1-1z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M4.2 5.3h5.6M4.2 7.7h3.6" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.CASE_AI]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M11.4 1H2.6a1 1 0 00-1 1v6.4a1 1 0 001 1h2V11l2.4-2.6h4.4a1 1 0 001-1V2a1 1 0 00-1-1z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M4.2 5.3h5.6M4.2 7.7h3.6" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.AI_API_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="2.5" width="11" height="9" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M4 7h6M5.2 4.8v4.4M8.8 4.8v4.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
+  [TAB_TYPES.SEARCH_API_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><circle cx="6" cy="6" r="4" stroke="currentColor" stroke-width="1.2"/><path d="m9 9 3 3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
   [TAB_TYPES.OCR_SETTINGS]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="2.5" width="11" height="9" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M4 7h6M5.2 4.8v4.4M8.8 4.8v4.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.MCP_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.6" y="3.4" width="4" height="4" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="8.4" y="3.4" width="4" height="4" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="1.6" y="8.6" width="4" height="3.6" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="8.4" y="8.6" width="4" height="3.6" rx="1" stroke="currentColor" stroke-width="1.2"/></svg>',
   [TAB_TYPES.SKILL_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M3 1.8h8v10.4H3z" stroke="currentColor" stroke-width="1.2"/><path d="M5 4.4h4M5 7h4M5 9.6h2.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
@@ -477,6 +480,7 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
        (type === TAB_TYPES.KNOWLEDGE_EXPAND) ||
        (type === TAB_TYPES.RECOMMENDATIONS) ||
        (type === TAB_TYPES.AI_API_MANAGER) ||
+       (type === TAB_TYPES.SEARCH_API_MANAGER) ||
        (type === TAB_TYPES.OCR_SETTINGS) ||
        (type === TAB_TYPES.MCP_MANAGER) ||
         (type === TAB_TYPES.SKILL_MANAGER) ||
@@ -712,6 +716,10 @@ function createTabPage(tab, articleSearchMatch = null) {
 
     case TAB_TYPES.AI_API_MANAGER:
       pageEl.innerHTML = '<iframe src="/ai-api-manager" class="tab-iframe ai-api-manager-frame" frameborder="0" title="AI API 管理"></iframe>';
+      break;
+
+    case TAB_TYPES.SEARCH_API_MANAGER:
+      pageEl.innerHTML = '<iframe src="/search-api-manager" class="tab-iframe" frameborder="0" title="搜索引擎 API"></iframe>';
       break;
 
     case TAB_TYPES.MCP_MANAGER:
@@ -5022,6 +5030,7 @@ function getOpenPageTypeLabel(type) {
     [TAB_TYPES.AI_ASK]: 'AI增强',
     [TAB_TYPES.CASE_AI]: '案件 AI 管理',
     [TAB_TYPES.AI_API_MANAGER]: 'AI API 管理',
+    [TAB_TYPES.SEARCH_API_MANAGER]: '搜索引擎 API',
     [TAB_TYPES.OCR_SETTINGS]: 'OCR 配置与测试',
     [TAB_TYPES.MCP_MANAGER]: 'MCP 服务管理',
     [TAB_TYPES.SKILL_MANAGER]: 'Skill 管理',
@@ -19911,6 +19920,7 @@ const SHORTCUT_TAB_ACTION_META = Object.freeze({
   [TAB_TYPES.TEAM_EXPENSES]: { id: 'team_expenses', label: '团队费用', category: '工作工具' },
   [TAB_TYPES.KB_STATS]: { id: 'kb_stats', label: '可视化统计', category: '界面与管理' },
   [TAB_TYPES.AI_API_MANAGER]: { id: 'ai_api', label: 'AI API 管理', category: '界面与管理' },
+  [TAB_TYPES.SEARCH_API_MANAGER]: { id: 'search_api', label: '搜索引擎 API', category: '界面与管理' },
   [TAB_TYPES.OCR_SETTINGS]: { id: 'ocr_settings', label: 'OCR 配置与测试', category: '界面与管理' },
   [TAB_TYPES.MCP_MANAGER]: { id: 'mcp_manager', label: 'MCP 服务管理', category: '界面与管理' },
   [TAB_TYPES.SKILL_MANAGER]: { id: 'skill_manager', label: 'Skill 管理', category: '界面与管理' },
@@ -25004,6 +25014,12 @@ function openAiApiManagerFromSettings() {
   openAiApiManagerTab();
 }
 
+function openSearchApiManagerFromSettings() {
+  closeSettingsModal();
+  settingsReturnTabType = TAB_TYPES.SEARCH_API_MANAGER;
+  openTab(TAB_TYPES.SEARCH_API_MANAGER, '搜索引擎 API');
+}
+
 function openMailConfigFromSettings(account = 'qq_exmail') {
   if (!['qq_exmail', 'netease_exmail', 'qq_mail'].includes(account)) return;
   closeSettingsModal();
@@ -27088,11 +27104,11 @@ function sourceModeForAskContext(context) {
   return context?.type === 'direct_ai' ? (context.webSearch ? 'direct_ai_web' : 'direct_ai') : 'local_only';
 }
 
-/* ── 数据源：知识库 / 法答网 / 公开案例 / 文件，可自由组合 ─────────
-   单源仍走原有接口；只有两个以上本地来源才进入 /api/ask-combined。
+/* ── 数据源：知识库 / 法答网 / 公开案例 / 联网搜索 / 文件，可自由组合 ─────────
+   单一本地来源仍走原有接口；公开案例和联网搜索可单独或组合使用 /api/ask-combined。
    勾选任何 MCP 时按 MCP 数据隔离承诺独占，本地来源临时收起。 */
 
-const ASK_COMBINED_LABELS = {knowledge: '知识库', fada: '法答网', publicweb: '公开案例', files: '文件'};
+const ASK_COMBINED_LABELS = {knowledge: '知识库', fada: '法答网', publicweb: '公开案例', web: '联网搜索', files: '文件'};
 const ASK_KB_SCOPE_TYPES = new Set(['article', 'tag', 'category', 'domain', 'author', 'section', 'results']);
 const ASK_KB_SCOPE_LABELS = {
   article: '指定文章', tag: '指定标签', category: '指定目录', domain: '指定领域',
@@ -27143,9 +27159,9 @@ function syncAskSourceModeFromSources() {
 
 /** 只剩一个来源时退回原来的单源范围，保持旧行为不变。 */
 function askSourcesToContext(state) {
-  const kinds = ['knowledge', 'fada', 'files', 'publicweb'].filter(kind => state.kinds.has(kind));
+  const kinds = ['knowledge', 'fada', 'files', 'publicweb', 'web'].filter(kind => state.kinds.has(kind));
   if (!kinds.length) return null;
-  if (kinds.length === 1 && kinds[0] !== 'publicweb' && !askContext?.caseHub) {
+  if (kinds.length === 1 && !['publicweb', 'web'].includes(kinds[0]) && !askContext?.caseHub) {
     if (kinds[0] === 'knowledge') return state.kb || null;
     if (kinds[0] === 'fada') return {type: 'fada', ids: state.fada?.ids ?? null, title: state.fada?.title || '全部答问'};
     return state.files || null;
@@ -27257,6 +27273,7 @@ function askCombinedSummary(context) {
     parts.push(Array.isArray(ids) ? `法答网（所选 ${ids.length} 条）` : '法答网（全部答问）');
   }
   if (kinds.includes('publicweb')) parts.push('互联网公开案例');
+  if (kinds.includes('web')) parts.push('联网搜索');
   if (kinds.includes('files')) {
     const files = context.files || {};
     const count = Number(files.files?.length || files.paths?.length || 0);
@@ -30354,6 +30371,12 @@ function _renderOneMessage(chatArea, record) {
         : (cs.paragraph_index ? ` · 第 ${cs.paragraph_index} 段` : '');
       titleLine.textContent = `${cs.title || '知识库文章'}${location}`;
       card.appendChild(titleLine);
+      if (cs.search_provider) {
+        const providerLine = document.createElement('div');
+        providerLine.className = 'ask-cited-card-excerpt';
+        providerLine.textContent = `搜索来源：${cs.search_provider}`;
+        card.appendChild(providerLine);
+      }
       if (cs.verified) {
         const verifiedLine = document.createElement('div');
         verifiedLine.className = 'ask-cited-card-verified';
@@ -30400,23 +30423,25 @@ function _renderOneMessage(chatArea, record) {
         if (cs.source_type === 'case_database' && cs.case_links?.length > 1) { card.querySelector('.ask-case-citation-links button')?.focus(); return; }
         openAskCitationSource(cs);
       };
-      card.title = cs.source_type === 'case_database' ? '查看案件或一张网资料' : cs.char_start !== null && cs.char_start !== undefined
+      card.title = cs.url ? '点击打开原网页' : cs.source_type === 'case_database' ? '查看案件或一张网资料' : cs.char_start !== null && cs.char_start !== undefined
         ? '点击精确跳转到文章对应段落'
         : '点击打开文章并定位原文';
       citedEl.appendChild(card);
     });
     contentContainer.appendChild(citedEl);
-  } else if (role === 'ai' && sources && sources.length > 0) {
-    // 兼容旧数据：无 cited_sources 时显示普通来源标签
+  }
+  const additionalSources = cited.length ? (sources || []).filter(source => source.url && !cited.some(item => item.url === source.url)) : (sources || []);
+  if (role === 'ai' && additionalSources.length > 0) {
+    // 网络结果保留未被模型引用的来源，避免把检索结果误当成模型引用。
     const sourcesEl = document.createElement('div');
     sourcesEl.className = 'ask-sources';
-    sources.forEach(s => {
+    additionalSources.forEach(s => {
       const tag = document.createElement('span');
       tag.className = 'ask-source-tag';
-      tag.title = s.title;
+      tag.title = s.search_provider ? `${s.title} · ${s.search_provider}` : s.title;
       tag.innerHTML = (s.url
         ? '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6.5 9.5 9.5 6.5M5.2 8.2 3.9 9.5a2.3 2.3 0 0 0 3.2 3.2l1.3-1.3M10.8 7.8l1.3-1.3a2.3 2.3 0 0 0-3.2-3.2L7.6 4.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-        : '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.7V5.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.8v4h4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>') + ' ' + escapeHtml(s.title);
+        : '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.7V5.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.8v4h4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>') + ' ' + escapeHtml(s.title) + (s.search_provider ? ' · ' + escapeHtml(s.search_provider) : '');
       tag.onclick = () => {
         if (s.url) {
           window.open(s.url, '_blank', 'noopener,noreferrer');

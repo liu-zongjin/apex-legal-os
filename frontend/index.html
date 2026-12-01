@@ -2169,6 +2169,12 @@
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.6" stroke="currentColor" stroke-width="1.3"/><path d="M2.4 8h11.2M8 2.4c1.7 1.7 2.4 3.6 2.4 5.6S9.7 11.9 8 13.6C6.3 11.9 5.6 10 5.6 8S6.3 4.1 8 2.4Z" stroke="currentColor" stroke-width="1.2"/></svg>
             <span>公开案例</span>
           </button>
+          <button type="button" class="ask-file-action ask-source-toggle" data-combine-source="web"
+                  onclick="toggleAskCombinedSource('web')" aria-pressed="false"
+                  title="搜索互联网网页；搜索词将发送给设置中的搜索服务">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.3"/><path d="m10.5 10.5 3.2 3.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+            <span>联网搜索</span>
+          </button>
           <button type="button" class="ask-file-action ask-source-toggle" data-combine-source="automcp"
                   onclick="toggleAskAutoMcpSource()" aria-pressed="false"
                   title="允许 AI 按问题自行挑选相关 MCP；本地只保留知识库，可与手动勾选 MCP 互斥">
@@ -2897,6 +2903,11 @@
             <span class="settings-list-copy"><strong>AI API 管理</strong></span>
             <span class="settings-list-arrow">›</span>
           </button>
+          <button class="settings-list-item" type="button" onclick="openSearchApiManagerFromSettings()">
+            <span class="settings-list-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="1.5"/><path d="m15.5 15.5 4.5 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
+            <span class="settings-list-copy"><strong>搜索引擎 API</strong></span>
+            <span class="settings-list-arrow">›</span>
+          </button>
           <button class="settings-list-item" type="button" onclick="openOcrSettingsFromSettings()">
             <span class="settings-list-icon settings-list-icon-ai"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 3H4v4M16 3h4v4M4 17v4h4M20 17v4h-4M8 8h8M12 8v8M9 16h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
             <span class="settings-list-copy"><strong>OCR 配置与测试</strong></span>
@@ -3341,7 +3352,7 @@
   <link rel="stylesheet" href="/static/workbuddy-settings.css?v=2">
   <script defer src="/static/workbuddy-settings.js?v=4"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=20261128toolbar-menu"></script>
+  <script src="/static/app-bootstrap.js?v=2026120101"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=5"></script>
   <script src="/static/sidebar-directory.js?v=2026112201"></script>
@@ -3351,7 +3362,7 @@
   <script>
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell) {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=437', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=438', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

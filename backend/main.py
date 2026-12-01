@@ -721,6 +721,7 @@ async def disable_frontend_asset_cache(request: Request, call_next):
         "/static/search-shortcut.js",
         "/static/fee-calculator.js",
         "/ai-api-manager",
+        "/search-api-manager",
         "/mcp-manager",
         "/skill-manager",
     } or request.url.path.startswith("/api/calculator-history"):
@@ -905,6 +906,78 @@ def require_remote_management_enabled(request: Optional[Request] = None):
 # ─────────────────────────────────────────────
 # AI API 管理
 # ─────────────────────────────────────────────
+
+class SearchProviderUpdate(BaseModel):
+    api_key: Optional[str] = None
+    clear_key: bool = False
+    enable: bool = False
+
+
+class SearchProviderSelection(BaseModel):
+    provider: str
+
+
+def _check_search_config_access(request: Request):
+    require_remote_management_enabled(request)
+    from .ai_custom import ensure_same_origin
+    ensure_same_origin(request)
+
+
+@app.get('/api/search-providers')
+async def list_search_providers(request: Request):
+    _check_search_config_access(request)
+    from . import search_api
+    try:
+        return search_api.public_config()
+    except ValueError as exc:
+        raise HTTPException(500, str(exc)) from None
+
+
+@app.put('/api/search-providers/selection')
+async def select_search_provider(payload: SearchProviderSelection, request: Request):
+    _check_search_config_access(request)
+    from . import search_api
+    try:
+        return search_api.select(payload.provider)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.put('/api/search-providers/{provider_id}')
+async def save_search_provider(provider_id: str, payload: SearchProviderUpdate, request: Request):
+    _check_search_config_access(request)
+    from . import search_api
+    try:
+        return search_api.save_provider(provider_id, api_key=payload.api_key,
+                                        clear_key=payload.clear_key, enable=payload.enable)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.post('/api/search-providers/{provider_id}/test')
+async def test_search_provider(provider_id: str, request: Request):
+    _check_search_config_access(request)
+    from . import search_api
+    try:
+        key = search_api.provider_key(provider_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if not key:
+        raise HTTPException(400, '请先保存 API 密钥')
+    started = datetime.datetime.now(datetime.timezone.utc)
+    try:
+        async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+            pages = await search_api.search(client, provider_id, key, '中华人民共和国民法典')
+        result = {'ok': True, 'message': f'连接成功，返回 {len(pages)} 条结果',
+                  'latency_ms': int((datetime.datetime.now(datetime.timezone.utc) - started).total_seconds() * 1000)}
+        search_api.TEST_RESULTS[provider_id] = result
+        return result
+    except search_api.SearchServiceError as exc:
+        result = {'ok': False, 'message': str(exc)}
+        search_api.TEST_RESULTS[provider_id] = result
+        raise HTTPException(502, result['message']) from None
+
+
 AI_PROVIDER_DEFINITIONS = {
     "deepseek": {
         "name": "DeepSeek",
@@ -13122,17 +13195,16 @@ async def ask_combined_sources(
     case_hub: bool = Form(False),
     case_mcp_sources: str = Form(""),
 ):
-    """AI 增强：在同一份回答里同时使用知识库文章、法答网答问与所选文件。
+    """AI 增强：将选中的本地材料、公开案例或网页组合为一份带引用的回答。
 
-    单源问答仍走原有接口；这里只在用户同时选中两个以上来源时接管，
-    因此每条来源自己的检索与引用规则保持不变。
+    原有单一本地来源继续使用相应接口；公开案例或网页也可单独使用本接口。
     """
     if not question or not question.strip():
         raise HTTPException(status_code=400, detail="问题不能为空")
     if model not in ALLOWED_MODELS:
         model = DEFAULT_AI_MODEL
     wanted = {value.strip() for value in str(sources or "").split(",") if value.strip()}
-    invalid = wanted - {"knowledge", "fada", "files", "publicweb"}
+    invalid = wanted - {"knowledge", "fada", "files", "publicweb", "web"}
     if invalid or not wanted:
         raise HTTPException(status_code=400, detail="数据源参数无效：" + "、".join(sorted(invalid) or ["空选择"]))
     case_mcps = {value for value in case_mcp_sources.split(',') if value}
@@ -19042,6 +19114,16 @@ async def ai_api_manager_page():
             "Expires": "0",
         },
     )
+
+
+@app.get('/search-api-manager')
+async def search_api_manager_page():
+    file_path = FRONTEND_DIR / 'search-api-manager.html'
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail='搜索引擎 API 管理页面不存在')
+    async with aiofiles.open(str(file_path), mode='r', encoding='utf-8') as file:
+        content = await file.read()
+    return HTMLResponse(content=content, headers={'Cache-Control': 'no-cache, no-store, must-revalidate'})
 
 
 @app.get("/mcp-manager")

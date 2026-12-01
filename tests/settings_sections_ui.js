@@ -26,6 +26,7 @@ const funcs = ['selectSettingsSection','storageIsInline','openStorageModal','ope
  await page.evaluate(()=>selectSettingsSection('ai-extensions',false));
  assert.equal(await page.locator('#settings-section-manage .settings-section-head').count(),0);
  assert(await page.getByRole('button',{name:/AI API 管理/}).isVisible());
+ assert(await page.getByRole('button',{name:/搜索引擎 API/}).isVisible());
  await page.evaluate(()=>selectSettingsSection('workspace',false));
  await page.locator('#settings-section-storage .settings-section-head').click();
  await page.getByText('储存功能内容').waitFor();
