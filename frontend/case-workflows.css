@@ -155,6 +155,21 @@ summary:focus-visible{outline:2px solid var(--apex-accent);outline-offset:3px}
 /* Case chronology: one continuous vertical reading surface with review controls. */
 .timeline-discovery{padding:var(--apex-space-5)}
 .timeline-discovery h2{margin:0 0 var(--apex-space-2);font-size:17px}
+.timeline-folder-path,.timeline-folder-candidates small,.timeline-confirm-row small{overflow-wrap:anywhere}
+.timeline-folder-actions,.timeline-confirm-actions{display:flex;align-items:center;gap:var(--apex-space-3);flex-wrap:wrap;margin-top:var(--apex-space-4)}
+.timeline-folder-candidates{list-style:none;margin:var(--apex-space-4) 0;padding:0;max-width:800px}
+.timeline-folder-candidates li{display:flex;align-items:center;justify-content:space-between;gap:var(--apex-space-3);padding:var(--apex-space-3) 0;border-bottom:1px solid var(--apex-border-subtle)}
+.timeline-folder-candidates li div{min-width:0}.timeline-folder-candidates small,.timeline-confirm-row small{display:block;color:var(--apex-text-secondary);margin-top:var(--apex-space-1)}
+.timeline-folder-manual{margin-top:var(--apex-space-4);max-width:800px}.timeline-folder-manual summary,.timeline-confirm-picker summary{cursor:pointer;color:var(--apex-text-secondary)}
+.timeline-folder-manual label{margin-top:var(--apex-space-3)}.timeline-folder-manual>div{display:flex;gap:var(--apex-space-2)}.timeline-folder-manual>div input{min-width:0}.timeline-folder-manual>div button{white-space:nowrap}
+.timeline-confirm-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--apex-space-4);flex-wrap:wrap}.timeline-confirm-head p{margin:0;color:var(--apex-text-secondary);line-height:1.6}.timeline-confirm-head #timelineConfirmCount{white-space:nowrap}
+.timeline-confirm-tools{display:flex;align-items:center;gap:var(--apex-space-2);flex-wrap:wrap;margin:var(--apex-space-4) 0 var(--apex-space-3)}.timeline-confirm-tools label{margin:0}.timeline-confirm-tools input{width:auto;min-width:180px;flex:1}
+.timeline-confirm-list{max-height:420px;overflow:auto;border:1px solid var(--apex-border-subtle);border-radius:var(--apex-radius-md);background:var(--apex-surface-muted)}
+.timeline-confirm-row{display:flex;align-items:flex-start;gap:var(--apex-space-3);padding:var(--apex-space-3);margin:0;border-bottom:1px solid var(--apex-border-subtle);cursor:pointer}.timeline-confirm-row:last-child{border-bottom:0}.timeline-confirm-row input{flex:none;accent-color:var(--apex-accent);margin-top:3px}.timeline-confirm-row span{min-width:0}.timeline-confirm-row strong{overflow-wrap:anywhere}
+.timeline-confirm-list>.note{padding:var(--apex-space-3)}#timelineConfirmMore{margin-top:var(--apex-space-2)}
+.timeline-confirm-picker{margin-top:var(--apex-space-4)}.timeline-confirm-picker iframe{display:block;width:100%;height:420px;border:1px solid var(--apex-border-subtle);border-radius:var(--apex-radius-md)}
+.timeline-confirm-actions{justify-content:space-between}.timeline-confirm-actions button{margin-left:auto}
+@media(max-width:600px){.timeline-folder-candidates li{align-items:flex-start;flex-direction:column}.timeline-confirm-tools input{flex-basis:100%}.timeline-confirm-picker iframe{height:360px}}
 .timeline-source-link{margin:var(--apex-space-2) 0 0 var(--apex-space-3)}
 .timeline-mode .workflow-guide{display:none}
 .timeline-mode .input-stage:not([open]){display:none}

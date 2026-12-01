@@ -14,7 +14,11 @@
   async function api(url, options = {}) {
     const response = await fetch(url, options);
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `操作失败（${response.status}）`);
+    if (!response.ok) {
+      const error = new Error(typeof data.detail === 'string' ? data.detail : `操作失败（${response.status}）`);
+      error.status = response.status;
+      throw error;
+    }
     return data;
   }
   const send = (url, method, body) => api(url, {method, headers:{'Content-Type':'application/json'},body:JSON.stringify(body || {})});
@@ -169,6 +173,7 @@
     closePreview();
     requestAnimationFrame(updateContextOffset);
     $('timelineDiscovery').hidden=true;
+    syncConfirmationPickerVisibility();
     if(state.job && state.job.kind!==kind) $('detailPanel').hidden=true;
     document.body.classList.toggle('material-mode',materialMode);
     document.querySelector('.history-panel').hidden=materialMode;
@@ -326,7 +331,7 @@
     const reference=state.factReference;
     const referenceId=reference&&reference.draft.trim()===$('draft').value.trim()&&JSON.stringify([...reference.sources.map(row=>row.path)].sort())===JSON.stringify([...state.sources].sort())?reference.id:'';
     const payload = {reference_task_id:referenceId,knowledge_position:$('knowledgePosition').value,knowledge_focus:$('knowledgeFocus').value,kind:state.kind==='knowledge_match'?'knowledge_match':state.kind==='timeline'?'timeline':state.kind==='fact_check'?'fact_check':'evidence_plan',paths:state.sources,draft:$('draft').value,draft_path:state.draftPath,allow_cloud_ocr:$('ocrConsent').checked,entries:state.entries,confirmed:$('bookConfirmed').checked};
-    if(state.kind==='timeline'){if(state.classifying)return toast('正在检查所选材料');payload.draft='';payload.draft_path='';payload.source_parties=Object.fromEntries(state.sources.filter(path=>state.sourceParties?.[path]).map(path=>[path,state.sourceParties[path]]));}
+    if(state.kind==='timeline'){if(state.classifying)return toast('正在检查所选材料');payload.draft='';payload.draft_path='';payload.source_parties=Object.fromEntries(state.sources.filter(path=>state.sourceParties?.[path]).map(path=>[path,state.sourceParties[path]]));if(state.timelineRegenerate&&state.job?.kind==='timeline'&&state.job.status==='completed')payload.regenerate_from_timeline_id=state.job.id;}
     if(state.kind==='timeline' && !state.timelineRegenerate && state.job?.kind==='timeline' && state.job.status==='completed') { payload.parent_timeline_id=state.job.id; payload.parent_revision=state.job.revision;payload.paths=state.sources.filter(path=>!state.job.sources.some(row=>row.path===path));payload.source_parties=Object.fromEntries(payload.paths.filter(path=>state.sourceParties?.[path]).map(path=>[path,state.sourceParties[path]])); }
     busy(true);
     try { const job = await send(base(id),'POST',payload); if(state.caseId!==id)return; state.job=job;state.reviewDirty=false;state.timelineRegenerate=false;if(job.kind==='timeline'){$('timelineDiscovery').hidden=true;$('inputStage').open=false;}renderDetail();await refresh();schedule(); }
@@ -336,6 +341,8 @@
     timelineAnimationPending=true;
     if(!state.caseId || state.kind!=='timeline') return;
     const id=state.caseId, sequence=++state.timelineSequence;
+    state.timelineConfirmation=null;
+    $('timelineDiscovery').onchange=null;
     $('timelineDiscovery').hidden=false;
     $('timelineDiscovery').innerHTML='<p class="note">正在查找本案诉讼文书与时间轴…</p>';
     $('inputStage').open=false;
@@ -344,7 +351,9 @@
       if(id!==state.caseId||sequence!==state.timelineSequence||state.kind!=='timeline')return;
       applyTimelineContext(result, result.job);
       if (result.job?.status === 'completed') state.locationsJob = result.job.id;
-      if(result.job){
+      if(result.confirmation_required){
+        showTimelineConfirmation(result, id, sequence);
+      } else if(result.job){
         state.job=result.job;
         const scan=result.scan||{}, count=Number(scan.unadded_count||0);
         const notice=scan.scan_incomplete?'文件数量较多，自动扫描未完成；请手动选择其他诉讼文书或证据。':count&&!result.created?`还有 ${count} 份诉讼文书未加入；时间轴一次最多包含 40 份材料。`:'';
@@ -360,10 +369,153 @@
       }
     } catch(error){
       if(id!==state.caseId||sequence!==state.timelineSequence)return;
-      $('timelineDiscovery').innerHTML=`<h2>暂时无法生成时间轴</h2><p>${esc(error.message)}</p><button class="button" type="button" id="retryTimelineDiscovery">重试</button>`;
-      $('retryTimelineDiscovery').onclick=activateTimeline;
+      await showTimelineDiscoveryError(error, id, sequence);
     }
   }
+
+  const currentTimeline = (id, sequence) => state.caseId === id && state.timelineSequence === sequence && state.kind === 'timeline';
+
+  function syncConfirmationPickerVisibility() {
+    const confirmation=state.timelineConfirmation, frame=$('timelineConfirmPicker');
+    if(!confirmation||!frame)return;
+    const active=currentTimeline(confirmation.id,confirmation.sequence)&&!$('timelineDiscovery').hidden
+      &&!!$('timelineConfirmPickerArea')?.open&&window.ApexLifecycle?.active!==false&&document.visibilityState==='visible';
+    frame.contentWindow?.postMessage({type:'apex:workflow-visibility',version:1,caseId:confirmation.id,active},location.origin);
+  }
+
+  async function showTimelineDiscoveryError(error, id, sequence) {
+    let binding;
+    try { binding = await api(`/api/case-manager/cases/${id}/folder-binding`); } catch (_) { /* Show the original error. */ }
+    if (!currentTimeline(id, sequence)) return;
+    const panel = $('timelineDiscovery');
+    if (!binding || (binding.bound && binding.available)) {
+      panel.innerHTML=`<h2>暂时无法生成时间轴</h2><p>${esc(error.message)}</p><button class="button" type="button" id="retryTimelineDiscovery">重试</button>`;
+      $('retryTimelineDiscovery').onclick=activateTimeline;
+      return;
+    }
+    const recovery = binding.recovery || {}, candidates = recovery.candidates || [];
+    const message = !binding.bound ? '尚未绑定案件文件夹，请选择本案材料所在的文件夹。'
+      : recovery.parent_available === false ? '原位置暂时无法访问，请检查磁盘连接，或重新选择文件夹。'
+      : candidates.length ? '原文件夹无法访问。以下文件夹可能是原来的案件文件夹，请核对后确认。'
+      : '原文件夹无法访问，请检查磁盘连接或重新选择文件夹。';
+    panel.innerHTML=`<h2>绑定案件文件夹</h2><p>${esc(message)}</p>
+      ${binding.real_path ? `<p class="note timeline-folder-path">原绑定：${esc(binding.real_path)}</p>` : ''}
+      ${candidates.length ? `<ul class="timeline-folder-candidates">${candidates.map((candidate,index)=>`<li><div><strong>${esc(candidate.name)}</strong><small>${esc(candidate.path)} · ${esc(candidate.reason)}</small></div><button class="button" type="button" data-folder-candidate="${index}">确认绑定</button></li>`).join('')}</ul>` : ''}
+      ${recovery.truncated ? '<p class="note">原目录项目较多，仅检查了前 2000 项；可手动选择。</p>' : ''}
+      <div class="timeline-folder-actions"><button class="button primary" type="button" id="chooseTimelineFolder">${binding.bound?'重新选择文件夹':'绑定案件文件夹'}</button><button class="button" type="button" id="retryTimelineDiscovery">重试</button></div>
+      <details class="timeline-folder-manual"><summary>手动输入文件夹路径</summary><label for="timelineFolderPath">案件文件夹路径</label><div><input id="timelineFolderPath" type="text" autocomplete="off"><button class="button" type="button" id="bindTimelineFolderPath">绑定路径</button></div></details>
+      <p class="warning" id="timelineFolderError" role="alert" hidden></p>`;
+    const folderError = message => { $('timelineFolderError').textContent=message; $('timelineFolderError').hidden=false; };
+    const runBinding = async action => {
+      if (!currentTimeline(id, sequence)) return;
+      panel.querySelectorAll('button,input').forEach(element=>element.disabled=true);
+      try {
+        const result=await action();
+        if (!currentTimeline(id, sequence) || result === false) return;
+        $('filePicker').src=$('filePicker').src;
+        await activateTimeline();
+      } catch (failure) {
+        if (currentTimeline(id, sequence)) {
+          folderError(failure.message || '绑定失败，请重试');
+          if (failure.status===501) {
+            panel.querySelector('.timeline-folder-manual').open=true;
+            requestAnimationFrame(()=>$('timelineFolderPath')?.focus());
+          }
+        }
+      } finally {
+        if (currentTimeline(id, sequence)) panel.querySelectorAll('button,input').forEach(element=>element.disabled=false);
+      }
+    };
+    $('chooseTimelineFolder').onclick=()=>runBinding(async()=>{
+      const selected=await send(`/api/case-manager/cases/${id}/folder-binding/select`,'POST',{});
+      if (selected.cancelled || !currentTimeline(id, sequence)) return false;
+      return send(`/api/case-manager/cases/${id}/folder-binding`,'PUT',{folder_path:selected.folder_path});
+    });
+    $('bindTimelineFolderPath').onclick=()=>runBinding(()=>send(`/api/case-manager/cases/${id}/folder-binding`,'PUT',{folder_path:$('timelineFolderPath').value.trim()}));
+    panel.querySelectorAll('[data-folder-candidate]').forEach(button=>button.onclick=()=>runBinding(()=>{
+      const candidate=candidates[Number(button.dataset.folderCandidate)];
+      return send(`/api/case-manager/cases/${id}/folder-binding/recover`,'POST',{old_path:binding.real_path,path:candidate.path,device_id:candidate.device_id,inode:candidate.inode});
+    }));
+    $('retryTimelineDiscovery').onclick=activateTimeline;
+  }
+
+  function showTimelineConfirmation(result, id, sequence) {
+    const scan=result.scan || {}, candidates=scan.candidates || [];
+    const items=[...candidates.map(item=>({...item,automatic:true})),...(scan.evidence || []).map(item=>({...item,automatic:false}))];
+    const confirmation=state.timelineConfirmation={id,sequence,token:result.confirmation_token,items,selected:new Set(candidates.map(item=>item.path)),limit:100,search:''};
+    const panel=$('timelineDiscovery');
+    panel.innerHTML=`<div class="timeline-confirm-head"><div><h2>确认生成时间轴的材料</h2><p>已自动勾选识别出的诉讼文书。可调整勾选范围，确认后才开始生成。</p></div><span id="timelineConfirmCount" class="note" role="status" aria-live="polite"></span></div>
+      ${scan.scan_incomplete?'<p class="note">文件数量较多，自动扫描未完成；请浏览文件夹补选所需材料。</p>':''}
+      <div class="timeline-confirm-tools"><label for="timelineConfirmSearch">搜索材料</label><input type="search" id="timelineConfirmSearch" placeholder="搜索文件名或路径"><button class="button small" id="timelineConfirmClear" type="button">清空选择</button><button class="button small" id="timelineConfirmReset" type="button">恢复自动选择</button></div>
+      <div id="timelineConfirmList" class="timeline-confirm-list" aria-label="时间轴材料"></div><button class="button small" id="timelineConfirmMore" type="button" hidden>显示更多</button>
+      <details class="timeline-confirm-picker" id="timelineConfirmPickerArea"><summary>浏览其他案件材料</summary><p class="note">在案件文件夹中选择文件或文件夹，再添加到本次范围。</p><iframe id="timelineConfirmPicker" title="浏览其他案件材料"></iframe></details>
+      <p class="note">所选材料内容将发送至当前配置的 AI 模型。一次最多选择 40 份。</p>
+      <div class="timeline-confirm-actions"><span id="timelineConfirmError" class="warning" role="alert" hidden></span><button class="button primary" id="timelineConfirmStart" type="button">确认并生成时间轴</button></div>`;
+    function updateCount() {
+      const count=confirmation.selected.size;
+      $('timelineConfirmCount').textContent=`已选择 ${count} 份材料`;
+      $('timelineConfirmStart').disabled=count<1||count>40||!!confirmation.busy;
+      $('timelineConfirmError').hidden=count<=40;
+      if(count>40)$('timelineConfirmError').textContent='一次最多选择 40 份材料，请缩小范围。';
+    }
+    function renderList() {
+      const filtered=confirmation.items.filter(item=>item.path.toLowerCase().includes(confirmation.search));
+      $('timelineConfirmList').innerHTML=filtered.slice(0,confirmation.limit).map(item=>`<label class="timeline-confirm-row"><input type="checkbox" data-confirm-path="${esc(item.path)}" ${confirmation.selected.has(item.path)?'checked':''}><span><strong>${esc(item.path.split('/').pop())}</strong><small>${esc(item.path.includes('/')?item.path:'案件文件夹')}${item.automatic?' · 自动识别':''}</small></span></label>`).join('') || '<p class="note">没有匹配的材料。</p>';
+      $('timelineConfirmMore').hidden=filtered.length<=confirmation.limit;
+      updateCount();
+    }
+    confirmation.renderList=renderList;
+    panel.onchange=event=>{
+      const input=event.target.closest('[data-confirm-path]'); if(!input)return;
+      if(input.checked)confirmation.selected.add(input.dataset.confirmPath);else confirmation.selected.delete(input.dataset.confirmPath);
+      updateCount();
+    };
+    $('timelineConfirmSearch').oninput=event=>{confirmation.search=event.target.value.trim().toLowerCase();confirmation.limit=100;renderList();};
+    $('timelineConfirmMore').onclick=()=>{confirmation.limit+=100;renderList();};
+    $('timelineConfirmClear').onclick=()=>{confirmation.selected.clear();renderList();};
+    $('timelineConfirmReset').onclick=()=>{confirmation.selected=new Set(candidates.map(item=>item.path));renderList();};
+    $('timelineConfirmPickerArea').addEventListener('toggle',event=>{
+      const frame=$('timelineConfirmPicker');
+      if(event.target.open&&!frame.getAttribute('src'))frame.src=`/case-files?case_id=${id}&workflow_picker=1&title=${encodeURIComponent(state.caseTitle)}`;
+      syncConfirmationPickerVisibility();
+    });
+    $('timelineConfirmStart').onclick=async()=>{
+      if(!currentTimeline(id,sequence)||confirmation.busy||confirmation.selected.size<1||confirmation.selected.size>40)return;
+      confirmation.busy=true;updateCount();
+      try{
+        const response=await send(`/api/case-workflows/cases/${id}/timeline-auto`,'POST',{confirm_selection:true,confirmation_token:confirmation.token,paths:[...confirmation.selected]});
+        if(!currentTimeline(id,sequence))return;
+        state.timelineConfirmation=null;applyTimelineContext(response,response.job);
+        state.job=response.job;$('timelineDiscovery').hidden=true;$('inputStage').open=false;
+        renderDetail();await refresh();schedule();
+      }catch(error){
+        if(!currentTimeline(id,sequence))return;
+        if(error.status===409){toast(error.message);await activateTimeline();return;}
+        $('timelineConfirmError').textContent=error.message;$('timelineConfirmError').hidden=false;
+      }finally{if(currentTimeline(id,sequence)){confirmation.busy=false;$('timelineConfirmStart').disabled=confirmation.selected.size<1||confirmation.selected.size>40;}}
+    };
+    renderList();
+  }
+
+  addEventListener('message',async event=>{
+    const confirmation=state.timelineConfirmation, frame=$('timelineConfirmPicker');
+    if(!confirmation||!frame||event.origin!==location.origin||event.source!==frame.contentWindow||event.data?.version!==1||Number(event.data.caseId)!==confirmation.id||!currentTimeline(confirmation.id,confirmation.sequence))return;
+    if(event.data.type==='apex:workflow-picker-ready'){
+      frame.contentWindow.postMessage({type:'apex:workflow-status',version:1,caseId:confirmation.id,statuses:{},categories:[{code:'source',name:'添加材料'}],allowFolders:true},location.origin);
+      syncConfirmationPickerVisibility();
+      return;
+    }
+    if(event.data.type!=='apex:workflow-assign'||!Array.isArray(event.data.paths)||confirmation.busy)return;
+    confirmation.busy=true;$('timelineConfirmStart').disabled=true;
+    try{
+      const data=await send(`/api/case-workflows/cases/${confirmation.id}/timeline-classify`,'POST',{paths:event.data.paths});
+      if(state.timelineConfirmation!==confirmation||!currentTimeline(confirmation.id,confirmation.sequence))return;
+      const known=new Set(confirmation.items.map(item=>item.path));
+      for(const item of data.items){if(!known.has(item.path)){confirmation.items.push(item);known.add(item.path);}confirmation.selected.add(item.path);}
+      frame.contentWindow.postMessage({type:'apex:workflow-clear-selection',version:1,caseId:confirmation.id},location.origin);
+    }catch(error){if(state.timelineConfirmation===confirmation)toast(error.message);}
+    finally{if(state.timelineConfirmation===confirmation&&currentTimeline(confirmation.id,confirmation.sequence)){confirmation.busy=false;confirmation.renderList();}}
+  });
   function applyTimelineContext(result, job) {
     const sides = result.party_sides || {};
     const subjects = result.party_subjects || {};
@@ -515,6 +667,7 @@
   function schedule(){clearTimeout(state.timer);if(state.kind!=='material_analysis'&&window.ApexLifecycle?.active!==false&&document.visibilityState==='visible'&&state.tasks.some(row=>['running','queued'].includes(row.status)))state.timer=setTimeout(refresh,1500);}
   window.ApexLifecycle?.onChange(active=>{
     $('filePicker').contentWindow?.postMessage({type:'apex:workflow-visibility',version:1,caseId:state.caseId,active},location.origin);
+    syncConfirmationPickerVisibility();
     if (active) {
       syncTimelineGlow();
       const timeline = state.kind === 'timeline' && $('detail').querySelector('.timeline-workbench');

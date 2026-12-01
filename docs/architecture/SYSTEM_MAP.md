@@ -50,6 +50,8 @@ identity/binding checks. Replaced paths, unavailable parents, symlinks and
 truncated scans do not auto-bind. A persistent single-use notice survives
 background verification until the case panel displays it. Ordinary and series
 child panels share the behavior, and relative file indexes remain intact.
+The case hub also uses the same binding and verified recovery endpoints when
+its current folder is unavailable, including a local picker and path fallback.
 
 ## Windows source browser launcher (2026-11-27)
 
@@ -105,6 +107,14 @@ edits continue to use the normal revision and review-note checks. The
 chronology uses a continuous page axis, compact filter/export disclosures and
 a review drawer. Unknown sources are explicitly labelled, never inferred as
 the client's own side.
+For an initial timeline, discovery pauses before creating any job when more
+than three automatically selected pleadings include a PDF. The hub presents
+the preselected pleadings and other materials for editing, with access to the
+case file picker. A confirmation token binds the selection to the folder and
+discovered document versions; selected paths are revalidated on creation.
+Unselected automatic candidates remain excluded across incremental successors,
+while users may explicitly add them later. Existing timelines retain their
+incremental behavior and historical inputs are unchanged.
 The timeline adds a scroll-aware, keyboard-accessible date index, centered
 within the visible workspace from the first screen. Source headings remain
 visible below the navigation during timeline scrolling. The case name in the navigation header opens the

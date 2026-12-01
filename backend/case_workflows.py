@@ -104,6 +104,20 @@ def digest(path):
     return h.hexdigest()
 
 
+def timeline_confirmation_token(root, scan):
+    """Bind a confirmation to this folder and the discovered pleading versions."""
+    try:
+        stat = root.stat()
+        versions = []
+        for item in scan['candidates']:
+            info = (root / item['path']).stat()
+            versions.append((item['path'], info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns))
+    except OSError as error:
+        raise HTTPException(409, '案件材料已变化，请重新检查后确认') from error
+    payload = [str(root), stat.st_dev, stat.st_ino, versions, bool(scan['scan_incomplete'])]
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
 def plain(value, limit=1000):
     if not isinstance(value, str) or '\x00' in value or len(value) > limit:
         raise HTTPException(422, '文字内容无效或超过长度限制')
@@ -359,7 +373,8 @@ class CaseWorkflowService:
                 return root, job
             return self.create(case_id, body, owner_task=task_id, job_id=job_id, expected_sources=expected_sources)
 
-    def create(self, case_id, body, *, owner_task=None, job_id=None, expected_sources=None, source_details=None):
+    def create(self, case_id, body, *, owner_task=None, job_id=None, expected_sources=None, source_details=None,
+               expected_root=None, auto_discovery=None):
         kind = body.get('kind')
         if not isinstance(kind,str) or kind not in {'fact_check', 'evidence_book', 'evidence_plan', 'timeline', 'knowledge_match', 'material_analysis'}:
             raise HTTPException(422, '请选择文书核对、证据册或案件时间轴')
@@ -371,8 +386,17 @@ class CaseWorkflowService:
             try:export_options=options(body.get('export_options'))
             except ValueError as error:raise HTTPException(422,str(error))
         root = self.root(case_id, writable=True)
+        if expected_root is not None and root != expected_root:
+            raise HTTPException(409, '案件文件夹绑定已变化，请重新检查材料')
         paths = body.get('paths')
         parent_timeline = None
+        regenerated_timeline = None
+        if kind == 'timeline' and body.get('regenerate_from_timeline_id'):
+            if body.get('parent_timeline_id'):
+                raise HTTPException(422, '重新生成与追加材料不能同时使用')
+            _, regenerated_timeline = self.load(case_id, body['regenerate_from_timeline_id'])
+            if regenerated_timeline.get('kind') != 'timeline' or regenerated_timeline.get('status') != 'completed':
+                raise HTTPException(409, '原时间轴不可用，请重新载入后生成')
         if kind == 'timeline' and body.get('parent_timeline_id'):
             _, parent_timeline = self.load(case_id, body['parent_timeline_id'])
             if parent_timeline.get('kind') != 'timeline' or parent_timeline.get('status') != 'completed' or body.get('parent_revision') != parent_timeline.get('revision'):
@@ -478,6 +502,14 @@ class CaseWorkflowService:
             job['timeline_purged_ids'] = list(parent_timeline.get('timeline_purged_ids', []))
             job['timeline_conflicts'] = json.loads(json.dumps(parent_timeline.get('timeline_conflicts', []), ensure_ascii=False))
             job['timeline_rejections'] = int(parent_timeline.get('timeline_rejections', 0))
+            if parent_timeline.get('auto_discovery', {}).get('excluded_paths'):
+                job['auto_discovery'] = {'excluded_paths': list(parent_timeline['auto_discovery']['excluded_paths'])}
+        if regenerated_timeline:
+            excluded = set(regenerated_timeline.get('auto_discovery', {}).get('excluded_paths', []))
+            excluded.update(item['path'] for item in regenerated_timeline['sources'] if item['path'] not in paths)
+            job['auto_discovery'] = {'excluded_paths': sorted(excluded)}
+        if auto_discovery is not None:
+            job['auto_discovery'] = auto_discovery
         if owner_task:
             job.update(owner_task=owner_task, owned_request=body, analysis_goal=plain(body.get('goal', ''), 2000))
             if text_material:
@@ -519,6 +551,8 @@ class CaseWorkflowService:
                     raise HTTPException(409, '原时间轴材料底稿不可用，请重新整理')
                 shutil.copyfile(inherited, folder / 'inherited-sources.json')
                 job['inherited_sha256'] = digest(folder / 'inherited-sources.json')
+            if expected_root is not None and self.root(case_id) != root:
+                raise HTTPException(409, '案件文件夹绑定已变化，请重新检查材料')
             with self.lock:
                 self.pending[job['id']]=time.monotonic()+10
                 if owner_task:
@@ -1316,6 +1350,13 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
     async def auto_timeline(case_id: int, request: Request):
         require_action(request)
         from .case_timeline_discovery import discover
+        raw_body = await request.body()
+        try:
+            request_body = json.loads(raw_body) if raw_body else {}
+        except (ValueError, UnicodeDecodeError):
+            raise HTTPException(422, '时间轴参数无效')
+        if not isinstance(request_body, dict):
+            raise HTTPException(422, '时间轴参数无效')
         def inspect_and_create():
             with service.creation_lock:
                 root = service.root(case_id, writable=True)
@@ -1330,26 +1371,50 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 leaves = [row for row in timelines if row['id'] not in parent_ids]
                 existing = max(leaves, key=creation_time, default=None)
                 if existing and existing['status'] != 'completed':
-                    return root, existing, None, False
+                    return root, existing, None, False, ''
+                if existing and request_body.get('confirm_selection') is True:
+                    # A competing confirmation already created this case's timeline.
+                    return root, existing, None, False, ''
                 scan = discover(root, service.parties(case_id))
                 prior_paths = {item['path'] for item in existing.get('sources', [])} if existing else set()
-                additions = [item for item in scan['candidates'] if item['path'] not in prior_paths]
+                excluded_paths = set(existing.get('auto_discovery', {}).get('excluded_paths', [])) if existing else set()
+                additions = [item for item in scan['candidates'] if item['path'] not in prior_paths and item['path'] not in excluded_paths]
                 scan['unadded_count'] = len(additions)
-                if scan['scan_incomplete'] or len(prior_paths) + len(additions) > MAX_FILES or not additions:
-                    return root, existing, scan, False
-                body = {'kind':'timeline', 'paths':[item['path'] for item in additions]}
+                needs_confirmation = (not existing and len(additions) > 3
+                                      and any(item['path'].lower().endswith('.pdf') for item in additions))
+                if needs_confirmation:
+                    token = timeline_confirmation_token(root, scan)
+                    if request_body.get('confirm_selection') is not True:
+                        return root, None, scan, False, token
+                    if request_body.get('confirmation_token') != token:
+                        raise HTTPException(409, '案件文件夹或自动识别的材料已变化，请重新检查后确认')
+                    selected = request_body.get('paths')
+                    if (not isinstance(selected, list) or not 1 <= len(selected) <= MAX_FILES
+                            or not all(isinstance(path, str) for path in selected) or len(set(selected)) != len(selected)):
+                        raise HTTPException(422, '请选择1至40份不重复的材料')
+                    excluded_paths = {item['path'] for item in additions} - set(selected)
+                else:
+                    if request_body.get('confirm_selection') is True:
+                        raise HTTPException(409, '自动识别的材料已变化，请重新检查后确认')
+                    if scan['scan_incomplete'] or len(prior_paths) + len(additions) > MAX_FILES or not additions:
+                        return root, existing, scan, False, ''
+                    selected = [item['path'] for item in additions]
+                body = {'kind':'timeline', 'paths':selected}
                 if existing:
                     body.update(parent_timeline_id=existing['id'], parent_revision=existing['revision'])
+                discovery = {'skipped_large':scan['skipped_large'], 'candidate_count':len(scan['candidates']),
+                             'excluded_paths':sorted(excluded_paths)}
+                if existing:
                     # A review may have been saved during discovery. Validate its
                     # revision and capture the prior events under the same lock.
                     with service.lock:
-                        root, job = service.create(case_id, body, source_details=scan['candidates'])
+                        root, job = service.create(case_id, body, source_details=scan['candidates'],
+                                                   expected_root=root, auto_discovery=discovery)
                 else:
-                    root, job = service.create(case_id, body, source_details=scan['candidates'])
-                job['auto_discovery'] = {'skipped_large':scan['skipped_large'], 'candidate_count':len(scan['candidates'])}
-                service.save(root, job)
-                return root, job, scan, True
-        root, job, scan, created = await _run_in_thread(inspect_and_create)
+                    root, job = service.create(case_id, body, source_details=scan['candidates'],
+                                               expected_root=root, auto_discovery=discovery)
+                return root, job, scan, True, ''
+        root, job, scan, created, confirmation_token = await _run_in_thread(inspect_and_create)
         if created:
             service.launch(root, job)
         # A procedural role is not inherently the client's side. Only assign a
@@ -1380,7 +1445,8 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                         locations[event_id] = location
             return locations
         locations = await _run_in_thread(word_locations) if job and job.get('status') == 'completed' else {}
-        return {'job':public_job(job), 'scan':scan, 'created':created, 'party_sides':sides,
+        return {'job':public_job(job), 'scan':scan, 'created':created,
+                'confirmation_required':bool(confirmation_token), 'confirmation_token':confirmation_token, 'party_sides':sides,
                 'party_subjects':timeline_party_subjects(parties), 'word_locations':locations}
 
     @app.get('/api/case-workflows/cases/{case_id}/tasks/{job_id}')

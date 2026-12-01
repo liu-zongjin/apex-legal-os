@@ -78,6 +78,123 @@ class AutoTimelineTests(unittest.TestCase):
         self.assertTrue(all(response.status_code==200 for response in responses))
         self.assertEqual(len({response.json()['job']['id'] for response in responses}),1)
         self.assertEqual(sum(bool(response.json()['created']) for response in responses),1)
+
+    def test_initial_pdf_selection_waits_for_confirmation_and_preserves_exclusions(self):
+        names=['原告起诉状.pdf','被告答辩状.docx','二审上诉状.docx','二审答辩状.docx']
+        for name in names:
+            (self.root/name).write_text('匿名材料')
+        (self.root/'合同.txt').write_text('补充证据')
+        endpoint='/api/case-workflows/cases/1/timeline-auto'
+        first=self.client.post(endpoint,json={}).json()
+        self.assertTrue(first['confirmation_required'])
+        self.assertFalse(first['created']);self.assertIsNone(first['job'])
+        self.assertEqual({row['path'] for row in first['scan']['candidates']},set(names))
+        self.assertIn('合同.txt',{row['path'] for row in first['scan']['evidence']})
+        self.assertFalse((self.root/'Stella办案成果').exists())
+        again=self.client.post(endpoint,json={}).json()
+        self.assertTrue(again['confirmation_required']);self.assertIsNone(again['job'])
+        selected=[name for name in names if name!='二审答辩状.docx']+['合同.txt']
+        response=self.client.post(endpoint,json={'confirm_selection':True,'confirmation_token':first['confirmation_token'],'paths':selected})
+        self.assertEqual(response.status_code,200,response.text)
+        first_job=self.done(response.json()['job'])
+        self.assertEqual(first_job['status'],'completed',first_job)
+        self.assertEqual({row['path'] for row in first_job['sources']},set(selected))
+        self.assertEqual(first_job['auto_discovery']['excluded_paths'],['二审答辩状.docx'])
+        self.assertFalse(self.client.post(endpoint,json={}).json()['created'])
+        (self.root/'新增答辩状.docx').write_text('新文书')
+        child=self.done(self.client.post(endpoint,json={}).json()['job'])
+        self.assertEqual(child['status'],'completed',child)
+        self.assertEqual(child['auto_discovery']['excluded_paths'],['二审答辩状.docx'])
+        self.assertNotIn('二审答辩状.docx',{row['path'] for row in child['sources']})
+        self.assertFalse(self.client.post(endpoint,json={}).json()['created'])
+        manual=self.client.post('/api/case-workflows/cases/1/tasks',json={
+            'kind':'timeline','paths':['二审答辩状.docx'],
+            'parent_timeline_id':child['id'],'parent_revision':child['revision']})
+        self.assertEqual(manual.status_code,200,manual.text)
+        manual_job=self.done(manual.json())
+        self.assertIn('二审答辩状.docx',{row['path'] for row in manual_job['sources']})
+        self.assertFalse(self.client.post(endpoint,json={}).json()['created'])
+        regenerated=self.client.post('/api/case-workflows/cases/1/tasks',json={
+            'kind':'timeline','paths':['原告起诉状.pdf','合同.txt'],
+            'regenerate_from_timeline_id':manual_job['id']})
+        self.assertEqual(regenerated.status_code,200,regenerated.text)
+        new_job=self.done(regenerated.json())
+        self.assertEqual({row['path'] for row in new_job['sources']},{'原告起诉状.pdf','合同.txt'})
+        self.assertFalse(self.client.post(endpoint,json={}).json()['created'])
+
+    def test_three_pleadings_including_pdf_start_automatically(self):
+        endpoint='/api/case-workflows/cases/1/timeline-auto'
+        for name in ['起诉状.pdf','答辩状.docx','上诉状.docx']:
+            (self.root/name).write_text('匿名材料')
+        result=self.client.post(endpoint,json={}).json()
+        self.assertTrue(result['created']);self.assertFalse(result['confirmation_required'])
+        self.done(result['job'])
+
+    def test_more_than_three_non_pdf_pleadings_still_start_automatically(self):
+        for name in ['起诉状.docx','答辩状.docx','上诉状.docx','反诉状.docx']:
+            (self.root/name).write_text('匿名材料')
+        result=self.client.post('/api/case-workflows/cases/1/timeline-auto').json()
+        self.assertTrue(result['created']);self.assertFalse(result['confirmation_required'])
+        self.done(result['job'])
+
+    def test_over_forty_candidates_can_be_narrowed_before_starting(self):
+        for index in range(41):
+            (self.root/f'{index:02d}起诉状.{"pdf" if index == 0 else "docx"}').write_text('匿名材料')
+        endpoint='/api/case-workflows/cases/1/timeline-auto'
+        pending=self.client.post(endpoint,json={}).json()
+        self.assertTrue(pending['confirmation_required'])
+        self.assertEqual(len(pending['scan']['candidates']),41)
+        all_paths=[item['path'] for item in pending['scan']['candidates']]
+        payload={'confirm_selection':True,'confirmation_token':pending['confirmation_token'],'paths':all_paths}
+        self.assertEqual(self.client.post(endpoint,json=payload).status_code,422)
+        payload['paths']=all_paths[:2]
+        response=self.client.post(endpoint,json=payload)
+        self.assertEqual(response.status_code,200,response.text)
+        job=self.done(response.json()['job'])
+        self.assertEqual({row['path'] for row in job['sources']},set(payload['paths']))
+        self.assertFalse(self.client.post(endpoint,json={}).json()['created'])
+
+    def test_confirmation_rejects_changed_inputs_and_invalid_selections(self):
+        for name in ['起诉状.pdf','答辩状.docx','上诉状.docx','反诉状.docx']:
+            (self.root/name).write_text('匿名材料')
+        endpoint='/api/case-workflows/cases/1/timeline-auto'
+        pending=self.client.post(endpoint,json={}).json()
+        payload={'confirm_selection':True,'confirmation_token':pending['confirmation_token'],'paths':['起诉状.pdf']}
+        for paths in ([],['起诉状.pdf','起诉状.pdf'],['../outside.pdf'],['Stella办案成果/old.pdf']):
+            response=self.client.post(endpoint,json={**payload,'paths':paths})
+            self.assertIn(response.status_code,(400,404,409,422),response.text)
+        (self.root/'答辩状.docx').write_text('已变化的文书')
+        response=self.client.post(endpoint,json=payload)
+        self.assertEqual(response.status_code,409,response.text)
+        self.assertEqual(self.service.list(1)['items'],[])
+
+    def test_confirmation_rejects_rebinding_even_with_identical_names(self):
+        names=['起诉状.pdf','答辩状.docx','上诉状.docx','反诉状.docx']
+        for name in names:(self.root/name).write_text('匿名材料')
+        endpoint='/api/case-workflows/cases/1/timeline-auto'
+        pending=self.client.post(endpoint,json={}).json()
+        replacement=Path(self.tmp.name)/'replacement';replacement.mkdir()
+        for name in names:(replacement/name).write_text('匿名材料')
+        with self.service.get_db() as conn:
+            conn.execute('UPDATE case_manager_folder_bindings SET real_path=?,inode=?,device_id=? WHERE case_id=1',
+                         (str(replacement),replacement.stat().st_ino,replacement.stat().st_dev));conn.commit()
+        response=self.client.post(endpoint,json={'confirm_selection':True,'confirmation_token':pending['confirmation_token'],'paths':names})
+        self.assertEqual(response.status_code,409,response.text)
+        self.assertFalse((replacement/'Stella办案成果').exists())
+
+    def test_simultaneous_confirmations_create_one_task(self):
+        from concurrent.futures import ThreadPoolExecutor
+        names=['起诉状.pdf','答辩状.docx','上诉状.docx','反诉状.docx']
+        for name in names:(self.root/name).write_text('匿名材料')
+        endpoint='/api/case-workflows/cases/1/timeline-auto'
+        pending=self.client.post(endpoint,json={}).json()
+        body={'confirm_selection':True,'confirmation_token':pending['confirmation_token'],'paths':names[:3]}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses=list(pool.map(lambda _:self.client.post(endpoint,json=body),range(2)))
+        self.assertTrue(all(response.status_code==200 for response in responses),[r.text for r in responses])
+        self.assertEqual(len({response.json()['job']['id'] for response in responses}),1)
+        self.assertEqual(sum(bool(response.json()['created']) for response in responses),1)
+        self.done(responses[0].json()['job'])
     def test_existing_timeline_automatically_appends_new_pleading(self):
         (self.root/'原告起诉状.docx').write_text('original')
         first=self.done(self.client.post('/api/case-workflows/cases/1/timeline-auto',json={}).json()['job'])
