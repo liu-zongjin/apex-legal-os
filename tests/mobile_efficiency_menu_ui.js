@@ -42,7 +42,7 @@ module.exports = async function checkEfficiencyMenu(page, engine) {
         assert(!overflow,'tool cards overflow horizontally');
         await page.locator('#tools-popup-categories button').first().click();
         // Editing uses the same persisted settings controls; it stays inside the full-screen header.
-        await page.locator('#tools-popup-edit-actions button').click();
+        await page.locator('#tools-popup').getByRole('button', {name:'编辑效率中心入口', exact:true}).click();
         const cancel=page.locator('#tools-popup-edit-actions button').filter({hasText:'取消'});
         assert(await cancel.isVisible());
         const editOverflow=await page.locator('#tools-popup-list').evaluate(n=>n.scrollWidth>n.clientWidth+2);
