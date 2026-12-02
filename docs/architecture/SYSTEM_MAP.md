@@ -715,6 +715,9 @@ fallback policy to the case-file routes explicitly. The single-source drive and
 mail responses live in `ask_single_source.py`; their source scope, progress and
 response contracts remain unchanged. Public-case answering and file questions
 do not import the application entry point for these shared capabilities.
+`ask_citations.py` parses local article references and verifies quoted passages
+against articles in the active search scope. The application supplies its
+existing paragraph retriever and database connection factory.
 `ask_export_rendering.py` builds Markdown and Word exports from prepared turns
 and renders the selected Word layout. `main.py` resolves saved layouts and
 registers the download route.

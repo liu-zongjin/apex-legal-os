@@ -23,6 +23,46 @@ def test_explicit_quote_must_exist_in_original():
     assert not fabricated
 
 
+def test_citations_keep_verified_order_and_recover_paragraph_locations():
+    payment = '应先交付设备，再由受领方签署书面确认。交接凭单必须随合同留档。'
+    notice = '会议记录注明交付通知已于周三发出。另有快递签收凭证。'
+    candidates = [
+        {'article_id': 7, 'paragraph_index': 1, 'text': '管辖法院依送达地址确定。'},
+        {'article_id': 7, 'paragraph_index': 2, 'text': payment,
+         'char_start': 12, 'char_end': 12 + len(payment), 'heading': '交接约定'},
+        {'article_id': 9, 'paragraph_index': 1, 'text': '第三方资料不属于本次范围。'},
+    ]
+    conn = sqlite3.connect(':memory:')
+    conn.row_factory = sqlite3.Row
+    conn.execute('''CREATE TABLE article_paragraphs (
+        article_id INTEGER, paragraph_index INTEGER, text TEXT, char_start INTEGER, char_end INTEGER, heading TEXT
+    )''')
+    conn.execute('INSERT INTO article_paragraphs VALUES (?,?,?,?,?,?)',
+                 (8, 3, notice, 4, 4 + len(notice), '交付通知'))
+    answer = (
+        '以书面材料为准。'
+        '[REF:999:交付记录]会议记录注明交付通知已于周三发出。[/REF]'
+        '[REF:7:1]应先交付设备，再由受领方签署书面确认。[/REF]'
+        '[REF:7:2]应先交付设备，再由受领方签署书面确认。[/REF]'
+        '[REF:7:88]数据库里不存在的引文。[/REF]'
+        '[REF:9:1]第三方资料不属于本次范围。[/REF]'
+        '[REF:只剩标记]'
+    )
+    titles = {7: '匿名合同', 8: '交付记录（匿名）', 9: '范围外资料'}
+    with patch.object(main, 'get_db', return_value=conn), \
+         patch.object(main, 'search_paragraphs_for_qa', return_value=candidates) as search:
+        clean, cited = main._finalize_qa_citations(answer, '应以哪些书面材料为准？', titles, [8, 7])
+
+    search.assert_called_once_with('应以哪些书面材料为准？', conn, top_k=16, article_ids=[7, 8])
+    assert clean == '以书面材料为准。'
+    assert cited == [
+        {'id': 7, 'article_id': 7, 'title': '匿名合同', 'paragraph_index': 2, 'heading': '交接约定',
+         'quote': payment, 'excerpt': payment, 'char_start': 12, 'char_end': 12 + len(payment), 'verified': True},
+        {'id': 8, 'article_id': 8, 'title': '交付记录（匿名）', 'paragraph_index': 3, 'heading': '交付通知',
+         'quote': notice, 'excerpt': notice, 'char_start': 4, 'char_end': 4 + len(notice), 'verified': True},
+    ]
+
+
 def test_source_coverage_distinguishes_failure_empty_and_returned():
     coverage = main._ask_source_coverage({'a', 'b', 'c'}, {'a': '资料', 'b': '', 'c': ''}, {'c': '超时'})
     assert coverage == [

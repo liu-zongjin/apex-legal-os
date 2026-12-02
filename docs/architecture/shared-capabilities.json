@@ -2182,6 +2182,7 @@
       "id": "multi-source-ask",
       "kind": "service",
       "source": [
+        "backend/ask_citations.py",
         "backend/ask_combined.py",
         "backend/ask_context.py",
         "backend/ask_export_rendering.py",
@@ -2204,6 +2205,7 @@
         "frontend/style.css"
       ],
       "tests": [
+        "tests/test_ai_intent_evidence.py",
         "tests/test_ask_combined.py",
         "tests/test_case_files.py",
         "tests/test_ai_reliability.py",
