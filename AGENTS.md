@@ -2,6 +2,21 @@
 
 These rules apply to every coding assistant and developer changing this repository.
 
+## Browser test launches on macOS
+
+- Never launch the installed Google Chrome from the Codex command sandbox.
+  Before running a broad suite or standalone browser script, inspect the browser
+  launch paths it can reach, including subprocesses and fallback branches.
+- Use Playwright's bundled Chromium with an isolated profile for browser tests.
+  Keep `STELLA_RUN_BROWSER_TESTS` unset during macOS suite discovery. For a scoped
+  browser check, set `STELLA_RUN_BROWSER_TESTS=1` on that command only and use a
+  permitted execution path that can launch the bundled browser.
+- If bundled Chromium fails to launch, report the blocked check. A test that
+  specifically requires installed Chrome can run only through a permitted
+  unsandboxed execution path and with an isolated profile.
+- If a Chrome crash dialog appears, stop the triggering test command and inspect
+  its launch path before retrying. See [the macOS browser test workflow](CONTRIBUTING.md#browser-tests-on-macos).
+
 ## Source-only distribution
 
 User-confirmed policy (2026-11-21; source-update workflow updated 2026-11-29):
@@ -17,6 +32,14 @@ Users may independently choose their browser's install-as-app option. Validate
 Windows source changes through browser-mode CI and macOS changes through source
 desktop CI. Historical binary release procedures below describe legacy artifacts
 and do not authorize new installers, binary updates, or update feeds.
+
+After each successful promotion of the public `stella-stable` branch, verify
+its full commit SHA on GitHub. In `liu-zongjin/stella-downloads` at
+`docs/download.html`, refresh the fallback SHA and verification date in both
+the Mac and Windows AI installation prompts, then verify the published page.
+This keeps the verified fallback current for users in mainland China whose
+networks cannot reach GitHub directly. Revise the installation steps only when
+the deployment procedure changes.
 
 ## Fixed local development and historical public release policy
 

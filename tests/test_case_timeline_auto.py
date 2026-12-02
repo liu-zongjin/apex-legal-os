@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from docx import Document
 
-from backend.case_automation import bind_case_folder, ensure_case_automation_schema
+from backend.case_automation import bind_case_folder, ensure_case_automation_schema, save_case_folder_names
 from backend.case_timeline_discovery import discover, side_for
 from backend.case_workflows import register_case_workflow_routes
 from backend import ask_combined
@@ -42,7 +42,7 @@ class AutoTimelineTests(unittest.TestCase):
             return json.dumps({'events':[{'source_id':row['id'],'date_text':'2026年1月1日','actors':'甲公司','description':'双方发生事项','topic':'付款','category':'履行付款','quote':row['text'].strip()} for row in data['sources']]}), '', model
         self.app=FastAPI()
         self.service=register_case_workflow_routes(self.app,get_db,Path(__file__).resolve().parents[1]/'frontend',parse_file=lambda path,consent:{'content':path.read_text()},call_ai=ai,require_action=lambda request:None)
-        async def fake_parse(path, consent, model=''):
+        async def fake_parse(path, consent, model='', *, prewarm_citations=False):
             return {'content':'【第 1 页】\n2026年1月1日甲公司付款。'}
         self.service.parse = fake_parse
         self.client=TestClient(self.app).__enter__()
@@ -213,6 +213,92 @@ class AutoTimelineTests(unittest.TestCase):
         self.assertEqual(next(row for row in job['timeline_events'] if row['id']==event['id'])['review_status'],'excluded')
         self.assertEqual(len(job['timeline_batches']),1)
         self.assertFalse(self.client.post('/api/case-workflows/cases/1/timeline-auto',json={}).json()['created'])
+
+    def test_auto_timeline_ignores_generated_pleadings_across_output_folder_names(self):
+        endpoint = '/api/case-workflows/cases/1/timeline-auto'
+        legacy = 'Stella办案成果'
+        custom = '匿名成果目录'
+        save_case_folder_names(self.service.get_db, {'ai_answer': legacy})
+        original = self.root / '原告起诉状.docx'
+        original.write_text('匿名文书')
+        first = self.done(self.client.post(endpoint, json={}).json()['job'])
+        self.assertEqual(first['status'], 'completed', first)
+
+        for applied in (legacy, custom):
+            with self.subTest(applied=applied):
+                save_case_folder_names(self.service.get_db, {'ai_answer': applied})
+                self.assertEqual(self.service.output_name(self.root), applied)
+                for name in {legacy, '#Stella办案成果', applied}:
+                    nested = self.root / name / '生成结果' / '工作副本'
+                    nested.mkdir(parents=True, exist_ok=True)
+                    (nested / original.name).write_bytes(original.read_bytes())
+
+                with patch.object(self.service, 'call_ai', new_callable=AsyncMock) as ai:
+                    response = self.client.post(endpoint, json={})
+                    self.assertEqual(response.status_code, 200, response.text)
+                    result = response.json()
+                    self.assertFalse(result['created'])
+                    self.assertEqual(result['job']['id'], first['id'])
+                    self.assertEqual([row['path'] for row in result['scan']['candidates']], [original.name])
+                    self.assertEqual([row['id'] for row in self.service.list(1)['items']], [first['id']])
+                    ai.assert_not_awaited()
+
+    def test_passive_timeline_context_does_not_discover_or_start_work(self):
+        case_url = '/api/case-workflows/cases/1'
+        original = Document()
+        original.add_paragraph('2026年1月1日甲公司付款。')
+        original.save(self.root / '原告起诉状.docx')
+        with patch('backend.case_timeline_discovery.discover') as discover_cases:
+            with patch.object(self.service, 'call_ai', new_callable=AsyncMock) as ai:
+                empty = self.client.get(case_url + '/timeline-context')
+                self.assertEqual(empty.status_code, 200, empty.text)
+                self.assertIsNone(empty.json()['job'])
+                self.assertEqual(self.service.list(1)['items'], [])
+                discover_cases.assert_not_called()
+                ai.assert_not_awaited()
+
+        first = self.done(self.client.post(case_url + '/timeline-auto', json={}).json()['job'])
+        self.assertEqual(first['status'], 'completed', first)
+        (self.root / '被告答辩状.docx').write_text('新文书')
+        with patch('backend.case_timeline_discovery.discover') as discover_cases:
+            with patch.object(self.service, 'call_ai', new_callable=AsyncMock) as ai:
+                for _ in range(2):
+                    response = self.client.get(case_url + '/timeline-context')
+                    self.assertEqual(response.status_code, 200, response.text)
+                    context = response.json()
+                    self.assertEqual(context['job'], first)
+                    self.assertEqual(context['party_sides'], {'原告方':'client', '被告方':'other'})
+                    self.assertEqual(context['party_subjects']['原告方'], '甲公司')
+                    self.assertEqual(context['word_locations'], {first['timeline_events'][0]['id']: 'Word 第1段'})
+                self.assertEqual([job['id'] for job in self.service.list(1)['items']], [first['id']])
+                discover_cases.assert_not_called()
+                ai.assert_not_awaited()
+
+    def test_timeline_context_can_open_specific_history_for_its_case_only(self):
+        case_url = '/api/case-workflows/cases/1'
+        (self.root / '原告起诉状.docx').write_text('原文书')
+        first = self.done(self.client.post(case_url + '/timeline-auto', json={}).json()['job'])
+        (self.root / '被告答辩状.docx').write_text('新文书')
+        latest = self.done(self.client.post(case_url + '/timeline-auto', json={}).json()['job'])
+        self.assertEqual(latest['status'], 'completed', latest)
+        self.assertNotEqual(latest['id'], first['id'])
+
+        context_url = case_url + '/timeline-context'
+        self.assertEqual(self.client.get(context_url).json()['job']['id'], latest['id'])
+        history = self.client.get(context_url, params={'job_id': first['id']})
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual(history.json()['job'], first)
+        self.assertEqual(self.client.get(context_url, params={'job_id': '0' * 32}).status_code, 404)
+
+        other_root = self.root.parent / 'other-case'
+        other_root.mkdir()
+        with self.service.get_db() as conn:
+            conn.execute("INSERT INTO case_manager_cases VALUES(2,'另一个匿名案件')")
+            conn.commit()
+        bind_case_folder(self.service.get_db, 2, str(other_root), other_root, other_root.stat())
+        wrong_case = self.client.get('/api/case-workflows/cases/2/timeline-context', params={'job_id': first['id']})
+        self.assertEqual(wrong_case.status_code, 404, wrong_case.text)
+
     def test_no_pleadings_offers_evidence_without_starting_ai(self):
         (self.root/'合同.txt').write_text('证据材料')
         result=self.client.post('/api/case-workflows/cases/1/timeline-auto',json={}).json()

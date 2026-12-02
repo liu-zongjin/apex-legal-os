@@ -1,11 +1,10 @@
 """Case-picker contract checks use anonymous fixtures and disposable databases."""
 import ast
-import html
 import json
+import os
 import re
-import shutil
 import sqlite3
-import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -87,22 +86,31 @@ class CaseLookupTests(unittest.TestCase):
 
 
 class CasePickerBrowserTests(unittest.TestCase):
+    @unittest.skipIf(
+        sys.platform == 'darwin' and os.environ.get('STELLA_RUN_BROWSER_TESTS') != '1',
+        'On macOS, opt in with STELLA_RUN_BROWSER_TESTS=1 outside the command sandbox',
+    )
     def test_real_browser_interactions(self):
-        chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-        if not Path(chrome).exists():
-            chrome=shutil.which('google-chrome') or shutil.which('chromium')
-        if not chrome: self.skipTest('Chrome is unavailable')
-        with tempfile.TemporaryDirectory() as directory:
-            fixture=Path(directory)/'picker.html'
-            source=(ROOT/'frontend/apex-case-picker.js').read_text()
-            style=(ROOT/'frontend/apex-design-tokens.css').read_text()+(ROOT/'frontend/apex-case-picker.css').read_text()
-            harness=(ROOT/'tests/case_picker_browser_harness.js').read_text()
-            fixture.write_text(f'<html><head><style>{style}</style></head><body><pre id="result">pending</pre><script>{source}</script><script>{harness}</script></body></html>')
-            process=subprocess.run([chrome,'--headless=new','--disable-gpu','--disable-background-networking','--disable-extensions','--no-first-run','--no-default-browser-check',f'--user-data-dir={directory}/profile','--virtual-time-budget=3500','--dump-dom',fixture.as_uri()],capture_output=True,text=True,timeout=45)
-            match=re.search(r'<pre id="result">(.*?)</pre>',process.stdout,re.S)
-            self.assertIsNotNone(match,process.stderr[-1000:])
-            result=json.loads(html.unescape(match.group(1)))
-            self.assertTrue(result.get('ok'),result)
+        from playwright.sync_api import sync_playwright
+
+        source = (ROOT / 'frontend/apex-case-picker.js').read_text()
+        style = (ROOT / 'frontend/apex-design-tokens.css').read_text() + (ROOT / 'frontend/apex-case-picker.css').read_text()
+        harness = (ROOT / 'tests/case_picker_browser_harness.js').read_text()
+        fixture = (
+            f'<html><head><style>{style}</style></head><body><pre id="result">pending</pre>'
+            f'<script>{source}</script><script>{harness}</script></body></html>'
+        )
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                page.route('http://case-picker.test/', lambda route: route.fulfill(body=fixture, content_type='text/html'))
+                page.goto('http://case-picker.test/')
+                page.wait_for_function("document.getElementById('result').textContent !== 'pending'")
+                result = json.loads(page.locator('#result').text_content())
+                self.assertTrue(result.get('ok'), result)
+            finally:
+                browser.close()
 
     def test_every_registered_menu_loads_the_same_assets(self):
         registry=json.loads((ROOT/'docs/architecture/shared-capabilities.json').read_text())

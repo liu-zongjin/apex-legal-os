@@ -65,6 +65,7 @@ class LabelRequest(BaseModel):
     folder: str = 'inbox'
     uids: List[str] = Field(min_length=1, max_length=300)
     member_id: Optional[int] = None
+    cache_scope: Optional[str] = None
 
 
 def create_router(get_db, mail_service, root=ROOT):
@@ -116,7 +117,18 @@ def create_router(get_db, mail_service, root=ROOT):
             member = next((item for item in members() if item['id'] == payload.member_id), None)
             if member is None:
                 raise HTTPException(400, '成员已变更，请重新选择')
-        summaries = mail_service._load_summary_cache(payload.account, payload.folder)['mails']
+        if payload.cache_scope is not None:
+            try:
+                mail_service.validate_mailbox_scope(payload.account, payload.folder, payload.cache_scope)
+            except mail_service.MailboxScopeChanged as exc:
+                raise HTTPException(409, str(exc)) from exc
+            except mail_service.QQMailMCPError as exc:
+                raise HTTPException(502, str(exc)) from exc
+            summaries = mail_service._load_summary_cache(
+                payload.account, payload.folder, cache_scope=payload.cache_scope,
+            )['mails']
+        else:
+            summaries = mail_service._load_summary_cache(payload.account, payload.folder)['mails']
         if member and any(uid not in summaries for uid in uids):
             raise HTTPException(409, '部分邮件摘要已过期，请刷新邮件后重新标注')
         changes = {uid: dict(member_id=member['id'], member_name=member['name'], identity=identity(summaries[uid]))

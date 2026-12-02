@@ -1,6 +1,7 @@
 const fs = require('fs'), http = require('http'), assert = require('assert');
 const { chromium } = require('playwright');
 (async () => {
+  const accountScope = 'anonymous-account', cacheScope = 'anonymous-inbox-generation';
   const many = Array.from({length: 80}, (_, i) => `Person ${i} <person${i}@example.test>`).join(', ');
   const mails = [
     {uid:'1', subject:'长名单', from:'sender@example.test', to:many, cc:many, date:'2026-01-01', read:true},
@@ -11,14 +12,14 @@ const { chromium } = require('playwright');
     if (url.pathname === '/qq-mail') { res.writeHead(200, {'content-type':'text/html'}); return res.end(fs.readFileSync('frontend/qq-mail.html')); }
     if (url.pathname.startsWith('/static/')) { const file = 'frontend/' + url.pathname.slice(8); if (fs.existsSync(file)) return res.end(fs.readFileSync(file)); res.writeHead(404); return res.end(); }
     let data = {};
-    if (url.pathname === '/api/qq-mail/status') data = {connected:true};
-    else if (url.pathname === '/api/qq-mail/mails') data = {mails};
+    if (url.pathname === '/api/qq-mail/status') data = {ok:true, account_scope:accountScope};
+    else if (url.pathname === '/api/qq-mail/mails') data = {mails, cache_scope:cacheScope, account_scope:accountScope};
     else if (url.pathname === '/api/qq-mail/team-labels') data = {members:[], assignments:{}};
-    else if (/\/api\/qq-mail\/mails\/\d+$/.test(url.pathname)) data = {...mails.find(m => m.uid === url.pathname.split('/').pop()), body_text:'邮件正文测试', attachments:[], body_render_version:2};
+    else if (/\/api\/qq-mail\/mails\/\d+$/.test(url.pathname)) data = {...mails.find(m => m.uid === url.pathname.split('/').pop()), body:'邮件正文测试', attachments:[], body_render_version:2, cache_scope:cacheScope, account_scope:accountScope};
     res.writeHead(200, {'content-type':'application/json'}); res.end(JSON.stringify(data));
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
+  const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH});
   const page = await browser.newPage({viewport:{width:1440,height:900}}), errors = [];
   page.on('pageerror', e => errors.push(e.message));
   try {

@@ -212,9 +212,12 @@ including across Worker restarts and concurrent requests. Version/OS and daily
 activity update only on a saved sample; short activity after midnight can be missed
 and these are sampled activity counts, not exact daily presence. No new schema.
 
-Accepted payloads contain **only** a random UUIDv4 installation ID, numeric app
-build and OS version (a macOS dotted version or `Windows 10.0.<kernel-build>`). Windows submits at most once per rolling six hours; existing Mac packages submit every 60 seconds while running, without cookies, credentials or persistent retry queue. No cases,
-filenames, mail, real account identifiers, questions or answers are sent.
+Accepted payloads carry the random UUIDv4 installation ID, decimal app build number
+and OS version as JSON strings. The OS version is a macOS dotted version or
+`Windows 10.0.<kernel-build>`. Reports may include a `source` or `package` channel.
+Windows submits at most once per rolling six hours. Existing Mac packages submit
+every 60 seconds while running, without cookies, credentials or a persistent retry
+queue. No cases, filenames, mail, real account identifiers, questions or answers are sent.
 
 The public POST `/v1/events` is size bounded and rate limited. Server timestamps
 are authoritative. D1 stores only the installation ID's namespaced SHA-256 hash,
@@ -239,9 +242,10 @@ fully prevented without a trusted enrollment system. Counts are operational esti
   are absent; resetting preferences can produce a new ID. Daily UTC trend records
   are independently deduplicated.
 
-The dashboard refreshes every thirty seconds while visible and stops hidden-page
-requests. It displays empty/error states rather than inventing zero download counts
-when GitHub has never synchronized. Test data must stay in local Miniflare D1.
+While the selected section is visible, website analytics refreshes every two
+minutes and application statistics every thirty seconds. Switching sections or
+hiding the dashboard pauses those refreshes. A GitHub download count is available
+after the first successful sync. Test data must stay in local Miniflare D1.
 
 ## Public system messages
 
@@ -255,9 +259,13 @@ public: do not publish case details, credentials or personal data. Do not publis
 test announcements into production; use Miniflare fixtures.
 
 - `GET /api/messages?offset=0`: authenticated history, `{messages, has_more}`.
-- `POST /api/messages`: authenticated same-origin bounded JSON `{title, body}`;
-  returns immutable UUID, title/body and Unix `published_at`; 409 at active limit.
-- `POST /api/messages/{id}/withdraw`: authenticated same-origin idempotent withdrawal.
+- `POST /api/messages` accepts authenticated same-origin bounded JSON `{title, body}`.
+  A new publication returns 201 with its UUID, title, body and Unix `published_at`.
+  The optional `Idempotency-Key` header takes a lowercase UUIDv4. Retrying the same
+  key and normalized text returns 200 and the original record. Reusing a key for
+  different text returns 409, as does a new publication at the active-message limit.
+- `POST /api/messages/{id}/withdraw` requires authentication and the same origin.
+  Repeating a withdrawal succeeds. A missing message returns 404.
 - `GET /v1/messages`: public CORS feed `{messages: [{id,title,body,published_at}]}`,
   newest first, max 100, no-store; no login, cookies or installation identifier.
 
@@ -570,3 +578,19 @@ reported a successful build and the public homepage, download guide, video page
 and analytics script served the revised version. An automated browser verified
 the dashboard and site without sending website telemetry. No historical records
 were deleted, and no installer, update archive, feed or stable source ref changed.
+
+## 管理后台易用性改版（2026-12-02）
+
+官网访问、应用统计和系统消息按使用任务分区。常用指标标明统计范围、数据来源和计数方法。官网每日浏览、每小时浏览和应用每日活跃图支持鼠标悬停、触摸或键盘查看数值，也可以展开数据表。官网 CSV 使用当前筛选条件，日期明细保留已采集的零值并标出尚未采集的日期。读取失败时，页面会提示是否仍显示上次数据。
+
+应用总量、系统分类和诊断明细使用同一批 D1 查询，使系统分类与近 30 天上报量采用同一时点的数据。上报通过请求预检和限流后才计入诊断，六小时内成功收到的重复上报仍跳过写入。旧诊断记录保留原有口径。
+
+GitHub 源码流量在展开明细时读取，可手动刷新。最新快照保留 GitHub 分别返回的浏览与获取源码记录，日期不齐全时仍会更新。长期逐日历史只写入两项都返回的日期，已有历史值继续可查，缺值显示为「—」。
+
+公告沿用撰写、预览和确认发布流程。发布结果不明时，可以在同一窗口重试原内容。后台随请求复用发布编号，服务端利用已有消息主键查回首次结果。页面向下滚动时，章节导航固定在顶部。点击章节后，目标标题停在导航下方。图表提示框打开时调整窗口宽度，提示框会重新定位。
+
+### 生产部署（2026-12-02）
+
+北京时间 19:07 部署已获用户确认的源码提交 `a4785a5`。Worker 版本 `41dbba2d-9c6d-4536-99e3-64fe9ad805ad` 承载全部生产流量，沿用现有 Pages 入口、D1 数据库及定时任务。此次无数据库迁移。
+
+正式域名已验证登录限制、后台页面与构建资源、统计接口和公告只读接口。桌面及手机宽度验证了章节导航吸顶和跳转，三张图的提示值与明细表一致，窗口缩窄时提示框仍在图内。后台 39 项测试全部通过。

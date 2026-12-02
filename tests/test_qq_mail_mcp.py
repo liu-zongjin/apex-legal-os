@@ -1,6 +1,7 @@
 import datetime as dt
 import json
 import smtplib
+import ssl
 import sys
 import tempfile
 import unittest
@@ -11,11 +12,15 @@ from contextlib import ExitStack
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from PyPDF2 import PdfWriter
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from starlette.datastructures import UploadFile
 
 from backend import qq_mail_mcp
+from backend.qq_mail_routes import create_router
 
 
 class QQMailCacheTests(unittest.TestCase):
@@ -37,6 +42,54 @@ class QQMailCacheTests(unittest.TestCase):
         self.assertEqual(qq_mail_mcp._folder_name("drafts", "netease_exmail"), "&g0l6P3ux-")
         self.assertEqual(qq_mail_mcp._folder_name("sent", "qq_mail"), '"Sent Messages"')
 
+    def test_all_mailbox_connections_require_valid_server_certificates_and_hostnames(self):
+        with patch.object(qq_mail_mcp, "_login_credentials", return_value=("login@example.test", "auth-code")):
+            for account, config in qq_mail_mcp.MAILBOX_CONFIGS.items():
+                with self.subTest(account=account), ExitStack() as stack:
+                    imap = stack.enter_context(patch.object(qq_mail_mcp.imaplib, "IMAP4_SSL", autospec=True))
+                    smtp = stack.enter_context(patch.object(smtplib, "SMTP_SSL", autospec=True))
+                    imap.return_value.sock = Mock()
+                    imap.return_value.login.return_value = ("OK", [])
+                    smtp.return_value.sendmail.return_value = {}
+                    qq_mail_mcp._connect(account)
+                    qq_mail_mcp._send_smtp_message(account, "sender@example.test", "login@example.test",
+                                                   "auth-code", ["recipient@example.test"], b"anonymous message")
+                    self.assertEqual(imap.call_args.args, (config["host"], qq_mail_mcp.IMAP_PORT))
+                    self.assertEqual(smtp.call_args.args, qq_mail_mcp.SMTP_HOSTS[account])
+                    for context in (imap.call_args.kwargs["ssl_context"], smtp.call_args.kwargs["context"]):
+                        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+                        self.assertTrue(context.check_hostname)
+
+    def test_certificate_failure_stops_connection_without_retrying(self):
+        failure = ssl.SSLCertVerificationError("hostname mismatch")
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(qq_mail_mcp, "_login_credentials", return_value=("login@example.test", "auth-code")))
+            imap = stack.enter_context(patch.object(qq_mail_mcp.imaplib, "IMAP4_SSL", side_effect=failure))
+            smtp = stack.enter_context(patch.object(smtplib, "SMTP_SSL", side_effect=failure))
+            with self.assertRaisesRegex(qq_mail_mcp.QQMailMCPError, "服务器证书验证失败"):
+                qq_mail_mcp._connect("qq_mail")
+            with self.assertRaisesRegex(qq_mail_mcp.QQMailMCPError, "服务器证书验证失败"):
+                qq_mail_mcp._send_smtp_message("qq_mail", "sender@example.test", "login@example.test",
+                                               "auth-code", ["recipient@example.test"], b"anonymous message")
+        imap.assert_called_once()
+        smtp.assert_called_once()
+
+    def test_mail_tls_uses_installed_ca_bundle_if_default_trust_is_missing(self):
+        blank_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        with patch.dict("os.environ", {"SSL_CERT_FILE": "", "SSL_CERT_DIR": ""}):
+            with patch.object(ssl, "create_default_context", return_value=blank_context):
+                context = qq_mail_mcp._mail_tls_context()
+
+        self.assertGreater(context.cert_store_stats()["x509_ca"], 0)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+
+    def test_mail_tls_honors_explicit_ca_file_on_all_runtimes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with patch.dict("os.environ", {"SSL_CERT_FILE": str(Path(temp) / "missing.pem"), "SSL_CERT_DIR": ""}):
+                with self.assertRaises(OSError):
+                    qq_mail_mcp._mail_tls_context()
+
     def test_enterprise_mail_can_use_separate_internal_login_address(self):
         with patch.object(qq_mail_mcp.ai_config, "EXMAIL_ADDRESS", "alias@example.com"), \
                 patch.object(qq_mail_mcp.ai_config, "EXMAIL_LOGIN", "member@tenant.wecom.work"), \
@@ -56,6 +109,7 @@ class QQMailCacheTests(unittest.TestCase):
 
             result = qq_mail_mcp.send_mail(
                 "netease_exmail", "recipient@example.com", "测试邮件", "正文",
+                bcc="blind@example.test",
             )
 
         self.assertTrue(result["success"])
@@ -63,6 +117,8 @@ class QQMailCacheTests(unittest.TestCase):
         self.assertTrue(result["saved_to_sent"])
         append.assert_not_called()
         client.sendmail.assert_called_once()
+        self.assertEqual(client.sendmail.call_args.args[1], ["recipient@example.com", "blind@example.test"])
+        self.assertNotIn(b"\nBcc:", client.sendmail.call_args.args[2])
         client.quit.assert_called_once()
 
     def test_netease_cloud_attachment_is_uploaded_before_smtp(self):
@@ -95,7 +151,8 @@ class QQMailCacheTests(unittest.TestCase):
 
             result = qq_mail_mcp.send_mail(
                 "netease_exmail", "recipient@example.com", "云附件测试", "正文",
-                attachments=[{"filename": "report.pdf", "content": b"pdf-bytes"}],
+                attachments=[{"filename": "report.pdf", "content": b"pdf-bytes"},
+                             {"filename": "empty.txt", "content": b""}],
                 use_cloud_attachments=True,
             )
 
@@ -104,10 +161,11 @@ class QQMailCacheTests(unittest.TestCase):
         self.assertEqual([item[0] for item in calls], ["GET", "PUT", "POST"])
         self.assertTrue(calls[2][2]["form_body"])
         sent = client.sendmail.call_args.args[2]
-        self.assertNotIn(b'Content-Disposition: attachment', sent)
         self.assertNotIn(b"pdf-bytes", sent)
         self.assertIn(b"Content-Type: text/plain", sent)
         parsed = BytesParser(policy=policy.default).parsebytes(sent)
+        self.assertEqual([(part.get_filename(), part.get_payload(decode=True)) for part in parsed.iter_attachments()],
+                         [("empty.txt", b"")])
         plain = next(part for part in parsed.walk() if part.get_content_type() == "text/plain").get_content()
         self.assertIn("企业邮箱云附件：", plain)
         self.assertNotIn("网易云附件（文件已上传", plain)
@@ -221,12 +279,56 @@ class QQMailCacheTests(unittest.TestCase):
             stack.enter_context(patch.object(smtplib, "SMTP_SSL", return_value=client))
             stack.enter_context(patch.object(qq_mail_mcp, "_record_contacts"))
 
-            with self.assertRaisesRegex(qq_mail_mcp.QQMailMCPError, "recipient@example.com.*552.*message size limit"):
+            with self.assertRaisesRegex(qq_mail_mcp.QQMailMCPError, "已接受部分收件人.*recipient@example.com.*552.*message size limit"):
                 qq_mail_mcp.send_mail(
-                    "netease_exmail", "recipient@example.com", "拒收测试", "正文",
+                    "netease_exmail", "accepted@example.com, recipient@example.com", "拒收测试", "正文",
                 )
 
         client.quit.assert_called_once()
+
+    def test_draft_round_trips_bcc_without_exposing_it_in_sent_detail(self):
+        body = "测试正文" * 1700
+        with patch.object(qq_mail_mcp, "_credentials", return_value=("sender@example.test", "auth-code")), \
+                patch.object(qq_mail_mcp, "_append_message", return_value=True) as append:
+            qq_mail_mcp.save_draft("qq_mail", "to@example.test", "Draft", body, bcc="blind@example.test")
+
+        account, folder, raw, flag = append.call_args.args
+        self.assertEqual((account, folder, flag), ("qq_mail", "drafts", r"(\Draft)"))
+        message = BytesParser(policy=policy.default).parsebytes(raw)
+        self.assertEqual(str(message["Bcc"]), "blind@example.test")
+        client = Mock()
+        client.select.return_value = ("OK", [b"1"])
+        with patch.object(qq_mail_mcp, "_connect", return_value=client), \
+                patch.object(qq_mail_mcp, "_fetch_message", return_value=(message, raw)), \
+                patch.object(qq_mail_mcp, "_set_mail_read_on_client"), \
+                patch.object(qq_mail_mcp, "_update_cached_read_state"):
+            draft = qq_mail_mcp.read_mail("42", account, "drafts")
+            sent = qq_mail_mcp.read_mail("42", account, "sent")
+            inbox = qq_mail_mcp.read_mail("42", account, "inbox")
+        self.assertEqual(draft["bcc"], "blind@example.test")
+        self.assertNotIn("bcc", sent)
+        for editable in (draft, sent):
+            self.assertTrue(editable["body_complete"])
+            self.assertEqual(editable["body"], body)
+        self.assertNotIn("body_complete", inbox)
+        self.assertEqual(inbox["body"], body[:6000])
+
+    def test_send_route_rejects_unreadable_and_excess_uploads_and_preserves_empty_files(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(qq_mail_mcp, "send_mail", return_value={"success": True}) as send:
+            app = FastAPI()
+            app.include_router(create_router(Path(root), frontend_dir=Path(root)).router)
+            with TestClient(app) as client:
+                file = ("attachments", ("empty.txt", b"", "text/plain"))
+                response = client.post("/api/qq-mail/send", files=[file] * (qq_mail_mcp.MAX_ATTACHMENTS + 1))
+                self.assertEqual(response.status_code, 400)
+                with patch.object(UploadFile, "read", side_effect=OSError("test failure")):
+                    response = client.post("/api/qq-mail/send", files=[file])
+                self.assertEqual(response.status_code, 400)
+                send.assert_not_called()
+
+                response = client.post("/api/qq-mail/send", files=[file])
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(send.call_args.kwargs["attachments"], [{"filename": "empty.txt", "content": b""}])
 
     def test_oversized_pdf_is_split_into_deliverable_messages(self):
         pdf = BytesIO()
@@ -248,13 +350,21 @@ class QQMailCacheTests(unittest.TestCase):
                 "netease_exmail", "recipient@example.com", "分卷测试", "正文",
                 attachments=[{"filename": "large.pdf", "content": pdf.getvalue()}],
             )
+            self.assertTrue(result["split_into_parts"])
+            self.assertTrue(result["cloud_attempted"])
+            self.assertIn("网页版会话", result["cloud_fallback_reason"])
+            self.assertGreater(result["submitted_messages"], 1)
+            self.assertEqual(client.sendmail.call_count, result["submitted_messages"])
+            self.assertTrue(all(len(call.args[2]) <= 1500 for call in client.sendmail.call_args_list))
 
-        self.assertTrue(result["split_into_parts"])
-        self.assertTrue(result["cloud_attempted"])
-        self.assertIn("网页版会话", result["cloud_fallback_reason"])
-        self.assertGreater(result["submitted_messages"], 1)
-        self.assertEqual(client.sendmail.call_count, result["submitted_messages"])
-        self.assertTrue(all(len(call.args[2]) <= 1500 for call in client.sendmail.call_args_list))
+            client.sendmail.reset_mock()
+            client.sendmail.side_effect = [{}, smtplib.SMTPDataError(451, b"temporary failure")]
+            with self.assertRaisesRegex(qq_mail_mcp.QQMailMCPError, "已确认提交前 1 封.*451 temporary failure"):
+                qq_mail_mcp.send_mail(
+                    "netease_exmail", "recipient@example.com", "分卷测试", "正文",
+                    attachments=[{"filename": "large.pdf", "content": pdf.getvalue()}],
+                )
+            self.assertEqual(client.sendmail.call_count, 2)
 
     def test_inbox_summary_cache_keeps_legacy_per_account_path(self):
         self.assertEqual(qq_mail_mcp._summary_cache_path("qq_mail").name, "mail_summary_qq_mail.json")
@@ -327,7 +437,10 @@ class QQMailCacheTests(unittest.TestCase):
         client = Mock()
         client.select.return_value = ("OK", [b"1"])
         client.uid.return_value = ("OK", [b""])
-        cache = {"mails": {"42": {"uid": "42", "read": False}}}
+        client._stella_account_scope = "anonymous-account"
+        client.response.return_value = ("UIDVALIDITY", [b"100"])
+        scope = qq_mail_mcp._select_mailbox_scope(client, "INBOX")
+        cache = {"cache_scope": scope, "mails": {"42": {"uid": "42", "read": False}}}
         with ExitStack() as stack:
             stack.enter_context(patch.object(qq_mail_mcp, "_connect", return_value=client))
             stack.enter_context(patch.object(qq_mail_mcp, "_load_summary_cache", return_value=cache))
@@ -444,7 +557,11 @@ class QQMailCacheTests(unittest.TestCase):
         client = Mock()
         client.logout = Mock()
         client.list.return_value = ("OK", [b'(\\Inbox) "/" "INBOX"'])
-        cached = {"mails": {"42": {
+        client.select.return_value = ("OK", [b"1"])
+        client._stella_account_scope = "anonymous-account"
+        client.response.return_value = ("UIDVALIDITY", [b"100"])
+        scope = qq_mail_mcp._select_mailbox_scope(client, "INBOX")
+        cached = {"cache_scope": scope, "mails": {"42": {
             "uid": "42", "date": "2026-08-20 10:00", "from": "sender@example.com",
             "subject": "电子发票", "attachments": ["发票.pdf"],
             "attachment_count": 1, "read": True,
@@ -569,6 +686,91 @@ class QQMailCacheTests(unittest.TestCase):
             self.assertTrue(result["invoices"][0]["filename"].endswith("_电子发票_123.pdf"))
             self.assertEqual(download.call_count, 1)
         client.logout.assert_called_once()
+
+
+class QQMailDeleteTests(unittest.TestCase):
+    def setUp(self):
+        self.client = Mock(capabilities=("IMAP4REV1", "UIDPLUS"))
+        self.client._stella_account_scope = "anonymous-account"
+        self.client.select.return_value = ("OK", [b"2"])
+        self.client.response.return_value = ("UIDVALIDITY", [b"103"])
+        self.scope = qq_mail_mcp._select_mailbox_scope(self.client, "INBOX")
+        connect = patch.object(qq_mail_mcp, "_connect", return_value=self.client)
+        cache = patch.object(qq_mail_mcp, "_patch_summary_cache")
+        self.connect = connect.start()
+        self.cache = cache.start()
+        self.addCleanup(connect.stop)
+        self.addCleanup(cache.stop)
+
+    def test_expunge_is_scoped_to_uid_even_with_unrelated_deleted_messages(self):
+        self.client.capabilities = ("IMAP4REV1",)
+        self.client.capability.return_value = ("OK", [b"IMAP4rev2"])
+        self.client.uid.side_effect = [
+            ("OK", [b"2 (UID 142 FLAGS (\\Deleted))", b"1 (FLAGS (\\Seen) UID 42)"]),
+            ("OK", [None]),
+            ("OK", [b"1"]),
+        ]
+
+        self.assertEqual(qq_mail_mcp.delete_mail("42", expected_scope=self.scope),
+                         {"success": True, "uid": "42", "folder": "inbox"})
+
+        self.assertEqual(self.client.uid.call_args_list, [
+            call("fetch", "42", "(UID FLAGS)"),
+            call("store", "42", "+FLAGS.SILENT", "(\\Deleted)"),
+            call("expunge", "42"),
+        ])
+        self.client.expunge.assert_not_called()
+        self.client.close.assert_not_called()
+        self.cache.assert_called_once_with("qq_mail", "inbox", self.scope, {"42": None})
+
+    def test_unsupported_provider_and_changed_generation_do_not_mutate_flags(self):
+        self.client.capabilities = ("IMAP4REV1",)
+        self.client.capability.return_value = ("OK", [b"IMAP4rev1"])
+        with self.assertRaisesRegex(qq_mail_mcp.QQMailMCPError, "不支持安全的单封删除"):
+            qq_mail_mcp.delete_mail("42", expected_scope=self.scope)
+        self.client.response.return_value = ("UIDVALIDITY", [b"104"])
+        with self.assertRaises(qq_mail_mcp.MailboxScopeChanged):
+            qq_mail_mcp.delete_mail("42", expected_scope=self.scope)
+        self.client.uid.assert_not_called()
+        self.client.expunge.assert_not_called()
+        self.client.close.assert_not_called()
+        self.cache.assert_not_called()
+
+    def test_expunge_rejection_undoes_only_the_flag_added_by_this_request(self):
+        for already_deleted in (False, True):
+            with self.subTest(already_deleted=already_deleted):
+                self.client.uid.reset_mock()
+                flags = b"\\Deleted" if already_deleted else b"\\Seen"
+                replies = [("OK", [b"1 (UID 42 FLAGS (" + flags + b"))"])]
+                calls = [call("fetch", "42", "(UID FLAGS)")]
+                if not already_deleted:
+                    replies.append(("OK", [None]))
+                    calls.append(call("store", "42", "+FLAGS.SILENT", "(\\Deleted)"))
+                replies.append(("NO", [b"UID EXPUNGE was rejected"]))
+                calls.append(call("expunge", "42"))
+                if not already_deleted:
+                    replies.append(("OK", [None]))
+                    calls.append(call("store", "42", "-FLAGS.SILENT", "(\\Deleted)"))
+                self.client.uid.side_effect = replies
+                with self.assertRaisesRegex(qq_mail_mcp.QQMailMCPError, "拒绝单封删除"):
+                    qq_mail_mcp.delete_mail("42", expected_scope=self.scope)
+                self.assertEqual(self.client.uid.call_args_list, calls)
+        self.client.expunge.assert_not_called()
+        self.client.close.assert_not_called()
+        self.cache.assert_not_called()
+
+    def test_repeating_delete_after_message_has_gone_is_safe(self):
+        self.client.uid.return_value = ("OK", [None])
+        self.assertTrue(qq_mail_mcp.delete_mail("42", expected_scope=self.scope)["success"])
+        self.client.uid.assert_called_once_with("fetch", "42", "(UID FLAGS)")
+        self.cache.assert_called_once_with("qq_mail", "inbox", self.scope, {"42": None})
+
+    def test_invalid_uid_is_rejected_before_connecting(self):
+        for value in ("0", "*", "1:3", "2,4", "4294967296"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(qq_mail_mcp.QQMailMCPError, "有效的单封邮件编号"):
+                    qq_mail_mcp.delete_mail(value)
+        self.connect.assert_not_called()
 
 
 if __name__ == "__main__":

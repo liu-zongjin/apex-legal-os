@@ -27,6 +27,10 @@ _DATE_OCCURRENCE = re.compile(
 _SOURCE_PREFIX = re.compile(
     r'^(?:(?:民事|行政|刑事|一审|二审|再审)?(?:起诉状|答辩状|上诉状|申请书|判决书|裁定书|调解书|证据清单|合同|协议|文书|材料))'
     r'(?:中)?(?:记载|载明|显示|写明)[,:：，]')
+_PAYMENT_TABLE_PREFIX = re.compile(
+    r'^(?:(?:原告|被告|答辩人|申请人|被申请人)的?)?'
+    r'(?:付款情况表|(?:答辩状)?付款表)(?:中)?(?:记载|载明|显示|写明)[,:：，]?')
+_PAYMENT_NOTE_PREFIX = re.compile(r'(支付\d+(?:\.\d+)?元,)说明为')
 
 
 def _chinese_number(value):
@@ -178,10 +182,17 @@ def _duplicate_key(row):
         return None
     description = re.sub(r'\s+', '', _date_key_text(row.get('description', '')))
     description = _SOURCE_PREFIX.sub('', description).rstrip('。.;；')
+    actors = re.sub(r'\s+', '', unicodedata.normalize('NFKC', row.get('actors') or ''))
+    # Ignore fixed attribution wording for matching; keep the attributed text
+    # and every original citation on the individual event records.
+    payment_text = description[len(actors):] if description.startswith(actors + '答辩状付款表') else description
+    payment_source = _PAYMENT_TABLE_PREFIX.match(payment_text)
+    if payment_source:
+        description = payment_text[payment_source.end():]
+    description = _PAYMENT_NOTE_PREFIX.sub(r'\1', description)
     substantive = re.sub(r'\[[^\]]+\]|[^\w\u3400-\u9fff]', '', description)
     if len(substantive) < 4:
         return None
-    actors = re.sub(r'\s+', '', unicodedata.normalize('NFKC', row.get('actors') or ''))
     quote = re.sub(r'\s+', '', _date_key_text(refs[0]['quote']))
     quote = re.sub(r'^(?:【第\d+页】)+', '', quote)
     return row['sort_start'], row['sort_end'], actors, description, quote

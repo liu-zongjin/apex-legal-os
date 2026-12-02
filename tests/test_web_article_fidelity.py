@@ -1,4 +1,4 @@
-"""Import regression fixtures reconstructed from the reported WeChat layout."""
+"""Import regression fixtures for WeChat and general web layouts."""
 
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -63,6 +63,62 @@ def test_general_web_uses_same_safe_html_and_preserves_repeated_content():
     assert len(content.select(".body-web-toc li.body-web-toc-entry a")) == 2
     assert content.get_text().count("This sentence is repeated deliberately.") == 2
     assert "站点导航" not in content.get_text()
+
+
+def test_legacy_external_article_uses_title_and_body_beside_publication_metadata():
+    article = import_fixture("https://example.com/Content/2021/02-05/sample.html?utm_source=test", """
+    <html><head><title>匿名律师事务所</title></head><body>
+    <div class="ncont_header"><ul><li><a href="/">首页</a></li><li>走进律所</li></ul></div>
+    <div class="ncont_main"><div class="ncont_wrap"><div class="ncont_part1">
+      <div class="path"><a href="/Articles/">栏目入口</a></div>
+      <div class="txt">匿名投融资研究（六） ——合同履行｜实务观察</div>
+      <div class="tit"><span>发布时间：2021.02.05 19:56</span>
+        <span>作者：示例研究组</span><span>来源：示例专栏</span></div>
+      <div class="tet"><figure><img data-original="/media/cover.jpg"></figure>
+        <p style="line-height:1.8">编者按：本文整理了合同履行中的常见争议。<br>
+        <a href="../reference.html">参阅报告前文</a><br><br>
+        <span style="font-weight:600">一、问题的提出</span><br><br>
+        当事人约定以财产权利清偿债务，应当结合合同解释确定履行条件及法律效果。<br><br>
+        <strong>二、合同履行</strong><br><br>
+        清偿安排应结合履行顺序、交付方式、当事人意思表示以及第三人权益综合判断。<br><br>
+        注释：<br>[1] 参见匿名研究资料。</p></div>
+    </div></div><div class="ncont_part2">相关人员</div>
+    <div class="ncont_part3">上一篇文章 <a href="/Articles/">返回列表</a></div></div>
+    <div class="footer">免责声明</div></body></html>
+    """)
+    root = BeautifulSoup(article["content"], "html.parser").select_one(".body-web-import")
+    assert article["title"] == "匿名投融资研究（六） ——合同履行｜实务观察"
+    assert article["author"] == "示例研究组"
+    assert root.img["src"] == "https://example.com/media/cover.jpg"
+    assert root.a["href"] == "https://example.com/Content/2021/reference.html"
+    assert [heading.get_text(strip=True) for heading in root.find_all("h2")] == ["一、问题的提出", "二、合同履行"]
+    body_text = root.get_text(" ", strip=True)
+    assert "编者按：本文整理了合同履行中的常见争议。" in body_text
+    assert "[1] 参见匿名研究资料。" in body_text
+    for unrelated in ("首页", "走进律所", "栏目入口", "相关人员", "上一篇文章", "返回列表", "免责声明"):
+        assert unrelated not in body_text
+
+
+def test_general_web_prefers_article_content_over_the_page_shell():
+    article = import_fixture("https://example.com/insights/article", """
+    <html><head><title>示例新闻站</title>
+      <meta property="og:title" content="交易履行 - 实务问题｜研究笔记"></head>
+    <body><header><h1>示例新闻站</h1><nav>站点导航</nav></header>
+    <main id="content"><div class="sidebar">热门文章与订阅服务</div>
+      <section itemprop="articleBody">
+        <p>本篇讨论交易中出现的法律问题，并从当事人意思表示、合同义务以及履行情况出发，分析相关约定的效力和争议处理方法。</p>
+        <nav aria-label="目录"><a href="#detail">具体分析</a></nav>
+        <h2 id="detail">具体分析</h2><p>当事人应依据合同约定提交交易材料。</p>
+      </section>
+      <div class="related-articles">这几篇文章是站点另外推荐的内容。</div>
+    </main></body></html>
+    """)
+    assert article["title"] == "交易履行 - 实务问题｜研究笔记"
+    root = BeautifulSoup(article["content"], "html.parser").select_one(".body-web-import")
+    assert root.p.get_text().startswith("本篇讨论")
+    assert root.select_one(".body-web-toc a[href^='#web-source-']")
+    assert "热门文章" not in root.get_text()
+    assert "另外推荐" not in root.get_text()
 
 
 def test_import_only_reemits_allowed_markup_urls_and_styles():

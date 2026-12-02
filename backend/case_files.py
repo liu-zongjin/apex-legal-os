@@ -1911,13 +1911,59 @@ def register_case_file_routes(
             raise HTTPException(413, '文件过大，无法预览')
         from docx import Document
         def read_paragraphs():
-            return [{'number': index, 'text': paragraph.text} for index, paragraph in
-                    enumerate(Document(target).paragraphs, 1) if paragraph.text.strip()][:5000]
+            from itertools import islice
+            from .file_text import read_docx_blocks
+            paragraphs = [{'number': index, 'text': paragraph.text} for index, paragraph in
+                          enumerate(Document(target).paragraphs, 1) if paragraph.text.strip()][:5000]
+            blocks = [{'location': block.location, 'text': block.text} for block in
+                      islice(read_docx_blocks(target), 5001)]
+            return paragraphs, blocks
         try:
-            paragraphs = await _run_in_thread(read_paragraphs)
+            paragraphs, blocks = await _run_in_thread(read_paragraphs)
         except Exception as exc:
             raise HTTPException(422, '无法读取 Word 原文，请打开原件核对') from exc
-        return {'kind': 'docx', 'name': target.name, 'paragraphs': paragraphs}
+        metadata = target.stat()
+        return {'kind': 'docx', 'name': target.name, 'paragraphs': paragraphs,
+                'blocks': blocks[:5000], 'truncated': len(blocks) > 5000,
+                'size': metadata.st_size, 'modified_at': _iso_timestamp(metadata.st_mtime),
+                'modified_ns': str(metadata.st_mtime_ns)}
+
+    @app.post("/api/case-manager/cases/{case_id}/local-files/citation-page")
+    async def preview_pdf_citation(case_id: int, request: Request):
+        require_action(request)
+        import fitz
+        from fastapi.responses import Response
+        from .case_source_preview import render_pdf_citation
+        body = await request.json()
+        if not isinstance(body, dict) or not isinstance(body.get('quote'), str) or not 4 <= len(body['quote']) <= 700:
+            raise HTTPException(422, '引句长度无效')
+        page = body.get('page', 1)
+        if type(page) is not int or page < 1:
+            raise HTTPException(422, '原件页码无效')
+        root = _bound_root(get_db, case_id)
+        target = _resolve_inside(root, body.get('path'), allow_root=False)
+        if not target.is_file() or target.suffix.lower() != '.pdf':
+            raise HTTPException(422, '请选择案件中的 PDF 原件')
+        try:
+            stat = target.stat()
+        except OSError as error:
+            raise HTTPException(409, '案件文件当前不可读取，请重新打开核对') from error
+        if stat.st_size > 100 * 1024 * 1024:
+            raise HTTPException(413, '文件过大，请拆分后核对')
+        identity = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
+        try:
+            (image, status, focus), actual_page = await _run_in_thread(render_pdf_citation, target, page, body['quote'])
+            current = _resolve_inside(_bound_root(get_db, case_id), body['path'], allow_root=False)
+            after = current.stat()
+            if current != target or (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) != identity:
+                raise HTTPException(409, '案件文件在读取时发生变化，请重新打开核对')
+        except (OSError, ValueError, fitz.FileDataError) as error:
+            raise HTTPException(422, '无法读取 PDF 原页，请检查文件或页码') from error
+        headers = {'Cache-Control': 'no-store', 'X-Stella-Citation-Status': status,
+                   'X-Stella-Citation-Page': str(actual_page)}
+        if focus is not None:
+            headers['X-Stella-Citation-Y'] = f'{focus:.5f}'
+        return Response(image, media_type='image/png', headers=headers)
 
     @app.post("/api/case-manager/cases/{case_id}/local-files/preview")
     async def preview_local_file(case_id: int, request: Request):

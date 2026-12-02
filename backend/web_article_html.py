@@ -47,6 +47,113 @@ DECORATION = re.compile(r"^[·•.・…\-—\s]+$")
 ANCHOR_HINT = re.compile(r"(?:^|[\s_-])(?:toc|table-of-contents|article-contents)(?:$|[\s_-])", re.I)
 RASTER_DATA = re.compile(r"data:image/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=]+", re.I)
 
+ARTICLE_BODY = (
+    "article, [itemprop~='articleBody'], [class*='rich_media_content'], "
+    "[class*='article-content'], [class*='articleContent'], [class*='article-body'], [class*='articleBody'], "
+    "[class*='post-content'], [class*='postContent'], [class*='news-content'], [class*='newsContent'], "
+    "[class*='detail-content'], [class*='detailContent'], .entry-content, .Entry-content, .article, #article, "
+    "#UCAP-CONTENT, .pages_content, .trs_editor_view, [class*='trs_paper'], .TRS_Editor, .trs_article, .zoom, "
+    ".detail_content, .detail-cont, .detail_cont, .news_detail, .news_detail_content, .text_content, .text_cont"
+)
+PAGE_BODY = (
+    "main, [role='main'], .content, #content, .articles, "
+    "[class*='main-content'], [class*='mainContent'], #main-content, .page-content, .content-inner"
+)
+ARTICLE_TITLE = (
+    "h1, [itemprop~='headline']:not(meta), #article-title, .article-title, "
+    ".article_title, .entry-title, .post-title, .news-title, .news_title, .detail-title"
+)
+PUBLICATION_LABEL = re.compile(r"^\s*(?:发布时间|发布日期|发表时间|发表日期)\s*[:：]")
+PUBLICATION_DATE = re.compile(r"\s*(?:19|20)\d{2}\s*[-./年]")
+
+
+def _has_toc_hint(node):
+    return bool(TOC_LABEL.fullmatch(node.get("aria-label", "")) or ANCHOR_HINT.search(
+        " ".join([node.get("id", ""), *node.get("class", [])])))
+
+
+def _unlinked_text_length(node):
+    return len(node.get_text(strip=True)) - sum(len(link.get_text(strip=True)) for link in node.find_all("a"))
+
+
+def _pick_marked_body(soup, selector):
+    candidates = [(node, _unlinked_text_length(node)) for node in soup.select(selector)]
+    if not candidates:
+        return None
+    body, length = max(candidates, key=lambda pair: pair[1])
+    if length < 50:
+        return None
+    # A named body inside an article can exclude layout around its prose. Keep
+    # the outer article when it also holds a substantial part of the text.
+    for candidate, candidate_length in candidates:
+        if candidate_length >= max(50, length * .85) and any(parent is body for parent in candidate.parents):
+            return candidate
+    return body
+
+
+def _publication_header(body):
+    row = body.find_previous_sibling()
+    if row is None:
+        return "", ""
+    byline = row.get_text(" ", strip=True)
+    label = PUBLICATION_LABEL.match(byline)
+    if not label or len(byline) > 160 or not PUBLICATION_DATE.match(byline, label.end()):
+        return "", ""
+    heading = row.find_previous_sibling()
+    if heading is None or heading.find(["a", "p", "ol", "ul", "table"]):
+        return "", ""
+    title = _block_text(heading)
+    return (title, byline) if 4 <= len(title) <= 180 else ("", "")
+
+
+def select_web_article(soup):
+    """Locate the body, displayed title and adjacent byline of a general web article."""
+    for node in soup.select(
+        "script, style, footer, iframe, noscript, form, button, body > .footer, "
+        "[role='banner'], [role='contentinfo'], .site-header, .site-footer, "
+        ".breadcrumb, .breadcrumbs, .pagination, .related-articles, .related-posts, .recommended-articles"
+    ):
+        node.decompose()
+    for node in soup.select("nav, aside, [role='navigation'], [role='complementary'], .nav, .navbar, .site-nav, .sidebar"):
+        if node.attrs is not None and not _has_toc_hint(node):
+            node.decompose()
+
+    body = _pick_marked_body(soup, ARTICLE_BODY)
+    if body is None:
+        # On legacy templates the headline and the editor's body can both be
+        # plain divs. A dated publication row between them identifies the pair.
+        for label in soup.find_all(string=PUBLICATION_LABEL):
+            for row in (label.parent, label.parent.parent):
+                if row is None:
+                    continue
+                candidate = row.find_next_sibling()
+                if candidate is None or candidate.name not in {"article", "section", "div", "p"}:
+                    continue
+                title, byline = _publication_header(candidate)
+                if title and _unlinked_text_length(candidate) >= 50:
+                    return candidate, title, byline
+        body = _pick_marked_body(soup, PAGE_BODY)
+
+    if body is not None:
+        title, byline = _publication_header(body)
+        if title:
+            return body, title, byline
+        heading = body.select_one(ARTICLE_TITLE)
+        if heading is None and body.parent.name not in {"body", "html", "[document]"}:
+            heading = body.parent.select_one(f":scope > :is({ARTICLE_TITLE}), :scope > header :is({ARTICLE_TITLE})")
+        if heading is not None and (title := _block_text(heading)):
+            return body, title, ""
+
+    for selector in ("meta[property='og:title']", "meta[name='twitter:title']", "meta[itemprop~='headline']"):
+        meta = soup.select_one(selector)
+        if meta and (title := meta.get("content", "").strip()):
+            return body, title, ""
+    heading = soup.find("h1")
+    if heading is not None and (title := _block_text(heading)):
+        return body, title, ""
+    title = re.split(r"[|_-]", _block_text(soup.title), maxsplit=1)[0].strip() if soup.title else ""
+    return body, title, ""
+
 
 def _length(value, limit=192, relative_limit=12, percent_limit=100, unitless_limit=0):
     match = LENGTH.fullmatch(value)
@@ -255,7 +362,44 @@ def _heading_role(node):
     return ""
 
 
-def extract_web_article_html(element, page_url):
+def _split_br_delimited_paragraphs(root, fragment):
+    """Keep paragraph boundaries from editors that use pairs of <br> tags."""
+    for paragraph in root.find_all("p"):
+        if not paragraph.find("br", recursive=False) or paragraph.find_parent(["figure", "blockquote", "table", "li"]):
+            continue
+        groups = [[]]
+        pending = []
+        breaks = 0
+        for child in paragraph.children:
+            if isinstance(child, Tag) and child.name == "br":
+                pending.append(child)
+                breaks += 1
+                continue
+            if breaks and not isinstance(child, Tag) and not child.strip():
+                pending.append(child)
+                continue
+            if breaks < 2:
+                groups[-1].extend(pending)
+            elif any(isinstance(node, Tag) or node.strip() for node in groups[-1]):
+                groups.append([])
+            groups[-1].append(child)
+            pending = []
+            breaks = 0
+        if len(groups) == 1:
+            continue
+        groups[-1].extend(pending)
+        for index, nodes in enumerate(groups):
+            attrs = dict(paragraph.attrs)
+            if index:
+                attrs.pop("data-web-anchor", None)
+            split = fragment.new_tag("p", attrs=attrs)
+            for child in nodes:
+                split.append(child.extract())
+            paragraph.insert_before(split)
+        paragraph.decompose()
+
+
+def extract_web_article_html(element, page_url, *, split_br_paragraphs=False):
     """Preserve source structure and safe inline presentation before storage."""
     import copy
 
@@ -290,8 +434,7 @@ def extract_web_article_html(element, page_url):
         if tag not in BLOCKS | INLINE | CONTAINERS:
             node.unwrap()
             continue
-        toc_hint = bool(TOC_LABEL.fullmatch(node.get("aria-label", "")) or ANCHOR_HINT.search(
-            " ".join([node.get("id", ""), *node.get("class", [])])))
+        toc_hint = _has_toc_hint(node)
         if tag == "nav" and not toc_hint:
             node.decompose()
             continue
@@ -353,6 +496,8 @@ def extract_web_article_html(element, page_url):
     if has_palette:
         root["class"].append("body-web-palette")
     _group_inline_runs(root, fragment)
+    if split_br_paragraphs:
+        _split_br_delimited_paragraphs(root, fragment)
     for link in root.select("a[href^='#']"):
         anchor = anchors.get(unquote(link["href"][1:]))
         if anchor:

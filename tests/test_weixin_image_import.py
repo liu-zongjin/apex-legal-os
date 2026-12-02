@@ -12,19 +12,20 @@ from bs4 import BeautifulSoup
 from PIL import Image
 import requests
 from backend.article_structure import classify_article_block
-from backend.web_article_html import extract_web_article_html
+from backend.web_article_html import extract_web_article_html, select_web_article
 
 
 NAMES = {
     'clean_article_text_noise', 'html_to_processing_text', 'is_meaningful_article_text',
     'ensure_meaningful_weixin_content', '_ocr_weixin_images', '_complete_weixin_content',
     '_launch_weixin_browser', 'fetch_webpage', 'extract_author',
-    'sanitize_author_name',
+    'sanitize_author_name', 'extract_text_with_structure', 'normalize_content', 'extract_title_from_text',
 }
 tree = ast.parse((Path(__file__).resolve().parents[1] / 'backend/main.py').read_text())
 scope = dict(re=re, BeautifulSoup=BeautifulSoup, requests=requests, HEADERS={}, Path=Path, urlparse=urlparse)
 scope['classify_article_block'] = classify_article_block
 scope['extract_web_article_html'] = extract_web_article_html
+scope['select_web_article'] = select_web_article
 exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
                               and n.name in NAMES], type_ignores=[]), '<weixin-helpers>', 'exec'), scope)
 

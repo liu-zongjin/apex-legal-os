@@ -724,7 +724,8 @@ def register_download_center_routes(app, get_db):
                 def progress(**values): store.update(item['id'], **values)
                 destination = qq_mail_mcp._collect_month_dir(account) if purpose=='invoice' else store.root / item['id']
                 result = qq_mail_mcp.collect_attachments(uid, account=account, attachment_ids=ids,
-                    destination_dir=destination, progress=progress, folder=str(body.get("folder") or "inbox"))
+                    destination_dir=destination, progress=progress, folder=str(body.get("folder") or "inbox"),
+                    expected_scope=body.get("cache_scope"))
                 downloaded_at = now()
                 saved_count, failures = 0, []
                 for saved in result['saved']:

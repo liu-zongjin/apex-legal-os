@@ -100,6 +100,47 @@ def test_context_qualifier_requires_identical_quote_and_keeps_more_specific_desc
     assert len(collapse_events([shorter, different])) == 2
 
 
+def test_payment_table_source_attribution_does_not_duplicate_the_same_statement():
+    date = '2025年9月1日'
+    quote = f'{date}，甲公司向乙公司支付10元，购买配件。'
+    spaced_date = '2025 年 09 月 01 日'
+    spaced_quote = quote.replace(date, spaced_date)
+    rows = [
+        event(1, quote, date, '付款情况表中记载，' + quote),
+        event(2, spaced_quote, spaced_date, '答辩人付款情况表显示：' + spaced_quote),
+        event(3, quote, date, '被告的付款情况表载明' + quote),
+        event(4, quote, date, '甲公司答辩状付款表中记载' + quote),
+        event(5, quote, date, quote.replace('，购买', '，说明为购买')),
+    ]
+    original = copy.deepcopy(rows)
+
+    timeline = public_job({'kind': 'timeline', 'timeline_events': rows})
+    assert len(timeline['timeline_duplicate_groups']) == 1
+    assert set(timeline['timeline_duplicate_groups'][0]) == {row['id'] for row in rows}
+    assert len(timeline['timeline_events']) == len(rows)
+    projection, = collapse_events(rows)
+    assert {ref['path'] for ref in projection['evidence']} == {row['evidence'][0]['path'] for row in rows}
+    assert {ref['quote'] for ref in projection['evidence']} == {quote, spaced_quote}
+    assert rows == original
+
+
+def test_same_day_payment_table_remains_separate_for_different_transactions():
+    date = '2025年9月1日'
+    first_payment = f'{date}，甲公司向乙公司付款10元。'
+    second_payee = f'{date}，甲公司向丙公司付款10元。'
+    second_payment = f'{date}，甲公司另向乙公司付款10元。'
+    quote = first_payment + second_payee + second_payment
+    rows = [
+        event(1, quote, date, '付款情况表记载，' + first_payment),
+        event(2, quote, date, '答辩人付款情况表记载，' + second_payee),
+        event(3, quote, date, '被告付款情况表记载，' + second_payment),
+        # A summary that omits “另” still cites a different payment row.
+        event(4, second_payment, date, '被告付款情况表记载，' + first_payment),
+    ]
+    assert not duplicate_groups(rows)
+    assert len(collapse_events(rows)) == len(rows)
+
+
 def test_distinct_or_uncertain_occurrences_and_user_reviews_are_not_collapsed():
     first, second = duplicated_accounts()
     assert len(collapse_events([first, second])) == 1

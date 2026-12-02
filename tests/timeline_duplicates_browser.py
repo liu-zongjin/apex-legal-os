@@ -1,5 +1,4 @@
 """Browser regression against a disposable anonymous case and real workflow routes."""
-import copy
 import json
 import os
 import shutil
@@ -41,14 +40,22 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
             except Exception:
                 time.sleep(.1)
         with sqlite3.connect(runtime/'fixture.db') as conn:
-            conn.execute('CREATE TABLE case_manager_parties(case_id INTEGER,name TEXT,role TEXT,party_group TEXT,sort_order INTEGER,id INTEGER)')
-            conn.executemany('INSERT INTO case_manager_parties VALUES(?,?,?,?,?,?)',
+            conn.executemany('INSERT INTO case_manager_parties(case_id,name,role,party_group,sort_order,id) VALUES(?,?,?,?,?,?)',
                              [(1, '甲', '原告', 'client', 0, 1), (1, '乙', '被告', 'other', 1, 2)])
         case = runtime/'匿名材料'
-        for name in ('原告起诉状.pdf', '被告答辩状.pdf'):
+        copied_input = f'#Stella办案成果/{"a" * 32}/inputs/0.pdf'
+        source_prefixes = {
+            '原告起诉状.pdf': '',
+            '被告答辩状.pdf': '付款情况表记载，',
+            copied_input: '答辩人的付款情况表载明',
+        }
+        (case/copied_input).parent.mkdir(parents=True)
+        for name in source_prefixes:
             shutil.copyfile(case/'02_付款凭证.pdf', case/name)
+        independent = '同日交付记录.txt'
+        (case/independent).write_text('2026年1月1日，甲公司向乙公司交付货物。', encoding='utf-8')
         task = request(base + '/api/case-workflows/cases/1/tasks',
-                       {'kind': 'timeline', 'paths': ['原告起诉状.pdf', '被告答辩状.pdf']})
+                       {'kind': 'timeline', 'paths': [*source_prefixes, independent]})
         task_url = base + '/api/case-workflows/cases/1/tasks/' + task['id']
         for _ in range(200):
             task = request(task_url)
@@ -58,29 +65,29 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
         assert task['status'] == 'completed', task
         path = case/'Stella办案成果'/task['id']/'task.json'
         saved = json.loads(path.read_text())
-        assert len(saved['timeline_events']) == 2
-        # The fixture model marks every pair as a conflict; use an agreed account
-        # and add a separate same-day event to exercise the date index as well.
+        assert len(saved['timeline_events']) == 4
+        # Model an existing task that analyzed a copied input and used different
+        # source attributions for the same fact. Keep a separate same-day event.
         saved['timeline_conflicts'] = []
         saved['timeline_issues'] = []
         for row in saved['timeline_events']:
+            source_path = row['evidence'][0]['path']
+            if source_path == independent:
+                continue
             # The PDF fixture extracts spaces between year digits; the date
             # remains the exact substring from each cited passage.
             row['date_text'] = '2 0 2 6 年1 月1 日'
             row['original']['date_text'] = row['date_text']
-        separate = copy.deepcopy(saved['timeline_events'][0])
-        separate['id'] = 'independent_same_day'
-        separate['description'] = '匿名材料记载当日的另一项独立事实'
-        separate['original']['description'] = separate['description']
-        separate['topic'] = '独立事项'
-        saved['timeline_events'].append(separate)
+            row['description'] = source_prefixes[source_path] + row['description']
+            row['original']['description'] = row['description']
         path.write_text(json.dumps(saved, ensure_ascii=False), encoding='utf-8')
         projected = request(task_url)
         assert len(projected['timeline_duplicate_groups']) == 1, projected
+        assert len(projected['timeline_duplicate_groups'][0]) == 3
 
         with sync_playwright() as play:
-            browser = (play.webkit.launch(headless=True) if os.environ.get('STELLA_TEST_WEBKIT') == '1'
-                       else play.chromium.launch(headless=True, channel='chrome'))
+            engine = play.webkit if os.environ.get('STELLA_TEST_WEBKIT') == '1' else play.chromium
+            browser = engine.launch(headless=True)
             page = browser.new_page(viewport={'width': 1440, 'height': 900})
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
@@ -88,26 +95,32 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
             page.locator('.timeline-entry').first.wait_for(timeout=30000)
             page.wait_for_function("document.querySelectorAll('.timeline-entry').length === 2")
             assert page.locator('.timeline-mini [data-mini-target]').count() == 1
-            group = page.locator('.timeline-entry').filter(has=page.get_by_text('查看 2 条材料记载'))
+            group = page.locator('.timeline-entry').filter(has=page.get_by_text('查看 3 条材料记载'))
             assert group.count() == 1
             assert group.locator('.timeline-card-lane').inner_text() == '多方材料'
-            group.get_by_text('查看 2 条材料记载').click()
-            assert group.locator('[data-time-source]').count() == 3
-            group.get_by_role('button', name='查看原文').last.click()
-            page.locator('#preview[open]').wait_for()
-            assert page.locator('#previewPath').inner_text() in ('原告起诉状.pdf', '被告答辩状.pdf')
-            page.locator('#closePreview').click()
-            group.get_by_role('button', name='复核此记录').last.click()
+            group.get_by_text('查看 3 条材料记载').click()
+            assert group.locator('[data-time-source]').count() == 4
+            for source_path in source_prefixes:
+                peer = group.locator('.timeline-comparison-peer').filter(has_text=source_path)
+                with page.expect_response('**/material-preview?*') as preview_response:
+                    peer.get_by_role('button', name='查看原文').click()
+                assert preview_response.value.ok, source_path
+                page.locator('#preview[open]').wait_for()
+                assert page.locator('#previewPath').inner_text() == source_path
+                page.locator('#closePreview').click()
+            copied_peer = group.locator('.timeline-comparison-peer').filter(has_text=copied_input)
+            copied_event_id = copied_peer.get_by_role('button', name='复核此记录').get_attribute('data-group-review')
+            copied_peer.get_by_role('button', name='复核此记录').click()
             page.locator('.timeline-editor:not([hidden])').wait_for()
-            assert page.locator('.timeline-editor').get_attribute('data-review-id') in projected['timeline_duplicate_groups'][0]
+            assert page.locator('.timeline-editor').get_attribute('data-review-id') == copied_event_id
             page.locator('#closeTimelineReview').click()
 
-            group = page.locator('.timeline-entry').filter(has=page.get_by_text('查看 2 条材料记载'))
             group.locator('[data-delete-event]').click()
             page.wait_for_function("document.querySelectorAll('.timeline-entry').length === 1")
             after = request(task_url)
-            assert sum(row['review_status'] == 'excluded' for row in after['timeline_events']) == 2
-            assert sum(row['review_status'] != 'excluded' for row in after['timeline_events']) == 1
+            assert sum(row['review_status'] == 'excluded' for row in after['timeline_events']) == 3
+            remaining = [row for row in after['timeline_events'] if row['review_status'] != 'excluded']
+            assert [row['evidence'][0]['path'] for row in remaining] == [independent]
             assert not errors, errors
             browser.close()
     finally:

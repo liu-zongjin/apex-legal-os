@@ -1,6 +1,8 @@
 """Case-scoped manuscript routes with anonymous folders and a deterministic model."""
 import asyncio
+import copy
 import json
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -19,6 +21,206 @@ from backend.case_workflows import register_case_workflow_routes
 
 
 class CaseVisualizationTests(unittest.TestCase):
+    def test_generated_source_cells_use_verified_row_references(self):
+        from backend.case_visualization import _ai_document
+
+        chunks = [
+            {'id': 'p1', 'path': '合同.pdf', 'locator': '第 7 页', 'text': '合同约定付款。'},
+            {'id': 'p4', 'path': '答辩状.pdf', 'locator': '提取文本片段 2（未取得原件页码或段落位置）',
+             'text': '被告否认付款。'},
+        ]
+        document = {'title': '争点对照', 'layout': 'comparison',
+                    'columns': [{'id': 'issue', 'label': '争点'}, {'id': 'source', 'label': '出处'}],
+                    'rows': [
+                        {'id': 'a', 'cells': ['合同约定付款', 'p1、p4'], 'status': 'supported', 'source_ids': ['ref']},
+                        {'id': 'b', 'cells': ['尚待核对', 'p1'], 'status': 'uncertain', 'source_ids': ['missing']},
+                    ],
+                    'sources': [{'id': 'ref', 'chunk_id': 'p4', 'quote': '被告否认付款。'}]}
+        result = _ai_document(document, 'comparison', chunks, {})
+        self.assertEqual([row['cells'][1] for row in result['rows']], ['见本行关联出处', '未关联出处'])
+        self.assertEqual(result['rows'][0]['source_ids'], ['ref'])
+        self.assertEqual(result['rows'][1]['source_ids'], [])
+        self.assertEqual(result['sources'][0]['path'], '答辩状.pdf')
+        self.assertEqual(result['sources'][0]['locator'], '提取文本片段 2（未取得原件页码或段落位置）')
+
+    def test_pilot_amounts_use_only_their_cells_references(self):
+        from backend.case_visualization import _ai_document, _apply_revision, _manual_document, cell_grounding, reviewable_columns
+
+        chunks = [{'id': 'p1', 'path': '甲方付款记录.pdf', 'locator': '第 1 页', 'text': '甲方支付100元。'},
+                  {'id': 'p2', 'path': '乙方付款记录.pdf', 'locator': '第 2 页', 'text': '乙方支付200元。'}]
+        raw = {'title': '两列付款对照', 'layout': 'comparison',
+               'columns': [{'id': 'item', 'label': '事项'}, {'id': 'left', 'label': '甲方'},
+                           {'id': 'right', 'label': '乙方'}],
+               'rows': [{'id': 'payment', 'cells': ['付款', '100元', '200元'], 'status': 'supported',
+                         'source_ids': ['a', 'b'], 'cell_source_ids': {'left': ['a'], 'right': ['b']}}],
+               'sources': [{'id': 'a', 'chunk_id': 'p1', 'quote': chunks[0]['text']},
+                           {'id': 'b', 'chunk_id': 'p2', 'quote': chunks[1]['text']}]}
+        valid = _ai_document(copy.deepcopy(raw), 'comparison', chunks, {}, cell_pilot=True)
+        self.assertEqual(valid['rows'][0]['status'], 'supported')
+
+        swapped = copy.deepcopy(raw)
+        swapped['rows'][0]['cells'][1:] = ['200元', '100元']
+        invalid = _ai_document(swapped, 'comparison', chunks, {}, cell_pilot=True)
+        self.assertEqual(invalid['rows'][0]['status'], 'uncertain')
+        self.assertTrue(invalid['warnings'])
+        self.assertEqual([cell_grounding(invalid, invalid['rows'][0], side) for side in ('left', 'right')],
+                         ['uncertain', 'uncertain'])
+
+        edited = copy.deepcopy(valid)
+        edited['columns'][1:] = reversed(edited['columns'][1:])
+        edited['rows'][0]['cells'][1:] = reversed(edited['rows'][0]['cells'][1:])
+        reordered = _manual_document(edited, valid, cell_pilot=True)
+        self.assertEqual(cell_grounding(reordered, reordered['rows'][0], 'right'), 'supported')
+        edited['columns'].pop()
+        edited['rows'][0]['cells'].pop()
+        self.assertEqual(_manual_document(edited, valid, cell_pilot=True)['rows'][0]['cell_source_ids'],
+                         {'right': ['b']})
+
+        edited = copy.deepcopy(valid)
+        edited['columns'].insert(0, edited['columns'].pop(2))
+        edited['rows'][0]['cells'].insert(0, edited['rows'][0]['cells'].pop(2))
+        substantive_first = _manual_document(edited, valid, cell_pilot=True)
+        self.assertEqual([column['id'] for column in reviewable_columns(substantive_first)], ['right', 'left'])
+        self.assertEqual(substantive_first['rows'][0]['cell_source_ids'], {'left': ['a'], 'right': ['b']})
+        self.assertEqual(substantive_first['rows'][0]['status'], 'supported')
+        edited['columns'].pop(1)
+        edited['rows'][0]['cells'].pop(1)
+        no_descriptor = _manual_document(edited, valid, cell_pilot=True)
+        self.assertIsNone(no_descriptor['cell_descriptor_id'])
+        self.assertEqual([column['id'] for column in reviewable_columns(no_descriptor)], ['right', 'left'])
+
+        patch = {'operations': [{'op': 'update', 'kind': 'row', 'id': 'payment',
+                                'fields': {'cell_source_ids': {'left': ['b']}}}]}
+        revised = _apply_revision(valid, patch, ('row', 'payment'), {}, [], '', {}, cell_pilot=True)
+        self.assertEqual(revised['rows'][0]['cell_source_ids'], {'left': ['b'], 'right': ['b']})
+        self.assertEqual(cell_grounding(revised, revised['rows'][0], 'left'), 'uncertain')
+        self.assertEqual(cell_grounding(revised, revised['rows'][0], 'right'), 'supported')
+
+        linked = copy.deepcopy(valid)
+        linked['rows'][0]['cell_source_ids']['left'] = ['b']
+        reassigned = _manual_document(linked, valid, cell_pilot=True)
+        self.assertEqual(reassigned['rows'][0]['status'], 'uncertain')
+        self.assertEqual(reassigned['rows'][0]['cell_source_ids'], {'left': ['b'], 'right': ['b']})
+
+        legacy = copy.deepcopy(valid)
+        legacy['rows'][0].pop('cell_source_ids')
+        self.assertEqual(cell_grounding(legacy, legacy['rows'][0], 'left'), 'unmapped')
+        self.assertNotIn('cell_source_ids', _manual_document(legacy, legacy, cell_pilot=True)['rows'][0])
+
+        (self.root / '付款记录.txt').write_text('甲方支付100元。乙方支付200元。', encoding='utf-8')
+
+        async def model(model, messages):
+            payload = json.loads(messages[-1]['content'])
+            self.assertIn('cell_source_ids', messages[0]['content'])
+            document = copy.deepcopy(raw)
+            for ref in document['sources']:
+                ref['chunk_id'] = payload['excerpts'][0]['id']
+            return json.dumps({'document': document}), '', 'fixture'
+
+        self.workflow.call_ai = model
+        diagrams = self.generate(template_ids=['issues-positions', 'claim-amounts'], paths=['付款记录.txt'])
+        for diagram in diagrams:
+            self.assertEqual(diagram['document']['rows'][0]['cell_source_ids'], {'left': ['a'], 'right': ['b']})
+
+    def test_neutral_filename_does_not_promote_reported_opinion_to_fact(self):
+        from backend.case_visualization import _ai_document
+
+        quote = '被告称合同已解除。鉴定意见：设备存在故障。法院认定付款单据真实。'
+        chunks = [{'id': 'p1', 'path': '匿名判决书.pdf', 'locator': '第 1 页', 'text': quote}]
+        raw = {'layout': 'network', 'title': '争议经过', 'nodes': [
+            {'id': 'contract', 'label': '合同已解除', 'status': 'supported', 'source_ids': ['ref']},
+            {'id': 'fault', 'label': '设备存在故障', 'status': 'supported', 'source_ids': ['ref']},
+            {'id': 'payment', 'label': '付款单据真实', 'status': 'supported', 'source_ids': ['ref']},
+            {'id': 'trimmed', 'label': '合同已解除', 'status': 'supported', 'source_ids': ['short']},
+        ], 'sources': [{'id': 'ref', 'chunk_id': 'p1', 'quote': quote},
+                       {'id': 'short', 'chunk_id': 'p1', 'quote': '合同已解除'}]}
+        output = _ai_document(raw, 'network', chunks, {})
+        self.assertEqual([node['status'] for node in output['nodes']],
+                         ['uncertain', 'uncertain', 'supported', 'uncertain'])
+        self.assertEqual([node['source_ids'] for node in output['nodes']], [['ref']] * 3 + [['short']])
+        self.assertTrue(output['sources'][1]['attributed'])
+
+    def test_quoted_qualifiers_and_reported_account_survive_literal_matching(self):
+        from backend.case_visualization import _ai_document
+
+        claim = '合同已解除'
+        cases = [
+            ('被告称，就合同履行一事，合同已解除。', None, 'uncertain', None),
+            ('裁判文书中的被告答辩意见为：合同已解除。', claim, 'uncertain', 'attributed'),
+            ('被告称：\n合同已解除。', claim, 'uncertain', 'attributed'),
+            ('“合同已解除”系被告的主张。', None, 'uncertain', None),
+            ('“合同已解除”系被告的主张。', claim, 'uncertain', 'attributed'),
+            ('鉴定结论为合同已解除。', None, 'uncertain', None),
+            ('法院未认定合同已解除。', claim, 'uncertain', 'qualified'),
+            ('被告称合同已解除，但本院认定合同已解除。', None, 'supported', None),
+        ]
+        for original, excerpt, expected, flag in cases:
+            with self.subTest(original=original, excerpt=excerpt):
+                chunks = [{'id': 'p', 'path': '匿名裁判文书.pdf', 'locator': '第 1 页', 'text': original}]
+                document = {'title': '合同解除争议', 'layout': 'network',
+                            'nodes': [{'id': 'contract', 'label': claim, 'status': 'supported', 'source_ids': ['ref']}],
+                            'sources': [{'id': 'ref', 'chunk_id': 'p', 'quote': excerpt or original}]}
+                result = _ai_document(document, 'network', chunks, {})
+                self.assertEqual(result['nodes'][0]['status'], expected)
+                if flag:
+                    self.assertTrue(result['sources'][0][flag])
+                    self.assertEqual(result['sources'][0]['quote'], excerpt)
+
+        for original, expected in (
+            ('被告称，就涉案付款一事，甲方支付乙方100元。', 'uncertain'),
+            ('本院查明，甲方未向乙方支付100元。', 'uncertain'),
+            ('甲方拒绝向乙方支付100元。', 'uncertain'),
+            ('甲方应当向乙方支付100元。', 'uncertain'),
+            ('甲方承诺向乙方支付100元。', 'uncertain'),
+            ('如对方交付合格货物，甲方向乙方支付100元。', 'uncertain'),
+            ('本院查明，甲方已向乙方支付100元。', 'supported'),
+        ):
+            with self.subTest(original=original):
+                chunks = [{'id': 'p', 'path': '匿名裁判文书.pdf', 'locator': '第 1 页', 'text': original}]
+                graph = {'title': '付款方向', 'layout': 'network',
+                         'nodes': [{'id': 'a', 'label': '甲方'}, {'id': 'b', 'label': '乙方'}],
+                         'edges': [{'id': 'payment', 'from': 'a', 'to': 'b', 'label': '支付100元',
+                                    'status': 'supported', 'source_ids': ['ref']}],
+                         'sources': [{'id': 'ref', 'chunk_id': 'p', 'quote': original}]}
+                result = _ai_document(graph, 'network', chunks, {})
+                self.assertEqual(result['edges'][0]['status'], expected)
+
+    def test_pilot_confirmation_distinguishes_currency_scale_and_sign(self):
+        from backend.case_visualization import _cell_numbers_supported
+
+        for value, quote, expected in (
+            ('人民币100', 'USD 100', False),
+            ('100元', '金额 USD 100', False),
+            ('100元', '金额100万', False),
+            ('100', '-100', False),
+            ('USD 100', '已支付100美元', True),
+            ('USD 100', '金额为HK$100', False),
+            ('100 元', '金额为￥100', True),
+            ('-100', '负100', True),
+            ('100元', '表格第2列记录100', True),
+            ('2025年5月', '2025年5月6日', True),
+        ):
+            with self.subTest(value=value, quote=quote):
+                self.assertEqual(_cell_numbers_supported(value, quote), expected)
+
+    def test_pilot_amount_cannot_be_supported_by_a_clipped_number(self):
+        from backend.case_visualization import _ai_document, cell_grounding
+
+        original = '甲方主张已支付2100元。乙方支付100元。'
+        chunks = [{'id': 'p', 'path': '付款记录.pdf', 'locator': '第 1 页', 'text': original}]
+        document = {'title': '付款金额', 'layout': 'comparison',
+                    'columns': [{'id': 'item', 'label': '事项'}, {'id': 'a', 'label': '甲方'}, {'id': 'b', 'label': '乙方'}],
+                    'rows': [{'id': 'payment', 'cells': ['付款', '100元', '100元'], 'status': 'supported',
+                              'cell_source_ids': {'a': ['cut'], 'b': ['exact']}}],
+                    'sources': [{'id': 'cut', 'chunk_id': 'p', 'quote': '100元'},
+                                {'id': 'exact', 'chunk_id': 'p', 'quote': '乙方支付100元'}]}
+        result = _ai_document(document, 'comparison', chunks, {}, cell_pilot=True)
+        self.assertEqual(result['rows'][0]['status'], 'uncertain')
+        self.assertTrue(result['sources'][0]['attributed'])
+        self.assertTrue(result['sources'][0]['number_fragment'])
+        self.assertEqual(cell_grounding(result, result['rows'][0], 'a'), 'uncertain')
+        self.assertEqual(cell_grounding(result, result['rows'][0], 'b'), 'supported')
+
     def setUp(self):
         self.vision = AsyncMock(return_value=False)
         capability = patch('backend.ai_capabilities.resolve_image_input', new=self.vision)
@@ -144,6 +346,46 @@ class CaseVisualizationTests(unittest.TestCase):
         self.assertEqual(self.client.delete(url + '?revision=2').status_code, 200)
         self.assertEqual(self.client.get(self.base).json()['diagrams'], [])
 
+    def test_semantic_node_types_survive_edits_without_changing_fact_grounding(self):
+        async def model(model, messages):
+            payload = json.loads(messages[-1]['content'])
+            if 'template' not in payload:
+                return json.dumps({'operations': [{'op': 'update', 'kind': 'node', 'id': 'a',
+                                                   'fields': {'type': 'generic'}}]}), '', 'fixture'
+            chunk = payload['excerpts'][0]
+            return json.dumps({'document': {
+                'title': '关系图', 'layout': 'network',
+                'nodes': [{'id': 'a', 'label': '甲公司', 'type': 'subject', 'status': 'supported', 'source_ids': ['r']},
+                          {'id': 'b', 'label': '乙公司', 'status': 'supported', 'source_ids': ['r']}],
+                'edges': [{'id': 'ab', 'from': 'a', 'to': 'b', 'label': '持有60%股权', 'direction': 'both',
+                           'status': 'supported', 'source_ids': ['r']}],
+                'sources': [{'id': 'r', 'chunk_id': chunk['id'], 'quote': '甲公司持有乙公司60%股权。'}],
+            }}), '', 'fixture'
+
+        self.workflow.call_ai = model
+        diagram, = self.generate(template_ids=['party-relationships'])
+        document = diagram['document']
+        url = self.base + '/' + diagram['id']
+        self.assertEqual(document['nodes'][0]['type'], 'subject')
+        self.assertNotIn('type', document['nodes'][1])
+        self.assertEqual(document['edges'][0]['direction'], 'both')
+        self.assertEqual(document['edges'][0]['status'], 'uncertain')
+
+        document['nodes'][1]['type'] = 'subject'
+        document['edges'][0]['direction'] = 'forward'
+        saved = self.client.put(url, json={'revision': 1, 'document': document})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        document = saved.json()['diagram']['document']
+        self.assertEqual(document['nodes'][1]['type'], 'subject')
+        self.assertEqual(document['nodes'][1]['status'], 'supported')
+        self.assertEqual(document['edges'][0]['status'], 'manual')
+        self.assertEqual(document['edges'][0]['source_ids'], ['r'])
+        revised = self.client.post(url + '/revise', json={'revision': 2, 'document': document,
+            'instruction': '将选中节点显示为其他类型', 'target': {'kind': 'node', 'id': 'a'}})
+        self.assertEqual(revised.status_code, 200, revised.text)
+        node = self.client.get(self.base).json()['diagrams'][0]['document']['nodes'][0]
+        self.assertEqual((node['type'], node['status'], node['source_ids']), ('generic', 'supported', ['r']))
+
     def test_ai_completion_cannot_overwrite_a_faster_human_edit(self):
         diagram, = self.generate(template_ids=['equity-control'])
         url = self.base + '/' + diagram['id']
@@ -259,6 +501,48 @@ class CaseVisualizationTests(unittest.TestCase):
         self.assertEqual(forward['source_ids'], ['r'])
         submission, = self.generate(template_ids=['equity-control'], paths=['起诉状.txt'])
         self.assertEqual(submission['document']['edges'][0]['status'], 'claimed')
+
+    def test_manual_reference_changes_recheck_associated_graph_elements_and_ordinary_table_rows(self):
+        from backend.case_visualization import _ai_document, _manual_document
+
+        excerpts = [
+            {'id': 'payment', 'path': '匿名付款记录.txt', 'locator': '第 1 段', 'text': '甲公司向乙公司支付100元。'},
+            {'id': 'delivery', 'path': '匿名寄送记录.txt', 'locator': '第 1 段', 'text': '甲公司寄出通知。'},
+            {'id': 'receipt', 'path': '匿名凭证.txt', 'locator': '第 1 段', 'text': '凭证记载甲公司向乙公司支付100元。'},
+        ]
+        refs = [{'id': item['id'], 'chunk_id': item['id'], 'quote': item['text']} for item in excerpts]
+        graph = _ai_document({
+            'title': '匿名往来', 'layout': 'network', 'sources': refs,
+            'nodes': [{'id': 'a', 'label': '甲公司', 'status': 'supported', 'source_ids': ['payment']},
+                      {'id': 'b', 'label': '乙公司', 'status': 'supported', 'source_ids': ['payment']},
+                      {'id': 'c', 'label': '乙公司', 'status': 'claimed', 'source_ids': ['payment']},
+                      {'id': 'd', 'label': '乙公司', 'status': 'supported', 'source_ids': ['payment']}],
+            'edges': [{'id': 'pay', 'from': 'a', 'to': 'b', 'label': '支付100元',
+                       'status': 'supported', 'source_ids': ['payment']}],
+        }, 'network', excerpts, {})
+        changed = copy.deepcopy(graph)
+        for element in (changed['nodes'][1], changed['nodes'][2], changed['edges'][0]):
+            element['source_ids'] = ['delivery']
+        changed['nodes'][3]['source_ids'] = []
+        self.assertEqual(graph['edges'][0]['status'], 'supported')
+        saved = _manual_document(changed, graph)
+        self.assertEqual([item['status'] for item in saved['nodes']], ['supported', 'uncertain', 'claimed', 'manual'])
+        self.assertEqual(saved['edges'][0]['status'], 'uncertain')
+        self.assertEqual(saved['edges'][0]['source_ids'], ['delivery'])
+
+        table = _ai_document({
+            'title': '匿名往来明细', 'layout': 'table', 'sources': refs,
+            'columns': [{'id': 'fact', 'label': '事项'}, {'id': 'source', 'label': '出处'}],
+            'rows': [{'id': side, 'cells': ['支付100元', ''], 'status': 'supported', 'source_ids': ['payment']}
+                     for side in ('correct', 'wrong')],
+        }, 'table', excerpts, {})
+        self.assertEqual([item['status'] for item in table['rows']], ['supported', 'supported'])
+        changed = copy.deepcopy(table)
+        changed['rows'][0]['source_ids'] = ['receipt']
+        changed['rows'][1]['source_ids'] = ['delivery']
+        saved = _manual_document(changed, table)
+        self.assertEqual([item['status'] for item in saved['rows']], ['supported', 'uncertain'])
+        self.assertEqual([item['cells'][1] for item in saved['rows']], ['见本行关联出处', '见本行关联出处'])
 
     def test_ai_cannot_attribute_an_unsupplied_fact_to_the_user(self):
         diagram, = self.generate(template_ids=['equity-control'])
@@ -423,3 +707,305 @@ class CaseVisualizationTests(unittest.TestCase):
         self.assertEqual(consents, [False, True])
         self.assertTrue(diagram['document']['sources'][0]['ocr'])
         self.assertNotIn('vision', diagram['document']['sources'][0])
+
+    def test_review_only_confirms_saved_version_and_rechecks_file_and_semantic_changes(self):
+        diagram, = self.generate(template_ids=['equity-control'])
+        binding = self.client.get(self.base).json()['binding_id']
+        url = self.base + '/' + diagram['id']
+        request = {'binding_id': binding, 'revision': diagram['revision']}
+        calls = len(self.calls)
+
+        initial = self.client.post(url + '/review', json=request)
+        self.assertEqual(initial.status_code, 200, initial.text)
+        self.assertEqual(initial.json()['items'][0]['state'], 'pending')
+        self.assertEqual(initial.json()['sources'][0]['version_state'], 'current')
+        self.assertNotIn('path', initial.json()['sources'][0])
+        self.assertNotIn('quote', initial.json()['sources'][0])
+
+        fact_title = {'target': {'kind': 'title'}, 'heading_type': 'fact'}
+        pending_title = self.client.put(url + '/review', json={**request, **fact_title})
+        self.assertEqual(pending_title.status_code, 200, pending_title.text)
+        self.assertIn('事实陈述型标题缺少独立出处', pending_title.json()['items'][0]['warnings'])
+        request['revision'] = pending_title.json()['diagram']['revision']
+        self.assertEqual(self.client.put(url + '/review', json={**request, **fact_title, 'confirmed': True}).status_code, 422)
+
+        a = {'kind': 'node', 'id': 'company-a'}
+        confirmed = self.client.put(url + '/review', json={**request, 'target': a, 'confirmed': True})
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        node_review = next(item for item in confirmed.json()['items'] if item['target'] == a)
+        self.assertEqual(node_review['state'], 'confirmed')
+        self.assertEqual(confirmed.json()['diagram']['document']['nodes'][0]['status'],
+                         diagram['document']['nodes'][0]['status'])
+        self.assertEqual(self.client.post(url + '/review', json=request).status_code, 409)
+        request['revision'] = confirmed.json()['diagram']['revision']
+        moved = confirmed.json()['diagram']['document']
+        moved['nodes'][0].update(x=123, y=456)
+        saved = self.client.put(url, json={**request, 'document': moved})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        request['revision'] = saved.json()['diagram']['revision']
+        latest = self.client.post(url + '/review', json=request).json()
+        self.assertEqual(next(item['state'] for item in latest['items'] if item['target'] == a), 'confirmed')
+
+        material = self.root / '交易材料.txt'
+        material.write_text('替换后的匿名材料。', encoding='utf-8')
+        changed = self.client.post(url + '/review', json=request).json()
+        self.assertEqual(changed['sources'][0]['version_state'], 'changed')
+        self.assertEqual(next(item['state'] for item in changed['items'] if item['target'] == a), 'stale')
+        self.assertNotEqual(changed['version_token'], latest['version_token'])
+        self.assertEqual(self.client.put(url + '/review', json={**request, 'target': a, 'confirmed': True}).status_code, 409)
+        material.unlink()
+        missing = self.client.post(url + '/review', json=request).json()
+        self.assertEqual(missing['sources'][0]['version_state'], 'missing')
+        self.assertEqual(self.client.post(url + '/review', json={**request, 'binding_id': 'a' * 32}).status_code, 409)
+        self.assertEqual(self.client.post(url.replace('/cases/1/', '/cases/2/') + '/review', json=request).status_code, 409)
+        self.assertEqual(len(self.calls), calls)
+
+    def test_review_detects_replaced_file_with_preserved_size_and_modified_time(self):
+        diagram, = self.generate(template_ids=['equity-control'])
+        request = {'binding_id': self.client.get(self.base).json()['binding_id'], 'revision': diagram['revision']}
+        target = {'kind': 'node', 'id': 'company-a'}
+        url = self.base + '/' + diagram['id'] + '/review'
+        initial = self.client.post(url, json=request).json()
+        self.assertTrue(initial['sources'][0]['version_recorded'])
+        self.assertEqual(initial['sources'][0]['version_state'], 'current')
+
+        material = self.root / '交易材料.txt'
+        previous = material.stat()
+        replacement = self.root / '待替换.txt'
+        replacement.write_bytes(material.read_bytes().replace(b'100', b'200'))
+        os.utime(replacement, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        replacement.replace(material)
+        self.assertEqual((material.stat().st_size, material.stat().st_mtime_ns),
+                         (previous.st_size, previous.st_mtime_ns))
+        refreshed = self.client.post(url, json=request).json()
+        self.assertEqual(refreshed['sources'][0]['version_state'], 'changed')
+        self.assertNotEqual(refreshed['version_token'], initial['version_token'])
+        rejected = self.client.put(url, json={**request, 'target': target, 'confirmed': True})
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+
+    def test_review_rechecks_title_when_text_moves_between_heading_fields(self):
+        diagram, = self.generate(template_ids=['equity-control'])
+        binding = self.client.get(self.base).json()['binding_id']
+        url = self.base + '/' + diagram['id']
+        document = {**diagram['document'], 'title': '交易关系', 'subtitle': '股权情况\n甲公司持有乙公司60%股权。'}
+        initial = self.client.put(url, json={
+            'binding_id': binding, 'revision': diagram['revision'], 'document': document,
+        })
+        self.assertEqual(initial.status_code, 200, initial.text)
+        request = {'binding_id': binding, 'revision': initial.json()['diagram']['revision']}
+        title = self.client.put(url + '/review', json={**request, 'target': {'kind': 'title'},
+                                'heading_type': 'fact', 'source_ids': ['s1'], 'confirmed': True})
+        self.assertEqual(title.status_code, 200, title.text)
+        request['revision'] = title.json()['diagram']['revision']
+        node = {'kind': 'node', 'id': 'company-a'}
+        other = self.client.put(url + '/review', json={**request, 'target': node, 'confirmed': True})
+        self.assertEqual(other.status_code, 200, other.text)
+        self.assertEqual(other.json()['items'][0]['state'], 'confirmed')
+        request['revision'] = other.json()['diagram']['revision']
+
+        document.update(title='交易关系\n股权情况', subtitle='甲公司持有乙公司60%股权。')
+        saved = self.client.put(url, json={**request, 'document': document})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        request['revision'] = saved.json()['diagram']['revision']
+        reopened = self.client.post(url + '/review', json=request)
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        self.assertEqual(reopened.json()['items'][0]['text'], title.json()['items'][0]['text'])
+        self.assertEqual(reopened.json()['items'][0]['state'], 'stale')
+        self.assertEqual(next(item['state'] for item in reopened.json()['items'] if item['target'] == node), 'confirmed')
+
+    def test_review_resolves_original_preview_after_tracked_folder_rename(self):
+        from backend.case_automation import _move_managed_folder
+        from backend.case_files import register_case_file_routes
+
+        register_case_file_routes(self.app, self.get_db, self.root, parse_file=None, call_ai=None,
+                                  require_management=lambda request: None)
+        old_folder = self.root / '材料旧目录'
+        old_folder.mkdir()
+        original = old_folder / '交易材料.txt'
+        (self.root / original.name).rename(original)
+        old_path = original.relative_to(self.root).as_posix()
+        diagram, = self.generate(template_ids=['equity-control'], paths=[old_path])
+        request = {'binding_id': self.client.get(self.base).json()['binding_id'], 'revision': diagram['revision']}
+        url = self.base + '/' + diagram['id'] + '/review'
+        initial = self.client.post(url, json=request)
+        self.assertEqual(initial.status_code, 200, initial.text)
+        self.assertNotIn('preview_path', initial.json()['sources'][0])
+        target = {'kind': 'node', 'id': 'company-a'}
+        confirmed = self.client.put(url, json={**request, 'target': target, 'confirmed': True})
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        request['revision'] = confirmed.json()['diagram']['revision']
+
+        new_folder = self.root / '材料新目录'
+        _move_managed_folder(self.get_db, self.root, old_folder, new_folder, [(1, str(self.root))])
+        refreshed = self.client.post(url, json=request)
+        self.assertEqual(refreshed.status_code, 200, refreshed.text)
+        source = refreshed.json()['sources'][0]
+        self.assertEqual(source['version_state'], 'current')
+        self.assertEqual(source['check_token'], initial.json()['sources'][0]['check_token'])
+        item = next(item for item in refreshed.json()['items'] if item['target'] == target)
+        self.assertEqual(item['state'], 'confirmed')
+        self.assertEqual(source['preview_path'], (new_folder / original.name).relative_to(self.root).as_posix())
+        preview_url = '/api/case-manager/cases/1/local-files/preview'
+        preview = self.client.post(preview_url, json={'path': source['preview_path']})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertIn('甲公司持有乙公司60%股权。', preview.json()['content'])
+        saved = self.client.get(self.base).json()['diagrams'][0]
+        self.assertEqual(saved['document']['sources'][0]['path'], old_path)
+
+    def test_review_can_compare_current_original_for_legacy_source_without_claiming_version_match(self):
+        diagram, = self.generate(template_ids=['equity-control'])
+        stored_path = next(self.root.glob('*/visualizations-1.json'))
+        store = json.loads(stored_path.read_text(encoding='utf-8'))
+        store['diagrams'][0]['document']['sources'][0].pop('version')
+        stored_path.write_text(json.dumps(store, ensure_ascii=False), encoding='utf-8')
+        request = {'binding_id': self.client.get(self.base).json()['binding_id'], 'revision': diagram['revision']}
+        target = {'kind': 'node', 'id': 'company-a'}
+        url = self.base + '/' + diagram['id'] + '/review'
+        approval = {**request, 'target': target, 'confirmed': True}
+        initial = self.client.post(url, json=request).json()['sources'][0]
+        self.assertFalse(initial['version_recorded'])
+        unchecked = self.client.put(url, json=approval)
+        self.assertEqual(unchecked.status_code, 409, unchecked.text)
+        material = self.root / '交易材料.txt'
+        original = material.read_text(encoding='utf-8')
+        material.write_text(original + '\n新收到的匿名材料。', encoding='utf-8')
+        stale_check = self.client.put(url, json={**approval, 'source_checks': {initial['id']: initial['check_token']}})
+        self.assertEqual(stale_check.status_code, 409, stale_check.text)
+        self.assertIn('复核期间关联原件发生变化', stale_check.json()['detail'])
+        material.write_text(original, encoding='utf-8')
+        current = self.client.post(url, json=request).json()['sources'][0]
+        confirmed = self.client.put(url, json={**approval, 'source_checks': {current['id']: current['check_token']}})
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        reviewed = confirmed.json()
+        self.assertEqual(reviewed['sources'][0]['version_state'], 'unknown')
+        item = next(item for item in reviewed['items'] if item['target'] == target)
+        self.assertEqual(item['state'], 'confirmed')
+        self.assertIn('历史引句未记录可比对的文件版本', item['warnings'])
+        (self.root / '交易材料.txt').write_text('发生变化的匿名原件。', encoding='utf-8')
+        refreshed = self.client.post(url, json={**request, 'revision': reviewed['diagram']['revision']}).json()
+        self.assertEqual(refreshed['sources'][0]['version_state'], 'unknown')
+        self.assertEqual(next(item['state'] for item in refreshed['items'] if item['target'] == target), 'stale')
+
+    def test_ai_revision_can_reuse_source_id_from_older_metadata(self):
+        diagram, = self.generate(template_ids=['equity-control'])
+        stored_path = next(self.root.glob('*/visualizations-1.json'))
+        store = json.loads(stored_path.read_text(encoding='utf-8'))
+        document = store['diagrams'][0]['document']
+        source = document['sources'][0]
+        source['version'].pop('file_fingerprint')
+        stored_path.write_text(json.dumps(store, ensure_ascii=False), encoding='utf-8')
+
+        async def ai(model, messages):
+            excerpt = json.loads(messages[-1]['content'])['excerpts'][0]
+            return json.dumps({'operations': [{'op': 'update', 'kind': 'node', 'id': 'company-a',
+                                                'fields': {'emphasis': True}}],
+                               'sources': [{'id': source['id'], 'chunk_id': excerpt['id'],
+                                            'quote': source['quote']}]}), '', 'fixture'
+
+        self.workflow.call_ai = ai
+        revised = self.client.post(self.base + '/' + diagram['id'] + '/revise', json={
+            'revision': diagram['revision'], 'document': document, 'instruction': '突出甲公司',
+            'target': {'kind': 'node', 'id': 'company-a'}, 'paths': [source['path']],
+        })
+        self.assertEqual(revised.status_code, 200, revised.text)
+        self.assertEqual(revised.json()['diagram']['document']['sources'], [source])
+
+    def test_review_binds_legacy_rows_to_cells_and_limits_semantic_invalidation(self):
+        async def ai(model, messages):
+            prompt = json.loads(messages[-1]['content'])
+            chunk = prompt['excerpts'][0]['id']
+            doc = {'title': '匿名金额对照', 'layout': 'comparison',
+                   'columns': [{'id': 'topic', 'label': '事项'}, {'id': 'a', 'label': '甲方'},
+                               {'id': 'b', 'label': '乙方'}],
+                   'rows': [{'id': 'r', 'cells': ['款项', '100元', '60%'], 'source_ids': ['payment', 'shares']}],
+                   'sources': [{'id': 'payment', 'chunk_id': chunk, 'quote': '甲公司向乙公司支付人民币100元。'},
+                               {'id': 'shares', 'chunk_id': chunk, 'quote': '甲公司持有乙公司60%股权。'}]}
+            return json.dumps({'document': doc}, ensure_ascii=False), '', 'fixture'
+
+        self.workflow.call_ai = ai
+        diagram, = self.generate(template_ids=['claim-amounts'])
+        binding = self.client.get(self.base).json()['binding_id']
+        url = self.base + '/' + diagram['id']
+        request = {'binding_id': binding, 'revision': diagram['revision']}
+        left = {'kind': 'cell', 'id': 'r', 'column_id': 'a'}
+        right = {'kind': 'cell', 'id': 'r', 'column_id': 'b'}
+        initial = self.client.post(url + '/review', json=request).json()
+        self.assertEqual(len({source['material_key'] for source in initial['sources']}), 1)
+        left_item = next(item for item in initial['items'] if item['target'] == left)
+        self.assertEqual(left_item['source_ids'], [])
+        self.assertIn('仅关联本行', left_item['warnings'][0])
+        rejected = self.client.put(url + '/review', json={**request, 'target': left,
+                                                         'source_ids': ['shares'], 'confirmed': True})
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+        for target, ref in ((left, 'payment'), (right, 'shares')):
+            accepted = self.client.put(url + '/review', json={**request, 'target': target,
+                                                             'source_ids': [ref], 'confirmed': True})
+            self.assertEqual(accepted.status_code, 200, accepted.text)
+            result = accepted.json()
+            request['revision'] = result['diagram']['revision']
+        self.assertEqual(result['diagram']['document']['rows'][0]['cell_source_ids'], {'a': ['payment'], 'b': ['shares']})
+        document = result['diagram']['document']
+        order = (2, 0, 1)
+        document['columns'] = [document['columns'][index] for index in order]
+        document['rows'][0]['cells'] = [document['rows'][0]['cells'][index] for index in order]
+        moved = self.client.put(url, json={**request, 'document': document})
+        self.assertEqual(moved.status_code, 200, moved.text)
+        request['revision'] = moved.json()['diagram']['revision']
+        rearranged = self.client.post(url + '/review', json=request).json()['items']
+        self.assertTrue(all(item['state'] == 'confirmed' for item in rearranged if item['target'] in (left, right)))
+        self.assertEqual({item['target']['column_id'] for item in rearranged if item['target']['kind'] == 'cell'}, {'a', 'b'})
+        document = moved.json()['diagram']['document']
+        document['columns'][0]['label'] = '乙方新表头'
+        saved = self.client.put(url, json={**request, 'document': document})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        request['revision'] = saved.json()['diagram']['revision']
+        items = self.client.post(url + '/review', json=request).json()['items']
+        self.assertEqual(next(item['state'] for item in items if item['target'] == left), 'confirmed')
+        self.assertEqual(next(item['state'] for item in items if item['target'] == right), 'stale')
+
+    def test_review_rechecks_row_support_when_cell_source_changes(self):
+        alternate_path = '其他金额.txt'
+        (self.root / alternate_path).write_text('另有付款2100元。某项目金额100万。另一项目金额USD 100。余额为-100。',
+                                               encoding='utf-8')
+
+        async def ai(model, messages):
+            excerpts = {chunk['path']: chunk['id'] for chunk in json.loads(messages[-1]['content'])['excerpts']}
+            excerpt = excerpts['交易材料.txt']
+            return json.dumps({'document': {
+                'title': '匿名金额对照', 'layout': 'comparison',
+                'columns': [{'id': 'topic', 'label': '事项'}, {'id': 'a', 'label': '付款'},
+                            {'id': 'b', 'label': '持股'}],
+                'rows': [{'id': 'r', 'cells': ['交易', '100元', '60%'], 'status': 'supported',
+                          'cell_source_ids': {'a': ['payment'], 'b': ['shares']}}],
+                'sources': [{'id': 'payment', 'chunk_id': excerpt, 'quote': '甲公司向乙公司支付人民币100元。'},
+                            {'id': 'shares', 'chunk_id': excerpt, 'quote': '甲公司持有乙公司60%股权。'},
+                            {'id': 'clipped', 'chunk_id': excerpts[alternate_path], 'quote': '100元'},
+                            {'id': 'wrong-unit', 'chunk_id': excerpts[alternate_path], 'quote': '某项目金额100万。'},
+                            {'id': 'wrong-currency', 'chunk_id': excerpts[alternate_path], 'quote': '另一项目金额USD 100。'},
+                            {'id': 'wrong-sign', 'chunk_id': excerpts[alternate_path], 'quote': '余额为-100。'}],
+            }}, ensure_ascii=False), '', 'fixture'
+
+        self.workflow.call_ai = ai
+        diagram, = self.generate(template_ids=['claim-amounts'])
+        self.assertEqual(diagram['document']['rows'][0]['status'], 'supported')
+        self.assertTrue(diagram['document']['sources'][2]['number_fragment'])
+        binding = self.client.get(self.base).json()['binding_id']
+        url = self.base + '/' + diagram['id'] + '/review'
+        request = {'binding_id': binding, 'revision': diagram['revision']}
+        right = {'kind': 'cell', 'id': 'r', 'column_id': 'b'}
+        confirmed = self.client.put(url, json={**request, 'target': right, 'confirmed': True})
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        request['revision'] = confirmed.json()['diagram']['revision']
+        left = {'kind': 'cell', 'id': 'r', 'column_id': 'a'}
+        for wrong_source in ('clipped', 'wrong-unit', 'wrong-currency', 'wrong-sign'):
+            rejected = self.client.put(url, json={**request, 'target': left,
+                                                   'source_ids': [wrong_source], 'confirmed': True})
+            self.assertEqual(rejected.status_code, 422, rejected.text)
+        saved = self.client.put(url, json={**request, 'target': left, 'source_ids': ['shares']})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        result = saved.json()
+        self.assertEqual(result['diagram']['document']['rows'][0]['status'], 'uncertain')
+        left_item = next(item for item in result['items'] if item['target'] == left)
+        self.assertEqual(left_item['fact_status'], 'uncertain')
+        self.assertTrue(left_item['warnings'])
+        self.assertEqual(next(item['state'] for item in result['items'] if item['target'] == right), 'confirmed')

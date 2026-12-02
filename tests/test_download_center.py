@@ -143,7 +143,8 @@ class DownloadCenterTests(unittest.TestCase):
     def test_mail_jobs_distinguish_invoice_and_confirmed_case_material(self):
         calls = []
 
-        def collect(uid, account, attachment_ids, destination_dir, progress, folder):
+        def collect(uid, account, attachment_ids, destination_dir, progress, folder, expected_scope):
+            self.assertEqual(expected_scope, 'anonymous-sent-scope')
             calls.append((account, destination_dir, folder, attachment_ids))
             directory = Path(destination_dir)
             directory.mkdir(exist_ok=True)
@@ -177,7 +178,7 @@ class DownloadCenterTests(unittest.TestCase):
                 response = self.client.post('/api/download-center/mail-jobs', json={
                     'uid': '10', 'account': account, 'purpose': purpose,
                     'case_id': 1 if purpose == 'case' else 0, 'confirmed': True,
-                    'folder': 'sent', 'attachment_ids': selected,
+                    'folder': 'sent', 'attachment_ids': selected, 'cache_scope': 'anonymous-sent-scope',
                 })
                 self.assertEqual(response.status_code, 200, response.text)
                 job_id = response.json()['id']

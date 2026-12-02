@@ -19,6 +19,7 @@ export function validateEvent(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body) ||
       Object.keys(body).filter(key=>key!=='channel').sort().join(',') !== 'install_id,os,version' ||
       (body.channel!==undefined && !['source','package'].includes(body.channel)) ||
+      typeof body.install_id !== 'string' || typeof body.version !== 'string' || typeof body.os !== 'string' ||
       !UUID.test(body.install_id) || !/^[1-9][0-9]{0,17}$/.test(body.version) ||
       !/^(?:[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,3}|Windows 10\.0\.[0-9]{4,6})$/.test(body.os)) {
     throw new Error('invalid_event');
@@ -77,12 +78,12 @@ export async function login(request, env) {
 }
 
 async function trackedIngest(request, env) {
-  let response; const state = {sampled:false};
+  let response; const state = {withinLimit:false,sampled:false};
   try { response = await ingest(request, env, state); }
   catch { response = json({error:'storage_failure'},503); }
-  // A successful, throttled heartbeat is deliberately write-free. Older clients
-  // can report every minute; tracking every receipt defeats the six-hour gate.
-  if (response.status === 204 && !state.sampled) return response;
+  // Requests rejected before or by the limiter must not create diagnostic writes.
+  // Successful duplicate heartbeats also remain write-free within the six-hour gate.
+  if (!state.withinLimit || (response.status === 204 && !state.sampled)) return response;
   const outcome = response.status === 204 ? 'sampled' : (await response.clone().json()).error;
   try {
     await env.DB.prepare(`INSERT INTO telemetry_health(day,outcome,count,last_at) VALUES(?,?,1,?)
@@ -99,6 +100,7 @@ async function ingest(request, env, state) {
   if (!env.INGEST_LIMITER || !(await env.INGEST_LIMITER.limit({key: request.headers.get('CF-Connecting-IP') || 'unknown'})).success) {
     return json({error:'rate_limited'}, 429);
   }
+  state.withinLimit = true;
   const reader = request.body?.getReader();
   let length = 0; const chunks = [];
   if (!reader) return json({error:'invalid_event'}, 400);
@@ -167,7 +169,8 @@ async function summary(env) {
   // activation time or delete earlier, potentially contaminated history.
   const cleanSince = Number.isSafeInteger(configured) && configured > 0 && configured <= now ? configured : null;
   const cleanDayStart = cleanSince ? Math.floor((cleanSince+28800)/86400)*86400-28800 : 0;
-  const [counts, versions, days, downloads, channels, sampling, legacy, today] = await env.DB.batch([
+  const firstUtcDay = new Date((now-29*86400)*1000).toISOString().slice(0,10);
+  const [counts, versions, days, downloads, channels, sampling, legacy, today, systems, health, healthStart] = await env.DB.batch([
     env.DB.prepare(`SELECT count(*) AS installations,
       coalesce(sum(max(last_seen,coalesce(received_at,last_seen)) >= ?),0) AS online,
       coalesce(sum(max(last_seen,coalesce(received_at,last_seen)) >= ?),0) AS active_day,
@@ -178,14 +181,14 @@ async function summary(env) {
     env.DB.prepare('SELECT total,checked_at,assets_json FROM download_snapshots WHERE id=1'),
     env.DB.prepare('SELECT channel,count(*) AS count FROM installations LEFT JOIN telemetry_receipts ON installation_id=id WHERE max(last_seen,coalesce(received_at,last_seen)) >= ? GROUP BY channel').bind(now-30*86400),
     env.DB.prepare('SELECT min(at) AS started_at FROM application_samples'),
-    env.DB.prepare("SELECT day,count(*) AS count FROM daily_activity WHERE day >= ? GROUP BY day ORDER BY day").bind(new Date((now-29*86400)*1000).toISOString().slice(0,10)),
-    env.DB.prepare('SELECT count(DISTINCT installation_id) AS count FROM application_samples WHERE at >= ? AND at <= ?').bind(Math.max(dayStart,cleanSince||0),now)
+    env.DB.prepare('SELECT day,count(*) AS count FROM daily_activity WHERE day >= ? GROUP BY day ORDER BY day').bind(firstUtcDay),
+    env.DB.prepare('SELECT count(DISTINCT installation_id) AS count FROM application_samples WHERE at >= ? AND at <= ?').bind(Math.max(dayStart,cleanSince||0),now),
+    env.DB.prepare("SELECT CASE WHEN os LIKE 'Windows %' THEN 'windows' WHEN channel='source' AND version='2026110501' AND os GLOB '[1-9]*.[0-9]*.[0-9]*' THEN 'mac' ELSE 'unknown' END AS system,count(*) AS count FROM installations LEFT JOIN telemetry_receipts ON installation_id=id WHERE max(last_seen,coalesce(received_at,last_seen))>=? GROUP BY system").bind(now-30*86400),
+    env.DB.prepare('SELECT outcome,sum(count) AS count,max(last_at) AS last_at FROM telemetry_health WHERE day >= ? GROUP BY outcome').bind(firstUtcDay),
+    env.DB.prepare('SELECT min(day) AS first_day FROM telemetry_health')
   ]);
   const download = downloads.results[0];
-  const systems = await env.DB.prepare("SELECT CASE WHEN os LIKE 'Windows %' THEN 'windows' WHEN channel='source' AND version='2026110501' AND os GLOB '[1-9]*.[0-9]*.[0-9]*' THEN 'mac' ELSE 'unknown' END AS system,count(*) AS count FROM installations LEFT JOIN telemetry_receipts ON installation_id=id WHERE max(last_seen,coalesce(received_at,last_seen))>=? GROUP BY system").bind(now-30*86400).all();
-  const health = await env.DB.prepare('SELECT outcome,sum(count) AS count,max(last_at) AS last_at FROM telemetry_health WHERE day >= ? GROUP BY outcome').bind(new Date((now-29*86400)*1000).toISOString().slice(0,10)).all();
-  const healthStart = await env.DB.prepare('SELECT min(day) AS first_day FROM telemetry_health').first();
-  return json({systems:systems.results,telemetry_health:health.results,telemetry_health_since:healthStart?.first_day||null,as_of:now, ...counts.results[0],
+  return json({systems:systems.results,telemetry_health:health.results,telemetry_health_since:healthStart.results[0]?.first_day||null,as_of:now, ...counts.results[0],
     today_active:today.results[0].count,application_clean_since:cleanSince,versions:versions.results, days:days.results, channels:channels.results,
     legacy_days:legacy.results, timezone:'Asia/Shanghai', activity_history_since:sampling.results[0]?.started_at||null,
     downloads:download ? {...download, assets:JSON.parse(download.assets_json), assets_json:undefined,

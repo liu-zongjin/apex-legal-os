@@ -1174,6 +1174,11 @@
       </div>
     </div>
     
+    <div class="history-section" id="ownHistorySection" style="border-radius: 12px; padding: 20px; margin-top: 20px;">
+      <h3 style="margin: 0 0 16px; font-size: 14px;">📋 授权委托书历史记录</h3>
+      <div class="history-list" id="ownHistoryList"></div>
+    </div>
+
     <!-- 历史记录 - 放在填写信息和实时预览下方，与所函生成器样式一致 -->
     <div class="history-section" id="historySection" style="display: none; background: white; border-radius: 12px; padding: 20px; margin-top: 20px; box-shadow: 0 2px 12px rgba(0,0,0,0.06);">
       <h3 style="margin: 0 0 16px 0; font-size: 14px; color: #374151;">📋 从所函历史记录导入</h3>
@@ -1680,14 +1685,61 @@
     }
     
     // 加载所函历史记录
+    async function loadOwnHistory() {
+      const list = document.getElementById('ownHistoryList');
+      try {
+        const response = await fetch('/api/power-attorney/history');
+        if (!response.ok) throw new Error('读取失败');
+        const result = await response.json();
+        list.replaceChildren();
+        if (!result.history.length) { list.textContent = '暂无历史记录'; return; }
+        result.history.slice(0, 10).forEach(item => {
+          const row = document.createElement('div');
+          row.className = 'history-item';
+          const info = document.createElement('div');
+          info.className = 'history-item-info';
+          const title = document.createElement('span');
+          title.className = 'history-item-title';
+          title.textContent = (item.clients || []).join('、') || '未知委托人';
+          const meta = document.createElement('span');
+          meta.className = 'history-item-meta';
+          meta.textContent = [item.caseType, item.repName, item.date].filter(Boolean).join(' · ');
+          info.append(title, meta);
+          const actions = document.createElement('div');
+          actions.className = 'history-item-right';
+          const open = document.createElement('button');
+          open.type = 'button'; open.className = 'history-item-action'; open.textContent = '导入';
+          open.style.cssText = 'opacity:1; background:transparent; border:0; cursor:pointer; padding:4px 8px';
+          open.addEventListener('click', () => { importFromSuohanHistory(item); restoreHistoryDate(item.date, 'docDate'); });
+          const remove = document.createElement('button');
+          remove.type = 'button'; remove.className = 'history-item-delete'; remove.textContent = '删除';
+          remove.style.opacity = '1';
+          remove.addEventListener('click', async () => {
+            try {
+              const response = await fetch(`/api/power-attorney/history/${item.id}`, {method: 'DELETE'});
+              if (!response.ok) throw new Error('删除失败');
+              await loadOwnHistory();
+            } catch (error) { list.insertAdjacentText('afterbegin', '删除失败，请重试。'); }
+          });
+          actions.append(open, remove); row.append(info, actions); list.append(row);
+        });
+      } catch (error) { list.textContent = '历史记录读取失败，请刷新重试'; }
+    }
+    function restoreHistoryDate(value, id) {
+      const match = String(value || '').match(/^(\d{4})[-年](\d{1,2})[-月](\d{1,2})/);
+      if (match) {
+        document.getElementById(id).value = `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`;
+        updatePreview();
+      }
+    }
+
     async function loadHistory() {
+      await loadOwnHistory();
       try {
         const response = await fetch('/api/suohan/history');
         const data = await response.json();
         
-        if (data.history && data.history.length > 0) {
-          renderHistory(data.history);
-        }
+        renderHistory(data.history || []);
       } catch (e) {
         console.error('加载历史记录失败:', e);
       }
@@ -1807,6 +1859,8 @@
         document.getElementById('caseTypeInput').value = item.caseType;
       }
       
+      document.getElementById('caseNumber').value = item.caseNumber || '';
+
       // 填充日期
       if (item.date) {
         document.getElementById('docDate').value = item.date;
@@ -2499,6 +2553,7 @@
         
         if (response.ok) {
           alert('已保存到历史记录');
+          await loadOwnHistory();
         } else {
           const error = await response.json();
           alert('保存失败：' + (error.detail || '未知错误'));

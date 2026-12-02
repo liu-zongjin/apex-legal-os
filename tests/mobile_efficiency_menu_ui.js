@@ -13,6 +13,7 @@ module.exports = async function checkEfficiencyMenu(page, engine) {
       await page.evaluate(dark => document.body.classList.toggle('dark-mode',dark),dark);
       await page.evaluate(()=>openToolsMenu());
       await page.waitForTimeout(300);
+      assert.equal(await page.locator('[data-tools-group="case"] .tools-popup-col-title').textContent(), '案件系统');
       const bounds = await page.locator('#tools-header').boundingBox();
       const size = page.viewportSize();
       assert(bounds.width>200 && bounds.x>=-1 && bounds.x+bounds.width<=width+1, JSON.stringify({width,bounds}));
@@ -21,15 +22,16 @@ module.exports = async function checkEfficiencyMenu(page, engine) {
         assert.equal(await page.locator('#tools-popup').getAttribute('aria-modal'),'true');
         const close = page.locator('.tools-popup-close-mobile');
         assert(await close.isVisible());
-        await page.locator('#tools-popup-edit-actions button').focus();
+        const settings = page.locator('#tools-popup').getByRole('button', {name:'打开设置', exact:true});
+        await settings.focus();
         await page.keyboard.press('Shift+Tab');
         assert(await page.locator('#tools-popup').evaluate(n=>n.contains(document.activeElement)),'keyboard focus must stay inside the full-screen menu');
         await page.keyboard.press('Tab');
-        assert(await page.locator('#tools-popup-edit-actions button').evaluate(n=>n===document.activeElement),'Tab must wrap back to the first control');
+        assert(await settings.evaluate(n=>n===document.activeElement),'Tab must wrap back to the first control');
         assert.equal(await page.locator('#tools-popup-categories button').count(),5);
         const initialHead = await page.locator('.tools-popup-head').boundingBox();
         for (const group of ['mail','case','tool','ai','document']) {
-          await page.locator(`#tools-popup-categories button`).filter({hasText:({mail:'邮件',case:'案件',tool:'工具',ai:'AI',document:'文书'})[group]}).click();
+          await page.locator('#tools-popup-categories').getByRole('button', {name:({mail:'邮件',case:'案件系统',tool:'工具',ai:'AI',document:'文书'})[group], exact:true}).click();
           const title = page.locator(`[data-tools-group="${group}"] .tools-popup-col-title`);
           const r=await title.boundingBox();
           const scroller=await page.locator('#tools-popup-list').boundingBox();

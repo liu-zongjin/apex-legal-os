@@ -289,12 +289,16 @@ def _gdems_delivery_id(url: str) -> str:
     """Return the opaque id from a Guangdong EMS electronic-delivery URL."""
     try:
         parsed = urllib.parse.urlparse(url)
-        if parsed.hostname != "sd.gdems.com":
+        if parsed.scheme != "https" or parsed.netloc.lower() != "sd.gdems.com":
             return ""
         match = re.fullmatch(r"/v3/dzsd/([A-Za-z0-9_-]{4,80})/?", parsed.path)
         return match.group(1) if match else ""
     except (TypeError, ValueError):
         return ""
+
+
+def _is_gdems_identity_page(html: str) -> bool:
+    return "/v3/static/wssd/verify.js" in html
 
 
 def _html_download_candidates(html: str, base_url: str) -> List[str]:
@@ -617,26 +621,34 @@ def extract_institution(text: str) -> str:
     return ""
 
 
-def _datetime_candidates(text: str, received_at: str = "", *, allow_inferred_year: bool = True) -> List[str]:
+def _datetime_candidates(
+    text: str, received_at: str = "", *, allow_inferred_year: bool = True, at_start: bool = False,
+) -> List[str]:
     base = dt.datetime.now()
     try:
         base = dt.datetime.fromisoformat((received_at or "").replace("Z", "+00:00")).replace(tzinfo=None)
     except ValueError:
         pass
     values: List[str] = []
+    clock = r"(?:星期[一二三四五六日天])?[，,\s]*(上午|下午|晚上|中午)?\s*(\d{1,2})(?!\d)(?:\s*[:：时点]\s*(\d{1,2}|半))?"
     patterns = (
-        r"(20\d{2})\s*[年\-/]\s*(\d{1,2})\s*[月\-/]\s*(\d{1,2})\s*日?(?:星期[一二三四五六日天])?[，,\s]*(上午|下午|晚上|中午)?\s*(\d{1,2})(?:\s*[:：时]\s*(\d{1,2}))?",
-        r"(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*日(?:星期[一二三四五六日天])?[，,\s]*(上午|下午|晚上|中午)?\s*(\d{1,2})(?:\s*[:：时]\s*(\d{1,2}))?",
+        r"(20\d{2})\s*[年\-/]\s*(\d{1,2})\s*[月\-/]\s*(\d{1,2})(?!\d)\s*日?" + clock,
+        r"(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*日" + clock,
     )
     for index, pattern in enumerate(patterns):
         if index == 1 and not allow_inferred_year:
             continue
-        for match in re.finditer(pattern, text or ""):
+        matches = re.finditer((r"\A" if at_start else "") + pattern, text or "")
+        for match in matches:
             groups = match.groups()
             if index == 0:
-                year, month, day = map(int, groups[:3]); meridiem = groups[3] or ""; hour = int(groups[4]); minute = int(groups[5] or 0)
+                year, month, day = map(int, groups[:3])
             else:
-                year = base.year; month, day = map(int, groups[:2]); meridiem = groups[2] or ""; hour = int(groups[3]); minute = int(groups[4] or 0)
+                year = base.year
+                month, day = map(int, groups[:2])
+            meridiem, hour_text, minute_text = groups[-3:]
+            hour = int(hour_text)
+            minute = 30 if minute_text == "半" else int(minute_text or 0)
             if meridiem in {"下午", "晚上"} and hour < 12:
                 hour += 12
             if meridiem == "中午" and hour < 11:
@@ -653,9 +665,57 @@ def _datetime_candidates(text: str, received_at: str = "", *, allow_inferred_yea
     return values
 
 
+_HEARING_TERM = r"(?:开庭|庭询|听证)"
+_HEARING_BEFORE_CHANGE = (
+    rf"{_HEARING_TERM}(?:审理)?(?:时间|日期|安排)?(?:由[^，,。；;\n]{{1,48}})?"
+    r"\s*[，,]?\s*(?:现|随后|后)?\s*(?:又|已|将|暂)?\s*(?:因故)?\s*"
+)
+_HEARING_RESCHEDULE = re.compile(r"(?:变更|调整|改期|改定|延期|推迟|改)\s*(?:至|为|到)|(?:另行|重新)\s*定于")
+_HEARING_UNSCHEDULE = re.compile(
+    rf"(?P<original_before>原(?:定的?)?)?{_HEARING_BEFORE_CHANGE}"
+    r"(?:(?:取消|延期|改期|推迟)(?!\s*[至为到])|(?:变更|调整)(?=\s*[，,]?\s*(?:另行|择日|待定)))|"
+    rf"(?:取消|延期|推迟)\s*(?:(?P<original_after>原(?:定的?)?)|本次|此次)?\s*{_HEARING_TERM}"
+)
+
+
+def _hearing_schedule_change(
+    text: str, received_at: str, *, allow_inferred_year: bool,
+) -> Tuple[str, str]:
+    if not re.search(_HEARING_TERM, text):
+        return "", ""
+    cancellations = [
+        match for match in _HEARING_UNSCHEDULE.finditer(text)
+        if not re.search(r"(?:申请|如需|需要|可以|可|拟)\s*$", text[:match.start()])
+    ]
+    for marker in reversed(list(_HEARING_RESCHEDULE.finditer(text))):
+        before = text[:marker.start()]
+        after = re.sub(r"^[\s：:于]+", "", text[marker.end():])
+        if not (
+            re.search(rf"{_HEARING_BEFORE_CHANGE}$", before)
+            or re.match(rf"[^，,。；;！？\n]{{0,80}}?{_HEARING_TERM}(?!前|之前|以前)", after)
+        ):
+            continue
+        times = _datetime_candidates(after, received_at, allow_inferred_year=allow_inferred_year, at_start=True)
+        if times:
+            if any(
+                cancel.start() > marker.start() and not (cancel["original_before"] or cancel["original_after"])
+                for cancel in cancellations
+            ):
+                return "unscheduled", ""
+            return "rescheduled", times[0]
+        if re.match(r"\d|明日|明天|后天|次日|下周|下星期|另行通知|待定|择日", after):
+            return "unscheduled", ""
+    if cancellations:
+        return "unscheduled", ""
+    return "", ""
+
+
 def extract_fields(text: str, received_at: str = "", *, allow_inferred_year: bool = True) -> Dict[str, Any]:
     category = classify_text(text)
     datetimes = _datetime_candidates(text, received_at, allow_inferred_year=allow_inferred_year)
+    schedule_change, changed_at = _hearing_schedule_change(
+        text or "", received_at, allow_inferred_year=allow_inferred_year,
+    )
     location = ""
     match = re.search(r"(?:开庭地点|应到处所|地点|地址)\s*[：:]?\s*([^。；;\n]{2,120})", text or "")
     if match:
@@ -665,16 +725,19 @@ def extract_fields(text: str, received_at: str = "", *, allow_inferred_year: boo
         if token in (text or ""):
             event_type = token
             break
-    return {
-        "category": category,
+    fields = {
+        "category": "变更/取消" if schedule_change else category,
         "institution": extract_institution(text),
         "case_numbers": extract_case_numbers(text),
-        "event_at": datetimes[0] if datetimes else "",
+        "event_at": changed_at if schedule_change else (datetimes[0] if datetimes else ""),
         "datetimes": datetimes,
         "location": location,
         "event_type": event_type,
         "summary": re.sub(r"\s+", " ", text or "").strip()[:180],
     }
+    if schedule_change:
+        fields["hearing_schedule_change"] = schedule_change
+    return fields
 
 
 def _apple_date(value: Any) -> str:
@@ -1004,6 +1067,7 @@ def register_judicial_message_routes(
     # Short-lived in-memory sessions for recipient verification. Phone
     # numbers, captcha answers, and SMS codes are never written to disk.
     delivery_verifications: Dict[int, Dict[str, Any]] = {}
+    active_gdems_downloads: set[tuple[int, str]] = set()
 
     # Request-local transfer counters. No URLs, credentials or document content.
     download_progress: Dict[tuple[int, int], Dict[str, Any]] = {}
@@ -1062,6 +1126,19 @@ def register_judicial_message_routes(
         session = delivery_verifications.pop(document_id, None)
         if session:
             await session["client"].aclose()
+
+    def gdems_client(source_url: str) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            timeout=httpx.Timeout(45.0, connect=15.0),
+            follow_redirects=True,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+                ),
+                "Referer": source_url,
+            },
+        )
 
     def response_filename(response: httpx.Response, fallback: str = "法院文书") -> str:
         disposition = response.headers.get("content-disposition") or ""
@@ -1517,7 +1594,6 @@ def register_judicial_message_routes(
         return dict(next(item for item in document_rows(int(document["message_id"])) if item["id"] == document_id))
 
     async def fetch_url_document(url: str) -> tuple[bytes, str, str]:
-        current = url
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(45.0, connect=15.0),
             follow_redirects=False,
@@ -1533,36 +1609,37 @@ def register_judicial_message_routes(
                 "Accept": "text/html,application/xhtml+xml,application/pdf,application/octet-stream;q=0.9,*/*;q=0.8",
             },
         ) as client:
-            for _ in range(6):
-                _validate_public_url(current)
-                async with client.stream("GET", current) as response:
-                    if response.status_code in {301, 302, 303, 307, 308}:
-                        location = response.headers.get("location")
-                        if not location:
-                            raise HTTPException(status_code=502, detail="下载地址重定向不完整")
-                        current = urllib.parse.urljoin(current, location)
-                        continue
-                    if response.status_code >= 400:
-                        raise HTTPException(status_code=502, detail=f"文书下载失败（HTTP {response.status_code}）")
-                    declared = int(response.headers.get("content-length") or 0)
-                    if response.headers.get("content-encoding"):
-                        declared = 0  # aiter_bytes reports decoded, not wire bytes.
-                    if declared > MAX_DOCUMENT_BYTES:
+            return await stream_url_document(client, url)
+
+    async def stream_url_document(client: httpx.AsyncClient, url: str) -> tuple[bytes, str, str]:
+        current = url
+        for _ in range(6):
+            _validate_public_url(current)
+            async with client.stream("GET", current, follow_redirects=False) as response:
+                if response.status_code in {301, 302, 303, 307, 308}:
+                    location = response.headers.get("location")
+                    if not location:
+                        raise HTTPException(status_code=502, detail="下载地址重定向不完整")
+                    current = urllib.parse.urljoin(current, location)
+                    continue
+                if response.status_code >= 400:
+                    raise HTTPException(status_code=502, detail=f"文书下载失败（HTTP {response.status_code}）")
+                declared = int(response.headers.get("content-length") or 0)
+                if response.headers.get("content-encoding"):
+                    declared = 0  # aiter_bytes reports decoded, not wire bytes.
+                if declared > MAX_DOCUMENT_BYTES:
+                    raise HTTPException(status_code=413, detail=f"文书超过 {MAX_DOCUMENT_MB}MB 限制")
+                report_download(total_bytes=declared, received_bytes=0)
+                chunks: List[bytes] = []
+                total = 0
+                async for chunk in response.aiter_bytes():
+                    total += len(chunk)
+                    if total > MAX_DOCUMENT_BYTES:
                         raise HTTPException(status_code=413, detail=f"文书超过 {MAX_DOCUMENT_MB}MB 限制")
-                    report_download(total_bytes=declared, received_bytes=0)
-                    chunks: List[bytes] = []
-                    total = 0
-                    async for chunk in response.aiter_bytes():
-                        total += len(chunk)
-                        if total > MAX_DOCUMENT_BYTES:
-                            raise HTTPException(status_code=413, detail=f"文书超过 {MAX_DOCUMENT_MB}MB 限制")
-                        chunks.append(chunk)
-                        report_download(received_bytes=total)
-                    disposition = response.headers.get("content-disposition") or ""
-                    match = re.search(r"filename\\*?=(?:UTF-8''|[\"']?)([^\"';]+)", disposition, re.I)
-                    name = urllib.parse.unquote(match.group(1)) if match else Path(urllib.parse.urlparse(current).path).name
-                    return b"".join(chunks), name or "法院文书", response.headers.get("content-type") or ""
-            raise HTTPException(status_code=502, detail="下载地址重定向次数过多")
+                    chunks.append(chunk)
+                    report_download(received_bytes=total)
+                return b"".join(chunks), response_filename(response), response.headers.get("content-type") or ""
+        raise HTTPException(status_code=502, detail="下载地址重定向次数过多")
 
     async def court_delivery_manifest(url: str) -> List[Dict[str, str]]:
         """Resolve every file in a public court SMS delivery link without login."""
@@ -1841,7 +1918,6 @@ def register_judicial_message_routes(
         automatic: bool = False,
     ) -> Dict[str, Any]:
         """Download, validate, and stage/archive every item in one delivery link."""
-        message_id = int(document["message_id"])
         manifest = await court_delivery_manifest(document["source_url"])
         target_key = _norm(document.get("source_path")) if document.get("source_kind") == "delivery_item" else ""
         if target_key:
@@ -1849,6 +1925,16 @@ def register_judicial_message_routes(
             if not manifest:
                 raise HTTPException(status_code=404, detail="法院送达链接中已找不到该文书")
 
+        return await process_delivery_manifest(document, manifest, fetch_url_document, case_id, automatic)
+
+    async def process_delivery_manifest(
+        document: Dict[str, Any],
+        manifest: List[Dict[str, str]],
+        fetch_document: Callable[..., Any],
+        case_id: int,
+        automatic: bool,
+    ) -> Dict[str, Any]:
+        message_id = int(document["message_id"])
         assignments: List[tuple[int, Dict[str, str]]] = []
         parent_status = _norm(document.get("status"))
         parent_name = Path(
@@ -1924,7 +2010,7 @@ def register_judicial_message_routes(
                 )
                 conn.commit()
             try:
-                content, fetched_name, content_type = await fetch_url_document(item["url"])
+                content, fetched_name, content_type = await fetch_document(item["url"])
                 report_download(phase="saving", received_bytes=len(content))
                 filename = item["filename"] or fetched_name
                 valid, detected = _valid_document(content, filename, content_type)
@@ -2388,6 +2474,135 @@ def register_judicial_message_routes(
             if int(item["id"]) == int(document["id"])
         )
 
+    async def gdems_page_downloads(
+        session: Dict[str, Any], page: httpx.Response,
+    ) -> List[tuple[bytes, str, str, str]]:
+        gdems_manifest = _gdems_document_manifest(page.text, str(page.url))
+        candidates = [item["url"] for item in gdems_manifest]
+        candidate_names = {item["url"]: item["filename"] for item in gdems_manifest}
+        if not candidates:
+            candidates = _html_download_candidates(page.text, str(page.url))
+            candidate_names = {}
+        downloads: List[tuple[bytes, str, str, str]] = []
+        for url in candidates:
+            try:
+                response = await gdems_request(session, "GET", url)
+                if response.status_code >= 400 or len(response.content) > MAX_DOCUMENT_BYTES:
+                    continue
+                disposition = response.headers.get("content-disposition") or ""
+                match = re.search(r"filename\\*?=(?:UTF-8''|[\"']?)([^\"';]+)", disposition, re.I)
+                filename = (
+                    urllib.parse.unquote(match.group(1))
+                    if match else candidate_names.get(url) or Path(urllib.parse.urlparse(str(response.url)).path).name
+                )
+                valid, detected = _valid_document(response.content, filename, response.headers.get("content-type") or "")
+                if not valid:
+                    continue
+                if Path(filename).suffix.lower() != detected:
+                    filename = f"{Path(filename).stem or '法院文书'}{detected}"
+                digest = hashlib.sha256(response.content).hexdigest()
+                if digest not in {hashlib.sha256(item[0]).hexdigest() for item in downloads}:
+                    downloads.append((response.content, filename, response.headers.get("content-type") or "", url))
+            except HTTPException:
+                continue
+        if not downloads:
+            downloads = await collect_gdems_browser_downloads(session)
+        return downloads
+
+    async def process_gdems_delivery(
+        document: Dict[str, Any], case_id: int, automatic: bool,
+    ) -> Dict[str, Any]:
+        document_id = int(document["id"])
+        message_id = int(document["message_id"])
+        source_url = document["source_url"]
+        delivery_id = _gdems_delivery_id(source_url)
+
+        def needs_action(hint: str) -> Dict[str, Any]:
+            with get_db() as conn:
+                conn.execute(
+                    "UPDATE case_manager_message_documents SET status='needs_login',last_error=?,updated_at=? WHERE id=?",
+                    (hint, _now(), document_id),
+                )
+                conn.commit()
+            return next(item for item in document_rows(message_id) if item["id"] == document_id)
+
+        async with gdems_client(source_url) as client:
+            session = {"client": client, "source_url": source_url, "delivery_id": delivery_id}
+            page = await gdems_request(session, "GET", source_url)
+            if page.status_code >= 400:
+                raise HTTPException(status_code=502, detail=f"送达页打开失败（HTTP {page.status_code}）")
+            identity_page = (
+                _gdems_delivery_id(str(page.url)) == delivery_id
+                and _is_gdems_identity_page(page.text)
+            )
+            manifest = _gdems_document_manifest(page.text, str(page.url))
+            if identity_page:
+                if automatic:
+                    return needs_action("送达页需要核验收件手机号后四位，请点击“验证并下载”")
+                suffixes = list(dict.fromkeys(str(phone)[-4:] for phone in settings()["recipient_phones"][:3]))
+                if not suffixes:
+                    return needs_action("请先在司法短信设置中填写预置收件手机号，或打开原链接手动核验")
+                endpoint = "https://sd.gdems.com/v3/dzsd/verifyIdentity"
+                for suffix in suffixes:
+                    response = await gdems_request(
+                        session, "POST", endpoint, follow_redirects=False,
+                        headers={"Origin": "https://sd.gdems.com"},
+                        data={"id": delivery_id, "mode": "phone", "code": suffix},
+                    )
+                    if response.status_code == 429:
+                        return needs_action("送达平台限制核验频率，请稍后重试")
+                    if not response.is_success:
+                        raise HTTPException(status_code=502, detail="送达平台暂时无法核验，请稍后重试")
+                    try:
+                        payload = response.json()
+                    except ValueError as exc:
+                        raise HTTPException(status_code=502, detail="送达平台未返回有效的核验结果") from exc
+                    if not isinstance(payload, dict):
+                        raise HTTPException(status_code=502, detail="送达平台未返回有效的核验结果")
+                    if str(payload.get("result")) == "1":
+                        break
+                    error = _norm(payload.get("errorDetail"))
+                    if any(word in error for word in ("频繁", "次数", "限制", "锁定", "稍后")):
+                        return needs_action("送达平台限制核验，请稍后重试")
+                    if not any(word in error for word in ("核验失败", "验证失败", "不匹配", "不一致", "不正确", "信息错误")):
+                        return needs_action("送达平台暂时无法核验，请稍后重试或打开原链接核实")
+                else:
+                    return needs_action("预置收件手机号未通过核验，请检查司法短信设置或打开原链接手动核验")
+
+                page = await gdems_request(session, "GET", source_url)
+                if page.status_code >= 400 or _is_gdems_identity_page(page.text):
+                    raise HTTPException(status_code=502, detail="手机号核验已通过，但送达文书页面未能打开")
+                manifest = _gdems_document_manifest(page.text, str(page.url))
+            elif not manifest:
+                if _valid_document(page.content, "", page.headers.get("content-type") or "")[1] == "verification":
+                    return needs_action("送达页需要图形验证码和短信验证码，请点击“在此验证并归档”")
+                return needs_action("请打开原送达链接核实，或下载文书后手动导入")
+
+            if manifest:
+                async def fetch_document(url: str) -> tuple[bytes, str, str]:
+                    try:
+                        return await stream_url_document(client, url)
+                    except httpx.HTTPError as exc:
+                        raise HTTPException(status_code=502, detail="电子送达文书暂时无法下载") from exc
+            else:
+                downloads = await gdems_page_downloads(session, page)
+                if not downloads:
+                    raise HTTPException(status_code=502, detail="手机号核验已通过，但未取得送达文书，请重试或打开原链接核实")
+                downloaded = {url: (content, name, mime) for content, name, mime, url in downloads}
+                manifest = [{"url": url, "filename": name} for url, (_, name, _) in downloaded.items()]
+
+                async def fetch_document(url: str) -> tuple[bytes, str, str]:
+                    return downloaded[url]
+
+            for item in manifest:
+                # Keep keys compatible with items created by the earlier SMS-code flow.
+                item["key"] = hashlib.sha256(item["url"].encode()).hexdigest()
+            if document["source_kind"] == "delivery_item":
+                manifest = [item for item in manifest if item["key"] == document["source_path"]]
+                if not manifest:
+                    raise HTTPException(status_code=404, detail="送达链接中已找不到该文书")
+            return await process_delivery_manifest(document, manifest, fetch_document, case_id, automatic)
+
     async def process_document(document_id: int, case_id: int = 0, automatic: bool = False) -> Dict[str, Any]:
         with get_db() as conn:
             row = conn.execute(
@@ -2401,7 +2616,15 @@ def register_judicial_message_routes(
             if not row:
                 raise HTTPException(status_code=404, detail="文书任务不存在")
         document = dict(row)
+        gdems_key = None
+        if _gdems_delivery_id(document.get("source_url") or ""):
+            gdems_key = (int(document["message_id"]), document["source_url"])
+            if gdems_key in active_gdems_downloads:
+                raise HTTPException(status_code=409, detail="此送达链接的文书正在获取，请查看进度")
+            active_gdems_downloads.add(gdems_key)
         try:
+            if gdems_key:
+                return await process_gdems_delivery(document, case_id, automatic)
             if _court_delivery_params(document.get("source_url") or ""):
                 return await process_court_delivery(document, case_id, automatic)
             if document.get("source_kind") in {"gzac_delivery", "gzac_delivery_item"}:
@@ -2532,6 +2755,9 @@ def register_judicial_message_routes(
                 )
                 conn.commit()
             raise HTTPException(status_code=502, detail=f"文书处理失败：{exc}") from exc
+        finally:
+            if gdems_key:
+                active_gdems_downloads.discard(gdems_key)
 
     def settings() -> Dict[str, Any]:
         with get_db() as conn:
@@ -2651,8 +2877,32 @@ def register_judicial_message_routes(
             data["case_id"] = None
         return data, actual_model
 
-    def default_destinations(category: str, event_type: str = "") -> List[str]:
-        if category == "开庭/庭询/听证" or (category == "调解/谈话/询问" and event_type == "询问"):
+    def refresh_saved_schedule(message: Dict[str, Any], extracted: Dict[str, Any]) -> bool:
+        if (
+            not extracted.get("hearing_schedule_change")
+            and (extracted.get("category") or message.get("category")) in {"变更/取消", "开庭/庭询/听证"}
+            and message.get("raw_body")
+        ):
+            # Older confirmed messages cannot be reanalyzed in the drawer.
+            # Refresh their schedule suggestion from the saved text without writing case records.
+            received_at = message.get("received_at") or ""
+            refreshed = extract_fields(
+                message["raw_body"], received_at,
+                allow_inferred_year=not str(message.get("service") or "").startswith("manual-") or bool(received_at),
+            )
+            if refreshed.get("hearing_schedule_change"):
+                extracted.update({key: refreshed[key] for key in (
+                    "hearing_schedule_change", "event_at", "datetimes", "event_type",
+                )})
+                return True
+        return False
+
+    def default_destinations(category: str, extracted: Dict[str, Any]) -> List[str]:
+        schedule_change = extracted.get("hearing_schedule_change")
+        if schedule_change == "unscheduled":
+            return ["ledger"]
+        if (schedule_change == "rescheduled" or category == "开庭/庭询/听证"
+                or (category == "调解/谈话/询问" and extracted.get("event_type") == "询问")):
             return ["hearing", "ledger"]
         if category in {"举证/答辩/补正期限", "上诉/异议/复议期限"}:
             return ["todo"]
@@ -2664,9 +2914,12 @@ def register_judicial_message_routes(
             raise HTTPException(status_code=404, detail="关联案件不存在或已结案")
         stamp = _now(); links: List[Dict[str, Any]] = []
         extracted = _loads(message.get("extracted_json"), {})
+        if refresh_saved_schedule(message, extracted) and creation_mode == "manual":
+            conn.execute("UPDATE case_manager_judicial_messages SET extracted_json=? WHERE id=?", (_json(extracted), message["id"]))
         title = _norm(fields.get("title")) or _norm(case["title"])
         summary = _norm(fields.get("summary")) or extracted.get("summary") or _norm(message.get("raw_body"))[:180]
-        event_at = _norm(fields.get("event_at")) or extracted.get("event_at") or ""
+        submitted_event_at = _norm(fields.get("event_at"))
+        event_at = submitted_event_at or extracted.get("event_at") or ""
         location = _norm(fields.get("location")) or extracted.get("location") or ""
         event_type = _norm(fields.get("event_type")) or extracted.get("event_type") or category
         case_no = _norm(fields.get("case_no")) or next(iter(_loads(message.get("case_numbers_json"), [])), "")
@@ -2676,14 +2929,31 @@ def register_judicial_message_routes(
             if target_type not in {"hearing", "todo", "ledger", "memo"}:
                 continue
             existing = conn.execute("SELECT target_id FROM case_manager_message_links WHERE message_id=? AND target_type=?", (message["id"], target_type)).fetchone()
-            if existing:
-                links.append({"target_type": target_type, "target_id": int(existing["target_id"])}); continue
+            if existing and target_type != "hearing":
+                links.append({"target_type": target_type, "target_id": int(existing["target_id"])})
+                continue
             if target_type == "hearing":
-                if not event_at: raise HTTPException(status_code=400, detail="创建开庭记录需要明确时间")
+                hearing_at = event_at.replace("T", " ", 1)
+                if existing:
+                    target_id = int(existing["target_id"])
+                    hearing = conn.execute("SELECT case_id,hearing_at FROM case_manager_hearings WHERE id=?", (target_id,)).fetchone()
+                    if hearing:
+                        if hearing["case_id"] != case_id:
+                            raise HTTPException(status_code=409, detail="这条短信已在其他案件写入开庭提醒，请核对关联案件")
+                        previous_at = _norm(hearing["hearing_at"]).replace("T", " ", 1)[:16]
+                        if creation_mode == "manual" and submitted_event_at and hearing_at[:16] != previous_at:
+                            conn.execute("UPDATE case_manager_hearings SET hearing_at=?,updated_at=? WHERE id=?", (hearing_at, stamp, target_id))
+                            callbacks["sync_hearing_to_case_ledger"](conn, target_id)
+                        links.append({"target_type": target_type, "target_id": target_id})
+                        continue
+                    # A reminder deleted from its own list can be recreated from the SMS.
+                    conn.execute("DELETE FROM case_manager_message_links WHERE message_id=? AND target_type='hearing'", (message["id"],))
+                if not hearing_at:
+                    raise HTTPException(status_code=400, detail="创建开庭记录需要明确时间")
                 cur = conn.execute(
                     """INSERT INTO case_manager_hearings(case_id,title,reminder_type,hearing_at,location,case_no,court,court_contact,party_contact,notes,created_at,updated_at,source_key)
                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (case_id,title,event_type or "开庭",event_at,location,case_no,institution,"","",f"来源：司法短信\n{summary}",stamp,stamp,source_key),
+                    (case_id,title,event_type or "开庭",hearing_at,location,case_no,institution,"","",f"来源：司法短信\n{summary}",stamp,stamp,source_key),
                 ); target_id = int(cur.lastrowid)
                 callbacks["sync_hearing_to_case_ledger"](conn, target_id)
             elif target_type == "todo":
@@ -2762,7 +3032,7 @@ def register_judicial_message_routes(
         category_confidence = 95 if extracted.get("category") else min(int(ai.get("category_confidence") or 0), 89)
         if ai.get("category") == extracted.get("category") and category:
             category_confidence = min(100, max(category_confidence, int(ai.get("category_confidence") or 0)))
-        if ai.get("event_at") and not extracted.get("event_at"):
+        if ai.get("event_at") and not extracted.get("event_at") and extracted.get("hearing_schedule_change") != "unscheduled":
             extracted["event_at"] = _norm(ai.get("event_at"))
         for field in ("location", "event_type", "summary"):
             if not extracted.get(field) and ai.get(field): extracted[field] = _norm(ai[field])
@@ -2824,6 +3094,10 @@ def register_judicial_message_routes(
             ).fetchone()
             if not row: raise HTTPException(status_code=404, detail="短信不存在")
             links = [dict(item) for item in conn.execute("SELECT * FROM case_manager_message_links WHERE message_id=? ORDER BY id", (message_id,)).fetchall()]
+            hearing = next((link for link in links if link["target_type"] == "hearing"), None)
+            linked_hearing = conn.execute("SELECT hearing_at FROM case_manager_hearings WHERE id=?", (hearing["target_id"],)).fetchone() if hearing else None
+            if hearing and linked_hearing is None:
+                links.remove(hearing)
         data = dict(row); data["links"] = links
         discover_documents(message_id, data.get("raw_body") or "")
         data["documents"] = [doc for doc in document_rows(message_id) if not (
@@ -2832,8 +3106,17 @@ def register_judicial_message_routes(
         )]
         for key in ("extracted_json", "analysis_json", "candidate_cases_json", "case_numbers_json"):
             data[key[:-5] if key.endswith("_json") else key] = _loads(data.get(key), [] if key.endswith("cases_json") or key == "case_numbers_json" else {})
+        extracted = data["extracted"]
+        stored_event_at = _norm(extracted.get("event_at")).replace("T", " ", 1)[:16]
+        refresh_saved_schedule(data, extracted)
+        if linked_hearing and extracted.get("hearing_schedule_change") != "unscheduled":
+            actual = _norm(linked_hearing["hearing_at"])
+            # Offer the corrected suggestion when the linked reminder still has the old extracted time.
+            suggested_at = _norm(extracted.get("event_at")).replace("T", " ", 1)[:16]
+            if actual.replace("T", " ", 1)[:16] != stored_event_at or suggested_at == stored_event_at:
+                extracted["event_at"] = actual
         data["status_label"] = STATUS_LABELS.get(data.get("workflow_status"), data.get("workflow_status"))
-        data["default_destinations"] = default_destinations(data.get("category") or "", (data.get("extracted") or {}).get("event_type") or "")
+        data["default_destinations"] = default_destinations(data.get("category") or "", extracted)
         return data
 
     def repair_saved_bodies() -> List[int]:
@@ -3486,17 +3769,7 @@ def register_judicial_message_routes(
     async def start_document_verification(message_id: int, document_id: int):
         document = verification_document(message_id, document_id)
         await close_verification(document_id)
-        client = httpx.AsyncClient(
-            timeout=httpx.Timeout(45.0, connect=15.0),
-            follow_redirects=True,
-            headers={
-                "User-Agent": (
-                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-                ),
-                "Referer": document["source_url"],
-            },
-        )
+        client = gdems_client(document["source_url"])
         session = {
             "client": client,
             "source_url": document["source_url"],
@@ -3504,15 +3777,23 @@ def register_judicial_message_routes(
             "expires_at": dt.datetime.now().timestamp() + 10 * 60,
         }
         delivery_verifications[document_id] = session
-        page = await gdems_request(session, "GET", document["source_url"])
-        if page.status_code >= 400:
+        try:
+            page = await gdems_request(session, "GET", document["source_url"])
+            if page.status_code >= 400:
+                raise HTTPException(status_code=502, detail=f"送达页打开失败（HTTP {page.status_code}）")
+            if (
+                _gdems_delivery_id(str(page.url)) == session["delivery_id"]
+                and _is_gdems_identity_page(page.text)
+            ):
+                await close_verification(document_id)
+                return {"ok": True, "mode": "phone_suffix"}
+            captcha_url = urllib.parse.urljoin(str(page.url), "/servlet/validateCodeServlet")
+            captcha = await gdems_request(session, "GET", captcha_url)
+            if captcha.status_code != 200 or not captcha.content:
+                raise HTTPException(status_code=502, detail="图形验证码获取失败")
+        except BaseException:
             await close_verification(document_id)
-            raise HTTPException(status_code=502, detail=f"送达页打开失败（HTTP {page.status_code}）")
-        captcha_url = urllib.parse.urljoin(str(page.url), "/servlet/validateCodeServlet")
-        captcha = await gdems_request(session, "GET", captcha_url)
-        if captcha.status_code != 200 or not captcha.content:
-            await close_verification(document_id)
-            raise HTTPException(status_code=502, detail="图形验证码获取失败")
+            raise
         media_type = (captcha.headers.get("content-type") or "image/jpeg").split(";", 1)[0]
         return {
             "ok": True,
@@ -3582,40 +3863,7 @@ def register_judicial_message_routes(
             )
         except OSError:
             pass
-        gdems_manifest = _gdems_document_manifest(page.text, str(page.url))
-        candidates = [item["url"] for item in gdems_manifest]
-        candidate_names = {item["url"]: item["filename"] for item in gdems_manifest}
-        if not candidates:
-            candidates = _html_download_candidates(page.text, str(page.url))
-            candidate_names = {}
-        downloads: List[tuple[bytes, str, str, str]] = []
-        errors: List[str] = []
-        for url in candidates:
-            try:
-                response = await gdems_request(session, "GET", url)
-                if response.status_code >= 400 or len(response.content) > MAX_DOCUMENT_BYTES:
-                    continue
-                disposition = response.headers.get("content-disposition") or ""
-                match = re.search(r"filename\\*?=(?:UTF-8''|[\"']?)([^\"';]+)", disposition, re.I)
-                filename = (
-                    urllib.parse.unquote(match.group(1))
-                    if match else candidate_names.get(url) or Path(urllib.parse.urlparse(str(response.url)).path).name
-                )
-                valid, detected = _valid_document(response.content, filename, response.headers.get("content-type") or "")
-                if not valid:
-                    continue
-                if Path(filename).suffix.lower() != detected:
-                    filename = f"{Path(filename).stem or '法院文书'}{detected}"
-                digest = hashlib.sha256(response.content).hexdigest()
-                if digest not in {hashlib.sha256(item[0]).hexdigest() for item in downloads}:
-                    downloads.append((response.content, filename, response.headers.get("content-type") or "", url))
-            except HTTPException as exc:
-                errors.append(str(exc.detail))
-        if not downloads:
-            try:
-                downloads = await collect_gdems_browser_downloads(session)
-            except Exception as exc:
-                errors.append(str(exc))
+        downloads = await gdems_page_downloads(session, page)
         if not downloads:
             diagnostic_path = JUDICIAL_STAGING_DIR / f"gdems-diagnostic-{document_id}.log"
             try:
@@ -3628,7 +3876,6 @@ def register_judicial_message_routes(
                 status_code=502,
                 detail="收件验证已通过，自动下载仍未取得文书；可直接点击“重试自动下载”，无需再次获取验证码",
             )
-
         result_ids: List[int] = []
         stamp = _now()
         for index, (content, filename, content_type, source_url) in enumerate(downloads):
@@ -3702,6 +3949,7 @@ def register_judicial_message_routes(
             yield {"stage": "writing"}
             stamp = _now()
             with get_db() as conn:
+                conn.execute("BEGIN IMMEDIATE")
                 row = conn.execute("SELECT * FROM case_manager_judicial_messages WHERE id=?", (message_id,)).fetchone()
                 if not row: raise HTTPException(status_code=404, detail="短信不存在")
                 message = dict(row); links = create_outputs(conn,message,case_id,category,destinations,body.get("fields") or {},"manual")

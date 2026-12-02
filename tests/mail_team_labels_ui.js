@@ -6,10 +6,11 @@ const {chromium}=require('playwright');
  const json=(res,data,status=200)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(data));};
  const server=http.createServer(async(req,res)=>{
   const u=new URL(req.url,'http://localhost');
+  const accountScope='anonymous-'+u.searchParams.get('account'),cacheScope=accountScope+'-'+u.searchParams.get('folder');
   if(u.pathname.startsWith('/static/')){let p=path.join(frontend,path.basename(u.pathname));if(fs.existsSync(p)){res.writeHead(200,{'content-type':p.endsWith('.js')?'text/javascript':'text/css'});res.end(fs.readFileSync(p));}else{res.writeHead(404);res.end();}return;}
   if(u.pathname==='/qq-mail'){res.writeHead(200,{'content-type':'text/html'});res.end(fs.readFileSync(path.join(frontend,'qq-mail.html')));return;}
-  if(u.pathname==='/api/qq-mail/status')return json(res,{connected:true});
-  if(u.pathname==='/api/qq-mail/mails')return json(res,{mails});
+  if(u.pathname==='/api/qq-mail/status')return json(res,{ok:true,account_scope:accountScope});
+  if(u.pathname==='/api/qq-mail/mails')return json(res,{mails,cache_scope:cacheScope,account_scope:accountScope});
   if(u.pathname==='/api/qq-mail/team-labels'){
     if(req.method==='GET')return json(res,{members,enabled:u.searchParams.get('folder')==='inbox' && u.searchParams.get('account')==='netease_exmail',recipient_mapping:{'member@example.test':1,'other@example.test':2},assignments:u.searchParams.get('folder')==='inbox'?labels:{}});
     let body='';for await (const c of req)body+=c;body=JSON.parse(body); writes.push(body);
@@ -17,10 +18,10 @@ const {chromium}=require('playwright');
     body.uids.forEach(uid=>{let m=mails.find(m=>m.uid===uid),member=members.find(m=>m.id===body.member_id);if(!member)delete labels[uid];else labels[uid]={member_id:member.id,member_name:member.name,identity:{date:m.date,from:m.from,subject:m.subject}};});
     return json(res,{assignments:labels,updated_count:body.uids.length});
   }
-  if(u.pathname.match(/\/api\/qq-mail\/mails\/\d+$/)){let mail=mails.find(m=>m.uid===u.pathname.split('/').pop());return json(res,{...mail,body_text:'匿名测试正文',attachments:[],body_render_version:2});}
+  if(u.pathname.match(/\/api\/qq-mail\/mails\/\d+$/)){let mail=mails.find(m=>m.uid===u.pathname.split('/').pop());return json(res,{...mail,body:'匿名测试正文',attachments:[],body_render_version:2,cache_scope:cacheScope,account_scope:accountScope});}
   return json(res,{});
  });
- await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH});const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const url=`http://127.0.0.1:${server.address().port}/qq-mail?account=netease_exmail`;
  const choose=async(name)=>{await page.locator('#team-menu').getByRole('menuitemradio',{name,exact:true}).click();await page.waitForFunction(()=>document.getElementById('team-menu').hidden);};
  try{

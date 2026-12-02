@@ -1088,6 +1088,11 @@
     },
     {
       "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/local-files/citation-page",
+      "source": "backend/case_files.py"
+    },
+    {
+      "method": "POST",
       "path": "/api/case-manager/cases/{case_id}/local-files/citation-preview",
       "source": "backend/case_files.py"
     },
@@ -2378,6 +2383,11 @@
     },
     {
       "method": "GET",
+      "path": "/api/case-workflows/cases/{case_id}/timeline-context",
+      "source": "backend/case_workflows.py"
+    },
+    {
+      "method": "GET",
       "path": "/api/case-workflows/cases/{case_id}/visualizations",
       "source": "backend/case_visualization.py"
     },
@@ -2399,6 +2409,16 @@
     {
       "method": "PUT",
       "path": "/api/case-workflows/cases/{case_id}/visualizations/{diagram_id}",
+      "source": "backend/case_visualization.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-workflows/cases/{case_id}/visualizations/{diagram_id}/review",
+      "source": "backend/case_visualization.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/case-workflows/cases/{case_id}/visualizations/{diagram_id}/review",
       "source": "backend/case_visualization.py"
     },
     {

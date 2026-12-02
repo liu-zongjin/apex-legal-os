@@ -130,9 +130,12 @@ is flagged for review and ambiguous addresses pause.
 
 Creating a case with an intake folder binding starts a durable, idempotent
 chronology task. Opening the case hub reuses that task, discovers older cases,
-and incrementally adds newly found pleadings to a completed timeline. Discovery inspects bounded local candidate names and document
-headings, skips symlinks, outputs and large documents, and never uploads evidence
-when no pleading is found. Users can select evidence explicitly. Case party
+and incrementally adds newly found pleadings to a completed timeline. Restoring
+the open tab and loading citation locations use `GET .../timeline-context` to
+read the latest or selected job without discovering or creating work. Discovery
+inspects bounded local candidate names and document headings. It skips symlinks,
+large documents, and the configured and both standard Stella work-product
+folders. Users can select evidence explicitly when no pleading is found. Case party
 labels are inferred from folder/name or case-party roles and remain marked as
 unconfirmed where ambiguous. Timeline events retain cited file, exact locator,
 and quote; visual transcriptions are labelled unverified and link to the page.
@@ -187,9 +190,33 @@ seven deterministic renderers. The visualization mode uses the same case-files
 picker and assignment protocol as the other workbench modes. Recommendation
 and generation read a bounded selection from the current bound folder through
 the shared parser and use the selected vision model for scan pages when capable.
+Table citations show the row's associated files and available locators.
+Historical internal excerpt identifiers remain stored unchanged and are never
+interpreted as page numbers. Citation clicks open the source and highlight a
+unique exact quotation in text and Word, including table rows. PDF previews use
+bounded local PDF passage localization shared with timeline previews: native
+text first, then local OCR for scanned pages. A uniquely located passage is
+highlighted on the rendered page; OCR and partial matches require review, and
+unavailable or ambiguous matches are reported without a highlight.
+Visual reading for diagrams and timelines can enqueue bounded local OCR work
+to prepare page coordinates in the shared in-memory cache. Matching uses page
+image content without another model call. A bounded process cache also reuses
+located previews for the same file version, requested page and quotation.
+The workbench can display a fast result directly or show the original while
+bounded local recognition runs.
 New diagrams focus on one reader question. Dense relationship diagrams use
 independent directed rows, with supporting details below. The same editable
 elements can switch to the connections view and export in either presentation.
+Graph nodes can store an optional element type independently of the flow shape
+and factual status. The renderer resolves older untyped nodes during display,
+and explicit types take precedence. Edges support a forward arrow, arrows at
+both ends, or a plain line. An omitted direction preserves the layout default.
+The connected network view aligns directly related parties and keeps linked
+projects and events near them. Clear connectors use straight segments with
+separate paths for parallel links. Obstructed links route around cards or appear
+in the connection notes. Existing manual positions can be restored after
+reapplying the automatic layout in the editor.
+The editor and exports use the same chart-specific visual hierarchy.
 The catalog exposes an opaque binding identifier so a file selection prepared
 for a previous folder cannot be reused after rebinding. Shared parsers read
 temporary verified copies of the selected files.
@@ -208,6 +235,18 @@ after reloading without duplicating source excerpts in browser storage. A stale
 recovery stays separate from the current saved revision and can be exported.
 SVG and PNG export uses the same geometry as the canvas.
 
+The issue and amount comparison templates accept per-cell references keyed by
+column ID. Older rows retain their row-level references. Human review is stored
+with the case-bound diagram and is independent of factual status. Review writes
+require the saved revision and binding. Review and cited-export preflight check
+linked file metadata on demand. New citations include an original-file
+fingerprint. Review of citations without recorded versions uses the original
+observed when opening the review panel. Opening an original from review rechecks
+the saved binding and resolves recorded moves within the case folder while
+retaining the stored citation. Cited SVG and PNG exports append an index
+with user-selected source display names, confirmed locators and pending items.
+Internal paths, saved quotations and private review metadata stay in the workbench.
+
 ## Case hub knowledge research (2026-11-27)
 
 The case workbench opens AI enhancement with a folder scope bound to the current
@@ -224,15 +263,15 @@ individual Word files with the query and coverage caveat.
 The workbench's 案件研究 tab uses existing case research projects and their
 article links. On opening the tab it loads the linked articles and requests
 recommendations separately. A recommendation never writes a link. Single and
-batch binding share the same case-scoped association API. The historical Q&A
-entry continues to open the original case research history for the selected case.
+batch binding share the same case-scoped association API. The historical Q&A entry reads the existing project records in the workbench,
+with search, citation links, and Markdown/Word exports.
 The workbench host accepts version-1 `apex:case-hub-knowledge` with optional
 `scope: "case_articles"` from the registered iframe for that case and opens the
 combined AI panel with the linked knowledge source selected. On each question,
 `/api/ask-combined` resolves the case's current live article links server-side.
 The request can run with only those articles, without a case-file selection.
-The history entry uses `apex:case-hub-research-history` with the same source and
-case validation.
+The former `apex:case-hub-research-history` navigation is retired; the history
+panel reads the selected case directly.
 
 ## Multi-source AI ask (2026-11-27)
 
@@ -1125,6 +1164,13 @@ manager polls serially every 600 ms only during a download with a visible detail
 drawer and active page, and stops after completion or when hidden. Final results
 distinguish complete success, partial failure, failure and required page action.
 
+Guangdong EMS delivery pages that require the last four digits of a phone
+number enter this download flow from the SMS drawer. The backend submits the
+suffix in phone mode to the official identity form, then uses the same session
+to retrieve the document list and files. Background SMS scans leave these links
+pending user action. The verification-start route reports `mode: phone_suffix`
+for these pages and continues to return a captcha for the older flow.
+
 ## Unified downloads and native delivery
 
 `backend/download_center.py` owns authenticated download-center APIs and atomic JSON
@@ -1399,8 +1445,10 @@ only be realigned to an equivalent literal expression in its cited quote. The
 date index contains one entry per known date and one for each distinct unknown
 label. A shared, reversible display projection groups unedited extracted
 records only when their exact-day bounds, actors, cited passage and complete
-fact descriptions match; an omitted case-context qualifier is tolerated only
-for identical quoted passages. Conflicts, manual or amended records and
+fact descriptions match. Known source attributions, including variations in
+how a payment table is introduced, are ignored for matching. An omitted
+case-context qualifier is tolerated only for identical quoted passages.
+Conflicts, manual or amended records and
 uncertain dates stay separate. Every original ID, review and citation remains
 independently accessible, and group deletion moves all visible member records to
 the existing reversible deleted state. Formal previews and exports share the
@@ -1694,6 +1742,24 @@ Switching tabs preserves independent unsaved drafts in page memory without savin
 ordinary MCP entry resets to the complete catalog. Per-provider instructions are
 shared between the filtered page and ordinary drawer; no second credential store,
 mail adapter or API is introduced.
+
+### Mailbox connection and UID scope
+
+Direct IMAP and SMTP verify certificate chains and server hostnames. Single-message
+deletion requires UID EXPUNGE support and never uses a folder-wide cleanup command.
+
+The mailbox list and detail return an opaque account scope from the authenticated
+login and an opaque cache scope derived from the selected folder and IMAP
+UIDVALIDITY. The browser can use its stored summary and body only after verifying
+the exact folder scope. Reopening cached mail also verifies that the UID still
+exists on that connection, without fetching the body again. The service follows
+the same scope check for its summary cache.
+Legacy entries lack this proof and are rebuilt from the server. UID actions from
+the mailbox and home reminders carry the expected scope, which the service checks
+on the selected connection before fetch, flag changes, or attachment collection.
+The status response identifies the configured account during connection failures
+so a retained tab can detect failed switches. Contacts use the login scope. Home
+reminders fetch mail online and preserve local case reminders in offline snapshots.
 
 ## Frozen resource integrity
 

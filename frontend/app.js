@@ -326,6 +326,13 @@ const COURT_ONLINE_TAB_TYPES = new Set([
   TAB_TYPES.COURT_DOWNLOADS,
 ]);
 
+// 案件管理和案件中台共用顶部标签组与总览分类。
+const CASE_SYSTEM_LABEL = '案件系统';
+const CASE_SYSTEM_TAB_TYPES = new Set([
+  TAB_TYPES.CASE_MANAGER,
+  TAB_TYPES.CASE_WORKFLOWS,
+]);
+
 // 已打开的效率工具页面统一收纳到顶部“效率中心”标签组下拉菜单中。
 // 后续新增效率工具页时只需在这里登记，即可同步进入标签组与总览分类。
 const TOOL_TAB_TYPES = new Set([
@@ -355,7 +362,6 @@ const TOOL_TAB_TYPES = new Set([
   TAB_TYPES.MINGSI_MEETING,
   TAB_TYPES.AUTOMATED_FILING,
   TAB_TYPES.CASE_ARCHIVE,
-  TAB_TYPES.CASE_WORKFLOWS,
   TAB_TYPES.PERSONAL_CENTER,
   TAB_TYPES.EXTERNAL,
 ]);
@@ -591,7 +597,7 @@ function caseManagerFrameSrc(tab) {
 /**
  * 创建标签页内容区域
  */
-function createTabPage(tab, articleSearchMatch = null) {
+function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}) {
   const contentArea = $('tab-content-area');
   if (!contentArea) {
     console.error('tab-content-area not found');
@@ -675,12 +681,6 @@ function createTabPage(tab, articleSearchMatch = null) {
       pageEl.innerHTML = `<iframe src="/recommendations" class="tab-iframe" frameborder="0"></iframe>`;
       break;
 
-    case TAB_TYPES.RESEARCH_PROJECTS:
-      activateResearchStateForTab(tab.id);
-      pageEl.innerHTML = `<div class="research-shell" id="research-shell-${tab.id}">加载中...</div>`;
-      setTimeout(() => initResearchProjectsPage(tab.id), 0);
-      break;
-
     case TAB_TYPES.CASE_MANAGER:
       pageEl.innerHTML = `<iframe src="${caseManagerFrameSrc(tab)}" class="tab-iframe" frameborder="0"></iframe>`;
       break;
@@ -702,7 +702,7 @@ function createTabPage(tab, articleSearchMatch = null) {
       break;
 
     case TAB_TYPES.CASE_WORKFLOWS:
-      pageEl.innerHTML = `<iframe src="/case-workflows?case_id=${encodeURIComponent(tab.data?.caseId || '')}&mode=${tab.data?.mode==='tasks'?'tasks':''}" class="tab-iframe" frameborder="0" title="案件中台"></iframe>`;
+      pageEl.innerHTML = `<iframe src="/case-workflows?case_id=${encodeURIComponent(tab.data?.caseId || '')}&mode=${encodeURIComponent(tab.data?.activeMode ?? tab.data?.mode ?? '')}${restored ? '&restored=1' : ''}" class="tab-iframe" frameborder="0" title="案件中台" allow="fullscreen" allowfullscreen></iframe>`;
       break;
     case TAB_TYPES.CASE_ARCHIVE:
       pageEl.innerHTML = `<iframe src="/case-archive?case_id=${encodeURIComponent(tab.data?.caseId || '')}" class="tab-iframe" frameborder="0" title="案卷归档工作台"></iframe>`;
@@ -4096,21 +4096,8 @@ function renderTabs() {
   `;
   
   const articleTabs = sortTabsByRecentView(tabState.tabs.filter(tab => tab.type === TAB_TYPES.ARTICLE));
-  const caseManagerTabs = sortTabsByRecentView(tabState.tabs.filter(tab => tab.type === TAB_TYPES.CASE_MANAGER));
+  const caseSystemTabs = sortTabsByRecentView(tabState.tabs.filter(tab => CASE_SYSTEM_TAB_TYPES.has(tab.type)));
   const courtOnlineTabs = sortTabsByRecentView(tabState.tabs.filter(tab => COURT_ONLINE_TAB_TYPES.has(tab.type)));
-  const activeCaseManagerTab = caseManagerTabs.find(tab => tab.id === tabState.activeTabId);
-  const activeCaseManagerContextLabels = [
-    activeCaseManagerTab?.data?.contextLabel,
-    activeCaseManagerTab?.data?.detailLabel,
-    activeCaseManagerTab?.data?.pageLabel,
-  ];
-  const caseManagerGroupLabel = activeCaseManagerContextLabels.includes('委托人管理')
-    ? '委托人管理'
-    : activeCaseManagerContextLabels.includes('对方管理')
-      ? '对方管理'
-      : activeCaseManagerTab?.data?.detailLabel === '委托合同及授权'
-        ? '委托合同及授权'
-        : '案件管理';
   const researchTabs = sortTabsByRecentView(tabState.tabs.filter(tab => tab.type === TAB_TYPES.RESEARCH_PROJECTS));
   const caseFileTabs = sortTabsByRecentView(tabState.tabs.filter(tab => tab.type === TAB_TYPES.CASE_FILES));
   const settingsTabs = sortTabsByRecentView(tabState.tabs.filter(tab => SETTINGS_TAB_TYPES.has(tab.type)));
@@ -4118,9 +4105,8 @@ function renderTabs() {
   const toolTabs = sortTabsByRecentView(tabState.tabs.filter(tab => TOOL_TAB_TYPES.has(tab.type)));
 
   // 标签组顺序与“已打开页面总览”分类顺序保持一致：
-  // 案件管理 → 案件文件 → 案件研究 → 已打开文章 → 知识中心 → 效率中心 → 设置
-  tabsHtml += renderWorkspaceTabGroupMarkup('case-manager', caseManagerTabs, {
-    label: caseManagerGroupLabel,
+  tabsHtml += renderWorkspaceTabGroupMarkup('case-manager', caseSystemTabs, {
+    label: CASE_SYSTEM_LABEL,
     icon: TAB_ICONS[TAB_TYPES.CASE_MANAGER],
     unit: '个页面'
   });
@@ -4177,10 +4163,14 @@ function renderTabs() {
   });
 
   tabsContainer.innerHTML = tabsHtml;
-  syncWorkspaceTabFloatingMenu('case-manager', caseManagerTabs, {
-    label: '案件管理',
-    itemLabel: getCaseManagerTabDisplayName,
-    itemMeta: tab => `案件管理 ${getCaseManagerTabNumber(tab) || ''}`.trim()
+  syncWorkspaceTabFloatingMenu('case-manager', caseSystemTabs, {
+    label: CASE_SYSTEM_LABEL,
+    itemLabel: tab => tab.type === TAB_TYPES.CASE_MANAGER
+      ? getCaseManagerTabDisplayName(tab)
+      : (tab.title || getOpenPageTypeLabel(tab.type)),
+    itemMeta: tab => tab.type === TAB_TYPES.CASE_MANAGER
+      ? `案件管理 ${getCaseManagerTabNumber(tab)}`
+      : getOpenPageTypeLabel(tab.type)
   });
   syncWorkspaceTabFloatingMenu('court-online', courtOnlineTabs, {
     label: '一张网',
@@ -4974,8 +4964,8 @@ function closeAllTabsByTypes(types, successMessage) {
   showToast(successMessage);
 }
 
-function closeAllCaseManagerTabs() {
-  closeAllTabsByType(TAB_TYPES.CASE_MANAGER, '已关闭所有案件管理页面');
+function closeAllCaseSystemTabs() {
+  closeAllTabsByTypes(CASE_SYSTEM_TAB_TYPES, '已关闭所有案件系统页面');
 }
 
 function closeAllResearchTabs() {
@@ -5057,7 +5047,7 @@ function getOpenPageTypeLabel(type) {
 }
 
 const OPEN_PAGE_CATEGORIES = [
-  { id: 'case-manager', label: '案件管理', icon: TAB_ICONS[TAB_TYPES.CASE_MANAGER] },
+  { id: 'case-manager', label: CASE_SYSTEM_LABEL, icon: TAB_ICONS[TAB_TYPES.CASE_MANAGER] },
   { id: 'court-online', label: '一张网', icon: TAB_ICONS[TAB_TYPES.COURT_ONLINE] },
   { id: 'case-files', label: '文件管理系统', icon: TAB_ICONS[TAB_TYPES.CASE_FILES] },
   { id: 'research', label: '案件研究', icon: TAB_ICONS[TAB_TYPES.RESEARCH_PROJECTS] },
@@ -5071,7 +5061,7 @@ let activeOpenPagesCategoryId = 'tools';
 
 function getOpenPageCategory(tab) {
   if (tab.type === TAB_TYPES.MAIN) return activeOpenPagesCategoryId;
-  if (tab.type === TAB_TYPES.CASE_MANAGER) return 'case-manager';
+  if (CASE_SYSTEM_TAB_TYPES.has(tab.type)) return 'case-manager';
   if (COURT_ONLINE_TAB_TYPES.has(tab.type)) return 'court-online';
   if (tab.type === TAB_TYPES.RESEARCH_PROJECTS) return 'research';
   if (tab.type === TAB_TYPES.CASE_FILES) return 'case-files';
@@ -5313,10 +5303,6 @@ function initOpenPagesOverview() {
   renderOpenPagesCommandSideSetting();
 
   overview.addEventListener('click', event => {
-    if (event.target === overview) {
-      closeOpenPagesOverview();
-      return;
-    }
     const closeTarget = event.target.closest('[data-overview-close]');
     if (closeTarget) {
       event.preventDefault();
@@ -5325,7 +5311,11 @@ function initOpenPagesOverview() {
       return;
     }
     const card = event.target.closest('[data-overview-tab-id]');
-    if (card) chooseOpenPageFromOverview(card.dataset.overviewTabId);
+    if (card) {
+      chooseOpenPageFromOverview(card.dataset.overviewTabId);
+    } else if (!event.target.closest('[data-overview-category]')) {
+      closeOpenPagesOverview();
+    }
   });
 
   overview.addEventListener('keydown', event => {
@@ -5936,7 +5926,7 @@ function openRecommendationsTab() {
 }
 
 function openResearchProjectsTab() {
-  openTab(TAB_TYPES.RESEARCH_PROJECTS, '案件研究', {});
+  openCaseWorkflowsTab(0, '', 'research');
 }
 
 async function openCaseResearchForCase(caseId, section = 'ledger') {
@@ -5960,27 +5950,7 @@ async function openCaseResearchForCase(caseId, section = 'ledger') {
     frame.addEventListener('load', openWorkspace, { once: true });
     return;
   }
-  const existingTab = tabState.tabs.find(tab =>
-    tab.type === TAB_TYPES.RESEARCH_PROJECTS &&
-    Number(tab.data?.caseId || 0) === id
-  );
-  if (!existingTab) {
-    openTab(TAB_TYPES.RESEARCH_PROJECTS, '案件研究', {
-      caseId: id,
-      section: targetSection,
-      contextLabel: '正在加载案件…'
-    });
-    return;
-  }
-  switchTab(existingTab.id);
-  activateResearchStateForTab(existingTab.id);
-  try {
-    await loadCaseResearchDetail(id);
-    renderResearchProjectsPage();
-    focusCaseResearchSection(targetSection);
-  } catch (e) {
-    renderResearchProjectsError(e);
-  }
+  openCaseWorkflowsTab(id, '', 'research');
 }
 
 function openSelectionReminderRecognition(kind, selectedText) {
@@ -6148,7 +6118,7 @@ const LEGAL_TOOL_ICONS = {
 };
 
 const LEGAL_ASSISTANT_GROUPS = [
-  { id: 'case', title: '案件' },
+  { id: 'case', title: CASE_SYSTEM_LABEL },
   { id: 'document', title: '文书' },
   { id: 'ai', title: 'AI' },
   { id: 'tool', title: '工具' },
@@ -6160,10 +6130,9 @@ const LEGAL_ASSISTANT_TOOLS = [
   { id: 'court_directory', title: '法院通讯录', desc: '法院、部门与承办人', group: 'case', icon: LEGAL_TOOL_ICONS.courtOnline, highFrequency: true, action: openCourtDirectoryTab },
   { id: 'court_online_service', title: '一张网', desc: '官网消息与电子送达', group: 'case', icon: LEGAL_TOOL_ICONS.courtOnline, highFrequency: true, action: openCourtOnlineService },
   { id: 'automated_filing', title: '自动化立案', desc: '扫描材料并可视化填报', group: 'case', icon: LEGAL_TOOL_ICONS.automatedFiling, highFrequency: true, action: openAutomatedFilingTab },
-  { id: 'case_workflows', title: '案件中台', desc: '证据 事实 时间轴', group: 'case', icon: LEGAL_TOOL_ICONS.caseManager, highFrequency: true, action: openCaseWorkflowsTab },
+  { id: 'case_workflows', title: '案件中台', desc: '诉讼可视化', group: 'case', icon: LEGAL_TOOL_ICONS.caseManager, highFrequency: true, action: openCaseWorkflowsTab },
   { id: 'case_archive', title: '案卷归档工作台', desc: '整理材料、核对目录并生成电子案卷', group: 'case', icon: LEGAL_TOOL_ICONS.caseManager, highFrequency: true, action: openCaseArchiveTab },
   { id: 'team_expenses', title: '团队费用管理', desc: '团队收支与备用金', group: 'case', icon: LEGAL_TOOL_ICONS.teamExpenses, highFrequency: true, action: openTeamExpensesTab },
-  { id: 'case_research', title: '案件研究', desc: '台账与问答', group: 'case', icon: LEGAL_TOOL_ICONS.caseResearch, highFrequency: true, action: openResearchProjectsTab },
   { id: 'fada', title: '法答网', desc: '精选答问', group: 'case', icon: LEGAL_TOOL_ICONS.fada, highFrequency: true, action: openFadaWangTab },
   { id: 'suohan', title: '所函', desc: '常用函件', group: 'document', icon: LEGAL_TOOL_ICONS.document, highFrequency: true, action: openSuohanTab },
   { id: 'rep_identity', title: '法定代表人的证明书', desc: '主体材料', group: 'document', icon: LEGAL_TOOL_ICONS.badge, highFrequency: true, action: openRepIdentityCertTab },
@@ -11819,7 +11788,9 @@ function renderHomeReminderPopup(counts = {}) {
 function readHomeReminderOfflineSnapshot() {
   try {
     const snapshot = JSON.parse(localStorage.getItem(HOME_REMINDER_OFFLINE_SNAPSHOT_KEY) || 'null');
-    return snapshot && Array.isArray(snapshot.items) ? snapshot : null;
+    if (!Array.isArray(snapshot?.items)) return null;
+    return { ...snapshot, items: snapshot.items.filter(item => item.type !== 'mail'),
+      counts: { ...snapshot.counts, mails: 0 }, version: '' };
   } catch (error) {
     return null;
   }
@@ -11829,9 +11800,8 @@ function saveHomeReminderOfflineSnapshot(data) {
   if (!Array.isArray(data?.items)) return;
   try {
     localStorage.setItem(HOME_REMINDER_OFFLINE_SNAPSHOT_KEY, JSON.stringify({
-      items: data.items,
-      counts: data.counts || {},
-      version: data.version || '',
+      items: data.items.filter(item => item.type !== 'mail'),
+      counts: { ...data.counts, mails: 0 },
       saved_at: new Date().toISOString(),
     }));
   } catch (error) { /* Safari 本地储存空间不足时，保留当前内存中的提醒 */ }
@@ -11900,7 +11870,7 @@ async function loadHomeReminderCenter() {
       setHomeReminderStatus();
       return;
     }
-    homeReminderVersion = data.version || homeReminderVersion;
+    homeReminderVersion = data.version || '';
     renderHomeReminderCenter(data);
     saveHomeReminderOfflineSnapshot(data);
   } catch (e) {
@@ -11945,7 +11915,9 @@ function sendToMailReminder(item) {
   const tab = tabState.tabs.find(entry => entry.id === tabState.activeTabId && entry.type === type);
   const frame = tab ? document.getElementById(tab.id)?.querySelector('iframe') : null;
   if (!frame || !item.target?.uid) return;
-  const send = () => frame.contentWindow?.postMessage({ type: 'openHomeReminderMail', uid: item.target.uid }, location.origin);
+  const send = () => frame.contentWindow?.postMessage({
+    type: 'openHomeReminderMail', uid: item.target.uid, cache_scope: item.target.cache_scope,
+  }, location.origin);
   send();
   frame.addEventListener('load', send, { once: true });
 }
@@ -17895,6 +17867,19 @@ function onSearchScopeChanged() {
   onSearchInput();
 }
 
+function initSmartSearchTooltip() {
+  const control = $('fuzzy-toggle-container');
+  const tooltip = $('smart-search-tooltip');
+  const restore = () => control.removeAttribute('data-tooltip-dismissed');
+  control.addEventListener('pointerenter', restore);
+  control.addEventListener('focusin', restore);
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && getComputedStyle(tooltip).visibility === 'visible') {
+      control.setAttribute('data-tooltip-dismissed', '');
+    }
+  });
+}
+
 function clearSearch() {
   clearActiveSavedView();
   $('search-input').value = '';
@@ -19873,7 +19858,6 @@ const DEFAULT_SHORTCUT_BINDINGS = Object.freeze({
   '2': { actionId: 'add_knowledge', modifiers: ['alt'] },
   '3': { actionId: 'ai_ask', modifiers: ['alt'] },
   '4': { actionId: 'case_manager', modifiers: ['alt'] },
-  '5': { actionId: 'case_research', modifiers: ['alt'] },
   '6': { actionId: 'legal_knowledge', modifiers: ['alt'] },
   '7': { actionId: 'fada', modifiers: ['alt'] },
   '8': { actionId: 'interest', modifiers: ['alt'] },
@@ -19901,6 +19885,7 @@ const SHORTCUT_CONTEXTUAL_TAB_TYPES = new Set([
   TAB_TYPES.MAIN,
   TAB_TYPES.ARTICLE,
   TAB_TYPES.CASE_FILES,
+  TAB_TYPES.RESEARCH_PROJECTS, // retired page; legacy shortcuts must not reopen it
   TAB_TYPES.EXTERNAL,
 ]);
 
@@ -19920,7 +19905,6 @@ const SHORTCUT_TAB_ACTION_META = Object.freeze({
   [TAB_TYPES.AI_ASK]: { id: 'ai_ask', label: 'AI增强', category: '检索与问答', run: () => { askContext = null; openAskPanel(); } },
   [TAB_TYPES.CASE_AI]: { id: 'case_ai', label: '案件 AI 管理', category: '检索与问答', run: () => { openCaseAiPanel(); } },
   [TAB_TYPES.CASE_MANAGER]: { id: 'case_manager', label: '案件管理', category: '案件工作' },
-  [TAB_TYPES.RESEARCH_PROJECTS]: { id: 'case_research', label: '案件研究', category: '案件工作' },
   [TAB_TYPES.COURT_DIRECTORY]: { id: 'court_directory', label: '法院通讯录', category: '案件工作' },
   [TAB_TYPES.COURT_ONLINE]: { id: 'court_online', label: '一张网', category: '案件工作' },
   [TAB_TYPES.AUTOMATED_FILING]: { id: 'automated_filing', label: '自动化立案', category: '案件工作' },
@@ -26251,8 +26235,7 @@ async function initApp() {
       const tab = tabState.tabs.find(item => item.type === TAB_TYPES.CASE_WORKFLOWS && document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === e.source);
       const caseId = Number(e.data.caseId);
       if (!tab || !Number.isSafeInteger(caseId) || caseId <= 0 || Number(tab.data?.caseId) !== caseId) return;
-      if (e.data.type === 'apex:case-hub-research-history') void openCaseResearchForCase(caseId, 'qa');
-      else openCaseHubKnowledge(caseId, String(e.data.caseTitle || '当前案件'), e.data.scope);
+      if (e.data.type === 'apex:case-hub-knowledge') openCaseHubKnowledge(caseId, String(e.data.caseTitle || '当前案件'), e.data.scope);
     } else if (e.origin === location.origin && e.data?.type === 'apex:workflow-open-article' && e.data.version === 1) {
       const tab = tabState.tabs.find(item => item.type === TAB_TYPES.CASE_WORKFLOWS && document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === e.source);
       const articleId = Number(e.data.articleId);
@@ -26260,6 +26243,14 @@ async function initApp() {
     } else if (e.origin === location.origin && e.data?.type === 'apex:case-workflow-case-selected' && e.data.version === 1) {
       const tab = tabState.tabs.find(item => item.type === TAB_TYPES.CASE_WORKFLOWS && document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === e.source);
       if (tab) { tab.data = {...(tab.data || {}), caseId:Number(e.data.caseId)}; tab.title = `${e.data.caseTitle || '案件'} · 案件中台`; saveTabsState(); renderTabs(); }
+    } else if (e.origin === location.origin && e.data?.type === 'apex:case-workflow-mode-changed' && e.data.version === 1) {
+      const tab = tabState.tabs.find(item => item.type === TAB_TYPES.CASE_WORKFLOWS && document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === e.source);
+      const mode = e.data.mode;
+      if (tab && Number(tab.data?.caseId || 0) === Number(e.data.caseId) &&
+          ['', 'tasks', 'research', 'visualization', 'fact', 'evidence', 'knowledge'].includes(mode)) {
+        tab.data = {...(tab.data || {}), activeMode:mode};
+        saveTabsState();
+      }
     } else if (e.origin === location.origin && e.data?.type === 'apex:open-case-archive') {
       openCaseArchiveTab(e.data.caseId, e.data.caseTitle || '');
     } else if (e.origin === location.origin && e.data?.type === 'apex:return-home') {
@@ -26426,6 +26417,7 @@ async function initApp() {
   state.articleDensity = loadArticleDensityPreference();
   // 恢复默认搜索范围偏好
   initSearchScopeMenu();
+  initSmartSearchTooltip();
   applySearchScopePreference();
   // 恢复每页文章数量偏好
   state.pageSize = loadArticlePageSizePreference();
@@ -26554,7 +26546,8 @@ function restoreTabsState() {
   try {
     const state = readSavedTabsState();
     if (!state) return false;
-    let restoredTabs = state.tabs.filter(tab => tab && tab.type !== 'oa_system');
+    const activeLegacyResearch = state.tabs.find(tab => tab?.id === state.activeTabId && tab.type === TAB_TYPES.RESEARCH_PROJECTS);
+    let restoredTabs = state.tabs.filter(tab => tab && tab.type !== 'oa_system' && tab.type !== TAB_TYPES.RESEARCH_PROJECTS);
 
     // 合并旧会话中的案件计算记录与普通计算工具标签。
     const calculatorTabs = restoredTabs.filter(tab => tab.type === TAB_TYPES.INTEREST_CALC);
@@ -26596,7 +26589,7 @@ function restoreTabsState() {
     
     if (tabState.activeTabId !== 'main') {
       const activeTab = restoredTabs.find(tab => tab.id === tabState.activeTabId);
-      if (activeTab) createTabPage(activeTab);
+      if (activeTab) createTabPage(activeTab, null, { restored: true });
     } else {
       const mainPage = $('tab-page-main');
       if (mainPage) mainPage.classList.add('active');
@@ -26604,7 +26597,10 @@ function restoreTabsState() {
     
     // 切换到活动标签页
     switchTab(tabState.activeTabId, { sidebarState: state.sidebarState });
-    
+    if (activeLegacyResearch) {
+      const caseId = Number(activeLegacyResearch.data?.caseId || 0);
+      setTimeout(() => openCaseWorkflowsTab(caseId, '', 'research'), 0);
+    }
     return true;
   } catch (e) {
     console.warn('恢复标签页状态失败:', e);
@@ -26869,7 +26865,7 @@ function initArticleTabMenuEvents() {
       if (closeAllBtn) {
         e.preventDefault();
         e.stopPropagation();
-        if (kind === 'case-manager') closeAllCaseManagerTabs();
+        if (kind === 'case-manager') closeAllCaseSystemTabs();
         if (kind === 'court-online') closeAllTabsByTypes(COURT_ONLINE_TAB_TYPES, '已关闭所有一张网页面');
         if (kind === 'research') closeAllResearchTabs();
         if (kind === 'case-files') closeAllCaseFileTabs();

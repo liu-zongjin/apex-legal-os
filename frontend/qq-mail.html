@@ -10,6 +10,7 @@
     })();
   </script>
   <title>邮箱 · 邮件管理</title>
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026102505">
   <style>
     :root {
       color-scheme: light;
@@ -28,6 +29,7 @@
       --accent: #b03a3a;
       --accent-grad: linear-gradient(180deg, #c14848, #a53030);
       --accent-soft: rgba(176, 58, 58, .09);
+      --mail-accent-text: var(--accent);
       --blue: #2a6fd6;
       --blue-soft: rgba(42, 111, 214, .10);
       --green: #2e9e6b;
@@ -53,6 +55,7 @@
       --accent: #e08b84;
       --accent-grad: linear-gradient(180deg, #b04c47, #8f3231);
       --accent-soft: rgba(224, 139, 132, .13);
+      --mail-accent-text: color-mix(in srgb, var(--accent) 42%, var(--text));
       --blue: #7dabff; --blue-soft: rgba(125, 171, 255, .14);
       --green: #5fd4a2; --green-soft: rgba(46, 158, 107, .14);
       --red: #ff8a8f; --red-soft: rgba(248, 113, 113, .13);
@@ -70,43 +73,40 @@
       -webkit-font-smoothing: antialiased;
       display: flex;
       flex-direction: column;
-      background-image:
-        radial-gradient(120% 90% at 8% -12%, rgba(120, 160, 230, .16), transparent 55%),
-        radial-gradient(100% 80% at 100% 0%, rgba(210, 120, 130, .10), transparent 55%),
-        radial-gradient(90% 70% at 50% 110%, rgba(110, 200, 180, .08), transparent 60%);
-      background-attachment: fixed;
-    }
-    html.dark-mode body, body.dark-mode {
-      background-image:
-        radial-gradient(120% 90% at 8% -12%, rgba(70, 110, 190, .18), transparent 55%),
-        radial-gradient(100% 80% at 100% 0%, rgba(150, 70, 90, .12), transparent 55%),
-        radial-gradient(90% 70% at 50% 110%, rgba(50, 130, 120, .10), transparent 60%);
     }
     button, input, select, textarea { font: inherit; }
     button { cursor: pointer; }
     .icon { width: 14px; height: 14px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
     .btn .icon { width: 14px; height: 14px; }
     .chip .icon { width: 10px; height: 10px; stroke-width: 2.1; }
-    .attach-chip .icon, .compose-head button .icon, .detail-back .icon { width: 12px; height: 12px; }
+    .detail-back .icon { width: 12px; height: 12px; }
     .mail-editor-toolbar .icon { width: 15px; height: 15px; }
-    .editor-sep { width: 1px; height: 16px; margin: 0 3px; background: var(--line-strong); }
     :is(button, input, select, a):focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 75%, transparent); outline-offset: 2px; }
+    :is(.mail-header, .workspace, .team-menu) :is(button, input):focus-visible { outline-color: var(--mail-accent-text); }
     [contenteditable]:focus-visible { outline: none; }
 
-    /* ── 玻璃顶栏 ── */
-    .topbar, .toolbar {
-      background: var(--surface);
+    /* ── 邮箱顶栏 ── */
+    .mail-header {
+      position: relative; z-index: 3; flex: 0 0 auto;
+      background: var(--surface-raised);
       -webkit-backdrop-filter: var(--glass-blur);
       backdrop-filter: var(--glass-blur);
-      box-shadow: inset 0 -0.5px 0 var(--line-strong);
+      border-bottom: 1px solid var(--line);
     }
-    .topbar { position: relative; z-index: 3; display: flex; align-items: center; gap: 10px; padding: 11px 18px; flex: 0 0 auto; }
-    .btn { gap: 6px; }
-    .topbar-title { font-size: 15px; font-weight: 700; letter-spacing: -.02em; white-space: nowrap; }
-    .topbar-status { display: flex; align-items: center; gap: 6px; color: var(--secondary); font-size: 12px; white-space: nowrap; }
-    .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tertiary); box-shadow: 0 0 0 3px rgba(142, 142, 150, .12); }
-    .status-dot.ok { background: var(--green); box-shadow: 0 0 0 3px rgba(46, 158, 107, .14); }
-    .topbar-spacer { flex: 1; }
+    .topbar, .toolbar { padding-inline: var(--apex-space-5); }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+      gap: var(--apex-space-2) var(--apex-space-5); padding-block: var(--apex-space-3);
+    }
+    .topbar-title { margin: 0; font-size: 21px; font-weight: 700; line-height: 1.25; letter-spacing: -.025em; }
+    .topbar-status, .topbar-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--apex-space-2); }
+    .topbar-status { margin-top: var(--apex-space-1); color: var(--secondary); font-size: 11.5px; }
+    .status-dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--tertiary); }
+    .status-dot.ok { background: var(--green); }
+    #mailbox-hint:not(:empty)::before { content: '·'; margin-inline-end: var(--apex-space-2); }
+    .topbar-actions .btn-secondary { border-color: transparent; box-shadow: none; background: transparent; color: var(--secondary); }
+    .topbar-actions .btn-secondary:hover { background: var(--line); color: var(--text); }
+    .topbar-actions .btn-primary, .topbar-actions .btn-primary:hover { box-shadow: none; }
 
     .btn {
       min-height: 33px; padding: 0 14px;
@@ -138,27 +138,25 @@
     .btn-blue:hover { filter: brightness(1.05); }
 
     /* ── 工具栏 ── */
-    .toolbar { display: flex; align-items: center; gap: 9px; padding: 9px 14px; flex: 0 0 auto; }
-    .folder-tabs {
-      display: inline-flex; gap: 3px; padding: 3px; border-radius: 10px;
-      background: rgba(20, 24, 40, .05);
-      -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
-      box-shadow: inset 0 1px 2px rgba(20, 24, 40, .06);
+    .toolbar {
+      display: flex; align-items: center; flex-wrap: wrap;
+      gap: var(--apex-space-2) var(--apex-space-3); padding-block: 0 var(--apex-space-3);
     }
-    html.dark-mode .folder-tabs, body.dark-mode .folder-tabs { background: rgba(0, 0, 0, .28); box-shadow: inset 0 1px 3px rgba(0, 0, 0, .4); }
+    .folder-tabs {
+      display: inline-flex; flex: 0 0 auto; gap: 2px; padding: 3px;
+      border-radius: var(--apex-radius-md); background: var(--line);
+    }
     .folder-tab {
-      border: 0; border-radius: 8px; background: transparent; color: var(--secondary);
-      font-size: 12px; font-weight: 550; padding: 5px 12px;
-      transition: color .14s ease, background .14s ease, box-shadow .14s ease;
+      min-height: 30px; border: 0; border-radius: var(--apex-radius-sm);
+      background: transparent; color: var(--secondary);
+      font-size: 12px; font-weight: 550; padding: 0 var(--apex-space-3); white-space: nowrap;
+      transition: color var(--apex-duration-fast) ease, background var(--apex-duration-fast) ease;
     }
     .folder-tab:hover { color: var(--text); }
-    .folder-tab.active {
-      background: var(--surface-solid); color: var(--text); font-weight: 680;
-      box-shadow: 0 1px 3px rgba(18, 22, 38, .14), inset 0 1px 0 var(--hairline);
-    }
+    .folder-tab.active { background: var(--surface-solid); color: var(--text); font-weight: 680; box-shadow: var(--shadow-sm); }
     .toolbar .search {
-      flex: 1 1 200px; min-width: 0; height: 33px; padding: 0 14px 0 32px;
-      border: 1px solid var(--line-strong); border-radius: 10px;
+      flex: 1 1 180px; height: 36px; padding: 0 var(--apex-space-3) 0 32px;
+      border: 1px solid var(--line-strong); border-radius: var(--apex-radius-md);
       background-color: var(--field);
       background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888e99' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='6.8'/%3E%3Cpath d='M20.5 20.5 16 16'/%3E%3C/svg%3E");
       background-repeat: no-repeat; background-position: 10px center; background-size: 13px 13px;
@@ -167,8 +165,11 @@
     }
     .toolbar .search::placeholder { color: var(--tertiary); }
     .toolbar .search:focus { border-color: color-mix(in srgb, var(--accent) 62%, transparent); box-shadow: var(--ring); background-color: var(--surface-solid); }
-    .toolbar label { display: inline-flex; align-items: center; gap: 5px; color: var(--secondary); font-size: 12px; font-weight: 550; white-space: nowrap; }
-        input[type="checkbox"] {
+    .toolbar-filters, .toolbar-sync { display: flex; align-items: center; flex-wrap: wrap; gap: var(--apex-space-2); }
+    .toolbar-filters { column-gap: var(--apex-space-3); }
+    .toolbar label { display: inline-flex; align-items: center; gap: 5px; color: var(--secondary); font-size: 12px; font-weight: 550; white-space: nowrap; cursor: pointer; }
+    .mail-header [hidden], .detail-head [hidden], .empty[hidden] { display: none; }
+    input[type="checkbox"] {
       appearance: none; -webkit-appearance: none;
       width: 15px; height: 15px; margin: 0; flex: 0 0 auto;
       display: inline-grid; place-content: center;
@@ -187,95 +188,123 @@
     }
     input[type="checkbox"]:checked { background: var(--accent); border-color: transparent; }
     input[type="checkbox"]:checked::before { transform: scale(1); }
-    .attachment-row input { flex: 0 0 auto; }
-        .toolbar select {
-      height: 33px; padding: 0 26px 0 10px; border: 1px solid var(--line-strong); border-radius: 10px;
-      background-color: var(--field); color: var(--text); font-size: 12px;
+    .mail-count { position: relative; }
+    .mail-count-options {
+      position: absolute; z-index: 4; inset: calc(100% + var(--apex-space-1)) 0 auto auto;
+      min-width: 108px; display: grid; gap: 2px; padding: var(--apex-space-1);
+      border: 1px solid var(--line-strong); border-radius: var(--apex-radius-md);
+      background: var(--surface-solid); box-shadow: var(--shadow-md);
     }
-    .toolbar select, .mail-editor-toolbar select {
-      appearance: none; -webkit-appearance: none;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888e99' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-      background-repeat: no-repeat; background-position: right 7px center; background-size: 10px 10px;
+    .mail-count-options button {
+      padding: var(--apex-space-2); border: 0; border-radius: var(--apex-radius-sm); white-space: nowrap;
+      color: var(--text); background: transparent; text-align: start; font-size: 12px;
     }
-    .toolbar-hint { color: var(--tertiary); font-size: 11.5px; white-space: nowrap; }
+    .mail-count-options button:is(:hover, [aria-pressed="true"]) { background: var(--line); }
 
     /* ── 主区：左列表 + 右详情 ── */
-    .workspace { flex: 1 1 auto; display: grid; grid-template-columns: minmax(300px, 40%) minmax(0, 60%); min-height: 0; padding: 12px; gap: 12px; }
+    .workspace {
+      flex: 1 1 auto; min-height: 0; display: grid;
+      grid-template-columns: clamp(310px, 37%, 560px) minmax(0, 1fr);
+      padding: var(--apex-space-3); gap: var(--apex-space-3);
+    }
     .panel {
-      display: flex; flex-direction: column; min-height: 0;
-      background: var(--surface-raised);
-      -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
-      border-radius: 16px;
-      border: 1px solid var(--line);
-      box-shadow: var(--shadow-md), inset 0 1px 0 var(--hairline);
-      overflow: hidden;
+      display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden;
+      background: var(--surface-solid); border-radius: var(--apex-radius-lg);
+      border: 1px solid var(--line); box-shadow: var(--shadow-sm);
     }
-    .mail-list { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 7px 9px; }
-    .mail-list::-webkit-scrollbar, .detail-scroll::-webkit-scrollbar { width: 7px; }
-    .mail-list::-webkit-scrollbar-thumb, .detail-scroll::-webkit-scrollbar-thumb { background: rgba(120, 130, 150, .28); border-radius: 99px; background-clip: padding-box; }
+    .mail-list, .detail-scroll {
+      flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain;
+      scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;
+    }
+    .mail-list { padding: var(--apex-space-1); }
+    .mail-list-status {
+      flex: 0 0 auto; min-height: 29px; padding: 6px var(--apex-space-3); border-top: 1px solid var(--line);
+      color: var(--secondary); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere;
+    }
+    .mail-list-status:empty { display: none; }
     .mail-item {
-      display: flex; gap: 12px; width: 100%;
-      padding: 10px 12px; margin-bottom: 3px;
-      border: 0; border-radius: 11px; background: transparent;
-      text-align: left; align-items: flex-start;
-      transition: background .14s ease, box-shadow .14s ease;
+      position: relative; display: flex; align-items: center; gap: var(--apex-space-2); width: 100%;
+      padding: 0 var(--apex-space-3); border-radius: var(--apex-radius-sm);
+      transition: background var(--apex-duration-fast) ease;
     }
-    .mail-item:hover { background: rgba(120, 130, 160, .08); box-shadow: inset 0 1px 0 var(--hairline); }
-    .mail-item.active { background: var(--accent-soft); box-shadow: inset 0 0 0 1px rgba(176, 58, 58, .14); }
-    .mail-item-new { background: color-mix(in srgb, var(--accent) 4%, transparent); }
-    .mail-item-new:hover { background: rgba(120, 130, 160, .1); }
+    .mail-item + .mail-item { margin-top: 1px; }
+    .mail-item + .mail-item::before {
+      content: ''; position: absolute; inset: -1px var(--apex-space-3) auto;
+      border-top: 1px solid var(--line); pointer-events: none;
+    }
+    .mail-item:hover { background: var(--line); }
+    .mail-item.selected, .mail-item.active { background: var(--accent-soft); }
+    .mail-item.active { box-shadow: inset 2px 0 var(--mail-accent-text); }
+    .mail-open {
+      display: flex; align-items: center; gap: var(--apex-space-3); flex: 1; min-width: 0;
+      min-height: 60px; padding: var(--apex-space-2) 0; border: 0; border-radius: var(--apex-radius-sm);
+      background: transparent; color: var(--text); text-align: start;
+    }
+    .mail-open:focus-visible { outline-offset: -2px; }
     .mail-avatar {
-      position: relative; flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%;
-      display: flex; align-items: center; justify-content: center;
-      color: #fff; font-size: 14px; font-weight: 700; margin-top: 1px; user-select: none;
-      box-shadow: inset 0 1px 1px rgba(255, 255, 255, .32), inset 0 -2px 4px rgba(0, 0, 0, .12), 0 1px 2px rgba(18, 22, 38, .16);
+      position: relative; flex: 0 0 auto; width: 32px; aspect-ratio: 1; border-radius: var(--apex-radius-md);
+      display: grid; place-items: center; user-select: none;
+      background: color-mix(in srgb, var(--avatar-tint) 17%, transparent);
+      color: color-mix(in srgb, var(--avatar-tint) 58%, var(--text)); font-size: 13px; font-weight: 700;
     }
     .mail-avatar.unread::after {
-      content: ''; position: absolute; width: 8px; height: 8px; border-radius: 50%;
-      background: var(--accent); right: -2px; bottom: -2px;
-      border: 2px solid var(--surface-raised); box-shadow: 0 0 0 1.5px rgba(42, 111, 214, .25);
+      content: ''; position: absolute; width: 7px; height: 7px; border-radius: 50%;
+      background: var(--mail-accent-text); inset: auto -1px -1px auto;
+      box-shadow: 0 0 0 2px var(--surface-solid);
     }
     .mail-main { flex: 1 1 auto; min-width: 0; }
-    .mail-row1 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-    .mail-from { font-size: 13px; font-weight: 650; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .mail-item.unread .mail-from { font-weight: 750; }
-    .mail-time { flex: 0 0 auto; color: var(--tertiary); font-size: 11px; font-variant-numeric: tabular-nums; }
-    .mail-item.unread .mail-time { color: var(--accent); font-weight: 650; }
-    .mail-row2 { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 3px; }
-    .mail-subject { font-size: 12.5px; color: var(--secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .mail-item.unread .mail-subject { color: var(--text); font-weight: 620; }
-    .mail-badges { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; }
-    .chip { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 99px; background: rgba(120, 130, 160, .12); color: var(--secondary); font-size: 10.5px; font-weight: 650; line-height: 1.2; }
-    .chip.unread { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); }
-    .empty { padding: 52px 24px; text-align: center; color: var(--tertiary); font-size: 13px; line-height: 1.9; }
-    #detail-empty { padding-top: 30vh; }
+    .mail-row1, .mail-row2 { display: flex; align-items: center; justify-content: space-between; gap: var(--apex-space-2); }
+    .mail-from { font-size: 13px; color: var(--secondary); }
+    .mail-item.unread .mail-from { color: var(--text); font-weight: 660; }
+    .mail-time { flex: 0 0 auto; color: var(--secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+    .mail-row2 { margin-top: 3px; }
+    .mail-subject { font-size: 13px; color: var(--text); font-weight: 550; }
+    .mail-item.unread .mail-subject { font-weight: 680; }
+    .mail-from, .mail-subject, .chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mail-badges { flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--apex-space-1); }
+    .chip {
+      display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; border-radius: var(--apex-radius-sm);
+      background: var(--line); color: var(--secondary); font-size: 10.5px; font-weight: 600; line-height: 1.2;
+    }
+    .empty {
+      display: grid; justify-items: center; align-content: center; gap: var(--apex-space-1);
+      min-height: min(100%, 330px); padding: var(--apex-space-6);
+      color: var(--secondary); font-size: 13px; text-align: center; overflow-wrap: anywhere;
+    }
+    #detail-empty { min-height: 100%; }
+    .empty .icon { width: 24px; height: 24px; stroke-width: 1.35; box-sizing: content-box; padding: var(--apex-space-3); margin-bottom: var(--apex-space-2); border-radius: var(--apex-radius-lg); background: var(--line); }
+    .empty strong { color: var(--text); font-size: 14px; font-weight: 620; }
 
     /* ── 详情 ── */
-    .detail-scroll { flex: 1 1 auto; overflow-y: auto; }
     .detail-head {
-      padding: 16px 22px 14px; position: sticky; top: -1px; z-index: 2;
-      background: var(--surface-raised);
-      -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
-      box-shadow: inset 0 -0.5px 0 var(--line-strong);
+      padding: var(--apex-space-6); border-bottom: 1px solid var(--line);
     }
-    .detail-subject { margin: 0 0 8px; font-size: 19px; font-weight: 750; letter-spacing: -.02em; line-height: 1.35; }
-    .detail-field { margin-top: 3px; font-size: 12px; color: var(--secondary); line-height: 1.6; }
-    .detail-field b { color: var(--text); font-weight: 620; }
-    .detail-address-value { display: block; max-height: 3.2em; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .detail-subject { margin: 0 0 var(--apex-space-3); font-size: 22px; font-weight: 700; letter-spacing: -.025em; line-height: 1.35; overflow-wrap: anywhere; }
+    .detail-field { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); align-items: baseline; gap: 0 var(--apex-space-2); margin-top: var(--apex-space-1); font-size: 12px; color: var(--secondary); line-height: 1.6; }
+    .detail-field b { color: var(--text); font-weight: 550; overflow-wrap: anywhere; }
+    .detail-team-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--apex-space-2); }
+    .detail-address-value { max-height: 3.2em; overflow: hidden; white-space: pre-wrap; }
     .detail-address-value.expanded { max-height: 10em; overflow-y: auto; overscroll-behavior: contain; }
-    .detail-address-toggle { border: 0; background: transparent; color: var(--accent); padding: 2px 0; font-size: 12px; font-weight: 600; }
-    .detail-actions { display: flex; gap: 8px; margin-top: 13px; flex-wrap: wrap; }
-    .detail-body { padding: 18px 22px 44px; }
-    .detail-body pre { margin: 0; font-family: inherit; font-size: 13.5px; line-height: 1.9; white-space: pre-wrap; word-break: break-word; color: var(--text); }
+    .detail-address-toggle { grid-column: 2; justify-self: start; border: 0; background: transparent; color: var(--mail-accent-text); padding: 2px 0; font-size: 12px; font-weight: 600; }
+    .detail-actions { display: flex; gap: var(--apex-space-2); margin-top: var(--apex-space-4); flex-wrap: wrap; }
+    .detail-actions .btn { box-shadow: none; }
+    .detail-actions .btn-danger { color: var(--red); border-color: transparent; background: transparent; }
+    .detail-actions .btn-danger:hover { background: var(--red-soft); }
+    #detail-content:not([data-mail-state="ready"]) :is(.detail-meta, .detail-actions) { display: none; }
+    .detail-body { padding: var(--apex-space-5) var(--apex-space-6) calc(2 * var(--apex-space-6)); }
+    .detail-body pre { margin: 0; font-family: inherit; font-size: 14px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
     .mail-html-frame { display: block; width: 100%; min-height: 520px; border: 0; border-radius: 10px; background: #fff; box-shadow: var(--shadow-sm); }
     html.dark-mode .mail-html-frame, body.dark-mode .mail-html-frame { background: #fff; }
-    .attachment-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin-bottom: 6px; border-radius: 10px; background: var(--field); box-shadow: inset 0 1px 0 var(--hairline); font-size: 12.5px; }
-    .attachment-row:last-child { margin-bottom: 0; }
-    .attachment-name { font-weight: 620; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    button.attachment-name { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 0; text-align: left; background: transparent; color: var(--accent); cursor: pointer; }
+    #detail-attachments:not(:empty) { border: 1px solid var(--line); border-radius: var(--apex-radius-md); margin-bottom: var(--apex-space-5); }
+    .attachment-head, .attachment-row { display: flex; align-items: center; gap: var(--apex-space-2); padding: var(--apex-space-2) var(--apex-space-3); }
+    .attachment-head { justify-content: space-between; flex-wrap: wrap; }
+    .attachment-head h3 { margin: 0; font-size: 13px; font-weight: 620; }
+    .attachment-row { border-top: 1px solid var(--line); font-size: 12.5px; }
+    button.attachment-name { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 0; text-align: start; background: transparent; color: var(--mail-accent-text); cursor: pointer; }
+    .attachment-name span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .attachment-name .icon { width: 12px; height: 12px; }
     button.attachment-name:hover { text-decoration: underline; }
-    .attachment-size { color: var(--tertiary); font-size: 11px; white-space: nowrap; }
+    .attachment-size { color: var(--secondary); font-size: 11px; white-space: nowrap; }
     .attachment-row .btn { min-height: 27px; padding: 0 11px; font-size: 11.5px; }
     .attachment-row input { flex: 0 0 auto; accent-color: var(--blue); }
     .btn-danger { background: linear-gradient(180deg, #d5555c, #b93a41); border-color: var(--red); color: #fff; box-shadow: 0 3px 12px rgba(207, 65, 72, .28), inset 0 1px 0 rgba(255, 255, 255, .24); }
@@ -293,146 +322,200 @@
     .result-box code { display: block; margin-top: 3px; font-size: 11.5px; color: var(--secondary); word-break: break-all; }
     .result-path { color: var(--green); font-weight: 620; }
 
-    /* ── 写信弹层：液态玻璃 ── */
+    /* ── 写信 ── */
     .compose-overlay {
       position: fixed; inset: 0; z-index: 90;
-      display: flex; align-items: center; justify-content: center; padding: 24px;
-      background: rgba(12, 18, 32, .3);
-      -webkit-backdrop-filter: blur(14px) saturate(140%);
-      backdrop-filter: blur(14px) saturate(140%);
+      display: grid; place-items: center; padding: var(--apex-space-5);
+      background: rgba(12, 18, 32, .32);
+      -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
     }
-    .compose-overlay[hidden] { display: none; }
+    .compose-overlay [hidden], .compose-overlay[hidden] { display: none; }
     .compose-card {
-      position: relative;
-      width: min(1120px, 100%); height: min(860px, calc(100vh - 40px));
+      width: min(920px, 100%); height: min(760px, 100%); min-height: 0;
       display: flex; flex-direction: column;
-      background: var(--surface-raised);
-      -webkit-backdrop-filter: blur(36px) saturate(190%);
-      backdrop-filter: blur(36px) saturate(190%);
-      border-radius: 22px; overflow: hidden;
-      border: 1px solid var(--hairline);
-      box-shadow: var(--shadow-float), inset 0 1px 0 rgba(255, 255, 255, .5);
-      animation: compose-in .28s cubic-bezier(.2, .9, .25, 1.1);
+      background: var(--surface-solid); border: 1px solid var(--line);
+      border-radius: var(--apex-radius-xl); overflow: hidden;
+      box-shadow: var(--shadow-float);
+      animation: compose-in var(--apex-duration-normal) var(--apex-ease);
     }
-    html.dark-mode .compose-card, body.dark-mode .compose-card { box-shadow: var(--shadow-float), inset 0 1px 0 rgba(255, 255, 255, .08); }
-    .compose-card::before {
-      content: ''; position: absolute; inset: 0 0 auto 0; height: 90px; pointer-events: none;
-      background: linear-gradient(180deg, rgba(255, 255, 255, .28), transparent);
+    @keyframes compose-in {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: none; }
     }
-    html.dark-mode .compose-card::before, body.dark-mode .compose-card::before { background: linear-gradient(180deg, rgba(255, 255, 255, .05), transparent); }
-    @keyframes compose-in { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
-    .compose-card { animation-name: compose-in; }
     .compose-head {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 15px 22px; font-weight: 700; font-size: 16px; letter-spacing: -.02em;
-      box-shadow: inset 0 -0.5px 0 var(--line-strong);
+      flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
+      gap: var(--apex-space-3); padding: var(--apex-space-3) var(--compose-inset);
+      border-bottom: 1px solid var(--line); background: var(--surface-raised);
     }
+    .compose-card { --compose-inset: var(--apex-space-6); --compose-accent: var(--accent); }
+    html.dark-mode .compose-card { --compose-accent: color-mix(in srgb, var(--accent) 50%, var(--text)); }
+    .compose-head h1 { margin: 0; font-size: 17px; line-height: 1.35; letter-spacing: -.015em; }
     .compose-head button {
-      border: 0; background: var(--field); font-size: 15px; color: var(--secondary);
-      width: 28px; height: 28px; border-radius: 50%;
-      display: inline-flex; align-items: center; justify-content: center;
-      transition: background .14s ease, color .14s ease, transform .14s ease;
+      border: 0; background: transparent; color: var(--secondary);
+      width: var(--apex-close-hit); height: var(--apex-close-hit);
+      border-radius: var(--apex-radius-md); display: grid; place-items: center;
     }
-    .compose-head button:hover { background: rgba(120, 130, 160, .14); color: var(--text); transform: scale(1.06); }
-    .compose-body { flex: 1 1 auto; overflow-y: auto; padding: 18px 24px; position: relative; }
-    .compose-row { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
-    .compose-label { flex: 0 0 58px; padding-top: 8px; font-size: 12.5px; color: var(--secondary); font-weight: 620; }
+    .compose-head button:hover { color: var(--text); background: var(--line); }
+    .compose-body {
+      flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain;
+      display: flex; flex-direction: column; padding: 0 var(--compose-inset);
+    }
+    .compose-addresses { flex: 0 0 auto; padding: var(--apex-space-2) 0 0; }
+    .compose-row {
+      display: grid; grid-template-columns: 4em minmax(0, 1fr) auto;
+      align-items: center; gap: var(--apex-space-3);
+      min-height: 42px; border-bottom: 1px solid var(--line);
+    }
+    .compose-label { font-size: 13px; color: var(--secondary); font-weight: 550; }
     .compose-row > input, .compose-input-wrap > input {
-      flex: 1; min-width: 0;
-      border: 1px solid var(--line-strong); border-radius: 10px;
-      padding: 8px 12px; font-size: 13px; color: var(--text);
-      background: var(--field); outline: none; resize: none;
-      box-shadow: inset 0 1px 2px rgba(20, 24, 40, .04);
-      transition: border-color .14s ease, box-shadow .14s ease, background .14s ease;
+      grid-column: 2 / -1; display: block; width: 100%; min-width: 0;
+      border: 1px solid transparent; border-radius: var(--apex-radius-sm);
+      padding: 7px var(--apex-space-2); font-size: 14px; color: var(--text);
+      background: transparent;
     }
-    .compose-row > input::placeholder, .compose-input-wrap input::placeholder { color: var(--tertiary); }
-    .compose-input-wrap { position: relative; flex: 1; min-width: 0; }
-    .compose-input-wrap input { width: 100%; box-sizing: border-box; }
-    .contact-suggestions {
-      position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 5;
-      max-height: 190px; overflow: auto;
-      border: 1px solid var(--line-strong); border-radius: 12px;
-      background: var(--surface-solid);
-      -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
-      box-shadow: var(--shadow-md), inset 0 1px 0 var(--hairline);
+    .compose-row input::placeholder, .mail-editor:empty::before { color: var(--secondary); opacity: .82; }
+    .compose-row > input:focus, .compose-input-wrap > input:focus {
+      border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+      outline: 0; box-shadow: var(--ring);
     }
-    .contact-suggestion { width: 100%; display: flex; gap: 7px; border: 0; padding: 9px 12px; background: transparent; text-align: left; cursor: pointer; color: var(--text); }
-    .contact-suggestion:hover { background: var(--blue-soft); }
-    .contact-suggestion small { color: var(--secondary); overflow: hidden; text-overflow: ellipsis; }
-    .compose-row input:focus, .mail-editor:focus { border-color: color-mix(in srgb, var(--accent) 62%, transparent); box-shadow: var(--ring); background: var(--surface-solid); }
-    .compose-editor-row { align-items: stretch; flex: 1; min-height: 340px; margin-bottom: 0; }
-    .compose-editor-row .compose-label { padding-top: 9px; }
+    .compose-input-wrap { position: relative; min-width: 0; }
+    .compose-address-actions { display: flex; align-items: center; gap: var(--apex-space-1); }
+    .compose-address-actions button {
+      border: 0; border-radius: var(--apex-radius-sm); background: transparent;
+      color: var(--secondary); padding: 0 var(--apex-space-2);
+      min-height: 30px; font-size: 12px; white-space: nowrap;
+    }
+    .compose-address-actions button:hover, .compose-address-actions button[aria-expanded="true"] {
+      background: var(--accent-soft); color: var(--compose-accent);
+    }
+    #compose-subject { font-weight: 620; }
+    .contact-suggestions, .editor-popover {
+      position: absolute; top: calc(100% + var(--apex-space-1)); z-index: 5;
+      padding: var(--apex-space-1); border: 1px solid var(--line-strong);
+      border-radius: var(--apex-radius-md); background: var(--surface-solid);
+      box-shadow: var(--shadow-md);
+    }
+    .contact-suggestions { inset-inline: 0; max-height: 166px; overflow: auto; }
+    .contact-suggestion {
+      width: 100%; display: grid; gap: 2px; border: 0;
+      border-radius: var(--apex-radius-sm); padding: 6px var(--apex-space-2);
+      background: transparent; text-align: start; color: var(--text); font-size: 13px;
+    }
+    .contact-suggestion:hover, .contact-suggestion:focus-visible { background: var(--accent-soft); }
+    .contact-suggestion > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .contact-suggestion small { color: var(--secondary); }
     .editor-wrap {
-      flex: 1; min-width: 0; display: flex; flex-direction: column;
-      border: 1px solid var(--line-strong); border-radius: 12px; overflow: hidden;
-      background: var(--field);
-      box-shadow: inset 0 1px 2px rgba(20, 24, 40, .04), inset 0 1px 0 var(--hairline);
-      transition: border-color .14s ease, box-shadow .14s ease;
+      flex: 1 0 auto; min-height: 190px; display: flex; flex-direction: column;
+      margin-top: var(--apex-space-4); border: 1px solid var(--line-strong);
+      border-radius: var(--apex-radius-md); background: var(--surface-solid);
     }
-    .editor-wrap:focus-within { border-color: color-mix(in srgb, var(--accent) 62%, transparent); box-shadow: var(--ring); }
+    .editor-wrap:focus-within { border-color: color-mix(in srgb, var(--accent) 52%, var(--line-strong)); }
     .mail-editor-toolbar {
-      display: flex; align-items: center; flex-wrap: wrap; gap: 5px;
-      padding: 7px 9px; box-shadow: inset 0 -0.5px 0 var(--line-strong);
+      position: relative;
+      display: flex; align-items: center; flex-wrap: wrap; gap: var(--apex-space-1);
+      padding: var(--apex-space-1) var(--apex-space-2); border-bottom: 1px solid var(--line);
+      border-radius: var(--apex-radius-md) var(--apex-radius-md) 0 0;
+      background: color-mix(in srgb, var(--line) 45%, var(--surface-solid));
     }
-    .mail-editor-toolbar button, .mail-editor-toolbar select {
-      height: 28px; min-width: 30px; padding: 0 8px;
-      display: inline-flex; align-items: center; justify-content: center;
-      border: 0; border-radius: 8px;
-      background: transparent; color: var(--secondary); font-size: 12px; font-weight: 650; cursor: pointer;
-      transition: background .14s ease, color .14s ease;
+    .mail-editor-toolbar button {
+      min-height: 32px; min-width: 32px; padding: 0 var(--apex-space-2);
+      display: inline-flex; align-items: center; justify-content: center; gap: var(--apex-space-1);
+      border: 0; border-radius: var(--apex-radius-sm);
+      background: transparent; color: var(--secondary); font-size: 12px; white-space: nowrap;
     }
-    :root[data-color-theme] .mail-editor-toolbar button:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text); }
-    .mail-editor-toolbar button:hover, .mail-editor-toolbar select:hover { background: rgba(120, 130, 160, .12); color: var(--text); }
-    .mail-editor-toolbar input[type="color"] {
-      flex: 0 0 30px; width: 30px !important; height: 28px !important; min-width: 30px;
-      box-sizing: border-box; padding: 3px !important;
-      border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface-solid);
-      cursor: pointer;
+    .mail-editor-toolbar button:hover, .mail-editor-toolbar button[aria-expanded="true"],
+    .mail-editor-toolbar button[aria-pressed="true"] { background: var(--accent-soft); color: var(--compose-accent); }
+    .editor-sep { width: 1px; height: 16px; margin: 0 var(--apex-space-1); background: var(--line-strong); }
+    .editor-control { position: relative; }
+    .editor-popover { inset-inline-start: 0; min-width: 100px; }
+    .editor-popover button[data-editor-value] { width: 100%; justify-content: flex-start; }
+    .editor-color-menu { inset-inline: auto var(--apex-space-2); min-width: 142px; }
+    .editor-swatches { display: grid; grid-template-columns: repeat(4, 1fr); }
+    .editor-swatches button { padding: 0; }
+    .editor-swatches button::before {
+      content: ''; width: 14px; height: 14px; border-radius: 50%; background: var(--swatch);
+      border: 1px solid var(--line-strong);
     }
-    .mail-editor-toolbar input[type="color"]:hover { border-color: var(--tertiary); }
+    .editor-custom-color { display: flex; gap: var(--apex-space-1); padding-top: var(--apex-space-1); }
+    #editor-color-value {
+      width: 7ch; min-width: 0; flex: 1; border: 1px solid var(--line-strong);
+      border-radius: var(--apex-radius-sm); padding: 0 var(--apex-space-1);
+      color: var(--text); background: var(--field); font-size: 12px;
+    }
+    #editor-color-value[aria-invalid="true"] { border-color: var(--red); }
     .mail-editor {
-      flex: 1; min-height: 300px; padding: 16px 18px;
-      outline: none; overflow-y: auto;
-      font-size: 14px; line-height: 1.85; color: var(--text); word-break: break-word;
-      background: var(--surface-solid);
+      flex: 1 1 auto; min-height: 145px; padding: var(--apex-space-4);
+      font-size: 14px; line-height: 1.75; color: var(--text); overflow-wrap: anywhere;
     }
-    .mail-editor:empty::before { content: attr(data-placeholder); color: var(--tertiary); pointer-events: none; }
-    .mail-editor p { margin: 0 0 10px; }
-    .compose-attach { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding-top: 4px; }
-    .compose-attach-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; width: 100%; }
-    .attachment-picker { cursor: pointer; position: relative; overflow: hidden; }
-    .attachment-picker input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+    .mail-editor:empty::before { content: attr(data-placeholder); pointer-events: none; }
+    .mail-editor p { margin: 0 0 var(--apex-space-2); }
+    .mail-editor blockquote {
+      margin-inline: 0; padding-inline-start: var(--apex-space-3);
+      border-inline-start: 2px solid var(--line-strong);
+    }
+    .compose-attach { padding: var(--apex-space-3) 0; flex: 0 0 auto; }
+    .compose-attach-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--apex-space-2) var(--apex-space-4); }
+    .compose-attach-tools .btn { box-shadow: none; }
+    #compose-attach-list { display: flex; flex-wrap: wrap; gap: var(--apex-space-2); }
+    #compose-attach-list:not(:empty) { margin-top: var(--apex-space-2); }
     .attach-chip {
-      display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px;
-      border-radius: 99px; background: color-mix(in srgb, var(--accent) 9%, transparent); color: var(--accent);
-      font-size: 12px; font-weight: 620;
-      box-shadow: inset 0 1px 0 var(--hairline);
+      display: inline-flex; align-items: center; gap: var(--apex-space-2); min-width: 0; max-width: 100%;
+      padding: 3px 3px 3px var(--apex-space-2); border: 1px solid var(--line);
+      border-radius: var(--apex-radius-sm); background: var(--field); color: var(--text); font-size: 12px;
     }
-    .attach-chip button { border: 0; background: transparent; color: inherit; font-size: 13px; padding: 0; cursor: pointer; }
-    .compose-attach .attachment-row { background: var(--field); }
-    .cloud-attachment-option { display: inline-flex; align-items: center; gap: 8px; margin-left: 6px; padding: 6px 10px; border-radius: 9px; color: var(--secondary); font-size: 12px; cursor: pointer; background: color-mix(in srgb, var(--blue) 6%, transparent); transition: background .14s ease, color .14s ease; }
-    .cloud-attachment-option:hover { color: var(--text); background: color-mix(in srgb, var(--blue) 11%, transparent); }
-       .compose-progress {
-      margin: 6px 0 2px 70px; padding: 10px 12px;
-      border: 1px solid var(--line); border-radius: 12px;
-      background: var(--field);
-      -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    .attach-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .attach-size { color: var(--secondary); white-space: nowrap; }
+    .attach-chip button {
+      display: grid; place-items: center; flex: 0 0 26px; height: 26px; padding: 0;
+      border: 0; border-radius: var(--apex-radius-sm); background: transparent; color: var(--secondary);
     }
-    .compose-progress[hidden] { display: none; }
-    .compose-progress-line { display: flex; justify-content: space-between; gap: 10px; color: var(--secondary); font-size: 11.5px; margin-bottom: 6px; }
-    .compose-progress-track { height: 6px; overflow: hidden; border-radius: 999px; background: rgba(20, 24, 40, .08); }
-    .compose-progress-bar { display: block; width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #4f8ae8, #7db3ff); transition: width .18s ease; }
-    .compose-progress.error .compose-progress-bar { background: var(--red); }
+    .attach-chip button:hover { background: var(--line); color: var(--text); }
+    .cloud-attachment-option {
+      display: inline-flex; align-items: center; gap: var(--apex-space-1);
+      min-height: 32px; color: var(--secondary); font-size: 12px; cursor: pointer;
+    }
+    .compose-progress { grid-column: 1 / -1; min-width: 0; }
+    .compose-progress-line {
+      display: flex; justify-content: space-between; gap: var(--apex-space-2);
+      color: var(--secondary); font-size: 12px; margin-bottom: var(--apex-space-1);
+      overflow-wrap: anywhere;
+    }
+    .compose-progress-track { height: 4px; overflow: hidden; border-radius: var(--apex-radius-sm); background: var(--line); }
+    .compose-progress-bar { display: block; width: 0; height: 100%; background: var(--compose-accent); transition: width var(--apex-duration-normal) var(--apex-ease); }
+    .compose-progress.error .compose-progress-line { color: var(--red); }
+    .compose-progress:is(.error, .notice) .compose-progress-track,
+    .compose-progress:is(.error, .notice) #compose-progress-percent { display: none; }
     .compose-progress.waiting .compose-progress-bar { width: 38% !important; animation: mail-progress-pulse 1.2s ease-in-out infinite; }
-    @keyframes mail-progress-pulse { 0%, 100% { transform: translateX(-110%); } 50% { transform: translateX(280%); } }
+    .compose-progress.waiting #compose-progress-percent { visibility: hidden; }
+    @keyframes mail-progress-pulse { from { transform: translateX(-110%); } to { transform: translateX(280%); } }
     .compose-foot {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      padding: 13px 24px;
-      background: var(--surface);
-      -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
-      box-shadow: inset 0 0.5px 0 var(--line-strong);
+      flex: 0 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center; gap: var(--apex-space-2) var(--apex-space-4);
+      padding: var(--apex-space-3) var(--compose-inset);
+      border-top: 1px solid var(--line); background: var(--surface-raised);
     }
-    .compose-foot .hint { color: var(--tertiary); font-size: 11.5px; }
+    .compose-from-line { display: block; margin-bottom: 2px; font-size: 12px; color: var(--text); }
+    #compose-hint-copy { display: block; color: var(--secondary); font-size: 12px; line-height: 1.4; }
+    .compose-actions { display: flex; gap: var(--apex-space-2); }
+    .compose-actions .btn { min-height: 36px; white-space: nowrap; }
+    @media (max-width: 560px), (max-height: 540px) {
+      .compose-overlay { padding: var(--apex-space-2); }
+      .compose-card { --compose-inset: var(--apex-space-3); }
+      .compose-head, .compose-foot { padding-block: var(--apex-space-2); }
+    }
+    @media (max-width: 450px) {
+      .compose-row { grid-template-columns: 3em minmax(0, 1fr) auto; gap: var(--apex-space-1); }
+      .compose-row > input, .compose-input-wrap > input { padding-inline: var(--apex-space-1); }
+      .compose-address-actions { gap: 0; }
+      .compose-address-actions button { padding: 0 5px; }
+      .compose-foot { grid-template-columns: minmax(0, 1fr); }
+      .compose-actions { justify-content: flex-end; }
+      .mail-editor { padding: var(--apex-space-3); }
+      .contact-suggestions { inset-inline-end: -56px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .compose-progress.waiting .compose-progress-bar { animation: none; }
+    }
 
     .toast {
       position: fixed; left: 50%; bottom: 32px;
@@ -449,16 +532,11 @@
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-    html.dark-mode .mail-list::-webkit-scrollbar-thumb, html.dark-mode .detail-scroll::-webkit-scrollbar-thumb,
-    body.dark-mode .mail-list::-webkit-scrollbar-thumb, body.dark-mode .detail-scroll::-webkit-scrollbar-thumb { background: rgba(203, 213, 225, .24); }
-
     /* ── 无偏好适配 ── */
     @media (prefers-reduced-transparency: reduce) {
-      body { background-image: none; }
-      .topbar, .toolbar, .panel, .compose-overlay { -webkit-backdrop-filter: none; backdrop-filter: none; }
-      .topbar, .toolbar, .panel, .compose-card, .detail-head, .compose-foot { background: var(--surface-solid); }
+      .mail-header, .compose-overlay { -webkit-backdrop-filter: none; backdrop-filter: none; }
+      .mail-header, .compose-card, .compose-foot { background: var(--surface-solid); }
       .compose-overlay { background: rgba(12, 18, 32, .5); }
-      .compose-card { background: var(--surface-solid); }
     }
     @media (prefers-reduced-motion: reduce) {
       .compose-card { animation: none; }
@@ -469,46 +547,43 @@
     .detail-back {
       display: none;
       align-items: center; gap: 4px;
-      margin: 0 0 6px; min-height: 31px; padding: 0 12px;
-      border: 1px solid var(--line-strong); border-radius: 10px;
-      background: var(--surface-solid);
-      color: var(--accent); font-size: 12.5px; font-weight: 650;
+      margin: 0 0 var(--apex-space-3); min-height: 32px; padding: 0 var(--apex-space-2);
+      border: 0; border-radius: var(--apex-radius-sm); background: var(--line);
+      color: var(--mail-accent-text); font-size: 12.5px; font-weight: 650;
     }
-    .folder-tab { white-space: nowrap; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-    @media (max-width: 860px) {
-      .topbar { flex-wrap: wrap; row-gap: 4px; padding: 9px 12px; }
-      .topbar .toolbar-hint { display: none; }
-      .topbar-spacer { flex: 1 1 auto; min-width: 16px; }
-      .topbar .btn { min-height: 31px; padding: 0 10px; font-size: 12px; }
-      .toolbar { flex-wrap: wrap; row-gap: 8px; padding: 8px 10px; }
-      .folder-tabs { order: -1; width: 100%; }
-      .toolbar .search { flex: 1 1 150px; min-width: 150px; }
-      .toolbar-hint { display: none; }
-      .workspace { grid-template-columns: 1fr; padding: 8px; }
+    @media (max-width: 760px) {
+      .topbar, .toolbar { padding-inline: var(--apex-space-3); }
+      .topbar-title { font-size: 19px; }
+      .topbar .btn { min-height: 32px; padding-inline: var(--apex-space-2); }
+      .workspace { grid-template-columns: minmax(0, 1fr); padding: var(--apex-space-2); }
       /* 详情默认隐藏；点开邮件时全屏覆盖，看完整页正文与附件 */
-      .workspace > .panel:last-child { display: none; }
-      .workspace.show-detail > .panel:last-child {
+      .panel-reading { display: none; }
+      .workspace.show-detail > .panel-reading {
         display: flex;
         position: fixed; inset: 0; z-index: 60;
         border-radius: 0; border: 0;
         background: var(--surface-solid);
-        -webkit-backdrop-filter: none; backdrop-filter: none;
       }
       .workspace.show-detail > .panel-left { display: none; }
+      body:has(.workspace.show-detail) .mail-header { visibility: hidden; }
       .workspace.show-detail .detail-back { display: inline-flex; }
     }
-    .toolbar { flex-wrap:wrap; }
-    .toolbar .search { min-width:160px; }
-    .team-selection { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 12px; border-bottom:1px solid var(--line); color:var(--secondary); font-size:12px; }
+    @media (max-width: 540px) {
+      .topbar-actions { width: 100%; justify-content: space-between; gap: var(--apex-space-1); }
+      .topbar-actions .btn { font-size: 12px; }
+      .topbar-actions .btn .icon { display: none; }
+      .toolbar .search { flex-basis: 100%; }
+      .toolbar-sync { margin-inline-start: auto; }
+      .detail-head, .detail-body { padding-inline: var(--apex-space-4); }
+      .detail-subject { font-size: 19px; }
+    }
+    .team-selection { display:flex; align-items:center; flex-wrap:wrap; gap:var(--apex-space-2); padding:var(--apex-space-2) var(--apex-space-3); border-bottom:1px solid var(--line); color:var(--secondary); font-size:12px; }
     .team-selection label { display:flex; align-items:center; gap:6px; }
     .team-selection .btn { min-height:30px; padding:0 10px; }
     .team-selection[hidden], .team-selection [hidden], .team-menu[hidden], #team-filter-btn[hidden], #detail-team-field[hidden] { display:none; }
-    .mail-item { align-items:center; padding:0 10px; gap:8px; }
-    .mail-item.selected { background:var(--accent-soft); }
-    .mail-item > input { flex:0 0 auto; }
-    .mail-open { display:flex; align-items:flex-start; gap:10px; flex:1; min-width:0; padding:10px 0; border:0; background:transparent; color:var(--text); text-align:left; }
-    .team-chip { color:var(--text); background:var(--accent-soft); max-width:90px; overflow:hidden; text-overflow:ellipsis; }
+    .team-chip { color:var(--text); background:var(--accent-soft); max-width:82px; }
     .team-menu { position:fixed; z-index:120; width:230px; max-height:min(420px, calc(100vh - 24px)); overflow:auto; padding:6px; border:1px solid var(--line-strong); border-radius:var(--apex-radius-lg, 14px); background:var(--surface-solid); box-shadow:var(--shadow-float); }
     .team-menu-title { padding:8px; font-size:12px; color:var(--secondary); }
     .team-menu button { display:block; width:100%; padding:9px 10px; text-align:left; border:0; border-radius:8px; background:transparent; color:var(--text); }
@@ -516,7 +591,8 @@
     .team-menu button[aria-checked="true"] { color:var(--text); font-weight:650; }
     .team-menu-note { padding:8px; font-size:11px; color:var(--secondary); border-top:1px solid var(--line); }
     #team-assign-btn { color:var(--text); }
-    #team-filter-btn { white-space:nowrap; max-width:180px; overflow:hidden; text-overflow:ellipsis; }
+    #team-filter-btn { display:block; white-space:nowrap; max-width:180px; overflow:hidden; text-overflow:ellipsis; }
+    #team-filter-btn[hidden] { display:none; }
   </style>
   <link rel="stylesheet" href="/static/color-theme.css?v=11">
   <script src="/static/color-theme.js?v=7"></script>
@@ -534,6 +610,8 @@
       <symbol id="i-clip" viewBox="0 0 24 24"><path d="M20.9 11.1 12 20a5.8 5.8 0 0 1-8.2-8.2l8.9-8.9a3.9 3.9 0 0 1 5.5 5.5l-8.9 8.9a2 2 0 0 1-2.8-2.8L15.1 7.4"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="M17.5 6.5l-11 11M6.5 6.5l11 11"/></symbol>
       <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="M14.5 18.5 8 12l6.5-6.5"/></symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="i-envelope" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="m4 7 8 6 8-6"/></symbol>
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.8"/><path d="M20.5 20.5 16 16"/></symbol>
       <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3.5 6.5h17M8.5 6.5V5A1.5 1.5 0 0 1 10 3.5h4A1.5 1.5 0 0 1 15.5 5v1.5M19 6.5v12A1.5 1.5 0 0 1 17.5 20h-11A1.5 1.5 0 0 1 5 18.5v-12"/><path d="M10 10.5v6M14 10.5v6"/></symbol>
       <symbol id="i-download" viewBox="0 0 24 24"><path d="M20.5 15v3.5A1.5 1.5 0 0 1 19 20H5a1.5 1.5 0 0 1-1.5-1.5V15"/><path d="M7 10.5 12 15.5l5-5"/><path d="M12 15V3.5"/></symbol>
@@ -546,36 +624,46 @@
       <symbol id="i-underline" viewBox="0 0 24 24"><path d="M6.5 3.5V11a5.5 5.5 0 0 0 11 0V3.5"/><path d="M5 21h14"/></symbol>
     </defs>
   </svg>
-  <div class="topbar">
-    <span class="topbar-title" id="page-title">邮箱</span>
-    <span class="topbar-status"><span class="status-dot" id="status-dot"></span><span id="status-text">检测中…</span></span>
-    <span class="toolbar-hint" id="mailbox-hint"></span>
-    <span class="topbar-spacer"></span>
-    <button class="btn btn-primary" id="compose-btn" type="button"><svg class="icon"><use href="#i-compose"/></svg>写信</button>
-    <button class="btn btn-tonal" id="invoice-center-btn" type="button"><svg class="icon"><use href="#i-invoice"/></svg>发票中心</button>
-    <button class="btn btn-secondary" id="open-folder-btn" type="button" title="查看附件的案件、用途和实际保存位置"><svg class="icon"><use href="#i-folder"/></svg>下载与保存位置</button>
-    <button class="btn btn-secondary" id="refresh-btn" type="button"><svg class="icon"><use href="#i-refresh"/></svg>刷新</button>
-  </div>
-
-  <div class="toolbar">
-    <div class="folder-tabs" aria-label="邮件文件夹">
-      <button class="folder-tab active" data-folder="inbox" type="button">收件箱</button>
-      <button class="folder-tab" data-folder="sent" type="button">发件箱</button>
-      <button class="folder-tab" data-folder="drafts" type="button">草稿箱</button>
+  <header class="mail-header">
+    <div class="topbar">
+      <div>
+        <h1 class="topbar-title" id="page-title">邮箱</h1>
+        <div class="topbar-status"><span class="status-dot" id="status-dot" aria-hidden="true"></span><span id="status-text">检测中…</span><span id="mailbox-hint"></span></div>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn btn-secondary" id="invoice-center-btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-invoice"/></svg>发票中心</button>
+        <button class="btn btn-secondary" id="open-folder-btn" type="button" title="查看附件的案件、用途和实际保存位置"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>下载与保存位置</button>
+        <button class="btn btn-secondary" id="refresh-btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>刷新</button>
+        <button class="btn btn-primary" id="compose-btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-compose"/></svg>写信</button>
+      </div>
     </div>
-    <input class="search" id="keyword-input" type="search" placeholder="搜索主题关键词…" />
-    <label><input type="checkbox" id="unread-check" /> 只看未读</label>
-    <label id="hide-english-label" title="按邮件标题与正文的主要语言识别"><input type="checkbox" id="hide-english-check" /> 隐藏全英文邮件</label>
-    <button class="btn btn-secondary" id="team-filter-btn" type="button" aria-haspopup="menu" aria-expanded="false" hidden>全部成员 ▾</button>
-    <select id="limit-select" title="每次拉取数量">
-      <option value="15">15 封</option>
-      <option value="30" selected>30 封</option>
-      <option value="50">50 封</option>
-      <option value="100">100 封</option>
-    </select>
-    <button class="btn btn-secondary" id="list-btn" type="button">查收</button>
-    <span class="toolbar-hint" id="cache-hint"></span>
-  </div>
+    <div class="toolbar">
+      <div class="folder-tabs" role="group" aria-label="邮件文件夹">
+        <button class="folder-tab active" data-folder="inbox" type="button" aria-pressed="true">收件箱</button>
+        <button class="folder-tab" data-folder="sent" type="button" aria-pressed="false">发件箱</button>
+        <button class="folder-tab" data-folder="drafts" type="button" aria-pressed="false">草稿箱</button>
+      </div>
+      <input class="search" id="keyword-input" type="search" aria-label="搜索邮件主题" placeholder="搜索邮件主题" />
+      <div class="toolbar-filters" id="inbox-filters">
+        <label><input type="checkbox" id="unread-check" /> 只看未读</label>
+        <label id="hide-english-label" title="按邮件标题与正文的主要语言识别"><input type="checkbox" id="hide-english-check" /> 隐藏全英文邮件</label>
+        <button class="btn btn-secondary" id="team-filter-btn" type="button" aria-haspopup="menu" aria-expanded="false" hidden>全部成员 ▾</button>
+      </div>
+      <div class="toolbar-sync">
+        <div class="mail-count">
+          <input id="limit-select" type="hidden" value="30">
+          <button class="btn btn-secondary" id="mail-count-btn" type="button" aria-label="每次查收数量，30 封" aria-expanded="false" aria-controls="mail-count-options"><span id="mail-count-label">30 封</span><svg class="icon" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+          <div class="mail-count-options" id="mail-count-options" role="group" aria-label="每次查收数量" hidden>
+            <button type="button" data-count="15" aria-pressed="false">15 封</button>
+            <button type="button" data-count="30" aria-pressed="true">30 封</button>
+            <button type="button" data-count="50" aria-pressed="false">50 封</button>
+            <button type="button" data-count="100" aria-pressed="false">100 封</button>
+          </div>
+        </div>
+        <button class="btn btn-secondary" id="list-btn" type="button">查收</button>
+      </div>
+    </div>
+  </header>
 
   <div class="workspace">
     <div class="panel panel-left">
@@ -585,35 +673,42 @@
         <button class="btn btn-tonal" id="team-assign-btn" type="button" disabled aria-haspopup="menu" aria-expanded="false">标注成员</button>
         <button class="btn btn-secondary" id="team-clear-selection" type="button" hidden>取消选择</button>
       </div>
-      <div class="mail-list" id="mail-list"><div class="empty">加载中…</div></div>
+      <div class="mail-list" id="mail-list"><div class="empty">正在加载邮件…</div></div>
+      <div class="mail-list-status" id="cache-hint"></div>
     </div>
-    <div class="panel">
+    <div class="panel panel-reading">
       <div class="detail-scroll" id="detail-scroll">
-        <div class="empty" id="detail-empty">选择左侧邮件查看正文与附件</div>
+        <div class="empty" id="detail-empty">
+          <svg class="icon" aria-hidden="true"><use href="#i-envelope"/></svg>
+          <strong>选择一封邮件</strong>
+          <span>在这里查看正文与附件</span>
+        </div>
         <div id="detail-content" hidden>
           <div class="detail-head">
             <button class="detail-back" id="detail-back" type="button" aria-label="返回邮件列表"><svg class="icon"><use href="#i-chevron-left"/></svg>返回列表</button>
             <h2 class="detail-subject" id="detail-subject"></h2>
-            <div class="detail-field">发件人：<b id="detail-from"></b></div>
-            <div class="detail-field" id="detail-to-row" hidden>收件人：<b class="detail-address-value" id="detail-to"></b><button class="detail-address-toggle" id="detail-to-toggle" type="button" aria-controls="detail-to" aria-expanded="false" hidden>展开收件人</button></div>
-            <div class="detail-field" id="detail-cc-row" hidden>抄送：<b class="detail-address-value" id="detail-cc"></b><button class="detail-address-toggle" id="detail-cc-toggle" type="button" aria-controls="detail-cc" aria-expanded="false" hidden>展开抄送</button></div>
-            <div class="detail-field">时间：<b id="detail-date"></b></div>
-            <div class="detail-field" id="detail-team-field" hidden>团队成员：<b id="detail-team-name">未标注</b> <button class="btn btn-secondary" id="detail-team-btn" type="button" aria-haspopup="menu" aria-expanded="false">标注成员</button></div>
+            <div class="detail-meta">
+              <div class="detail-field"><span>发件人</span><b id="detail-from"></b></div>
+              <div class="detail-field" id="detail-to-row" hidden><span>收件人</span><b class="detail-address-value" id="detail-to"></b><button class="detail-address-toggle" id="detail-to-toggle" type="button" aria-controls="detail-to" aria-expanded="false" hidden>展开收件人</button></div>
+              <div class="detail-field" id="detail-cc-row" hidden><span>抄送</span><b class="detail-address-value" id="detail-cc"></b><button class="detail-address-toggle" id="detail-cc-toggle" type="button" aria-controls="detail-cc" aria-expanded="false" hidden>展开抄送</button></div>
+              <div class="detail-field"><span>时间</span><b id="detail-date"></b></div>
+              <div class="detail-field" id="detail-team-field" hidden><span>团队成员</span><div class="detail-team-value"><b id="detail-team-name">未标注</b><button class="detail-address-toggle" id="detail-team-btn" type="button" aria-haspopup="menu" aria-expanded="false">标注成员</button></div></div>
+            </div>
             <div class="detail-actions">
               <button class="btn btn-primary" id="reply-btn" type="button" hidden><svg class="icon"><use href="#i-reply"/></svg>回复</button>
               <button class="btn btn-tonal" id="reedit-btn" type="button" hidden><svg class="icon"><use href="#i-compose"/></svg>再次编辑</button>
               <button class="btn btn-secondary" id="mark-unread-btn" type="button" hidden><svg class="icon"><use href="#i-unread"/></svg>标为未读</button>
-              <button class="btn btn-danger" id="delete-mail-btn" type="button"><svg class="icon"><use href="#i-trash"/></svg>删除邮件</button>
               <button class="btn btn-secondary" id="collect-one-btn" type="button"><svg class="icon"><use href="#i-download"/></svg>下载全部附件</button>
               <button class="btn btn-secondary" id="open-folder-btn2" type="button"><svg class="icon"><use href="#i-folder"/></svg>下载与保存位置</button>
+              <button class="btn btn-danger" id="delete-mail-btn" type="button"><svg class="icon"><use href="#i-trash"/></svg>删除邮件</button>
             </div>
           </div>
+          <div class="result-box" id="result-box" hidden></div>
           <div class="detail-body">
             <div id="detail-attachments"></div>
             <div id="detail-body-html" hidden></div>
             <pre id="detail-body-text"></pre>
           </div>
-          <div class="result-box" id="result-box" hidden></div>
         </div>
       </div>
     </div>
@@ -621,35 +716,97 @@
 
   <div id="team-menu" class="team-menu" role="menu" aria-label="团队成员" hidden></div>
   <div class="compose-overlay" id="compose-overlay" hidden>
-    <div class="compose-card">
-      <div class="compose-head"><span id="compose-title">写邮件</span><button type="button" id="compose-close" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button></div>
-      <div class="compose-body">
-        <div class="compose-row"><span class="compose-label">收件人</span><div class="compose-input-wrap"><input id="compose-to" type="text" autocomplete="off" placeholder="搜索常用收件人；多个地址用逗号分隔" /><div id="contact-suggestions" class="contact-suggestions" hidden></div></div></div>
-        <div class="compose-row"><span class="compose-label">抄送</span><input id="compose-cc" type="text" placeholder="可选" /></div>
-        <div class="compose-row"><span class="compose-label">密送</span><input id="compose-bcc" type="text" placeholder="可选" /></div>
-        <div class="compose-row"><span class="compose-label">主题</span><input id="compose-subject" type="text" /></div>
-        <div class="compose-row compose-editor-row"><span class="compose-label">正文</span><div class="editor-wrap"><div class="mail-editor-toolbar" aria-label="正文格式"><button type="button" data-command="bold" title="加粗"><svg class="icon"><use href="#i-bold"/></svg></button><button type="button" data-command="italic" title="斜体"><svg class="icon"><use href="#i-italic"/></svg></button><button type="button" data-command="underline" title="下划线"><svg class="icon"><use href="#i-underline"/></svg></button><button type="button" data-command="insertUnorderedList" title="无序列表"><svg class="icon"><use href="#i-list"/></svg></button><button type="button" data-command="insertOrderedList" title="有序列表"><svg class="icon"><use href="#i-list-ol"/></svg></button><span class="editor-sep"></span><select id="editor-block" title="段落样式"><option value="p">正文</option><option value="h2">标题</option><option value="h3">小标题</option><option value="blockquote">引用</option></select><input id="editor-color" type="color" value="#1d1d1f" title="文字颜色" /></div><div id="compose-body" class="mail-editor" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="true" data-placeholder="写邮件内容…"></div></div></div>
-        <div class="compose-row">
-          <span class="compose-label">附件</span>
-          <div class="compose-attach" id="compose-attach-list">
-            <div class="compose-attach-tools">
-              <label class="btn btn-secondary attachment-picker"><svg class="icon"><use href="#i-clip"/></svg>添加附件<input id="compose-file-input" type="file" multiple /></label>
-              <label class="cloud-attachment-option" id="cloud-attachment-option"><input id="compose-cloud-attachments" type="checkbox" /><span id="cloud-attachment-label">上传为超大附件</span></label>
+    <section class="compose-card" id="compose-card" role="dialog" aria-modal="true" aria-labelledby="compose-title" tabindex="-1">
+      <header class="compose-head">
+        <h1 id="compose-title">写邮件</h1>
+        <button type="button" id="compose-close" aria-label="关闭写信"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </header>
+      <div class="compose-body" id="compose-fields">
+        <div class="compose-addresses">
+          <div class="compose-row">
+            <label class="compose-label" for="compose-to">收件人</label>
+            <div class="compose-input-wrap">
+              <input id="compose-to" type="text" autocomplete="off" placeholder="输入姓名或邮箱地址" title="多个地址用逗号分隔" />
+              <div id="contact-suggestions" class="contact-suggestions" aria-label="常用收件人" hidden></div>
+            </div>
+            <div class="compose-address-actions">
+              <button type="button" data-address-row="cc" aria-expanded="false" aria-controls="compose-cc-row">抄送</button>
+              <button type="button" data-address-row="bcc" aria-expanded="false" aria-controls="compose-bcc-row">密送</button>
             </div>
           </div>
+          <div class="compose-row" id="compose-cc-row" hidden>
+            <label class="compose-label" for="compose-cc">抄送</label>
+            <input id="compose-cc" type="text" autocomplete="off" placeholder="输入邮箱地址" />
+          </div>
+          <div class="compose-row" id="compose-bcc-row" hidden>
+            <label class="compose-label" for="compose-bcc">密送</label>
+            <input id="compose-bcc" type="text" autocomplete="off" placeholder="输入邮箱地址" />
+          </div>
+          <div class="compose-row">
+            <label class="compose-label" for="compose-subject">主题</label>
+            <input id="compose-subject" type="text" placeholder="输入邮件主题" />
+          </div>
         </div>
-        <div class="compose-progress" id="compose-progress" hidden aria-live="polite">
-          <div class="compose-progress-line"><span id="compose-progress-label">准备上传附件…</span><span id="compose-progress-percent">0%</span></div>
-          <div class="compose-progress-track"><span class="compose-progress-bar" id="compose-progress-bar"></span></div>
+        <div class="editor-wrap">
+          <div class="mail-editor-toolbar" role="group" aria-label="正文格式">
+            <button type="button" data-command="bold" aria-label="加粗" title="加粗" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-bold"/></svg></button>
+            <button type="button" data-command="italic" aria-label="斜体" title="斜体" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-italic"/></svg></button>
+            <button type="button" data-command="underline" aria-label="下划线" title="下划线" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-underline"/></svg></button>
+            <button type="button" data-command="insertUnorderedList" aria-label="无序列表" title="无序列表" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg></button>
+            <button type="button" data-command="insertOrderedList" aria-label="有序列表" title="有序列表" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-list-ol"/></svg></button>
+            <span class="editor-sep" aria-hidden="true"></span>
+            <div class="editor-control">
+              <button type="button" id="editor-block" data-editor-panel="editor-block-menu" aria-expanded="false" aria-controls="editor-block-menu" title="段落样式"><span id="editor-block-label">正文</span><svg class="icon" aria-hidden="true"><path d="m4 6 3.5 3.5L11 6"/></svg></button>
+              <div class="editor-popover" id="editor-block-menu" role="group" aria-label="段落样式" hidden>
+                <button type="button" data-editor-value="p">正文</button>
+                <button type="button" data-editor-value="h2">标题</button>
+                <button type="button" data-editor-value="h3">小标题</button>
+                <button type="button" data-editor-value="blockquote">引用</button>
+              </div>
+            </div>
+            <div>
+              <button type="button" id="editor-color" data-editor-panel="editor-color-menu" aria-expanded="false" aria-controls="editor-color-menu" title="文字颜色"><span>字色</span><svg class="icon" aria-hidden="true"><path d="m4 6 3.5 3.5L11 6"/></svg></button>
+              <div class="editor-popover editor-color-menu" id="editor-color-menu" role="group" aria-label="文字颜色" hidden>
+                <div class="editor-swatches">
+                  <button type="button" style="--swatch:#1d1d1f" data-editor-color="#1d1d1f" aria-label="黑色" title="黑色"></button>
+                  <button type="button" style="--swatch:#64748b" data-editor-color="#64748b" aria-label="灰色" title="灰色"></button>
+                  <button type="button" style="--swatch:#b03a3a" data-editor-color="#b03a3a" aria-label="红色" title="红色"></button>
+                  <button type="button" style="--swatch:#2a6fd6" data-editor-color="#2a6fd6" aria-label="蓝色" title="蓝色"></button>
+                </div>
+                <div class="editor-custom-color">
+                  <input id="editor-color-value" type="text" aria-label="自定义十六进制字色" spellcheck="false" maxlength="7" placeholder="#1d1d1f" />
+                  <button type="button" id="editor-color-apply">应用</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div id="compose-body" class="mail-editor" contenteditable="true" role="textbox" aria-label="邮件正文" aria-multiline="true" spellcheck="true" data-placeholder="写邮件内容…"></div>
+        </div>
+        <div class="compose-attach">
+          <div class="compose-attach-tools">
+            <button class="btn btn-secondary" id="compose-file-btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-clip"/></svg>添加附件</button>
+            <input id="compose-file-input" type="file" multiple hidden />
+            <label class="cloud-attachment-option" id="cloud-attachment-option" hidden><input id="compose-cloud-attachments" type="checkbox" /><span id="cloud-attachment-label"></span></label>
+          </div>
+          <div id="compose-attach-list" aria-label="已添加的附件"></div>
         </div>
       </div>
-      <div class="compose-foot">
-        <span class="hint" id="compose-hint">发件人：<span id="compose-from"></span><span id="compose-hint-copy">（普通 SMTP 单封邮件约 25MB，含附件编码；大附件请拆分或使用超大附件/链接）</span></span>
-        <span style="display:flex;gap:8px"><button class="btn btn-secondary" id="compose-draft" type="button">保存草稿</button><button class="btn btn-primary" id="compose-send" type="button">发送</button></span>
-      </div>
-    </div>
+      <footer class="compose-foot">
+        <div class="compose-progress" id="compose-progress" hidden>
+          <div class="compose-progress-line"><span id="compose-progress-label" role="status"></span><span id="compose-progress-percent" aria-hidden="true"></span></div>
+          <div class="compose-progress-track" aria-hidden="true"><span class="compose-progress-bar" id="compose-progress-bar"></span></div>
+        </div>
+        <div id="compose-hint">
+          <span class="compose-from-line">发件邮箱 · <strong id="compose-from"></strong></span>
+          <span id="compose-hint-copy"></span>
+        </div>
+        <div class="compose-actions">
+          <button class="btn btn-secondary" id="compose-draft" type="button">保存草稿</button>
+          <button class="btn btn-primary" id="compose-send" type="button"><svg class="icon" aria-hidden="true"><path d="M2 3l11 4.5L2 12l2-4.5L2 3Zm2 4.5h9"/></svg><span id="compose-send-label">发送</span></button>
+        </div>
+      </footer>
+    </section>
   </div>
-
   <div class="toast" id="toast"></div>
 
   <script>
@@ -662,7 +819,7 @@
         netease_exmail: { label: '网易企业邮箱', host: 'imap.qiye.163.com' }
       };
       var requestedAccount = new URLSearchParams(location.search).get('account');
-      var currentAccount = ACCOUNTS[requestedAccount] ? requestedAccount : 'qq_mail';
+      var currentAccount = Object.prototype.hasOwnProperty.call(ACCOUNTS, requestedAccount) ? requestedAccount : 'qq_mail';
       var accountMeta = ACCOUNTS[currentAccount];
       var MAX_CACHE = 300;
       var currentUid = null;
@@ -670,11 +827,16 @@
       var currentFolder = 'inbox';
       var pendingFiles = [];
       var sendXhr = null;
+      var savingDraft = false, composeTrigger = null, contactRequest = null, editorRange = null;
       var englishClassificationPending = false;
       var teamMembers = [], teamAssignments = {}, teamFilter = '', teamReady = false, teamEnabled = false, recipientMapping = {};
       var selectedMailUids = new Set(), teamSaving = false, teamMenuAnchor = null;
       var teamRequest = 0, mailRequest = 0, teamMenuRequest = 0;
       var pendingMailRequests = 0;
+      var accountScope, accountRevision = 0, statusRequest = 0, detailRequest = 0;
+      var folderScopes = new Map(), folderCaches = new Map();
+      var pendingReminder = null;
+      var composeStale = false;
 
       function teamLabel(uid, mail) {
         if (!teamEnabled || !mail) return null;
@@ -720,17 +882,19 @@
 
       function refreshTeamLabels(skipRender) {
         if (teamSaving) return Promise.resolve();
-        if (currentFolder !== 'inbox') {
+        var folder = currentFolder, scope = folderScopes.get(folder);
+        if (folder !== 'inbox' || !scope) {
           teamEnabled = false; teamFilter = ''; selectedMailUids.clear();
           $('team-filter-btn').hidden = true;
           document.querySelector('.team-selection').hidden = true;
           $('detail-team-field').hidden = true;
+          return Promise.resolve();
         }
-        var request = ++teamRequest, folder = currentFolder;
+        var request = ++teamRequest;
         return fetch('/api/qq-mail/team-labels?account=' + currentAccount + '&folder=' + folder)
           .then(function (r) { if (!r.ok) throw new Error('团队成员读取失败'); return r.json(); })
           .then(function (data) {
-            if (request !== teamRequest || folder !== currentFolder) return;
+            if (request !== teamRequest || folder !== currentFolder || folderScopes.get(folder) !== scope) return;
             teamMembers = data.members || []; teamAssignments = data.assignments || {}; recipientMapping = data.recipient_mapping || {}; teamEnabled = !!data.enabled; teamReady = true;
             $('team-filter-btn').hidden = !teamEnabled;
             document.querySelector('.team-selection').hidden = !teamEnabled;
@@ -742,14 +906,15 @@
 
       function assignTeamMember(uids, memberId) {
         if (teamSaving || !uids.length) return;
-        var folder = currentFolder;
+        var folder = currentFolder, scope = folderScopes.get(folder);
+        if (!scope) return;
         teamSaving = true; ++teamRequest; closeTeamMenu(true); updateTeamSelection();
         fetch('/api/qq-mail/team-labels', {
           method:'PUT', headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({ account:currentAccount, folder:folder, uids:uids, member_id:memberId })
-        }).then(function (r) { return r.json().then(function (body) { if (!r.ok) throw new Error(body.detail || '标注失败'); return body; }); })
+          body:JSON.stringify({ account:currentAccount, folder:folder, uids:uids, member_id:memberId, cache_scope:scope })
+        }).then(function (r) { return r.json().then(function (body) { if (!r.ok) throw mailResponseError(r.status, body, folder, scope, '标注失败'); return body; }); })
           .then(function (data) {
-            if (folder !== currentFolder) return;
+            if (folder !== currentFolder || folderScopes.get(folder) !== scope) return;
             teamAssignments = data.assignments || {}; selectedMailUids.clear();
             renderMailList(readCache(), visibleMailUids(readCache()), { preserveScroll:true });
             toast(memberId === null ? '已取消 ' + data.updated_count + ' 封邮件的标注' : '已标注 ' + data.updated_count + ' 封邮件');
@@ -758,7 +923,7 @@
       }
 
       function openTeamMenu(mode, anchor, event, uids) {
-        if (teamSaving) return;
+        if (teamSaving || !folderScopes.get(currentFolder)) return;
         closeTeamMenu(false);
         // Refresh the single source of truth each time the user chooses a member.
         var menuFolder = currentFolder, menuRequest = teamMenuRequest;
@@ -796,7 +961,82 @@
       }
 
 
-      function cacheKey() { return 'qqmail_cache_v2_' + currentAccount + '_' + currentFolder; }
+      function cacheKey(folder) { return 'qqmail_cache_v3_' + currentAccount + '_' + folder; }
+
+      function clearMailDetail() {
+        ++detailRequest;
+        currentUid = null;
+        stopCloudExpiryTimer();
+        $('detail-content').hidden = true;
+        $('detail-empty').hidden = false;
+        ['detail-subject', 'detail-from', 'detail-to', 'detail-cc', 'detail-date', 'detail-attachments'].forEach(function (id) { $(id).replaceChildren(); });
+        $('detail-body-html').replaceChildren();
+        $('detail-body-text').textContent = '';
+        $('result-box').hidden = true;
+        closeDetailPane();
+      }
+
+      function clearTeamView() {
+        ++teamRequest;
+        closeTeamMenu(false);
+        teamMembers = []; teamAssignments = {}; recipientMapping = {};
+        teamReady = false; teamEnabled = false; teamFilter = '';
+        selectedMailUids.clear();
+        $('team-filter-btn').hidden = true;
+        $('team-filter-btn').textContent = '全部成员 ▾';
+        document.querySelector('.team-selection').hidden = true;
+        $('detail-team-field').hidden = true;
+      }
+
+      function acceptAccountScope(scope) {
+        if (scope === undefined || accountScope === scope) return false;
+        var changed = accountScope !== undefined;
+        accountScope = scope;
+        if (!changed) return false;
+        ++accountRevision;
+        folderScopes.clear(); folderCaches.clear();
+        $('status-dot').classList.remove('ok');
+        $('status-text').textContent = '正在核对邮箱…';
+        $('mailbox-hint').textContent = '';
+        clearMailDetail(); clearTeamView();
+        closeContacts();
+        if ($('compose-overlay').hidden) {
+          resetCompose();
+        } else {
+          invalidateCompose();
+        }
+        renderMailList(readCache(), [], { loading:true });
+        return true;
+      }
+
+      function reconcileAccountScope(observed, received) {
+        if (observed === accountScope || received === undefined || received === accountScope) return true;
+        // Overlapping status and list requests can observe different accounts
+        // while settings change. Obtain a fresh identity before showing either.
+        acceptAccountScope(null);
+        loadMails();
+        return false;
+      }
+
+      function acceptFolderScope(folder, scope) {
+        if (folderScopes.get(folder) === scope && scope) return;
+        folderScopes.delete(folder); folderCaches.delete(folder);
+        if (scope) folderScopes.set(folder, scope);
+        else {
+          try { localStorage.removeItem(cacheKey(folder)); } catch (ignore) {}
+        }
+        if (folder === currentFolder) {
+          clearMailDetail(); clearTeamView();
+        }
+      }
+
+      function mailResponseError(status, body, folder, scope, fallback) {
+        if (status === 409 && folderScopes.get(folder) === scope) {
+          acceptFolderScope(folder, null);
+          if (folder === currentFolder) loadMails();
+        }
+        return new Error(typeof body?.detail === 'string' ? body.detail : fallback);
+      }
 
       function toast(message) {
         var el = $('toast');
@@ -860,22 +1100,31 @@
       }
 
       /* ── 本地缓存（增量加载）：已加载的邮件不重复从服务器拉取 ── */
-      function readCache() {
+      function readCache(folder = currentFolder) {
+        var scope = folderScopes.get(folder);
+        if (!scope) return { mails: {}, order: [] };
+        if (folderCaches.has(folder)) return folderCaches.get(folder);
+        var cache = { mails: {}, order: [] };
         try {
-          var raw = localStorage.getItem(cacheKey());
-          if (!raw) return { mails: {}, order: [] };
-          var parsed = JSON.parse(raw);
-          if (parsed && parsed.mails && Array.isArray(parsed.order)) return parsed;
+          var raw = localStorage.getItem(cacheKey(folder));
+          var parsed = raw && JSON.parse(raw);
+          if (parsed?.scope === scope && parsed.mails && Array.isArray(parsed.order)) cache = parsed;
         } catch (e) { /* ignore */ }
-        return { mails: {}, order: [] };
+        folderCaches.set(folder, cache);
+        return cache;
       }
 
-      function writeCache(cache) {
-        try { localStorage.setItem(cacheKey(), JSON.stringify(cache)); } catch (e) { /* 超限时丢弃最旧 */ 
+      function writeCache(cache, folder = currentFolder) {
+        var scope = folderScopes.get(folder);
+        if (!scope) return;
+        cache.scope = scope;
+        folderCaches.set(folder, cache);
+        var key = cacheKey(folder);
+        try { localStorage.setItem(key, JSON.stringify(cache)); } catch (e) { /* 超限时丢弃最旧 */
           while (cache.order.length > 20) {
             var oldest = cache.order.pop();
             delete cache.mails[oldest];
-            try { localStorage.setItem(cacheKey(), JSON.stringify(cache)); return; } catch (e2) { /* continue */ }
+            try { localStorage.setItem(key, JSON.stringify(cache)); return; } catch (e2) { /* continue */ }
           }
         }
       }
@@ -919,7 +1168,7 @@
 
       function visibleMailUids(cache) {
         var keyword = $('keyword-input').value.trim().toLowerCase();
-        var unreadOnly = $('unread-check').checked;
+        var unreadOnly = currentFolder === 'inbox' && $('unread-check').checked;
         var hideEnglish = currentFolder === 'inbox' && $('hide-english-check').checked;
         return sortMailUids(cache, cache.order.filter(function (uid) {
           var mail = cache.mails[uid] || {};
@@ -932,9 +1181,14 @@
 
       /* ── 状态与列表 ── */
       function loadStatus() {
-        fetch('/api/qq-mail/status?account=' + currentAccount)
+        var request = ++statusRequest, revision = accountRevision;
+        var observedScope = accountScope;
+        fetch('/api/qq-mail/status?account=' + currentAccount, { cache:'no-store' })
           .then(function (r) { return r.json(); })
           .then(function (data) {
+            if (request !== statusRequest || revision !== accountRevision) return;
+            if (!reconcileAccountScope(observedScope, data.account_scope)) return;
+            if (acceptAccountScope(data.account_scope)) loadMails();
             var dot = $('status-dot');
             if (data.ok) {
               dot.classList.add('ok');
@@ -948,6 +1202,7 @@
             }
           })
           .catch(function () {
+            if (request !== statusRequest || revision !== accountRevision) return;
             $('status-dot').classList.remove('ok');
             $('status-text').textContent = '连接异常';
           });
@@ -956,14 +1211,13 @@
       var AVATAR_COLORS = ['#e05d5d', '#e08a3c', '#d6a520', '#5fa04c', '#2f9e8f', '#3a8fd1', '#7a6fd1', '#c05bb0'];
 
       function avatarInfo(from) {
-        var text = String(from || '?').replace(/^["']|["']$/g, '');
-        var match = text.match(/<([^>]+)>/);
-        var addr = match ? match[1] : text;
-        var label = (addr.split('@')[0] || '?').charAt(0).toUpperCase();
-        if (/^[\u4e00-\u9fa5]/.test(text)) label = text.charAt(0);
+        var text = String(from || '').trim();
+        var match = text.match(/^(.*?)\s*<([^<>]+)>$/);
+        var name = match ? match[1].trim().replace(/^["']|["']$/g, '').trim() || match[2] : text;
+        var label = Array.from(name || '?')[0].toUpperCase();
         var hash = 0;
         for (var i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
-        return { label: label, color: AVATAR_COLORS[hash % AVATAR_COLORS.length] };
+        return { label: label, name: name || '未知联系人', color: AVATAR_COLORS[hash % AVATAR_COLORS.length] };
       }
 
       function friendlyTime(dateStr) {
@@ -985,32 +1239,40 @@
       function renderMailList(cache, visibleOrder, options) {
         var list = $('mail-list');
         var scrollTop = options && options.preserveScroll ? list.scrollTop : 0;
+        var focusedRow = list.contains(document.activeElement) && document.activeElement.closest('.mail-item');
+        var focusedUid = focusedRow && focusedRow.dataset.uid;
+        var focusedSelector = document.activeElement?.matches('.mail-select') ? '.mail-select' : '.mail-open';
         var order = sortMailUids(cache, Array.isArray(visibleOrder) ? visibleOrder : cache.order);
         updateTeamSelection(order);
         if (!order.length) {
-          list.innerHTML = '<div class="empty">当前列表没有符合条件的邮件<br>可调整成员筛选，或点击「查收」加载更多邮件</div>';
+          var loading = options && options.loading;
+          var empty = loading ? '正在加载邮件…' : cache.order.length ? '没有符合当前条件的邮件' : '当前文件夹没有邮件';
+          var hint = loading ? '' : cache.order.length ? '可调整搜索或筛选条件' : '可点击「查收」同步邮件';
+          list.innerHTML = '<div class="empty"><strong>' + empty + '</strong>' + (hint ? '<span>' + hint + '</span>' : '') + '</div>';
           if (options && options.preserveScroll) list.scrollTop = scrollTop;
+          if (focusedRow) document.querySelector('.folder-tab.active')?.focus();
           return;
         }
         var html = order.map(function (uid) {
           var mail = cache.mails[uid];
           if (!mail) return '';
           var attachmentChip = mail.attachment_count
-            ? '<span class="chip"><svg class="icon"><use href="#i-clip"/></svg>' + mail.attachment_count + '</span>' : '';
+            ? '<span class="chip" title="' + escapeHtml(mail.attachment_count) + ' 个附件"><svg class="icon" aria-hidden="true"><use href="#i-clip"/></svg><span class="sr-only">附件</span>' + escapeHtml(mail.attachment_count) + '</span>' : '';
           var unread = !mail.read;
           var sender = mail.counterparty || mail.from;
           var avatar = avatarInfo(sender);
-          var newMark = mail._new ? ' mail-item-new' : '';
           var label = teamLabel(uid, mail);
-          return '<div class="mail-item' + (currentUid === uid ? ' active' : '') + (selectedMailUids.has(uid) ? ' selected' : '') + (unread ? ' unread' : '') + newMark + '" data-uid="' + escapeHtml(uid) + '">'
-            + (teamEnabled ? '<input class="mail-select" type="checkbox" aria-label="选择邮件：' + escapeHtml(mail.subject) + '"' + (selectedMailUids.has(uid) ? ' checked' : '') + (teamSaving ? ' disabled' : '') + '>' : '')
-            + '<button class="mail-open" type="button">'
-            + '<span class="mail-avatar' + (unread ? ' unread' : '') + '" style="background:' + avatar.color + '">' + escapeHtml(avatar.label) + '</span>'
+          var subject = mail.subject || '（无主题）';
+          return '<div class="mail-item' + (currentUid === uid ? ' active' : '') + (selectedMailUids.has(uid) ? ' selected' : '') + (unread ? ' unread' : '') + '" data-uid="' + escapeHtml(uid) + '">'
+            + (teamEnabled ? '<input class="mail-select" type="checkbox" aria-label="选择邮件：' + escapeHtml(subject) + '"' + (selectedMailUids.has(uid) ? ' checked' : '') + (teamSaving ? ' disabled' : '') + '>' : '')
+            + '<button class="mail-open" type="button"' + (currentUid === uid ? ' aria-current="true"' : '') + '>'
+            + (unread ? '<span class="sr-only">未读</span>' : '')
+            + '<span class="mail-avatar' + (unread ? ' unread' : '') + '" aria-hidden="true" style="--avatar-tint:' + avatar.color + '">' + escapeHtml(avatar.label) + '</span>'
             + '<span class="mail-main">'
-            + '<span class="mail-row1"><span class="mail-from">' + escapeHtml(sender) + '</span>'
-            + '<span class="mail-time">' + escapeHtml(friendlyTime(mail.date)) + '</span></span>'
-            + '<span class="mail-row2"><span class="mail-subject">' + escapeHtml(mail.subject) + '</span>'
-            + '<span class="mail-badges">' + (label ? '<span class="chip team-chip" title="' + escapeHtml(label.name) + '">' + escapeHtml(label.name) + '</span>' : '') + (unread ? '<span class="chip unread">未读</span>' : '') + attachmentChip + '</span></span>'
+            + '<span class="mail-row1"><span class="mail-from" title="' + escapeHtml(sender) + '">' + escapeHtml(avatar.name) + '</span>'
+            + '<span class="mail-time" title="' + escapeHtml(mail.date) + '">' + escapeHtml(friendlyTime(mail.date)) + '</span></span>'
+            + '<span class="mail-row2"><span class="mail-subject" title="' + escapeHtml(subject) + '">' + escapeHtml(subject) + '</span>'
+            + '<span class="mail-badges">' + (label ? '<span class="chip team-chip" title="' + escapeHtml(label.name) + '"><span class="chip-text">' + escapeHtml(label.name) + '</span></span>' : '') + attachmentChip + '</span></span>'
             + '</span></button></div>';
         }).join('');
         list.innerHTML = html || '<div class="empty">没有邮件</div>';
@@ -1029,71 +1291,80 @@
             openTeamMenu('assign', item.querySelector('.mail-open'), event, targets);
           });
           item.querySelector('.mail-open').addEventListener('click', function () {
-            Array.prototype.forEach.call(list.querySelectorAll('.mail-item'), function (other) {
-              other.classList.remove('active');
-            });
-            item.classList.add('active');
             loadDetail(item.getAttribute('data-uid'));
-            showDetailPane();
           });
         });
         if (options && options.preserveScroll) list.scrollTop = scrollTop;
+        if (focusedUid) {
+          var nextFocus = list.querySelector('[data-uid="' + CSS.escape(focusedUid) + '"] ' + focusedSelector);
+          (nextFocus || document.querySelector('.folder-tab.active'))?.focus({ preventScroll: true });
+        }
       }
 
       function loadMails(options) {
         var silent = !!(options && options.silent);
+        var preserveScroll = silent || !!(options && options.preserveScroll);
         if (silent && pendingMailRequests) return;
-        var request = ++mailRequest, folder = currentFolder;
+        var request = ++mailRequest, folder = currentFolder, revision = accountRevision;
+        var observedScope = accountScope;
         pendingMailRequests += 1;
-        refreshTeamLabels(silent);
-        var cache = readCache();
-        var keyword = $('keyword-input').value.trim().toLowerCase();
-        var unreadOnly = $('unread-check').checked;
-        var hideEnglish = currentFolder === 'inbox' && $('hide-english-check').checked;
+        var cache = readCache(folder);
         var cachedVisible = visibleMailUids(cache);
-        // 强制刷新页面时先显示持久化缓存；网络请求只负责校验 UID 和增量补齐。
-        if (!silent) renderMailList(cache, cachedVisible);
+        // A cached list is usable only while this tab has a server-verified scope.
+        if (!silent) renderMailList(cache, cachedVisible, { preserveScroll: preserveScroll, loading: !cache.order.length });
         $('cache-hint').textContent = cache.order.length
           ? '已显示本地缓存，正在检查新邮件…'
           : '正在首次同步邮件摘要…';
         var params = new URLSearchParams({
           limit: $('limit-select').value || '30',
-          unread_only: $('unread-check').checked ? 'true' : 'false',
+          unread_only: folder === 'inbox' && $('unread-check').checked ? 'true' : 'false',
           keyword: $('keyword-input').value.trim(),
-          account: currentAccount
-          , folder: currentFolder
+          account: currentAccount,
+          folder: folder
         });
         return fetch('/api/qq-mail/mails?' + params.toString(), { cache: 'no-store' })
           .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
           .then(function (pack) {
-            if (request !== mailRequest || folder !== currentFolder) return;
-            cache = readCache();
+            if (request !== mailRequest || folder !== currentFolder || revision !== accountRevision) return;
+            if (!reconcileAccountScope(observedScope, pack.body.account_scope)) return;
+            if (acceptAccountScope(pack.body.account_scope)) loadStatus();
+            revision = accountRevision;
             if (pack.status !== 200) {
               throw new Error(pack.body.detail || '读取失败');
             }
+            var scope = typeof pack.body.cache_scope === 'string' && pack.body.cache_scope || null;
+            acceptFolderScope(folder, scope);
+            cache = readCache(folder);
             var seen = new Set(cache.order);
             var freshCount = 0;
-            var serverOrder = [];
             (pack.body.mails || []).forEach(function (mail) {
-              serverOrder.push(mail.uid);
               var isNew = !seen.has(mail.uid) && !cache.mails[mail.uid];
               if (isNew) freshCount += 1;
               cacheMailSummary(cache, mail, isNew);
             });
             trimCache(cache);
-            writeCache(cache);
-            renderMailList(cache, visibleMailUids(cache), { preserveScroll: silent });
-            $('cache-hint').textContent = '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false }) + ' · 已缓存 ' + cache.order.length + ' 封 · 本次新增 ' + freshCount + ' 封';
-            if (englishClassificationPending) {
+            writeCache(cache, folder);
+            renderMailList(cache, visibleMailUids(cache), { preserveScroll: preserveScroll });
+            $('cache-hint').textContent = scope
+              ? '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false }) + ' · 已缓存 ' + cache.order.length + ' 封 · 本次新增 ' + freshCount + ' 封'
+              : '暂无法验证邮箱文件夹，当前仅显示本次收取的摘要';
+            if (scope) refreshTeamLabels(false);
+            if (folder === 'inbox' && pendingReminder) {
+              var reminder = pendingReminder;
+              pendingReminder = null;
+              if (scope && scope === reminder.scope) loadDetail(reminder.uid);
+              else toast('邮件提醒已失效，请刷新首页提醒');
+            }
+            if (folder === 'inbox' && englishClassificationPending) {
               englishClassificationPending = false;
-              classifyEnglishMails();
+              if (scope && cache.order.length) classifyEnglishMails();
             }
           })
           .catch(function (err) {
-            if (request !== mailRequest || folder !== currentFolder) return;
-            cache = readCache();
+            if (request !== mailRequest || folder !== currentFolder || revision !== accountRevision) return;
+            cache = readCache(folder);
             if (!cache.order.length) {
-              $('mail-list').innerHTML = '<div class="empty">读取失败：' + escapeHtml(err.message || '网络错误') + '</div>';
+              $('mail-list').innerHTML = '<div class="empty"><strong>邮件同步失败</strong><span>可刷新重试</span></div>';
             }
             $('cache-hint').textContent = (cache.order.length ? '正在显示本地缓存；' : '') + '同步失败，请刷新重试：' + (err.message || '网络错误');
           })
@@ -1101,85 +1372,102 @@
       }
 
       function classifyEnglishMails() {
-        if (currentFolder !== 'inbox' || !$('hide-english-check').checked) return;
-        var cache = readCache();
+        var checkbox = $('hide-english-check');
+        if (currentFolder !== 'inbox' || !checkbox.checked || checkbox.disabled) return;
+        var scope = folderScopes.get('inbox');
+        var cache = readCache('inbox');
         var uids = cache.order.slice(0, 100);
-        if (!uids.length) { englishClassificationPending = true; loadMails(); return; }
-        $('hide-english-check').disabled = true;
+        if (!scope || !uids.length) { englishClassificationPending = true; loadMails(); return; }
+        checkbox.disabled = true;
         fetch('/api/qq-mail/mails/classify-english', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ account: currentAccount, uids: uids })
+          body: JSON.stringify({ account: currentAccount, uids: uids, cache_scope: scope })
         }).then(function (r) { return r.json().then(function (j) { return { status:r.status, body:j }; }); })
           .then(function (pack) {
-            $('hide-english-check').disabled = false;
-            if (pack.status !== 200) { toast(pack.body.detail || '英文邮件识别失败'); return; }
-            var updated = readCache(), flags = pack.body.mostly_english || {};
+            if (pack.status !== 200) throw mailResponseError(pack.status, pack.body, 'inbox', scope, '英文邮件识别失败');
+            if (folderScopes.get('inbox') !== scope) return;
+            var updated = readCache('inbox'), flags = pack.body.mostly_english || {};
             Object.keys(flags).forEach(function (uid) { if (updated.mails[uid]) updated.mails[uid].mostly_english = !!flags[uid]; });
-            writeCache(updated);
-            renderMailList(updated, visibleMailUids(updated));
+            writeCache(updated, 'inbox');
+            if (currentFolder !== 'inbox' || !checkbox.checked) return;
+            renderMailList(updated, visibleMailUids(updated), { preserveScroll: true });
             $('cache-hint').textContent = '已隐藏 ' + Object.keys(flags).filter(function (uid) { return flags[uid]; }).length + ' 封主要为英文的邮件';
-          }).catch(function () { $('hide-english-check').disabled = false; toast('英文邮件识别失败'); });
+          }).catch(function (error) {
+            if (currentFolder === 'inbox') toast(error.message || '英文邮件识别失败');
+          }).finally(function () { checkbox.disabled = false; });
       }
 
       /* ── 详情（带缓存） ── */
-      function updateLocalReadState(uid, isRead) {
-        var cache = readCache();
+      function updateLocalReadState(uid, isRead, folder = currentFolder) {
+        var cache = readCache(folder);
         if (cache.mails[uid]) {
           cache.mails[uid].read = isRead;
           if (cache.mails[uid]._detail) cache.mails[uid]._detail.read = isRead;
-          writeCache(cache);
+          writeCache(cache, folder);
           // 已读状态变化时仍按当前筛选展示，并保持用户正在浏览的位置。
-          renderMailList(cache, visibleMailUids(cache), { preserveScroll: true });
+          if (folder === currentFolder) renderMailList(cache, visibleMailUids(cache), { preserveScroll: true });
         }
       }
 
       function setMailReadState(uid, isRead) {
-        if (currentFolder !== 'inbox') return;
+        var folder = currentFolder, scope = folderScopes.get(folder);
+        if (folder !== 'inbox' || !scope) return Promise.resolve(false);
+        var previousRead = readCache(folder).mails[uid]?.read;
         // 先即时更新列表，随后同步 IMAP；下次刷新仍以服务器状态为准。
-        updateLocalReadState(uid, isRead);
-        fetch('/api/qq-mail/mails/' + encodeURIComponent(uid) + '/read-state', {
+        updateLocalReadState(uid, isRead, folder);
+        return fetch('/api/qq-mail/mails/' + encodeURIComponent(uid) + '/read-state', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ account: currentAccount, folder: currentFolder, read: isRead })
+          body: JSON.stringify({ account: currentAccount, folder: folder, read: isRead, cache_scope: scope })
         }).then(function (r) {
-          if (!r.ok) return r.json().then(function (body) { throw new Error(body.detail || '更新状态失败'); });
-          return r.json();
+          if (!r.ok) return r.json().then(function (body) { throw mailResponseError(r.status, body, folder, scope, '更新状态失败'); });
+          return folderScopes.get(folder) === scope;
         }).catch(function (error) {
           // 同步失败时恢复本地状态，避免界面与邮箱服务器长期不一致。
-          updateLocalReadState(uid, !isRead);
+          if (folderScopes.get(folder) === scope && readCache(folder).mails[uid]?.read === isRead) updateLocalReadState(uid, previousRead, folder);
           toast(error.message || '更新已读状态失败');
+          return false;
         });
       }
 
       // 移动端详情覆盖层：打开邮件显示、返回或删除后收回（.show-detail 在桌面端无样式效果）。
-      function showDetailPane() {
-        var ws = document.querySelector('.workspace');
-        if (ws) ws.classList.add('show-detail');
-      }
-      function closeDetailPane() {
+      function closeDetailPane(restoreFocus) {
         document.querySelector('.workspace').classList.remove('show-detail');
+        if (restoreFocus) {
+          var target = document.querySelector('.mail-item.active .mail-open') || document.querySelector('.folder-tab.active');
+          target?.focus({ preventScroll: true });
+        }
       }
 
       function loadDetail(uid) {
-        var folder = currentFolder;
+        var folder = currentFolder, scope = folderScopes.get(folder);
+        if (!scope) { toast('尚未验证邮件文件夹，请刷新后重试'); return; }
+        var request = ++detailRequest;
+        function stillSelected() {
+          return detailRequest === request && folder === currentFolder && currentUid === uid && folderScopes.get(folder) === scope;
+        }
         currentUid = uid;
+        $('mail-list').querySelectorAll('.mail-item').forEach(function (row) {
+          var active = row.dataset.uid === uid;
+          row.classList.toggle('active', active);
+          var button = row.querySelector('.mail-open');
+          if (active) button.setAttribute('aria-current', 'true'); else button.removeAttribute('aria-current');
+        });
         updateTeamSelection();
         stopCloudExpiryTimer();
-        var cache = readCache();
-        var cachedDetail = cache.mails[uid] && cache.mails[uid]._detail;
-        if (currentFolder === 'inbox' && cache.mails[uid] && !cache.mails[uid].read) {
-          if (cachedDetail) setMailReadState(uid, true);
-          else updateLocalReadState(uid, true); // 正文读取接口会在同一 IMAP 连接中写入 Seen。
-          cache = readCache();
-          cachedDetail = cache.mails[uid] && cache.mails[uid]._detail;
-        }
+        var cache = readCache(folder);
+        var cachedDetail = cache.mails[uid]?._detail;
         $('detail-empty').hidden = true;
-        $('detail-content').hidden = false;
-        // 旧缓存没有 HTML 正文，不能继续命中；否则升级后仍会显示为纯文本。
-        if (cachedDetail && cachedDetail.body_render_version === 2) {
-          renderDetail(cachedDetail);
-          return;
-        }
-        $('detail-subject').textContent = '加载中…';
+        var detail = $('detail-content');
+        detail.hidden = false;
+        $('result-box').hidden = true;
+        $('detail-scroll').scrollTop = 0;
+        document.querySelector('.workspace').classList.add('show-detail');
+        if ($('detail-back').getClientRects().length) $('detail-back').focus({ preventScroll: true });
+        // 草稿和已发送还需要完整正文，供再次编辑使用。
+        var canVerifyCached = cachedDetail?.cache_scope === scope && cachedDetail.body_render_version === 2
+          && (folder === 'inbox' || cachedDetail.body_complete === true);
+        detail.dataset.mailState = 'loading';
+        $('detail-subject').textContent = '正在读取邮件…';
         $('detail-from').textContent = '';
         $('detail-to').textContent = '';
         $('detail-to-row').hidden = true;
@@ -1190,31 +1478,40 @@
         $('detail-body-html').hidden = true;
         $('detail-body-text').hidden = false;
         $('detail-body-text').textContent = '';
-        fetch('/api/qq-mail/mails/' + encodeURIComponent(uid) + '?account=' + currentAccount + '&folder=' + currentFolder)
+        var params = new URLSearchParams({account:currentAccount, folder:folder, cache_scope:scope});
+        if (canVerifyCached) params.set('verify_cached', 'true');
+        fetch('/api/qq-mail/mails/' + encodeURIComponent(uid) + '?' + params, {cache:'no-store'})
           .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
           .then(function (pack) {
-            if (folder !== currentFolder || currentUid !== uid) return;
+            if (!stillSelected()) return;
             if (pack.status !== 200) {
-              $('detail-subject').textContent = '读取失败';
-              $('detail-body-text').textContent = pack.body.detail || '';
+              var error = mailResponseError(pack.status, pack.body, folder, scope, '可返回列表后重新打开邮件');
+              if (pack.status === 409) toast(error.message);
+              throw error;
+            }
+            if (pack.body.cache_scope !== scope || pack.body.account_scope !== accountScope) {
+              toast(mailResponseError(409, pack.body, folder, scope, '邮箱文件夹已更改，请重新打开邮件').message);
               return;
             }
+            var mail = canVerifyCached && pack.body.cached_body_valid === true ? cachedDetail : pack.body;
             // Merge into the current cache: a list sync may have completed while
             // this detail request was pending. Do not restore its older snapshot.
-            cache = readCache();
+            cache = readCache(folder);
             cacheMailSummary(cache, {
-              uid: uid, date: pack.body.date, from: pack.body.from, to: pack.body.to,
-              subject: pack.body.subject, read: pack.body.read,
-              attachment_count: (pack.body.attachments || []).length
+              uid: uid, date: mail.date, from: mail.from, to: mail.to,
+              subject: mail.subject, read: true,
+              attachment_count: (mail.attachments || []).length
             }, false);
-            cache.mails[uid]._detail = pack.body;
+            cache.mails[uid]._detail = mail;
             trimCache(cache);
-            writeCache(cache);
-            renderDetail(pack.body);
+            writeCache(cache, folder);
+            renderMailList(cache, visibleMailUids(cache), { preserveScroll:true });
+            renderDetail(mail);
           })
           .catch(function (err) {
-            if (folder !== currentFolder || currentUid !== uid) return;
-            $('detail-subject').textContent = '读取失败';
+            if (!stillSelected()) return;
+            detail.dataset.mailState = 'error';
+            $('detail-subject').textContent = '邮件读取失败';
             $('detail-body-text').textContent = err.message || '网络错误';
           });
       }
@@ -1247,7 +1544,8 @@
       window.addEventListener('resize', function () { ['to', 'cc'].forEach(updateAddressToggle); });
 
       function renderDetail(mail) {
-        $('detail-subject').textContent = mail.subject;
+        $('detail-content').dataset.mailState = 'ready';
+        $('detail-subject').textContent = mail.subject || '（无主题）';
         $('detail-from').textContent = mail.from;
         renderAddressField('to', mail.to);
         renderAddressField('cc', mail.cc);
@@ -1256,12 +1554,14 @@
         $('reedit-btn').hidden = currentFolder === 'inbox';
         $('mark-unread-btn').hidden = currentFolder !== 'inbox';
         var attachments = mail.attachments || [];
+        $('collect-one-btn').hidden = !attachments.length;
         if (attachments.length) {
-          $('detail-attachments').innerHTML = '<h3 style="margin:0 0 4px;font-size:13px;">附件（' + attachments.length + '）</h3>'
-            + '<button class="btn btn-secondary" id="download-selected-btn" type="button" style="margin:0 0 7px">下载选中附件</button>'
+          $('detail-attachments').innerHTML = '<div class="attachment-head"><h3>附件（' + attachments.length + '）</h3>'
+            + '<button class="btn btn-secondary" id="download-selected-btn" type="button">下载选中附件</button></div>'
             + attachments.map(function (att) {
-              return '<div class="attachment-row"><input type="checkbox" class="detail-attachment-check" value="' + escapeHtml(att.id) + '" checked aria-label="选择附件" /><button type="button" class="attachment-name detail-attachment-download" data-id="' + escapeHtml(att.id) + '" title="下载此附件"><svg class="icon"><use href="#i-clip"/></svg>' + escapeHtml(att.filename)
-                + '</button><span class="attachment-size">' + formatSize(att.size) + '</span><button class="btn btn-secondary detail-attachment-download" type="button" data-id="' + escapeHtml(att.id) + '">下载</button></div>';
+              var filename = escapeHtml(att.filename);
+              return '<div class="attachment-row"><input type="checkbox" class="detail-attachment-check" value="' + escapeHtml(att.id) + '" checked aria-label="选择附件 ' + filename + '" /><button type="button" class="attachment-name detail-attachment-download" data-id="' + escapeHtml(att.id) + '" title="' + filename + '"><svg class="icon" aria-hidden="true"><use href="#i-clip"/></svg><span>' + filename
+                + '</span></button><span class="attachment-size">' + formatSize(att.size) + '</span><button class="btn btn-secondary detail-attachment-download" type="button" data-id="' + escapeHtml(att.id) + '" aria-label="下载附件 ' + filename + '">下载</button></div>';
             }).join('');
           Array.prototype.forEach.call(document.querySelectorAll('.detail-attachment-download'), function (button) {
             button.addEventListener('click', function () { collectCurrent([button.getAttribute('data-id')]); });
@@ -1283,6 +1583,7 @@
           frame.setAttribute('referrerpolicy', 'no-referrer');
           frame.setAttribute('title', '邮件原文');
           frame.onload = function () {
+            if (!frame.isConnected) return;
             // srcdoc 在无脚本沙箱中渲染，允许根据实际邮件高度撑开，避免详情区
             // 出现双重滚动条；异常邮件保留默认高度。
             try {
@@ -1323,76 +1624,115 @@
       }
 
       async function collectCurrent(attachmentIds) {
-        if (!currentUid) { toast('请先选择一封邮件'); return; }
+        var uid = currentUid, folder = currentFolder, scope = folderScopes.get(folder);
+        if (!uid || !scope) { toast('请先选择一封邮件'); return; }
+        function stillSelected() { return currentUid === uid && currentFolder === folder && folderScopes.get(folder) === scope; }
         var button = $('collect-one-btn');
         if(button.disabled) return;
         button.disabled = true;
         try {
-          var task = await ApexDownloads.mail({account:currentAccount,folder:currentFolder,uid:currentUid,
+          var task = await ApexDownloads.mail({account:currentAccount,folder:folder,uid:uid,cache_scope:scope,
             attachment_ids:Array.isArray(attachmentIds)?attachmentIds:[],subject:$('detail-subject').textContent});
-          if(task) { showResult(true,'附件下载已开始',['实时进度显示在右下角，可在下载中心查看案件、用途和保存位置。'],[]); }
-        } catch(error) {showResult(false,'下载未开始',[error.message],[]);}
+          if (task && stillSelected()) showResult(true,'附件下载已开始',['实时进度显示在右下角，可在下载中心查看案件、用途和保存位置。'],[]);
+        } catch(error) { if (stillSelected()) showResult(false,'下载未开始',[error.message],[]); }
         finally {button.disabled=false;}
       }
 
-      function markCurrentUnread() {
+      async function markCurrentUnread() {
         if (!currentUid || currentFolder !== 'inbox') return;
-        setMailReadState(currentUid, false);
-        $('mark-unread-btn').hidden = true;
-        toast('已标为未读');
+        var uid = currentUid, button = $('mark-unread-btn');
+        button.disabled = true;
+        try {
+          if (!await setMailReadState(uid, false)) return;
+          if (currentFolder === 'inbox' && currentUid === uid) button.hidden = true;
+          toast('已标为未读');
+        } finally {
+          button.disabled = false;
+        }
       }
 
-      function deleteCurrent() {
-        if (!currentUid || !window.confirm('确定删除这封邮件吗？此操作会同步到邮箱服务器。')) return;
-        var uid = currentUid;
-        $('delete-mail-btn').disabled = true;
-        fetch('/api/qq-mail/mails/' + encodeURIComponent(uid), { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account: currentAccount, folder: currentFolder }) })
-          .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
-          .then(function (pack) {
-            $('delete-mail-btn').disabled = false;
-            if (pack.status !== 200) { toast(pack.body.detail || '删除失败'); return; }
-            var cache = readCache(); delete cache.mails[uid]; cache.order = (cache.order || []).filter(function (id) { return id !== uid; }); writeCache(cache);
-            currentUid = null; $('detail-content').hidden = true; $('detail-empty').hidden = false; renderMailList();
-            closeDetailPane();
-            toast('邮件已删除');
-          }).catch(function () { $('delete-mail-btn').disabled = false; toast('删除失败'); });
+      async function deleteCurrent() {
+        var uid = currentUid, folder = currentFolder, scope = folderScopes.get(folder);
+        if (!uid || !scope) return;
+        var confirmed = await ApexDownloads.confirmAction('删除邮件', '删除会同步到邮箱服务器。', '删除邮件');
+        if (!confirmed || uid !== currentUid || folder !== currentFolder || folderScopes.get(folder) !== scope) return;
+        var button = $('delete-mail-btn');
+        button.disabled = true;
+        try {
+          var response = await fetch('/api/qq-mail/mails/' + encodeURIComponent(uid), {
+            method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ account: currentAccount, folder: folder, cache_scope:scope })
+          });
+          if (!response.ok) throw mailResponseError(response.status, await response.json(), folder, scope, '删除失败');
+          if (folderScopes.get(folder) !== scope) return;
+          var cache = readCache(folder);
+          delete cache.mails[uid];
+          cache.order = cache.order.filter(function (id) { return id !== uid; });
+          writeCache(cache, folder);
+          if (folder === currentFolder) {
+            if (uid === currentUid) clearMailDetail();
+            loadMails({ preserveScroll: true });
+          }
+          toast('邮件已删除');
+        } catch (error) {
+          toast(error.message || '删除失败');
+        } finally {
+          button.disabled = false;
+        }
       }
 
       function openFolder() { ApexDownloads.openCenter(); }
 
-      function openCompose() {
-        $('compose-overlay').hidden = false;
+      function openCompose(trigger, title) {
+        composeTrigger = trigger;
+        if (title) $('compose-title').textContent = title;
         $('compose-from').textContent = accountMeta.label;
-        var cloudOption = $('cloud-attachment-option');
-        var cloudInput = $('compose-cloud-attachments');
-        var isNetease = currentAccount === 'netease_exmail';
-        var isQQ = currentAccount === 'qq_mail';
-        cloudOption.hidden = !isNetease && !isQQ;
-        cloudInput.checked = isNetease || isQQ;
-        $('cloud-attachment-label').textContent = isQQ ? '上传为 QQ 超大附件' : '上传为网易云附件';
-        $('compose-hint-copy').textContent = isQQ
-          ? '（优先上传为 QQ 超大附件；文件中转站链接不占用邮件 MIME 大小）'
-          : isNetease
-            ? '（大附件优先上传为网易云附件；无网页会话时自动按页分卷）'
-            : '（普通 SMTP 单封邮件约 25MB，含附件编码）';
+        $('compose-overlay').hidden = false;
+        $('cloud-attachment-option').hidden = currentAccount === 'qq_exmail';
+        $('cloud-attachment-label').textContent = currentAccount === 'qq_mail' ? '使用 QQ 超大附件' : '使用网易云附件';
+        updateComposeHint();
         resetComposeProgress();
+        Object.keys(composeAddressFields).forEach(function (field) {
+          if ($('compose-' + field).value) toggleComposeAddress(field, true);
+        });
         $('compose-to').focus();
       }
 
+      function updateComposeHint() {
+        var usesCloud = $('compose-cloud-attachments').checked;
+        $('compose-hint-copy').textContent = usesCloud && currentAccount === 'qq_mail'
+          ? '大附件优先通过 QQ 文件中转站发送'
+          : usesCloud && currentAccount === 'netease_exmail'
+            ? '大附件优先通过网易云发送，云附件不可用时可能自动分卷'
+            : '普通附件随邮件发送，单封约 25 MB（含编码）';
+      }
+
+      var composeAddressFields = { cc: document.querySelector('[data-address-row="cc"]'), bcc: document.querySelector('[data-address-row="bcc"]') };
+      function toggleComposeAddress(field, show) {
+        var input = $('compose-' + field);
+        var row = $('compose-' + field + '-row');
+        var expanded = Boolean(show || input.value.trim());
+        row.hidden = !expanded;
+        composeAddressFields[field].setAttribute('aria-expanded', String(expanded));
+      }
+
       function resetCompose() {
+        composeStale = false;
+        setComposeBusy();
+        $('compose-title').textContent = '写邮件';
         $('compose-to').value = ''; $('compose-cc').value = ''; $('compose-bcc').value = '';
         $('compose-subject').value = ''; setEditorContent(''); pendingFiles = [];
-        if ($('compose-cloud-attachments')) $('compose-cloud-attachments').checked = currentAccount === 'netease_exmail' || currentAccount === 'qq_mail';
+        Object.keys(composeAddressFields).forEach(function (field) { toggleComposeAddress(field, false); });
+        $('compose-cloud-attachments').checked = currentAccount !== 'qq_exmail';
         refreshAttachList(); resetComposeProgress();
       }
 
       function resetComposeProgress() {
-        var box = $('compose-progress');
-        box.hidden = true;
-        box.classList.remove('waiting', 'error');
+        $('compose-progress').hidden = true;
+        $('compose-progress').classList.remove('waiting', 'error', 'notice');
         $('compose-progress-bar').style.width = '0%';
-        $('compose-progress-label').textContent = '准备上传附件…';
-        $('compose-progress-percent').textContent = '0%';
+        $('compose-progress-label').textContent = '';
+        $('compose-progress-percent').textContent = '';
       }
 
       function setComposeProgress(percent, label, waiting, error) {
@@ -1401,13 +1741,52 @@
         box.hidden = false;
         box.classList.toggle('waiting', Boolean(waiting));
         box.classList.toggle('error', Boolean(error));
+        box.classList.toggle('notice', percent === null);
         $('compose-progress-bar').style.width = safePercent + '%';
-        $('compose-progress-label').textContent = label || '处理中…';
+        if ($('compose-progress-label').textContent !== label) $('compose-progress-label').textContent = label;
         $('compose-progress-percent').textContent = safePercent + '%';
       }
 
+      var editorTags = new Set('A B BLOCKQUOTE BR CODE DIV EM FONT H1 H2 H3 H4 H5 H6 HR I LI OL P PRE S SPAN STRIKE STRONG TABLE TBODY TD TH THEAD TR U UL'.split(' '));
+      var editorIgnoredTags = new Set(['HEAD', 'SCRIPT', 'STYLE', 'TEMPLATE', 'IFRAME', 'OBJECT', 'EMBED', 'SVG', 'MATH']);
+      function editableMailFragment(html) {
+        // Reader HTML is confined to a frame. Rebuild only editable formatting
+        // before any mail or clipboard markup enters the application document.
+        var parsed = document.createElement('template');
+        parsed.innerHTML = html;
+        var result = document.createDocumentFragment();
+        function copy(source, target) {
+          source.childNodes.forEach(function (node) {
+            if (node.nodeType === Node.TEXT_NODE) {
+              target.appendChild(document.createTextNode(node.data));
+              return;
+            }
+            if (node.nodeType !== Node.ELEMENT_NODE || node.namespaceURI !== 'http://www.w3.org/1999/xhtml' || editorIgnoredTags.has(node.tagName)) return;
+            if (!editorTags.has(node.tagName)) { copy(node, target); return; }
+            var clean = document.createElement(node.tagName.toLowerCase());
+            if (node.tagName === 'A') {
+              var href = (node.getAttribute('href') || '').trim();
+              if (/^(https?:\/\/|mailto:)/i.test(href)) {
+                clean.href = href; clean.target = '_blank'; clean.rel = 'noopener noreferrer';
+              }
+            }
+            ['color', 'fontWeight', 'fontStyle', 'textDecorationLine'].forEach(function (style) {
+              clean.style[style] = node.style[style];
+            });
+            if (node.tagName === 'FONT') clean.style.color = node.getAttribute('color') || clean.style.color;
+            copy(node, clean); target.appendChild(clean);
+          });
+        }
+        copy(parsed.content, result);
+        return result;
+      }
+
       function setEditorContent(text, isHtml) {
-        $('compose-body').innerHTML = isHtml ? String(text || '') : escapeHtml(text || '').replace(/\n/g, '<br>');
+        var editor = $('compose-body');
+        editorRange = null;
+        if (isHtml) editor.replaceChildren(editableMailFragment(text));
+        else editor.innerHTML = escapeHtml(text || '').replace(/\n/g, '<br>');
+        updateEditorToolbar();
       }
 
       function editorPlainText() { return $('compose-body').innerText.replace(/\n{3,}/g, '\n\n').trim(); }
@@ -1418,10 +1797,13 @@
         if (!mail) return;
         resetCompose();
         var address = (mail.from || '').match(/<([^>]+)>/);
-        $('compose-to').value = address ? address[1] : mail.from;
+        $('compose-to').value = address ? address[1] : (mail.from || '');
         $('compose-subject').value = /^re:/i.test(mail.subject || '') ? mail.subject : 'Re: ' + (mail.subject || '');
         setEditorContent('\n\n---- 原邮件 ----\n发件人：' + (mail.from || '') + '\n时间：' + (mail.date || '') + '\n\n' + (mail.body || ''));
-        openCompose();
+        openCompose($('reply-btn'), '回复邮件');
+        var editor = $('compose-body');
+        editor.focus();
+        window.getSelection().collapse(editor, 0);
       }
 
       function reeditCurrent() {
@@ -1429,149 +1811,309 @@
         if (!mail) return;
         resetCompose();
         $('compose-to').value = mail.to || ''; $('compose-cc').value = mail.cc || '';
+        $('compose-bcc').value = currentFolder === 'drafts' ? (mail.bcc || '') : '';
         $('compose-subject').value = mail.subject === '（无主题）' ? '' : (mail.subject || '');
-        setEditorContent(mail.body_html || mail.body || '', Boolean(mail.body_html)); openCompose();
+        setEditorContent(mail.body_html || mail.body || '', Boolean(mail.body_html));
+        openCompose($('reedit-btn'), currentFolder === 'drafts' ? '编辑草稿' : '再次编辑邮件');
       }
 
       function closeCompose() {
+        if (sendXhr || savingDraft) return;
+        closeEditorPanels();
+        closeContacts();
         $('compose-overlay').hidden = true;
+        if (composeStale) resetCompose();
+        if (composeTrigger && composeTrigger.getClientRects().length) composeTrigger.focus();
+        else $('compose-btn').focus();
+        composeTrigger = null;
       }
 
       function refreshAttachList() {
-        $('compose-attach-list').querySelectorAll('.attach-chip').forEach(function (chip) { chip.remove(); });
+        var list = $('compose-attach-list');
+        list.replaceChildren();
         pendingFiles.forEach(function (file, index) {
           var chip = document.createElement('span');
           chip.className = 'attach-chip';
-          var cloudLabel = currentAccount === 'netease_exmail' && $('compose-cloud-attachments').checked
-            ? ' · 网易云附件' : currentAccount === 'qq_mail' && $('compose-cloud-attachments').checked ? ' · QQ超大附件' : '';
-          chip.innerHTML = '<svg class="icon"><use href="#i-clip"/></svg>' + escapeHtml(file.name) + '（' + formatSize(file.size) + '）' + cloudLabel;
+          chip.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-clip"/></svg>';
+          var name = document.createElement('span');
+          name.className = 'attach-name'; name.textContent = name.title = file.name;
+          var size = document.createElement('span');
+          size.className = 'attach-size'; size.textContent = formatSize(file.size);
           var remove = document.createElement('button');
           remove.type = 'button';
-          remove.innerHTML = '<svg class="icon"><use href="#i-close"/></svg>';
-          remove.setAttribute('aria-label', '移除附件');
+          remove.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>';
+          remove.setAttribute('aria-label', '移除附件 ' + file.name);
           remove.addEventListener('click', function () {
             pendingFiles.splice(index, 1);
             refreshAttachList();
+            (list.querySelectorAll('button')[Math.min(index, pendingFiles.length - 1)] || $('compose-file-btn')).focus();
           });
-          chip.appendChild(remove);
-          $('compose-attach-list').appendChild(chip);
+          chip.append(name, size, remove); list.appendChild(chip);
         });
       }
 
-      function sendMail() {
-        var to = $('compose-to').value.trim();
-        if (!to) { toast('请填写收件人'); return; }
-        var btn = $('compose-send');
-        btn.disabled = true;
-        btn.textContent = '发送中…';
-        $('compose-file-input').disabled = true;
-        $('compose-cloud-attachments').disabled = true;
-        setComposeProgress(3, pendingFiles.length ? '正在准备上传附件…' : '正在准备发送邮件…', false, false);
+      function composeForm() {
         var form = new FormData();
         form.append('account', currentAccount);
-        form.append('to', to);
-        form.append('cc', $('compose-cc').value.trim());
-        form.append('bcc', $('compose-bcc').value.trim());
-        form.append('subject', $('compose-subject').value.trim());
+        form.append('account_scope', accountScope);
+        ['to', 'cc', 'bcc', 'subject'].forEach(function (field) {
+          form.append(field, $('compose-' + field).value.trim());
+        });
         form.append('body', editorPlainText());
         form.append('body_html', editorHtml());
-        form.append('use_cloud_attachments', currentAccount === 'netease_exmail' && $('compose-cloud-attachments').checked ? '1' : '0');
-        form.append('use_large_attachments', currentAccount === 'qq_mail' && $('compose-cloud-attachments').checked ? '1' : '0');
+        return form;
+      }
+
+      function setComposeBusy() {
+        var busy = Boolean(sendXhr || savingDraft);
+        $('compose-fields').inert = busy;
+        $('compose-close').disabled = busy;
+        ['compose-send', 'compose-draft'].forEach(function (id) { $(id).disabled = busy || composeStale; });
+        $('compose-send-label').textContent = sendXhr ? '发送中…' : '发送';
+        $('compose-draft').textContent = savingDraft ? '保存中…' : '保存草稿';
+        if (busy) {
+          closeEditorPanels(); closeContacts();
+          $('compose-card').focus({preventScroll:true});
+        }
+      }
+
+      function invalidateCompose() {
+        composeStale = true;
+        closeContacts(); setComposeBusy();
+        setComposeProgress(null, '邮箱账号已切换。可复制当前内容，关闭后在新邮箱重新写信。', false, true);
+      }
+
+      function sendMail() {
+        if (sendXhr || savingDraft || composeStale) return;
+        if (!accountScope) { setComposeProgress(null, '暂无法核对发件邮箱，请连接邮箱后重试', false, true); return; }
+        var form = composeForm();
+        if (!form.get('to')) { setComposeProgress(null, '请填写收件人', false, true); $('compose-to').focus(); return; }
+        var hasAttachments = pendingFiles.length > 0;
+        var useCloud = $('compose-cloud-attachments').checked;
+        form.append('use_cloud_attachments', currentAccount === 'netease_exmail' && useCloud ? '1' : '0');
+        form.append('use_large_attachments', currentAccount === 'qq_mail' && useCloud ? '1' : '0');
         pendingFiles.forEach(function (file) { form.append('attachments', file, file.name); });
-        var xhr = new XMLHttpRequest(); sendXhr = xhr;
+        var xhr = new XMLHttpRequest();
         xhr.open('POST', '/api/qq-mail/send', true);
+        sendXhr = xhr; setComposeBusy();
+        setComposeProgress(3, hasAttachments ? '正在上传附件…' : '正在提交邮件…', false, false);
+
+        function finish(error) {
+          sendXhr = null; setComposeBusy();
+          if (error) {
+            setComposeProgress(100, error, false, true);
+            $('compose-send').focus({preventScroll:true});
+          }
+        }
+
         xhr.upload.addEventListener('progress', function (event) {
-          if (!event.lengthComputable) return;
-          var uploadPercent = event.total ? event.loaded / event.total : 0;
-          var label = currentAccount === 'netease_exmail' && $('compose-cloud-attachments').checked
-            ? '正在上传网易云附件…' : currentAccount === 'qq_mail' && $('compose-cloud-attachments').checked
-              ? '正在上传 QQ 超大附件…' : '正在上传普通附件…';
-          setComposeProgress(5 + uploadPercent * 68, label, false, false);
+          if (hasAttachments && event.lengthComputable && event.total) {
+            setComposeProgress(5 + event.loaded / event.total * 68, '正在上传附件到 Stella…', false, false);
+          }
         });
         xhr.upload.addEventListener('load', function () {
-          setComposeProgress(76, '附件上传完成，正在发送邮件…', true, false);
-        });
-        xhr.addEventListener('readystatechange', function () {
-          if (xhr.readyState === 2) setComposeProgress(82, '邮件服务器正在接收并提交…', true, false);
+          setComposeProgress(76, '正在等待邮箱服务器确认…', true, false);
         });
         xhr.addEventListener('load', function () {
-          var payload = {};
-          try { payload = JSON.parse(xhr.responseText || '{}'); } catch (ignore) {}
-          if (xhr.status !== 200) {
-            setComposeProgress(100, payload.detail || '发送失败', false, true);
-            btn.disabled = false; btn.textContent = '发送'; $('compose-file-input').disabled = false; $('compose-cloud-attachments').disabled = false; sendXhr = null;
-            toast(payload.detail || '发送失败'); return;
+          var payload;
+          try { payload = JSON.parse(xhr.responseText); } catch (ignore) {}
+          if (xhr.status === 409) {
+            finish(); invalidateCompose(); loadStatus(); loadMails();
+            return;
           }
-          setComposeProgress(100, '邮件已提交', false, false);
-          btn.disabled = false; btn.textContent = '发送'; $('compose-file-input').disabled = false; $('compose-cloud-attachments').disabled = false; sendXhr = null;
+          if (xhr.status !== 200 || !payload?.success) {
+            finish(typeof payload?.detail === 'string' ? payload.detail : '未收到发送确认，请先核对已发送邮件');
+            return;
+          }
+          finish();
           var message = payload.large_attachment_count ? ('已上传 ' + payload.large_attachment_count + ' 个 QQ 超大附件并提交邮件')
             : payload.cloud_attachment_count ? ('已上传 ' + payload.cloud_attachment_count + ' 个网易云附件并提交邮件')
             : payload.split_into_parts && payload.cloud_fallback_reason ? ('网易云附件暂不可用，已自动分成 ' + payload.submitted_messages + ' 封邮件提交')
             : payload.split_into_parts ? ('大附件已自动分成 ' + payload.submitted_messages + ' 封邮件提交')
-            : payload.large_attachment_fallback_reason && $('compose-cloud-attachments').checked ? 'QQ超大附件暂不可用，已按普通附件提交'
-            : payload.cloud_fallback_reason && $('compose-cloud-attachments').checked ? '网易云附件暂不可用，已按普通附件提交'
+            : payload.large_attachment_fallback_reason && useCloud ? 'QQ 超大附件暂不可用，已按普通附件提交'
+            : payload.cloud_fallback_reason && useCloud ? '网易云附件暂不可用，已按普通附件提交'
             : '邮件已提交，请留意退信';
           toast(message);
           closeCompose(); resetCompose();
           if (currentFolder === 'sent') loadMails();
         });
-        xhr.addEventListener('error', function () {
-          setComposeProgress(100, '网络错误，发送失败', false, true);
-          btn.disabled = false; btn.textContent = '发送'; $('compose-file-input').disabled = false; $('compose-cloud-attachments').disabled = false; sendXhr = null;
-          toast('发送失败：网络错误');
-        });
+        xhr.addEventListener('error', function () { finish('网络中断，发送结果未知，请先核对已发送邮件'); });
         xhr.send(form);
       }
 
       function saveDraft() {
-        var btn = $('compose-draft'); btn.disabled = true;
-        var form = new FormData(); form.append('account', currentAccount); form.append('to', $('compose-to').value.trim());
-        form.append('cc', $('compose-cc').value.trim()); form.append('bcc', $('compose-bcc').value.trim());
-        form.append('subject', $('compose-subject').value.trim()); form.append('body', editorPlainText()); form.append('body_html', editorHtml());
-        fetch('/api/qq-mail/drafts', { method: 'POST', body: form }).then(function (r) { return r.json().then(function (j) { return { status:r.status, body:j }; }); })
-          .then(function (pack) { btn.disabled = false; if (pack.status !== 200) { toast(pack.body.detail || '保存草稿失败'); return; } toast('草稿已保存'); if (currentFolder === 'drafts') loadMails(); })
-          .catch(function () { btn.disabled = false; toast('保存草稿失败'); });
+        if (sendXhr || savingDraft || composeStale) return;
+        if (!accountScope) { setComposeProgress(null, '暂无法核对草稿所属邮箱，请连接邮箱后重试', false, true); return; }
+        var form = composeForm(), hasAttachments = pendingFiles.length > 0;
+        savingDraft = true; setComposeBusy();
+        setComposeProgress(0, '正在保存草稿…', true, false);
+        fetch('/api/qq-mail/drafts', { method: 'POST', body: form })
+          .then(async function (response) {
+            if (response.status === 409) {
+              invalidateCompose(); loadStatus(); loadMails();
+              return;
+            }
+            var payload = await response.json().catch(function () { return null; });
+            if (!response.ok || !payload?.success) throw new Error(typeof payload?.detail === 'string' ? payload.detail : '保存草稿失败');
+            setComposeProgress(null, hasAttachments ? '草稿已保存。重新打开草稿时需添加附件' : '草稿已保存', false, false);
+            if (currentFolder === 'drafts') loadMails();
+          })
+          .catch(function (error) { setComposeProgress(0, error.message || '保存草稿失败', false, true); })
+          .finally(function () { savingDraft = false; setComposeBusy(); $('compose-draft').focus({preventScroll:true}); });
+      }
+
+      function closeContacts() {
+        if (contactRequest) { contactRequest.abort(); contactRequest = null; }
+        $('contact-suggestions').hidden = true;
       }
 
       function loadContacts() {
-        var input = $('compose-to'); var query = input.value.split(/[,;，；]/).pop().trim();
-        fetch('/api/qq-mail/contacts?account=' + currentAccount + '&query=' + encodeURIComponent(query)).then(function (r) { return r.json(); }).then(function (data) {
-          var box = $('contact-suggestions'), contacts = data.contacts || [];
-          if (!contacts.length || $('compose-overlay').hidden) { box.hidden = true; return; }
-          box.innerHTML = contacts.slice(0, 8).map(function (item) { var label = item.name ? item.name + ' <' + item.email + '>' : item.email; return '<button class="contact-suggestion" type="button" data-email="' + escapeHtml(item.email) + '"><span>' + escapeHtml(item.name || item.email) + '</span><small>' + escapeHtml(item.email) + '</small></button>'; }).join('');
-          box.hidden = false;
-          Array.prototype.forEach.call(box.querySelectorAll('button'), function (button) { button.addEventListener('mousedown', function (event) { event.preventDefault(); var base = input.value.replace(/[^,;，；]*$/, ''); input.value = base + button.getAttribute('data-email') + ', '; box.hidden = true; input.focus(); }); });
-        }).catch(function () {});
+        closeContacts();
+        if (!accountScope || composeStale) return;
+        var input = $('compose-to'), box = $('contact-suggestions');
+        var query = input.value.split(/[,;，；]/).pop().trim();
+        var request = new AbortController();
+        var params = new URLSearchParams({account:currentAccount, account_scope:accountScope, query:query});
+        contactRequest = request;
+        fetch('/api/qq-mail/contacts?' + params, { signal: request.signal, cache:'no-store' })
+          .then(function (r) {
+            if (r.status === 409 && contactRequest === request) {
+              invalidateCompose(); loadStatus(); loadMails();
+            }
+            if (!r.ok) throw new Error('读取常用收件人失败');
+            return r.json();
+          })
+          .then(function (data) {
+            if (contactRequest !== request || !(data.contacts || []).length) return;
+            box.replaceChildren();
+            data.contacts.slice(0, 8).forEach(function (item) {
+              var button = document.createElement('button'), name = document.createElement('span');
+              button.type = 'button'; button.className = 'contact-suggestion';
+              name.textContent = item.name || item.email; button.appendChild(name);
+              if (item.name && item.name !== item.email) {
+                var address = document.createElement('small');
+                address.textContent = item.email; button.appendChild(address);
+              }
+              button.addEventListener('mousedown', function (event) { event.preventDefault(); });
+              button.addEventListener('click', function () {
+                input.value = input.value.replace(/[^,;，；]*$/, '') + item.email + ', ';
+                input.focus(); closeContacts();
+              });
+              box.appendChild(button);
+            });
+            box.hidden = false;
+          })
+          .catch(function () { if (contactRequest === request) box.hidden = true; })
+          .finally(function () { if (contactRequest === request) contactRequest = null; });
+      }
+
+      function updateEditorToolbar() {
+        var labels = { p: '正文', h2: '标题', h3: '小标题', blockquote: '引用' };
+        var block = editorRange && String(document.queryCommandValue('formatBlock')).toLowerCase();
+        $('editor-block-label').textContent = labels[block] || labels.p;
+        document.querySelectorAll('.mail-editor-toolbar [data-command]').forEach(function (button) {
+          button.setAttribute('aria-pressed', String(Boolean(editorRange && document.queryCommandState(button.dataset.command))));
+        });
+      }
+
+      function applyEditorCommand(command, value) {
+        closeEditorPanels();
+        var editor = $('compose-body'), selection = window.getSelection();
+        var range = editorRange;
+        editor.focus();
+        if (range && editor.contains(range.commonAncestorContainer)) {
+          selection.removeAllRanges(); selection.addRange(range);
+        }
+        document.execCommand(command, false, value);
+        updateEditorToolbar();
+      }
+
+      function closeEditorPanels(except) {
+        document.querySelectorAll('[data-editor-panel]').forEach(function (button) {
+          if (button === except) return;
+          $(button.dataset.editorPanel).hidden = true;
+          button.setAttribute('aria-expanded', 'false');
+        });
+      }
+
+      function applyCustomEditorColor() {
+        var input = $('editor-color-value'), color = input.value.trim();
+        if (!/^#?[\da-f]{6}$/i.test(color) && !/^#?[\da-f]{3}$/i.test(color)) {
+          input.setAttribute('aria-invalid', 'true'); input.focus(); return;
+        }
+        input.removeAttribute('aria-invalid');
+        applyEditorCommand('foreColor', color.startsWith('#') ? color : '#' + color);
       }
 
       function switchFolder(folder) {
-        closeTeamMenu(false); selectedMailUids.clear(); teamAssignments = {}; teamReady = false;
-        currentFolder = folder; currentUid = null; $('detail-content').hidden = true; $('detail-empty').hidden = false;
-        closeDetailPane();
-        Array.prototype.forEach.call(document.querySelectorAll('.folder-tab'), function (tab) { tab.classList.toggle('active', tab.getAttribute('data-folder') === folder); });
-        $('unread-check').disabled = folder !== 'inbox'; $('unread-check').parentElement.style.opacity = folder === 'inbox' ? '' : '.45';
-        $('hide-english-label').hidden = folder !== 'inbox';
+        currentFolder = folder;
+        if (folder !== 'inbox') pendingReminder = null;
+        clearMailDetail(); clearTeamView();
+        document.querySelectorAll('.folder-tab').forEach(function (tab) {
+          var selected = tab.dataset.folder === folder;
+          tab.classList.toggle('active', selected);
+          tab.setAttribute('aria-pressed', String(selected));
+        });
+        $('inbox-filters').hidden = folder !== 'inbox';
         loadMails();
       }
 
-      function openHomeReminderMail(uid) {
+      function setMailCountOptions(open, restoreFocus) {
+        var trigger = $('mail-count-btn'), options = $('mail-count-options');
+        trigger.setAttribute('aria-expanded', String(open));
+        options.hidden = !open;
+        if (open) options.querySelector('[aria-pressed="true"]').focus();
+        else if (restoreFocus) trigger.focus();
+      }
+
+      function openHomeReminderMail(uid, scope) {
         if (!uid) return;
+        if (!scope) { toast('邮件提醒已失效，请刷新首页提醒'); return; }
+        pendingReminder = { uid:String(uid), scope:scope };
         if (currentFolder !== 'inbox') switchFolder('inbox');
-        // Read the target directly so a recent unread mail remains reachable even
-        // when it falls outside the currently rendered summary list.
-        window.setTimeout(function () { loadDetail(String(uid)); }, 0);
+        else loadMails({ preserveScroll:true });
       }
 
       window.addEventListener('message', function (event) {
         if (event.origin !== location.origin || event.data?.type !== 'openHomeReminderMail') return;
-        openHomeReminderMail(event.data.uid);
+        openHomeReminderMail(event.data.uid, event.data.cache_scope);
       });
 
       /* ── 事件绑定与初始化 ── */
       document.title = accountMeta.label + ' · 邮件管理';
       $('page-title').textContent = accountMeta.label;
       $('refresh-btn').addEventListener('click', function () { loadStatus(); loadMails(); });
-      $('detail-back').addEventListener('click', function () { closeDetailPane(); });
+      $('detail-back').addEventListener('click', function () { closeDetailPane(true); });
+      $('mail-count-btn').addEventListener('click', function () { setMailCountOptions($('mail-count-options').hidden); });
+      $('mail-count-options').addEventListener('click', function (event) {
+        var button = event.target.closest('[data-count]');
+        if (!button) return;
+        $('limit-select').value = button.dataset.count;
+        $('mail-count-label').textContent = button.textContent;
+        $('mail-count-btn').setAttribute('aria-label', '每次查收数量，' + button.textContent);
+        this.querySelector('[aria-pressed="true"]').setAttribute('aria-pressed', 'false');
+        button.setAttribute('aria-pressed', 'true');
+        setMailCountOptions(false, true);
+      });
+      document.querySelector('.mail-count').addEventListener('keydown', function (event) {
+        if ($('mail-count-options').hidden) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          setMailCountOptions(false, true);
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          var choices = Array.from($('mail-count-options').querySelectorAll('button'));
+          var current = choices.indexOf(document.activeElement);
+          var step = event.key === 'ArrowDown' ? 1 : choices.length - 1;
+          choices[(current < 0 ? 0 : current + step) % choices.length].focus();
+        }
+      });
+      document.querySelector('.mail-count').addEventListener('focusout', function (event) {
+        if (event.relatedTarget && !this.contains(event.relatedTarget)) setMailCountOptions(false);
+      });
+      document.addEventListener('pointerdown', function (event) {
+        if (!$('mail-count-options').hidden && !event.target.closest('.mail-count')) setMailCountOptions(false);
+      });
       $('list-btn').addEventListener('click', loadMails);
       $('collect-one-btn').addEventListener('click', collectCurrent);
       $('delete-mail-btn').addEventListener('click', deleteCurrent);
@@ -1593,35 +2135,118 @@
         if (this.checked) classifyEnglishMails(); else loadMails();
       });
       Array.prototype.forEach.call(document.querySelectorAll('.folder-tab'), function (tab) { tab.addEventListener('click', function () { switchFolder(tab.getAttribute('data-folder')); }); });
-      $('compose-btn').addEventListener('click', openCompose);
+      $('compose-btn').addEventListener('click', function () { openCompose(this); });
       $('reply-btn').addEventListener('click', replyCurrent);
       $('reedit-btn').addEventListener('click', reeditCurrent);
       $('compose-draft').addEventListener('click', saveDraft);
       $('compose-to').addEventListener('input', loadContacts);
       $('compose-to').addEventListener('focus', loadContacts);
-      $('compose-to').addEventListener('blur', function () { window.setTimeout(function () { $('contact-suggestions').hidden = true; }, 150); });
+      $('compose-to').parentElement.addEventListener('focusout', function (event) {
+        if (!this.contains(event.relatedTarget)) closeContacts();
+      });
+      $('compose-to').parentElement.addEventListener('keydown', function (event) {
+        var box = $('contact-suggestions');
+        if (box.hidden || !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+        var buttons = Array.from(box.querySelectorAll('button'));
+        var current = buttons.indexOf(document.activeElement);
+        var next = event.key === 'ArrowDown' ? current + 1 : (current < 0 ? buttons.length - 1 : current - 1);
+        event.preventDefault();
+        (buttons[next] || $('compose-to')).focus();
+      });
+      Object.keys(composeAddressFields).forEach(function (field) {
+        composeAddressFields[field].addEventListener('click', function () {
+          var show = this.getAttribute('aria-expanded') !== 'true';
+          toggleComposeAddress(field, show);
+          if (!$('compose-' + field + '-row').hidden) $('compose-' + field).focus();
+        });
+      });
       $('compose-close').addEventListener('click', closeCompose);
       $('compose-overlay').addEventListener('click', function (event) {
         if (event.target === $('compose-overlay')) closeCompose();
       });
+      $('compose-file-btn').addEventListener('click', function () { $('compose-file-input').click(); });
       $('compose-file-input').addEventListener('change', function () {
-        Array.prototype.forEach.call(this.files, function (file) {
-          if (pendingFiles.length >= 10) { toast('最多 10 个附件'); return; }
-          pendingFiles.push(file);
-        });
+        var available = 10 - pendingFiles.length;
+        if (this.files.length > available) toast('最多 10 个附件');
+        pendingFiles.push.apply(pendingFiles, Array.from(this.files).slice(0, available));
         this.value = '';
         refreshAttachList();
       });
-      $('compose-cloud-attachments').addEventListener('change', refreshAttachList);
+      $('compose-cloud-attachments').addEventListener('change', updateComposeHint);
       $('compose-send').addEventListener('click', sendMail);
-      Array.prototype.forEach.call(document.querySelectorAll('.mail-editor-toolbar button[data-command]'), function (button) {
-        button.addEventListener('click', function () { $('compose-body').focus(); document.execCommand(button.getAttribute('data-command'), false, null); });
+      document.addEventListener('selectionchange', function () {
+        if ($('compose-overlay').hidden) return;
+        var selection = window.getSelection(), editor = $('compose-body');
+        if (selection.rangeCount && editor.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+          editorRange = selection.getRangeAt(0).cloneRange();
+          updateEditorToolbar();
+        }
       });
-      $('editor-block').addEventListener('change', function () { $('compose-body').focus(); document.execCommand('formatBlock', false, this.value); });
-      $('editor-color').addEventListener('change', function () { $('compose-body').focus(); document.execCommand('foreColor', false, this.value); });
+      document.querySelectorAll('.mail-editor-toolbar [data-command]').forEach(function (button) {
+        button.addEventListener('mousedown', function (event) { event.preventDefault(); });
+        button.addEventListener('click', function () { applyEditorCommand(this.dataset.command, null); });
+      });
+      document.querySelectorAll('[data-editor-panel]').forEach(function (button) {
+        button.addEventListener('click', function () {
+          var panel = $(this.dataset.editorPanel), opening = panel.hidden;
+          closeEditorPanels(opening ? this : null);
+          panel.hidden = !opening;
+          this.setAttribute('aria-expanded', String(opening));
+          if (opening) panel.querySelector('button').focus();
+        });
+      });
+      document.querySelectorAll('[data-editor-value]').forEach(function (button) {
+        button.addEventListener('click', function () { applyEditorCommand('formatBlock', this.dataset.editorValue); });
+      });
+      document.querySelectorAll('[data-editor-color]').forEach(function (button) {
+        button.addEventListener('click', function () { applyEditorCommand('foreColor', this.dataset.editorColor); });
+      });
+      document.querySelectorAll('.editor-popover button').forEach(function (button) {
+        button.addEventListener('mousedown', function (event) { event.preventDefault(); });
+      });
+      $('editor-color-apply').addEventListener('click', applyCustomEditorColor);
+      $('editor-color-value').addEventListener('input', function () { this.removeAttribute('aria-invalid'); });
+      $('editor-color-value').addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') { event.preventDefault(); applyCustomEditorColor(); }
+      });
+      $('compose-body').addEventListener('paste', function (event) {
+        var html = event.clipboardData?.getData('text/html');
+        if (!html) return; // Native text paste remains available.
+        event.preventDefault();
+        var safe = document.createElement('div');
+        safe.appendChild(editableMailFragment(html));
+        if (safe.innerHTML) document.execCommand('insertHTML', false, safe.innerHTML);
+        else document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
+      });
+      $('compose-body').addEventListener('dragover', function (event) { event.preventDefault(); });
+      $('compose-body').addEventListener('drop', function (event) { event.preventDefault(); });
+      $('compose-card').addEventListener('focusout', function (event) {
+        var toolbar = document.querySelector('.mail-editor-toolbar');
+        if (toolbar.contains(event.target) && !toolbar.contains(event.relatedTarget)) closeEditorPanels();
+      });
       document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && !$('compose-overlay').hidden) closeCompose();
+        if ($('compose-overlay').hidden) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          if (!$('contact-suggestions').hidden) {
+            $('compose-to').focus(); closeContacts();
+          } else {
+            var panelTrigger = document.querySelector('[data-editor-panel][aria-expanded="true"]');
+            if (panelTrigger) { closeEditorPanels(); panelTrigger.focus(); }
+            else closeCompose();
+          }
+        } else if (event.key === 'Tab') {
+          var card = $('compose-card');
+          var focusable = Array.from(card.querySelectorAll('button:not(:disabled), input:not(:disabled), [contenteditable], a[href]'))
+            .filter(function (element) { return element.getClientRects().length && !element.closest('[inert]'); });
+          var edge = event.shiftKey ? focusable[0] : focusable[focusable.length - 1];
+          if (document.activeElement === edge || !focusable.includes(document.activeElement)) {
+            event.preventDefault();
+            (focusable[event.shiftKey ? focusable.length - 1 : 0] || card).focus();
+          }
+        }
       });
+      resetCompose();
 
       $('team-filter-btn').addEventListener('click', function () { openTeamMenu('filter', this); });
       $('team-assign-btn').addEventListener('click', function () { openTeamMenu('assign', this, null, Array.from(selectedMailUids)); });

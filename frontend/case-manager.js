@@ -569,7 +569,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=450', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=453', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -2985,11 +2985,36 @@ async function loadCaseCollections() {
   state.trashCases = trash.items || [];
 }
 let archivedLoadTimer = null;
+let archivedSearchSequence = 0;
+function startArchivedComposition() {
+  clearTimeout(archivedLoadTimer);
+  archivedSearchSequence++;
+}
+function updateArchivedSearch(input) {
+  state.archivedQ = input.value;
+  debounceLoadArchivedCases();
+}
 function debounceLoadArchivedCases() {
   clearTimeout(archivedLoadTimer);
+  const sequence = ++archivedSearchSequence;
+  const query = state.archivedQ;
   archivedLoadTimer = setTimeout(async () => {
-    await loadCaseCollections();
-    renderTable();
+    try {
+      const params = query ? `&q=${encodeURIComponent(query)}` : '';
+      const result = await api(`/api/case-manager/cases?status=archived&limit=500${params}`);
+      if (sequence !== archivedSearchSequence || activeTab !== 'cases') return;
+      state.archivedCases = result.items || [];
+      const section = document.querySelector('.collapsed-list[data-collection="archived"]');
+      if (!section) return;
+      const template = document.createElement('template');
+      template.innerHTML = caseCollectionBlock('归档案件列表', state.archivedCases, 'archived');
+      const updated = template.content.firstElementChild;
+      section.querySelector('.collapsed-body').replaceWith(updated.querySelector('.collapsed-body'));
+      section.querySelector('.collapsed-title-btn span:last-child').textContent = `${state.archivedCases.length} 件`;
+      if (query) section.classList.add('open');
+    } catch (error) {
+      if (sequence === archivedSearchSequence) toast(error.message || '归档案件搜索失败');
+    }
   }, 260);
 }
 function toggleCaseSelection(id, checked) {
@@ -3113,10 +3138,10 @@ function caseCollectionBlock(title, items, mode) {
     const head = mode === 'archived'
       ? `<div class="collapsed-head">
           <button class="collapsed-title-btn" type="button" onclick="toggleCollapsedList(this)"><span>${esc(title)}</span><span>${items.length} 件</span></button>
-          <input class="input collapsed-search" placeholder="搜索归档案件" value="${esc(state.archivedQ)}" onclick="event.stopPropagation()" oninput="state.archivedQ=this.value; debounceLoadArchivedCases()">
+          <input class="input collapsed-search" placeholder="搜索归档案件" value="${esc(state.archivedQ)}" onclick="event.stopPropagation()" oncompositionstart="startArchivedComposition()" oncompositionend="updateArchivedSearch(this)" oninput="updateArchivedSearch(this)">
         </div>`
       : `<button class="collapsed-head" type="button" onclick="toggleCollapsedList(this)"><span>${esc(title)}</span><span>${items.length} 件</span></button>`;
-    return `<section class="collapsed-list${openCls}">
+    return `<section class="collapsed-list${openCls}" data-collection="${mode}">
       ${head}
       <div class="collapsed-body"><div class="mobile-record-list mobile-collection-list">${cards}</div></div>
     </section>`;
@@ -3137,10 +3162,10 @@ function caseCollectionBlock(title, items, mode) {
   const head = mode === 'archived'
     ? `<div class="collapsed-head">
         <button class="collapsed-title-btn" type="button" onclick="toggleCollapsedList(this)"><span>${esc(title)}</span><span>${items.length} 件</span></button>
-        <input class="input collapsed-search" placeholder="搜索归档案件" value="${esc(state.archivedQ)}" onclick="event.stopPropagation()" oninput="state.archivedQ=this.value; debounceLoadArchivedCases()">
+        <input class="input collapsed-search" placeholder="搜索归档案件" value="${esc(state.archivedQ)}" onclick="event.stopPropagation()" oncompositionstart="startArchivedComposition()" oncompositionend="updateArchivedSearch(this)" oninput="updateArchivedSearch(this)">
       </div>`
     : `<button class="collapsed-head" type="button" onclick="toggleCollapsedList(this)"><span>${esc(title)}</span><span>${items.length} 件</span></button>`;
-  return `<section class="collapsed-list${openCls}">
+  return `<section class="collapsed-list${openCls}" data-collection="${mode}">
     ${head}
     <div class="collapsed-body"><table class="data-table"><colgroup><col style="width:48%"><col style="width:24%"><col style="width:14%"><col style="width:14%"></colgroup>
       <thead><tr><th>案件名称</th><th>当前阶段</th><th>${mode === 'trash' ? '删除时间' : '归档时间'}</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -12586,7 +12611,7 @@ async function openJudicialMessage(messageId) {
     const documentRows = (item.documents || []).map(doc => {
       const isCourtDelivery = /zxfw\.court\.gov\.cn\/zxfw\/.*#\/pagesAjkj\/app\/wssd\/index/i.test(doc.source_url || '');
       const isGzacDelivery = ['gzac_delivery','gzac_delivery_item'].includes(doc.source_kind || '');
-      const isEmbeddedVerification = /^https:\/\/sd\.gdems\.com\/v3\/dzsd\/[A-Za-z0-9_-]+\/?$/i.test(doc.source_url || '');
+      const isGdemsDelivery = doc.source_kind === 'url' && /^https:\/\/sd\.gdems\.com\/v3\/dzsd\/[A-Za-z0-9_-]{4,80}\/?(?:[?#].*)?$/i.test(doc.source_url || '');
       const canDownload = ['discovered','failed','needs_login'].includes(doc.status) || ((isCourtDelivery || isGzacDelivery) && doc.status === 'archived' && ['url','gzac_delivery'].includes(doc.source_kind)) || (isCourtDelivery && doc.court_receipt_status === 'unconfirmed' && ['waiting_confirmation','downloaded','verified'].includes(doc.status));
       const isBatchDownload = (isCourtDelivery && doc.source_kind === 'url') || doc.source_kind === 'gzac_delivery';
       if (canDownload && isBatchDownload) {
@@ -12596,18 +12621,24 @@ async function openJudicialMessage(messageId) {
       }
       const canArchive = ['waiting_confirmation','downloaded','verified'].includes(doc.status);
       const legacyBrowserError = /BrowserType\.|Target page, context or browser has been closed|Browser logs:/i.test(doc.last_error || '');
+      const gdemsHint = isGdemsDelivery && canDownload && (!doc.last_error || doc.last_error.startsWith('链接是公开网页，需要在页面内选择并下载文书'))
+        ? '点击“验证并下载”后，Stella 会用预置收件手机号后四位核验。核验可能影响法院送达状态。' : '';
       const documentHint = legacyBrowserError
         ? '上次接管窗口未正常启动或已关闭，请点击“登录接管”重试。'
-        : (doc.last_error || doc.relative_path || (isGzacDelivery ? '已识别广州仲裁委短信中的案件年份、编号与查询码；点击后将经官网验证并自动获取全部材料。' : ''));
+        : (gdemsHint || doc.last_error || doc.relative_path || (isGzacDelivery ? '已识别广州仲裁委短信中的案件年份、编号与查询码；点击后将经官网验证并自动获取全部材料。' : ''));
       const takeoverLabel = /无需账号登录|短信验证码|手机号/.test(documentHint)
         ? '验证并下载'
         : (/页面内/.test(documentHint) ? '打开并下载' : '登录并下载');
+      const downloadLabel = isGdemsDelivery ? '验证并下载' : doc.status === 'failed' ? '重试' : '下载';
+      const takeoverAction = isGdemsDelivery
+        ? `openJudicialVerification(${item.id},${doc.id},this)`
+        : `browserJudicialDocument(${item.id},${doc.id})`;
       const receiptHint = isCourtDelivery ? ({confirmed:'已反馈签收回执',unconfirmed:'签收回执未确认',not_submitted:'尚未反馈签收回执'}[doc.court_receipt_status] || '尚未反馈签收回执') : '';
       const receiptAction = isCourtDelivery && doc.court_receipt_status === 'unconfirmed' ? '请重试或打开法院链接核实' : '';
       return `<tr><td>${esc(doc.original_filename || doc.source_url || '法院文书')}</td><td class="jm-document-status" data-jm-download-status="${item.id}:${doc.id}"><div class="jm-document-status-lines"><span>${esc(documentStatus[doc.status] || doc.status)}</span>${receiptHint ? `<span>${esc(receiptHint)}</span>` : ''}</div></td>
         <td>${esc([documentHint, receiptAction].filter(Boolean).join('；'))}</td><td style="white-space:nowrap">
-          ${canDownload&&!isBatchDownload?`<button class="btn" data-jm-download="${item.id}:${doc.id}" onclick="downloadJudicialDocument(${item.id},${doc.id})">${doc.status==='failed'?'重试':'下载'}</button>`:''}
-          ${doc.status==='needs_login'&&doc.source_kind==='url'&&!isCourtDelivery?`<button class="btn" onclick="${isEmbeddedVerification?'openJudicialVerification':'browserJudicialDocument'}(${item.id},${doc.id})">${isEmbeddedVerification?'在此验证并归档':takeoverLabel}</button>`:''}
+          ${canDownload&&!isBatchDownload?`<button class="btn" data-jm-download="${item.id}:${doc.id}" onclick="downloadJudicialDocument(${item.id},${doc.id})">${downloadLabel}</button>`:''}
+          ${doc.status==='needs_login'&&doc.source_kind==='url'&&!isCourtDelivery?`<button class="btn" onclick="${takeoverAction}">${isGdemsDelivery?'在此验证并归档':takeoverLabel}</button>`:''}
           ${doc.status==='needs_login'?`<button class="btn" onclick="importJudicialDocument(${item.id},${doc.id})">手动导入</button>`:''}
           ${canArchive?`<button class="btn primary" onclick="archiveJudicialDocument(${item.id},${doc.id})">确认案件并归档</button>`:''}
           ${doc.status==='archived'?`<button class="btn" onclick="openJudicialDocument(${item.id},${doc.id})">打开文件</button>`:''}
@@ -12745,7 +12776,7 @@ function resumeJudicialDownloadProgress() {
 document.addEventListener('visibilitychange', resumeJudicialDownloadProgress);
 window.addEventListener('apex:page-visibility', resumeJudicialDownloadProgress);
 
-async function downloadJudicialDocument(messageId, documentId) {
+async function downloadJudicialDocument(messageId, documentId, caseId = 0) {
   const key = `${messageId}:${documentId}`;
   if (judicialDownloads.get(key)?.pending) return;
   while (judicialDownloads.size >= 64) {
@@ -12759,7 +12790,8 @@ async function downloadJudicialDocument(messageId, documentId) {
   renderJudicialDownloadProgress();
   $('jmDownloadProgress')?.scrollIntoView({block:'nearest'});
   // Start the request before polling, so a retry cannot display a prior result.
-  const request = api(`${JM_API}/${messageId}/documents/${documentId}/download`, {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  const body = caseId ? {case_id:Number(caseId)} : {};
+  const request = api(`${JM_API}/${messageId}/documents/${documentId}/download`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   entry.timer = setTimeout(()=>{ entry.timer = null; pollJudicialDownloadProgress(entry); }, 200);
   try {
     const result = await request;
@@ -12794,24 +12826,27 @@ async function browserJudicialDocument(messageId, documentId) {
   await openJudicialMessage(messageId);
 }
 
-async function openJudicialVerification(messageId, documentId) {
+async function openJudicialVerification(messageId, documentId, button) {
   const caseId = Number($('jmCaseId')?.value || state.judicialMessages.selected?.matched_case_id || state.judicialMessages.selected?.suggested_case_id || 0);
-  $('drawerTitle').textContent = '司法短信 · 收件验证';
-  $('drawerBody').innerHTML = '<div class="empty">正在获取图形验证码…</div>';
-  $('drawerFoot').innerHTML = `<button class="btn" onclick="openJudicialMessage(${messageId})">返回短信</button>`;
+  if (button) button.disabled = true;
   try {
-    const [data, settings] = await Promise.all([
-      api(`${JM_API}/${messageId}/documents/${documentId}/verification/start`, {method:'POST'}),
-      api(`${JM_API}/settings`),
-    ]);
+    const data = await api(`${JM_API}/${messageId}/documents/${documentId}/verification/start`, {method:'POST'});
+    if (button && (!button.isConnected || !$('drawer')?.classList.contains('show'))) return;
+    if (data.mode === 'phone_suffix') {
+      if (!$('jmDownloadProgress')) await openJudicialMessage(messageId);
+      return await downloadJudicialDocument(messageId, documentId, caseId);
+    }
+    const settings = await api(`${JM_API}/settings`);
+    if (button && (!button.isConnected || !$('drawer')?.classList.contains('show'))) return;
     const phones = settings.recipient_phones || [];
     const phoneOptions = phones.map(phone=>`<option value="${esc(phone)}">${esc(phone)}</option>`).join('');
+    $('drawerTitle').textContent = '司法短信 · 收件验证';
     $('drawerBody').innerHTML = `<section class="detail-section jm-detail-section"><h3>电子送达收件验证</h3><div class="jm-section-content">
       <p class="jm-help">该平台无需账号登录，但法院要求核验收件手机号。手机号、图形码和短信码仅用于本次送达，不会保存。</p>
       <div class="jm-confirm-grid">
         <div class="full"><label>收件手机号</label><div class="jm-phone-row"><select id="jmDeliveryPhonePreset" onchange="$('jmDeliveryPhone').value=this.value"><option value="">选择预置手机号</option>${phoneOptions}</select><input class="input" id="jmDeliveryPhone" inputmode="numeric" autocomplete="tel" maxlength="11" value="${esc(phones[0]||'')}" placeholder="也可输入其他手机号"><button class="btn" onclick="saveJudicialRecipientPhone()">设为预置</button></div><p class="jm-help">预置手机号同步用于所有需要收件验证的司法短信，可在“司法短信设置”统一增删。</p></div>
         <div><label>图形验证码</label><input class="input" id="jmDeliveryCaptcha" autocomplete="off" maxlength="8" placeholder="输入图片字符"></div>
-        <div><label>验证码图片</label><div style="display:flex;align-items:center;gap:10px;min-height:42px"><img src="${data.captcha}" alt="图形验证码" style="max-width:150px;max-height:46px;border:1px solid var(--border);border-radius:6px"><button class="btn" onclick="openJudicialVerification(${messageId},${documentId})">换一张</button></div></div>
+        <div><label>验证码图片</label><div style="display:flex;align-items:center;gap:10px;min-height:42px"><img src="${data.captcha}" alt="图形验证码" style="max-width:150px;max-height:46px;border:1px solid var(--border);border-radius:6px"><button class="btn" onclick="openJudicialVerification(${messageId},${documentId},this)">换一张</button></div></div>
         <div class="full"><button class="btn" id="jmSendDeliveryCode" onclick="sendJudicialVerificationCode(${messageId},${documentId})">发送短信验证码</button></div>
         <div class="full"><label>短信验证码</label><input class="input" id="jmDeliverySmsCode" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="请输入收到的短信验证码"></div>
       </div>
@@ -12819,7 +12854,9 @@ async function openJudicialVerification(messageId, documentId) {
     </div></section>`;
     $('drawerFoot').innerHTML = `<button class="btn" onclick="openJudicialMessage(${messageId})">取消并返回</button><button class="btn primary" onclick="completeJudicialVerification(${messageId},${documentId},${caseId})">验证、下载并${caseId?'归档':'暂存'}</button>`;
   } catch (e) {
-    $('drawerBody').innerHTML = `<div class="empty">${esc(e.message || '图形验证码获取失败')}</div>`;
+    toast(e.message || '送达页验证方式识别失败');
+  } finally {
+    if (button) button.disabled = false;
   }
 }
 

@@ -4,7 +4,7 @@
   const layoutIcons = {
     network: '<rect x="3" y="10" width="7" height="8" rx="1"/><rect x="21" y="3" width="7" height="7" rx="1"/><rect x="21" y="19" width="7" height="7" rx="1"/><path d="m10 13 11-6M10 15l11 7"/>',
     tree: '<rect x="12" y="3" width="8" height="6" rx="1"/><rect x="3" y="20" width="8" height="6" rx="1"/><rect x="21" y="20" width="8" height="6" rx="1"/><path d="M16 9v5m-9 6v-6h18v6"/>',
-    flow: '<rect x="2" y="10" width="7" height="8" rx="2"/><path d="m16 10 4 4-4 4-4-4zM9 14h3m8 0h3"/><rect x="23" y="10" width="7" height="8" rx="2"/>',
+    flow: '<rect x="2" y="10" width="7" height="8" rx="2"/><path d="M14 10h4l2 4-2 4h-4l-2-4zM9 14h3m8 0h3"/><rect x="23" y="10" width="7" height="8" rx="2"/>',
     timeline: '<path d="M3 15h26M7 15V6h7m3 9v8h6m3-8V6h3"/><circle cx="7" cy="15" r="2"/><circle cx="17" cy="15" r="2"/><circle cx="26" cy="15" r="2"/>',
     periods: '<path d="M4 5h25M7 5v3m6-3v3m6-3v3m6-3v3M4 13h13m-7 6h18m-11 6h8"/>',
     comparison: '<rect x="3" y="5" width="26" height="19" rx="2"/><path d="M16 5v19M3 12h26m-22 5h5m8 0h5"/>',
@@ -21,11 +21,21 @@
     uncertain:'待核实', manual:'人工编辑',
   };
   const flowKinds = {step:'步骤', terminal:'起点或终点', decision:'判断'};
+  const periodKinds = {'':'期间', event:'日期节点'};
+  const edgeDirections = {'':'沿用版式', forward:'从起点到终点', both:'双向', none:'无箭头'};
+  const reviewStates = {pending:'待核对', stale:'需重新核对', confirmed:'本版已对照'};
+  const reviewPartyColumn = /^(?:原告|被告|上诉人|被上诉人|申请人|被申请人|被?申请执行人|被执行人|被?反诉人|第三人|案外人|[甲乙丙丁]方)/;
+  const headingTypes = {label:'图名或问题', fact:'事实陈述', summary:'图稿归纳'};
+  const reviewSourceVersions = {current:'与记录的版本一致', changed:'原件已变化', missing:'原件缺失或不可读取',
+    unknown:'旧稿没有原件版本记录', unchecked:'尚未检查原件版本'};
   const limits = {node:36, edge:64, column:8, row:80};
   const fileLimit = 20;
   const titleLimit = 140;
   const instructionsLimit = 1600;
   const positionLimit = 50000;
+  // Keep 14-unit diagram text at a rendered size of at least 12 CSS pixels.
+  const readingScale = 12 / 14;
+  const zoomLabel = overview => overview ? '阅读尺寸' : '全图总览';
   const draftKey = caseId => `stella:case-visualization:drafts:${caseId}`;
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
     '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
@@ -37,6 +47,64 @@
   const fileName = path => String(path || '').split('/').pop();
   const diagramTarget = {kind:'document'};
   const copy = document => structuredClone(document);
+  const sourceVersionWarnings = {
+    changed:'原件已变化', missing:'原件缺失', unknown:'未记录可比对的文件版本',
+  };
+  const materialKey = source => source.material_key || source.id;
+
+  function citationExportIndex(result, names, document) {
+    const sources = [];
+    const byId = new Map(result.sources.map(source => [source.id,source]));
+    const rowNumbers = new Map((document.rows || []).map((row,index) => [row.id,index + 1]));
+    const columnNames = new Map((document.columns || []).map(column => [column.id,column.label]));
+    const numbers = new Map();
+    const indexedRows = new Set();
+    const pendingCells = new Map();
+    let pending = false;
+    const items = [];
+    for (const item of result.items) {
+      const refs = [];
+      let unchecked = item.state !== 'confirmed';
+      for (const id of item.source_ids) {
+        const source = byId.get(id);
+        const name = source && names.get(materialKey(source));
+        if (!name) {
+          unchecked = true;
+          continue;
+        }
+        const warning = sourceVersionWarnings[source.version_state] || '';
+        const match = /^(第\s*[1-9]\d{0,5}\s*(?:页|段|表第\s*[1-9]\d{0,5}\s*行)|表格第\s*[1-9]\d{0,5}\s*行|(?:脚注|尾注)\s+[1-9]\d{0,5})(?=$|\s*[（(])/
+          .exec((source.locator || '').trim());
+        const locator = source.version_state === 'current' && match ? match[1] : '';
+        const locatorWarning = warning || (locator ? '' : '定位待核');
+        const locationKey = JSON.stringify([materialKey(source),locator,locatorWarning]);
+        if (!numbers.has(locationKey)) {
+          numbers.set(locationKey,sources.length + 1);
+          sources.push({number:sources.length + 1,label:name,locator,warning:locatorWarning});
+        }
+        refs.push(numbers.get(locationKey));
+        unchecked ||= Boolean(locatorWarning);
+      }
+      pending ||= unchecked;
+      const {kind,id,column_id} = item.target;
+      const rowNumber = (kind === 'row' || kind === 'cell') && rowNumbers.get(id);
+      const column = columnNames.get(column_id);
+      const summary = kind === 'title' && item.heading_type === 'summary';
+      if (rowNumber && refs.length) indexedRows.add(id);
+      if (!refs.length && unchecked && rowNumber && column) {
+        if (!pendingCells.has(rowNumber)) pendingCells.set(rowNumber,[]);
+        pendingCells.get(rowNumber).push(column);
+      } else if (refs.length || unchecked || summary) {
+        const label = rowNumber ? [`第 ${rowNumber} 行`,column].filter(Boolean).join(' · ') :
+          summary ? '标题与副标题（本图归纳）' : item.label;
+        items.push({label,numbers:[...new Set(refs)],pending:unchecked});
+      }
+    }
+    for (const [rowNumber,columns] of pendingCells) {
+      items.push({label:`第 ${rowNumber} 行 · ${columns.join('、')}`,numbers:[],pending:true});
+    }
+    return {items,sources,pending,indexedRows:[...indexedRows]};
+  }
 
   async function request(url, method = 'GET', body, signal) {
     const response = await fetch(url, {
@@ -61,7 +129,7 @@
       bindingId:null, scopeNeedsReview:false, visionCapable:null, choosingFiles:false,
       active:'', setup:true, category:'', query:'', fullLibrary:false,
       marked:new Set(), paths:new Set(), recommendations:[], sourceWarnings:[], sources:[],
-      catalogWarnings:[], batchWarnings:[], ocr:false, instruction:'', zoom:0, dirty:new Set(), undo:new Map(),
+      catalogWarnings:[], batchWarnings:[], ocr:false, instruction:'', overview:false, dirty:new Set(), undo:new Map(),
       targets:new Map(), presentations:new Map(), revisionInstructions:new Map(), conflicts:new Set(), draftBindings:new Map(),
       unbacked:false, busy:'', notice:'', error:false,
     };
@@ -134,12 +202,84 @@
       return total;
     }
 
+    let fullscreenFrame = null;
+    let fullscreenFrameStyle = '';
+    let fullscreenHost = null;
+    let fullscreenHostStyle = '';
+    let fullscreenAttempt = 0;
+    function syncFullscreenButton() {
+      const control = get('fullscreen');
+      if (!control) return;
+      const enabled = root.classList.contains('cv-fullscreen');
+      control.textContent = enabled ? '退出全屏' : '全屏编辑';
+      control.setAttribute('aria-pressed', String(enabled));
+    }
+    function exitFullscreen(restoreFocus = true) {
+      fullscreenAttempt++;
+      if (!root.classList.contains('cv-fullscreen') && !fullscreenFrame) return;
+      root.classList.remove('cv-fullscreen');
+      if (fullscreenFrame) {
+        fullscreenFrame.style.cssText = fullscreenFrameStyle;
+        fullscreenFrame = null;
+      }
+      if (fullscreenHost) {
+        fullscreenHost.style.cssText = fullscreenHostStyle;
+        fullscreenHost = null;
+      }
+      if (document.fullscreenElement === root) void document.exitFullscreen().catch(() => {});
+      syncFullscreenButton();
+      if (restoreFocus) get('fullscreen')?.focus({preventScroll:true});
+    }
+    async function toggleFullscreen() {
+      if (root.classList.contains('cv-fullscreen')) return exitFullscreen();
+      const attempt = ++fullscreenAttempt;
+      root.classList.add('cv-fullscreen');
+      syncFullscreenButton();
+      try {
+        if (!root.requestFullscreen) throw new Error('fullscreen unavailable');
+        await root.requestFullscreen();
+        if (attempt !== fullscreenAttempt) {
+          if (document.fullscreenElement === root) await document.exitFullscreen().catch(() => {});
+          return;
+        }
+      } catch (_) {
+        if (attempt !== fullscreenAttempt) return;
+        // WKWebView may not implement fullscreen; expand the same-origin
+        // workbench frame within the application window instead.
+        try {
+          const frameElement = window.frameElement;
+          if (frameElement) {
+            fullscreenFrame = frameElement;
+            fullscreenFrameStyle = frameElement.style.cssText;
+            Object.assign(frameElement.style, {position:'fixed', inset:'0', width:'100vw', height:'100vh', zIndex:'2147483647'});
+            const host = frameElement.closest('.tab-content-area');
+            if (host) {
+              fullscreenHost = host;
+              fullscreenHostStyle = host.style.cssText;
+              for (const [name, value] of Object.entries({top:'0',left:'0',right:'0',bottom:'0','z-index':'2147483646'})) {
+                host.style.setProperty(name,value,'important');
+              }
+            }
+          }
+        } catch (_) { /* Standalone fallback fills this document. */ }
+      }
+      get('fullscreen')?.focus({preventScroll:true});
+    }
+    function fullscreenChanged() {
+      if (root.classList.contains('cv-fullscreen') && !fullscreenFrame && document.fullscreenElement !== root) {
+        fullscreenAttempt++;
+        root.classList.remove('cv-fullscreen');
+        syncFullscreenButton();
+      }
+    }
+
     function setCase({caseId,caseTitle}) {
       const id = Number(caseId) || 0;
       if (current?.caseId === id) {
         current.caseTitle = caseTitle || current.caseTitle;
         return false;
       }
+      if (current) exitFullscreen(false);
       if (!cases.has(id)) cases.set(id, project(id, caseTitle));
       current = cases.get(id);
       if (cases.size > 6) {
@@ -151,6 +291,7 @@
       current.caseTitle = caseTitle || current.caseTitle;
       drag = null;
       get('dialog')?.close();
+      get('review')?.close();
       render();
       if (id && !current.busy) void refresh();
       return true;
@@ -236,8 +377,10 @@
         state.catalogWarnings = result.warnings || [];
         state.loaded = true;
         if (!active(state) || restored) {
+          const previous = state.active;
           state.active = [...dirty.keys()][0] || state.diagrams[0]?.id || '';
           state.setup = !state.active;
+          if (state.active !== previous) state.overview = false;
         } else {
           const diagram = active(state);
           const selection = target(state);
@@ -295,7 +438,7 @@
         state.diagrams.unshift(...diagrams);
         state.active = diagrams[0].id;
         state.setup = false;
-        state.zoom = 0;
+        state.overview = false;
         state.marked.clear();
         state.instruction = '';
         updateNotice(state, `已生成 ${diagrams.length} 份可编辑图稿`);
@@ -372,12 +515,15 @@
           state.revisionInstructions.delete(diagram.id);
           state.active = state.diagrams[0]?.id || '';
           state.setup = !state.active;
+          state.overview = false;
           updateNotice(state, '图稿已删除');
         },diagram.id);
       });
     }
 
     function render() {
+      get('review')?.close();
+      get('citation-export')?.close();
       cancelAnimationFrame(frame);
       view = null;
       const state = current;
@@ -531,12 +677,14 @@
             <div class="cv-stage-title"><strong data-v-part="stage-title">${esc(document.title)}</strong><span class="cv-meta" data-v-part="save-state"></span></div>
             <div class="cv-actions cv-stage-actions">
               ${button('presentation','逐条查看关系','data-v-part="presentation" hidden')}
-              ${button('zoom', '适合窗口', 'data-v-part="zoom" title="切换适合窗口和原尺寸"')}
+              ${button('zoom', zoomLabel(state.overview), 'data-v-part="zoom"')}
+              ${button('fullscreen', root.classList.contains('cv-fullscreen') ? '退出全屏' : '全屏编辑', 'data-v-part="fullscreen" aria-pressed="' + root.classList.contains('cv-fullscreen') + '"')}
+              ${button('review','图稿复核','data-v-lock')}
               ${button('svg', 'SVG', 'data-v-lock aria-label="导出 SVG"')}
               ${button('png', 'PNG', 'data-v-lock aria-label="导出 PNG"')}
             </div>
           </div>
-          <div class="cv-canvas" data-v-part="canvas"></div>
+          <div class="cv-canvas" data-v-part="canvas" role="group" aria-label="图稿画布" tabindex="0"></div>
           <p class="cv-stage-help cv-meta" data-v-part="stage-help"></p>
         </section>
         <section class="cv-inspector" data-v-part="inspector" aria-label="编辑图稿"></section>
@@ -564,13 +712,14 @@
         selected:canvasTarget(target(current)),presentation:presentation(current),
       });
       next.svg.classList.toggle('cv-movable',next.movable);
-      canvas.classList.toggle('cv-actual', Boolean(current.zoom));
+      canvas.style.setProperty('--cv-reading-width', `${Math.ceil(next.svg.viewBox.baseVal.width * readingScale)}px`);
+      canvas.classList.toggle('cv-reading', !current.overview);
       canvas.replaceChildren(next.svg);
       const toggle = get('presentation');
       toggle.hidden = !next.supportsRelations;
       toggle.textContent = next.presentation === 'relations' ? '切换为连线图' : '逐条查看关系';
       get('stage-help').textContent = next.presentation === 'relations' ?
-        '单击主体或关系可编辑，切换为连线图后可拖动节点。' :
+        '单击名称或关系可编辑。切换为连线图可查看原摆放并拖动节点。' :
         next.movable ? '单击元素编辑，拖动节点可调整位置。' : '单击元素即可编辑。';
       view = next;
     }
@@ -635,19 +784,37 @@
           field('副标题','subtitle',document.subtitle,{lines:2,max:320});
       } else if (choice.kind === 'row') {
         selectionFields = (document.columns || []).map((column,index) =>
-          field(column.label || `第 ${index + 1} 列`,'cell-' + index,item.cells[index],{lines:2,max:420})).join('');
+          field(column.label || `第 ${index + 1} 列`,'cell-' + index,item.cells[index],{lines:2,max:420}) +
+          (window.StellaCaseVisualizationRenderer.sourceCellText(document,item,index) !== null ?
+            `<p class="cv-meta">图稿展示本行已关联的材料与位置，请在下方核对原文。旧图中的 p 编号是内部摘录编号。</p>` : '')).join('');
       } else {
         const labelLimit = {node:130, edge:120, column:50};
         selectionFields = field(choice.kind === 'edge' ? '连线文字' : choice.kind === 'column' ? '表头文字' : '节点文字',
           'label',item.label,{lines:choice.kind === 'node' ? 2 : 0,max:labelLimit[choice.kind]});
         if (choice.kind === 'edge') {
           selectionFields += dropdown('起点','from',item.from,nodes) + dropdown('终点','to',item.to,nodes);
+          selectionFields += dropdown('箭头方向','direction',item.direction || '',edgeDirections);
         }
         if (choice.kind === 'node') {
+          const renderer = window.StellaCaseVisualizationRenderer;
+          const isPeriod = document.layout === 'periods';
+          const point = isPeriod && item.type === 'event' && !item.end_date;
+          const nodeType = isGraph ? renderer.nodeType(item,document.layout) : '';
+          if (isGraph) {
+            const types = renderer.nodeTypes;
+            const automatic = renderer.nodeType({...item,type:''},document.layout);
+            selectionFields += dropdown('元素类型','type',item.type || '',{
+              '':automatic && automatic !== 'generic' ? `自动 · ${types[automatic]}` : '自动',
+              ...types,
+            });
+          }
+          if (isPeriod) selectionFields += dropdown('时间类型','type',point ? 'event' : '',periodKinds);
           selectionFields += field('补充说明','detail',item.detail,{lines:2,max:360});
-          if (document.layout === 'flow') selectionFields += dropdown('节点形状','kind',item.kind || 'step',flowKinds);
-          if (isDates) selectionFields += field(document.layout === 'periods' ? '起始日期' : '日期','date',item.date,{max:65,hint:'如 2024-03-15'});
-          if (isDates) selectionFields += field('结束日期（可选）','end_date',item.end_date,{max:65,hint:'如 2024-06-30'});
+          if (document.layout === 'flow') selectionFields += dropdown('流程角色','kind',item.kind || 'step',flowKinds);
+          if (isDates || nodeType === 'event' || item.date || item.end_date) {
+            selectionFields += field(isPeriod && !point ? '起始日期' : '日期','date',item.date,{max:65,hint:'如 2024-03-15'});
+            if (!point) selectionFields += field('结束日期（可选）','end_date',item.end_date,{max:65,hint:'如 2024-06-30'});
+          }
         }
       }
       if (!documentSelected && choice.kind !== 'column') {
@@ -665,7 +832,9 @@
       const addActions = isTable ? [['row','添加行'],['column','添加列']] :
         isGraph ? [['node','添加节点'],['edge','添加连线']] : [['node',document.layout === 'periods' ? '添加期间' : '添加事件']];
       const currentTarget = labelFor(document,choice);
-      const canUndo = state.undo.get(diagram.id)?.revision === diagram.revision && !state.conflicts.has(diagram.id);
+      const previous = state.undo.get(diagram.id);
+      const canUndo = previous?.revision === diagram.revision && !state.conflicts.has(diagram.id);
+      const canArrange = document.layout === 'network' && document.nodes.some(node => 'x' in node || 'y' in node);
       host.innerHTML = `
         <div class="cv-inspector-heading"><h3>编辑${documentSelected ? '图稿' : kinds[choice.kind]}</h3>${picker}</div>
         ${selectionFields}
@@ -676,6 +845,8 @@
             return button('add',label,`data-v-lock data-v-value="${key}" ${disabled ? 'data-v-disabled' : ''}`);
           }).join('')}
           ${orderedActions}
+          ${canArrange ? button('arrange','重新排布','data-v-lock title="按现有关系重新排布全部节点"') : ''}
+          ${canUndo && previous.layout ? button('undo','撤回重新排布','data-v-lock','small cv-text-action') : ''}
           ${!documentSelected && isGraph && choice.kind === 'node' && ('x' in item || 'y' in item) ?
             button('reset-position','恢复自动位置','data-v-lock') : ''}
           ${!documentSelected && editableByCount ? button('remove-element',`删除${kinds[choice.kind]}`,'data-v-lock','small cv-text-action') : ''}
@@ -688,7 +859,7 @@
           <p class="cv-meta">AI 使用当前图稿及其已有出处。</p>
           <div class="cv-actions">
             ${button('revise','交给 AI 调整','data-v-lock')}
-            ${canUndo ? button('undo','撤回上次 AI 调整','data-v-lock','small cv-text-action') : ''}
+            ${canUndo && !previous.layout ? button('undo','撤回上次 AI 调整','data-v-lock','small cv-text-action') : ''}
           </div>
         </section>
         ${renderReferences(document,item,documentSelected)}
@@ -707,7 +878,9 @@
     function renderReferences(document, item, documentSelected) {
       const sources = document.sources || [];
       const refs = item.source_ids || [];
-      const list = documentSelected ? sources : sources.filter(source => refs.includes(source.id));
+      const cellRefs = Object.values(item.cell_source_ids || {}).flat();
+      const linked = new Set([...refs, ...cellRefs]);
+      const list = documentSelected ? sources : sources.filter(source => linked.has(source.id));
       const previewAllowed = current.hasFolder && !current.conflicts.has(current.active);
       if (!sources.length) return '<p class="cv-meta cv-no-references">图稿暂无材料出处。</p>';
       const source = entry => `<li>
@@ -719,7 +892,7 @@
       return `<details class="cv-references" ${!documentSelected && list.length ? 'open' : ''}>
         <summary>${documentSelected ? '案卷出处' : '所选元素出处'} · ${list.length} 条</summary>
         ${list.length ? `<ul>${list.map(source).join('')}</ul>` : '<p class="cv-meta">所选元素暂无出处。</p>'}
-        ${!documentSelected && target(current).kind !== 'column' ? `<details class="cv-assign-sources"><summary>关联或移除出处</summary>
+        ${!documentSelected && target(current).kind !== 'column' ? `<details class="cv-assign-sources"><summary>${target(current).kind === 'row' ? '调整行级出处' : '关联或移除出处'}</summary>
           <div>${sources.map(entry => `<label class="cv-check cv-file"><input type="checkbox" value="${esc(entry.id)}"
             data-v-lock data-v-input="reference" ${refs.includes(entry.id) ? 'checked' : ''}>
             <span>${esc(fileName(entry.path))}${entry.locator ? `<small>${esc(entry.locator)}</small>` : ''}</span></label>`).join('')}</div>
@@ -746,13 +919,14 @@
       if (!diagram || state.setup) return;
       const conflicted = !state.hasFolder || state.conflicts.has(diagram.id);
       disable('revise',conflicted || !revInstruction(state).trim());
+      disable('review',conflicted || !state.bindingId);
       const hasChanges = state.dirty.has(diagram.id);
       disable('save',conflicted || !hasChanges);
       disable('remove-draft',conflicted);
       get('save-state').textContent = hasChanges ?
         state.unbacked ? '有未保存的修改，请在关闭前保存' : '有未保存的修改' : '已保存';
       get('stage-title').textContent = diagram.document.title;
-      get('zoom').textContent = state.zoom ? '原尺寸' : '适合窗口';
+      get('zoom').textContent = zoomLabel(state.overview);
     }
 
     function edited(redrawList = false) {
@@ -772,6 +946,12 @@
       const choice = target(current);
       const item = currentElement(current);
       if (!item) return;
+      const layout = active(current).document.layout;
+      if (key === 'type' && layout === 'periods' && value === 'event' && item.end_date) {
+        updateNotice(current,'请先清空结束日期，再改为日期节点。',true);
+        return;
+      }
+      if (['type','direction'].includes(key) && (item[key] || '') === value) return;
       if (choice.kind === 'edge' && (key === 'from' && value === item.to || key === 'to' && value === item.from)) {
         updateNotice(current,'连线的起点和终点应为不同节点。',true);
         return;
@@ -786,9 +966,11 @@
           return;
         }
       }
+      const sameArrow = key === 'direction' && ['network','flow'].includes(layout) &&
+        (item.direction || 'forward') === (value || 'forward');
       if (key.startsWith('cell-')) item.cells[Number(key.slice(5))] = value;
       else item[key] = value;
-      if (['row','node','edge'].includes(choice.kind) && !['emphasis','status','kind'].includes(key)) {
+      if (!sameArrow && ['row','node','edge'].includes(choice.kind) && !['emphasis','status','kind','type'].includes(key)) {
         item.status = 'manual';
         const status = get('inspector').querySelector('[aria-label="事实标注"]');
         if (status) status.firstChild.textContent = statuses.manual;
@@ -810,7 +992,10 @@
       if (list.length >= limits[kind]) return;
       const id = kind + '_' + crypto.getRandomValues(new Uint32Array(2)).join('');
       const nodeIds = document.nodes?.map(node => node.id) || [];
-      if (kind === 'node') list.push({id,label:'新节点',status:'manual'});
+      if (kind === 'node') {
+        const label = document.layout === 'timeline' ? '新事件' : document.layout === 'periods' ? '新期间' : '新节点';
+        list.push({id,label,status:'manual'});
+      }
       if (kind === 'edge') list.push({id,from:nodeIds[0],to:nodeIds[1],label:'',status:'manual'});
       if (kind === 'row') list.push({id,cells:document.columns.map(() => ''),status:'manual'});
       if (kind === 'column') {
@@ -854,6 +1039,374 @@
       else remove();
     }
 
+    async function openReview(opener) {
+      const state = current;
+      let diagram = active(state);
+      if (!diagram || !state.bindingId || !state.hasFolder || state.conflicts.has(diagram.id) || get('review')) return;
+      if (state.dirty.has(diagram.id)) return updateNotice(state,'请先保存修改，再复核此版图稿。',true);
+      const diagramId = diagram.id;
+      const binding = state.bindingId;
+      const endpoint = base(state) + '/' + encodeURIComponent(diagramId) + '/review';
+      const readController = new AbortController();
+      const readReview = () => request(endpoint,'POST',{revision:diagram.revision,binding_id:binding},readController.signal);
+      const dialog = document.createElement('dialog');
+      dialog.className = 'cv-dialog cv-preview cv-review';
+      dialog.dataset.vPart = 'review';
+      dialog.setAttribute('aria-label','图稿复核');
+      dialog.innerHTML = `<header><div><h3>图稿复核</h3><p class="cv-meta">${esc(diagram.document.title)}</p></div>
+        <button type="button" class="button small" data-v-review-close autofocus>关闭复核</button></header>
+        <p class="cv-meta" data-v-review-notice role="status" aria-live="polite" tabindex="-1">正在检查图稿与原件版本…</p>
+        <div class="cv-review-body" data-v-review-body hidden>
+          <nav class="cv-review-nav" aria-label="复核项目">
+            <div class="cv-actions" role="group" aria-label="筛选复核状态">
+              <button type="button" class="button small cv-option" data-v-review-filter="all">全部</button>
+              <button type="button" class="button small cv-option" data-v-review-filter="pending">待核对</button>
+              <button type="button" class="button small cv-option" data-v-review-filter="confirmed">已对照</button>
+            </div>
+            <div data-v-review-list class="cv-review-list"></div>
+          </nav>
+          <section class="cv-review-detail" data-v-review-detail aria-label="当前复核项目"></section>
+        </div>
+        <footer class="cv-actions"><button type="button" class="button small" data-v-review-export disabled>带出处导出</button></footer>`;
+      root.append(dialog);
+      const getReview = name => dialog.querySelector(`[data-v-review-${name}]`);
+      const list = getReview('list');
+      const detail = getReview('detail');
+      const status = getReview('notice');
+      let items = [], sources = [], index = -1, filter = 'all';
+      let expandedRow = null;
+      let heading = '', refs = new Set();
+      let saving = false, checkingSource = false, changed = false, blocked = false, exportRequested = false, editRequested;
+      const visibleReview = () => visible(state) && dialog.open && dialog.isConnected && active(state)?.id === diagramId && state.bindingId === binding;
+      const notify = (message, error = false) => {
+        status.textContent = message;
+        status.classList.toggle('cv-error',error);
+      };
+      const pendingEdits = () => items[index]?.editable_sources &&
+        (heading !== (items[index].heading_type || '') ||
+          refs.size !== items[index].source_ids.length || !items[index].source_ids.every(id => refs.has(id)));
+      function canLeave() {
+        if (saving) return false;
+        if (blocked || !pendingEdits()) return true;
+        notify('请先保存或还原当前复核设置。',true);
+        return false;
+      }
+      const matches = item => filter === 'all' || (item.state === 'confirmed') === (filter === 'confirmed');
+      const reviewRowId = item => ['row','cell'].includes(item?.target.kind) ? item.target.id : null;
+      function select(indexToSelect) {
+        if (index !== indexToSelect) detail.scrollTop = 0;
+        index = indexToSelect;
+        expandedRow = reviewRowId(items[index]);
+        heading = items[index]?.heading_type || '';
+        refs = new Set(items[index]?.source_ids || []);
+      }
+      function selectVisibleItem() {
+        const currentItem = items[index];
+        if (currentItem && matches(currentItem)) {
+          select(index);
+          return;
+        }
+        const rowId = reviewRowId(currentItem);
+        const related = rowId ? items.findIndex(item => reviewRowId(item) === rowId && matches(item)) : -1;
+        select(related >= 0 ? related : items.findIndex(matches));
+      }
+      function reviewTopicIndex(document, row) {
+        const renderer = window.StellaCaseVisualizationRenderer;
+        const isTopic = (column, position) => (column.label.trim() === '依据' || !renderer.isSourceColumn(column.label)) &&
+          renderer.sourceCellText(document,row,position) === null;
+        if (document.cell_descriptor_id === null) return -1;
+        const descriptor = document.columns.findIndex(column => column.id === document.cell_descriptor_id);
+        return descriptor >= 0 && isTopic(document.columns[descriptor],descriptor) ? descriptor :
+          document.columns.findIndex(isTopic);
+      }
+      const sourceIssue = source => [reviewSourceVersions[source.version_state],
+        source.ocr || source.vision ? '识读引句，请核对原件' : ''].filter(Boolean).join(' · ');
+      function reviewReading(item) {
+        const {kind,id,column_id} = item.target;
+        const document = diagram.document;
+        const rowIndex = kind === 'row' || kind === 'cell' ? document.rows.findIndex(row => row.id === id) : -1;
+        const fact = item.fact_status ? `${kind === 'cell' ? '本行事实标注' : '事实标注'} · ${statuses[item.fact_status]}` : '';
+        let label = item.label;
+        let content = `<p>${esc(item.text)}</p>`;
+        if (rowIndex >= 0) {
+          const row = document.rows[rowIndex];
+          const renderer = window.StellaCaseVisualizationRenderer;
+          const fields = document.columns.map((column, index) => ({...column, value:row.cells[index] ?? '', index}))
+            .filter(field => field.id === column_id || renderer.sourceCellText(document,row,field.index) === null);
+          const topicIndex = reviewTopicIndex(document,row);
+          const topic = fields.find(field => field.index === topicIndex);
+          const reviewedFields = kind === 'cell' ? fields.filter(field => field.id === column_id) :
+            fields.filter(field => field !== topic);
+          const pair = field => `<dt>${esc(field.label)}</dt><dd>${field.value.trim() ? esc(field.value) :
+            '<span class="cv-meta">未填写</span>'}</dd>`;
+          label = `第 ${rowIndex + 1} 行${kind === 'cell' ? ' · 单元格复核' : ''}`;
+          content = `${topic && topic.id !== column_id ? `<dl class="cv-review-topic">${pair(topic)}</dl>` : ''}
+            ${reviewedFields.length ? `<dl class="cv-review-fields">${reviewedFields.map(field =>
+              `<div class="cv-review-field${kind === 'row' && reviewPartyColumn.test(field.label.trim()) ? ' cv-review-party' : ''}">
+                ${pair(field)}</div>`).join('')}</dl>` : ''}`;
+        }
+        return `<div class="cv-review-reading"><div><h4>${esc(label)}</h4><div class="cv-review-state cv-meta">
+          <span>${esc(reviewStates[item.state])}</span>${fact ? `<span>${esc(fact)}</span>` : ''}</div></div>${content}</div>`;
+      }
+      function refreshReviewControls() {
+        const item = items[index];
+        const title = item?.target.kind === 'title';
+        const busy = saving || checkingSource;
+        const selectedSources = sources.filter(source => refs.has(source.id));
+        const hasUnavailable = selectedSources.some(source => ['changed','missing'].includes(source.version_state));
+        const needsVersionCheck = selectedSources.some(source => source.version_recorded === false && source.version_state === 'unchecked');
+        const requireSource = !title || heading === 'fact';
+        const canConfirm = item && (!title || heading) && (!requireSource || refs.size) && !hasUnavailable && !needsVersionCheck;
+        if (getReview('check-help')) getReview('check-help').hidden = !needsVersionCheck;
+        if (getReview('save')) getReview('save').disabled = busy || blocked || !pendingEdits();
+        if (getReview('restore')) getReview('restore').disabled = busy || blocked || !pendingEdits();
+        if (getReview('confirm')) getReview('confirm').disabled = busy || blocked || !canConfirm;
+        if (getReview('unconfirm')) getReview('unconfirm').disabled = busy || blocked;
+        getReview('export').disabled = busy || blocked || !items.length;
+        getReview('close').disabled = saving;
+        list.inert = busy || blocked;
+        for (const choice of dialog.querySelectorAll('[data-v-review-filter],[data-v-review-heading],[data-v-review-ref],[data-v-review-edit],[data-v-review-source]')) {
+          choice.disabled = busy || blocked;
+        }
+      }
+      function renderReviewList(focusSelector) {
+        const scroll = list.scrollTop;
+        for (const button of dialog.querySelectorAll('[data-v-review-filter]')) {
+          button.setAttribute('aria-pressed',String(button.dataset.vReviewFilter === filter));
+        }
+        const doc = diagram.document;
+        const columns = new Map(doc.columns.map(column => [column.id,column.label]));
+        const rows = new Map(doc.rows.map((row, position) => [row.id,{row,position,members:[]}]));
+        const direct = {title:[], node:[], edge:[]};
+        const entry = (number, label, child = false) => `<button type="button" class="button small cv-review-item${child ? ' cv-review-child' : ''}"
+          data-v-review-item="${number}" aria-current="${number === index}"><strong title="${esc(label)}">${esc(label)}</strong>
+          <span class="cv-meta">${esc(reviewStates[items[number].state])}</span></button>`;
+        for (const [number,item] of items.entries()) {
+          const rowId = reviewRowId(item);
+          if (rowId) rows.get(rowId)?.members.push(number);
+          else if (matches(item)) direct[item.target.kind]?.push(entry(number,item.label));
+        }
+        const rowGroups = [];
+        for (const {row,position,members} of rows.values()) {
+          const matchesFilter = members.filter(number => matches(items[number]));
+          if (!matchesFilter.length) continue;
+          const open = expandedRow === row.id;
+          const ownSelection = reviewRowId(items[index]) === row.id;
+          const pending = members.filter(number => items[number].state !== 'confirmed').length;
+          const progress = !pending ? '全部已对照' : filter === 'confirmed' ? `${matchesFilter.length} 已对照` : `${pending} 待核`;
+          const topic = row.cells[reviewTopicIndex(doc,row)]?.trim() || '';
+          const groupId = `cv-review-row-${row.id}`;
+          rowGroups.push(`<div class="cv-review-group${ownSelection ? ' is-current' : ''}">
+            <button type="button" class="button small cv-review-group-toggle" data-v-review-group="${esc(row.id)}"
+              aria-expanded="${open}" aria-controls="${esc(groupId)}">
+              <span class="cv-review-group-meta"><span>第 ${position + 1} 行</span>
+                <span class="cv-review-progress">${progress}</span></span>
+              ${topic ? `<strong class="cv-review-group-topic" title="${esc(topic)}">${esc(topic)}</strong>` : ''}
+              <span class="cv-review-chevron" aria-hidden="true"></span></button>
+            <div class="cv-review-children" id="${esc(groupId)}"${open ? '' : ' hidden'}>${open ? matchesFilter.map(number => {
+              const target = items[number].target;
+              return entry(number,target.kind === 'row' ? '整行复核' : columns.get(target.column_id) || items[number].label,true);
+            }).join('') : ''}</div></div>`);
+        }
+        const section = (label, entries) => entries.length ? `<div class="cv-review-section"><h5>${label}</h5>${entries.join('')}</div>` : '';
+        const groupsLabel = diagram.template_id === 'issues-positions' ? '争点' : '表格各行';
+        list.innerHTML = direct.title.join('') + section(groupsLabel,rowGroups) + section('节点',direct.node) + section('连线',direct.edge) ||
+          '<p class="cv-meta">没有符合筛选的项目。</p>';
+        list.scrollTop = scroll;
+        const anchor = focusSelector ? list.querySelector(focusSelector) :
+          list.querySelector('[aria-current="true"],.cv-review-group.is-current > [aria-expanded="false"]');
+        if (focusSelector) anchor?.focus({preventScroll:true});
+        if (anchor) {
+          const view = list.getBoundingClientRect();
+          const item = anchor.getBoundingClientRect();
+          if (item.top < view.top) list.scrollTop += item.top - view.top;
+          else if (item.bottom > view.bottom) list.scrollTop += item.bottom - view.bottom;
+        }
+      }
+      function renderItems(focusSelector) {
+        renderReviewList(focusSelector);
+        const item = items[index];
+        if (!item) {
+          detail.innerHTML = '';
+          refreshReviewControls();
+          return;
+        }
+        const isTitle = item.target.kind === 'title';
+        const sourceButton = source => `<button type="button" class="button small cv-text-action" data-v-review-source="${esc(source.id)}">查看原文</button>`;
+        const selectedSources = sources.filter(source => item.source_ids.includes(source.id));
+        detail.innerHTML = `${reviewReading(item)}
+          ${item.warnings?.length ? `<ul class="cv-review-warnings">${item.warnings.map(warning => `<li>${esc(warning)}</li>`).join('')}</ul>` : ''}
+          ${isTitle ? `<div class="cv-actions" role="group" aria-label="标题用途">${Object.entries(headingTypes).map(([value,label]) =>
+            `<button type="button" class="button small cv-option" data-v-review-heading="${value}" aria-pressed="${heading === value}">${label}</button>`).join('')}</div>` : ''}
+          ${selectedSources.length ? `<div class="cv-review-linked"><h5 id="cv-review-linked-label">已关联出处</h5>
+            <ul class="cv-review-citations" aria-labelledby="cv-review-linked-label">${selectedSources.map(source =>
+            `<li><span><strong>${esc(source.name)}</strong><small>${esc([source.locator,sourceIssue(source)].filter(Boolean).join(' · '))}</small></span>
+              ${sourceButton(source)}</li>`).join('')}</ul></div>` : ''}
+          ${item.editable_sources && sources.length ? `<details class="cv-review-source-chooser" ${!selectedSources.length ? 'open' : ''}>
+            <summary>关联图稿中的出处</summary><ul class="cv-review-citations">${sources.map(source =>
+              `<li><label class="cv-check"><input type="checkbox" data-v-review-ref value="${esc(source.id)}" ${refs.has(source.id) ? 'checked' : ''}>
+              <span><strong>${esc(source.name)}</strong><small>${esc([source.locator,sourceIssue(source)].filter(Boolean).join(' · '))}</small></span></label>
+              ${sourceButton(source)}</li>`).join('')}</ul></details>` : ''}
+          <p class="cv-meta" data-v-review-check-help hidden>所选旧稿出处需先保存关联并核对原件，再确认此项复核。</p>
+          <div class="cv-actions cv-review-actions">
+            <button type="button" class="button small cv-text-action" data-v-review-edit>前往编辑</button>
+            ${item.editable_sources ? `<button type="button" class="button small" data-v-review-restore>还原设置</button>
+              <button type="button" class="button small" data-v-review-save>保存复核设置</button>` : ''}
+            ${item.state === 'confirmed' ? '<button type="button" class="button small" data-v-review-unconfirm>撤回复核</button>' : ''}
+            <button type="button" class="button small primary" data-v-review-confirm>确认已对照原文</button>
+          </div>`;
+        refreshReviewControls();
+      }
+      function showReviewError(error) {
+        if (error.revisionConflict) {
+          state.conflicts.add(diagramId);
+          blocked = true;
+        }
+        if (visibleReview() && error.name !== 'AbortError') notify(error.message,true);
+      }
+      async function openReviewSource(id, button) {
+        checkingSource = true;
+        refreshReviewControls();
+        try {
+          const latest = await readReview();
+          if (!visibleReview()) return;
+          const source = latest.sources.find(item => item.id === id);
+          if (source) void openSource(id,button,source);
+        } catch (error) {
+          showReviewError(error);
+        } finally {
+          checkingSource = false;
+          if (visibleReview()) refreshReviewControls();
+        }
+      }
+      async function saveReview(confirm) {
+        const item = items[index];
+        if (!item || saving || blocked) return;
+        const revision = diagram.revision;
+        const updates = item.editable_sources && confirm !== false ? {source_ids:[...refs],
+          ...(item.target.kind === 'title' ? {heading_type:heading} : {})} : {};
+        if (confirm === true) updates.source_checks = Object.fromEntries(sources
+          .filter(source => refs.has(source.id) && source.check_token).map(source => [source.id,source.check_token]));
+        saving = true;
+        notify('正在保存复核…');
+        refreshReviewControls();
+        try {
+          const result = await request(endpoint,'PUT',{revision,binding_id:binding,target:item.target,...updates,
+            ...(confirm === undefined ? {} : {confirmed:confirm})});
+          const local = state.diagrams.find(item => item.id === diagramId);
+          const unchanged = local?.revision === revision && state.bindingId === binding && !state.dirty.has(diagramId);
+          if (unchanged) {
+            replaceDiagram(state,result.diagram);
+            state.undo.delete(diagramId);
+            changed = true;
+          }
+          if (!visibleReview()) return;
+          if (!unchanged) {
+            blocked = true;
+            notify('当前图稿已改变，请关闭复核后重新读取。',true);
+            return;
+          }
+          diagram = result.diagram;
+          items = result.items;
+          sources = result.sources;
+          selectVisibleItem();
+          notify(confirm === true ? '已记录本版复核。' : confirm === false ? '已撤回本版复核。' : '复核设置已保存。');
+          renderItems();
+          status.focus({preventScroll:true});
+        } catch (error) {
+          showReviewError(error);
+        } finally {
+          saving = false;
+          if (visibleReview()) refreshReviewControls();
+        }
+      }
+      dialog.addEventListener('click', event => {
+        const button = event.target.closest('button');
+        if (!button || button.disabled) return;
+        const action = button.dataset;
+        if ('vReviewClose' in action && canLeave()) dialog.close();
+        if ('vReviewEdit' in action && canLeave()) {
+          const choice = items[index].target;
+          editRequested = choice.kind === 'title' ? diagramTarget : {kind:choice.kind === 'cell' ? 'row' : choice.kind,id:choice.id};
+          dialog.close();
+        }
+        if ('vReviewExport' in action && canLeave()) {
+          exportRequested = true;
+          dialog.close();
+        }
+        if ('vReviewSource' in action) void openReviewSource(action.vReviewSource,button);
+        if ('vReviewRestore' in action) { select(index); renderItems(); notify('已还原设置。'); }
+        if ('vReviewSave' in action) void saveReview();
+        if ('vReviewConfirm' in action) void saveReview(true);
+        if ('vReviewUnconfirm' in action) void saveReview(false);
+        if ('vReviewHeading' in action) {
+          heading = action.vReviewHeading;
+          for (const choice of dialog.querySelectorAll('[data-v-review-heading]')) {
+            choice.setAttribute('aria-pressed',String(choice === button));
+          }
+          refreshReviewControls();
+        }
+        if ('vReviewFilter' in action && filter !== action.vReviewFilter && canLeave()) {
+          filter = action.vReviewFilter;
+          selectVisibleItem();
+          renderItems();
+        }
+        if ('vReviewGroup' in action) {
+          const rowId = action.vReviewGroup;
+          const focus = `[data-v-review-group="${CSS.escape(rowId)}"]`;
+          if (expandedRow === rowId || reviewRowId(items[index]) === rowId) {
+            expandedRow = expandedRow === rowId ? null : rowId;
+            renderReviewList(focus);
+          } else if (canLeave()) {
+            select(items.findIndex(item => reviewRowId(item) === rowId && matches(item)));
+            renderItems(focus);
+          }
+        }
+        if ('vReviewItem' in action && Number(action.vReviewItem) !== index && canLeave()) {
+          select(Number(action.vReviewItem));
+          renderItems('[aria-current="true"]');
+        }
+      });
+      dialog.addEventListener('change', event => {
+        const input = event.target;
+        if (!input.hasAttribute('data-v-review-ref')) return;
+        if (input.checked && refs.size >= 8) {
+          input.checked = false;
+          return notify('最多可关联八条出处。',true);
+        }
+        if (input.checked) refs.add(input.value);
+        else refs.delete(input.value);
+        refreshReviewControls();
+      });
+      dialog.addEventListener('cancel',event => { if (!canLeave()) event.preventDefault(); });
+      dialog.addEventListener('close',() => {
+        readController.abort();
+        dialog.remove();
+        if (!visible(state) || active(state)?.id !== diagramId) return;
+        if (changed || blocked) render();
+        const control = opener.isConnected ? opener : root.querySelector('[data-v-action="review"]');
+        if (exportRequested) void openCitationExport(state,control);
+        else if (editRequested) chooseTarget(editRequested,true);
+        else control?.focus({preventScroll:true});
+      },{once:true});
+      dialog.showModal();
+      try {
+        const result = await readReview();
+        if (!visibleReview()) return;
+        items = result.items;
+        sources = result.sources;
+        const choice = target(state);
+        const selected = items.findIndex(item => choice.kind === 'document' ? item.target.kind === 'title' :
+          item.target.kind === choice.kind && item.target.id === choice.id);
+        select(selected === -1 && items.length ? 0 : selected);
+        notify('对照原文后，记录当前版本的复核结果。');
+        getReview('body').hidden = false;
+        renderItems();
+      } catch (error) {
+        showReviewError(error);
+      }
+    }
+
     function confirmAction(title,message,action,label = '确认删除') {
       const dialog = get('dialog');
       const opener = document.activeElement;
@@ -872,42 +1425,194 @@
       dialog.showModal();
     }
 
-    async function openSource(id,opener) {
+    async function openSource(id,opener,reviewSource) {
       const state = current;
       const source = active(state)?.document.sources?.find(item => item.id === id);
       if (!source) return;
-      if (options.openSource) return options.openSource(source.path,source.locator);
+      const path = reviewSource?.preview_path || source.path;
+      const versionState = reviewSource?.version_state;
+      if (options.openSource) return options.openSource(path,source.locator);
       const dialog = get('dialog');
+      if (!dialog || dialog.open) return;
       dialog.setAttribute('aria-label','案卷原文');
       dialog.classList.add('cv-preview');
-      dialog.innerHTML = `<header><div><h3>${esc(fileName(source.path))}</h3><p class="cv-meta">${esc(source.locator || source.path)}</p></div>
+      dialog.innerHTML = `<header><div><h3>${esc(fileName(path))}</h3><p class="cv-meta">${esc(source.locator || path)}</p></div>
         <button class="button small" type="button" data-cv-cancel autofocus aria-label="关闭原文">关闭</button></header>
         ${source.quote ? `<blockquote>${esc(source.quote)}</blockquote>` : ''}
-        <p class="cv-source-changed" role="status" hidden>原文件在记录引句后发生修改。上方保留当时的引句，请重新核对原文及位置。</p>
+        <p class="cv-source-changed" role="status" ${versionState === 'changed' ? '' : 'hidden'}>原文件在记录引句后发生修改。上方保留当时的引句，请重新核对原文及位置。</p>
         ${!source.version ? '<p class="cv-meta">这条引句未记录文件版本。下方显示当前案卷里的原件。</p>' : ''}
+        <p class="cv-meta cv-source-location" role="status"></p>
         <div class="cv-preview-body" role="status">正在读取原文…</div>`;
       const body = dialog.querySelector('.cv-preview-body');
+      const locationNote = dialog.querySelector('.cv-source-location');
       const controller = new AbortController();
+      let sourceImageUrl;
       const activePreview = () => visible(state) && dialog.open && body.isConnected;
+      const needsReview = source.vision || source.ocr;
+      const hasQuote = source.quote && source.quote.length >= 4;
+      const pageMatch = String(source.locator || '').match(/(?:第\s*)?(\d+)\s*页|\bpage\s*(\d+)/i);
+      const requestedPage = Number(pageMatch?.[1] || pageMatch?.[2] || 1);
+      const sourceEndpoint = `/api/case-manager/cases/${state.caseId}/local-files`;
+      async function locatePdf() {
+        const response = await fetch(`${sourceEndpoint}/citation-page`, {
+          method:'POST', headers:{'Content-Type':'application/json'}, signal:controller.signal,
+          body:JSON.stringify({path,page:requestedPage,quote:source.quote}),
+        });
+        if (!response.ok) throw new Error('原件定位未能完成');
+        const status = response.headers.get('X-Stella-Citation-Status');
+        const foundPage = Number(response.headers.get('X-Stella-Citation-Page')) || requestedPage;
+        const location = response.headers.get('X-Stella-Citation-Y');
+        const focus = location === null ? NaN : Number(location);
+        if (!['exact_text','local_ocr','partial_text','partial_ocr'].includes(status) || !Number.isFinite(focus)) {
+          void response.body?.cancel().catch(() => {});
+          return {status,foundPage};
+        }
+        return {status,foundPage,focus,blob:await response.blob()};
+      }
+      function displayText(blocks, truncated = false) {
+        const quote = String(source.quote || '');
+        const matches = [];
+        if (quote) blocks.forEach((block,index) => {
+          let offset = block.text.indexOf(quote);
+          while (offset !== -1 && matches.length < 2) {
+            matches.push({index,offset});
+            offset = block.text.indexOf(quote,offset + 1);
+          }
+        });
+        const match = matches.length === 1 ? matches[0] : null;
+        const pre = document.createElement('pre');
+        let highlight;
+        blocks.forEach((block,index) => {
+          if (index) pre.append(document.createTextNode('\n\n'));
+          if (block.location) {
+            const label = document.createElement('strong');
+            label.textContent = `${block.location}\n`;
+            pre.append(label);
+          }
+          if (match?.index === index) {
+            pre.append(document.createTextNode(block.text.slice(0,match.offset)));
+            highlight = document.createElement('mark');
+            highlight.textContent = quote;
+            pre.append(highlight, document.createTextNode(block.text.slice(match.offset + quote.length)));
+          } else pre.append(document.createTextNode(block.text));
+        });
+        body.replaceChildren(pre);
+        if (match) {
+          const where = blocks[match.index].location;
+          locationNote.textContent = (where ? `已定位到${where}。` : '已在当前文字中定位引句。') +
+            (needsReview ? '引句由模型或 OCR 识读，请对照原件核对。' : '请结合上下文核对。');
+          requestAnimationFrame(() => { if (activePreview()) highlight.scrollIntoView({block:'center'}); });
+        } else {
+          locationNote.textContent = matches.length > 1 ? '引句在当前文字中出现多次，请结合原文核对具体位置。' :
+            '未能在当前文字中精确定位引句，请查找原文核对。' + (truncated ? '当前预览未包含全部内容。' : '');
+        }
+      }
       dialog.querySelector('[data-cv-cancel]').onclick = () => dialog.close();
-      dialog.addEventListener('close',() => {
+      const closePreview = () => {
+        if (dialog.open && body.isConnected) return;
         controller.abort();
+        if (sourceImageUrl) URL.revokeObjectURL(sourceImageUrl);
+        dialog.removeEventListener('close',closePreview);
         if (dialog.open || !body.isConnected) return;
         dialog.classList.remove('cv-preview');
         dialog.replaceChildren();
         opener?.focus({preventScroll:true});
-      },{once:true});
+      };
+      dialog.addEventListener('close',closePreview);
       dialog.showModal();
+      if (versionState === 'missing') {
+        body.textContent = '原件缺失或不可读取。请核对上方保留的引句。';
+        return;
+      }
+      // A known PDF can start locating the quote while the original is being checked.
+      const earlyLocation = hasQuote && /\.pdf$/i.test(path) ? locatePdf().catch(() => null) : null;
       try {
-        const result = await request(`/api/case-manager/cases/${state.caseId}/local-files/preview`,'POST',{path:source.path},controller.signal);
+        let result;
+        if (/\.docx$/i.test(path)) {
+          try {
+            result = await request(`/api/case-manager/cases/${state.caseId}/local-files/citation-preview`,
+              'POST',{path},controller.signal);
+          } catch (error) {
+            if (error.name === 'AbortError' || !activePreview()) return;
+          }
+        }
+        if (!result?.blocks) result = await request(`/api/case-manager/cases/${state.caseId}/local-files/preview`,
+          'POST',{path},controller.signal);
         if (!activePreview()) return;
         if (source.version && typeof result.size === 'number' && typeof result.modified_at === 'string') {
           const version = source.version;
           const timeMatches = version.modified_ns && result.modified_ns ? version.modified_ns === result.modified_ns :
             version.modified_at === result.modified_at;
-          dialog.querySelector('.cv-source-changed').hidden = version.size === result.size && timeMatches;
+          dialog.querySelector('.cv-source-changed').hidden = versionState !== 'changed' && version.size === result.size && timeMatches;
         }
         body.removeAttribute('role');
+        if (result.kind === 'docx' && Array.isArray(result.blocks)) {
+          displayText(result.blocks,result.truncated);
+          return;
+        }
+        if (/\.docx$/i.test(path)) {
+          locationNote.textContent = '无法定位 Word 引句，请在下方预览或原件中核对。';
+        }
+        if (result.preview_kind === 'pdf' && hasQuote) {
+          locationNote.textContent = '正在定位原件中的引句…';
+          const showOriginal = () => {
+            if (!activePreview() || body.querySelector('iframe')) return;
+            const original = document.createElement('iframe');
+            original.title = `预览 ${result.name}`;
+            original.referrerPolicy = 'no-referrer';
+            original.src = result.url + '#page=' + requestedPage;
+            body.replaceChildren(original);
+          };
+          // Give an already located page a brief head start over loading the full PDF.
+          const originalTimer = setTimeout(showOriginal, 160);
+          try {
+            const location = await (earlyLocation || locatePdf());
+            if (!activePreview()) return;
+            if (!location) throw new Error('原件定位未能完成');
+            const {status,foundPage,focus,blob} = location;
+            const messages = {
+              exact_text:`已在第 ${foundPage} 页定位引句。`,
+              local_ocr:`已通过本机识别在第 ${foundPage} 页定位，请对照原件核对。`,
+              partial_text:`已在第 ${foundPage} 页定位部分引句，请对照原件核对。`,
+              partial_ocr:`已通过本机识别在第 ${foundPage} 页定位部分引句，请对照原件核对。`,
+              ambiguous:'找到多处相似内容，请在原件中核对。',
+              not_found:'未能定位引句，请在原件中核对。',
+              unavailable:'本机识别不可用，请在原件中核对。',
+              scan_limit:'本次未完成跨页定位，请在原件中核对。',
+            };
+            if (!blob) {
+              showOriginal();
+              locationNote.textContent = messages[status] || '请在原件中核对引句。';
+              return;
+            }
+            sourceImageUrl = URL.createObjectURL(blob);
+            const scroller = document.createElement('div');
+            scroller.className = 'cv-citation-page';
+            const image = document.createElement('img');
+            image.alt = `原件第 ${foundPage} 页`;
+            image.src = sourceImageUrl;
+            await image.decode();
+            if (!activePreview()) return;
+            const link = document.createElement('a');
+            link.className = 'button small';
+            link.href = result.url + '#page=' + foundPage;
+            link.target = '_blank';
+            link.rel = 'noopener';
+            link.textContent = '打开完整原件';
+            scroller.append(image);
+            body.replaceChildren(link,scroller);
+            scroller.scrollTop = Math.max(0, image.offsetHeight * focus - scroller.clientHeight / 2);
+            locationNote.textContent = messages[status];
+            return;
+          } catch (error) {
+            if (error.name === 'AbortError' || !activePreview()) return;
+            showOriginal();
+            locationNote.textContent = '原件自动定位暂不可用，请手动核对。';
+            return;
+          } finally {
+            clearTimeout(originalTimer);
+          }
+        }
         if (['pdf','html_url','html'].includes(result.preview_kind)) {
           const frame = document.createElement('iframe');
           frame.title = `预览 ${result.name}`;
@@ -916,20 +1621,21 @@
             frame.setAttribute('sandbox','');
             frame.srcdoc = result.content;
           } else {
-            const page = String(source.locator || '').match(/(?:第\s*)?(\d+)\s*页|\bpage\s*(\d+)/i);
-            frame.src = result.url + (result.preview_kind === 'pdf' && page ? '#page=' + (page[1] || page[2]) : '');
+            frame.src = result.url + (result.preview_kind === 'pdf' && pageMatch ? '#page=' + requestedPage : '');
+            if (result.preview_kind === 'pdf') locationNote.textContent = pageMatch ?
+              `已打开第 ${requestedPage} 页，请在原页核对引句${needsReview ? '（该引句来自视觉识读或 OCR）' : ''}。` :
+              '未取得可确认的原件页码，请在原件中查找引句。';
             if (result.preview_kind === 'html_url') frame.setAttribute('sandbox','');
           }
           body.replaceChildren(frame);
         } else if (['image','thumbnail'].includes(result.preview_kind)) {
+          locationNote.textContent = '请对照图片原件核对引句。';
           const image = document.createElement('img');
           image.alt = result.name;
           image.src = result.url || result.data_url;
           body.replaceChildren(image);
         } else if (result.preview_kind === 'text') {
-          const pre = document.createElement('pre');
-          pre.textContent = result.content;
-          body.replaceChildren(pre);
+          displayText([{text:result.content}],result.truncated);
         } else {
           body.innerHTML = `<p>当前环境无法内嵌预览此文件。请在案件文件中打开原件。</p>`;
         }
@@ -960,42 +1666,199 @@
       }
     }
 
-    async function exportDiagram(format) {
-      const diagram = active(current);
-      if (!diagram || !view) return;
-      const state = current;
+    async function downloadDiagram(state, diagram, format, renderOptions, allowed = () => true) {
       const renderer = window.StellaCaseVisualizationRenderer;
-      const exportedPresentation = presentation(state);
-      const filename = (diagram.document.title.replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').trim().slice(0,100) || '诉讼示意图') + '.' + format;
+      const title = diagram.document.title.replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').trim().slice(0,100) || '诉讼示意图';
+      const filename = title + (renderOptions.citationIndex ? '（含出处）' : '') + '.' + format;
+      const svg = new Blob([renderer.serialize(diagram.document,renderOptions)], {type:'image/svg+xml;charset=utf-8'});
+      if (format === 'svg') {
+        if (allowed()) await saveExport(svg,filename,state.caseId);
+        return;
+      }
+      const url = URL.createObjectURL(svg);
+      try {
+        const image = new Image();
+        await new Promise((resolve,reject) => {
+          image.onload = resolve;
+          image.onerror = () => reject(new Error('无法生成 PNG，请尝试导出 SVG'));
+          image.src = url;
+        });
+        const width = image.naturalWidth;
+        const height = image.naturalHeight;
+        const scale = Math.min(2,8192 / Math.max(width,height),Math.sqrt(20000000 / (width * height)));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1,Math.round(width * scale));
+        canvas.height = Math.max(1,Math.round(height * scale));
+        canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/png'));
+        if (!blob) throw new Error('无法生成 PNG，请尝试导出 SVG');
+        if (allowed()) await saveExport(blob,filename,state.caseId);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+
+    async function exportDiagram(format) {
+      const state = current;
+      const diagram = active(state);
+      if (!diagram || !view) return;
+      const renderOptions = {presentation:view.presentation || presentation(state)};
       await run(state, `正在导出 ${format.toUpperCase()}…`, async () => {
-        const svg = new Blob([renderer.serialize(diagram.document,{presentation:exportedPresentation})],
-          {type:'image/svg+xml;charset=utf-8'});
-        if (format === 'svg') await saveExport(svg,filename,state.caseId);
-        else {
-          const url = URL.createObjectURL(svg);
-          try {
-            const image = new Image();
-            await new Promise((resolve,reject) => {
-              image.onload = resolve;
-              image.onerror = () => reject(new Error('无法生成 PNG，请尝试导出 SVG'));
-              image.src = url;
-            });
-            const width = image.naturalWidth;
-            const height = image.naturalHeight;
-            const scale = Math.min(2,8192 / Math.max(width,height),Math.sqrt(20000000 / (width * height)));
-            const canvas = document.createElement('canvas');
-            canvas.width = Math.max(1,Math.round(width * scale));
-            canvas.height = Math.max(1,Math.round(height * scale));
-            canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
-            const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/png'));
-            if (!blob) throw new Error('无法生成 PNG，请尝试导出 SVG');
-            await saveExport(blob,filename,state.caseId);
-          } finally {
-            URL.revokeObjectURL(url);
-          }
-        }
+        await downloadDiagram(state,diagram,format,renderOptions);
         updateNotice(state,`已准备 ${format.toUpperCase()} 下载`);
       });
+    }
+
+    async function openCitationExport(state, opener) {
+      const diagram = active(state);
+      if (!visible(state) || !diagram || !view || !state.hasFolder || !state.bindingId || state.conflicts.has(diagram.id)) return;
+      if (state.dirty.has(diagram.id)) {
+        updateNotice(state,'请先保存图稿，再预览带出处的版本。',true);
+        return;
+      }
+      if (get('citation-export')) return;
+      const renderOptions = {presentation:view.presentation || presentation(state)};
+      const bindingId = state.bindingId;
+      const controller = new AbortController();
+      const endpoint = base(state) + '/' + encodeURIComponent(diagram.id) + '/review';
+      const fetchReview = () => request(endpoint,'POST',{revision:diagram.revision,binding_id:bindingId},controller.signal);
+      const names = new Map();
+      const dialog = document.createElement('dialog');
+      dialog.className = 'cv-dialog cv-preview cv-citation-export';
+      dialog.dataset.vPart = 'citation-export';
+      dialog.setAttribute('aria-label','带出处导出');
+      dialog.innerHTML = `<header><h3>带出处导出</h3>
+        <button type="button" class="button small" data-cv-export-close autofocus>关闭</button></header>
+        <p class="cv-meta">填写要随图导出的材料显示名或证据编号。留空的材料仅在复核区显示。</p>
+        <p class="cv-meta" data-cv-export-status role="status" aria-live="polite">正在检查图稿与文件版本…</p>
+        <details class="cv-export-names" open><summary>材料显示名</summary><div data-cv-export-names></div></details>
+        <div class="cv-export-paper" data-cv-export-preview role="region" aria-label="带出处图稿预览" tabindex="0"></div>
+        <div class="cv-actions">
+          <button type="button" class="button small" data-cv-export-format="svg" disabled>导出带出处 SVG</button>
+          <button type="button" class="button small primary" data-cv-export-format="png" disabled>导出带出处 PNG</button>
+        </div>`;
+      root.append(dialog);
+      const notice = dialog.querySelector('[data-cv-export-status]');
+      const list = dialog.querySelector('[data-cv-export-names]');
+      const preview = dialog.querySelector('[data-cv-export-preview]');
+      const controls = [...dialog.querySelectorAll('[data-cv-export-format]')];
+      const isCurrent = () => visible(state) && dialog.isConnected && dialog.open && state.bindingId === bindingId &&
+        active(state)?.id === diagram.id && active(state)?.revision === diagram.revision && !state.dirty.has(diagram.id) &&
+        !state.conflicts.has(diagram.id);
+      let result;
+      let citationIndex;
+      let exporting = false;
+      const displayStatus = (message, error = false) => {
+        notice.textContent = message;
+        notice.classList.toggle('cv-error',error);
+      };
+      const reportError = error => {
+        if (!isCurrent() || error.name === 'AbortError') return;
+        if (error.revisionConflict) state.conflicts.add(diagram.id);
+        displayStatus(error.message,true);
+      };
+      const refreshPreview = () => {
+        citationIndex = citationExportIndex(result,names,diagram.document);
+        const svg = window.StellaCaseVisualizationRenderer.render(diagram.document,{
+          ...renderOptions, interactive:false, citationIndex,
+        }).svg;
+        preview.replaceChildren(svg);
+        for (const control of controls) control.disabled = exporting || !citationIndex.sources.length;
+      };
+      const updateVersions = () => {
+        const warnings = new Map();
+        for (const source of result.sources) {
+          const warning = sourceVersionWarnings[source.version_state];
+          if (!warning) continue;
+          const key = materialKey(source);
+          if (!warnings.has(key)) warnings.set(key,new Set());
+          warnings.get(key).add(warning);
+        }
+        for (const item of list.querySelectorAll('[data-cv-export-version]')) {
+          item.textContent = [...(warnings.get(item.dataset.cvExportVersion) || [])].join(' · ');
+        }
+      };
+      const updateName = input => {
+        const value = input.value.trim();
+        const invalid = /[\\/\u0000-\u001f]|^file:|^[a-z]:/i.test(value);
+        input.setAttribute('aria-invalid',String(invalid));
+        names.set(input.dataset.cvExportName,invalid ? '' : value);
+        refreshPreview();
+        if (invalid) displayStatus('请填写材料名称或证据编号。文件路径不随图导出。',true);
+        else displayStatus(citationIndex.pending ? '图稿包含待核内容，可在预览下方检查出处索引。' : '');
+      };
+      dialog.querySelector('[data-cv-export-close]').onclick = () => dialog.close();
+      dialog.addEventListener('close',() => {
+        controller.abort();
+        dialog.remove();
+        if (!visible(state) || state.setup || active(state)?.id !== diagram.id) return;
+        if (state.conflicts.has(diagram.id)) {
+          renderInspector();
+          root.querySelector('[data-v-action="reload-draft"]')?.focus({preventScroll:true});
+        } else opener?.focus({preventScroll:true});
+      },{once:true});
+      const editName = event => {
+        if (!event.isComposing && event.target.matches('[data-cv-export-name]') && !exporting && isCurrent()) updateName(event.target);
+      };
+      list.addEventListener('input',editName);
+      list.addEventListener('compositionend',editName);
+      list.addEventListener('click',event => {
+        const button = event.target.closest('[data-cv-export-use-name]');
+        if (!button || exporting || !isCurrent()) return;
+        const input = button.parentElement.querySelector('[data-cv-export-name]');
+        const source = result.sources.find(item => materialKey(item) === input.dataset.cvExportName);
+        input.value = source.name.slice(0,100);
+        updateName(input);
+      });
+      for (const control of controls) control.onclick = async () => {
+        if (exporting || !isCurrent()) return;
+        exporting = true;
+        controls.forEach(item => { item.disabled = true; });
+        list.inert = true;
+        displayStatus('正在重新检查文件版本…');
+        try {
+          const fresh = await fetchReview();
+          if (!isCurrent()) return;
+          const updated = citationExportIndex(fresh,names,diagram.document);
+          const versionsChanged = fresh.version_token !== result.version_token;
+          result = fresh;
+          updateVersions();
+          if (versionsChanged || JSON.stringify(updated) !== JSON.stringify(citationIndex)) {
+            refreshPreview();
+            displayStatus('核对结果有变化，请查看更新后的预览，再选择导出。',true);
+            return;
+          }
+          await downloadDiagram(state,diagram,control.dataset.cvExportFormat,{...renderOptions,citationIndex},isCurrent);
+          if (isCurrent()) displayStatus('带出处图稿已准备下载。');
+        } catch (error) {
+          reportError(error);
+        } finally {
+          exporting = false;
+          list.inert = false;
+          if (isCurrent()) controls.forEach(item => { item.disabled = !citationIndex?.sources.length; });
+        }
+      };
+      dialog.showModal();
+      try {
+        result = await fetchReview();
+        if (!isCurrent()) return;
+        const ids = new Set(result.items.flatMap(item => item.source_ids));
+        const files = new Map(result.sources.filter(item => ids.has(item.id)).map(source => [materialKey(source),source]));
+        list.innerHTML = [...files].map(([key,source]) => `
+          <div class="cv-export-source">
+            <label for="cv-export-name-${esc(key)}"><strong>${esc(source.name)}</strong>
+              <span class="cv-meta" data-cv-export-version="${esc(key)}"></span>
+            </label>
+            <div><input type="text" id="cv-export-name-${esc(key)}" data-cv-export-name="${esc(key)}"
+              maxlength="100" placeholder="例如 证据一">
+              <button type="button" class="button small" data-cv-export-use-name>采用文件名</button></div>
+          </div>`).join('') || '<p class="cv-meta">这份图稿尚未关联可带入索引的出处。</p>';
+        updateVersions();
+        refreshPreview();
+        displayStatus(ids.size ? '请确认至少一项材料显示名，再导出。' : '');
+      } catch (error) {
+        reportError(error);
+      }
     }
 
     function clearRecommendations() {
@@ -1019,7 +1882,7 @@
     function draft(id) {
       current.active = id;
       current.setup = false;
-      current.zoom = 0;
+      current.overview = false;
       updateNotice(current,'');
       render();
       get('drafts')?.querySelector('[aria-current]')?.focus({preventScroll:true});
@@ -1068,6 +1931,12 @@
 
     function onClick(event) {
       if (event.defaultPrevented) return;
+      const citation = event.target.closest('[data-diagram-source]');
+      if (citation && citation.closest('[data-v-part="canvas"]') && !current.busy) {
+        if (!current.hasFolder || current.conflicts.has(current.active)) return updateNotice(current,'当前案卷无法核对，请先检查文件夹或重新读取图稿。',true);
+        void openSource(citation.dataset.diagramSource,citation);
+        return;
+      }
       const selector = event.target.closest('[data-diagram-kind]');
       if (selector && !current.busy) {
         if (selector.closest('[data-v-part="canvas"]')) {
@@ -1076,7 +1945,7 @@
         return;
       }
       const control = event.target.closest('[data-v-action]');
-      if (!control || control.disabled || current.busy) return;
+      if (!control || control.disabled || (current.busy && control.dataset.vAction !== 'fullscreen')) return;
       const id = control.dataset.vValue;
       const state = current;
       const item = currentElement(state);
@@ -1087,6 +1956,7 @@
         case 'recommend': void recommend(); break;
         case 'generate': void generate(); break;
         case 'save': void save(); break;
+        case 'review': void openReview(control); break;
         case 'revise': void revise(); break;
         case 'remove-draft': removeDiagram(); break;
         case 'reload-draft':
@@ -1094,6 +1964,7 @@
           break;
         case 'bind': void bindFolder(); break;
         case 'setup':
+          if (!state.setup) exitFullscreen(false);
           state.setup = !state.setup;
           render();
           root.querySelector('[data-v-action="setup"]')?.focus({preventScroll:true});
@@ -1132,10 +2003,11 @@
           }
           break;
         case 'zoom':
-          state.zoom = 1 - state.zoom;
-          get('canvas').classList.toggle('cv-actual',Boolean(state.zoom));
+          state.overview = !state.overview;
+          get('canvas').classList.toggle('cv-reading', !state.overview);
           refreshControls();
           break;
+        case 'fullscreen': void toggleFullscreen(); break;
         case 'svg': void exportDiagram('svg'); break;
         case 'png': void exportDiagram('png'); break;
         case 'open-source': void openSource(id,control); break;
@@ -1157,18 +2029,39 @@
           edited();
           renderInspector();
           break;
+        case 'arrange': {
+          const diagram = active(state);
+          const previous = {revision:diagram.revision,document:copy(diagram.document),layout:true,dirty:state.dirty.has(diagram.id)};
+          for (const node of diagram.document.nodes) {
+            delete node.x;
+            delete node.y;
+          }
+          state.presentations.set(diagram.id,'connections');
+          edited();
+          state.undo.set(diagram.id,previous);
+          renderInspector();
+          updateNotice(state,'已按关系重新排布节点，可以撤回或保存。');
+          get('inspector').querySelector('[data-v-action="undo"]')?.focus({preventScroll:true});
+          break;
+        }
         case 'undo': {
           const diagram = active(state);
           const previous = state.undo.get(diagram.id);
           if (previous?.revision !== diagram.revision || state.conflicts.has(diagram.id)) return;
           diagram.document = previous.document;
           state.undo.delete(diagram.id);
-          state.targets.delete(diagram.id);
-          updateNotice(state,'已恢复调整前的内容，保存后更新图稿。');
-          state.dirty.add(diagram.id);
-          state.draftBindings.set(diagram.id,state.bindingId);
+          if (!previous.layout) state.targets.delete(diagram.id);
+          if (previous.layout && !previous.dirty) {
+            state.dirty.delete(diagram.id);
+            state.draftBindings.delete(diagram.id);
+          } else {
+            state.dirty.add(diagram.id);
+            state.draftBindings.set(diagram.id,state.bindingId);
+          }
+          updateNotice(state,previous.layout ? '已恢复重新排布前的节点位置。' : '已恢复调整前的内容，保存后更新图稿。');
           stashDrafts(state);
           render();
+          if (previous.layout) get('inspector').querySelector('[data-v-action="arrange"]')?.focus({preventScroll:true});
           break;
         }
       }
@@ -1229,7 +2122,12 @@
     }
 
     function onKey(event) {
-      if (event.defaultPrevented || event.isComposing || current.busy) return;
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key === 'Escape' && root.classList.contains('cv-fullscreen') &&
+          !get('dialog')?.open && !get('review')?.open && !get('citation-export')?.open) {
+        event.preventDefault(); exitFullscreen(); return;
+      }
+      if (current.busy) return;
       if (event.key === 'Escape' && event.target.closest('[data-v-part="inspector"]') && !get('dialog')?.open) {
         const revealedMenu = event.target.closest('details[open]');
         if (revealedMenu) {
@@ -1247,6 +2145,13 @@
         return;
       }
       if (!['Enter',' '].includes(event.key)) return;
+      const citation = event.target.closest('[data-diagram-source]');
+      if (citation && citation.closest('[data-v-part="canvas"]')) {
+        event.preventDefault();
+        if (!current.hasFolder || current.conflicts.has(current.active)) return updateNotice(current,'当前案卷无法核对，请先检查文件夹或重新读取图稿。',true);
+        void openSource(citation.dataset.diagramSource,citation);
+        return;
+      }
       const selector = event.target.closest('[data-diagram-kind]');
       if (!selector || !selector.closest('[data-v-part="canvas"]')) return;
       event.preventDefault();
@@ -1256,7 +2161,7 @@
     function pointerDown(event) {
       if (current.busy || event.button !== 0 || !event.isPrimary || !view?.movable) return;
       const node = event.target.closest('[data-diagram-kind="node"]');
-      if (!node || !view.svg.contains(node)) return;
+      if (!node || node.hasAttribute('data-diagram-note') || !view.svg.contains(node)) return;
       const id = node.dataset.diagramId;
       const position = view.positions.get(id);
       const matrix = view.svg.getScreenCTM();
@@ -1291,10 +2196,12 @@
         renderCanvas();
         return;
       }
-      const item = active(current)?.document.nodes?.find(node => node.id === motion.id);
+      const diagram = active(current);
+      const item = diagram?.document.nodes?.find(node => node.id === motion.id);
       if (!item) return;
       item.x = motion.left;
       item.y = motion.top;
+      if (diagram.document.layout === 'network') current.presentations.set(diagram.id, 'connections');
       chooseTarget({kind:'node',id:motion.id});
       edited();
     }
@@ -1307,15 +2214,32 @@
       event.returnValue = '';
     };
     for (const [name,listener] of Object.entries(listeners)) root.addEventListener(name,listener);
+    document.addEventListener('fullscreenchange',fullscreenChanged);
+    const hideFullscreen = () => { if (document.hidden) exitFullscreen(false); };
+    document.addEventListener('visibilitychange',hideFullscreen);
+    let pageObserver;
+    try {
+      const page = window.frameElement?.closest('.tab-page');
+      if (page) {
+        pageObserver = new MutationObserver(() => { if (!page.classList.contains('active')) exitFullscreen(false); });
+        pageObserver.observe(page,{attributes:true,attributeFilter:['class']});
+      }
+    } catch (_) { /* Standalone or cross-origin embedding. */ }
     window.addEventListener('beforeunload',guardUnbackedEdits);
     setCase(options);
     return {
       activate,setCase,refresh,
       canLeave:() => ![...cases.values()].some(state => state.unbacked),
       destroy() {
+        exitFullscreen(false);
         disposed = true;
+        get('review')?.close();
+        get('citation-export')?.close();
         cancelAnimationFrame(frame);
         for (const [name,listener] of Object.entries(listeners)) root.removeEventListener(name,listener);
+        document.removeEventListener('fullscreenchange',fullscreenChanged);
+        document.removeEventListener('visibilitychange',hideFullscreen);
+        pageObserver?.disconnect();
         window.removeEventListener('beforeunload',guardUnbackedEdits);
         root.replaceChildren();
       },

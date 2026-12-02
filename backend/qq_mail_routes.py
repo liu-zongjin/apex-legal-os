@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 import aiofiles
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 from . import qq_mail_mcp
@@ -56,17 +56,20 @@ class QQMailOpenFolderRequest(BaseModel):
 class QQMailEnglishClassifyRequest(BaseModel):
     account: str = "qq_mail"
     uids: List[str] = []
+    cache_scope: Optional[str] = None
 
 
 class QQMailReadStateRequest(BaseModel):
     account: str = "qq_mail"
     folder: str = "inbox"
     read: bool = True
+    cache_scope: Optional[str] = None
 
 
 class QQMailDeleteRequest(BaseModel):
     account: str = "qq_mail"
     folder: str = "inbox"
+    cache_scope: Optional[str] = None
 
 
 class QQMailInvoiceCollectRequest(BaseModel):
@@ -114,17 +117,20 @@ def create_router(runtime_dir: Path, *, frontend_dir: Path) -> MailRoutes:
         use_cloud_attachments: str = Form("0"),
         use_large_attachments: str = Form("0"),
         attachments: Optional[List[UploadFile]] = File(None),
+        account_scope: Optional[str] = Form(None),
     ):
         """SMTP 发信：普通附件；网易和 QQ 分别使用各自官方的大附件通道。"""
         loop = asyncio.get_running_loop()
+        if attachments and len(attachments) > qq_mail_mcp.MAX_ATTACHMENTS:
+            raise HTTPException(status_code=400, detail=f"每封邮件最多添加 {qq_mail_mcp.MAX_ATTACHMENTS} 个附件")
         attachment_items = []
-        for item in (attachments or [])[:10]:
+        for item in attachments or []:
+            filename = item.filename or "attachment"
             try:
                 data = await item.read()
-            except Exception:
-                continue
-            if data:
-                attachment_items.append({"filename": item.filename or "attachment", "content": data})
+            except (OSError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=f"无法读取附件「{filename}」，请重新添加后再发送") from exc
+            attachment_items.append({"filename": filename, "content": data})
         try:
             result = await loop.run_in_executor(
                 None,
@@ -135,8 +141,11 @@ def create_router(runtime_dir: Path, *, frontend_dir: Path) -> MailRoutes:
                     attachments=attachment_items,
                     use_cloud_attachments=str(use_cloud_attachments or "").strip().lower() in {"1", "true", "yes", "on"},
                     use_large_attachments=str(use_large_attachments or "").strip().lower() in {"1", "true", "yes", "on"},
+                    expected_account_scope=account_scope,
                 ),
             )
+        except qq_mail_mcp.MailboxScopeChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except qq_mail_mcp.QQMailMCPError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return result
@@ -145,12 +154,16 @@ def create_router(runtime_dir: Path, *, frontend_dir: Path) -> MailRoutes:
     async def qq_mail_save_draft(
         account: str = Form("qq_mail"), to: str = Form(""), cc: str = Form(""),
         bcc: str = Form(""), subject: str = Form(""), body: str = Form(""), body_html: str = Form(""),
+        account_scope: Optional[str] = Form(None),
     ):
         loop = asyncio.get_running_loop()
         try:
             return await loop.run_in_executor(None, functools.partial(
                 qq_mail_mcp.save_draft, account=account, to=to, cc=cc, bcc=bcc, subject=subject, body=body, body_html=body_html,
+                expected_account_scope=account_scope,
             ))
+        except qq_mail_mcp.MailboxScopeChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except qq_mail_mcp.QQMailMCPError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -284,8 +297,9 @@ def create_router(runtime_dir: Path, *, frontend_dir: Path) -> MailRoutes:
         try:
             status = await loop.run_in_executor(None, qq_mail_mcp.check_connection, account)
         except qq_mail_mcp.QQMailMCPError as exc:
-            return {"ok": False, "message": str(exc), "total": 0}
-        return {"ok": True, "total": int(status.get("total") or 0), "latency_ms": int(status.get("latency_ms") or 0)}
+            scope = qq_mail_mcp.configured_mailbox_account_scope(account)
+            return {"ok": False, "message": str(exc), "total": 0, "account_scope": scope}
+        return status
 
     @router.get("/api/qq-mail/mails")
     async def qq_mail_mails(limit: int = 30, unread_only: bool = False, keyword: str = "", account: str = "qq_mail", folder: str = "inbox"):
@@ -293,17 +307,18 @@ def create_router(runtime_dir: Path, *, frontend_dir: Path) -> MailRoutes:
         limit = max(1, min(int(limit or 30), 100))
         loop = asyncio.get_running_loop()
         try:
-            mails = await loop.run_in_executor(
+            page = await loop.run_in_executor(
                 None,
                 functools.partial(
-                    qq_mail_mcp.list_mails,
+                    qq_mail_mcp.list_mail_page,
                     limit=limit, unread_only=bool(unread_only), keyword=str(keyword or "").strip(),
                     account=account, folder=folder,
                 ),
             )
         except qq_mail_mcp.QQMailMCPError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        return {"mails": mails, "count": len(mails)}
+            scope = qq_mail_mcp.configured_mailbox_account_scope(account)
+            return JSONResponse({"detail": str(exc), "account_scope": scope}, status_code=502)
+        return {**page, "count": len(page["mails"])}
 
     @router.post("/api/qq-mail/mails/classify-english")
     async def qq_mail_classify_english(payload: QQMailEnglishClassifyRequest):
@@ -312,26 +327,41 @@ def create_router(runtime_dir: Path, *, frontend_dir: Path) -> MailRoutes:
         try:
             result = await loop.run_in_executor(None, functools.partial(
                 qq_mail_mcp.classify_inbox_english, payload.uids, str(payload.account or "qq_mail"),
+                expected_scope=payload.cache_scope,
             ))
+        except qq_mail_mcp.MailboxScopeChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except qq_mail_mcp.QQMailMCPError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {"mostly_english": result}
 
     @router.get("/api/qq-mail/mails/{uid}")
-    async def qq_mail_detail(uid: str, account: str = "qq_mail", folder: str = "inbox"):
+    async def qq_mail_detail(
+        uid: str, account: str = "qq_mail", folder: str = "inbox",
+        cache_scope: Optional[str] = None, verify_cached: bool = False,
+    ):
         """指定邮件正文与附件清单。"""
         loop = asyncio.get_running_loop()
         try:
-            detail = await loop.run_in_executor(None, functools.partial(qq_mail_mcp.read_mail, uid, account=account, folder=folder))
+            detail = await loop.run_in_executor(None, functools.partial(
+                qq_mail_mcp.read_mail, uid, account=account, folder=folder,
+                expected_scope=cache_scope, verify_cached=verify_cached,
+            ))
+        except qq_mail_mcp.MailboxScopeChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except qq_mail_mcp.QQMailMCPError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return detail
 
     @router.get("/api/qq-mail/contacts")
-    async def qq_mail_contacts(account: str = "qq_mail", query: str = ""):
+    async def qq_mail_contacts(account: str = "qq_mail", query: str = "", account_scope: Optional[str] = None):
         loop = asyncio.get_running_loop()
         try:
-            contacts = await loop.run_in_executor(None, functools.partial(qq_mail_mcp.list_contacts, account, query))
+            contacts = await loop.run_in_executor(None, functools.partial(
+                qq_mail_mcp.list_contacts, account, query, expected_account_scope=account_scope,
+            ))
+        except qq_mail_mcp.MailboxScopeChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except qq_mail_mcp.QQMailMCPError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"contacts": contacts}
@@ -344,18 +374,27 @@ def create_router(runtime_dir: Path, *, frontend_dir: Path) -> MailRoutes:
             return await loop.run_in_executor(None, functools.partial(
                 qq_mail_mcp.set_mail_read, uid, bool(payload.read),
                 account=str(payload.account or "qq_mail"), folder=str(payload.folder or "inbox"),
+                expected_scope=payload.cache_scope,
             ))
+        except qq_mail_mcp.MailboxScopeChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except qq_mail_mcp.QQMailMCPError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @router.post("/api/qq-mail/mails/{uid}/collect")
-    async def qq_mail_collect(uid: str, account: str = Form("qq_mail"), attachment_ids: Optional[List[str]] = Form(None)):
+    async def qq_mail_collect(
+        uid: str, account: str = Form("qq_mail"), attachment_ids: Optional[List[str]] = Form(None),
+        folder: str = Form("inbox"), cache_scope: Optional[str] = Form(None),
+    ):
         """下载指定邮件的全部附件到本机。"""
         loop = asyncio.get_running_loop()
         try:
             result = await loop.run_in_executor(None, functools.partial(
                 qq_mail_mcp.collect_attachments, uid, account=account, attachment_ids=attachment_ids,
+                folder=folder, expected_scope=cache_scope,
             ))
+        except qq_mail_mcp.MailboxScopeChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except qq_mail_mcp.QQMailMCPError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return result
@@ -367,7 +406,10 @@ def create_router(runtime_dir: Path, *, frontend_dir: Path) -> MailRoutes:
         try:
             return await loop.run_in_executor(None, functools.partial(
                 qq_mail_mcp.delete_mail, uid, account=payload.account, folder=payload.folder,
+                expected_scope=payload.cache_scope,
             ))
+        except qq_mail_mcp.MailboxScopeChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except qq_mail_mcp.QQMailMCPError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 

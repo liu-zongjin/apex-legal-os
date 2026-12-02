@@ -38,6 +38,7 @@ LEGACY_COURT_DOCUMENT_SUBDIRS = ("#Stella电子送达归档", "#APEX电子送达
 CONTRACT_SUBDIR = "#委托合同及授权"
 CASE_ARCHIVE_SUBDIR = "#Stella案卷归档"
 LEGACY_CASE_ARCHIVE_SUBDIR = "APEX案卷归档"
+LEGACY_CASE_WORK_PRODUCT_SUBDIR = "Stella办案成果"
 CASE_FOLDER_NAMES = {
     "ai_answer": ("#Stella办案成果", "Stella 办案成果", "案件问答、时间轴及工作流生成的文件"),
     "mail_material": ("#Stella邮箱材料", "邮箱案件材料", "电子邮箱收取并归档到案件的附件"),
@@ -47,7 +48,7 @@ CASE_FOLDER_NAMES = {
     "case_archive": (CASE_ARCHIVE_SUBDIR, "案卷归档", "结案材料、卷内目录和办案小结"),
 }
 _DEFAULT_FOLDER_NAMES = {key: spec[0] for key, spec in CASE_FOLDER_NAMES.items()}
-_LEGACY_FOLDER_NAMES = {**_DEFAULT_FOLDER_NAMES, "ai_answer": "Stella办案成果", "mail_material": "#邮箱案件材料", "court_document": "#Stella电子送达归档", "download_material": "#下载材料", "case_archive": "Stella案卷归档"}
+_LEGACY_FOLDER_NAMES = {**_DEFAULT_FOLDER_NAMES, "ai_answer": LEGACY_CASE_WORK_PRODUCT_SUBDIR, "mail_material": "#邮箱案件材料", "court_document": "#Stella电子送达归档", "download_material": "#下载材料", "case_archive": "Stella案卷归档"}
 _FOLDER_NAMES_PREFERENCE = "case_folder_names"
 case_folder_lock = RLock()
 case_folder_in_use: Counter[tuple[Path, str]] = Counter()

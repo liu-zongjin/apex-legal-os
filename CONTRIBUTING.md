@@ -35,6 +35,37 @@ editing. Common starting points:
   Check the [stable source update policy](docs/SOURCE_UPDATE_CHANNEL.md) for
   changes that affect updates.
 
+## Browser tests on macOS
+
+On 2026-12-02, a Codex run of `apex_guard.py extended` triggered repeated macOS
+Chrome crash dialogs. Test discovery reached two launch paths. The case-picker
+test started the installed Chrome executable directly. The court login feedback
+tests passed the application's browser path to Playwright, which also started
+the installed Chrome. Both paths used headless mode and still crashed.
+[Case-picker tests](tests/test_case_picker.py) · [Court login feedback tests](tests/test_court_login_feedback.py)
+
+Before running a broad suite, inspect its discovered tests and any scripts they
+invoke for browser launches. Do the same for standalone browser scripts. Watch for
+`channel="chrome"`, direct paths to `Google Chrome.app`, and shared browser
+resolvers or fallback branches that can select the installed browser. Keep
+`STELLA_RUN_BROWSER_TESTS` unset for macOS suite discovery. That skips the seven
+browser cases in the two modules above while still running their non-browser checks.
+
+Run those browser cases separately from the repository root using a permitted
+execution path. If bundled Chromium is missing, run `python3 -m playwright install chromium`
+with the same interpreter used for the test command. Playwright gives these tests
+disposable browser sessions.
+
+```bash
+STELLA_RUN_BROWSER_TESTS=1 python3 -m unittest \
+  tests.test_case_picker.CasePickerBrowserTests.test_real_browser_interactions \
+  tests.test_court_login_feedback.CourtLoginFeedbackTests
+```
+
+If Chromium cannot start, report the browser check as blocked. If a crash dialog
+appears, stop the triggering command and inspect its launch path before retrying.
+[Repository browser launch rules](AGENTS.md#browser-test-launches-on-macos)
+
 ## Verification and review
 
 Follow [AGENTS.md](AGENTS.md) to choose checks for the actual change and its risk.

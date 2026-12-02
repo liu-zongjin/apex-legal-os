@@ -43,11 +43,24 @@ test('login validates origin, rate limit, password, secure cookie and expiry',as
  assert.equal(await authorized(new Request(origin,{headers:{Cookie:'__Host-stella_admin='+expired}}),env),false);
 });
 test('bounded allowlisted telemetry and rate limiting',async()=>{
- for(const body of [{...event,file:'case.docx'},{...event,install_id:'real-person'},{...event,version:'<script>'},null]){
+ for(const body of [{...event,file:'case.docx'},{...event,install_id:'real-person'},{...event,version:'<script>'},
+  {...event,install_id:[event.install_id]},{...event,version:Number(event.version)},{...event,os:[event.os]},null]){
  assert.throws(()=>validateEvent(body));assert.equal((await worker.fetch(request('/v1/events',body),env)).status,400);
  }
  assert.equal((await worker.fetch(request('/v1/events',{extra:'x'.repeat(600)}),env)).status,413);
  assert.equal((await worker.fetch(request('/v1/events',event),{...env,INGEST_LIMITER:{limit:async()=>({success:false})}})).status,429);
+});
+test('telemetry diagnostics do not write for requests rejected before admission',async()=>{
+ const count=async()=> (await env.DB.prepare('SELECT coalesce(sum(count),0) AS n FROM telemetry_health').first()).n;
+ const before=await count();
+ const limited={...env,INGEST_LIMITER:{limit:async()=>({success:false})}};
+ assert.equal((await worker.fetch(request('/v1/events',event),limited)).status,429);
+ const oversized={extra:'x'.repeat(600)};
+ const headers={'Content-Length':String(JSON.stringify(oversized).length)};
+ assert.equal((await worker.fetch(request('/v1/events',oversized,headers),env)).status,413);
+ assert.equal(await count(),before);
+ assert.equal((await worker.fetch(request('/v1/events',{}),env)).status,400);
+ assert.equal(await count(),before+1);
 });
 test('heartbeats deduplicate installations and daily active in real D1',async()=>{
  for(let i=0;i<3;i++)assert.equal((await worker.fetch(request('/v1/events',event),env)).status,204);

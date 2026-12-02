@@ -23,6 +23,7 @@ import json
 import os
 import re
 import socket
+import ssl
 import threading
 import time as _time
 from urllib.error import HTTPError, URLError
@@ -39,6 +40,10 @@ from .ai_config import effective_default_model
 
 
 class QQMailMCPError(RuntimeError):
+    pass
+
+
+class MailboxScopeChanged(QQMailMCPError):
     pass
 
 
@@ -149,6 +154,15 @@ def _credentials(account: str) -> Tuple[str, str]:
     return address, code
 
 
+def mailbox_account_scope(account: str, login_address: Optional[str] = None) -> Optional[str]:
+    """Identify the configured login without returning its address or credentials."""
+    host = _account_config(account)["host"]
+    login_address = _login_address(account) if login_address is None else login_address
+    if not login_address:
+        return None
+    return hashlib.sha256(json.dumps([account, host, login_address]).encode()).hexdigest()
+
+
 def _login_credentials(account: str) -> Tuple[str, str]:
     label = _account_config(account)["label"]
     address = _address(account)
@@ -157,6 +171,14 @@ def _login_credentials(account: str) -> Tuple[str, str]:
     if not address or not login_address or not code:
         raise QQMailMCPError(f"尚未配置{label}地址或授权码，请先到设置 → 管理 → MCP 服务中配置")
     return login_address, code
+
+
+def configured_mailbox_account_scope(account: str) -> Optional[str]:
+    try:
+        login_address, _ = _login_credentials(account)
+    except QQMailMCPError:
+        return None
+    return mailbox_account_scope(account, login_address)
 
 
 def _safe_logout(client: imaplib.IMAP4_SSL) -> None:
@@ -170,13 +192,29 @@ def _safe_logout(client: imaplib.IMAP4_SSL) -> None:
             pass
 
 
+def _mail_tls_context() -> ssl.SSLContext:
+    cafile = os.environ.get("SSL_CERT_FILE") or None
+    capath = os.environ.get("SSL_CERT_DIR") or None
+    if cafile or capath:
+        return ssl.create_default_context(cafile=cafile, capath=capath)
+    context = ssl.create_default_context()
+    if not context.cert_store_stats()["x509_ca"]:
+        # Some source-installed Python builds have no configured OpenSSL trust store.
+        import certifi
+
+        context.load_verify_locations(cafile=certifi.where())
+    return context
+
+
 def _connect(account: str) -> imaplib.IMAP4_SSL:
     label = _account_config(account)["label"]
     host = _account_config(account)["host"]
     login_address, code = _login_credentials(account)
     try:
-        client = imaplib.IMAP4_SSL(host, IMAP_PORT)
+        client = imaplib.IMAP4_SSL(host, IMAP_PORT, ssl_context=_mail_tls_context())
         client.sock.settimeout(20)
+    except ssl.SSLCertVerificationError as exc:
+        raise QQMailMCPError(f"{label}服务器证书验证失败（{host}）：{exc}") from exc
     except OSError as exc:
         raise QQMailMCPError(f"无法连接{label}服务器：{exc}") from exc
     try:
@@ -187,6 +225,7 @@ def _connect(account: str) -> imaplib.IMAP4_SSL:
     if status != "OK":
         _safe_logout(client)
         raise QQMailMCPError(f"{label}登录被拒绝，请重新生成授权码后更新配置")
+    client._stella_account_scope = mailbox_account_scope(account, login_address)
     return client
 
 
@@ -244,6 +283,40 @@ def _folder_name(folder: str, account: str = "qq_mail") -> str:
     if value not in folders:
         raise QQMailMCPError("未知的邮件文件夹")
     return folders[value]
+
+
+def _client_account_scope(client: imaplib.IMAP4_SSL) -> Optional[str]:
+    scope = getattr(client, "_stella_account_scope", None)
+    return scope if isinstance(scope, str) else None
+
+
+def _select_mailbox_scope(
+    client: imaplib.IMAP4_SSL, mailbox: str, *, readonly: bool = True,
+    expected_scope: Optional[str] = None,
+) -> Optional[str]:
+    status, _ = client.select(mailbox, readonly=readonly)
+    if status != "OK":
+        raise QQMailMCPError(f"无法打开邮件文件夹：{mailbox}")
+    response = client.response("UIDVALIDITY")
+    values = response[1] if isinstance(response, tuple) and len(response) == 2 else None
+    validity = next((value for value in values or () if isinstance(value, bytes)
+                     and re.fullmatch(rb"[1-9][0-9]{0,9}", value)), None)
+    account_scope = _client_account_scope(client)
+    scope = None
+    if account_scope and validity:
+        scope = hashlib.sha256(json.dumps([account_scope, mailbox, validity.decode("ascii")]).encode()).hexdigest()
+    if expected_scope is not None and expected_scope != scope:
+        raise MailboxScopeChanged("邮箱账号或文件夹已变更，请刷新邮件列表后重试")
+    return scope
+
+
+def validate_mailbox_scope(account: str, folder: str, expected_scope: str) -> None:
+    mailbox = _folder_name(folder, account)
+    client = _connect(account)
+    try:
+        _select_mailbox_scope(client, mailbox, expected_scope=expected_scope)
+    finally:
+        _safe_logout(client)
 
 
 def _mailbox_size(client: imaplib.IMAP4_SSL) -> int:
@@ -393,11 +466,13 @@ def _fetch_message(
     account: str = "qq_mail",
     _mailbox: str = "",
     _peek: bool = False,
+    _selected: bool = False,
 ) -> Tuple[email.message.Message, bytes]:
-    mailbox = _mailbox or _folder_name(folder, account)
-    status, _ = client.select(mailbox, readonly=True)
-    if status != "OK":
-        raise QQMailMCPError(f"无法打开邮件文件夹：{mailbox}")
+    if not _selected:
+        mailbox = _mailbox or _folder_name(folder, account)
+        status, _ = client.select(mailbox, readonly=True)
+        if status != "OK":
+            raise QQMailMCPError(f"无法打开邮件文件夹：{mailbox}")
     try:
         status, data = client.uid("fetch", uid, "(BODY.PEEK[])" if _peek else "(RFC822)")
     except imaplib.IMAP4.error as exc:
@@ -418,11 +493,14 @@ def _uid_set(
     keyword: str,
     folder: str = "inbox",
     account: str = "qq_mail",
+    *,
+    _selected: bool = False,
 ) -> List[str]:
-    mailbox = _folder_name(folder, account)
-    status, _ = client.select(mailbox, readonly=True)
-    if status != "OK":
-        raise QQMailMCPError(f"无法打开邮件文件夹：{mailbox}")
+    if not _selected:
+        mailbox = _folder_name(folder, account)
+        status, _ = client.select(mailbox, readonly=True)
+        if status != "OK":
+            raise QQMailMCPError(f"无法打开邮件文件夹：{mailbox}")
     criteria: List[str] = []
     if unread_only:
         criteria.append("UNSEEN")
@@ -503,7 +581,7 @@ def check_connection(account: str = "qq_mail") -> Dict[str, Any]:
     finally:
         _safe_logout(client)
     latency = int((_datetime.datetime.now() - started).total_seconds() * 1000)
-    return {"ok": True, "total": total, "latency_ms": latency}
+    return {"ok": True, "total": total, "latency_ms": latency, "account_scope": _client_account_scope(client)}
 
 
 # ── 摘要缓存：已加载邮件不重复下载 ──────────────────────────
@@ -517,12 +595,16 @@ def _summary_cache_path(account: str, folder: str = "inbox") -> Path:
     return data_folder / f"mail_summary_{account}{suffix}.json"
 
 
-def _load_summary_cache(account: str, folder: str = "inbox") -> Dict[str, Any]:
+def _load_summary_cache(
+    account: str, folder: str = "inbox", *, cache_scope: Optional[str] = None,
+) -> Dict[str, Any]:
     with _CACHE_LOCK:
         try:
             with open(_summary_cache_path(account, folder), encoding="utf-8") as file:
                 cache = json.load(file)
             if isinstance(cache, dict) and isinstance(cache.get("mails"), dict):
+                if cache_scope is not None and cache.get("cache_scope") != cache_scope:
+                    return {"mails": {}}
                 if folder == "inbox" and cache.get("version") != 2:
                     # Earlier invoice scans replaced original ZIP attachment names
                     # with generated member names in the shared mailbox summary.
@@ -547,7 +629,9 @@ def _save_summary_cache(account: str, cache: Dict[str, Any], folder: str = "inbo
     with _CACHE_LOCK:
         try:
             with open(temporary, "w", encoding="utf-8") as file:
-                json.dump({"version": 2, "mails": mails}, file, ensure_ascii=False)
+                json.dump({"version": 2, "mails": mails, **(
+                    {"cache_scope": cache["cache_scope"]} if cache.get("cache_scope") else {}
+                )}, file, ensure_ascii=False)
                 file.flush()
                 os.fsync(file.fileno())
             os.replace(temporary, path)
@@ -558,15 +642,36 @@ def _save_summary_cache(account: str, cache: Dict[str, Any], folder: str = "inbo
                 pass
 
 
+def _patch_summary_cache(
+    account: str, folder: str, scope: str, changes: Dict[str, Any], *, refresh: bool = False,
+) -> None:
+    with _CACHE_LOCK:
+        cache = _load_summary_cache(account, folder, cache_scope=scope)
+        if not refresh and cache.get("cache_scope") != scope:
+            return
+        if not changes and cache.get("cache_scope") == scope:
+            return
+        for uid, summary in changes.items():
+            if summary is None:
+                cache["mails"].pop(uid, None)
+            else:
+                cache["mails"].setdefault(uid, {}).update(summary)
+        cache["cache_scope"] = scope
+        _save_summary_cache(account, cache, folder)
+
+
 def _all_unread_uids(
     client: imaplib.IMAP4_SSL,
     folder: str = "inbox",
     account: str = "qq_mail",
+    *,
+    _selected: bool = False,
 ) -> set:
     try:
-        status, _ = client.select(_folder_name(folder, account), readonly=True)
-        if status != "OK":
-            return set()
+        if not _selected:
+            status, _ = client.select(_folder_name(folder, account), readonly=True)
+            if status != "OK":
+                return set()
         status, data = client.uid("search", None, b"UNSEEN")
     except imaplib.IMAP4.error:
         return set()
@@ -639,15 +744,28 @@ def _fetch_summaries(
 
 
 def list_mails(limit: int = 20, unread_only: bool = False, keyword: str = "", account: str = "qq_mail", folder: str = "inbox") -> List[Dict[str, Any]]:
-    """邮件摘要：按文件夹增量加载，已缓存的邮件不再重复下载。"""
-    _folder_name(folder, account)
+    """Compatibility entry point for MCP and non-browser callers."""
+    return list_mail_page(limit, unread_only, keyword, account, folder)["mails"]
+
+
+def list_mail_page(
+    limit: int = 20, unread_only: bool = False, keyword: str = "",
+    account: str = "qq_mail", folder: str = "inbox",
+) -> Dict[str, Any]:
+    """Read summaries from the selected mailbox generation on this connection."""
+    mailbox = _folder_name(folder, account)
     client = _connect(account)
     try:
-        uids = _uid_set(client, limit, unread_only, keyword, folder, account)
+        scope = _select_mailbox_scope(client, mailbox)
+        account_scope = _client_account_scope(client)
+        page = {"mails": [], "cache_scope": scope, "account_scope": account_scope}
+        uids = _uid_set(client, limit, unread_only, keyword, folder, account, _selected=True)
         if not uids:
-            return []
-        cache = _load_summary_cache(account, folder)
-        unread_uids = _all_unread_uids(client, folder, account) if folder == "inbox" else set()
+            if scope:
+                _patch_summary_cache(account, folder, scope, {}, refresh=True)
+            return page
+        cache = _load_summary_cache(account, folder, cache_scope=scope) if scope else {"mails": {}}
+        unread_uids = _all_unread_uids(client, folder, account, _selected=True) if folder == "inbox" else set()
         # 筛选条件只决定 UID 集合，不影响摘要内容；任何模式都应复用 UID 缓存。
         missing_uids = [
             uid for uid in uids
@@ -658,6 +776,7 @@ def list_mails(limit: int = 20, unread_only: bool = False, keyword: str = "", ac
             or "�" in str(cache["mails"][uid].get("subject") or "")
             or "�" in str(cache["mails"][uid].get("from") or "")
         ]
+        summaries = {}
         if missing_uids:
             summaries = _fetch_summaries(client, missing_uids, unread_uids)
             # 极少数服务器不返回可解析的 BODYSTRUCTURE 时，逐封回退以保证结果完整。
@@ -665,12 +784,13 @@ def list_mails(limit: int = 20, unread_only: bool = False, keyword: str = "", ac
                 if uid in summaries:
                     continue
                 try:
-                    message, raw = _fetch_message(client, uid, folder, account)
+                    message, raw = _fetch_message(client, uid, folder, account, _selected=True, _peek=True)
                 except QQMailMCPError:
                     continue
                 summaries[uid] = _summary_from_message(uid, message, uid not in unread_uids, raw)
             cache["mails"].update(summaries)
-            _save_summary_cache(account, cache, folder)
+        if scope:
+            _patch_summary_cache(account, folder, scope, summaries, refresh=True)
         result: List[Dict[str, Any]] = []
         for uid in uids:
             summary = cache["mails"].get(uid)
@@ -682,20 +802,19 @@ def list_mails(limit: int = 20, unread_only: bool = False, keyword: str = "", ac
             if folder in ("sent", "drafts"):
                 item["counterparty"] = item.get("to") or item.get("from")
             result.append(item)
-        if folder == "sent":
-            _record_contacts(account, *(str(item.get("to") or "") for item in result))
-        return result
+        if folder == "sent" and account_scope:
+            _record_contacts(account, *(str(item.get("to") or "") for item in result), account_scope=account_scope)
+        page["mails"] = result
+        return page
     finally:
         _safe_logout(client)
 
 
-def _update_cached_read_state(account: str, uid: str, is_read: bool, folder: str = "inbox") -> None:
-    cache = _load_summary_cache(account, folder)
-    item = (cache.get("mails") or {}).get(uid)
-    if item is None:
-        return
-    item["read"] = bool(is_read)
-    _save_summary_cache(account, cache, folder)
+def _update_cached_read_state(account: str, uid: str, is_read: bool, folder: str, scope: Optional[str]) -> None:
+    if scope:
+        with _CACHE_LOCK:
+            if uid in _load_summary_cache(account, folder, cache_scope=scope)["mails"]:
+                _patch_summary_cache(account, folder, scope, {uid: {"read": bool(is_read)}})
 
 
 def _set_mail_read_on_client(
@@ -704,14 +823,21 @@ def _set_mail_read_on_client(
     is_read: bool,
     folder: str = "inbox",
     account: str = "qq_mail",
-) -> None:
+    expected_scope: Optional[str] = None,
+) -> Optional[str]:
     if folder != "inbox":
         raise QQMailMCPError("只有收件箱邮件可以变更已读状态")
     mailbox = _folder_name(folder, account)
     try:
-        status, _ = client.select(mailbox, readonly=False)
-        if status != "OK":
-            raise QQMailMCPError(f"无法打开邮件文件夹：{mailbox}")
+        scope = _select_mailbox_scope(client, mailbox, readonly=False, expected_scope=expected_scope)
+    except imaplib.IMAP4.error as exc:
+        raise QQMailMCPError(f"更新邮件已读状态失败：{exc}") from exc
+    _store_mail_read_flag(client, uid, is_read)
+    return scope
+
+
+def _store_mail_read_flag(client: imaplib.IMAP4_SSL, uid: str, is_read: bool) -> None:
+    try:
         operation = "+FLAGS.SILENT" if is_read else "-FLAGS.SILENT"
         status, _ = client.uid("store", str(uid), operation, r"(\Seen)")
     except imaplib.IMAP4.error as exc:
@@ -720,14 +846,17 @@ def _set_mail_read_on_client(
         raise QQMailMCPError("更新邮件已读状态失败")
 
 
-def set_mail_read(uid: str, is_read: bool, account: str = "qq_mail", folder: str = "inbox") -> Dict[str, Any]:
+def set_mail_read(
+    uid: str, is_read: bool, account: str = "qq_mail", folder: str = "inbox",
+    *, expected_scope: Optional[str] = None,
+) -> Dict[str, Any]:
     """同步 IMAP 的 Seen 标记，并更新本机邮件摘要缓存。"""
     client = _connect(account)
     try:
-        _set_mail_read_on_client(client, uid, is_read, folder, account)
+        scope = _set_mail_read_on_client(client, uid, is_read, folder, account, expected_scope)
     finally:
         _safe_logout(client)
-    _update_cached_read_state(account, uid, is_read, folder)
+    _update_cached_read_state(account, uid, is_read, folder, scope)
     return {"uid": str(uid), "read": bool(is_read)}
 
 
@@ -742,42 +871,74 @@ def _mostly_english(text: str) -> bool:
 _ENGLISH_CLASSIFIER_VERSION = 2
 
 
-def classify_inbox_english(uids: List[str], account: str = "qq_mail") -> Dict[str, bool]:
+def classify_inbox_english(
+    uids: List[str], account: str = "qq_mail", *, expected_scope: Optional[str] = None,
+) -> Dict[str, bool]:
     """显式启用过滤时才读取正文并缓存“绝大部分英文”判定。"""
     safe_uids = list(dict.fromkeys(str(uid) for uid in uids if str(uid)))[:100]
-    cache = _load_summary_cache(account, "inbox")
-    pending = [
-        uid for uid in safe_uids
-        if (cache.get("mails") or {}).get(uid, {}).get("english_classifier_version") != _ENGLISH_CLASSIFIER_VERSION
-    ]
-    if pending:
-        client = _connect(account)
-        try:
-            for uid in pending:
-                try:
-                    message, raw = _fetch_message(client, uid, "inbox", account)
-                except QQMailMCPError:
-                    continue
-                item = cache.setdefault("mails", {}).setdefault(uid, _summary_from_message(uid, message, True, raw))
-                # 合并标题与正文；既能识别短英文验证码，也避免只看品牌名误伤中文正文。
-                item["mostly_english"] = _mostly_english(
-                    _message_header(message, raw, "Subject") + "\n" + _body_text(message)[:12000]
-                )
-                item["english_classifier_version"] = _ENGLISH_CLASSIFIER_VERSION
-        finally:
-            _safe_logout(client)
-        _save_summary_cache(account, cache, "inbox")
-    return {uid: bool((cache.get("mails") or {}).get(uid, {}).get("mostly_english")) for uid in safe_uids}
+    client = _connect(account)
+    try:
+        scope = _select_mailbox_scope(client, DEFAULT_FOLDER, expected_scope=expected_scope)
+        mails = _load_summary_cache(account, cache_scope=scope)["mails"] if scope else {}
+        changes = {}
+        for uid in safe_uids:
+            if mails.get(uid, {}).get("english_classifier_version") == _ENGLISH_CLASSIFIER_VERSION:
+                continue
+            try:
+                message, raw = _fetch_message(client, uid, "inbox", account, _selected=True, _peek=True)
+            except QQMailMCPError:
+                continue
+            item = _summary_from_message(uid, message, True, raw) if uid not in mails else {}
+            item["mostly_english"] = _mostly_english(
+                _message_header(message, raw, "Subject") + "\n" + _body_text(message)[:12000]
+            )
+            item["english_classifier_version"] = _ENGLISH_CLASSIFIER_VERSION
+            mails.setdefault(uid, {}).update(item)
+            changes[uid] = item
+        if scope and changes:
+            _patch_summary_cache(account, "inbox", scope, changes)
+        return {uid: bool(mails.get(uid, {}).get("mostly_english")) for uid in safe_uids}
+    finally:
+        _safe_logout(client)
 
 
-def read_mail(uid: str, account: str = "qq_mail", folder: str = "inbox") -> Dict[str, Any]:
+def read_mail(
+    uid: str, account: str = "qq_mail", folder: str = "inbox", *,
+    expected_scope: Optional[str] = None, verify_cached: bool = False,
+) -> Dict[str, Any]:
     """读取指定邮件的完整详情，含正文与附件信息。"""
+    uid = str(uid)
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", uid) or int(uid) > 4294967295:
+        raise QQMailMCPError("无效的单封邮件编号")
+    cached_check = verify_cached and expected_scope is not None
     client = _connect(account)
     try:
         # 打开收件箱邮件即视为已读，与网页端交互保持一致。
-        if folder == "inbox":
-            _set_mail_read_on_client(client, uid, True, folder, account)
-        message, raw = _fetch_message(client, uid, folder, account)
+        if folder == "inbox" and not cached_check:
+            scope = _set_mail_read_on_client(client, uid, True, folder, account, expected_scope)
+        else:
+            scope = _select_mailbox_scope(
+                client, _folder_name(folder, account), readonly=folder != "inbox", expected_scope=expected_scope,
+            )
+        if cached_check:
+            try:
+                status, records = client.uid("fetch", uid, "(UID)")
+            except imaplib.IMAP4.error as exc:
+                raise QQMailMCPError("无法核对缓存邮件，请刷新列表后重试") from exc
+            uid_pattern = re.compile(rb"(?:^|[ (])UID " + uid.encode("ascii") + rb"(?=[ )]|$)", re.IGNORECASE)
+            if status != "OK" or not any(isinstance(record, bytes) and uid_pattern.search(record)
+                                         for record in records or ()):
+                raise QQMailMCPError("邮件可能已移动或删除，请刷新列表")
+            if folder == "inbox":
+                _store_mail_read_flag(client, uid, True)
+                _update_cached_read_state(account, uid, True, folder, scope)
+            return {
+                "uid": uid, "account_scope": _client_account_scope(client),
+                "cache_scope": scope, "cached_body_valid": True,
+            }
+        message, raw = _fetch_message(client, uid, folder, account, _selected=True, _peek=True)
+        body = _body_text(message)
+        body_complete = folder in {"sent", "drafts"}
         detail = {
             "uid": uid,
             "date": _message_date(message),
@@ -786,27 +947,35 @@ def read_mail(uid: str, account: str = "qq_mail", folder: str = "inbox") -> Dict
             "cc": _message_header(message, raw, "Cc"),
             "subject": _message_header(message, raw, "Subject") or "（无主题）",
             "folder": folder,
-            "body": _body_text(message)[:6000],
+            "account_scope": _client_account_scope(client),
+            "cache_scope": scope,
+            "body": body if body_complete else body[:6000],
             "body_html": _body_html(message),
             # 让前端淘汰旧版纯文本/云附件正文缓存，重新读取新版云附件卡片。
             "body_render_version": 2,
             "attachments": _attachments(message),
         }
+        if body_complete:
+            detail["body_complete"] = True
+        if folder == "drafts":
+            detail["bcc"] = _message_header(message, raw, "Bcc")
     finally:
         _safe_logout(client)
     if folder == "inbox":
-        _update_cached_read_state(account, uid, True, folder)
+        _update_cached_read_state(account, uid, True, folder, scope)
     return detail
 
 
 def collect_attachments(
     uid: str, account: str = "qq_mail", attachment_ids: Optional[List[str]] = None,
     destination_dir: Optional[Path] = None, progress=None, folder: str = "inbox",
+    *, expected_scope: Optional[str] = None,
 ) -> Dict[str, Any]:
     """下载指定邮件的全部附件（发票/文档/压缩包）到本机目录。"""
     client = _connect(account)
     try:
-        message, _ = _fetch_message(client, uid, account=account, folder=folder)
+        _select_mailbox_scope(client, _folder_name(folder, account), expected_scope=expected_scope)
+        message, _ = _fetch_message(client, uid, account=account, folder=folder, _selected=True, _peek=True)
     finally:
         _safe_logout(client)
     saved: List[Dict[str, Any]] = []
@@ -855,32 +1024,62 @@ def collect_attachments(
     }
 
 
-def delete_mail(uid: str, account: str = "qq_mail", folder: str = "inbox") -> Dict[str, Any]:
+def delete_mail(
+    uid: str, account: str = "qq_mail", folder: str = "inbox", *,
+    expected_scope: Optional[str] = None,
+) -> Dict[str, Any]:
     """删除一封邮件并立刻从当前 IMAP 文件夹移除。"""
+    uid = str(uid)
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", uid) or int(uid) > 4294967295:
+        raise QQMailMCPError("删除邮件需要有效的单封邮件编号")
     client = _connect(account)
     try:
         mailbox = _folder_name(folder, account)
-        status, _ = client.select(mailbox, readonly=False)
+        scope = _select_mailbox_scope(client, mailbox, readonly=False, expected_scope=expected_scope)
+        scoped_expunge = {"UIDPLUS", "IMAP4REV2"}
+        if not scoped_expunge.intersection(client.capabilities):
+            # Python 的初始能力列表可能来自认证前，再读取一次认证后的能力。
+            status, advertised = client.capability()
+            capabilities = advertised[0].decode("ascii", errors="ignore").upper().split() if status == "OK" and advertised else []
+            if not scoped_expunge.intersection(capabilities):
+                raise QQMailMCPError("当前邮箱服务器不支持安全的单封删除，请在邮箱网页端处理")
+
+        status, records = client.uid("fetch", uid, "(UID FLAGS)")
         if status != "OK":
-            raise QQMailMCPError(f"无法打开邮件文件夹：{mailbox}")
-        status, _ = client.uid("store", str(uid), "+FLAGS.SILENT", "(\\Deleted)")
-        if status != "OK":
-            raise QQMailMCPError("删除邮件失败")
-        # 当前连接只操作用户主动删除的邮件；服务端不支持 UID EXPUNGE 时回退。
-        status, _ = client.uid("expunge", str(uid))
-        if status != "OK":
-            status, _ = client.expunge()
-        if status != "OK":
-            raise QQMailMCPError("删除邮件失败")
-    except imaplib.IMAP4.error as exc:
+            raise QQMailMCPError("无法读取待删除邮件的状态")
+        uid_pattern = re.compile(rb"(?:^|[ (])UID " + uid.encode("ascii") + rb"(?=[ )]|$)", re.IGNORECASE)
+        record = next((record for record in records or [] if isinstance(record, bytes) and uid_pattern.search(record)), None)
+        if record is not None:
+            flags = re.search(rb"(?:^|[ (])FLAGS \(([^)]*)\)", record, re.IGNORECASE)
+            if flags is None:
+                raise QQMailMCPError("无法读取待删除邮件的状态")
+            added_deleted_flag = b"\\DELETED" not in flags.group(1).upper().split()
+            if added_deleted_flag:
+                status, _ = client.uid("store", uid, "+FLAGS.SILENT", "(\\Deleted)")
+                if status != "OK":
+                    raise QQMailMCPError("删除邮件失败")
+            try:
+                status, _ = client.uid("expunge", uid)
+                if status != "OK":
+                    raise imaplib.IMAP4.error("邮箱服务器拒绝单封删除")
+            except (imaplib.IMAP4.abort, OSError) as exc:
+                raise QQMailMCPError("邮件删除结果未知，请在邮箱网页端核对") from exc
+            except imaplib.IMAP4.error as exc:
+                if added_deleted_flag:
+                    try:
+                        restored, _ = client.uid("store", uid, "-FLAGS.SILENT", "(\\Deleted)")
+                    except (imaplib.IMAP4.error, OSError):
+                        restored = "NO"
+                    if restored != "OK":
+                        raise QQMailMCPError("删除失败，邮件可能仍带有删除标记，请在邮箱网页端核对") from exc
+                raise QQMailMCPError("邮箱服务器拒绝单封删除") from exc
+    except (imaplib.IMAP4.error, OSError) as exc:
         raise QQMailMCPError(f"删除邮件失败：{exc}") from exc
     finally:
         _safe_logout(client)
-    cache = _load_summary_cache(account, folder)
-    if str(uid) in (cache.get("mails") or {}):
-        cache["mails"].pop(str(uid), None)
-        _save_summary_cache(account, cache, folder)
-    return {"success": True, "uid": str(uid), "folder": folder}
+    if scope:
+        _patch_summary_cache(account, folder, scope, {uid: None})
+    return {"success": True, "uid": uid, "folder": folder}
 
 
 def collect_invoice_attachments(
@@ -1900,9 +2099,9 @@ def _build_smtp_message(
     else:
         message.attach(MIMEText(body or "", "plain", "utf-8"))
     for item in attachments[:MAX_ATTACHMENTS]:
-        filename = str(item.get("filename") or "attachment").strip()
-        data = item.get("content") or b""
-        if not filename or not data:
+        filename = str(item.get("filename") or "").strip() or "attachment"
+        data = item.get("content")
+        if data is None:
             continue
         part = MIMEApplication(data, _subtype="octet-stream")
         part.add_header("Content-Disposition", "attachment", filename=("utf-8", "", filename))
@@ -2011,7 +2210,7 @@ def _send_smtp_message(
     host, port = SMTP_HOSTS[account]
     client = None
     try:
-        client = smtplib.SMTP_SSL(host, port, timeout=30)
+        client = smtplib.SMTP_SSL(host, port, timeout=30, context=_mail_tls_context())
         client.login(login_address, auth_code)
         refused = client.sendmail(address, recipients, message_bytes)
         if isinstance(refused, dict) and refused:
@@ -2024,7 +2223,11 @@ def _send_smtp_message(
                     details.append(f"{recipient}：{error[0]} {reason}")
                 else:
                     details.append(f"{recipient}：{error}")
-            raise QQMailMCPError(f"{label}拒收收件人，邮件未完成提交：" + "；".join(details))
+            raise QQMailMCPError(
+                f"{label}已接受部分收件人，以下地址被拒收。请仅向被拒收的地址补发：" + "；".join(details)
+            )
+    except ssl.SSLCertVerificationError as exc:
+        raise QQMailMCPError(f"{label}发信服务器证书验证失败（{host}）：{exc}") from exc
     except smtplib.SMTPAuthenticationError as exc:
         raise QQMailMCPError(f"{label}发信认证失败，请检查授权码") from exc
     except smtplib.SMTPDataError as exc:
@@ -2058,6 +2261,8 @@ def send_mail(
     attachments: Optional[List[Dict[str, Any]]] = None,
     use_cloud_attachments: bool = False,
     use_large_attachments: bool = False,
+    *,
+    expected_account_scope: Optional[str] = None,
 ) -> Dict[str, Any]:
     """通过 SMTP 发送邮件；网易云附件和 QQ 超大附件分别走官方网页通道。"""
     config = _account_config(account)
@@ -2067,7 +2272,10 @@ def send_mail(
         raise QQMailMCPError("云附件目前仅支持网易企业邮箱，请切换发件账号")
     if use_large_attachments and account != "qq_mail":
         raise QQMailMCPError("QQ超大附件目前仅支持 QQ邮箱，请切换发件账号")
-    login_address = _login_address(account)
+    login_address = _login_address(account) or address
+    account_scope = mailbox_account_scope(account, login_address)
+    if expected_account_scope is not None and expected_account_scope != account_scope:
+        raise MailboxScopeChanged("发件账号已变更，请刷新邮箱后重新写信")
     if not to or not to.strip():
         raise QQMailMCPError("收件人不能为空")
     recipients = [item.strip() for item in re.split(r"[,;，；]", to) if item.strip()]
@@ -2081,6 +2289,8 @@ def send_mail(
         all_recipients.extend(item.strip() for item in re.split(r"[,;，；]", bcc) if item.strip())
 
     original_attachments = list((attachments or [])[:MAX_ATTACHMENTS])
+    cloud_candidates = [item for item in original_attachments if item.get("content")]
+    empty_attachments = [item for item in original_attachments if item.get("content") == b""]
     outgoing_body = body
     outgoing_body_html = body_html
     cloud_items: List[Dict[str, Any]] = []
@@ -2093,7 +2303,7 @@ def send_mail(
     # 云附件，避免再次把 80MB 级文件送进 SMTP MIME 编码流程。
     cloud_should_attempt = bool(
         account == "netease_exmail"
-        and original_attachments
+        and cloud_candidates
         and (use_cloud_attachments or len(
             _build_smtp_message(address, label, to, subject, body, body_html, cc, original_attachments
             ).as_bytes()
@@ -2102,20 +2312,20 @@ def send_mail(
     if cloud_should_attempt:
         cloud_attempted = True
         try:
-            cloud_items = _upload_netease_cloud_attachments(original_attachments)
-            if len(cloud_items) != len([item for item in original_attachments if item.get("content")]):
+            cloud_items = _upload_netease_cloud_attachments(cloud_candidates)
+            if len(cloud_items) != len(cloud_candidates):
                 raise QQMailMCPError("网易云附件未完成全部文件上传")
             outgoing_body, outgoing_body_html = _append_cloud_attachment_links(
                 body, body_html, cloud_items,
             )
-            original_attachments = []
+            original_attachments = empty_attachments
         except QQMailMCPError as exc:
             cloud_fallback_reason = str(exc)
             cloud_items = []
 
     large_should_attempt = bool(
         account == "qq_mail"
-        and original_attachments
+        and cloud_candidates
         and (use_large_attachments or len(
             _build_smtp_message(address, label, to, subject, body, body_html, cc, original_attachments
             ).as_bytes()
@@ -2124,13 +2334,13 @@ def send_mail(
     if large_should_attempt:
         large_attempted = True
         try:
-            large_items = _upload_qq_large_attachments(original_attachments)
-            if len(large_items) != len([item for item in original_attachments if item.get("content")]):
+            large_items = _upload_qq_large_attachments(cloud_candidates)
+            if len(large_items) != len(cloud_candidates):
                 raise QQMailMCPError("QQ邮箱超大附件未完成全部文件上传")
             outgoing_body, outgoing_body_html = _append_qq_large_attachment_links(
                 outgoing_body, outgoing_body_html, large_items,
             )
-            original_attachments = []
+            original_attachments = empty_attachments
         except QQMailMCPError as exc:
             large_fallback_reason = str(exc)
             large_items = []
@@ -2140,6 +2350,7 @@ def send_mail(
     )
     message_bytes = message.as_bytes()
     submitted_messages = 0
+    saved_to_sent = True
     split = False
     if len(message_bytes) <= MAX_SMTP_MESSAGE_BYTES:
         deliveries = [(
@@ -2188,16 +2399,25 @@ def send_mail(
             deliveries.append((part_subject, split_body, split_body_html, part_attachments, part_bytes))
 
     for part_subject, _, _, part_attachments, part_bytes in deliveries:
-        _send_smtp_message(account, address, login_address, auth_code, all_recipients, part_bytes)
+        try:
+            _send_smtp_message(account, address, login_address, auth_code, all_recipients, part_bytes)
+        except QQMailMCPError as exc:
+            if not submitted_messages:
+                raise
+            raise QQMailMCPError(
+                f"已确认提交前 {submitted_messages} 封分卷邮件。后续分卷出现问题，请核对已发送及退信后再补发。{exc}"
+            ) from exc
         # QQ/腾讯企业邮箱不会稳定地替 SMTP 发信保存“已发送”，因此由本地补写一份；
         # 网易会自动保存，不能再 APPEND，否则会在“已发送”中出现两个相同副本。
-        if config.get("smtp_server_saves_sent"):
-            saved_to_sent = True
-        else:
-            saved_to_sent = _append_message(account, "sent", part_bytes, "(\\Seen)")
+        if not config.get("smtp_server_saves_sent"):
+            try:
+                part_saved = _append_message(account, "sent", part_bytes, "(\\Seen)", expected_account_scope=account_scope)
+            except MailboxScopeChanged:
+                part_saved = False
+            saved_to_sent = saved_to_sent and part_saved
         submitted_messages += 1
 
-    _record_contacts(account, to, cc)
+    _record_contacts(account, to, cc, account_scope=account_scope)
     return {
         "success": True,
         "submitted_to_smtp": True,
@@ -2218,12 +2438,19 @@ def send_mail(
     }
 
 
-def _append_message(account: str, folder: str, message_bytes: bytes, flags: str = "") -> bool:
+def _append_message(
+    account: str, folder: str, message_bytes: bytes, flags: str = "",
+    *, expected_account_scope: Optional[str] = None,
+) -> bool:
     client = None
     try:
         client = _connect(account)
+        if expected_account_scope is not None and expected_account_scope != _client_account_scope(client):
+            raise MailboxScopeChanged("邮箱账号已变更，请刷新邮箱后重试")
         status, _ = client.append(_folder_name(folder, account), flags, None, message_bytes)
         return status == "OK"
+    except MailboxScopeChanged:
+        raise
     except (QQMailMCPError, imaplib.IMAP4.error, OSError):
         return False
     finally:
@@ -2231,17 +2458,20 @@ def _append_message(account: str, folder: str, message_bytes: bytes, flags: str 
             _safe_logout(client)
 
 
-def _contacts_path(account: str) -> Path:
+def _contacts_path(account: str, account_scope: str) -> Path:
     folder = _BASE_DIR / "data"
     folder.mkdir(parents=True, exist_ok=True)
-    return folder / f"mail_contacts_{account}.json"
+    return folder / f"mail_contacts_{account}_{account_scope}.json"
 
 
-def _record_contacts(account: str, *values: str) -> None:
+def _record_contacts(account: str, *values: str, account_scope: Optional[str]) -> None:
+    if not account_scope:
+        return
     found = {}
+    path = _contacts_path(account, account_scope)
     with _CACHE_LOCK:
         try:
-            stored = json.loads(_contacts_path(account).read_text(encoding="utf-8"))
+            stored = json.loads(path.read_text(encoding="utf-8"))
             found = {str(item.get("email", "")).lower(): item for item in stored if item.get("email")}
         except (OSError, ValueError, TypeError):
             pass
@@ -2251,15 +2481,23 @@ def _record_contacts(account: str, *values: str) -> None:
                 continue
             found[address] = {"email": address, "name": name.strip(), "last_used": _datetime.datetime.now().isoformat(timespec="seconds")}
         try:
-            _contacts_path(account).write_text(json.dumps(list(found.values()), ensure_ascii=False), encoding="utf-8")
+            path.write_text(json.dumps(list(found.values()), ensure_ascii=False), encoding="utf-8")
         except OSError:
             pass
 
 
-def list_contacts(account: str = "qq_mail", query: str = "") -> List[Dict[str, str]]:
+def list_contacts(
+    account: str = "qq_mail", query: str = "", *, expected_account_scope: Optional[str] = None,
+) -> List[Dict[str, str]]:
     _account_config(account)
+    scope = configured_mailbox_account_scope(account)
+    if expected_account_scope is not None and expected_account_scope != scope:
+        raise MailboxScopeChanged("邮箱账号已变更，请刷新邮箱后重试")
+    if not scope:
+        return []
     try:
-        items = json.loads(_contacts_path(account).read_text(encoding="utf-8"))
+        with _CACHE_LOCK:
+            items = json.loads(_contacts_path(account, scope).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         items = []
     needle = str(query or "").strip().lower()
@@ -2269,6 +2507,7 @@ def list_contacts(account: str = "qq_mail", query: str = "") -> List[Dict[str, s
 
 def save_draft(
     account: str, to: str, subject: str, body: str, cc: str = "", bcc: str = "", body_html: str = "",
+    *, expected_account_scope: Optional[str] = None,
 ) -> Dict[str, Any]:
     """将当前编辑内容写入 IMAP 草稿箱；附件可在发送前再次添加。"""
     from email.header import Header
@@ -2277,10 +2516,14 @@ def save_draft(
     from email.utils import formataddr
     label = _account_config(account)["label"]
     address, _ = _credentials(account)
+    scope = mailbox_account_scope(account)
+    if expected_account_scope is not None and expected_account_scope != scope:
+        raise MailboxScopeChanged("发件账号已变更，请刷新邮箱后重新写信")
     message = MIMEMultipart()
     message["From"] = formataddr((str(Header(label, "utf-8")), address))
     message["To"] = to
     if cc: message["Cc"] = cc
+    if bcc: message["Bcc"] = bcc
     message["Subject"] = subject or "（无主题）"
     if body_html.strip():
         alternative = MIMEMultipart("alternative")
@@ -2289,7 +2532,7 @@ def save_draft(
         message.attach(alternative)
     else:
         message.attach(MIMEText(body or "", "plain", "utf-8"))
-    if not _append_message(account, "drafts", message.as_bytes(), "(\\Draft)"):
+    if not _append_message(account, "drafts", message.as_bytes(), "(\\Draft)", expected_account_scope=scope):
         raise QQMailMCPError("保存草稿失败，请稍后重试")
     return {"success": True}
 

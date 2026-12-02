@@ -23,6 +23,7 @@ do {
         items.append([
             "text": candidate.string,
             "x": box.minX,
+            "width": box.width,
             // Vision 坐标原点在左下；转换为从上向下，便于 Python 归并成表格行。
             "y": 1 - box.maxY,
             "height": box.height,

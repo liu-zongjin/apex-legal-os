@@ -35,6 +35,66 @@ from backend.case_files import (
 
 
 class CaseFilesTests(unittest.TestCase):
+    def test_citation_page_reports_invalid_pdf(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from backend import case_files
+
+        path = self.root / '损坏的原件.pdf'
+        path.write_bytes(b'not a PDF')
+        app = FastAPI()
+        case_files.register_case_file_routes(app, self.get_db, self.root, parse_file=None, call_ai=None)
+        with patch.object(case_files, '_bound_root', return_value=self.root), TestClient(app) as client:
+            response = client.post('/api/case-manager/cases/1/local-files/citation-page',
+                                   json={'path': path.name, 'page': 1, 'quote': '合同约定支付工程款'})
+        self.assertEqual(response.status_code, 422)
+        self.assertIn('无法读取 PDF', response.json()['detail'])
+
+    def test_citation_page_locates_scanned_original_without_changing_it(self):
+        import io
+        import fitz
+        from PIL import Image
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from backend import case_files
+
+        image = io.BytesIO()
+        Image.new('RGB', (100, 100), 'white').save(image, 'PNG')
+        path = self.root / '匿名扫描.pdf'
+        with fitz.open() as pdf:
+            page = pdf.new_page()
+            page.insert_image(page.rect, stream=image.getvalue())
+            pdf.save(path)
+        original = path.read_bytes()
+        app = FastAPI()
+        case_files.register_case_file_routes(app, self.get_db, self.root, parse_file=None, call_ai=None)
+        with patch.object(case_files, '_bound_root', return_value=self.root), \
+             patch('backend.case_source_preview._local_ocr_lines', return_value=[
+                 {'text': '合同约定支付工程款', 'rect': (20, 30, 220, 50)}]) as local:
+            with TestClient(app) as client:
+                response = client.post('/api/case-manager/cases/1/local-files/citation-page',
+                                       json={'path': path.name, 'page': 1, 'quote': '合同约定支付工程款'})
+                repeated = client.post('/api/case-manager/cases/1/local-files/citation-page',
+                                       json={'path': path.name, 'page': 1, 'quote': '合同约定支付工程款'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers['X-Stella-Citation-Status'], 'local_ocr')
+        self.assertEqual(response.headers['X-Stella-Citation-Page'], '1')
+        self.assertTrue(response.content.startswith(b'\x89PNG'))
+        self.assertEqual(repeated.content, response.content)
+        self.assertEqual(path.read_bytes(), original)
+        local.assert_called_once()
+        with patch.object(case_files, '_bound_root', return_value=self.root), TestClient(app) as client:
+            invalid = client.post('/api/case-manager/cases/1/local-files/citation-page',
+                                  json={'path': path.name, 'page': 0, 'quote': '合同约定支付工程款'})
+            self.assertEqual(invalid.status_code, 422)
+            def changed(*_args, **_kwargs):
+                path.write_bytes(original + b'changed')
+                return [{'text': '双方另有付款约定', 'rect': (20, 30, 220, 50)}]
+            with patch('backend.case_source_preview._local_ocr_lines', side_effect=changed):
+                response = client.post('/api/case-manager/cases/1/local-files/citation-page',
+                                       json={'path': path.name, 'page': 1, 'quote': '双方另有付款约定'})
+            self.assertEqual(response.status_code, 409)
+
     def test_default_vision_model_stages_both_uploaded_and_bound_images_without_ocr(self):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
@@ -119,6 +179,7 @@ class CaseFilesTests(unittest.TestCase):
         document = Document()
         document.add_paragraph('第一段匿名材料')
         document.add_paragraph('第二段需要核对的内容')
+        document.add_table(rows=1, cols=1).cell(0, 0).text = '匿名表格原句'
         document.save(self.root / '材料.docx')
         app = FastAPI()
         case_files.register_case_file_routes(app, self.get_db, self.root, parse_file=None, call_ai=None)
@@ -128,6 +189,8 @@ class CaseFilesTests(unittest.TestCase):
             invalid = client.post('/api/case-manager/cases/1/local-files/citation-preview', json={'path': '../材料.docx'})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['paragraphs'][1], {'number': 2, 'text': '第二段需要核对的内容'})
+        self.assertTrue(any(block['location'] == '第1表第1行' and block['text'] == '匿名表格原句'
+                            for block in response.json()['blocks']))
         self.assertNotEqual(invalid.status_code, 200)
 
     def test_file_evidence_budget_preserves_each_file_and_original_spans(self):

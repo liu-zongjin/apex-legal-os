@@ -5,7 +5,7 @@ import os
 import re
 from pathlib import Path
 
-from .case_automation import CASE_FOLDER_NAMES
+from .case_automation import CASE_FOLDER_NAMES, LEGACY_CASE_WORK_PRODUCT_SUBDIR
 
 # Larger PDFs are usually exhibits; never read them automatically as pleadings.
 MAX_PDF_BYTES = 12 * 1024 * 1024
@@ -65,9 +65,12 @@ def _content_head(path):
 def discover(root, parties=(), *, output_name=CASE_FOLDER_NAMES['ai_answer'][0]):
     candidates, evidence, skipped_large = [], [], 0
     count = 0
+    # The same case folder can be bound by installations using different defaults.
+    work_product_names = {name.casefold() for name in
+                          (output_name, CASE_FOLDER_NAMES['ai_answer'][0], LEGACY_CASE_WORK_PRODUCT_SUBDIR)}
     for current, dirs, names in os.walk(root, followlinks=False):
         folder = Path(current)
-        dirs[:] = sorted(name for name in dirs if not name.startswith('.') and name != output_name
+        dirs[:] = sorted(name for name in dirs if not name.startswith('.') and name.casefold() not in work_product_names
                          and not (folder / name).is_symlink())
         for name in sorted(names):
             path = folder/name

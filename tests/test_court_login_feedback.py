@@ -1,26 +1,29 @@
 """隔离浏览器验证登录反馈，不访问法院或使用真实账号。"""
+import os
+import sys
 import time
 import unittest
 from playwright.async_api import async_playwright
 from backend.court_online_service import (
     _arm_login_feedback,
-    _browser_executable,
     _refresh_captcha_image,
     _wait_login_result,
 )
 
 
+@unittest.skipIf(
+    sys.platform == 'darwin' and os.environ.get('STELLA_RUN_BROWSER_TESTS') != '1',
+    'On macOS, opt in with STELLA_RUN_BROWSER_TESTS=1 outside the command sandbox',
+)
 class CourtLoginFeedbackTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.driver = await async_playwright().start()
-        self.browser = await self.driver.chromium.launch(executable_path=_browser_executable() or None, headless=True)
-        self.page = await self.browser.new_page()
+        driver = await async_playwright().start()
+        self.addAsyncCleanup(driver.stop)
+        browser = await driver.chromium.launch(headless=True)
+        self.addAsyncCleanup(browser.close)
+        self.page = await browser.new_page()
         await self.page.route('http://login.test/**', lambda route: route.fulfill(body='<html><body></body></html>', content_type='text/html'))
         await self.page.goto('http://login.test/#/pagesGrxx/pc/login/index')
-
-    async def asyncTearDown(self):
-        await self.browser.close()
-        await self.driver.stop()
 
     async def test_captcha_error_within_one_second(self):
         await _arm_login_feedback(self.page)

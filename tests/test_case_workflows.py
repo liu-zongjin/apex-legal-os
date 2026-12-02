@@ -698,7 +698,7 @@ class WorkflowTests(unittest.TestCase):
         updates=[{'id':row['id'],'status':row['review_status'],'note':row['review_note']} for row in job['timeline_events']]
         with patch('backend.platform_files.has_picker',return_value=True), patch('backend.platform_files.run',return_value=CompletedProcess([],0,str(external)+'\n','')), patch('backend.matter_local_links.local'):
             token=self.client.post(prefix+'/timeline-select-file').json()['token']
-            response=self.client.put(prefix+'/timeline',json={'revision':job['revision'],'events':updates,'manual_events':[{'native_token':token,'description':'用户添加的事件'}]})
+            response=self.client.put(prefix+'/timeline',json={'revision':job['revision'],'events':updates,'manual_events':[{'native_token':token,'description':'用户添加的事件','quote':'Anonymous evidence page 1'}]})
             self.assertEqual(response.status_code,200,response.text)
             row=next(row for row in response.json()['timeline_events'] if row['description']=='用户添加的事件')
             query={'path':row['evidence'][0]['path'],'event_id':row['id']}
@@ -707,6 +707,13 @@ class WorkflowTests(unittest.TestCase):
             page=self.client.get(prefix+'/material-page',params=query)
             self.assertEqual(page.status_code,200,page.text)
             self.assertEqual(page.headers['content-type'],'image/png')
+            self.assertEqual(self.client.get(prefix+'/material-page',params={**query,'page':2}).status_code,422)
+            with patch('backend.case_source_preview.render_pdf_citation',side_effect=fitz.FileDataError('broken PDF')):
+                broken=self.client.get(prefix+'/material-page',params=query)
+                self.assertEqual(broken.status_code,422)
+                self.assertIn('无法定位引用原页',broken.json()['detail'])
+            external.write_bytes(b'changed')
+            self.assertEqual(self.client.get(prefix+'/material-page',params=query).status_code,409)
         self.assertEqual(self.client.get(prefix+'/material-page',params=query).status_code,403)
 
     def test_timeline_purge_removes_excluded_events_and_preserves_other_records(self):

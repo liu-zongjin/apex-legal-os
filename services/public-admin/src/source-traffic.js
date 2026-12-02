@@ -11,8 +11,9 @@ export async function syncSourceTraffic(env) {
   for (const key of ['views','clones']) if(!valid(data[key].count)||!valid(data[key].uniques)||!Array.isArray(data[key][key])||data[key][key].some(r=>!/^\d{4}-\d{2}-\d{2}T00:00:00Z$/.test(r.timestamp)||!valid(r.count)||!valid(r.uniques))) throw new Error('invalid_traffic');
   if(!Array.isArray(data.referrers)||!Array.isArray(data.paths)) throw new Error('invalid_traffic');
   const now=Math.floor(Date.now()/1000), views=new Map(data.views.views.map(r=>[r.timestamp.slice(0,10),r])), clones=new Map(data.clones.clones.map(r=>[r.timestamp.slice(0,10),r]));
-  const days=[...new Set([...views.keys(),...clones.keys()])];
-  if(!days.length||days.some(d=>!views.has(d)||!clones.has(d))) throw new Error('incomplete_traffic');
+  // Preserve the independent upstream series in the latest snapshot. Daily history
+  // requires both values, so an omitted date cannot overwrite a known count.
+  const days=[...views.keys()].filter(day=>clones.has(day));
   const commands=days.map(day=>env.DB.prepare('INSERT INTO source_traffic_days VALUES(?,?,?,?,?,?) ON CONFLICT(day) DO UPDATE SET views=excluded.views,view_uniques=excluded.view_uniques,clones=excluded.clones,clone_uniques=excluded.clone_uniques,updated_at=excluded.updated_at').bind(day,views.get(day).count,views.get(day).uniques,clones.get(day).count,clones.get(day).uniques,now));
   commands.push(env.DB.prepare('INSERT INTO source_traffic_latest VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at').bind(JSON.stringify(data),now));
   await env.DB.batch(commands);

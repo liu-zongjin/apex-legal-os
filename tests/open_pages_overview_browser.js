@@ -5,30 +5,37 @@ const root = path.resolve(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'frontend/index.html'), 'utf8');
 const markup = html.slice(html.indexOf('  <div class="open-pages-overview"'), html.indexOf('  <!-- 设置 Modal -->'));
 const source = fs.readFileSync(path.join(root, 'frontend/app.js'), 'utf8');
-const overview = source.slice(source.indexOf('function getOpenPageTypeLabel('), source.indexOf('function chooseOpenPageFromOverview('));
+const tabTypes = source.slice(source.indexOf('const TAB_TYPES ='), source.indexOf('const SMART_HIBERNATION_KEY ='));
+const caseSystem = source.slice(source.indexOf('const CASE_SYSTEM_LABEL ='), source.indexOf('// 已打开的效率工具'));
+const overview = source.slice(source.indexOf('const openPagesOverviewKeyState ='), source.indexOf('function getCaseManagerTabForMessageSource('));
 const bootstrap = `
-  const TAB_TYPES = new Proxy({}, {get: (_, key) => key});
+  ${tabTypes}
+  ${caseSystem}
   const TAB_ICONS = new Proxy({}, {get: () => '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></svg>'});
   const TOOLS_GROUP_ICON = '', COURT_ONLINE_TAB_TYPES = new Set(),
     KNOWLEDGE_CENTER_TAB_TYPES = new Set(), SETTINGS_TAB_TYPES = new Set();
   const tabState = { activeTabId: 'tool-0', tabs: [
-    ...Array.from({length: 7}, (_, i) => ({id: 'tool-'+i, type: 'SCANNER_INBOX', title: '测试工具 '+i})),
-    {id: 'case-1', type: 'CASE_MANAGER', data: {caseTitle: '测试案件甲'}},
-    {id: 'case-2', type: 'CASE_MANAGER', data: {caseTitle: '测试案件乙'}}
+    ...Array.from({length: 7}, (_, i) => ({id: 'tool-'+i, type: TAB_TYPES.SCANNER_INBOX, title: '测试工具 '+i})),
+    {id: 'case-1', type: TAB_TYPES.CASE_MANAGER, data: {caseTitle: '测试案件甲'}},
+    {id: 'case-2', type: TAB_TYPES.CASE_MANAGER, data: {caseTitle: '测试案件乙'}},
+    {id: 'case-workspace', type: TAB_TYPES.CASE_WORKFLOWS, title: '测试案件丙 · 案件中台'}
   ]};
   function escapeHtml(value) { return String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
   function sortTabsByRecentView(tabs) { return tabs; }
   function hideAllTabGroupMenus() {}
+  function renderOpenPagesCommandSideSetting() {}
+  function switchTab(id) { tabState.activeTabId = id; }
+  function closeTab(id) {
+    tabState.tabs = tabState.tabs.filter(tab => tab.id !== id);
+    renderOpenPagesOverview();
+  }
   ${overview}
-  document.getElementById('open-pages-overview-categories').addEventListener('click', event => {
-    const button = event.target.closest('[data-overview-category]');
-    if (button) renderOpenPagesOverview(button.dataset.overviewCategory);
-  });
+  initOpenPagesOverview();
 `;
 
 (async () => {
   const engine = process.env.STELLA_TEST_WEBKIT ? webkit : chromium;
-  const browser = await engine.launch(process.env.STELLA_TEST_WEBKIT ? {headless: true} : {headless:true, channel:'chrome'});
+  const browser = await engine.launch({headless: true});
   try {
     const page = await browser.newPage();
     await page.route('http://overview.test/**', async route => {
@@ -46,10 +53,15 @@ const bootstrap = `
         await page.goto('http://overview.test/');
         // Freeze animation before rendering: reproduces the original blank cards.
         await page.evaluate(() => { document.documentElement.classList.add('apex-page-inactive'); openPagesOverview(); });
+        const caseCategory = page.locator('[data-overview-category="case-manager"]');
+        const workflowCard = page.locator('[data-overview-tab-id="case-workspace"]');
+        assert.equal(await caseCategory.locator('span').textContent(), '案件系统');
+        assert.equal(await caseCategory.locator('small').textContent(), '3');
         for (const dark of [false, true]) {
           await page.evaluate(value => document.body.classList.toggle('dark-mode', value), dark);
-          for (const [category, count] of [['case-manager',2], ['tools',7]]) {
+          for (const [category, count] of [['case-manager',3], ['tools',7]]) {
             await page.locator(`[data-overview-category="${category}"]`).click();
+            assert.equal(await workflowCard.count(), category === 'case-manager' ? 1 : 0);
             const cards = await page.locator('.open-page-card').evaluateAll(nodes => nodes.map(node => {
               const style = getComputedStyle(node), rect = node.getBoundingClientRect();
               return {opacity:style.opacity, width:rect.width, height:rect.height};
@@ -76,6 +88,34 @@ const bootstrap = `
         }
       }
     }
-    console.log('Overview UI: paused/disabled animation, categories, repeated reopen, light/dark, reduced motion and 2 window sizes passed');
+    const overlay = page.locator('#open-pages-overview');
+    const header = await overlay.locator('.open-pages-overview-header').boundingBox();
+    const categories = await overlay.locator('#open-pages-overview-categories').boundingBox();
+    const cards = overlay.locator('.open-page-card');
+    const first = await cards.nth(0).boundingBox();
+    const second = await cards.nth(1).boundingBox();
+    for (const [label, x, y] of [
+      ['outer backdrop', 4, 4],
+      ['blank header', header.x + header.width / 2, header.y + header.height / 2],
+      ['category bar padding', categories.x + 2, categories.y + categories.height / 2],
+      ['gap between cards', (first.x + first.width + second.x) / 2, first.y + first.height / 2],
+    ]) {
+      await page.mouse.click(x, y);
+      assert.equal(await overlay.getAttribute('aria-hidden'), 'true', label);
+      assert.equal(await page.evaluate(() => tabState.activeTabId), 'tool-0', label);
+      await page.evaluate(() => openPagesOverview());
+    }
+
+    const caseCategory = overlay.locator('[data-overview-category="case-manager"]');
+    await caseCategory.locator('small').click();
+    assert.equal(await overlay.getAttribute('aria-hidden'), 'false');
+    assert.equal(await caseCategory.getAttribute('aria-selected'), 'true');
+    await overlay.locator('[data-overview-close="case-2"]').click();
+    assert.equal(await overlay.getAttribute('aria-hidden'), 'false');
+    assert.equal(await overlay.locator('[data-overview-tab-id="case-2"]').count(), 0);
+    await overlay.locator('[data-overview-tab-id="case-1"] strong').click();
+    assert.equal(await overlay.getAttribute('aria-hidden'), 'true');
+    await page.waitForFunction(() => tabState.activeTabId === 'case-1');
+    console.log('Overview UI: blank-area dismissal, card actions, categories, repeated reopening, and layout passed');
   } finally { await browser.close(); }
 })().catch(error => {console.error(error); process.exit(1);});

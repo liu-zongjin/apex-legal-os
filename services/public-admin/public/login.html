@@ -1,1 +1,27 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stella · 管理员登录</title><link rel="stylesheet" href="/apex-design-tokens.css"><link rel="stylesheet" href="/admin.css"><script src="/login.js" defer></script></head><body><main class="login"><p class="eyebrow">STELLA / 管理后台</p><section class="panel"><h1>欢迎回来</h1><p>使用管理员密码查看官网访问、应用统计与系统消息。</p><form id="login"><label for="password">管理员密码</label><input type="password" id="password" name="password" autocomplete="current-password" maxlength="128" required><button type="submit">登录</button><p id="message" role="status"></p></form></section><p>登录状态将在 8 小时后失效。请妥善保管管理员密码。</p></main></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · Stella 管理后台</title>
+  <link rel="stylesheet" href="/apex-design-tokens.css">
+  <link rel="stylesheet" href="/admin.css">
+  <script src="/login.js" defer></script>
+</head>
+<body>
+<main class="login">
+  <div class="brand"><span class="brand-mark" aria-hidden="true">✦</span><div><strong>Stella</strong><span>管理后台</span></div></div>
+  <section class="panel" aria-labelledby="login-title">
+    <h1 id="login-title">管理员登录</h1>
+    <p>输入管理员密码，查看官网访问、应用统计和系统消息。</p>
+    <form id="login" method="post" action="/api/login">
+      <label for="password">管理员密码</label>
+      <input type="password" id="password" name="password" autocomplete="current-password" maxlength="128" required>
+      <button type="submit" class="primary">登录</button>
+      <p id="message" role="status"></p>
+    </form>
+  </section>
+  <p>每次登录有效期为 8 小时。</p>
+</main>
+</body>
+</html>

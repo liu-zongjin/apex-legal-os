@@ -23,7 +23,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png?v=stella-20261007" />
   <link rel="icon" type="image/png" sizes="192x192" href="/app-icon-192.png?v=stella-20261007" />
   <link rel="manifest" href="/manifest.webmanifest?v=stella-20261007" />
-  <link rel="stylesheet" href="/static/style.min.css?v=2026120209" />
+  <link rel="stylesheet" href="/static/style.min.css?v=2026120210" />
   <link rel="stylesheet" href="/static/work-sidebar.css?v=2026120201" />
   <link rel="stylesheet" href="/static/home-workbench.css?v=2026112101" />
   <link rel="stylesheet" href="/static/article-tables.css?v=2026102801" />
@@ -479,11 +479,11 @@
           </button>
           <div class="tools-popup" id="tools-popup" aria-hidden="true" role="menu" aria-label="效率中心">
             <div class="tools-popup-mobile-head">
-              <div><strong>效率中心</strong><span>案件、文书、AI、工具与邮件</span></div>
+              <div><strong>效率中心</strong><span>案件系统、文书、AI、工具与邮件</span></div>
               <button type="button" aria-label="关闭效率中心" onclick="toggleToolsMenu(event)">✕</button>
             </div>
             <div class="tools-popup-head">
-              <div class="tools-popup-heading"><strong>效率中心</strong><small>案件、文书、AI、工具与邮件</small></div>
+              <div class="tools-popup-heading"><strong>效率中心</strong><small>案件系统、文书、AI、工具与邮件</small></div>
               <div class="tools-popup-edit-actions" id="tools-popup-edit-actions">
                 <button class="tools-popup-edit-btn" type="button" aria-label="编辑效率中心入口顺序" title="编辑入口顺序" onclick="toggleLegalAssistantToolsEdit(event)">
                   <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4.2 14.9l.7-3.1L13.7 3a1.6 1.6 0 012.3 2.3l-8.8 8.8-3 .8z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.5 4.3l3.2 3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -554,12 +554,16 @@
               <svg width="14" height="14" viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
             </button>
           </div>
-          <div class="fuzzy-toggle" id="fuzzy-toggle-container" title="智能搜索：结合关键词和本地语义；关闭后按输入文字匹配">
+          <div class="fuzzy-toggle" id="fuzzy-toggle-container">
             <label class="toggle-label">
-              <input type="checkbox" id="fuzzy-toggle" aria-label="智能搜索" checked onchange="onSearchInput()" />
+              <input type="checkbox" id="fuzzy-toggle" aria-label="智能搜索" aria-describedby="smart-search-tooltip" checked onchange="onSearchInput()" />
               <span class="toggle-slider"></span>
             </label>
             <span class="toggle-text">智能</span>
+            <div class="smart-search-tooltip" id="smart-search-tooltip" role="tooltip">
+              <p><strong>开启</strong><span>也可能找到意思相近的内容。</span></p>
+              <p><strong>关闭</strong><span>只找含有搜索词的内容。</span></p>
+            </div>
           </div>
         </div>
         <div class="topbar-right">
@@ -3310,7 +3314,7 @@
   <link rel="stylesheet" href="/static/workbuddy-settings.css?v=3">
   <script defer src="/static/workbuddy-settings.js?v=5"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=2026120206"></script>
+  <script src="/static/app-bootstrap.js?v=2026120214"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=5"></script>
   <script src="/static/sidebar-directory.js?v=2026120202"></script>
@@ -3320,7 +3324,7 @@
   <script>
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell) {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=450', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=453', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

@@ -24,6 +24,7 @@
 
     function setCase(id) {
       if (id === current?.id) return;
+      $('caseResearchHistoryPanel').hidden = true;
       current?.controller.abort();
       current?.aiRequest?.abort();
       if (unlinkDialog.open) unlinkDialog.close();
@@ -434,7 +435,47 @@
       }
     };
     $('caseResearchAsk').onclick = () => openAsk('case_articles');
-    $('caseResearchHistory').onclick = () => post('apex:case-hub-research-history', { caseId: current.id });
+    $('caseResearchHistorySearch').oninput = () => {
+      const query = $('caseResearchHistorySearch').value.trim().toLowerCase();
+      $('caseResearchHistoryList').querySelectorAll('details[data-history-item]').forEach(item => { item.hidden = !item.textContent.toLowerCase().includes(query); });
+    };
+    $('caseResearchHistoryClose').onclick = () => { $('caseResearchHistoryPanel').hidden = true; $('caseResearchHistory').focus(); };
+    $('caseResearchHistory').onclick = async () => {
+      const view = current;
+      const panel = $('caseResearchHistoryPanel');
+      panel.hidden = false;
+      $('caseResearchHistorySearch').value = '';
+      $('caseResearchHistoryStatus').textContent = '正在读取历史问答…';
+      $('caseResearchHistoryList').replaceChildren();
+      $('caseResearchHistoryExports').replaceChildren();
+      try {
+        const detail = await api(`/api/case-research/cases/${view.id}`, {signal:view.controller.signal});
+        const projectId = Number(detail.project?.id || 0);
+        const data = projectId ? await api(`/api/research-projects/${projectId}/questions`, {signal:view.controller.signal}) : {questions:[]};
+        if (current !== view) return;
+        const questions = data.questions || [];
+        $('caseResearchHistoryStatus').textContent = questions.length ? `${questions.length} 条记录` : '暂无历史问答记录。';
+        const download = (url) => ApexDownloads.downloadURL(url, '', {category:'ai', source:'案件中台 · 历史问答'});
+        const exportButton = (label, url) => {
+          const button = document.createElement('button'); button.type = 'button'; button.className = 'button small'; button.textContent = label;
+          button.onclick = () => download(url); return button;
+        };
+        if (questions.length) for (const format of ['md', 'docx']) $('caseResearchHistoryExports').append(exportButton(`全部导出 ${format === 'md' ? 'MD' : 'Word'}`, `/api/research-projects/${projectId}/questions/export?format=${format}`));
+        for (const q of [...questions].reverse()) {
+          const item = document.createElement('details'); item.dataset.historyItem = 'true';
+          const title = document.createElement('summary'); title.textContent = `${q.question || '未命名问题'} · ${q.created_at || ''}`; item.append(title);
+          const answer = document.createElement('div'); answer.style.whiteSpace = 'pre-wrap'; answer.textContent = String(q.answer || '').replace(/\[\/?REF[^\]]*\]/g, ''); item.append(answer);
+          if (q.reasoning) { const reasoning = document.createElement('details'); const heading = document.createElement('summary'); heading.textContent = '查看生成思考过程'; const text = document.createElement('div'); text.style.whiteSpace = 'pre-wrap'; text.textContent = q.reasoning; reasoning.append(heading, text); item.append(reasoning); }
+          for (const source of q.cited_sources || []) {
+            const id = Number(source.article_id || source.id || 0); if (!id) continue;
+            const button = document.createElement('button'); button.type = 'button'; button.className = 'button small text-button'; button.textContent = `引用：${source.title || '文章'}${source.quote || source.excerpt ? ` · ${source.quote || source.excerpt}` : ''}`;
+            button.onclick = () => post('apex:workflow-open-article', {articleId:id}); item.append(button);
+          }
+          if (q.id) for (const format of ['md', 'docx']) item.append(exportButton(`导出 ${format === 'md' ? 'MD' : 'Word'}`, `/api/research-project-questions/${Number(q.id)}/export?format=${format}`));
+          $('caseResearchHistoryList').append(item);
+        }
+      } catch (error) { if (current === view) $('caseResearchHistoryStatus').textContent = `历史问答读取失败：${error.message || '请重试'}`; }
+    };
     $('caseResearchExport').onclick = () => {
       ApexDownloads.downloadURL(endpoint(current, 'articles/export?case_scope=true'), '', { category: 'ai', source: '案件中台 · 案件研究' });
     };

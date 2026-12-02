@@ -7,7 +7,9 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+from urllib.parse import parse_qs
 
 from backend import judicial_messages as jm
 from backend.judicial_messages import (
@@ -47,7 +49,6 @@ class JudicialMessageParsingTests(unittest.TestCase):
         self.assertFalse(jm._is_court_payment_page('https://example.com/pay/payDetail'))
 
     def test_court_phone_verification_sequence(self):
-        from unittest.mock import AsyncMock
         async def run():
             attempts = []
             def handler(request):
@@ -125,6 +126,59 @@ class JudicialMessageParsingTests(unittest.TestCase):
         self.assertEqual(fields["institution"], "广州市中级人民法院")
         self.assertEqual(fields["event_at"], "2026-08-02 15:30")
         self.assertIn("第九法庭", fields["location"])
+
+    def test_rescheduled_hearing_uses_the_replacement_time(self):
+        fields = extract_fields(
+            "【示例仲裁委员会】本案原定于2026年12月2日09时30分开庭，"
+            "现因故变更为2026年12月15日 14时30分在第六仲裁庭开庭。",
+            "2026-11-24 18:00:00",
+        )
+        self.assertEqual(fields["category"], "变更/取消")
+        self.assertEqual(fields["hearing_schedule_change"], "rescheduled")
+        self.assertEqual(fields["event_type"], "开庭")
+        self.assertEqual(fields["event_at"], "2026-12-15 14:30")
+
+    def test_rescheduled_hearing_infers_the_new_year_only_when_allowed(self):
+        text = "开庭时间由2026年12月2日09:30调整至12月15日下午2时30分，请准时出席。"
+        fields = extract_fields(text, "2026-11-24 18:00:00")
+        self.assertEqual(fields["event_at"], "2026-12-15 14:30")
+        fields = extract_fields(text, allow_inferred_year=False)
+        self.assertEqual(fields["hearing_schedule_change"], "unscheduled")
+        self.assertEqual(fields["event_at"], "")
+
+    def test_hearing_reschedule_keeps_half_hour_and_ignores_a_cancellation_instruction(self):
+        fields = extract_fields(
+            "原定2026年12月2日9时30分开庭，现变更至2026年12月15日下午2点半开庭。"
+            "如需申请取消开庭，请联系。"
+        )
+        self.assertEqual(fields["hearing_schedule_change"], "rescheduled")
+        self.assertEqual(fields["event_at"], "2026-12-15 14:30")
+
+    def test_cancelled_hearing_has_no_event_time(self):
+        for text in (
+            "原定于2026年12月2日09时30分开庭，现因故取消，另行通知。",
+            "原定于2026年12月2日09时30分开庭，现改至2026-12-15，具体时间另行通知。",
+            "原定于2026年12月2日09时30分开庭因故改期至明日、具体时间另行通知。",
+            "原定于2026年12月2日09时30分开庭，改期至2026年12月15日14时30分开庭，后因故取消。",
+        ):
+            with self.subTest(text=text):
+                fields = extract_fields(text)
+                self.assertEqual(fields["hearing_schedule_change"], "unscheduled")
+                self.assertEqual(fields["event_at"], "")
+
+    def test_cancellation_of_original_hearing_preserves_replacement_time(self):
+        fields = extract_fields(
+            "开庭时间调整至2026年12月15日14时30分，原开庭安排取消。",
+        )
+        self.assertEqual(fields["hearing_schedule_change"], "rescheduled")
+        self.assertEqual(fields["event_at"], "2026-12-15 14:30")
+
+    def test_changed_filing_deadline_does_not_reschedule_the_hearing(self):
+        fields = extract_fields(
+            "原定于2026年12月2日09时30分开庭，举证期限变更至2026年12月1日14时30分。",
+        )
+        self.assertNotIn("hearing_schedule_change", fields)
+        self.assertEqual(fields["event_at"], "2026-12-02 09:30")
 
     def test_document_links_and_login_pages(self):
         text = "请查收 https://example.com/doc.pdf，备用链接：https://example.com/login。"
@@ -249,6 +303,14 @@ class JudicialMessageParsingTests(unittest.TestCase):
 
 
 class JudicialMessageStorageTests(unittest.TestCase):
+    gdems_delivery_path = "/v3/dzsd/test-delivery"
+    gdems_identity_page = """<!doctype html><html>
+        <title>身份核验</title>
+        <input aria-label="证件号码后四位">
+        <button>切换输入手机号后四位</button>
+        <script src="/v3/static/wssd/verify.js?v=1"></script>
+    </html>"""
+
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.root = Path(self.temp_dir.name)
@@ -357,6 +419,201 @@ class JudicialMessageStorageTests(unittest.TestCase):
             .execute("SELECT id FROM case_manager_message_documents WHERE message_id=8")
             .fetchone()[0]
         )
+
+    def _seed_gdems_delivery(self, phones):
+        url = f"https://sd.gdems.com{self.gdems_delivery_path}"
+        with self.get_db() as conn:
+            conn.execute(
+                """CREATE TABLE case_manager_files(
+                       id INTEGER PRIMARY KEY,case_id INTEGER,category TEXT,sha256 TEXT,
+                       relative_path TEXT,absolute_path TEXT)"""
+            )
+            conn.execute(
+                """INSERT INTO case_manager_judicial_messages
+                   (id,fingerprint,received_at,raw_body,workflow_status,created_at,updated_at)
+                   VALUES (8,'gdems-fixture','2026-01-01',?,'pending','2026-01-01','2026-01-01')""",
+                (url,),
+            )
+            cursor = conn.execute(
+                """INSERT INTO case_manager_message_documents
+                   (message_id,source_kind,source_url,original_filename,status,created_at,updated_at)
+                   VALUES (8,'url',?,'test-delivery','needs_login','2026-01-01','2026-01-01')""",
+                (url,),
+            )
+            conn.execute(
+                "UPDATE case_manager_message_settings SET recipient_phones_json=? WHERE id=1",
+                (json.dumps(phones),),
+            )
+            conn.commit()
+        return cursor.lastrowid
+
+    def _call_gdems_route(self, document_id, action, handle_request, body=None, callbacks=None):
+        app = self._route_app()
+        original_client = jm.httpx.AsyncClient
+        clients = []
+
+        def portal(request):
+            self.assertEqual(request.url.host, "sd.gdems.com")
+            return handle_request(request)
+
+        def create_client(*args, **kwargs):
+            client = original_client(*args, transport=jm.httpx.MockTransport(portal), **kwargs)
+            clients.append(client)
+            return client
+
+        async def run():
+            path = "/api/case-manager/judicial-messages/{message_id}/documents/{document_id}/" + action
+            route = app.routes[("POST", path)]
+            args = (8, document_id)
+            if body is not None:
+                args += (SimpleNamespace(json=AsyncMock(return_value=body)),)
+            try:
+                return await route(*args)
+            finally:
+                for client in clients:
+                    await client.aclose()
+
+        with patch.object(jm, "JUDICIAL_STAGING_DIR", self.root / "staging"), \
+             patch.object(jm, "_validate_public_url"), \
+             patch.object(jm.httpx, "AsyncClient", side_effect=create_client), \
+             patch.object(jm.asyncio, "sleep", new_callable=AsyncMock):
+            register_judicial_message_routes(app, self.get_db, callbacks or {})
+            return asyncio.run(run())
+
+    def test_gdems_download_verifies_distinct_phone_suffixes_and_stages_both_documents(self):
+        self._check_gdems_download(case_folder_available=False)
+
+    def test_gdems_download_archives_both_documents_when_case_folder_is_available(self):
+        self._check_gdems_download(case_folder_available=True)
+
+    def _check_gdems_download(self, case_folder_available):
+        document_id = self._seed_gdems_delivery(["13800000001", "13900000001", "13800000002"])
+        attempts = []
+        downloads = {
+            "/v3/dzsd/d/test-delivery/test-token/notice": b"%PDF-1.7\nnotice",
+            "/v3/dzsd/d/test-delivery/test-token/decision": b"%PDF-1.7\ndecision",
+        }
+        verified_page = """<!doctype html><html><script>
+            function downloadWs(id) {
+                window.open('/v3/dzsd/d/test-delivery/' + 'test-token/' + id);
+            }
+            </script>
+            <div class="wsClass" onclick="downloadWs('notice')"><label>送达通知书 .pdf</label></div>
+            <div class="wsClass" onclick="downloadWs('decision')"><label>裁定书 .pdf</label></div>
+        </html>"""
+
+        def portal(request):
+            path = request.url.path
+            if request.method == "POST":
+                self.assertEqual(path, "/v3/dzsd/verifyIdentity")
+                form = parse_qs(request.content.decode())
+                code = form["code"][0]
+                self.assertEqual(form, {"id": ["test-delivery"], "mode": ["phone"], "code": [code]})
+                self.assertNotIn(code, attempts)
+                attempts.append(code)
+                if code == "0001":
+                    return jm.httpx.Response(200, json={"result": "0", "errorDetail": "手机号后四位不匹配"})
+                self.assertEqual(code, "0002")
+                return jm.httpx.Response(200, json={"result": "1"}, headers={
+                    "Set-Cookie": "fixture_session=verified; Path=/; Secure; HttpOnly",
+                })
+            self.assertEqual(request.method, "GET")
+            verified = "fixture_session=verified" in request.headers.get("cookie", "")
+            if path == self.gdems_delivery_path:
+                return jm.httpx.Response(200, text=verified_page if verified else self.gdems_identity_page,
+                                         headers={"Content-Type": "text/html; charset=utf-8"})
+            self.assertTrue(verified)
+            self.assertIn(path, downloads)
+            return jm.httpx.Response(200, content=downloads[path], headers={"Content-Type": "application/pdf"})
+
+        case_folder = self.root / "bound-case"
+        case_folder.mkdir()
+
+        def store_case_file(case_id, category, filename, content, **kwargs):
+            self.assertEqual((case_id, category), (1, "court_document"))
+            path = case_folder / filename
+            path.write_bytes(content)
+            with self.get_db() as conn:
+                cursor = conn.execute(
+                    """INSERT INTO case_manager_files(case_id,category,sha256,relative_path,absolute_path)
+                       VALUES (?,?,?,?,?)""",
+                    (case_id, category, hashlib.sha256(content).hexdigest(), filename, str(path)),
+                )
+                conn.commit()
+            return {"id": cursor.lastrowid, "relative_path": filename, "absolute_path": str(path)}
+
+        result = self._call_gdems_route(document_id, "download", portal, body={"case_id": 1}, callbacks={
+            "get_folder_binding": lambda case_id, required=False: {"available": case_folder_available},
+            "store_case_file": store_case_file,
+            "add_audit_log": lambda *args, **kwargs: None,
+        })
+        self.assertEqual(attempts, ["0001", "0002"])
+        self.assertEqual(result["progress"]["completed_files"], 2)
+        with self.get_db() as conn:
+            rows = conn.execute(
+                """SELECT d.original_filename,d.status,d.staging_path,d.last_error,f.absolute_path
+                   FROM case_manager_message_documents d LEFT JOIN case_manager_files f ON f.id=d.file_id
+                   WHERE d.message_id=8 ORDER BY d.id"""
+            ).fetchall()
+        self.assertEqual([row["original_filename"] for row in rows], ["送达通知书.pdf", "裁定书.pdf"])
+        if case_folder_available:
+            self.assertEqual([row["status"] for row in rows], ["archived", "archived"])
+            self.assertTrue(all(Path(row["absolute_path"]).parent == case_folder for row in rows))
+            self.assertEqual([Path(row["absolute_path"]).read_bytes() for row in rows], list(downloads.values()))
+        else:
+            self.assertEqual([row["status"] for row in rows], ["waiting_confirmation", "waiting_confirmation"])
+            self.assertTrue(all("尚未绑定可用的本地文件夹" in row["last_error"] for row in rows))
+            self.assertEqual([Path(row["staging_path"]).read_bytes() for row in rows], list(downloads.values()))
+
+    def test_gdems_download_stops_after_rate_limit_or_unknown_verification_failure(self):
+        document_id = self._seed_gdems_delivery(["13800000001", "13800000002"])
+        for status, error, hint in (
+            (429, "", "稍后重试"),
+            (200, "核验失败，操作频繁", "稍后重试"),
+            (200, "该送达链接已失效", "打开原链接"),
+        ):
+            with self.subTest(status=status, error=error):
+                attempts = []
+
+                def portal(request):
+                    if request.method == "GET":
+                        self.assertEqual(request.url.path, self.gdems_delivery_path)
+                        return jm.httpx.Response(200, text=self.gdems_identity_page)
+                    self.assertEqual(request.url.path, "/v3/dzsd/verifyIdentity")
+                    attempts.extend(parse_qs(request.content.decode())["code"])
+                    return jm.httpx.Response(status, json={"result": "0", "errorDetail": error})
+
+                result = self._call_gdems_route(document_id, "download", portal, body={})
+                self.assertEqual(attempts, ["0001"])
+                self.assertEqual(result["document"]["status"], "needs_login")
+                self.assertIn(hint, result["document"]["last_error"])
+
+    def test_gdems_verification_start_only_fetches_captcha_for_legacy_page(self):
+        document_id = self._seed_gdems_delivery([])
+        captcha_path = "/servlet/validateCodeServlet"
+        for mode, page in (
+            ("phone_suffix", self.gdems_identity_page),
+            ("legacy", "<html><script>$.post('/v3/dzsd/getCode')</script>短信验证码</html>"),
+        ):
+            with self.subTest(mode=mode):
+                paths = []
+
+                def portal(request):
+                    self.assertEqual(request.method, "GET")
+                    paths.append(request.url.path)
+                    if request.url.path == self.gdems_delivery_path:
+                        return jm.httpx.Response(200, text=page)
+                    self.assertEqual(request.url.path, captcha_path)
+                    return jm.httpx.Response(200, content=b"fixture-captcha", headers={"Content-Type": "image/png"})
+
+                result = self._call_gdems_route(document_id, "verification/start", portal)
+                if mode == "phone_suffix":
+                    self.assertEqual(paths, [self.gdems_delivery_path])
+                    self.assertEqual(result["mode"], "phone_suffix")
+                    self.assertFalse(result.get("captcha"))
+                else:
+                    self.assertEqual(paths, [self.gdems_delivery_path, captcha_path])
+                    self.assertEqual(result["captcha"], "data:image/png;base64,Zml4dHVyZS1jYXB0Y2hh")
 
     def _check_live_court_download_progress(self, known_size, receipt_success=True):
         url = "https://zxfw.court.gov.cn/zxfw/#/pagesAjkj/app/wssd/index?qdbh=test&sdbh=delivery"

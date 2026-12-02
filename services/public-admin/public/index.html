@@ -1,61 +1,172 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stella · 管理后台</title><link rel="stylesheet" href="/apex-design-tokens.css"><link rel="stylesheet" href="/admin.css"><script src="/navigation.js" defer></script><script src="/admin.js" defer></script><script src="/website-admin.js" defer></script><script src="/messages-admin.js" defer></script></head>
-<body><main><header><div><p class="eyebrow">STELLA / 管理后台</p><h1 id="page-title">官网访问</h1><p id="page-description">了解访客从哪里来、关注什么，以及如何使用源码安装指引。</p></div><div class="tools"><span id="status" role="status">正在读取</span><button id="refresh">刷新</button><button id="logout">退出登录</button></div></header>
-<nav class="admin-nav" aria-label="后台导航"><a href="#website" data-view="website" aria-current="page">官网访问</a><a href="#application" data-view="application">应用统计</a><a href="#messages" data-view="messages">系统消息</a></nav>
-<nav id="section-index" aria-label="本页目录"></nav><section id="view-website" aria-labelledby="page-title">
-<div class="analytics-toolbar"><div class="filter-group" role="group" aria-label="统计时间范围"><button data-days="1" aria-pressed="false">今天</button><button data-days="7" aria-pressed="false">近 7 天</button><button data-days="30" aria-pressed="true">近 30 天</button><button data-days="90" aria-pressed="false">近 90 天</button></div><div class="filter-group" role="group" aria-label="设备筛选"><button data-device="all" aria-pressed="true">全部设备</button><button data-device="desktop" aria-pressed="false">电脑</button><button data-device="mobile" aria-pressed="false">手机</button><button data-device="tablet" aria-pressed="false">平板</button></div><button id="website-export" disabled>导出 CSV</button></div>
-<p id="website-period" class="analytics-note" role="status">正在读取官网访问数据…</p>
-<section class="cards" aria-label="官网关键指标">
-<article><p>页面浏览量 · PV</p><strong id="web-pageviews">—</strong><small>独立页面每次打开或刷新计一次；首页内嵌指引不另计</small></article>
-<article><p>独立访客 · UV</p><strong id="web-visitors">—</strong><small>所选范围内去重的匿名浏览器标识</small></article>
-<article><p>访问会话</p><strong id="web-sessions">—</strong><small>同一标签页连续访问，闲置 30 分钟后另计</small></article>
-<article><p>历史安装包点击</p><strong id="web-clicks">—</strong><small id="web-conversion">夸克与 GitHub 安装包链接点击，不代表下载完成</small></article>
-</section>
-<p id="web-copy-success-note" class="analytics-note"></p><section class="cards" aria-label="官网互动指标">
-<article><p>点击复制 AI 安装指令</p><strong id="web-copies">—</strong><small>包含复制失败的点击；历史数据无法确认成功</small></article>
-<article><p>介绍视频播放</p><strong id="web-video-plays">—</strong><small>打开视频页后开始播放的次数，每次访问最多计一次</small></article>
-<article><p>视频章节跳转</p><strong id="web-chapter-seeks">—</strong><small>“按功能观看”中点击章节的次数</small></article>
-<article><p>AI 助手入口点击</p><strong id="web-assistant-clicks">—</strong><small>从下载页打开所列 AI 助手官网的次数</small></article>
-</section>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stella 管理后台</title>
+  <link rel="stylesheet" href="/apex-design-tokens.css">
+  <link rel="stylesheet" href="/admin.css">
+  <script src="/navigation.js" defer></script>
+  <script src="/stat-chart.js" defer></script>
+  <script src="/admin.js" defer></script>
+  <script src="/website-admin.js" defer></script>
+  <script src="/messages-admin.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#page-title">跳到本页内容</a>
+<div class="admin-shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">✦</span>
+      <div><strong>Stella</strong><span>管理后台</span></div>
+    </div>
+    <nav class="admin-nav" aria-label="后台导航">
+      <a href="#website" data-view="website" aria-current="page" aria-controls="view-website">官网访问</a>
+      <a href="#application" data-view="application" aria-controls="view-application">应用统计</a>
+      <a href="#messages" data-view="messages" aria-controls="view-messages">系统消息</a>
+    </nav>
+    <button type="button" id="logout" class="quiet">退出登录</button>
+  </aside>
 
-<div id="website-empty" class="panel" hidden><h2>等待官网的第一批访问</h2><p>采集生效后的访问会在这里出现；历史访问无法补采。若已选择设备筛选，也可切回“全部设备”。</p></div>
-<section class="panel analytics-trend"><div class="message-heading"><div><h2>访问趋势</h2><p>北京时间 · 每日浏览量 / 独立访客 / 下载点击 / 互动</p></div><span id="web-recent"></span></div><div class="table trend-table"><table><thead><tr><th>日期</th><th>浏览量</th><th>访客</th><th>下载点击</th><th>互动</th></tr></thead><tbody id="web-trend"></tbody></table></div></section>
-<section class="panel analytics-trend"><h2>访问时段</h2><p>所选日期内按北京时间小时汇总的浏览量</p><div id="web-hours" class="hour-chart" aria-label="24 小时访问分布"></div><div class="hour-axis"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>23:00</span></div></section>
-<section class="analytics-grid">
-<article class="panel"><h2>访问来源</h2><p>来源域名；无可用来源时归为直接访问 / 未知</p><div id="web-sources"></div></article>
-<article class="panel"><h2>国家与地区</h2><p>网络出口推断 · 地理位置仅供参考</p><div id="web-countries"></div></article>
-<article class="panel"><h2>地区细分</h2><p>国家 / 地区代码 · VPN 和代理可能影响结果</p><div id="web-regions"></div></article>
-<article class="panel"><h2>设备类型</h2><p>按浏览器提供的信息归类</p><div id="web-devices"></div></article>
-<article class="panel"><h2>操作系统</h2><p>按页面浏览量统计</p><div id="web-systems"></div></article>
-<article class="panel"><h2>浏览器</h2><p>按页面浏览量统计</p><div id="web-browsers"></div></article>
-<article class="panel"><h2>内容关注</h2><p>区块进入视口次数；每次打开同一区块最多计一次</p><div id="web-sections"></div></article>
-<article class="panel"><h2>历史安装包渠道</h2><p>夸克 / GitHub 链接点击；历史数据保留为未区分渠道，不能补推</p><div id="web-channels"></div></article>
-<article class="panel"><h2>访问落点</h2><p>所选范围内每个会话首次记录的页面；旧下载页访问可能归入首页</p><div id="web-landings"></div></article>
-<article class="panel"><h2>AI 安装指令复制</h2><p>点击复制指令的次数，含失败点击，按 Mac / Windows 区分；成功次数另列</p><div id="web-copy-targets"></div></article>
-<article class="panel"><h2>安装系统切换</h2><p>下载指引中切换 Apple 芯片 / Intel / Windows 标签的次数</p><div id="web-tab-targets"></div></article>
-<article class="panel"><h2>AI 助手入口</h2><p>下载页所列 AI 助手官网链接点击；不记录后续页面、账号或对话</p><div id="web-assistant-targets"></div></article>
-<article class="panel chapter-panel"><h2>视频章节点击</h2><p>当前视频各章节点击；历史视频章节保留原分类</p><div id="web-chapter-targets"></div></article>
-</section>
-<details class="panel archive"><summary>历史渠道 · 安装包点击</summary><p>当前官网以源码安装指引为主。旧链接仍可能被访问，历史事件按 90 日保留期滚动移出；并非冻结累计。</p><section class="panel analytics-trend" aria-labelledby="download-platform-heading"><h2 id="download-platform-heading">历史安装包点击（按系统）</h2><p>按所点击的安装包区分，与访问设备系统无关。同一访客在同一系统内去重；跨系统可重复计入。可参考下载意向，不代表已安装用户数。</p><div class="table"><table><thead><tr><th>安装包系统</th><th>下载点击次数</th><th>去重点击访客</th><th>点击占比</th></tr></thead><tbody id="web-downloads"><tr><td colspan="4">正在读取…</td></tr></tbody></table></div></section></details><footer><p>访客和会话均为匿名浏览器估计，不等同于人数；跨设备、清除浏览器数据或禁用存储会影响去重。遵循 Do Not Track / Global Privacy Control 和官网统计退出设置，尽量排除已知爬虫和自动化浏览器；拦截器和网络故障可能造成少计。公开采集接口无法完全阻止伪造数据。</p><p>仅保留匿名标识哈希、事件类别、来源域名、粗略地区及设备类别；不保存 IP、原始浏览器信息、完整网址或查询参数。互动记录只含控件类别与公开编号（安装指令、系统标签、章节编号、助手入口），不含页面文字或对话。事件保留 90 个北京时间自然日，所有统计从实际采集后开始；视频与安装指引互动从 2026-10-31 版官网采集脚本上线后开始。复制指令和下载点击都不代表完成安装；“应用统计”只提供 GitHub 资源请求数，无法统计夸克实际下载量。</p></footer>
-</section>
-<section id="view-application" hidden><section class="cards" aria-label="关键指标">
+  <main>
+    <header class="page-header">
+      <div><h1 id="page-title" tabindex="-1">官网访问</h1><p id="page-description">了解有多少浏览器访问官网，以及访客如何使用安装指引。</p></div>
+      <div class="tools"><p id="status" class="status-chip" role="status">正在读取…</p><button type="button" id="refresh">刷新</button></div>
+    </header>
+    <nav id="section-index" aria-label="跳到本页章节" hidden></nav>
 
-<article><p>累计上报设备</p><strong id="installations">—</strong><small>成功上报的安装标识累计；历史数据可能包含测试</small></article>
-<article><p>今日活跃</p><strong id="online">—</strong><small>北京时间今天已保存采样的去重安装标识；每六小时采样</small></article>
-<article><p>近 30 天上报设备</p><strong id="active_month">—</strong><small>最近 30 天上报的去重安装标识；历史数据可能包含测试</small></article><article><p>旧安装包 · GitHub 请求</p><strong id="downloads">—</strong><small>旧分发渠道仍可能产生请求；不是下载完成量，不含夸克</small></article></section>
-<section class="panel"><h2>设备系统 · 近 30 天</h2><p>依据已保存的系统字段明确标识分类；已核验的 Mac 源码上报格式归为 macOS，明确 Windows 标记归为 Windows；其余记录保留未知。不使用官网浏览器系统推断应用设备。</p><div id="device-systems"></div></section><p id="application-coverage" class="analytics-note">仅覆盖成功上报的设备；新版默认开启，源码安装需更新并重启。历史未上报使用无法补采。</p><p id="application-quality" class="analytics-note">历史数据可能包含自动化测试。</p><section class="panels"><article class="panel"><h2>近 30 天每日上报设备</h2><p>北京时间 · 每六小时采样 · 每日去重上报设备；短时跨日使用可能少计</p><div id="activity" class="activity" aria-label="每日活跃趋势"></div><p id="empty" hidden>还没有使用数据。支持统计的应用成功上报后会在此出现。</p></article><article class="panel"><h2>已上报版本分布</h2><p>累计已上报安装标识按最近保存值分组，最多展示 50 组；源码协议号不代表产品版本，最多延迟六小时</p><div id="versions"></div></article></section>
-<details class="panel archive"><summary>辅助参考 · GitHub 仓库流量</summary><h2>GitHub 源码仓库流量</h2><p id="source-traffic">尚未同步仓库历史。</p><div class="table"><table><thead><tr><th>日期（UTC）</th><th>浏览量 / 访客</th><th>克隆次数 / 去重来源</th></tr></thead><tbody id="source-days"></tbody></table></div><h3>主要来源</h3><div id="source-referrers"></div><h3>热门内容</h3><div id="source-paths"></div><p>克隆含自动化、更新和重复获取，不能换算成安装成功或活跃用户；GitHub 仅提供最近 14 天流量窗口。每天北京时间 10:17 尝试同步，失败保留上次结果；表格保留已同步日历史，顶部总数仅对应最近快照窗口，不是历史累计；去重来源为 GitHub 的统计标识，不是独立安装设备或人数。</p></details><details class="panel archive"><summary>兼容口径 · UTC 每日记录</summary><h2>UTC 每日上报（兼容记录）</h2><p>为旧版兼容保留，服务端仍会写入。按 UTC 自然日去重，不能与北京时间趋势相加；不是停止更新的累计数。</p><p id="legacy-activity"></p></details><section class="panel"><h2>安装包下载明细</h2><p id="download-status">等待首次同步 GitHub 下载统计</p><div class="table"><table><thead><tr><th>安装包</th><th>发布版本</th><th>下载次数</th></tr></thead><tbody id="assets"></tbody></table></div></section>
-<section class="panel"><h2>采集健康</h2><p>近 30 个 UTC 日；旧口径统计接收请求，新口径统计已保存采样，两者不能直接相加。</p><p id="telemetry-health">—</p></section><footer><p>统计口径：下载次数不能换算成用户数；累计上报仅覆盖发送成功的安装标识；设备标识也不等同于人数。关闭使用统计、离线和网络失败会造成少计，重新生成本地偏好可能重复计数。</p><p>应用不上传案件、文件、邮箱或问答内容。后台仅保留安装标识的哈希、版本、系统版本和时间；每日活跃明细保留 90 天。同一安装标识每六小时最多保存一次采样；短时跨日使用可能少计，版本信息也按此频率更新。下载统计约每 10 分钟同步；包括 ZIP / DMG 和 Windows 在线安装器，排除组件、增量包与说明文件；不包含夸克下载。公开事件接口无法证明真实设备，数据用于运营参考。</p></footer></section><section id="view-messages" hidden><section class="panel message-management" aria-labelledby="messages-heading">
-<div class="message-heading"><div><h2 id="messages-heading">系统消息</h2><p>公开版应用联网运行时接收，通常在 5 分钟内显示；离线用户下次联网时获取。</p></div><button id="compose-message" class="primary">发布消息</button></div>
-<p class="message-note">向所有支持系统消息的公开版应用展示，与匿名统计开关无关。现有无此功能的安装包需先升级。内容公开可读，请勿填写案件或个人信息。</p>
-<div id="message-list" aria-live="polite"></div><p id="message-status" role="status"></p>
-<div class="message-pagination"><button id="messages-prev" disabled>上一页</button><span id="messages-page">第 1 页</span><button id="messages-next" disabled>下一页</button></div>
-</section>
-<dialog id="message-editor" class="message-dialog" aria-labelledby="editor-heading"><form id="message-form">
-<div class="message-heading"><h2 id="editor-heading">发布系统消息</h2><button type="button" id="close-editor" aria-label="关闭消息编辑">✕</button></div>
-<div id="message-fields"><label for="message-title">标题</label><input id="message-title" maxlength="80" required placeholder="简短说明消息主题"><label for="message-body">正文</label><textarea id="message-body" maxlength="6000" rows="8" required placeholder="请输入向用户展示的消息，支持换行"></textarea><p>纯文字内容 · 标题最多 80 字，正文最多 6000 字</p></div>
-<article id="message-preview" class="announcement" hidden><p>用户将看到以下内容</p><h3 id="preview-title"></h3><div id="preview-body" class="message-body"></div></article>
-<p id="publish-status" role="status"></p><div class="message-actions"><button type="button" id="back-editor" hidden>返回编辑</button><button type="submit" id="publish-message" class="primary">预览消息</button></div>
-</form></dialog>
-<dialog id="withdraw-dialog" class="message-dialog" aria-labelledby="withdraw-heading"><h2 id="withdraw-heading">撤回这条消息？</h2><p>联网用户下次刷新后将不再看到这条消息。已离线的用户会在重新联网时同步。</p><p id="withdraw-title"></p><p id="withdraw-status" role="status"></p><div class="message-actions"><button id="cancel-withdraw">保留消息</button><button id="confirm-withdraw" class="danger">确认撤回</button></div></dialog>
-</section></main></body></html>
+    <section id="view-website" aria-labelledby="page-title">
+      <div class="analytics-toolbar">
+        <div class="filter-block"><span id="website-range-label">统计范围</span><div class="filter-group" role="group" aria-labelledby="website-range-label"><button type="button" data-days="1" aria-pressed="false">今天</button><button type="button" data-days="7" aria-pressed="false">近 7 天</button><button type="button" data-days="30" aria-pressed="true">近 30 天</button><button type="button" data-days="90" aria-pressed="false">近 90 天</button></div></div>
+        <div class="filter-block"><span id="website-device-label">访问设备</span><div class="filter-group" role="group" aria-labelledby="website-device-label"><button type="button" data-device="all" aria-pressed="true">全部设备</button><button type="button" data-device="desktop" aria-pressed="false">电脑</button><button type="button" data-device="mobile" aria-pressed="false">手机</button><button type="button" data-device="tablet" aria-pressed="false">平板</button></div></div>
+        <button type="button" id="website-export" disabled>导出统计 CSV</button>
+      </div>
+      <p id="website-period" class="analytics-note" role="status">正在读取官网访问数据…</p>
+      <div id="website-data" hidden>
+        <section id="website-overview" data-section="概览" class="cards" aria-label="官网关键指标">
+          <article><h2>独立访客</h2><div class="metric-value"><strong id="web-visitors">—</strong><span>个</span></div><p>按匿名浏览器标识去重。同一个人用两个设备访问，可能计为两个。</p></article>
+          <article><h2>页面浏览</h2><div class="metric-value"><strong id="web-pageviews">—</strong><span>次</span></div><p>每次打开或刷新独立页面计一次，首页内嵌指引不另计。</p></article>
+          <article><h2>安装指令复制成功</h2><div class="metric-value"><strong id="web-copy-successes">—</strong><span>次</span></div><p>浏览器确认已复制到剪贴板。后续是否安装成功，官网无法得知。</p></article>
+          <article><h2>介绍视频播放</h2><div class="metric-value"><strong id="web-video-plays">—</strong><span>次</span></div><p>开始播放时计数，每次访问最多记一次。</p></article>
+        </section>
+        <div id="website-empty" class="notice" hidden><strong>所选范围内暂无访问记录</strong><p>可以放宽日期范围，或切回“全部设备”。官网上线采集之前的访问无法补记。</p></div>
+        <section id="website-trend" data-section="访问趋势" class="panel analytics-trend">
+          <div class="panel-heading"><div><h2>访问趋势</h2><p>看看哪些日子浏览量较高。日期按北京时间显示。</p></div><span id="web-recent" class="subtle-label"></span></div>
+          <div id="web-trend-chart" class="web-chart"></div>
+          <details class="inline-details"><summary>查看每日数字</summary><div class="table trend-table" tabindex="0" role="region" aria-label="每日访问数据"><table><thead><tr><th scope="col">日期</th><th scope="col">浏览量</th><th scope="col">访客</th><th scope="col">下载点击</th><th scope="col">互动</th></tr></thead><tbody id="web-trend"></tbody></table></div></details>
+        </section>
+        <section id="website-installation" data-section="安装指引">
+          <div class="section-heading"><h2>访客如何使用安装指引</h2><p>可以比较不同系统和 AI 助手的使用偏好。以下统计记录官网上的操作。</p></div>
+          <div class="analytics-grid">
+            <article class="panel"><h3>安装指令复制</h3><p id="web-copy-success-note">复制成功由浏览器确认；早期记录只统计点击。</p><p class="inline-metric">点击复制 <strong id="web-copies">—</strong> 次</p><div id="web-copy-targets"></div></article>
+            <article class="panel"><h3>切换安装系统</h3><p>在指引中切换 Apple 芯片、Intel 或 Windows 的次数。</p><div id="web-tab-targets"></div></article>
+            <article class="panel"><h3>AI 助手入口</h3><p>点击下载页上助手官网链接的次数。</p><p class="inline-metric">入口点击 <strong id="web-assistant-clicks">—</strong> 次</p><div id="web-assistant-targets"></div></article>
+            <article class="panel"><h3>视频章节跳转</h3><p>点击“按功能观看”章节的次数。</p><p class="inline-metric">章节点击 <strong id="web-chapter-seeks">—</strong> 次</p><details class="inline-details"><summary>查看各章节</summary><div id="web-chapter-targets"></div></details></article>
+          </div>
+        </section>
+        <section id="website-audience" data-section="访客与内容">
+          <div class="section-heading"><h2>访客从哪里来、在看什么</h2></div>
+          <div class="analytics-grid">
+            <article class="panel"><h3>访问来源</h3><p>浏览器提供的网站来源。来源缺失的记录归为“直接访问或来源不明”。</p><div id="web-sources"></div></article>
+            <article class="panel"><h3>最先打开的页面</h3><p>所选日期内，每次访问最先记录到的页面。旧下载页可能归入首页。</p><div id="web-landings"></div></article>
+            <article class="panel"><h3>内容关注</h3><p>区块进入访客屏幕就计一次，每次打开同一区块最多记一次。</p><div id="web-sections"></div></article>
+            <article class="panel"><h3>访问设备</h3><p>电脑、手机和平板的浏览量。</p><div id="web-devices"></div></article>
+          </div>
+        </section>
+        <details class="panel archive" id="website-breakdown" data-section="更多明细">
+          <summary>更多访问明细</summary>
+          <div class="analytics-grid">
+            <article class="panel"><h3>访问时段</h3><p>按北京时间小时汇总。一个标签页连续访问算一次访问会话，闲置 30 分钟后重新计。</p><p class="inline-metric">访问会话 <strong id="web-sessions">—</strong> 次</p><div id="web-hours" class="web-chart"></div></article>
+            <article class="panel"><h3>国家与地区</h3><p>按网络出口估计，VPN 和代理会影响结果。</p><div id="web-countries"></div><details class="inline-details"><summary>查看地区代码</summary><div id="web-regions"></div></details></article>
+            <article class="panel"><h3>操作系统</h3><p>访问官网的浏览器所报告的系统。</p><div id="web-systems"></div></article>
+            <article class="panel"><h3>浏览器</h3><p>按浏览量统计。</p><div id="web-browsers"></div></article>
+          </div>
+        </details>
+        <details class="panel archive" id="website-downloads">
+          <summary>历史安装包链接</summary>
+          <p>官网当前提供源码安装指引。旧安装包链接仍可能被点击，记录按 90 天滚动保留。点击之后是否下载完成，官网无法得知。</p>
+          <p class="inline-metric">旧链接点击 <strong id="web-clicks">—</strong> 次 <span id="web-conversion"></span></p>
+          <div id="web-channels"></div>
+          <div class="table" tabindex="0" role="region" aria-label="各系统的旧安装包点击"><table><thead><tr><th scope="col">安装包系统</th><th scope="col">点击次数</th><th scope="col">去重点击访客</th><th scope="col">点击占比</th></tr></thead><tbody id="web-downloads"></tbody></table></div>
+        </details>
+        <details class="panel archive" id="website-definitions" data-section="统计说明">
+          <summary>这些数字是怎么统计的？</summary>
+          <p>独立访客和会话基于匿名浏览器标识估算。跨设备、清除浏览器数据或禁用存储会影响去重。访问拦截、断网或关闭统计会导致少计。公开采集接口无法完全阻止伪造数据。</p>
+          <p>官网仅保存匿名标识哈希和汇总所需的事件类别、来源域名、粗略地区及设备类别，访问事件按北京时间保留 90 个自然日。互动只记录公开按钮或章节编号。视频和安装指引互动从 2026 年 10 月 31 日起采集。</p>
+        </details>
+      </div>
+    </section>
+
+    <section id="view-application" aria-labelledby="page-title" hidden>
+      <div id="application-feedback" class="notice" role="status" hidden></div>
+      <div id="application-data" hidden>
+        <section id="application-overview" data-section="概览" class="cards" aria-label="应用关键指标">
+          <article><h2>今日活跃</h2><div class="metric-value"><strong id="today-active">—</strong><span>个</span></div><p>从北京时间今天零点起，留下过统计记录的安装标识。</p></article>
+          <article><h2>六小时活跃</h2><div class="metric-value"><strong id="active-six-hours">—</strong><span>个</span></div><p>最近六小时留下过统计记录的安装标识。记录存在时，应用可能已经关闭。</p></article>
+          <article><h2>近 30 天上报</h2><div class="metric-value"><strong id="active_month">—</strong><span>个</span></div><p>最近 30 天发来过统计的安装标识，可用来观察近期使用规模。</p></article>
+          <article><h2>累计上报</h2><div class="metric-value"><strong id="installations">—</strong><span>个</span></div><p>从开始统计起，至少成功上报过一次的安装标识。</p></article>
+        </section>
+        <div class="notice"><strong>怎样读这些数字</strong><p>同一个安装标识在每项指标里只计一次。同一人用多台设备，或清除本地偏好后生成新标识，都可能重复计数。每个安装标识每六小时最多保存一次记录，短时跨日使用可能漏计。</p><p id="application-quality">历史数据可能包含自动化测试。</p></div>
+        <section id="application-trend" data-section="每日趋势" class="panel">
+          <div class="panel-heading"><div><h2>近 30 天每日活跃</h2><p>每天按北京时间单独去重。同一安装在不同日期都可能出现。</p></div></div>
+          <div id="activity" class="web-chart"></div><p id="empty" class="empty-state" hidden>近 30 天暂无按北京时间记录的每日数据。</p>
+          <details id="activity-table" class="inline-details" hidden><summary>查看每日数字</summary><div class="table trend-table" tabindex="0" role="region" aria-label="每日活跃数据"><table><thead><tr><th scope="col">日期</th><th scope="col">上报安装</th></tr></thead><tbody id="activity-days"></tbody></table></div></details>
+        </section>
+        <section id="application-devices" data-section="系统与版本" class="analytics-grid">
+          <article class="panel"><h2>使用什么系统</h2><p>只看近 30 天上报。历史记录如果没有足够信息，会显示为“无法识别”。</p><div id="device-systems"></div><p id="application-coverage"></p></article>
+          <article class="panel"><h2>上报的版本</h2><p>按每个安装最后保存的版本分组，最多展示 50 组。源码安装目前主要上报统计格式编号，无法用来判断应用版本。</p><details class="inline-details"><summary>查看上报版本</summary><div id="versions"></div></details></article>
+        </section>
+        <details class="panel archive" id="application-downloads" data-section="旧安装包">
+          <summary>历史安装包 · GitHub 请求</summary>
+          <p>GitHub 记录通过 GitHub 请求完整旧安装包的次数，重复请求也计数。统计覆盖 ZIP、DMG 和 Windows 在线安装器，不含夸克网盘。</p>
+          <p class="inline-metric">请求总数 <strong id="downloads">—</strong> 次</p><p id="download-status">正在读取 GitHub 下载统计…</p>
+          <div class="table trend-table" tabindex="0" role="region" aria-label="各安装包的 GitHub 请求"><table><thead><tr><th scope="col">安装包</th><th scope="col">发布版本</th><th scope="col">请求次数</th></tr></thead><tbody id="assets"></tbody></table></div>
+        </details>
+        <details class="panel archive" id="application-source" data-section="源码仓库流量">
+          <summary>GitHub 源码仓库流量</summary>
+          <p>每天北京时间 10:17 尝试同步。GitHub 只提供最近 14 天的流量快照；获取源码包含自动化和重复操作，无法用来推算安装成功数。</p>
+          <p id="source-traffic" role="status"></p><button type="button" id="refresh-source">刷新仓库流量</button>
+          <div id="source-detail" hidden><p>下表保留已同步日期。短横线（—）表示该项没有记录。</p>
+            <div class="table trend-table" tabindex="0" role="region" aria-label="仓库流量已同步日期"><table><thead><tr><th scope="col">日期（UTC）</th><th scope="col">浏览次数</th><th scope="col">去重访客</th><th scope="col">获取源码次数</th><th scope="col">去重来源</th></tr></thead><tbody id="source-days"></tbody></table></div>
+            <div id="source-pages" class="message-pagination"><button type="button" id="source-prev">上一页</button><span id="source-page"></span><button type="button" id="source-next">下一页</button></div>
+            <div class="analytics-grid"><div><h3>主要来源</h3><div id="source-referrers"></div></div><div><h3>常看内容</h3><div id="source-paths"></div></div></div>
+          </div>
+        </details>
+        <details class="panel archive" id="application-definitions" data-section="统计说明">
+          <summary>统计范围与技术明细</summary>
+          <p>应用统计只覆盖成功上报的安装。关闭统计、离线或上报失败都可能少计。应用上报的数据包括匿名安装标识、版本和系统版本；服务端汇总时使用安装标识哈希。</p>
+          <details class="inline-details"><summary>旧版每日记录（UTC）</summary><p>旧版按 UTC 的自然日去重，北京时间比 UTC 早进入新一天。这组数字与上方北京时间的每日数据不能相加。</p><p id="legacy-activity"></p></details>
+          <details class="inline-details"><summary>上报接收记录（排查用）</summary><p>近 30 个 UTC 日。旧记录按收到的请求计数，新记录按实际写入计数，需分别查看。</p><div id="telemetry-health"></div></details>
+        </details>
+      </div>
+    </section>
+
+    <section id="view-messages" aria-labelledby="page-title" hidden>
+      <section class="panel message-management" aria-labelledby="messages-heading">
+        <div class="message-heading"><div><h2 id="messages-heading">发布记录</h2><p>适合发布版本提醒、维护通知等面向所有用户的公告。</p></div><button type="button" id="compose-message" class="primary">撰写消息</button></div>
+        <div class="notice"><strong>谁会看到</strong><p>支持系统消息的公开版应用会在联网时获取公告，用户可在首页右上角查看。消息是公开的，请避免填写案件、联系方式或其他个人信息。</p></div>
+        <p id="message-status" role="status"></p><div id="message-list"></div>
+        <div class="message-pagination"><button type="button" id="messages-prev" disabled>上一页</button><span id="messages-page">第 1 页</span><button type="button" id="messages-next" disabled>下一页</button></div>
+      </section>
+      <dialog id="message-editor" class="message-dialog" aria-labelledby="editor-heading">
+        <form id="message-form">
+          <div class="message-heading"><h2 id="editor-heading">撰写系统消息</h2><button type="button" id="close-editor" class="quiet" aria-label="关闭消息编辑">✕</button></div>
+          <div id="message-fields">
+            <label for="message-title">标题</label><input id="message-title" autocomplete="off" maxlength="80" required placeholder="例如：周五晚维护提醒">
+            <label for="message-body">正文</label><textarea id="message-body" maxlength="6000" rows="8" required placeholder="告诉用户发生了什么、何时生效，以及需要做什么"></textarea>
+            <p>只支持纯文字。标题最多 80 字，正文最多 6000 字。</p>
+          </div>
+          <article id="message-preview" class="announcement" hidden><p>内容将公开展示。请核对标题和正文。</p><h3 id="preview-title" tabindex="-1"></h3><div id="preview-body" class="message-body"></div></article>
+          <p id="publish-status" role="status"></p><div class="message-actions"><button type="button" id="back-editor" hidden>返回编辑</button><button type="submit" id="publish-message" class="primary">预览消息</button></div>
+        </form>
+      </dialog>
+      <dialog id="withdraw-dialog" class="message-dialog" aria-labelledby="withdraw-heading">
+        <h2 id="withdraw-heading">撤回这条消息？</h2><p>应用下次联网刷新时会移除这条消息。后台会保留撤回记录。</p>
+        <p id="withdraw-title"></p><p id="withdraw-status" role="status"></p>
+        <div class="message-actions"><button type="button" id="cancel-withdraw">保留消息</button><button type="button" id="confirm-withdraw" class="danger">确认撤回</button></div>
+      </dialog>
+    </section>
+  </main>
+</div>
+</body>
+</html>

@@ -1,8 +1,10 @@
 """Case hub visualization round trip on an anonymous workbench server."""
 import argparse
+from contextlib import closing
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -10,13 +12,14 @@ import time
 from urllib.request import urlopen
 
 from PIL import Image
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
+from docx import Document
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(output=None):
+def check(output=None, executable=None):
     with tempfile.TemporaryDirectory(prefix='stella-visualization-browser-') as temporary:
         runtime = Path(temporary)
         materials = runtime / '匿名材料'
@@ -24,6 +27,10 @@ def check(output=None):
         source_file = materials / '可视化核验.txt'
         source_file.write_text('甲公司向乙公司支付货款10000元。', encoding='utf-8')
         Image.new('RGB', (300, 100), 'white').save(materials / '扫描核验.png')
+        word = Document()
+        word.add_paragraph('匿名合同上下文。')
+        word.add_table(rows=1, cols=1).cell(0, 0).text = '表格记载交付款项。'
+        word.save(materials / '匿名文书.docx')
         second = source_file.stat().st_mtime_ns // 1_000_000_000 * 1_000_000_000
         os.utime(source_file, ns=(second, second + 100_000_000))
         with socket.socket() as listener:
@@ -46,8 +53,12 @@ def check(output=None):
                 raise RuntimeError('workbench fixture did not start')
             with sync_playwright() as playwright:
                 if os.getenv('STELLA_TEST_WEBKIT') == '1':
-                    executable = os.getenv('STELLA_TEST_WEBKIT_PATH')
-                    browser = playwright.webkit.launch(**({'executable_path': executable} if executable else {}))
+                    browser_path = executable or os.getenv('STELLA_TEST_WEBKIT_PATH')
+                    browser = playwright.webkit.launch(**({'executable_path': browser_path} if browser_path else {}))
+                elif executable:
+                    browser = playwright.chromium.launch(executable_path=executable)
+                elif sys.platform == 'darwin':
+                    browser = playwright.chromium.launch()
                 else:
                     try:
                         browser = playwright.chromium.launch()
@@ -58,6 +69,15 @@ def check(output=None):
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 page.add_init_script('''
+                  const realFetch = window.fetch;
+                  window.fetch = async (...args) => {
+                    const address = String(args[0]);
+                    if (address.includes('/citation-page') || address.includes('locate=true')) {
+                      const delay = window.citationDelay ?? (location.search === '?fast-citation' ? 0 : 800);
+                      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+                    }
+                    return realFetch(...args);
+                  };
                   if (location.pathname === '/case-files') {
                     const BrowserEventSource = window.EventSource;
                     window.activeFileStreams = new Set();
@@ -102,6 +122,94 @@ def check(output=None):
                 notice.get_by_text('已生成 2 份可编辑图稿').wait_for(timeout=20000)
                 assert action('draft').count() == 2
                 node('payer').click()
+                # Scrolling the editor must not move the diagram or the outer page.
+                inspector = view.locator('[data-v-part="inspector"]')
+                inspector.evaluate('(el) => { el.scrollTop = 0; }')
+                inspector.hover()
+                before = canvas.bounding_box()
+                page_y = page.evaluate('scrollY')
+                page.mouse.wheel(0, 500)
+                page.wait_for_function("document.querySelector('[data-v-part=inspector]').scrollTop > 0")
+                assert abs(canvas.bounding_box()['y'] - before['y']) < 1
+                assert abs(page.evaluate('scrollY') - page_y) < 1
+                type_menu = view.locator('summary[aria-label="元素类型"]')
+                assert '自动' in type_menu.inner_text()
+                expect(node('payer')).to_have_attribute('data-node-type', 'subject')
+                type_menu.click()
+                view.locator('[data-v-key="type"][data-v-value="generic"]').click()
+                assert type_menu.evaluate('element => document.activeElement === element')
+                expect(node('payer')).to_have_attribute('data-node-type', 'generic')
+                assert '材料支持' in view.locator('summary[aria-label="事实标注"]').inner_text()
+                canvas.locator('[data-diagram-kind="edge"][data-diagram-id="payment"][tabindex="0"]').press('Enter')
+                view.locator('summary[aria-label="箭头方向"]').click()
+                view.locator('[data-v-key="direction"][data-v-value="forward"]').click()
+                action('save').click()
+                notice.get_by_text('图稿已保存').wait_for()
+                normalized = page.request.get(base + '/api/case-workflows/cases/1/visualizations').json()['diagrams'][0]['document']
+                assert normalized['nodes'][0]['type'] == 'generic'
+                assert normalized['nodes'][0]['status'] == 'supported' and normalized['nodes'][0]['source_ids']
+                assert normalized['edges'][0]['direction'] == 'forward' and normalized['edges'][0]['status'] == 'supported'
+
+                action('review').click()
+                review = view.get_by_role('dialog', name='图稿复核')
+                review.locator('[data-v-review-item]').first.wait_for()
+                review.get_by_role('button', name='标题与副标题', exact=False).click()
+                review.get_by_role('button', name='事实陈述', exact=True).click()
+                expect(review.get_by_role('button', name='确认已对照原文')).to_be_disabled()
+                review.get_by_role('button', name='保存复核设置').click()
+                expect(review.get_by_text('事实陈述型标题缺少独立出处')).to_be_visible()
+                expect(review.get_by_role('button', name='事实陈述', exact=True)).to_have_attribute('aria-pressed', 'true')
+
+                review.get_by_role('button', name='节点 · 甲公司', exact=False).click()
+                expect(review.get_by_text('事实标注 · 材料支持')).to_be_visible()
+                review.get_by_role('button', name='查看原文').click()
+                attached_preview = view.get_by_role('dialog', name='案卷原文')
+                attached_preview.locator('pre').get_by_text('甲公司向乙公司支付货款10000元。').wait_for()
+                attached_preview.get_by_role('button', name='关闭原文').click()
+                expect(review.get_by_role('heading', name='节点 · 甲公司')).to_be_visible()
+                with page.expect_request(lambda req: req.method == 'PUT' and req.url.endswith('/review')) as review_request:
+                    review.get_by_role('button', name='确认已对照原文').click()
+                assert review_request.value.post_data_json['source_checks']
+                expect(review.get_by_text('已记录本版复核。')).to_be_visible()
+                review.get_by_role('button', name='已对照', exact=True).click()
+                expect(review.locator('[data-v-review-item]')).to_have_count(1)
+                expect(review.locator('[data-v-review-item]')).to_contain_text('节点 · 甲公司')
+                review.get_by_role('button', name='关闭复核').click()
+                expect(action('review')).to_be_focused()
+
+                action('review').click()
+                review = view.get_by_role('dialog', name='图稿复核')
+                review.locator('[data-v-review-item]').first.wait_for()
+                review.get_by_role('button', name='带出处导出').click()
+                cited = view.get_by_role('dialog', name='带出处导出')
+                paper = cited.get_by_role('region', name='带出处图稿预览')
+                source_alias = cited.locator('.cv-export-source').filter(has_text='可视化核验.txt').locator('input')
+                source_alias.fill('匿名证据一')
+                expect(source_alias).to_be_focused()
+                expect(cited.get_by_role('button', name='导出带出处 SVG')).to_be_enabled()
+                expect(paper).to_contain_text('〔1〕匿名证据一')
+                assert '可视化核验.txt' not in paper.text_content()
+                for cited_format in ('SVG', 'PNG'):
+                    with page.expect_download() as cited_download:
+                        cited.get_by_role('button', name='导出带出处 ' + cited_format).click()
+                    exported = cited_download.value
+                    data = Path(exported.path()).read_bytes()
+                    assert '含出处' in exported.suggested_filename
+                    if cited_format == 'SVG':
+                        markup = data.decode('utf-8')
+                        assert '〔1〕匿名证据一' in markup and '出处索引' in markup
+                        assert '可视化核验.txt' not in markup and '甲公司向乙公司支付货款10000元。' not in markup
+                    else:
+                        assert data.startswith(b'\x89PNG')
+                before_version = source_file.stat()
+                os.utime(source_file, ns=(before_version.st_atime_ns, before_version.st_mtime_ns + 1_000_000_000))
+                cited.get_by_role('button', name='导出带出处 SVG').click()
+                cited.get_by_text('核对结果有变化，请查看更新后的预览，再选择导出。').wait_for()
+                assert '原件已变化' in paper.text_content()
+                os.utime(source_file, ns=(before_version.st_atime_ns, before_version.st_mtime_ns))
+                cited.get_by_role('button', name='关闭').click()
+
+                node('payer').click()
                 view.get_by_role('button', name='可视化核验.txt').click()
                 preview = view.get_by_role('dialog', name='案卷原文')
                 preview.locator('pre').get_by_text('甲公司向乙公司支付货款10000元。').wait_for()
@@ -115,8 +223,10 @@ def check(output=None):
                 assert '甲公司向乙公司支付货款10000元。' in preview.locator('blockquote').inner_text()
                 view.get_by_role('button', name='关闭原文').click()
                 view.locator('[data-v-field="label"]').fill('甲公司（人工校对）')
-                node('payer').get_by_text('甲公司（人工校对）', exact=True).wait_for()
-                payer = node('payer').bounding_box()
+                payer_label = node('payer').get_by_text('甲公司（人工校对）', exact=True)
+                payer_label.evaluate("element => element.scrollIntoView({block:'center', inline:'center', behavior:'instant'})")
+                payer_label.hover()
+                payer = payer_label.bounding_box()
                 x, y = payer['x'] + payer['width'] / 2, payer['y'] + payer['height'] / 2
                 page.mouse.move(x, y)
                 page.mouse.down()
@@ -131,6 +241,75 @@ def check(output=None):
                 node('payee').get_by_text('乙公司（收款方）', exact=True).wait_for()
                 saved = page.request.get(base + '/api/case-workflows/cases/1/visualizations').json()['diagrams'][0]
                 assert {'x', 'y'} <= set(saved['document']['nodes'][0])
+                connector = canvas.locator('[data-diagram-kind="edge"][data-diagram-id="payment"] > path').first
+                manual_path = connector.get_attribute('d')
+                action('arrange').click()
+                expect(connector).not_to_have_attribute('d', manual_path)
+                expect(view.get_by_role('button', name='撤回重新排布')).to_be_focused()
+                expect(action('save')).to_be_enabled()
+                view.get_by_role('button', name='撤回重新排布').click()
+                expect(connector).to_have_attribute('d', manual_path)
+                expect(action('save')).to_be_disabled()
+
+                # The real workspace is embedded inside Stella. Test the same-origin
+                # iframe boundary, including editing and both exit controls.
+                nested = browser.new_page(viewport={'width': 1100, 'height': 700}, reduced_motion='reduce')
+                nested.add_init_script("Element.prototype.requestFullscreen = function() { return Promise.reject(new Error('unavailable')); };")
+                nested.on('dialog', lambda dialog: dialog.accept())
+                nested.route('**/test-visual-shell', lambda route: route.fulfill(
+                    content_type='text/html; charset=utf-8', body='<!doctype html><html><body>'
+                    '<iframe title="workflow" allow="fullscreen" allowfullscreen '
+                    'style="width:85vw;height:80vh;border:0" '
+                    'src="/case-workflows?case_id=1&mode=visualization"></iframe></body></html>'))
+                nested.goto(base + '/test-visual-shell')
+                frame = nested.frame_locator('iframe[title="workflow"]')
+                try:
+                    frame.locator('#caseVisualization').wait_for(timeout=8000)
+                except Exception as error:
+                    raise AssertionError(f'nested frame URLs: {[item.url for item in nested.frames]}; '
+                                         f'body: {nested.content()[:1000]}') from error
+                back_to_draft = frame.get_by_role('button', name='返回图稿')
+                if back_to_draft.is_visible():
+                    back_to_draft.click()
+                frame.locator('#caseVisualization [data-v-action="fullscreen"]').wait_for(timeout=10000)
+                frame.locator('#caseVisualization [data-v-action="fullscreen"]').click()
+                frame.locator('#caseVisualization.cv-fullscreen').wait_for()
+                nested.wait_for_function("document.querySelector('iframe').style.position === 'fixed'")
+                bounds = nested.locator('iframe[title="workflow"]').bounding_box()
+                assert abs(bounds['width'] - 1100) < 1 and abs(bounds['height'] - 700) < 1
+                exit_button = frame.get_by_role('button', name='退出全屏')
+                assert exit_button.is_visible()
+                # The pressed state must not paint red text on the red button.
+                for dark in (False, True):
+                    frame.locator('html').evaluate("(el, dark) => el.classList.toggle('dark-mode', dark)", dark)
+                    contrast = exit_button.evaluate('''el => {
+                      const style = getComputedStyle(el);
+                      const lum = value => {
+                        const channels = value.match(/[\\d.]+/g).slice(0,3).map(Number).map(v => {
+                          v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+                        });
+                        return .2126 * channels[0] + .7152 * channels[1] + .0722 * channels[2];
+                      };
+                      const a = lum(style.color), b = lum(style.backgroundColor);
+                      return (Math.max(a,b) + .05) / (Math.min(a,b) + .05);
+                    }''')
+                    assert contrast >= 4.5, f'fullscreen exit button contrast in dark={dark}: {contrast}'
+                frame.locator('[data-diagram-kind="node"][data-diagram-id="payer"]').click()
+                label_field = frame.locator('[data-v-field="label"]')
+                label_field.fill('甲公司（全屏核对）')
+                frame.get_by_text('甲公司（全屏核对）', exact=True).first.wait_for()
+                exit_button.click()
+                frame.locator('#caseVisualization.cv-fullscreen').wait_for(state='detached')
+                assert nested.locator('iframe[title="workflow"]').evaluate("el => el.style.position") != 'fixed'
+                frame.get_by_text('甲公司（全屏核对）', exact=True).first.wait_for()
+                nested.set_viewport_size({'width': 390, 'height': 844})
+                frame.locator('#caseVisualization [data-v-action="fullscreen"]').click()
+                frame.get_by_role('button', name='退出全屏').wait_for(state='visible')
+                assert frame.locator('#caseVisualization [data-v-part="inspector"]').is_visible()
+                nested.keyboard.press('Escape')
+                frame.locator('#caseVisualization.cv-fullscreen').wait_for(state='detached')
+                # This isolated page stays open until browser teardown; it holds
+                # deliberately unsaved edits used to check state preservation.
 
                 for width, height, dark in [(1440, 900, False), (1024, 768, True), (390, 844, False)]:
                     page.set_viewport_size({'width': width, 'height': height})
@@ -138,6 +317,19 @@ def check(output=None):
                     page.evaluate("dark => window.postMessage({type:'theme',dark},location.origin)", dark)
                     page.wait_for_function("dark => document.documentElement.classList.contains('dark-mode') === dark", arg=dark)
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                    chart = canvas.locator('svg')
+                    assert chart.evaluate('''svg =>
+                        svg.getBoundingClientRect().width / svg.viewBox.baseVal.width >= 12 / 14
+                    ''')
+                    if width == 390:
+                        reading_width = chart.bounding_box()['width']
+                        expect(action('zoom')).to_have_text('全图总览')
+                        action('zoom').click()
+                        expect(action('zoom')).to_have_text('阅读尺寸')
+                        assert chart.bounding_box()['width'] < reading_width
+                        action('zoom').click()
+                        expect(action('zoom')).to_have_text('全图总览')
+                        assert abs(chart.bounding_box()['width'] - reading_width) < 1
                     if output:
                         page.screenshot(path=str(output / f'editor-{width}.png'))
 
@@ -208,6 +400,330 @@ def check(output=None):
                 assert scan_result['vision_capable']
                 assert {source['path'] for source in scan_result['diagrams'][0]['document']['sources']} == {'扫描核验.png'}
                 assert scan_result['diagrams'][0]['document']['sources'][0]['vision'] is True
+                # Historical p labels were model excerpt IDs, never page numbers.
+                diagram = scan_result['diagrams'][0]
+                diagram['template_id'] = 'issues-positions'
+                diagram['document'] = {'title': '匿名历史图稿', 'layout': 'comparison',
+                    'columns': [{'id':'issue','label':'争点'}, {'id':'source','label':'出处'}],
+                    'nodes': [], 'edges': [], 'warnings': [],
+                    'sources': [
+                        {'id':'txt','path':'可视化核验.txt','locator':'提取文本片段 1（未取得原件页码或段落位置）','quote':'甲公司向乙公司支付货款10000元。'},
+                        {'id':'word','path':'匿名文书.docx','locator':'第1表第1行','quote':'表格记载交付款项。'},
+                        {'id':'pdf','path':'01_合同.pdf','locator':'第 1 页','quote':'匿名合同'},
+                        {'id':'unknown','path':'01_合同.pdf','locator':'提取文本片段 2（未取得原件页码或段落位置）','quote':'匿名合同'},
+                    ],
+                    'rows': [{'id':'row1','cells':['合同争点','p1、p4'], 'status':'uncertain',
+                              'source_ids':['txt','word','pdf','unknown']}]}
+                scan_result['diagrams'] = [diagram]
+                catalog = base + '/api/case-workflows/cases/2/visualizations'
+                page.route(catalog, lambda route: route.fulfill(json=scan_result) if route.request.method == 'GET' else route.continue_())
+                page.reload()
+                canvas.locator('tspan').get_by_text('匿名历史图稿', exact=True).wait_for()
+                links = canvas.locator('[data-diagram-source]')
+                assert links.count() == 4
+                canvas.locator('[data-diagram-source="txt"]').click()
+                preview = view.get_by_role('dialog', name='案卷原文')
+                preview.get_by_text('未能在当前文字中精确定位引句，请查找原文核对。').wait_for()
+                view.get_by_role('button', name='关闭原文').click()
+                source_file.write_text('甲公司向乙公司支付货款10000元。', encoding='utf-8')
+                canvas.locator('[data-diagram-source="txt"]').click()
+                preview.locator('mark').get_by_text('甲公司向乙公司支付货款10000元。').wait_for()
+                view.get_by_role('button', name='关闭原文').click()
+                links.filter(has=page.get_by_text('匿名文书.docx',exact=False)).focus()
+                page.keyboard.press('Enter')
+                try:
+                    preview.locator('mark').get_by_text('表格记载交付款项。').wait_for(timeout=8000)
+                except Exception as error:
+                    raise AssertionError(f'Word preview: {preview.inner_text()} | page errors: {errors}') from error
+                preview.get_by_text('已定位到第1表第1行。请结合上下文核对。').wait_for()
+                view.get_by_role('button', name='关闭原文').click()
+                png = (materials / '扫描核验.png').read_bytes()
+                citation_requests = []
+                citation_status = ['partial_ocr']
+                def citation_page(route):
+                    citation_requests.append(route.request.post_data_json)
+                    route.fulfill(status=200, content_type='image/png', body=png, headers={
+                        'X-Stella-Citation-Status': citation_status[0],
+                        'X-Stella-Citation-Page': '2', 'X-Stella-Citation-Y': '0.5'})
+                page.route('**/local-files/citation-page', citation_page)
+                links.nth(2).click()
+                preview.locator('iframe').wait_for(timeout=500)
+                preview.get_by_text('正在定位原件中的引句…').wait_for(timeout=500)
+                preview.get_by_text('已通过本机识别在第 2 页定位部分引句，请对照原件核对。').wait_for()
+                assert preview.locator('.cv-citation-page img').get_attribute('alt') == '原件第 2 页'
+                assert preview.get_by_role('link', name='打开完整原件').get_attribute('href').endswith('#page=2')
+                assert citation_requests[-1]['page'] == 1
+                view.get_by_role('button', name='关闭原文').click()
+                plain_requests = []
+                page.on('request', lambda req: plain_requests.append(req.url) if '/local-files/preview-content?' in req.url else None)
+                page.evaluate('window.citationDelay = 0')
+                links.nth(3).click()
+                preview.get_by_text('已通过本机识别在第 2 页定位部分引句，请对照原件核对。').wait_for()
+                assert not plain_requests, plain_requests
+                view.get_by_role('button', name='关闭原文').click()
+                citation_status[0] = 'not_found'
+                links.nth(2).click()
+                preview.get_by_text('未能定位引句，请在原件中核对。').wait_for()
+                assert preview.locator('iframe').is_visible()
+                view.get_by_role('button', name='关闭原文').click()
+
+                # Timeline uses the same located image, and manual navigation must not
+                # auto-jump back to the cited passage.
+                template = (ROOT / 'frontend/case-workflow-preview.html').read_text(encoding='utf-8')
+                import json
+                html = template.replace('__PAGE_CONFIG__', json.dumps({
+                    'page': 1, 'count': 3, 'citation': True, 'url': base + '/test-material-page?x=1'}))
+                html = html.replace('__TEXT_LOCATION__', '').replace('__TEXT_SUMMARY__', '').replace('__TEXT_SECTIONS__', '')
+                calls = []
+                def material_page(route):
+                    calls.append(route.request.url)
+                    locate = 'locate=true' in route.request.url
+                    route.fulfill(status=200, content_type='image/png', body=png, headers={
+                        'X-Stella-Citation-Status': 'local_ocr', 'X-Stella-Citation-Page': '2',
+                        'X-Stella-Citation-Y': '0.5'} if locate else {})
+                page.route('**/test-material-page?*', material_page)
+                page.route('**/test-timeline-preview*', lambda route: route.fulfill(status=200, content_type='text/html', body=html))
+                page.goto(base + '/test-timeline-preview')
+                page.get_by_text('第 1 / 3 页').wait_for(timeout=500)
+                page.locator('#page').wait_for(state='visible', timeout=500)
+                assert 'page=1&locate=false' in page.locator('#page').get_attribute('src')
+                page.get_by_text('第 2 / 3 页').wait_for()
+                page.get_by_text('已通过本机识别定位，请对照原件核对。').wait_for()
+                page.get_by_role('button', name='下一页').click()
+                page.get_by_text('第 3 / 3 页').wait_for()
+                assert 'page=3&locate=false' in calls[-1]
+                assert page.locator('#citationStatus').is_hidden()
+                page.reload()
+                page.get_by_text('第 1 / 3 页').wait_for()
+                page.get_by_role('button', name='下一页').click()
+                page.wait_for_timeout(1100)
+                assert page.get_by_text('第 2 / 3 页').is_visible()
+                assert 'page=2&locate=false' in page.locator('#page').get_attribute('src')
+                assert page.locator('#citationStatus').is_hidden()
+                calls.clear()
+                page.goto(base + '/test-timeline-preview?fast-citation')
+                page.get_by_text('第 2 / 3 页').wait_for()
+                assert len(calls) == 1 and 'page=1&locate=true' in calls[0], calls
+
+                page.unroute(catalog)
+                pilot = page.request.post(catalog + '/generate', data={
+                    'template_ids': ['issues-positions', 'claim-amounts'], 'paths': ['03_草稿.txt']
+                })
+                assert pilot.ok, pilot.text()
+                diagrams = pilot.json()['diagrams']
+                assert len(diagrams) == 2
+                issue_diagram = diagrams[0]
+                positions = issue_diagram['document']
+                plaintiff_text = '请求：支付价款。\n理由：合同约定的付款期限已届满。'
+                defendant_text = '认为价款尚未到期，要求先完成验收。'
+                court_text = '核对付款条款与验收记录。'
+                second_topic = '付款条件是否因验收记录变化而调整及其适用范围'
+                positions['columns'][0]['label'] = '争点'
+                positions['columns'][1:1] = [
+                    {'id': 'plaintiff', 'label': '原告甲方'}, {'id': 'defendant', 'label': '被告乙方'},
+                    {'id': 'court', 'label': '法院审查'}, {'id': 'notes', 'label': '补充说明'},
+                    {'id': 'source', 'label': '出处'},
+                ]
+                positions['rows'][0]['cells'][1:1] = [plaintiff_text, defendant_text, court_text, '', '见本行关联出处']
+                positions['rows'].append({
+                    'id': 'acceptance', 'status': 'uncertain', 'source_ids': [],
+                    'cells': [second_topic, '认为验收条件已满足。', '认为还有待核对的项目。',
+                              '核对验收记录。', '', '', '300元'],
+                })
+                saved_positions = page.request.put(catalog + '/' + issue_diagram['id'], data={
+                    'revision': issue_diagram['revision'], 'document': positions,
+                })
+                assert saved_positions.ok, saved_positions.text()
+                diagrams[0] = saved_positions.json()['diagram']
+                for diagram, (width, height) in zip(diagrams, [(1024, 768), (390, 844)]):
+                    page.set_viewport_size({'width': width, 'height': height})
+                    page.goto(base + '/case-workflows?case_id=2&mode=visualization')
+                    action('draft').filter(has_text=diagram['document']['title']).click()
+                    action('review').click()
+                    review = view.get_by_role('dialog', name='图稿复核')
+                    row_toggle = review.locator('[data-v-review-group="receipt"]')
+                    reading = review.locator('.cv-review-reading')
+                    row_toggle.click()
+                    if diagram['id'] == issue_diagram['id']:
+                        second_toggle = review.locator('[data-v-review-group="acceptance"]')
+                        groups = review.locator('.cv-review-group')
+                        labels = ['整行复核', '原告甲方', '被告乙方', '法院审查', '金额']
+                        first_items = groups.filter(has=page.locator('[data-v-review-group="receipt"]')).locator('.cv-review-children strong')
+                        expect(row_toggle).to_have_attribute('aria-expanded', 'true')
+                        expect(row_toggle).to_contain_text('5 待核')
+                        expect(first_items).to_have_text(labels)
+                        expect(second_toggle).to_have_attribute('aria-expanded', 'false')
+                        expect(second_toggle).to_contain_text(second_topic)
+                        expect(reading.locator('.cv-review-topic dt')).to_have_text('争点')
+                        expect(reading.locator('.cv-review-topic dd')).to_have_text('货款')
+                        fields = reading.locator('.cv-review-fields > .cv-review-field')
+                        expect(fields.locator('dt')).to_have_text(['原告甲方', '被告乙方', '法院审查', '补充说明', '金额'])
+                        assert fields.nth(0).locator('dd').text_content() == plaintiff_text
+                        expect(fields.nth(1).locator('dd')).to_have_text(defendant_text)
+                        expect(fields.nth(2).locator('dd')).to_have_text(court_text)
+                        expect(fields.nth(3).locator('dd')).to_have_text('未填写')
+                        left, right = (fields.nth(index).bounding_box() for index in (0, 1))
+                        assert left['x'] < right['x'] and abs(left['y'] - right['y']) < 1
+                        if output:
+                            review.screenshot(path=str(output / 'row-review-1024.png'))
+                        page.set_viewport_size({'width': 390, 'height': 844})
+                        above, below = (fields.nth(index).bounding_box() for index in (0, 1))
+                        assert abs(above['x'] - below['x']) < 1 and above['y'] + above['height'] <= below['y']
+                        if output:
+                            review.screenshot(path=str(output / 'row-review-390.png'))
+                        page.set_viewport_size({'width': width, 'height': height})
+                        second_toggle.click()
+                        expect(row_toggle).to_have_attribute('aria-expanded', 'false')
+                        expect(second_toggle).to_have_attribute('aria-expanded', 'true')
+                        expect(reading.locator('.cv-review-topic dd')).to_have_text(second_topic)
+                        row_toggle.click()
+                        expect(second_toggle).to_have_attribute('aria-expanded', 'false')
+                    amount = review.get_by_role('button', name='金额 待核对', exact=True)
+                    amount.click()
+                    if diagram['id'] == issue_diagram['id']:
+                        expect(amount).to_have_attribute('aria-current', 'true')
+                        row_toggle.press('Enter')
+                        expect(row_toggle).to_have_attribute('aria-expanded', 'false')
+                        expect(reading.locator('.cv-review-field dt')).to_have_text('金额')
+                        row_toggle.press('Enter')
+                        expect(amount).to_have_attribute('aria-current', 'true')
+                        expect(reading.locator('.cv-review-topic dd')).to_have_text('货款')
+                        expect(reading.locator('.cv-review-field dt')).to_have_text('金额')
+                    expect(review.get_by_text('仅关联本行', exact=False)).to_be_visible()
+                    expect(review.get_by_text('本行事实标注', exact=False)).to_be_visible()
+                    review.locator('[data-v-review-ref]').check()
+                    if diagram['id'] == issue_diagram['id']:
+                        second_toggle.click()
+                        expect(review.get_by_text('请先保存或还原当前复核设置。')).to_be_visible()
+                        expect(amount).to_have_attribute('aria-current', 'true')
+                    review.get_by_role('button', name='确认已对照原文').click()
+                    expect(review.get_by_text('已记录本版复核。')).to_be_visible()
+                    if output:
+                        review.screenshot(path=str(output / f'cell-review-{width}.png'))
+                    if diagram['id'] == issue_diagram['id']:
+                        expect(row_toggle).to_contain_text('4 待核')
+                        review.get_by_role('button', name='已对照', exact=True).click()
+                        expect(groups).to_have_count(1)
+                        expect(first_items).to_have_text(['金额'])
+                        expect(review.get_by_role('button', name='金额 本版已对照', exact=True)).to_have_attribute('aria-current', 'true')
+                        review.get_by_role('button', name='待核对', exact=True).click()
+                        expect(groups).to_have_count(2)
+                        expect(row_toggle).to_have_attribute('aria-expanded', 'true')
+                        expect(first_items).to_have_text(labels[:-1])
+                        expect(review.get_by_role('button', name='整行复核 待核对', exact=True)).to_have_attribute(
+                            'aria-current', 'true')
+                    review.get_by_role('button', name='带出处导出').click()
+                    cited = view.get_by_role('dialog', name='带出处导出')
+                    paper = cited.get_by_role('region', name='带出处图稿预览')
+                    cited.locator('[data-cv-export-name]').fill('匿名付款证据')
+                    cited.locator('[data-cv-export-name]').press('Tab')
+                    expect(paper).to_contain_text('第 1 行 · 金额')
+                    expect(paper).to_contain_text('〔1〕匿名付款证据')
+                    with page.expect_download() as pilot_download:
+                        cited.get_by_role('button', name='导出带出处 SVG').click()
+                    pilot_svg = Path(pilot_download.value.path()).read_text(encoding='utf-8')
+                    assert '〔1〕匿名付款证据' in pilot_svg and '03_草稿.txt' not in pilot_svg
+                    page.evaluate('''() => {
+                      const renderer = window.StellaCaseVisualizationRenderer;
+                      const serialize = renderer.serialize;
+                      renderer.serialize = (...args) => window.citedRasterSource = serialize(...args);
+                    }''')
+                    with page.expect_download() as pilot_png_download:
+                        cited.get_by_role('button', name='导出带出处 PNG').click()
+                    with Image.open(pilot_png_download.value.path()) as raster:
+                        assert raster.format == 'PNG' and raster.height > 1
+                    assert page.evaluate('window.citedRasterSource') == pilot_svg
+                    cited.get_by_role('button', name='关闭').click()
+
+                old_directory = materials / '备查材料'
+                old_directory.mkdir()
+                material_name = '03_草稿.txt'
+                (old_directory / material_name).write_bytes((materials / material_name).read_bytes())
+                relative_material = (old_directory / material_name).relative_to(materials).as_posix()
+                table = page.request.post(catalog + '/generate', data={
+                    'template_ids': ['payment-ledger'], 'paths': [relative_material]
+                }).json()['diagrams'][0]
+                table_document = table['document']
+                table_document['title'] = '匿名出处导出核验表'
+                table_document['columns'].insert(0, {'id': 'source', 'label': '出处'})
+                table_document['rows'][0]['cells'].insert(0, '档案/内部路径.txt')
+                table_document['rows'].append({'id': 'unverified', 'status': 'uncertain',
+                                               'cells': ['', '第二笔货款', '300元'], 'source_ids': []})
+                table_api = catalog + '/' + table['id']
+                edited = page.request.put(table_api, data={'revision': table['revision'], 'document': table_document})
+                assert edited.ok, edited.text()
+                page.set_viewport_size({'width': 1024, 'height': 768})
+                page.reload()
+                action('draft').filter(has_text=table_document['title']).click()
+                action('review').click()
+                receipt_group = review.locator('[data-v-review-group="receipt"]')
+                expect(receipt_group).to_contain_text('货款')
+                expect(receipt_group).not_to_contain_text('内部路径.txt')
+                receipt_group.click()
+                review.get_by_role('button', name='确认已对照原文').click()
+                expect(review.get_by_text('已记录本版复核。')).to_be_visible()
+                review.get_by_role('button', name='带出处导出').click()
+                cited.locator('[data-cv-export-name]').fill('匿名付款证据')
+                cited.locator('[data-cv-export-name]').press('Tab')
+                assert '内部路径.txt' not in paper.text_content()
+                expect(paper).to_contain_text('出处待核对')
+                expect(paper).to_contain_text('第 1 行　〔1〕（待核）')
+                expect(paper).to_contain_text('第 2 行　（待核）')
+                expect(paper).to_contain_text('定位待核')
+                with page.expect_download() as verified_table_download:
+                    cited.get_by_role('button', name='导出带出处 SVG').click()
+                cited_table_svg = Path(verified_table_download.value.path()).read_text(encoding='utf-8')
+                assert '内部路径.txt' not in cited_table_svg and '定位待核' in cited_table_svg
+
+                current_table = next(item for item in page.request.get(catalog).json()['diagrams'] if item['id'] == table['id'])
+                current_table['document']['title'] += '（另一窗口）'
+                conflict = page.request.put(table_api, data={
+                    'revision': current_table['revision'], 'document': current_table['document'],
+                })
+                assert conflict.ok, conflict.text()
+                cited.get_by_role('button', name='导出带出处 SVG').click()
+                expect(cited.get_by_text('图稿已有更新', exact=False)).to_be_visible()
+                cited.get_by_role('button', name='关闭').click()
+                expect(action('reload-draft')).to_be_focused()
+                expect(action('review')).to_be_disabled()
+                action('reload-draft').click()
+                view.get_by_role('dialog', name='重新读取图稿').get_by_role('button', name='重新读取').click()
+                action('review').click()
+                review.locator('[data-v-review-group="receipt"]').click()
+                new_directory = materials / '已归档材料'
+                old_real_path = old_directory.resolve()
+                directory_identity = old_directory.stat()
+                old_directory.rename(new_directory)
+                with closing(sqlite3.connect(runtime / 'fixture.db')) as connection, connection:
+                    connection.execute('''INSERT INTO case_manager_folder_path_changes
+                        (root_path,old_path,new_path,source_inode,completed_at) VALUES(?,?,?,?,?)''',
+                        (str(materials.resolve()), str(old_real_path), str(new_directory.resolve()),
+                         str(directory_identity.st_ino), time.time()))
+                latest = page.request.post(table_api + '/review', data={
+                    'revision': conflict.json()['diagram']['revision'],
+                    'binding_id': page.request.get(catalog).json()['binding_id'],
+                })
+                assert latest.ok and latest.json()['sources'][0].get('preview_path') == (
+                    new_directory / material_name).relative_to(materials).as_posix(), latest.text()
+                review.get_by_role('button', name='查看原文').click()
+                preview = view.get_by_role('dialog', name='案卷原文')
+                expect(preview.locator('pre')).to_contain_text('价款为10000元。')
+                preview.get_by_role('button', name='关闭原文').click()
+
+                rebound = runtime / '另一个匿名案卷'
+                (rebound / relative_material).parent.mkdir(parents=True)
+                (rebound / relative_material).write_text('替换案卷的同名文件。', encoding='utf-8')
+                info = rebound.stat()
+                rebound_path = str(rebound.resolve())
+                with closing(sqlite3.connect(runtime / 'fixture.db')) as connection, connection:
+                    connection.execute('''UPDATE case_manager_folder_bindings
+                        SET folder_path=?, real_path=?, inode=?, device_id=? WHERE case_id=2''',
+                        (rebound_path, rebound_path, info.st_ino, info.st_dev))
+                review.get_by_role('button', name='查看原文').click()
+                expect(review.get_by_text('案件绑定文件夹已变化', exact=False)).to_be_visible()
+                expect(view.get_by_role('dialog', name='案卷原文')).not_to_be_visible()
+                review.get_by_role('button', name='关闭复核').click()
+
                 assert not errors, errors
                 browser.close()
         finally:
@@ -218,4 +734,6 @@ def check(output=None):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', type=Path)
-    check(parser.parse_args().output)
+    parser.add_argument('--executable')
+    arguments = parser.parse_args()
+    check(arguments.output, arguments.executable)

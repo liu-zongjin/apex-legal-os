@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import sync_playwright
 
@@ -49,7 +50,8 @@ def run(output: Path) -> None:
                           {'at': '2024-04-03T10:15:01+08:00', 'message': f'读取材料 1/7：{long_path}'}],
                 'artifacts': [], 'versions': [], 'export_options': {'style': 'axis', 'include_evidence': True},
             }
-            requests = {'polls': 0, 'cancel': 0, 'resume': 0}
+            requests = {'polls': 0, 'cancel': 0, 'resume': 0, 'discovery': 0}
+            context_reads = []
             extra_jobs = []
 
             def tasks(route):
@@ -57,8 +59,16 @@ def run(output: Path) -> None:
                 route.fulfill(json={'items': [copy.deepcopy(job), *copy.deepcopy(extra_jobs)]})
 
             def auto(route):
+                assert route.request.method == 'POST'
+                requests['discovery'] += 1
                 route.fulfill(json={'job': copy.deepcopy(job), 'scan': {}, 'created': False,
                                     'party_sides': {}, 'party_subjects': {}, 'word_locations': {}})
+
+            def context(route):
+                query = parse_qs(urlsplit(route.request.url).query)
+                context_reads.append((route.request.method, query.get('job_id', [None])[0]))
+                route.fulfill(json={'job': copy.deepcopy(job), 'party_sides': {},
+                                    'party_subjects': {}, 'word_locations': {}})
 
             def cancel(route):
                 requests['cancel'] += 1
@@ -72,12 +82,7 @@ def run(output: Path) -> None:
 
             with sync_playwright() as playwright:
                 engine = playwright.webkit if os.environ.get('STELLA_TEST_WEBKIT') == '1' else playwright.chromium
-                try:
-                    browser = engine.launch(headless=True)
-                except Exception:
-                    if engine == playwright.webkit:
-                        raise
-                    browser = engine.launch(headless=True, channel='chrome')
+                browser = engine.launch(headless=True)
                 page = browser.new_page(viewport={'width': 1440, 'height': 900})
                 page.add_init_script('''(() => {
                     const nativeFetch = window.fetch.bind(window);
@@ -96,6 +101,7 @@ def run(output: Path) -> None:
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 page.route('**/api/case-workflows/cases/1/tasks', tasks)
                 page.route('**/api/case-workflows/cases/1/timeline-auto', auto)
+                page.route('**/api/case-workflows/cases/1/timeline-context*', context)
                 page.route('**/api/case-workflows/cases/1/tasks/anonymous-progress/cancel', cancel)
                 page.route('**/api/case-workflows/cases/1/tasks/anonymous-progress/resume', resume)
                 page.goto(base + '/case-workflows?case_id=1')
@@ -219,13 +225,17 @@ def run(output: Path) -> None:
                 assert requests['resume'] == 2
 
                 # Completion uses the existing exit transition before revealing the timeline.
+                discovery_count = requests['discovery']
                 job.update(status='completed', message='时间轴已生成，请核对日期、事件及原文。',
                            progress=100, timeline_events=[])
-                page.locator('#refresh').click()
+                with page.expect_response('**/timeline-context?job_id=anonymous-progress'):
+                    page.locator('#refresh').click()
                 page.locator('.summary-generation-glow.is-finishing').wait_for()
                 page.locator('.timeline-workbench').wait_for()
                 assert page.locator('.timeline-progress-card').count() == 0
                 assert page.locator('#timelineDelivery').count() == 1
+                assert context_reads[-1] == ('GET', job['id'])
+                assert requests['discovery'] == discovery_count
 
                 # Reduced motion uses the same state without spinning or canvas animation.
                 job.update(status='running', message='核对原件版本', progress=2)
@@ -243,6 +253,16 @@ def run(output: Path) -> None:
                 page.locator('.timeline-workbench').wait_for()
                 assert page.locator('.timeline-progress-card').count() == 0
                 assert page.locator('#timelineDelivery').count() == 1
+
+                # Restoring a workbench after launch opens the saved result without discovery.
+                discovery_count = requests['discovery']
+                with page.expect_response('**/timeline-context'):
+                    page.goto(base + '/case-workflows?case_id=1&restored=1')
+                page.locator('.timeline-workbench').wait_for()
+                assert page.locator('#timelineDelivery').count() == 1
+                assert page.locator('.timeline-progress-card').count() == 0
+                assert context_reads[-1] == ('GET', None)
+                assert requests['discovery'] == discovery_count
                 assert not errors, errors
                 browser.close()
             print('Timeline progress browser checks passed:', output)

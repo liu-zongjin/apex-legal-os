@@ -321,6 +321,19 @@ class CaseWorkflowService:
                         continue
         return {'items': rows}
 
+    def latest_timeline(self, case_id):
+        timelines = [row for row in self.list(case_id)['items'] if row.get('kind') == 'timeline']
+        parent_ids = {row.get('parent_timeline_id') for row in timelines if row.get('parent_timeline_id')}
+
+        def creation_time(row):
+            try:
+                value = dt.datetime.fromisoformat(row.get('timeline_created_at') or row.get('created_at') or '')
+                return value.timestamp() if value.tzinfo else value.replace(tzinfo=dt.timezone.utc).timestamp()
+            except (TypeError, ValueError, OverflowError):
+                return 0
+
+        return max((row for row in timelines if row['id'] not in parent_ids), key=creation_time, default=None)
+
     def brief_records(self, case_id, analysis_id=None):
         """Reuse completed case snapshots without recovering or reopening a task."""
         with self.lock, case_folder_lock:
@@ -755,7 +768,7 @@ class CaseWorkflowService:
         job['steps'] = (job['steps'] + [{'at': stamp(), 'message': message}])[-120:]
         self.save(root, job)
 
-    async def parse(self, path, consent, model='', *, evidence_preview=None):
+    async def parse(self, path, consent, model='', *, evidence_preview=None, prewarm_citations=False):
         async def invoke(target):
             if inspect.iscoroutinefunction(self.parse_file):
                 return await self.parse_file(target, consent)
@@ -768,7 +781,8 @@ class CaseWorkflowService:
             visual_pages = inspection.get('visual_pages') or []
             if visual_pages:
                 visual = await read_visual_pages([{'path':path, 'name':path.name,
-                    'relative_path':path.name, 'visual_pages':visual_pages}], model, self.call_ai)
+                    'relative_path':path.name, 'visual_pages':visual_pages}], model, self.call_ai,
+                    prewarm_citations=prewarm_citations)
                 page_text = {row['chunk_index']:row['chunk_text'] for row in visual}
                 if path.suffix.lower() == '.pdf':
                     import fitz
@@ -988,7 +1002,8 @@ class CaseWorkflowService:
             if job['kind'] == 'evidence_plan' and path.suffix.lower() in {'.doc', '.docx'}:
                 parsed = await self.parse(path, job['allow_cloud_ocr'], model, evidence_preview=(root, job['id'], item))
             else:
-                parsed = await self.parse(path, job['allow_cloud_ocr'], model)
+                parsed = await self.parse(path, job['allow_cloud_ocr'], model,
+                                          prewarm_citations=job['kind'] == 'timeline')
             if parsed.get('needs_ocr'):
                 raise HTTPException(409, '扫描件需要确认云端OCR授权后创建新任务')
             text = _plain_text(str(parsed.get('content') or ''))
@@ -1524,6 +1539,44 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         model = document_model(plain(model, 150))
         return {'model': model, 'vision': await resolve_image_input(model)}
 
+    def timeline_context(case_id, root, job):
+        from .case_source_preview import WordPreview
+
+        locations = {}
+        if job and job.get('status') == 'completed':
+            sources = {item['path']: item for item in job['sources']}
+            citations = defaultdict(list)
+            for event in job.get('timeline_events', []):
+                ref = next(iter(event.get('evidence', [])), {})
+                path = ref.get('path', '')
+                if path.lower().endswith('.docx') and ref.get('quote') and ref.get('source_kind') != 'external_file':
+                    citations[(path, ref.get('sha256'))].append((event['id'], ref))
+            for (path, _), refs in citations.items():
+                ref = refs[0][1]
+                try:
+                    original = verified_preview_source(root, job, ref if ref.get('source_kind') else sources.get(path, ref))
+                    preview = WordPreview(original)
+                except (OSError, ValueError, KeyError, HTTPException, zipfile.BadZipFile, ParseError):
+                    continue
+                for event_id, ref in refs:
+                    location = preview.locator(preview.index.find(ref['quote']))
+                    if location:
+                        locations[event_id] = location
+        parties = service.parties(case_id)
+        return {'job':public_job(job), 'party_sides':timeline_party_sides(parties),
+                'party_subjects':timeline_party_subjects(parties), 'word_locations':locations}
+
+    @app.get('/api/case-workflows/cases/{case_id}/timeline-context')
+    def read_timeline_context(case_id: int, job_id: str = ''):
+        root = service.root(case_id)
+        if job_id:
+            job = service._read_task(root, case_id, job_id)
+            if job.get('kind') != 'timeline' or job.get('owner_task'):
+                raise HTTPException(404, '时间轴任务不存在')
+        else:
+            job = service.latest_timeline(case_id)
+        return timeline_context(case_id, root, job)
+
     @app.post('/api/case-workflows/cases/{case_id}/timeline-auto')
     async def auto_timeline(case_id: int, request: Request):
         require_action(request)
@@ -1538,16 +1591,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         def inspect_and_create():
             with service.creation_lock:
                 root = service.root(case_id, writable=True)
-                timelines = [row for row in service.list(case_id)['items'] if row.get('kind') == 'timeline']
-                parent_ids = {row.get('parent_timeline_id') for row in timelines if row.get('parent_timeline_id')}
-                def creation_time(row):
-                    try:
-                        value = dt.datetime.fromisoformat(row.get('timeline_created_at') or row.get('created_at') or '')
-                        return value.timestamp() if value.tzinfo else value.replace(tzinfo=dt.timezone.utc).timestamp()
-                    except (TypeError, ValueError, OverflowError):
-                        return 0
-                leaves = [row for row in timelines if row['id'] not in parent_ids]
-                existing = max(leaves, key=creation_time, default=None)
+                existing = service.latest_timeline(case_id)
                 if existing and existing['status'] != 'completed':
                     return root, existing, None, False, ''
                 if existing and request_body.get('confirm_selection') is True:
@@ -1597,37 +1641,10 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         root, job, scan, created, confirmation_token = await _run_in_thread(inspect_and_create)
         if created:
             service.launch(root, job)
-        # A procedural role is not inherently the client's side. Only assign a
-        # side when every recorded party with that role has the same group.
-        parties = service.parties(case_id)
-        sides = timeline_party_sides(parties)
-        def word_locations():
-            from .case_source_preview import WordPreview
-
-            locations = {}
-            sources = {item['path']: item for item in job['sources']}
-            citations = defaultdict(list)
-            for event in job.get('timeline_events', []):
-                ref = next(iter(event.get('evidence', [])), {})
-                path = ref.get('path', '')
-                if path.lower().endswith('.docx') and ref.get('quote') and ref.get('source_kind') != 'external_file':
-                    citations[(path, ref.get('sha256'))].append((event['id'], ref))
-            for (path, _), refs in citations.items():
-                ref = refs[0][1]
-                try:
-                    original = verified_preview_source(root, job, ref if ref.get('source_kind') else sources.get(path, ref))
-                    preview = WordPreview(original)
-                except (OSError, ValueError, KeyError, HTTPException, zipfile.BadZipFile, ParseError):
-                    continue
-                for event_id, ref in refs:
-                    location = preview.locator(preview.index.find(ref['quote']))
-                    if location:
-                        locations[event_id] = location
-            return locations
-        locations = await _run_in_thread(word_locations) if job and job.get('status') == 'completed' else {}
-        return {'job':public_job(job), 'scan':scan, 'created':created,
-                'confirmation_required':bool(confirmation_token), 'confirmation_token':confirmation_token, 'party_sides':sides,
-                'party_subjects':timeline_party_subjects(parties), 'word_locations':locations}
+        context = (await _run_in_thread(timeline_context, case_id, root, job)
+                   if job and job.get('status') == 'completed' else timeline_context(case_id, root, job))
+        return {**context, 'scan':scan, 'created':created,
+                'confirmation_required':bool(confirmation_token), 'confirmation_token':confirmation_token}
 
     @app.get('/api/case-workflows/cases/{case_id}/tasks/{job_id}')
     def detail(case_id: int, job_id: str):
@@ -2194,28 +2211,38 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 return word_response()
             raise HTTPException(422, str(error))
         if not 1 <= page <= count:
-            raise HTTPException(422,'预览页码超出范围')
+            if cited:
+                page = 1
+            else:
+                raise HTTPException(422,'预览页码超出范围')
         url=f'/api/case-workflows/cases/{case_id}/tasks/{job_id}/material-page?path={quote(path,safe="")}&event_id={quote(event_id,safe="")}'
         page_html = template.replace('__TEXT_SUMMARY__', '').replace('__TEXT_LOCATION__', '').replace('__TEXT_SECTIONS__', '')
-        config = {'url':url,'count':count,'page':page,'citation':bool(cited and not ref.get('vision'))}
+        config = {'url':url,'count':count,'page':page,'citation':bool(cited),
+                  'unverified':bool(ref.get('vision') or ref.get('ocr'))}
         return HTMLResponse(page_html.replace('__PAGE_CONFIG__',json.dumps(config)),headers={'Cache-Control':'no-store'})
 
     @app.get('/api/case-workflows/cases/{case_id}/tasks/{job_id}/material-page')
-    def material_page(case_id: int,job_id: str,path: str,request: Request,page: int = 1,event_id: str = ''):
+    def material_page(case_id: int,job_id: str,path: str,request: Request,page: int = 1,event_id: str = '',locate: bool = True):
         import fitz
-        from .case_source_preview import highlight_pdf_citation
+        from .case_source_preview import render_pdf_citation
 
         root,item,original,ref=preview_material(case_id,job_id,path,event_id,request)
         pdf,count=service.material_pdf(root,job_id,item,original)
         if not 1 <= page <= count:
             raise HTTPException(422,'预览页码超出范围')
         headers = {'Cache-Control':'no-store'}
+        if locate and ref.get('quote'):
+            try:
+                (image,status,focus),actual = render_pdf_citation(pdf,page,ref['quote'])
+            except (OSError, ValueError, fitz.FileDataError) as error:
+                raise HTTPException(422, '无法定位引用原页') from error
+            headers['X-Stella-Citation-Status'] = status
+            headers['X-Stella-Citation-Page'] = str(actual)
+            if focus is not None:
+                headers['X-Stella-Citation-Y'] = f'{focus:.5f}'
+            return Response(image,media_type='image/png',headers=headers)
         with fitz.open(pdf) as document:
             source=document[page-1]
-            if ref.get('quote') and not ref.get('vision'):
-                focus = highlight_pdf_citation(source, ref['quote'])
-                if focus is not None:
-                    headers['X-Stella-Citation-Y'] = f'{focus:.5f}'
             scale=min(1.6,1600/max(source.rect.width,source.rect.height))
             pixels=source.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False,annots=True)
             return Response(pixels.tobytes('png'),media_type='image/png',headers=headers)

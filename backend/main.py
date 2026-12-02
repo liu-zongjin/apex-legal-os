@@ -103,7 +103,7 @@ from .ai_strategy import (
 from .search_index import ensure_articles_fts
 from . import knowledge_search
 from .article_structure import classify_article_block, is_heading_class
-from .web_article_html import extract_web_article_html
+from .web_article_html import extract_web_article_html, select_web_article
 from .legal_knowledge import (
     approved_knowledge_context,
     create_extraction_job,
@@ -5057,87 +5057,26 @@ def fetch_webpage(url: str) -> dict:
     ):
         soup = BeautifulSoup(resp.text, 'html.parser')
 
-    # ── 移除无关标签 ──
-    for tag in soup(["script", "style", "footer", "iframe", "noscript", "form",
-                     "button"]):
-        tag.decompose()
-
-    # ── 提取标题 ──
-    title = ""
-    h1 = soup.find('h1')
-    title_tag = soup.find('title')
-    if h1:
-        title = h1.get_text(strip=True)
-    elif title_tag:
-        title = title_tag.get_text(strip=True).split('|')[0].split('-')[0].split('_')[0].strip()
-
-    # ── 提取作者 ──
-    author = ""
-
-    # ── 寻找正文容器（按优先级） ──
-    CONTENT_SELECTORS = [
-        "[class*='rich_media_content']",   # 微信公众号 - 优先级最高
-        "article",
-        "[class*='article-content']", "[class*='articleContent']",
-        "[class*='article-body']",    "[class*='articleBody']",
-        "[class*='post-content']",    "[class*='postContent']",
-        "[class*='news-content']",    "[class*='newsContent']",
-        "[class*='detail-content']",  "[class*='detailContent']",
-        "[class*='main-content']",    "[class*='mainContent']",
-        ".content", "#content",
-        "[class*='Entry-content']",
-        "main",
-        # ── 中文政府/法律网站专用选择器 ──────────────────────────────
-        # 中国政府网的旧版信息公开页使用 UCAP-CONTENT/pages_content 包裹正文，
-        # 正文编辑器的类名还会带 trs_paper_default 等版本后缀。
-        "#UCAP-CONTENT", ".pages_content", ".trs_editor_view", "[class*='trs_paper']",
-        # 司法网、法院网等常用 TRS 编辑器
-        ".TRS_Editor", ".trs_article", ".trs_paper",
-        # 广东法院、中国法院网等
-        ".zoom", ".article", ".articles",
-        ".detail_content", ".detail-cont", ".detail_cont",
-        ".news_detail", ".news_detail_content",
-        ".text_content", ".text_cont",
-        # 其他常见政府网站容器
-        ".main-content-inner", ".page-content", ".content-inner",
-        "#article", "#main-content",
-    ]
-
-    best_element = None
-    best_len = 0
-    for selector in CONTENT_SELECTORS:
-        for el in soup.select(selector):
-            t = el.get_text()
-            if len(t) > best_len:
-                best_len = len(t)
-                best_element = el
-
-    if best_element is not None and best_len >= 50:
-        # A site-wide <main> can contain the article and extra navigation.
-        # Keep the substantial, more specific article candidate in that case.
-        for candidate in best_element.select('article, .article-content, .post-content, #UCAP-CONTENT'):
-            if len(candidate.get_text(strip=True)) >= max(50, best_len * .5):
-                best_element = candidate
-                break
-        raw_text = best_element.get_text(" ", strip=True)
-        content = extract_web_article_html(best_element, final_url)
+    body, title, byline = select_web_article(soup)
+    if body is not None:
+        raw_text = body.get_text(" ", strip=True)
+        content = extract_web_article_html(body, final_url, split_br_paragraphs=bool(byline))
         if not content:
-            content = normalize_content(extract_text_with_structure(best_element))
+            content = normalize_content(extract_text_with_structure(body))
     else:
         body = soup.find('body') or soup
         # Keep the established text fallback when page chrome and the article
         # cannot be separated reliably.
-        for tag in body(["nav", "aside", "header", "figure", "figcaption", "picture"]):
+        for tag in body(["header", "figure", "figcaption", "picture"]):
             tag.decompose()
         raw_text = extract_text_with_structure(body)
         content = normalize_content(raw_text)
 
-    # ── 提取作者（在规范化之前提取，保留原始格式） ──
-    author = extract_author(soup, raw_text)
+    author = extract_author(soup, f"{byline} {raw_text}" if byline else raw_text)
     print(f"[DEBUG] Extracted author for {title}: '{author}'")
 
     if not title:
-        title = extract_title_from_text(content, "网页文章")
+        title = extract_title_from_text(html_to_processing_text(content), "网页文章")
 
     return {"title": title, "content": content, "author": author}
 
@@ -19499,13 +19438,16 @@ async def _build_home_reminder_center():
     chinese_text = re.compile(r"[\u3400-\u9fff]")
     for account in ("qq_mail", "qq_exmail", "netease_exmail"):
         try:
-            mails = await run_in_threadpool(
-                functools.partial(qq_mail_mcp.list_mails, limit=50, unread_only=True, account=account, folder="inbox")
+            mail_page = await run_in_threadpool(
+                functools.partial(qq_mail_mcp.list_mail_page, limit=50, unread_only=True, account=account, folder="inbox")
             )
         except qq_mail_mcp.QQMailMCPError as exc:
             mail_errors.append(str(exc))
             continue
-        for mail in mails:
+        if (not mail_page["cache_scope"]
+                or mail_page["account_scope"] != qq_mail_mcp.configured_mailbox_account_scope(account)):
+            continue
+        for mail in mail_page["mails"]:
             # The subject is available without downloading the body, so this deliberately
             # excludes messages whose subject is entirely English from the dashboard.
             subject = str(mail.get("subject") or "（无主题）")
@@ -19521,7 +19463,10 @@ async def _build_home_reminder_center():
                     "netease_exmail": "网易企业邮箱",
                 }.get(account, "邮箱")),
                 "due_at": str(mail.get("date") or ""),
-                "target": {"kind": "mail", "account": account, "uid": str(mail.get("uid") or "")},
+                "target": {
+                    "kind": "mail", "account": account, "uid": str(mail.get("uid") or ""),
+                    "cache_scope": mail_page["cache_scope"],
+                },
             })
 
     def sort_key(item: Dict[str, Any]):
@@ -19542,6 +19487,10 @@ async def _build_home_reminder_center():
 
 _HOME_REMINDER_CACHE: Dict[str, Any] = {}
 _HOME_REMINDER_MAIL_CHECK_INTERVAL = datetime.timedelta(minutes=3)
+
+
+def _home_reminder_mail_accounts():
+    return tuple(qq_mail_mcp.configured_mailbox_account_scope(account) for account in qq_mail_mcp.MAILBOX_CONFIGS)
 
 
 def _home_reminder_local_signature() -> str:
@@ -19588,12 +19537,19 @@ async def home_reminder_center():
     """Return a cached reminder payload unless local state or scheduled mail checks changed it."""
     now = datetime.datetime.now()
     local_signature = _home_reminder_local_signature()
+    mail_accounts = _home_reminder_mail_accounts()
     cached = _HOME_REMINDER_CACHE
-    mail_check_due = not cached or now >= cached.get("mail_check_after", now)
+    mail_check_due = (
+        not cached or cached.get("mail_accounts") != mail_accounts or now >= cached.get("mail_check_after", now)
+    )
     if cached and cached.get("local_signature") == local_signature and not mail_check_due:
         return {**cached["payload"], "version": cached["version"], "changed": False}
 
     payload = await _build_home_reminder_center()
+    if _home_reminder_mail_accounts() != mail_accounts:
+        payload["items"] = [item for item in payload["items"] if item["type"] != "mail"]
+        payload["counts"]["mails"] = 0
+        return {**payload, "changed": True}
     version_source = {"counts": payload["counts"], "items": payload["items"]}
     version = hashlib.sha1(
         json.dumps(version_source, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -19604,6 +19560,7 @@ async def home_reminder_center():
         "payload": payload,
         "version": version,
         "local_signature": local_signature,
+        "mail_accounts": mail_accounts,
         "mail_check_after": now + _HOME_REMINDER_MAIL_CHECK_INTERVAL,
     })
     return {**payload, "version": version, "changed": changed}
@@ -20333,6 +20290,8 @@ async def generate_document_bundle(request: DocumentBundleRequest):
             "lawyers": [l['name'] for l in named_lawyers],
             "parties": request.parties,
             "caseType": request.caseType,
+            "caseNumber": request.caseNumber,
+            "stages": [s for s in request.stages if s.strip()],
             "date": _format_chinese_date(request.date),
             "lawyerContacts": named_lawyers
         })

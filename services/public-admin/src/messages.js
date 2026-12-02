@@ -40,6 +40,10 @@ export async function adminMessages(request, env) {
   if (request.headers.get('Origin') !== url.origin) return json({error:'invalid_origin'},403);
   if (path === '/api/messages') {
     if (!request.headers.get('Content-Type')?.startsWith('application/json')) return json({error:'json_required'},415);
+    const requestId=request.headers.get('Idempotency-Key');
+    if (requestId !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(requestId)) {
+      return json({error:'发布编号无效，请刷新后台后重试'},400);
+    }
     const reader = request.body?.getReader();
     if (!reader) return json({error:'请填写消息内容'},400);
     let size=0; const chunks=[];
@@ -55,17 +59,27 @@ export async function adminMessages(request, env) {
       for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
       message=validateMessage(JSON.parse(new TextDecoder().decode(bytes)));
     } catch(error) { return json({error:error.message === '消息格式不正确' || error.message?.startsWith('请填写') ? error.message : '消息格式不正确'},400); }
-    const id=crypto.randomUUID(), now=Math.floor(Date.now()/1000);
+    const id=requestId ?? crypto.randomUUID(), now=Math.floor(Date.now()/1000);
     // One atomic statement prevents concurrent publishers exceeding the feed bound.
     const result=await env.DB.prepare(`INSERT INTO system_messages(id,title,body,published_at)
-      SELECT ?,?,?,? WHERE (SELECT count(*) FROM system_messages WHERE withdrawn_at IS NULL)<100`)
+      SELECT ?,?,?,? WHERE (SELECT count(*) FROM system_messages WHERE withdrawn_at IS NULL)<100
+      ON CONFLICT(id) DO NOTHING`)
       .bind(id,message.title,message.body,now).run();
-    if (!result.meta.changes) return json({error:'最多同时展示 100 条消息，请先撤回较早消息'},409);
-    return json({id, ...message, published_at:now, withdrawn_at:null},201);
+    if (result.meta.changes) return json({id, ...message, published_at:now, withdrawn_at:null},201);
+    if (requestId !== null) {
+      const previous=await env.DB.prepare('SELECT id,title,body,published_at,withdrawn_at FROM system_messages WHERE id=?')
+        .bind(id).first();
+      if (previous) {
+        if (previous.title === message.title && previous.body === message.body) return json(previous);
+        return json({error:'这个发布编号已用于另一条消息，请刷新后台后重试'},409);
+      }
+    }
+    return json({error:'最多同时展示 100 条消息，请先撤回较早消息'},409);
   }
   const match=path.match(/^\/api\/messages\/([0-9a-f-]{36})\/withdraw$/);
   if (!match) return json({error:'not_found'},404);
-  await env.DB.prepare('UPDATE system_messages SET withdrawn_at=coalesce(withdrawn_at,?) WHERE id=?')
-    .bind(Math.floor(Date.now()/1000),match[1]).run();
+  const withdrawn=await env.DB.prepare('UPDATE system_messages SET withdrawn_at=coalesce(withdrawn_at,?) WHERE id=? RETURNING id')
+    .bind(Math.floor(Date.now()/1000),match[1]).first();
+  if (!withdrawn) return json({error:'找不到这条消息，请刷新消息列表'},404);
   return json({ok:true});
 }

@@ -11,11 +11,42 @@
   const titleFont = '"Songti SC", "SimSun", "Noto Serif CJK SC", serif';
   const labels = { claimed: '一方主张', disputed: '存在争议', uncertain: '待核实', manual: '人工提供' };
   const graphLayouts = new Set(['network', 'tree', 'flow']);
+  const nodeTypes = Object.freeze({
+    subject: '主体', event: '事件', project: '项目', object: '标的／财产',
+    contract: '合同／协议', document: '文书', evidence: '证据', issue: '争点／要件',
+    rule: '规则／依据', outcome: '结果', generic: '通用图元'
+  });
+  const partyNames = '原告|被告|第三人|案外人|上诉人|被上诉人|申请人|被申请人|申请执行人|被执行人|保全申请人|被保全人';
+  const leadingPartyRole = new RegExp(`^(?:${partyNames})(?:[（(](?:${partyNames})[）)])?(?=\\s*(?:[：:；;，,\\n]|$))`, 'u');
   const minimumWidth = 960;
   const margin = 46;
   const nonXml = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu;
   const graphemeSegmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('zh', { granularity: 'grapheme' }) : null;
   let measuringContext;
+
+  function isSourceColumn(label) {
+    return /^(出处|来源|依据|材料出处|材料来源|证据来源|引用来源|证据出处|出处及页码|来源及页码|依据来源|证据及出处)$/
+      .test(String(label || '').trim());
+  }
+
+  function sourceCellReferences(diagram, row, index) {
+    const value = String(row.cells?.[index] || '').trim();
+    const cellRefs = Object.values(row.cell_source_ids || {}).flat();
+    if (!isSourceColumn(diagram.columns?.[index]?.label) ||
+        !(/^p\d+(?:\s*[,，、;；]\s*p\d+)*$/i.test(value) || value === '见本行关联出处' ||
+          value === '未关联出处' || (!value && (row.source_ids?.length || cellRefs.length)))) return null;
+    const refs = new Set([...(row.source_ids || []), ...cellRefs]);
+    return (diagram.sources || []).filter(source => refs.has(source.id)).map(source => ({
+      id: source.id,
+      lines: [String(source.path || '').split('/').pop(), source.locator].filter(Boolean)
+    })).filter(source => source.lines.length);
+  }
+
+  function sourceCellText(diagram, row, index) {
+    const sources = sourceCellReferences(diagram, row, index);
+    if (sources === null) return null;
+    return sources.length ? '本行关联材料\n' + sources.map(source => source.lines.join(' · ')).join('\n') : '出处待核对';
+  }
 
   function xmlText(value) {
     return String(value).replace(nonXml, '\ufffd');
@@ -174,32 +205,102 @@
     return node.date ? `${node.date} 至 ${node.end_date}` : `止于 ${node.end_date}`;
   }
 
-  function cards(nodes, width, flow = false) {
+  function nodeType(node, layout) {
+    if (Object.hasOwn(nodeTypes, node.type)) return node.type;
+    // Legacy graph nodes have no classification. Only use cues in their own text.
+    if (layout === 'timeline') return 'event';
+    if (layout !== 'network' && layout !== 'tree') return 'generic';
+    const label = String(node.label || '').trim();
+    const name = label.replace(/[）)》」』”]$/u, '');
+    const detail = String(node.detail || '').trim();
+    if (/(?:公司|事务所|人民法院|仲裁委员会|合作社|合伙企业)(?:[（(][^）)]*[）)])?$/.test(label) ||
+        /^(?:原告|被告|第三人|案外人|申请人|被申请人|申请执行人|被执行人|上诉人|被上诉人|执行法院|[一二]审法院)$/.test(label) ||
+        /^(?:原告|被告|第三人|申请人|被申请人|案外人)\s*[:：]/.test(detail)) return 'subject';
+    if (/^(?:\d{4}年\d{1,2}月(?:\d{1,2}日)?|\d{4}[-/.]\d{1,2}[-/.]\d{1,2})/.test(label)) return 'event';
+    if (/(?:项目|工程)(?:[（(][^）)]*[）)])?$/.test(label) || /^(?:案涉|涉案)(?:工程|项目)$/.test(detail)) return 'project';
+    if (/(?:合同|协议)(?:\s*[（(][^）)]*)?$/.test(name)) return 'contract';
+    if (/(?:判决书|裁定书|通知书|调解书|起诉状|答辩状|申请书|执行裁定)$/.test(name)) return 'document';
+    if (/^(?:证据\s*[一二三四五六七八九十\d]+|付款凭证|验收单|银行流水)/.test(label)) return 'evidence';
+    if (/(?:房产|设备|车辆|财产|货物|地块|写字楼|标的物)$/.test(name)) return 'object';
+    if (node.date && !node.end_date) return 'event';
+    return 'generic';
+  }
+
+  function typeCaption(type) {
+    return type === 'generic' ? '' : nodeTypes[type];
+  }
+
+  function separateDate(node) {
+    if (!node.date || node.end_date && node.end_date !== node.date) return dateLabel(node);
+    const leadingDate = /^(\d{4}年\d{1,2}月\d{1,2}[日号]|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?!\d))/.exec(node.label)?.[0];
+    const day = strictDay(leadingDate);
+    return day !== null && day === strictDay(node.date) ? '' : dateLabel(node);
+  }
+
+  function focusLabel(emphasis, width) {
+    return block(emphasis ? '重点' : '', width, 14, { weight: '650', fill: color.focus });
+  }
+
+  function partyRole(detail) {
+    return leadingPartyRole.exec((detail || '').trim())?.[0] || '';
+  }
+
+  function graphMetadata(values, width) {
+    const parts = values.filter(Boolean);
+    const secondary = { fill: color.secondary };
+    const inline = block(parts.join(' · '), width, 14, secondary);
+    return parts.length < 2 || inline.lines.length <= 1 ? inline : block(parts.join('\n'), width, 14, secondary);
+  }
+
+  function networkName(name, width, size) {
+    const style = { weight: '650' };
+    const original = block(name, width, size, style);
+    const suffix = /(?:股份有限公司|有限责任公司|有限公司|人民法院|仲裁委员会|律师事务所)$/.exec(name)?.[0];
+    if (!suffix || original.lines.length < 2 || original.lines.at(-1).endsWith(suffix)) return original;
+    // A line break may move the suffix as a unit while keeping the full legal name.
+    const wrapped = block(name.slice(0, -suffix.length) + '\n' + suffix, width, size, style);
+    return wrapped.lines.length <= original.lines.length ? wrapped : original;
+  }
+
+  function cards(nodes, width, layout, scene, flowAnnotations) {
     return nodes.map(node => {
-      const pad = flow && node.kind === 'decision' ? 27 : 17;
-      const measure = width - pad * 2;
-      const label = block(node.label, measure, 17, { weight: '650' });
-      const date = block(dateLabel(node), measure, 13, { weight: '600', fill: color.secondary });
-      const detail = block(node.detail, measure, 14, { fill: color.secondary });
-      const status = block(labels[node.status], measure, 12, { weight: '600', fill: color.secondary });
-      const parts = [date, label, detail, status].filter(part => part.height);
+      const type = nodeType(node, layout);
+      const compact = layout === 'network';
+      const open = layout !== 'flow' && type === 'event';
+      const leftPad = open ? 33 : 17;
+      const pad = layout === 'flow' && node.kind === 'decision' ? 27 : 17;
+      const measure = open ? width - leftPad - 17 : width - pad * 2;
+      const secondary = { fill: color.secondary };
+      const { role, hint } = flowAnnotations?.get(node.id) || {};
+      const shortRole = compact && type === 'subject' ? partyRole(node.detail) : '';
+      const detailInNotes = compact && (node.detail || '').trim() !== shortRole;
+      const category = type === 'subject' ? shortRole : typeCaption(type);
+      const status = labels[node.status];
+      const parts = [
+        compact ? networkName(node.label, measure, 17) : block(node.label, measure, 17, { weight: '650' }),
+        compact ? graphMetadata([category !== node.label ? category : '', status], measure) : block(status, measure, 14, secondary),
+        block(compact ? '' : typeCaption(type), measure, 14, secondary),
+        block(role, measure, 14, secondary),
+        block(separateDate(node), measure, 14, secondary),
+        block(compact ? '' : node.detail, measure, 14, secondary),
+        block(hint, measure, 14, secondary),
+        focusLabel(marked(scene, node), measure)
+      ].filter(part => part.height);
       const contentHeight = parts.reduce((sum, part) => sum + part.height, 0) + 3 * Math.max(0, parts.length - 1);
-      return { node, width, height: Math.max(74, 28 + contentHeight), contentHeight, parts };
+      const height = compact ? Math.max(62, 22 + contentHeight) : Math.max(74, 26 + contentHeight);
+      return { node, type, open, leftPad, width, height, contentHeight, parts, role, hint, detailInNotes };
     });
   }
 
-  function drawCard(scene, parent, card, graphKind) {
-    const { node, x, y, width, height } = card;
-    const accent = marked(scene, node);
-    const shapeText = graphKind === 'flow' && { decision: '判断节点', terminal: '起止节点' }[node.kind];
-    const g = target(scene, parent, 'node', node.id, [node.label, shapeText, dateLabel(node), node.detail, labels[node.status]]
-      .filter(Boolean).join('，'));
+  function nodeShape(g, type, x, y, width, height, layout, kind) {
     const attrs = {
-      fill: accent ? color.focus : color.soft,
-      stroke: accent ? color.focus : color.border,
+      fill: color.paper,
+      stroke: color.border,
       'stroke-width': 1.25
     };
-    if (graphKind === 'flow' && node.kind === 'decision') {
+    const detailStroke = color.line;
+    const right = x + width, bottom = y + height;
+    if (layout === 'flow' && kind === 'decision') {
       const inset = 19;
       g.append(element('path', {
         d: `M ${x + inset + 2} ${y} H ${x + width - inset - 2}
@@ -213,15 +314,60 @@
           L ${x + inset - 1} ${y + 2} Q ${x + inset} ${y} ${x + inset + 2} ${y} Z`,
         ...attrs
       }));
+    } else if (layout === 'flow') {
+      g.append(rectangle(x, y, width, height, { rx: kind === 'terminal' ? Math.min(height / 2, 40) : 8,
+        ...attrs, fill: kind === 'terminal' ? color.soft : color.paper }));
+    } else if (type === 'event') {
+      g.append(rectangle(x, y, width, height, { fill: 'transparent' }));
+      const middle = y + height / 2;
+      g.append(line(x, middle, x + 17, middle, { stroke: detailStroke }));
+      g.append(element('circle', { cx: x + 17, cy: middle, r: 4, fill: detailStroke }));
+    } else if (type === 'project' || type === 'object') {
+      g.append(rectangle(x, y, width, height, { fill: color.paper }));
+      const side = 8;
+      g.append(element('path', {
+        d: `M ${x + side} ${y} H ${x} V ${bottom} H ${x + side} M ${right - side} ${y} H ${right} V ${bottom} H ${right - side}`,
+        fill: 'none', stroke: detailStroke, 'stroke-width': 1.4
+      }));
+    } else if (type === 'contract' || type === 'document' || type === 'evidence') {
+      const fold = 14;
+      g.append(element('path', {
+        d: `M ${x} ${y} H ${right - fold} L ${right} ${y + fold} V ${bottom} H ${x} Z`, ...attrs
+      }));
+      g.append(element('path', {
+        d: `M ${right - fold} ${y} V ${y + fold} H ${right}`,
+        fill: 'none', stroke: detailStroke, 'stroke-width': 1
+      }));
+    } else if (type === 'rule' || type === 'issue' || type === 'outcome') {
+      g.append(rectangle(x, y, width, height, { fill: color.soft }));
+      g.append(type === 'issue'
+        ? line(x, y, x, bottom, { stroke: detailStroke, 'stroke-width': 2 })
+        : line(x, type === 'rule' ? y : bottom, right, type === 'rule' ? y : bottom, { stroke: detailStroke, 'stroke-width': 2 }));
     } else {
-      const pill = graphKind === 'flow' && node.kind === 'terminal';
-      g.append(rectangle(x, y, width, height, { rx: pill ? Math.min(height / 2, 40) : 10, ...attrs }));
+      const subject = type === 'subject';
+      g.append(rectangle(x, y, width, height, {
+        rx: subject ? 8 : 3, ...attrs,
+        fill: subject && layout !== 'network' ? color.soft : color.paper,
+        stroke: subject && layout !== 'network' ? color.line : attrs.stroke
+      }));
     }
+  }
+
+  function drawCard(scene, parent, card, layout) {
+    const { node, type, open, leftPad, x, y, width, height, role, hint } = card;
+    const emphasis = marked(scene, node);
+    const shapeText = role || (layout === 'flow' && node.kind === 'terminal' ? '起止节点' : '');
+    const accessibility = [node.label, labels[node.status], typeCaption(type), shapeText,
+      dateLabel(node), node.detail, hint, emphasis ? '重点' : ''];
+    const g = target(scene, parent, 'node', node.id, accessibility.filter(Boolean).join('，'));
+    g.setAttribute('data-node-type', type);
+    nodeShape(g, type, x, y, width, height, layout, node.kind);
     outline(scene, g, x - 4, y - 4, width + 8, height + 8, 13);
     let baseline = y + (height - card.contentHeight) / 2;
+    const leftAligned = open || layout === 'network';
     for (const part of card.parts) {
-      baseline = textBlock(g, part, x + width / 2, baseline, {
-        anchor: 'middle', fill: accent ? color.paper : undefined
+      baseline = textBlock(g, part, leftAligned ? x + leftPad : x + width / 2, baseline, {
+        anchor: leftAligned ? 'start' : 'middle'
       }) + 3;
     }
     return g;
@@ -367,17 +513,186 @@
     return width;
   }
 
+  function relationshipSpine(cards, edges, neighbors) {
+    const subjects = new Map(cards.filter(card => card.type === 'subject' ||
+      (card.type === 'generic' && partyRole(card.node.detail))).map(card => [card.node.id, card]));
+    const pairs = new Map();
+    for (const { from, to } of edges) {
+      if (from === to || !subjects.has(from) || !subjects.has(to)) continue;
+      const key = JSON.stringify([from, to].sort());
+      if (!pairs.has(key)) {
+        pairs.set(key, { cards: [subjects.get(from), subjects.get(to)], links: 0,
+          degree: neighbors.get(from).size + neighbors.get(to).size });
+      }
+      pairs.get(key).links++;
+    }
+    return [...pairs.values()].sort((a, b) => b.links - a.links || b.degree - a.degree)[0]?.cards;
+  }
+
+  function placeRelationshipRows(rows, columns, width, top) {
+    const cardWidth = rows[0].find(Boolean).width;
+    const columnGap = 92;
+    const span = columns * cardWidth + (columns - 1) * columnGap;
+    width = Math.max(width, span + margin * 2);
+    let y = top;
+    for (const row of rows) {
+      const height = Math.max(...row.filter(Boolean).map(card => card.height));
+      row.forEach((card, index) => {
+        if (!card) return;
+        card.x = (width - span) / 2 + index * (cardWidth + columnGap);
+        card.y = y + (height - card.height) / 2;
+      });
+      y += height + 110;
+    }
+    return width;
+  }
+
+  function placeRelationshipSpine(cards, spine, neighbors, width, top) {
+    const above = [];
+    const below = [];
+    const placement = new Map(spine.map((card, index) => [card.node.id, { column: index * 2, row: -1 }]));
+    let pending = cards.filter(card => !placement.has(card.node.id));
+    while (pending.length) {
+      const next = [];
+      for (const card of pending) {
+        const attached = [...neighbors.get(card.node.id)].map(id => placement.get(id)).filter(Boolean);
+        if (attached.length) next.push({ card, attached });
+      }
+      for (const { card, attached } of next) {
+        const column = Math.round(attached.reduce((sum, position) => sum + position.column, 0) / attached.length);
+        const shared = attached.length === 2 && attached.every(position => position.row === -1);
+        let rows = attached[0].rows || below;
+        if (shared) {
+          rows = card.type === 'event' ? below : above;
+          const opposite = rows === above ? below : above;
+          if (rows.length > opposite.length + 1) rows = opposite;
+        }
+        let row = Math.max(-1, ...attached.filter(position => position.rows === rows).map(position => position.row)) + 1;
+        while (rows[row]?.[column]) row++;
+        (rows[row] ||= [null, null, null])[column] = card;
+        placement.set(card.node.id, { column, row, rows });
+      }
+      pending = pending.filter(card => !placement.has(card.node.id));
+    }
+    return placeRelationshipRows([...above.reverse(), [spine[0], null, spine[1]], ...below], 3, width, top);
+  }
+
+  function relationshipNetwork(cards, edges, width, top) {
+    const byId = new Map(cards.map(card => [card.node.id, card]));
+    const neighbors = new Map(cards.map(card => [card.node.id, new Set()]));
+    for (const { from, to } of edges) {
+      if (from === to) continue;
+      neighbors.get(from).add(to);
+      neighbors.get(to).add(from);
+    }
+    const groups = [];
+    const isolated = [];
+    const seen = new Set();
+    let y = top;
+    for (const { node } of cards) {
+      if (seen.has(node.id)) continue;
+      if (!neighbors.get(node.id).size) {
+        isolated.push(byId.get(node.id));
+        continue;
+      }
+      const component = [node.id];
+      seen.add(node.id);
+      for (const id of component) {
+        for (const linked of neighbors.get(id)) {
+          if (seen.has(linked)) continue;
+          seen.add(linked);
+          component.push(linked);
+        }
+      }
+      const connected = component.map(id => byId.get(id));
+      const members = new Set(component);
+      const links = edges.filter(edge => members.has(edge.from) && members.has(edge.to));
+      const leaves = component.filter(id => neighbors.get(id).size === 1);
+      const chain = leaves.length === 2 && component.every(id => neighbors.get(id).size <= 2);
+      let groupWidth;
+      if (chain) {
+        const ordered = [];
+        let previous;
+        let id = leaves.find(leaf => !links.some(edge => edge.from !== leaf && edge.to === leaf)) || leaves[0];
+        while (id) {
+          ordered.push(byId.get(id));
+          const next = [...neighbors.get(id)].find(linked => linked !== previous);
+          previous = id;
+          id = next;
+        }
+        const columns = Math.min(3, ordered.length);
+        const rows = [];
+        for (let start = 0; start < ordered.length; start += columns) {
+          const row = ordered.slice(start, start + columns);
+          if (rows.length % 2) {
+            row.length = columns;
+            row.reverse();
+          }
+          rows.push(row);
+        }
+        groupWidth = placeRelationshipRows(rows, columns, width, y);
+      } else {
+        const spine = relationshipSpine(connected, links, neighbors);
+        groupWidth = spine ? placeRelationshipSpine(connected, spine, neighbors, width, y) : network(connected, links, width, y);
+      }
+      groups.push({ cards: connected, width: groupWidth });
+      y = Math.max(...connected.map(card => card.y + card.height)) + 120;
+    }
+    if (isolated.length) groups.push({ cards: isolated, width: network(isolated, [], width, y) });
+    width = Math.max(width, ...groups.map(group => group.width));
+    for (const group of groups) {
+      for (const card of group.cards) card.x += (width - group.width) / 2;
+    }
+    return width;
+  }
+
+  function segmentClearsBox(a, b, { left, right, top, bottom }) {
+    if (Math.max(a.x, b.x) <= left || Math.min(a.x, b.x) >= right ||
+        Math.max(a.y, b.y) <= top || Math.min(a.y, b.y) >= bottom) return true;
+    let entry = 0, exit = 1;
+    for (const [start, change, low, high] of [[a.x, b.x - a.x, left, right], [a.y, b.y - a.y, top, bottom]]) {
+      if (!change) continue;
+      const first = (low - start) / change, last = (high - start) / change;
+      entry = Math.max(entry, Math.min(first, last));
+      exit = Math.min(exit, Math.max(first, last));
+      if (entry >= exit) return true;
+    }
+    return false;
+  }
+
   function clearSegment(a, b, obstacle) {
     const pad = 7;
-    const left = obstacle.x - pad, right = obstacle.x + obstacle.width + pad;
-    const top = obstacle.y - pad, bottom = obstacle.y + obstacle.height + pad;
-    if (a.x === b.x) return a.x <= left || a.x >= right || Math.max(a.y, b.y) <= top || Math.min(a.y, b.y) >= bottom;
-    return a.y <= top || a.y >= bottom || Math.max(a.x, b.x) <= left || Math.min(a.x, b.x) >= right;
+    return segmentClearsBox(a, b, { left: obstacle.x - pad, right: obstacle.x + obstacle.width + pad,
+      top: obstacle.y - pad, bottom: obstacle.y + obstacle.height + pad });
+  }
+
+  function cardCenter(card) {
+    return { x: card.x + card.width / 2, y: card.y + card.height / 2 };
+  }
+
+  function horizontalLink(dx, dy, layout) {
+    return Math.abs(dy) < 44 || layout === 'network' && Math.abs(dx) > Math.abs(dy) * 1.25;
+  }
+
+  function straightLink(from, to, offset) {
+    const a = cardCenter(from), b = cardCenter(to);
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    if (!length) return null;
+    const dx = (b.x - a.x) / length, dy = (b.y - a.y) / length;
+    const shiftX = -dy * offset, shiftY = dx * offset;
+    const distanceToBorder = (card, x, y) => Math.min(
+      x ? (Math.sign(x) * card.width / 2 - shiftX) / x : Infinity,
+      y ? (Math.sign(y) * card.height / 2 - shiftY) / y : Infinity
+    );
+    const start = distanceToBorder(from, dx, dy);
+    const finish = distanceToBorder(to, -dx, -dy) + 4;
+    if (start + finish + 8 >= length) return null;
+    return [{ x: a.x + shiftX + dx * start, y: a.y + shiftY + dy * start },
+      { x: b.x + shiftX - dx * finish, y: b.y + shiftY - dy * finish }];
   }
 
   function edgeRoute(from, to, cards, layout, offset, top) {
-    const a = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
-    const b = { x: to.x + to.width / 2, y: to.y + to.height / 2 };
+    const a = cardCenter(from), b = cardCenter(to);
     if (from === to) {
       const rise = Math.max(24, 32 + offset);
       const apex = Math.max(top - 6, to.y - rise);
@@ -387,7 +702,7 @@
     }
 
     const dx = b.x - a.x, dy = b.y - a.y;
-    const horizontal = Math.abs(dy) < 44 || (layout === 'network' && Math.abs(dx) > Math.abs(dy) * 1.25);
+    const horizontal = horizontalLink(dx, dy, layout);
     const directions = horizontal ? [true, false] : [false, true];
     const blockers = cards.filter(card => card !== from && card !== to);
     const goesClear = points => blockers.every(card =>
@@ -398,19 +713,20 @@
     for (const sideToSide of directions) {
       const start = { ...a }, end = { ...b };
       const sign = (sideToSide ? dx : dy) < 0 ? -1 : 1;
+      const axis = sideToSide ? 'x' : 'y';
+      const across = sideToSide ? 'y' : 'x';
+      const limit = sideToSide ? Math.min(from.height, to.height) / 3 : from.width / 2 - 17;
+      const clamped = Math.max(-limit, Math.min(limit, offset));
+      start[across] += clamped;
+      end[across] += clamped;
       if (sideToSide) {
-        const shift = Math.max(-Math.min(from.height, to.height) / 3, Math.min(Math.min(from.height, to.height) / 3, offset));
         start.x += sign * from.width / 2;
         end.x -= sign * (to.width / 2 + 4);
-        start.y += shift;
-        end.y += shift;
       } else {
         start.y += sign * from.height / 2;
         end.y -= sign * (to.height / 2 + 4);
-        start.x += offset;
-        end.x += offset;
       }
-      const axis = sideToSide ? 'x' : 'y';
+      if (layout === 'network' && (end[axis] - start[axis]) * sign <= 8) continue;
       ports.push({ start, end, axis, sign });
       const middle = (start[axis] + end[axis]) / 2;
       const minimum = Math.min(start[axis], end[axis]);
@@ -425,8 +741,9 @@
 
     for (const { start, end, axis, sign } of ports) {
       const across = axis === 'x' ? 'y' : 'x';
-      const first = { ...start, [axis]: start[axis] + sign * 19 };
-      const last = { ...end, [axis]: end[axis] - sign * 19 };
+      const exit = layout === 'network' ? Math.min(19, Math.abs(end[axis] - start[axis]) / 3) : 19;
+      const first = { ...start, [axis]: start[axis] + sign * exit };
+      const last = { ...end, [axis]: end[axis] - sign * exit };
       const midpoint = (start[across] + end[across]) / 2;
       const size = across === 'y' ? 'height' : 'width';
       const limit = across === 'y' ? top - 6 : 13;
@@ -438,12 +755,13 @@
         if (goesClear(route)) return route;
       }
     }
-    return preferred;
+    return layout === 'network' ? null : preferred;
   }
 
-  function roundedPath(points) {
+  function connectorPath(points, rounded) {
     const route = points.filter((point, index) => index === 0 || point.x !== points[index - 1].x || point.y !== points[index - 1].y);
     let data = `M ${route[0].x} ${route[0].y}`;
+    if (!rounded) return { data: data + route.slice(1).map(point => ` L ${point.x} ${point.y}`).join(''), route };
     const toward = (current, next) => {
       const length = Math.hypot(next.x - current.x, next.y - current.y);
       const ratio = Math.min(2.5, length / 2) / length;
@@ -458,28 +776,32 @@
     return { data: `${data} L ${last.x} ${last.y}`, route };
   }
 
-  function labelPlacement(item, segments, cards, occupied, index, scene, width) {
+  function labelPlacement(item, segments, cards, occupied, index, scene, width, otherLines) {
     const textWidth = item.extent;
     const conflicts = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
     const blockers = cards.map(card => ({
-      left: card.x - 5, right: card.x + card.width + 5,
+      left: card.x + (card.open ? card.leftPad - 7 : -5), right: card.x + card.width + 5,
       top: card.y - 5, bottom: card.y + card.height + 5
     })).concat(occupied);
     const preferredFraction = index < 0 ? .35 : index > 0 ? .65 : .5;
     const fractions = [...new Set([preferredFraction, .5, .28, .72, .12, .88])];
     let best;
     for (const { a, b, length } of segments) {
-      const vertical = a.x === b.x;
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const vertical = Math.abs(dx) < Math.abs(dy) * .45;
+      const gap = vertical ? Math.min(24, Math.abs(dx / dy) * item.height / 2) :
+        Math.min(36, Math.abs(dy / dx) * textWidth / 2);
       for (const fraction of fractions) {
-        const cx = Math.min(a.x, b.x) + Math.abs(a.x - b.x) * fraction;
-        const cy = Math.min(a.y, b.y) + Math.abs(a.y - b.y) * fraction;
+        const position = (vertical ? dy : dx) < 0 ? 1 - fraction : fraction;
+        const cx = a.x + dx * position, cy = a.y + dy * position;
         for (const alternative of [false, true]) {
           const anchor = vertical ? (alternative ? 'end' : 'start') : 'middle';
-          const x = cx + (vertical ? (alternative ? -8 : 8) : 0);
-          const y = cy + (vertical ? -item.height / 2 : alternative ? 6 : -item.height - 6);
+          const x = cx + (vertical ? (alternative ? -1 : 1) * (8 + gap) : 0);
+          const y = cy + (vertical ? -item.height / 2 : alternative ? 6 + gap : -item.height - 6 - gap);
           const left = x - (anchor === 'middle' ? textWidth / 2 : anchor === 'end' ? textWidth : 0);
           const box = { left: left - 3, right: left + textWidth + 3, top: y + 1, bottom: y + item.height };
-          const crosses = blockers.filter(obstacle => conflicts(box, obstacle)).length;
+          const crosses = blockers.filter(obstacle => conflicts(box, obstacle)).length +
+            otherLines.filter(line => !segmentClearsBox(line.a, line.b, box)).length;
           const outside = box.left < 8 || box.right > width - 8 || box.top < scene.top - 6;
           const preferAlternative = vertical && index < 0;
           const score = crosses * 1000 + (outside ? 500 : 0) - Math.min(length, 85) +
@@ -491,29 +813,44 @@
     return best;
   }
 
-  function drawEdge(scene, parent, connection, cards, occupied, width, notes) {
-    const { edge, points, arrow, index, from, to } = connection;
-    const { data, route } = roundedPath(points);
+  function arrowHead(tip, before, fill) {
+    const length = Math.hypot(tip.x - before.x, tip.y - before.y);
+    const dx = (tip.x - before.x) / length, dy = (tip.y - before.y) / length;
+    const base = { x: tip.x - dx * 9, y: tip.y - dy * 9 };
+    return element('path', {
+      d: `M ${tip.x} ${tip.y} L ${base.x - dy * 4} ${base.y + dx * 4} L ${base.x + dy * 4} ${base.y - dx * 4} Z`,
+      fill
+    });
+  }
+
+  function edgeDirection(from, to, direction) {
+    if (direction === 'both') return `${from} 与 ${to}（双向）`;
+    return `${from}${direction === 'none' ? ' 与 ' : ' 至 '}${to}`;
+  }
+
+  function drawEdge(scene, parent, connection, cards, occupied, width, notes, lineSegments) {
+    const { edge, points, direction, index, from, to, reason } = connection;
     const emphasis = marked(scene, edge);
-    const stroke = emphasis ? color.focus : color.line;
     const status = labels[edge.status];
     const label = [edge.label, status].filter(Boolean);
-    const direction = `${from.node.label} 至 ${to.node.label}`;
-    const description = [direction, ...label].join('，');
+    const endpoints = edgeDirection(from.node.label, to.node.label, direction);
+    const description = [endpoints, ...label, emphasis ? '重点' : ''].filter(Boolean).join('，');
+    if (!points) {
+      notes.push({ edge, description, direction: endpoints,
+        caption: [...label, reason || '节点位置遮挡连线'].join(' · '), emphasis, unrouted: true });
+      return;
+    }
+    const { data, route } = connectorPath(points, !lineSegments);
+    const stroke = lineSegments ? (emphasis ? color.focus : color.muted) : color.line;
     const g = target(scene, parent, 'edge', edge.id, description);
-    g.append(element('path', {
-      d: data, fill: 'none', stroke, 'stroke-width': emphasis ? 2.4 : 1.65,
-      'stroke-dasharray': edge.status === 'uncertain' ? '5 4' : undefined
-    }));
+    g.append(element('path', { d: data, fill: 'none', stroke, 'stroke-width': lineSegments ? 1.8 : 1.65 }));
     const end = route.at(-1), before = route.at(-2);
-    if (arrow && before) {
-      const length = Math.hypot(end.x - before.x, end.y - before.y);
-      const dx = (end.x - before.x) / length, dy = (end.y - before.y) / length;
-      const base = { x: end.x - dx * 9, y: end.y - dy * 9 };
-      g.append(element('path', {
-        d: `M ${end.x} ${end.y} L ${base.x - dy * 4} ${base.y + dx * 4}
-          L ${base.x + dy * 4} ${base.y - dx * 4} Z`, fill: stroke
-      }));
+    if (direction !== 'none' && before) g.append(arrowHead(end, before, stroke));
+    if (direction === 'both' && route[1]) {
+      const start = route[0], after = route[1];
+      const gap = Math.min(.5, 4 / Math.hypot(start.x - after.x, start.y - after.y));
+      const tip = { x: start.x + (after.x - start.x) * gap, y: start.y + (after.y - start.y) * gap };
+      g.append(arrowHead(tip, after, stroke));
     }
     if (scene.interactive) g.append(
       element('path', { d: data, fill: 'none', stroke: 'transparent', 'stroke-width': 18 }),
@@ -522,24 +859,30 @@
         'pointer-events': 'none', 'data-diagram-outline': '', visibility: 'hidden'
       })
     );
-    if (label.length && before) {
+    if ((label.length || emphasis) && before) {
       const segments = route.slice(1).map((b, i) => {
         const a = route[i];
         return { a, b, length: Math.hypot(b.x - a.x, b.y - a.y) };
       });
-      const style = { weight: '650', fill: emphasis ? color.focus : color.secondary };
-      let item = block(label.join('\n'), 166, 13, style);
-      let slot = item.lines.length <= 3 ? labelPlacement(item, segments, cards, occupied, index, scene, width) : null;
+      const otherLines = lineSegments || [];
+      const caption = block(label.join(lineSegments ? ' · ' : '\n'), 166, 14);
+      const focus = focusLabel(emphasis, 166);
+      let parts = [caption, focus].filter(part => part.height);
+      const size = { extent: Math.max(caption.extent, focus.extent), height: caption.height + focus.height };
+      let slot = caption.lines.length <= 3
+        ? labelPlacement(size, segments, cards, occupied, index, scene, width, otherLines) : null;
       if (!slot?.fits) {
         const number = notes.length + 1;
-        item = block(`[${number}]`, 60, 12, style);
-        slot = labelPlacement(item, segments, cards, occupied, index, scene, width);
-        const prefix = slot.fits ? `[${number}]  ` : '';
-        notes.push({ edge, description, direction: prefix + direction, caption: label.join(' · '), style });
+        const item = block(`[${number}]`, 60, 14, { fill: color.secondary });
+        parts = [item];
+        slot = labelPlacement(item, segments, cards, occupied, index, scene, width, otherLines);
+        const prefix = slot?.fits ? `[${number}]  ` : '';
+        notes.push({ edge, description, direction: prefix + endpoints, caption: label.join(' · '), emphasis });
       }
-      if (slot.fits) {
+      if (slot?.fits) {
         occupied.push(slot.box);
-        textBlock(g, item, slot.x, slot.y, { halo: true, anchor: slot.anchor });
+        let y = slot.y;
+        for (const part of parts) y = textBlock(g, part, slot.x, y, { halo: true, anchor: slot.anchor });
       }
     }
   }
@@ -552,29 +895,59 @@
     const x = (width - measure) / 2;
     list.append(line(x, y, x + measure, y, { stroke: color.border, 'stroke-width': 1 }));
     y = textBlock(list, block('连线说明', measure, 16, { weight: '700' }), x, y + 11) + 8;
-    for (const { edge, description, direction, caption, style } of notes) {
+    for (const { edge, description, direction, caption, emphasis, unrouted } of notes) {
       const g = target(scene, list, 'edge', edge.id, description);
-      if (scene.interactive) g.setAttribute('tabindex', '-1');
-      const heading = block(direction, measure - 20, 13, { weight: '650' });
-      const detail = block(caption, measure - 20, 13, style);
-      const height = heading.height + detail.height + 12;
+      if (scene.interactive && !unrouted) g.setAttribute('tabindex', '-1');
+      const parts = [
+        block(direction, measure - 20, 14, { weight: '650' }),
+        block(caption, measure - 20, 14),
+        focusLabel(emphasis, measure - 20)
+      ];
+      const height = parts.reduce((total, part) => total + part.height, 12);
       g.append(rectangle(x, y, measure, height, { fill: 'transparent' }));
       outline(scene, g, x, y, measure, height, 3);
-      const bottom = textBlock(g, heading, x + 10, y + 4);
-      textBlock(g, detail, x + 10, bottom);
+      let baseline = y + 4;
+      for (const part of parts) baseline = textBlock(g, part, x + 10, baseline);
       y += height;
     }
     return y + 18;
   }
 
-  function drawGraph(scene, diagram, width) {
-    const nodes = cards(diagram.nodes || [], 223, diagram.layout === 'flow');
-    if (!nodes.length) return { width, height: scene.top + 170 };
+  function describeFlow(nodes, edges) {
+    const incoming = new Set();
+    const outgoing = new Map();
+    const annotate = (from, to) => {
+      outgoing.set(from, (outgoing.get(from) || 0) + 1);
+      incoming.add(to);
+    };
+    for (const edge of edges) {
+      if (edge.direction === 'none') continue;
+      annotate(edge.from, edge.to);
+      if (edge.direction === 'both' && edge.from !== edge.to) annotate(edge.to, edge.from);
+    }
+    const descriptions = new Map();
+    for (const node of nodes) {
+      const exits = outgoing.get(node.id) || 0;
+      if (node.kind === 'decision') {
+        descriptions.set(node.id, { role: '判断', hint: exits === 1 ? '仅显示一个出口，请核对分支' : '' });
+      } else if (node.kind === 'terminal' && Boolean(exits) !== incoming.has(node.id)) {
+        descriptions.set(node.id, { role: exits ? '起点' : '终点' });
+      }
+    }
+    return descriptions;
+  }
+
+  function drawGraph(scene, diagram, width, fallbackToRelationRows) {
+    const documentNodes = diagram.nodes || [];
+    if (!documentNodes.length) return { width, height: scene.top + 170 };
+    const ids = new Set(documentNodes.map(node => node.id));
+    const edges = (diagram.edges || []).filter(edge => ids.has(edge.from) && ids.has(edge.to));
+    const flowAnnotations = diagram.layout === 'flow' ? describeFlow(documentNodes, edges) : undefined;
+    const nodes = cards(documentNodes, 223, diagram.layout, scene, flowAnnotations);
     const lookup = new Map(nodes.map(card => [card.node.id, card]));
-    const edges = (diagram.edges || []).filter(edge => lookup.has(edge.from) && lookup.has(edge.to));
     let tree = false;
     if (diagram.layout === 'network') {
-      width = network(nodes, edges, width, scene.top + 16);
+      width = relationshipNetwork(nodes, edges, width, scene.top + 16);
     } else {
       const layeredWidth = hierarchy(nodes, edges, width, scene.top + 16, diagram.layout === 'tree');
       tree = diagram.layout === 'tree' && layeredWidth !== null && new Set(edges.map(edge => edge.to)).size === edges.length;
@@ -602,34 +975,75 @@
     }
     const connections = element('g');
     const parties = element('g');
-    scene.svg.append(connections, parties);
     width = Math.max(width, ...nodes.map(card => card.x + card.width + margin));
     let height = Math.max(...nodes.map(card => card.y + card.height)) + margin;
     const routes = [];
+    const directConnections = diagram.layout === 'network';
     for (const group of pairs.values()) {
+      const first = lookup.get(group[0].from), last = lookup.get(group[0].to);
+      const radius = Math.max(0, Math.min(first.width, first.height, last.width, last.height) / 2 - 12);
+      const capacity = directConnections && first !== last ? Math.min(group.length, 1 + Math.floor(2 * radius / 7)) : group.length;
+      const spacing = Math.min(18, 2 * radius / Math.max(1, capacity - 1));
+      const clear = points => points && nodes.every(card => card === first || card === last ||
+        points.slice(1).every((point, index) => clearSegment(points[index], point, card)));
       group.forEach((edge, index) => {
-        const offsetIndex = index - (group.length - 1) / 2;
+        const offsetIndex = index - (capacity - 1) / 2;
         const offset = Math.max(-57, Math.min(57, offsetIndex * 22));
         const from = lookup.get(edge.from), to = lookup.get(edge.to);
-        const points = edgeRoute(from, to, nodes, diagram.layout, offset, scene.top);
-        width = Math.max(width, ...points.map(point => point.x + margin));
-        height = Math.max(height, ...points.map(point => point.y + margin));
-        routes.push({ edge, points, index: offsetIndex, from, to, arrow: !tree || to.y < from.y + from.height });
+        let points = null;
+        if (!directConnections) {
+          points = edgeRoute(from, to, nodes, diagram.layout, offset, scene.top);
+        } else if (index < capacity) {
+          if (from !== to) {
+            const lane = (from === first ? 1 : -1) * spacing * offsetIndex;
+            const alternative = Math.min(14, radius);
+            for (const straightOffset of group.length === 1 && alternative ? [0, -alternative, alternative] : [lane]) {
+              const direct = straightLink(from, to, straightOffset);
+              if (clear(direct)) { points = direct; break; }
+            }
+          }
+          if (!points) {
+            const detour = edgeRoute(from, to, nodes, diagram.layout, from === to ? offset : spacing * offsetIndex, scene.top);
+            if (clear(detour)) points = detour;
+          }
+        }
+        if (points) {
+          width = Math.max(width, ...points.map(point => point.x + margin));
+          height = Math.max(height, ...points.map(point => point.y + margin));
+        }
+        const direction = edge.direction || (!tree || to.y < from.y + from.height ? 'forward' : 'none');
+        const reason = index >= capacity ? '同一对节点的其余关系' : '';
+        routes.push({ edge, points, index: offsetIndex, from, to, direction, reason });
       });
     }
+    const lineSegments = directConnections ? routes.flatMap(({ points }) =>
+      points ? points.slice(1).map((b, index) => ({ a: points[index], b })) : []) : null;
     const occupied = [];
     const notes = [];
     for (const connection of routes) {
-      drawEdge(scene, connections, connection, nodes, occupied, width, notes);
+      drawEdge(scene, connections, connection, nodes, occupied, width, notes, lineSegments);
     }
+    if (fallbackToRelationRows && (notes.length >= 2 || notes.some(note => note.emphasis))) {
+      scene.positions.clear();
+      return null;
+    }
+    scene.svg.append(connections, parties);
     for (const card of nodes) drawCard(scene, parties, card, diagram.layout);
     height = Math.max(height, ...occupied.map(box => box.bottom + margin));
-    return { width, height: drawEdgeNotes(scene, notes, width, height) };
+    height = drawEdgeNotes(scene, notes, width, height);
+    const nodeNotes = nodes.filter(card => card.detailInNotes).map(card => card.node);
+    if (nodeNotes.length) {
+      const shown = new Set(nodeNotes.map(node => node.id));
+      height = drawNodeNotes(scene, nodeNotes, width, height, diagram.layout, shown, shown) + margin;
+    }
+    return { width, height };
   }
 
   function graphPresentation(diagram, edges, requested) {
     if (requested === 'relations' || requested === 'connections') return requested;
-    if (diagram.nodes.some(node => Number.isFinite(node.x) || Number.isFinite(node.y))) return 'connections';
+    if (diagram.layout === 'tree' && diagram.nodes.some(node => Number.isFinite(node.x) || Number.isFinite(node.y))) {
+      return 'connections';
+    }
     const parallel = new Map();
     for (const { from, to } of edges) {
       const key = JSON.stringify([from, to].sort());
@@ -650,136 +1064,179 @@
     const named = new Set();
     const highlighted = new Set();
     const full = width - margin * 2;
-    const actorWidth = 238;
-    const connectorWidth = 48;
+    const actorWidth = 226;
+    const connectorWidth = 36;
     const relationWidth = full - 2 * (actorWidth + connectorWidth);
     const relationX = margin + actorWidth + connectorWidth;
     const destinationX = width - margin - actorWidth;
     const g = element('g');
     scene.svg.append(g);
-    const headers = [['起点', margin + actorWidth / 2], ['关系', relationX + relationWidth / 2], ['终点', destinationX + actorWidth / 2]];
-    for (const [label, x] of headers) {
-      textBlock(g, block(label, actorWidth, 14, { weight: '650', fill: color.secondary }), x, scene.top, { anchor: 'middle' });
+    const headers = [
+      ['关联项', margin + 10, 'start'],
+      ['关系', relationX + relationWidth / 2, 'middle'],
+      ['关联项', destinationX + 10, 'start']
+    ];
+    for (const [label, x, anchor] of headers) {
+      textBlock(g, block(label, actorWidth, 14, { weight: '650', fill: color.secondary }), x, scene.top, { anchor });
     }
-    let y = scene.top + 28;
-    const actorPart = node => block(node.label, actorWidth - 30, 16, { weight: '650' });
+    let y = scene.top + 29;
+    g.append(line(margin, y, width - margin, y, { stroke: color.border, 'stroke-width': 1 }));
+    const endpoint = node => {
+      const type = nodeType(node, diagram.layout);
+      const measure = actorWidth - 20;
+      const emphasis = marked(scene, node) && !highlighted.has(node.id);
+      if (emphasis) highlighted.add(node.id);
+      const category = type === 'subject' ? partyRole(node.detail) : typeCaption(type);
+      const parts = [
+        networkName(node.label, measure, 16),
+        graphMetadata([category !== node.label ? category : '', separateDate(node), labels[node.status]], measure),
+        focusLabel(emphasis, measure)
+      ];
+      return { node, type, parts, emphasis, height: parts.reduce((total, part) => total + part.height, 0) };
+    };
 
-    function drawActor(row, node, part, x, top, height) {
-      const group = target(scene, row, 'node', node.id, [node.label, labels[node.status]].filter(Boolean).join('，'));
+    function drawEndpoint(row, item, x, top, height) {
+      const { node, type, parts, emphasis } = item;
+      const description = [node.label, typeCaption(type), dateLabel(node), labels[node.status], emphasis ? '重点' : ''];
+      const group = target(scene, row, 'node', node.id, description.filter(Boolean).join('，'));
+      group.setAttribute('data-node-type', type);
       if (scene.interactive && named.has(node.id)) group.setAttribute('tabindex', '-1');
       named.add(node.id);
-      const accent = marked(scene, node) && !highlighted.has(node.id);
-      if (accent) highlighted.add(node.id);
-      group.append(rectangle(x, top, actorWidth, height, {
-        rx: 7, fill: accent ? color.focus : color.soft, stroke: accent ? color.focus : color.border, 'stroke-width': 1
-      }));
-      outline(scene, group, x - 2, top - 2, actorWidth + 4, height + 4, 8);
-      textBlock(group, part, x + actorWidth / 2, top + (height - part.height) / 2, {
-        anchor: 'middle', fill: accent ? color.paper : undefined
-      });
+      if (scene.interactive) group.append(rectangle(x, top + 2, actorWidth, height - 4, { fill: 'transparent' }));
+      outline(scene, group, x, top + 2, actorWidth, height - 4, 6);
+      let baseline = top + (height - item.height) / 2;
+      for (const part of parts) baseline = textBlock(group, part, x + 10, baseline);
     }
 
     for (const edge of edges) {
       const row = element('g', { 'data-diagram-lane': scene.interactive ? '' : undefined });
       g.append(row);
       const from = lookup.get(edge.from), to = lookup.get(edge.to);
-      const left = actorPart(from), right = actorPart(to);
-      const label = block(edge.label, relationWidth - 20, 15, { weight: '650' });
-      const status = block(labels[edge.status], relationWidth - 20, 12, { fill: color.secondary });
-      const height = Math.max(50, left.height + 22, right.height + 22, label.height + status.height + 20);
+      const left = endpoint(from), right = endpoint(to);
+      const emphasis = marked(scene, edge);
+      const parts = [
+        block(edge.label, relationWidth - 20, 16, { weight: '500' }),
+        block(labels[edge.status], relationWidth - 20, 14, { fill: color.secondary }),
+        focusLabel(emphasis, relationWidth - 20)
+      ];
+      const contentHeight = parts.reduce((total, part) => total + part.height, 0);
+      const height = Math.max(52, left.height + 18, right.height + 18, contentHeight + 18);
       const middle = y + height / 2;
-      const accent = marked(scene, edge);
-      const stroke = accent ? color.focus : color.line;
-      const arrow = destinationX - 6;
+      const lineEnd = destinationX - 6;
       const lineStart = margin + actorWidth + 6;
-      const unlabeled = !label.height && !status.height;
-      const description = [from.label + ' 至 ' + to.label, edge.label, labels[edge.status]].filter(Boolean).join('，');
-      drawActor(row, from, left, margin, y, height);
-      const relation = target(scene, row, 'edge', edge.id, description);
-      relation.append(rectangle(lineStart, y + 1, arrow - lineStart, height - 2, { fill: 'transparent' }));
-      relation.append(line(lineStart, middle, unlabeled ? arrow - 1 : relationX - 6, middle, { stroke }));
-      if (!unlabeled) relation.append(line(relationX + relationWidth + 6, middle, arrow - 1, middle, { stroke }));
-      relation.append(element('path', {
-        d: `M ${arrow} ${middle} L ${arrow - 9} ${middle - 4} L ${arrow - 9} ${middle + 4} Z`,
-        fill: stroke
-      }));
-      if (accent && !unlabeled) {
-        relation.append(rectangle(relationX, y, relationWidth, height, { rx: 6, fill: color.focus }));
-      }
-      outline(scene, relation, lineStart - 2, y - 2, arrow - lineStart + 4, height + 4, 8);
-      const baseline = y + (height - label.height - status.height) / 2;
+      const unlabeled = !contentHeight;
+      const direction = edge.direction || 'forward';
+      const description = [edgeDirection(from.label, to.label, direction), edge.label, labels[edge.status], emphasis ? '重点' : ''];
+      drawEndpoint(row, left, margin, y, height);
+      const relation = target(scene, row, 'edge', edge.id, description.filter(Boolean).join('，'));
+      if (scene.interactive) relation.append(rectangle(lineStart, y + 2, lineEnd - lineStart, height - 4, { fill: 'transparent' }));
+      relation.append(line(lineStart, middle, unlabeled ? lineEnd : relationX - 6, middle, { 'stroke-width': 1 }));
+      if (!unlabeled) relation.append(line(relationX + relationWidth + 6, middle, lineEnd, middle, { 'stroke-width': 1 }));
+      if (direction !== 'none') relation.append(arrowHead({ x: lineEnd, y: middle }, { x: lineStart, y: middle }, color.line));
+      if (direction === 'both') relation.append(arrowHead({ x: lineStart, y: middle }, { x: lineEnd, y: middle }, color.line));
+      outline(scene, relation, lineStart - 2, y + 2, lineEnd - lineStart + 4, height - 4, 6);
+      let baseline = y + (height - contentHeight) / 2;
       const relationCenter = relationX + relationWidth / 2;
-      const style = { anchor: 'middle', fill: accent ? color.paper : undefined };
-      const afterLabel = textBlock(relation, label, relationCenter, baseline, style);
-      textBlock(relation, status, relationCenter, afterLabel, style);
-      drawActor(row, to, right, destinationX, y, height);
-      y += height + 16;
-      g.append(line(margin, y - 8, width - margin, y - 8, { stroke: color.grid, 'stroke-width': 1 }));
+      for (const part of parts) baseline = textBlock(relation, part, relationCenter, baseline, { anchor: 'middle' });
+      drawEndpoint(row, right, destinationX, y, height);
+      y += height;
+      g.append(line(margin, y, width - margin, y, { stroke: color.grid, 'stroke-width': 1 }));
     }
 
     const details = diagram.nodes.filter(node =>
-      node.detail || labels[node.status] || node.date || node.end_date || !used.has(node.id));
-    if (details.length) {
-      const columnWidth = (full - 32) / 2;
-      y = textBlock(g, block('节点说明', full, 16, { weight: '700' }), margin, y + 14) + 12;
-      for (let index = 0; index < details.length; index += 2) {
-        let bottom = y;
-        for (const [column, node] of details.slice(index, index + 2).entries()) {
-          const x = margin + column * (columnWidth + 32);
-          const name = block(node.label, columnWidth - 20, 14, { weight: '650' });
-          const context = [dateLabel(node), node.detail, labels[node.status]].filter(Boolean).join('\n');
-          const detail = block(context, columnWidth - 20, 13, { fill: color.secondary });
-          const height = name.height + detail.height + 19;
-          const group = target(scene, g, 'node', node.id, [node.label, context].filter(Boolean).join('，'));
-          if (scene.interactive && named.has(node.id)) group.setAttribute('tabindex', '-1');
-          group.append(rectangle(x, y, columnWidth, height, { fill: 'transparent' }));
-          outline(scene, group, x - 2, y, columnWidth + 4, height, 6);
-          const next = textBlock(group, name, x + 10, y + 3);
-          textBlock(group, detail, x + 10, next);
-          bottom = Math.max(bottom, y + height);
-        }
-        y = bottom;
+      !used.has(node.id) || (node.detail || '').trim() !==
+        (nodeType(node, diagram.layout) === 'subject' ? partyRole(node.detail) : ''));
+    return { width, height: drawNodeNotes(scene, details, width, y + 16, diagram.layout, named, highlighted) + margin };
+  }
+
+  function drawNodeNotes(scene, nodes, width, y, layout, named, highlighted) {
+    if (!nodes.length) return y;
+    const g = element('g');
+    scene.svg.append(g);
+    const full = width - margin * 2;
+    const columnWidth = (full - 32) / 2;
+    y = textBlock(g, block('节点说明', full, 16, { weight: '700' }), margin, y) + 10;
+    for (let index = 0; index < nodes.length; index += 2) {
+      let bottom = y;
+      for (const [column, node] of nodes.slice(index, index + 2).entries()) {
+        const x = margin + column * (columnWidth + 32);
+        const type = nodeType(node, layout);
+        const emphasis = marked(scene, node) && !highlighted.has(node.id);
+        const name = block(node.label, columnWidth - 20, 14, { weight: '650' });
+        const context = named.has(node.id) ? node.detail :
+          [typeCaption(type), dateLabel(node), labels[node.status], node.detail].filter(Boolean).join('\n');
+        const detail = block(context, columnWidth - 20, 14, { fill: color.secondary });
+        const focus = focusLabel(emphasis, columnWidth - 20);
+        const height = name.height + detail.height + focus.height + 16;
+        const group = target(scene, g, 'node', node.id, [node.label, context, emphasis ? '重点' : ''].filter(Boolean).join('，'));
+        group.setAttribute('data-diagram-note', '');
+        group.setAttribute('data-node-type', type);
+        if (scene.interactive && named.has(node.id)) group.setAttribute('tabindex', '-1');
+        if (scene.interactive) group.append(rectangle(x, y, columnWidth, height, { fill: 'transparent' }));
+        outline(scene, group, x - 2, y, columnWidth + 4, height, 6);
+        const next = textBlock(group, name, x + 10, y + 3);
+        const afterDetail = textBlock(group, detail, x + 10, next);
+        textBlock(group, focus, x + 10, afterDetail);
+        bottom = Math.max(bottom, y + height);
       }
+      y = bottom;
     }
-    return { width, height: y + margin };
+    return y;
   }
 
   function drawTimeline(scene, diagram, width) {
-    const nodes = cards(diagram.nodes || [], 336);
+    const nodes = diagram.nodes || [];
     if (!nodes.length) return { width, height: scene.top + 170 };
-    const rail = width / 2;
-    const start = scene.top + 38;
-    const next = [start, start + 18];
-    let previous = start - 48;
-    for (const [index, card] of nodes.entries()) {
-      const side = index % 2;
-      card.x = side ? rail + 52 : rail - 52 - card.width;
-      card.cy = Math.max(previous + 50, next[side] + card.height / 2);
-      card.y = card.cy - card.height / 2;
-      next[side] = card.y + card.height + 24;
-      previous = card.cy;
-    }
+    const rail = margin + 18;
+    const textX = rail + 34;
+    const measure = width - margin - textX;
     const g = element('g');
     scene.svg.append(g);
-    textBlock(g, block('按事件顺序排列', width / 2, 13, { fill: color.muted }), rail, scene.top, { anchor: 'middle' });
-    g.append(line(rail, nodes[0].cy, rail, nodes.at(-1).cy, { stroke: color.border, 'stroke-width': 2 }));
-    nodes.forEach((card, index) => {
-      g.append(line(rail, card.cy, index % 2 ? card.x : card.x + card.width, card.cy, { stroke: color.border }));
-      const event = drawCard(scene, g, card);
-      const focus = marked(scene, card.node);
+    const days = nodes.filter(node => !node.end_date).map(node => strictDay(node.date)).filter(day => day !== null);
+    const outOfOrder = days.some((day, index) => index > 0 && day < days[index - 1]);
+    const guideText = '按图中顺序阅读，间距不代表时长' +
+      (outOfOrder ? '。部分日期未按先后排列。' : '');
+    let y = textBlock(g, block(guideText, measure, 14, { fill: color.muted }),
+      textX, scene.top) + 20;
+    const guide = element('g');
+    g.append(guide);
+    const first = y + 18;
+    let last = first;
+    nodes.forEach((node, index) => {
+      const rawDate = dateLabel(node);
+      const date = rawDate ? separateDate(node) : '日期待核';
+      const status = labels[node.status];
+      const parts = [
+        block(date, measure, 14, { fill: color.secondary }),
+        block(node.label, measure, 17, { weight: '650' }),
+        block(status, measure, 14, { fill: color.secondary }),
+        focusLabel(marked(scene, node), measure),
+        block(node.detail, measure, 14, { fill: color.secondary })
+      ].filter(part => part.height);
+      const height = parts.reduce((sum, part) => sum + part.height + 3, 0) + 16;
+      const event = target(scene, g, 'node', node.id,
+        [String(index + 1), rawDate || date, node.label, status, node.detail].filter(Boolean).join('，'));
+      event.setAttribute('data-node-type', nodeType(node, 'timeline'));
+      if (scene.interactive) event.append(rectangle(margin, y, width - margin * 2, height, { fill: 'transparent' }));
+      outline(scene, event, margin - 2, y, width - margin * 2 + 4, height);
+      last = y + 18;
       event.append(element('circle', {
-        cx: rail, cy: card.cy, r: 14, fill: focus ? color.focus : color.ink, stroke: color.paper, 'stroke-width': 2
+        cx: rail, cy: last, r: 15, fill: color.paper, stroke: color.line, 'stroke-width': 1.5
       }));
-      textBlock(event, block(String(index + 1), 30, 11, { weight: '650', fill: color.paper }),
-        rail, card.cy - 9, { anchor: 'middle' });
+      textBlock(event, block(String(index + 1), 32, 14, { weight: '650' }),
+        rail, last - 11, { anchor: 'middle' });
+      let baseline = y + 4;
+      for (const part of parts) baseline = textBlock(event, part, textX, baseline) + 3;
+      y += height + 8;
     });
-    return { width, height: Math.max(...nodes.map(card => card.y + card.height)) + margin };
+    if (nodes.length > 1) guide.append(line(rail, first, rail, last, { stroke: color.border, 'stroke-width': 1.5 }));
+    return { width, height: y + margin };
   }
 
   function strictDay(value) {
     const raw = String(value || '').trim();
     const match = /^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})$/.exec(raw);
-    const parts = match ? [match[1], match[3], match[4]] : /^(\d{4})年(\d{1,2})月(\d{1,2})日?$/.exec(raw)?.slice(1);
+    const parts = match ? [match[1], match[3], match[4]] : /^(\d{4})年(\d{1,2})月(\d{1,2})[日号]?$/.exec(raw)?.slice(1);
     if (!parts) return null;
     const [year, month, day] = parts.map(Number);
     if (year < 1000 || month < 1 || month > 12 || day < 1 || day > 31) return null;
@@ -790,14 +1247,17 @@
 
   function drawPeriods(scene, diagram, width) {
     const rows = (diagram.nodes || []).map(node => {
-      const from = strictDay(node.date), to = strictDay(node.end_date);
-      return { node, from, to, exact: from !== null && to !== null && to >= from };
+      const type = nodeType(node, 'periods');
+      const singleDateEvent = type === 'event' && !node.end_date;
+      const from = strictDay(node.date), to = singleDateEvent ? from : strictDay(node.end_date);
+      return { node, type, singleDateEvent, from, to, exact: from !== null && to !== null && to >= from };
     });
     if (!rows.length) return { width, height: scene.top + 170 };
     const dated = rows.filter(row => row.exact);
+    const unplaced = rows.filter(row => !row.exact);
     const g = element('g');
     scene.svg.append(g);
-    const axisStart = margin + 292;
+    const axisStart = margin + 320;
     const axisEnd = width - margin;
     const start = dated.length ? Math.min(...dated.map(row => row.from)) : 0;
     const end = dated.length ? Math.max(...dated.map(row => row.to)) : 0;
@@ -805,57 +1265,74 @@
       axisStart + ((instant - start) / (end - start)) * (axisEnd - axisStart);
     const day = 86400000;
     const divisions = Math.min(5, Math.round((end - start) / day));
-    const ticks = Array.from({ length: divisions + 1 }, (_, index) =>
-      start + (divisions ? Math.round((end - start) / day * index / divisions) * day : 0));
+    const tickCandidates = Array.from({ length: dated.length ? divisions + 1 : 0 }, (_, index) => {
+      const instant = start + (divisions ? Math.round((end - start) / day * index / divisions) * day : 0);
+      const x = coordinate(instant);
+      const label = block(new Date(instant).toISOString().slice(0, 10), 150, 14, { fill: color.secondary });
+      const anchor = !divisions ? 'middle' : index === 0 ? 'start' : index === divisions ? 'end' : 'middle';
+      const left = x - label.extent * ({ start: 0, middle: .5, end: 1 })[anchor];
+      return { x, label, anchor, left, right: left + label.extent };
+    });
+    const ticks = [];
+    for (const [index, tick] of tickCandidates.entries()) {
+      if (index === 0 || index === divisions ||
+          (tick.left >= ticks.at(-1).right + 12 && tick.right <= tickCandidates.at(-1).left - 12)) {
+        ticks.push(tick);
+      }
+    }
     const axisY = scene.top + 34;
     if (dated.length) {
-      textBlock(g, block('按日历间隔绘制', 250, 13, { fill: color.muted }), margin + 13, scene.top);
+      textBlock(g, block('按日历间隔绘制', 280, 14, { fill: color.muted }), margin + 13, scene.top);
       g.append(line(axisStart, axisY, axisEnd, axisY, { stroke: color.border, 'stroke-width': 2 }));
-      ticks.forEach((instant, index) => {
-        const x = coordinate(instant);
-        const anchor = divisions === 0 ? 'middle' : index === 0 ? 'start' : index === divisions ? 'end' : 'middle';
-        textBlock(g, block(new Date(instant).toISOString().slice(0, 10), 150, 12, { fill: color.secondary }),
-          x, scene.top + 1, { anchor });
+      ticks.forEach(({ x, label, anchor }) => {
+        textBlock(g, label, x, scene.top + 1, { anchor });
         g.append(line(x, axisY - 4, x, axisY + 5));
       });
-    } else {
-      textBlock(g, block('起止日期待核，列示现有日期', 430, 13, { fill: color.muted }), margin + 13, scene.top);
     }
-    let y = axisY + 14;
-    for (const [index, row] of rows.entries()) {
-      const { node, from, to, exact } = row;
-      const emphasis = marked(scene, node);
-      const date = node.date && !node.end_date ? `起于 ${node.date}` : dateLabel(node);
+    let y = dated.length ? axisY + 14 : scene.top;
+    for (const [index, row] of [...dated, ...unplaced].entries()) {
+      const { node, type, singleDateEvent, from, to, exact } = row;
+      if (index === dated.length) {
+        y = textBlock(g, block('以下日期未绘入比例轴', width - margin * 2 - 26, 15, { weight: '650' }),
+          margin + 13, y + (dated.length ? 12 : 0)) + 10;
+      }
+      let date = node.date && !node.end_date ? `${singleDateEvent ? '' : '起于 '}${node.date}` : dateLabel(node);
+      if (exact && !singleDateEvent && from === to) date += '（同日期间）';
       const status = labels[node.status];
-      const main = block(node.label, 255, 16, { weight: '650' });
-      const detail = block([node.detail, status].filter(Boolean).join(' · '), 255, 13, { fill: color.secondary });
-      const dates = block(date, 255, 13, { fill: color.secondary });
-      const height = 26 + main.height + detail.height + dates.height;
-      const rowGroup = target(scene, g, 'node', node.id, [node.label, date, status].filter(Boolean).join('，'));
+      const measure = exact ? axisStart - margin - 26 : width - margin * 2 - 26;
+      const notice = exact ? '' : singleDateEvent ? '事件日期待核对' :
+        from !== null && to !== null ? '起止日期顺序待核' :
+        node.date && node.end_date ? '起止日期待核对' : '起止日期不完整';
+      const parts = [
+        block(node.label, measure, 16, { weight: '650' }),
+        block([date, notice].filter(Boolean).join(' · '), measure, 14, { fill: color.secondary }),
+        block(status, measure, 14, { fill: color.secondary }),
+        focusLabel(marked(scene, node), measure),
+        block(node.detail, measure, 14, { fill: color.secondary }),
+      ];
+      const height = 22 + parts.reduce((sum, part) => sum + part.height, 0);
+      const rowGroup = target(scene, g, 'node', node.id, [node.label, date, notice, status, node.detail].filter(Boolean).join('，'));
+      rowGroup.setAttribute('data-node-type', type);
       rowGroup.append(rectangle(margin, y, width - margin * 2, height, { fill: index % 2 ? color.soft : color.paper }));
       outline(scene, rowGroup, margin - 2, y, width - margin * 2 + 4, height, 2);
-      const fill = emphasis ? color.focus : undefined;
-      let textY = textBlock(rowGroup, main, margin + 13, y + 10, { fill });
-      textY = textBlock(rowGroup, dates, margin + 13, textY, { fill });
-      textBlock(rowGroup, detail, margin + 13, textY, { fill });
+      let textY = y + 10;
+      for (const part of parts) textY = textBlock(rowGroup, part, margin + 13, textY);
       const mid = y + height / 2;
       if (exact) {
-        ticks.forEach(instant => rowGroup.append(line(coordinate(instant), y, coordinate(instant), y + height, {
+        ticks.forEach(({ x }) => rowGroup.append(line(x, y, x, y + height, {
           stroke: color.grid, 'stroke-width': 1
         })));
-        if (from === to) {
-          rowGroup.append(line(coordinate(from), mid - 12, coordinate(from), mid + 12, {
-            stroke: emphasis ? color.focus : color.secondary, 'stroke-width': 2.5
+        if (singleDateEvent) {
+          rowGroup.append(element('circle', {
+            cx: coordinate(from), cy: mid, r: 5, fill: color.secondary,
+            stroke: color.paper, 'stroke-width': 1.5
           }));
         } else {
-          rowGroup.append(rectangle(coordinate(from), mid - 8, coordinate(to) - coordinate(from), 16, {
-            fill: emphasis ? color.focus : color.secondary,
-            'fill-opacity': node.status === 'uncertain' || node.status === 'disputed' ? .52 : 1
-          }));
+          const x = coordinate(from);
+          const span = coordinate(to) - x;
+          if (span > 0) rowGroup.append(rectangle(x, mid - 8, span, 16, { fill: color.secondary }));
+          if (span < 2) rowGroup.append(line(x, mid - 8, x, mid + 8, { stroke: color.secondary }));
         }
-      } else {
-        const notice = node.date && node.end_date ? '起止日期待核对' : '起止日期不完整';
-        textBlock(rowGroup, block(notice, 250, 13, { fill: color.muted }), axisStart, mid - 11);
       }
       rowGroup.append(line(margin, y + height, axisEnd, y + height, { stroke: color.grid, 'stroke-width': 1 }));
       y += height;
@@ -863,15 +1340,35 @@
     return { width, height: y + margin };
   }
 
+  function numericTableHeading(label) {
+    const heading = String(label || '').normalize('NFKC').trim().replace(/\s*\([^()]*\)$/, '');
+    return /(?:金额|数额|本金|基数|单价|数量|比例|费率|工程量|天数|件数|笔数|费用|利息|价款|差额|合计)$/.test(heading) ||
+      /^(?:应付|实付|认缴|实缴|退款|冲抵)额?$/.test(heading);
+  }
+
+  function numericTableValue(value) {
+    return /^(?:人民币\s*|¥\s*)?[+−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*(?:%|‰|元|万元|亿元|天|日|人|项|笔|件|份|平方米|立方米|m[23]))?$/
+      .test(value.normalize('NFKC').trim());
+  }
+
   function drawTable(scene, diagram, width) {
     const columns = diagram.columns || [];
     if (!columns.length) return { width, height: scene.top + 170 };
-    width = Math.max(width, margin * 2 + columns.length * 162);
+    const comparison = diagram.layout === 'comparison';
+    const sourceColumns = columns.map(column => isSourceColumn(column.label));
+    const indexedRows = new Set(scene.citationIndex?.indexedRows);
+    const sourceCount = sourceColumns.filter(Boolean).length;
+    const compactSources = sourceCount < columns.length;
+    const issueWidth = comparison && columns.length > 2 && columns.length - sourceCount > 1 && !sourceColumns[0] ? 210 : 0;
+    const sourceWidth = 150;
+    const fixedWidth = issueWidth + (compactSources ? sourceCount * sourceWidth : 0);
+    const contentCount = columns.length - (compactSources ? sourceCount : 0) - Number(Boolean(issueWidth));
+    width = Math.max(width, margin * 2 + fixedWidth + contentCount * 162);
     const full = width - margin * 2;
-    const comparison = diagram.layout === 'comparison' && columns.length > 2;
-    const first = comparison ? Math.min(218, full * .23) : full / columns.length;
-    const rest = (full - first) / Math.max(1, columns.length - 1);
-    const widths = columns.map((_, index) => index === 0 ? first : rest);
+    const contentWidth = (full - fixedWidth) / contentCount;
+    const widths = columns.map((_, index) => index === 0 && issueWidth ? issueWidth :
+      compactSources && sourceColumns[index] ? sourceWidth : contentWidth);
+    const numericColumns = columns.map(column => numericTableHeading(column.label));
     const offsets = widths.reduce((positions, columnWidth, index) => {
       positions.push(index ? positions.at(-1) + widths[index - 1] : margin);
       return positions;
@@ -888,24 +1385,63 @@
       columnGroup.append(rectangle(offsets[index], headY, widths[index], headHeight, { fill: color.ink }));
       if (index) columnGroup.append(line(offsets[index], headY + 10, offsets[index], headY + headHeight - 10, { stroke: '#65656a' }));
       outline(scene, columnGroup, offsets[index] + 3, headY + 3, widths[index] - 6, headHeight - 6, 3);
-      textBlock(columnGroup, heads[index], offsets[index] + 16, headY + (headHeight - heads[index].height) / 2 - 1);
+      const anchor = numericColumns[index] ? 'end' : 'start';
+      const x = offsets[index] + (anchor === 'end' ? widths[index] - 16 : 16);
+      textBlock(columnGroup, heads[index], x, headY + (headHeight - heads[index].height) / 2 - 1, { anchor });
     }
     let y = headY + headHeight;
     for (const [index, row] of (diagram.rows || []).entries()) {
-      const status = block(labels[row.status], widths[0] - 32, 12, { fill: color.secondary, weight: '600' });
-      const accent = marked(scene, row);
-      const cells = widths.map((cellWidth, cell) => block(row.cells?.[cell], cellWidth - 32, 15, { weight: cell === 0 ? '650' : '400' }));
+      const markedRow = marked(scene, row);
+      const notes = [
+        block(labels[row.status], widths[0] - 32, 14, { fill: color.secondary, weight: '600' }),
+        block(markedRow ? '重点' : '', widths[0] - 32, 14, { fill: color.focus, weight: '650' })
+      ];
+      const notesHeight = notes.reduce((height, note) => height + note.height, 0);
+      const cells = widths.map((cellWidth, cellIndex) => {
+        const referencesForCell = sourceCellReferences(diagram,row,cellIndex);
+        const indexedSource = scene.citationIndex && sourceColumns[cellIndex] &&
+          (referencesForCell !== null || columns[cellIndex].label.trim() !== '依据');
+        const value = indexedSource ? (indexedRows.has(row.id) ? '见出处索引' : '出处待核对') : String(row.cells?.[cellIndex] ?? '');
+        const sources = indexedSource ? null : referencesForCell;
+        const valuePresent = Boolean(value.trim());
+        const displayValue = valuePresent ? value : '未填写';
+        const sourceSummary = sources?.length ? '本行关联材料' : '出处待核对';
+        const summary = sources === null ? displayValue : sourceSummary;
+        const missing = indexedSource ? !indexedRows.has(row.id) : sources === null ? !valuePresent : !sources.length;
+        const body = block(summary, cellWidth - 32, 15, {
+          weight: cellIndex === 0 ? '650' : '400',
+          fill: missing ? color.muted : undefined
+        });
+        const references = (sources || []).map(source => ({
+          ...source, text: block(source.lines.join('\n'), cellWidth - 32, 15)
+        }));
+        const height = references.reduce((total, reference) => total + reference.text.height, body.height);
+        return { body, references, height, rightAligned: numericColumns[cellIndex] && numericTableValue(value) };
+      });
       const height = Math.max(49, ...cells.map((cell, cellIndex) =>
-        cell.height + 23 + (cellIndex === 0 ? status.height : 0)
+        cell.height + 23 + (cellIndex === 0 ? notesHeight : 0)
       ));
-      const rowGroup = target(scene, g, 'row', row.id, [`第 ${index + 1} 行`, row.cells?.find(Boolean), labels[row.status]].filter(Boolean).join('，'));
+      const rowGroup = target(scene, g, 'row', row.id, [
+        `第 ${index + 1} 行`, row.cells?.find(Boolean), labels[row.status], markedRow ? '重点' : ''
+      ].filter(Boolean).join('，'));
       rowGroup.append(rectangle(margin, y, full, height, { fill: index % 2 ? color.soft : color.paper }));
-      if (accent) rowGroup.append(rectangle(margin, y, widths[0], height, { fill: color.focus }));
+      if (issueWidth) rowGroup.append(rectangle(margin, y, widths[0], height, { fill: index % 2 ? color.grid : color.soft }));
       cells.forEach((cell, cellIndex) => {
-        const x = offsets[cellIndex], fill = cellIndex === 0 && accent ? color.paper : undefined;
+        const x = offsets[cellIndex];
         if (cellIndex) rowGroup.append(line(x, y, x, y + height, { stroke: color.grid, 'stroke-width': 1 }));
-        const nextY = textBlock(rowGroup, cell, x + 16, y + 10, { fill });
-        if (!cellIndex) textBlock(rowGroup, status, x + 16, nextY, { fill });
+        const textX = x + (cell.rightAligned ? widths[cellIndex] - 16 : 16);
+        let nextY = textBlock(rowGroup, cell.body, textX, y + 10, { anchor: cell.rightAligned ? 'end' : 'start' });
+        for (const reference of cell.references) {
+          const link = element('g', scene.interactive ? {role:'button', tabindex:'0', 'data-diagram-source':reference.id,
+            'aria-label':`打开原文 ${reference.lines.join(' · ')}`, style:'cursor:pointer'} : {});
+          if (scene.interactive) link.append(rectangle(x + 12, nextY, widths[cellIndex] - 24,
+            reference.text.height, {fill:'transparent', 'pointer-events':'all'}));
+          rowGroup.append(link);
+          nextY = textBlock(link, reference.text, x + 16, nextY, {fill:scene.interactive ? color.selection : undefined});
+        }
+        if (cellIndex === 0) {
+          for (const note of notes) nextY = textBlock(rowGroup, note, x + 16, nextY);
+        }
       });
       rowGroup.append(line(margin, y + height, margin + full, y + height, { stroke: color.grid, 'stroke-width': 1 }));
       outline(scene, rowGroup, margin - 2, y, full + 4, height, 2);
@@ -923,7 +1459,31 @@
     }
   }
 
-  function render(diagram, { selected, interactive = true, presentation = 'auto' } = {}) {
+  function drawCitationIndex(scene, width, top) {
+    const { items, sources, pending } = scene.citationIndex;
+    const g = element('g');
+    const measure = width - margin * 2;
+    scene.svg.append(g);
+    g.append(line(margin, top, width - margin, top, { stroke: color.border, 'stroke-width': 1 }));
+    let y = textBlock(g, block('出处索引', measure, 19, { weight: '650' }), margin, top + 14) + 5;
+    if (pending) {
+      y = textBlock(g, block('本图含待核内容。出处对应和复核状态见下。', measure, 15,
+        { fill: color.secondary }), margin, y) + 10;
+    }
+    for (const item of items) {
+      const references = item.numbers.map(number => `〔${number}〕`).join('');
+      const suffix = item.pending ? '（待核）' : '';
+      y = textBlock(g, block(`${item.label}　${references}${suffix}`, measure, 14), margin, y) + 4;
+    }
+    y += items.length ? 12 : 0;
+    for (const source of sources) {
+      const description = [`〔${source.number}〕${source.label}`, source.locator, source.warning].filter(Boolean).join(' · ');
+      y = textBlock(g, block(description, measure, 14, { fill: color.secondary }), margin, y) + 4;
+    }
+    return y + margin;
+  }
+
+  function render(diagram, { selected, interactive = true, presentation = 'auto', citationIndex = null } = {}) {
     const svg = element('svg', {
       role: interactive ? 'group' : 'img',
       'aria-label': diagram.title || '诉讼图稿', 'font-family': bodyFont
@@ -939,23 +1499,29 @@
       .filter(item => item.emphasis).slice(0, 2);
     const scene = {
       svg, heading, interactive, top: 59 + title.height + subtitle.height,
-      emphasis: new Set(emphasis), positions: new Map()
+      emphasis: new Set(emphasis), positions: new Map(), citationIndex
     };
     const graph = graphLayouts.has(diagram.layout);
     const ids = new Set((diagram.nodes || []).map(node => node.id));
     const relationEdges = diagram.layout === 'network' || diagram.layout === 'tree'
       ? (diagram.edges || []).filter(edge => ids.has(edge.from) && ids.has(edge.to)) : [];
     const supportsRelations = relationEdges.length > 0;
-    const effectivePresentation = supportsRelations ? graphPresentation(diagram, relationEdges, presentation) : graph ? 'connections' : '';
-    const movable = graph && effectivePresentation !== 'relations';
+    let effectivePresentation = supportsRelations ? graphPresentation(diagram, relationEdges, presentation) : graph ? 'connections' : '';
     let bounds;
     if (effectivePresentation === 'relations') bounds = drawRelationRows(scene, diagram, relationEdges, minimumWidth);
-    else if (graph) bounds = drawGraph(scene, diagram, minimumWidth);
-    else if (diagram.layout === 'timeline') bounds = drawTimeline(scene, diagram, minimumWidth);
+    else if (graph) {
+      const fallbackToRelationRows = diagram.layout === 'network' && supportsRelations && presentation === 'auto';
+      bounds = drawGraph(scene, diagram, minimumWidth, fallbackToRelationRows);
+      if (!bounds) {
+        effectivePresentation = 'relations';
+        bounds = drawRelationRows(scene, diagram, relationEdges, minimumWidth);
+      }
+    } else if (diagram.layout === 'timeline') bounds = drawTimeline(scene, diagram, minimumWidth);
     else if (diagram.layout === 'periods') bounds = drawPeriods(scene, diagram, minimumWidth);
     else bounds = drawTable(scene, diagram, minimumWidth);
     const width = Math.ceil(bounds.width);
-    const height = Math.ceil(Math.max(500, bounds.height));
+    const chartHeight = Math.max(500, bounds.height);
+    const height = Math.ceil(citationIndex ? drawCitationIndex(scene, width, chartHeight) : chartHeight);
     if (!diagram.nodes?.length && !diagram.columns?.length) {
       textBlock(svg, block('图稿还没有可显示的元素', 500, 15, { fill: color.muted }), width / 2, scene.top + 72, { anchor: 'middle' });
     }
@@ -964,12 +1530,13 @@
     svg.setAttribute('width', width);
     svg.setAttribute('height', height);
     if (interactive) setSelected(svg, selected);
-    return { svg, positions: scene.positions, movable, presentation: effectivePresentation, supportsRelations };
+    return { svg, positions: scene.positions, movable: graph && effectivePresentation !== 'relations',
+      presentation: effectivePresentation, supportsRelations };
   }
 
-  function serialize(diagram, { presentation = 'auto' } = {}) {
-    return new XMLSerializer().serializeToString(render(diagram, { interactive: false, presentation }).svg);
+  function serialize(diagram, { presentation = 'auto', citationIndex = null } = {}) {
+    return new XMLSerializer().serializeToString(render(diagram, { interactive: false, presentation, citationIndex }).svg);
   }
 
-  window.StellaCaseVisualizationRenderer = { render, serialize, setSelected };
+  window.StellaCaseVisualizationRenderer = { render, serialize, setSelected, isSourceColumn, sourceCellText, nodeType, nodeTypes };
 })();
