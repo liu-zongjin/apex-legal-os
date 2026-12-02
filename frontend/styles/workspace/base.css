@@ -1,0 +1,261 @@
+@import url('/static/apex-design-tokens.css?v=1');
+
+/* ─────────────────────────────────────────────
+   CSS 变量 & 重置
+───────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+/* 统一排序反馈：FLIP 只移动已有节点，避免拖动结束时节点回弹或产生假影。 */
+.apex-reorder-flip {
+  transform: translate3d(var(--apex-reorder-dx, 0), var(--apex-reorder-dy, 0), 0);
+  transition: transform 180ms cubic-bezier(.22, .8, .25, 1) !important;
+  will-change: transform;
+}
+
+.apex-reorder-committed {
+  animation: apex-reorder-committed 220ms cubic-bezier(.22, .8, .25, 1);
+}
+
+@keyframes apex-reorder-committed {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(139, 26, 26, 0); }
+  45% { box-shadow: 0 0 0 3px rgba(139, 26, 26, .14); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .apex-reorder-flip,
+  .apex-reorder-committed {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+.settings-modal .apex-diagnostics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--border-light, rgba(60,60,67,.14));
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--bg-soft) 82%, var(--bg-card));
+}
+
+.settings-modal .apex-diagnostic-card {
+  min-width: 0;
+  min-height: 112px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 15px 16px;
+  border: 1px solid color-mix(in srgb, var(--border-light) 86%, transparent);
+  border-radius: 11px;
+  background: var(--bg-card);
+}
+
+.settings-modal .apex-diagnostic-card small,
+.settings-modal .apex-diagnostic-card span {
+  color: var(--text-muted, #6e6e73);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.settings-modal .apex-diagnostic-card small { font-weight: 650; }
+.settings-modal .apex-diagnostic-card strong {
+  color: var(--text);
+  font-size: 24px;
+  font-weight: 760;
+  line-height: 1;
+  letter-spacing: -.035em;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-modal .apex-diagnostics-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 12px;
+  min-height: 40px;
+}
+
+.settings-modal .apex-diagnostics-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-muted, #6e6e73);
+  font-size: 12px;
+}
+
+.settings-modal .apex-diagnostics-status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: #369b68;
+  box-shadow: 0 0 0 3px rgba(54, 155, 104, .12);
+}
+
+.settings-modal .apex-diagnostics-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 13px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--text-secondary);
+  background: var(--bg-card);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: color .16s ease, border-color .16s ease, background .16s ease;
+}
+
+.settings-modal .apex-diagnostics-refresh:hover,
+.settings-modal .apex-diagnostics-refresh:focus-visible {
+  border-color: color-mix(in srgb, var(--theme-primary) 45%, var(--border));
+  color: var(--theme-primary);
+  background: var(--theme-primary-soft);
+  outline: none;
+}
+
+.settings-modal .apex-diagnostics-refresh svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.settings-modal .apex-slow-requests {
+  margin-top: 22px;
+  overflow: hidden;
+  border: 1px solid var(--border-light, rgba(60,60,67,.14));
+  border-radius: 14px;
+  background: var(--bg-card);
+}
+
+.settings-modal .apex-slow-requests-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 15px 16px 13px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.settings-modal .apex-slow-requests h4 {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 720;
+}
+
+.settings-modal .apex-slow-requests-head p {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.settings-modal .apex-slow-requests-head > span {
+  flex: 0 0 auto;
+  padding: 3px 7px;
+  border-radius: 999px;
+  color: var(--text-muted);
+  background: var(--bg-soft);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-modal .apex-slow-requests-list { padding: 0 16px; }
+
+.settings-modal .apex-slow-request-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  min-height: 42px;
+  border-top: 1px solid var(--border-light);
+}
+
+.settings-modal .apex-slow-request-row:first-child { border-top: 0; }
+.settings-modal .apex-slow-request-row code {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-modal .apex-slow-request-row span {
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.settings-modal .apex-slow-requests-empty {
+  padding: 16px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+body.dark-mode .settings-modal .apex-diagnostics-grid,
+body.dark-mode .settings-modal .apex-slow-requests { border-color: #2d3748; }
+body.dark-mode .settings-modal .apex-diagnostic-card,
+body.dark-mode .settings-modal .apex-diagnostics-refresh,
+body.dark-mode .settings-modal .apex-slow-requests { background: #151d29; }
+
+@media (max-width:760px) {
+  .settings-modal .apex-diagnostics-grid { grid-template-columns: 1fr; }
+  .settings-modal .apex-diagnostics-actions { align-items: flex-start; }
+  .settings-modal .apex-slow-requests-list { padding: 0 12px; }
+  .settings-modal .apex-slow-request-row { gap: 10px; }
+}
+
+:root {
+  --navy: #8b1a1a;
+  --navy-light: #a52a2a;
+  --navy-dark: #6d1212;
+  --navy-soft: #9f2a2a;
+  --gold: #c9a227;
+  --gold-light: #e2c97e;
+  --bg: #f7f8fc;
+  --bg-card: #ffffff;
+  --bg-soft: #fbfcfe;
+  --border: #e4e8f0;
+  --border-light: #edf1f7;
+  --text: #1e293b;
+  --text-secondary: #64748b;
+  --text-muted: #94a3b8;
+  --accent: #8b1a1a;
+  --primary: #8b1a1a;
+  --accent-bg: rgba(139, 26, 26, 0.08);
+  --danger: #dc2626;
+  --danger-bg: #fef2f2;
+  --success: #16a34a;
+  --success-bg: #f0fdf4;
+  --radius: 8px;
+  --radius-sm: 6px;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, .05);
+  --shadow: 0 8px 22px rgba(15, 23, 42, .07);
+  --shadow-lg: 0 18px 42px rgba(15, 23, 42, .12);
+  --sidebar-width: 240px;
+  --topbar-height: 60px;
+  --fullscreen-header-height: 56px; /* 全屏阅读模式 header 固定高度 */
+  --macos-nav-safe-inset: 4px;
+  --font: 'PingFang SC', 'Helvetica Neue', Arial, sans-serif;
+  
+  /* RGB 变量用于透明度效果 */
+  --bg-card-rgb: 255, 255, 255;      /* #ffffff */
+  --border-rgb: 228, 232, 240;       /* #e4e8f0 */
+  --bg-rgb: 247, 248, 252;           /* #f7f8fc */
+}

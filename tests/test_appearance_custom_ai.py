@@ -127,14 +127,14 @@ class CustomAIProviderTests(unittest.IsolatedAsyncioTestCase):
             calls.append(selected);return {'choices':[{'message':{'content':'{"title":"匿名通知","confidence":90}'}}]},selected
         tree=ast.parse((Path(__file__).parents[1]/'backend/case_manager.py').read_text())
         register=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='register_case_manager_routes')
-        functions=[n for n in register.body if isinstance(n,ast.AsyncFunctionDef) and n.name in {'enhance_hearing_notice_with_ai','recognize_hearing_notice'}]
-        for node in functions:node.decorator_list=[]
+        function=next(n for n in register.body if isinstance(n,ast.AsyncFunctionDef) and n.name=='recognize_hearing_notice')
+        function.decorator_list=[]
         scope={**vars(cm),'ai_call':call,'norm':lambda value:str(value or '').strip(),
             'clean_notice_text':lambda value:value,'parse_hearing_notice_text':lambda value:{'case_numbers':[]},
             'normalize_case_no':lambda value:value,'match_case_by_case_numbers':lambda value:None,
             'extract_notice_case_numbers':lambda value:[], 'match_case_by_source_text':lambda value:None,
             'merge_matched_case_into_hearing':lambda value,matched:value}
-        exec(compile(ast.Module(body=functions,type_ignores=[]),'hearing-purpose-regression','exec'),scope)
+        exec(compile(ast.Module(body=[function],type_ignores=[]),'hearing-purpose-regression','exec'),scope)
         result=await scope['recognize_hearing_notice'](text='匿名开庭通知',files=[])
         self.assertEqual(calls,[model]);self.assertEqual(result['ai']['requested_model'],model);self.assertEqual(result['ai']['model'],model)
 

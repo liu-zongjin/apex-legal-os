@@ -1,0 +1,222 @@
+
+    /* 案件管理导航：macOS 毛玻璃与轻量选中态 */
+    .topbar {
+      min-height: 58px;
+      padding: 8px 16px;
+      gap: 14px;
+      background: rgba(248, 250, 252, .68);
+      border-bottom: 1px solid rgba(203, 213, 225, .62);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .72);
+      backdrop-filter: blur(24px) saturate(1.55);
+      -webkit-backdrop-filter: blur(24px) saturate(1.55);
+    }
+    .tabs {
+      gap: 3px;
+      padding: 4px;
+      border: 1px solid rgba(148, 163, 184, .3);
+      border-radius: 999px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, .56), rgba(241, 245, 249, .4));
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, .82),
+        inset 0 -1px 0 rgba(15, 23, 42, .03),
+        0 10px 26px -14px rgba(15, 23, 42, .22);
+      backdrop-filter: blur(24px) saturate(170%);
+      -webkit-backdrop-filter: blur(24px) saturate(170%);
+    }
+    .tab {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 999px;
+      color: #5b6779;
+      box-shadow: none;
+    }
+    .tab:hover {
+      color: #2c3a4f;
+      background: rgba(255, 255, 255, .58);
+    }
+    .tab.active {
+      color: #1d2939;
+      background: rgba(255, 255, 255, .94);
+      backdrop-filter: blur(10px) saturate(160%);
+      -webkit-backdrop-filter: blur(10px) saturate(160%);
+      box-shadow:
+        0 3px 10px -3px rgba(15, 23, 42, .24),
+        0 1px 3px rgba(15, 23, 42, .08),
+        inset 0 1px 0 rgba(255, 255, 255, .95),
+        0 0 0 1px rgba(15, 23, 42, .045);
+    }
+    .tab.active::before {
+      transform: none;
+      box-shadow: 0 0 0 4px rgba(139, 26, 26, .1), 0 0 9px rgba(139, 26, 26, .35);
+    }
+    .tab-count {
+      min-width: auto;
+      height: auto;
+      margin-left: 2px;
+      padding: 0;
+      border-radius: 0;
+      background: transparent;
+      color: currentColor;
+      font-size: 11px;
+      opacity: .72;
+      font-variant-numeric: tabular-nums;
+    }
+    .tab.active .tab-count {
+      opacity: 1;
+      color: var(--primary);
+      font-weight: 750;
+    }
+    .topbar .top-refresh-btn {
+      height: 32px;
+      width: 32px;
+      min-width: 32px;
+      padding: 0;
+      border: 1px solid rgba(148, 163, 184, .3);
+      border-radius: 999px;
+      background: rgba(255, 255, 255, .56);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(14px) saturate(160%);
+      -webkit-backdrop-filter: blur(14px) saturate(160%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8), 0 4px 12px -6px rgba(15, 23, 42, .16);
+      transition: transform .18s ease, background .18s ease, border-color .18s ease, box-shadow .18s ease, color .18s ease;
+    }
+    .topbar .top-refresh-icon { width: 16px; height: 16px; fill: currentColor; }
+    .topbar .top-refresh-btn:hover {
+      color: var(--primary);
+      border-color: rgba(139, 26, 26, .22);
+      background: rgba(255, 255, 255, .92);
+      transform: translateY(-1px);
+      box-shadow: 0 8px 18px -8px rgba(15, 23, 42, .28), inset 0 1px 0 rgba(255, 255, 255, .9);
+    }
+    html.dark-mode .topbar .top-refresh-btn,
+    body.dark-mode .topbar .top-refresh-btn {
+      border-color: rgba(148, 163, 184, .22);
+      background: rgba(255, 255, 255, .06);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06);
+    }
+    html.dark-mode .topbar .top-refresh-btn:hover,
+    body.dark-mode .topbar .top-refresh-btn:hover {
+      color: #ffd6b8;
+      border-color: rgba(240, 184, 162, .3);
+      background: rgba(255, 255, 255, .12);
+    }
+    html.dark-mode .topbar,
+    body.dark-mode .topbar {
+      background: rgba(15, 23, 36, .72);
+      border-bottom-color: rgba(71, 85, 105, .52);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.05);
+    }
+    html.dark-mode .tabs,
+    body.dark-mode .tabs {
+      border-color: rgba(148, 163, 184, .22);
+      background: linear-gradient(180deg, rgba(148, 163, 184, .14), rgba(100, 116, 139, .1));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 10px 26px -14px rgba(0, 0, 0, .5);
+    }
+    html.dark-mode .tab:hover,
+    body.dark-mode .tab:hover {
+      background: rgba(255, 255, 255, .08);
+    }
+    html.dark-mode .tab.active,
+    body.dark-mode .tab.active {
+      color: #f8fafc;
+      background: rgba(71, 85, 105, .74);
+      box-shadow:
+        0 3px 10px -3px rgba(0, 0, 0, .5),
+        inset 0 1px 0 rgba(255, 255, 255, .1),
+        0 0 0 1px rgba(255, 255, 255, .06);
+    }
+    html.dark-mode .tab.active .tab-count,
+    body.dark-mode .tab.active .tab-count {
+      color: #ffd6b8;
+    }
+    .btn {
+      height: 34px;
+      padding: 0 11px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--panel);
+      color: var(--text);
+      box-shadow: none;
+      font-weight: 650;
+    }
+    .btn:hover {
+      border-color: #c8d0dc;
+      background: var(--panel-soft);
+      box-shadow: none;
+    }
+    .btn.primary {
+      border-color: var(--primary);
+      background: var(--primary);
+      color: #fff;
+      box-shadow: none;
+    }
+    .btn.primary:hover {
+      filter: brightness(.94);
+      box-shadow: none;
+    }
+    .btn.danger {
+      border-color: rgba(180, 35, 24, .20);
+      background: transparent;
+      color: #b42318;
+    }
+    .main {
+      padding: 12px 16px 20px;
+    }
+    .panel {
+      border-color: var(--border);
+      border-radius: 12px;
+      box-shadow: none;
+    }
+    .toolbar {
+      min-height: 58px;
+      padding: 10px 14px;
+      background: var(--panel);
+      border-bottom-color: var(--border);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+    .filters {
+      gap: 7px;
+    }
+    .input,
+    select,
+    textarea {
+      border-color: var(--border);
+      border-radius: 7px;
+      background: var(--panel);
+      box-shadow: none;
+    }
+    .input,
+    select {
+      height: 36px;
+    }
+    .case-toolbar-extra {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .table-wrap {
+      background: var(--panel);
+    }
+    th {
+      background: color-mix(in srgb, var(--panel) 94%, var(--bg));
+      box-shadow: none;
+    }
+    .count-badge {
+      min-width: 22px;
+      height: auto;
+      border-radius: 0;
+      background: transparent;
+      color: var(--text);
+      box-shadow: none;
+      font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    .tag {
+      min-height: 21px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      font-size: 11px;
+    }

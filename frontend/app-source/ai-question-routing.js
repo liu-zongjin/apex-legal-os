@@ -1,0 +1,333 @@
+
+async function sendAskQuestion() {
+  const input = document.getElementById('ask-input');
+  const originalInput = input?.value || '';
+  const question = originalInput.trim();
+  if (!question) return;
+  const requestContext = cloneAskContext(askContext);
+  const requestKinds = requestContext?.type === 'combined' ? requestContext.kinds || [] : [];
+  const requestHistoryKey = getAskHistoryKey(requestContext);
+  if (askConversationTasks.has(requestHistoryKey)) return;
+  if (askSearchSelectionPending) return showToast('正在切换搜索引擎，请稍候再发送。', 'warning');
+  const requestKbScope = requestKinds.includes('knowledge')
+    ? askCombinedKbScope(requestContext.kb)
+    : requestContext?.type === 'results' ? askCombinedKbScope(requestContext) : null;
+  if (requestKbScope?.type === 'results' && !requestKbScope.ids.length) {
+    return showToast('当前检索结果没有可用文章，请重新选择范围。', 'warning');
+  }
+
+  const selectedModel = document.getElementById('ask-model-select')?.value || DEFAULT_AI_ASK_MODEL;
+  const reasoningEffort = askReasoningForModel(selectedModel);
+  const noMemory = !!document.getElementById('memory-temporary')?.checked;
+  const requestSkillId = askSkillId;
+  const requestSourceMode = requestContext?.type === 'case_database' ? 'case_database' : askSourceMode;
+  const requestMcpSources = getSelectedAskMcpSources();
+  const unavailableMcpSources = getUnavailableSelectedAskMcpSources();
+  if (unavailableMcpSources.length) {
+    return showToast(`请取消当前不可用的 MCP 来源：${unavailableMcpSources.map(source => ASK_MCP_SOURCE_LABELS[source]).join('、')}`, 'warning');
+  }
+
+  if (requestContext?.caseHub && (!requestKinds.includes('files') ||
+      requestContext.files?.type !== 'case_files' || !(Number(requestContext.files.caseId) > 0) ||
+      !requestContext.files.paths?.length)) {
+    showToast('请先选择本案文件，再进行案件研究', 'warning');
+    return;
+  }
+  if (requestContext?.caseHub) requestContext.mcpSources = requestMcpSources;
+  const presetIssue = getCaseHubPresetSourceIssue(input);
+  if (presetIssue) return showToast(presetIssue, 'warning');
+  const sameDraft = () => getAskHistoryKey(askContext) === requestHistoryKey && input.value === originalInput;
+
+  if (requestContext?.caseHub && getActiveCaseHubQuestion(input)?.exportPack) {
+    const caseId = Number(requestContext.files.caseId);
+    const button = document.getElementById('ask-send-btn');
+    if (button?.disabled) return;
+    if (button) button.disabled = true;
+    showToast('正在读取案件材料并生成知识包，请稍候', 'info');
+    try {
+      const form = new FormData();
+      form.append('question', question); form.append('focus_case_id', String(caseId));
+      form.append('model', selectedModel);
+      form.append('allow_cloud_ocr', Number(requestContext.files.ocrConsentUntil || 0) > Date.now() ? 'true' : 'false');
+      form.append('paths', JSON.stringify(requestContext.files.paths));
+      form.append('sources', requestKinds.filter(kind => ['knowledge', 'fada'].includes(kind)).join(','));
+      const response = await ApexDownloads.fetch('/api/case-hub/knowledge-pack', {method:'POST',body:form}, {source:'案件中台 · 知识包',category:'ai',case_id:caseId,purpose:'case'});
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(typeof data.detail === 'string' ? data.detail : '案件文件需要 OCR 授权，请先在案件文件中选择并授权后重试');
+      }
+      const blob = await response.blob(), url = ApexDownloads.objectURL(blob), link = document.createElement('a');
+      link.href = url; link.download = '案件知识包.zip'; document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      recordApexDownload(link.download, 'ai', '案件中台 · 知识包');
+      if (sameDraft()) { input.value = ''; autoResizeAskInput(input); saveAskDraft(input); }
+      showToast('知识包已生成，请查看压缩包内的检索说明', 'success');
+    } catch (error) { showToast(error.message || '知识包生成失败', 'error'); }
+    finally { if (button) button.disabled = false; }
+    return;
+  }
+
+  let requestSearchProvider = askSearchProviderState?.selected || null;
+  if (requestKinds.includes('web') && !requestSearchProvider) {
+    try { requestSearchProvider = (await loadAskSearchProviders()).selected; }
+    catch (_) { return showToast('暂时无法核对所选搜索引擎，请稍后重试。', 'warning'); }
+  }
+  if (requestSkillId && !askSkillListLoaded) {
+    try { await loadAskSkillList(); }
+    catch (_) { return showToast('暂时无法核对所选 Skill，请稍后重试。', 'warning'); }
+  }
+  if (!sameDraft()) return;
+  if (requestSkillId && !askSkillList?.some(item => item.id === requestSkillId)) {
+    return showToast('所选 Skill 已不可用，请重新选择。', 'warning');
+  }
+  await ensureAskHistoryLoaded();
+  if (!sameDraft() || askConversationTasks.has(requestHistoryKey)) return;
+  if (askConversationTasks.size>=4) return showToast('最多同时生成 4 个回答，请稍候再发送。','warning');
+  const progressRequestId = `ask_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+  // 输入在保存确认前仍是草稿；期间用户可以继续修改。
+  const task={requestId:progressRequestId,historyKey:requestHistoryKey,context:requestContext,
+    model:selectedModel,startedAt:Date.now(),controller:new AbortController(),events:[],cancelled:false};
+  askConversationTasks.set(requestHistoryKey,task);
+  syncAskConversationView(false);
+  const selectedMcpLabels = requestMcpSources.map(source => ASK_MCP_SOURCE_LABELS[source]);
+  let questionRecord;
+  try {
+
+    // 显示用户问题（存储时带当前上下文）
+    questionRecord = await appendAskMessage('user', question, null, requestContext, null, null, false, '', '', {noMemory}, requestHistoryKey);
+    // The recovery marker must never point at a question that has not reached the database yet.
+    // Otherwise a refresh in this tiny window could incorrectly treat the task as abandoned.
+    const questionSave = askHistorySaveQueues.get(requestHistoryKey);
+    if (questionSave) await questionSave;
+    task.questionId=questionRecord.id;
+    if (task.cancelled) return;
+    savePendingAskTask({
+      requestId: progressRequestId,
+      historyKey: requestHistoryKey,
+      questionId: questionRecord.id,
+      context: requestContext,
+      model: selectedModel,
+      startedAt: task.startedAt,
+    });
+
+    // Loading chrome belongs only to the currently visible conversation.
+    const loadingExtra = requestContext?.type === 'combined'
+      ? `（正在检索 ${[askCombinedSummary(requestContext), ...selectedMcpLabels].join(' + ')}，随后统一归纳…）`
+      : ['case_files', 'local_attachments'].includes(requestContext?.type) ? '（正在读取所选文件…）'
+      : requestContext?.type === 'fada' ? '（正在检索所选法答网答问并核对原文…）' : requestSourceMode === 'case_database' ? (Number(requestContext?.caseId) > 0 ? '（正在查询所选案件与已关联的一张网资料…）' : '（正在查询全部案件与一张网资料…）') : requestSourceMode.startsWith('direct_ai') ? '（AI 正在回答…）' : requestSourceMode === 'local_only'
+      ? '（正在仅基于本地知识库检索…）'
+      : requestSourceMode === 'public_web_cases'
+      ? '（正在检索网络公开裁判文书案例数据库并核对案号…）'
+      : selectedMcpLabels.length
+      ? `（正在从 ${selectedMcpLabels.join('、')} MCP 检索…）`
+      : requestSourceMode === 'aluris_only'
+      ? '（正在拆解争点、检索正反案例并核验权威原文…）'
+      : (requestSourceMode === 'national_law_only'
+        ? '（正在仅从国家法规库 MCP 检索现行法条…）'
+        : (requestSourceMode === 'mcp_both'
+          ? '（正在同时检索法随案例库与国家法规库 MCP…）'
+          : (ASK_SLOW_MODELS.has(selectedModel) ? '（深度推理中，约需 15–30 秒…）' : '')));
+    task.loadingExtra=loadingExtra;
+    if (getAskHistoryKey(askContext)===requestHistoryKey) syncAskConversationView();
+    const formData = new FormData();
+    formData.append('question', requestSourceMode === 'case_database' ? buildCaseAiFocusedQuestion(question, requestContext) : question);
+    formData.append('model', selectedModel);
+    if (reasoningEffort) formData.append('reasoning_effort', reasoningEffort);
+    formData.append('source_mode', requestContext?.type === 'combined' ? 'combined' : requestSourceMode);
+    formData.append('memory_enabled', questionRecord.noMemory ? 'false' : 'true');
+    if (requestSourceMode === 'case_database' && Number(requestContext?.caseId) > 0) {
+      formData.append('focus_case_id', String(Number(requestContext.caseId)));
+    }
+    formData.append('history_key', requestHistoryKey);
+    formData.append('current_message_id', questionRecord.id);
+    if (requestSkillId && requestSourceMode !== 'case_database') formData.append('skill_id', requestSkillId);
+
+    let apiUrl = '/api/ask';
+
+    if (requestContext?.type === 'combined') {
+      // 组合问答：一次请求同时取证三个来源，回答内统一引用。
+      apiUrl = '/api/ask-combined';
+      formData.append('sources', requestKinds.join(','));
+      if (requestKinds.includes('web') && requestSearchProvider) formData.append('search_provider', requestSearchProvider);
+      if (requestContext.caseHub) formData.append('case_hub', 'true');
+      if (requestContext.caseHub && requestContext.mcpSources?.length) formData.append('case_mcp_sources', requestContext.mcpSources.join(','));
+      if (requestKinds.includes('knowledge')) {
+        formData.append('kb_scope', JSON.stringify(requestKbScope));
+      }
+      if (requestKinds.includes('fada') && Array.isArray(requestContext.fada?.ids)) {
+        formData.append('fada_ids', requestContext.fada.ids.join(',') || '__empty__');
+      }
+      if (requestKinds.includes('files')) {
+        const files = requestContext.files || {};
+        const isLocalUpload = files.type === 'local_attachments';
+        formData.append('files_kind', isLocalUpload ? 'local' : 'case');
+        if (isLocalUpload) {
+          formData.append('session_id', files.sessionId || '');
+          formData.append('file_ids', JSON.stringify((files.files || []).map(file => String(file.id))));
+        } else {
+          formData.append('focus_case_id', String(Number(files.caseId || 0)));
+          formData.append('paths', JSON.stringify(files.paths || []));
+        }
+        const cloudOcrStillAuthorized = Number(files.ocrConsentUntil || 0) > Date.now();
+        formData.append('allow_cloud_ocr', cloudOcrStillAuthorized ? 'true' : 'false');
+      }
+    } else if (requestContext?.type === 'fada') {
+      apiUrl = '/api/fada-ask';
+      // A sentinel preserves an explicitly empty selection on the legacy form API.
+      if (requestContext.ids !== null) formData.append('scope_ids', requestContext.ids?.join(',') || '__empty__');
+    } else if (requestSourceMode.startsWith('mcp:') || ['aluris_only', 'national_law_only', 'mcp_both', 'direct_ai', 'direct_ai_web', 'public_web_cases'].includes(requestSourceMode)) {
+      apiUrl = '/api/ask';
+    } else if (requestContext && requestContext.type === 'article') {
+      // 文章内问答模式
+      apiUrl = '/api/ask-article';
+      formData.append('article_id', requestContext.id);
+    } else if (requestContext && requestContext.type === 'tag') {
+      // 标签模式
+      apiUrl = '/api/ask-tag';
+      formData.append('tag', requestContext.tag);
+    } else if (requestContext && requestContext.type === 'category') {
+      // 二级目录模式
+      apiUrl = '/api/ask-category';
+      formData.append('category_id', requestContext.catId);
+    } else if (requestContext && requestContext.type === 'domain') {
+      // 专业领域模式
+      apiUrl = '/api/ask-domain';
+      formData.append('domain', requestContext.domain);
+    } else if (requestContext && requestContext.type === 'author') {
+      // 作者模式
+      apiUrl = '/api/ask-author';
+      formData.append('author', requestContext.author);
+    } else if (requestContext && requestContext.type === 'section') {
+      // 一级目录模式：走全库 /api/ask（范围太广，用全库接口）
+      apiUrl = '/api/ask';
+    } else if (requestContext && requestContext.type === 'results') {
+      // 当前检索结果模式：后端按文章 ID 白名单严格限制检索和引用范围
+      apiUrl = '/api/ask';
+      formData.append('article_ids', requestKbScope.ids.join(','));
+    } else if (requestContext && requestContext.type === 'case_files') {
+      apiUrl = `/api/case-manager/cases/${Number(requestContext.caseId || 0)}/local-files/ask`;
+      formData.append('paths', JSON.stringify(requestContext.paths || []));
+      formData.append('include_authoritative', requestContext.includeAuthoritative ? 'true' : 'false');
+      formData.append('include_public_web', requestContext.includePublicWeb ? 'true' : 'false');
+      const cloudOcrStillAuthorized = Number(requestContext.ocrConsentUntil || 0) > Date.now();
+      formData.append('allow_cloud_ocr', cloudOcrStillAuthorized ? 'true' : 'false');
+    } else if (requestContext && requestContext.type === 'local_attachments') {
+      apiUrl = '/api/ai-ask/local-files/ask';
+      formData.append('session_id', requestContext.sessionId || '');
+      formData.append('file_ids', JSON.stringify((requestContext.files || []).map(file => String(file.id))));
+    }
+    // 否则走全库 /api/ask
+
+    // 无论哪种范围模式都携带 request_id，以便“停止生成”时通知后端中断任务
+    formData.append('request_id', progressRequestId);
+    startAskProgressPolling(progressRequestId);
+
+    const streamed = apiUrl === '/api/ask' && requestSourceMode === 'direct_ai'
+      && typeof ReadableStream !== 'undefined' && typeof Response !== 'undefined' && 'body' in Response.prototype;
+    const responsePromise = fetch(streamed ? '/api/ask-stream' : apiUrl, {
+      method: 'POST',
+      body: formData,
+      signal: task.controller.signal,
+    });
+    task.dispatched=true;
+    if (sameDraft()) {
+      input.value = '';
+      autoResizeAskInput(input);
+      saveAskDraft(input);
+    }
+    const response = await responsePromise;
+
+    if (task.cancelled) return;
+    if (!streamed && getAskHistoryKey(askContext)===requestHistoryKey) removeAskLoading();
+
+    if (response.status === 499) {
+      await appendAskMessage('ai', '⏹ 任务已停止，未生成回答', null, requestContext, null, null, false, '', progressRequestId, {error:true}, requestHistoryKey);
+      const saved = askHistorySaveQueues.get(requestHistoryKey);
+      if (saved) await saved;
+      clearPendingAskTask(progressRequestId);
+      return;
+    }
+
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      const detail = errData.detail;
+      const errMsg = typeof detail === 'string' ? detail : Array.isArray(detail)
+        ? detail.map(item => item?.msg || '输入参数无效').join('；')
+        : detail?.code === 'OCR_CONSENT_REQUIRED' ? '所选文件需要先授权文字识别，请重新选择文件并确认。'
+        : `请求失败（${response.status}）`;
+      await appendAskMessage('ai', `⚠️ ${errMsg}`, null, requestContext, null, null, false, selectedModel, progressRequestId, {error:true}, requestHistoryKey);
+      const saved = askHistorySaveQueues.get(requestHistoryKey);
+      if (saved) await saved;
+      clearPendingAskTask(progressRequestId);
+      return;
+    }
+
+    const data = streamed ? await readAskStream(response, task) : await response.json();
+    if (streamed && getAskHistoryKey(askContext)===requestHistoryKey) removeAskLoading();
+    if (task.cancelled) return;
+    // 来源标签：文章模式 = 该文章，标签模式 = 检索到的文章列表，全库模式 = 相关文章
+    const sources = (data.sources && data.sources.length ? data.sources : null)
+      || (data.external_sources && data.external_sources.length ? data.external_sources : null)
+      || (data.article_title ? [{ id: data.article_id, title: data.article_title }] : []);
+    const citedSources = data.cited_sources || null;
+    const trace = Array.isArray(data.research_trace)
+      ? data.research_trace.map((step, index) => `（第 ${index + 1} 步）${step}`).join('\n') : '';
+    // 只保存后端返回的客观检索步骤；reasoning_content 属模型内部草稿，不能展示或导出。
+    const reasoning = trace || null;
+    const isReasoningModel = data.is_reasoning_model || false;
+    const warningText = Array.isArray(data.warnings) && data.warnings.length
+      ? `\n\n> 来源提示：${data.warnings.join('；')}` : '';
+    if (data.memory_saved?.length) showToast('已更新长期记忆，可在“长期记忆”面板查看', 'success');
+    await appendAskMessage('ai', data.answer + warningText, sources, requestContext, citedSources, reasoning, isReasoningModel, data.model_used || selectedModel, progressRequestId, data, requestHistoryKey);
+    const finalSave = askHistorySaveQueues.get(requestHistoryKey);
+    if (finalSave) await finalSave;
+    clearPendingAskTask(progressRequestId);
+    if (requestSourceMode.includes('yuandian') || selectedMcpLabels.length) {
+      refreshAskYuandianBalance(true);
+    }
+
+    // 如果后端触发了备用模型，提示用户
+    if (data.model_used && data.model_used !== selectedModel) {
+      const fallbackLabel = ASK_MODEL_LABELS[data.model_used] || data.model_used;
+      showToast(`⚡ 当前模型暂不可用，已自动切换为 ${fallbackLabel} 完成回答`, 'warning');
+    }
+
+  } catch (e) {
+    if (getAskHistoryKey(askContext)===requestHistoryKey) removeAskLoading();
+    // 用户点击“停止生成”会主动 abort 请求，不当作网络错误提示
+    if (e && e.name === 'AbortError') return;
+    if (!task.questionId) {
+      if (questionRecord) {
+        const remaining = (askHistoryCache.get(requestHistoryKey) || []).filter(item => item.id !== questionRecord.id);
+        askHistoryCache.set(requestHistoryKey, remaining);
+        if (getAskHistoryKey(askContext) === requestHistoryKey) {
+          document.querySelectorAll('#ask-chat-area [data-msg-id]').forEach(node => {
+            if (node.dataset.msgId === questionRecord.id) node.remove();
+          });
+          renderAskHistoryIndex(document.getElementById('ask-history-search-input')?.value || '');
+        }
+      }
+      const reason = e?.status === 409 ? '对话已在其他窗口更新，请先复制草稿，再重新打开对话。'
+        : e?.status === 401 || e?.status === 403 ? '登录状态已失效，请先复制草稿，再重新登录。'
+        : e?.status ? `保存失败（${e.status}），请稍后重试。` : '连接暂不可用，请稍后重试。';
+      showToast(`问题尚未发送，输入已保留。${reason}`, 'error'); return;
+    }
+    if (e?.askTerminal) {
+      await appendAskMessage('ai', `⚠️ ${e.message}`, null, requestContext, null, null, false, selectedModel, progressRequestId, {error:true}, requestHistoryKey);
+      const saved=askHistorySaveQueues.get(requestHistoryKey);
+      try { if(saved) await saved; } catch (_) {
+        task.recovered=true;startAskProgressPolling(task.requestId);
+      }
+      return;
+    }
+    task.recovered=true;
+    task.loadingExtra='（连接已中断，正在确认原任务状态；可以切换其他对话）';
+    if (getAskHistoryKey(askContext)===requestHistoryKey) syncAskConversationView();
+    startAskProgressPolling(task.requestId);
+  } finally {
+    if (!task.stopping && !task.recovered) finishAskConversationTask(task);
+    syncAskAccountBalance(true);
+    if (getAskHistoryKey(askContext)===requestHistoryKey) input.focus();
+  }
+}

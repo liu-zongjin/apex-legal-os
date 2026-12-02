@@ -1,0 +1,724 @@
+
+// ── 渲染历史记录到聊天区 ───────────────────────
+
+function currentAskWelcomeText() {
+  // 根据上下文生成不同的欢迎语（称呼与首页侧边栏顶部一致）
+  let userName = '新用户';
+  try { userName = localStorage.getItem('greeting_username') || '新用户'; } catch (e) {}
+  userName = escapeHtml(userName);
+  let welcomeText = `${_getTimeGreeting()}${userName}，我可以为你做什么？`;
+  if (askContext?.caseHub) {
+    welcomeText = '可以直接围绕本案提问，也可以从预置问题开始。回答会标注来源，方便回到原文核对。';
+  } else if (askContext?.type === 'combined') {
+    welcomeText = `${userName}，当前同时基于 ${escapeHtml(askCombinedSummary(askContext))} 回答。同一争点上不同来源的说法会并列标注并注明出处，点击回答依据可回到原文。`;
+  } else if (askContext?.type === 'fada') {
+    welcomeText = `${userName}，当前仅基于法答网「${escapeHtml(askContext.title || '全部答问')}」回答，可点击回答依据返回原文。`;
+  } else if (askContext?.type === 'case_database') {
+    welcomeText = askContext.caseId ? `${userName}，当前围绕“${escapeHtml(askContext.caseTitle || '所选案件')}”查询。可以了解进展、核对一张网资料，并从回答整理待办。` : `${userName}，可以查询全部案件及一张网已同步资料，包括案件细节、跨案件统计、开庭、待办、费用和送达消息。`;
+  } else if (askContext && askContext.type === 'article') {
+    welcomeText = `${userName}，当前仅针对文章《${escapeHtml(askContext.title)}》回答，请提问。`;
+  } else if (askContext && askContext.type === 'tag') {
+    welcomeText = `${userName}，当前仅针对标签「${escapeHtml(askContext.tag)}」下的文章回答，请提问。`;
+  } else if (askContext && askContext.type === 'category') {
+    welcomeText = `${userName}，当前仅针对「${escapeHtml(askContext.catName)}」目录下的文章回答，请提问。`;
+  } else if (askContext && askContext.type === 'domain') {
+    welcomeText = `${userName}，当前仅针对领域「${escapeHtml(askContext.domain)}」下的文章回答，请提问。`;
+  } else if (askContext && askContext.type === 'author') {
+    welcomeText = `${userName}，当前仅针对作者「${escapeHtml(askContext.author)}」的文章回答，请提问。`;
+  } else if (askContext && askContext.type === 'section') {
+    const sectionLabels = { allDomain: '全部专业领域', allAuthor: '全部作者', allCustomLib: '自定义库' };
+    welcomeText = `${userName}，当前基于「${escapeHtml(sectionLabels[askContext.section] || askContext.section)}」下的所有文章回答，请提问。`;
+  } else if (askContext && askContext.type === 'case_files') {
+    welcomeText = `${userName}，当前基于“${escapeHtml(askContext.caseTitle || '当前案件')}”选中的 ${Number(askContext.files?.length || 0)} 个本地文件回答。${askContext.includeAuthoritative ? ' 已启用权威法律来源。' : ''}${askContext.includePublicWeb ? ' 已启用一般互联网。' : ''}`;
+  } else if (askContext && askContext.type === 'local_attachments') {
+    welcomeText = `${userName}，当前基于选中的 ${Number(askContext.files?.length || 0)} 个本地文件回答；需要外部检索时请在问题中说明。`;
+  }
+
+  return welcomeText;
+}
+
+window.addEventListener('apex:appearance-changed',()=>{
+  const welcome=document.querySelector('#ask-chat-area .ask-welcome p');
+  if(welcome)welcome.innerHTML=currentAskWelcomeText();
+});
+
+function renderAskHistory() {
+  const chatArea = document.getElementById('ask-chat-area');
+  if (!chatArea) return;
+  closeCaseHubPresetPicker();
+  chatArea.innerHTML = '';
+  syncAskConversationView(false);
+  renderCaseHubQuestions();
+
+  const history = loadAskHistory();
+
+  const welcomeText = currentAskWelcomeText();
+
+  if (history.length === 0) {
+    chatArea.innerHTML = `
+      <div class="ask-welcome">
+        <div class="ask-welcome-badge">
+          <img class="ask-welcome-logo" id="ask-welcome-brand-logo" alt="" aria-hidden="true" />
+        </div>
+        <p>${welcomeText}</p>
+        ${askContext?.type === 'case_database' ? renderCaseAiShortcuts() : askContext?.caseHub ? '' : `
+        <div class="ask-suggestion-grid">
+          <button type="button" onclick="useAskSuggestion('请总结当前知识范围内的核心法律规则，并列出主要依据。')">总结核心规则</button>
+          <button type="button" onclick="useAskSuggestion('请梳理当前问题可能涉及的法律依据、司法解释和裁判要点。')">梳理法律依据</button>
+          <button type="button" onclick="useAskSuggestion('请列出当前知识范围内可能存在的争议观点与实务风险。')">分析争议与风险</button>
+        </div>`}
+      </div>`;
+    updateCaseAiShortcutToolbar();
+    renderBrandLogo();
+    return;
+  }
+
+  // 渲染所有历史消息
+  history.forEach(record => {
+    _renderOneMessage(chatArea, record);
+  });
+  updateCaseAiShortcutToolbar();
+  syncAskConversationView();
+  chatArea.scrollTop = chatArea.scrollHeight;
+}
+
+
+/** Only hide a source block when its downloadable artifact can actually render. */
+function getAskArtifactPresentation(content, artifacts) {
+  const validFormats = new Set(['html', 'svg', 'md', 'txt', 'csv', 'json']);
+  const valid = Array.isArray(artifacts) ? artifacts.filter(item =>
+    item && validFormats.has(item.format) && typeof item.filename === 'string' &&
+    typeof item.content === 'string' && item.content.trim()) : [];
+  let display = String(content || '');
+  for (const item of valid) if (typeof item.source === 'string' && item.source) display = display.replace(item.source, '');
+  return {artifacts: valid, display: display.trim() || (valid.length ? '已生成可下载文件。' : '未收到有效回答或可下载文件，请重新生成。')};
+}
+
+/** 渲染单条消息（含删除按钮） */
+function _renderOneMessage(chatArea, record) {
+  const { id, role, content, sources, citedSources, askContext: ctx, reasoning, isReasoningModel } = record;
+  const msgEl = document.createElement('div');
+  msgEl.className = `ask-msg ask-msg-${role}`;
+  msgEl.dataset.msgId = id;
+
+  // 上下文标签（AI 消息才显示）
+  if (role === 'ai' && ctx) {
+    const ctxTag = document.createElement('div');
+    ctxTag.className = 'ask-msg-article-tag';
+    if (ctx.type === 'article') {
+      ctxTag.innerHTML = `针对《${escapeHtml(ctx.title)}》`;
+    } else if (ctx.type === 'tag') {
+      ctxTag.innerHTML = `标签「${escapeHtml(ctx.tag)}」`;
+    } else if (ctx.type === 'category') {
+      ctxTag.innerHTML = `目录「${escapeHtml(ctx.catName)}」`;
+    }
+    msgEl.appendChild(ctxTag);
+  }
+
+  // 创建内容容器，包含气泡和引用来源
+  const contentContainer = document.createElement('div');
+  contentContainer.className = 'ask-msg-content';
+
+  if (role === 'ai' && record.contextUsage) {
+    const contextButton = document.createElement('button');
+    contextButton.className = 'ask-capability-map-btn ai-context-usage';
+    contextButton.type = 'button';
+    const used = record.contextUsage.items || [];
+    contextButton.textContent = `上下文：${used.filter(i => i.type === 'memory').length} 条记忆 · ${used.filter(i => i.type === 'summary').length} 份摘要 · ${used.filter(i => i.type === 'recall').length} 条历史`;
+    contextButton.onclick = () => window.openAiContext(record.contextUsage);
+    contentContainer.appendChild(contextButton);
+  }
+  const bubble = document.createElement('div');
+  bubble.className = `ask-msg-bubble${role === 'ai' ? ' ask-markdown' : ''}`;
+  const presentation = role === 'ai' ? getAskArtifactPresentation(content, record.artifacts) : null;
+  bubble.innerHTML = role === 'ai'
+    ? renderAskMarkdown(ctx?.type === 'case_database' ? cleanCaseAiContent(presentation.display) : presentation.display)
+    : escapeHtml(content || '').replace(/\r?\n/g, '<br>');
+  contentContainer.appendChild(bubble);
+  if (role === 'ai') renderAskArtifacts(contentContainer, {...record, artifacts: presentation.artifacts});
+
+  if (role === 'ai') {
+    const actions = document.createElement('div');
+    actions.className = 'ask-msg-actions';
+    const linked = record.caseLink?.caseId;
+    const caseAction = linked
+      ? `<button type="button" class="ask-case-linked" onclick="openCaseResearchForCase(${Number(record.caseLink.caseId)}, 'qa')">已关联 · ${escapeHtml(record.caseLink.caseTitle || '案件')}</button>`
+      : `<button type="button" onclick="openAskCaseLinkModal('${id}')">关联案件</button>`;
+    actions.innerHTML = `<button type="button" onclick="copyAskAnswer('${id}', this)">复制回答</button><button type="button" onclick="exportAskAnswer('${id}', 'md', this)">导出 MD</button><button type="button" onclick="openAskWordExportModal('${id}', this)">导出 Word</button><button type="button" onclick="regenerateAskAnswer('${id}')">重新生成</button>${caseAction}${ctx?.type === 'case_database' ? `<button type="button" onclick="openCaseAiWorkModal('todo', '${id}')">整理为待办</button>` : ''}`;
+    contentContainer.appendChild(actions);
+  }
+
+  // ── 可审计的检索与核验记录（不展示模型内部思维链）─────────
+  if (role === 'ai' && reasoning) {
+    const reasoningEl = document.createElement('div');
+    reasoningEl.className = 'ask-reasoning';
+    reasoningEl.innerHTML = `
+      <div class="ask-reasoning-toggle" onclick="toggleReasoning(this)">
+        <svg width="12" height="12" viewBox="0 0 12 12"><path d="M4 2l4 4-4 4" stroke="currentColor" stroke-width="1.5" fill="none"/></svg>
+        检索与核验记录
+      </div>
+      <div class="ask-reasoning-content">${escapeHtml(reasoning)}</div>`;
+    contentContainer.appendChild(reasoningEl);
+  }
+
+  // ── 引用来源卡片（AI 消息，有 cited_sources 时显示）─────────
+  const cited = citedSources || [];
+  if (role === 'ai' && cited.length > 0) {
+    const citedEl = document.createElement('div');
+    citedEl.className = 'ask-cited-sources';
+    const label = document.createElement('div');
+    label.className = 'ask-cited-label';
+    const verifiedCount = cited.filter(item => item.verified).length;
+    label.innerHTML = `回答依据（${cited.length} 条${verifiedCount ? '已核验原文' : '来源'}）<span>收起</span>`;
+    label.onclick = () => {
+      citedEl.classList.toggle('collapsed');
+      const state = citedEl.classList.contains('collapsed') ? '展开' : '收起';
+      const stateEl = label.querySelector('span');
+      if (stateEl) stateEl.textContent = state;
+    };
+    citedEl.appendChild(label);
+    cited.forEach((source, citedIdx) => {
+      const cs = normaliseCaseDatabaseCitation(source);
+      const card = document.createElement('div');
+      card.className = 'ask-cited-card';
+      card.dataset.citeIndex = String(citedIdx);
+      if (cs.id) card.dataset.citeId = cs.id;
+      if (cs.verified) card.classList.add('verified');
+      const titleLine = document.createElement('div');
+      titleLine.className = 'ask-cited-card-title';
+      const location = cs.heading
+        ? ` · ${cs.heading}`
+        : (cs.paragraph_index ? ` · 第 ${cs.paragraph_index} 段` : '');
+      titleLine.textContent = `${cs.title || '知识库文章'}${location}`;
+      card.appendChild(titleLine);
+      if (cs.search_provider) {
+        const providerLine = document.createElement('div');
+        providerLine.className = 'ask-cited-card-excerpt';
+        providerLine.textContent = `搜索来源：${cs.search_provider}`;
+        card.appendChild(providerLine);
+      }
+      if (cs.verified) {
+        const verifiedLine = document.createElement('div');
+        verifiedLine.className = 'ask-cited-card-verified';
+        verifiedLine.innerHTML = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg> 已与知识库原文核验';
+        card.appendChild(verifiedLine);
+      }
+      if (ctx?.type === 'case_database' && Number(ctx.caseId) > 0 && !cs.scope_case_ids
+          && cs.case_links?.some(link => Number(link.case_id) !== Number(ctx.caseId))) {
+        const warning = document.createElement('div');
+        warning.className = 'ask-cited-card-excerpt';
+        warning.textContent = '旧回答的此来源涉及多个案件，请重新生成后核对聚焦范围。';
+        card.appendChild(warning);
+      }
+      const citeText = cs.quote || cs.excerpt || '';
+      if (citeText) {
+        const excerptLine = document.createElement('div');
+        excerptLine.className = 'ask-cited-card-excerpt';
+        excerptLine.textContent = citeText;
+        card.appendChild(excerptLine);
+      }
+      if (cs.source_type === 'case_database' && cs.case_links?.length) {
+        const links = document.createElement('div');
+        links.className = 'ask-case-citation-links';
+        cs.case_links.forEach((link, linkIndex) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.hidden = linkIndex >= 8;
+          button.className = 'ask-source-tag';
+          button.textContent = link.case_title || `案件 ${link.case_id}`;
+          button.title = '打开此案件详情';
+          button.onclick = event => { event.stopPropagation(); openCaseDatabaseCitationCase(link.case_id); };
+          links.appendChild(button);
+        });
+        if (cs.case_links.length > 8) {
+          const more = document.createElement('button');
+          more.type = 'button'; more.className = 'ask-source-tag';
+          more.textContent = `展开其余 ${cs.case_links.length - 8} 个案件`;
+          more.onclick = event => { event.stopPropagation(); [...links.children].forEach(button => { button.hidden = false; }); more.remove(); };
+          links.appendChild(more);
+        }
+        card.appendChild(links);
+      }
+      card.onclick = () => {
+        if (cs.source_type === 'case_database' && cs.case_links?.length > 1) { card.querySelector('.ask-case-citation-links button')?.focus(); return; }
+        openAskCitationSource(cs);
+      };
+      card.title = cs.url ? '点击打开原网页' : cs.source_type === 'case_database' ? '查看案件或一张网资料' : cs.char_start !== null && cs.char_start !== undefined
+        ? '点击精确跳转到文章对应段落'
+        : '点击打开文章并定位原文';
+      citedEl.appendChild(card);
+    });
+    contentContainer.appendChild(citedEl);
+  }
+  const additionalSources = cited.length ? (sources || []).filter(source => source.url && !cited.some(item => item.url === source.url)) : (sources || []);
+  if (role === 'ai' && additionalSources.length > 0) {
+    // 网络结果保留未被模型引用的来源，避免把检索结果误当成模型引用。
+    const sourcesEl = document.createElement('div');
+    sourcesEl.className = 'ask-sources';
+    additionalSources.forEach(s => {
+      const tag = document.createElement('span');
+      tag.className = 'ask-source-tag';
+      tag.title = s.search_provider ? `${s.title} · ${s.search_provider}` : s.title;
+      tag.innerHTML = (s.url
+        ? '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6.5 9.5 9.5 6.5M5.2 8.2 3.9 9.5a2.3 2.3 0 0 0 3.2 3.2l1.3-1.3M10.8 7.8l1.3-1.3a2.3 2.3 0 0 0-3.2-3.2L7.6 4.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        : '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.7V5.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.8v4h4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>') + ' ' + escapeHtml(s.title) + (s.search_provider ? ' · ' + escapeHtml(s.search_provider) : '');
+      tag.onclick = () => {
+        if (s.url) {
+          window.open(s.url, '_blank', 'noopener,noreferrer');
+          return;
+        }
+        if (s.source_type === 'case_database') { openAskCitationSource(s); return; }
+        closeAskPanel();
+        openDetailWithHighlight(s.id, s.excerpt || '');
+      };
+      sourcesEl.appendChild(tag);
+    });
+    contentContainer.appendChild(sourcesEl);
+  }
+
+  // 将内容容器添加到消息元素
+  msgEl.appendChild(contentContainer);
+
+  // 引用标记 [文件 n] / [网页 n]：点击定位到对应的引用来源卡片
+  bubble.addEventListener('click', event => {
+    const ref = event.target.closest('.ask-file-ref');
+    if (!ref) return;
+    const kind = ref.dataset.fileKind;
+    const n = Number(ref.dataset.fileN);
+    let target = null;
+    if (kind === 'FILE' && Number.isFinite(n)) {
+      target = contentContainer.querySelector(`.ask-cited-card[data-cite-id="file-${n}"]`)
+        || contentContainer.querySelector(`.ask-cited-card[data-cite-index="${n - 1}"]`);
+    } else if (Number.isFinite(n)) {
+      target = contentContainer.querySelector(`.ask-cited-card[data-cite-index="${n - 1}"]`);
+    }
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.classList.add('ask-cited-flash');
+      setTimeout(() => target.classList.remove('ask-cited-flash'), 1800);
+    }
+  });
+
+  // 删除按钮（hover 消息时显示）
+  const delBtn = document.createElement('button');
+  delBtn.className = 'ask-msg-del-btn';
+  delBtn.title = '删除';
+  delBtn.innerHTML = `<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`;
+  delBtn.onclick = async (e) => {
+    e.stopPropagation();
+    if (await deleteAskRecord(id) === false) return;
+    msgEl.remove();
+    // 如果聊天区没有消息了，显示欢迎语
+    const remaining = chatArea.querySelectorAll('.ask-msg');
+    if (remaining.length === 0) renderAskHistory();
+  };
+  msgEl.appendChild(delBtn);
+
+  chatArea.appendChild(msgEl);
+}
+
+function openCaseDatabaseCitationCase(value) {
+  const caseId = Number(value);
+  if (!Number.isInteger(caseId) || caseId <= 0) return;
+  const existing = tabState.tabs.find(tab => tab.type === TAB_TYPES.CASE_MANAGER && Number(tab.data?.viewState?.caseId) === caseId);
+  if (existing) switchTab(existing.id); else openCaseManagerTab({caseId});
+}
+
+function normaliseCaseDatabaseCitation(source) {
+  if (source?.source_type !== 'case_database') return source;
+  const result = {...source};
+  const raw = String(source.excerpt || '');
+  if (!raw.trim().startsWith('[')) return result;
+  // Older saved answers contain clipped JSON. Recover only explicit case IDs,
+  // never IDs belonging to hearings or other records.
+  const links = new Map((source.case_links || []).map(link => [Number(link.case_id), link]));
+  const matcher = /"(?:case_id|linked_case_id|matched_case_id)"\s*:\s*(\d+)([\s\S]*?)(?="(?:case_id|linked_case_id|matched_case_id)"\s*:|$)/g;
+  for (const match of raw.matchAll(matcher)) {
+    const caseId = Number(match[1]);
+    const title = match[2].match(/"case_title"\s*:\s*("(?:[^"\\]|\\.)*")/);
+    if (caseId > 0 && !links.has(caseId)) {
+      let name = `案件 ${caseId}`;
+      if (title) { try { name = JSON.parse(title[1]); } catch (_) {} }
+      links.set(caseId, {case_id:caseId, case_title:name});
+    }
+  }
+  result.case_links = [...links.values()];
+  result.excerpt = `${source.snapshot_at ? '查询时间：' + source.snapshot_at + '；' : ''}本次返回 ${Number(source.record_count || 0)} 条记录。${links.size ? '下方可打开对应案件详情。' : '此依据为汇总查询。'}`;
+  return result;
+}
+
+function cleanCaseAiContent(value) {
+  const labels = {court_contact:'案件联系人', current_stage:'当前阶段', hearing_at:'开庭时间', hearingat:'开庭时间',
+    remind_at:'提醒时间', remindat:'提醒时间', case_kind:'案件类别', case_id:'案件编号', pending:'未完成',
+    hearings:'开庭记录', source_status:'案件状态', updated_at:'更新时间', status:'状态'};
+  let text = String(value || '');
+  // Restore old saved JSON envelopes as well as newly returned Markdown.
+  for (let depth = 0; depth < 3; depth++) {
+    const candidate = text.trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
+    try {
+      const parsed = JSON.parse(candidate);
+      if (typeof parsed?.answer === 'string') text = parsed.answer;
+      else if (typeof parsed === 'string') text = parsed;
+      else break;
+    } catch (_) { break; }
+  }
+  text = text.replace(/\[citation:(\d+)\]/gi, '【依据$1】')
+    .replace(/has_?more\s*=\s*false/gi, '结果已完整返回').replace(/has_?more\s*=\s*true/gi, '结果为部分记录');
+  Object.entries(labels).forEach(([key,label]) => { text = text.replace(new RegExp('\\b'+key+'\\b','g'),label); });
+  return text;
+}
+
+function openAskCitationSource(citation) {
+  if (citation?.source_type === 'fada' || /^fada-[a-f0-9]{8}$/.test(String(citation?.id || ''))) {
+    if (/^fada-[a-f0-9]{8}$/.test(String(citation.id || ''))) openFadaNoteInTab(citation.id);
+    return;
+  }
+  if (citation?.source_type === 'case_database') {
+    citation = normaliseCaseDatabaseCitation(citation);
+    if (citation.case_links?.length === 1) { openCaseDatabaseCitationCase(citation.case_links[0].case_id); return; }
+    if (citation.target === 'court_online') openCourtOnlineService(); else openCaseManagerTab();
+    return;
+  }
+  if (citation?.url || (citation?.source_type === 'public_web' && citation?.source)) {
+    window.open(citation.url || citation.source, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  if (citation?.source_type === 'local_file') {
+    const contextCaseId = Number(citation.case_id || askContext?.caseId || 0);
+    if (!contextCaseId || !citation.source) return;
+    openAskCaseCitationPreview(contextCaseId, citation);
+    return;
+  }
+  if (citation?.source_type === 'local_attachment') {
+    fetch('/api/ai-ask/local-files/open', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({session_id: citation.session_id || askContext?.sessionId, file_id: citation.source})
+    }).then(async response => {
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.detail || '无法打开本地文件');
+      }
+    }).catch(error => showToast(error.message || '无法打开本地文件', 'error'));
+    return;
+  }
+  const articleId = Number(citation?.article_id || citation?.id || 0);
+  if (!articleId) return;
+  const quote = citation?.quote || citation?.excerpt || '';
+  const charStart = Number(citation?.char_start);
+  if (askContext?.type === 'combined' && !citation?.citation_span_version && quote.trim()) {
+    showToast('旧回答保存的是来源片段开头，未必对应当前观点；请核对全文或重新生成。', 'warning');
+  }
+
+  // AI 回答依据属于主工作区导航：始终复用文章标签页，避免落入无导航栏的旧版详情页。
+  state.pendingScrollOffset = null;
+  state.pendingCitationQuote = null;
+  state.pendingHighlight = null;
+  if (citation?.char_start !== null && citation?.char_start !== undefined && Number.isFinite(charStart)) {
+    state.pendingScrollOffset = charStart;
+    state.pendingCitationQuote = quote || null;
+  } else if (quote.trim()) {
+    state.pendingScrollOffset = -1;
+    state.pendingCitationQuote = quote.trim();
+  }
+
+  const askPanel = document.getElementById('ask-panel');
+  const returnState = {
+    context: askContext ? JSON.parse(JSON.stringify(askContext)) : null,
+    historyOpen: !!askPanel?.classList.contains('history-open'),
+    fullscreen: !!askPanel?.classList.contains('fullscreen'),
+    tabbed: !!askPanel?.classList.contains('ask-tabbed'),
+    chatScrollTop: document.getElementById('ask-chat-area')?.scrollTop || 0,
+    historyScrollTop: document.getElementById('ask-history-list')?.scrollTop || 0,
+  };
+
+  closeAskPanel();
+  openArticleInTab(articleId, citation?.title || '文章详情');
+  const articleTab = tabState.tabs.find(tab =>
+    tab.type === TAB_TYPES.ARTICLE && Number(tab.data?.articleId) === articleId
+  );
+  if (articleTab) askCitationReturnByTabId.set(articleTab.id, returnState);
+}
+
+async function openAskCaseCitationPreview(caseId, citation) {
+  const previousFocus = document.activeElement;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'ask-case-source-preview';
+  dialog.innerHTML = '<header><h2></h2><button type="button" data-close>关闭</button></header><p data-quote></p><p data-note role="status">正在读取原文…</p><div data-body></div><button type="button" data-open>用默认应用打开原件</button>';
+  dialog.querySelector('h2').textContent = `${citation.source} · ${citation.locator || citation.heading || '位置待核对'}`;
+  dialog.querySelector('[data-quote]').textContent = citation.quote || citation.excerpt || '此依据没有保存原文片段。';
+  document.body.appendChild(dialog);
+  dialog.addEventListener('close', () => { dialog.remove(); previousFocus?.focus(); });
+  dialog.querySelector('[data-close]').onclick = () => dialog.close();
+  dialog.querySelector('[data-open]').onclick = async () => {
+    try {
+      const response = await fetch(`/api/case-manager/cases/${caseId}/local-files/open`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:citation.source})});
+      if (!response.ok) throw Error((await response.json()).detail || '无法打开原件');
+    } catch (error) { showToast(error.message || '无法打开原件', 'error'); }
+  };
+  dialog.showModal();
+  try {
+    const response = await fetch(`/api/case-manager/cases/${caseId}/local-files/citation-preview`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:citation.source})});
+    const data = await response.json();
+    if (!response.ok) throw Error(data.detail || '无法读取原文');
+    if (!dialog.isConnected) return;
+    const body = dialog.querySelector('[data-body]'), note = dialog.querySelector('[data-note]');
+    if (data.kind === 'docx') {
+      const compact = value => String(value || '').replace(/\s+/g, '');
+      const needle = compact(citation.quote || citation.excerpt).slice(0, 40);
+      let first = null;
+      for (const paragraph of data.paragraphs) {
+        const p = document.createElement('p'), label = document.createElement('small');
+        label.textContent = `第${paragraph.number}段`; p.append(label, document.createElement('br'), document.createTextNode(paragraph.text));
+        if (!first && needle.length >= 12 && compact(paragraph.text).includes(needle)) { p.className = 'match'; first = p; }
+        body.appendChild(p);
+      }
+      note.textContent = first ? (citation.citation_span_version ? '已在提取的 Word 段落中匹配到依据片段，请核对上下文。' : '已匹配旧回答保存的来源片段开头，但该位置未必对应当前观点，请核对上下文或重新生成。') : '未能精确匹配依据片段，请在原文中查找并核对；旧回答可能只保存了较长片段的开头。';
+      first?.scrollIntoView({block:'center'});
+    } else if (/\.(pdf|png|jpe?g)$/i.test(citation.source)) {
+      const page = String(citation.locator || citation.heading || '').match(/第\s*(\d+)\s*页/);
+      const frame = document.createElement('iframe'); frame.title = '案件材料原文';
+      frame.src = `/api/case-manager/cases/${caseId}/local-files/preview-content?path=${encodeURIComponent(citation.source)}` + (page ? `#page=${page[1]}` : '');
+      body.appendChild(frame);
+      note.textContent = page ? `已打开第 ${page[1]} 页，请在原页核对依据片段。` : '未取得原件页码，请在原件中核对依据片段。';
+    } else note.textContent = '此格式暂不支持段落预览，请使用默认应用打开原件核对。';
+  } catch (error) { if (dialog.isConnected) dialog.querySelector('[data-note]').textContent = error.message || '无法读取原文'; }
+}
+
+function restoreAskCitationReturn(returnState) {
+  askContext = returnState?.context || null;
+  const panel = document.getElementById('ask-panel');
+  const wasTabbed = !!returnState?.tabbed;
+
+  if (wasTabbed) {
+    // 恢复为全屏（标签页）模式
+    openAskPanel({ noFresh: true });
+  } else {
+    // 恢复到浮动面板（非标签页）状态
+    const existingAskTab = tabState.tabs.find(tab => tab.type === TAB_TYPES.AI_ASK);
+    if (existingAskTab) closeTab(existingAskTab.id);
+    panel?.classList.add('open');
+    panel?.classList.remove('fullscreen', 'ask-tabbed', 'history-open');
+    document.getElementById('ask-panel-overlay')?.classList.add('open');
+  }
+
+  if (wasTabbed) {
+    panel?.classList.toggle('history-open', !!returnState?.historyOpen);
+    const historyButton = document.getElementById('ask-history-btn');
+    historyButton?.classList.toggle('active', !!returnState?.historyOpen);
+    historyButton?.setAttribute('aria-expanded', returnState?.historyOpen ? 'true' : 'false');
+    historyButton?.setAttribute('aria-label', returnState?.historyOpen ? '折叠历史问答' : '展开历史问答');
+    historyButton?.setAttribute('title', returnState?.historyOpen ? '折叠历史问答' : '展开历史问答');
+  }
+  const fsBtn = document.getElementById('askFsBtn');
+  if (fsBtn) {
+    fsBtn.classList.toggle('active', wasTabbed);
+    fsBtn.title = wasTabbed ? '退出标签页全屏' : '全屏显示';
+  }
+
+  setTimeout(() => {
+    const chatArea = document.getElementById('ask-chat-area');
+    const historyList = document.getElementById('ask-history-list');
+    if (chatArea) chatArea.scrollTop = Number(returnState?.chatScrollTop || 0);
+    if (historyList) historyList.scrollTop = Number(returnState?.historyScrollTop || 0);
+  }, 80);
+}
+
+/**
+ * 安全渲染 AI 回答中的常用 Markdown。
+ * 原始 HTML 一律转义，仅生成这里明确允许的结构，适合原生壳离线使用。
+ */
+async function openWikiCasePreview(button) {
+  const previousFocus = document.activeElement;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay open';
+  overlay.style.zIndex = '10050';
+  const panel = document.createElement('div');
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-modal', 'true');
+  panel.setAttribute('aria-label', '案例来源文本');
+  panel.style.cssText = 'background:var(--bg-card);color:var(--text);border-radius:12px;width:min(880px,94vw);max-height:88vh;display:flex;flex-direction:column;padding:20px;box-shadow:0 16px 50px #0003';
+  const header = document.createElement('div');
+  header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px';
+  const heading = document.createElement('strong');
+  heading.textContent = '案例来源文本';
+  const close = document.createElement('button');
+  close.className = 'btn-secondary';
+  close.type = 'button';
+  close.textContent = '关闭';
+  const body = document.createElement('div');
+  body.style.cssText = 'overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;margin-top:14px';
+  body.textContent = '正在读取本机缓存…';
+  const note = document.createElement('p');
+  note.textContent = '这是检索时保存的来源文本，可能包含维基标记或网页提取文本；请以原站为准。';
+  const link = document.createElement('a');
+  link.href = button.dataset.wikiUrl;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.textContent = '打开维基文库原站';
+  const dismiss = () => { document.removeEventListener('keydown', onKey); overlay.remove(); previousFocus?.focus(); };
+  const onKey = event => { if (event.key === 'Escape') dismiss(); };
+  close.addEventListener('click', dismiss);
+  overlay.addEventListener('click', event => { if (event.target === overlay) dismiss(); });
+  document.addEventListener('keydown', onKey);
+  header.append(heading, close); panel.append(header, note, link, body); overlay.append(panel); document.body.append(overlay); close.focus();
+  try {
+    const response = await fetch('/api/public-case/cached-source?title=' + encodeURIComponent(button.dataset.wikiTitle), {credentials:'same-origin'});
+    if (!response.ok) throw new Error(response.status === 404 ? '本机没有保存这篇文书的来源文本，请尝试打开原站。' : '来源文本读取失败，请稍后重试。');
+    const data = await response.json();
+    note.textContent += ' 缓存时间：' + (data.cached_at || '未知') + '。';
+    body.textContent = data.source_text;
+  } catch (error) { body.textContent = error.message || '来源文本读取失败，请稍后重试。'; }
+}
+
+function renderAskMarkdown(text) {
+  const source = String(text || '').replace(/\r\n?/g, '\n').trim();
+  if (!source) return '';
+
+  const renderInline = rawValue => {
+    let value = String(rawValue || '');
+    const protectedParts = [];
+    const protect = html => {
+      const token = `\u0000ASKMD${protectedParts.length}\u0000`;
+      protectedParts.push(html);
+      return token;
+    };
+
+    value = value.replace(/`([^`\n]+)`/g, (_, code) => protect(`<code>${escapeHtml(code)}</code>`));
+    value = value.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/gi, (_, label, url) => {
+      const safeUrl = escapeHtml(url);
+      const wiki = label === '查看原文' && url.match(/^https:\/\/zh\.wikisource\.org\/wiki\/([^?#]+)$/i);
+      if (wiki) {
+        try {
+          const title = decodeURIComponent(wiki[1]).replace(/_/g, ' ');
+          return protect(`<button type="button" class="btn-secondary" data-wiki-title="${escapeHtml(title)}" data-wiki-url="${safeUrl}" onclick="openWikiCasePreview(this)">查看原文</button> <a href="${safeUrl}" target="_blank" rel="noopener noreferrer">维基文库原站</a>`);
+        } catch (_) { /* Keep the original link when the URL is malformed. */ }
+      }
+      return protect(`<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`);
+    });
+    value = escapeHtml(value)
+      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/__([^_\n]+)__/g, '<strong>$1</strong>')
+      .replace(/~~([^~\n]+)~~/g, '<del>$1</del>')
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+      .replace(/(^|[^_])_([^_\n]+)_/g, '$1<em>$2</em>')
+      .replace(/\[FILE:(\d+)\]/gi, '<span class="ask-file-ref" role="button" tabindex="0" data-file-kind="FILE" data-file-n="$1" title="点击定位到对应引用来源">[文件 $1]</span>')
+      .replace(/【依据(\d+)】/g, '<span class="ask-file-ref" role="button" tabindex="0" data-file-kind="DB" data-file-n="$1" title="查看回答依据">依据 $1</span>')
+      .replace(/\[WEB:(\d+)\]/gi, '<span class="ask-file-ref" role="button" tabindex="0" data-file-kind="WEB" data-file-n="$1" title="点击定位到对应网页来源">[网页 $1]</span>');
+    protectedParts.forEach((html, index) => {
+      value = value.replace(`\u0000ASKMD${index}\u0000`, html);
+    });
+    return value;
+  };
+
+  const splitTableRow = line => {
+    let value = line.trim();
+    if (value.startsWith('|')) value = value.slice(1);
+    if (value.endsWith('|')) value = value.slice(0, -1);
+    return value.split('|').map(cell => cell.trim());
+  };
+  const isTableDivider = line => {
+    const cells = splitTableRow(line);
+    return cells.length > 0 && cells.every(cell => /^:?-{3,}:?$/.test(cell));
+  };
+  const isBlockStart = (lines, index) => {
+    const line = lines[index] || '';
+    if (!line.trim()) return true;
+    if (/^\s*```/.test(line) || /^\s{0,3}#{1,6}\s+/.test(line) || /^\s{0,3}>/.test(line)) return true;
+    if (/^\s{0,3}([-+*•])\s+/.test(line) || /^\s{0,3}\d+[.)、]\s+/.test(line)) return true;
+    if (/^\s{0,3}((\*\s*){3,}|(-\s*){3,}|(_\s*){3,})$/.test(line)) return true;
+    return line.includes('|') && index + 1 < lines.length && isTableDivider(lines[index + 1]);
+  };
+
+  const lines = source.split('\n');
+  const output = [];
+  let index = 0;
+  while (index < lines.length) {
+    const rawLine = lines[index];
+    const trimmed = rawLine.trim();
+    if (!trimmed) { index += 1; continue; }
+
+    const fence = rawLine.match(/^\s*```\s*([\w+-]*)\s*$/);
+    if (fence) {
+      const codeLines = [];
+      index += 1;
+      while (index < lines.length && !/^\s*```\s*$/.test(lines[index])) {
+        codeLines.push(lines[index]);
+        index += 1;
+      }
+      if (index < lines.length) index += 1;
+      const language = fence[1] ? ` data-language="${escapeHtml(fence[1])}"` : '';
+      output.push(`<pre><code${language}>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+      continue;
+    }
+
+    const heading = rawLine.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
+    if (heading) {
+      const level = heading[1].length;
+      output.push(`<h${level}>${renderInline(heading[2])}</h${level}>`);
+      index += 1;
+      continue;
+    }
+
+    if (/^\s{0,3}((\*\s*){3,}|(-\s*){3,}|(_\s*){3,})$/.test(rawLine)) {
+      output.push('<hr>');
+      index += 1;
+      continue;
+    }
+
+    if (rawLine.includes('|') && index + 1 < lines.length && isTableDivider(lines[index + 1])) {
+      const headers = splitTableRow(rawLine);
+      const alignments = splitTableRow(lines[index + 1]).map(cell => {
+        if (cell.startsWith(':') && cell.endsWith(':')) return 'center';
+        if (cell.endsWith(':')) return 'right';
+        return 'left';
+      });
+      index += 2;
+      const rows = [];
+      while (index < lines.length && lines[index].trim() && lines[index].includes('|')) {
+        rows.push(splitTableRow(lines[index]));
+        index += 1;
+      }
+      const headerHtml = headers.map((cell, cellIndex) => `<th style="text-align:${alignments[cellIndex] || 'left'}">${renderInline(cell)}</th>`).join('');
+      const rowsHtml = rows.map(row => `<tr>${headers.map((_, cellIndex) => `<td style="text-align:${alignments[cellIndex] || 'left'}">${renderInline(row[cellIndex] || '')}</td>`).join('')}</tr>`).join('');
+      output.push(`<div class="ask-markdown-table-wrap"><table><thead><tr>${headerHtml}</tr></thead><tbody>${rowsHtml}</tbody></table></div>`);
+      continue;
+    }
+
+    if (/^\s{0,3}>/.test(rawLine)) {
+      const quoteLines = [];
+      while (index < lines.length && /^\s{0,3}>/.test(lines[index])) {
+        quoteLines.push(lines[index].replace(/^\s{0,3}>\s?/, ''));
+        index += 1;
+      }
+      output.push(`<blockquote>${quoteLines.map(renderInline).join('<br>')}</blockquote>`);
+      continue;
+    }
+
+    const unordered = rawLine.match(/^\s{0,3}[-+*•]\s+(.+)$/);
+    const ordered = rawLine.match(/^\s{0,3}\d+[.)、]\s+(.+)$/);
+    if (unordered || ordered) {
+      const tag = unordered ? 'ul' : 'ol';
+      const startNumber = ordered ? Number(rawLine.match(/^\s*(\d+)/)[1]) : 1;
+      const startAttribute = Number.isSafeInteger(startNumber) && startNumber > 1 ? ` start="${startNumber}"` : '';
+      const items = [];
+      const itemPattern = unordered ? /^\s{0,3}[-+*•]\s+(.+)$/ : /^\s{0,3}\d+[.)、]\s+(.+)$/;
+      while (index < lines.length) {
+        const match = lines[index].match(itemPattern);
+        if (!match) break;
+        items.push(`<li>${renderInline(match[1])}</li>`);
+        index += 1;
+      }
+      output.push(`<${tag}${startAttribute}>${items.join('')}</${tag}>`);
+      continue;
+    }
+
+    const paragraphLines = [trimmed];
+    index += 1;
+    while (index < lines.length && lines[index].trim() && !isBlockStart(lines, index)) {
+      paragraphLines.push(lines[index].trim());
+      index += 1;
+    }
+    output.push(`<p>${paragraphLines.map(renderInline).join('<br>')}</p>`);
+  }
+  return output.join('');
+}

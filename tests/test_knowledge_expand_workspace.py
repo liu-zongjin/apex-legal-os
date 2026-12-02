@@ -4,7 +4,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 from fastapi import BackgroundTasks, HTTPException
@@ -307,6 +308,57 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(item["source_name"], item["verification_level"]) for item in result["results"]],
                          [("静态自定义来源", "content_verified")])
 
+    async def test_unavailable_article_body_preserves_other_results_from_the_source(self):
+        verified_path = "/cases/10001.html"
+        blocked_path = "/cases/10002.html"
+        listing = "".join(
+            f'<li><a href="{path}">匿名裁判争点{index}</a><time datetime="2026-11-30T17:00:00Z"></time></li>'
+            for index, path in enumerate([verified_path, blocked_path], 1)
+        )
+        body = "<article>" + "".join(
+            f"<p>本案关于匿名裁判争点的第{index}项基本案情，解释了裁判要旨、相关法条和适用法律。</p>"
+            for index in range(18)
+        ) + "</article>"
+
+        def respond(request):
+            self.assertEqual(request.url.host, "example.test")
+            if request.url.path == "/index.html":
+                return httpx.Response(200, text=listing)
+            if request.url.path == verified_path:
+                return httpx.Response(200, text=body)
+            self.assertEqual(request.url.path, blocked_path)
+            return httpx.Response(503)
+
+        with main.get_db() as conn:
+            conn.execute(
+                "INSERT INTO expand_source_overrides(source_id,name,url) VALUES(?,?,?)",
+                ("spp_dxal", "匿名入口", "https://example.test/index.html"),
+            )
+            conn.commit()
+
+        browser_fallback = Mock(side_effect=RuntimeError("模拟浏览器不可用"))
+        client_factory = httpx.AsyncClient
+        with patch.object(main.httpx, "AsyncClient", side_effect=lambda **kwargs: client_factory(
+            transport=httpx.MockTransport(respond), **kwargs,
+        )), patch.dict("sys.modules", {
+            "playwright.async_api": SimpleNamespace(async_playwright=browser_fallback),
+        }):
+            result = await main.knowledge_expand_search(JsonRequest({
+                "query": "匿名裁判争点", "sources": ["匿名入口"],
+                "date_from": "2026-12-01", "date_to": "2026-12-01",
+            }))
+
+        browser_fallback.assert_called_once_with()
+        items = {item["url"]: item for item in result["results"]}
+        verified_url = "https://example.test" + verified_path
+        blocked_url = "https://example.test" + blocked_path
+        self.assertEqual(set(items), {verified_url, blocked_url})
+        self.assertEqual(items[verified_url]["verification_level"], "content_verified")
+        self.assertIn("裁判要旨", items[verified_url]["body_text"])
+        self.assertEqual(items[blocked_url]["verification_level"], "source_verified")
+        self.assertEqual(items[blocked_url]["body_text"], "")
+        self.assertEqual(result["sourceStats"][0]["rejected"]["no_body"], 1)
+
     async def test_search_list_uses_redirect_base_and_explicit_publication_time(self):
         title = "2021-08-15签约后发生的匿名裁判争点"
         listing = (
@@ -400,6 +452,32 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "partial")
         self.assertIn("故障来源", result["warning"])
         self.assertEqual(main.list_knowledge_radars()["radars"][0]["last_status"], "partial")
+
+    async def test_cancelled_radar_check_can_be_reclaimed_by_scheduler(self):
+        now = datetime.datetime(2026, 12, 2, 10, 0)
+        started = asyncio.Event()
+
+        async def collect(config):
+            started.set()
+            await asyncio.Future()
+
+        with patch.object(main, "_radar_now", return_value=now):
+            task = await main.create_knowledge_radar(JsonRequest({
+                "name": "示例取消检查", "search_config": {"query": "裁判规则"},
+            }))
+            with patch.object(main, "_run_knowledge_expand_internal", side_effect=collect):
+                running = asyncio.create_task(main.run_knowledge_radar(task["id"]))
+                try:
+                    await asyncio.wait_for(started.wait(), timeout=2)
+                finally:
+                    running.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await running
+            current = main.list_knowledge_radars()["radars"][0]
+            self.assertEqual((current["last_status"], current["next_run_at"]), ("idle", now.isoformat()))
+            with patch.object(main, "_run_knowledge_expand_internal", new=AsyncMock(return_value={"results": []})):
+                retried = await main._run_radar_task(task["id"], scheduled=True)
+            self.assertEqual(retried["status"], "success")
 
     async def test_radar_import_requires_body_and_reports_a_shared_article_id(self):
         article_url = "https://example.test/court/10001.html"

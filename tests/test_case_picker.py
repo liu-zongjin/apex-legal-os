@@ -2,17 +2,16 @@
 import ast
 import json
 import os
-import re
 import sqlite3
 import sys
 import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List
-
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
+from backend.case_manager_queries import lookup_cases, lookup_parties
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,7 +25,10 @@ class CaseLookupTests(unittest.TestCase):
                 CREATE TABLE case_manager_cases(id INTEGER PRIMARY KEY,title TEXT,case_kind TEXT DEFAULT 'ordinary',
                     source_status TEXT DEFAULT 'active',parent_series_id INTEGER,series_code TEXT,series_display_name TEXT,
                     series_order INTEGER DEFAULT 0,case_type TEXT,current_stage TEXT,memo TEXT,court_contact TEXT,updated_at TEXT);
-                CREATE TABLE case_manager_parties(id INTEGER PRIMARY KEY,case_id INTEGER,party_group TEXT,name TEXT,role TEXT,credit_code TEXT,sort_order INTEGER);
+                CREATE TABLE case_manager_parties(id INTEGER PRIMARY KEY,case_id INTEGER,party_group TEXT,name TEXT,
+                    role TEXT,credit_code TEXT,sort_order INTEGER,client_id INTEGER,opponent_id INTEGER);
+                CREATE TABLE case_manager_clients(id INTEGER PRIMARY KEY,name TEXT,updated_at TEXT);
+                CREATE TABLE case_manager_opponents(id INTEGER PRIMARY KEY,name TEXT,updated_at TEXT);
                 CREATE TABLE case_manager_case_numbers(id INTEGER PRIMARY KEY,case_id INTEGER,number_type TEXT,case_no TEXT,court TEXT,sort_order INTEGER);
                 CREATE TABLE case_manager_hearings(case_id INTEGER,court TEXT);
                 CREATE TABLE case_manager_series_profiles(series_case_id INTEGER,table_columns_json TEXT);
@@ -38,7 +40,11 @@ class CaseLookupTests(unittest.TestCase):
             db.execute("INSERT INTO case_manager_cases(id,title,case_kind,parent_series_id,series_code,series_display_name,updated_at) VALUES(300,'匿名系列案件·匿名自然人甲完整子案名称','series_child',1,'22','22','2026-10-02')")
             db.execute("INSERT INTO case_manager_cases(id,title,source_status,case_kind,parent_series_id) VALUES(301,'已归档子案','archived','series_child',1)")
             db.execute("INSERT INTO case_manager_cases(id,title,source_status) VALUES(302,'已归档案件','archived')")
-            db.execute("INSERT INTO case_manager_parties VALUES(1,300,'client','匿名自然人甲','委托人','',0)")
+            db.execute("INSERT INTO case_manager_clients VALUES(1,'匿名自然人甲','2026-10-01')")
+            db.execute("INSERT INTO case_manager_opponents VALUES(1,'匿名对方','2026-10-01')")
+            db.execute("INSERT INTO case_manager_parties VALUES(1,300,'client','匿名自然人甲','委托人','',0,NULL,NULL)")
+            db.execute("INSERT INTO case_manager_parties VALUES(2,2,'client','匿名委托人别名','委托人','',0,1,NULL)")
+            db.execute("INSERT INTO case_manager_parties VALUES(3,2,'other','匿名对方历史名称','被告','',0,NULL,1)")
             db.execute("INSERT INTO case_manager_case_numbers VALUES(1,300,'仲裁','（2026）匿名仲案字22号','匿名仲裁委',0)")
             db.execute("INSERT INTO case_manager_folder_bindings VALUES(300,'/anonymous/folder')")
         @contextmanager
@@ -46,12 +52,12 @@ class CaseLookupTests(unittest.TestCase):
             connection = sqlite3.connect(self.database); connection.row_factory = sqlite3.Row
             try: yield connection
             finally: connection.close()
-        # Isolate the real lookup route from unrelated calendar/startup services.
+        # Exercise the real lookup adapters and queries without calendar or startup services.
         tree = ast.parse((ROOT/'backend/case_manager.py').read_text())
         register = next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name=='register_case_manager_routes')
-        functions = [node for node in register.body if isinstance(node,ast.FunctionDef) and node.name in {'_parse_lookup_dims','_lookup_cases','case_lookup'}]
+        functions = [node for node in register.body if isinstance(node,ast.FunctionDef) and node.name in {'case_lookup','party_lookup'}]
         app=FastAPI()
-        scope={'app':app,'get_db':get_db,'norm':lambda value:str(value or '').strip(),'row_dict':lambda row:dict(row),'re':re,'json':json,'Any':Any,'Dict':Dict,'List':List}
+        scope={'app':app,'get_db':get_db,'lookup_cases':lookup_cases,'lookup_parties':lookup_parties}
         exec(compile(ast.Module(body=functions,type_ignores=[]),'case-lookup-route','exec'),scope)
         self.client=TestClient(app)
 
@@ -83,6 +89,16 @@ class CaseLookupTests(unittest.TestCase):
         self.assertEqual(len(result['items']),1); self.assertEqual(result['next_offset'],1)
         capped=self.client.get('/api/case-manager/case-lookup?limit=10000').json()
         self.assertEqual(len(capped['items']),200)
+
+    def test_party_picker_uses_archive_records_and_counts_legacy_associations(self):
+        clients = self.client.get('/api/case-manager/party-lookup', params={'party_group': 'client', 'q': '匿名'})
+        self.assertEqual(clients.json()['items'], [
+            {'name': '匿名自然人甲', 'party_group': 'client', 'updated_at': '2026-10-01', 'use_count': 2},
+        ])
+        opponents = self.client.get('/api/case-manager/party-lookup', params={'party_group': 'other', 'q': '匿名'})
+        self.assertEqual(opponents.json()['items'], [
+            {'name': '匿名对方', 'party_group': 'other', 'updated_at': '2026-10-01', 'use_count': 1},
+        ])
 
 
 class CasePickerBrowserTests(unittest.TestCase):

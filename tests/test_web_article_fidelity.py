@@ -4,8 +4,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from bs4 import BeautifulSoup
+import requests
 
-from tests.test_weixin_image_import import scope, requests
+from backend.article_text import html_to_processing_text
+from backend.article_web_import import fetch_webpage
 from backend.web_article_html import extract_web_article_html
 
 FIXTURE = Path(__file__).parent / "fixtures/weixin-article-fidelity.html"
@@ -17,7 +19,7 @@ def import_fixture(url=URL, html=None):
     response = Mock(text=text, content=text.encode(), headers={"content-type": "text/html"},
                     apparent_encoding="utf-8", url=url)
     with patch.object(requests, "get", return_value=response):
-        return scope["fetch_webpage"](url)
+        return fetch_webpage(url, read_pdf=Mock())
 
 
 def test_wechat_import_preserves_structure_and_visual_styles():
@@ -40,7 +42,7 @@ def test_wechat_import_preserves_structure_and_visual_styles():
     assert root.img["width"] == "180" and root.table.th["colspan"] == "2"
     assert root.select_one('[href="#web-source-1"]') and root.select_one('[data-web-anchor="web-source-1"]')
     assert root.select_one('[href="https://mp.weixin.qq.com/s/reference"]')
-    assert "核对合同约定与履行条件。重点审查价款" in scope["html_to_processing_text"](article["content"])
+    assert "核对合同约定与履行条件。重点审查价款" in html_to_processing_text(article["content"])
     assert "推荐内容" not in root.get_text()
     assert root.select_one("p strong").get_text() == "目录"
     assert root.select_one("p br")

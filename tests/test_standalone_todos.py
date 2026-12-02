@@ -39,9 +39,9 @@ class TodoFixture:
         self.syncs = []
         tree = ast.parse((ROOT / 'backend/case_manager.py').read_text())
         register = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'register_case_manager_routes')
-        names = {'now_iso','norm','row_dict','normalize_todo_recurrence','to_iso','source_key','merge_text_values','merge_record_text',
+        names = {'normalize_todo_recurrence','source_key','merge_text_values','merge_record_text',
                  'upsert_todo','audit_row','add_audit_log','audit_text','save_reminder','create_todo','update_todo','get_todos',
-                 'list_table','case_status_where','complete_todo','delete_todo','calendar_item','parse_date','parse_datetime',
+                 'complete_todo','delete_todo','calendar_item',
                  'todo_occurrences_between','advance_todo_occurrence','add_months','case_manager_events'}
         functions = [node for node in register.body if isinstance(node,(ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names]
         self.scope = {**vars(module), 'app': app, 'get_db': get_db, 'ENTITY_AUDIT_NAMES': {'todo':'待办'}, 'ENTITY_AUDIT_FIELDS': {'todo':{}},

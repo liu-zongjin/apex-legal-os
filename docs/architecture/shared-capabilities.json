@@ -337,6 +337,8 @@
       "kind": "service",
       "source": [
         "backend/backup_management.py",
+        "backend/storage_inventory.py",
+        "backend/storage_bridge_logs.py",
         "backend/main.py",
         "frontend/index.html",
         "frontend/app.js",
@@ -379,6 +381,7 @@
       "source": [
         "backend/storage_exports.py",
         "backend/storage_temporary.py",
+        "backend/storage_inventory.py",
         "backend/main.py",
         "frontend/app.js",
         "frontend/style.css"
@@ -535,7 +538,8 @@
       "source": [
         "frontend/apex-case-picker.js",
         "frontend/apex-case-picker.css",
-        "backend/case_manager.py"
+        "backend/case_manager.py",
+        "backend/case_manager_queries.py"
       ],
       "data_source": [
         "GET /api/case-manager/case-lookup"
@@ -888,6 +892,7 @@
         "backend/pwa.py",
         "backend/main.py",
         "backend/case_manager.py",
+        "backend/case_manager_queries.py",
         "frontend/case-manager-sw.js",
         "frontend/case-manager.js",
         "frontend/app.js"
@@ -925,6 +930,8 @@
         "backend/domain_routes.py",
         "backend/tag_routes.py",
         "backend/main.py",
+        "backend/domain_classification.py",
+        "backend/database_bootstrap.py",
         "backend/migrations.py",
         "frontend/index.html",
         "frontend/app.js",
@@ -1142,6 +1149,8 @@
       "source": [
         "backend/user_memory.py",
         "backend/main.py",
+        "backend/fada_catalog.py",
+        "backend/fada_routes.py",
         "backend/case_files.py",
         "backend/migrations.py",
         "frontend/user-memory.js",
@@ -1791,6 +1800,7 @@
       "source": [
         "frontend/app.js",
         "frontend/case-manager.js",
+        "backend/case_notice_recognition.py",
         "backend/reminder_recognition.py",
         "backend/case_text_matching.py",
         "frontend/case-manager.css",
@@ -1947,6 +1957,11 @@
       "kind": "component",
       "source": [
         "backend/main.py",
+        "backend/article_text.py",
+        "backend/article_paragraphs.py",
+        "backend/article_document_import.py",
+        "backend/article_pdf_import.py",
+        "backend/article_web_import.py",
         "backend/web_article_html.py",
         "backend/library_law_review.py",
         "frontend/app.js",
@@ -2169,6 +2184,7 @@
       "source": [
         "backend/ask_combined.py",
         "backend/ask_context.py",
+        "backend/ask_export_rendering.py",
         "backend/ask_intent.py",
         "backend/case_files.py",
         "backend/main.py",

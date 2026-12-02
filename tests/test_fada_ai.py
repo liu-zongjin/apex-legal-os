@@ -5,8 +5,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from fastapi import HTTPException
+import httpx
+from fastapi import FastAPI, HTTPException
 from backend import ai_context, ai_input, main
+from backend.fada_catalog import FadaCatalog
+from backend.fada_routes import create_router
 
 
 def item(number, ident, answer, topic='合同', procedure='民事审判'):
@@ -110,6 +113,30 @@ class FadaAiTests(unittest.IsolatedAsyncioTestCase):
     async def test_legacy_form_contract_keeps_new_fields_optional(self):
         result = await main.fada_ask_question('合同责任', 'deepseek-flash', 'fada-11111111')
         self.assertEqual(result['retrieved_count'], 1)
+
+    async def test_fada_summary_preserves_original_text_in_model_input(self):
+        source_answer = '应依合同承担责任。\n  原文列出的例外仍然适用。'
+        catalog = FadaCatalog(Path(self.temp.name), Path(self.temp.name))
+        app = FastAPI()
+        app.include_router(create_router(
+            catalog,
+            get_db=main.get_db,
+            compute_hash=main.compute_hash,
+            call_ai=self.call,
+            ensure_case_research_project=main._ensure_case_research_project,
+        ))
+        with patch.object(catalog, 'load_structured_items', return_value=[
+            item(1, 'fada-11111111', source_answer),
+        ]):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                         base_url='http://testserver') as client:
+                response = await client.post('/api/fada-summary', json={'item_id': 'fada-11111111'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['summary'], '结论。')
+
+        system, user = self.call.await_args.args[1]
+        self.assertIn('\n要求：\n1. ', system['content'])
+        self.assertIn(f'\n【权威答疑原文】\n{source_answer}\n\n请据此提炼核心结论。', user['content'])
 
 
 if __name__ == '__main__':

@@ -715,11 +715,22 @@ fallback policy to the case-file routes explicitly. The single-source drive and
 mail responses live in `ask_single_source.py`; their source scope, progress and
 response contracts remain unchanged. Public-case answering and file questions
 do not import the application entry point for these shared capabilities.
+`ask_export_rendering.py` builds Markdown and Word exports from prepared turns
+and renders the selected Word layout. `main.py` resolves saved layouts and
+registers the download route.
 
 `case_contacts.py` owns the case contact parser and source-validated row
 splitting and registers the contact split endpoint at its original position.
 `case_manager.py` keeps its existing contact parsing exports;
 saved records and the contact response shapes are unchanged.
+`case_notice_recognition.py` owns text and upload recognition for hearing and
+preservation notices and opposing-party documents. `case_manager.py` still
+registers the endpoints and matches recognized fields with existing cases.
+`case_manager_statistics.py` builds the `/api/case-stats` response with the
+same SQLite adapter. Both modules share the case value normalization in
+`case_manager_values.py`. `case_manager_queries.py` supplies the case list,
+the shared picker and party lookups. Online case lists and offline snapshots
+share status filtering, latest-activity calculations, and reminder queries.
 
 Article-library domain and custom-tag HTTP routes live in `domain_routes.py`
 and `tag_routes.py`. Domain review and the background classifier reuse the
@@ -731,14 +742,20 @@ research memo APIs. JSON record edits and multipart resource edits use the
 same timeline save operation. `authority_watch_routes.py` connects legacy
 watch requests to the current radar runner and shares article import with
 the radar inbox. Both surfaces use the existing SQLite adapter.
+`radar_tasks.py` owns task records and the SQLite claim, retry and result
+transactions. `radar_digest.py` builds and stores the daily brief and handles
+Feishu delivery. `main.py` keeps the scheduler lifecycle and route registration.
 
 The Explore workspace groups legal search, enterprise due diligence and
 monitoring in the existing `/knowledge-expand` entry. A legal topic search
 requires the entered terms to match the result and keeps the publication
 window and source selections. Browsing by domain retains the saved domain
-keywords. Search history stores the query and reproducible conditions in the
-existing history row. `/api/knowledge-expand/workspace` loads unread counts,
-the latest brief and recent search metadata without fetching inbox bodies.
+keywords. `explore_search.py` runs the search and writes reproducible conditions
+to the existing history row. `explore_sources.py` loads the configured sources
+and extracts candidates from their lists. `explore_article.py` extracts and
+checks article bodies and publication dates. `/api/knowledge-expand/workspace`
+loads unread counts, the latest brief and recent search metadata without fetching
+inbox bodies.
 Enterprise options reuse client and opposing-party archives. Search results
 use the article and research-project APIs for saving and linking. Monitoring
 uses the same search configuration and the existing radar scheduler, and the
@@ -793,10 +810,14 @@ Stella.app (AppKit)
 
 ## Health and loading contracts (2026-10-16)
 
-Canonical `frontend/app.js` and `style.css` generate compact assets through
-`scripts/build_frontend.cjs`. The shared feature loader coalesces optional AI
-loading; the verified offline shell also retains that chunk. Versioned public
-assets use immutable caching; HTML revalidates without clearing browser data.
+`frontend/source-bundles.json` defines the source order for the workspace and
+case manager. Edit their JavaScript in `frontend/app-source/` and
+`frontend/case-manager/`, and their CSS in `frontend/styles/`. Run
+`npm run build:frontend` to refresh the existing browser assets. The build
+preserves classic script bindings and execution order, and CSS cascade order.
+The shared feature loader coalesces optional AI loading, and the verified
+offline shell retains that chunk. Versioned public assets use immutable caching,
+and HTML revalidates without clearing browser data.
 `apex:app-ready` permits an optional readiness-driven native splash.
 
 Runtime version checks read a memory snapshot refreshed every 1.5 seconds. An

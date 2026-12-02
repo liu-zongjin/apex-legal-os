@@ -1,0 +1,117 @@
+
+/* 案件信息列表 */
+.case-list-table-wrap { --case-list-accent: var(--primary); }
+.dark-mode .case-list-table-wrap {
+  --case-list-accent: color-mix(in srgb, var(--primary) 42%, var(--text));
+}
+.case-list-table-wrap {
+  --case-list-secondary: color-mix(in srgb, var(--muted) 82%, var(--text));
+  --case-list-fill: color-mix(in srgb, var(--panel) 94%, var(--text));
+}
+body:has(.case-list-table-wrap) .drawer:not(.show) { box-shadow: none; }
+.case-list-count { color: var(--case-list-secondary); font-variant-numeric: tabular-nums; }
+.case-list-count.is-positive { color: var(--text); font-weight: 680; }
+.case-list-table-wrap .case-pin-detail-label { color: var(--case-list-secondary); }
+
+@media (min-width: 901px) {
+  #content > .case-list-table-wrap .data-table > thead th {
+    padding-block: var(--apex-space-3);
+    border-bottom-color: var(--hairline);
+    background: var(--panel-soft);
+    color: var(--case-list-secondary);
+    font-size: 12px;
+    font-weight: 620;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  #content > .case-list-table-wrap .table-cases > tbody > tr > td { padding-block: var(--apex-space-3); }
+  #content > .case-list-table-wrap .table-cases > tbody > tr:is(:hover, :focus-within) > td { background: var(--row-hover); }
+  .case-list-table-wrap .table-cases > tbody > tr { cursor: pointer; }
+  .table-cases .title-cell,
+  .table-cases th:first-child:not(.case-select-cell),
+  .table-cases .case-select-cell + th { padding-inline-start: var(--apex-space-5); }
+  .table-cases .case-row-pinned .title-cell { position: relative; }
+  .table-cases .case-row-pinned .title-cell::before {
+    content: '';
+    position: absolute;
+    inset-block: var(--apex-space-3);
+    inset-inline-start: var(--apex-space-2);
+    width: 2px;
+    border-radius: var(--apex-radius-sm);
+    background: color-mix(in srgb, var(--case-list-accent) 74%, var(--panel));
+    pointer-events: none;
+  }
+  .table-cases .case-title-heading { display: flex; align-items: flex-start; gap: var(--apex-space-2); }
+  .table-cases .case-title-heading .series-badge { flex: none; margin: 0; }
+  .table-cases .case-list-title {
+    min-width: 0;
+    border-radius: var(--apex-radius-sm);
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 660;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+  .table-cases .case-list-title:hover { color: var(--case-list-accent); }
+  .table-cases .case-pin-details { margin-top: var(--apex-space-1); color: var(--case-list-secondary); }
+  .table-cases .case-pin-detail { color: color-mix(in srgb, var(--case-list-secondary) 82%, var(--text)); }
+  .case-list-table-wrap .table-cases .tag.stage-tag {
+    max-width: 100%;
+    border-radius: var(--apex-radius-sm);
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .table-cases .tag.stage-tag.is-missing { padding-inline: 0; background: transparent; color: var(--case-list-secondary); }
+  .table-cases .case-list-count {
+    display: inline-grid;
+    place-items: center;
+    min-width: 24px;
+    min-height: 23px;
+    padding-inline: var(--apex-space-1);
+    border-radius: var(--apex-radius-sm);
+    font-size: 12px;
+  }
+  .table-cases .case-list-count.is-positive { background: var(--case-list-fill); }
+  .table-cases .date-main { color: var(--text); font-size: 12px; font-weight: 600; }
+  .table-cases .date-muted { margin-top: 2px; color: var(--case-list-secondary); font-variant-numeric: tabular-nums; }
+  .table-cases :is(.case-select-cell, th.action-cell) { text-align: center; }
+  .table-cases .case-select-cell { padding-inline: 0; }
+  .table-cases .action-cell .actions { justify-content: center; }
+  .case-list-table-wrap .table-cases .actions .case-workflows-action {
+    height: 30px;
+    gap: 6px;
+    padding-inline: var(--apex-space-2);
+    border: 1px solid var(--hairline);
+    border-radius: var(--apex-radius-sm);
+    background: var(--panel);
+    color: var(--case-list-secondary);
+    font-size: 12px;
+    font-weight: 620;
+    white-space: nowrap;
+  }
+  .case-list-table-wrap .table-cases .actions .case-workflows-action:hover {
+    border-color: var(--primary-weak);
+    background: var(--primary-weak);
+    color: var(--case-list-accent);
+  }
+  .table-cases :is(button, input, .case-list-title):focus-visible { outline: 2px solid var(--case-list-accent); outline-offset: 2px; }
+  #content > .case-list-table-wrap .collapsed-list { margin: var(--apex-space-3); border-color: var(--hairline); box-shadow: none; }
+  #content > .case-list-table-wrap .collapsed-head { background: var(--panel-soft); }
+}
+
+@media (max-width: 900px) {
+  #content > .case-list-table-wrap .mobile-record-cases {
+    border-color: var(--hairline);
+    border-radius: var(--apex-radius-lg);
+    background: var(--panel);
+    box-shadow: var(--apex-shadow-sm);
+  }
+  #content > .case-list-table-wrap .mobile-record-cases.pinned { background: color-mix(in srgb, var(--panel) 98%, var(--text)); }
+  #content > .case-list-table-wrap .mobile-record-cases:active { background: var(--case-list-fill); }
+  .mobile-record-cases .mobile-card-meta { color: var(--case-list-secondary); }
+  .mobile-record-cases .mobile-card-meta .stage-tag { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .mobile-record-cases .mobile-card-counts > span + span::before { margin-inline: 5px; }
+  .mobile-record-cases .mobile-card-more:focus-visible { outline: 2px solid var(--case-list-accent); outline-offset: -3px; }
+}

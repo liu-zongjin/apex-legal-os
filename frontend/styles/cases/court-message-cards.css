@@ -1,0 +1,515 @@
+    /* 一张网是高密度收件箱；固定工具栏，仅列表区域滚动。 */
+    .court-online-list {
+      /* 不使用通用 record-list 的 Grid：在固定高度的面板中，50 个隐式
+         Grid 行会被压缩成细线。块级流可稳定保持每张法院卡片的内容高度。 */
+      display: block !important;
+      flex: 1 1 0;
+      height: 0;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 12px 14px 28px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(100, 116, 139, .32) transparent;
+    }
+    .court-online-list { background: linear-gradient(180deg, rgba(248,250,252,.72), rgba(241,245,249,.86)); }
+    /* 一张网消息卡片：静奢玻璃拟态——大圆角、发丝线描边、层叠柔和阴影。 */
+    .court-card {
+      display: block; margin: 0 0 12px;
+      border: 1px solid rgba(148,163,184,.22); border-radius: 16px;
+      background: linear-gradient(180deg, rgba(255,255,255,.96), rgba(249,251,253,.9));
+      box-shadow: 0 1px 2px rgba(15,23,42,.03), 0 12px 32px -22px rgba(15,23,42,.16);
+      overflow: hidden;
+      transition: border-color .18s var(--apex-ease, ease), box-shadow .18s var(--apex-ease, ease);
+    }
+    .court-card:hover {
+      border-color: rgba(139,26,26,.26);
+      box-shadow: 0 2px 4px rgba(15,23,42,.04), 0 20px 44px -24px rgba(15,23,42,.24);
+    }
+    .court-card.is-new {
+      border-color: rgba(139,26,26,.24);
+      background:
+        radial-gradient(130% 100% at 0% 0%, rgba(139,26,26,.07), rgba(139,26,26,0) 52%),
+        linear-gradient(180deg, rgba(255,255,255,.97), rgba(253,247,245,.9));
+      box-shadow: 0 1px 2px rgba(139,26,26,.06), 0 12px 32px -22px rgba(139,26,26,.2);
+    }
+    .court-card-head {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+      padding: 13px 16px 0;
+    }
+    .court-card-title {
+      flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;
+    }
+    .court-card-title strong {
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-size: 14px; font-weight: 700; line-height: 1.5; color: var(--text);
+    }
+    .court-card.is-new .court-card-title strong { color: var(--primary); }
+    .court-card-time {
+      flex: 0 0 auto; color: var(--muted); font-size: 11px; white-space: nowrap; padding-top: 5px;
+      font-variant-numeric: tabular-nums; letter-spacing: .01em;
+    }
+    .court-hearing-card { position: relative; }
+    .court-hearing-card::before {
+      content: ''; position: absolute; left: 0; top: 16px; bottom: 16px; width: 3px;
+      border-radius: 3px;
+      background: linear-gradient(180deg, rgba(190,18,60,.7), rgba(190,18,60,.12));
+      opacity: 0;
+    }
+    .court-hearing-card:hover::before { opacity: 1; }
+    .court-hearing-card.is-past::before { background: var(--border); }
+    .court-card-detail.court-hearing-detail {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: end;
+      column-gap: 12px;
+      margin: 6px 16px 9px;
+    }
+    .court-hearing-details {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .court-hearing-details > span {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      min-width: 0;
+    }
+    .court-hearing-details > span > span:last-child {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .court-card-detail .court-hearing-actions {
+      align-self: end;
+      margin: 0;
+      flex-wrap: nowrap;
+    }
+    @media (max-width: 720px) {
+      .court-card-detail.court-hearing-detail { grid-template-columns: 1fr; row-gap: 8px; }
+      .court-card-detail .court-hearing-actions { justify-content: flex-start; flex-wrap: wrap; }
+    }
+    .court-hearing-stamp {
+      flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px;
+      height: 32px; padding: 0 4px 0 10px;
+      border-radius: 16px; line-height: 1;
+      background: linear-gradient(135deg, rgba(190,18,60,.08), rgba(190,18,60,.03));
+      border: 1px solid rgba(190,18,60,.14);
+    }
+    .court-hearing-stamp .court-hearing-stamp-date {
+      font-size: 12.5px; font-weight: 650; letter-spacing: .02em; white-space: nowrap;
+      color: #be123c; opacity: .85;
+    }
+    .court-hearing-stamp .court-hearing-stamp-clock {
+      display: inline-flex; align-items: center; height: 24px; padding: 0 9px;
+      border-radius: 12px;
+      background: rgba(190,18,60,.14);
+      color: #be123c; font-size: 14px; font-weight: 850; letter-spacing: .04em;
+      font-variant-numeric: tabular-nums;
+    }
+    .court-hearing-stamp.is-today {
+      border-color: transparent;
+      background: linear-gradient(135deg, #f43f5e, #be123c);
+      box-shadow: 0 4px 14px rgba(190,18,60,.25);
+    }
+    .court-hearing-stamp.is-today .court-hearing-stamp-date,
+    .court-hearing-stamp.is-today .court-hearing-stamp-clock { color: #fff; }
+    .court-hearing-stamp.is-today .court-hearing-stamp-clock { background: rgba(255,255,255,.25); }
+    .court-hearing-stamp.is-past {
+      background: var(--panel-soft, rgba(248,250,252,.8));
+      border-color: var(--border);
+    }
+    .court-hearing-stamp.is-past .court-hearing-stamp-date,
+    .court-hearing-stamp.is-past .court-hearing-stamp-clock { color: var(--muted); }
+    .court-hearing-stamp.is-past .court-hearing-stamp-clock { background: var(--border); }
+    .court-hearing-stamp.is-empty {
+      padding: 0 14px; color: var(--muted);
+      background: var(--panel-soft, rgba(248,250,252,.8)); border-color: var(--border);
+    }
+    .court-hearing-collapse {
+      margin: 0 0 10px; border: 1px dashed var(--border); border-radius: 14px;
+      background: var(--panel-soft, var(--panel));
+    }
+    .court-hearing-collapse summary {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      min-height: 42px; padding: 10px 14px; cursor: pointer; list-style: none;
+      font-size: 12px; font-weight: 700; color: var(--muted);
+      user-select: none;
+    }
+    .court-hearing-collapse summary::-webkit-details-marker { display: none; }
+    .court-hearing-collapse summary:hover { color: var(--primary); }
+    .court-hearing-collapse-caret {
+      flex: 0 0 auto; width: 8px; height: 8px;
+      border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor;
+      transform: rotate(-45deg) translateY(-2px); transition: transform .16s ease;
+    }
+    .court-hearing-collapse[open] .court-hearing-collapse-caret { transform: rotate(45deg) translateY(2px); }
+    .court-hearing-collapse-body { padding: 0 10px 10px; }
+    .court-meta-linked { color: #027a48; font-weight: 650; }
+    .court-action-added { color: #027a48 !important; background: rgba(2,122,72,.08) !important; font-weight: 720 !important; }
+    .court-unread-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: #d92d20; box-shadow: 0 0 0 3px rgba(217,45,32,.14); }
+    .court-kind-badge {
+      flex: 0 0 auto; display: inline-flex; align-items: center; min-height: 22px; padding: 2px 8px;
+      border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap;
+    }
+    .court-kind-badge.kind-todo { background: #fff7ed; color: #c2410c; }
+    .court-kind-badge.kind-message { background: #eef4ff; color: #31578a; }
+    .court-kind-badge.kind-delivery { background: #ecfdf3; color: #027a48; }
+    .court-kind-badge.kind-cases { background: #f3efff; color: #6d28d9; }
+    .court-kind-badge.kind-layy { background: #eff8f6; color: #0f766e; }
+    .court-kind-badge.kind-hearings { background: #fff1f2; color: #be123c; }
+    .court-kind-badge.kind-default { background: #eef2f7; color: #475467; }
+    .court-stage-badge {
+      flex: 0 0 auto; display: inline-flex; align-items: center; min-height: 22px; padding: 2px 8px;
+      border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap;
+    }
+    .court-stage-badge.stage-active { background: #eef4ff; color: #31578a; }
+    .court-stage-badge.stage-closed { background: #eef2f7; color: #475467; }
+    .court-stage-badge.stage-archived { background: #ecfdf3; color: #027a48; }
+    .court-stage-badge.stage-pending { background: #fff7ed; color: #b45309; }
+    .court-stage-badge.stage-default { background: #f0f5fa; color: #64748b; }
+    .court-meta-label {
+      color: #94a3b8; font-size: 11px; font-weight: 700; letter-spacing: .02em; white-space: nowrap;
+    }
+    .court-card-body {
+      margin: 9px 16px 0;
+      color: var(--text); font-size: 13px; line-height: 1.65;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+      white-space: pre-line; overflow-wrap: anywhere;
+    }
+    .court-card-detail {
+      margin: 8px 16px 0;
+      display: flex; flex-direction: column; gap: 5px;
+      font-size: 12px; line-height: 1.55; color: var(--text);
+    }
+    .court-card-detail > span {
+      display: flex; align-items: baseline; gap: 10px; min-width: 0;
+    }
+    .court-card-detail .court-meta-label { flex: 0 0 56px; }
+    .court-card-detail > span > span:last-child {
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .co-link-group { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+    .co-online-panel .co-link-group { margin-top: 0; }
+    .co-link-row {
+      display: flex; flex-direction: column; gap: 7px;
+      min-width: 0; max-width: 100%; box-sizing: border-box;
+      padding: 11px 12px 10px;
+      border: 1px solid var(--border); border-radius: 12px;
+      background: linear-gradient(180deg, rgba(248,250,252,.82), rgba(241,245,249,.56));
+    }
+    /* 同步卡片采用「标识 / 内容 / 操作」三段式：不再让日期、状态和操作按钮争夺同一行。 */
+    .co-link-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+    .co-link-badges { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .co-link-date {
+      flex: 0 0 auto; color: var(--muted); font-size: 11px; line-height: 1.4;
+      font-variant-numeric: tabular-nums; white-space: nowrap;
+    }
+    .co-link-title {
+      min-width: 0; overflow-wrap: anywhere;
+      font-size: 13px; font-weight: 720; color: var(--text); line-height: 1.5;
+    }
+    .co-link-meta {
+      display: flex; flex-wrap: wrap; align-items: baseline;
+      min-width: 0; color: var(--muted); font-size: 12px; line-height: 1.55;
+    }
+    /* 元信息只允许在字段之间折行，避免将“承办 林静”这类完整字段从中间拆开。 */
+    .co-link-meta-part { white-space: nowrap; }
+    .co-link-meta-part + .co-link-meta-part::before {
+      content: '·'; margin: 0 6px; color: rgba(100,116,139,.52);
+    }
+    .co-link-foot {
+      min-width: 0; margin-top: 1px; padding-top: 8px;
+      border-top: 1px solid rgba(148,163,184,.18);
+    }
+    .co-link-actions {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+      align-items: center; gap: 6px; width: 100%;
+    }
+    .co-link-actions .court-action {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 100%; min-width: 0; height: 28px; min-height: 28px; padding: 0 8px;
+      border: 1px solid rgba(139,26,26,.20); border-radius: 7px;
+      background: rgba(255,255,255,.72); color: var(--primary);
+      font-size: 11px; font-weight: 700; line-height: 1; white-space: nowrap;
+    }
+    .co-link-actions .court-action.co-link-secondary:hover {
+      background: rgba(139,26,26,.07); border-color: rgba(139,26,26,.36);
+    }
+    .co-link-actions .court-action.primary {
+      border-color: var(--primary); background: var(--primary); color: #fff;
+      box-shadow: 0 2px 5px rgba(139,26,26,.16);
+    }
+    .co-link-actions .court-action.primary:hover {
+      background: #721616; border-color: #721616; color: #fff;
+    }
+    /* 一张网同步卡片：点击就地展开详情（grid 行高过渡实现自然伸展）。 */
+    .co-link-row.co-link-expandable {
+      cursor: pointer;
+      transition: border-color .16s ease, background .16s ease, box-shadow .16s ease;
+    }
+    .co-link-row.co-link-expandable:hover {
+      border-color: rgba(139,26,26,.32);
+      background: linear-gradient(180deg, #fff, rgba(248,250,252,.9));
+      box-shadow: 0 6px 18px rgba(15,23,42,.06);
+    }
+    html.dark-mode .co-link-row.co-link-expandable:hover,
+    body.dark-mode .co-link-row.co-link-expandable:hover {
+      background: linear-gradient(180deg, rgba(40,54,76,.8), rgba(15,23,42,.7));
+    }
+    .co-link-row.co-link-expandable.expanded {
+      border-color: rgba(139,26,26,.34);
+      box-shadow: 0 6px 18px rgba(15,23,42,.08);
+    }
+    .co-link-caret {
+      flex: 0 0 auto; width: 7px; height: 7px; margin-right: 1px;
+      border-right: 1.6px solid #94a3b8; border-bottom: 1.6px solid #94a3b8;
+      transform: rotate(-45deg) translateY(-1px);
+      transition: transform .22s ease, border-color .16s ease;
+    }
+    .co-link-row.expanded .co-link-caret {
+      transform: rotate(45deg) translateY(1px);
+      border-color: var(--primary);
+    }
+    .co-link-expand {
+      display: grid; grid-template-rows: 0fr;
+      transition: grid-template-rows .3s cubic-bezier(.4,0,.2,1);
+    }
+    .co-link-row.expanded .co-link-expand { grid-template-rows: 1fr; }
+    .co-link-expand-inner { min-height: 0; overflow: hidden; }
+    .co-link-loading { padding: 6px 2px 2px; color: var(--muted); font-size: 12px; }
+    .co-expand-grid {
+      display: grid; grid-template-columns: 1fr 1fr;
+      gap: 9px 12px; padding: 10px 12px 4px;
+      font-size: 12px;
+    }
+    .co-expand-field { min-width: 0; }
+    .co-expand-field dt {
+      margin-bottom: 2px; color: var(--muted);
+      font-size: 10.5px; font-weight: 720; letter-spacing: .02em;
+    }
+    .co-expand-field dd {
+      color: var(--text); line-height: 1.5;
+      overflow-wrap: anywhere; word-break: break-word;
+    }
+    .co-expand-field.co-expand-full { grid-column: 1 / -1; }
+    .co-expand-foot {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 12px 10px; flex-wrap: wrap;
+    }
+    .co-expand-foot span { color: #027a48; font-size: 11px; font-weight: 650; }
+    html.dark-mode .co-expand-foot span, body.dark-mode .co-expand-foot span { color: #a9e6c2; }
+    html.dark-mode .co-link-row, body.dark-mode .co-link-row {
+      background: linear-gradient(180deg, rgba(30,41,59,.7), rgba(15,23,42,.55));
+    }
+    .court-card-meta {
+      margin: 9px 16px 0;
+      color: var(--muted); font-size: 12px; line-height: 1.7;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .court-meta-sep { margin: 0 7px; color: rgba(100,116,139,.36); }
+    .court-meta-case { color: var(--text); font-weight: 650; letter-spacing: .01em; }
+    .court-meta-pending, .court-meta-done {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 1px 9px 1px 7px; border-radius: 999px;
+      font-size: 11px; font-weight: 650; line-height: 1.7; vertical-align: 1px;
+    }
+    .court-meta-pending { background: rgba(180,83,9,.1); color: #b45309; }
+    .court-meta-pending::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .8; }
+    .court-meta-done { background: rgba(2,122,72,.08); color: #027a48; }
+    .court-meta-status { font-weight: 650; }
+    .court-meta-status.ok { color: #027a48; }
+    .court-meta-status.err { color: #b3261e; }
+    .court-meta-status.pending { color: #b45309; }
+    .court-meta-review {
+      max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      vertical-align: baseline;
+    }
+    .court-meta-link {
+      display: inline-flex; align-items: center; max-width: 340px; padding: 1px 10px;
+      border-radius: 999px; border: 0; cursor: pointer;
+      background: rgba(100,116,139,.09); color: var(--muted);
+      font-size: 11.5px; font-weight: 650; line-height: 1.7; vertical-align: 1px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      transition: background .15s ease, color .15s ease;
+    }
+    .court-meta-link:hover { background: rgba(139,26,26,.08); color: var(--primary); }
+    .court-card-actions {
+      display: flex; align-items: center; justify-content: flex-end; gap: 3px; flex-wrap: wrap;
+      margin: 8px 16px 14px;
+    }
+    .court-action {
+      height: 28px; padding: 0 11px; border: 0; border-radius: 999px;
+      background: transparent; color: var(--muted);
+      font-size: 12px; font-weight: 620; letter-spacing: .01em;
+      transition: background .16s ease, color .16s ease;
+    }
+    .court-action:hover { background: rgba(139,26,26,.07); color: var(--primary); }
+    .court-action:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+    .court-action.primary { background: var(--primary-weak); color: var(--primary); font-weight: 700; }
+    .court-action.primary:hover { background: rgba(139,26,26,.15); }
+    /* 附件列表：磨砂液态玻璃文档磁贴——半透明白玻璃 + 顶部高光 + 柔和投影。 */
+    .court-card-files {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px;
+      margin: 10px 16px 2px;
+    }
+    .court-file {
+      display: flex; align-items: center; gap: 9px; min-width: 0; max-width: 100%;
+      min-height: 44px; padding: 7px 8px;
+      border: 1px solid rgba(255,255,255,.75); border-radius: 13px;
+      background: linear-gradient(180deg, rgba(255,255,255,.92), rgba(243,246,250,.62));
+      box-shadow:
+        inset 0 1px 0 rgba(255,255,255,.92),
+        0 1px 2px rgba(15,23,42,.04),
+        0 10px 22px -14px rgba(15,23,42,.16);
+      backdrop-filter: blur(var(--apex-blur, 16px)) saturate(1.45);
+      -webkit-backdrop-filter: blur(var(--apex-blur, 16px)) saturate(1.45);
+      transition: border-color .16s ease, box-shadow .16s ease, transform .16s ease;
+    }
+    .court-file:hover {
+      border-color: rgba(139,26,26,.2);
+      transform: translateY(-1px);
+      box-shadow:
+        inset 0 1px 0 rgba(255,255,255,.92),
+        0 2px 4px rgba(15,23,42,.05),
+        0 14px 28px -14px rgba(15,23,42,.2);
+    }
+    .court-file-ext {
+      flex: 0 0 auto; display: grid; place-items: center;
+      width: 30px; height: 30px; border-radius: 10px;
+      color: #52607a; font-size: 9px; font-weight: 800;
+      text-transform: uppercase; letter-spacing: .04em;
+      background: linear-gradient(160deg, rgba(226,232,240,.92), rgba(203,213,225,.55));
+      border: 1px solid rgba(148,163,184,.26);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.85);
+    }
+    .court-file-ext[data-ext="pdf"] {
+      color: var(--primary);
+      background: linear-gradient(160deg, rgba(139,26,26,.17), rgba(139,26,26,.05));
+      border-color: rgba(139,26,26,.16);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.6);
+    }
+    .court-file-name {
+      flex: 1 1 auto; min-width: 0; max-width: none; padding: 0; border: 0; background: transparent;
+      color: var(--text); font-size: 12.5px; font-weight: 650; text-align: left; cursor: pointer;
+      border-radius: 6px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      transition: color .14s ease;
+    }
+    .court-file-name:hover {
+      color: var(--primary);
+      text-decoration: underline; text-underline-offset: 3px;
+      text-decoration-color: rgba(139,26,26,.35); text-decoration-thickness: 1px;
+    }
+    .court-file-name:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+    .court-file-btn {
+      flex: 0 0 auto; height: 25px; padding: 0 10px; border: 0; border-radius: 8px;
+      background: rgba(148,163,184,.12); color: var(--muted); font-size: 11px; font-weight: 650;
+      transition: background .15s ease, color .15s ease;
+    }
+    .court-file-btn:hover { background: var(--primary-weak); color: var(--primary); }
+    .court-file-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+    .court-record-card { position: relative; }
+    .court-record-card::after {
+      content: ''; position: absolute; right: 16px; top: 50%; width: 7px; height: 7px;
+      border-right: 1.5px solid rgba(100,116,139,.5); border-bottom: 1.5px solid rgba(100,116,139,.5);
+      transform: translateY(-50%) rotate(-45deg); pointer-events: none;
+      transition: border-color .16s ease;
+    }
+    .court-record-card .court-card-head { padding-right: 38px; }
+    .court-record-card .court-card-body { margin-right: 38px; }
+    .court-record-card .court-card-files { margin-right: 38px; }
+    .court-record-card .court-card-actions {
+      margin: 10px 14px 12px; padding: 9px 26px 0 0;
+      border-top: 1px solid rgba(148,163,184,.15);
+    }
+    .court-record-card.court-card-clickable:hover::after { border-color: var(--primary); }
+    .court-record-card .court-card-body:not(:empty) { color: #475569; }
+    .court-record-detail-dialog { width: min(780px, 100%); }
+    .court-record-detail-content {
+      padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px;
+      background: var(--panel-soft, rgba(248,250,252,.8)); color: var(--text);
+      font-size: 13px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere;
+    }
+    .court-record-detail-files { display: grid; gap: 8px; }
+    .court-record-detail-files h3 { margin: 0; }
+    .court-record-detail-files .court-card-files { margin: 0; }
+    /* 降级路径：系统要求减弱透明效果时，玻璃磁贴退回实色表面。 */
+    @media (prefers-reduced-transparency: reduce) {
+      .court-file { background: #fff; backdrop-filter: none; -webkit-backdrop-filter: none; }
+    }
+    @media (max-width: 620px) {
+      .court-card-files { grid-template-columns: 1fr; }
+      .court-record-card::after { display: none; }
+      .court-record-card .court-card-head, .court-record-card .court-card-body, .court-record-card .court-card-actions { margin-right: 0; padding-right: 0; }
+    }
+    html.dark-mode .court-card, body.dark-mode .court-card {
+      border-color: rgba(148,163,184,.16);
+      background: linear-gradient(180deg, rgba(30,39,54,.92), rgba(21,28,39,.92));
+      box-shadow: 0 1px 2px rgba(0,0,0,.28), 0 14px 36px -24px rgba(0,0,0,.55);
+    }
+    html.dark-mode .court-card:hover, body.dark-mode .court-card:hover {
+      border-color: rgba(240,184,162,.3);
+      box-shadow: 0 2px 4px rgba(0,0,0,.3), 0 20px 48px -26px rgba(0,0,0,.65);
+    }
+    html.dark-mode .court-card.is-new, body.dark-mode .court-card.is-new {
+      border-color: rgba(240,184,162,.24);
+      background:
+        radial-gradient(130% 100% at 0% 0%, rgba(240,184,162,.08), rgba(240,184,162,0) 52%),
+        linear-gradient(180deg, rgba(33,42,58,.94), rgba(21,28,39,.92));
+    }
+    html.dark-mode .court-action:hover, body.dark-mode .court-action:hover { background: rgba(240,184,162,.12); }
+    html.dark-mode .court-action.primary, body.dark-mode .court-action.primary { background: rgba(240,184,162,.13); color: var(--primary); }
+    html.dark-mode .court-action.primary:hover, body.dark-mode .court-action.primary:hover { background: rgba(240,184,162,.2); }
+    html.dark-mode .court-record-card .court-card-actions, body.dark-mode .court-record-card .court-card-actions { border-top-color: rgba(148,163,184,.15); }
+    html.dark-mode .court-meta-sep, body.dark-mode .court-meta-sep { color: rgba(148,163,184,.4); }
+    html.dark-mode .court-meta-pending, body.dark-mode .court-meta-pending { background: rgba(251,146,60,.14); color: #fdba74; }
+    html.dark-mode .court-meta-done, body.dark-mode .court-meta-done { background: rgba(110,231,183,.12); color: #6ee7b7; }
+    html.dark-mode .court-meta-link, body.dark-mode .court-meta-link { background: rgba(148,163,184,.13); color: var(--muted); }
+    html.dark-mode .court-meta-link:hover, body.dark-mode .court-meta-link:hover { background: rgba(240,184,162,.14); color: var(--primary); }
+    html.dark-mode .court-file, body.dark-mode .court-file {
+      border-color: rgba(255,255,255,.09);
+      background: linear-gradient(180deg, rgba(43,54,73,.7), rgba(28,37,52,.58));
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 1px 2px rgba(0,0,0,.3), 0 10px 22px -14px rgba(0,0,0,.45);
+    }
+    html.dark-mode .court-file:hover, body.dark-mode .court-file:hover {
+      border-color: rgba(240,184,162,.26);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.09), 0 2px 4px rgba(0,0,0,.32), 0 14px 28px -14px rgba(0,0,0,.5);
+    }
+    html.dark-mode .court-file-ext, body.dark-mode .court-file-ext {
+      color: #aab6c8;
+      background: linear-gradient(160deg, rgba(71,85,105,.8), rgba(51,65,85,.5));
+      border-color: rgba(148,163,184,.22);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.08);
+    }
+    html.dark-mode .court-file-ext[data-ext="pdf"], body.dark-mode .court-file-ext[data-ext="pdf"] {
+      color: var(--primary);
+      background: linear-gradient(160deg, rgba(240,184,162,.22), rgba(240,184,162,.07));
+      border-color: rgba(240,184,162,.24);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.12);
+    }
+    html.dark-mode .court-file-name, body.dark-mode .court-file-name { color: var(--text); }
+    html.dark-mode .court-file-name:hover, body.dark-mode .court-file-name:hover {
+      color: var(--primary); text-decoration-color: rgba(240,184,162,.4);
+    }
+    html.dark-mode .court-file-btn, body.dark-mode .court-file-btn { background: rgba(148,163,184,.15); color: #aab6c8; }
+    html.dark-mode .court-file-btn:hover, body.dark-mode .court-file-btn:hover { background: rgba(240,184,162,.15); color: var(--primary); }
+    @media (prefers-reduced-transparency: reduce) {
+      html.dark-mode .court-file, body.dark-mode .court-file { background: #1e2736; }
+    }
+    .court-kind-tabs {
+      display: flex; gap: 5px; padding: 5px;
+      background: linear-gradient(180deg, rgba(241,245,249,.76), rgba(226,232,240,.54));
+      border: 1px solid rgba(203,213,225,.62);
+      border-radius: 16px;
+      width: fit-content; min-width: 0; max-width: 100%;
+      overflow-x: auto; scrollbar-width: none;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.68), 0 12px 34px rgba(15,23,42,.08);
+      backdrop-filter: blur(24px) saturate(1.5);
+      -webkit-backdrop-filter: blur(24px) saturate(1.5);
+    }
+    .court-kind-tabs::-webkit-scrollbar { display: none; }
+    .court-kind-tabs .tab { height: 32px; padding: 0 12px; border-radius: 11px; }

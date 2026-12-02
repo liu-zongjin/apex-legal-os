@@ -1,0 +1,264 @@
+    /* 案件详情的编辑态沿用查看态的单元格；仅将文字替换为无边框可编辑内容。 */
+    .drawer .case-section-editor .detail-edit-list dd {
+      display: flex;
+      align-items: center;
+      min-height: 36px;
+      padding: 10px 14px;
+    }
+    .drawer .case-section-editor .detail-edit-list .input,
+    .drawer .case-section-editor .detail-edit-table .input {
+      width: 100%;
+      min-height: 0 !important;
+      height: auto !important;
+      padding: 0 !important;
+      border: 0 !important;
+      border-radius: 0 !important;
+      outline: 0;
+      background: transparent !important;
+      box-shadow: none !important;
+      color: inherit;
+      font: inherit;
+      line-height: inherit;
+    }
+    .drawer .case-section-editor .detail-edit-table th,
+    .drawer .case-section-editor .detail-edit-table td { padding: 8px 10px; }
+    .drawer .case-section-editor .detail-edit-table .detail-edit-remove { width: 30px; padding: 3px; }
+    .drawer .case-section-editor .case-inline-party-row .input { border: 0 !important; border-radius: 0 !important; background: transparent !important; }
+    .drawer .case-section-editor:has(.contact-editor-hub) { padding: 0; }
+    .drawer .case-section-editor .contact-editor-hub { padding: 14px; }
+    .drawer .case-section-editor .contact-editor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .drawer .case-section-editor .contact-edit-category-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 7px;
+    }
+    .drawer .case-section-editor .contact-category-drop-hint {
+      margin-left: auto;
+      color: #98a2b3;
+      font-size: 11px;
+      font-weight: 520;
+      white-space: nowrap;
+    }
+    .drawer .case-section-editor .contact-edit-groups { display: grid; gap: 8px; }
+    .drawer .case-section-editor .contact-group {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto !important;
+      grid-template-areas: none !important;
+      align-items: start;
+      gap: 8px;
+      padding: 8px 0 0;
+      border: 0;
+      border-top: 1px dashed #e2e8f0;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    .drawer .case-section-editor .contact-group:first-child { padding-top: 0; border-top: 0; }
+    .drawer .case-section-editor .contact-edit-content { min-width: 0; color: #1d2939; font-size: 13px; font-weight: 540; line-height: 1.72; }
+    .drawer .case-section-editor .contact-display-note {
+      grid-column: 1 / -1;
+      margin: 0 0 2px;
+      padding: 8px 10px;
+      border: 1px solid rgba(54, 95, 145, .16);
+      border-radius: 8px;
+      background: rgba(54, 95, 145, .045);
+    }
+    .drawer .case-section-editor .contact-display-options {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 9px;
+      margin-top: 4px;
+      color: #667085;
+      font-size: 11px;
+      line-height: 1.4;
+    }
+    .drawer .case-section-editor .contact-display-options > span { color: #98a2b3; }
+    .drawer .case-section-editor .contact-display-options label { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; color: #365f91; }
+    .drawer .case-section-editor .contact-display-options input { margin: 0; accent-color: #365f91; }
+    .drawer .case-section-editor .contact-edit-line { display: flex; align-items: baseline; min-width: 0; min-height: 22px; }
+    .drawer .case-section-editor .contact-edit-line > span { flex: 0 0 auto; }
+    .drawer .case-section-editor .contact-edit-inline {
+      min-width: 0;
+      height: 22px !important;
+      min-height: 22px !important;
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      outline: 0;
+      background: transparent;
+      box-shadow: none;
+      color: inherit;
+      font: inherit;
+      line-height: inherit;
+    }
+    .drawer .case-section-editor .contact-edit-role { width: 4.2em; }
+    .drawer .case-section-editor .contact-edit-value { flex: 1 1 auto; width: 100%; }
+    .drawer .case-section-editor .contact-edit-notes { align-items: flex-start; }
+    .drawer .case-section-editor .contact-edit-notes textarea {
+      height: auto !important;
+      min-height: 22px !important;
+      padding: 0 !important;
+      background: transparent !important;
+      resize: none;
+      overflow: hidden;
+    }
+    .drawer .case-section-editor .contact-edit-actions { display: grid; gap: 5px; }
+    .drawer .case-section-editor .contact-edit-groups.contact-dragging {
+      margin: -4px;
+      padding: 4px;
+      border-radius: 8px;
+      background: rgba(54, 95, 145, .045);
+    }
+    .drawer .case-section-editor .contact-edit-groups.drop-target {
+      min-height: 54px;
+      border: 1px dashed #365f91;
+      border-radius: 9px;
+      background: rgba(54, 95, 145, .055);
+    }
+    .drawer .case-section-editor .contact-edit-category.drop-target {
+      box-shadow: 0 0 0 2px rgba(54, 95, 145, .12);
+    }
+    .drawer .case-section-editor .contact-edit-category.contact-dragging .contact-edit-category-head::after {
+      content: '拖动中 · 松开完成排序';
+      margin-left: auto;
+      color: #365f91;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .drawer .case-section-editor .contact-edit-drag-handle {
+      width: 30px;
+      min-width: 30px;
+      height: 30px;
+      padding: 0;
+      border-color: transparent;
+      background: transparent;
+      color: #98a2b3;
+      cursor: grab;
+      font-size: 16px;
+      letter-spacing: -2px;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-user-drag: none;
+    }
+    .drawer .case-section-editor .contact-edit-drag-handle:hover {
+      color: #365f91;
+      background: #f2f6fb;
+    }
+    .drawer .case-section-editor .contact-edit-drag-handle:active { cursor: grabbing; }
+    .drawer .case-section-editor .contact-group {
+      position: relative;
+      transition: transform 180ms cubic-bezier(.2, .8, .2, 1), background-color 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
+    }
+    .drawer .case-section-editor .contact-group.dragging {
+      z-index: 2;
+      opacity: .58;
+      background: #f4f8fd;
+      box-shadow: 0 4px 14px rgba(54, 95, 145, .16);
+    }
+    .drawer .case-section-editor .contact-group.drag-insert-before::before,
+    .drawer .case-section-editor .contact-group.drag-insert-after::after {
+      content: '';
+      position: absolute;
+      right: 0;
+      left: 0;
+      z-index: 3;
+      height: 3px;
+      border-radius: 99px;
+      background: #365f91;
+      box-shadow: 0 0 0 2px rgba(54, 95, 145, .12);
+      pointer-events: none;
+    }
+    .drawer .case-section-editor .contact-group.drag-insert-before::before { top: -5px; }
+    .drawer .case-section-editor .contact-group.drag-insert-after::after { bottom: -5px; }
+    .drawer .case-section-editor .contact-group > .contact-sync-btn,
+    .drawer .case-section-editor .contact-group > .contact-group-remove { grid-area: auto; align-self: start; justify-self: auto; }
+    .drawer .case-section-editor .contact-group-remove {
+      width: 30px;
+      min-width: 30px;
+      height: 30px;
+      padding: 0;
+      border-color: transparent;
+      background: transparent;
+    }
+    .drawer .case-section-editor .contact-edit-memo { grid-column: 1 / -1; }
+    .drawer .case-section-editor .contact-edit-memo-input {
+      display: block;
+      width: 100%;
+      height: auto !important;
+      min-height: 22px !important;
+      padding: 0 !important;
+      background: transparent !important;
+      resize: none;
+      overflow: hidden;
+    }
+    .drawer .case-editable-section:has(.case-section-editor) { overflow: visible; }
+    .drawer .case-detail-main > * { min-width: 0; }
+    .drawer .case-section-editor .detail-edit-table td {
+      height: 36px;
+      vertical-align: middle;
+      line-height: 1.55;
+    }
+    .drawer .case-section-editor .detail-edit-table .input {
+      margin: 0;
+      vertical-align: middle;
+    }
+    .drawer .case-section-editor .detail-edit-table .lookup-cell { position: static; overflow: visible; }
+    .drawer .case-section-editor .detail-edit-table .detail-edit-remove {
+      padding: 0;
+      text-align: center;
+      vertical-align: middle;
+    }
+    .drawer .case-section-editor .detail-edit-table .detail-edit-remove .btn {
+      display: inline-grid;
+      place-items: center;
+      width: 28px;
+      min-width: 28px;
+      height: 28px;
+      min-height: 28px;
+      margin: 0;
+      padding: 0;
+      line-height: 1;
+    }
+    .drawer .case-section-editor .case-number-mini.detail-edit-table th:nth-child(1),
+    .drawer .case-section-editor .case-number-mini.detail-edit-table td:nth-child(1) { width: 34px; }
+    .drawer .case-section-editor .case-number-mini.detail-edit-table th:nth-child(2),
+    .drawer .case-section-editor .case-number-mini.detail-edit-table td:nth-child(2) { width: 40px; }
+    .drawer .case-section-editor .case-number-mini.detail-edit-table th:nth-child(3),
+    .drawer .case-section-editor .case-number-mini.detail-edit-table td:nth-child(3) { width: 106px; }
+    .drawer .case-section-editor .case-number-mini.detail-edit-table th:nth-child(4),
+    .drawer .case-section-editor .case-number-mini.detail-edit-table td:nth-child(4) { width: 196px; }
+    .drawer .case-section-editor .case-number-mini.detail-edit-table th:nth-child(5),
+    .drawer .case-section-editor .case-number-mini.detail-edit-table td:nth-child(5) { width: 178px; }
+    .drawer .case-section-editor .case-number-mini.detail-edit-table th:nth-child(n+6),
+    .drawer .case-section-editor .case-number-mini.detail-edit-table td:nth-child(n+6) { width: 120px; }
+    .drawer .case-section-editor .case-number-mini.detail-edit-table th:last-child,
+    .drawer .case-section-editor .case-number-mini.detail-edit-table td:last-child { width: 34px; }
+    .drawer .case-section-editor .case-no-drag-cell { padding: 0; text-align: center; vertical-align: middle; }
+    .drawer .case-section-editor .case-no-drag-handle {
+      width: 26px;
+      min-width: 26px;
+      height: 30px;
+      min-height: 30px;
+      padding: 0;
+      border-color: transparent;
+      background: transparent;
+      color: #98a2b3;
+      cursor: grab;
+      font-size: 16px;
+      letter-spacing: -2px;
+      touch-action: none;
+    }
+    .drawer .case-section-editor .case-no-drag-handle:hover { color: var(--primary); background: var(--primary-weak); }
+    .drawer .case-section-editor .case-no-drag-handle:active { cursor: grabbing; }
+    .drawer .case-section-editor tr[data-case-number-row].dragging td { opacity: .55; background: var(--primary-weak); }
+    .drawer .case-section-editor tr[data-case-number-row].drag-over td { background: rgba(54, 95, 145, .08); }
+    .drawer .case-section-editor tr[data-case-number-row].drag-insert-before td { border-top: 3px solid var(--primary); }
+    .drawer .case-section-editor tr[data-case-number-row].drag-insert-after td { border-bottom: 3px solid var(--primary); }
+    @media (max-width: 900px) {
+      .drawer .case-section-editor .contact-editor-grid { grid-template-columns: 1fr; }
+    }

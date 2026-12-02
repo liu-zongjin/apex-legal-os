@@ -1,0 +1,1284 @@
+
+/* ─────────────────────────────────────────────
+   响应式
+───────────────────────────────────────────── */
+@media (max-width: 768px) {
+  .sidebar { position: fixed; left: 0; top: 0; bottom: 0; transform: translateX(-100%); transition: transform .25s ease; }
+  .sidebar.mobile-open { transform: translateX(0); }
+  .article-grid { padding: 16px; grid-template-columns: 1fr; gap: 14px; }
+  .article-grid.list-view {
+    position: static;
+    flex: 1;
+    padding: 14px 16px 92px;
+    gap: 14px;
+  }
+  .topbar {
+    padding: 10px 16px;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .topbar-left {
+    width: 100%;
+  }
+  .topbar-right {
+    margin-left: 0;
+    flex-wrap: wrap;
+  }
+  .density-menu {
+    order: 4;
+  }
+  .stats-bar { padding: 10px 16px; }
+  .search-bar {
+    order: 3;
+    width: 100%;
+    max-width: none;
+    flex-basis: 100%;
+  }
+  .search-input {
+    padding-right: 94px;
+  }
+  .article-card { padding: 16px; min-height: 200px; }
+  .article-card-list {
+    grid-template-columns: 1fr;
+    align-items: flex-start;
+    min-height: 0;
+    padding: 20px;
+    gap: 16px;
+  }
+  .article-card-list .card-list-left {
+    grid-column: 1;
+    width: 100%;
+    gap: 14px;
+  }
+  .article-card-list .card-list-content {
+    padding-right: 0;
+  }
+  .article-card-list .card-title {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .article-card-list .card-list-right {
+    grid-column: 1;
+    width: 100%;
+    align-items: flex-start;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+    padding-top: 0;
+  }
+  .article-card-list .card-list-meta {
+    width: 100%;
+  }
+}
+
+/* 搜索高亮 */
+mark {
+  background: #fef08a;
+  color: var(--text);
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+body.dark-mode mark {
+  background: rgba(251, 191, 36, 0.3);
+  color: #fef3c7;
+}
+
+/* 图片链接样式 */
+.image-link {
+  color: var(--accent);
+  text-decoration: none;
+  cursor: pointer;
+  border-bottom: 1px dashed var(--accent);
+  transition: all 0.2s;
+}
+
+.image-link:hover {
+  color: var(--navy-light);
+  border-bottom-style: solid;
+}
+
+/* 黑夜模式下的图片链接 */
+body.dark-mode .image-link {
+  color: #fbbf24;
+  border-bottom-color: #fbbf24;
+}
+
+body.dark-mode .image-link:hover {
+  color: #e2c97e;
+  border-bottom-color: #e2c97e;
+}
+
+/* 正文中的图片段落 */
+.detail-body p.body-image {
+  text-indent: 0;
+  text-align: center;
+  margin: 1.5em 0;
+  padding: 20px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* 图片预览 Modal */
+.image-preview-modal {
+  display: none;
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2000;
+}
+
+.image-preview-modal.open {
+  display: block;
+}
+
+.image-preview-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(4px);
+}
+
+.image-preview-content {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 90%;
+  max-height: 90%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.image-preview-content img {
+  max-width: 100%;
+  max-height: 90vh;
+  object-fit: contain;
+  border-radius: 8px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+}
+
+.image-preview-close {
+  position: absolute;
+  top: -50px;
+  right: 0;
+  width: 40px;
+  height: 40px;
+  background: rgba(30, 41, 59, 0.9);
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+  transition: all 0.2s;
+}
+
+.image-preview-close:hover {
+  background: rgba(30, 41, 59, 1);
+  transform: scale(1.1);
+}
+
+.image-preview-close svg {
+  width: 24px;
+  height: 24px;
+}
+
+.image-preview-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px;
+  color: var(--text);
+  text-align: center;
+}
+
+.image-preview-error p {
+  margin: 12px 0;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.image-preview-error a {
+  color: #3b82f6;
+  text-decoration: underline;
+}
+
+/* 全屏模式下的图片预览 */
+.modal-detail.fullscreen .image-preview-modal {
+  z-index: 10000;
+}
+
+/* 点击Esc关闭图片预览 */
+.image-preview-modal:has(.open) ~ * {
+  pointer-events: none;
+}
+
+/* ─────────────────────────────────────────────
+   黑夜模式样式
+───────────────────────────────────────────── */
+
+body.dark-mode,
+html.dark-mode-early body {
+  --bg: #0f172a;
+  --bg-card: #1e293b;
+  --bg-soft: #172033;
+  --border: #334155;
+  --border-light: #475569;
+  --text: #e2e8f0;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --accent-bg: rgba(139, 26, 26, 0.15);
+  --danger-bg: rgba(220, 38, 38, 0.15);
+  --success-bg: rgba(22, 163, 74, 0.15);
+  --shadow-sm: 0 1px 3px rgba(0,0,0,.3), 0 1px 2px rgba(0,0,0,.2);
+  --shadow: 0 4px 12px rgba(0,0,0,.4), 0 2px 4px rgba(0,0,0,.2);
+  --shadow-lg: 0 20px 40px rgba(0,0,0,.5), 0 8px 16px rgba(0,0,0,.3);
+  
+  /* RGB 变量用于透明度效果 - 黑夜模式 */
+  --bg-card-rgb: 30, 41, 59;      /* #1e293b */
+  --border-rgb: 51, 65, 85;       /* #334155 */
+  --bg-rgb: 15, 23, 42;           /* #0f172a */
+}
+
+/* 黑夜模式下的主题图标显示 */
+body:not(.dark-mode) .theme-icon-moon { display: none; }
+body.dark-mode .theme-icon-sun { display: none; }
+/* early 阶段也隐藏太阳图标 */
+html.dark-mode-early body .theme-icon-sun { display: none; }
+
+/* 黑夜模式下的图片预览关闭按钮 */
+body.dark-mode .image-preview-close {
+  background: rgba(51, 65, 85, 0.9);
+  color: var(--text);
+}
+
+body.dark-mode .image-preview-close:hover {
+  background: rgba(51, 65, 85, 1);
+}
+
+/* 黑夜模式下的文章卡片 */
+body.dark-mode .article-card {
+  background: var(--bg-card);
+  border-color: rgba(var(--border-rgb), 0.72);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+body.dark-mode .article-card:hover {
+  border-color: rgba(226, 201, 126, 0.28);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+  transform: translateY(-2px);
+  background: #223047;
+  z-index: 5;
+}
+
+body.dark-mode .card-title {
+  color: var(--text);
+}
+
+body.dark-mode .card-summary {
+  color: var(--text-secondary);
+}
+
+body.dark-mode .domain-tag {
+  background: rgba(139, 26, 26, 0.2);
+  color: #fbbf24;
+}
+
+body.dark-mode .card-date,
+body.dark-mode .card-source-label {
+  color: var(--text-muted);
+}
+
+/* 黑夜模式下的侧边栏 */
+body.dark-mode .sidebar {
+  background: 
+    linear-gradient(180deg, rgba(255,255,255,0.05) 0%, transparent 28%, rgba(0,0,0,0.12) 100%),
+    hsl(217, 33%, 13%);
+  border-color: var(--border);
+}
+
+/* 黑夜模式底部金色光带 */
+body.dark-mode .sidebar::before {
+  background: linear-gradient(
+    0deg,
+    rgba(255, 200, 100, 0.20) 0%,
+    rgba(255, 180, 80, 0.12) 30%,
+    rgba(255, 160, 60, 0.05) 60%,
+    transparent 100%
+  );
+}
+
+body.dark-mode .sidebar-header {
+  border-bottom-color: rgba(255,255,255,0.08);
+}
+
+/* 黑夜模式下的导航项 */
+body.dark-mode .nav-item {
+  color: var(--text);
+}
+
+body.dark-mode .nav-item:hover {
+  background: rgba(255,255,255,0.05);
+}
+
+body.dark-mode .nav-item.active {
+  background: rgba(251, 191, 36, 0.1);
+  color: #fbbf24;
+  border-left: 3px solid var(--gold);
+}
+
+body.dark-mode .nav-count {
+  background: rgba(139, 26, 26, 0.3);
+  color: rgba(255,255,255,.8);
+}
+
+body.dark-mode .nav-item.active .nav-count {
+  background: rgba(251, 191, 36, 0.3);
+  color: #fbbf24;
+}
+
+/* 黑夜模式下的领域列表 */
+body.dark-mode .domain-item {
+  color: var(--text);
+}
+
+body.dark-mode .domain-item:hover {
+  background: rgba(255,255,255,0.05);
+}
+
+body.dark-mode .domain-item.active {
+  background: rgba(251, 191, 36, 0.09);
+  color: #fbbf24;
+  border-left: 3px solid var(--gold);
+}
+
+body.dark-mode .domain-dot {
+  background: var(--navy-light);
+}
+
+body.dark-mode .domain-item.active .domain-dot {
+  background: var(--gold);
+}
+
+body.dark-mode .domain-count {
+  color: var(--text-muted);
+}
+
+/* 黑夜模式下的自定义标签AI按钮 */
+body.dark-mode .tag-ask-btn {
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+
+body.dark-mode .tag-ask-btn:hover {
+  background: var(--border-light);
+  border-color: var(--text-secondary);
+  color: var(--text);
+}
+
+body.dark-mode .domain-item.active .tag-ask-btn {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+body.dark-mode .domain-item.active .tag-ask-btn:hover {
+  background: rgba(251, 191, 36, 0.15);
+  border-color: var(--gold-light);
+  color: var(--gold-light);
+}
+
+/* 黑夜模式下的顶栏 */
+body.dark-mode .topbar {
+  background: var(--bg-card);
+  border-color: var(--border);
+}
+
+body.dark-mode .page-title {
+  color: var(--text);
+}
+
+body.dark-mode .density-trigger,
+body.dark-mode .density-dropdown {
+  background: var(--bg-card);
+  border-color: var(--border);
+}
+
+body.dark-mode .density-menu.open .density-trigger,
+body.dark-mode .density-trigger:hover {
+  border-color: rgba(251, 191, 36, 0.28);
+}
+
+body.dark-mode .density-option:hover {
+  background: var(--border-light);
+}
+
+body.dark-mode .density-option.active {
+  background: rgba(251, 191, 36, 0.16);
+  color: var(--gold-light);
+}
+
+/* 黑夜模式下的搜索框 */
+body.dark-mode .search-input {
+  background: transparent;
+  color: var(--text);
+}
+
+body.dark-mode .search-input:focus {
+  background: transparent;
+}
+
+body.dark-mode .search-input::placeholder {
+  color: var(--text-muted);
+}
+
+body.dark-mode .search-clear {
+  background: var(--border);
+  color: var(--text-muted);
+}
+
+body.dark-mode .search-clear:hover {
+  background: var(--text-muted);
+  color: var(--text);
+}
+
+body.dark-mode .search-icon {
+  color: var(--text-muted);
+}
+
+/* 黑夜模式下的统计栏 */
+body.dark-mode .stats-bar {
+  background: var(--bg-soft);
+  border-color: var(--border);
+}
+
+body.dark-mode .stat-num {
+  color: #fbbf24;
+}
+
+body.dark-mode .stat-label {
+  color: var(--text-secondary);
+}
+
+body.dark-mode .stat-divider {
+  background: var(--border);
+}
+
+/* 黑夜模式下的按钮 */
+body.dark-mode .btn-icon {
+  color: var(--text);
+}
+
+body.dark-mode .btn-icon:hover {
+  background: rgba(255,255,255,0.05);
+  box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+}
+
+body.dark-mode .btn-delete {
+  color: var(--text-muted);
+}
+
+body.dark-mode .btn-delete:hover {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+
+/* 黑夜模式下的toggle */
+body.dark-mode .toggle-slider {
+  background: var(--border);
+}
+
+body.dark-mode .toggle-slider::after {
+  background: var(--text);
+}
+
+body.dark-mode .toggle-label input:checked + .toggle-slider {
+  background: var(--navy-light);
+}
+
+body.dark-mode .toggle-label input:checked + .toggle-slider::after {
+  background: #fff;
+}
+
+body.dark-mode .toggle-text {
+  color: var(--text-secondary);
+}
+
+/* 黑夜模式下的模态框 */
+body.dark-mode .modal-overlay {
+  background: rgba(0,0,0,0.8);
+}
+
+body.dark-mode .modal {
+  background: var(--bg-card);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+body.dark-mode .modal-header h2 {
+  color: var(--text);
+}
+
+body.dark-mode .form-input {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+body.dark-mode .form-input::placeholder {
+  color: var(--text-muted);
+}
+
+/* 黑夜模式下的Tab切换 */
+body.dark-mode .tab-group {
+  background: var(--bg);
+  border-color: var(--border);
+}
+
+/* 黑夜模式下的文件拖放区 */
+body.dark-mode .file-drop-zone {
+  background: var(--bg);
+  border-color: var(--border);
+}
+
+body.dark-mode .file-drop-zone:hover,
+body.dark-mode .file-drop-zone.drag-over {
+  border-color: var(--navy-light);
+  background: rgba(139, 26, 26, 0.05);
+  box-shadow: 0 4px 12px rgba(139, 26, 26, 0.15);
+}
+
+body.dark-mode .file-selected {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+/* 黑夜模式下的进度条 */
+body.dark-mode .submit-progress {
+  background: var(--bg);
+  color: var(--text-secondary);
+}
+
+/* 黑夜模式下的分页按钮 */body.dark-mode .page-btn.active {
+  background: var(--navy-light);
+  color: #fff;
+  border-color: var(--navy-light);
+}
+
+/* 黑夜模式下的主按钮和次要按钮 */
+body.dark-mode .btn-primary {
+  background: linear-gradient(135deg, var(--navy) 0%, var(--navy-light) 100%);
+  color: #fff;
+}
+
+body.dark-mode .btn-primary:hover {
+  background: linear-gradient(135deg, var(--navy-light) 0%, var(--navy) 100%);
+}
+
+body.dark-mode .btn-secondary {
+  background: var(--bg);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+body.dark-mode .btn-secondary:hover {
+  background: var(--border-light);
+  color: var(--text);
+}
+
+/* 黑夜模式下的进度条 */
+body.dark-mode .progress-spinner {
+  border-color: var(--border);
+  border-top-color: var(--navy);
+}
+
+/* 黑夜模式下的详情页面 */
+body.dark-mode .modal-detail {
+  background: var(--bg-card);
+  color: var(--text);
+}
+
+body.dark-mode .modal-detail h2 {
+  color: var(--text);
+}
+
+body.dark-mode .detail-meta {
+  border-bottom-color: var(--border);
+}
+
+body.dark-mode .meta-tag.domain {
+  background: rgba(139, 26, 26, 0.2);
+  color: #fbbf24;
+}
+
+body.dark-mode .meta-tag.source {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+body.dark-mode .meta-tag.date {
+  background: var(--border-light);
+  color: var(--text-secondary);
+}
+
+body.dark-mode .meta-tag.author {
+  background: rgba(139, 26, 26, 0.2);
+  color: #fbbf24;
+}
+
+body.dark-mode .meta-tag.author:hover {
+  background: rgba(139, 26, 26, 0.3);
+}
+
+/* 黑夜模式下的编辑按钮 */
+body.dark-mode .btn-edit-summary {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--text-secondary);
+}
+
+body.dark-mode .btn-edit-summary:hover {
+  background: var(--border-light);
+  color: var(--text);
+}
+
+body.dark-mode .btn-edit-body {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--text-secondary);
+}
+
+body.dark-mode .btn-edit-body:hover {
+  background: var(--border-light);
+  color: var(--text);
+}
+
+body.dark-mode .format-toolbar {
+  background: var(--bg);
+  border-color: var(--border);
+}
+
+body.dark-mode .format-btn {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+body.dark-mode .format-btn:hover {
+  background: var(--border-light);
+}
+
+body.dark-mode .format-color-wrap {
+  background: var(--bg);
+  border-color: var(--border);
+}
+
+body.dark-mode .format-divider {
+  background: var(--border);
+}
+
+body.dark-mode .format-select {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+body.dark-mode .body-editor {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+body.dark-mode .nav-section-header:hover {
+  background: rgba(255,255,255,0.05);
+}
+
+body.dark-mode .nav-section-header .nav-section-title {
+  color: rgba(255,255,255,0.35);
+}
+
+body.dark-mode .nav-section-toggle {
+  color: rgba(255,255,255,0.35);
+}
+
+/* 黑夜模式下的正文 */
+body.dark-mode .detail-body {
+  color: var(--text);
+}
+
+body.dark-mode .detail-body p,
+body.dark-mode .detail-body li,
+body.dark-mode .detail-body blockquote {
+  color: var(--text);
+}
+
+body.dark-mode .detail-body p.body-heading,
+body.dark-mode .detail-body h1,
+body.dark-mode .detail-body h2,
+body.dark-mode .detail-body h3 {
+  color: #fbbf24;
+}
+
+body.dark-mode .detail-body p.body-heading-secondary,
+body.dark-mode .detail-body h4,
+body.dark-mode .detail-body h5,
+body.dark-mode .detail-body h6 {
+  color: var(--text);
+}
+
+body.dark-mode .detail-body p.body-label-heading {
+  color: #fbbf24;
+}
+
+body.dark-mode .detail-body p.body-meta-line {
+  color: var(--text-secondary);
+}
+
+/* 黑夜模式下的文章内容 */
+body.dark-mode .article-content {
+  color: var(--text);
+  line-height: 1.8;
+}
+
+body.dark-mode .article-content p {
+  margin-bottom: 1em;
+}
+
+body.dark-mode .article-content h1,
+body.dark-mode .article-content h2,
+body.dark-mode .article-content h3 {
+  color: var(--text);
+  margin-top: 1.5em;
+  margin-bottom: 0.8em;
+}
+
+/* 黑夜模式下的摘要：侧栏透明，两张卡片沿用暗色卡片背景 */
+body.dark-mode .detail-summary {
+  background: transparent;
+  color: var(--text);
+  border-left: none;
+  box-shadow: none;
+}
+
+body.dark-mode .detail-summary .sidebar-pane {
+  background: var(--bg-card);
+  border-color: var(--border);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .35);
+}
+
+body.dark-mode .detail-summary .sidebar-pane-title {
+  color: #fbbf24;
+}
+
+body.dark-mode .detail-summary .sidebar-toc-link.level-1,
+body.dark-mode .detail-summary .sidebar-toc-item.level-1 {
+  color: var(--text);
+}
+
+body.dark-mode .sidebar-toc-link:hover {
+  color: #fbbf24;
+  background: rgba(139,26,26,0.2);
+}
+
+/* 黑夜模式下的笔记面板 */
+body.dark-mode .notes-panel {
+  background: var(--bg-card);
+  border-left-color: var(--border);
+  color: var(--text);
+}
+
+body.dark-mode .notes-input-area {
+  background: var(--bg-card);
+  box-shadow: 0 -2px 8px rgba(0,0,0,0.3);
+}
+
+body.dark-mode .notes-header h3 {
+  color: var(--text);
+  border-bottom-color: var(--border);
+}
+
+body.dark-mode .note-textarea {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+body.dark-mode .note-textarea::placeholder {
+  color: var(--text-muted);
+}
+
+body.dark-mode .note-item {
+  background: var(--bg);
+  border-color: var(--border);
+}
+
+body.dark-mode .note-item.active {
+  border-color: rgba(248, 113, 113, 0.52);
+  background: rgba(248, 113, 113, 0.1);
+  box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.1);
+}
+
+body.dark-mode .note-card-index {
+  background: rgba(248, 113, 113, 0.16);
+  color: #fca5a5;
+}
+
+body.dark-mode .note-item.clickable:hover {
+  background: var(--border-light);
+}
+
+body.dark-mode .note-content {
+  color: var(--text);
+}
+
+body.dark-mode .note-selected-text::before {
+  color: #f87171;
+  opacity: 0.15;
+}
+
+body.dark-mode .note-selected-text::after {
+  color: #f87171;
+  opacity: 0.1;
+}
+
+body.dark-mode .note-highlight {
+  background: rgba(248, 113, 113, 0.16);
+  border-bottom-color: rgba(248, 113, 113, 0.38);
+  color: inherit;
+}
+
+body.dark-mode .note-highlight:hover {
+  background: rgba(248, 113, 113, 0.22);
+  border-bottom-color: rgba(248, 113, 113, 0.58);
+}
+
+body.dark-mode .note-highlight.active {
+  background: rgba(248, 113, 113, 0.28);
+  color: inherit;
+  box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.16);
+}
+
+/* 黑夜模式下的空状态 */
+body.dark-mode .empty-state {
+  color: var(--text-muted);
+}
+
+body.dark-mode .empty-state svg circle {
+  stroke: var(--text-muted);
+}
+
+body.dark-mode .empty-state path {
+  stroke: var(--text-muted);
+}
+
+body.dark-mode .empty-state p {
+  color: var(--text);
+}
+
+body.dark-mode .empty-state span {
+  color: var(--text-secondary);
+}
+
+/* 黑夜模式下的笔记滚动条 */
+body.dark-mode .notes-list::-webkit-scrollbar-thumb {
+  background: var(--border);
+}
+
+body.dark-mode .notes-list::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* 黑夜模式下的加载状态 */
+body.dark-mode .skeleton {
+  background: linear-gradient(90deg, var(--bg) 25%, var(--border-light) 50%, var(--bg) 75%);
+  background-size: 200% 100%;
+}
+
+/* 黑夜模式下的滚动条 */
+body.dark-mode ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+body.dark-mode ::-webkit-scrollbar-track {
+  background: var(--bg);
+}
+
+body.dark-mode ::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
+
+body.dark-mode ::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* 黑夜模式下的标签切换 */
+body.dark-mode .tab {
+  color: var(--text-secondary);
+}
+
+body.dark-mode .tab:hover {
+  color: var(--text);
+  background: rgba(255,255,255,0.05);
+}
+
+body.dark-mode .tab.active {
+  background: var(--bg-card);
+  color: #fbbf24;
+  border-color: var(--border);
+  box-shadow: 0 1px 3px rgba(0,0,0,.3);
+}
+
+/* 黑夜模式下的全屏模式 */
+body.dark-mode .modal-detail.fullscreen {
+  background: var(--bg);
+}
+
+body.dark-mode .modal-detail.fullscreen .detail-body {
+  color: var(--text);
+}
+
+body.dark-mode .modal-detail.fullscreen .notes-panel {
+  background: var(--bg-card);
+  border-left-color: var(--border);
+}
+
+/* 黑夜模式下的图片预览 */
+body.dark-mode .image-preview-overlay {
+  background: rgba(0, 0, 0, 0.9);
+}
+
+body.dark-mode .image-preview-content img {
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+}
+
+body.dark-mode .image-preview-error {
+  color: var(--text);
+}
+
+body.dark-mode .image-preview-error a {
+  color: #3b82f6;
+}
+
+/* 黑夜模式下的侧边栏按钮 */
+body.dark-mode .btn-add {
+  background: var(--gold);
+  color: var(--navy);
+}
+
+body.dark-mode .btn-add:hover {
+  background: var(--gold-light);
+  color: var(--navy-dark);
+}
+
+/* 黑夜模式下的全屏模式 */
+body.dark-mode .modal-detail.fullscreen {
+  background: var(--bg);
+}
+
+body.dark-mode .modal-detail.fullscreen .detail-body {
+  color: var(--text);
+}
+
+body.dark-mode .modal-detail.fullscreen .notes-panel {
+  background: var(--bg-card);
+  border-left-color: var(--border);
+}
+
+/* 黑夜模式下的表单标签 */
+body.dark-mode .form-group label {
+  color: var(--text);
+}
+
+body.dark-mode .form-hint {
+  color: var(--text-muted);
+}
+
+body.dark-mode .drop-title {
+  color: var(--text);
+}
+
+body.dark-mode .drop-hint {
+  color: var(--text-muted);
+}
+
+/* ─────────────────────────────────────────────
+   标签样式
+───────────────────────────────────────────── */
+.tags-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 0;
+}
+
+.tags-empty {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  padding: 8px 0;
+}
+
+.bulk-tags-description {
+  margin: 5px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.bulk-tag-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bulk-tag-input-row .form-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.bulk-common-tags {
+  max-height: 190px;
+  overflow-y: auto;
+  align-content: flex-start;
+}
+
+.bulk-common-tags .tag-item {
+  font-family: inherit;
+}
+
+/* 弹窗内编辑标签区域的标签分类标题（限定在 .tags-list 上下文） */
+.tags-list .tag-category {
+  width: 100%;
+  margin: 8px 0 4px 0;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+/* 弹窗内编辑标签区域的标签胶囊（限定在 .tags-list 上下文，不污染侧边栏 .tag-item） */
+.tags-list .tag-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-radius: 6px;
+  font-size: 0.85rem;
+  border: 1px solid rgba(139, 26, 26, 0.2);
+  transition: all .3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.tags-list .tag-item:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 2px 6px rgba(139, 26, 26, 0.2);
+}
+
+.tags-list .tag-item.custom {
+  background: #f0fdf4;
+  color: #16a34a;
+  border-color: #bbf7d0;
+}
+
+.tags-list .tag-item.common {
+  background: #fef3c7;
+  color: #d97706;
+  border-color: #fde68a;
+  cursor: pointer;
+}
+
+.tags-list .tag-item.common:hover {
+  background: #fde68a;
+  transform: translateY(-2px);
+  box-shadow: 0 2px 6px rgba(217, 119, 6, 0.2);
+}
+
+.tag-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #dc2626;
+  color: white;
+  border: none;
+  cursor: pointer;
+  font-size: 1.2rem;
+  line-height: 1;
+  margin-left: 4px;
+  transition: background 0.2s ease;
+}
+
+.tag-remove:hover {
+  background: #b91c1c;
+}
+
+.meta-tag.tag {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-color: rgba(139, 26, 26, 0.2);
+}
+
+/* 笔记引用样式 - 简洁扁平设计 */
+.note-selected-text {
+  display: block;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  padding: 8px 12px;
+  background: rgba(0, 0, 0, 0.02);
+  border-left: 2px solid var(--border);
+  margin-top: 6px;
+}
+
+.article-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.4;
+  margin-bottom: 8px;
+}
+
+.article-summary {
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.6;
+  margin-bottom: 8px;
+}
+
+.article-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.meta-date {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* 黑夜模式下的引用样式 */
+.dark-mode .note-selected-text {
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.03);
+  border-left-color: var(--border);
+}
+
+.dark-mode .article-title {
+  color: var(--text-secondary);
+}
+
+.dark-mode .article-summary {
+  color: var(--text-muted);
+}
+
+/* ─────────────────────────────────────────────
+   笔记卡片样式 - 扁平化简洁设计
+───────────────────────────────────────────── */
+/* 扁平化笔记卡片 */
+.note-card {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  padding: 12px 0;
+  margin-bottom: 0;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.note-card:hover {
+  background: rgba(139, 26, 26, 0.03);
+}
+
+.note-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 6px;
+}
+
+.note-article-title {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 8px;
+  word-wrap: break-word;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+.note-article-title svg {
+  flex-shrink: 0;
+  color: var(--gold);
+  width: 14px;
+  height: 14px;
+}
+
+.note-source-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.note-source-title {
+  margin-bottom: 3px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.note-date {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.note-content {
+  padding-left: 20px;
+}
+
+.note-text {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 引用块 - 纯引号设计 */
+.note-selected-block {
+  margin-top: 6px;
+  padding: 0;
+  background: transparent;
+  position: relative;
+}

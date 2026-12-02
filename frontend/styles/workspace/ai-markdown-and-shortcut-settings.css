@@ -1,0 +1,652 @@
+
+/* AI增强 Markdown：结构清晰、紧凑，并与知识库正文风格保持一致。 */
+.ask-markdown {
+  color: inherit;
+  font-size: 14px;
+  line-height: 1.78;
+  overflow-wrap: anywhere;
+}
+
+.ask-markdown > :first-child { margin-top: 0 !important; }
+.ask-markdown > :last-child { margin-bottom: 0 !important; }
+.ask-markdown p { margin: 0 0 1em; }
+.ask-markdown h1,
+.ask-markdown h2,
+.ask-markdown h3,
+.ask-markdown h4,
+.ask-markdown h5,
+.ask-markdown h6 {
+  margin: 1.35em 0 .55em;
+  color: #29211f;
+  font-weight: 720;
+  line-height: 1.42;
+  letter-spacing: -.012em;
+}
+.ask-markdown h1 { font-size: 1.34em; }
+.ask-markdown h2 { padding-bottom: .36em; border-bottom: 1px solid #e9e2de; font-size: 1.22em; }
+.ask-markdown h3 { font-size: 1.12em; }
+.ask-markdown h4,
+.ask-markdown h5,
+.ask-markdown h6 { font-size: 1.02em; }
+.ask-markdown strong { color: #2e2522; font-weight: 700; }
+.ask-markdown em { color: #5f5551; }
+.ask-markdown del { color: #8a817d; }
+.ask-markdown ul,
+.ask-markdown ol { margin: .2em 0 1em; padding-left: 1.55em; }
+.ask-markdown li { margin: .28em 0; padding-left: .12em; }
+.ask-markdown li::marker { color: #8b1f1f; font-weight: 650; }
+.ask-markdown blockquote {
+  margin: .75em 0 1em;
+  padding: .25em 0 .25em 1em;
+  border-left: 3px solid #c9aaa2;
+  color: #655b57;
+  background: transparent;
+}
+.ask-markdown code {
+  padding: .13em .38em;
+  border: 1px solid #e6dfdb;
+  border-radius: 5px;
+  color: #753438;
+  background: #f5f1ef;
+  font: .92em/1.5 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.ask-markdown pre {
+  max-width: 100%;
+  margin: .8em 0 1.1em;
+  padding: 14px 16px;
+  overflow: auto;
+  border: 1px solid #e5ded9;
+  border-radius: 9px;
+  color: #342e2b;
+  background: #f5f2f0;
+  tab-size: 2;
+}
+.ask-markdown pre code {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  background: transparent;
+  white-space: pre;
+}
+.ask-markdown a { color: #8b1f1f; text-decoration: underline; text-decoration-color: rgba(139,31,31,.28); text-underline-offset: 3px; }
+.ask-markdown a:hover { text-decoration-color: currentColor; }
+.ask-markdown hr { height: 1px; margin: 1.25em 0; border: 0; background: #e9e2de; }
+.ask-markdown-table-wrap { max-width: 100%; margin: .8em 0 1.15em; overflow-x: auto; border: 1px solid #e5ded9; border-radius: 9px; background: #fff; }
+.ask-markdown table { width: 100%; min-width: 420px; border: 0; border-collapse: collapse; font-size: 13px; line-height: 1.55; }
+.ask-markdown th,
+.ask-markdown td { padding: 9px 11px; border: 0; border-right: 1px solid #ece6e2; border-bottom: 1px solid #ece6e2; vertical-align: top; }
+.ask-markdown th:last-child,
+.ask-markdown td:last-child { border-right: 0; }
+.ask-markdown tbody tr:last-child td { border-bottom: 0; }
+.ask-markdown th { color: #4a3f3a; background: #f7f3f1; font-weight: 680; }
+.ask-file-ref { display: inline-block; margin: 0 .08em; padding: 1px 5px; border: 1px solid rgba(128, 94, 55, .32); border-radius: 5px; color: #805e37; font-size: .86em; font-weight: 650; white-space: nowrap; cursor: pointer; background: rgba(128, 94, 55, .07); line-height: 1.4; }
+.ask-file-ref:hover, .ask-file-ref:focus-visible { background: rgba(128, 94, 55, .14); border-color: rgba(128, 94, 55, .55); outline: none; }
+.ask-cited-card.ask-cited-flash { animation: askCiteFlash 1.8s ease; }
+@keyframes askCiteFlash { 0% { box-shadow: 0 0 0 0 rgba(128, 94, 55, .5); } 40% { box-shadow: 0 0 0 5px rgba(128, 94, 55, .16); } 100% { box-shadow: 0 0 0 0 rgba(128, 94, 55, 0); } }
+
+body.dark-mode .ask-markdown h1,
+body.dark-mode .ask-markdown h2,
+body.dark-mode .ask-markdown h3,
+body.dark-mode .ask-markdown h4,
+body.dark-mode .ask-markdown h5,
+body.dark-mode .ask-markdown h6,
+body.dark-mode .ask-markdown strong { color: #edf0f4; }
+body.dark-mode .ask-markdown h2 { border-color: #303946; }
+body.dark-mode .ask-markdown em,
+body.dark-mode .ask-markdown blockquote { color: #b8c0cc; }
+body.dark-mode .ask-markdown blockquote { border-color: #76575b; }
+body.dark-mode .ask-markdown code { color: #f1c4c4; border-color: #3b4655; background: #1a2431; }
+body.dark-mode .ask-markdown pre { color: #dfe5ed; border-color: #303b49; background: #0d1420; }
+body.dark-mode .ask-markdown-table-wrap { border-color: #344052; background: #151c27; }
+body.dark-mode .ask-markdown th { color: #e5e7eb; background: #1b2532; }
+body.dark-mode .ask-markdown th,
+body.dark-mode .ask-markdown td { border-color: #303b49; }
+body.dark-mode .ask-markdown hr { background: #303946; }
+body.dark-mode .ask-file-ref { color: #d7b98a; border-color: rgba(215, 185, 138, .35); background: rgba(215, 185, 138, .08); }
+body.dark-mode .ask-file-ref:hover, body.dark-mode .ask-file-ref:focus-visible { background: rgba(215, 185, 138, .16); border-color: rgba(215, 185, 138, .6); }
+
+/* 设置中心 · 快捷键：以键盘为主视图，直接点选键位完成绑定。 */
+.settings-modal .settings-shortcuts-section {
+  max-width: none;
+}
+
+.settings-modal .shortcut-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 32px;
+  padding-bottom: 26px;
+}
+
+.shortcut-bound-summary {
+  width: auto;
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: end;
+  gap: 3px 8px;
+  padding: 0 2px 2px 0;
+  color: var(--text-muted);
+  background: transparent;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.shortcut-bound-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.shortcut-bound-summary strong {
+  color: var(--theme-primary);
+  font-size: 27px;
+  font-weight: 780;
+  line-height: .9;
+  letter-spacing: -.04em;
+}
+
+.shortcut-total-count {
+  align-self: center;
+  color: var(--text-muted);
+  font-weight: 580;
+}
+
+.shortcut-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-light);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg-soft) 72%, var(--bg-card));
+}
+
+/* 设置页的 active 展示规则会将直接子项恢复为初始 display，
+   这里明确保留快捷键工具栏与系统提示的布局。 */
+.settings-modal .settings-section.active > .shortcut-toolbar,
+.settings-modal .settings-section.active > .shortcut-system-notes {
+  display: flex;
+}
+
+.shortcut-toolbar-main {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.shortcut-filter-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.shortcut-filter-label select {
+  min-width: 124px;
+  height: 36px;
+  padding: 0 32px 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--text);
+  background: var(--bg-card);
+  font: inherit;
+  box-shadow: 0 1px 2px rgba(32, 25, 22, .035);
+}
+
+.shortcut-reset-button {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 13px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--text-secondary);
+  background: var(--bg-card);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(32, 25, 22, .035);
+  transition: color .16s ease, border-color .16s ease, background .16s ease, transform .16s ease;
+}
+
+.shortcut-reset-button:hover {
+  border-color: color-mix(in srgb, var(--theme-primary) 42%, var(--border));
+  color: var(--theme-primary);
+  background: color-mix(in srgb, var(--theme-primary-soft) 58%, var(--bg-card));
+  transform: translateY(-1px);
+}
+
+.shortcut-reset-button svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.shortcut-help {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.shortcut-help svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.shortcut-keyboard {
+  min-height: 326px;
+  padding: 20px 14px 18px;
+  border: 1px solid var(--border-light);
+  border-radius: 20px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--bg-card) 46%, transparent), transparent 44%),
+    color-mix(in srgb, var(--bg-soft) 84%, var(--bg-card));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--bg-card) 86%, transparent);
+  overflow-x: auto;
+}
+
+.shortcut-key-row {
+  min-width: 674px;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.shortcut-key-row:last-child { margin-bottom: 0; }
+.shortcut-key-row-2 { padding-left: 25px; padding-right: 25px; }
+.shortcut-key-row-3 { padding-left: 58px; padding-right: 58px; }
+.shortcut-key-row-4 { padding-left: 105px; padding-right: 105px; }
+
+.shortcut-key {
+  position: relative;
+  width: 50px;
+  height: 66px;
+  flex: 0 0 50px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 7px 4px 6px;
+  border: 1px solid var(--border-light);
+  border-radius: 12px;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--bg-card) 94%, transparent);
+  box-shadow: 0 4px 12px rgba(34, 29, 27, .045);
+  transition: transform .14s ease, border-color .14s ease, background .14s ease, box-shadow .14s ease;
+}
+
+.shortcut-key:hover,
+.shortcut-key:focus-visible,
+.shortcut-key.selected {
+  z-index: 1;
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--theme-primary) 58%, var(--border));
+  box-shadow: 0 9px 20px color-mix(in srgb, var(--theme-primary) 12%, transparent);
+}
+
+.shortcut-key.bound {
+  border-color: color-mix(in srgb, var(--theme-primary) 32%, var(--border));
+  color: var(--theme-primary);
+  background: color-mix(in srgb, var(--theme-primary-soft) 48%, var(--bg-card));
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--theme-primary) 7%, transparent);
+}
+
+.shortcut-key.selected {
+  outline: 2px solid color-mix(in srgb, var(--theme-primary) 22%, transparent);
+  outline-offset: 2px;
+}
+
+.shortcut-key-letter {
+  color: var(--text);
+  font-size: 19px;
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: -.025em;
+}
+
+.shortcut-key-combo {
+  width: 100%;
+  overflow: hidden;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shortcut-key strong {
+  width: 100%;
+  overflow: hidden;
+  color: currentColor;
+  font-size: 8.5px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shortcut-key.unbound .shortcut-key-combo,
+.shortcut-key.unbound strong { opacity: .62; }
+
+.shortcut-filter-empty {
+  min-height: 300px;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.shortcut-system-notes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 14px;
+  padding: 0 3px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.shortcut-system-notes > strong {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.shortcut-system-notes span { display: inline-flex; align-items: center; gap: 6px; }
+.shortcut-system-notes kbd {
+  min-height: 23px;
+  display: inline-grid;
+  place-items: center;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  background: var(--bg-card);
+  font: 650 10px/1 system-ui, sans-serif;
+  box-shadow: 0 1px 2px rgba(32, 25, 22, .035);
+}
+
+.shortcut-editor {
+  position: relative;
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 12px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--theme-primary) 34%, var(--border));
+  border-radius: 13px;
+  background: var(--theme-primary-soft);
+}
+
+.settings-modal .settings-section.active > .shortcut-editor {
+  display: grid;
+}
+
+.shortcut-editor[hidden],
+.settings-modal .settings-section.active > .shortcut-editor[hidden] { display: none; }
+
+.shortcut-editor-key {
+  width: 54px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--theme-primary) 48%, var(--border));
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--bg-card);
+  font-size: 22px;
+  font-weight: 780;
+}
+
+.shortcut-editor-fields {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(260px, 1.4fr);
+  gap: 12px;
+}
+
+.shortcut-editor-fields > label > span,
+.shortcut-editor-fields legend {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 720;
+}
+
+.shortcut-editor-fields select {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--bg-card);
+  font-size: 12px;
+}
+
+.shortcut-editor-fields fieldset {
+  min-width: 0;
+  display: flex;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+}
+
+.shortcut-modifier { position: relative; flex: 1 1 0; }
+.shortcut-modifier input { position: absolute; opacity: 0; pointer-events: none; }
+.shortcut-modifier span {
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-muted);
+  background: var(--bg-card);
+  font-size: 15px;
+  cursor: pointer;
+}
+.shortcut-modifier small { display: none; }
+.shortcut-modifier input:checked + span {
+  border-color: var(--theme-primary);
+  color: var(--theme-primary);
+  background: color-mix(in srgb, var(--theme-primary-soft) 76%, var(--bg-card));
+  box-shadow: inset 0 0 0 1px var(--theme-primary);
+}
+
+.shortcut-editor-actions {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 6px;
+}
+
+.shortcut-save-button,
+.shortcut-unbind-button {
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 680;
+}
+.shortcut-save-button { color: #fff; background: var(--theme-primary); }
+.shortcut-unbind-button { color: var(--text-secondary); border: 1px solid var(--border); background: var(--bg-card); }
+.shortcut-unbind-button:disabled { opacity: .4; }
+.shortcut-cancel-button {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  width: 24px;
+  height: 24px;
+  color: var(--text-muted);
+  font-size: 17px;
+}
+
+body.dark-mode .shortcut-keyboard {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .025), transparent 44%), #151c27;
+}
+
+body.dark-mode .shortcut-key,
+body.dark-mode .shortcut-editor-key,
+body.dark-mode .shortcut-filter-label select,
+body.dark-mode .shortcut-reset-button,
+body.dark-mode .shortcut-editor-fields select,
+body.dark-mode .shortcut-modifier span,
+body.dark-mode .shortcut-unbind-button {
+  background: #1b2532;
+  border-color: #354153;
+}
+
+body.dark-mode .shortcut-bound-summary,
+body.dark-mode .shortcut-toolbar {
+  border-color: #303b49;
+  background: #171f2b;
+  box-shadow: none;
+}
+
+body.dark-mode .shortcut-bound-summary {
+  border: 0;
+  background: transparent;
+}
+
+body.dark-mode .shortcut-key {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .12);
+}
+
+body.dark-mode .shortcut-key.bound {
+  border-color: color-mix(in srgb, var(--theme-primary) 44%, #354153);
+  background: color-mix(in srgb, var(--theme-primary-soft) 48%, #1b2532);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .14);
+}
+
+@media (max-width: 900px) {
+  .settings-modal-body { padding-left: 28px; padding-right: 28px; }
+  .shortcut-help { display: none; }
+  .shortcut-editor { grid-template-columns: 48px minmax(0, 1fr); }
+  .shortcut-editor-key { width: 46px; height: 46px; }
+  .shortcut-editor-actions { grid-column: 2; display: flex; }
+}
+
+@media (max-width: 600px) {
+  .settings-modal .shortcut-section-head { align-items: flex-start; gap: 14px; }
+  .shortcut-bound-summary { padding-top: 4px; }
+  .shortcut-bound-copy span { display: none; }
+  .shortcut-toolbar { align-items: stretch; gap: 8px; padding: 8px; }
+  .shortcut-toolbar-main { flex: 1 1 auto; }
+  .shortcut-filter-label { flex: 1 1 auto; }
+  .shortcut-filter-label > span { display: none; }
+  .shortcut-filter-label select { width: 100%; min-width: 0; }
+  .shortcut-reset-button { padding: 0 10px; }
+  .shortcut-editor { grid-template-columns: 42px minmax(0, 1fr); gap: 10px; }
+  .shortcut-editor-key { width: 40px; height: 40px; font-size: 18px; }
+  .shortcut-editor-fields { grid-template-columns: 1fr; }
+  .shortcut-editor-actions { grid-column: 1 / -1; padding-left: 52px; }
+  .shortcut-keyboard { margin: 0 -4px; padding-left: 10px; padding-right: 10px; }
+}
+
+/* AI增强输入框内的案例检索模式开关 */
+.ask-input-area .ask-input {
+  min-height: 86px;
+  padding-bottom: 46px;
+}
+
+.ask-case-search-toggle {
+  position: absolute;
+  left: 28px;
+  bottom: 25px;
+  z-index: 1;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid #d9dde4;
+  border-radius: 8px;
+  background: #fff;
+  color: #667085;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, color .15s ease, box-shadow .15s ease;
+}
+
+.ask-case-search-toggle:hover {
+  border-color: rgba(139, 31, 31, .35);
+  color: var(--theme-primary, #8b1f1f);
+}
+
+.ask-case-search-toggle.active {
+  border-color: rgba(139, 31, 31, .4);
+  background: rgba(139, 31, 31, .08);
+  color: var(--theme-primary, #8b1f1f);
+  box-shadow: 0 0 0 2px rgba(139, 31, 31, .05);
+}
+
+.ask-panel.fullscreen .ask-input-area .ask-input {
+  padding: 13px 52px 46px 15px;
+}
+
+.ask-panel.fullscreen .ask-case-search-toggle {
+  left: 8px;
+  bottom: 23px;
+}
+
+.ask-panel.history-open > .ask-input-area .ask-case-search-toggle {
+  left: 32px;
+}
+
+.ask-panel.fullscreen.history-open > .ask-input-area .ask-case-search-toggle {
+  left: max(40px, calc((100vw - 288px - 1120px) / 2 + 8px));
+}
+
+body.dark-mode .ask-case-search-toggle {
+  border-color: #3a4657;
+  background: #192230;
+  color: #aeb8c6;
+}
+
+body.dark-mode .ask-case-search-toggle.active {
+  border-color: rgba(239, 124, 124, .48);
+  background: rgba(139, 31, 31, .24);
+  color: #f3b2b2;
+}
+
+@media (max-width: 760px) {
+  .ask-case-search-toggle,
+  .ask-panel.fullscreen .ask-case-search-toggle,
+  .ask-panel.history-open > .ask-input-area .ask-case-search-toggle {
+    left: 16px;
+  }
+}

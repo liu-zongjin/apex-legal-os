@@ -1,0 +1,383 @@
+"""Render saved AI answers and case research exports as Markdown or DOCX."""
+
+from __future__ import annotations
+
+import datetime
+import re
+from typing import Any, Callable
+
+
+def _ai_ask_context_label(context: Any) -> str:
+    if not isinstance(context, dict):
+        return "全部知识"
+    kind = context.get("type")
+    if kind == "fada":
+        return f"法答网 · {context.get('title') or '全部答问'}"
+    if kind == "article":
+        return f"文章 · {context.get('title') or '未命名文章'}"
+    if kind == "tag":
+        return f"标签 · {context.get('tag') or '未命名标签'}"
+    if kind == "category":
+        return f"目录 · {context.get('catName') or '未命名目录'}"
+    if kind == "domain":
+        return f"领域 · {context.get('domain') or '未命名领域'}"
+    if kind == "author":
+        return f"作者 · {context.get('author') or '未知作者'}"
+    if kind == "results":
+        return "当前检索结果"
+    if kind == "case_research":
+        return "案件研究 · 案件资料问答"
+    return "全部知识"
+
+
+def format_source_lines(items: list) -> list[str]:
+    result = []
+    seen = set()
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or item.get("name") or item.get("source") or "来源").strip()
+        url = str(item.get("url") or item.get("source_url") or "").strip()
+        excerpt = str(item.get("excerpt") or item.get("quote") or "").strip()
+        value = f"{title}：{url}" if url else title
+        if excerpt:
+            value += f" — {excerpt}"
+        if value and value not in seen:
+            seen.add(value)
+            result.append(value)
+    return result
+
+
+def build_markdown(data: dict) -> str:
+    created = ""
+    if data.get("created_at_ms"):
+        created = datetime.datetime.fromtimestamp(data["created_at_ms"] / 1000).strftime("%Y-%m-%d %H:%M")
+    metadata = [
+        f"- 知识范围：{_ai_ask_context_label(data.get('context'))}",
+        f"- AI 模型：{data.get('model') or '未记录'}",
+    ]
+    if created:
+        metadata.append(f"- 生成时间：{created}")
+    if data.get("case_title"):
+        metadata.append(f"- 关联案件：{data['case_title']}")
+    sections = [
+        "# 法律操作系统 AI增强",
+        "\n".join(metadata),
+        "## 问题\n\n" + data["question"].strip(),
+        "## 回答\n\n" + data["answer"].strip(),
+    ]
+    source_lines = format_source_lines(data.get("sources") or [])
+    if source_lines:
+        sections.append("## 回答来源\n\n" + "\n".join(f"- {line}" for line in source_lines))
+    safe_trace = safe_research_trace_text(data.get("reasoning"))
+    if safe_trace:
+        sections.append("## 检索与核验记录\n\n" + safe_trace)
+    sections.append("---\n\n由法律操作系统导出。AI 生成内容可能存在错误，请核实重要信息。")
+    return "\n\n".join(sections).strip() + "\n"
+
+
+def safe_research_trace_text(value: Any) -> str:
+    """只导出可审计的检索步骤，不导出模型 reasoning_content / 思维链。"""
+    lines = []
+    for raw_line in str(value or "").splitlines():
+        line = raw_line.strip()
+        if re.match(r"^（第\s*\d+\s*步）", line):
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def utf8_bom_markdown_bytes(markdown: str) -> bytes:
+    """为本地 Markdown 下载显式写入 UTF-8 BOM，避免系统默认编码误判中文。"""
+    return ("\ufeff" + str(markdown or "")).encode("utf-8")
+
+
+def _add_ai_export_inline_markdown(
+    paragraph,
+    text: str,
+    *,
+    muted: bool = False,
+    font_name: str = "Microsoft YaHei",
+) -> None:
+    """渲染常用 Markdown 行内强调与链接，保持 Word 内容可编辑。"""
+    from docx.shared import RGBColor
+    from docx.oxml.ns import qn
+
+    def apply_export_font(run) -> None:
+        run.font.name = font_name
+        fonts = run._element.get_or_add_rPr().rFonts
+        fonts.set(qn("w:ascii"), font_name)
+        fonts.set(qn("w:hAnsi"), font_name)
+        fonts.set(qn("w:eastAsia"), font_name)
+
+    pattern = re.compile(r'(\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))')
+    cursor = 0
+    for match in pattern.finditer(text or ""):
+        if match.start() > cursor:
+            run = paragraph.add_run(text[cursor:match.start()])
+            apply_export_font(run)
+            if muted:
+                run.font.color.rgb = RGBColor(100, 100, 100)
+        token = match.group(0)
+        if token.startswith("**"):
+            run = paragraph.add_run(token[2:-2])
+            apply_export_font(run)
+            run.bold = True
+        else:
+            link = re.match(r'\[([^\]]+)\]\(([^)]+)\)', token)
+            label, url = link.groups() if link else (token, "")
+            run = paragraph.add_run(f"{label}（{url}）" if url else label)
+            apply_export_font(run)
+            run.font.color.rgb = RGBColor(31, 78, 121)
+            run.underline = True
+        cursor = match.end()
+    if cursor < len(text or ""):
+        run = paragraph.add_run(text[cursor:])
+        apply_export_font(run)
+        if muted:
+            run.font.color.rgb = RGBColor(100, 100, 100)
+
+
+WORD_LAYOUTS = {
+    "legal_standard": {
+        "body_font": "仿宋_GB2312", "body_size": 12,
+        "heading1_font": "黑体", "heading1_size": 14,
+        "heading2_font": "仿宋_GB2312", "heading2_size": 12,
+        "title_font": "黑体", "title_size": 20,
+        "line_spacing": 24, "body_before": 0, "body_after": 12,
+        "heading1_before": 24, "heading1_after": 12,
+        "heading2_before": 0, "heading2_after": 12,
+        "margins_cm": (3.0, 2.5, 2.5, 2.5),
+        "page_size_cm": (21.0, 29.7),
+        "accent": (0, 0, 0), "first_line_chars": 2,
+    },
+    "court_document": {
+        "body_font": "仿宋_GB2312", "body_size": 16,
+        "heading1_font": "黑体", "heading1_size": 16,
+        "heading2_font": "仿宋_GB2312", "heading2_size": 16,
+        "title_font": "方正小标宋简体", "title_size": 22,
+        "line_spacing": 28, "body_before": 0, "body_after": 0,
+        "heading1_before": 28, "heading1_after": 14,
+        "heading2_before": 0, "heading2_after": 0,
+        "margins_cm": (3.2, 2.8, 3.0, 2.6),
+        "page_size_cm": (21.0, 29.7),
+        "accent": (0, 0, 0), "first_line_chars": 2,
+    },
+    "official_document": {
+        "body_font": "仿宋_GB2312", "body_size": 16,
+        "heading1_font": "黑体", "heading1_size": 16,
+        "heading2_font": "楷体_GB2312", "heading2_size": 16,
+        "title_font": "方正小标宋简体", "title_size": 22,
+        "line_spacing": 28, "body_before": 0, "body_after": 0,
+        "heading1_before": 28, "heading1_after": 14,
+        "heading2_before": 0, "heading2_after": 0,
+        "margins_cm": (3.7, 3.5, 2.8, 2.6),
+        "page_size_cm": (21.0, 29.7),
+        "accent": (0, 0, 0), "first_line_chars": 2,
+    },
+    "law_firm_report": {
+        "body_font": "Microsoft YaHei", "body_size": 11,
+        "heading1_font": "Microsoft YaHei", "heading1_size": 16,
+        "heading2_font": "Microsoft YaHei", "heading2_size": 13,
+        "title_font": "Microsoft YaHei", "title_size": 23,
+        "line_spacing": 20, "body_before": 0, "body_after": 8,
+        "heading1_before": 16, "heading1_after": 8,
+        "heading2_before": 10, "heading2_after": 6,
+        "margins_cm": (2.54, 2.54, 2.54, 2.54),
+        "page_size_cm": (21.0, 29.7),
+        "accent": (46, 116, 181), "first_line_chars": 0,
+    },
+}
+
+
+def clean_answer_for_word(answer: str) -> str:
+    """Remove interface citation markers from a standalone Word answer only."""
+    value = str(answer or "")
+    value = re.sub(r'(\*\*|__)\s*(?:【\s*依据\s*\d+(?:\s*[,，、;；]\s*\d+)*\s*】\s*)+\1', '', value)
+    value = re.sub(r'【\s*依据\s*\d+(?:\s*[,，、;；]\s*\d+)*\s*】', '', value)
+    value = re.sub(r'\[(?:FILE|WEB|citation)\s*:\s*\d+\]', '', value, flags=re.I)
+    value = re.sub(r'\[(?:文件|网页)\s*\d+\]', '', value)
+    # Historical REF wrappers contain actual source text: remove the tags only.
+    value = re.sub(r'\[/?REF(?::[^\]\r\n]+)?\]', '', value, flags=re.I)
+    # The UI appends this status line after the answer; it is not report prose.
+    value = re.sub(r'\n\s*\n\s*>\s*来源提示[：:][^\n]*\s*\Z', '', value)
+    return value.strip()
+
+
+def render_docx(
+    data: dict,
+    layout: str,
+    *,
+    resolve_layout: Callable[[str], dict],
+    logo=None,
+) -> bytes:
+    """按用户选择的受控排版预设生成正式、可编辑的法律问答 DOCX。"""
+    from io import BytesIO
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Cm, Pt, RGBColor
+
+    preset = resolve_layout(layout)
+
+    doc = Document()
+    section = doc.sections[0]
+    page_width, page_height = preset.get("page_size_cm", (21.0, 29.7))
+    section.page_width, section.page_height = Cm(page_width), Cm(page_height)
+    top, bottom, left, right = preset["margins_cm"]
+    section.top_margin, section.bottom_margin = Cm(top), Cm(bottom)
+    section.left_margin, section.right_margin = Cm(left), Cm(right)
+    section.header_distance = section.footer_distance = Cm(1.25)
+
+    def set_font(run, size=11, color=None, bold=None, font_name=None):
+        selected_font = font_name or preset["body_font"]
+        run.font.name = selected_font
+        run._element.get_or_add_rPr().rFonts.set(qn("w:ascii"), selected_font)
+        run._element.get_or_add_rPr().rFonts.set(qn("w:hAnsi"), selected_font)
+        run._element.get_or_add_rPr().rFonts.set(qn("w:eastAsia"), selected_font)
+        run.font.size = Pt(size)
+        if color:
+            run.font.color.rgb = RGBColor(*color)
+        if bold is not None:
+            run.bold = bold
+
+    def configure_style(style_name, font_name, size, *, bold=False, before=0, after=0, first_line=0):
+        style = doc.styles[style_name]
+        style.font.name = font_name
+        style._element.get_or_add_rPr().rFonts.set(qn("w:ascii"), font_name)
+        style._element.get_or_add_rPr().rFonts.set(qn("w:hAnsi"), font_name)
+        style._element.get_or_add_rPr().rFonts.set(qn("w:eastAsia"), font_name)
+        style.font.size = Pt(size)
+        style.font.bold = bold
+        style.font.color.rgb = RGBColor(*preset["accent"])
+        style.paragraph_format.space_before = Pt(before)
+        style.paragraph_format.space_after = Pt(after)
+        style.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+        style.paragraph_format.line_spacing = Pt(preset["line_spacing"])
+        style.paragraph_format.first_line_indent = Pt(first_line)
+        return style
+
+    body_indent = preset["body_size"] * preset["first_line_chars"]
+    configure_style(
+        "Normal", preset["body_font"], preset["body_size"],
+        before=preset.get("body_before", 0), after=preset["body_after"], first_line=body_indent,
+    )
+    configure_style(
+        "Heading 1", preset["heading1_font"], preset["heading1_size"], bold=preset.get("heading1_bold", True),
+        before=preset["heading1_before"], after=preset["heading1_after"],
+    ).paragraph_format.keep_with_next = True
+    configure_style(
+        "Heading 2", preset["heading2_font"], preset["heading2_size"], bold=preset.get("heading2_bold", True),
+        before=preset["heading2_before"], after=preset["heading2_after"],
+    ).paragraph_format.keep_with_next = True
+    configure_style(
+        "Heading 3", preset["heading2_font"], preset["heading2_size"], bold=preset.get("heading2_bold", True),
+        before=preset["heading2_before"], after=preset["heading2_after"],
+    ).paragraph_format.keep_with_next = True
+    for list_style in ("List Bullet", "List Number"):
+        configure_style(
+            list_style, preset["body_font"], preset["body_size"],
+            after=preset["body_after"],
+        )
+
+    header = section.header.paragraphs[0]
+    artifact_only = bool(data.get("artifact_only"))
+    answer_only = bool(data.get("answer_only"))
+    header.text = "" if artifact_only or answer_only else (data.get("header_title") or "法律操作系统 · AI增强导出")
+    header.alignment = WD_ALIGN_PARAGRAPH.CENTER if answer_only else WD_ALIGN_PARAGRAPH.RIGHT
+    if answer_only and logo:
+        from PIL import Image
+        image = Image.open(BytesIO(logo))
+        width_cm = min(10.0, 1.2 * image.width / max(1, image.height))
+        header.paragraph_format.first_line_indent = Pt(0)
+        header.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
+        header.add_run().add_picture(BytesIO(logo), width=Cm(width_cm))
+    for run in header.runs:
+        set_font(run, 9, (110, 110, 110), font_name=preset["body_font"])
+    footer = section.footer.paragraphs[0]
+    footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    set_font(footer.add_run("第 "), 8.5, (120, 120, 120), font_name=preset["body_font"])
+    page_run = footer.add_run()
+    field_begin = OxmlElement("w:fldChar"); field_begin.set(qn("w:fldCharType"), "begin")
+    field_code = OxmlElement("w:instrText"); field_code.set(qn("xml:space"), "preserve"); field_code.text = " PAGE "
+    field_separate = OxmlElement("w:fldChar"); field_separate.set(qn("w:fldCharType"), "separate")
+    field_value = OxmlElement("w:t"); field_value.text = "1"
+    field_end = OxmlElement("w:fldChar"); field_end.set(qn("w:fldCharType"), "end")
+    page_run._r.extend((field_begin, field_code, field_separate, field_value, field_end))
+    set_font(page_run, 8.5, (120, 120, 120), font_name=preset["body_font"])
+    set_font(footer.add_run(" 页" if artifact_only or answer_only else " 页 · AI 生成内容请核实"), 8.5, (120, 120, 120), font_name=preset["body_font"])
+
+    if not artifact_only and not answer_only:
+        title = doc.add_paragraph()
+        title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        title.paragraph_format.space_after = Pt(preset["heading1_after"])
+        set_font(
+            title.add_run(data.get("document_title") or "法律操作系统 AI增强"),
+            preset["title_size"], preset["accent"], True, preset["title_font"],
+        )
+        subtitle = doc.add_paragraph()
+        subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        subtitle.paragraph_format.space_after = Pt(preset["heading1_after"])
+        context_label = _ai_ask_context_label(data.get("context"))
+        meta = f"知识范围：{context_label}    AI 模型：{data.get('model') or '未记录'}"
+        if data.get("case_title"):
+            meta += f"    关联案件：{data['case_title']}"
+        set_font(subtitle.add_run(meta), 9.5, (100, 100, 100), font_name=preset["body_font"])
+
+    def add_markdown_block(markdown: str, *, reasoning: bool = False):
+        for raw_line in (markdown or "").splitlines():
+            line = raw_line.strip()
+            if not line or re.fullmatch(r'-{3,}', line):
+                continue
+            if line.startswith("### "):
+                p = doc.add_paragraph(style="Heading 3")
+                _add_ai_export_inline_markdown(p, line[4:], font_name=preset["heading2_font"])
+            elif line.startswith("## "):
+                p = doc.add_paragraph(style="Heading 2")
+                _add_ai_export_inline_markdown(p, line[3:], font_name=preset["heading2_font"])
+            elif line.startswith("# "):
+                if answer_only and not doc.paragraphs:
+                    p = doc.add_paragraph()
+                    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    p.paragraph_format.first_line_indent = Pt(0)
+                    p.paragraph_format.keep_with_next = True
+                    set_font(p.add_run(line[2:]), preset["title_size"], preset["accent"], True, preset["title_font"])
+                else:
+                    p = doc.add_paragraph(style="Heading 1")
+                    _add_ai_export_inline_markdown(p, line[2:], font_name=preset["heading1_font"])
+            elif re.match(r'^[-*•]\s+', line):
+                p = doc.add_paragraph(style="List Bullet")
+                p.paragraph_format.left_indent = Pt(preset["body_size"] * 2)
+                p.paragraph_format.first_line_indent = Pt(-preset["body_size"])
+                _add_ai_export_inline_markdown(p, re.sub(r'^[-*•]\s+', '', line), muted=reasoning, font_name=preset["body_font"])
+            elif re.match(r'^\d+[.、]\s*', line):
+                p = doc.add_paragraph(style="List Number")
+                p.paragraph_format.left_indent = Pt(preset["body_size"] * 2)
+                p.paragraph_format.first_line_indent = Pt(-preset["body_size"])
+                _add_ai_export_inline_markdown(p, re.sub(r'^\d+[.、]\s*', '', line), muted=reasoning, font_name=preset["body_font"])
+            else:
+                p = doc.add_paragraph()
+                _add_ai_export_inline_markdown(p, line.lstrip('> ').strip(), muted=reasoning, font_name=preset["body_font"])
+
+    if not answer_only and (data.get("question") or "").strip():
+        doc.add_heading(data.get("question_heading") or "问题", level=1)
+        add_markdown_block(data["question"])
+    if not answer_only and data.get("answer_heading", "回答"):
+        doc.add_heading(data.get("answer_heading") or "回答", level=1)
+    add_markdown_block(clean_answer_for_word(data["answer"]) if answer_only else data["answer"])
+    source_lines = [] if answer_only else format_source_lines(data.get("sources") or [])
+    if source_lines:
+        doc.add_heading("回答来源", level=1)
+        for line in source_lines:
+            p = doc.add_paragraph(style="List Bullet")
+            p.paragraph_format.left_indent = Pt(preset["body_size"] * 2)
+            p.paragraph_format.first_line_indent = Pt(-preset["body_size"])
+            _add_ai_export_inline_markdown(p, line, font_name=preset["body_font"])
+    safe_trace = '' if answer_only else safe_research_trace_text(data.get("reasoning"))
+    if safe_trace:
+        doc.add_heading("检索与核验记录", level=1)
+        add_markdown_block(safe_trace, reasoning=True)
+
+    buffer = BytesIO()
+    doc.save(buffer)
+    return buffer.getvalue()

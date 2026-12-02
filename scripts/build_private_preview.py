@@ -21,6 +21,8 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 TEXT_SUFFIXES={'.py','.swift','.html','.js','.css','.md'}
 BRAND_ASSETS={'frontend/stella-brand.png','frontend/distribution-brand.png','frontend/user-manual.md','frontend/static/site.webmanifest'}
+FRONTEND_SOURCE_MANIFEST = 'frontend/source-bundles.json'
+FRONTEND_BUILDER = 'scripts/build_frontend.cjs'
 FADA_SOURCES={'fada-wang/fada_wang_search.html', 'fada-wang/crawl_fada.py'}
 FORBIDDEN_PARTS={'.git','uploads','article_images','data','outputs','browser-profile','browser-profiles','__pycache__'}
 SECRET_PATTERNS=[re.compile(r'(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}'),re.compile(r'(?:ghp|github_pat)_[A-Za-z0-9_]{20,}'),re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----')]
@@ -32,7 +34,7 @@ def allowed(path, profile='macos'):
     if profile == 'windows' and (p.name.startswith('feishu_') or p.name.startswith('recording') or p.suffix == '.swift'): return False
     if set(p.parts)&FORBIDDEN_PARTS or p.name.startswith(('local_', '.env')): return False
     return (p.parts[0] in ('backend','frontend') and p.suffix in TEXT_SUFFIXES
-            or path in BRAND_ASSETS or path in FADA_SOURCES
+            or path in BRAND_ASSETS or path == FRONTEND_SOURCE_MANIFEST or path in FADA_SOURCES
             or path.startswith('frontend/static/') and p.name.startswith(('app-icon-','apple-touch-icon')) and p.suffix=='.png')
 
 
@@ -87,10 +89,10 @@ def public_source_text(path, text, replacements, profile='macos'):
         ):
             text = text.replace(f'from .{module} import {function}\n{function}({args})', '')
             text = text.replace(f'    from .{module} import {function}\n    {function}({args})', '    pass')
-    if profile == 'macos' and path in {'frontend/app.js', 'frontend/app-bootstrap.js'}:
+    if profile == 'macos' and (path in {'frontend/app.js', 'frontend/app-bootstrap.js'} or path.startswith('frontend/app-source/')):
         # Remove the catalog entry before its order/customization adapters consume it.
         text = re.sub(r"^  \{ id: 'personal_center', title: '个人中心'.*?\n", '', text, flags=re.M)
-        # Compact bootstrap is regenerated from this sanitized canonical app.js below.
+        # Regenerate the compatibility script and compact bootstrap from sanitized sources.
         text = text.replace('  renderPersonalCenterSecurity();', '')
     if profile == 'macos' and path == 'frontend/index.html':
         text = re.sub(r'<section[^>]*id="settings-section-personal-center".*?</section>', '', text, flags=re.S)
@@ -108,7 +110,7 @@ def isolated_source(root,stage,profile='macos'):
     for entry in entries:
         if not entry: continue
         metadata,path_bytes=entry.split(b'\t',1); mode,_,blob=metadata.split(); path=path_bytes.decode()
-        if not allowed(path, profile): continue
+        if path != FRONTEND_BUILDER and not allowed(path, profile): continue
         if mode not in (b'100644',b'100755'): raise RuntimeError('Refusing non-regular source entry: '+path)
         content=subprocess.check_output(['git','cat-file','blob',blob.decode()],cwd=root)
         if Path(path).suffix in TEXT_SUFFIXES:
@@ -126,14 +128,13 @@ def isolated_source(root,stage,profile='macos'):
                     text = text.replace('<head>', '<head>' + seed, 1)
             content=text.encode('utf-8')
         target=stage/path; target.parent.mkdir(parents=True,exist_ok=True); target.write_bytes(content)
-        manifest.append({'path':path,'sha256':hashlib.sha256(content).hexdigest()})
-    builder_dir = stage/'scripts'
-    builder_dir.mkdir()
-    shutil.copyfile(root/'scripts/build_frontend.cjs', builder_dir/'build_frontend.cjs') if (root/'scripts/build_frontend.cjs').is_file() else None
-    if (builder_dir/'build_frontend.cjs').is_file():
+        if path != FRONTEND_BUILDER:
+            manifest.append({'path':path,'sha256':hashlib.sha256(content).hexdigest()})
+    frontend_builder = stage / FRONTEND_BUILDER
+    if frontend_builder.is_file():
         (stage/'docs/architecture').mkdir(parents=True)
         node_env = {**os.environ, 'NODE_PATH': str(root/'node_modules')}
-        subprocess.run(['node', str(builder_dir/'build_frontend.cjs')], cwd=stage, env=node_env, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(['node', str(frontend_builder)], cwd=stage, env=node_env, check=True, stdout=subprocess.DEVNULL)
         for item in manifest:
             item['sha256'] = hashlib.sha256((stage/item['path']).read_bytes()).hexdigest()
     entry=root/'scripts/distribution/preview_entry.py'

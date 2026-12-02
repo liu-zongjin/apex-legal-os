@@ -35,6 +35,18 @@ editing. Common starting points:
   Check the [stable source update policy](docs/SOURCE_UPDATE_CHANNEL.md) for
   changes that affect updates.
 
+## Editing workspace JavaScript and styles
+
+[`frontend/source-bundles.json`](frontend/source-bundles.json) lists the source
+files in execution and cascade order. Edit those files and run `npm ci` if the
+build dependencies are missing, then run `npm run build:frontend` and include the
+regenerated browser assets with your change. The existing asset URLs and offline
+cache continue to serve the assembled files. Keep classic script execution and
+CSS cascade order when moving source between files. Run
+`npm run build:frontend -- --check` to verify the generated files without
+rewriting them. When a versioned browser asset changes behavior, update its
+version in the relevant page, loader and offline cache entries.
+
 ## Browser tests on macOS
 
 On 2026-12-02, a Codex run of `apex_guard.py extended` triggered repeated macOS

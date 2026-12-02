@@ -125,20 +125,36 @@ class PrivatePreviewTests(unittest.TestCase):
     def test_snapshot_reads_git_blobs_and_ignores_even_tracked_user_data(self):
         with tempfile.TemporaryDirectory() as directory:
             repo=Path(directory)/'repo';repo.mkdir()
-            for path,text in {'backend/main.py':'# program source\n','backend/local_ai_secrets.py':'KEY="private"',
-                'frontend/app.js':'// program source\n','uploads/private.txt':'private case',
-                'scripts/distribution/preview_entry.py':'# isolated entry\n', 'scripts/distribution/preview-brand.css':'/* default brand */'}.items():
+            files = {
+                'backend/main.py': '# program source\n',
+                'backend/local_ai_secrets.py': 'KEY="private"',
+                'frontend/source-bundles.json': '{"app.js": ["app-source/workspace.js"]}\n',
+                'frontend/app-source/workspace.js': '// committed workspace source\n',
+                'frontend/app.js': '// stale generated source\n',
+                'uploads/private.txt': 'private case',
+                'scripts/distribution/preview_entry.py': '# isolated entry\n',
+                'scripts/build_frontend.cjs': """const fs = require('fs');
+const manifest = require('../frontend/source-bundles.json');
+const parts = manifest['app.js'].map(file => fs.readFileSync(`frontend/${file}`, 'utf8'));
+fs.writeFileSync('frontend/app.js', parts.join(''));
+""",
+            }
+            for path, text in files.items():
                 p=repo/path;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text)
             subprocess.run(['git','init','-q'],cwd=repo,check=True)
             subprocess.run(['git','add','.'],cwd=repo,check=True)
             subprocess.run(['git','-c','user.name=Anonymous Test','-c','user.email=test@example.invalid','commit','-qm','fixture'],cwd=repo,check=True)
             (repo/'backend/main.py').write_text('# uncommitted private mutation\n')
+            (repo/'scripts/build_frontend.cjs').write_text('throw new Error("uncommitted builder");\n')
             stage=Path(directory)/'stage';stage.mkdir()
             manifest=builder.isolated_source(repo,stage)
             self.assertEqual((stage/'backend/main.py').read_text(),'# program source\n')
+            self.assertEqual((stage/'frontend/app.js').read_text(), files['frontend/app-source/workspace.js'])
             self.assertFalse((stage/'backend/local_ai_secrets.py').exists())
             self.assertFalse((stage/'uploads').exists())
-            self.assertEqual(len(manifest),2)
+            self.assertEqual({item['path'] for item in manifest}, {
+                'backend/main.py', 'frontend/app.js', 'frontend/app-source/workspace.js', 'frontend/source-bundles.json',
+            })
 
     def test_public_personal_finance_is_removed_without_changing_private_source(self):
         private = (ROOT/'backend/main.py').read_text()
@@ -146,8 +162,11 @@ class PrivatePreviewTests(unittest.TestCase):
         self.assertIn('register_personal_center_routes(app, get_db, FRONTEND_DIR)', private)
         self.assertNotIn('from .personal_center import', public)
         self.assertNotIn('from .feishu_family_finance_sync import', public)
-        app = builder.public_source_text('frontend/app.js', (ROOT/'frontend/app.js').read_text(), {})
-        self.assertNotIn("{ id: 'personal_center', title:", app)
+        self.assertTrue(builder.allowed('frontend/source-bundles.json'))
+        for path in ('frontend/app.js', 'frontend/app-source/legal-tools.js'):
+            app = (ROOT/path).read_text()
+            self.assertIn("{ id: 'personal_center', title:", app)
+            self.assertNotIn("{ id: 'personal_center', title:", builder.public_source_text(path, app, {}))
         self.assertNotIn('id="settings-section-personal-center"', builder.public_source_text('frontend/index.html', (ROOT/'frontend/index.html').read_text(), {}))
 
 class PublicUpdateTests(unittest.TestCase):

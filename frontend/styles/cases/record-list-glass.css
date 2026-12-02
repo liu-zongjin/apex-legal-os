@@ -1,0 +1,171 @@
+    /* ==========================================================
+       列表页头部（案件信息/待办/开庭/保全/上诉）· 液态玻璃
+       与“司法短信”头部同一套设计标准：极光背景 + 毛玻璃卡片 +
+       状态条 + 胶囊筛选。结构复用 .jm-* 类，这里只补充差异。
+       ========================================================== */
+    .jm-ghost-btn.danger { color:#b42318; }
+    .jm-ghost-btn.danger svg { color:#b42318; }
+    .jm-ghost-btn.danger:hover { border-color:rgba(180,35,24,.32); background:rgba(180,35,24,.06); box-shadow:0 8px 18px -10px rgba(180,35,24,.35); }
+    .list-hero .check-pill {
+      height:34px;
+      padding:0 13px;
+      border:1px solid rgba(15,23,42,.08);
+      border-radius:999px;
+      background:rgba(255,255,255,.55);
+      color:var(--muted);
+      box-shadow:inset 0 1px 2px rgba(15,23,42,.04);
+      font-size:12.5px;
+      font-weight:620;
+      transition:border-color .18s ease, box-shadow .18s ease, background .18s ease, color .18s ease;
+    }
+    .list-hero .check-pill:hover { background:rgba(255,255,255,.92); color:var(--text); }
+    .list-hero .jm-filter-row .check-pill { margin-left:auto; }
+    .list-hero .check-pill.active { border-color:rgba(139,26,26,.30); background:rgba(139,26,26,.06); color:var(--primary); font-weight:700; }
+    .list-hero .check-pill input { width:14px; height:14px; accent-color:var(--primary); appearance:auto; -webkit-appearance:auto; border:0; background:transparent; box-shadow:none; cursor:pointer; }
+    html.dark-mode .jm-ghost-btn.danger, body.dark-mode .jm-ghost-btn.danger { color:#fca5a5; }
+    html.dark-mode .jm-ghost-btn.danger svg, body.dark-mode .jm-ghost-btn.danger svg { color:#fca5a5; }
+    html.dark-mode .jm-ghost-btn.danger:hover, body.dark-mode .jm-ghost-btn.danger:hover { border-color:rgba(252,165,165,.35); background:rgba(252,165,165,.10); }
+    html.dark-mode .list-hero .check-pill, body.dark-mode .list-hero .check-pill { border-color:rgba(255,255,255,.12); background:rgba(255,255,255,.055); color:var(--muted); }
+    html.dark-mode .list-hero .check-pill:hover, body.dark-mode .list-hero .check-pill:hover { background:rgba(255,255,255,.10); color:var(--text); }
+    html.dark-mode .list-hero .check-pill.active, body.dark-mode .list-hero .check-pill.active { border-color:rgba(240,184,162,.40); background:rgba(240,184,162,.12); color:var(--primary); }
+    /* —— 头部卡片 ↔ 表格的柔和过渡：表格浮层化为同材质玻璃清单 —— */
+    .list-hero-wrap ~ .table-wrap {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding: 4px 16px 16px;
+      background:
+        linear-gradient(180deg, rgba(246,247,249,.72), rgba(255,255,255,0) 110px),
+        #fff;
+    }
+    .list-hero-wrap ~ .table-wrap .table-x-scroll {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      border: 1px solid rgba(15,23,42,.055);
+      border-radius: 16px;
+      background: linear-gradient(180deg, rgba(255,255,255,.96), rgba(250,251,253,.92));
+      box-shadow:
+        0 1px 2px rgba(15,23,42,.03),
+        0 26px 48px -36px rgba(15,23,42,.30),
+        inset 0 1px 0 rgba(255,255,255,.85);
+    }
+    .list-hero-wrap ~ .table-wrap .data-table { padding: 0 0 12px; }
+    .list-hero-wrap ~ .table-wrap .table-x-scroll > .data-table > thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: rgba(247,248,250,.96);
+      color: #8a92a0;
+      font-size: 11.5px;
+      font-weight: 720;
+      letter-spacing: .02em;
+      border-bottom: 1px solid rgba(15,23,42,.05);
+      box-shadow: none;
+      backdrop-filter: blur(18px) saturate(1.35);
+      -webkit-backdrop-filter: blur(18px) saturate(1.35);
+    }
+    .list-hero-wrap ~ .table-wrap .table-x-scroll > .data-table > thead th { border-radius: 0; }
+    .list-hero-wrap ~ .table-wrap > .empty {
+      border: 1px dashed rgba(15,23,42,.12);
+      border-radius: 16px;
+      background: rgba(255,255,255,.72);
+      box-shadow: 0 20px 44px -34px rgba(15,23,42,.32);
+    }
+    .list-hero-wrap ~ .table-wrap .collapsed-list {
+      flex: none;
+      margin-bottom: 12px;
+      border-color: rgba(15,23,42,.06);
+      border-radius: 14px;
+      box-shadow: 0 18px 40px -32px rgba(15,23,42,.32);
+    }
+    .list-hero-wrap ~ .table-wrap .collapsed-head { background: rgba(247,248,250,.85); }
+    html.dark-mode .list-hero-wrap ~ .table-wrap,
+    body.dark-mode .list-hero-wrap ~ .table-wrap {
+      background:
+        linear-gradient(180deg, rgba(23,28,39,.55), rgba(0,0,0,0) 110px),
+        var(--panel);
+    }
+    html.dark-mode .list-hero-wrap ~ .table-wrap .table-x-scroll,
+    body.dark-mode .list-hero-wrap ~ .table-wrap .table-x-scroll {
+      border-color: rgba(255,255,255,.08);
+      background: linear-gradient(180deg, rgba(32,39,54,.6), rgba(24,30,42,.55));
+      box-shadow:
+        0 26px 48px -36px rgba(0,0,0,.75),
+        inset 0 1px 0 rgba(255,255,255,.05);
+    }
+    html.dark-mode .list-hero-wrap ~ .table-wrap .table-x-scroll > .data-table > thead th,
+    body.dark-mode .list-hero-wrap ~ .table-wrap .table-x-scroll > .data-table > thead th {
+      position: sticky;
+      background: rgba(30,37,51,.95);
+      color: var(--muted);
+      border-bottom-color: rgba(255,255,255,.07);
+    }
+    html.dark-mode .list-hero-wrap ~ .table-wrap > .empty,
+    body.dark-mode .list-hero-wrap ~ .table-wrap > .empty {
+      border-color: rgba(255,255,255,.14);
+      background: rgba(255,255,255,.03);
+      box-shadow: none;
+    }
+    html.dark-mode .list-hero-wrap ~ .table-wrap .collapsed-list,
+    body.dark-mode .list-hero-wrap ~ .table-wrap .collapsed-list {
+      border-color: rgba(255,255,255,.08);
+      box-shadow: 0 18px 40px -32px rgba(0,0,0,.65);
+    }
+    /* 移动端隐藏玻璃头部，表格恢复通栏滚动（需位于上方规则之后以胜出） */
+    @media (max-width:900px) {
+      .list-hero-wrap ~ .table-wrap { display: block; overflow-y: auto; padding: 0; background: var(--panel); }
+      .list-hero-wrap ~ .table-wrap > .empty { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+    }
+    /* 列表页的头部和表格各自成层，外层仅保留布局与高度约束。 */
+    @media (min-width:901px) {
+      #content:has(> .list-hero-wrap) {
+        overflow: visible;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+      }
+      #content > .list-hero-wrap { padding: 0 0 12px; }
+      #content > .list-hero-wrap .jm-aurora { inset: 0 0 12px; overflow: hidden; }
+      #content > .list-hero-wrap ~ .table-wrap {
+        overflow: visible;
+        padding: 0;
+        background: transparent;
+      }
+    }
+    /* —— 司法短信列表：与列表页玻璃清单同一材质 —— */
+    .jm-list-wrap { padding: 4px 16px 16px; }
+    .jm-list {
+      border: 1px solid rgba(15,23,42,.055);
+      border-radius: 16px;
+      background: linear-gradient(180deg, rgba(255,255,255,.96), rgba(250,251,253,.92));
+      box-shadow:
+        0 1px 2px rgba(15,23,42,.03),
+        0 26px 48px -36px rgba(15,23,42,.30),
+        inset 0 1px 0 rgba(255,255,255,.85);
+      padding: 12px 14px 96px;
+    }
+    .jm-list > .empty {
+      border: 1px dashed rgba(15,23,42,.12);
+      border-radius: 14px;
+      background: rgba(255,255,255,.72);
+    }
+    html.dark-mode .jm-list,
+    body.dark-mode .jm-list {
+      border-color: rgba(255,255,255,.08);
+      background: linear-gradient(180deg, rgba(32,39,54,.6), rgba(24,30,42,.55));
+      box-shadow:
+        0 26px 48px -36px rgba(0,0,0,.75),
+        inset 0 1px 0 rgba(255,255,255,.05);
+    }
+    html.dark-mode .jm-list > .empty,
+    body.dark-mode .jm-list > .empty {
+      border-color: rgba(255,255,255,.14);
+      background: rgba(255,255,255,.03);
+      box-shadow: none;
+    }
+    @media (max-width:900px) {
+      .jm-list-wrap { padding: 0 10px 10px; }
+      .jm-list { padding: 10px 10px 92px; }
+    }

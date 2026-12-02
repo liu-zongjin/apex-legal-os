@@ -1,0 +1,818 @@
+
+/* ============================================================================
+   自定义库 — nav-section-add-btn（一级目录头部的 + 新建按钮）
+============================================================================ */
+.nav-section-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: transparent;
+  border: none;
+  color: rgba(255,255,255,.35);
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-left: auto;
+  margin-right: 2px;
+  transition: background 0.15s, color 0.15s;
+}
+
+.nav-section-add-btn:hover {
+  background: rgba(255,255,255,.12);
+  color: rgba(255,255,255,.8);
+}
+
+/* ── 一级目录头部 AI增强按钮 ── */
+.nav-section-ask-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: transparent;
+  border: none;
+  color: rgba(255,255,255,.3);
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-left: auto; /* 把后续按钮和 toggle 推到最右边 */
+  margin-right: 0;
+  transition: background 0.15s, color 0.15s;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 同一行里，add-btn 跟在 ask-btn 后面，不再需要 margin-left:auto */
+.nav-section-ask-btn ~ .nav-section-add-btn {
+  margin-left: 0;
+}
+
+.nav-section-header:hover .nav-section-ask-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.nav-section-ask-btn:hover {
+  background: rgba(99,179,237,.15);
+  color: rgba(99,179,237,.9);
+}
+
+/* ── 专业领域 / 作者 条目上的 AI增强按钮 ── */
+.domain-item {
+  position: relative;
+}
+
+.domain-ask-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: transparent;
+  border: none;
+  color: rgba(255,255,255,.3);
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-left: 2px;
+  padding: 0;
+  transition: background 0.15s, color 0.15s;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.domain-item:hover .domain-ask-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.domain-ask-btn:hover {
+  background: rgba(99,179,237,.15);
+  color: rgba(99,179,237,.9);
+}
+
+/* ── 标签组条目 ── */
+.tag-group-item {
+  border-radius: 6px;
+  margin: 1px 4px;
+  transition: background 0.12s;
+  position: relative;
+}
+
+.tag-group-item.active > .tag-group-row {
+  background: rgba(255,255,255,.14);
+  color: #fff;
+}
+
+.tag-group-item.tg-drag-over > .tag-group-row {
+  background: rgba(255,255,255,.1);
+  outline: 1.5px dashed rgba(255,255,255,.3);
+  border-radius: 6px;
+}
+
+.tag-group-item.tg-dragging {
+  opacity: 0.45;
+}
+
+/* 文章拖入标签组的视觉反馈 */
+.tag-group-item.article-drag-over > .tag-group-row {
+  background: rgba(139,26,26,.3);
+  outline: 1.5px dashed rgba(255,100,100,.5);
+}
+
+.tag-group-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px 5px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  min-height: 30px;
+  user-select: none;
+}
+
+.tag-group-row:hover {
+  background: rgba(255,255,255,.07);
+}
+
+.tag-group-drag-handle {
+  font-size: 12px;
+  color: rgba(255,255,255,.2);
+  cursor: grab;
+  flex-shrink: 0;
+  line-height: 1;
+  padding: 2px 3px;
+  border-radius: 3px;
+  transition: color 0.12s;
+}
+
+.tag-group-row:hover .tag-group-drag-handle {
+  color: rgba(255,255,255,.45);
+}
+
+.tag-group-drag-handle:active {
+  cursor: grabbing;
+}
+
+.tag-group-name {
+  flex: 1;
+  font-size: 12.5px;
+  color: rgba(255,255,255,.75);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.4;
+}
+
+.tag-group-item.active .tag-group-name {
+  color: #fff;
+  font-weight: 600;
+}
+
+.tag-group-count {
+  font-size: 11px;
+  color: rgba(255,255,255,.3);
+  background: rgba(255,255,255,.08);
+  border-radius: 9px;
+  padding: 1px 6px;
+  flex-shrink: 0;
+  min-width: 20px;
+  text-align: center;
+}
+
+/* 操作按钮组（平时隐藏，hover 时显示） */
+.tag-group-actions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.tag-group-row:hover .tag-group-actions {
+  display: flex;
+}
+
+.tag-group-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  background: transparent;
+  border: none;
+  color: rgba(255,255,255,.4);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+  flex-shrink: 0;
+}
+
+.tag-group-btn:hover {
+  background: rgba(255,255,255,.12);
+  color: rgba(255,255,255,.9);
+}
+
+.tag-group-btn-del:hover {
+  background: rgba(220,38,38,.25);
+  color: #f87171;
+}
+
+/* 暂无标签组提示 */
+.tag-group-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: rgba(255,255,255,.28);
+  gap: 8px;
+}
+
+.tag-group-empty-btn {
+  font-size: 11px;
+  color: rgba(255,255,255,.45);
+  background: rgba(255,255,255,.07);
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 4px;
+  padding: 3px 8px;
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s;
+}
+
+.tag-group-empty-btn:hover {
+  background: rgba(255,255,255,.12);
+  color: rgba(255,255,255,.75);
+}
+
+/* btn-danger — 删除确认弹窗的危险按钮 */
+
+/* modal-footer — 弹窗底部按钮区域（横向排列，右对齐） */
+.modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+/* modal-body — 弹窗内容区 */
+.modal-body {
+  margin-bottom: 4px;
+}
+
+/* form-label — 弹窗表单标签 */
+.form-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.btn-danger {
+  padding: 8px 18px;
+  background: #dc2626;
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.btn-danger:hover {
+  background: #b91c1c;
+}
+
+/* 暗色模式适配 */
+body.dark-mode .tag-group-name {
+  color: rgba(255,255,255,.7);
+}
+
+body.dark-mode .tag-group-item.active .tag-group-name {
+  color: var(--gold);
+}
+
+body.dark-mode .tag-group-item.active > .tag-group-row {
+  background: rgba(226,201,126,.12);
+}
+
+body.dark-mode .tag-group-count {
+  background: rgba(255,255,255,.06);
+  color: rgba(255,255,255,.3);
+}
+
+body.dark-mode .nav-section-add-btn {
+  color: rgba(255,255,255,.3);
+}
+
+body.dark-mode .nav-section-add-btn:hover {
+  background: rgba(255,255,255,.1);
+  color: rgba(255,255,255,.75);
+}
+
+/* ══════════════════════════════════════════════
+   三层自定义库：二级目录（tag-category）& 三级标签（tag-item）
+══════════════════════════════════════════════ */
+
+/* ── 二级目录（标签组容器） ── */
+.tag-category {
+  border-radius: 6px;
+  margin: 2px 4px;
+  transition: background 0.12s;
+}
+
+.tag-category-header {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 6px 5px 4px;
+  border-radius: 6px;
+  cursor: default;
+  user-select: none;
+  transition: background 0.12s;
+}
+
+.tag-category-header:hover {
+  background: rgba(255,255,255,.07);
+}
+
+.tag-category.active > .tag-category-header {
+  background: rgba(255,255,255,.1);
+  color: #fff;
+}
+
+/* 二级目录拖动句柄 */
+.cat-drag-handle {
+  font-size: 13px;
+  color: rgba(255,255,255,.1);
+  cursor: grab;
+  flex-shrink: 0;
+  width: 13px;
+  text-align: center;
+  transition: color 0.12s;
+  line-height: 1;
+}
+.tag-category-header:hover .cat-drag-handle {
+  color: rgba(255,255,255,.35);
+}
+.cat-drag-handle:active {
+  cursor: grabbing;
+}
+
+/* 折叠箭头按钮 */
+.cat-collapse-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  cursor: pointer;
+  color: rgba(255,255,255,.35);
+  border-radius: 3px;
+  transition: color 0.15s, background 0.12s;
+}
+.cat-collapse-btn:hover {
+  color: rgba(255,255,255,.7);
+  background: rgba(255,255,255,.08);
+}
+.cat-arrow {
+  display: block;
+  transition: transform 0.18s;
+}
+.tag-category:not(.collapsed) .cat-arrow {
+  transform: rotate(90deg);
+}
+
+/* 扁平文件夹图标 */
+.cat-folder-icon {
+  display: flex;
+  align-items: center;
+  color: rgba(255,255,255,.45);
+  flex-shrink: 0;
+  transition: color 0.12s;
+}
+.tag-category.active .cat-folder-icon {
+  color: rgba(255,255,255,.8);
+}
+
+.tag-category-name {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255,255,255,.85);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.tag-category.active .tag-category-name {
+  color: #fff;
+}
+
+.tag-category-count {
+  font-size: 11px;
+  color: rgba(255,255,255,.35);
+  background: rgba(255,255,255,.08);
+  padding: 1px 5px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+/* 二级目录操作按钮组（hover 显示） */
+.tag-category-actions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.tag-category-header:hover .tag-category-actions {
+  display: flex;
+}
+
+/* 折叠状态：三级标签列表收起 */
+.tag-category.collapsed > .tag-items-list {
+  display: none;
+}
+
+/* 二级目录拖排序：拖动中半透明 */
+.tag-category.cat-dragging-active {
+  opacity: 0.45;
+}
+
+/* 二级目录拖排序：拖放目标高亮 */
+.tag-category.cat-drag-over > .tag-category-header {
+  background: rgba(255,255,255,.12);
+  outline: 1.5px dashed rgba(255,255,255,.35);
+  border-radius: 6px;
+}
+
+/* 三级标签拖入二级目录时的高亮（蓝色调，区别于目录排序的白色调） */
+.tag-category.cat-tg-drag-over > .tag-category-header {
+  background: rgba(99,179,237,.18);
+  outline: 1.5px dashed rgba(99,179,237,.7);
+  border-radius: 6px;
+}
+
+/* ── 三级标签列表区域 ── */
+.tag-items-list {
+  padding: 1px 0 4px 12px;
+  transition: none;
+}
+
+/* 三级标签条目（侧边栏，明确重置所有继承属性） */
+.tag-item {
+  display: block;           /* 重置：防止被旧 inline-flex 污染 */
+  background: none;         /* 重置 */
+  border: none;             /* 重置 */
+  padding: 0;               /* 重置 */
+  transform: none;          /* 重置：防止被 :hover transform 污染 */
+  box-shadow: none;         /* 重置 */
+  border-radius: 5px;
+  margin: 1px 2px;
+  transition: background 0.12s;
+}
+.tag-item:hover {
+  transform: none;          /* 覆盖旧 .tag-item:hover 的 translateY */
+  box-shadow: none;
+}
+
+.tag-item.active > .tag-item-row {
+  background: rgba(255,255,255,.12);
+  color: #fff;
+}
+
+.tag-item.tg-drag-over > .tag-item-row {
+  background: rgba(255,255,255,.1);
+  outline: 1.5px dashed rgba(255,255,255,.3);
+  border-radius: 5px;
+}
+
+.tag-item.tg-dragging {
+  opacity: 0.4;
+}
+
+.tag-item-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 4px;
+  border-radius: 5px;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s;
+}
+
+.tag-item-row:hover {
+  background: rgba(255,255,255,.06);
+}
+
+.tag-item-drag-handle {
+  font-size: 13px;
+  color: rgba(255,255,255,.15);
+  cursor: grab;
+  flex-shrink: 0;
+  width: 14px;
+  text-align: center;
+  transition: color 0.12s;
+}
+
+.tag-item-row:hover .tag-item-drag-handle {
+  color: rgba(255,255,255,.4);
+}
+
+.tag-item-drag-handle:active {
+  cursor: grabbing;
+}
+
+.tag-item-name {
+  flex: 1;
+  font-size: 12px;
+  color: rgba(255,255,255,.65);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.4;
+}
+
+.tag-item.active .tag-item-name {
+  color: #fff;
+  font-weight: 600;
+}
+
+.tag-item-count {
+  font-size: 10.5px;
+  color: rgba(255,255,255,.28);
+  background: rgba(255,255,255,.07);
+  padding: 1px 5px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+/* 三级标签操作按钮（hover 时显示） */
+.tag-item-actions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.tag-item-row:hover .tag-item-actions {
+  display: flex;
+}
+
+/* 拖拽放置区（二级目录底部接收拖入的三级标签） */
+.tag-drop-zone {
+  display: none;  /* 默认隐藏，有拖拽时显示 */
+  padding: 5px 8px;
+  margin: 2px 4px;
+  border-radius: 5px;
+  border: 1.5px dashed rgba(255,255,255,.15);
+  font-size: 11px;
+  color: rgba(255,255,255,.3);
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.tag-drop-zone.tg-drop-zone-active {
+  display: block;
+  background: rgba(139,26,26,.2);
+  border-color: rgba(255,120,120,.5);
+  color: rgba(255,180,180,.8);
+}
+
+/* 拖拽进行中，展示所有放置区 */
+body.tag-dragging .tag-drop-zone {
+  display: block;
+}
+
+/* ── 暗色模式适配 ── */
+body.dark-mode .tag-category-name {
+  color: rgba(255,255,255,.8);
+}
+
+body.dark-mode .tag-category.active .tag-category-name {
+  color: var(--gold);
+}
+
+body.dark-mode .tag-category.active > .tag-category-header {
+  background: rgba(226,201,126,.1);
+}
+
+body.dark-mode .cat-folder-icon {
+  color: rgba(255,255,255,.4);
+}
+
+body.dark-mode .tag-category.active .cat-folder-icon {
+  color: var(--gold);
+}
+
+body.dark-mode .tag-item-name {
+  color: rgba(255,255,255,.6);
+}
+
+body.dark-mode .tag-item.active .tag-item-name {
+  color: var(--gold);
+}
+
+body.dark-mode .tag-item.active > .tag-item-row {
+  background: rgba(226,201,126,.1);
+}
+
+/* ─────────────────────────────────────────────
+   标签输入建议下拉
+───────────────────────────────────────────── */
+.tag-suggestions-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  background: var(--bg-card, #fff);
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0,0,0,0.12);
+  z-index: 9999;
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.tag-suggest-item {
+  display: flex;
+  align-items: center;
+  padding: 8px 14px;
+  font-size: 13px;
+  color: var(--text, #374151);
+  cursor: pointer;
+  gap: 6px;
+  transition: background 0.12s;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tag-suggest-item:hover,
+.tag-suggest-item.highlighted {
+  background: var(--accent-bg, rgba(139,26,26,0.06));
+  color: var(--primary, #8b1a1a);
+}
+
+.tag-suggest-item > svg {
+  width: var(--apex-icon-sm, 14px);
+  height: var(--apex-icon-sm, 14px);
+  flex: 0 0 var(--apex-icon-sm, 14px);
+}
+
+/* ─────────────────────────────────────────────
+   黑夜模式对比度修复
+───────────────────────────────────────────── */
+
+/* 自定义库标签名称 — 提高可读性 */
+body.dark-mode .tag-item-name {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* 自定义库标签计数 */
+body.dark-mode .tag-item-count {
+  color: rgba(255, 255, 255, 0.5);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* 编辑作者 — 下拉列表背景（覆盖内联 style） */
+body.dark-mode #author-dropdown {
+  background: var(--bg-card, #1e293b) !important;
+  border-color: var(--border, #334155) !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4) !important;
+}
+
+body.dark-mode .author-dropdown-item {
+  color: var(--text, #e2e8f0);
+}
+
+body.dark-mode .author-dropdown-item:hover,
+body.dark-mode .author-dropdown-item.highlighted {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* 编辑作者 — chip 暗色 hover 适配 */
+body.dark-mode .author-suggest-chip:hover {
+  background: var(--navy-light, #2d4a7c);
+  color: #fff;
+  border-color: var(--navy-light, #2d4a7c);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
+}
+
+/* 领域计数 — 提高可见度 */
+body.dark-mode .domain-count {
+  color: var(--text-secondary, #94a3b8);
+}
+
+/* ─────────────────────────────────────────────
+   一键启动服务器按钮
+───────────────────────────────────────────── */
+.start-server-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  background: rgba(255, 255, 255, 0.10);
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 20px;
+  cursor: pointer;
+  transition: all .2s ease;
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+.start-server-btn:hover {
+  background: rgba(255, 255, 255, 0.20);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+.start-server-btn.running {
+  background: rgba(34, 197, 94, 0.18);
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.35);
+  cursor: default;
+}
+.start-server-btn.running svg {
+  color: #4ade80;
+}
+.start-server-btn.starting {
+  background: rgba(251, 191, 36, 0.15);
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.3);
+  animation: server-btn-pulse .9s ease-in-out infinite;
+}
+@keyframes server-btn-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+/* 启动命令引导弹窗 */
+.start-guide-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.start-guide-box {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 28px 28px 22px;
+  max-width: 560px;
+  width: 90%;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.25);
+}
+.start-guide-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+.start-guide-cmd {
+  background: #1e293b;
+  color: #a5f3fc;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-size: 12px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  word-break: break-all;
+  line-height: 1.6;
+  margin-bottom: 18px;
+  user-select: all;
+}
+.start-guide-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+.btn-ghost {
+  padding: 7px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  cursor: pointer;
+  transition: background .15s;
+}
+.btn-ghost:hover { background: var(--bg); }

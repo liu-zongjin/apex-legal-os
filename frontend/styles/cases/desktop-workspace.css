@@ -1,0 +1,642 @@
+
+    /* ══════════════════════════════════════════════
+       案件管理 · Quiet Apple-inspired desktop polish
+       不改变信息结构，仅统一材质、间距、状态和详情层级。
+    ═══════════════════════════════════════════════ */
+    @media (min-width: 901px) {
+      :root {
+        --bg: #f5f5f7;
+        --panel: #ffffff;
+        --panel-soft: #f8f8fa;
+        --border: #e2e3e7;
+        --line: #e2e3e7;
+        --hairline: rgba(29, 29, 31, .085);
+        --text: #1d1d1f;
+        --muted: #77777f;
+        --row-bg: #fff;
+        --row-hover: #f8f8fa;
+        --shadow: 0 12px 34px rgba(15, 18, 24, .08);
+      }
+
+      body {
+        background: var(--bg);
+        color: var(--text);
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+      }
+
+      .topbar {
+        min-height: 56px;
+        padding: 8px 14px;
+        gap: 12px;
+        border-bottom-color: rgba(29, 29, 31, .085);
+        background: rgba(249, 249, 251, .90);
+        box-shadow: none;
+        backdrop-filter: saturate(155%) blur(20px);
+        -webkit-backdrop-filter: saturate(155%) blur(20px);
+      }
+
+      .tabs {
+        gap: 3px;
+        padding: 4px;
+        border-color: rgba(29, 29, 31, .085);
+        border-radius: 12px;
+        background: rgba(232, 232, 237, .70);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .76);
+      }
+
+      .tab {
+        height: 34px;
+        padding: 0 12px;
+        border-radius: 9px;
+        color: #66666d;
+        font-weight: 650;
+      }
+
+      .topbar .tabs,
+      .topbar .tabs .tab { border-radius: 999px; }
+
+      .tab::before {
+        width: 6px;
+        height: 6px;
+        box-shadow: none !important;
+      }
+
+      .tab:hover {
+        color: #2c2c30;
+        background: rgba(255, 255, 255, .48);
+      }
+
+      .tab.active {
+        color: #29292d;
+        background: rgba(255, 255, 255, .94);
+        box-shadow:
+          0 1px 3px rgba(15, 18, 24, .09),
+          inset 0 0 0 1px rgba(29, 29, 31, .045);
+      }
+
+      .tab.active::before {
+        transform: none;
+        box-shadow: none !important;
+      }
+
+      .tab-count {
+        color: #8a8a92;
+        font-weight: 650;
+      }
+
+      .tab.active .tab-count {
+        color: currentColor;
+      }
+
+      .top-actions {
+        gap: 7px;
+      }
+
+      .offline-status {
+        border-color: rgba(29, 29, 31, .10);
+        border-radius: 9px;
+        background: rgba(255, 255, 255, .76);
+      }
+
+      .btn {
+        height: 34px;
+        padding: 0 11px;
+        border-color: rgba(29, 29, 31, .11);
+        border-radius: 9px;
+        background: rgba(255, 255, 255, .88);
+        color: #45454b;
+        box-shadow: none;
+        font-weight: 650;
+      }
+
+      .btn:hover {
+        border-color: rgba(29, 29, 31, .17);
+        background: #f5f5f7;
+        box-shadow: none;
+      }
+
+      .btn.primary {
+        border-color: var(--primary);
+        background: var(--primary);
+        color: #fff;
+        box-shadow: 0 2px 8px rgba(139, 26, 26, .16);
+      }
+
+      .btn.primary:hover {
+        filter: brightness(.95);
+        box-shadow: 0 4px 12px rgba(139, 26, 26, .18);
+      }
+
+      .main {
+        padding: 12px 14px 20px;
+      }
+
+      .panel {
+        border-color: rgba(29, 29, 31, .095);
+        border-radius: 14px;
+        background: #fff;
+        box-shadow: 0 3px 16px rgba(15, 18, 24, .04);
+      }
+
+      .toolbar {
+        min-height: 58px;
+        padding: 10px 12px;
+        border-bottom-color: rgba(29, 29, 31, .08);
+        background: rgba(255, 255, 255, .94);
+      }
+
+      .filters,
+      .case-toolbar-extra {
+        gap: 7px;
+      }
+
+      .input,
+      select,
+      textarea {
+        border-color: rgba(29, 29, 31, .115);
+        border-radius: 9px;
+        background: #f8f8fa;
+        color: var(--text);
+        box-shadow: none;
+      }
+
+      .input:hover,
+      select:hover,
+      textarea:hover {
+        border-color: rgba(29, 29, 31, .17);
+        background: #fff;
+      }
+
+      .input:focus,
+      select:focus,
+      textarea:focus {
+        border-color: rgba(139, 26, 26, .38);
+        background: #fff;
+        box-shadow: 0 0 0 3px rgba(139, 26, 26, .075);
+      }
+
+      .table-wrap {
+        background: #fff;
+      }
+
+      .table-wrap .data-table {
+        padding: 0 10px 12px;
+      }
+
+      th {
+        background: rgba(249, 249, 251, .94);
+        border-color: rgba(29, 29, 31, .075);
+        color: #77777f;
+        font-size: 11.5px;
+        font-weight: 650;
+        box-shadow: 0 1px 0 rgba(29, 29, 31, .055);
+      }
+
+      .table-wrap .data-table > thead th,
+      .table-wrap .data-table > tbody > tr > td {
+        border-bottom-color: rgba(29, 29, 31, .075);
+      }
+
+      .table-wrap .data-table > tbody > tr:not(.archive-toggle-row):not(.archived-overdue) > td,
+      .table-wrap .data-table > tbody > tr.archived-overdue > td {
+        background: #fff;
+        border-bottom-color: rgba(29, 29, 31, .075);
+      }
+
+      .table-wrap .data-table > tbody > tr:not(.archive-toggle-row):hover > td {
+        background: #f8f8fa;
+        box-shadow: none;
+      }
+
+      .row-title {
+        color: #242428;
+        font-weight: 650;
+        letter-spacing: -.006em;
+      }
+
+      .row-sub,
+      .case-pin-details,
+      .date-muted {
+        color: #85858d;
+      }
+
+      .date-main {
+        color: #3a3a40;
+        font-weight: 650;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .tag {
+        min-height: 21px;
+        padding: 2px 7px;
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 650;
+      }
+
+      .tag.stage-tag {
+        background: rgba(37, 99, 235, .075);
+        color: #315fa8;
+      }
+
+      .count-badge {
+        min-width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        background: #f5f5f7;
+        color: #4f4f56;
+        box-shadow: inset 0 0 0 1px rgba(29, 29, 31, .065);
+        font-size: 12px;
+      }
+
+      .pin-case-btn {
+        height: 23px;
+        min-width: 42px;
+        padding: 0 7px;
+        border-color: rgba(29, 29, 31, .10);
+        border-radius: 7px;
+        color: #77777f;
+        font-size: 11px;
+      }
+
+      .pin-case-btn.pinned {
+        border-color: rgba(139, 26, 26, .13);
+        background: rgba(139, 26, 26, .055);
+        color: #8b3130;
+      }
+
+      .actions .btn {
+        height: 27px;
+        padding: 0 8px;
+        border-radius: 7px;
+        color: #5d5d65;
+      }
+
+      .actions .btn + .btn::before {
+        top: 8px;
+        bottom: 8px;
+        background: rgba(29, 29, 31, .08);
+      }
+
+      .actions .btn:hover {
+        background: rgba(29, 29, 31, .055);
+      }
+
+      /* 详情抽屉：保持既有宽度与分栏，只统一表面和滚动层次。 */
+      .drawer-mask {
+        background: rgba(18, 18, 22, .26);
+        backdrop-filter: blur(2px);
+        -webkit-backdrop-filter: blur(2px);
+      }
+
+      .drawer {
+        border-left: 1px solid rgba(29, 29, 31, .10);
+        background: #fff;
+        box-shadow: -18px 0 48px rgba(15, 18, 24, .14);
+      }
+
+      .drawer-head {
+        min-height: 60px;
+        border-bottom-color: rgba(29, 29, 31, .085);
+        background: rgba(255, 255, 255, .94);
+        backdrop-filter: saturate(150%) blur(18px);
+        -webkit-backdrop-filter: saturate(150%) blur(18px);
+      }
+
+      .drawer-head h2 {
+        color: #242428;
+        font-weight: 700;
+        letter-spacing: -.012em;
+      }
+
+      .drawer-body {
+        padding: 14px;
+        background: #f5f5f7;
+      }
+
+      .drawer-body > * + * {
+        margin-top: 12px;
+      }
+
+      .drawer-foot {
+        padding: 10px 14px;
+        border-top-color: rgba(29, 29, 31, .085);
+        background: rgba(255, 255, 255, .95);
+        box-shadow: none;
+      }
+
+      .case-detail-layout {
+        gap: 12px;
+      }
+
+      .case-detail-main {
+        gap: 12px;
+      }
+
+      .detail-section,
+      .audit-panel {
+        border-color: rgba(29, 29, 31, .09);
+        border-radius: 12px;
+        background: #fff;
+        box-shadow: 0 1px 3px rgba(15, 18, 24, .025);
+      }
+
+      .detail-section h3,
+      .audit-panel-head {
+        border-bottom-color: rgba(29, 29, 31, .075);
+        background: #fafafd;
+      }
+
+      .detail-section h3 {
+        padding: 11px 13px;
+        color: #34343a;
+        font-size: 14px;
+        font-weight: 680;
+      }
+
+      .detail-list dt,
+      .detail-list dd,
+      .mini-table th,
+      .mini-table td {
+        border-color: rgba(29, 29, 31, .075);
+      }
+
+      .detail-list dt {
+        background: #fafafd;
+        color: #77777f;
+        font-weight: 650;
+      }
+
+      .detail-list dd,
+      .detail-list .wide-value {
+        background: #fff;
+        color: #34343a;
+      }
+
+      .audit-panel {
+        background: #f8f8fa;
+      }
+
+      .audit-panel-head {
+        background: #fff;
+      }
+
+      .audit-list {
+        gap: 8px;
+        padding: 8px;
+      }
+
+      .audit-card {
+        border-color: rgba(29, 29, 31, .085);
+        border-radius: 10px;
+        box-shadow: none;
+      }
+
+      .audit-action,
+      .record-section-count {
+        border-radius: 6px;
+      }
+
+      .contact-hub {
+        padding: 12px;
+        gap: 10px;
+      }
+
+      .contact-hub-grid {
+        gap: 9px;
+      }
+
+      /* 联系信息的语义色移入卡片内部，避免彩色边框沿圆角拐弯。 */
+      .contact-card {
+        --contact-accent: #98a2b3;
+        position: relative;
+        padding: 12px 13px 12px 18px;
+        border: 1px solid rgba(29, 29, 31, .09);
+        border-left-color: rgba(29, 29, 31, .09);
+        border-radius: 10px;
+        background: #fff;
+      }
+
+      .contact-card::before {
+        content: '';
+        position: absolute;
+        top: 11px;
+        bottom: 11px;
+        left: 7px;
+        width: 3px;
+        border-radius: 3px;
+        background: var(--contact-accent);
+      }
+
+      .contact-card.judicial {
+        --contact-accent: #5277a8;
+        border-left-color: rgba(29, 29, 31, .09);
+        background: #fbfcfe;
+      }
+
+      .contact-card.enforcement {
+        --contact-accent: #b56b28;
+        border-left-color: rgba(29, 29, 31, .09);
+        background: #fffdf8;
+      }
+
+      .contact-card.investigation {
+        --contact-accent: #3f877b;
+        border-left-color: rgba(29, 29, 31, .09);
+        background: #f9fcfb;
+      }
+
+      .contact-card.party {
+        --contact-accent: #7663a7;
+        border-left-color: rgba(29, 29, 31, .09);
+        background: #fcfbfe;
+      }
+
+      .contact-card.memo {
+        --contact-accent: #7c7c84;
+        border-left-color: rgba(29, 29, 31, .09);
+      }
+
+      .contact-card-title {
+        color: #5d5d65;
+        font-weight: 680;
+      }
+
+      .contact-card-content {
+        color: #34343a;
+      }
+
+      .contact-phone {
+        border-radius: 5px;
+        background: rgba(54, 95, 145, .075);
+        color: #365f91;
+      }
+
+      .record-section-toggle,
+      .record-card-head {
+        background: #fafafd;
+      }
+
+      .record-card {
+        border-color: rgba(29, 29, 31, .085);
+        border-radius: 10px;
+      }
+
+      .record-fields dt {
+        background: #fafafd;
+      }
+
+      /* 明确禁用案件卡片与详情卡片的外缘弯曲强调伪元素。 */
+      .panel::before,
+      .panel::after,
+      .detail-section::before,
+      .detail-section::after,
+      .audit-panel::before,
+      .audit-panel::after {
+        display: none !important;
+        content: none !important;
+      }
+
+      html.dark-mode,
+      html.dark-mode body,
+      body.dark-mode {
+        --bg: #111216;
+        --panel: #17181d;
+        --panel-soft: #1c1d23;
+        --border: #303139;
+        --line: #303139;
+        --hairline: rgba(255, 255, 255, .085);
+        --text: #f1f1f3;
+        --muted: #9898a1;
+        --row-hover: #202127;
+      }
+
+      html.dark-mode .topbar,
+      body.dark-mode .topbar {
+        background: rgba(21, 22, 27, .90);
+        border-bottom-color: rgba(255, 255, 255, .085);
+        box-shadow: none;
+      }
+
+      html.dark-mode .tabs,
+      body.dark-mode .tabs {
+        border-color: rgba(255, 255, 255, .08);
+        background: rgba(48, 49, 57, .72);
+      }
+
+      html.dark-mode .tab.active,
+      body.dark-mode .tab.active {
+        color: #f1f1f3;
+        background: #3a3b43;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .055);
+      }
+
+      html.dark-mode .panel,
+      body.dark-mode .panel,
+      html.dark-mode .toolbar,
+      body.dark-mode .toolbar,
+      html.dark-mode .table-wrap,
+      body.dark-mode .table-wrap,
+      html.dark-mode .drawer,
+      body.dark-mode .drawer,
+      html.dark-mode .drawer-head,
+      body.dark-mode .drawer-head,
+      html.dark-mode .drawer-foot,
+      body.dark-mode .drawer-foot,
+      html.dark-mode .detail-section,
+      body.dark-mode .detail-section {
+        background: var(--panel);
+        border-color: var(--border);
+        box-shadow: none;
+      }
+
+      html.dark-mode .drawer-body,
+      body.dark-mode .drawer-body {
+        background: var(--bg);
+      }
+
+      html.dark-mode .table-wrap .data-table > tbody > tr:not(.archive-toggle-row):not(.archived-overdue) > td,
+      body.dark-mode .table-wrap .data-table > tbody > tr:not(.archive-toggle-row):not(.archived-overdue) > td {
+        background: var(--panel);
+        border-bottom-color: rgba(255, 255, 255, .075);
+      }
+
+      html.dark-mode .table-wrap .data-table > tbody > tr:not(.archive-toggle-row):hover > td,
+      body.dark-mode .table-wrap .data-table > tbody > tr:not(.archive-toggle-row):hover > td {
+        background: #202127;
+      }
+
+      html.dark-mode .row-title,
+      body.dark-mode .row-title,
+      html.dark-mode .date-main,
+      body.dark-mode .date-main,
+      html.dark-mode .drawer-head h2,
+      body.dark-mode .drawer-head h2,
+      html.dark-mode .contact-card-content,
+      body.dark-mode .contact-card-content {
+        color: var(--text);
+      }
+
+      html.dark-mode .contact-card,
+      body.dark-mode .contact-card,
+      html.dark-mode .contact-card.judicial,
+      body.dark-mode .contact-card.judicial,
+      html.dark-mode .contact-card.enforcement,
+      body.dark-mode .contact-card.enforcement,
+      html.dark-mode .contact-card.investigation,
+      body.dark-mode .contact-card.investigation,
+      html.dark-mode .contact-card.party,
+      body.dark-mode .contact-card.party {
+        border-color: var(--border);
+        background: #1b1c22;
+      }
+
+      html.dark-mode .detail-section h3,
+      body.dark-mode .detail-section h3,
+      html.dark-mode .audit-panel-head,
+      body.dark-mode .audit-panel-head,
+      html.dark-mode .record-section-toggle,
+      body.dark-mode .record-section-toggle,
+      html.dark-mode .record-card-head,
+      body.dark-mode .record-card-head {
+        border-color: var(--border);
+        background: #1c1d23;
+        color: var(--text);
+      }
+
+      html.dark-mode .detail-list dt,
+      body.dark-mode .detail-list dt,
+      html.dark-mode .record-fields dt,
+      body.dark-mode .record-fields dt {
+        border-color: var(--border);
+        background: #1c1d23;
+        color: var(--muted);
+      }
+
+      html.dark-mode .detail-list dd,
+      body.dark-mode .detail-list dd,
+      html.dark-mode .detail-list .wide-value,
+      body.dark-mode .detail-list .wide-value,
+      html.dark-mode .record-fields dd,
+      body.dark-mode .record-fields dd {
+        border-color: var(--border);
+        background: var(--panel);
+        color: var(--text);
+      }
+
+      html.dark-mode .audit-panel,
+      body.dark-mode .audit-panel {
+        border-color: var(--border);
+        background: var(--panel-soft);
+      }
+
+      html.dark-mode .audit-card,
+      body.dark-mode .audit-card,
+      html.dark-mode .record-card,
+      body.dark-mode .record-card {
+        border-color: var(--border);
+        background: var(--panel);
+        box-shadow: none;
+      }
+    }

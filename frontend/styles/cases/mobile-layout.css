@@ -1,0 +1,589 @@
+
+    /* 移动端顶栏最终收口：维持 48px 单行高度，以图标和短标签释放宽度 */
+    @media (max-width: 900px) {
+      .topbar {
+        min-height: 48px !important;
+        height: 48px !important;
+        padding: 6px !important;
+        gap: 3px !important;
+        overflow: visible;
+      }
+      .mobile-tab-toggle {
+        flex: 0 0 76px;
+        width: 76px;
+        min-width: 76px;
+        height: 34px;
+        gap: 3px;
+        padding: 0 5px;
+        border-radius: 7px;
+        background: var(--panel);
+        box-shadow: none;
+        font-size: 12.5px;
+      }
+      .mobile-filters {
+        flex: 1 1 auto;
+        gap: 3px;
+        overflow: hidden;
+      }
+      .mobile-filters select,
+      .mobile-filters .input,
+      .mobile-filters .btn {
+        height: 34px;
+        border-radius: 7px;
+      }
+      .mobile-filter-field {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100% !important;
+        padding: 0 !important;
+        border: 0 !important;
+        opacity: 0;
+        appearance: none;
+        -webkit-appearance: none;
+        cursor: pointer;
+      }
+      .mobile-filter-field-shell {
+        position: relative;
+        flex: 0 0 34px;
+        width: 34px;
+        height: 34px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        background: var(--panel);
+        color: var(--muted);
+        box-sizing: border-box;
+        touch-action: manipulation;
+      }
+      .mobile-filter-field-shell svg {
+        width: 17px;
+        height: 17px;
+        pointer-events: none;
+      }
+      .mobile-filter-field-shell.active {
+        border-color: rgba(139, 26, 26, .36);
+        background: var(--primary-weak);
+        color: var(--primary);
+      }
+      .mobile-filter-field-shell:focus-within {
+        border-color: var(--primary);
+        box-shadow: 0 0 0 2px rgba(139, 26, 26, .12);
+      }
+      .mobile-filter-search {
+        flex: 1 1 36px;
+        width: auto;
+        min-width: 36px !important;
+        padding: 0 6px !important;
+        font-size: 16px !important;
+      }
+      .mobile-filter-due {
+        flex: 0 0 42px;
+        width: 42px;
+        padding: 0 4px !important;
+      }
+      .mobile-filter-edit {
+        min-width: 0;
+        padding: 0 3px !important;
+        justify-content: center;
+        overflow: hidden;
+      }
+      .mobile-client-btn {
+        flex: 0 0 40px;
+        width: 40px;
+      }
+      .mobile-edit-btn {
+        flex: 0 0 38px;
+        width: 38px;
+      }
+      .top-actions {
+        flex: 0 0 auto;
+        gap: 3px;
+      }
+      .top-actions .btn,
+      .top-actions .add-action-menu,
+      #topAddBtn,
+      .top-refresh-btn {
+        width: 32px;
+        min-width: 32px;
+        height: 34px;
+        padding: 0 !important;
+        justify-content: center;
+        border-radius: 7px;
+      }
+      .top-action-label {
+        display: none;
+      }
+      #topAddBtn .sr-only {
+        position: absolute !important;
+        width: 1px !important;
+        height: 1px !important;
+        padding: 0 !important;
+        margin: -1px !important;
+        overflow: hidden !important;
+        clip: rect(0, 0, 0, 0) !important;
+        white-space: nowrap !important;
+        border: 0 !important;
+      }
+      .top-actions .btn svg {
+        display: block;
+        flex: 0 0 auto;
+      }
+
+      /* 五类业务列表在移动端改为紧凑卡片，取消横向表格滚动。 */
+      .mobile-record-list {
+        display: grid;
+        gap: 10px;
+        padding: 10px 8px 16px;
+      }
+      .mobile-record-card {
+        position: relative;
+        min-width: 0;
+        display: grid;
+        gap: 6px;
+        padding: 13px 48px 12px 14px;
+        overflow: hidden;
+        border: 1px solid rgba(15, 23, 42, .09);
+        border-radius: 12px;
+        background: var(--panel);
+        box-shadow: 0 1px 2px rgba(15, 23, 42, .035);
+        touch-action: manipulation;
+        transition: background .14s ease, transform .14s ease;
+      }
+      .mobile-record-card:active {
+        background: color-mix(in srgb, var(--panel) 94%, var(--text));
+        transform: scale(.997);
+      }
+      .mobile-record-card.pinned {
+        border-left-color: rgba(15, 23, 42, .09);
+        padding: 16px 48px 15px 14px;
+        background: color-mix(in srgb, var(--panel) 97%, #64748b);
+      }
+      .mobile-record-card.editing {
+        grid-template-columns: 30px minmax(0, 1fr);
+        padding-left: 10px;
+      }
+      .mobile-card-select {
+        width: 24px;
+        height: 24px;
+        margin: 1px 0 0;
+        accent-color: var(--primary);
+      }
+      .mobile-card-content {
+        min-width: 0;
+        display: grid;
+        gap: 6px;
+      }
+      .mobile-card-title-row {
+        min-width: 0;
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+      }
+      .mobile-card-title {
+        min-width: 0;
+        display: -webkit-box;
+        overflow: hidden;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        color: var(--text);
+        font-size: 15px;
+        font-weight: 680;
+        line-height: 1.4;
+        word-break: break-word;
+      }
+      .mobile-card-meta .tag {
+        flex: 0 0 auto;
+        max-width: 92px;
+        min-height: 0;
+        padding: 1px 0 !important;
+        overflow: hidden;
+        border: 0 !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+        color: color-mix(in srgb, var(--primary) 78%, var(--muted)) !important;
+        font-size: 11.5px !important;
+        font-weight: 650 !important;
+        line-height: 1.4 !important;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .mobile-record-todos .mobile-card-title,
+      .mobile-record-hearings .mobile-card-title,
+      .mobile-record-preservations .mobile-card-title,
+      .mobile-record-appeals .mobile-card-title {
+        -webkit-line-clamp: 2;
+      }
+      .mobile-card-meta {
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 4px 9px;
+        flex-wrap: wrap;
+        color: var(--muted);
+        font-size: 11.5px;
+        line-height: 1.4;
+      }
+      .mobile-card-meta strong {
+        color: color-mix(in srgb, var(--text) 78%, var(--muted));
+        font-weight: 620;
+      }
+      .mobile-card-meta .deadline-danger {
+        color: var(--danger);
+        font-weight: 750;
+      }
+      .mobile-card-subline {
+        min-width: 0;
+        display: -webkit-box;
+        overflow: hidden;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.4;
+      }
+      .mobile-card-counts {
+        display: inline-flex;
+        align-items: center;
+        gap: 0;
+      }
+      .mobile-card-counts span {
+        white-space: nowrap;
+      }
+      .mobile-card-counts span + span::before {
+        content: '·';
+        margin: 0 7px;
+        color: color-mix(in srgb, var(--muted) 70%, transparent);
+      }
+      .mobile-card-pinned {
+        color: #9a6b16;
+        font-weight: 680;
+        white-space: nowrap;
+      }
+      .mobile-pinned-details {
+        display: grid;
+        gap: 3px;
+        margin-top: 1px;
+        color: var(--muted);
+        font-size: 11.5px;
+        line-height: 1.42;
+      }
+      .mobile-pinned-details .case-pin-detail-line {
+        gap: 10px;
+      }
+      .mobile-card-more {
+        position: absolute;
+        top: 7px;
+        right: 4px;
+        width: 42px;
+        height: 42px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 0 !important;
+        border-radius: 50%;
+        background: transparent;
+        color: color-mix(in srgb, var(--muted) 88%, var(--text));
+        touch-action: manipulation;
+      }
+      .mobile-card-more svg {
+        width: 20px;
+        height: 20px;
+        pointer-events: none;
+      }
+      .mobile-card-more:active {
+        background: color-mix(in srgb, var(--panel-soft) 88%, var(--text));
+        color: var(--text);
+      }
+      .mobile-overdue-group {
+        margin: 1px 7px 10px;
+        border: 1px solid var(--border);
+        border-radius: 13px;
+        background: var(--panel-soft);
+      }
+      .mobile-overdue-group > summary {
+        min-height: 48px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 0 13px;
+        color: var(--muted);
+        font-size: 13px;
+        font-weight: 700;
+        list-style: none;
+        touch-action: manipulation;
+      }
+      .mobile-overdue-group > summary::-webkit-details-marker { display: none; }
+      .mobile-overdue-group > summary::after { content: '⌄'; font-size: 15px; }
+      .mobile-overdue-group[open] > summary::after { transform: rotate(180deg); }
+      .mobile-overdue-group .mobile-record-list { padding-top: 0; }
+      .collapsed-list .collapsed-body .mobile-record-list { padding: 6px; }
+
+      /* 卡片低频操作集中到底部操作面板，避免每卡长期占据一整行按钮。 */
+      .mobile-record-action-mask {
+        position: fixed;
+        inset: 0;
+        z-index: 1600;
+        display: none;
+        align-items: flex-end;
+        padding: 12px 12px max(12px, env(safe-area-inset-bottom, 0px));
+        background: rgba(15, 23, 42, .38);
+        backdrop-filter: blur(4px);
+        -webkit-backdrop-filter: blur(4px);
+      }
+      .mobile-record-action-mask.show { display: flex; }
+      .mobile-record-action-sheet {
+        width: 100%;
+        max-height: min(68dvh, 560px);
+        display: grid;
+        gap: 12px;
+        padding: 14px;
+        overflow-y: auto;
+        border: 1px solid var(--border);
+        border-radius: 22px;
+        background: var(--panel);
+        box-shadow: 0 24px 60px rgba(15, 23, 42, .28);
+        overscroll-behavior: contain;
+      }
+      .mobile-record-action-head {
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .mobile-record-action-head strong {
+        min-width: 0;
+        overflow: hidden;
+        color: var(--text);
+        font-size: 14.5px;
+        font-weight: 650;
+        line-height: 1.4;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .mobile-record-action-close {
+        width: 44px;
+        height: 44px;
+        flex: 0 0 44px;
+        border: 0;
+        border-radius: 50%;
+        background: var(--panel-soft);
+        color: var(--muted);
+        font-size: 20px;
+      }
+      .mobile-record-action-buttons {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+        overflow: hidden;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+      }
+      .mobile-record-action-buttons .btn {
+        width: 100%;
+        min-height: 48px;
+        height: 48px;
+        justify-content: center;
+        border: 0 !important;
+        border-radius: 0;
+        background: transparent !important;
+        font-size: 14px;
+        font-weight: 590;
+        touch-action: manipulation;
+      }
+      .mobile-record-action-buttons .btn + .btn {
+        border-top: 1px solid var(--border) !important;
+      }
+      .mobile-record-action-buttons .btn:active {
+        background: var(--panel-soft);
+      }
+      .mobile-record-action-buttons .btn.danger {
+        background: transparent !important;
+        color: #c4322e !important;
+      }
+
+      html.dark-mode .mobile-record-card,
+      body.dark-mode .mobile-record-card,
+      html.dark-mode .mobile-record-action-sheet,
+      body.dark-mode .mobile-record-action-sheet {
+        border-color: rgba(148, 163, 184, .16);
+        background: #172131;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, .16);
+      }
+      html.dark-mode .mobile-card-more,
+      body.dark-mode .mobile-card-more,
+      html.dark-mode .mobile-record-action-close,
+      body.dark-mode .mobile-record-action-close {
+        border-color: transparent;
+        background: transparent;
+        color: #9aa8bc;
+      }
+      html.dark-mode .mobile-record-action-close,
+      body.dark-mode .mobile-record-action-close {
+        background: #1b2637;
+      }
+      html.dark-mode .mobile-card-meta .tag,
+      body.dark-mode .mobile-card-meta .tag {
+        color: #d4a5a1 !important;
+      }
+      html.dark-mode .mobile-card-pinned,
+      body.dark-mode .mobile-card-pinned {
+        color: #b8c3d2;
+      }
+      html.dark-mode .mobile-record-action-buttons,
+      body.dark-mode .mobile-record-action-buttons,
+      html.dark-mode .mobile-record-action-buttons .btn + .btn,
+      body.dark-mode .mobile-record-action-buttons .btn + .btn {
+        border-color: rgba(148, 163, 184, .16);
+      }
+      html.dark-mode .mobile-record-action-buttons .btn.danger,
+      body.dark-mode .mobile-record-action-buttons .btn.danger {
+        color: #ff6961 !important;
+      }
+      html.dark-mode .mobile-overdue-group,
+      body.dark-mode .mobile-overdue-group {
+        border-color: #344258;
+        background: #131c2a;
+      }
+      html.dark-mode .mobile-filter-field-shell,
+      body.dark-mode .mobile-filter-field-shell {
+        border-color: #3a485c;
+        background: #1b2637;
+        color: #cbd5e1;
+      }
+      html.dark-mode .mobile-filter-field-shell.active,
+      body.dark-mode .mobile-filter-field-shell.active {
+        border-color: rgba(248, 171, 166, .42);
+        background: rgba(139, 31, 31, .28);
+        color: #ffc3be;
+      }
+
+      /* 案件编辑页：联系人卡片使用稳定的移动端网格，避免字段挤压错位。 */
+      .drawer .form-section-head {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 3px;
+      }
+      .drawer .form-section-head span {
+        text-align: left;
+      }
+      .drawer .contact-groups {
+        padding: 8px;
+      }
+      .drawer .contact-group {
+        grid-template-columns: 38px minmax(0, 1fr) minmax(0, 1fr) 38px !important;
+        grid-template-areas:
+          "drag identity identity remove"
+          "phone phone email email"
+          "notes notes notes notes"
+          "sync sync sync sync";
+        gap: 9px 8px;
+        align-items: start;
+        padding: 10px;
+      }
+      .drawer .contact-group > .contact-drag-handle {
+        grid-area: drag;
+        width: 38px;
+        height: 38px;
+        align-self: start;
+      }
+      .drawer .contact-group > .field:has([name="contact_name"]) {
+        grid-area: identity;
+      }
+      .drawer .contact-group > .field:has([name="contact_name"]) > label {
+        display: none;
+      }
+      .drawer .contact-name-combo {
+        grid-template-columns: minmax(88px, .38fr) minmax(0, 1fr);
+        width: 100%;
+      }
+      .drawer .contact-name-combo > select,
+      .drawer .contact-name-combo > input,
+      .drawer .contact-group .field > input,
+      .drawer .contact-group .field > textarea {
+        width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+      }
+      .drawer .contact-group > .field:has([name="contact_phone"]) {
+        grid-area: phone;
+      }
+      .drawer .contact-group > .field:has([name="contact_email"]) {
+        grid-area: email;
+      }
+      .drawer .contact-group > .field:has([name="contact_notes"]) {
+        grid-area: notes;
+      }
+      .drawer .contact-group > .contact-sync-btn {
+        grid-area: sync;
+        justify-self: start;
+      }
+      .drawer .contact-group > .contact-group-remove {
+        grid-area: remove;
+        width: 38px;
+        height: 38px;
+        align-self: start;
+        justify-self: end;
+      }
+      .drawer .contact-group textarea,
+      .drawer .contact-group textarea:focus,
+      .drawer .contact-group textarea:not(:placeholder-shown) {
+        min-height: 42px;
+        height: auto;
+        max-height: 88px;
+      }
+
+      /* 嵌入知识库时让内容继续铺到屏幕底部，只有浮层操作区避开宿主导航。 */
+      body.embedded-host .shell {
+        height: 100dvh !important;
+        max-height: 100dvh !important;
+      }
+      body.embedded-host .main {
+        flex: 1 1 auto !important;
+        height: auto !important;
+        min-height: 0 !important;
+      }
+      body.embedded-host .panel {
+        height: 100% !important;
+        max-height: 100% !important;
+        min-height: 0 !important;
+      }
+      body.embedded-host .drawer-mask,
+      body.embedded-host .drawer,
+      body.embedded-host .client-manager,
+      body.embedded-host .option-manager,
+      body.embedded-host .complete-dialog-mask,
+      body.embedded-host .mobile-record-action-mask {
+        bottom: calc(66px + env(safe-area-inset-bottom, 0px)) !important;
+      }
+      body.embedded-host .drawer {
+        bottom: 0 !important;
+        height: 100dvh !important;
+        max-height: 100dvh !important;
+        padding-bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+        box-sizing: border-box;
+        background: var(--panel);
+      }
+      body.embedded-host .drawer-body {
+        scroll-padding-bottom: 18px;
+      }
+      body.embedded-host .drawer-foot {
+        min-height: 56px;
+        padding: 10px 12px !important;
+      }
+      body.embedded-host .table-wrap {
+        scroll-padding-bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+      }
+      body.embedded-host .mobile-record-list {
+        padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px));
+      }
+      body.embedded-host .agenda-list {
+        padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+        scroll-padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+      }
+    }

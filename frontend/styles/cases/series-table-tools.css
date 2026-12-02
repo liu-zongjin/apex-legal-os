@@ -1,0 +1,35 @@
+
+/* Table tools reuse the existing series side panel and shared form controls. */
+.series-tools-panel { display:grid; gap:var(--space-3,12px); min-width:0; }
+.series-tools-panel .series-detail-block > .input { display:block; box-sizing:border-box; width:100%; margin:8px 0; }
+.series-tools-panel .series-detail-block > div { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+.series-tools-panel label { display:flex; align-items:center; gap:8px; margin:8px 0; }
+.series-tools-panel .series-detail-block > div > .input { flex:1 1 140px; min-width:0; max-width:100%; }
+.series-tools-panel [role="status"] { color:var(--muted); overflow-wrap:anywhere; }
+
+/* Optional series-table validation and explicit row dimensions. */
+.series-table td.series-cell-rule-red .series-cell-rich-input,
+.series-table td.series-cell-rule-red .series-cell-display { color:var(--danger, #b43c36); }
+.series-table td[style*="--series-row-height"] .series-cell-rich-input,
+.series-table td[style*="--series-row-height"] .series-cell-display { max-height:calc(var(--series-row-height) - 24px); overflow:auto; }
+.series-tools-panel .series-detail-block > div { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.series-tools-panel .series-detail-block strong { overflow-wrap:anywhere; }
+
+/* Animated perimeter marks the copied cells without covering their contents. */
+.series-table td.series-copy-top,.series-table td.series-copy-bottom,.series-table td.series-copy-left,.series-table td.series-copy-right { position:relative; }
+.series-table td[class*="series-copy-"]::after { content:"";position:absolute;inset:0;pointer-events:none;z-index:3;
+ background-image:repeating-linear-gradient(90deg,#07985e 0 7px,transparent 7px 12px),repeating-linear-gradient(90deg,#07985e 0 7px,transparent 7px 12px),repeating-linear-gradient(0deg,#07985e 0 7px,transparent 7px 12px),repeating-linear-gradient(0deg,#07985e 0 7px,transparent 7px 12px);
+ background-size:var(--copy-top,0 0),var(--copy-bottom,0 0),var(--copy-left,0 0),var(--copy-right,0 0);background-position:0 0,0 100%,0 0,100% 0;background-repeat:repeat-x,repeat-x,repeat-y,repeat-y;animation:series-copy-march .7s linear infinite; }
+.series-table td.series-copy-top {--copy-top:12px 2px}.series-table td.series-copy-bottom {--copy-bottom:12px 2px}.series-table td.series-copy-left {--copy-left:2px 12px}.series-table td.series-copy-right {--copy-right:2px 12px}
+@keyframes series-copy-march { to {background-position:12px 0,-12px 100%,0 -12px,100% 12px} }
+@media (prefers-reduced-motion:reduce) { .series-table td[class*="series-copy-"]::after {animation:none} }
+
+/* Series grid ribbon: grouped controls wrap with the available width. */
+.series-ribbon {display:flex;flex-wrap:wrap;align-items:center;gap:3px 5px;padding:4px 0;border-bottom:1px solid var(--line);min-width:0}
+.series-ribbon-group {display:flex;align-items:center;gap:3px;min-width:0;padding-right:5px;border-right:1px solid var(--line)}
+.series-ribbon-group>div {display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.series-ribbon-label {font-size:11px;color:var(--muted);line-height:1.2;white-space:nowrap}
+.series-ribbon .series-main-search {width:min(108px,32vw)}
+.series-ribbon .btn {white-space:nowrap;min-height:28px;padding:3px 5px;font-size:12px}
+.series-ribbon .input {height:30px;min-height:30px;padding:3px 7px;font-size:12px}
+.series-ribbon #seriesSelectionSummary {display:none}

@@ -17,5 +17,9 @@ jobs:
           node-version: "22"
       - name: Install Python dependencies
         run: pip install -r requirements-private.txt
+      - name: Install frontend build dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify generated browser assets
+        run: npm run build:frontend -- --check
       - name: Run source and governance checks
         run: python scripts/apex_guard.py fast

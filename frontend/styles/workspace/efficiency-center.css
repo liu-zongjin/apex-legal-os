@@ -1,0 +1,662 @@
+
+/* ══════════════════════════════════════════════
+   首页辅助工具灵动岛（2026-08）
+══════════════════════════════════════════════ */
+.kb-overview-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.assist-island-trigger {
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px 4px 5px;
+  border: 1px solid rgba(var(--theme-primary-rgb, 139, 31, 31), .16);
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(255,255,255,.98), rgba(249,246,246,.96));
+  color: var(--theme-primary, #8b1f1f);
+  box-shadow: 0 2px 8px rgba(15,18,24,.055), inset 0 1px 0 rgba(255,255,255,.9);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 680;
+  letter-spacing: .01em;
+  cursor: pointer;
+  transform: translateZ(0);
+  transition: transform .42s cubic-bezier(.2,.92,.24,1.18),
+              padding .42s cubic-bezier(.2,.92,.24,1.18),
+              background-color .24s ease,
+              box-shadow .35s ease,
+              opacity .08s linear .06s;
+}
+
+.assist-island-trigger:hover,
+.assist-island-trigger.active {
+  padding-right: 12px;
+  border-color: rgba(var(--theme-primary-rgb, 139, 31, 31), .27);
+  background: linear-gradient(180deg, #fff, rgba(var(--theme-primary-rgb, 139, 31, 31), .055));
+  box-shadow: 0 5px 15px rgba(15,18,24,.09), inset 0 1px 0 rgba(255,255,255,.95);
+  transform: translateY(-1px) scale(1.015);
+}
+
+.assist-island-trigger.active {
+  opacity: 0;
+}
+
+/* 菜单回收期间，底层按钮保持完全隐身；由菜单表面独自收缩回原有边缘。 */
+.assist-island-trigger.is-morphing {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+.assist-island-trigger:focus-visible {
+  outline: 3px solid rgba(var(--theme-primary-rgb, 139, 31, 31), .22);
+  outline-offset: 3px;
+}
+
+.assist-island-icon {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--theme-primary, #8b1f1f) 90%, #ef7c63), var(--theme-primary, #8b1f1f));
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.2);
+}
+
+.assist-island-chevron {
+  opacity: .62;
+  transition: transform .48s cubic-bezier(.2,.92,.24,1.18), opacity .2s ease;
+}
+
+.assist-island-trigger.active .assist-island-chevron {
+  opacity: 1;
+  transform: rotate(180deg);
+}
+
+/* 浮层不切换 display，确保展开与回收都有连续形变。 */
+.tools-popup,
+.tools-popup.show {
+  display: block;
+  visibility: hidden;
+  opacity: 1;
+  pointer-events: none;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 999px;
+  transform-origin: 100% 0;
+  transform: translate3d(0, 0, 0) scale(var(--assist-collapse-x, .15), var(--assist-collapse-y, .12));
+  filter: saturate(.82);
+  transition: transform .58s cubic-bezier(.18,.89,.22,1.12),
+              border-radius .5s cubic-bezier(.18,.89,.22,1.12),
+              visibility 0s linear .56s,
+              filter .36s ease;
+  animation: none;
+  will-change: transform, opacity, border-radius;
+}
+
+.tools-popup.is-collapsing {
+  pointer-events: none;
+}
+
+.tools-popup.show {
+  visibility: visible;
+  pointer-events: auto;
+  border-radius: 20px;
+  transform: translate3d(0, 0, 0) scale(1);
+  filter: saturate(1);
+  transition: transform .62s cubic-bezier(.16,.9,.2,1.12),
+              border-radius .58s cubic-bezier(.18,.89,.22,1.12),
+              visibility 0s,
+              filter .36s ease;
+}
+
+.tools-popup > * {
+  opacity: 0;
+  transform: translateY(-7px) scale(.985);
+  transition: opacity .12s ease, transform .18s ease;
+}
+
+.tools-popup.show > * {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition: opacity .22s ease .16s, transform .32s cubic-bezier(.2,.8,.2,1) .12s;
+}
+
+.tools-popup::before,
+body:not(.dark-mode) .tools-popup::before {
+  border-radius: inherit;
+  border: 1px solid rgba(255,255,255,.68);
+  background: linear-gradient(145deg, rgba(255,255,255,.96), rgba(248,245,246,.93));
+  box-shadow: 0 26px 70px rgba(15,18,24,.22), inset 0 1px 0 rgba(255,255,255,.8);
+  backdrop-filter: blur(34px) saturate(165%);
+  -webkit-backdrop-filter: blur(34px) saturate(165%);
+}
+
+.tools-popup-head {
+  margin: 0 4px 10px;
+  padding: 4px 4px 12px;
+  border-bottom-color: rgba(15,18,24,.075);
+}
+
+.tools-popup-heading > strong {
+  color: #1d1d1f;
+  font-size: 14px;
+  letter-spacing: -.01em;
+}
+
+.tools-popup-heading > small { color: #86868b; }
+.tools-popup-groups { gap: 8px; }
+.tools-popup-group + .tools-popup-group { border-left-color: rgba(15,18,24,.075); }
+.tools-popup-col-title { color: #6e6e73; letter-spacing: .02em; }
+
+.tools-popup-item {
+  min-height: 58px;
+  border-radius: 13px;
+  transition: background-color .18s ease, transform .26s cubic-bezier(.2,.8,.2,1), border-color .18s ease;
+}
+
+.tools-popup-item:hover {
+  border-color: rgba(var(--theme-primary-rgb, 139, 31, 31), .08);
+  background: rgba(var(--theme-primary-rgb, 139, 31, 31), .075);
+  transform: scale(1.018);
+}
+
+/* 概览卡片：用清晰层级、留白和轻质感承接新入口。 */
+#tab-page-main .kb-home-overview {
+  position: relative;
+  overflow: visible;
+  padding: 17px 18px 16px;
+  background: linear-gradient(145deg, rgba(255,255,255,.96), rgba(248,248,250,.9));
+}
+
+#tab-page-main .kb-home-overview .kb-home-section-title {
+  align-items: flex-start;
+  margin-bottom: 14px;
+}
+
+#tab-page-main .kb-home-overview .kb-home-section-title h3 {
+  color: #1d1d1f;
+  font-size: 15px;
+  font-weight: 740;
+  letter-spacing: -.015em;
+}
+
+#tab-page-main .kb-home-overview .kb-home-section-title > div:first-child > span {
+  display: inline-block;
+  margin-top: 3px;
+  color: #86868b;
+  font-size: 11.5px;
+}
+
+#tab-page-main .kb-home-overview-grid {
+  padding: 4px 2px 0;
+  border-top: 1px solid rgba(15,18,24,.07);
+}
+
+#tab-page-main .kb-home-overview-grid > div {
+  min-height: 54px;
+  padding-top: 11px;
+}
+
+#tab-page-main .kb-home-overview-grid strong {
+  color: #1d1d1f;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.025em;
+}
+
+.settings-experience-divider {
+  height: 1px;
+  margin: 22px 0 18px;
+  background: var(--border);
+}
+
+body.dark-mode .assist-island-trigger {
+  border-color: rgba(255,255,255,.12);
+  background: linear-gradient(180deg, #263142, #202a39);
+  color: #f2c2bd;
+  box-shadow: 0 6px 18px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.06);
+}
+
+body.dark-mode .tools-popup::before {
+  border-color: rgba(255,255,255,.12);
+  background: rgba(25,27,32,.88);
+  box-shadow: 0 28px 78px rgba(0,0,0,.48), inset 0 1px 0 rgba(255,255,255,.07);
+}
+
+body.dark-mode .tools-popup-heading > strong { color: #f5f5f7; }
+body.dark-mode .tools-popup-heading > small,
+body.dark-mode .tools-popup-col-title { color: #98989d; }
+
+body.dark-mode #tab-page-main .kb-home-overview {
+  background: linear-gradient(145deg, rgba(28,34,45,.98), rgba(22,28,38,.96));
+}
+
+body.dark-mode #tab-page-main .kb-home-overview .kb-home-section-title h3,
+body.dark-mode #tab-page-main .kb-home-overview-grid strong { color: #f5f5f7; }
+body.dark-mode #tab-page-main .kb-home-overview-grid { border-top-color: rgba(255,255,255,.08); }
+
+@media (max-width: 900px) {
+  .kb-overview-actions { gap: 6px; }
+  .assist-island-trigger { padding-right: 9px; }
+}
+
+@media (max-width: 760px) {
+  #tab-page-main .kb-home-overview {
+    display: block !important;
+  }
+
+  .kb-overview-actions { flex-wrap: wrap; }
+  .assist-island-trigger { min-height: 38px; }
+
+  .tools-popup,
+  .tools-popup.show {
+    transform-origin: 100% 0 !important;
+    transform: translate3d(0, 0, 0) scale(var(--assist-collapse-x, .3), var(--assist-collapse-y, .1)) !important;
+    border-radius: 999px !important;
+    visibility: hidden !important;
+    opacity: 1 !important;
+    pointer-events: none !important;
+    transition: transform .58s cubic-bezier(.18,.89,.22,1.12),
+                border-radius .5s cubic-bezier(.18,.89,.22,1.12),
+                visibility 0s linear .54s !important;
+  }
+
+  .tools-popup.show {
+    visibility: visible !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    transform: translate3d(0, 0, 0) scale(1) !important;
+    border-radius: 24px !important;
+    transition: transform .62s cubic-bezier(.16,.9,.2,1.12),
+                border-radius .56s cubic-bezier(.18,.89,.22,1.12),
+                visibility 0s !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assist-island-trigger,
+  .assist-island-chevron,
+  .tools-popup,
+  .tools-popup.show { transition-duration: .01ms !important; }
+}
+
+/* 辅助工具入口：取消黑色视觉重心，使用与知识库概览一致的暖白与低饱和酒红。 */
+body:not(.dark-mode) .assist-island-trigger {
+  border-color: #efdfde;
+  background: linear-gradient(180deg, #ffffff 0%, #fffafa 100%);
+  color: #8a6c6a;
+  box-shadow: 0 3px 10px rgba(139,31,31,.075), inset 0 1px 0 #fff;
+}
+
+body:not(.dark-mode) .assist-island-trigger:hover {
+  border-color: #e6c4c2;
+  background: linear-gradient(180deg, #fffdfd 0%, #fff7f7 100%);
+  color: var(--theme-primary, #8b1f1f);
+  box-shadow: 0 5px 14px rgba(139,31,31,.11), inset 0 1px 0 #fff;
+}
+
+body:not(.dark-mode) .assist-island-icon {
+  background: linear-gradient(145deg, #ca6863 0%, var(--theme-primary, #a53e3a) 100%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.28), 0 2px 5px rgba(139,31,31,.15);
+}
+
+/* 图标线条固定使用白色，不受主题或父级文字颜色影响。 */
+.assist-island-icon svg rect,
+.assist-island-icon svg path {
+  stroke: #fff !important;
+}
+
+body:not(.dark-mode) .assist-island-chevron { color: #bd9794; }
+
+/* 形变中的承载面也保持暖白，避免展开/回收中出现黑色闪帧。 */
+body:not(.dark-mode) .tools-popup,
+body:not(.dark-mode) .tools-popup::before {
+  background-color: #fffafa;
+  filter: none;
+}
+
+body:not(.dark-mode) .tools-popup::before {
+  border-color: #efdfde;
+  box-shadow: 0 24px 60px rgba(139,31,31,.14), inset 0 1px 0 rgba(255,255,255,.96);
+}
+
+/* ══════════════════════════════════════════════
+   同体灵动岛：按钮与菜单是同一个可变尺寸的表面
+══════════════════════════════════════════════ */
+.assist-island-anchor {
+  width: 118px;
+  height: 34px;
+  flex: 0 0 118px;
+}
+
+.assist-island-shell {
+  position: fixed;
+  z-index: 99999;
+  box-sizing: border-box;
+  width: var(--tools-collapsed-width, 118px);
+  height: var(--tools-collapsed-height, 34px);
+  overflow: hidden;
+  border: 1px solid #efdfde;
+  border-radius: 20px;
+  background: linear-gradient(180deg, #fff 0%, #fffafa 100%);
+  box-shadow: 0 3px 10px rgba(139,31,31,.075), inset 0 1px 0 #fff;
+  isolation: isolate;
+  will-change: width, height, border-radius;
+  transition: width var(--tools-menu-close-duration, 580ms) cubic-bezier(.2,.88,.2,1),
+              height var(--tools-menu-close-duration, 580ms) cubic-bezier(.2,.88,.2,1),
+              border-radius var(--tools-menu-close-duration, 580ms) cubic-bezier(.2,.88,.2,1),
+              box-shadow .4s ease;
+}
+
+.assist-island-shell.is-open {
+  width: var(--tools-expanded-width, 820px);
+  height: var(--tools-expanded-height, 420px);
+  border-radius: 20px;
+  box-shadow: 0 24px 60px rgba(139,31,31,.14), inset 0 1px 0 rgba(255,255,255,.96);
+  transition-duration: var(--tools-menu-open-duration, 580ms), var(--tools-menu-open-duration, 580ms), var(--tools-menu-open-duration, 580ms), .4s;
+}
+
+/* 收回时延续展开态的右上角锚点，防止定位模式切换使表面跳动。 */
+.assist-island-shell.is-closing {
+  position: absolute !important;
+  top: 0 !important;
+  right: 0 !important;
+}
+
+/* 卡片滚出视口时，入口随卡片消失，绝不悬停在页面顶部。 */
+.assist-island-shell.anchor-offscreen {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* 折叠态的按钮内容属于同一外壳，只在壳体完全收回后出现。 */
+.assist-island-shell .assist-island-trigger {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 4px 10px 4px 5px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: #8a6c6a;
+  box-shadow: none;
+  transform: none;
+  transition: opacity .13s ease;
+}
+
+.assist-island-shell .assist-island-trigger:hover,
+.assist-island-shell .assist-island-trigger.active,
+.assist-island-shell .assist-island-trigger.is-morphing {
+  padding: 4px 10px 4px 5px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #8a6c6a;
+  transform: none;
+}
+
+.assist-island-shell.is-open .assist-island-trigger,
+.assist-island-shell.is-closing .assist-island-trigger,
+.assist-island-shell:not(.show-trigger):not(.is-open) .assist-island-trigger {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.assist-island-shell .assist-island-icon {
+  width: 26px;
+  height: 26px;
+}
+
+.assist-island-shell .tools-popup,
+.assist-island-shell .tools-popup.show {
+  position: absolute !important;
+  inset: 0 !important;
+  display: block !important;
+  box-sizing: border-box !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: auto !important;
+  max-height: none !important;
+  padding: 15px !important;
+  overflow: auto !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  filter: none !important;
+  transform: none !important;
+  transition: opacity .17s ease !important;
+}
+
+.assist-island-shell.is-open .tools-popup.show {
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  transition: opacity .22s ease .14s !important;
+}
+
+.assist-island-shell .tools-popup::before { display: none !important; }
+.assist-island-shell .tools-popup > * { opacity: 1; transform: none; }
+
+@media (max-width: 760px) {
+  .assist-island-shell.is-open { border-radius: 20px; }
+  .assist-island-shell .tools-popup,
+  .assist-island-shell .tools-popup.show { padding: 13px !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assist-island-shell,
+  .assist-island-shell .assist-island-trigger,
+  .assist-island-shell .tools-popup { transition-duration: .01ms !important; }
+}
+
+/* 入口嵌入顶部标签栏：以锚点为坐标原点展开，并与导航栏同步移动。 */
+.assist-island-anchor {
+  position: relative;
+  overflow: visible;
+}
+
+.assist-island-shell {
+  position: relative !important;
+  top: auto !important;
+  right: auto !important;
+  left: auto !important;
+}
+
+/* 仅在展开时脱离卡片排版，作为向左、向下生长的菜单表面。 */
+.assist-island-shell.is-open {
+  position: absolute !important;
+  top: 0 !important;
+  right: 0 !important;
+}
+
+/* 首页顶栏（含搜索框）始终压在辅助工具组件之上。 */
+#tab-page-main > .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 100000;
+}
+
+/* 首页自身承接滚动，顶部栏在同一容器内吸顶，避免固定定位的双重坐标偏移。 */
+.tab-content-area:has(> #tab-page-main.active) {
+  overflow: hidden !important;
+}
+
+#tab-page-main {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  padding-top: 0;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+}
+
+#tab-page-main.active > .topbar {
+  position: sticky !important;
+  top: 0 !important;
+  left: auto !important;
+  right: auto !important;
+  z-index: 100000 !important;
+}
+
+@media (min-width: 1181px) {
+  /* 宽屏单行顶栏：用确定高度和零垂直内边距保证所有控件落在同一中轴。 */
+  #tab-page-main.active > .topbar {
+    height: 64px !important;
+    min-height: 64px !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    align-items: center !important;
+  }
+}
+
+/* 菜单可越过卡片分栏显示，但不再使用固定定位脱离页面滚动关系。 */
+#tab-page-main .kb-home-grid {
+  overflow: visible !important;
+}
+
+/* 顶部导航内的效率中心：保留圆角轮廓，同时采用标签栏的克制视觉语言。 */
+.tab-bar-actions .assist-island-anchor {
+  width: 110px;
+  height: 28px;
+  flex-basis: 110px;
+  margin-right: 2px;
+}
+
+.tab-bar-actions .assist-island-shell:not(.is-open):not(.is-closing) {
+  border-color: color-mix(in srgb, var(--border) 84%, transparent);
+  background: color-mix(in srgb, var(--bg-card) 82%, transparent);
+  box-shadow: none;
+}
+
+.tab-bar-actions .assist-island-shell:not(.is-open):not(.is-closing):hover {
+  border-color: color-mix(in srgb, var(--theme-primary, #8b1f1f) 28%, var(--border));
+  background: color-mix(in srgb, var(--theme-primary, #8b1f1f) 6%, var(--bg-card));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.72);
+}
+
+.tab-bar-actions .assist-island-trigger,
+.tab-bar-actions .assist-island-shell .assist-island-trigger:hover {
+  gap: 5px;
+  padding: 3px 8px 3px 5px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 620;
+}
+
+.tab-bar-actions .assist-island-shell .assist-island-icon {
+  width: 20px;
+  height: 20px;
+  background: transparent;
+  color: var(--text-secondary);
+  box-shadow: none;
+}
+
+.tab-bar-actions .assist-island-icon svg rect,
+.tab-bar-actions .assist-island-icon svg path {
+  stroke: currentColor !important;
+}
+
+.tab-bar-actions .assist-island-chevron {
+  color: var(--text-muted);
+}
+
+body.dark-mode .tab-bar-actions .assist-island-shell:not(.is-open):not(.is-closing) {
+  border-color: rgba(255,255,255,.12);
+  background: rgba(255,255,255,.045);
+}
+
+/* 展开后的效率中心沿用深色标签栏表面，避免浅色外壳与浅色文字叠在一起。 */
+body.dark-mode .assist-island-shell.is-open {
+  border-color: rgba(148, 163, 184, .28);
+  background: linear-gradient(145deg, #182232, #101827);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .46), inset 0 1px 0 rgba(255,255,255,.05);
+}
+
+body.dark-mode .assist-island-shell.is-open .tools-popup-head {
+  border-bottom-color: rgba(148, 163, 184, .20);
+}
+
+body.dark-mode .assist-island-shell.is-open .tools-popup-item:hover {
+  background: rgba(239, 155, 146, .11);
+}
+
+@media (max-width: 760px) {
+  .tab-bar-actions .assist-island-anchor {
+    width: 34px;
+    height: 34px;
+    flex-basis: 34px;
+    margin-right: 0;
+  }
+
+  .tab-bar-actions .assist-island-trigger,
+  .tab-bar-actions .assist-island-shell .assist-island-trigger:hover {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .tab-bar-actions .assist-island-trigger > span:not(.assist-island-icon),
+  .tab-bar-actions .assist-island-chevron {
+    display: none;
+  }
+}
+
+@media (width > 768px) {
+  body.main-tab-active #tab-bar {
+    --home-tab-hover: color-mix(in srgb, var(--text) 7%, transparent);
+    border-bottom-color: var(--apex-border-subtle) !important;
+    box-shadow: none;
+  }
+  body.main-tab-active #tab-bar .tab-bar-actions {
+    border-left-color: var(--apex-border-subtle);
+  }
+  body.main-tab-active #tab-bar :is(.article-tab-count, .workspace-tab-count) {
+    background: var(--home-tab-hover);
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    box-shadow: none;
+  }
+  body.main-tab-active #tab-bar :is(.article-tab-group, .workspace-tab-group):is(:hover, .menu-open),
+  body.main-tab-active #tab-bar .tab-bar-action-btn:not(:disabled):hover {
+    background: var(--home-tab-hover) !important;
+    color: var(--text) !important;
+    box-shadow: none !important;
+  }
+  body.main-tab-active #tab-bar .tab-bar-action-btn:not(:hover, .active, [aria-expanded="true"]) {
+    background: transparent !important;
+  }
+  body.main-tab-active #tab-bar :is(.article-tab-chevron, .workspace-tab-chevron) {
+    color: var(--text-secondary);
+  }
+  body.main-tab-active #tab-bar .assist-island-shell:not(.is-open, .is-closing) {
+    border-color: transparent;
+    background: var(--home-tab-hover);
+    box-shadow: none;
+  }
+  body.main-tab-active #tab-bar .assist-island-shell:not(.is-open, .is-closing) .assist-island-trigger {
+    background: transparent;
+    color: var(--text);
+    font-weight: 550;
+    box-shadow: none;
+  }
+  body.main-tab-active #tab-bar .assist-island-chevron { color: var(--text-secondary); }
+  body.main-tab-active #tab-bar :is(.article-tab-group, .workspace-tab-group, .tab-bar-action-btn, .assist-island-trigger):focus-visible {
+    outline: 2px solid var(--text-secondary);
+    outline-offset: -2px;
+  }
+}

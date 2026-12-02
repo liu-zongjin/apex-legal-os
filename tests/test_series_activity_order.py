@@ -18,7 +18,7 @@ class SeriesActivityOrderTests(unittest.TestCase):
         app = FastAPI()
         tree = ast.parse(Path(case_manager.__file__).read_text())
         register = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'register_case_manager_routes')
-        names = {'list_table', 'case_status_where', 'row_dict', 'norm', 'get_cases', 'build_case_manager_offline_snapshot', 'now_iso'}
+        names = {'get_cases', 'build_case_manager_offline_snapshot'}
         functions = [n for n in register.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names]
         scope = {**vars(case_manager), 'app':app, 'get_db':self.get_db, 'ENTITY_AUDIT_NAMES':{},
                  'case_manager_events':lambda **kw:{'items':[]}, 'dashboard_data':lambda:{},
