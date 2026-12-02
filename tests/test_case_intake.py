@@ -322,27 +322,22 @@ class IntakeTests(unittest.TestCase):
             case_intake._parse_result('无法识别')
 
     def test_duplicate_case_title_does_not_reach_case_creation(self):
-        import ast
-        from contextlib import contextmanager
-        from typing import Any, Dict, List
-        from fastapi import HTTPException, Request
-        source = (Path(__file__).resolve().parents[1] / 'backend/case_manager.py').read_text()
-        tree = ast.parse(source)
-        register = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'register_case_manager_routes')
-        create = next(n for n in register.body if isinstance(n, ast.AsyncFunctionDef) and n.name == 'create_case')
-        app = FastAPI()
-        @contextmanager
-        def db():
-            yield object()
-        def fail(*args, **kwargs):
-            raise AssertionError('duplicate case must not be modified')
-        env = {'app':app, 'Request':Request, 'HTTPException':HTTPException, 'List':List, 'Dict':Dict, 'Any':Any,
-               'norm':lambda value: str(value or '').strip(), 'get_db':db,
-               'db_get_case':lambda conn,title: {'id':1}, 'ensure_case':fail}
-        exec(compile(ast.fix_missing_locations(ast.Module(body=[create], type_ignores=[])), '<case-manager>', 'exec'), env)
-        response = TestClient(app).post('/api/case-manager/cases', json={'title':'已有案件','require_new_case':True})
-        self.assertEqual(response.status_code, 409)
-        self.assertIn('同名案件', response.json()['detail'])
+        from tests.case_manager_fixture import case_manager_client
+
+        with tempfile.TemporaryDirectory() as directory:
+            client, get_db = case_manager_client(Path(directory) / 'duplicate.db')
+            self.addCleanup(client.close)
+            with get_db() as conn:
+                conn.execute("""INSERT INTO case_manager_cases(title,memo,created_at,updated_at)
+                                VALUES ('已有案件','原始备忘','2026-01-01','2026-01-01')""")
+            response = client.post('/api/case-manager/cases', json={
+                'title': '已有案件', 'memo': '不同备忘', 'require_new_case': True,
+            })
+            self.assertEqual(response.status_code, 409)
+            self.assertIn('同名案件', response.json()['detail'])
+            with get_db() as conn:
+                rows = conn.execute('SELECT memo FROM case_manager_cases').fetchall()
+            self.assertEqual([row['memo'] for row in rows], ['原始备忘'])
 
     def test_invalid_session_and_too_many_files(self):
         self.assertEqual(self.client.post('/api/case-manager/intake/recognize', json={'session':'missing','paths':['contract.txt']}).status_code, 404)

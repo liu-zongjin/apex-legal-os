@@ -15,8 +15,10 @@
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows\source-install.ps1 -Action quick
    ```
 
-   安装会检查本机依赖，仅在需要时通过 winget 补装 Git 和 Python，准备项目内 `.venv`，创建桌面快捷方式 **Stella Source (Browser)** 和 **退出 Stella**，并启动 Stella。已有依赖和指向同一源码目录的快捷方式可复用。若 winget 不可用，通过官方渠道补齐 Python 3.12 x64 和 Git 后重试。执行策略仅用于这一次 PowerShell 进程。
+   安装会检查本机依赖，仅在需要时通过 winget 补装 Git 和 Python。首次安装使用带文件校验的 Windows x64 依赖锁准备项目内 `.venv`，创建桌面快捷方式 **Stella Source (Browser)** 和 **退出 Stella**，并启动 Stella。已有依赖和指向同一源码目录的快捷方式可复用。若 winget 不可用，通过官方渠道补齐 Python 3.12 x64 和 Git 后重试。执行策略仅用于这一次 PowerShell 进程。
 3. 确认浏览器实际显示工作台首页，地址是 `http://127.0.0.1:18865/`。日常双击 Stella 快捷方式，服务在后台启动，准备就绪后打开浏览器；首次启动和数据备份仍需时间。只关闭浏览器标签页会让本地服务继续运行；保存工作后双击桌面 **退出 Stella** 可正常关闭服务。退出后轮询 18865 的 `Listen` 状态直至消失，再双击重开并确认资料可读；`TIME_WAIT` 不是监听，不代表服务仍在运行。启动失败时查看 `%LOCALAPPDATA%\StellaSource\browser-server.log`，分享前去除个人信息。端口占用时先核实占用者。
+
+首次安装需要下载 OCR 等大型依赖。若传输暂时中断，请保持安装窗口开启，支持续传的 pip 会尝试接着下载。关闭窗口后可在同一源码目录重跑上面的命令，pip 会尽量复用已完成的下载，未下载完的文件可能重新开始。若默认下载源较慢，可在启动安装的 PowerShell 进程中设置 `PIP_INDEX_URL` 指向自己信任的镜像，或使用 `PIP_FIND_LINKS` 指向已下载的 wheel 文件所在目录。首次锁定安装仍按依赖锁校验文件的 SHA-256。
 
 若没有 **退出 Stella**，可从 PowerShell 使用旧安装自己的 Python 正常停服（不要凭端口强杀其他进程）：
 

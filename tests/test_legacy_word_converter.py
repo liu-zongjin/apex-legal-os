@@ -1,24 +1,17 @@
-"""Run the real legacy-document loader without importing its database-owning module."""
-import ast
+"""Exercise the backend's legacy Word document loader."""
 import asyncio
-import hashlib
 import os
 from pathlib import Path
 import subprocess
-import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 from docx import Document
+from backend import main, national_law_documents
 
 
 class LegacyWordConverterTests(unittest.TestCase):
     def exercise(self, platform):
-        source = Path(__file__).parents[1] / 'backend/main.py'
-        tree = ast.parse(source.read_text(encoding='utf-8'))
-        function = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == '_load_official_law_document')
-        module = ast.Module(body=[ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0), function], type_ignores=[])
-        ast.fix_missing_locations(module)
         calls = []
         content = '匿名官方法规转换测试，验证使用随包程序并保留用户资料。'
         def convert(command, **kwargs):
@@ -37,16 +30,19 @@ class LegacyWordConverterTests(unittest.TestCase):
         def parse(path, preserve_source_format=False):
             self.assertTrue(preserve_source_format)
             return {'content': ''.join(p.text for p in Document(path).paragraphs)}
-        scope = {'asyncio': asyncio, 'tempfile': tempfile, 'Path': Path, 'os': os,
-                 'sys': SimpleNamespace(platform=platform), 'subprocess': SimpleNamespace(run=convert, SubprocessError=subprocess.SubprocessError),
-                 'download_national_law_docx': AsyncMock(return_value=bytes.fromhex('d0cf11e0a1b11ae1') + b'anonymous legacy file'),
-                 'parse_docx': parse, 'NationalLawError': ValueError,
-                 'compute_hash': lambda text: hashlib.sha256(text.encode()).hexdigest()}
-        exec(compile(module, str(source), 'exec'), scope)
-        with patch.dict(os.environ, {'LEGAL_KB_SOFFICE': r'C:\Stella\converter\program\soffice.com'}):
-            detail, result, digest = asyncio.run(scope['_load_official_law_document']('anonymous', {'title': '匿名测试'}))
+        raw = bytes.fromhex('d0cf11e0a1b11ae1') + b'anonymous legacy file'
+        converter = SimpleNamespace(run=convert, SubprocessError=subprocess.SubprocessError)
+        with patch.dict(os.environ, {'LEGAL_KB_SOFFICE': r'C:\Stella\converter\program\soffice.com'}), \
+             patch.object(national_law_documents, 'sys', SimpleNamespace(platform=platform)), \
+             patch.object(national_law_documents, 'subprocess', converter), \
+             patch.object(national_law_documents, 'download_national_law_docx', AsyncMock(return_value=raw)), \
+             patch.object(national_law_documents, 'parse_docx', parse):
+            detail, result, digest = asyncio.run(national_law_documents.load_official_law_document(
+                'anonymous', {'title': '匿名测试'}, compute_hash=main.compute_hash,
+            ))
         self.assertEqual(result, content)
         self.assertEqual(detail['title'], '匿名测试')
+        self.assertEqual(digest, main.compute_hash(content))
         self.assertEqual(len(calls), 1)
 
     def test_windows_uses_bundled_converter_without_global_office(self):

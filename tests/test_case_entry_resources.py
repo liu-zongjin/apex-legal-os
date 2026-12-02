@@ -1,6 +1,4 @@
 """Exercise actual timeline persistence against anonymous, disposable SQLite data."""
-import ast
-import datetime
 import json
 import sqlite3
 import tempfile
@@ -10,12 +8,8 @@ from unittest.mock import patch
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from pydantic import BaseModel
-from backend import case_entry_resources as module
+from backend import case_entry_resources as module, main
 from backend.migrations import _add_case_entry_resources
-
-SOURCE = Path(__file__).resolve().parents[1] / 'backend/main.py'
-TREE = ast.parse(SOURCE.read_text())
 
 
 class EntryResourceTests(unittest.TestCase):
@@ -33,13 +27,12 @@ class EntryResourceTests(unittest.TestCase):
                 conn.execute(f"INSERT INTO {table} VALUES(2,1,'第二条','旧内容','','old','old')")
             _add_case_entry_resources(conn)
             _add_case_entry_resources(conn)
-        names = {'CaseTimelineEntryPayload', '_save_timeline_entry', '_require_project', '_delete_timeline_entry', '_timeline_public_entry'}
-        extracted = ast.Module(body=[node for node in TREE.body if isinstance(node,(ast.FunctionDef,ast.ClassDef)) and node.name in names], type_ignores=[])
-        env = dict(get_db=self.db, BaseModel=BaseModel, HTTPException=HTTPException, datetime=datetime)
-        exec(compile(extracted, str(SOURCE), 'exec'),env)
-        self.legacy_save = env['_save_timeline_entry']
-        self.payload = env['CaseTimelineEntryPayload']
-        self.public_entry = env['_timeline_public_entry']
+        database = patch.object(main, 'get_db', self.db)
+        database.start()
+        self.addCleanup(database.stop)
+        self.legacy_save = main._save_timeline_entry
+        self.payload = main.CaseTimelineEntryPayload
+        self.public_entry = main._timeline_public_entry
         self.app = FastAPI()
         module.register_routes(self.app,self.db,self.store,self.legacy_save,self.payload)
         self.client = TestClient(self.app,base_url='http://localhost',client=('127.0.0.1',12345))

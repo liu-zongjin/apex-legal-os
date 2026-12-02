@@ -13,6 +13,8 @@ import time
 import uuid
 import urllib.request
 
+from scripts.court_browser_profiles import is_chromium_bookkeeping_link
+
 TABLES = ('case_manager_cases', 'case_manager_parties', 'case_manager_case_numbers')
 DATA_PATHS = ('uploads', 'userdata', 'article_images', 'data', 'fada-wang',
               'local_ai_prefs.json', 'local_ai_secrets.py')
@@ -36,6 +38,8 @@ def database_summary(path):
 
 
 def critical_files(root):
+    if root.is_symlink():
+        raise ValueError('关键资料包含符号链接')
     result = {}
     for name in DATA_PATHS:
         path = root / name
@@ -48,15 +52,15 @@ def critical_files(root):
             for directory, dirs, names in os.walk(path, followlinks=False):
                 parent = Path(directory)
                 dirs[:] = [entry for entry in dirs if (parent / entry).relative_to(root) != Path('data/history_backups')]
-                for entry in dirs:
-                    if (parent / entry).is_symlink():
-                        raise ValueError('关键资料包含符号链接')
+                for entry in dirs[:]:
+                    child = parent / entry
+                    if child.is_symlink():
+                        if not is_chromium_bookkeeping_link(child.relative_to(root)):
+                            raise ValueError('关键资料包含符号链接')
+                        dirs.remove(entry)
                 for item in names:
                     file = parent / item
-                    relative = file.relative_to(root)
-                    if (relative.parent == Path('data/court_online_service/browser-profile')
-                            and item in ('RunningChromeVersion', 'SingletonSocket', 'SingletonCookie', 'SingletonLock')
-                            and file.is_symlink()):
+                    if file.is_symlink() and is_chromium_bookkeeping_link(file.relative_to(root)):
                         continue
                     files.append(file)
         elif not path.is_file():

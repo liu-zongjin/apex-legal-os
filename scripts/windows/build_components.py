@@ -5,7 +5,6 @@ The production catalog is signed locally after the exact artifacts are retrieved
 """
 from __future__ import annotations
 import base64
-import hashlib
 import json
 import os
 import re
@@ -16,43 +15,15 @@ import tarfile
 import tempfile
 import time
 from pathlib import Path
-import requests
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from bootstrap_engine import Installer
+from component_downloads import checksum, download
 from make_catalog import pack_component, sign
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = 2026102901
 BASE_URL = f'https://github.com/liu-zongjin/stella-downloads/releases/download/windows-v1.1.9-{BUILD}'
-
-
-def checksum(path):
-    digest = hashlib.sha256()
-    with path.open('rb') as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b''):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def download(url, path, expected=None):
-    for attempt in range(3):
-        try:
-            with requests.get(url, stream=True, timeout=(15, 120)) as response:
-                response.raise_for_status()
-                with path.open('wb') as target:
-                    for block in response.iter_content(1024 * 1024):
-                        target.write(block)
-            break
-        except requests.RequestException as exc:
-            status = exc.response.status_code if exc.response is not None else None
-            if attempt == 2 or (status is not None and status < 500 and status != 429):
-                raise
-            time.sleep(2 ** (attempt + 1))
-    actual = checksum(path)
-    if expected and actual != expected:
-        raise RuntimeError('Upstream checksum mismatch: ' + path.name)
-    return {'url': url, 'sha256': actual, 'bytes': path.stat().st_size}
 
 
 def run(*args, **kwargs):

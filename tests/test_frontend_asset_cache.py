@@ -1,27 +1,14 @@
-"""Exercise the production cache middleware without importing the live app."""
-import ast
+"""Exercise production cache middleware with anonymous downstream responses."""
 import asyncio
-from pathlib import Path
-import re
 from types import SimpleNamespace
 import unittest
 
-from starlette.requests import Request
 from starlette.responses import Response
+
+from backend.main import disable_frontend_asset_cache
 
 
 class FrontendAssetCacheTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        source = Path(__file__).resolve().parents[1] / 'backend' / 'main.py'
-        tree = ast.parse(source.read_text(encoding='utf-8'))
-        node = next(node for node in tree.body
-                    if isinstance(node, ast.AsyncFunctionDef) and node.name == 'disable_frontend_asset_cache')
-        node.decorator_list = []
-        namespace = {'Request': Request, 're': re}
-        exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), namespace)
-        cls.middleware = staticmethod(namespace[node.name])
-
     def response(self, *, status=200, media_type='text/css', version='abc123'):
         request = SimpleNamespace(url=SimpleNamespace(path='/static/case-workflows.css'),
                                   query_params={'v': version})
@@ -31,7 +18,7 @@ class FrontendAssetCacheTests(unittest.TestCase):
         async def downstream(_):
             return original
 
-        return asyncio.run(self.middleware(request, downstream))
+        return asyncio.run(disable_frontend_asset_cache(request, downstream))
 
     def test_failures_and_redirects_never_become_immutable(self):
         for status in (302, 401, 403, 404, 500, 503):

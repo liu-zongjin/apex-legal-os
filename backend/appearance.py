@@ -8,15 +8,26 @@ import re
 from fastapi import HTTPException, Request
 from fastapi.responses import Response
 
+from .business_profile import firm_defaults
+
 KEY = 'stella.appearance.v1'
-DEFAULTS = {'user_name':'新用户', 'firm_name':'', 'firm_logo':'', 'firm_code':'', 'firm_address':'', 'firm_phone':''}
+DEFAULTS = {
+    'user_name': '新用户', 'firm_name': '', 'firm_logo': '', 'firm_code': '',
+    'firm_address': '', 'firm_phone': '', 'firm_credit_code': '', 'firm_bank': '', 'firm_account': '',
+}
 
 
 def get_appearance(get_db):
     with get_db() as conn:
-        row=conn.execute('SELECT value_json FROM app_preferences WHERE preference_key=?',(KEY,)).fetchone()
+        return read_appearance_profile(conn)
+
+
+def read_appearance_profile(conn):
+    row=conn.execute('SELECT value_json FROM app_preferences WHERE preference_key=?',(KEY,)).fetchone()
     value=json.loads(row[0]) if row else {}
-    profile={**DEFAULTS, **{k:v for k,v in value.items() if k in DEFAULTS}}
+    legacy = firm_defaults(conn)
+    profile={**DEFAULTS, **{f'firm_{key}': text for key, text in legacy.items()},
+             **{k:v for k,v in value.items() if k in DEFAULTS}}
     profile['firm_code']=re.sub(r'(?:函|律)\s*字\s*第\s*$','',profile['firm_code'])
     return profile
 
@@ -43,7 +54,8 @@ def validate_update(value):
     result={}
     for key,item in value.items():
         if key=='firm_logo':result[key]=normalize_logo(item);continue
-        if not isinstance(item,str) or len(item)> (300 if key=='firm_address' else 80) or any(ord(c)<32 for c in item):raise ValueError('请检查姓名或律所资料的长度与格式')
+        max_length = {'firm_address': 300, 'firm_bank': 120, 'firm_account': 120}.get(key, 80)
+        if not isinstance(item,str) or len(item)>max_length or any(ord(c)<32 for c in item):raise ValueError('请检查姓名或律所资料的长度与格式')
         result[key]=item.strip()
         if key=='firm_code':result[key]=re.sub(r'(?:函|律)\s*字\s*第\s*$','',result[key])
         if key=='user_name' and not result[key]:result[key]='新用户'
@@ -74,7 +86,7 @@ def register_appearance_routes(app,get_db):
         with get_db() as conn:
             conn.execute('BEGIN IMMEDIATE')
             row=conn.execute('SELECT value_json FROM app_preferences WHERE preference_key=?',(KEY,)).fetchone()
-            value={**DEFAULTS,**(json.loads(row[0]) if row else {}),**changes}
+            value={**read_appearance_profile(conn), **(json.loads(row[0]) if row else {}), **changes}
             conn.execute('INSERT INTO app_preferences(preference_key,value_json,updated_at) VALUES(?,?,?) ON CONFLICT(preference_key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at',
                 (KEY,json.dumps(value,ensure_ascii=False),datetime.datetime.now().isoformat()))
             conn.commit()

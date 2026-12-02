@@ -2,12 +2,13 @@ const assert = require('assert/strict');
 const fs = require('fs');
 const vm = require('vm');
 const source = fs.readFileSync('frontend/case-manager.js', 'utf8');
-const content = {innerHTML: ''};
+let renderedCards = [];
+const content = {innerHTML: '', querySelectorAll: () => renderedCards};
 const ctx = vm.createContext({
   URLSearchParams, console, document: {activeElement: null},
   state: {courtOnline: {kind:'', page:1, pageSize:50, q:'', items:[], total:0}},
   activeTab:'courtOnline', $: id => id === 'content' ? content : null,
-  esc: value => String(value || ''),
+  esc: value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char])),
   courtUpdateStatusButton() {}, courtObserveSync() {},
   courtCaseAjlbTabHtml: () => '', courtLayyAjlbTabHtml: () => '',
   courtSyncBannerHtml: () => '', bindCourtKindHoverMenus() {}, courtUpdateSyncBanner() {},
@@ -60,5 +61,19 @@ function badge(expected) {
   resolveOld({total:99, items:[]});
   await oldLoad;
   badge(4);
+  const opened = [];
+  ctx.courtReadingDetail = id => opened.push(id);
+  const action = () => ({dataset: {readingAction: 'detail'}, addEventListener(_event, run) { this.click = run; }});
+  const [valid, invalid] = [action(), action()];
+  renderedCards = [valid, invalid].map((button, index) => ({
+    dataset: {readingIndex: String(index)}, querySelectorAll: () => [button],
+  }));
+  ctx.renderCourtReadings({items:[{id:'12', case_number:'匿名“案号”<&'}, {id:'异常编号 "<&'}], total:2, page:1, pageSize:50}, status);
+  assert.equal(valid.disabled, false);
+  valid.click();
+  assert.deepEqual(opened, [12]);
+  assert.equal(invalid.disabled, true);
+  assert(content.innerHTML.includes('匿名“案号”&lt;&amp;'));
+  assert(!content.innerHTML.includes('异常编号'));
   console.log('Court reading counts: initial entry, filtering, request reuse, failures and stale responses passed');
 })().catch(error => {console.error(error); process.exitCode=1;});

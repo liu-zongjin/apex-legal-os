@@ -48,9 +48,12 @@ Managed macOS and Windows source clients check the explicitly promoted
 `stella-stable` Git ref at most once per 24 hours while active; users confirm
 installation. A shared object cache incrementally prepares an isolated checkout
 and rejects non-descendant revisions. Candidate startup is tested against a
-disposable profile. The updater checks source identity and local modifications,
-waits for normal shutdown and the profile lock, and creates a complete profile
-backup before switching the entry. macOS atomically swaps bundles; Windows
+disposable profile. The macOS updater serializes updates with a separate lock
+while fetching, building and testing the candidate. It acquires the live
+profile lock for backup and switching, and rechecks the installed app's identity
+at that point. The browser liveness check covers legacy and per-account
+profiles. Mac backups preserve only recognized browser links without following
+them. macOS atomically swaps bundles; Windows
 replaces verified shortcuts, then privately starts, stops and restarts the new
 service against the real profile before comparing database records, attachments
 and settings. Successful Windows checks permit audited cleanup of identified
@@ -63,8 +66,10 @@ the candidate, even when Finder supplies a minimal PATH; initial source checks
 also validate Python 3.12 in common user and system installation locations.
 Mac Git fetches report progress and bounded retries, using a per-command
 HTTP/1.1 fallback without changing the user's proxy or Git configuration.
-Interrupted dependency downloads receive bounded retries and reuse the pip
-cache; dependency conflicts still fail immediately without changing old data.
+Both source installers use the same pip runner. Completed downloads can be
+reused from the pip cache. Fresh locked installs prepare a hash-verified pip
+with in-process download resumption when needed. Transport errors receive
+bounded retries. Dependency conflicts and hash failures stop immediately.
 
 Windows manual and browser source updates expose a separate flushed download
 progress log, bounded network retries and a configurable deadline. A locked
@@ -718,6 +723,8 @@ do not import the application entry point for these shared capabilities.
 `ask_citations.py` parses local article references and verifies quoted passages
 against articles in the active search scope. The application supplies its
 existing paragraph retriever and database connection factory.
+`ask_local_search.py` selects local articles, ranks paragraph evidence and
+assembles citation context in source order.
 `ask_export_rendering.py` builds Markdown and Word exports from prepared turns
 and renders the selected Word layout. `main.py` resolves saved layouts and
 registers the download route.
@@ -734,6 +741,12 @@ same SQLite adapter. Both modules share the case value normalization in
 `case_manager_values.py`. `case_manager_queries.py` supplies the case list,
 the shared picker and party lookups. Online case lists and offline snapshots
 share status filtering, latest-activity calculations, and reminder queries.
+`case_manager_schema.py` groups the case routes' existing compatibility
+initialization. Numbered migrations remain the application schema baseline.
+`case_calendar.py` applies reminder rules and owns calendar sync records and
+the macOS Calendar and Contacts adapters. Case and series routes call it through
+the existing per-case lifecycle hooks. First-judgment appeal creation stays in
+the case ledger.
 
 Article-library domain and custom-tag HTTP routes live in `domain_routes.py`
 and `tag_routes.py`. Domain review and the background classifier reuse the
@@ -748,6 +761,9 @@ the radar inbox. Both surfaces use the existing SQLite adapter.
 `radar_tasks.py` owns task records and the SQLite claim, retry and result
 transactions. `radar_digest.py` builds and stores the daily brief and handles
 Feishu delivery. `main.py` keeps the scheduler lifecycle and route registration.
+`national_law_workflow.py` handles the regulation library, scan lifecycle,
+review, apply and rollback operations. `national_law_documents.py` loads the
+official Word documents and court minutes used by that workflow.
 
 The Explore workspace groups legal search, enterprise due diligence and
 monitoring in the existing `/knowledge-expand` entry. A legal topic search
@@ -776,7 +792,9 @@ delivery before accepting a later regeneration for the same issue.
 The standalone law-firm letter, power of attorney, and legal representative
 certificate pages and APIs are assembled by `document_generators.py`. The Word
 renderers in `document_rendering.py` also serve document bundles and case-folder
-filing. The existing startup schema setup and document history storage remain
+filing. `document_authorization.py` renders business approvals and composes
+authorization bundles for download or case-folder filing. `main.py` registers
+the existing routes. The startup schema setup and document history storage remain
 shared with the rest of the application. Migration 30 creates the shared history table
 for new databases and adds missing representative name and title columns to
 existing databases. Existing values are preserved and previously unrecorded
@@ -786,6 +804,12 @@ Mailbox HTTP routes are registered by `qq_mail_routes.py` and use the existing
 `qq_mail_mcp.py` integration. One `InvoiceService` instance in `mail_invoices.py`
 owns the shared export history, archive storage and monthly scheduler. The
 homepage reminder and WorkBuddy retain their existing mail data adapters.
+`invoice_parsing.py` reads metadata from attachments already on disk. Judicial
+notice classification and field extraction live in `judicial_sms_parsing.py`.
+`mail_mime.py` decodes message content, `mail_imap_metadata.py` reads lightweight
+IMAP summaries, and `mail_attachment_cards.py` renders outgoing attachment links.
+`apple_messages_store.py` reads Apple Messages records. Judicial delivery link
+and document parsing live in `judicial_delivery_parsing.py`.
 
 The `tests` package switches runtime, configuration, service data and backups
 to a temporary profile before importing the app. Use pytest or package-aware
@@ -818,14 +842,18 @@ case manager. Edit their JavaScript in `frontend/app-source/` and
 `frontend/case-manager/`, and their CSS in `frontend/styles/`. Run
 `npm run build:frontend` to refresh the existing browser assets. The build
 preserves classic script bindings and execution order, and CSS cascade order.
-The shared feature loader coalesces optional AI loading, and the verified
-offline shell retains that chunk. Versioned public assets use immutable caching,
+The build selects optional AI functions by declared name from the syntax tree.
+The shared feature loader coalesces those loads, and the verified offline shell
+retains that chunk. Versioned public assets use immutable caching,
 and HTML revalidates without clearing browser data.
 `apex:app-ready` permits an optional readiness-driven native splash.
 
 Runtime version checks read a memory snapshot refreshed every 1.5 seconds. An
 expired sampler fails closed. Runtime directories are pruned before source walks.
 Case offline export uses one query-only read transaction and batch detail hydration.
+The application database factory closes request connections after the outermost
+transaction context. A read snapshot owns its underlying connection and lends
+it to the queries in that snapshot.
 Relation scans reuse unchanged input revisions; edits invalidate their saved state.
 
 Migration 24 adds maintenance markers, relation revisions and lossless recovery
@@ -1016,6 +1044,9 @@ Shell v245 refreshes these assets while retaining offline records and drafts.
   and reloads only after `/api/server-status` reports current source.
 - Knowledge center `apex:knowledge-prefill-ask` messages carry version 1 and a
   question. The parent accepts them only from a knowledge center tab iframe.
+- Knowledge center `apex:knowledge-close-article-claim` messages carry version
+  1. The parent accepts them only from the active claim iframe opened from an
+  article and uses its saved source tab to return to that article.
 - SQLite changes go through `backend/migrations.py`; startup schema helpers may
   remain during gradual migration but may not introduce new unnumbered changes.
 - The knowledge article editor saves title, HTML body, and per-article margins
@@ -1230,6 +1261,18 @@ This provides accurate Finder locations for user-selected directories without
 an API that accepts arbitrary readable file paths. Existing download routes and
 case file indexing remain intact. Cleaning completed display history never removes
 files, active jobs or unassigned/pending case materials.
+## Engagement contract generation (2026-12-03)
+
+The engagement contract workspace and Appearance settings share the installation
+brand and the existing lawyer directory. The default template preference
+`stella.contract-template.default.v1` points to a reviewed local DOCX in the
+existing contract template store. An empty preference resolves to the neutral
+built-in layout. Field anchors identify exact spans and controls in the original
+Word parts. Unconfirmed anchors preserve the uploaded content. Archive writes
+reuse the preview DOCX after checking current case values, settings and the
+mapping revision. If pagination conversion is unavailable, the workspace labels
+the reading preview and retains access to the generated DOCX.
+
 ## Managed case folder names
 
 The main settings page uses localhost-only GET and PUT
@@ -1266,6 +1309,17 @@ or actual login HTML triggers authentication navigation.
 Selection uses the existing macOS osascript picker pattern; opening uses argv without
 a shell and validates existence and saved kind. Only metadata is removed on unbind.
 
+## Native Touch ID bridge
+
+The native shell and server share a randomly generated runtime key under the
+local `data/` directory. Both require an owner-only regular file. The native
+shell signs a short-lived challenge after Touch ID succeeds. Login, Personal
+Center unlocking, and enrollment use distinct proof scopes and one-use tickets
+where browser confirmation is needed. The server requires a direct loopback
+request with the local target port and rejects forwarding headers. The shell
+returns the proof result only to the requesting same-origin WebKit frame.
+Accounts with a password can continue to use it if the bridge is unavailable.
+
 ## Mail team labels
 
 Authenticated `GET/PUT /api/qq-mail/team-labels` reads members directly from
@@ -1290,8 +1344,11 @@ The local access middleware marks rejected API requests with
 `X-Apex-Auth-Required: local`. The case API adapter redirects the parent to login
 only for this marker, legacy plain local authentication responses, or local login
 HTML. Integration JSON 401 responses and business 4xx remain feature errors and
-never enter the offline fallback. The public session-status probe still detects
-actual session expiry. Loopback trust and remote authentication are unchanged.
+never enter the offline fallback. The public session-status probe detects actual
+session expiry. The browser cookie and server validation share a 30-day
+lifetime. `/access-link` points to `/login`, and old bookmarks follow the
+standard access gate. CORS handles preflight requests before the access and
+stale-runtime gates and exposes their error responses to configured origins.
 
 ## Invoice scan coverage
 
@@ -1466,11 +1523,20 @@ Current and historical timeline records are normalized on read without changing
 their saved dates or records. Whitespace, full-width digits, Chinese numerals and
 common complete date formats map to precision-preserving bounds; an AI date may
 only be realigned to an equivalent literal expression in its cited quote. The
-date index contains one entry per known date and one for each distinct unknown
-label. A shared, reversible display projection groups unedited extracted
-records only when their exact-day bounds, actors, cited passage and complete
-fact descriptions match. Known source attributions, including variations in
-how a payment table is introduced, are ignored for matching. An omitted
+index and reading pane use the same date nodes. Each known date appears once.
+Unresolved dates share a section with each event's literal date visible. Each
+side's facts share a card for the date or section.
+Categories and explicit requests distinguish separate facts within a day.
+The locally remembered compact view uses the full width for reading, with
+abbreviated fact text and individual review controls. Source links appear in
+the detailed view. Each review and export uses the full saved text.
+A shared, reversible display projection groups unedited exact-day extractions
+with matching actors, cited passage and fact descriptions. Word and PDF
+counterparts with the same path stem, source party, actors and description
+also qualify at day, month or year precision when their normalized quotations
+match, contain one another at a passage boundary, or share a complete dated
+clause that contains the stated fact. Known source attributions, including
+variations in how a payment table is introduced, are ignored for matching. An omitted
 case-context qualifier is tolerated only for identical quoted passages.
 Conflicts, manual or amended records and
 uncertain dates stay separate. Every original ID, review and citation remains
@@ -1670,6 +1736,10 @@ only and requires a completed/incomplete terminal event. Existing model defaults
 hidden preferences and Chat Completions routes are retained.
 
 ## Storage output review
+
+The cleanup endpoint in `main.py` authorizes the request and delegates to
+`storage_cleanup.py`. Each existing cleanup type has its own operation, using
+the same paths and classifications as the storage inventory.
 
 Storage management classifies outputs as optional generated artifacts.
 GET /api/storage/exports returns every regular output file with relative path,

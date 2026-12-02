@@ -23,7 +23,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png?v=stella-20261007" />
   <link rel="icon" type="image/png" sizes="192x192" href="/app-icon-192.png?v=stella-20261007" />
   <link rel="manifest" href="/manifest.webmanifest?v=stella-20261007" />
-  <link rel="stylesheet" href="/static/style.min.css?v=2026120210" />
+  <link rel="stylesheet" href="/static/style.min.css?v=20261202knowledge4" />
   <link rel="stylesheet" href="/static/work-sidebar.css?v=2026120201" />
   <link rel="stylesheet" href="/static/home-workbench.css?v=2026112101" />
   <link rel="stylesheet" href="/static/article-tables.css?v=2026102801" />
@@ -235,7 +235,7 @@
 <link rel="stylesheet" href="/static/apex-system-messages.css?v=2026102003">
 <script src="/static/apex-system-messages.js?v=2026102003" defer></script>
 <link rel="stylesheet" href="/static/apex-appearance.css?v=2026102003">
-<script src="/static/apex-appearance.js?v=2026102003" defer></script>
+<script src="/static/apex-appearance.js?v=20261203contract-review" defer></script>
   <link rel="stylesheet" href="/static/apex-case-record-editor.css?v=2026102108">
   <link rel="stylesheet" href="/static/apex-record-typography.css?v=2026102108">
   <script src="/static/apex-case-record-editor.js?v=2026102108"></script>
@@ -2948,9 +2948,12 @@
             <label>律所文号简称<input id="appearance-firm_code" maxlength="80" placeholder="例如：粤某某（不含“函字第”）"></label>
             <label>律所办公电话<input id="appearance-firm_phone" maxlength="80" placeholder="选填"></label>
             <label>律所地址<input id="appearance-firm_address" maxlength="300" placeholder="选填"></label>
+            <label>律所统一社会信用代码<input id="appearance-firm_credit_code" maxlength="80" autocomplete="off" placeholder="选填"></label>
+            <label>律所开户银行<input id="appearance-firm_bank" maxlength="120" autocomplete="off" placeholder="选填"></label>
+            <label>律所收款账号<input id="appearance-firm_account" maxlength="120" autocomplete="off" placeholder="选填"></label>
           </div>
           <div class="appearance-logo"><img id="appearance-logo-preview" alt="律所 Logo 预览" hidden><label class="settings-logo-upload-button">上传律所 Logo<input id="appearance-logo-upload" type="file" accept="image/png,image/webp"></label><button type="button" class="settings-logo-reset-button" id="appearance-logo-clear">清空律所 Logo</button></div>
-          <div class="appearance-actions"><button type="button" class="settings-logo-upload-button" id="appearance-save">保存姓名与律所资料</button><p id="appearance-status" role="status">用户名同步至 AI 增强与 AI 案件管理；律所名称与 Logo 用于文书，不改变应用品牌标识。</p></div>
+          <div class="appearance-actions"><button type="button" class="settings-logo-upload-button" id="appearance-save">保存姓名与律所资料</button><p id="appearance-status" role="status">律所资料用于生成委托代理合同和其他文书。代理律师从文书共用律师库选择。</p></div>
           <div class="settings-brand-preference">
             <div class="settings-brand-preference-copy">
               <strong>首页侧边栏问候语</strong>
@@ -2968,6 +2971,52 @@
             </div>
             <p>曾上传的品牌标识保存在此设备中。删除历史记录不会改变当前显示的 Logo。</p>
             <div class="brand-history-list" id="brand-logo-history-list" aria-live="polite"></div>
+          </div>
+        </section>
+
+        <section class="settings-section" data-settings-group="appearance" id="settings-section-contract-template" aria-labelledby="settings-contract-template-title">
+          <div class="settings-section-head">
+            <h3 id="settings-contract-template-title">委托代理合同模板</h3>
+            <p>上传 Word 模板，确认案件和合同字段的填充位置，再设为默认。</p>
+          </div>
+          <div class="settings-contract-template">
+            <div class="settings-contract-toolbar">
+              <div><strong>当前默认模板</strong><small id="contract-default-setting-name">…</small></div>
+              <div class="settings-contract-actions">
+                <button class="settings-logo-reset-button" id="contract-template-restore" type="button" hidden>切回内置模板</button>
+                <button class="settings-logo-upload-button" id="contract-template-upload-button" type="button">上传 Word 模板</button>
+                <input id="contract-template-upload" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+              </div>
+            </div>
+            <p class="settings-contract-note">支持 20 MB 以内的 .docx 文件。使用 {{委托人}}、{{收费条款}}、{{委托事项}} 等占位符可明确填充位置。带有原文的模板也可以手动标注。</p>
+            <p class="settings-contract-note" id="contract-template-setting-status" role="status"></p>
+            <button class="settings-logo-reset-button" id="contract-template-retry" type="button" hidden>重新读取</button>
+            <ul class="settings-contract-list" id="contract-template-setting-list" aria-label="已上传的合同模板" hidden></ul>
+            <form id="contract-template-mapping-form" novalidate hidden>
+              <h4 id="contract-template-mapping-title" tabindex="-1"></h4>
+              <p class="settings-contract-note">逐项核对来源和填充位置。请选择保留原文或确认对应字段，重点核对收费、付款、委托事项和授权范围。</p>
+              <ul class="settings-contract-note settings-contract-warnings" id="contract-template-warnings" hidden></ul>
+              <div id="contract-template-mapping-rows"></div>
+              <details class="settings-contract-manual" id="contract-template-manual" hidden>
+                <summary>手动标注填充位置</summary>
+                <label for="contract-template-paragraph-search">在模板中查找段落</label>
+                <input class="pc-security-input" id="contract-template-paragraph-search" type="search" placeholder="输入条款、标签或原文中的关键词" autocomplete="off">
+                <div class="settings-contract-paragraphs" id="contract-template-paragraphs" aria-label="匹配的段落"></div>
+                <div id="contract-template-paragraph-detail" hidden>
+                  <label for="contract-template-paragraph-text">选中要替换的文字，或在段末填入字段</label>
+                  <textarea class="pc-security-input" id="contract-template-paragraph-text" rows="4" readonly></textarea>
+                  <div class="settings-contract-actions">
+                    <button class="settings-logo-reset-button" id="contract-template-replace-text" type="button">映射所选文字</button>
+                    <button class="settings-logo-reset-button" id="contract-template-insert-text" type="button">在段末填入</button>
+                  </div>
+                </div>
+              </details>
+              <p class="settings-contract-note" id="contract-template-mapping-status" role="status"></p>
+              <div class="settings-contract-actions settings-contract-footer">
+                <button class="settings-logo-reset-button" id="contract-template-cancel" type="button">返回模板列表</button>
+                <button class="settings-logo-upload-button" id="contract-template-confirm" type="submit">确认映射并设为默认</button>
+              </div>
+            </form>
           </div>
         </section>
 
@@ -3302,10 +3351,11 @@
     </div>
   </div>
 
-  <link rel="stylesheet" href="/static/settings-accordion.css?v=2026120201">
+  <link rel="stylesheet" href="/static/settings-accordion.css?v=20261203contract">
   <link rel="stylesheet" href="/static/stella-welcome.css?v=14">
   <script defer src="/static/stella-welcome.js?v=16"></script>
   <script defer src="/static/settings-accordion.js?v=2026112201"></script>
+  <script defer src="/static/contract-template-settings.js?v=20261203review"></script>
   <script defer src="/static/case-folder-settings.js?v=1"></script>
   <script defer src="/static/home-workbench.js?v=2026111501"></script>
   <script src="/static/apex-feature-loader.js?v=2026120206"></script>
@@ -3314,7 +3364,7 @@
   <link rel="stylesheet" href="/static/workbuddy-settings.css?v=3">
   <script defer src="/static/workbuddy-settings.js?v=5"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=2026120214"></script>
+  <script src="/static/app-bootstrap.js?v=20261202claimdetail"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=5"></script>
   <script src="/static/sidebar-directory.js?v=2026120202"></script>
@@ -3324,7 +3374,7 @@
   <script>
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell) {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=453', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=456', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

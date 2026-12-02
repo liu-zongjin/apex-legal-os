@@ -12,6 +12,7 @@ find_python() {
   # Finder-launched applications do not inherit a user's shell PATH. Include
   # the standard user, Homebrew and python.org locations, validating each one.
   for candidate in "$(command -v python3.12 || true)" "$HOME/.local/bin/python3.12" \
+      "$HOME/.local/stella-python312/bin/python3.12" \
       /opt/homebrew/bin/python3.12 /usr/local/bin/python3.12 \
       /Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12; do
     if valid_python "$candidate"; then
@@ -48,40 +49,27 @@ if [[ "$ACTION" == install ]]; then
     [[ ! -L "$VENV" && -f "$VENV/.stella-source-managed" && -x "$VENV/bin/python" ]] || fail '现有虚拟环境来源不明或不完整，已保留；请先检查。'
   else
     "$PYTHON" -m venv "$VENV"
-    : > "$VENV/.stella-source-managed"
+    if [[ -n "${STELLA_SOURCE_PIP_LOCK:-}" ]]; then
+      : > "$VENV/.stella-source-managed"
+    else
+      printf '%s\n' fresh-lock-v1 > "$VENV/.stella-source-managed"
+    fi
   fi
   "$VENV/bin/python" -c 'import sys; assert sys.version_info[:2] == (3, 12)' || fail '现有虚拟环境不是 Python 3.12。'
-  PIP_CACHE_ARGS=(--no-cache-dir)
-  if [[ -n "${STELLA_SOURCE_PIP_CACHE:-}" ]]; then
-    mkdir -p "$STELLA_SOURCE_PIP_CACHE"
-    PIP_CACHE_ARGS=(--cache-dir "$STELLA_SOURCE_PIP_CACHE")
-  fi
+  PIP_HELPER_ARGS=(--python "$VENV/bin/python")
   # Prefer compatible wheels to avoid expensive source builds on Intel Macs.
   # An update lock still requires the exact already-installed package versions.
-  PIP_INSTALL_ARGS=(install --prefer-binary "${PIP_CACHE_ARGS[@]}" -r "$ROOT/scripts/macos/requirements-source.txt")
+  PIP_INSTALL_ARGS=(--prefer-binary -r "$ROOT/scripts/macos/requirements-source.txt")
   if [[ -n "${STELLA_SOURCE_PIP_LOCK:-}" ]]; then
     [[ -f "$STELLA_SOURCE_PIP_LOCK" && ! -L "$STELLA_SOURCE_PIP_LOCK" ]] || fail '依赖版本记录无效，未继续安装。'
     PIP_INSTALL_ARGS+=(-r "$STELLA_SOURCE_PIP_LOCK")
+  elif [[ "$(< "$VENV/.stella-source-managed")" == fresh-lock-v1 ]]; then
+    SOURCE_LOCK="$("$VENV/bin/python" "$ROOT/scripts/python_dependency_locks.py")" || fail '本机依赖锁不可用，未继续安装。'
+    PIP_HELPER_ARGS+=(--prepare-resume)
+    PIP_INSTALL_ARGS=(--require-hashes --only-binary=:all: --no-binary=jieba -r "$SOURCE_LOCK")
   fi
-  # Large wheels can stall mid-download. Reuse completed cached downloads and
-  # retry only recognizable network errors, never dependency conflicts.
-  export PIP_DEFAULT_TIMEOUT="${PIP_DEFAULT_TIMEOUT:-120}"
-  PIP_ATTEMPT=1
-  while :; do
-    PIP_LOG="$(mktemp "${TMPDIR:-/tmp}/stella-pip.XXXXXXXX")"
-    if "$VENV/bin/python" -m pip "${PIP_INSTALL_ARGS[@]}" 2>&1 | tee "$PIP_LOG"; then
-      rm -f "$PIP_LOG"
-      break
-    fi
-    if [[ "$PIP_ATTEMPT" -ge 3 ]] || ! grep -Eiq 'ReadTimeoutError|ConnectTimeout|ConnectionError|connection (reset|aborted|refused)|IncompleteRead|RemoteDisconnected|ChunkedEncodingError|Temporary failure|SSLEOFError' "$PIP_LOG"; then
-      rm -f "$PIP_LOG"
-      fail '依赖安装未完成；请查看上方错误或本地更新日志。'
-    fi
-    rm -f "$PIP_LOG"
-    printf '依赖下载中断，正在重试（%s/3）；已完成的下载会继续复用。\n' "$((PIP_ATTEMPT + 1))" >&2
-    PIP_ATTEMPT=$((PIP_ATTEMPT + 1))
-    sleep 2
-  done
+  "$PYTHON" "$ROOT/scripts/source_pip_install.py" "${PIP_HELPER_ARGS[@]}" -- "${PIP_INSTALL_ARGS[@]}" \
+    || fail '依赖安装未完成；请查看上方错误或本地更新日志。'
   "$VENV/bin/python" -m pip check
   # Let Playwright register this environment in its shared-cache registry. If
   # cache cleanup fails, accept it only after testing both required browsers.

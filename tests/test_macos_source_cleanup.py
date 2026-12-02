@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import plistlib
 import sqlite3
@@ -196,6 +197,55 @@ class CleanupTests(unittest.TestCase):
         (self.runtime / 'uploads/link').symlink_to(self.root)
         report = self.run_cleanup()
         self.assertFalse(report['confirmed'])
+        self.assertTrue(self.backup.exists())
+
+    def test_known_court_browser_links_are_excluded_from_durable_data_comparison(self):
+        court = Path('data/court_online_service')
+        targets = self.root / 'outside'
+        targets.mkdir()
+        for profile in (court / 'browser-profile', court / 'browser-profiles/acct_0123456789abcdef'):
+            for root in (self.runtime, self.backup):
+                (root / profile).mkdir(parents=True)
+                (root / profile / 'Cookies').write_text('anonymous login fixture')
+            (self.runtime / profile / 'SingletonSocket').symlink_to(targets, target_is_directory=True)
+            (self.backup / profile / 'SingletonLock').symlink_to('stale-test-lock')
+
+        result = cleanup.confirm_migration(self.runtime, self.backup, self.revision)
+        self.assertEqual(result['critical_files'], 'sha256-match')
+        for profile in (court / 'browser-profile', court / 'browser-profiles/acct_0123456789abcdef'):
+            self.assertEqual((self.runtime / profile / 'SingletonSocket').readlink(), targets)
+            self.assertEqual((self.backup / profile / 'SingletonLock').readlink(), Path('stale-test-lock'))
+
+        account = self.runtime / court / 'browser-profiles/acct_0123456789abcdef'
+        (account / 'Cookies').write_text('changed anonymous login fixture')
+        with self.assertRaisesRegex(ValueError, '附件或设置不一致'):
+            cleanup.confirm_migration(self.runtime, self.backup, self.revision)
+
+    def test_court_browser_link_lookalikes_stop_cleanup(self):
+        court = self.runtime / 'data/court_online_service'
+        accounts = court / 'browser-profiles'
+        account = accounts / 'acct_0123456789abcdef'
+        for parent, name in ((accounts, 'SingletonSocket'), (accounts / 'other', 'SingletonSocket'),
+                             (account / 'Default', 'SingletonSocket'), (account, 'unknown-link')):
+            with self.subTest(parent=parent, name=name):
+                parent.mkdir(parents=True, exist_ok=True)
+                link = parent / name
+                link.symlink_to(self.root / 'outside-profile')
+                self.assertFalse(self.run_cleanup()['confirmed'])
+                self.assertTrue(self.backup.exists())
+                link.unlink()
+
+        linked_profile = accounts / 'acct_fedcba9876543210'
+        linked_profile.symlink_to(self.root, target_is_directory=True)
+        self.assertFalse(self.run_cleanup()['confirmed'])
+        self.assertTrue(self.backup.exists())
+
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'requires POSIX special files')
+    def test_named_browser_bookkeeping_special_file_stops_cleanup(self):
+        account = self.runtime / 'data/court_online_service/browser-profiles/acct_0123456789abcdef'
+        account.mkdir(parents=True)
+        os.mkfifo(account / 'SingletonSocket')
+        self.assertFalse(self.run_cleanup()['confirmed'])
         self.assertTrue(self.backup.exists())
 
     def test_unwritable_audit_prevents_cleanup(self):

@@ -1,5 +1,6 @@
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -103,6 +104,25 @@ class BrowserUpdateRoutesTests(unittest.TestCase):
 
 
 class WindowsProfileBackupTests(unittest.TestCase):
+    def test_browser_liveness_recognizes_exact_court_profile_roots(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = Path(folder)
+            court = runtime / 'data' / 'court_online_service'
+            accounts = court / 'browser-profiles'
+            account = accounts / 'acct_0123456789abcdef'
+            chromium = Mock(info={'name': 'chrome.exe'})
+            psutil = SimpleNamespace(process_iter=Mock(return_value=[chromium]))
+            with patch.dict('sys.modules', {'psutil': psutil}):
+                for profile, active in ((court / 'browser-profile', True), (account, True),
+                                        (accounts / 'legacy', True), (accounts, False),
+                                        (account / 'Default', False), (accounts / 'invalid', False),
+                                        (runtime / 'ordinary-chrome', False)):
+                    with self.subTest(profile=profile):
+                        chromium.cmdline.return_value = ['chrome.exe', f'--user-data-dir={profile}']
+                        self.assertEqual(source_profile_backup.browser_is_running(runtime), active)
+                chromium.cmdline.return_value = ['chrome.exe', '--user-data-dir', str(account)]
+                self.assertTrue(source_profile_backup.browser_is_running(runtime))
+
     def test_backup_retains_data_and_excludes_only_the_transient_lock(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

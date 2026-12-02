@@ -1,16 +1,20 @@
 const fs=require('fs'), path=require('path'), assert=require('assert');
-const {chromium,webkit}=require('playwright');
+const {chromium,webkit}=require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
 const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==='webkit'?webkit:chromium;
 (async()=>{
- const browser=await engine.launch({headless:true,...(engine===chromium?{executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'}:{})});
+ const browser=await engine.launch({headless:true,...(process.env.STELLA_TEST_BROWSER_PATH?{executablePath:process.env.STELLA_TEST_BROWSER_PATH}:{})});
  const context=await browser.newContext({viewport:{width:1440,height:900},userAgent:'LegalKB-NativeShell Fixture',serviceWorkers:'block',reducedMotion:'reduce'});
- let recognitionMode='normal', releaseRecognition=null, recognitionRequests=[];
+ let recognitionMode='normal', releaseRecognition=null, recognitionRequests=[], casePosts=[], folderBindings=[], failSave=false;
  await context.route('**/*',async route=>{
   const url=new URL(route.request().url()), pathname=url.pathname;
   if(pathname==='/case-manager')return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:fs.readFileSync(path.join(root,'frontend/case-manager.html'))});
   if(pathname.startsWith('/static/')){const file=path.join(root,'frontend',pathname.slice(8));if(fs.existsSync(file)){const ext=path.extname(file), mime=ext==='.css'?'text/css':ext==='.js'?'text/javascript':'application/octet-stream';return route.fulfill({status:200,contentType:mime,body:fs.readFileSync(file)});}return route.fulfill({status:404,body:''});}
   if(pathname==='/api/case-manager/cases/42/folder-binding')return route.fulfill({json:{bound:true,available:true,real_path:'/匿名目录/案件'}});
   if(pathname==='/api/case-manager/intake/folder')return route.fulfill({json:{session:'fixture',folder_path:'/匿名目录/案例材料',files:['合同.pdf','材料/通知书.pdf','材料/证据/附件.pdf','材料/另一份.pdf','材料-其他/文件.pdf']}});
+  if(pathname==='/api/case-manager/clients' && route.request().method()==='POST')return route.fulfill({json:{...route.request().postDataJSON(),id:12}});
+  if(pathname==='/api/case-manager/opponents' && route.request().method()==='POST')return route.fulfill({json:{...route.request().postDataJSON(),id:13}});
+  if(pathname==='/api/case-manager/cases' && route.request().method()==='POST') { const payload=route.request().postDataJSON();casePosts.push(payload);return failSave?route.fulfill({status:500,json:{detail:'模拟保存失败'}}):route.fulfill({json:{...payload,id:99}}); }
+  if(pathname==='/api/case-manager/cases/99/folder-binding') {folderBindings.push(route.request().postDataJSON());return route.fulfill({json:{bound:true}});}
   if(pathname==='/api/case-manager/intake/recognize'){
    const mode=recognitionMode; recognitionRequests.push(route.request().postDataJSON());
    if(mode==='error') return route.fulfill({status:503,json:{detail:'模拟识别失败'}});
@@ -166,6 +170,24 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
  await page.getByRole('alertdialog').getByText('案件尚未创建').waitFor();
  await page.getByRole('button',{name:'继续填写'}).click();
  assert.equal(await page.getByRole('alertdialog').count(),0);
+ await page.evaluate(()=>{openNewCaseDetail();state.editing.intake={folderPath:'/匿名目录/案例材料',files:[],selected:[],result:{},parties:[{name:'甲公司',role:'原告',type:'单位',group:'client'},{name:'乙公司',role:'被告',type:'单位',group:'other'}],caseNumbers:[{case_no:'（2026）测试1号',accepted:true}],questions:[{field:'case_type',value:'合同纠纷',accepted:true},{field:'current_stage',value:'一审',accepted:true}]};renderOpenCaseDetail();});
+ await page.getByRole('button',{name:'填入并继续创建案件'}).click();
+ await page.waitForFunction(()=>!state.editing.isNew);
+ assert.equal(casePosts.length,1);
+ assert.equal(casePosts[0].title,'甲公司、乙公司合同纠纷');
+ assert.equal(casePosts[0].current_stage,'一审');
+ assert.equal(casePosts[0].case_numbers[0].case_no,'（2026）测试1号');
+ assert.equal(folderBindings[0].folder_path,'/匿名目录/案例材料');
+ failSave=true;
+ await page.evaluate(()=>{openNewCaseDetail();state.editing.intake={folderPath:'/匿名目录/案例材料',files:[],selected:[],result:{},parties:[{name:'甲公司',type:'单位',group:'client'}],caseNumbers:[],questions:[{field:'case_type',value:'合同纠纷',accepted:true}]};renderOpenCaseDetail();});
+ await page.getByRole('button',{name:'填入并继续创建案件'}).click();
+ await page.waitForFunction(()=>!state.editing.intake.busy);
+ assert.equal(await page.evaluate(()=>state.editing.isNew),true);
+ assert.equal(await page.locator('[data-case-inline-section="basic"] [name="title"]').inputValue(),'甲公司合同纠纷');
+ failSave=false;
+ await page.locator('[data-case-inline-section="basic"] .case-section-tools').getByRole('button',{name:'保存'}).click();
+ await page.waitForFunction(()=>!state.editing.isNew);
+ assert.equal(casePosts.length,3);
  await page.evaluate(()=>openNewCaseDetail());
  await page.getByRole('button',{name:'识别并填写案件信息',exact:true}).click();
  await page.getByRole('button',{name:'选择全部',exact:true}).waitFor();

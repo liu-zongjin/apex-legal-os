@@ -35,8 +35,7 @@ def run(output):
                         options['executable_path']=os.environ['STELLA_TEST_WEBKIT_PATH']
                     browser=p.webkit.launch(**options)
                 else:
-                    try:browser=p.chromium.launch(headless=True)
-                    except Exception:browser=p.chromium.launch(headless=True,channel='chrome')
+                    browser=p.chromium.launch(headless=True, executable_path=os.getenv('STELLA_TEST_CHROMIUM'))
                 page=browser.new_page(viewport={'width':1440,'height':900}, reduced_motion='reduce')
                 errors=[]
                 page.on('pageerror',lambda error:errors.append(str(error)))
@@ -340,7 +339,7 @@ def run(output):
                 page.locator('#saveTimeline').wait_for(state='attached',timeout=20000)
                 page.locator('.timeline-delivery > summary').click()
                 assert page.locator('[data-time-event]').count()==2
-                assert page.locator('.timeline-entry.has-conflict').count()==2
+                assert page.locator('.timeline-fact.has-conflict').count()==2
                 page.locator('#refresh').click()
                 duplicates=page.locator('.timeline-duplicates')
                 duplicates.locator('summary').click()
@@ -363,9 +362,9 @@ def run(output):
                 assert page.locator('[data-time-event]').count()==1
                 page.locator('[data-time-category="*"]').click()
                 assert page.locator('[data-time-event]').count()==2
-                assert page.locator('.timeline-event-quote').first.text_content()
                 page.locator('#refresh').click()
                 page.locator('[data-time-event]').first.click()
+                assert page.locator('.timeline-review-reference .quote').inner_text()
                 page.locator('[data-time-status="confirmed"]').click()
                 page.locator('#saveTimelineReview').click()
                 page.get_by_text('当前成果版本：2',exact=False).wait_for()
@@ -479,7 +478,7 @@ def run(output):
                 page.locator('#manualEventSave').click()
                 page.locator('#manualEventDialog').wait_for(state='hidden')
                 page.get_by_text('手动添加的10元事件').first.wait_for()
-                manual_card=page.locator('.timeline-entry').filter(has_text='手动添加的10元事件')
+                manual_card=page.locator('.timeline-fact').filter(has_text='手动添加的10元事件')
                 assert '数值与引文不一致' not in manual_card.inner_text()
                 assert '打开关联文件夹' in manual_card.inner_text()
                 page.locator('#timelineMore').click();page.locator('#topTimelineAdd').click()
@@ -538,6 +537,8 @@ def run(output):
                 assert page.locator('#timelineTopFilters').get_by_text('放弃修改',exact=False).count()==0
                 page.locator('[data-time-filter="excluded"]').click()
                 assert page.locator('[data-time-event]').count()==2
+                page.locator('#refresh').click()
+                page.locator('[data-mini-target]').first.click()
                 page.locator('[data-restore-event]').first.click()
                 page.wait_for_function("document.querySelectorAll('[data-time-event]').length===1")
                 page.locator('[data-time-select]').first.check()

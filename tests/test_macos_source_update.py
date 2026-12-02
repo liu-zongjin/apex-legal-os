@@ -78,6 +78,14 @@ class ChromiumProbeTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('python3.12') and sys.platform == 'darwin', 'requires macOS and Python 3.12')
 class InstallFallbackTests(unittest.TestCase):
+    def install_script_fixture(self, root):
+        script = root / 'scripts/macos/source-install.sh'
+        script.parent.mkdir(parents=True)
+        for path in ('scripts/macos/source-install.sh', 'scripts/source_pip_install.py',
+                     'scripts/source-pip-bootstrap.txt'):
+            shutil.copyfile(ROOT / path, root / path)
+        return script
+
     def test_finder_path_finds_a_valid_user_interpreter_after_an_invalid_path_entry(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
@@ -97,6 +105,19 @@ class InstallFallbackTests(unittest.TestCase):
             self.assertIn('Python 3.12：' + str(user_python), result.stdout)
             self.assertNotIn('尚未找到 Python 3.12', result.stdout)
 
+    def test_finder_path_finds_the_stella_local_python_installation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            user_python = home / '.local/stella-python312/bin/python3.12'
+            user_python.parent.mkdir(parents=True)
+            user_python.symlink_to(shutil.which('python3.12'))
+            env = dict(os.environ, HOME=str(home), PATH='/usr/bin:/bin:/usr/sbin:/sbin')
+            env.pop('STELLA_PYTHON', None)
+            result = subprocess.run(['/bin/bash', str(ROOT / 'scripts/macos/source-install.sh'), 'check'],
+                                    env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('Python 3.12：' + str(user_python), result.stdout)
+
     def test_finder_path_respects_explicit_interpreter(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
@@ -112,9 +133,7 @@ class InstallFallbackTests(unittest.TestCase):
     def test_dependency_network_errors_retry_but_conflicts_do_not(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            script = root / 'scripts/macos/source-install.sh'
-            script.parent.mkdir(parents=True)
-            shutil.copyfile(ROOT / 'scripts/macos/source-install.sh', script)
+            script = self.install_script_fixture(root)
             python = root / '.venv/bin/python'
             python.parent.mkdir(parents=True)
             (root / '.venv/.stella-source-managed').touch()
@@ -139,12 +158,42 @@ exit 0
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 self.assertEqual(counter.read_text(), attempts)
 
+    def test_fresh_install_lock_does_not_override_a_managed_update_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = self.install_script_fixture(root)
+            python = root / '.venv/bin/python'
+            python.parent.mkdir(parents=True)
+            (root / '.venv/.stella-source-managed').write_text('fresh-lock-v1\n')
+            python.write_text('''#!/bin/bash
+if [[ "$1" == *python_dependency_locks.py ]]; then printf '%s\\n' "$TEST_FRESH_LOCK"; fi
+if [[ "$1" == "-m" && "$2" == "pip" && "$3" == "install" ]]; then
+  if [[ "$4" == "--help" ]]; then printf '%s\\n' '--resume-retries' > "$TEST_RESUME_PROBE"; cat "$TEST_RESUME_PROBE"; exit 0; fi
+  printf '%s\\n' "$@" > "$TEST_INSTALL_ARGS"
+fi
+''')
+            python.chmod(0o755)
+            fresh_lock = root / 'platform lock.txt'
+            update_lock = root / 'update lock.txt'
+            update_lock.touch()
+            install_args = root / 'args'
+            resume_probe = root / 'resume-probe'
+            env = dict(os.environ, STELLA_PYTHON=shutil.which('python3.12'), TEST_FRESH_LOCK=str(fresh_lock),
+                       TEST_INSTALL_ARGS=str(install_args), TEST_RESUME_PROBE=str(resume_probe))
+            for override in ('', str(update_lock)):
+                resume_probe.unlink(missing_ok=True)
+                result = subprocess.run(['/bin/bash', str(script), 'install'], text=True, capture_output=True,
+                                        env=dict(env, STELLA_SOURCE_PIP_LOCK=override))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                args = install_args.read_text().splitlines()
+                self.assertEqual(args[-2:], ['-r', override or str(fresh_lock)])
+                self.assertEqual('--require-hashes' in args, not override)
+                self.assertEqual(resume_probe.exists(), not override)
+
     def test_failed_browser_install_requires_successful_browser_probe(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            script = root / 'scripts/macos/source-install.sh'
-            script.parent.mkdir(parents=True)
-            shutil.copyfile(ROOT / 'scripts/macos/source-install.sh', script)
+            script = self.install_script_fixture(root)
             python = root / '.venv/bin/python'
             python.parent.mkdir(parents=True)
             (root / '.venv/.stella-source-managed').touch()

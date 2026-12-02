@@ -456,6 +456,58 @@ class CaseVisualizationTests(unittest.TestCase):
         persisted, = self.client.get(self.base).json()['diagrams']
         self.assertTrue(any('扫描件.png' in warning for warning in persisted['document']['warnings']))
 
+    def test_time_layouts_save_events_when_model_also_returns_connections(self):
+        from docx import Document
+
+        filename = '起诉状（测试）.docx'
+        quotes = ['2024年3月1日双方签订合同。', '2024年4月1日甲方向乙方发出催告。']
+        pleading = Document()
+        for quote in quotes:
+            pleading.add_paragraph(quote)
+        pleading.save(self.root / filename)
+        edge = {'id': 'link', 'from': 'signed', 'to': 'notice', 'label': '随后'}
+
+        async def model_with_connection(model, messages):
+            payload = json.loads(messages[-1]['content'])
+            excerpts = payload['excerpts']
+            document = {
+                'title': payload['template']['name'], 'layout': payload['template']['layout'],
+                'nodes': [
+                    {'id': 'signed', 'date': '2024年3月1日', 'label': '双方签订合同',
+                     'status': 'supported', 'source_ids': ['s1']},
+                    {'id': 'notice', 'date': '2024年4月1日', 'label': '甲方向乙方发出催告',
+                     'status': 'supported', 'source_ids': ['s2']},
+                ],
+                'edges': [edge],
+                'sources': [{'id': f's{index}', 'quote': quote,
+                             'chunk_id': next(item['id'] for item in excerpts if quote in item['text'])}
+                            for index, quote in enumerate(quotes, 1)],
+            }
+            return json.dumps({'document': document}, ensure_ascii=False), '', 'fixture-model'
+
+        self.workflow.call_ai = model_with_connection
+        drafts = self.generate(template_ids=['fact-chronology', 'limitation-periods'], paths=[filename])
+        stored = self.client.get(self.base).json()
+        self.assertEqual({draft['id']: draft for draft in stored['diagrams']},
+                         {draft['id']: draft for draft in drafts})
+        for draft in drafts:
+            with self.subTest(template=draft['template_id']):
+                document = draft['document']
+                self.assertEqual(document['edges'], [])
+                self.assertEqual([(node['id'], node['date'], node['status'], node['source_ids'])
+                                  for node in document['nodes']],
+                                 [('signed', '2024年3月1日', 'claimed', ['s1']),
+                                  ('notice', '2024年4月1日', 'claimed', ['s2'])])
+                self.assertEqual([(source['path'], source['quote']) for source in document['sources']],
+                                 [(filename, quote) for quote in quotes])
+                self.assertTrue(any('连接线' in warning for warning in document['warnings']))
+                edited = {**document, 'edges': [edge]}
+                rejected = self.client.put(f"{self.base}/{draft['id']}", json={
+                    'document': edited, 'revision': draft['revision'], 'binding_id': stored['binding_id'],
+                })
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+                self.assertIn('不使用连接线', rejected.json()['detail'])
+
     def test_source_changed_after_model_input_prevents_publish(self):
         async def edited(*args):
             (self.root / '交易材料.txt').write_text('新案卷版本', encoding='utf-8')

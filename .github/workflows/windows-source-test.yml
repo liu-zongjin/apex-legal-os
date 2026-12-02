@@ -5,8 +5,14 @@ on:
     paths:
       - scripts/windows/**
       - scripts/source_checkout.py
+      - scripts/court_browser_profiles.py
       - scripts/source_constraints.py
+      - scripts/source_pip_install.py
+      - scripts/python_dependency_locks.py
+      - scripts/source-pip-bootstrap.txt
+      - requirements/locks/windows-x64.txt
       - tests/test_source_constraints.py
+      - tests/test_source_pip_install.py
       - tests/test_windows_browser_source_update.py
       - tests/test_windows_source_update.py
       - tests/test_windows_source_cleanup.py
@@ -24,8 +30,14 @@ on:
     paths:
       - scripts/windows/**
       - scripts/source_checkout.py
+      - scripts/court_browser_profiles.py
       - scripts/source_constraints.py
+      - scripts/source_pip_install.py
+      - scripts/python_dependency_locks.py
+      - scripts/source-pip-bootstrap.txt
+      - requirements/locks/windows-x64.txt
       - tests/test_source_constraints.py
+      - tests/test_source_pip_install.py
       - tests/test_windows_browser_source_update.py
       - tests/test_windows_source_update.py
       - tests/test_windows_source_cleanup.py
@@ -181,7 +193,7 @@ jobs:
           git config --global ("url." + $url + ".insteadOf") 'https://github.com/liu-zongjin/apex-legal-os.git'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $before = (Get-BrowserShortcut).root
-          .venv/Scripts/python.exe -m unittest tests.test_windows_browser_source_update tests.test_windows_source_update tests.test_windows_source_cleanup tests.test_source_checkout tests.test_source_constraints tests.test_automated_filing tests.test_court_online_service tests.test_platform_files tests.test_windows_source_storage -v
+          .venv/Scripts/python.exe -m unittest tests.test_windows_browser_source_update tests.test_windows_source_update tests.test_windows_source_cleanup tests.test_source_checkout tests.test_source_constraints tests.test_source_pip_install tests.test_automated_filing tests.test_court_online_service tests.test_platform_files tests.test_windows_source_storage -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $edgeCandidates = @(
             (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),

@@ -1,10 +1,10 @@
-import ast
 from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
 
 from backend.hearing_case_numbers import sync_hearing_case_numbers, number_type
+from tests.case_manager_fixture import case_manager_client
 from tests.test_series_manager import BASE_SCHEMA
 from scripts.sync_hearing_case_numbers import repair
 
@@ -107,25 +107,23 @@ class HearingCaseNumbersTests(unittest.TestCase):
         self.assertEqual(repair(self.path)['changed_hearings'], 0)
 
     def test_saved_hearing_shared_ledger_pipeline_also_populates_case_details(self):
-        # Exercise the actual shared callback used by manual/imported/SMS hearings,
-        # isolated from route startup and all real runtime data.
-        from backend import case_manager
-        tree = ast.parse(Path(case_manager.__file__).read_text())
-        register = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'register_case_manager_routes')
-        function = next(node for node in register.body if isinstance(node, ast.FunctionDef) and node.name == 'sync_hearing_to_case_ledger')
-        env = {**vars(case_manager), 'sync_hearing_case_numbers': sync_hearing_case_numbers,
-               'row_dict': lambda row: dict(row) if row else {}, 'norm': lambda value: str(value or '').strip(),
-               'now_iso': lambda: '2026-10-20T12:00:00', 'ensure_case_research_project': lambda conn, case_id: case_id}
-        exec(compile(ast.Module(body=[function], type_ignores=[]), '<hearing-sync>', 'exec'), env)
-        self.db.executescript("""CREATE TABLE research_projects(id INTEGER PRIMARY KEY,updated_at TEXT);
-            INSERT INTO research_projects VALUES(1,'old');
-            CREATE TABLE research_case_ledgers(id INTEGER PRIMARY KEY,project_id,title,content,happened_at,source_type,source_id,created_at,updated_at);""")
-        self.db.execute("""INSERT INTO case_manager_hearings(id,case_id,title,case_no,court,created_at,updated_at)
-                           VALUES (1,1,'匿名案件',?,'匿名中级法院','old','old')""", (self.hearing['case_no'],))
-        env['sync_hearing_to_case_ledger'](self.db, 1)
-        env['sync_hearing_to_case_ledger'](self.db, 1)
-        self.assertEqual(self.numbers()[0]['number_type'], '二审')
-        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM research_case_ledgers').fetchone()[0], 1)
+        client, get_db = case_manager_client(Path(self.directory.name) / 'case-manager.db')
+        self.addCleanup(client.close)
+        with get_db() as db:
+            db.execute("""INSERT INTO case_manager_cases(id,title,created_at,updated_at)
+                          VALUES (1,'匿名案件','2026-10-20','2026-10-20')""")
+        body = {key: value for key, value in self.hearing.items() if key != 'id'}
+        body['title'] = '匿名案件'
+        path = '/api/case-manager/hearings'
+        created = client.post(path, json=body)
+        self.assertEqual(created.status_code, 200, created.text)
+        updated = client.put(f"{path}/{created.json()['id']}", json=body)
+        self.assertEqual(updated.status_code, 200, updated.text)
+        with get_db() as db:
+            numbers = db.execute('SELECT number_type FROM case_manager_case_numbers WHERE case_id=1').fetchall()
+            ledgers = db.execute('SELECT COUNT(*) FROM research_case_ledgers').fetchone()[0]
+        self.assertEqual([row['number_type'] for row in numbers], ['二审'])
+        self.assertEqual(ledgers, 1)
 
     def test_type_follows_number_before_general_hearing_label(self):
         self.assertEqual(number_type('（2026）测试民终1号', '一审开庭'), '二审')

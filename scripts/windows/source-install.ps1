@@ -59,19 +59,28 @@ try {
             } catch { Write-Host '文件系统压缩不可用，将继续普通安装。' }
         }
         if (-not (Test-Path $venvPython)) { & $python -m venv $venvDir; if ($LASTEXITCODE -ne 0) { throw '创建虚拟环境失败。' } }
-        if ($createdEnvironment) { Set-Content -LiteralPath (Join-Path $venvDir '.stella-source-managed') -Value 'Stella source environment v1' -Encoding ASCII }
+        $venvMarker = Join-Path $venvDir '.stella-source-managed'
+        if ($createdEnvironment) {
+            $markerValue = if ($env:STELLA_SOURCE_PIP_LOCK) { 'Stella source environment v1' } else { 'fresh-lock-v1' }
+            Set-Content -LiteralPath $venvMarker -Value $markerValue -Encoding ASCII
+        }
         & $venvPython -c 'import sys,struct; assert sys.version_info[:2] == (3,12) and sys.maxsize > 2**32'
         if ($LASTEXITCODE -ne 0) { throw '现有虚拟环境不是 64 位 Python 3.12；请保留数据并检查该环境。' }
-        $pipCacheArgs = @('--no-cache-dir')
-        if ($env:STELLA_SOURCE_PIP_CACHE) { $pipCacheArgs = @('--cache-dir', $env:STELLA_SOURCE_PIP_CACHE) }
-        $pipLockArgs = @()
+        $pipPreparationArgs = @()
+        $pipRequirements = @('-r', (Join-Path $PSScriptRoot 'requirements-runtime.txt'))
         if ($env:STELLA_SOURCE_PIP_LOCK) {
             $lockItem = Get-Item -LiteralPath $env:STELLA_SOURCE_PIP_LOCK -Force
             if ($lockItem.PSIsContainer -or ($lockItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '依赖版本记录无效，未继续安装。' }
-            $pipLockArgs = @('-r', $env:STELLA_SOURCE_PIP_LOCK)
+            $pipRequirements += @('-r', $lockItem.FullName)
+        } elseif ((Test-Path -LiteralPath $venvMarker) -and ([string](Get-Content -LiteralPath $venvMarker -Raw)).Trim() -eq 'fresh-lock-v1') {
+            $sourceLock = & $venvPython (Join-Path $root 'scripts/python_dependency_locks.py')
+            if ($LASTEXITCODE -ne 0 -or -not $sourceLock) { throw '本机依赖锁不可用，未继续安装。' }
+            $pipPreparationArgs = @('--prepare-resume')
+            $pipRequirements = @('--require-hashes', '--only-binary=:all:', '--no-binary=jieba', '-r', $sourceLock)
         }
         Write-Host '阶段 2/3：下载并安装运行依赖，速度取决于网络，pip 会显示详细进度。'
-        & $venvPython -m pip install @pipCacheArgs -r (Join-Path $PSScriptRoot 'requirements-runtime.txt') @pipLockArgs
+        $pipInstallArgs = $pipPreparationArgs + @('--') + $pipRequirements
+        & $venvPython (Join-Path $root 'scripts/source_pip_install.py') @pipInstallArgs
         if ($LASTEXITCODE -ne 0) { throw '依赖安装失败；请检查上方 pip 输出和网络连接后重试。不要删除资料目录。' }
         Write-Host '阶段 3/3：检查已安装的依赖。'
         & $venvPython -m pip check

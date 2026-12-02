@@ -139,12 +139,14 @@ function updateLegalKnowledgeTabTitle(tabId, claimId) {
     });
 }
 
-function openLegalKnowledgeTab(claimId = null) {
+function openLegalKnowledgeTab(claimId = null, sourceArticleTabId = null) {
   const targetClaimId = Number(claimId || 0) || null;
+  const sourceArticleTab = tabState.tabs.find(tab =>
+    tab.id === sourceArticleTabId && tab.type === TAB_TYPES.ARTICLE);
   openTab(
     TAB_TYPES.LEGAL_KNOWLEDGE,
     '法律知识中心',
-    targetClaimId ? { claimId: targetClaimId } : {},
+    targetClaimId ? { claimId: targetClaimId, sourceArticleTabId: sourceArticleTab?.id } : {},
   );
   const tab = legalKnowledgeTabForClaim(targetClaimId);
   if (tab && targetClaimId) updateLegalKnowledgeTabTitle(tab.id, targetClaimId);

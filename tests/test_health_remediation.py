@@ -180,13 +180,18 @@ class AsyncHealthTests(unittest.IsolatedAsyncioTestCase):
     async def test_deferred_binding_worker_starts_and_stops(self):
         from backend import case_automation as module
         with tempfile.TemporaryDirectory() as d:
-            path=Path(d)/'fixture.db'
-            with sqlite3.connect(path) as c:c.execute('CREATE TABLE case_manager_folder_bindings(case_id INTEGER)')
-            app=FastAPI()
-            with patch.object(module,'ensure_case_automation_schema'),patch.object(module,'TEMPLATE_DIR',Path(d)/'templates'),patch.object(module,'PREVIEW_DIR',Path(d)/'previews'),patch.dict('os.environ',{'CASE_BINDING_VERIFICATION_DISABLED':'0'}):
-                module.register_case_automation_routes(app,lambda:sqlite3.connect(path))
-                for callback in app.router.on_startup:await callback()
-                for callback in app.router.on_shutdown:await callback()
+            root = Path(d)
+            app = FastAPI()
+            with patch.object(module, 'TEMPLATE_DIR', root / 'templates'), \
+                 patch.object(module, 'PREVIEW_DIR', root / 'previews'), \
+                 patch.dict('os.environ', {'CASE_BINDING_VERIFICATION_DISABLED': '0'}):
+                module.register_case_automation_routes(
+                    app, lambda: connect_database(root / 'fixture.db', close_on_exit=True),
+                )
+                for callback in app.router.on_startup:
+                    await callback()
+                for callback in app.router.on_shutdown:
+                    await callback()
 
     async def test_stream_emits_partial_text_and_keeps_final_result(self):
         app=FastAPI()

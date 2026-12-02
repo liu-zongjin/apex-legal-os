@@ -8,6 +8,76 @@ const cssnano = require('cssnano');
 const root = path.resolve(__dirname, '..');
 const sourceBundles = require('../frontend/source-bundles.json');
 
+// These entry points keep their classic-script wrappers while their bodies load on demand.
+const lazyFunctionNames = new Set([
+  'loadAskSearchUsage',
+  'loadAskSearchProviders',
+  'toggleAskSearchMenu',
+  'selectAskSearchProvider',
+  'openAskCapabilityMap',
+  'loadActiveAskStrategy',
+  'saveAskStrategy',
+  'simulateAskStrategy',
+  'runAskStrategyForReal',
+  'loadAskStrategyVersions',
+  'restoreAskStrategyVersion',
+  'refreshAskMcpRoutingSources',
+  'refreshAskYuandianBalance',
+  'loadAskSkillList',
+  'toggleAskSkillMenu',
+  'refreshAskQuarkFolderScopes',
+  'searchAskQuarkScopeItems',
+  'loadAskQuarkScopeBrowse',
+  'locateAskQuarkScopeFolder',
+  'saveAskQuarkScopes',
+  'loadCaseSearchSourceDefault',
+  'setCaseSearchSourceDefault',
+  'ensureAskHistoryLoaded',
+  'deleteAskHistoryEntry',
+  'createNewAskConversation',
+  'handleAskLocalFiles',
+  'openAskCaseFilePicker',
+  'renderAskCaseChoices',
+  'selectAskCaseForFiles',
+  'loadAskTreeChildren',
+  'toggleAskTreeFolder',
+  'locateAskTreeFolder',
+  'confirmAskCaseFiles',
+  'pushAskRecord',
+  'deleteAskRecord',
+  'clearAskHistory',
+  'setCaseAiFocus',
+  'openCaseAiWorkModal',
+  'confirmCaseAiWork',
+  'openAskCaseCitationPreview',
+  'openWikiCasePreview',
+  'selectCaseHubQuestion',
+  'loadAskWordCustomLayouts',
+  'openAskWordExportModal',
+  'openResearchWordExportModal',
+  'exportAskAnswer',
+  'clearAllAskHistory',
+  'copyAskAnswer',
+  'openAskCaseLinkModal',
+  'openAskHistoryCasePicker',
+  'showAskCaseLinkPicker',
+  'loadAskCaseLinkCases',
+  'saveAskHistoryCase',
+  'saveAskCaseLink',
+  'appendAskMessage',
+  'stopAskTask',
+  'recoverPendingAskTask',
+  'loadAskModelCatalog',
+  'refreshAskAccountBalance',
+  'toggleAskPresetMenu',
+  'saveAskPreset',
+  'applyAskPreset',
+  'deleteAskPreset',
+  'initAskModelSelect',
+  'sendAskQuestion',
+  'waitForRestartedServer',
+]);
+
 function readText(file) {
   return fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
 }
@@ -39,10 +109,13 @@ async function build(check) {
   const source = readSourceBundle('app.js');
   const caseManager = readSourceBundle('case-manager.js');
   const tree = acorn.parse(source,{ecmaVersion:'latest'});
-  const start = source.indexOf('   AI增强面板\n');
-  const end = source.indexOf('async function restartLegalKnowledgeBase');
-  if(start<0 || end<0) throw Error('Missing reviewed feature boundaries');
-  const functions = tree.body.filter(n=>n.type==='FunctionDeclaration'&&n.async&&n.start>start&&n.start<end);
+  const functions = tree.body.filter(node => node.type === 'FunctionDeclaration' && lazyFunctionNames.has(node.id.name));
+  const found = new Set(functions.map(node => node.id.name));
+  const missing = [...lazyFunctionNames].filter(name => !found.has(name));
+  if (missing.length) throw new Error(`Missing lazy declarations: ${missing.join(', ')}`);
+  if (functions.length !== found.size || functions.some(node => !node.async)) {
+    throw new Error('Each lazy declaration must be one top-level async function');
+  }
   const chunk = ['window.StellaAsyncFeatures = window.StellaAsyncFeatures || {};'];
   let core=source;
   for(const node of [...functions].reverse()) {

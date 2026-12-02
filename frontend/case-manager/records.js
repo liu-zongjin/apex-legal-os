@@ -614,6 +614,8 @@ function closeEditor(discardIntake = false) {
 }
 
 function clearContractWorkspaceChrome() {
+  clearTimeout(state.contractWorkspace?.previewTimer);
+  state.contractWorkspace = null;
   $('drawer')?.classList.remove('contract-workspace-mode');
   if ($('drawerHeadActions')) $('drawerHeadActions').innerHTML = '';
 }
@@ -621,7 +623,6 @@ function clearContractWorkspaceChrome() {
 async function returnToContractCase() {
   const caseId = Number(state.contractWorkspace?.caseId || 0);
   if (!caseId) return closeEditor();
-  state.contractWorkspace = null;
   clearContractWorkspaceChrome();
   await openDetail('cases', caseId);
 }

@@ -469,9 +469,11 @@ async function confirmPersonalCenterBiometric() {
   if (saveButton) { saveButton.disabled = true; saveButton.textContent = '处理中…'; }
   try {
     if (personalCenterBiometricMode === 'disable') {
+      const proof = state.password_set ? null : await callNativeBiometric('verify');
+      if (proof && !proof.token) throw new Error(proof.error || '指纹验证未通过');
       const res = await fetch('/api/personal-center/security/biometric/disable', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(proof?.token ? { 'X-PC-Token': proof.token } : {}) },
         body: JSON.stringify({ password }),
       });
       const data = await res.json().catch(() => ({}));
@@ -483,11 +485,12 @@ async function confirmPersonalCenterBiometric() {
     }
     if (!isNativeShellBiometricAvailable()) { showToast('当前环境不支持指纹验证', 'error'); return; }
     saveButton.textContent = '等待 Touch ID…';
-    await callNativeBiometric('verify');
+    const proof = await callNativeBiometric('enroll');
+    if (!proof.ticket) throw new Error(proof.error || '指纹验证未通过');
     const res = await fetch('/api/personal-center/security/biometric/enable', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password }),
+      body: JSON.stringify({ password, ticket: proof.ticket }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || '录入失败');

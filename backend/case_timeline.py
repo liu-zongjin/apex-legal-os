@@ -6,6 +6,7 @@ import json
 import re
 import unicodedata
 from collections import defaultdict
+from pathlib import PurePosixPath
 from fastapi import HTTPException
 from .citation_locations import display_locator
 
@@ -170,9 +171,9 @@ def conflict_event_ids(job):
 
 
 def _duplicate_key(row):
-    """Only group unedited, cited accounts of the same complete, dated statement."""
+    """Only compare unedited, cited statements with a known date or period."""
     if (not row.get('id') or row.get('_timeline_no_group') or row.get('origin') == 'manual' or row.get('manual_unverified')
-            or row.get('review_status') not in ('pending', 'confirmed') or row.get('date_precision') != 'day'):
+            or row.get('review_status') not in ('pending', 'confirmed') or row.get('date_precision') not in ('day', 'month', 'year')):
         return None
     original = row.get('original') or {}
     if any(row.get(key, '') != original.get(key, '') for key in ('date_text', 'description', 'actors')):
@@ -198,8 +199,43 @@ def _duplicate_key(row):
     return row['sort_start'], row['sort_end'], actors, description, quote
 
 
+def _matching_document_copies(left, right, left_key, right_key):
+    """A Word/PDF pair can quote different-sized excerpts of the same dated passage."""
+    if left_key[3] != right_key[3]:
+        return False
+    first, second = left['evidence'][0], right['evidence'][0]
+    if (left.get('party') or first.get('party')) != (right.get('party') or second.get('party')):
+        return False
+    paths = [PurePosixPath(ref.get('path', '').replace('\\', '/')) for ref in (first, second)]
+    formats = {path.suffix.lower() for path in paths}
+    if formats not in ({'.doc', '.pdf'}, {'.docx', '.pdf'}) or paths[0].with_suffix('') != paths[1].with_suffix(''):
+        return False
+    # Match the whole shorter passage at a sentence/clause boundary. Two entries
+    # with the same amount or a common phrase can still be separate transactions.
+    short, long = sorted((key[4].strip('。;；') for key in (left_key, right_key)), key=len)
+    if not short:
+        return False
+    if short == long:
+        return True
+    date = f"[{left['date_precision']}:{left['sort_start']}:{left['sort_end']}]"
+    if date not in short or date not in long:
+        return False
+    if (len(re.sub(r'\[[^\]]+\]|\W', '', short)) >= 4
+            and re.search(r'(?:^|[。;；])' + re.escape(short) + r'(?=$|[。;；])', long)):
+        return True
+    # Excerpts can also overlap without either containing the other. Require
+    # the full stated fact in the shared dated clause, not merely a shared date.
+    clauses = set(re.split('[。;；]', short)).intersection(re.split('[。;；]', long))
+    return any(date in clause and left_key[3] in clause for clause in clauses)
+
+
 def _same_dated_statement(left, right, left_key, right_key):
-    if left_key[:3] != right_key[:3] or left_key[4] != right_key[4]:
+    first, second = left['evidence'][0], right['evidence'][0]
+    if first.get('path') == second.get('path') and first.get('locator') != second.get('locator'):
+        return False  # Identical payment rows at different positions may be separate transfers.
+    if _matching_document_copies(left, right, left_key, right_key):
+        return True
+    if left['date_precision'] != 'day' or left_key[4] != right_key[4]:
         return False
     if left_key[3] == right_key[3]:
         return True
@@ -230,7 +266,7 @@ def duplicate_groups(events, blocked_ids=()):
         key=_duplicate_key(row)
         if not key:
             continue
-        bucket=(key[0],key[1],key[2],key[4])
+        bucket=(row['date_precision'],key[0],key[1],key[2])
         group=next((items for items in buckets[bucket] if all(_same_dated_statement(row, other, key, other_key)
                                                                for other, other_key in items)), None)
         if group is None:

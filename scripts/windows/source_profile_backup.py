@@ -9,6 +9,9 @@ import sys
 import time
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.court_browser_profiles import is_court_browser_profile
+
 
 class BackupError(Exception):
     pass
@@ -16,7 +19,7 @@ class BackupError(Exception):
 
 def browser_is_running(runtime):
     import psutil
-    target = os.path.normcase(str((runtime / 'data/court_online_service/browser-profile').resolve()))
+    runtime = runtime.resolve()
     for process in psutil.process_iter(['pid', 'name']):
         if (process.info.get('name') or '').lower() not in ('chrome.exe', 'msedge.exe', 'chromium.exe'):
             continue
@@ -33,7 +36,8 @@ def browser_is_running(runtime):
                 path = args[index + 1]
             else:
                 continue
-            if os.path.normcase(str(Path(path).resolve())) == target:
+            target = Path(path).resolve()
+            if target.is_relative_to(runtime) and is_court_browser_profile(target.relative_to(runtime)):
                 return True
     return False
 

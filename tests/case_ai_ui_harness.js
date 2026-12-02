@@ -39,6 +39,33 @@ assert(wikiMarkup.includes('href="'+wikiUrl+'"'));
 assert(!context.renderAskMarkdown('[查看原文](https://zh.wikisource.org.evil.test/wiki/x)').includes('openWikiCasePreview'));
 assert(!context.renderAskMarkdown('[查看原文](https://zh.wikisource.org/wiki/%ZZ)').includes('openWikiCasePreview'));
 
+const openedWebSources = [];
+context.URL = URL;
+context.window = {open: (...args) => openedWebSources.push(args)};
+vm.runInContext(extract('openAskWebSource') + extract('openAskCitationSource'), context);
+context.openAskCitationSource({url:'https://example.test/source'});
+context.openAskCitationSource({source_type:'public_web', source:'data:text/plain,fixture'});
+context.openAskCitationSource({url:'invalid URL'});
+assert.deepEqual(openedWebSources, [['https://example.test/source', '_blank', 'noopener,noreferrer']]);
+
+function fakeElement(tag) {
+  return {tag, dataset:{}, children:[], handlers:{}, appendChild(child){this.children.push(child);},
+    addEventListener(event, callback){this.handlers[event] = callback;}};
+}
+context.document = {createElement:fakeElement};
+context.renderAskArtifacts = () => {};
+const actions = [];
+context.copyAskAnswer = (id, button) => actions.push([id, button.textContent]);
+vm.runInContext(extract('getAskArtifactPresentation') + extract('_renderOneMessage'), context);
+const chat = fakeElement('div');
+const id = `匿名编号 '"<&`;
+context._renderOneMessage(chat, {id, role:'ai', content:'匿名回答', askContext:{type:'article', title:'匿名标题 <&'}});
+const message = chat.children[0];
+assert.equal(message.children[0].textContent, '针对《匿名标题 <&》');
+const copy = message.children[1].children.find(node => node.className === 'ask-msg-actions').children[0];
+copy.handlers.click();
+assert.deepEqual(actions, [[id, '复制回答']]);
+
 assert.equal(context.cleanCaseAiContent('普通正文 {保留原文}'), '普通正文 {保留原文}');
 console.log('Case AI UI compatibility checks passed');
 

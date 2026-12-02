@@ -4,7 +4,6 @@ import os
 import re
 import json
 import sqlite3
-import stat
 import hashlib
 import ipaddress
 import socket
@@ -29,7 +28,6 @@ import asyncio
 import importlib
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
-import jieba
 import requests
 from bs4 import BeautifulSoup
 from fastapi import BackgroundTasks, FastAPI, UploadFile, File, Form, HTTPException, Query, Request, Body
@@ -41,7 +39,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response, RedirectResp
 from pydantic import BaseModel
 import aiofiles
 from .backup_management import (
-    router as backup_management_router, backup_revision,
+    router as backup_management_router,
 )
 
 from .ai_config import (
@@ -70,6 +68,14 @@ from .ai_responses import extract_choice as _extract_ai_choice
 from . import user_memory, ai_context, ai_reasoning, calculator_history, calculator_memos
 from .ai_artifacts import INSTRUCTION as AI_ARTIFACT_INSTRUCTION
 from .ask_cancel import cancel_task, register_current_task, unregister_task
+from .ask_local_search import (
+    _extract_provision_from_text,
+    build_paragraph_context,
+    escape_like_pattern,
+    load_all_article_paragraphs_for_qa,
+    search_articles_for_qa,
+    search_paragraphs_for_qa,
+)
 from .ask_citations import finalize_qa_citations, parse_cited_sources as _parse_cited_sources
 from .ask_export_rendering import (
     WORD_LAYOUTS as _AI_ASK_WORD_LAYOUTS,
@@ -204,18 +210,13 @@ from .qcc_mcp import (
 from . import quark_drive_mcp
 from . import qq_mail_mcp
 from . import mail_team_labels
-from .library_law_review import law_candidate, law_text_evidence, meeting_minutes_source, meeting_minutes_evidence
+from .national_law_workflow import NationalLawWorkflow
 from .national_law_mcp import (
     NPC_LAW_DB_URL,
     NationalLawError,
     STATUS_LABELS as NATIONAL_LAW_STATUS_LABELS,
-    check_national_law_update,
     client_status as national_law_client_status,
-    detail_url as national_law_detail_url,
-    download_national_law_docx,
-    get_national_law_detail,
     get_national_law_hits,
-    normalize_title as normalize_national_law_title,
     search_national_laws,
 )
 from .mcp_manager import register_mcp_manager_routes
@@ -225,14 +226,14 @@ from .authoritative_legal_search import (
     is_authoritative_url,
     search_authoritative_legal_web,
 )
+from . import biometric_bridge
 from .security import (
+    SESSION_MAX_AGE_SECONDS,
     allow_remote_management,
     authenticate_access_credentials,
-    check_access_token,
     check_basic_auth_header,
     check_session_cookie,
     complete_biometric_login_challenge,
-    create_access_token,
     create_biometric_login_challenge,
     create_session_token,
     consume_biometric_login_ticket,
@@ -245,21 +246,18 @@ from .security import (
     is_local_access_trusted,
     is_loopback_client,
 )
+from .storage_cleanup import execute_storage_cleanup
 from .storage_inventory import (
     StorageInventory,
-    _storage_browser_runtime_cache_dirs,
     _storage_format_size,
     _storage_is_browser_runtime_cache,
-    _storage_is_review_artifact,
     _storage_is_upload_file,
-    _storage_is_within,
     _storage_runtime_log_candidates,
     _storage_upload_associations,
 )
 from . import storage_bridge_logs
-from .storage_bridge_logs import _bridge_log_category_meta, _iter_bridge_log_blocks
 from .pwa import PWA_SHELL_VERSION
-from .cause_catalog import document_cause_label
+from .runtime_paths import resolve_runtime_directories
 from .runtime_version import source_fingerprint, SourceMonitor
 
 # ─────────────────────────────────────────────
@@ -267,26 +265,8 @@ from .runtime_version import source_fingerprint, SourceMonitor
 # ─────────────────────────────────────────────
 import sys as _sys
 
-def _get_base_dir() -> Path:
-    """
-    - 开发模式：返回 legal-kb/ 目录（main.py 的上两级）
-    - PyInstaller 打包：返回可执行文件所在目录（数据持久存储在此）
-    """
-    if hasattr(_sys, '_MEIPASS'):
-        # 打包后，数据目录放在可执行文件旁边
-        return Path(_sys.executable).resolve().parent
-    return Path(__file__).resolve().parent.parent
-
-def _get_resource_dir() -> Path:
-    """前端静态文件等只读资源的目录"""
-    if hasattr(_sys, '_MEIPASS'):
-        return Path(_sys._MEIPASS)
-    return Path(__file__).resolve().parent.parent
-
-_SOURCE_DIR = _get_base_dir()
-BASE_DIR = Path(os.environ.get("LEGAL_KB_RUNTIME_DIR", str(_SOURCE_DIR))).expanduser().resolve()
-_RESOURCE_DIR = _get_resource_dir()
-RUNTIME_DIR = BASE_DIR
+_SOURCE_DIR, _RESOURCE_DIR, RUNTIME_DIR = resolve_runtime_directories()
+BASE_DIR = RUNTIME_DIR
 DB_PATH = Path(os.environ.get("LEGAL_KB_DB_PATH", str(RUNTIME_DIR / "legal_kb.db"))).expanduser().resolve()
 UPLOAD_DIR = Path(os.environ.get("LEGAL_KB_UPLOAD_DIR", str(RUNTIME_DIR / "uploads"))).expanduser().resolve()
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -382,12 +362,6 @@ if os.environ.get("LEGAL_KB_DEBUG_ACCESS_LOG"):
 
     app.add_middleware(_DebugAccessLogMiddleware)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=get_allowed_origins(),
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
 
@@ -595,8 +569,6 @@ catch(e){}setTimeout(check,1500)}check()</script></html>""",
 
 @app.middleware("http")
 async def private_basic_auth(request: Request, call_next):
-    if request.method == "OPTIONS":
-        return await call_next(request)
     # The connector transport applies its own loopback and scoped bearer checks.
     if request.method == "POST" and request.url.path == "/api/workbuddy/call":
         return await call_next(request)
@@ -614,6 +586,7 @@ async def private_basic_auth(request: Request, call_next):
         "/static/home-workbench.js",
         "/static/home-workbench.css",
         "/static/settings-accordion.js",
+        "/static/contract-template-settings.js",
         "/static/case-folder-settings.js",
         "/static/workbuddy-settings.js",
         "/static/workbuddy-settings.css",
@@ -720,18 +693,6 @@ async def private_basic_auth(request: Request, call_next):
         return await call_next(request)
     if check_session_cookie(request.cookies.get(get_session_cookie_name())):
         return await call_next(request)
-    access_token = request.query_params.get("access_token")
-    if check_access_token(access_token):
-        response = await call_next(request)
-        response.set_cookie(
-            get_session_cookie_name(),
-            create_session_token(get_access_user()),
-            max_age=365 * 24 * 60 * 60,
-            expires=365 * 24 * 60 * 60,
-            httponly=True,
-            samesite="lax",
-        )
-        return response
     accept = request.headers.get("accept", "")
     if request.method == "GET" and "text/html" in accept and not request.url.path.startswith("/api/"):
         return _login_page(next_path=request.url.path)
@@ -789,6 +750,28 @@ async def disable_frontend_asset_cache(request: Request, call_next):
     return response
 
 
+# Put CORS outside the access and stale-runtime gates so allowed origins can
+# inspect their error responses and Starlette can handle preflights directly.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_allowed_origins(),
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Apex-Auth-Required", "Retry-After"],
+)
+
+
+def _set_access_session_cookie(response: Response, username: str) -> None:
+    response.set_cookie(
+        get_session_cookie_name(),
+        create_session_token(username),
+        max_age=SESSION_MAX_AGE_SECONDS,
+        expires=SESSION_MAX_AGE_SECONDS,
+        httponly=True,
+        samesite="lax",
+    )
+
+
 @app.get("/login")
 def login_form(next: str = "/"):
     return _login_page(next_path=next)
@@ -805,34 +788,32 @@ async def login_submit(request: Request):
     if not authenticate_access_credentials(username, password):
         return _login_page("用户名或密码不正确", next_path=next_path)
     response = RedirectResponse(next_path, status_code=303)
-    response.set_cookie(
-        get_session_cookie_name(),
-        create_session_token(username),
-        max_age=365 * 24 * 60 * 60,
-        expires=365 * 24 * 60 * 60,
-        httponly=True,
-        samesite="lax",
-    )
+    _set_access_session_cookie(response, username)
     return response
 
 
 @app.get("/api/login/biometric/challenge")
-def biometric_login_challenge():
+def biometric_login_challenge(request: Request):
     """Create a one-time challenge for a Touch ID login from the macOS shell."""
+    biometric_bridge.require_direct_local_request(request)
+    if not biometric_bridge.is_available():
+        raise HTTPException(status_code=503, detail="本机 Touch ID 桥接不可用，请使用密码登录")
     return {"challenge": create_biometric_login_challenge()}
 
 
 @app.get("/api/login/biometric/status")
-def biometric_login_status():
-    return {"enabled": is_biometric_login_enabled()}
+def biometric_login_status(request: Request):
+    enabled = biometric_bridge.is_direct_local_request(request) and is_biometric_login_enabled()
+    return {"enabled": enabled and biometric_bridge.is_available()}
 
 
 @app.post("/api/login/biometric/verify")
 async def verify_biometric_login(request: Request):
     """The native shell exchanges a successful system Touch ID check for a ticket."""
+    biometric_bridge.require_direct_local_request(request)
     body = await request.json()
     ticket = complete_biometric_login_challenge(
-        str(body.get("challenge", "")), str(body.get("secret", ""))
+        str(body.get("challenge", "")), str(body.get("proof", ""))
     )
     if not ticket:
         raise HTTPException(status_code=401, detail="指纹验证凭证无效或已过期")
@@ -842,6 +823,7 @@ async def verify_biometric_login(request: Request):
 @app.post("/login/biometric")
 async def biometric_login_submit(request: Request):
     """Turn a one-use native Touch ID ticket into the regular browser session cookie."""
+    biometric_bridge.require_direct_local_request(request)
     body = await request.json()
     if not is_biometric_login_enabled():
         raise HTTPException(status_code=403, detail="指纹登录已关闭")
@@ -851,14 +833,7 @@ async def biometric_login_submit(request: Request):
     if not next_path.startswith("/") or next_path.startswith("//"):
         next_path = "/"
     response = Response(content=json.dumps({"ok": True, "next": next_path}), media_type="application/json")
-    response.set_cookie(
-        get_session_cookie_name(),
-        create_session_token(get_access_user()),
-        max_age=365 * 24 * 60 * 60,
-        expires=365 * 24 * 60 * 60,
-        httponly=True,
-        samesite="lax",
-    )
+    _set_access_session_cookie(response, get_access_user())
     return response
 
 
@@ -884,14 +859,7 @@ async def update_access_user_password(request: Request):
     _persist_private_environment({"LEGAL_KB_ACCESS_PASSWORD": new_password})
     os.environ["LEGAL_KB_ACCESS_PASSWORD"] = new_password
     response = Response(content=json.dumps({"ok": True, "message": "登录密码已重置"}), media_type="application/json")
-    response.set_cookie(
-        get_session_cookie_name(),
-        create_session_token(get_access_user()),
-        max_age=365 * 24 * 60 * 60,
-        expires=365 * 24 * 60 * 60,
-        httponly=True,
-        samesite="lax",
-    )
+    _set_access_session_cookie(response, get_access_user())
     return response
 
 
@@ -901,8 +869,10 @@ async def update_access_user_biometric(request: Request):
     enabled = bool(body.get("enabled"))
     if not authenticate_access_credentials(get_access_user(), str(body.get("current_password", ""))):
         raise HTTPException(status_code=400, detail="当前密码不正确")
-    if enabled and not consume_biometric_login_ticket(str(body.get("ticket", ""))):
-        raise HTTPException(status_code=401, detail="请先完成本机 Touch ID 验证")
+    if enabled:
+        biometric_bridge.require_direct_local_request(request)
+        if not consume_biometric_login_ticket(str(body.get("ticket", ""))):
+            raise HTTPException(status_code=401, detail="请先完成本机 Touch ID 验证")
     value = "1" if enabled else "0"
     _persist_private_environment({"LEGAL_KB_BIOMETRIC_LOGIN_ENABLED": value})
     os.environ["LEGAL_KB_BIOMETRIC_LOGIN_ENABLED"] = value
@@ -917,34 +887,26 @@ def logout():
 
 
 @app.get("/access-link")
-def access_link(request: Request):
-    host = request.headers.get("host", "100.114.58.43:8000")
-    scheme = "https" if request.url.scheme == "https" else "http"
-    url = f"{scheme}://{host}/?access_token={create_access_token()}"
-    safe_url = html.escape(url)
-    body = f"""<!doctype html>
+def access_link():
+    body = """<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>私人访问入口</title>
   <style>
-    body {{ margin:0; min-height:100vh; display:grid; place-items:center; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:#f6f3ee; color:#221f1f; }}
-    main {{ width:min(92vw,560px); padding:28px; background:#fff; border:1px solid #e7ddd2; border-radius:8px; box-shadow:0 18px 45px rgba(58,43,32,.12); }}
-    h1 {{ margin:0 0 10px; font-size:24px; }}
-    p {{ color:#5f554e; line-height:1.6; }}
-    a, input {{ width:100%; display:block; box-sizing:border-box; }}
-    input {{ margin:14px 0; padding:12px; border:1px solid #d8ccc1; border-radius:6px; font-size:14px; }}
-    a.button {{ text-align:center; text-decoration:none; padding:12px 14px; border-radius:6px; background:#8b1a1a; color:#fff; font-weight:700; }}
+    body { margin:0; min-height:100vh; display:grid; place-items:center; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:#f6f3ee; color:#221f1f; }
+    main { width:min(92vw,560px); padding:28px; background:#fff; border:1px solid #e7ddd2; border-radius:8px; box-shadow:0 18px 45px rgba(58,43,32,.12); }
+    h1 { margin:0 0 10px; font-size:24px; }
+    p { color:#5f554e; line-height:1.6; }
+    a.button { display:block; text-align:center; text-decoration:none; padding:12px 14px; border-radius:6px; background:#8b1a1a; color:#fff; font-weight:700; }
   </style>
 </head>
 <body>
   <main>
     <h1>私人访问入口</h1>
-    <p>在微信里收藏下面这个链接。以后即使微信忘记登录状态，打开它也会自动进入法律操作系统。</p>
-    <input value="{safe_url}" readonly onclick="this.select()">
-    <a class="button" href="{safe_url}">打开知识库</a>
-    <p>请不要把这个链接发给不信任的人；修改知识库访问密码后，旧链接会失效。</p>
+    <p>打开并收藏登录页。登录失效后，请按页面提示重新验证。</p>
+    <a class="button" href="/login">打开登录页</a>
   </main>
 </body>
 </html>"""
@@ -1709,19 +1671,13 @@ async def get_ai_provider_balance(provider_id: str, request: Request):
 # 数据库初始化
 # ─────────────────────────────────────────────
 def get_db():
-    return connect_database(DB_PATH)
+    return connect_database(DB_PATH, close_on_exit=True)
 
 
 app.include_router(user_memory.create_router(lambda: get_db()))
 app.include_router(ai_context.create_router(lambda: get_db()))
 app.include_router(mail_team_labels.create_router(lambda: get_db(), qq_mail_mcp))
 app.include_router(calculator_history.create_router(lambda: get_db()))
-
-
-def escape_like_pattern(pattern: str) -> str:
-    """转义LIKE查询中的特殊字符"""
-    # 转义 SQLite LIKE 中的特殊字符
-    return pattern.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
 
 
 def init_db():
@@ -3946,34 +3902,6 @@ app.include_router(knowledge_center.router)
 
 
 
-_PROVISION_HEADING_RE = re.compile(
-    r'(?m)^[ \t\u3000]*第(?:\d{1,5}|[零〇一二两三四五六七八九十百千万]+)条'
-    r'(?=[ \t\u3000]|$)'
-)
-
-
-def _extract_provision_from_text(content: str, number: int) -> str:
-    """Extract one complete provision, including its list items, from article text."""
-    plain = _plain_article_text(content)
-    if not plain:
-        return ""
-    locators = (f'第{number}条', f'第{_int_to_chinese_number(number)}条')
-    matches = []
-    for locator in locators:
-        pattern = re.compile(
-            rf'(?m)^[ \t\u3000]*{re.escape(locator)}(?=[ \t\u3000]|$)'
-        )
-        match = pattern.search(plain)
-        if match:
-            matches.append(match)
-    if not matches:
-        return ""
-    match = min(matches, key=lambda item: item.start())
-    next_heading = _PROVISION_HEADING_RE.search(plain, match.end())
-    end = next_heading.start() if next_heading else len(plain)
-    return plain[match.start():end].strip()
-
-
 def _provision_law_hint(question: str) -> str:
     """Extract the law/document title immediately before a provision reference."""
     match = re.search(
@@ -4140,450 +4068,6 @@ def _search_ask_articles(question, conn, top_k, article_ids=None, original_quest
                 if len(selected) >= top_k:
                     return selected, counts
     return selected, counts
-
-
-def search_articles_for_qa(question: str, conn, top_k: int = 8, article_ids: list = None):
-    """根据问题检索最相关的文章片段。
-
-    策略：
-    1. jieba 精确分词 + n-gram 滑窗补全（捕获「取回权」「优先权」等被分词切断的法律词汇）
-    2. 精确短语（≥3字）给予更高权重（title×6，summary×4，content×2）
-    3. 普通关键词（title×3，summary×2，content×1）
-    4. top_k 扩大到 8，确保长尾相关文章不被遗漏
-    5. 对每篇文章截取与问题最相关的段落，而不是简单取正文前N字
-    6. article_ids：若提供，则只在这些文章 ID 范围内检索（用于标签模式）
-    """
-    import re
-
-    # 法律常见停用词（只过滤通用虚词，保留法律专业词）
-    STOPWORDS = {
-        '的', '了', '是', '在', '和', '有', '也', '与', '等', '对', '中', '为', '以',
-        '及', '或', '但', '被', '将', '能', '应', '不', '可', '其', '我', '你', '他',
-        '她', '它', '这', '那', '些', '什么', '怎么', '如何', '哪些', '哪个', '为什么',
-        '帮我', '分析', '介绍', '解释', '请问', '之', '于', '并', '且',
-        '而', '则', '若', '当', '因', '由', '自', '向', '从', '至', '到', '后', '前',
-        '请', '告诉', '说明',
-        # 问句常见词（不是法律词汇，不用于搜索）
-        '多少', '几条', '几个', '几种', '哪里', '哪儿', '什么时候', '多久',
-    }
-
-    # ── 1. jieba 分词（精确模式）──────────────────────────────
-    clean_q = re.sub(r'[\s，。？！、；："【】《》\(\)（）\-—…]+', ' ', question).strip()
-
-    try:
-        import jieba
-        seg_list = list(jieba.cut(clean_q, cut_all=False))
-        # jieba 词：长度≥2 且不在停用词中，直接保留
-        jieba_words = [w for w in seg_list if len(w) >= 2 and w not in STOPWORDS]
-    except Exception:
-        jieba_words = [w for w in clean_q.split() if len(w) >= 2]
-
-    # ── 2. 相邻词拼接，补全 jieba 切断的法律合成词 ──────────────
-    # 策略：把相邻的 jieba 词（包括单字）两两或三个拼接，生成可能的法律合成词
-    # 例："取回" + "权" → "取回权"；"行政" + "诉讼" + "法" → "行政诉讼法"
-    # 注意：只拼接相邻的、且拼接结果有意义（至少一端不是纯停用词）的词
-    ALL_STOPWORDS_CHARS = {'的', '了', '是', '在', '和', '有', '也', '与', '等', '对',
-                           '中', '为', '以', '及', '或', '但', '被', '将', '能', '应',
-                           '不', '可', '其', '之', '于', '并', '且', '而', '则', '若',
-                           '当', '因', '由', '自', '向', '从', '至', '到', '后', '前',
-                           '人', '者', '又', '此', '该', '该', '各', '其'}
-    combo_ngrams = set()
-    for i in range(len(seg_list) - 1):
-        a = seg_list[i]
-        b = seg_list[i + 1]
-        # 两词都不是停用词字符时才拼接
-        if a not in ALL_STOPWORDS_CHARS and b not in ALL_STOPWORDS_CHARS:
-            combo = a + b
-            if len(combo) >= 3:
-                combo_ngrams.add(combo)
-        # 三词拼接（捕获"行政诉讼法"等）
-        if i + 2 < len(seg_list):
-            c = seg_list[i + 2]
-            if a not in ALL_STOPWORDS_CHARS and c not in ALL_STOPWORDS_CHARS:
-                combo3 = a + b + c
-                if len(combo3) >= 4:
-                    combo_ngrams.add(combo3)
-
-    # ── 3. 合并关键词 ──────────────────────────────────────────
-    # jieba_words 直接全部保留（它们是 jieba 识别的完整词，优先级最高）
-    # combo_ngrams 中去掉被 jieba_words 中某词完全包含的词（减少噪音）
-    jieba_set_long = {w for w in jieba_words if len(w) >= 2}
-    extra_combos = []
-    for gram in sorted(combo_ngrams, key=len, reverse=True):
-        if any(gram in jw for jw in jieba_set_long):
-            continue  # 已被 jieba 词覆盖，跳过
-        extra_combos.append(gram)
-
-    # 条号必须放在普通分词前。正文通常写作“第一百条”，而用户更常输入“第100条”；
-    # 若不归一化，长法规只会因标题命中而返回文首或随机段落。
-    provision_locators = _legal_provision_locators(question)
-    final_keywords = list(provision_locators) + list(jieba_words)  # jieba 词全部保留
-    seen = set(final_keywords)
-    for gram in extra_combos:
-        if gram not in seen:
-            final_keywords.append(gram)
-            seen.add(gram)
-
-    # 限制总数，防止 SQL 过长
-    final_keywords = final_keywords[:20]
-
-    if not final_keywords:
-        final_keywords = [clean_q[:10]]
-
-    # ── 4. 构建 WHERE 条件（OR 关系，任意命中即入选）──────────
-    def _esc(s):
-        return s.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
-
-    conditions, where_params = [], []
-    for kw in final_keywords:
-        like = f"%{_esc(kw)}%"
-        conditions.append(
-            "(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\')"
-        )
-        where_params.extend([like, like, like])
-
-    if not conditions:
-        return []
-
-    # ── 5. 构建评分表达式 ────────────────────────────────────
-    # 精确短语（≥3字）权重是普通关键词的2倍
-    score_cases, score_params = [], []
-    for kw in final_keywords:
-        like = f"%{_esc(kw)}%"
-        w_title   = 6 if len(kw) >= 3 else 3
-        w_summary = 4 if len(kw) >= 3 else 2
-        w_content = 2 if len(kw) >= 3 else 1
-        score_cases.append(
-            f"(CASE WHEN title   LIKE ? ESCAPE '\\' THEN {w_title}   ELSE 0 END + "
-            f" CASE WHEN summary LIKE ? ESCAPE '\\' THEN {w_summary} ELSE 0 END + "
-            f" CASE WHEN content LIKE ? ESCAPE '\\' THEN {w_content} ELSE 0 END)"
-        )
-        score_params.extend([like, like, like])
-
-    score_expr = " + ".join(score_cases)
-    where_clause = " OR ".join(conditions)
-
-    # 若指定了 article_ids，在 WHERE 中增加 id IN (...) 限制
-    id_filter = ""
-    id_params = []
-    if article_ids:
-        placeholders = ",".join("?" * len(article_ids))
-        id_filter = f" AND id IN ({placeholders})"
-        id_params = list(article_ids)
-
-    sql = f"""
-        SELECT id, title, summary, content, source_url, source_filename, created_at,
-               ({score_expr}) AS relevance_score
-        FROM articles
-        WHERE ({where_clause}){id_filter}
-        ORDER BY relevance_score DESC, created_at DESC
-        LIMIT {top_k}
-    """
-    try:
-        all_params = score_params + where_params + id_params
-        cursor = conn.execute(sql, all_params)
-        rows = cursor.fetchall()
-    except Exception as e:
-        print(f"[search_articles_for_qa] SQL 执行出错: {e}")
-        return []
-
-    # ── 6. 截取正文中与问题最相关的段落 ────────────────────────
-    # 对短文：直接返回全文
-    # 对长文：找命中最密集的最多两段（每段1500字），拼接返回（总共≤3500字）
-    def _extract_relevant_snippet(content: str, keywords: list, max_len: int = 6000) -> str:
-        if not content:
-            return ""
-
-        # 精确条号问题优先返回目标条文，而不是让通用滑窗被法规名称、年份等高频词带偏。
-        exact_parts = []
-        for number in _legal_provision_numbers(question):
-            part = _extract_provision_from_text(content, number)
-            if part and part not in exact_parts:
-                exact_parts.append(part)
-        if exact_parts:
-            exact_text = "\n\n".join(exact_parts)
-            return exact_text[:max_len]
-        if len(content) <= max_len:
-            return content
-
-        SEGMENT = max_len // 3  # 每段最多2000字
-
-        # 收集所有关键词的所有命中位置，按长度加权
-        hit_positions = []
-        for kw in keywords:
-            weight = len(kw)  # 长词权重更高
-            start_idx = 0
-            while True:
-                pos = content.find(kw, start_idx)
-                if pos < 0:
-                    break
-                hit_positions.append((pos, weight))
-                start_idx = pos + 1
-
-        if not hit_positions:
-            return content[:max_len]
-
-        window = SEGMENT // 2  # 以候选中心为基准，前后各看 window 距离内的命中数
-
-        # ── 找第一段：命中最密集的中心 ──────────────────────────
-        best_center1 = hit_positions[0][0]
-        best_score1 = 0
-        for center_pos, _ in hit_positions:
-            score = sum(w for p, w in hit_positions if abs(p - center_pos) <= window)
-            if score > best_score1:
-                best_score1 = score
-                best_center1 = center_pos
-
-        start1 = max(0, best_center1 - SEGMENT // 3)
-        end1 = min(len(content), start1 + SEGMENT)
-        seg1 = content[start1:end1]
-
-        # ── 找第二段：排除第一段覆盖范围，再找次密集的中心 ────────
-        # 只考虑不与第一段重叠的命中点
-        remaining_hits = [(p, w) for p, w in hit_positions if p < start1 - 200 or p > end1 + 200]
-
-        seg2 = ""
-        if remaining_hits:
-            best_center2 = remaining_hits[0][0]
-            best_score2 = 0
-            for center_pos, _ in remaining_hits:
-                score = sum(w for p, w in remaining_hits if abs(p - center_pos) <= window)
-                if score > best_score2:
-                    best_score2 = score
-                    best_center2 = center_pos
-
-            # 只有次段得分达到第一段的15%才有价值
-            if best_score2 >= best_score1 * 0.15:
-                start2 = max(0, best_center2 - SEGMENT // 3)
-                end2 = min(len(content), start2 + SEGMENT)
-                seg2 = content[start2:end2]
-
-        if seg2:
-            # 按照在文章中的先后顺序拼接
-            if start1 <= (max(0, best_center2 - SEGMENT // 3) if seg2 else start1):
-                parts = [seg1, seg2]
-            else:
-                parts = [seg2, seg1]
-
-            # ── 找第三段：排除前两段覆盖范围，再找次密集的中心 ────────
-            remaining_hits2 = [(p, w) for p, w in hit_positions
-                               if p < min(start1, best_center2 - SEGMENT // 3) - 200
-                               or p > max(end1, end2 if seg2 else end1) + 200]
-            seg3 = ""
-            if remaining_hits2:
-                best_center3 = remaining_hits2[0][0]
-                best_score3 = 0
-                for center_pos, _ in remaining_hits2:
-                    score = sum(w for p, w in remaining_hits2 if abs(p - center_pos) <= window)
-                    if score > best_score3:
-                        best_score3 = score
-                        best_center3 = center_pos
-                if best_score3 >= best_score1 * 0.10:
-                    start3 = max(0, best_center3 - SEGMENT // 3)
-                    end3 = min(len(content), start3 + SEGMENT)
-                    seg3 = content[start3:end3]
-                    if seg3:
-                        # 按位置排序插入
-                        parts.append(seg3)
-                        parts.sort(key=lambda p: content.find(p[:20]) if p[:20] in content else 0)
-
-            return "\n\n…（相关段落分隔）…\n\n".join(parts)
-        return seg1
-
-    results = []
-    for row in rows:
-        raw_content = row["content"] or ""
-        plain_content = _plain_article_text(raw_content)
-        content_snippet = _extract_relevant_snippet(plain_content, final_keywords, max_len=6000)
-        # 对于超长文章（>10000字），额外附加尾部800字，避免条文总数等关键信息被截断
-        tail_snippet = ""
-        if len(plain_content) > 10000 and not provision_locators:
-            tail_raw = plain_content[-800:].strip()
-            # 只有尾部内容与关键片段不重叠时才附加
-            if tail_raw and tail_raw[-150:] not in content_snippet:
-                tail_snippet = tail_raw
-        results.append({
-            "id": row["id"],
-            "title": row["title"] or "（无标题）",
-            "summary": row["summary"] or "",
-            "content": content_snippet,
-            "tail": tail_snippet,   # 超长文章的尾部片段
-            "content_len": len(plain_content),  # 纯文本全文字数
-            "source": row["source_url"] or row["source_filename"] or "",
-        })
-    return results
-
-
-def _question_keywords(question: str) -> list:
-    clean_q = re.sub(r'[\s，。？！、；："【】《》\(\)（）\-—…]+', ' ', question or '').strip()
-    stop = {'的', '了', '是', '在', '和', '有', '与', '对', '中', '为', '以', '及', '或', '但', '请', '如何', '哪些', '什么'}
-    try:
-        words = [w for w in jieba.cut(clean_q, cut_all=False) if len(w) >= 2 and w not in stop]
-    except Exception:
-        words = [w for w in clean_q.split() if len(w) >= 2]
-    if clean_q and len(clean_q) >= 3:
-        words.insert(0, clean_q[:24])
-    aliases = {
-        '一审': '第一审', '二审': '第二审', '再审': '审判监督程序',
-        '终审': '第二审', '诉前保全': '申请保全',
-    }
-    for short, formal in aliases.items():
-        if short in clean_q:
-            words.append(formal)
-    if '上诉' in clean_q and ('期限' in clean_q or '多久' in clean_q or '多少天' in clean_q):
-        words.extend(['不服', '提起上诉', '判决书送达', '裁定书送达'])
-    deduped = []
-    # 精确条号的中、阿拉伯数字形式拥有最高检索优先级。
-    for w in _legal_provision_locators(question) + words:
-        if w not in deduped:
-            deduped.append(w)
-    return deduped[:16]
-
-
-def search_paragraphs_for_qa(question: str, conn, top_k: int = 10, article_ids: list = None) -> list:
-    """Return paragraph-level snippets with stable REF ids for verifiable answers."""
-    keywords = _question_keywords(question)
-    if not keywords:
-        return []
-
-    if article_ids:
-        missing = conn.execute(
-            f"""
-            SELECT a.id, a.content
-            FROM articles a
-            WHERE a.id IN ({','.join('?' * len(article_ids))})
-              AND NOT EXISTS (SELECT 1 FROM article_paragraphs p WHERE p.article_id = a.id)
-            """,
-            list(article_ids),
-        ).fetchall()
-    else:
-        missing = conn.execute(
-            """
-            SELECT a.id, a.content
-            FROM articles a
-            WHERE NOT EXISTS (SELECT 1 FROM article_paragraphs p WHERE p.article_id = a.id)
-            ORDER BY a.id DESC LIMIT 25
-            """
-        ).fetchall()
-    for row in missing:
-        rebuild_article_paragraphs(conn, row["id"], row["content"] or "")
-
-    conditions, params = [], []
-    for kw in keywords:
-        like = f"%{escape_like_pattern(kw)}%"
-        conditions.append("(a.title LIKE ? ESCAPE '\\' OR a.summary LIKE ? ESCAPE '\\' OR p.heading LIKE ? ESCAPE '\\' OR p.text LIKE ? ESCAPE '\\')")
-        params.extend([like, like, like, like])
-    id_filter = ""
-    if article_ids:
-        id_filter = f" AND a.id IN ({','.join('?' * len(article_ids))})"
-        params.extend([int(i) for i in article_ids])
-    score_parts, score_params = [], []
-    provision_locators = set(_legal_provision_locators(question))
-    for kw in keywords:
-        like = f"%{escape_like_pattern(kw)}%"
-        # A direct provision locator is far more selective than a title word such as
-        # “公司法”; otherwise every paragraph in a matching statute receives the same
-        # title score and can outrank the requested article.
-        if kw in provision_locators:
-            prefix_like = f"{escape_like_pattern(kw)}%"
-            score_parts.append(
-                "(CASE WHEN a.title LIKE ? ESCAPE '\\' THEN 150 ELSE 0 END + "
-                "CASE WHEN a.summary LIKE ? ESCAPE '\\' THEN 30 ELSE 0 END + "
-                "CASE WHEN p.heading LIKE ? ESCAPE '\\' THEN 10 ELSE 0 END + "
-                "CASE WHEN p.text LIKE ? ESCAPE '\\' THEN 60 ELSE 0 END + "
-                "CASE WHEN p.text LIKE ? ESCAPE '\\' THEN 240 ELSE 0 END)"
-            )
-            score_params.extend([like, like, like, like, prefix_like])
-        else:
-            weight = 3 if len(kw) >= 3 else 1
-            score_parts.append(
-                f"(CASE WHEN a.title LIKE ? ESCAPE '\\' THEN {weight * 5} ELSE 0 END + "
-                f"CASE WHEN a.summary LIKE ? ESCAPE '\\' THEN {weight * 3} ELSE 0 END + "
-                f"CASE WHEN p.heading LIKE ? ESCAPE '\\' THEN {weight} ELSE 0 END + "
-                f"CASE WHEN p.text LIKE ? ESCAPE '\\' THEN {weight * 2} ELSE 0 END)"
-            )
-            score_params.extend([like, like, like, like])
-    sql = f"""
-        SELECT p.article_id, p.paragraph_index, p.text, p.char_start, p.char_end, p.heading,
-               a.title, a.source_url, a.source_filename, ({' + '.join(score_parts)}) AS score
-        FROM article_paragraphs p
-        JOIN articles a ON a.id = p.article_id
-        WHERE ({' OR '.join(conditions)}){id_filter}
-        ORDER BY score DESC, a.created_at DESC
-        LIMIT ?
-    """
-    rows = conn.execute(sql, score_params + params + [top_k]).fetchall()
-    result = []
-    for r in rows:
-        result.append({
-            "article_id": r["article_id"],
-            "id": r["article_id"],
-            "paragraph_index": r["paragraph_index"],
-            "title": r["title"],
-            "text": r["text"],
-            "quote": r["text"],
-            "char_start": r["char_start"],
-            "char_end": r["char_end"],
-            "heading": r["heading"] or "",
-            "source": r["source_url"] or r["source_filename"] or "",
-        })
-    return result
-
-
-def build_paragraph_context(paragraphs: list, max_chars: int = 24000) -> tuple:
-    parts, sources, paragraph_map = [], [], {}
-    used_articles = set()
-    total = 0
-    for p in paragraphs:
-        text = p.get("text") or ""
-        if not text:
-            continue
-        line = f"[REF:{p['article_id']}:{p['paragraph_index']}]《{p['title']}》"
-        if p.get("heading"):
-            line += f"（{p['heading']}）"
-        line += f"\n{text}\n"
-        if total + len(line) > max_chars:
-            break
-        total += len(line)
-        parts.append(line)
-        paragraph_map[(p["article_id"], p["paragraph_index"])] = p
-        if p["article_id"] not in used_articles:
-            used_articles.add(p["article_id"])
-            sources.append({"id": p["article_id"], "title": p["title"], "source": p.get("source", "")})
-    return "\n".join(parts), sources, paragraph_map
-
-
-def load_all_article_paragraphs_for_qa(conn, article_id: int, title: str = "") -> list:
-    """Return every indexed paragraph of one article in its source order.
-
-    This is deliberately separate from semantic retrieval: requests such as
-    “逐一提炼 31 个小点” require an exhaustive reading of the selected article,
-    not the most similar handful of paragraphs.
-    """
-    rows = conn.execute(
-        """SELECT article_id, paragraph_index, text, char_start, char_end, heading
-           FROM article_paragraphs WHERE article_id=? ORDER BY paragraph_index""",
-        (article_id,),
-    ).fetchall()
-    if not rows:
-        rebuild_article_paragraphs(conn, article_id)
-        rows = conn.execute(
-            """SELECT article_id, paragraph_index, text, char_start, char_end, heading
-               FROM article_paragraphs WHERE article_id=? ORDER BY paragraph_index""",
-            (article_id,),
-        ).fetchall()
-    return [{
-        "article_id": row["article_id"],
-        "id": row["article_id"],
-        "paragraph_index": row["paragraph_index"],
-        "title": title,
-        "text": row["text"],
-        "quote": row["text"],
-        "char_start": row["char_start"],
-        "char_end": row["char_end"],
-        "heading": row["heading"] or "",
-        "source": "",
-    } for row in rows]
 
 
 def _get_kb_meta(conn) -> dict:
@@ -5487,6 +4971,15 @@ def _fetch_watch_candidates(source_names: list, keywords: list, domains: list) -
     return unique[:50]
 
 
+_national_law_workflow = NationalLawWorkflow(
+    get_db=get_db,
+    save_article=save_article,
+    compute_hash=compute_hash,
+    enqueue_knowledge_job=_enqueue_knowledge_job,
+    generate_and_store_ai_summary=_generate_and_store_ai_summary,
+)
+
+
 class NationalLawSearchPayload(BaseModel):
     query: str
     search_scope: str = "title"
@@ -5516,226 +5009,6 @@ class NationalLawCandidateSearchPayload(BaseModel):
 
 class NationalLawApplyPayload(BaseModel):
     items: List[Dict[str, Any]]
-
-
-_NATIONAL_LAW_SYSTEM_TAGS = {
-    "国家法律法规数据库", "有效", "尚未生效", "已修改", "已废止", "效力未知",
-    "宪法", "法律", "行政法规", "监察法规", "司法解释", "地方性法规",
-}
-
-
-def _national_law_tags(existing: Any, detail: dict) -> list:
-    try:
-        tags = json.loads(existing or "[]") if isinstance(existing, str) else list(existing or [])
-    except Exception:
-        tags = []
-    tags = [str(tag) for tag in tags if str(tag) not in _NATIONAL_LAW_SYSTEM_TAGS]
-    for tag in ("国家法律法规数据库", detail.get("category"), detail.get("status_label")):
-        if tag and tag not in tags:
-            tags.append(tag)
-    if not any(tag.startswith("作者:") for tag in tags):
-        tags.append("作者:国家法律法规数据库")
-    return tags
-
-
-def _national_law_metadata_dict(row: Optional[sqlite3.Row]) -> dict:
-    return dict(row) if row else {}
-
-
-def _upsert_national_law_metadata(conn, article_id: int, detail: dict, content_hash: str = ""):
-    now = datetime.datetime.now().isoformat()
-    conn.execute(
-        """INSERT INTO national_law_articles
-           (article_id,bbbs,official_title,normalized_title,status_code,status_label,category,issuer,
-            published_at,effective_at,official_content_hash,last_checked_at,created_at,updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-           ON CONFLICT(article_id) DO UPDATE SET
-             bbbs=excluded.bbbs, official_title=excluded.official_title,
-             normalized_title=excluded.normalized_title, status_code=excluded.status_code,
-             status_label=excluded.status_label, category=excluded.category, issuer=excluded.issuer,
-             published_at=excluded.published_at, effective_at=excluded.effective_at,
-             official_content_hash=CASE WHEN excluded.official_content_hash<>'' THEN excluded.official_content_hash ELSE national_law_articles.official_content_hash END,
-             last_checked_at=excluded.last_checked_at, updated_at=excluded.updated_at""",
-        (
-            article_id, detail.get("bbbs"), detail.get("title") or detail.get("official_title") or "",
-            detail.get("normalized_title") or normalize_national_law_title(detail.get("title")),
-            detail.get("status_code"), detail.get("status_label") or "", detail.get("category") or "",
-            detail.get("issuer") or "", detail.get("published_at") or "", detail.get("effective_at") or "",
-            content_hash or "", now, now, now,
-        ),
-    )
-
-
-def _snapshot_national_law_article(conn, article_id: int, update_item_id: Optional[int] = None) -> int:
-    article = conn.execute("SELECT * FROM articles WHERE id=?", (article_id,)).fetchone()
-    if not article:
-        raise HTTPException(status_code=404, detail="待更新文章不存在")
-    metadata = conn.execute("SELECT * FROM national_law_articles WHERE article_id=?", (article_id,)).fetchone()
-    now = datetime.datetime.now().isoformat()
-    cur = conn.execute(
-        """INSERT INTO national_law_update_snapshots
-           (update_item_id,article_id,title,content,summary,domains,tags,source_type,source_url,
-            source_filename,source_localpath,source_hash,metadata_json,created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (
-            update_item_id, article_id, article["title"], article["content"], article["summary"],
-            article["domains"], article["tags"], article["source_type"], article["source_url"],
-            article["source_filename"], article["source_localpath"], article["source_hash"],
-            json.dumps(_national_law_metadata_dict(metadata), ensure_ascii=False), now,
-        ),
-    )
-    return cur.lastrowid
-
-
-async def _load_official_law_document(
-    bbbs: str, official_detail: Optional[dict] = None,
-) -> tuple[dict, str, str]:
-    if official_detail is None:
-        detail, raw = await asyncio.gather(
-            get_national_law_detail(bbbs),
-            download_national_law_docx(bbbs),
-        )
-    else:
-        detail = official_detail
-        raw = await download_national_law_docx(bbbs)
-    is_legacy_doc = raw.startswith(bytes.fromhex("d0cf11e0a1b11ae1"))
-    with tempfile.TemporaryDirectory(prefix="national-law-word-") as temp_dir:
-        temp_root = Path(temp_dir)
-        source_path = temp_root / ("official.doc" if is_legacy_doc else "official.docx")
-        source_path.write_bytes(raw)
-        parse_path = source_path
-
-        if is_legacy_doc:
-            # 部分较早法规的官方文件仍是 Word 97-2003 .doc。python-docx 只能
-            # 读取 .docx，因此先用系统自带转换器转为 OOXML；macOS 优先使用
-            # textutil，其他环境可使用已安装的 LibreOffice/soffice。
-            converted_path = temp_root / "official.docx"
-            commands = (
-                ["textutil", "-convert", "docx", "-output", str(converted_path), str(source_path)],
-                ["soffice", "--headless", "--convert-to", "docx", "--outdir", str(temp_root), str(source_path)],
-            )
-            if sys.platform == 'win32':
-                # The bootstrap supplies an isolated converter; do not require a
-                # second global Office installation or use its shared profile.
-                converter = os.environ.get('LEGAL_KB_SOFFICE') or 'soffice'
-                commands = ([converter,
-                    f"-env:UserInstallation={(temp_root / 'office-profile').resolve().as_uri()}",
-                    "--headless", "--convert-to", "docx", "--outdir", str(temp_root), str(source_path)],)
-            conversion_errors = []
-            for command in commands:
-                try:
-                    if converted_path.exists():
-                        converted_path.unlink()
-                    completed = await asyncio.get_running_loop().run_in_executor(
-                        None, lambda: subprocess.run(command, capture_output=True, text=True, timeout=45, check=False)
-                    )
-                    if completed.returncode == 0 and converted_path.exists() and converted_path.stat().st_size > 100:
-                        parse_path = converted_path
-                        break
-                    conversion_errors.append((completed.stderr or completed.stdout or command[0]).strip())
-                except (FileNotFoundError, subprocess.SubprocessError, OSError) as exc:
-                    conversion_errors.append(str(exc))
-            else:
-                detail_text = next((item for item in conversion_errors if item), "没有可用的 Word 转换器")
-                raise NationalLawError(f"国家库旧版 Word 文件转换失败：{detail_text[:160]}")
-
-        # 国家法律法规库提供的官方 Word 已有可用段落与排版：
-        # 保留源格式为安全 HTML，不再复用通用文章的自动排版规则。
-        parsed = await asyncio.get_running_loop().run_in_executor(
-            None, lambda: parse_docx(str(parse_path), preserve_source_format=True)
-        )
-    content = str(parsed.get("content") or "").strip()
-    if len(content) < 20:
-        raise NationalLawError("官方 Word 文件未解析出有效正文")
-    return detail, content, compute_hash(content)
-
-
-async def _write_national_law_article(
-    bbbs: str,
-    *,
-    existing_article_id: Optional[int] = None,
-    action: str = "new_version",
-    update_item_id: Optional[int] = None,
-    official_detail: Optional[dict] = None,
-    expected_local_hash: Optional[str] = None,
-    expected_official_hash: Optional[str] = None,
-) -> dict:
-    detail, content, content_hash = await _load_official_law_document(bbbs, official_detail)
-    if expected_official_hash and content_hash != expected_official_hash:
-        raise ValueError('官方正文已变化，请重新检测后再更新')
-    article_source_hash = compute_hash(content[:2000])
-    title = detail.get("title") or "未命名法规"
-    processing_text = html_to_processing_text(content)
-    summary = extract_summary(processing_text)
-    domains = classify_domains(processing_text + " " + title)
-    source_url = detail.get("source_url") or national_law_detail_url(bbbs)
-    filename = f"{title}_{detail.get('published_at') or '官方文本'}.docx"
-    conn = get_db()
-    try:
-        already = conn.execute("SELECT article_id FROM national_law_articles WHERE bbbs=?", (bbbs,)).fetchone()
-        if already and (not existing_article_id or already["article_id"] != existing_article_id):
-            if existing_article_id and action == 'replace':
-                raise ValueError('该官方法规已关联其他文章，请先核对后再更新')
-            return {"success": True, "duplicate": True, "article_id": already["article_id"], "title": title}
-        same_hash = conn.execute("SELECT id,title FROM articles WHERE source_hash=?", (article_source_hash,)).fetchone()
-        if same_hash and (not existing_article_id or same_hash["id"] != existing_article_id):
-            if existing_article_id and action == 'replace':
-                raise ValueError('知识库中已有相同正文的其他文章，请先核对后再更新')
-            _upsert_national_law_metadata(conn, same_hash["id"], detail, content_hash)
-            conn.commit()
-            return {"success": True, "duplicate": True, "article_id": same_hash["id"], "title": same_hash["title"]}
-
-        if existing_article_id and action == "replace":
-            article = conn.execute("SELECT * FROM articles WHERE id=?", (existing_article_id,)).fetchone()
-            if not article:
-                raise HTTPException(status_code=404, detail="待更新文章不存在")
-            if expected_local_hash and compute_hash(article['content'] or '') != expected_local_hash:
-                raise ValueError('知识库正文已变化，请重新检测后再更新')
-            snapshot_id = _snapshot_national_law_article(conn, existing_article_id, update_item_id)
-            invalidated_claims = mark_article_claims_needs_review(
-                conn, existing_article_id, "国家法律法规数据库版本已更新，需重新核验"
-            )
-            tags = _national_law_tags(article["tags"], detail)
-            conn.execute(
-                """UPDATE articles SET title=?,content=?,summary=?,domains=?,source_type='national_law',
-                   source_url=?,source_filename=?,source_hash=?,tags=? WHERE id=?""",
-                (
-                    title, content, summary, json.dumps(domains, ensure_ascii=False), source_url, filename,
-                    article_source_hash, json.dumps(tags, ensure_ascii=False), existing_article_id,
-                ),
-            )
-            conn.execute("DELETE FROM national_law_articles WHERE bbbs=? AND article_id<>?", (bbbs, existing_article_id))
-            _upsert_national_law_metadata(conn, existing_article_id, detail, content_hash)
-            rebuild_article_paragraphs(conn, existing_article_id, content)
-            conn.commit()
-            knowledge_search.after_article_commit(conn, [existing_article_id])
-            knowledge_job_id = None
-            if invalidated_claims or is_knowledge_article(
-                {"title": title, "summary": summary, "domains": domains, "content": content}
-            ):
-                knowledge_job_id, _ = _enqueue_knowledge_job(existing_article_id, "national_law_update", force=True)
-            return {
-                "success": True, "article_id": existing_article_id, "title": title,
-                "snapshot_id": snapshot_id, "knowledge_job_id": knowledge_job_id,
-                "knowledge_claims_invalidated": invalidated_claims,
-            }
-
-        tags = _national_law_tags([], detail)
-        article_id = save_article(
-            title, content, summary, domains, "national_law", source_url=source_url,
-            source_filename=filename, tags=tags, check_duplicate=True,
-        )
-        conn.close()
-        conn = get_db()
-        _upsert_national_law_metadata(conn, article_id, detail, content_hash)
-        conn.commit()
-        if is_meaningful_article_text(processing_text, min_len=80):
-            asyncio.create_task(
-                _generate_and_store_ai_summary(article_id, title, processing_text, summary)
-            )
-        return {"success": True, "article_id": article_id, "title": title}
-    finally:
-        conn.close()
 
 
 @app.get("/api/national-laws/status")
@@ -5769,586 +5042,58 @@ async def authoritative_legal_search(payload: AuthoritativeLegalSearchPayload):
 
 @app.post("/api/national-laws/import")
 async def import_national_law(payload: NationalLawImportPayload):
-    action = payload.conflict_action if payload.conflict_action in {"replace", "new_version"} else "confirm"
-    try:
-        detail = await get_national_law_detail(payload.bbbs)
-    except NationalLawError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    conn = get_db()
-    try:
-        bound = conn.execute("SELECT article_id FROM national_law_articles WHERE bbbs=?", (payload.bbbs,)).fetchone()
-        if bound:
-            return {"success": True, "duplicate": True, "article_id": bound["article_id"], "title": detail["title"]}
-        normalized = detail.get("normalized_title") or normalize_national_law_title(detail.get("title"))
-        rows = conn.execute("SELECT id,title FROM articles ORDER BY created_at DESC").fetchall()
-        conflicts = [dict(row) for row in rows if normalize_national_law_title(row["title"]) == normalized]
-    finally:
-        conn.close()
-    if action == "confirm" and conflicts:
-        return {"success": False, "requires_confirmation": True, "law": detail, "conflicts": conflicts}
-    existing_id = payload.article_id if action == "replace" else None
-    if action == "replace" and not existing_id:
-        raise HTTPException(status_code=400, detail="覆盖更新时必须指定文章")
-    try:
-        return await _write_national_law_article(
-            payload.bbbs, existing_article_id=existing_id, action=action,
-            official_detail=detail,
-        )
-    except NationalLawError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-_national_law_scan_tasks: Dict[int, asyncio.Task] = {}
-
-
-def _finish_national_law_scan_task(scan_id: int, task: asyncio.Task):
-    """Persist unexpected task failures so a refresh never leaves a scan stuck forever."""
-    _national_law_scan_tasks.pop(scan_id, None)
-    if task.cancelled():
-        error = "检测任务已中断"
-    else:
-        try:
-            error = str(task.exception() or "")
-        except asyncio.CancelledError:
-            error = "检测任务已中断"
-    if not error:
-        return
-    try:
-        with get_db() as conn:
-            conn.execute(
-                """UPDATE national_law_update_scans
-                   SET status='failed',error=?,completed_at=?
-                   WHERE id=? AND status IN ('queued','running')""",
-                (error[:1000], datetime.datetime.now().isoformat(), scan_id),
-            )
-            conn.commit()
-    except Exception:
-        pass
-
-
-def _scan_item_to_dict(row: sqlite3.Row) -> dict:
-    item = dict(row)
-    for key, default in (("candidates_json", []), ("detail_json", {})):
-        public_key = key[:-5] if key.endswith("_json") else key
-        try:
-            item[public_key] = json.loads(item.pop(key) or json.dumps(default))
-        except Exception:
-            item[public_key] = default
-    item["confirmed"] = bool(item.get("confirmed"))
-    if re.sub(r'[《》\s]', '', item.get('local_title') or '') == '广州市中级人民法院民事诉讼审判程序中财产保全反担保工作指引':
-        item['reference'] = {'title': '最高人民法院网站：广州中院印发财产保全反担保工作指引',
-                             'url': 'https://www.court.gov.cn/zixun/xiangqing/510381.html', 'kind': '报道，非文件全文'}
-    return item
-
-
-def _refresh_scan_counts(conn, scan_id: int):
-    counts = {row["status"]: row["n"] for row in conn.execute(
-        "SELECT status,COUNT(*) n FROM national_law_update_items WHERE scan_id=? GROUP BY status", (scan_id,)
-    ).fetchall()}
-    conn.execute(
-        """UPDATE national_law_update_scans SET
-           pending_matches=?,updates_found=?,current_count=?,failed_count=? WHERE id=?""",
-        (
-            counts.get("pending_match", 0), counts.get("update_available", 0),
-            counts.get("current", 0), counts.get("failed", 0) + counts.get("unmatched", 0), scan_id,
-        ),
-    )
-
-
-async def _load_court_minutes_document(source: dict) -> tuple[str, str]:
-    """Fetch only the fixed court pages and reject incomplete or changed layouts."""
-    known = meeting_minutes_source(source.get('title', ''))
-    if not known or known != source:
-        raise ValueError('法院来源不匹配，请重新检测')
-    async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
-        response = await client.get(known['url'])
-        response.raise_for_status()
-    if len(response.content) > 3_000_000:
-        raise ValueError('法院原文过大，无法安全对照')
-    soup = BeautifulSoup(response.content, 'html.parser')
-    body = soup.select_one('#zoom' if known['key'] == 'nine' else '#zjnr1')
-    if not body:
-        raise ValueError('法院页面结构已变化，无法提取正文')
-    text = body.get_text('\n', strip=True)
-    if known['key'] == 'nine':
-        valid = '法〔2019〕254号' in text and '全国法院民商事审判工作会议纪要' in text and len(text) > 15000
-    else:
-        start = text.find('2015年12月23日至24日')
-        text = text[start:] if start >= 0 else ''
-        valid = '民事审判工作总体要求' in text and '关于民事审判程序' in text and len(text) > 5000
-    if not valid:
-        raise ValueError('法院原文不完整或身份不符，请打开来源人工核对')
-    content = ''.join('<p>' + html.escape(line.strip()) + '</p>' for line in text.splitlines() if line.strip())
-    return content, compute_hash(content)
-
-
-async def _court_minutes_status(source: dict) -> dict:
-    """Report a named provider's status, never infer validity from a web page."""
-    status = {'label': '未查到可核验的效力状态', 'checked_at': datetime.datetime.now().isoformat()}
-    if source.get('key') != 'nine':
-        return status
-    url = 'https://fg.amac.org.cn/governmentrules_3854/flfg/sfjs/202402/t20240222_25178.html'
-    try:
-        async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
-            response = await client.get(url)
-            response.raise_for_status()
-        if len(response.content) > 3_000_000:
-            return status
-        text = BeautifulSoup(response.content, 'html.parser').get_text(' ', strip=True)
-        match = re.search(r'效力状态\s*(现行有效|已废止|失效|尚未生效)', text)
-        if '法〔2019〕254号' in re.sub(r'\s+', '', text) and match:
-            status.update(label=match.group(1), source='中国证券投资基金业协会法规库', url=url)
-    except (httpx.HTTPError, ValueError):
-        pass
-    return status
-
-
-async def _evaluate_court_minutes(article: dict, source: dict) -> tuple[str, dict]:
-    (content, official_hash), status = await asyncio.gather(
-        _load_court_minutes_document(source), _court_minutes_status(source)
-    )
-    local_text = html_to_processing_text(article.get('content') or '')
-    official_text = html_to_processing_text(content)
-    if not local_text or not official_text:
-        raise ValueError('正文为空，无法自动对照')
-    excerpts = await asyncio.get_running_loop().run_in_executor(None, meeting_minutes_evidence, local_text, official_text)
-    return ('review' if excerpts else 'current'), {
-        'court_source': source, 'court_status': status, 'comparison_version': 2,
-        'content_changed': bool(excerpts), 'excerpts': excerpts,
-        'local_content_hash': compute_hash(article.get('content') or ''),
-        'official_content_hash': official_hash,
-    }
-
-
-async def _evaluate_bound_national_law(article: dict, metadata: dict) -> tuple[str, dict]:
-    check = await check_national_law_update(
-        metadata["bbbs"], metadata.get("official_title") or article["title"],
-        known_status=metadata.get("status_code"),
-    )
-    target = check.get("preferred") if check.get("new_version_available") else check.get("current")
-    target_bbbs = (target or {}).get("bbbs") or metadata["bbbs"]
-    detail, official_content, official_hash = await _load_official_law_document(target_bbbs)
-    # HTML serialization and editor formatting can change without changing the
-    # law. Compare the visible text while retaining every non-space character.
-    local_text = html_to_processing_text(article.get("content") or "")
-    official_text = html_to_processing_text(official_content)
-    if not local_text or not official_text:
-        raise NationalLawError("无法提取完整正文进行比较，请人工核对")
-    excerpts = await asyncio.get_running_loop().run_in_executor(
-        None, law_text_evidence, local_text, official_text
-    )
-    content_changed = bool(excerpts)
-    known_hash = metadata.get("official_content_hash")
-    same_official_copy = bool(known_hash and known_hash == official_hash)
-    # Local edits and unknown baselines are evidence for review, not proof of revision.
-    changed = bool(check.get("new_version_available"))
-    result = {
-        "current": check.get("current"), "preferred": check.get("preferred"),
-        "target": detail, "target_bbbs": target_bbbs,
-        "status_changed": bool(check.get("status_changed")),
-        "new_version_available": bool(check.get("new_version_available")),
-        "content_changed": content_changed,
-        "comparison_version": 2,
-        "local_content_hash": compute_hash(article.get("content") or ""),
-        "excerpts": excerpts,
-        "same_official_copy": same_official_copy,
-        "previous_status": metadata.get("status_label"),
-        "official_content_hash": official_hash,
-    }
-    return ("update_available" if changed else "review" if content_changed or check.get("status_changed") else "current"), result
-
-
-async def _run_national_law_scan(scan_id: int):
-    with get_db() as conn:
-        scan = conn.execute("SELECT * FROM national_law_update_scans WHERE id=?", (scan_id,)).fetchone()
-        if not scan or scan['status'] != 'queued':
-            return
-        mode = scan["mode"]
-        conn.execute(
-            "UPDATE national_law_update_scans SET status='running',started_at=?,error='' WHERE id=?",
-            (datetime.datetime.now().isoformat(), scan_id),
-        )
-        if mode == "automatic":
-            rows = conn.execute(
-                """SELECT a.*,n.* FROM national_law_articles n JOIN articles a ON a.id=n.article_id
-                   ORDER BY a.id"""
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """SELECT a.*,n.bbbs,n.official_title,n.status_code,n.status_label,n.category,n.issuer,
-                          n.published_at,n.effective_at,n.official_content_hash,n.last_checked_at
-                   FROM articles a LEFT JOIN national_law_articles n ON n.article_id=a.id
-                   ORDER BY a.id"""
-            ).fetchall()
-            if mode.startswith('manual:'):
-                selected = {int(value) for value in mode[7:].split(',') if value.isdigit()}
-                rows = [row for row in rows if row['id'] in selected and law_candidate(dict(row))]
-            else:
-                rows = [row for row in rows if law_candidate(dict(row))]
-        conn.execute("UPDATE national_law_update_scans SET total=? WHERE id=?", (len(rows), scan_id))
-        conn.commit()
-
-    for row in rows:
-        article = dict(row)
-        now = datetime.datetime.now().isoformat()
-        item_status, candidates, detail_data, error, confirmed, matched_bbbs = "pending_match", [], {}, "", 0, ""
-        try:
-            if article.get("bbbs"):
-                metadata = {key: article.get(key) for key in (
-                    "bbbs", "official_title", "status_code", "status_label", "category", "issuer",
-                    "published_at", "effective_at", "official_content_hash", "last_checked_at",
-                )}
-                item_status, detail_data = await asyncio.wait_for(_evaluate_bound_national_law(article, metadata), timeout=90)
-                confirmed, matched_bbbs = 1, metadata["bbbs"]
-                with get_db() as conn:
-                    current = detail_data.get("current") or {}
-                    _upsert_national_law_metadata(conn, article["id"], current, metadata.get("official_content_hash") or "")
-                    conn.commit()
-            else:
-                official_source = meeting_minutes_source(article['title'])
-                if official_source:
-                    detail_data = {'court_source': official_source}
-                    item_status, detail_data = await asyncio.wait_for(_evaluate_court_minutes(article, official_source), timeout=45)
-                    confirmed = 1
-                else:
-                    found = await asyncio.wait_for(search_national_laws(article["title"], search_scope="title", exact=True, statuses=[1, 2, 3, 4], limit=8), timeout=90)
-                    candidates = [candidate for candidate in found.get("results", [])
-                                  if candidate["normalized_title"] == normalize_national_law_title(article["title"])]
-                    item_status = "pending_match" if candidates else "unmatched"
-        except asyncio.TimeoutError:
-            item_status, error = "failed", "官方查询超时，请稍后重新检测"
-        except Exception as exc:
-            item_status, error = "failed", str(exc)[:500]
-        with get_db() as conn:
-            conn.execute(
-                """INSERT OR REPLACE INTO national_law_update_items
-                   (id,scan_id,article_id,status,local_title,matched_bbbs,candidates_json,detail_json,error,
-                    confirmed,action,created_at,updated_at)
-                   VALUES ((SELECT id FROM national_law_update_items WHERE scan_id=? AND article_id=?),?,?,?,?,?,?,?,?,?,?,
-                           COALESCE((SELECT created_at FROM national_law_update_items WHERE scan_id=? AND article_id=?),?),?)""",
-                (
-                    scan_id, article["id"], scan_id, article["id"], item_status, article["title"], matched_bbbs,
-                    json.dumps(candidates, ensure_ascii=False), json.dumps(detail_data, ensure_ascii=False), error,
-                    confirmed, "replace", scan_id, article["id"], now, now,
-                ),
-            )
-            conn.execute("UPDATE national_law_update_scans SET processed=processed+1 WHERE id=?", (scan_id,))
-            _refresh_scan_counts(conn, scan_id)
-            conn.commit()
-    with get_db() as conn:
-        _refresh_scan_counts(conn, scan_id)
-        conn.execute(
-            "UPDATE national_law_update_scans SET status='completed',completed_at=? WHERE id=?",
-            (datetime.datetime.now().isoformat(), scan_id),
-        )
-        conn.commit()
+    return await _national_law_workflow.import_law(payload.bbbs, payload.conflict_action, payload.article_id)
 
 
 @app.post("/api/national-laws/update-scans")
 async def create_national_law_update_scan(payload: Optional[dict] = Body(default=None)):
-    ids = (payload or {}).get('article_ids')
-    if ids is not None:
-        if not isinstance(ids, list) or not ids or len(ids) > 500 or any(type(i) is not int or i < 1 for i in ids):
-            raise HTTPException(422, '请选择要检测的知识库法规')
-        ids = sorted(set(ids))
-    with get_db() as conn:
-        for active in conn.execute("SELECT id FROM national_law_update_scans WHERE status IN ('queued','running')").fetchall():
-            task = _national_law_scan_tasks.get(active['id'])
-            if task is None or task.done():
-                conn.execute("UPDATE national_law_update_scans SET status='interrupted',error='上次检测中断，请重新检测',completed_at=? WHERE id=?", (datetime.datetime.now().isoformat(), active['id']))
-        running = conn.execute(
-            "SELECT id FROM national_law_update_scans WHERE status IN ('queued','running') ORDER BY id DESC LIMIT 1"
-        ).fetchone()
-        if running:
-            if ids is not None:
-                raise HTTPException(409, '已有法规检测正在进行，请等待完成后再检测所选法规')
-            return {"scan_id": running["id"], "status": "running", "reused": True}
-        if ids is not None:
-            marks = ','.join('?' for _ in ids)
-            rows = conn.execute(f'SELECT a.id,a.title,a.source_filename,n.bbbs FROM articles a LEFT JOIN national_law_articles n ON n.article_id=a.id WHERE a.id IN ({marks})', ids).fetchall()
-            if len(rows) != len(ids) or not all(law_candidate(dict(row)) for row in rows):
-                raise HTTPException(422, '请选择知识库中已识别的法规候选')
-        now = datetime.datetime.now().isoformat()
-        cur = conn.execute(
-            "INSERT INTO national_law_update_scans(mode,status,created_at) VALUES (?,'queued',?)",
-            ('manual:' + ','.join(map(str, ids)) if ids is not None else 'manual', now),
-        )
-        conn.commit()
-        scan_id = cur.lastrowid
-    task = asyncio.create_task(_run_national_law_scan(scan_id))
-    _national_law_scan_tasks[scan_id] = task
-    task.add_done_callback(lambda done: _finish_national_law_scan_task(scan_id, done))
-    return {"scan_id": scan_id, "status": "queued"}
+    return await _national_law_workflow.create_scan(payload)
 
 
 @app.post('/api/national-laws/update-scans/{scan_id}/stop')
 async def stop_national_law_scan(scan_id: int):
-    with get_db() as conn:
-        row = conn.execute('SELECT status FROM national_law_update_scans WHERE id=?', (scan_id,)).fetchone()
-        if not row:
-            raise HTTPException(404, '检测任务不存在')
-        if row['status'] in ('queued', 'running'):
-            conn.execute("UPDATE national_law_update_scans SET status='stopped',error='',completed_at=? WHERE id=?", (datetime.datetime.now().isoformat(), scan_id))
-            conn.commit()
-    task = _national_law_scan_tasks.get(scan_id)
-    if task and not task.done():
-        task.cancel()
-    return {'status': 'stopped' if row['status'] in ('queued', 'running') else row['status']}
+    return await _national_law_workflow.stop_scan(scan_id)
 
 
 @app.get('/api/national-laws/library')
 def national_law_library():
-    with get_db() as conn:
-        rows = conn.execute('SELECT a.id,a.title,a.source_filename,n.bbbs,n.category,n.status_label,n.effective_at,n.last_checked_at FROM articles a LEFT JOIN national_law_articles n ON n.article_id=a.id ORDER BY a.title').fetchall()
-    return {'items': [{**dict(row), 'is_candidate': True} for row in rows if law_candidate(dict(row))]}
+    return _national_law_workflow.library()
 
 
 @app.get('/api/national-laws/library/{article_id}')
 def national_law_library_article(article_id: int):
-    with get_db() as conn:
-        row = conn.execute('SELECT a.id,a.title,a.source_filename,n.bbbs,n.category,n.status_label,n.effective_at,n.last_checked_at FROM articles a LEFT JOIN national_law_articles n ON n.article_id=a.id WHERE a.id=?', (article_id,)).fetchone()
-    if not row:
-        raise HTTPException(404, '知识不存在')
-    result = dict(row)
-    result['is_candidate'] = law_candidate(result)
-    return result
+    return _national_law_workflow.library_article(article_id)
 
 
 @app.get("/api/national-laws/update-scans/latest")
 def get_latest_national_law_update_scan():
     """Return the newest persisted manual or automatic scan for refresh-safe reminders."""
-    with get_db() as conn:
-        scan = conn.execute(
-            "SELECT * FROM national_law_update_scans ORDER BY id DESC LIMIT 1"
-        ).fetchone()
-        if not scan:
-            return {"scan": None, "items": []}
-        if scan['status'] in ('queued', 'running') and (scan['id'] not in _national_law_scan_tasks or _national_law_scan_tasks[scan['id']].done()):
-            conn.execute("UPDATE national_law_update_scans SET status='interrupted',error='上次检测中断，请重新检测',completed_at=? WHERE id=?", (datetime.datetime.now().isoformat(), scan['id']))
-            conn.commit()
-            scan = conn.execute('SELECT * FROM national_law_update_scans WHERE id=?', (scan['id'],)).fetchone()
-        items = conn.execute(
-            "SELECT * FROM national_law_update_items WHERE scan_id=? ORDER BY id", (scan["id"],)
-        ).fetchall()
-    return {"scan": dict(scan), "items": [_scan_item_to_dict(row) for row in items]}
+    return _national_law_workflow.latest_scan()
 
 
 @app.get("/api/national-laws/update-scans/{scan_id}")
 def get_national_law_update_scan(scan_id: int):
-    with get_db() as conn:
-        scan = conn.execute("SELECT * FROM national_law_update_scans WHERE id=?", (scan_id,)).fetchone()
-        if not scan:
-            raise HTTPException(status_code=404, detail="检测任务不存在")
-        if scan['status'] in ('queued', 'running') and (scan_id not in _national_law_scan_tasks or _national_law_scan_tasks[scan_id].done()):
-            conn.execute("UPDATE national_law_update_scans SET status='interrupted',error='上次检测中断，请重新检测',completed_at=? WHERE id=?", (datetime.datetime.now().isoformat(), scan_id))
-            conn.commit()
-            scan = conn.execute('SELECT * FROM national_law_update_scans WHERE id=?', (scan_id,)).fetchone()
-        items = conn.execute(
-            "SELECT * FROM national_law_update_items WHERE scan_id=? ORDER BY id", (scan_id,)
-        ).fetchall()
-    return {"scan": dict(scan), "items": [_scan_item_to_dict(row) for row in items]}
+    return _national_law_workflow.get_scan(scan_id)
 
 
 @app.post('/api/national-laws/update-scans/{scan_id}/items/{item_id}/search')
 async def search_national_law_item_candidates(scan_id: int, item_id: int, payload: NationalLawCandidateSearchPayload):
-    query = payload.query.strip()
-    if not 2 <= len(query) <= 100:
-        raise HTTPException(422, '请输入 2 至 100 字的法规名称或关键词')
-    with get_db() as conn:
-        item = conn.execute('SELECT status FROM national_law_update_items WHERE id=? AND scan_id=?', (item_id, scan_id)).fetchone()
-    if not item or item['status'] not in ('unmatched', 'pending_match', 'failed'):
-        raise HTTPException(409, '该结果已变化，请刷新后重试')
-    try:
-        found = await asyncio.wait_for(search_national_laws(query, search_scope='title', exact=False, statuses=[1, 2, 3, 4], limit=12), timeout=45)
-    except (NationalLawError, asyncio.TimeoutError) as exc:
-        raise HTTPException(502, '国家法规库检索暂不可用，请稍后重试') from exc
-    candidates = [{**candidate, 'manual_search': True} for candidate in found.get('results', []) if candidate.get('bbbs') and candidate.get('title')]
-    with get_db() as conn:
-        changed = conn.execute("UPDATE national_law_update_items SET status=?,candidates_json=?,error='',updated_at=? WHERE id=? AND scan_id=? AND status IN ('unmatched','pending_match','failed')",
-            ('pending_match' if candidates else 'unmatched', json.dumps(candidates, ensure_ascii=False), datetime.datetime.now().isoformat(), item_id, scan_id))
-        if not changed.rowcount:
-            raise HTTPException(409, '该结果已变化，请刷新后重试')
-        _refresh_scan_counts(conn, scan_id)
-        conn.commit()
-    return {'results': candidates}
+    return await _national_law_workflow.search_item_candidates(scan_id, item_id, payload.query)
 
 
 @app.post("/api/national-laws/update-scans/{scan_id}/confirm-matches")
 async def confirm_national_law_matches(scan_id: int, payload: NationalLawConfirmPayload):
-    results = []
-    for choice in payload.items:
-        item_id, bbbs = int(choice.get("item_id") or 0), str(choice.get("bbbs") or "").strip()
-        if not item_id or not bbbs:
-            continue
-        with get_db() as conn:
-            item = conn.execute(
-                "SELECT * FROM national_law_update_items WHERE id=? AND scan_id=?", (item_id, scan_id)
-            ).fetchone()
-            article = conn.execute("SELECT * FROM articles WHERE id=?", (item["article_id"],)).fetchone() if item else None
-        if not item or not article:
-            results.append({"item_id": item_id, "success": False, "error": "检测项目不存在"})
-            continue
-        try:
-            candidates = json.loads(item["candidates_json"] or "[]")
-            selected = next((candidate for candidate in candidates if candidate.get('bbbs') == bbbs), None)
-            if item["status"] != "pending_match" or not law_candidate(dict(article)) or not selected:
-                raise ValueError("请重新检测并选择列出的官方法规")
-            detail = await get_national_law_detail(bbbs)
-            if normalize_national_law_title(detail['title']) != normalize_national_law_title(selected['title']):
-                raise ValueError('官方题名已变化，请重新检索')
-            if normalize_national_law_title(detail["title"]) != normalize_national_law_title(article["title"]):
-                if not selected.get('manual_search') or choice.get('allow_title_mismatch') is not True:
-                    raise ValueError("题名不同，请先核对并确认是同一文件")
-            with get_db() as conn:
-                conflict = conn.execute("SELECT article_id FROM national_law_articles WHERE bbbs=?", (bbbs,)).fetchone()
-                if conflict and conflict["article_id"] != article["id"]:
-                    raise ValueError(f"该官方法规已绑定文章 #{conflict['article_id']}")
-            status, detail_data = await _evaluate_bound_national_law(dict(article), {
-                **detail, "official_title": detail.get("title"), "official_content_hash": "",
-            })
-            with get_db() as conn:
-                _upsert_national_law_metadata(conn, article["id"], detail, "")
-                conn.execute(
-                    """UPDATE national_law_update_items SET status=?,matched_bbbs=?,detail_json=?,error='',
-                       confirmed=1,updated_at=? WHERE id=?""",
-                    (status, bbbs, json.dumps(detail_data, ensure_ascii=False), datetime.datetime.now().isoformat(), item_id),
-                )
-                _refresh_scan_counts(conn, scan_id)
-                conn.commit()
-            results.append({"item_id": item_id, "success": True, "status": status})
-        except Exception as exc:
-            results.append({"item_id": item_id, "success": False, "error": str(exc)})
-    return {"results": results}
-
-
-async def _replace_court_minutes_article(item, detail_data: dict) -> dict:
-    source = detail_data['court_source']
-    content, official_hash = await _load_court_minutes_document(source)
-    if official_hash != detail_data['official_content_hash']:
-        raise ValueError('法院原文已变化，请重新检测后再更新')
-    article_id = item['article_id']
-    with get_db() as conn:
-        article = conn.execute('SELECT * FROM articles WHERE id=?', (article_id,)).fetchone()
-        if not article or meeting_minutes_source(article['title']) != source:
-            raise ValueError('本地文章或来源已变化，请重新检测')
-        if compute_hash(article['content'] or '') != detail_data['local_content_hash']:
-            raise ValueError('知识库正文已变化，请重新检测后再更新')
-        source_hash = compute_hash(content[:2000])
-        other = conn.execute('SELECT id FROM articles WHERE source_hash=? AND id<>?', (source_hash, article_id)).fetchone()
-        if other:
-            raise ValueError('知识库中已有相同正文的其他文章，请先核对后再更新')
-        snapshot_id = _snapshot_national_law_article(conn, article_id, item['id'])
-        invalidated = mark_article_claims_needs_review(conn, article_id, '法院公开原文已替换，需重新核验')
-        conn.execute('UPDATE articles SET content=?,source_hash=? WHERE id=?', (content, source_hash, article_id))
-        rebuild_article_paragraphs(conn, article_id, content)
-        conn.commit()
-        knowledge_search.after_article_commit(conn, [article_id])
-    return {'success': True, 'article_id': article_id, 'snapshot_id': snapshot_id,
-            'knowledge_claims_invalidated': invalidated}
+    return await _national_law_workflow.confirm_matches(scan_id, payload.items)
 
 
 @app.post("/api/national-laws/update-scans/{scan_id}/apply")
 async def apply_national_law_updates(scan_id: int, payload: NationalLawApplyPayload):
-    results = []
-    for choice in payload.items:
-        item_id = int(choice.get("item_id") or 0)
-        action = "new_version" if choice.get("action") == "new_version" else "replace"
-        with get_db() as conn:
-            item = conn.execute(
-                "SELECT * FROM national_law_update_items WHERE id=? AND scan_id=?", (item_id, scan_id)
-            ).fetchone()
-        if not item or not item["confirmed"]:
-            results.append({"item_id": item_id, "success": False, "error": "请先确认官方对应关系"})
-            continue
-        try:
-            detail_data = json.loads(item["detail_json"] or "{}")
-            if (item["status"] not in ("update_available", "review") or detail_data.get("comparison_version") != 2
-                    or not detail_data.get("local_content_hash") or not detail_data.get("official_content_hash")):
-                raise ValueError("请重新检测并核对正文后再更新")
-            if item["status"] == "review" and (not detail_data.get("content_changed") or action != "replace"):
-                raise ValueError("正文差异仅支持替换原文章")
-            if detail_data.get('court_source'):
-                if action != 'replace':
-                    raise ValueError('法院原文仅支持替换原文章')
-                result = await _replace_court_minutes_article(item, detail_data)
-            else:
-                target_bbbs = detail_data.get("target_bbbs") or item["matched_bbbs"]
-                result = await _write_national_law_article(
-                    target_bbbs, existing_article_id=item["article_id"] if action == "replace" else None,
-                    action=action, update_item_id=item_id,
-                    expected_local_hash=detail_data["local_content_hash"] if action == "replace" else None,
-                    expected_official_hash=detail_data["official_content_hash"],
-                )
-            with get_db() as conn:
-                conn.execute(
-                    """UPDATE national_law_update_items SET status='applied',action=?,applied_article_id=?,
-                       updated_at=? WHERE id=?""",
-                    (action, result.get("article_id"), datetime.datetime.now().isoformat(), item_id),
-                )
-                _refresh_scan_counts(conn, scan_id)
-                conn.commit()
-            results.append({"item_id": item_id, **result})
-        except Exception as exc:
-            results.append({"item_id": item_id, "success": False, "error": str(exc)})
-    return {"results": results}
+    return await _national_law_workflow.apply_updates(scan_id, payload.items)
 
 
 @app.post("/api/national-laws/updates/{update_id}/rollback")
 async def rollback_national_law_update(update_id: int):
-    with get_db() as conn:
-        snapshot = conn.execute(
-            'SELECT * FROM national_law_update_snapshots WHERE update_item_id=? ORDER BY id DESC LIMIT 1',
-            (update_id,),
-        ).fetchone()
-        if not snapshot:
-            snapshot = conn.execute('SELECT * FROM national_law_update_snapshots WHERE id=?', (update_id,)).fetchone()
-        if not snapshot:
-            raise HTTPException(status_code=404, detail="未找到可撤销的法规更新")
-        if snapshot['restored_at']:
-            raise HTTPException(status_code=409, detail='该更新已撤销')
-        item = conn.execute('SELECT detail_json FROM national_law_update_items WHERE id=?', (snapshot['update_item_id'],)).fetchone()
-        comparison = json.loads(item['detail_json'] or '{}') if item else {}
-        current = conn.execute('SELECT content FROM articles WHERE id=?', (snapshot['article_id'],)).fetchone()
-        if current and comparison.get('official_content_hash') and compute_hash(current['content'] or '') != comparison['official_content_hash']:
-            raise HTTPException(status_code=409, detail='更新后的正文已被修改，请先保存当前内容再撤销')
-        invalidated_claims = mark_article_claims_needs_review(
-            conn, snapshot["article_id"], "法规更新已回滚，需按恢复版本重新核验"
-        )
-        conn.execute(
-            """UPDATE articles SET title=?,content=?,summary=?,domains=?,tags=?,source_type=?,source_url=?,
-               source_filename=?,source_localpath=?,source_hash=? WHERE id=?""",
-            (
-                snapshot["title"], snapshot["content"], snapshot["summary"], snapshot["domains"], snapshot["tags"],
-                snapshot["source_type"], snapshot["source_url"], snapshot["source_filename"],
-                snapshot["source_localpath"], snapshot["source_hash"], snapshot["article_id"],
-            ),
-        )
-        metadata = json.loads(snapshot["metadata_json"] or "{}")
-        conn.execute("DELETE FROM national_law_articles WHERE article_id=?", (snapshot["article_id"],))
-        if metadata.get("bbbs"):
-            _upsert_national_law_metadata(conn, snapshot["article_id"], {
-                "bbbs": metadata["bbbs"], "title": metadata.get("official_title"),
-                "normalized_title": metadata.get("normalized_title"), "status_code": metadata.get("status_code"),
-                "status_label": metadata.get("status_label"), "category": metadata.get("category"),
-                "issuer": metadata.get("issuer"), "published_at": metadata.get("published_at"),
-                "effective_at": metadata.get("effective_at"),
-            }, metadata.get("official_content_hash") or "")
-        rebuild_article_paragraphs(conn, snapshot["article_id"], snapshot["content"])
-        conn.execute(
-            "UPDATE national_law_update_snapshots SET restored_at=? WHERE id=?",
-            (datetime.datetime.now().isoformat(), snapshot["id"]),
-        )
-        if snapshot['update_item_id']:
-            conn.execute("UPDATE national_law_update_items SET status='rolled_back' WHERE id=?", (snapshot['update_item_id'],))
-        conn.commit()
-        knowledge_search.after_article_commit(conn, [snapshot['article_id']])
-    knowledge_job_id, _ = _enqueue_knowledge_job(snapshot["article_id"], "national_law_rollback", force=True)
-    return {
-        "success": True, "article_id": snapshot["article_id"], "snapshot_id": snapshot["id"],
-        "knowledge_job_id": knowledge_job_id, "knowledge_claims_invalidated": invalidated_claims,
-    }
+    return await _national_law_workflow.rollback_update(update_id)
 
 
 class CaseLibrarySearchPayload(BaseModel):
@@ -10603,527 +9348,8 @@ async def cleanup_storage(request: Request):
     - categories: ["node_missing", ...]  # 当 type="bridge_log_sections" 时使用
     """
     require_remote_management_enabled(request)
-    import shutil
-    from fastapi import HTTPException
-
     body = await request.json()
-    if not isinstance(body, dict):
-        return {"ok": False, "message": "清理请求格式不正确"}
-    cleanup_type = body.get("type")
-    file_paths = body.get("paths", [])
-    categories = body.get("categories", [])
-
-    if not isinstance(file_paths, list) or not isinstance(categories, list):
-        return {"ok": False, "message": "清理请求中的文件或日志类别格式不正确"}
-
-    kb_dir = BASE_DIR.resolve()
-    storage_inventory = _storage_inventory()
-
-    if cleanup_type == "export_files":
-        from backend.storage_exports import delete_exports
-        try:
-            freed, errors = delete_exports(kb_dir / "outputs", body.get("files"))
-        except (ValueError, OSError) as exc:
-            return {"ok": False, "message": str(exc)}
-        return {"ok": not errors, "bytes": freed, "bytes_fmt": _storage_format_size(freed),
-                "message": f"已清理所选导出文件，释放 {_storage_format_size(freed)}" +
-                           ("；部分文件未删除，请刷新后核对" if errors else "")}
-
-    if cleanup_type == "review_artifact_files":
-        if not file_paths or len(file_paths) > 200 or any(not isinstance(value, str) for value in file_paths):
-            return {"ok": False, "message": "请选择要清理的验收截图"}
-        selected = []
-        for value in set(file_paths):
-            path = kb_dir / value
-            if (not _storage_is_review_artifact(path, kb_dir) or not path.is_file()
-                    or path.resolve() != path.absolute()):
-                return {"ok": False, "message": "包含不可清理的文件，请刷新明细后重试"}
-            selected.append(path)
-        freed = 0
-        errors = []
-        for path in selected:
-            try:
-                size = path.stat().st_size
-                path.unlink()
-                freed += size
-            except OSError:
-                errors.append(path.name)
-        return {"ok": not errors, "bytes": freed, "bytes_fmt": _storage_format_size(freed),
-                "message": f"已清理验收截图，释放 {_storage_format_size(freed)}" +
-                           ("；部分文件失败，请刷新后重试" if errors else "")}
-
-    if cleanup_type == "dist":
-        # 清理打包文件（dist 目录）
-        dist_dir = kb_dir / 'dist'
-        if dist_dir.exists():
-            try:
-                size = sum(f.stat().st_size for f in dist_dir.rglob("*") if f.is_file() and not f.is_symlink())
-                shutil.rmtree(dist_dir)
-                return {"ok": True, "message": f"打包文件已清理，释放 {_storage_format_size(size)}", "freed": "dist", "bytes": size, "bytes_fmt": _storage_format_size(size)}
-            except Exception as exc:
-                return {"ok": False, "message": f"打包文件清理失败：{exc}"}
-        return {"ok": False, "message": "打包文件目录不存在"}
-
-    elif cleanup_type == "browser_runtime_cache":
-        # The court integration owns the persistent Chrome/CDP session. Stop
-        # it first so Chrome cannot recreate the directories while this
-        # endpoint is removing them. The hook keeps storage management decoupled
-        # from the browser scheduler and preserves profile login data.
-        prepare_browser_cleanup = getattr(
-            app.state, "prepare_court_browser_runtime_cache_cleanup", None
-        )
-        if prepare_browser_cleanup:
-            try:
-                await prepare_browser_cleanup()
-            except Exception as exc:
-                return {
-                    "ok": False,
-                    "message": f"浏览器运行缓存清理已取消：无法先关闭受控法院浏览器（{exc}）",
-                }
-        deleted_dirs = 0
-        freed_bytes = 0
-        errors = []
-        for directory in _storage_browser_runtime_cache_dirs(kb_dir):
-            try:
-                if (not directory.is_dir() or directory.resolve() != directory
-                        or not _storage_is_browser_runtime_cache(directory, kb_dir)):
-                    continue
-                size = sum(
-                    item.stat().st_size for item in directory.rglob("*")
-                    if item.is_file() and not item.is_symlink()
-                )
-                shutil.rmtree(directory)
-                freed_bytes += size
-                deleted_dirs += 1
-            except Exception as exc:
-                errors.append(f"{directory.name}: {exc}")
-        return {
-            "ok": not errors,
-            "message": (
-                f"已清理 {deleted_dirs} 个浏览器运行缓存目录，约释放 {_storage_format_size(freed_bytes)}；登录状态和下载文件未改动"
-                if not errors else
-                f"已清理 {deleted_dirs} 个目录，约释放 {_storage_format_size(freed_bytes)}；{len(errors)} 个失败：{'；'.join(errors)}"
-            ),
-            "freed": "browser_runtime_cache",
-            "count": deleted_dirs,
-            "bytes": freed_bytes,
-            "bytes_fmt": _storage_format_size(freed_bytes),
-        }
-
-    elif cleanup_type == "safe_cache":
-        deleted_files = 0
-        freed_bytes = 0
-        errors = []
-        for path, size in storage_inventory.inventory_files(kb_dir):
-            if storage_inventory.category_for_path(path, kb_dir) != "safe_cache":
-                continue
-            try:
-                path.unlink()
-                freed_bytes += size
-                deleted_files += 1
-            except OSError as exc:
-                errors.append(f"{path.name}: {exc}")
-        return {
-            "ok": not errors,
-            "message": f"已清理 {deleted_files} 个缓存文件" + (f"，{len(errors)} 个失败" if errors else ""),
-            "freed": "safe_cache", "count": deleted_files, "bytes": freed_bytes,
-            "bytes_fmt": _storage_format_size(freed_bytes), "errors": errors,
-        }
-
-    elif cleanup_type == "swift_cache":
-        swift_cache = kb_dir / ".swift-module-cache"
-        if swift_cache.exists() and swift_cache.is_dir():
-            try:
-                size = sum(
-                    f.stat().st_size for f in swift_cache.rglob("*")
-                    if f.is_file() and not f.is_symlink()
-                )
-                shutil.rmtree(swift_cache)
-                return {
-                    "ok": True,
-                    "message": f"Swift 编译缓存已清理，约释放 {_storage_format_size(size)}；需要时会自动重新生成",
-                    "freed": "swift_cache",
-                    "count": 1,
-                    "bytes": size,
-                    "bytes_fmt": _storage_format_size(size),
-                }
-            except Exception as exc:
-                return {"ok": False, "message": f"Swift 编译缓存清理失败：{exc}"}
-        return {"ok": False, "message": "Swift 编译缓存目录不存在"}
-
-    elif cleanup_type == "temp_files":
-        from backend.storage_temporary import inventory, delete_selected
-        # Legacy requests without an explicit selection must never empty .tmp.
-        counted_files = []
-        tmp_dir = kb_dir / ".tmp"
-        if tmp_dir.is_dir() and not tmp_dir.is_symlink():
-            for path, size in storage_inventory.inventory_files(kb_dir):
-                if _storage_is_within(path, tmp_dir) and storage_inventory.category_for_path(path, kb_dir) == "temp_files":
-                    counted_files.append({"name": path.relative_to(kb_dir).as_posix(), "size": size})
-        try:
-            freed, errors = delete_selected(kb_dir, body.get("items"), inventory(kb_dir, counted_files))
-        except (ValueError, OSError) as exc:
-            return {"ok": False, "message": str(exc)}
-        return {"ok": not errors, "bytes": freed, "bytes_fmt": _storage_format_size(freed),
-                "message": f"已清理所选临时产物，约释放 {_storage_format_size(freed)}" +
-                           ("；部分文件失败，请刷新核对" if errors else ""), "errors": errors}
-
-    elif cleanup_type == "node_aux":
-        node_root = kb_dir / "node_modules"
-        if not node_root.exists():
-            return {"ok": False, "message": "Node 依赖目录不存在"}
-        if node_root.is_symlink() or not _storage_is_within(node_root, kb_dir):
-            return {"ok": False, "message": "Node 依赖目录不在应用目录内，已停止清理以保护其它文件"}
-        node_root = node_root.resolve()
-        aux_names = {"test", "tests", "__tests__", "example", "examples", "doc", "docs"}
-        deleted_dirs = 0
-        freed_bytes = 0
-        errors = []
-        candidates = []
-        for root, dirs, _files in os.walk(node_root):
-            root_path = Path(root)
-            for dirname in list(dirs):
-                if dirname in aux_names:
-                    candidates.append(root_path / dirname)
-            dirs[:] = [d for d in dirs if d not in aux_names]
-        candidates.sort(key=lambda p: len(p.parts), reverse=True)
-        for directory in candidates:
-            try:
-                resolved = directory.resolve()
-                resolved.relative_to(node_root)
-                size = sum(f.stat().st_size for f in resolved.rglob("*") if f.is_file() and not f.is_symlink())
-                shutil.rmtree(resolved)
-                deleted_dirs += 1
-                freed_bytes += size
-            except Exception as exc:
-                errors.append(f"{directory}: {exc}")
-        return {
-            "ok": not errors,
-            "message": (
-                f"已清理 {deleted_dirs} 个 Node 测试/示例/文档目录，约释放 {_storage_format_size(freed_bytes)}"
-                if not errors else
-                f"已清理 {deleted_dirs} 个目录，约释放 {_storage_format_size(freed_bytes)}；{len(errors)} 个失败：{'；'.join(errors)}"
-            ),
-            "freed": "node_aux",
-            "count": deleted_dirs,
-            "bytes": freed_bytes,
-            "bytes_fmt": _storage_format_size(freed_bytes),
-            "errors": errors,
-        }
-
-    elif cleanup_type == "legacy_databases":
-        return {"ok": False, "message": "旧数据库可能包含历史资料，储存管理不提供批量删除。"}
-
-    elif cleanup_type == "project_archives":
-        archive = kb_dir / "scripts.zip"
-        if archive.exists() and archive.is_file():
-            try:
-                size = archive.stat().st_size
-                archive.unlink()
-                return {
-                    "ok": True,
-                    "message": f"部署压缩包已清理，约释放 {_storage_format_size(size)}",
-                    "freed": "project_archives",
-                    "count": 1,
-                    "bytes": size,
-                    "bytes_fmt": _storage_format_size(size),
-                }
-            except Exception as exc:
-                return {"ok": False, "message": f"部署压缩包清理失败：{exc}"}
-        return {"ok": False, "message": "部署压缩包不存在"}
-
-    elif cleanup_type == "pending_tasks.db":
-        return {"ok": False, "message": "任务队列可能含有未处理记录，请在飞书集成中查看。"}
-
-    elif cleanup_type == "runtime_logs":
-        cleared = 0
-        freed_bytes = 0
-        errors = []
-        for log_file in _storage_runtime_log_candidates(kb_dir):
-            if not re.fullmatch(r".+\.log(?:\.\d+)?", log_file.name):
-                continue
-            try:
-                freed_bytes += log_file.stat().st_size
-                with log_file.open("wb"):
-                    pass
-                cleared += 1
-            except Exception as exc:
-                errors.append(f"{log_file.name}: {exc}")
-        return {
-            "ok": cleared > 0 and not errors,
-            "message": (
-                f"已清空 {cleared} 个日志文件，约释放 {_storage_format_size(freed_bytes)}"
-                if not errors else
-                f"已清空 {cleared} 个日志文件；{len(errors)} 个失败：{'；'.join(errors)}"
-            ),
-            "freed": "runtime_logs",
-            "count": cleared,
-            "bytes": freed_bytes,
-            "bytes_fmt": _storage_format_size(freed_bytes),
-        }
-
-    elif cleanup_type == "log_files":
-        if not file_paths:
-            return {"ok": False, "message": "未指定要清空的日志"}
-        cleared = 0
-        freed_bytes = 0
-        errors = []
-        kb_root = kb_dir.resolve()
-        for path in file_paths:
-            p = Path(path).resolve()
-            try:
-                rel = p.relative_to(kb_root)
-            except ValueError:
-                continue
-            if not (
-                len(rel.parts) in {1, 2}
-                and (len(rel.parts) == 1 or rel.parts[0] == "logs")
-                and re.fullmatch(r".+\.log(?:\.\d+)?", p.name)
-            ):
-                continue
-            if p.exists() and p.is_file():
-                try:
-                    freed_bytes += p.stat().st_size
-                    # 原地截断以保留 inode。launchd 可能仍持有 bridge.log 的
-                    # 文件描述符；替换文件会让后续日志继续写进不可见的旧 inode。
-                    with p.open("wb"):
-                        pass
-                    cleared += 1
-                except Exception as exc:
-                    errors.append(f"{p.name}: {exc}")
-        return {
-            "ok": cleared > 0 and not errors,
-            "message": (
-                f"已清空 {cleared} 个日志文件，约释放 {_storage_format_size(freed_bytes)}"
-                if not errors else
-                f"已清空 {cleared} 个日志文件；{len(errors)} 个失败：{'；'.join(errors)}"
-            ),
-            "freed": "log_files",
-            "count": cleared,
-            "bytes": freed_bytes,
-            "bytes_fmt": _storage_format_size(freed_bytes),
-        }
-
-    elif cleanup_type in {"history_backup_files", "db_backup_files"}:
-        if not file_paths or len(file_paths) > 200 or any(not isinstance(value, str) for value in file_paths):
-            return {"ok": False, "message": "请选择 1–200 个历史备份"}
-        revisions = body.get("revisions")
-        if revisions is not None and not isinstance(revisions, dict):
-            return {"ok": False, "message": "备份版本格式无效"}
-        selected = []
-        for value in dict.fromkeys(file_paths):
-            path = Path(value)
-            try:
-                info = path.lstat()
-                if (not stat.S_ISREG(info.st_mode) or not path.is_absolute() or path.resolve() != path
-                        or not storage_inventory.is_history_backup(path, kb_dir)
-                        or (revisions is not None and revisions.get(value) != backup_revision(info))):
-                    raise ValueError
-            except (OSError, ValueError):
-                return {"ok": False, "message": "包含已变化或不可删除的备份，请刷新后核对"}
-            selected.append((path, info.st_size))
-        deleted = 0
-        freed_bytes = 0
-        errors = []
-        for path, size in selected:
-            try:
-                path.unlink()
-                deleted += 1
-                freed_bytes += size
-            except OSError as exc:
-                errors.append(f"{path.name}: {exc}")
-        if deleted == 0:
-            return {"ok": False, "message": f"没有成功删除历史备份；请刷新页面后重试{('；' + '；'.join(errors)) if errors else ''}", "errors": errors}
-        return {
-            "ok": not errors,
-            "message": (
-                f"已删除 {deleted} 个历史备份文件，约释放 {_storage_format_size(freed_bytes)}"
-                if not errors else
-                f"已删除 {deleted} 个历史备份文件，约释放 {_storage_format_size(freed_bytes)}；{len(errors)} 个失败：{'；'.join(errors)}"
-            ),
-            "freed": "history_backup_files",
-            "count": deleted,
-            "bytes": freed_bytes,
-            "bytes_fmt": _storage_format_size(freed_bytes),
-            "errors": errors,
-        }
-
-    elif cleanup_type == "bridge_log_sections":
-        allowed = set(_bridge_log_category_meta().keys())
-        selected = {c for c in categories if c in allowed}
-        if not selected:
-            return {"ok": False, "message": "未指定要清理的桥接日志类别"}
-
-        bridge_log = kb_dir / "bridge.log"
-        requested_bridge_path = body.get("path")
-        if requested_bridge_path:
-            requested = Path(str(requested_bridge_path)).resolve()
-            try:
-                requested.relative_to(kb_dir.resolve())
-                if requested.name == "bridge.log":
-                    bridge_log = requested
-            except ValueError:
-                return {"ok": False, "message": "桥接日志路径不在应用目录内"}
-        if not bridge_log.exists():
-            return {"ok": False, "message": "bridge.log 不存在"}
-
-        tmp_path = bridge_log.with_name(f".{bridge_log.name}.storage.tmp")
-        removed_blocks = 0
-        removed_bytes = 0
-        try:
-            with tmp_path.open("wb") as out:
-                for category, raw_lines, _block_text in _iter_bridge_log_blocks(bridge_log):
-                    block_size = sum(len(line) for line in raw_lines)
-                    if category in selected:
-                        removed_blocks += 1
-                        removed_bytes += block_size
-                        continue
-                    out.writelines(raw_lines)
-            # 保留 bridge.log 的 inode：launchd 会长期持有该日志的文件描述符。
-            # 复制失败时不报告成功，并在 finally 中移除临时文件，避免留下脏文件。
-            with tmp_path.open("rb") as source, bridge_log.open("wb") as target:
-                shutil.copyfileobj(source, target, length=1024 * 1024)
-        except Exception as exc:
-            return {"ok": False, "message": f"桥接日志清理失败：{exc}"}
-        finally:
-            tmp_path.unlink(missing_ok=True)
-        return {
-            "ok": True,
-            "message": f"已清理 {removed_blocks} 段桥接日志，约释放 {_storage_format_size(removed_bytes)}",
-            "freed": "bridge_log_sections",
-            "count": removed_blocks,
-            "bytes": removed_bytes,
-            "bytes_fmt": _storage_format_size(removed_bytes),
-        }
-
-    elif cleanup_type == "uploads":
-        # 清理全部上传文件（含子目录）
-        uploads_dir = UPLOAD_DIR
-        if uploads_dir.exists():
-            all_files = [f for f in uploads_dir.rglob('*') if _storage_is_upload_file(f)
-                         and f.resolve() == f and storage_inventory.category_for_path(f, kb_dir) == "uploads"]
-            conn = get_db()
-            try:
-                associations = _storage_upload_associations(all_files, uploads_dir, BASE_DIR, conn)
-            finally:
-                conn.close()
-
-            deleted_files = []
-            errors = []
-            for f in all_files:
-                try:
-                    size = f.stat().st_size
-                    f.unlink()
-                    deleted_files.append((f.resolve(), size))
-                except Exception as exc:
-                    errors.append(f"{f.name}: {exc}")
-
-            deleted_paths = {path for path, _size in deleted_files}
-            deleted_article_ids = set()
-            for path in deleted_paths:
-                deleted_article_ids.update(associations.get(path, {}).get("ids", set()))
-            db_error = None
-            if deleted_article_ids:
-                try:
-                    conn = get_db()
-                    try:
-                        conn.executemany(
-                            "UPDATE articles SET source_localpath = NULL, source_filename = NULL WHERE id = ?",
-                            [(article_id,) for article_id in sorted(deleted_article_ids)],
-                        )
-                        conn.commit()
-                    finally:
-                        conn.close()
-                except Exception as exc:
-                    db_error = str(exc)
-                    errors.append(f"数据库关联更新失败：{exc}")
-
-            freed_bytes = sum(size for _path, size in deleted_files)
-            return {
-                "ok": not errors,
-                "message": (
-                    f"已清理 {len(deleted_files)} 个上传文件，释放 {_storage_format_size(freed_bytes)}"
-                    if not errors else
-                    f"已清理 {len(deleted_files)} 个上传文件，释放 {_storage_format_size(freed_bytes)}；{len(errors)} 个失败：{'；'.join(errors)}"
-                ),
-                "freed": "uploads",
-                "count": len(deleted_files),
-                "bytes": freed_bytes,
-                "bytes_fmt": _storage_format_size(freed_bytes),
-                "article_count": len(deleted_article_ids),
-                "errors": errors,
-                "database_error": db_error,
-            }
-        return {"ok": False, "message": "上传文件目录不存在"}
-
-    elif cleanup_type == "files":
-        # 删除指定的文件
-        if not file_paths:
-            return {"ok": False, "message": "未指定要删除的文件"}
-        uploads_root = UPLOAD_DIR.resolve()
-        requested_files = []
-        errors = []
-        if len(file_paths) > 200 or any(not isinstance(value, str) for value in file_paths):
-            return {"ok": False, "message": "请选择 1–200 个上传文件"}
-        for value in dict.fromkeys(file_paths):
-            path = Path(value)
-            if (not path.is_absolute() or path.resolve() != path or path == uploads_root
-                    or not _storage_is_within(path, uploads_root) or not _storage_is_upload_file(path)
-                    or storage_inventory.category_for_path(path, kb_dir) != "uploads"):
-                return {"ok": False, "message": "包含不可清理的文件，请刷新后核对"}
-            requested_files.append(path)
-
-        conn = get_db()
-        try:
-            associations = _storage_upload_associations(requested_files, UPLOAD_DIR, BASE_DIR, conn)
-        finally:
-            conn.close()
-
-        deleted_files = []
-        for p in requested_files:
-            try:
-                size = p.stat().st_size
-                p.unlink()
-                deleted_files.append((p, size))
-            except Exception as exc:
-                errors.append(f"{p.name}: {exc}")
-
-        deleted_paths = {path for path, _size in deleted_files}
-        deleted_article_ids = set()
-        for path in deleted_paths:
-            deleted_article_ids.update(associations.get(path, {}).get("ids", set()))
-        if deleted_article_ids:
-            try:
-                conn = get_db()
-                try:
-                    conn.executemany(
-                        "UPDATE articles SET source_localpath = NULL, source_filename = NULL WHERE id = ?",
-                        [(article_id,) for article_id in sorted(deleted_article_ids)],
-                    )
-                    conn.commit()
-                finally:
-                    conn.close()
-            except Exception as exc:
-                errors.append(f"数据库关联更新失败：{exc}")
-
-        freed_bytes = sum(size for _path, size in deleted_files)
-        return {
-            "ok": bool(deleted_files) and not errors,
-            "message": (
-                f"已删除 {len(deleted_files)} 个文件，释放 {_storage_format_size(freed_bytes)}"
-                if not errors else
-                f"已删除 {len(deleted_files)} 个文件，释放 {_storage_format_size(freed_bytes)}；{len(errors)} 个失败：{'；'.join(errors)}"
-            ),
-            "freed": "files",
-            "count": len(deleted_files),
-            "bytes": freed_bytes,
-            "bytes_fmt": _storage_format_size(freed_bytes),
-            "article_count": len(deleted_article_ids),
-            "errors": errors,
-        }
-
-    else:
-        raise HTTPException(status_code=400, detail="无效的清理类型")
+    return await execute_storage_cleanup(body, _storage_inventory(), get_db=get_db, runtime_state=app.state)
 
 
 # ─────────────────────────────────────────────
@@ -11339,7 +9565,6 @@ async def pwa_session_status(request: Request, response: Response):
         is_local_access_trusted(client_host)
         or check_basic_auth_header(request.headers.get("authorization"))
         or check_session_cookie(request.cookies.get(get_session_cookie_name()))
-        or check_access_token(request.query_params.get("access_token"))
     )
     response.headers["Cache-Control"] = "no-store, max-age=0"
     response.headers["Vary"] = "Cookie, Authorization"
@@ -11614,7 +9839,7 @@ register_automated_filing_routes(
     parse_file=_parse_case_local_file,
     call_ai=_automated_filing_call_ai,
 )
-from .appearance import register_appearance_routes, get_appearance
+from .appearance import register_appearance_routes
 register_appearance_routes(app, get_db)
 
 from .mingsi_meeting_service import register_mingsi_meeting_routes
@@ -12487,7 +10712,14 @@ with get_db() as conn:
     _init_power_attorney_tables(conn)
 
 
-from .document_generators import create_router as create_document_generator_router, save_document_history
+from .document_authorization import (
+    BusinessApprovalRequest,
+    DocumentBundleRequest,
+    generate_business_approval_docx as _render_business_approval_docx,
+    generate_document_bundle as _generate_document_bundle,
+    save_document_bundle_to_case as _save_document_bundle_to_case,
+)
+from .document_generators import create_router as create_document_generator_router
 from .document_rendering import (
     PowerAttorneyRequest, RepIdentityCertRequest, SuohanRequest,
     generate_power_attorney_docx, generate_rep_identity_cert_docx as _generate_rep_identity_cert_docx,
@@ -12501,7 +10733,6 @@ _generate_suohan_docx = functools.partial(generate_suohan_docx, get_db=lambda: g
 _generate_power_attorney_docx = functools.partial(
     generate_power_attorney_docx, get_db=lambda: get_db(), frontend_dir=FRONTEND_DIR,
 )
-_save_document_history = functools.partial(save_document_history, get_db=lambda: get_db())
 
 
 
@@ -12526,170 +10757,8 @@ async def business_approval_generator():
 # 业务审批表生成器 API
 # ============================================================================
 
-class BusinessApprovalRequest(BaseModel):
-    lawyer: str = ""      # 代理律师（承办律师）
-    clientName: str       # 委托人
-    otherParties: str = ""  # 其他当事人
-    caseType: str = ""    # 案由（用于委托事项，留空则保持 XX 纠纷占位）
-
-
 def _generate_business_approval_docx(data: BusinessApprovalRequest) -> bytes:
-    """生成业务审批表 Word 文档 - 严格按照纸质审批表版式"""
-    from docx import Document
-    from docx.shared import Pt, Cm
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_ROW_HEIGHT_RULE
-    from docx.enum.section import WD_ORIENT
-    from docx.oxml.ns import qn
-    from docx.oxml import OxmlElement
-
-    def set_run_font(run, size=14, font='宋体', bold=False, underline=False):
-        run.font.size = Pt(size)
-        run.font.name = font
-        run._element.rPr.rFonts.set(qn('w:eastAsia'), font)
-        run.bold = bold
-        if underline:
-            run.underline = True
-        return run
-
-    def add_cell_paragraph(cell, text, size=14, font='宋体', bold=False, underline=False,
-                           align=WD_ALIGN_PARAGRAPH.CENTER, first_line_indent=None, is_first=True):
-        p = cell.paragraphs[0] if is_first and not cell.paragraphs[0].runs else cell.add_paragraph()
-        p.alignment = align
-        if first_line_indent is not None:
-            p.paragraph_format.first_line_indent = first_line_indent
-        if text:
-            set_run_font(p.add_run(text), size=size, font=font, bold=bold, underline=underline)
-        return p
-
-    def set_cell_borders(doc_table):
-        tbl = doc_table._tbl
-        tbl_pr = tbl.tblPr
-        borders = OxmlElement('w:tblBorders')
-        for edge in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
-            element = OxmlElement(f'w:{edge}')
-            element.set(qn('w:val'), 'single')
-            element.set(qn('w:sz'), '6')
-            element.set(qn('w:space'), '0')
-            element.set(qn('w:color'), '000000')
-            borders.append(element)
-        tbl_pr.append(borders)
-
-    profile = get_appearance(get_db)
-    doc = Document()
-
-    # 页面尺寸（A4）与边距
-    section = doc.sections[0]
-    section.orientation = WD_ORIENT.PORTRAIT
-    section.page_width = Cm(21)
-    section.page_height = Cm(29.7)
-    section.top_margin = Cm(2.2)
-    section.bottom_margin = Cm(2.2)
-    section.left_margin = Cm(3.0)
-    section.right_margin = Cm(3.0)
-
-    # 表头：律所名称
-    firm_para = doc.add_paragraph()
-    firm_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    set_run_font(firm_para.add_run(profile['firm_name']), size=16, font='宋体')
-    firm_para.paragraph_format.space_before = Pt(0)
-    firm_para.paragraph_format.space_after = Pt(6)
-
-    # 表头：标题
-    title_para = doc.add_paragraph()
-    title_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    set_run_font(title_para.add_run('业务审批表'), size=26, font='黑体', bold=True)
-    title_para.paragraph_format.space_before = Pt(6)
-    title_para.paragraph_format.space_after = Pt(10)
-
-    # 编号行
-    no_para = doc.add_paragraph()
-    no_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    set_run_font(no_para.add_run('（20　　）'+profile['firm_code']+'律　　字第　　　　　号'), size=12, font='宋体')
-    no_para.paragraph_format.space_before = Pt(0)
-    no_para.paragraph_format.space_after = Pt(6)
-
-    # 审批表主体：9 行 4 列
-    table = doc.add_table(rows=9, cols=4)
-    table.autofit = False
-    set_cell_borders(table)
-
-    col_widths = [Cm(2.7), Cm(4.9), Cm(3.4), Cm(4.0)]
-    for row in table.rows:
-        for idx, cell in enumerate(row.cells):
-            cell.width = col_widths[idx]
-            cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
-
-    row_heights = [1.2, 1.4, 2.2, 1.4, 1.4, 3.6, 2.0, 2.0, 1.9]
-    for idx, height in enumerate(row_heights):
-        table.rows[idx].height = Cm(height)
-        table.rows[idx].height_rule = WD_ROW_HEIGHT_RULE.AT_LEAST
-
-    # 第 1 行：完整编号 | 空 | 承办律师 | 律师库/代理律师
-    add_cell_paragraph(table.cell(0, 0), '完整编号', bold=True)
-    add_cell_paragraph(table.cell(0, 1), '')
-    add_cell_paragraph(table.cell(0, 2), '承办律师', bold=True)
-    add_cell_paragraph(table.cell(0, 3), data.lawyer.strip() or '律师库', size=14)
-
-    # 其余行合并右侧三列
-    for r in range(1, 9):
-        merged = table.cell(r, 1).merge(table.cell(r, 2)).merge(table.cell(r, 3))
-
-    # 第 2 行：委托人
-    add_cell_paragraph(table.cell(1, 0), '委托人', bold=True)
-    add_cell_paragraph(table.cell(1, 1), data.clientName.strip(), size=15, bold=bool(data.clientName.strip()))
-
-    # 第 3 行：涉及当事人
-    add_cell_paragraph(table.cell(2, 0), '涉　　及', bold=True)
-    add_cell_paragraph(table.cell(2, 0), '当　事　人', bold=True, is_first=False)
-    add_cell_paragraph(table.cell(2, 1), data.otherParties.strip(), size=15,
-                       bold=bool(data.otherParties.strip()), underline=bool(data.otherParties.strip()))
-
-    # 第 4 行：委托事项
-    add_cell_paragraph(table.cell(3, 0), '委托事项', bold=True)
-    matter_text = document_cause_label(data.caseType, FRONTEND_DIR) or 'XX 纠纷'
-    add_cell_paragraph(table.cell(3, 1), matter_text)
-
-    # 第 5 行：收费
-    add_cell_paragraph(table.cell(4, 0), '收费', bold=True)
-    add_cell_paragraph(table.cell(4, 1), '/')
-
-    # 第 6 行：承办律师意见（固定承诺文本）
-    add_cell_paragraph(table.cell(5, 0), '承办律师', bold=True)
-    add_cell_paragraph(table.cell(5, 0), '意　　见', bold=True, is_first=False)
-    add_cell_paragraph(table.cell(5, 1), '本人保证委托事宜真实合法，并自愿承担因合同产生的一切法律责任。',
-                       size=12.5, font='楷体', align=WD_ALIGN_PARAGRAPH.LEFT,
-                       first_line_indent=Pt(25))
-    add_cell_paragraph(table.cell(5, 1), '本人承诺，本人申请用章的全部纸质版文件与本人上传于律所 OA 系统的电子文件内容一致，如有不一致，本人自愿承担因此所产生的一切法律责任。',
-                       size=12.5, font='楷体', align=WD_ALIGN_PARAGRAPH.LEFT,
-                       first_line_indent=Pt(25), is_first=False)
-    sign_para = add_cell_paragraph(table.cell(5, 1), '承办律师：', size=12.5, font='楷体',
-                                   align=WD_ALIGN_PARAGRAPH.RIGHT, is_first=False)
-    sign_para.paragraph_format.right_indent = Pt(10)
-
-    # 第 7 行：合规性利益冲突审查确认
-    add_cell_paragraph(table.cell(6, 0), '合规性利益冲', bold=True)
-    add_cell_paragraph(table.cell(6, 0), '突审查确认', bold=True, is_first=False)
-    add_cell_paragraph(table.cell(6, 1), '已预检确认无利冲')
-
-    # 第 8 行：审批人意见
-    add_cell_paragraph(table.cell(7, 0), '审　批　人', bold=True)
-    add_cell_paragraph(table.cell(7, 0), '意　　见', bold=True, is_first=False)
-
-    # 第 9 行：备注
-    add_cell_paragraph(table.cell(8, 0), '备　　注', bold=True)
-
-    # 制表时间
-    date_para = doc.add_paragraph()
-    date_para.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    set_run_font(date_para.add_run('制表时间：　　　年　　月　　日'), size=14, font='宋体')
-    date_para.paragraph_format.space_before = Pt(10)
-
-    from io import BytesIO
-    output = BytesIO()
-    doc.save(output)
-    output.seek(0)
-    return output.getvalue()
+    return _render_business_approval_docx(data, get_db=get_db, frontend_dir=FRONTEND_DIR)
 
 
 @app.post("/api/business-approval/generate")
@@ -12767,164 +10836,10 @@ async def save_rep_identity_cert_to_case(case_id: int, request: RepIdentityCertR
 # 文书合集生成器 API（一次输入，同时生成授权委托书 + 法定代表人身份证明书）
 # ============================================================================
 
-class DocumentBundleRequest(BaseModel):
-    clientType: str = "legal"  # legal 或 natural
-    clientName: str
-    creditCode: str = ""
-    address: str = ""
-    legalRepresentative: str = ""
-    repTitle: str = ""  # 法定代表人职务（用于法定代表人身份证明书）
-    idCard: str = ""
-    court: str = ""  # 受理法院（用于所函）
-    stages: List[str] = []  # 代理阶段（用于所函）
-    lawyers: List[dict] = []
-    parties: List[str] = []
-    caseType: str = ""
-    caseNumber: str = ""
-    entrustType: str
-    authorityContent: Optional[List[str]] = None
-    date: str
-
-
-def _format_chinese_date(date_str: str) -> str:
-    """把 YYYY-MM-DD 转为 中文日期；解析失败时原样返回。"""
-    try:
-        date_obj = datetime.datetime.strptime(date_str, '%Y-%m-%d')
-        return f"{date_obj.year}年{date_obj.month}月{date_obj.day}日"
-    except (TypeError, ValueError):
-        return date_str or ""
-
-
 @app.post("/api/document-bundle/generate")
 async def generate_document_bundle(request: DocumentBundleRequest):
     """一次输入同时生成《所函》《授权委托书》《法定代表人身份证明书》《业务审批表》，打包为 zip 下载。"""
-    try:
-        if not request.clientName.strip():
-            raise HTTPException(status_code=400, detail="请填写委托人名称")
-        if not [l for l in request.lawyers if l.get('name')]:
-            raise HTTPException(status_code=400, detail="请至少添加一名受委托人")
-        if not request.court.strip():
-            raise HTTPException(status_code=400, detail="请填写受理法院")
-        if not [s for s in request.stages if s.strip()]:
-            raise HTTPException(status_code=400, detail="请至少填写一个代理阶段")
-        is_legal = request.clientType == 'legal'
-        include_cert = is_legal
-        if is_legal and (not request.legalRepresentative.strip() or not request.repTitle.strip()):
-            raise HTTPException(status_code=400, detail="法人委托人需填写法定代表人及职务才能生成法定代表人身份证明书")
-
-        named_lawyers = [l for l in request.lawyers if l.get('name')]
-        suohan_request = SuohanRequest(
-            court=request.court,
-            clients=[request.clientName],
-            lawyers=[l['name'] for l in named_lawyers],
-            parties=request.parties,
-            caseType=request.caseType,
-            caseNo=request.caseNumber,
-            stages=[s for s in request.stages if s.strip()],
-            date=_format_chinese_date(request.date),
-            lawyerContacts=named_lawyers,
-            format="word",
-        )
-        suohan_content = _generate_suohan_docx(suohan_request)
-        _save_document_history('suohan', {
-            "clients": [request.clientName],
-            "court": request.court,
-            "lawyers": [l['name'] for l in named_lawyers],
-            "parties": request.parties,
-            "caseType": request.caseType,
-            "caseNumber": request.caseNumber,
-            "stages": [s for s in request.stages if s.strip()],
-            "date": _format_chinese_date(request.date),
-            "lawyerContacts": named_lawyers
-        })
-
-        power_request = PowerAttorneyRequest(
-            clientType=request.clientType,
-            clientName=request.clientName,
-            creditCode=request.creditCode,
-            address=request.address,
-            legalRepresentative=request.legalRepresentative,
-            idCard=request.idCard,
-            lawyers=request.lawyers,
-            parties=request.parties,
-            caseType=request.caseType,
-            caseNumber=request.caseNumber,
-            entrustType=request.entrustType,
-            authorityContent=request.authorityContent,
-            stages=[s for s in request.stages if s.strip()],
-            date=request.date,
-        )
-        power_content = _generate_power_attorney_docx(power_request)
-        _save_document_history('power_attorney', {
-            "clients": [request.clientName],
-            "lawyers": [l['name'] for l in named_lawyers],
-            "parties": request.parties,
-            "caseType": request.caseType,
-            "caseNumber": request.caseNumber,
-            "date": request.date,
-            "lawyerContacts": named_lawyers
-        })
-
-        # 业务审批表：承办律师取第一名受委托人，其他当事人取对方当事人。
-        approval_request = BusinessApprovalRequest(
-            lawyer=named_lawyers[0]['name'],
-            clientName=request.clientName,
-            otherParties="、".join(p for p in request.parties if p.strip()),
-            caseType=request.caseType,
-        )
-        approval_content = _generate_business_approval_docx(approval_request)
-
-        timestamp = datetime.datetime.now().strftime('%Y%m%d%H%M%S')
-        suohan_filename = f"所函_{request.court}_{timestamp}.docx"
-        power_filename = f"授权委托书_{request.clientName}_{timestamp}.docx"
-        approval_filename = f"业务审批表_{request.clientName}_{timestamp}.docx"
-        from .document_bundle_artifacts import store_document_bundle_artifact
-        artifact = store_document_bundle_artifact(
-            get_db,
-            suohan_content,
-            suohan_filename,
-            request.model_dump(),
-        )
-
-        zip_buf = BytesIO()
-        folder = f"文书合集_{request.clientName}_{timestamp}"
-        with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr(f"{folder}/{suohan_filename}", suohan_content)
-            zf.writestr(f"{folder}/{power_filename}", power_content)
-            zf.writestr(f"{folder}/{approval_filename}", approval_content)
-            if include_cert:
-                cert_request = RepIdentityCertRequest(
-                    clientName=request.clientName,
-                    repName=request.legalRepresentative,
-                    repTitle=request.repTitle,
-                    date=request.date,
-                )
-                cert_content = _generate_rep_identity_cert_docx(cert_request)
-                _save_document_history('rep_identity_cert', {
-                    "clients": [request.clientName],
-                    "repName": request.legalRepresentative,
-                    "repTitle": request.repTitle,
-                    "date": request.date
-                })
-                cert_filename = f"法定代表人身份证明书_{request.clientName}_{timestamp}.docx"
-                zf.writestr(f"{folder}/{cert_filename}", cert_content)
-        zip_buf.seek(0)
-        from fastapi.responses import StreamingResponse
-        from urllib.parse import quote
-        zip_name = f"文书合集_{request.clientName}_{timestamp}.zip"
-        return StreamingResponse(
-            zip_buf,
-            media_type="application/zip",
-            headers={
-                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(zip_name)}",
-                "X-APEX-Document-Artifact-Id": artifact["artifact_id"],
-                "X-APEX-Document-Artifact-Sha256": artifact["sha256"],
-            },
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"生成文书合集失败: {str(e)}")
+    return _generate_document_bundle(request, get_db=get_db, frontend_dir=FRONTEND_DIR)
 
 
 @app.get("/document-bundle-generator")
@@ -12946,88 +10861,7 @@ async def document_bundle_generator():
 @app.post("/api/case-manager/cases/{case_id}/authorization-materials/document-bundle")
 async def save_document_bundle_to_case(case_id: int, request: DocumentBundleRequest):
     """将文书合集（所函 + 授权委托书 + 法定代表人身份证明书 + 业务审批表）归档到案件文件夹。"""
-    from .case_automation import store_case_file
-    if not [l for l in request.lawyers if l.get('name')]:
-        raise HTTPException(status_code=400, detail="请至少添加一名受委托人")
-    if not request.court.strip():
-        raise HTTPException(status_code=400, detail="请填写受理法院")
-    if not [s for s in request.stages if s.strip()]:
-        raise HTTPException(status_code=400, detail="请至少填写一个代理阶段")
-    timestamp = datetime.datetime.now().strftime('%Y%m%d')
-    named_lawyers = [l for l in request.lawyers if l.get('name')]
-    results = []
-    suohan_request = SuohanRequest(
-        court=request.court,
-        clients=[request.clientName],
-        lawyers=[l['name'] for l in named_lawyers],
-        parties=request.parties,
-        caseType=request.caseType,
-        caseNo=request.caseNumber,
-        stages=[s for s in request.stages if s.strip()],
-        date=_format_chinese_date(request.date),
-        lawyerContacts=named_lawyers,
-        format="word",
-    )
-    suohan_content = _generate_suohan_docx(suohan_request)
-    results.append(store_case_file(
-        get_db, case_id, "authorization",
-        f"所函_{request.court}_{timestamp}.docx", suohan_content,
-        mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        source_type="document_bundle_generator", metadata={"client": request.clientName, "court": request.court},
-    ))
-    power_request = PowerAttorneyRequest(
-        clientType=request.clientType,
-        clientName=request.clientName,
-        creditCode=request.creditCode,
-        address=request.address,
-        legalRepresentative=request.legalRepresentative,
-        idCard=request.idCard,
-        lawyers=request.lawyers,
-        parties=request.parties,
-        caseType=request.caseType,
-        caseNumber=request.caseNumber,
-        entrustType=request.entrustType,
-        authorityContent=request.authorityContent,
-        stages=[s for s in request.stages if s.strip()],
-        date=request.date,
-    )
-    power_content = _generate_power_attorney_docx(power_request)
-    results.append(store_case_file(
-        get_db, case_id, "authorization",
-        f"授权委托书_{request.clientName}_{timestamp}.docx", power_content,
-        mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        source_type="document_bundle_generator", metadata={"client": request.clientName},
-    ))
-    approval_request = BusinessApprovalRequest(
-        lawyer=named_lawyers[0]['name'],
-        clientName=request.clientName,
-        otherParties="、".join(p for p in request.parties if p.strip()),
-        caseType=request.caseType,
-    )
-    approval_content = _generate_business_approval_docx(approval_request)
-    results.append(store_case_file(
-        get_db, case_id, "authorization",
-        f"业务审批表_{request.clientName}_{timestamp}.docx", approval_content,
-        mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        source_type="document_bundle_generator", metadata={"client": request.clientName},
-    ))
-    if request.clientType == 'legal':
-        if not request.legalRepresentative.strip() or not request.repTitle.strip():
-            raise HTTPException(status_code=400, detail="法人委托人需填写法定代表人及职务")
-        cert_request = RepIdentityCertRequest(
-            clientName=request.clientName,
-            repName=request.legalRepresentative,
-            repTitle=request.repTitle,
-            date=request.date,
-        )
-        cert_content = _generate_rep_identity_cert_docx(cert_request)
-        results.append(store_case_file(
-            get_db, case_id, "authorization",
-            f"法定代表人身份证明书_{request.clientName}_{timestamp}.docx", cert_content,
-            mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            source_type="document_bundle_generator", metadata={"client": request.clientName},
-        ))
-    return {"ok": True, "files": results}
+    return _save_document_bundle_to_case(case_id, request, get_db=get_db, frontend_dir=FRONTEND_DIR)
 
 
 # ─────────────────────────────────────────────
@@ -13627,45 +11461,7 @@ app.on_event("shutdown")(_qq_mail_routes.stop_invoice_scheduler)
 
 
 async def _maybe_run_daily_national_law_scan():
-    if os.environ.get("NATIONAL_LAW_SCHEDULER_DISABLED") == "1":
-        return
-    now = datetime.datetime.now()
-    cutoff = (now - datetime.timedelta(hours=24)).isoformat()
-    with get_db() as conn:
-        bound_count = conn.execute("SELECT COUNT(*) FROM national_law_articles").fetchone()[0]
-        recent = conn.execute(
-            """SELECT id FROM national_law_update_scans
-               WHERE mode='automatic' AND created_at>=? ORDER BY id DESC LIMIT 1""", (cutoff,)
-        ).fetchone()
-        active = conn.execute(
-            "SELECT id FROM national_law_update_scans WHERE status IN ('queued','running') LIMIT 1"
-        ).fetchone()
-        if not bound_count or recent or active:
-            return
-        cur = conn.execute(
-            "INSERT INTO national_law_update_scans(mode,status,created_at) VALUES ('automatic','queued',?)",
-            (now.isoformat(),),
-        )
-        conn.commit()
-        scan_id = cur.lastrowid
-    try:
-        task = asyncio.create_task(_run_national_law_scan(scan_id))
-        _national_law_scan_tasks[scan_id] = task
-        task.add_done_callback(lambda done: _finish_national_law_scan_task(scan_id, done))
-        try:
-            await task
-        except asyncio.CancelledError:
-            if not task.cancelled():
-                raise
-    except Exception as exc:
-        with get_db() as conn:
-            conn.execute(
-                """UPDATE national_law_update_scans
-                   SET status='failed',error=?,completed_at=? WHERE id=?""",
-                (str(exc)[:1000], datetime.datetime.now().isoformat(), scan_id),
-            )
-            conn.commit()
-        raise
+    return await _national_law_workflow.maybe_run_daily_scan()
 
 
 async def _radar_scheduler_loop():

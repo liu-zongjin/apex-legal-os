@@ -13,7 +13,7 @@ with sync_playwright() as p:
     page=browser.new_page(viewport={'width':1440,'height':1100})
     page.set_content('<div id="content"></div>')
     page.add_style_tag(path=str(ROOT/'frontend/case-manager.css'))
-    page.evaluate("window.$=id=>document.getElementById(id);window.esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('\\\"','&quot;');window.state={calendarOptions:['匿名-iCloud'],calendarSettings:"+__import__('json').dumps(fx.scope['calendar_settings']())+"};")
+    page.evaluate("window.$=id=>document.getElementById(id);window.esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('\\\"','&quot;');window.state={calendarOptions:['匿名-iCloud'],calendarSettings:"+__import__('json').dumps(fx.calendar_settings())+"};")
     page.add_script_tag(content=chunk+collect+';renderCalendar();')
     assert page.locator('.calendar-rule-row').count()==4
     assert page.locator('#todoReminderDays').input_value()=='0'

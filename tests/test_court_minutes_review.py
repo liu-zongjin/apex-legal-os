@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from backend import main
+from backend import main, national_law_documents
 from backend.library_law_review import meeting_minutes_source, meeting_minutes_evidence
 
 
@@ -36,9 +36,9 @@ class CourtMinutesReviewTests(unittest.IsolatedAsyncioTestCase):
         self.tmp.cleanup()
 
     async def _scan(self):
-        with patch.object(main, '_load_court_minutes_document', AsyncMock(return_value=(self.after, main.compute_hash(self.after)))), \
-             patch.object(main, '_court_minutes_status', AsyncMock(return_value={'label': '未查到可核验的效力状态'})):
-            await main._run_national_law_scan(self.scan_id)
+        with patch.object(main._national_law_workflow, 'load_court_minutes_document', AsyncMock(return_value=(self.after, main.compute_hash(self.after)))), \
+             patch.object(national_law_documents, 'court_minutes_status', AsyncMock(return_value={'label': '未查到可核验的效力状态'})):
+            await main._national_law_workflow.run_scan(self.scan_id)
         with main.get_db() as conn:
             return dict(conn.execute('SELECT * FROM national_law_update_items WHERE scan_id=?', (self.scan_id,)).fetchone())
 
@@ -49,7 +49,7 @@ class CourtMinutesReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(detail['content_changed'])
         self.assertTrue(detail['excerpts'])
         self.assertEqual(detail['court_source'], self.source)
-        with patch.object(main, '_load_court_minutes_document', AsyncMock(return_value=(self.after, main.compute_hash(self.after)))):
+        with patch.object(main._national_law_workflow, 'load_court_minutes_document', AsyncMock(return_value=(self.after, main.compute_hash(self.after)))):
             payload = main.NationalLawApplyPayload(items=[{'item_id': item['id'], 'action': 'replace'}])
             result = (await main.apply_national_law_updates(self.scan_id, payload))['results'][0]
         self.assertTrue(result['success'], result)
@@ -67,7 +67,7 @@ class CourtMinutesReviewTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(conn.execute('SELECT content FROM articles WHERE id=?', (self.article_id,)).fetchone()[0], '替换后的新编辑')
             conn.execute('UPDATE articles SET content=? WHERE id=?', (self.after, self.article_id))
             conn.commit()
-        with patch.object(main, '_enqueue_knowledge_job', return_value=(None, False)):
+        with patch.object(main._national_law_workflow, 'enqueue_knowledge_job', return_value=(None, False)):
             await main.rollback_national_law_update(item['id'])
         with main.get_db() as conn:
             self.assertEqual(conn.execute('SELECT content FROM articles WHERE id=?', (self.article_id,)).fetchone()[0], self.before)
@@ -76,21 +76,21 @@ class CourtMinutesReviewTests(unittest.IsolatedAsyncioTestCase):
     async def test_changed_court_or_local_content_rejects_replace(self):
         item = await self._scan()
         payload = main.NationalLawApplyPayload(items=[{'item_id': item['id'], 'action': 'replace'}])
-        with patch.object(main, '_load_court_minutes_document', AsyncMock(return_value=('new', main.compute_hash('new')))):
+        with patch.object(main._national_law_workflow, 'load_court_minutes_document', AsyncMock(return_value=('new', main.compute_hash('new')))):
             result = (await main.apply_national_law_updates(self.scan_id, payload))['results'][0]
         self.assertFalse(result['success'])
         self.assertIn('法院原文已变化', result['error'])
         with main.get_db() as conn:
             conn.execute('UPDATE articles SET content=? WHERE id=?', ('本地更改', self.article_id))
             conn.commit()
-        with patch.object(main, '_load_court_minutes_document', AsyncMock(return_value=(self.after, main.compute_hash(self.after)))):
+        with patch.object(main._national_law_workflow, 'load_court_minutes_document', AsyncMock(return_value=(self.after, main.compute_hash(self.after)))):
             result = (await main.apply_national_law_updates(self.scan_id, payload))['results'][0]
         self.assertFalse(result['success'])
         self.assertIn('知识库正文已变化', result['error'])
 
     async def test_eight_minutes_do_not_invent_status(self):
         source = meeting_minutes_source('第八次全国法院民事商事审判工作会议（民事部分）纪要')
-        status = await main._court_minutes_status(source)
+        status = await national_law_documents.court_minutes_status(source)
         self.assertIn('未查到', status['label'])
         self.assertNotIn('url', status)
 
@@ -111,16 +111,16 @@ class CourtMinutesReviewTests(unittest.IsolatedAsyncioTestCase):
         manager = MagicMock()
         manager.__aenter__ = AsyncMock(return_value=client)
         manager.__aexit__ = AsyncMock(return_value=False)
-        with patch.object(main.httpx, 'AsyncClient', return_value=manager):
-            status = await main._court_minutes_status(self.source)
+        with patch.object(national_law_documents.httpx, 'AsyncClient', return_value=manager):
+            status = await national_law_documents.court_minutes_status(self.source)
         self.assertEqual(status['label'], '现行有效')
         self.assertEqual(status['source'], '中国证券投资基金业协会法规库')
         response.content = '<p>另一份文件</p><p>效力状态 现行有效</p>'.encode()
-        with patch.object(main.httpx, 'AsyncClient', return_value=manager):
-            status = await main._court_minutes_status(self.source)
+        with patch.object(national_law_documents.httpx, 'AsyncClient', return_value=manager):
+            status = await national_law_documents.court_minutes_status(self.source)
         self.assertIn('未查到', status['label'])
 
     async def test_unknown_source_is_not_fetched(self):
         source = {**self.source, 'url': 'http://127.0.0.1/private'}
         with self.assertRaises(ValueError):
-            await main._load_court_minutes_document(source)
+            await main._national_law_workflow.load_court_minutes_document(source)

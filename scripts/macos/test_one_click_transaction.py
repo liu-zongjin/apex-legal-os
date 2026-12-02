@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import sqlite3
 import subprocess
 import tempfile
@@ -79,6 +80,17 @@ with DiagnosticTemporaryDirectory(prefix='stella-real-update-', dir=RUNNER) as f
             initial.terminate()
             initial.wait(timeout=30)
 
+    court_profile = runtime / 'data/court_online_service/browser-profiles/acct_0123456789abcdef'
+    court_profile.mkdir(parents=True, exist_ok=True)
+    locks = {
+        'RunningChromeVersion': '1.0.0.0:1',
+        'SingletonCookie': '1234',
+        'SingletonLock': socket.gethostname() + '-99999999',
+        'SingletonSocket': str(base / 'unused-test-socket'),
+    }
+    for name, target in locks.items():
+        (court_profile / name).symlink_to(target)
+
     bare, author = base / 'remote.git', base / 'author'
     git('clone', '--bare', str(ROOT), str(bare))
     git('clone', str(bare), str(author))
@@ -150,6 +162,8 @@ with DiagnosticTemporaryDirectory(prefix='stella-real-update-', dir=RUNNER) as f
     backup = Path(next(line[7:] for line in output.getvalue().splitlines() if line.startswith('BACKUP ')))
     assert not previous.exists() and not backup.exists() and APP.is_dir()
     assert (runtime / 'uploads/fixture.txt').read_text() == 'anonymous attachment'
+    assert all((court_profile / name).is_symlink() and os.readlink(court_profile / name) == target
+               for name, target in locks.items())
     with sqlite3.connect(runtime / 'legal_kb.db') as database:
         assert database.execute("SELECT count(*) FROM case_manager_cases WHERE title=?",
                                 ('Anonymous one-click update case',)).fetchone()[0] == 1

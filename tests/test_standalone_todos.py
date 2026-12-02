@@ -1,57 +1,30 @@
 """Real reminder API/SQLite operations on an anonymous database, no desktop sync."""
-import ast
-import contextlib
+import datetime
+import json
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from backend import case_manager as module
-from backend.migrations import _allow_standalone_todos
-from tests.test_series_manager import BASE_SCHEMA
+from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
+from backend import case_calendar, platform_capabilities
+from backend.migrations import _allow_standalone_todos
+from tests.case_manager_fixture import case_manager_client
+from tests.test_series_manager import BASE_SCHEMA
 
 
 class TodoFixture:
     def __init__(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='stella-ordinary-todos-')
         self.path = Path(self.tmp.name) / 'fixture.db'
-        with sqlite3.connect(self.path) as db:
-            db.executescript(BASE_SCHEMA)
-            db.execute("ALTER TABLE case_manager_todos ADD COLUMN recurrence TEXT DEFAULT ''")
-            db.execute("ALTER TABLE case_manager_todos ADD COLUMN completed_at TEXT DEFAULT ''")
-            db.execute("ALTER TABLE case_manager_todos ADD COLUMN completed_ledger_id INTEGER")
-            db.execute("INSERT INTO case_manager_cases(id,title,source_status,created_at,updated_at) VALUES(1,'匿名案件','active','old','old')")
-            _allow_standalone_todos(db)
-        @contextlib.contextmanager
-        def get_db():
-            db = sqlite3.connect(self.path)
-            db.row_factory = sqlite3.Row
-            db.execute('PRAGMA foreign_keys=ON')
-            try:
-                yield db
-            finally:
-                db.close()
-        self.get_db = get_db
-        app = FastAPI()
-        self.syncs = []
-        tree = ast.parse((ROOT / 'backend/case_manager.py').read_text())
-        register = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'register_case_manager_routes')
-        names = {'normalize_todo_recurrence','source_key','merge_text_values','merge_record_text',
-                 'upsert_todo','audit_row','add_audit_log','audit_text','save_reminder','create_todo','update_todo','get_todos',
-                 'complete_todo','delete_todo','calendar_item',
-                 'todo_occurrences_between','advance_todo_occurrence','add_months','case_manager_events'}
-        functions = [node for node in register.body if isinstance(node,(ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names]
-        self.scope = {**vars(module), 'app': app, 'get_db': get_db, 'ENTITY_AUDIT_NAMES': {'todo':'待办'}, 'ENTITY_AUDIT_FIELDS': {'todo':{}},
-                      'annotate_series_reminders': lambda items: items, 'annotate_message_sources': lambda db,items,*kind: items,
-                      'auto_sync_if_enabled': lambda *a,**k: self.syncs.append(a), 'delete_calendar_sync_record': lambda *a: None,
-                      'move_matter_local_links': lambda *a: None}
-        exec(compile(ast.Module(body=functions,type_ignores=[]), '<real-todo-routes>', 'exec'), self.scope)
-        self.client = TestClient(app)
+        self.client, self.get_db = case_manager_client(self.path)
+        with self.get_db() as db:
+            db.execute("""INSERT INTO case_manager_cases(id,title,source_status,created_at,updated_at)
+                          VALUES(1,'匿名案件','active','old','old')""")
 
     def close(self):
+        self.client.close()
         self.tmp.cleanup()
 
 
@@ -73,9 +46,26 @@ class StandaloneTodoTests(unittest.TestCase):
         self.assertIsNone(item['case_id'])
         self.assertEqual(item['title'], '')
         self.assertEqual(item['recurrence'], 'weekly')
-        self.assertEqual(self.fx.scope['calendar_item']('todo', item_id)['id'], item_id)
         events = self.client.get('/api/case-manager/events?types=todo&start=2026-10-26&end=2026-11-03').json()['items']
-        self.assertEqual(len(events), 2)
+        self.assertEqual([event['id'] for event in events], [item_id, item_id])
+
+        bridge_path = self.fx.path.with_name('anonymous-calendar-bridge')
+        payloads = []
+
+        def calendar_bridge(args, **_):
+            self.assertEqual(args[:2], [str(bridge_path), 'upsert'])
+            payloads.append(json.loads(Path(args[2]).read_text(encoding='utf-8')))
+            return subprocess.CompletedProcess(args, 0, stdout='{"ok":true,"identifier":"anonymous-event"}', stderr='')
+
+        with patch.object(platform_capabilities, 'enabled', return_value=True), \
+             patch.object(case_calendar, 'macos_helper', return_value=bridge_path), \
+             patch.object(case_calendar.subprocess, 'run', side_effect=calendar_bridge):
+            synced = self.client.post('/api/case-manager/calendar/sync')
+        self.assertEqual(synced.status_code, 200, synced.text)
+        self.assertEqual(synced.json()['synced'], 1)
+        self.assertEqual(synced.json()['details'][0]['item_id'], item_id)
+        self.assertEqual(payloads[0]['recurrence'], 'weekly')
+        self.assertIn(self.body['todo_title'], payloads[0]['title'])
         with self.fx.get_db() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM case_manager_cases').fetchone()[0], 1)
             self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
@@ -91,7 +81,13 @@ class StandaloneTodoTests(unittest.TestCase):
             self.assertEqual(r.status_code,200,r.text)
             self.assertIsNone(r.json()['ledger_id'])
         self.assertEqual(self.client.get('/api/case-manager/todos').json()['items'], [])
-        self.assertIsNone(self.fx.scope['calendar_item']('todo', new_id))
+        events = self.client.get('/api/case-manager/events?types=todo&start=2026-10-26&end=2026-11-03')
+        self.assertEqual(events.json()['items'], [])
+        with patch.object(case_calendar.subprocess, 'run', side_effect=AssertionError('unexpected desktop sync')) as bridge:
+            synced = self.client.post('/api/case-manager/calendar/sync')
+        self.assertEqual(synced.status_code, 200, synced.text)
+        self.assertEqual(synced.json()['details'], [])
+        bridge.assert_not_called()
     def test_invalid_case_and_empty_task_are_rejected_without_new_case(self):
         for patch in ({'case_id':999}, {'todo_title':''}, {'case_id':'invalid'}):
             r = self.client.post('/api/case-manager/todos', json={**self.body, **patch})
@@ -115,9 +111,6 @@ class StandaloneTodoTests(unittest.TestCase):
             self.assertEqual(tuple(item), ('case-record-todo:ledger:1','修改备注'))
             self.assertEqual(db.execute('SELECT COUNT(*) FROM case_manager_todos').fetchone()[0],2)
     def test_case_linked_completion_keeps_ledger_behavior(self):
-        with self.fx.get_db() as db:
-            db.executescript("""CREATE TABLE research_projects(id INTEGER PRIMARY KEY,case_id,name,client,case_info,issues,status,notes,created_at,updated_at);
-                CREATE TABLE research_case_ledgers(id INTEGER PRIMARY KEY,project_id,title,content,happened_at,created_at,updated_at);""")
         item_id = self.create({'case_id':1})
         for _ in range(2):
             r = self.client.post(f'/api/case-manager/todos/{item_id}/complete',json={'completed_at':'2026-10-26'})
@@ -127,19 +120,16 @@ class StandaloneTodoTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT COUNT(*) FROM research_case_ledgers').fetchone()[0],1)
 
     def test_home_reminder_cache_includes_ordinary_todos(self):
-        import datetime, hashlib, json
-        tree = ast.parse((ROOT / 'backend/main.py').read_text())
-        names = {'_home_reminder_local_signature','_home_reminder_item'}
-        nodes = [node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in names]
-        env = {**vars(module), 'get_db':self.fx.get_db, 'datetime':datetime, 'hashlib':hashlib, 'json':json,'sqlite3':sqlite3}
-        exec(compile(ast.Module(body=nodes,type_ignores=[]),'<home-reminders>', 'exec'),env)
-        before = env['_home_reminder_local_signature']()
-        today = datetime.date.today().isoformat()
-        item_id = self.create({'remind_at':today+'T10:00'})
-        self.assertNotEqual(before,env['_home_reminder_local_signature']())
-        with self.fx.get_db() as db:
-            row = db.execute('SELECT id,title,todo_title AS reminder_type,remind_at,notes FROM case_manager_todos WHERE id=?',(item_id,)).fetchone()
-            self.assertEqual(env['_home_reminder_item'](row,'todos','remind_at','待办','notes')['title'], self.body['todo_title'])
+        from backend import main
+
+        with patch.object(main, 'get_db', self.fx.get_db):
+            before = main._home_reminder_local_signature()
+            today = datetime.date.today().isoformat()
+            item_id = self.create({'remind_at': today+'T10:00'})
+            self.assertNotEqual(before, main._home_reminder_local_signature())
+            with self.fx.get_db() as db:
+                row = db.execute('SELECT id,title,todo_title AS reminder_type,remind_at,notes FROM case_manager_todos WHERE id=?',(item_id,)).fetchone()
+                self.assertEqual(main._home_reminder_item(row,'todos','remind_at','待办','notes')['title'], self.body['todo_title'])
 
     def test_empty_migration_retains_deleted_id_high_water(self):
         db = sqlite3.connect(':memory:')

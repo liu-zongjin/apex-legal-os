@@ -14,6 +14,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -28,6 +29,10 @@ import importlib.util
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts import source_checkout, source_constraints
+from scripts.court_browser_profiles import (
+    CHROMIUM_ACCOUNT_PROFILES, CHROMIUM_PROFILE, COURT_SERVICE,
+    is_chromium_bookkeeping_link, is_court_browser_profile,
+)
 
 OFFICIAL = 'https://github.com/liu-zongjin/apex-legal-os.git'
 STABLE_REF = 'refs/heads/stella-stable'
@@ -139,9 +144,11 @@ def wait_for_exit(pid, timeout=45):
     raise UpdateError('Stella 尚未正常退出；未进行更新。')
 
 
-class RuntimeLock:
-    def __init__(self, runtime):
-        self.path = runtime / 'source.lock'
+class SourceFileLock:
+    def __init__(self, path, busy_message, timeout=0):
+        self.path = path
+        self.busy_message = busy_message
+        self.timeout = timeout
         self.file = None
 
     def __enter__(self):
@@ -151,7 +158,7 @@ class RuntimeLock:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             self.file.close()
             raise UpdateError('资料锁文件无效。')
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + self.timeout
         while True:
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -159,12 +166,23 @@ class RuntimeLock:
             except BlockingIOError:
                 if time.monotonic() >= deadline:
                     self.file.close()
-                    raise UpdateError('后台仍在使用资料，未进行更新。')
+                    raise UpdateError(self.busy_message)
                 time.sleep(.25)
 
     def __exit__(self, *_):
         fcntl.flock(self.file.fileno(), fcntl.LOCK_UN)
         self.file.close()
+
+
+class RuntimeLock(SourceFileLock):
+    def __init__(self, runtime):
+        super().__init__(runtime / 'source.lock',
+                         '后台仍在使用资料，未进行更新。请退出 Stella 后重试。', timeout=30)
+
+
+class UpdateLock(SourceFileLock):
+    def __init__(self, base):
+        super().__init__(base / 'update.lock', '已有更新正在运行，请查看原更新窗口或日志。')
 
 
 def prepare_checkout(base, root, current, expected, log=None):
@@ -186,11 +204,26 @@ def prepare_checkout(base, root, current, expected, log=None):
 
 def run_step(command, env, log, timeout):
     try:
-        result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
-                                stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
+        with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=log,
+                              stderr=subprocess.STDOUT, start_new_session=True) as child:
+            try:
+                exit_code = child.wait(timeout=timeout)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                # The shell may have spawned pip or its build tools. This group
+                # belongs to the isolated candidate, separate from the live app.
+                try:
+                    os.killpg(child.pid, signal.SIGTERM)
+                    child.wait(timeout=5)
+                except (ProcessLookupError, subprocess.TimeoutExpired):
+                    pass
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                raise
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise UpdateError('准备新版本超时或无法启动，请查看本地日志。') from exc
-    if result.returncode:
+    if exit_code:
         raise UpdateError('准备新版本失败，请查看本地日志。')
 
 
@@ -297,25 +330,57 @@ def smoke_test(candidate_app, base, log):
                     child.wait()
 
 
-CHROMIUM_PROFILE = Path('data/court_online_service/browser-profile')
-CHROMIUM_LINKS = frozenset(('RunningChromeVersion', 'SingletonSocket', 'SingletonCookie', 'SingletonLock'))
+def _profile_directory_present(path):
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISDIR(mode):
+        raise UpdateError('法院服务浏览器资料目录不是普通目录，无法自动备份。')
+    return True
+
+
+def _chromium_profile_directories(runtime):
+    for parent in (runtime / 'data', runtime / COURT_SERVICE):
+        if not _profile_directory_present(parent):
+            return
+    legacy = runtime / CHROMIUM_PROFILE
+    if _profile_directory_present(legacy):
+        yield legacy
+    accounts = runtime / CHROMIUM_ACCOUNT_PROFILES
+    if _profile_directory_present(accounts):
+        for profile in accounts.iterdir():
+            if is_court_browser_profile(profile.relative_to(runtime)) and _profile_directory_present(profile):
+                yield profile
 
 
 def ensure_browser_stopped(runtime):
-    lock = runtime / CHROMIUM_PROFILE / 'SingletonLock'
-    if not lock.is_symlink():
-        return
-    value = os.readlink(lock)
-    hostname, separator, pid = value.rpartition('-')
-    if not separator or not pid.isdigit() or hostname not in (socket.gethostname(), socket.gethostname().split('.')[0]):
-        raise UpdateError('法院服务浏览器的状态无法确认，请关闭浏览器后重试。')
-    try:
-        os.kill(int(pid), 0)
-    except ProcessLookupError:
-        return
-    except PermissionError as exc:
-        raise UpdateError('无法确认法院服务浏览器是否已关闭。') from exc
-    raise UpdateError('法院服务浏览器仍在使用资料，请关闭后重试。')
+    host = socket.gethostname()
+    unknown = '法院服务浏览器的状态无法确认，请关闭浏览器后重试。'
+    for profile in _chromium_profile_directories(runtime):
+        lock = profile / 'SingletonLock'
+        try:
+            mode = lock.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise UpdateError(unknown) from exc
+        if not stat.S_ISLNK(mode):
+            raise UpdateError(unknown)
+        try:
+            hostname, separator, pid = os.readlink(lock).rpartition('-')
+        except OSError as exc:
+            raise UpdateError(unknown) from exc
+        if (not separator or hostname not in (host, host.split('.')[0])
+                or re.fullmatch(r'[0-9]{1,10}', pid) is None or not 0 < int(pid) <= 2**31 - 1):
+            raise UpdateError(unknown)
+        try:
+            os.kill(int(pid), 0)
+        except ProcessLookupError:
+            continue
+        except OSError as exc:
+            raise UpdateError(unknown) from exc
+        raise UpdateError('法院服务浏览器仍在使用资料，请关闭后重试。')
 
 
 def profile_snapshot(runtime, include_inode=True):
@@ -327,7 +392,7 @@ def profile_snapshot(runtime, include_inode=True):
             relative = path.relative_to(runtime)
             entry = path.lstat()
             if stat.S_ISLNK(entry.st_mode):
-                if relative.parent != CHROMIUM_PROFILE or name not in CHROMIUM_LINKS:
+                if not is_chromium_bookkeeping_link(relative):
                     raise UpdateError('资料目录包含无法自动备份的链接，请让 AI 协助检查。')
                 entries[str(relative)] = ('link', os.readlink(path))
             elif stat.S_ISREG(entry.st_mode):
@@ -423,22 +488,25 @@ def main():
     log_path = base / 'logs' / ('update-' + uuid.uuid4().hex + '.log')
     print('LOG ' + str(log_path), flush=True)
     descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, 'w', encoding='utf-8', buffering=1) as log, ErrorLog(log):
+    with os.fdopen(descriptor, 'w', encoding='utf-8', buffering=1) as log, ErrorLog(log), UpdateLock(base):
         status('正在等待 Stella 保存并退出…', step=1, log=log)
         wait_for_exit(args.parent_pid)
+        status('正在获取稳定源码并核对版本…', step=2, log=log)
+        candidate = prepare_checkout(base, root, current, args.revision, log=log)
+        candidate_app = app.parent / ('.Stella-update-' + uuid.uuid4().hex + '.app')
+        status('正在准备依赖并编译新版本…', step=3, log=log)
+        build_candidate(candidate, candidate_app, base, log, root)
+        status('正在使用空白资料验证新版本…', step=4, log=log)
+        smoke_test(candidate_app, base, log)
+        verify_candidate(candidate, candidate_app, args.revision)
+        # Candidate preparation can take a long time on a slow network. Only
+        # the operations on the real profile and application need its lock.
+        status('正在等待取得资料锁，以便备份和切换…', step=5, log=log)
         with RuntimeLock(runtime):
-            # The app may have been moved or the checkout edited during shutdown.
+            # The app may have reopened or changed while we prepared its replacement.
             _, _, _, checked = identify(root, app, runtime)
             if checked != current:
                 raise UpdateError('原源码版本已改变，未继续更新。')
-            status('正在获取稳定源码并核对版本…', step=2, log=log)
-            candidate = prepare_checkout(base, root, current, args.revision, log=log)
-            candidate_app = app.parent / ('.Stella-update-' + uuid.uuid4().hex + '.app')
-            status('正在准备依赖并编译新版本…', step=3, log=log)
-            build_candidate(candidate, candidate_app, base, log, root)
-            status('正在使用空白资料验证新版本…', step=4, log=log)
-            smoke_test(candidate_app, base, log)
-            verify_candidate(candidate, candidate_app, args.revision)
             status('正在备份现有案件、附件和设置…', step=5, log=log)
             backup = backup_profile(runtime, base)
             print('BACKUP ' + str(backup), flush=True)

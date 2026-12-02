@@ -231,9 +231,6 @@
   }
   new ResizeObserver(scheduleCaseTitle).observe(document.querySelector('.case-bar-title'));
   document.fonts?.ready.then(scheduleCaseTitle);
-  const timelineLaneLabels = `
-    <div class="timeline-lane lane-client"><strong>我方材料</strong></div>
-    <div class="timeline-lane lane-other"><strong>对方、其他方及待确认来源</strong></div>`;
   function updateContextOffset(){
     const style=getComputedStyle(contextBar);
     const offset=style.position==='sticky'?Math.ceil(contextBar.getBoundingClientRect().height+(parseFloat(style.top)||0)+16):16;
@@ -244,10 +241,12 @@
     const active = state.kind === 'timeline' && !$('detailPanel').hidden;
     const bar = contextBar.getBoundingClientRect();
     const railHeight = active && $('detail').querySelector('.timeline-rail')?.offsetHeight;
+    const legendHeight = active && $('detail').querySelector('.timeline-legend')?.offsetHeight;
     const bounds = active && $('detail').querySelector('.timeline-list')?.getBoundingClientRect();
     const style = document.documentElement.style;
     style.setProperty('--timeline-editor-offset', `${Math.max(8, Math.ceil(bar.bottom + 8))}px`);
     if (railHeight) style.setProperty('--timeline-index-height', `${railHeight}px`);
+    if (legendHeight) style.setProperty('--timeline-legend-height', `${legendHeight}px`);
     if (bounds) {
       style.setProperty('--timeline-editor-left', `${Math.max(12, Math.round(bounds.left))}px`);
       style.setProperty('--timeline-editor-right', `${Math.max(12, Math.round(innerWidth - bounds.right))}px`);
@@ -1090,10 +1089,26 @@
       refresh.removeAttribute('aria-label');
     }
     $('topTimelineExport').hidden = $('timelineMore').hidden = !active;
+    $('timelineCompact').hidden = !complete;
+    $('timelineCompact').disabled = state.busy;
+    $('timelineCompact').setAttribute('aria-pressed', String(timelineCompact));
     $('topTimelineExport').disabled = $('timelineMore').disabled = !complete || state.busy;
     refresh.disabled = !state.caseId || state.busy;
     if (!complete) closeTimelinePopovers();
   }
+  $('timelineCompact').onclick = () => {
+    const nodes = [...$('detail').querySelectorAll('[data-timeline-node]')];
+    const top = contextBar.getBoundingClientRect().bottom;
+    const reading = nodes.find(node => node.getBoundingClientRect().bottom > top);
+    const keepPlace = reading && nodes[0].getBoundingClientRect().top < top && reading.getBoundingClientRect().top < innerHeight;
+    dismissTimelineReview();
+    closeTimelinePopovers();
+    timelineCompact = !timelineCompact;
+    try { localStorage.setItem(timelineCompactKey, String(timelineCompact)); }
+    catch { /* The view still works when storage is unavailable. */ }
+    renderDetail();
+    if (keepPlace) timelineNode(reading.dataset.timelineNode)?.scrollIntoView({block:'start', behavior:'instant'});
+  };
   $('refresh').onclick = event => {
     if (completedTimeline()) {
       const panel = $('timelineTopFilters');
@@ -1647,6 +1662,10 @@
     if(job.kind==='timeline')$('detail').innerHTML+=renderTimeline(job,[]);
   }
   let timelineReviewOpen=false,timelineAnimationPending=false;
+  const timelineCompactKey = 'stella.caseTimeline.compact';
+  let timelineCompact = false;
+  try { timelineCompact = localStorage.getItem(timelineCompactKey) === 'true'; }
+  catch { /* Start in the detailed view when storage is unavailable. */ }
   let timelineSelection='',timelineFilter='all',timelineParty='',timelineCategory='',timelineJob='',timelineSelected=new Set();
   const timelineFilters = {all:'全部事件',unknown:'日期不确定',pending:'待复核',excluded:'已删除'};
   function visibleTimelineEvents(events) {
@@ -1680,7 +1699,59 @@
     return result;
   }
   function timelineDateKey(row) {
-    return row.sort_start ? `${row.date_precision}:${row.sort_start}:${row.sort_end}` : `unknown:${(row.date_text || '').normalize('NFKC').replace(/\s+/g,'')}`;
+    if (row._savedDateText !== undefined && row._savedDateText !== row.date_text) return `draft:${row.id}`;
+    if (!row.sort_start) return 'unknown';
+    if (row.date_precision === 'range') return `range:${row.date_text.normalize('NFKC').replace(/\s+/g, '')}`;
+    return `${row.date_precision}:${row.sort_start}:${row.sort_end}`;
+  }
+  function timelineDateLabel(row) {
+    if (row.sort_start && (row._savedDateText === undefined || row._savedDateText === row.date_text)) {
+      const [year, month, day] = row.sort_start.split('-').map(Number);
+      if (row.date_precision === 'day') return `${year}年${month}月${day}日`;
+      if (row.date_precision === 'month') return `${year}年${month}月`;
+      if (row.date_precision === 'year') return `${year}年`;
+    }
+    if (row._savedDateText !== undefined && row._savedDateText !== row.date_text) return row.date_text || '日期不明';
+    return row.sort_start ? row.date_text : '日期不确定';
+  }
+  function timelineDateNodes(cards) {
+    const nodes = new Map();
+    for (const row of cards) {
+      const key = timelineDateKey(row);
+      if (!nodes.has(key)) nodes.set(key, {key, label:timelineDateLabel(row), rows:[]});
+      nodes.get(key).rows.push(row);
+    }
+    return [...nodes.values()];
+  }
+  const timelinePaymentTablePrefix = /^(附表|付款情况表|付款明细表)(?:中)?(?:记载|载明|列明|显示)[，,:：\s]*/;
+  const timelineTransferAccount = /(元(?:至|转入|汇入)[^，,。；;]{1,80}?)(?:账户|账号)[：:\s]*([A-Za-z0-9][A-Za-z0-9-]{5,})(?=。?$)/;
+  function compactTimelineText(row) {
+    let text = row.description.trim()
+      .replace(timelinePaymentTablePrefix, (_, table) => table === '附表' ? '附表记载' : '付款表记载')
+      .replace(/^(仲裁请求|诉讼请求)(?:载明|记载)[，,:：\s]*/, '$1')
+      .replace(/之日起计算资金占用利息/g, '之日起计资金占用利息');
+    if (row.date_precision === 'day' && (row._savedDateText === undefined || row._savedDateText === row.date_text)) {
+      text = text.replace(/(^|于|自|截至|主张|约定|[，,：:；;。])(\d{4})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})(?:\s*[日号])?(?![\dA-Za-z_./-])/g,
+        (match, prefix, year, month, day) => `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}` === row.sort_start ? prefix + '当日' : match);
+      text = text.replace(/^当日[，,]\s*/, '').replace(/于当日(?=支付|签订|签署|收到|发出|办理|前往)/g, '')
+        .replace(/自当日支付之日起计资金占用利息/g, '自当日付款起计资金占用利息');
+    }
+    // Omit only the trailing transfer account number. The payee, amount,
+    // currency, direction and any qualifications remain in the reading text.
+    text = text.replace(timelineTransferAccount, '$1');
+    return text.replace(/(?<![\d.,，])(\d{4,})(\.\d+)?(?=\s*[万亿]?元)/g,
+      (_, integer, fraction = '') => integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + fraction);
+  }
+  function timelinePaymentDetail(row, brief) {
+    // Only a literal transfer row has a shared payer/payee heading. Claims,
+    // payment terms and interest bases retain their own complete wording.
+    if (row.date_precision !== 'day' || row.category !== '履行付款') return null;
+    const match = brief.match(/^(附表记载|付款表记载)([^，,。；;\s]{1,60}?)支付([^，,。；;\d]+?)(\d[\d,]*(?:\.\d+)?[万亿]?元)至([^，,。；;]+)。?$/);
+    const account = row.description.match(timelineTransferAccount);
+    if (!match || !account) return null;
+    const [, attribution, payer, purpose, amount, payee] = match;
+    if (payer !== row.actors && !/^(?:被?申请人|原告|被告|被?上诉人)$/.test(payer)) return null;
+    return {heading:`${attribution} · ${payer}付至${payee}`, detail:`${purpose} ${amount}${timelineCompact ? '' : `（账户 ${account[2]}）`}`};
   }
   function renderTimeline(job, visible, cards = timelineDisplayEvents(job, visible)) {
     if (timelineJob !== job.id) {
@@ -1718,24 +1789,53 @@
     $('timelineTopFilters').innerHTML=`<div class="filter-heading"><strong id="timelineFiltersTitle">筛选事件</strong><button id="resetTimelineFilters" class="button small text-button" type="button" ${timelineFilter==='all'&&!timelineParty&&!timelineCategory?'disabled':''}>重置</button></div><div class="segmented timeline-filters" role="group" aria-label="事件状态">${Object.entries(timelineFilters).map(([key,label])=>`<button class="button small" type="button" data-time-filter="${key}" aria-pressed="${timelineFilter===key}">${label}</button>`).join('')}</div>
       <div class="timeline-facet" role="group" aria-label="按材料方筛选"><span>来源方</span><button class="button small" type="button" data-time-party="*" aria-pressed="${!timelineParty}">全部</button>${parties.map(party=>`<button class="button small" type="button" data-time-party="${esc(party)}" aria-pressed="${timelineParty===party}">${esc(party)}</button>`).join('')}</div>
       <div class="timeline-facet" role="group" aria-label="按事件类型筛选"><span>事件类型</span><button class="button small" type="button" data-time-category="*" aria-pressed="${!timelineCategory}">全部</button>${categories.map(category=>`<button class="button small" type="button" data-time-category="${esc(category)}" aria-pressed="${timelineCategory===category}">${esc(category)}</button>`).join('')}</div>
-      ${duplicateControls}`;
+      ${timelineCompact ? '' : duplicateControls}`;
     const conflicts=new Set(safeIssues.filter(issue=>issue.type==='possible_conflict').flatMap(issue=>issue.event_ids));
     const conflictIssues=row=>safeIssues.filter(issue=>issue.type==='possible_conflict'&&issue.event_ids.includes(row.id));
     const conflictDetail=row=>{const items=conflictIssues(row);if(!items.length)return '';return `<details class="timeline-comparison"><summary>查看需要对照的记录</summary>${items.map(issue=>{const peers=(issue.event_ids||[]).filter(id=>id!==row.id).map(id=>events.find(event=>event.id===id)).filter(event=>event&&event.review_status!=='excluded');const explanation=issue.type==='date_difference'?'系统将下列记录归为相同事项和主体，但日期不同；也可能是不同时间发生的独立事件，请结合内容与原文判断。':(issue.label||'不同材料的记载可能不一致，请对照原文判断。');return `<div class="timeline-comparison-group"><p>${esc(explanation)}</p>${peers.map(peer=>`<div class="timeline-comparison-peer"><strong>${esc(peer.date_text||'日期不明')} · ${esc(peer.party||peer.evidence?.[0]?.party||'来源待确认')}</strong><span>${esc(peer.description)}</span><small>${esc(peer.evidence?.[0]?.path||'来源待确认')} · ${esc(state.timelineLocations?.[peer.id]||sourceLocation(peer.evidence?.[0]||{}))}</small>${peer.evidence?.length?`<button type="button" class="button small" data-time-source="${esc(peer.id)}">查看这条记录的原文</button>`:''}</div>`).join('')||'<p>关联记录当前不可用，请刷新记录后重试。</p>'}</div>`;}).join('')}<p class="timeline-comparison-note">这只是待核对的线索，不能单凭日期不同认定事实冲突。单条事件“已确认”与关联记录是否存在差异是两项独立状态。</p></details>`;};
-    const eventBadges=row=>{const parts=[];const precision={month:'精确到月',year:'精确到年',range:'时间范围'}[row.date_precision];if(precision)parts.push(`<span class="timeline-badge precision">${precision}</span>`);const status=row.review_status==='pending'?(row.requires_review===true||conflicts.has(row.id)||unsupportedNumbers(row)||row.date_precision==='unknown'?'待复核':''):({confirmed:'已确认',amended:'人工修改',excluded:'已删除'}[row.review_status]||'');if(status)parts.push(`<span class="timeline-badge status-${esc(row.review_status)}">${status}</span>`);return parts.join('');};
+    const eventBadges=row=>{const status=row.review_status==='pending'?(row.requires_review===true||conflicts.has(row.id)||unsupportedNumbers(row)||row.date_precision==='unknown'?'待复核':''):({confirmed:'已确认',amended:'人工修改',excluded:'已删除'}[row.review_status]||'');return status?`<span class="timeline-badge status-${esc(row.review_status)}">${status}</span>`:'';};
     const eventAlert=row=>unsupportedNumbers(row)?'数值与引文不一致':conflicts.has(row.id)?'有关联记录需对照':'';
-    const grouped=[];const used=new Set();
-    for(const row of cards){if(used.has(row.id))continue;used.add(row.id);const side=eventSide(row);const peer=row.sort_start&&row.sort_start===row.sort_end&&row.topic&&side!=='unknown'?cards.find(other=>!used.has(other.id)&&other.sort_start===row.sort_start&&other.sort_end===row.sort_end&&other.topic===row.topic&&eventSide(other)!=='unknown'&&eventSide(other)!==side):null;if(peer)used.add(peer.id);grouped.push(peer?[row,peer]:[row]);}
-    const dates = [...new Map(cards.map(row => [timelineDateKey(row), row]).reverse()).values()].reverse();
+    const nodes = timelineDateNodes(cards);
+    const hasClient = cards.some(row => eventSide(row) === 'client');
+    const hasOther = cards.some(row => eventSide(row) !== 'client');
+    const linear = timelineCompact || !(hasClient && hasOther);
+    const renderLane = (rows, side) => {
+      if (!rows.length) return '';
+      const sections = new Map();
+      for (const row of rows) {
+        const request = row.description.match(/^(仲裁请求|诉讼请求)/);
+        const brief = compactTimelineText(row);
+        const payment = rows.length > 1 && timelinePaymentDetail(row, brief);
+        const label = payment ? payment.heading : row.date_precision === 'day' ? (request?.[1] || row.category || '其他') : '';
+        if (!sections.has(label)) sections.set(label, []);
+        sections.get(label).push({row, payment, description:payment ? payment.detail : timelineCompact ? brief : row.description});
+      }
+      const blocks = [...sections].map(([label, items]) => {
+        const heading = sections.size > 1 || items[0].payment ? `<h4 class="timeline-fact-kind">${esc(label)}</h4>` : '';
+        return heading + items.map(({row, description, payment}) => renderTimelineFact(row, description,
+          eventSide(row), eventBadges(row), eventAlert(row), timelineCompact ? '' : conflictDetail(row), payment)).join('');
+      });
+      return `<article class="timeline-entry side-${side}">${blocks.join('')}</article>`;
+    };
+    const nodeMarkup = nodes.map(({key, label, rows}, index) => {
+      const first = rows[0];
+      const precision = {month:'精确到月', year:'精确到年', range:'时间范围'}[first.date_precision];
+      const lanes = timelineCompact ? renderLane(rows, 'compact') :
+        renderLane(rows.filter(row => eventSide(row) === 'client'), 'client') +
+        renderLane(rows.filter(row => eventSide(row) !== 'client'), 'other');
+      return `<section class="timeline-pair" data-timeline-node="${esc(key)}" aria-labelledby="timelineDate${index}" style="--entry-index:${Math.min(index,8)}">
+        <h3 class="timeline-date-heading" id="timelineDate${index}"><span class="timeline-date">${esc(label)}</span>${precision && !timelineCompact && !key.startsWith('draft:') ? `<span class="timeline-badge precision">${precision}</span>` : ''}${rows.length > 1 ? `<small>${rows.length} 项</small>` : ''}</h3>
+        ${lanes}</section>`;
+    }).join('');
     const filterLabel = [timelineFilters[timelineFilter], timelineParty, timelineCategory].filter(Boolean).join(' · ');
     const filtered = timelineFilter !== 'all' || timelineParty || timelineCategory;
-    const count = timelineFilter === 'excluded' ? `${cards.length} 项已删除` : `显示 ${cards.length} / ${activeCount} 项事件`;
+    const count = (timelineFilter === 'excluded' ? `${cards.length} 项已删除` : `显示 ${cards.length} / ${activeCount} 项事件`) + ` · ${nodes.length} 个时间节点`;
     const empty = filtered ? '当前筛选没有事件' : '暂无时间轴事件';
-    return `<section class="timeline-workbench ${timelineAnimationPending && window.ApexLifecycle?.active !== false && visible.length?'timeline-animate':''}" aria-label="案件事实时间轴">
+    return `<section class="timeline-workbench ${linear?'timeline-linear':''} ${timelineCompact?'timeline-compact':''} ${timelineAnimationPending && window.ApexLifecycle?.active !== false && visible.length?'timeline-animate':''}" aria-label="案件事实时间轴">
       ${filtered?`<p class="timeline-filter-note note">${count} · ${esc(filterLabel)}</p>`:''}
       ${job.timeline_coverage?.conflict_warning?`<p class="timeline-coverage note">${icon('warning')}${esc(job.timeline_coverage.conflict_warning)}</p>`:''}
       <aside class="timeline-rail" aria-label="时间轴索引" ${visible.length?'':'hidden'}>
-        <nav class="timeline-mini" aria-label="按日期跳转">${dates.map((row,index)=>`<button type="button" data-mini-target="${esc(row.id)}" data-mini-key="${esc(timelineDateKey(row))}" ${index===0?'aria-current="true"':''} aria-label="跳转至 ${esc(row.date_text||'日期不明')}"><i aria-hidden="true"></i><span>${esc(row.date_text||'日期不明')}</span></button>`).join('')}</nav>
+        <nav class="timeline-mini" aria-label="按日期跳转">${nodes.map(({key,label},index)=>`<button type="button" data-mini-target="${esc(key)}" ${index===0?'aria-current="true"':''} aria-label="跳转至 ${esc(label)}"><i aria-hidden="true"></i><span>${esc(label)}</span></button>`).join('')}</nav>
       </aside>
       <div id="timelineSelectionBar" class="timeline-selection-bar" role="toolbar" aria-label="批量操作" ${timelineSelected.size?'':'hidden'}>
         <strong id="timelineSelectionCount">已选择 ${timelineSelected.size} 项</strong><button id="clearTimelineSelection" class="button small" type="button">取消选择</button>
@@ -1744,17 +1844,14 @@
         <button id="purgeTimelineSelected" class="button small danger" type="button" ${timelineFilter==='excluded'?'':'hidden'}>彻底删除所选</button>
       </div>
       <div class="timeline-reading">
-        <div class="timeline-legend" ${visible.length?'':'hidden'}>${timelineLaneLabels}</div>
-        <div class="timeline-list ${visible.length?'':'is-empty'}">${grouped.map((group,index)=>`
-          <div class="timeline-pair" style="--entry-index:${Math.min(index,8)}">
-            ${group.map(row=>renderTimelineCard(row,eventSide(row),eventBadges(row),eventAlert(row),conflictDetail(row))).join('')}
-          </div>`).join('')||`<div class="timeline-empty"><span class="workflow-icon-tile">${icon(filtered?'filter':'document')}</span><p>${empty}</p><button class="button small" id="emptyTimelineAction" type="button">${filtered?'清除筛选':'添加事件'}</button></div>`}</div>
+        ${visible.length && !timelineCompact ? `<div class="timeline-legend">${hasClient ? '<div class="timeline-lane lane-client"><strong>我方材料</strong></div>' : ''}${hasOther ? '<div class="timeline-lane lane-other"><strong>对方、其他方及待确认来源</strong></div>' : ''}</div>` : ''}
+        <div class="timeline-list ${visible.length?'':'is-empty'}">${nodeMarkup||`<div class="timeline-empty"><span class="workflow-icon-tile">${icon(filtered?'filter':'document')}</span><p>${empty}</p><button class="button small" id="emptyTimelineAction" type="button">${filtered?'清除筛选':'添加事件'}</button></div>`}</div>
         ${selected ? renderTimelineReview(selected,eventSide(selected),eventBadges(selected)) : ''}
-        ${job.results?.length?`<details class="timeline-reference-review"><summary>${icon('chevron')}与参考法律文书对照 <span class="note">${job.results.length} 项</span></summary>${job.results.map(row=>`<article class="basis-item"><strong>${esc(row.document_locator)} · ${esc(resultNames[row.status])}</strong><p>${esc(row.claim)}</p><p>${esc(row.reason)}</p>${row.evidence.map(ref=>`<blockquote class="quote">${esc(ref.path)} · ${esc(sourceLocation(ref))}<br>${esc(ref.quote)}</blockquote>`).join('')}</article>`).join('')}</details>`:''}
+        ${!timelineCompact && job.results?.length?`<details class="timeline-reference-review"><summary>${icon('chevron')}与参考法律文书对照 <span class="note">${job.results.length} 项</span></summary>${job.results.map(row=>`<article class="basis-item"><strong>${esc(row.document_locator)} · ${esc(resultNames[row.status])}</strong><p>${esc(row.claim)}</p><p>${esc(row.reason)}</p>${row.evidence.map(ref=>`<blockquote class="quote">${esc(ref.path)} · ${esc(sourceLocation(ref))}<br>${esc(ref.quote)}</blockquote>`).join('')}</article>`).join('')}</details>`:''}
       </div>
     </section>`;
   }
-  function renderTimelineCard(row, side, badges, alert, comparison) {
+  function renderTimelineFact(row, description, side, badges, alert, comparison, payment) {
     const ref = row.evidence?.[0];
     const id = esc(row.id);
     const path = ref?.path || '';
@@ -1764,24 +1861,28 @@
     const lane = sourceParties.size > 1 ? '多方材料' : side === 'client' ? '我方材料' : side === 'other' ? '对方材料' : '来源待确认';
     const reviewing = timelineReviewOpen && sources.some(item => item.id === timelineSelection);
     const deletionLabel = sources.length > 1 ? `将此事件的 ${sources.length} 条来源记录移至已删除` : '移至已删除';
-    return `<article class="timeline-entry side-${side} ${alert?'has-conflict':''}">
+    const showActor = row.actors && !payment?.heading?.includes(row.actors) && !description.includes(row.actors);
+    const showRelativeDate = !row.sort_start && row.date_text && !description.startsWith(row.date_text);
+    const longPreview = timelineCompact && description.length > 80;
+    return `<div class="timeline-fact ${alert?'has-conflict':''}" data-fact-side="${esc(side)}">
       <label class="timeline-select" title="选择此事件进行批量操作"><input type="checkbox" data-time-select="${id}" aria-label="选择此事件进行批量操作" ${timelineSelected.has(row.id)?'checked':''}></label>
-      <button class="timeline-event" type="button" data-time-event="${id}" data-date-key="${esc(timelineDateKey(row))}" aria-expanded="${reviewing}" aria-controls="timelineEventReview">
-        <span class="timeline-date-line"><span class="timeline-date">${esc(row.date_text||'日期不明')}</span>${badges}<span class="timeline-card-lane">${lane}</span></span>
+      <button class="timeline-event" type="button" data-time-event="${id}" aria-expanded="${reviewing}" aria-controls="timelineEventReview" ${longPreview ? 'title="查看完整事件"' : ''}>
+        ${!timelineCompact?`<span class="timeline-card-lane ${sourceParties.size > 1?'mixed':''}">${lane}</span>`:''}
+        ${badges}
         ${alert?`<span class="timeline-card-alert">${icon('warning')}${esc(alert)}</span>`:''}
-        ${row.actors?`<strong class="timeline-actor">${esc(row.actors)}</strong>`:''}
-        <span class="timeline-event-description">${esc(row.description)}</span>
-        ${ref?`<span class="timeline-event-file" title="${esc(path+' · '+locator)}"><span>${esc(path.split(/[\\/]/).pop())}</span><span class="note">${esc(locator)}</span></span><span class="timeline-event-quote" hidden>${esc(ref.quote)}</span>`:''}
+        ${showRelativeDate?`<span class="timeline-badge precision">${esc(row.date_text)}</span>`:''}
+        ${showActor?`<strong class="timeline-actor">${esc(row.actors)}</strong>`:''}
+        <span class="timeline-event-description${longPreview?' is-preview':''}">${esc(description)}</span>
       </button>
-      <div class="timeline-card-actions">
-        ${ref?`<button class="button small text-button timeline-source-link" type="button" data-time-source="${id}">${icon(ref.source_kind==='case_folder'?'folder':'document')}${ref.source_kind==='case_folder'?'打开关联文件夹':'核对关联原文'}${icon('chevron')}</button>`:''}
+      ${timelineCompact ? '' : `<div class="timeline-card-actions">
+        ${ref?`<button class="button small text-button timeline-source-link" type="button" data-time-source="${id}" title="${esc(path+' · '+locator)}"><span class="workflow-sr-only">${ref.source_kind==='case_folder'?'打开关联文件夹':'核对关联原文'}</span>${icon(ref.source_kind==='case_folder'?'folder':'document')}<span class="timeline-event-file">${esc(path.split(/[\\/]/).pop())}</span><span class="note">${esc(locator)}</span>${icon('chevron')}</button>`:''}
         <div class="timeline-card-management">${row.review_status==='excluded'
           ? `<button class="button small text-button" type="button" data-restore-event="${id}">恢复</button><button class="button small text-button danger" type="button" data-purge-event="${id}">彻底删除</button>`
           : `<button class="button small icon-button text-button timeline-delete" type="button" data-delete-event="${id}" aria-label="${esc(deletionLabel)}" title="${esc(deletionLabel)}">${icon('trash')}</button>`}</div>
-      </div>
-      ${sources.length > 1 ? `<details class="timeline-comparison"><summary>查看 ${sources.length} 条材料记载</summary>${sources.map(item=>`<div class="timeline-comparison-peer"><strong>${esc(item.party || item.evidence?.[0]?.party || '来源待确认')} · ${esc(item.evidence?.[0]?.path || '来源待确认')}</strong><span>${esc(item.description)}</span><small>${esc(item.date_text || '日期不明')} · ${esc(item.review_status === 'confirmed' ? '已确认' : '待复核')}</small><div><button class="button small" type="button" data-time-source="${esc(item.id)}">查看原文</button><button class="button small" type="button" data-group-review="${esc(item.id)}">复核此记录</button></div></div>`).join('')}</details>` : ''}
+      </div>`}
+      ${!timelineCompact && sources.length > 1 ? `<details class="timeline-comparison"><summary>查看 ${sources.length} 条材料记载</summary>${sources.map(item=>`<div class="timeline-comparison-peer"><strong>${esc(item.party || item.evidence?.[0]?.party || '来源待确认')} · ${esc(item.evidence?.[0]?.path || '来源待确认')}</strong><span>${esc(item.description)}</span><small>${esc(item.date_text || '日期不明')} · ${esc(item.review_status === 'confirmed' ? '已确认' : '待复核')}</small><div><button class="button small" type="button" data-time-source="${esc(item.id)}">查看原文</button><button class="button small" type="button" data-group-review="${esc(item.id)}">复核此记录</button></div></div>`).join('')}</details>` : ''}
       ${comparison}
-    </article>`;
+    </div>`;
   }
   function renderTimelineReview(row, side, badges) {
     const ref = row.evidence?.[0];
@@ -1807,13 +1908,13 @@
           <div class="timeline-review-row"><span class="timeline-field-label" id="timelineReviewStatusLabel">复核状态</span><div class="review-actions" role="group" aria-labelledby="timelineReviewStatusLabel">${Object.entries(states).map(([key,label])=>`<button class="button small" type="button" data-time-status="${key}" aria-pressed="${row.review_status===key}">${label}</button>`).join('')}</div></div>
           <div class="timeline-review-row"><label class="timeline-field-label" for="timelineReviewNote">复核意见</label><textarea id="timelineReviewNote" rows="2" maxlength="2000" data-time-field="review_note" placeholder="修改或排除时必填">${esc(row.review_note)}</textarea></div>
         </div>
-        <section class="timeline-review-row timeline-review-reference">
+        ${timelineCompact ? '' : `<section class="timeline-review-row timeline-review-reference">
           <h4 class="timeline-field-label">材料与原文</h4>
           <div class="timeline-field-control">
             ${ref?`<button class="button review-document" type="button" data-time-source="${esc(row.id)}" title="${esc(path)}">${icon(ref.source_kind==='case_folder'?'folder':'document')}<span><strong>${esc(path.split(/[\\/]/).pop())}</strong><small>${esc(locator)}</small></span>${icon(ref.source_kind==='case_folder'?'external':'chevron')}</button>
             ${ref.quote?`<blockquote class="quote">${esc(ref.quote)}</blockquote>`:`<p class="note">${ref.source_kind==='case_folder'?'已关联文件夹，可打开核对。':'尚未附上原文引句。'}</p>`}`:'<p class="note">尚未关联材料。</p>'}
           </div>
-        </section>
+        </section>`}
         <details class="timeline-review-original"><summary>${icon('chevron')}${row.origin==='manual'?'添加时填写':'原始提取'}</summary><p>${esc(original.date_text||'日期不明')} · ${esc(original.description)}</p></details>
       </div>
       <footer class="timeline-review-footer">
@@ -1830,41 +1931,43 @@
     const group = (state.job?.timeline_duplicate_groups || []).find(ids => ids.includes(id));
     return group && cards.find(node => group.includes(node.dataset.timeEvent));
   }
-  function highlightTimelineDate(rail, id) {
-    const key = timelineCard(id)?.dataset.dateKey;
-    for (const marker of rail.querySelectorAll('[data-mini-target]')) {
-      if (marker.dataset.miniKey !== key) {
-        marker.removeAttribute('aria-current');
-        continue;
-      }
-      marker.setAttribute('aria-current', 'true');
-      const top = marker.offsetTop, bottom = top + marker.offsetHeight;
-      if (top < rail.scrollTop) rail.scrollTop = top;
-      else if (bottom > rail.scrollTop + rail.clientHeight) rail.scrollTop = bottom - rail.clientHeight;
-      const left = marker.offsetLeft, right = left + marker.offsetWidth;
-      if (left < rail.scrollLeft) rail.scrollLeft = left;
-      else if (right > rail.scrollLeft + rail.clientWidth) rail.scrollLeft = right - rail.clientWidth;
-    }
+  function timelineNode(key) {
+    return $('detail').querySelector(`[data-timeline-node="${CSS.escape(key)}"]`);
+  }
+  function highlightTimelineDate(rail, key) {
+    const current = rail.querySelector('[aria-current=true]');
+    if (current?.dataset.miniTarget === key) return;
+    const marker = rail.querySelector(`[data-mini-target="${CSS.escape(key)}"]`);
+    if (!marker) return;
+    current?.removeAttribute('aria-current');
+    marker.setAttribute('aria-current', 'true');
+    const top = marker.offsetTop, bottom = top + marker.offsetHeight;
+    if (top < rail.scrollTop) rail.scrollTop = top;
+    else if (bottom > rail.scrollTop + rail.clientHeight) rail.scrollTop = bottom - rail.clientHeight;
+    const left = marker.offsetLeft, right = left + marker.offsetWidth;
+    if (left < rail.scrollLeft) rail.scrollLeft = left;
+    else if (right > rail.scrollLeft + rail.clientWidth) rail.scrollLeft = right - rail.clientWidth;
   }
   let miniScrollFrame = 0;
   addEventListener('scroll', () => {
     if (state.kind !== 'timeline' || miniScrollFrame) return;
     miniScrollFrame = requestAnimationFrame(() => {
       miniScrollFrame = 0;
-      const cards = $('detail').querySelectorAll('[data-time-event]');
-      if (!cards.length) return;
+      const nodes = $('detail').querySelectorAll('[data-timeline-node]');
+      if (!nodes.length) return;
       const rail = $('detail').querySelector('.timeline-mini');
-      const current = rail.querySelector('[aria-current=true]')?.dataset.miniTarget;
-      const anchor = Math.max(contextBar.getBoundingClientRect().bottom + 60, innerHeight * .36);
-      let nearest, distance = Infinity;
-      for (const card of cards) {
-        const next = Math.abs(card.getBoundingClientRect().top - anchor);
-        if (next < distance || (next === distance && card.dataset.timeEvent === current)) {
-          nearest = card;
-          distance = next;
-        }
+      const anchor = parseFloat(getComputedStyle(nodes[0]).scrollMarginTop) + 2;
+      let current = nodes[0];
+      for (const node of nodes) {
+        if (node.getBoundingClientRect().top > anchor) break;
+        current = node;
       }
-      highlightTimelineDate(rail, nearest.dataset.timeEvent);
+      if (scrollY > 0 && Math.ceil(scrollY + innerHeight) >= document.scrollingElement.scrollHeight) {
+        const focused = rail.contains(document.activeElement) && timelineNode(document.activeElement.dataset.miniTarget);
+        const bounds = focused && focused.getBoundingClientRect();
+        current = bounds && bounds.bottom > anchor && bounds.top < innerHeight ? focused : nodes[nodes.length - 1];
+      }
+      highlightTimelineDate(rail, current.dataset.timelineNode);
     });
   }, {passive:true});
   function captureTimeline(){
@@ -1934,7 +2037,7 @@
     }
     if (button.dataset.miniTarget) {
       highlightTimelineDate(button.closest('.timeline-mini'), button.dataset.miniTarget);
-      timelineCard(button.dataset.miniTarget)?.scrollIntoView({behavior:scrollBehavior(),block:'center'});
+      timelineNode(button.dataset.miniTarget)?.scrollIntoView({behavior:scrollBehavior(),block:'start'});
       return true;
     }
     if (button.dataset.groupReview) {
@@ -2120,6 +2223,7 @@
     }
     if (event.target.matches('[data-time-field]')) {
       const row = state.job.timeline_events.find(row => row.id === timelineSelection);
+      if (event.target.dataset.timeField === 'date_text') row._savedDateText ??= row.date_text;
       if (event.target.dataset.timeField === 'actors') {
         delete event.target.dataset.sourceDefault;
         event.target.removeAttribute('aria-describedby');

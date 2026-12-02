@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
-from backend import main
+from backend import main, national_law_workflow
 
 
 class NationalLawUnmatchedTests(unittest.IsolatedAsyncioTestCase):
@@ -25,10 +25,10 @@ class NationalLawUnmatchedTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_search_requires_explicit_confirmation_and_preserves_notes(self):
         candidate = {'bbbs':'sample123', 'title':'示例地方条例（修订）', 'status_label':'有效', 'issuer':'示例机关'}
-        with patch.object(main, 'search_national_laws', AsyncMock(return_value={'results':[candidate]})):
+        with patch.object(national_law_workflow, 'search_national_laws', AsyncMock(return_value={'results':[candidate]})):
             result = await main.search_national_law_item_candidates(self.scan_id,self.item_id,main.NationalLawCandidateSearchPayload(query='示例条例'))
         self.assertEqual(len(result['results']),1)
-        with patch.object(main, 'get_national_law_detail', AsyncMock(return_value=candidate)), patch.object(main, '_evaluate_bound_national_law', AsyncMock(return_value=('review',{'content_changed': True}))):
+        with patch.object(national_law_workflow, 'get_national_law_detail', AsyncMock(return_value=candidate)), patch.object(main._national_law_workflow, 'evaluate_bound_law', AsyncMock(return_value=('review',{'content_changed': True}))):
             payload = main.NationalLawConfirmPayload(items=[{'item_id':self.item_id,'bbbs':'sample123'}])
             denied = (await main.confirm_national_law_matches(self.scan_id,payload))['results'][0]
             self.assertFalse(denied['success'])
@@ -42,16 +42,16 @@ class NationalLawUnmatchedTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_comparison_does_not_bind(self):
         candidate={'bbbs':'sample123','title':'示例地方条例','status_label':'有效'}
-        with patch.object(main,'search_national_laws',AsyncMock(return_value={'results':[candidate]})):
+        with patch.object(national_law_workflow,'search_national_laws',AsyncMock(return_value={'results':[candidate]})):
             await main.search_national_law_item_candidates(self.scan_id,self.item_id,main.NationalLawCandidateSearchPayload(query='示例条例'))
-        with patch.object(main,'get_national_law_detail',AsyncMock(return_value=candidate)), patch.object(main,'_evaluate_bound_national_law',AsyncMock(side_effect=ValueError('下载失败'))):
+        with patch.object(national_law_workflow,'get_national_law_detail',AsyncMock(return_value=candidate)), patch.object(main._national_law_workflow,'evaluate_bound_law',AsyncMock(side_effect=ValueError('下载失败'))):
             result=(await main.confirm_national_law_matches(self.scan_id,main.NationalLawConfirmPayload(items=[{'item_id':self.item_id,'bbbs':'sample123'}])))['results'][0]
         self.assertFalse(result['success'])
         with main.get_db() as conn:
             self.assertIsNone(conn.execute('SELECT bbbs FROM national_law_articles WHERE article_id=?',(self.article_id,)).fetchone())
 
     async def test_empty_search_remains_unmatched_and_does_not_bind(self):
-        with patch.object(main,'search_national_laws',AsyncMock(return_value={'results':[]})):
+        with patch.object(national_law_workflow,'search_national_laws',AsyncMock(return_value={'results':[]})):
             result=await main.search_national_law_item_candidates(self.scan_id,self.item_id,main.NationalLawCandidateSearchPayload(query='示例条例'))
         self.assertEqual(result['results'],[])
         with main.get_db() as conn:
@@ -62,6 +62,6 @@ class NationalLawUnmatchedTests(unittest.IsolatedAsyncioTestCase):
         with main.get_db() as conn:
             conn.execute('UPDATE national_law_update_items SET local_title=? WHERE id=?', ('《广州市中级人民法院民事诉讼审判程序中财产保全反担保工作指引》',self.item_id))
             row=conn.execute('SELECT * FROM national_law_update_items WHERE id=?',(self.item_id,)).fetchone()
-        ref=main._scan_item_to_dict(row)['reference']
+        ref=national_law_workflow._scan_item_to_dict(row)['reference']
         self.assertEqual(ref['kind'],'报道，非文件全文')
         self.assertIn('court.gov.cn',ref['url'])

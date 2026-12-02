@@ -10,11 +10,9 @@ import threading
 import time
 from typing import Dict, List, Optional, Tuple
 
+from .biometric_bridge import accepts_proof
 
 BIOMETRIC_LOGIN_TTL_SECONDS = 120
-_BIOMETRIC_LOGIN_BRIDGE_SECRET = os.environ.get(
-    "LEGAL_KB_BIOMETRIC_BRIDGE_SECRET", "apex-login-biometric-2026-v1"
-)
 _biometric_login_challenges: Dict[str, float] = {}
 _biometric_login_tickets: Dict[str, float] = {}
 _biometric_login_lock = threading.Lock()
@@ -110,6 +108,9 @@ def authenticate_access_credentials(user: str, password: str) -> bool:
     return hmac.compare_digest(user.encode("utf-8"), expected_user.encode("utf-8")) and hmac.compare_digest(password.encode("utf-8"), expected_password.encode("utf-8"))
 
 
+SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
+
+
 def get_session_cookie_name() -> str:
     return "legal_kb_session"
 
@@ -130,7 +131,7 @@ def create_session_token(user: str) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii")
 
 
-def check_session_cookie(token: Optional[str], max_age_seconds: int = 30 * 24 * 60 * 60) -> bool:
+def check_session_cookie(token: Optional[str], max_age_seconds: int = SESSION_MAX_AGE_SECONDS) -> bool:
     credentials = get_basic_auth_credentials()
     if not credentials:
         return True
@@ -152,20 +153,6 @@ def check_session_cookie(token: Optional[str], max_age_seconds: int = 30 * 24 * 
     return hmac.compare_digest(sig, expected_sig)
 
 
-def create_access_token() -> str:
-    """Stable private-network access token for browsers that forget cookies."""
-    sig = hmac.new(_session_secret().encode("utf-8"), b"legal-kb-access-link", hashlib.sha256).hexdigest()
-    return base64.urlsafe_b64encode(sig.encode("ascii")).decode("ascii").rstrip("=")
-
-
-def check_access_token(token: Optional[str]) -> bool:
-    if not get_basic_auth_credentials():
-        return True
-    if not token:
-        return False
-    return hmac.compare_digest(token, create_access_token())
-
-
 def is_biometric_login_enabled() -> bool:
     """Whether Touch ID may be used to create an APEX access session."""
     return os.environ.get("LEGAL_KB_BIOMETRIC_LOGIN_ENABLED", "1").strip().lower() in {
@@ -183,9 +170,9 @@ def create_biometric_login_challenge() -> str:
     return challenge
 
 
-def complete_biometric_login_challenge(challenge: str, secret: str) -> Optional[str]:
+def complete_biometric_login_challenge(challenge: str, proof: str) -> Optional[str]:
     """Exchange a native-shell Touch ID proof for a one-use browser ticket."""
-    if not challenge or not hmac.compare_digest(str(secret or ""), _BIOMETRIC_LOGIN_BRIDGE_SECRET):
+    if not accepts_proof("login", challenge, proof):
         return None
     now = time.time()
     with _biometric_login_lock:

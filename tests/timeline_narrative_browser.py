@@ -24,16 +24,15 @@ with tempfile.TemporaryDirectory(prefix='timeline-layout-') as d:
    try:urllib.request.urlopen(f'http://127.0.0.1:{port}/case-workflows',timeout=1).close();break
    except Exception:time.sleep(.1)
   with sqlite3.connect(p/'fixture.db') as c:
-   c.execute('CREATE TABLE case_manager_parties(case_id INTEGER,name TEXT,role TEXT,party_group TEXT,sort_order INTEGER,id INTEGER)')
-   c.executemany('INSERT INTO case_manager_parties VALUES(?,?,?,?,?,?)',[(1,'甲','原告','client',0,1),(1,'乙','被告','other',1,2)])
+   c.executemany('INSERT INTO case_manager_parties(case_id,name,role,party_group,sort_order,id) VALUES(?,?,?,?,?,?)',[(1,'甲','原告','client',0,1),(1,'乙','被告','other',1,2)])
   case=p/'匿名材料'
   for folder,name,source in [('原告方材料','民事起诉状.pdf','01_合同.pdf'),('被告方材料','民事答辩状.pdf','02_付款凭证.pdf')]:
    (case/folder).mkdir();shutil.copyfile(case/source,case/folder/name)
   with sync_playwright() as play:
    if os.environ.get('STELLA_TEST_WEBKIT') == '1':
-    browser=play.webkit.launch(headless=True)
+    browser=play.webkit.launch(headless=True, executable_path=os.getenv('STELLA_TEST_WEBKIT_PATH'))
    else:
-    browser=play.chromium.launch(headless=True,channel="chrome")
+    browser=play.chromium.launch(headless=True, executable_path=os.getenv('STELLA_TEST_CHROMIUM'))
    page=browser.new_page(viewport={'width':1440,'height':900});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
    page.goto(f'http://127.0.0.1:{port}/case-workflows?case_id=1')
    page.locator('.timeline-entry').first.wait_for(timeout=30000)
@@ -183,6 +182,7 @@ with tempfile.TemporaryDirectory(prefix='timeline-layout-') as d:
    editor.locator('[data-time-status=confirmed]').click()
    editor.locator('#saveTimelineReview').click()
    page.locator('.timeline-actor').filter(has_text='甲').wait_for()
+   page.wait_for_function("!document.querySelector('#timelineCompact').disabled")
    assert editor.locator('[data-time-field=actors]').get_attribute('data-source-default') is None
    page.locator('#closeTimelineReview').click()
    page.screenshot(path=str(p/'timeline-mobile.png'))
@@ -190,11 +190,18 @@ with tempfile.TemporaryDirectory(prefix='timeline-layout-') as d:
    page.evaluate('''() => {
       const list=document.querySelector('.timeline-list'), mini=document.querySelector('.timeline-mini');
       const card=list.querySelector('.timeline-pair'), marker=mini.querySelector('button');
-      for(let i=0;i<30;i++){const next=card.cloneNode(true), button=next.querySelector('[data-time-event]');button.dataset.timeEvent='fixture-'+i;list.append(next);const dot=marker.cloneNode(true);dot.dataset.miniTarget='fixture-'+i;dot.removeAttribute('aria-current');mini.append(dot);}
+      for(let i=0;i<30;i++){const next=card.cloneNode(true);next.dataset.timelineNode='fixture-'+i;list.append(next);const dot=marker.cloneNode(true);dot.dataset.miniTarget=next.dataset.timelineNode;dot.removeAttribute('aria-current');mini.append(dot);}
    }''')
-   page.locator('[data-time-event="fixture-29"]').evaluate('(node)=>node.scrollIntoView({block:"center"})')
+   page.locator('[data-timeline-node="fixture-29"]').evaluate('(node)=>node.scrollIntoView({block:"start"})')
    page.wait_for_function("document.querySelector('[data-mini-target=fixture-29]').getAttribute('aria-current')==='true'")
    assert page.locator('.timeline-mini').evaluate('(node)=>node.scrollTop>0')
+   page.emulate_media(reduced_motion='reduce')
+   page.locator('[data-mini-target="fixture-24"]').press('Enter')
+   page.wait_for_function("""() => {
+     const node = document.querySelector('[data-timeline-node="fixture-24"]');
+     return Math.abs(node.getBoundingClientRect().top - parseFloat(getComputedStyle(node).scrollMarginTop)) < 2
+       && document.querySelector('[data-mini-target="fixture-24"]').getAttribute('aria-current') === 'true';
+   }""")
    page.set_viewport_size({'width':1440,'height':900})
    page.locator('#timelineMore').click()
    page.locator('#topTimelineRegenerate').click()

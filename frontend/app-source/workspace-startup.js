@@ -383,6 +383,12 @@ async function initApp() {
         } : null,
       };
       saveTabsState();
+    } else if (e.origin === location.origin && e.data?.type === 'apex:knowledge-close-article-claim' && e.data.version === 1) {
+      const claimTab = tabState.tabs.find(tab => tab.id === tabState.activeTabId
+        && tab.type === TAB_TYPES.LEGAL_KNOWLEDGE && tab.data?.sourceArticleTabId);
+      if (claimTab && document.getElementById(claimTab.id)?.querySelector('.legal-knowledge-frame')?.contentWindow === e.source) {
+        closeTab(claimTab.id);
+      }
     } else if (e.origin === location.origin && e.data?.type === 'apex:knowledge-prefill-ask') {
       const sourceTab = tabState.tabs.find(tab =>
         tab.type === TAB_TYPES.LEGAL_KNOWLEDGE &&

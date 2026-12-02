@@ -1,6 +1,6 @@
 import asyncio, sqlite3, tempfile, unittest
 from unittest.mock import patch
-from backend import main
+from backend import main, national_law_workflow
 class NationalLawScanLifecycleTests(unittest.IsolatedAsyncioTestCase):
  async def test_interrupted_stop_restart(self):
   with tempfile.TemporaryDirectory() as d:
@@ -12,7 +12,7 @@ class NationalLawScanLifecycleTests(unittest.IsolatedAsyncioTestCase):
    entered=asyncio.Event()
    async def stalled(*args,**kwargs):
     entered.set();await asyncio.Event().wait()
-   with patch.object(main,'get_db',db),patch.object(main,'search_national_laws',stalled):
+   with patch.object(main._national_law_workflow,'get_db',db),patch.object(national_law_workflow,'search_national_laws',stalled):
     item=await main.create_national_law_update_scan({'article_ids':[1]})
     assert item['scan_id']==2
     await asyncio.wait_for(entered.wait(),5)

@@ -11,7 +11,8 @@ openpyxl==3.1.5
 ddddocr==1.5.6
 numpy==1.26.4
 onnxruntime==1.19.2
-opencv-python-headless==4.11.0.86
+# OpenCV 4.11 does not provide an Intel macOS 12 wheel.
+opencv-python-headless==4.11.0.86; sys_platform != "darwin"
 lxml==6.0.2
 python-multipart==0.0.20
 python-docx==1.1.2

@@ -29,14 +29,59 @@ import time as _time
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlparse
 from urllib.request import Request, urlopen
-from email.header import decode_header, make_header
-from email.utils import getaddresses, parsedate_to_datetime
+from email.utils import getaddresses
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import ai_config
 from .ai_client import call_ai_with_fallback
 from .ai_config import effective_default_model
+from .invoice_parsing import (
+    _capital_invoice_amount as _capital_invoice_amount,
+    _clean_amount,
+    _clean_issue_time,
+    _invoice_code_from_text,
+    _invoice_number_from_text,
+    _is_invoice_attachment_name,
+    _parse_csv_invoice,
+    _parse_invoice_text,
+    _parse_pdf_invoice,
+    _parse_xml_invoice_root,
+    invoice_number_from_values,
+)
+from .mail_attachment_cards import (
+    _NETEASE_CLOUD_TZ,
+    _append_cloud_attachment_links,
+    _append_qq_large_attachment_links,
+    _format_netease_cloud_expire_time,
+    _format_netease_cloud_remaining,
+    _format_netease_cloud_size,
+    _format_qq_expire_time,
+    _format_qq_remaining,
+    _netease_cloud_expire_ms,
+    _qq_expire_at_ms,
+)
+from .mail_imap_metadata import (
+    _bodystructure_records,
+    _extract_attachment_names_text,
+    _invoice_bodystructure_parts,
+    _mail_attachment_names,
+    _mail_attachment_names_map,
+    _mail_subjects_map,
+)
+from .mail_mime import (
+    _attachments,
+    _body_html,
+    _body_text,
+    _decode_header,
+    _decode_text,
+    _invoice_part_filename,
+    _message_date,
+    _message_header,
+    _parse_date,
+    _raw_header,
+    _summary_from_message,
+)
 
 
 class QQMailMCPError(RuntimeError):
@@ -236,47 +281,6 @@ def _select(client: imaplib.IMAP4_SSL, folder: str) -> int:
     return int(data[0])
 
 
-def _decode_text(value: Optional[str]) -> str:
-    if not value:
-        return ""
-    try:
-        return str(make_header(decode_header(value)))
-    except Exception:
-        return str(value)
-
-
-def _raw_header(raw: bytes, name: str) -> bytes:
-    """读取原始头部，修复部分企业邮箱把 UTF-8 直接写进头部造成的替换乱码。"""
-    if not raw:
-        return b""
-    header_block = raw.split(b"\r\n\r\n", 1)[0].split(b"\n\n", 1)[0]
-    pattern = re.compile(rb"(?:^|\n)" + re.escape(name.encode("ascii")) + rb"[ \t]*:[ \t]*(.*(?:\n[ \t].*)*)", re.I)
-    match = pattern.search(header_block)
-    return match.group(1).replace(b"\r\n", b" ").replace(b"\n", b" ").strip() if match else b""
-
-
-def _decode_header(raw_value: bytes, fallback: Optional[str] = None) -> str:
-    """先使用 RFC 2047，再兼容未编码的 UTF-8/GBK 邮件头。"""
-    if raw_value:
-        try:
-            ascii_value = raw_value.decode("ascii")
-            decoded = _decode_text(ascii_value)
-            if decoded and "�" not in decoded:
-                return decoded
-        except UnicodeDecodeError:
-            pass
-        for charset in ("utf-8", "gb18030", "gbk", "big5", "latin-1"):
-            try:
-                return raw_value.decode(charset)
-            except UnicodeDecodeError:
-                continue
-    return _decode_text(fallback)
-
-
-def _message_header(message: email.message.Message, raw: bytes, name: str) -> str:
-    return _decode_header(_raw_header(raw, name), message.get(name))
-
-
 def _folder_name(folder: str, account: str = "qq_mail") -> str:
     value = str(folder or "inbox").strip().lower()
     folders = ACCOUNT_MAIL_FOLDERS.get(account, MAIL_FOLDERS)
@@ -324,139 +328,6 @@ def _mailbox_size(client: imaplib.IMAP4_SSL) -> int:
     if status != "OK":
         return 0
     return int(data[0])
-
-
-def _parse_date(value: Optional[str]) -> str:
-    if not value:
-        return ""
-    try:
-        parsed = parsedate_to_datetime(value)
-        if parsed.tzinfo is not None:
-            parsed = parsed.astimezone(_datetime.datetime.now().astimezone().tzinfo)
-        return parsed.strftime("%Y-%m-%d %H:%M")
-    except Exception:
-        return str(value)
-
-
-def _message_date(message: email.message.Message) -> str:
-    """优先取 Date 头，缺失时回退到 Received 头中的时间（QQ 邮箱不发 Date 头）。"""
-    date = _parse_date(message.get("Date"))
-    if date:
-        return date
-    received = message.get_all("Received") or []
-    for item in received:
-        match = re.search(
-            r"\b\w{3}, \d{1,2} \w{3} \d{4} \d{2}:\d{2}:\d{2} [+-]\d{4}",
-            str(item),
-        )
-        if match:
-            date = _parse_date(match.group(0))
-            if date:
-                return date
-    return ""
-
-
-def _body_text(message: email.message.Message) -> str:
-    plain_parts: List[str] = []
-    html_parts: List[str] = []
-    for part in message.walk():
-        content_type = part.get_content_type()
-        disposition = str(part.get("Content-Disposition") or "")
-        if "attachment" in disposition:
-            continue
-        if content_type == "text/plain":
-            payload = part.get_payload(decode=True)
-            if payload:
-                plain_parts.append(payload.decode(part.get_content_charset() or "utf-8", errors="replace"))
-        elif content_type == "text/html":
-            payload = part.get_payload(decode=True)
-            if payload:
-                html_parts.append(payload.decode(part.get_content_charset() or "utf-8", errors="replace"))
-    if plain_parts:
-        return "\n".join(plain_parts)
-    if html_parts:
-        html = "\n".join(html_parts)
-        # 去除样式与脚本块，避免 CSS/JS 源码混入正文。
-        html = re.sub(r"<style[^>]*>.*?</style>", "", html, flags=re.IGNORECASE | re.DOTALL)
-        html = re.sub(r"<script[^>]*>.*?</script>", "", html, flags=re.IGNORECASE | re.DOTALL)
-        html = re.sub(r"<!--.*?-->", "", html, flags=re.DOTALL)
-        html = re.sub(r"<br\s*/?>", "\n", html, flags=re.IGNORECASE)
-        html = re.sub(r"</p>", "\n", html, flags=re.IGNORECASE)
-        html = re.sub(r"<div[^>]*>", "\n", html, flags=re.IGNORECASE)
-        html = re.sub(r"</tr>", "\n", html, flags=re.IGNORECASE)
-        text = re.sub(r"<[^>]+>", "", html)
-        text = text.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<") \
-            .replace("&gt;", ">").replace("&quot;", '"').replace("&#39;", "'")
-        text = re.sub(r"[ \t]+", " ", text)
-        text = re.sub(r"\n{3,}", "\n\n", text)
-        return text.strip()
-    return ""
-
-
-def _body_html(message: email.message.Message) -> str:
-    """返回可在隔离 iframe 中显示的邮件 HTML。
-
-    邮件正文不能直接插入 APEX 页面：邮件自带的 CSS 会污染界面，且 HTML
-    邮件可能含有脚本或伪装链接。这里保留排版所需的表格、样式和图片，同时
-    清除可执行/可导航的危险内容；前端再以无脚本的 sandbox iframe 呈现。
-    """
-    html_parts: List[str] = []
-    for part in message.walk():
-        if part.get_content_type() != "text/html":
-            continue
-        if "attachment" in str(part.get("Content-Disposition") or "").lower():
-            continue
-        payload = part.get_payload(decode=True)
-        if payload:
-            html_parts.append(payload.decode(part.get_content_charset() or "utf-8", errors="replace"))
-    if not html_parts:
-        return ""
-
-    from bs4 import BeautifulSoup
-
-    soup = BeautifulSoup("\n".join(html_parts), "html.parser")
-    # 邮件中的脚本、嵌入页、表单和 base 标签都不属于正文视觉呈现，且会带来
-    # 执行、跳转或相对链接劫持风险。
-    for tag in soup.find_all(["script", "iframe", "object", "embed", "form", "base"]):
-        tag.decompose()
-    for tag in soup.find_all("meta"):
-        if tag.get("http-equiv"):
-            tag.decompose()
-    for tag in soup.find_all(True):
-        for attr, value in list(tag.attrs.items()):
-            name = str(attr).lower()
-            text = " ".join(value) if isinstance(value, list) else str(value)
-            scheme = text.strip().lower()
-            if name.startswith("on") or name in {"srcdoc", "formaction"}:
-                del tag.attrs[attr]
-            elif name in {"href", "src", "xlink:href"} and scheme.startswith(
-                ("javascript:", "vbscript:", "data:text/html")
-            ):
-                del tag.attrs[attr]
-        if tag.name == "a" and tag.get("href"):
-            tag["target"] = "_blank"
-            tag["rel"] = "noopener noreferrer"
-    return str(soup)
-
-
-def _attachments(message: email.message.Message) -> List[Dict[str, Any]]:
-    result = []
-    for part_index, part in enumerate(message.walk()):
-        if part.get_content_maintype() == "multipart":
-            continue
-        filename = part.get_filename()
-        if not filename:
-            continue
-        filename = _decode_text(filename).strip()
-        if not filename:
-            continue
-        result.append({
-            "id": str(part_index),
-            "filename": filename,
-            "size": len(part.get_payload(decode=True) or b""),
-            "content_type": part.get_content_type(),
-        })
-    return result
 
 
 def _fetch_message(
@@ -678,20 +549,6 @@ def _all_unread_uids(
     if status != "OK" or not data or not data[0]:
         return set()
     return {item.decode("ascii", errors="replace") for item in data[0].split()}
-
-
-def _summary_from_message(uid: str, message: email.message.Message, read: bool, raw: bytes = b"") -> Dict[str, Any]:
-    attachments = _attachments(message)
-    return {
-        "uid": uid,
-        "date": _message_date(message),
-        "from": _message_header(message, raw, "From"),
-        "to": _message_header(message, raw, "To"),
-        "subject": _message_header(message, raw, "Subject") or "（无主题）",
-        "attachments": [item["filename"] for item in attachments],
-        "attachment_count": len(attachments),
-        "read": read,
-    }
 
 
 def _fetch_summaries(
@@ -1581,48 +1438,6 @@ def _qq_file_items(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
     return []
 
 
-def _qq_expire_at_ms(value: Any, now_ms: Optional[int] = None) -> Optional[int]:
-    if value is None or value == "":
-        return None
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    if number < 0:
-        return None
-    if number >= 10_000_000_000:
-        return int(number)
-    if number >= 1_000_000_000:
-        return int(number * 1000)
-    return int(now_ms or int(_time.time() * 1000)) + int(number * 1000)
-
-
-def _format_qq_expire_time(value: Any) -> str:
-    expire_ms = _qq_expire_at_ms(value)
-    if expire_ms is None:
-        return "无限期"
-    return _datetime.datetime.fromtimestamp(expire_ms / 1000, tz=_NETEASE_CLOUD_TZ).strftime("%Y-%m-%d %H:%M:%S")
-
-
-def _format_qq_remaining(value: Any, now_ms: Optional[int] = None) -> str:
-    expire_ms = _qq_expire_at_ms(value, now_ms=now_ms)
-    if expire_ms is None:
-        return "剩余有效期：无限期"
-    remaining_seconds = max(0, int((expire_ms - (now_ms or int(_time.time() * 1000))) / 1000))
-    if remaining_seconds <= 0:
-        return "剩余有效期：已过期"
-    days, remainder = divmod(remaining_seconds, 86400)
-    hours, remainder = divmod(remainder, 3600)
-    minutes, _ = divmod(remainder, 60)
-    if days:
-        return f"剩余有效期：{days}天{hours}小时"
-    if hours:
-        return f"剩余有效期：{hours}小时{minutes}分钟"
-    if minutes:
-        return f"剩余有效期：{minutes}分钟"
-    return "剩余有效期：不到1分钟"
-
-
 def _qq_file_metadata(item: Dict[str, Any], sid: str, filename: str, size: int) -> Dict[str, Any]:
     file_id = _qq_nested_value(item, ("sFileId", "fileId", "fid"))
     fetch_code = _qq_nested_value(item, ("sFetchCode", "fetchCode", "code"))
@@ -1893,179 +1708,6 @@ def _upload_netease_cloud_attachments(attachments: List[Dict[str, Any]]) -> List
             "expire_time": finished.get("expireTime"),
         })
     return results
-
-
-_NETEASE_CLOUD_TZ = _datetime.timezone(_datetime.timedelta(hours=8))
-
-
-def _netease_cloud_expire_ms(value: Any) -> Optional[int]:
-    """Normalize the cloud API's expiry value to epoch milliseconds."""
-    if value is None or value == "":
-        return None
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    if number <= 0:
-        return None
-    # The web API currently returns milliseconds; accept seconds for fixtures
-    # and future protocol variants as well.
-    if number < 10_000_000_000:
-        number *= 1000
-    return int(number)
-
-
-def _format_netease_cloud_expire_time(value: Any) -> str:
-    expire_ms = _netease_cloud_expire_ms(value)
-    if expire_ms is None:
-        return "—"
-    date = _datetime.datetime.fromtimestamp(expire_ms / 1000, tz=_NETEASE_CLOUD_TZ)
-    return date.strftime("%Y-%m-%d %H:%M:%S")
-
-
-def _format_netease_cloud_size(size: Any) -> str:
-    try:
-        megabytes = max(0, int(size or 0)) / (1024 * 1024)
-    except (TypeError, ValueError):
-        megabytes = 0
-    return f"{megabytes:.2f}M"
-
-
-def _format_netease_cloud_remaining(value: Any, now_ms: Optional[int] = None) -> str:
-    expire_ms = _netease_cloud_expire_ms(value)
-    if expire_ms is None:
-        return "剩余有效期：以网易企业邮箱为准"
-    remaining_seconds = max(0, int((expire_ms - (now_ms or int(_time.time() * 1000))) / 1000))
-    if remaining_seconds <= 0:
-        return "剩余有效期：已过期"
-    days, remainder = divmod(remaining_seconds, 86400)
-    hours, remainder = divmod(remainder, 3600)
-    minutes, _ = divmod(remainder, 60)
-    if days:
-        return f"剩余有效期：{days}天{hours}小时"
-    if hours:
-        return f"剩余有效期：{hours}小时{minutes}分钟"
-    if minutes:
-        return f"剩余有效期：{minutes}分钟"
-    return "剩余有效期：不到1分钟"
-
-
-def _append_cloud_attachment_links(
-    body: str,
-    body_html: str,
-    cloud_items: List[Dict[str, Any]],
-) -> Tuple[str, str]:
-    if not cloud_items:
-        return body, body_html
-    lines = ["", "企业邮箱云附件："]
-    html_lines = []
-    html_lines.append(
-        '<div data-apex-cloud-attachment="1" style="max-width:760px;margin:18px 0;'
-        'border:1px solid #e4e7ec;border-radius:14px;background:#fff;overflow:hidden;'
-        'font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',\'PingFang SC\','
-        '\'Microsoft YaHei\',sans-serif;color:#252a34;box-shadow:0 3px 14px rgba(31,41,55,.08);">'
-        '<div style="padding:15px 18px;border-bottom:1px solid #e9ebef;font-size:18px;'
-        'font-weight:700;line-height:1.4;">网易企业邮箱云附件</div>'
-    )
-    for item in cloud_items:
-        name = str(item.get("filename") or "附件")
-        url = str(item.get("download_url") or "").strip()
-        expire_value = item.get("expire_time")
-        expire_ms = _netease_cloud_expire_ms(expire_value)
-        expire_text = _format_netease_cloud_expire_time(expire_value)
-        remaining_text = _format_netease_cloud_remaining(expire_value)
-        size_text = _format_netease_cloud_size(item.get("size"))
-        if expire_ms is not None:
-            lines.append(
-                f"- {name}  {size_text} | 过期时间：{expire_text} | {remaining_text}"
-            )
-        else:
-            lines.append(f"- {name}  {size_text} | {remaining_text}")
-        if url:
-            lines.append(f"  下载：{url}")
-            html_lines.append(
-                '<div style="display:flex;align-items:center;gap:14px;padding:18px 20px;">'
-                '<div aria-hidden="true" style="flex:0 0 auto;width:54px;height:54px;display:flex;'
-                'align-items:center;justify-content:center;border-radius:7px;background:#72a8f5;'
-                'color:#fff;font-size:31px;line-height:1;">☁</div>'
-                '<div style="min-width:0;flex:1;">'
-                f'<div style="font-size:19px;line-height:1.45;word-break:break-all;">{_html.escape(name)}</div>'
-                f'<div style="margin-top:5px;color:#a1a4aa;font-size:16px;line-height:1.5;">'
-                f'{_html.escape(size_text)}'
-                f' <span style="padding:0 5px;">|</span> 过期时间：{_html.escape(expire_text)}'
-                f' <span style="padding:0 5px;">|</span> '
-                f'<span data-cloud-expire-at="{_html.escape(str(expire_ms or ""), quote=True)}">{_html.escape(remaining_text)}</span>'
-                '</div></div>'
-                f'<a href="{_html.escape(url, quote=True)}" target="_blank" rel="noopener noreferrer" '
-                'style="flex:0 0 auto;color:#4f86c9;font-size:19px;text-decoration:none;">下载</a></div>'
-            )
-        else:
-            lines.append("  请在网易企业邮箱网页端打开此邮件查看云附件")
-            html_lines.append(
-                '<div style="display:flex;align-items:center;gap:14px;padding:18px 20px;">'
-                '<div aria-hidden="true" style="flex:0 0 auto;width:54px;height:54px;display:flex;'
-                'align-items:center;justify-content:center;border-radius:7px;background:#72a8f5;'
-                'color:#fff;font-size:31px;line-height:1;">☁</div>'
-                '<div style="min-width:0;flex:1;">'
-                f'<div style="font-size:19px;line-height:1.45;word-break:break-all;">{_html.escape(name)}</div>'
-                f'<div style="margin-top:5px;color:#a1a4aa;font-size:16px;line-height:1.5;">'
-                f'{_html.escape(size_text)} <span style="padding:0 5px;">|</span> 过期时间：{_html.escape(expire_text)}'
-                f' <span style="padding:0 5px;">|</span> '
-                f'<span data-cloud-expire-at="{_html.escape(str(expire_ms or ""), quote=True)}">{_html.escape(remaining_text)}</span>'
-                '</div></div>'
-                '<span style="flex:0 0 auto;color:#9aa0aa;font-size:15px;">请在网页版查看</span></div>'
-            )
-    html_lines.append("</div>")
-    return (body or "") + "\n".join(lines), (body_html or "") + "".join(html_lines)
-
-
-def _append_qq_large_attachment_links(
-    body: str,
-    body_html: str,
-    items: List[Dict[str, Any]],
-) -> Tuple[str, str]:
-    """Render QQ official-transfer links in the same readable card style."""
-    if not items:
-        return body, body_html
-    lines = ["", "QQ邮箱超大附件："]
-    html_lines = [
-        '<div data-apex-qq-large-attachment="1" style="max-width:760px;margin:18px 0;'
-        'border:1px solid #e4e7ec;border-radius:14px;background:#fff;overflow:hidden;'
-        'font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',\'PingFang SC\','
-        '\'Microsoft YaHei\',sans-serif;color:#252a34;box-shadow:0 3px 14px rgba(31,41,55,.08);">'
-        '<div style="padding:15px 18px;border-bottom:1px solid #e9ebef;font-size:18px;'
-        'font-weight:700;line-height:1.4;">QQ邮箱超大附件</div>'
-    ]
-    for item in items:
-        name = str(item.get("filename") or "附件")
-        url = str(item.get("download_url") or "").strip()
-        size_text = _format_netease_cloud_size(item.get("size"))
-        expire_value = item.get("expire_time")
-        expire_ms = _qq_expire_at_ms(expire_value)
-        expire_text = _format_qq_expire_time(expire_value)
-        remaining_text = _format_qq_remaining(expire_value)
-        lines.append(f"- {name}  {size_text} | 过期时间：{expire_text} | {remaining_text}")
-        if url:
-            lines.append(f"  下载：{url}")
-        html_lines.append(
-            '<div style="display:flex;align-items:center;gap:14px;padding:18px 20px;">'
-            '<div aria-hidden="true" style="flex:0 0 auto;width:54px;height:54px;display:flex;'
-            'align-items:center;justify-content:center;border-radius:7px;background:#72a8f5;'
-            'color:#fff;font-size:31px;line-height:1;">☁</div>'
-            '<div style="min-width:0;flex:1;">'
-            f'<div style="font-size:19px;line-height:1.45;word-break:break-all;">{_html.escape(name)}</div>'
-            f'<div style="margin-top:5px;color:#a1a4aa;font-size:16px;line-height:1.5;">'
-            f'{_html.escape(size_text)} <span style="padding:0 5px;">|</span> 过期时间：{_html.escape(expire_text)}'
-            f' <span style="padding:0 5px;">|</span> '
-            f'<span data-qq-expire-at="{_html.escape(str(expire_ms or ""), quote=True)}">{_html.escape(remaining_text)}</span>'
-            '</div></div>'
-            + (f'<a href="{_html.escape(url, quote=True)}" target="_blank" rel="noopener noreferrer" '
-               'style="flex:0 0 auto;color:#4f86c9;font-size:19px;text-decoration:none;">下载</a>'
-               if url else '<span style="flex:0 0 auto;color:#9aa0aa;font-size:15px;">请在网页版查看</span>')
-            + '</div>'
-        )
-    html_lines.append("</div>")
-    return (body or "") + "\n".join(lines), (body_html or "") + "".join(html_lines)
 
 
 def _build_smtp_message(
@@ -2545,126 +2187,6 @@ INVOICE_EXTENSIONS = (
     ".pdf", ".ofd", ".xml", ".png", ".jpg", ".jpeg", ".csv",
 )
 
-_XML_NS_PATTERN = re.compile(r"\{[^}]+\}(.+)")
-
-
-def _xml_local(tag: str) -> str:
-    match = _XML_NS_PATTERN.match(str(tag or ""))
-    return match.group(1) if match else str(tag or "")
-
-
-def _xml_text(root: Any, name: str) -> str:
-    wanted = str(name or "").lower()
-    for element in root.iter():
-        if _xml_local(element.tag).lower() == wanted:
-            return str(element.text or "").strip()
-    return ""
-
-
-def _clean_amount(value: str) -> str:
-    from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-    if value is None or str(value).strip() == "":
-        return ""
-    text = str(value).replace("−", "-").replace("－", "-")
-    cleaned = re.sub(r"[¥￥,\s]", "", text)
-    match = re.search(r"[-+]?\d+(?:\.\d+)?", cleaned)
-    if not match:
-        return ""
-    try:
-        amount = Decimal(match.group(0))
-        if cleaned.startswith("(") and cleaned.endswith(")"):
-            amount = -abs(amount)
-        return str(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-    except InvalidOperation:
-        return ""
-
-
-def _capital_invoice_amount(value):
-    """Decode the labelled RMB capital total when OCR loses the numeric total."""
-    from decimal import Decimal
-    match = re.fullmatch(r"(负?)([零壹贰叁肆伍陆柒捌玖拾佰仟万亿]+)[元圆]([零壹贰叁肆伍陆柒捌玖角分整正]*)", value)
-    if not match:
-        return ""
-    digits = {character: index for index, character in enumerate("零壹贰叁肆伍陆柒捌玖")}
-    small = {"拾": 10, "佰": 100, "仟": 1000}
-    total = section = number = 0
-    for character in match.group(2):
-        if character in digits:
-            number = digits[character]
-        elif character in small:
-            section += (number or 1) * small[character]
-            number = 0
-        else:
-            section += number
-            if character == "万":
-                total += section * 10000
-            else:
-                total = (total + section) * 100000000
-            section = number = 0
-    amount = Decimal(total + section + number)
-    fraction = match.group(3)
-    for unit, divisor in (("角", 10), ("分", 100)):
-        part = re.search(r"([零壹贰叁肆伍陆柒捌玖])" + unit, fraction)
-        if part:
-            amount += Decimal(digits[part.group(1)]) / divisor
-    if match.group(1):
-        amount = -amount
-    return f"{amount:.2f}"
-
-
-def _clean_issue_time(value: str) -> str:
-    if not value:
-        return ""
-    text = str(value).strip()
-    match = re.search(r"(\d{4})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})(?:\s*日)?", text)
-    if not match:
-        match = re.search(r"(?<!\d)(\d{4})(\d{2})(\d{2})(?!\d)", text)
-    if not match:
-        return ""
-    try:
-        date = _datetime.date(*(int(part) for part in match.groups()))
-        return f"{date.year:04d}年{date.month:02d}月{date.day:02d}日"
-    except ValueError:
-        return ""
-
-
-def _parse_xml_invoice_root(root: Any) -> Dict[str, str]:
-    seller = (
-        _xml_text(root, "SellerName")
-        or _xml_text(root, "Seller")
-        or _xml_text(root, "SellerEnterpriseName")
-    )
-    issue_time = (
-        _xml_text(root, "IssueTime")
-        or _xml_text(root, "InvoiceDate")
-        or _xml_text(root, "IssueDate")
-        or _xml_text(root, "RequestTime")
-    )
-    amount = (
-        _xml_text(root, "TotalTax-includedAmount")
-        or _xml_text(root, "TaxIncludedAmount")
-        or _xml_text(root, "TotaltaxIncludedAmount")
-        or _xml_text(root, "TotalTaxIncludedAmount")
-        or _xml_text(root, "TotalAmount")
-        or _xml_text(root, "TotalTaxAndFee")
-        or _xml_text(root, "AmountInFiguers")
-    )
-    if not amount and _xml_text(root, "TotalAmWithoutTax"):
-        from decimal import Decimal
-        subtotal = _clean_amount(_xml_text(root, "TotalAmWithoutTax"))
-        tax = _clean_amount(_xml_text(root, "TotalTaxAmount") or _xml_text(root, "TotalTaxAm") or "0")
-        if subtotal and tax:
-            amount = str(Decimal(subtotal) + Decimal(tax))
-    amount = amount or _xml_text(root, "Amount")
-    return {
-        "issuer": seller[:120],
-        "amount": _clean_amount(amount),
-        "issue_time": _clean_issue_time(issue_time),
-        "invoice_number": (_xml_text(root, "InvoiceNumber") or _xml_text(root, "InvoiceNo") or _xml_text(root, "Fphm")),
-        "invoice_code": _xml_text(root, "InvoiceCode") or _xml_text(root, "Fpdm"),
-    }
-
-
 def _invoice_archive_members(archive):
     entries = archive.infolist()
     if len(entries) > 500 or sum(item.file_size for item in entries) > 50 * 1024 * 1024:
@@ -2753,204 +2275,6 @@ def _parse_ofd_invoice(path: Path) -> Dict[str, str]:
     return {"issuer": issuer, "amount": amount, "issue_time": issue_time, "invoice_number": _invoice_number_from_text(text), "invoice_code": _invoice_code_from_text(text)}
 
 
-_PDF_SELLER_PATTERNS = (
-    re.compile(r"销售方名称[:：]?\s*([^\n\r]{2,80})"),
-    re.compile(r"名称[:：]\s*([^\n\r]{2,80})"),
-)
-_PDF_AMOUNT_PATTERNS = (
-    re.compile(r"(?:价税合计|小写)[\s\S]{0,100}?((?:[-−－]\s*)?[¥￥]\s*[-−－]?[0-9,]+\.\d{2})"),
-    re.compile(r"[（(]小写[)）]\s*((?:[-−－]\s*)?[¥￥]?\s*[-−－]?[0-9,]+\.\d{2})"),
-    re.compile(r"((?:[-−－]\s*)?[¥￥]\s*[-−－]?[0-9,]+\.\d{2})"),
-)
-_PDF_DATE_PATTERNS = (
-    re.compile(r"开票日期[:：]\s*(\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)"),
-    re.compile(r"(\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)"),
-)
-
-
-_PDF_COMPANY_PATTERN = re.compile(
-    r"([\u4e00-\u9fa5（）()·]{3,60}(?:公司|集团|店|工作室|事务所|中心|服务部|商行|经营部|餐厅|酒店|饭店|食府|学院|学校|医院|银行|支行|分公司|分店))"
-)
-
-
-def _parse_pdf_invoice(path: Path) -> Dict[str, str]:
-    try:
-        import fitz
-        document = fitz.open(str(path))
-    except Exception:
-        return {}
-    text = ""
-    try:
-        for page in document:
-            text += page.get_text("text") + "\n"
-    finally:
-        document.close()
-    meta = _parse_invoice_text(text)
-    # Scanned invoice PDFs have no usable text layer. OCR only likely invoices,
-    # with a page bound so ordinary case bundles never trigger unbounded work.
-    if not meta.get("amount") and _is_invoice_attachment_name(path.name):
-        try:
-            from .court_directory import _vision_ocr_image
-            with fitz.open(str(path)) as document:
-                if len(document) == 1:
-                    ocr_text = "\n".join(_vision_ocr_image(page.get_pixmap(matrix=fitz.Matrix(2, 2)).tobytes("png")) for page in document)
-                    recovered = _parse_invoice_text(ocr_text)
-                    for key, value in recovered.items():
-                        if value and not meta.get(key):
-                            meta[key] = value
-        except Exception:
-            pass
-    return meta
-
-
-def _parse_invoice_text(text):
-    text = text.replace("\u3000", " ")
-    header = re.sub(r"\s+", "", text)[:160]
-    if not re.search(r"发\s*票\s*(?:号\s*码|代\s*码)|价\s*税\s*合\s*计|tax\s+invoice|receipt", text, re.I) and not ("收据" in header and "合同" not in header):
-        return {}
-    issuer = ""
-    # 数电票的 PDF 文本层经常把“名称：”标签和值分离到不同列，
-    # 不能用跨行的 `\s*` 贪婪匹配，否则会把“下载次数：1”误当成开票人。
-    companies = list(_PDF_COMPANY_PATTERN.finditer(text))
-    if companies:
-        # 文本层通常按购买方 → 销售方排列，最后一个企业名是销售方；
-        # 对“销售方名称：xxx”仍优先取标签附近的值。
-        seller_block = text.find("销售方信息")
-        candidates = [
-            match for match in companies
-            if (seller_block < 0 or match.start() >= seller_block)
-            and not re.search(r"开户银行|银行|支行", match.group(1))
-        ]
-        if candidates:
-            issuer = candidates[-1].group(1)[:120]
-        else:
-            issuer = companies[-1].group(1)[:120]
-    for pattern in _PDF_SELLER_PATTERNS:
-        if issuer:
-            break
-        match = pattern.search(text)
-        if match:
-            candidate = re.sub(r"[\s:：]", "", match.group(1))
-            if (
-                candidate and candidate not in ("名称", "开票人", "下载次数1")
-                and not re.fullmatch(r"下载次数\d+", candidate)
-            ):
-                issuer = candidate[:120]
-                break
-    amount = ""
-    total_match = re.search(r"价税合计[\s\S]{0,260}", text)
-    # PDF streams frequently place the printed total before subtotal/tax values.
-    # A labelled capital total is independent of that drawing order.
-    capital = re.search(r"负?[零壹贰叁肆伍陆柒捌玖拾佰仟万亿]+[元圆][零壹贰叁肆伍陆柒捌玖角分整正]*", text)
-    if total_match and capital:
-        amount = _capital_invoice_amount(capital.group(0))
-    if not amount and total_match:
-        # 文本层常按列顺序输出“金额、税额、价税合计”，所以“价税合计”
-        # 后的最后一个货币值才是含税总额，不能取遇到的第一个金额。
-        total_values = re.findall(r"((?:[-−－]\s*)?[¥￥]\s*[-−－]?[0-9,]+\.\d{2})", total_match.group(0))
-        if total_values:
-            amount = _clean_amount(total_values[-1])
-    if not amount and total_match:
-        values = re.findall(r"(?<![\d.])[-−－]?[0-9,]{1,16}\.\d{2}(?![\d.])", total_match.group(0))
-        if values:
-            amount = _clean_amount(values[-1])
-    if not amount and total_match:
-        capital = re.search(r"负?[零壹贰叁肆伍陆柒捌玖拾佰仟万亿]+[元圆][零壹贰叁肆伍陆柒捌玖角分整正]*", total_match.group(0))
-        if capital:
-            amount = _capital_invoice_amount(capital.group(0))
-    for pattern in _PDF_AMOUNT_PATTERNS:
-        if amount:
-            break
-        match = pattern.search(text)
-        if match:
-            amount = _clean_amount(match.group(1))
-            if amount:
-                break
-    # 如果 PDF 文本层没有“年/月/日”分隔符，也接受税务平台常见的
-    # YYYYMMDD 开票日期。
-    issue_time = ""
-    for pattern in _PDF_DATE_PATTERNS:
-        match = pattern.search(text)
-        if match:
-            raw = re.sub(r"\s", "", match.group(1))
-            issue_time = _clean_issue_time(raw)
-            if issue_time:
-                break
-    return {"issuer": issuer, "amount": amount, "issue_time": issue_time, "invoice_number": _invoice_number_from_text(text), "invoice_code": _invoice_code_from_text(text)}
-
-
-def _parse_csv_invoice(path: Path) -> Dict[str, str]:
-    try:
-        raw = path.read_bytes()
-    except OSError:
-        return {}
-    text = ""
-    for encoding in ("utf-8-sig", "gb18030", "utf-8"):
-        try:
-            text = raw.decode(encoding)
-            break
-        except UnicodeDecodeError:
-            continue
-    if not text:
-        return {}
-    import csv
-    import io
-    try:
-        table = list(csv.reader(io.StringIO(text)))
-    except csv.Error:
-        table = []
-    table = [row for row in table if any(cell.strip() for cell in row)]
-    if len(table) >= 2 and len(table[0]) >= 3:
-        headers = [re.sub(r"[\s（）()]", "", cell).lower() for cell in table[0]]
-        def column(*aliases):
-            return next((i for alias in aliases for i, name in enumerate(headers) if name.startswith(alias.lower())), None)
-        amount_column = column("发票金额", "价税合计", "含税金额", "totalamount")
-        issuer_column = column("销售方名称", "销方名称", "销售方", "开票人", "收款方", "sellername")
-        date_column = column("开票时间", "开票日期", "发票日期", "invoicedate")
-        number_column = column("发票号码", "invoicenumber")
-        code_column = column("发票代码", "invoicecode")
-        if amount_column is not None and number_column is not None:
-            def cell(row, index):
-                value = row[index].strip() if index is not None and index < len(row) else ""
-                return value[2:-1].replace('""', '"') if value.startswith('="') and value.endswith('"') else value
-            entries = [{"issuer": cell(row, issuer_column)[:120], "amount": _clean_amount(cell(row, amount_column)),
-                        "issue_time": _clean_issue_time(cell(row, date_column)),
-                        "invoice_number": cell(row, number_column), "invoice_code": cell(row, code_column)} for row in table[1:]]
-            # This metadata contract describes one invoice per file, not a ledger total.
-            unique = {(entry["invoice_code"], entry["invoice_number"], entry["amount"]): entry for entry in entries}
-            return next(iter(unique.values())) if len(unique) == 1 else {}
-    compact = re.sub(r"[ \t\u3000]+", "", text)
-    issuer = ""
-    issuer_match = re.search(
-        r"(?:销售方|开票方|开票人|商户|供应商)[：:,，]?([^,，;；\r\n]{2,100})",
-        compact,
-        flags=re.IGNORECASE,
-    )
-    if issuer_match:
-        issuer = issuer_match.group(1).strip(" \t\"'")[:120]
-    amount = ""
-    amount_matches = re.findall(
-        r"(?:价税合计|含税金额|发票金额|总金额|合计金额|金额)[：:,，]?¥?\s*([-−－]?[0-9,]+(?:\.\d{1,2})?)",
-        compact,
-        flags=re.IGNORECASE,
-    )
-    if amount_matches:
-        amount = _clean_amount(amount_matches[-1])
-    issue_time = ""
-    date_match = re.search(
-        r"(?:开票日期|开票时间|发票日期|日期)[：:,，]?([^,，;；\r\n]{6,30})",
-        compact,
-        flags=re.IGNORECASE,
-    )
-    if date_match:
-        issue_time = _clean_issue_time(date_match.group(1))
-    if not issue_time:
-        issue_match = re.search(r"\b\d{4}(?:[-/.]\d{1,2}){2}\b|\b\d{8}\b", compact)
-        if issue_match:
-            issue_time = _clean_issue_time(issue_match.group(0))
-    return {"issuer": issuer, "amount": amount, "issue_time": issue_time, "invoice_number": _invoice_number_from_text(text), "invoice_code": _invoice_code_from_text(text)}
-
-
 def parse_invoice_metadata(path: Path) -> Dict[str, Any]:
     """解析单个发票附件，返回 {issuer, amount, issue_time, parsed, method}。"""
     suffix = str(path.suffix or "").lower()
@@ -2978,9 +2302,6 @@ def parse_invoice_metadata(path: Path) -> Dict[str, Any]:
     return {"issuer": meta.get("issuer", ""), "amount": meta.get("amount", ""),
             "issue_time": meta.get("issue_time", ""), "parsed": parsed, "method": method,
             "invoice_number": meta.get("invoice_number") or invoice_number_from_values(path.name), "invoice_code": meta.get("invoice_code") or ""}
-
-
-_INVOICE_FILENAME_MARKERS = ("发票", "invoice", "receipt", "收据", "dzfp", "fp_")
 
 
 def _scan_cache_path(account: str, folder: Path) -> Path:
@@ -3035,37 +2356,9 @@ def _normalize_invoice_extensions(extensions):
     return list(dict.fromkeys(allowed))
 
 
-def _invoice_number_from_text(text):
-    match = re.search(r"(?:发\s*票\s*号\s*码|发\s*票\s*编\s*号|invoice\s*(?:number|no\.?))[\s:：#]*([0-9]{8,24})(?![0-9])", text, re.I)
-    return match.group(1) if match else invoice_number_from_values(text)
-
-
-def _invoice_code_from_text(text):
-    match = re.search(r"发\s*票\s*代\s*码[\s:：]*([0-9]{10,12})(?![0-9])", text)
-    return match.group(1) if match else ""
-
-
-def invoice_number_from_values(*values: Any) -> str:
-    for value in values:
-        text = unquote(str(value or ""))
-        match = re.search(r"(?<!\d)\d{20}(?!\d)", text)
-        if match:
-            return match.group(0)
-    return ""
-
-
 def _contains_invoice_marker(*values: Any) -> bool:
     haystack = " ".join(str(value or "") for value in values).lower()
     return any(marker.lower() in haystack for marker in _INVOICE_MAIL_TEXT_MARKERS)
-
-
-def _is_invoice_attachment_name(filename: str) -> bool:
-    lowered = str(filename or "").lower()
-    if any(marker.lower() in lowered for marker in _INVOICE_FILENAME_MARKERS):
-        return True
-    # 一些税务平台把附件直接命名为 20 位发票号码或“号码_日期”，
-    # 文件名没有“发票/dzfp”字样，也应进入实际文件解析阶段。
-    return bool(re.search(r"(?<!\d)\d{16,24}(?!\d)", lowered))
 
 
 def _is_invoice_mail_hint(subject: str = "", sender: str = "", filenames: Optional[List[str]] = None) -> bool:
@@ -3574,143 +2867,6 @@ def _looks_like_invoice(filename: str, meta: Dict[str, Any]) -> bool:
     return _is_invoice_attachment_name(filename) or bool(meta.get("issuer") and meta.get("issue_time"))
 
 
-def _extract_attachment_names_text(text: str) -> List[str]:
-    candidates = []
-    # RFC2231 连续编码：filename* {N} utf-8''名字.pdf
-    candidates += re.findall(r'"filename\*"\s*\{\d+\}\s*([^\s"()]+)', text, flags=re.IGNORECASE)
-    # 普通编码：("name"|"filename") {N} =?charset?B/Q?...?= （QQ 邮箱跨元素 RFC2047 编码）
-    candidates += re.findall(
-        r'"(?:name|filename)"\s*\{\d+\}\s*((?:=\?[^?\s]+\?[BQbq]\?[^?]*\?=\s*)+)',
-        text,
-        flags=re.IGNORECASE,
-    )
-    # 普通引号包裹：("name"|"filename") "名字.pdf"
-    candidates += re.findall(r'"(?:name|filename)\*?"\s+"([^"]+)"', text, flags=re.IGNORECASE)
-    # RFC2231 may split percent-encoded names across numbered parameters.
-    segments = re.findall(r'"(?:name|filename)\*(\d+)\*?"\s+(?:"([^"\r\n]*)"|\{\d+\}\s*([^\s()]+))', text, re.I)
-    joined = ""
-    for index, quoted, literal in segments:
-        if index == "0" and joined:
-            candidates.append(joined)
-            joined = ""
-        joined += quoted or literal
-    if joined:
-        candidates.append(joined)
-    names = []
-    for value in candidates:
-        charset = "utf-8"
-        if "''" in value:
-            prefix, value = value.split("''", 1)
-            charset = prefix or charset
-        try:
-            decoded = _decode_text(unquote(value, encoding=charset))
-        except LookupError:
-            decoded = _decode_text(unquote(value))
-        if decoded and decoded not in names:
-            names.append(decoded)
-    return names
-
-
-def _mail_attachment_names(client: imaplib.IMAP4_SSL, uid: str) -> List[str]:
-    """用 BODYSTRUCTURE 轻量获取单封邮件附件文件名。"""
-    try:
-        status, data = client.uid("fetch", uid, "(BODYSTRUCTURE)")
-    except imaplib.IMAP4.error:
-        return []
-    if status != "OK" or not data:
-        return []
-    text = ""
-    for item in data:
-        if isinstance(item, tuple):
-            for sub in item:
-                if isinstance(sub, bytes):
-                    text += sub.decode("utf-8", errors="replace")
-        elif isinstance(item, bytes):
-            text += item.decode("utf-8", errors="replace")
-    return _extract_attachment_names_text(text)
-
-
-def _bodystructure_records(data):
-    """Reassemble imaplib's split literal tuples and trailing response fragments."""
-    records, current = [], ""
-    for item in data or []:
-        if isinstance(item, tuple):
-            head = item[0].decode("utf-8", errors="replace") if item[0] else ""
-            literal = item[1].decode("utf-8", errors="replace") if item[1] else ""
-            # Replace the literal size marker with a quoted value so all parameter
-            # variants go through the same filename decoder.
-            fragment = re.sub(r"\{\d+\}$", lambda _: '"' + literal.replace('"', '') + '"', head)
-        elif isinstance(item, bytes):
-            fragment = item.decode("utf-8", errors="replace")
-        else:
-            continue
-        if re.match(r"^\d+\s+\(", fragment) and current:
-            records.append(current)
-            current = ""
-        current += fragment
-    if current:
-        records.append(current)
-    return records
-
-
-def _invoice_bodystructure_parts(text):
-    """Read MIME section paths and encoded byte counts from IMAP BODYSTRUCTURE."""
-    match = re.search(r"\bBODYSTRUCTURE\s+(\()", text, re.I)
-    if not match:
-        return []
-    tokens = re.findall(r'"(?:\\.|[^"\\])*"|[()]|[^\s()]+', text[match.start(1):])
-    position = 0
-
-    def read(depth=0):
-        nonlocal position
-        if depth > 30 or position >= len(tokens):
-            raise ValueError("invalid MIME tree")
-        token = tokens[position]; position += 1
-        if token == "(":
-            items = []
-            while position < len(tokens) and tokens[position] != ")":
-                items.append(read(depth + 1))
-            if position >= len(tokens):
-                raise ValueError("unterminated MIME tree")
-            position += 1
-            return items
-        if token.startswith('"'):
-            return re.sub(r'\\(.)', r'\1', token[1:-1])
-        return None if token.upper() == "NIL" else token
-
-    def render(value):
-        if isinstance(value, list):
-            return "(" + " ".join(render(item) for item in value) + ")"
-        return json.dumps(value, ensure_ascii=False) if value is not None else "NIL"
-
-    parts = []
-    def walk(node, section=""):
-        if not isinstance(node, list) or not node:
-            raise ValueError("invalid MIME node")
-        if isinstance(node[0], list):
-            for index, child in enumerate(node):
-                if not isinstance(child, list):
-                    break
-                walk(child, (section + "." if section else "") + str(index + 1))
-            return
-        if len(node) < 7 or str(node[0]).lower() == "message":
-            raise ValueError("unsupported MIME node")
-        names = _extract_attachment_names_text(render(node))
-        mime = str(node[0]).lower() + "/" + str(node[1]).lower()
-        inferred = {"application/pdf": ".pdf", "application/ofd": ".ofd", "application/xml": ".xml", "text/xml": ".xml"}.get(mime)
-        if not inferred and re.search(r'\("attachment"', render(node), re.I):
-            inferred = {"image/jpeg": ".jpeg", "image/png": ".png"}.get(mime)
-        filename = names[0] if names else ("附件_" + (section or "1") + inferred if inferred else "")
-        parts.append({"section": section or "1", "filename": filename,
-                      "mime": mime, "encoding": str(node[5] or "7bit"), "size": int(node[6]),
-                      "params": node[2] if isinstance(node[2], list) else []})
-    try:
-        walk(read())
-        return parts
-    except (ValueError, TypeError, IndexError, RecursionError):
-        return []
-
-
 def _invoice_wire_size_allowed(part, invoice_hint):
     # BASE64 sizes in BODYSTRUCTURE include transfer encoding and CRLFs. Use a
     # conservative upper bound here; the decoded payload gets an exact check.
@@ -3763,70 +2919,6 @@ def _fetch_size_filtered_invoice_message(client, uid, mailbox, parts, deadline=N
     return message, b""
 
 
-def _mail_attachment_names_map(client: imaplib.IMAP4_SSL, uids: List[str], deadline=None, infer_unnamed=False, manifests=None) -> Dict[str, List[str]]:
-    """批量获取多封邮件的 BODYSTRUCTURE 附件名（一次往返）。"""
-    result: Dict[str, List[str]] = {}
-    if not uids:
-        return result
-    # 大时间段可能包含上千封邮件；分块防止命令行和单次响应过大。
-    for offset in range(0, len(uids), 20):
-        if deadline is not None and _time.monotonic() >= deadline:
-            break
-        uid_list = ",".join(uids[offset:offset + 20])
-        try:
-            status, data = client.uid("fetch", uid_list, "(UID BODYSTRUCTURE)")
-        except imaplib.IMAP4.error:
-            continue
-        if status != "OK" or not data:
-            continue
-        for text in _bodystructure_records(data):
-            match = re.search(r"UID (\d+)", text)
-            if not match:
-                continue
-            uid = match.group(1)
-            if manifests is not None:
-                parts = _invoice_bodystructure_parts(text)
-                manifests[uid] = parts
-            names = _extract_attachment_names_text(text)
-            for mime, extension in (("PDF", ".pdf"), ("OFD", ".ofd"), ("XML", ".xml")):
-                if infer_unnamed and re.search(r'"(?:APPLICATION|TEXT)"\s+"' + mime + '"', text, re.I) and not any(Path(name).suffix.lower() == extension for name in names):
-                    names.append("__unnamed_attachment" + extension)
-            result[uid] = names
-    return result
-
-
-def _mail_subjects_map(client: imaplib.IMAP4_SSL, uids: List[str], summaries=None, deadline=None) -> Dict[str, str]:
-    """批量获取邮件主题（轻量 HEADER 请求）。"""
-    result: Dict[str, str] = {}
-    if not uids:
-        return result
-    for offset in range(0, len(uids), 20):
-        if deadline is not None and _time.monotonic() >= deadline:
-            break
-        uid_list = ",".join(uids[offset:offset + 20])
-        try:
-            status, data = client.uid("fetch", uid_list, "(UID BODY.PEEK[HEADER.FIELDS (SUBJECT DATE FROM)])")
-        except imaplib.IMAP4.error:
-            continue
-        if status != "OK" or not data:
-            continue
-        for item in data:
-            if not isinstance(item, tuple):
-                continue
-            head = item[0].decode("utf-8", errors="replace") if item[0] else ""
-            match = re.search(r"UID (\d+)", head)
-            if not match:
-                continue
-            raw_header = item[1] if isinstance(item[1], bytes) else b""
-            message = email.message_from_bytes(raw_header)
-            uid = match.group(1)
-            result[uid] = _decode_text(message.get("Subject"))
-            if summaries is not None:
-                summary = summaries.setdefault(uid, {"uid": uid})
-                summary.update(subject=result[uid], **{"from": _decode_text(message.get("From")), "date": _message_date(message)})
-    return result
-
-
 def _invoice_attachment_file(folder, uid, filename, payload, cache, invoice_hint, metadata_hint=None):
     """Parse new generic documents in staging; retain only invoice candidates."""
     import uuid
@@ -3860,17 +2952,6 @@ def _invoice_attachment_file(folder, uid, filename, payload, cache, invoice_hint
         return target, meta
     finally:
         temporary.unlink(missing_ok=True)
-
-
-def _invoice_part_filename(part, index):
-    filename = _decode_text(part.get_filename()).strip()
-    if filename:
-        return filename
-    extension = {"application/pdf": ".pdf", "application/ofd": ".ofd", "application/xml": ".xml",
-                 "text/xml": ".xml", "image/jpeg": ".jpeg", "image/png": ".png"}.get(part.get_content_type())
-    if extension and (part.get_content_disposition() == "attachment" or extension in {".pdf", ".ofd", ".xml"}):
-        return f"附件_{index}{extension}"
-    return ""
 
 
 def _invoice_parts(message: email.message.Message, errors=None):

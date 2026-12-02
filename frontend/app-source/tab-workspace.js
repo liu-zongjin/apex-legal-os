@@ -538,6 +538,12 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
         const frame = document.getElementById(existingTab.id)?.querySelector('iframe');
         if (frame) frame.src = '/court-online-downloads?job=' + encodeURIComponent(data.jobId);
       }
+      if (type === TAB_TYPES.LEGAL_KNOWLEDGE && existingTab.data?.sourceArticleTabId !== data.sourceArticleTabId) {
+        const entryChanged = Boolean(existingTab.data?.sourceArticleTabId) !== Boolean(data.sourceArticleTabId);
+        existingTab.data = {...existingTab.data, sourceArticleTabId: data.sourceArticleTabId};
+        const frame = document.getElementById(existingTab.id)?.querySelector('.legal-knowledge-frame');
+        if (entryChanged && frame) frame.src = legalKnowledgeFrameSrc(existingTab);
+      }
       // 切换到已存在的标签
       switchTab(existingTab.id);
       // 如果是文章，刷新内容
@@ -571,6 +577,13 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
   // 切换到新标签
   switchTab(tab.id);
   saveTabsState();
+}
+
+function legalKnowledgeFrameSrc(tab) {
+  if (!tab.data?.claimId) return '/legal-knowledge';
+  const params = new URLSearchParams({ claim_id: tab.data.claimId });
+  if (tab.data.sourceArticleTabId) params.set('from_article', '1');
+  return `/legal-knowledge?${params}`;
 }
 
 function caseManagerFrameSrc(tab) {
@@ -673,7 +686,7 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
       break;
 
     case TAB_TYPES.LEGAL_KNOWLEDGE:
-      pageEl.innerHTML = `<iframe src="/legal-knowledge${tab.data?.claimId ? `?claim_id=${encodeURIComponent(tab.data.claimId)}` : ''}" class="tab-iframe legal-knowledge-frame" frameborder="0"></iframe>`;
+      pageEl.innerHTML = `<iframe src="${legalKnowledgeFrameSrc(tab)}" class="tab-iframe legal-knowledge-frame" frameborder="0"></iframe>`;
       break;
 
     case TAB_TYPES.RECOMMENDATIONS:

@@ -168,7 +168,20 @@ final class UpdateWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let seconds = max(0, Int(Date().timeIntervalSince(startedAt)))
         let elapsed = seconds < 60 ? "\(seconds) 秒" : "\(seconds / 60) 分 \(seconds % 60) 秒"
         let stage = progress.step.flatMap { step in progress.total.map { "第 \(step) / \($0) 步 · " } } ?? ""
-        details.stringValue = "\(stage)已用 \(elapsed)\n剩余时间取决于网络和电脑性能。"
+        var detail = "\(stage)已用 \(elapsed)"
+        if !progress.logPath.isEmpty,
+           let attributes = try? FileManager.default.attributesOfItem(atPath: progress.logPath),
+           let updated = attributes[.modificationDate] as? Date {
+            let age = max(0, Int(Date().timeIntervalSince(updated)))
+            let lastWrite = age < 60 ? "\(age) 秒" : "\(age / 60) 分"
+            detail += " · 日志更新于 \(lastWrite)前"
+        }
+        if let step = progress.step, (2...4).contains(step) {
+            detail += "\n准备期间可以重新打开旧版。备份和切换前请退出 Stella。"
+        } else {
+            detail += "\n剩余时间取决于网络和电脑性能。"
+        }
+        details.stringValue = detail
     }
 
     private func complete(_ success: Bool, _ text: String) {

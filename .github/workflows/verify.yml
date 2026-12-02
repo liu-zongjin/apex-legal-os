@@ -11,12 +11,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version-file: ".python-version"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - name: Install Python dependencies
-        run: pip install -r requirements-private.txt
+        run: |
+          python scripts/python_dependency_locks.py --check
+          lock="$(python scripts/python_dependency_locks.py)"
+          python -m pip install --require-hashes --only-binary=:all: --no-binary=jieba -r "$lock"
+          python -m pip check
       - name: Install frontend build dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Verify generated browser assets

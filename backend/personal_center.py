@@ -17,6 +17,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
+from . import biometric_bridge
+
 SHANGHAI_TZ = dt.timezone(dt.timedelta(hours=8), name="Asia/Shanghai")
 
 INCOME_TYPES = [
@@ -36,14 +38,10 @@ PASSWORD_ITERATIONS = 120_000
 MAX_PASSWORD_LENGTH = 64
 MIN_PASSWORD_LENGTH = 4
 
-# 与 native-shell 的 Swift 代码共享的校验密钥。
-# 作用：只有通过系统 Touch ID 验证的 native-shell 才能凭此密钥把挑战兑换为会话，
-# 页面 JavaScript 无法伪造指纹验证结果。
-_BIOMETRIC_BRIDGE_SECRET = os.environ.get("PC_BIOMETRIC_BRIDGE_SECRET", "apex-personal-center-biometric-2026-v1")
-
 _sessions: Dict[str, float] = {}
 _sessions_lock = threading.Lock()
 _biometric_challenges: Dict[str, float] = {}
+_biometric_enrollments: Dict[str, float] = {}
 _challenges_lock = threading.Lock()
 _vault_key_lock = threading.Lock()
 _VAULT_SERVICE = 'com.liuzongjin.stella.password-vault'
@@ -496,20 +494,23 @@ def _set_remember_session(get_db: Callable[[], Any], enabled: bool) -> Dict[str,
 
 
 def _new_biometric_challenge() -> str:
+    return _new_biometric_proof_token(_biometric_challenges)
+
+
+def _new_biometric_proof_token(store: Dict[str, float]) -> str:
     challenge = secrets.token_urlsafe(24)
-    deadline = dt.datetime.now(SHANGHAI_TZ).timestamp() + BIOMETRIC_CHALLENGE_TTL_SECONDS
+    now = dt.datetime.now(SHANGHAI_TZ).timestamp()
     with _challenges_lock:
-        _biometric_challenges[challenge] = deadline
+        for expired in [token for token, deadline in store.items() if deadline < now]:
+            store.pop(expired, None)
+        store[challenge] = now + BIOMETRIC_CHALLENGE_TTL_SECONDS
     return challenge
 
 
-def _consume_biometric_challenge(challenge: str, secret: str) -> bool:
-    challenge = _text(challenge)
-    if not challenge or not hmac.compare_digest(_text(secret), _BIOMETRIC_BRIDGE_SECRET):
-        return False
+def _consume_biometric_proof_token(store: Dict[str, float], token: str) -> bool:
     now = dt.datetime.now(SHANGHAI_TZ).timestamp()
     with _challenges_lock:
-        deadline = _biometric_challenges.pop(challenge, None)
+        deadline = store.pop(token, None)
     return bool(deadline and deadline >= now)
 
 
@@ -1120,13 +1121,16 @@ def register_personal_center_routes(app: Any, get_db: Callable[[], Any], fronten
     @app.post("/api/personal-center/security/biometric/enable")
     async def enable_biometric(request: Request):
         """录入指纹：必须先用密码验证身份，且由 native-shell 通过 Touch ID 验证后调用。"""
+        biometric_bridge.require_direct_local_request(request)
         body = await request.json()
         row = _security_row(get_db)
         if row.get("password_hash"):
             verified = _verify_password(get_db, _text(body.get("password")))
             if not verified:
                 raise HTTPException(status_code=400, detail="当前密码不正确")
-        return _set_biometric_enabled(get_db, True)
+        if not _consume_biometric_proof_token(_biometric_enrollments, _text(body.get("ticket"))):
+            raise HTTPException(status_code=401, detail="请先完成本机 Touch ID 验证")
+        return {**_set_biometric_enabled(get_db, True), **_issue_session()}
 
     @app.post("/api/personal-center/security/biometric/disable")
     async def disable_biometric(request: Request):
@@ -1135,6 +1139,8 @@ def register_personal_center_routes(app: Any, get_db: Callable[[], Any], fronten
             verified = _verify_password(get_db, _text(body.get("password")))
             if not verified:
                 raise HTTPException(status_code=400, detail="当前密码不正确")
+        else:
+            _require_authenticated(get_db, request)
         return _set_biometric_enabled(get_db, False)
 
     @app.post("/api/personal-center/security/session-preference")
@@ -1151,16 +1157,28 @@ def register_personal_center_routes(app: Any, get_db: Callable[[], Any], fronten
         return {"ok": True, **session}
 
     @app.get("/api/personal-center/biometric/challenge")
-    def get_biometric_challenge():
+    def get_biometric_challenge(request: Request):
         """一次性挑战，由 native-shell 在 Touch ID 验证通过后兑换会话。"""
+        biometric_bridge.require_direct_local_request(request)
+        if not biometric_bridge.is_available():
+            raise HTTPException(status_code=503, detail="本机 Touch ID 桥接不可用，请使用密码验证")
         return {"challenge": _new_biometric_challenge()}
 
     @app.post("/api/personal-center/verify/biometric")
     async def verify_biometric(request: Request):
         """由 native-shell(Swift)在 Touch ID 验证通过后调用，携带一次性挑战。"""
+        biometric_bridge.require_direct_local_request(request)
         body = await request.json()
-        if not _consume_biometric_challenge(body.get("challenge"), body.get("secret")):
+        action = body.get("action", "verify")
+        challenge = _text(body.get("challenge"))
+        if (action not in ("verify", "enroll")
+                or not biometric_bridge.accepts_proof(f"personal-center:{action}", challenge, _text(body.get("proof")))
+                or not _consume_biometric_proof_token(_biometric_challenges, challenge)):
             raise HTTPException(status_code=401, detail="指纹验证凭证无效或已过期")
+        if action == "enroll":
+            return {"ok": True, "ticket": _new_biometric_proof_token(_biometric_enrollments)}
+        if not _security_status(get_db)["biometric_enabled"]:
+            raise HTTPException(status_code=403, detail="个人中心指纹验证尚未开启")
         return {"ok": True, **_issue_session()}
 
     @app.post("/api/personal-center/logout")

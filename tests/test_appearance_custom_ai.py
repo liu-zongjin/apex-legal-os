@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from starlette.requests import Request
 from PIL import Image
 from backend import appearance, ai_custom, ai_config, ai_client, main
+from tests.case_manager_fixture import case_manager_client
 
 
 class AppearanceTests(unittest.IsolatedAsyncioTestCase):
@@ -117,50 +118,39 @@ class CustomAIProviderTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):ai_client.api_config(model)
 
     async def test_hearing_recognition_uses_selected_purpose_and_reports_it(self):
-        import ast
-        from backend import case_manager as cm
         item=ai_custom.save({'name':'fixture','api_url':'https://example.test/v1','api_key':'fixture','protocol':'chat','models':['wire']})
         ai_config.refresh_custom_models();model=item['id']+':wire'
         ai_config.save_ai_prefs({'purpose_models':{'hearing_notice':model}})
         calls=[]
         async def call(selected,messages,**options):
             calls.append(selected);return {'choices':[{'message':{'content':'{"title":"匿名通知","confidence":90}'}}]},selected
-        tree=ast.parse((Path(__file__).parents[1]/'backend/case_manager.py').read_text())
-        register=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='register_case_manager_routes')
-        function=next(n for n in register.body if isinstance(n,ast.AsyncFunctionDef) and n.name=='recognize_hearing_notice')
-        function.decorator_list=[]
-        scope={**vars(cm),'ai_call':call,'norm':lambda value:str(value or '').strip(),
-            'clean_notice_text':lambda value:value,'parse_hearing_notice_text':lambda value:{'case_numbers':[]},
-            'normalize_case_no':lambda value:value,'match_case_by_case_numbers':lambda value:None,
-            'extract_notice_case_numbers':lambda value:[], 'match_case_by_source_text':lambda value:None,
-            'merge_matched_case_into_hearing':lambda value,matched:value}
-        exec(compile(ast.Module(body=[function],type_ignores=[]),'hearing-purpose-regression','exec'),scope)
-        result=await scope['recognize_hearing_notice'](text='匿名开庭通知',files=[])
+        client, _ = case_manager_client(Path(self.directory.name) / 'hearing.db', ai_call=call)
+        self.addCleanup(client.close)
+        response = client.post('/api/case-manager/hearings/recognize', data={'text': '匿名开庭通知'})
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
         self.assertEqual(calls,[model]);self.assertEqual(result['ai']['requested_model'],model);self.assertEqual(result['ai']['model'],model)
 
     async def test_sms_analysis_uses_central_purpose_instead_of_legacy_db_model(self):
-        import ast
         from backend import judicial_messages as jm
+
         item=ai_custom.save({'name':'fixture','api_url':'https://example.test/v1','api_key':'fixture','protocol':'chat','models':['wire']})
         ai_config.refresh_custom_models();model=item['id']+':wire'
         ai_config.save_ai_prefs({'purpose_models':{'judicial_messages':model}})
-        database=Path(self.directory.name)/'sms-fixture.db'
-        def get_db():
-            conn=sqlite3.connect(database);conn.row_factory=sqlite3.Row;return conn
-        with get_db() as conn:conn.execute('CREATE TABLE case_manager_cases(id INTEGER PRIMARY KEY,title TEXT)')
-        jm._ensure_schema(get_db)
+        client, get_db = case_manager_client(Path(self.directory.name) / 'sms-fixture.db')
+        self.addCleanup(client.close)
         with get_db() as conn:
             conn.execute("UPDATE case_manager_message_settings SET ai_model='deepseek-chat',ai_enabled=1 WHERE id=1")
-            conn.execute("INSERT INTO case_manager_judicial_messages(id,fingerprint,received_at,raw_body,created_at,updated_at) VALUES(1,'fixture','2026-10-20','匿名通知','2026-10-20','2026-10-20')")
+            conn.execute("""INSERT INTO case_manager_judicial_messages(id,fingerprint,service,received_at,raw_body,created_at,updated_at)
+                          VALUES(1,'fixture','manual-text','2026-10-20','匿名通知','2026-10-20','2026-10-20')""")
         calls=[]
-        async def analyze(body,extracted,candidates,selected):calls.append(selected);return {},selected
-        tree=ast.parse((Path(__file__).parents[1]/'backend/judicial_messages.py').read_text())
-        register=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='register_judicial_message_routes')
-        function=next(n for n in register.body if isinstance(n,ast.AsyncFunctionDef) and n.name=='analyze_saved')
-        scope={**vars(jm),'get_db':get_db,'discover_documents':lambda *args:None,'case_candidates':lambda *args:(None,0,[],'unmatched'),'ai_analysis':analyze}
-        exec(compile(ast.Module(body=[function],type_ignores=[]),'sms-purpose-regression','exec'),scope)
-        result=await scope['analyze_saved'](1,False)
-        self.assertEqual(calls,[model]);self.assertEqual(result['ai_model'],model)
+        async def call(selected,messages,**options):
+            calls.append(selected)
+            return {'choices':[{'message':{'content':'{}'}}]}, selected
+        with patch.object(jm, 'call_ai_with_fallback', new=call):
+            response = client.post('/api/case-manager/judicial-messages/1/reanalyze')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(calls,[model]);self.assertEqual(response.json()['ai_model'],model)
 
     def test_custom_validation_rejects_bad_urls_models_and_protocols(self):
         base={'name':'测试','api_url':'https://example.test/v1','api_key':'fixture-credential','protocol':'chat','models':['model']}

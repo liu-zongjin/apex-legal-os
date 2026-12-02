@@ -17,6 +17,7 @@ for _name in (
     "LEGAL_KB_ACCESS_USER",
     "LEGAL_KB_ACCESS_PASSWORD",
     "LEGAL_KB_SESSION_SECRET",
+    "LEGAL_KB_CORS_ORIGINS",
 ):
     os.environ.pop(_name, None)
 

@@ -26,7 +26,10 @@ def main():
     runtime = args.runtime.expanduser().resolve()
     runtime.mkdir(parents=True, exist_ok=True)
     with (runtime / 'source.lock').open('a+b') as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit('此资料目录正在使用中。请等待备份或切换结束，或退出使用同一资料的 Stella，再重新打开。')
         revision = source_revision()
         print(json.dumps({'event': 'source_server_start',
                           'time': datetime.datetime.now(datetime.timezone.utc).isoformat(),

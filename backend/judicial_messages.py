@@ -21,7 +21,6 @@ import tempfile
 import traceback
 import time
 import urllib.parse
-import zipfile
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -31,6 +30,48 @@ from fastapi.responses import StreamingResponse
 
 from .ai_client import call_ai_with_fallback, model_available
 from .ai_config import ALLOWED_MODELS, DEFAULT_AI_MODEL, effective_purpose_model
+from .apple_messages_store import (
+    _apple_date,
+    _attributed_text,
+    _best_message_body,
+    _message_attachments_by_rowid,
+    _message_bodies_by_rowid,
+    _message_rows,
+    full_disk_access_target,
+)
+from .judicial_delivery_parsing import (
+    GZAC_API_ORIGIN,
+    GZAC_SEARCH_HOSTS,
+    _court_delivery_params,
+    _document_case_numbers,
+    _gdems_delivery_id,
+    _gdems_document_manifest,
+    _gzac_delivery_params,
+    _gzac_sms_ref_id,
+    _gzac_sms_search_id,
+    _html_download_candidates,
+    _infer_document_type,
+    _is_court_payment_page,
+    _is_court_platform_homepage,
+    _is_gdems_identity_page,
+    _is_gzac_search_url,
+    _valid_document,
+)
+from .judicial_sms_parsing import (
+    CATEGORY_RULES,
+    EVENT_TERMS,
+    INSTITUTION_TERMS,
+    _datetime_candidates,
+    _norm,
+    classify_text,
+    extract_case_numbers,
+    extract_document_urls,
+    extract_fields,
+    extract_institution,
+    is_bankruptcy_meeting_notice,
+    is_verification_code_text,
+    normalize_case_no,
+)
 from .platform_capabilities import source_chromium_install_hint
 
 
@@ -112,135 +153,8 @@ def _friendly_browser_error(exc: BaseException) -> str:
         return "文书下载已取消，请重试或使用“手动导入”。"
     return "浏览器接管未取得文书。请重试，或下载后使用“手动导入”。"
 
-INSTITUTION_TERMS = (
-    "人民法院", "法院", "仲裁委员会", "仲裁院", "人民法庭", "12368",
-    "人民法院在线服务", "中国审判流程信息公开网", "电子送达平台", "案件管理平台",
-)
-EVENT_TERMS = (
-    "开庭", "庭询", "听证", "询问", "谈话", "送达", "传票", "立案", "受理",
-    "举证", "答辩", "补正", "判决书", "裁定书", "调解书", "上诉", "异议",
-    "复议", "缴费", "诉讼费", "仲裁费", "保全", "执行", "案件", "案号",
-    "债权人会议",
-)
-CATEGORY_RULES: Sequence[Tuple[str, Sequence[str]]] = (
-    ("变更/取消", ("取消开庭", "开庭取消", "取消", "延期", "改期", "变更", "撤销通知")),
-    ("开庭/庭询/听证", ("开庭", "庭询", "听证", "传唤")),
-    ("上诉/异议/复议期限", ("上诉期", "上诉期限", "异议期限", "复议期限", "申请复议")),
-    ("举证/答辩/补正期限", ("举证期限", "答辩期限", "补正", "提交材料", "举证", "答辩")),
-    ("裁判文书送达", ("判决书", "裁定书", "调解书", "决定书", "法律文书")),
-    ("材料或电子送达", ("电子送达", "送达平台", "送达", "传票", "查收文书")),
-    ("立案/受理/平台状态", ("立案", "受理", "分案", "案件状态", "审判流程")),
-    ("调解/谈话/询问", ("调解", "谈话", "询问")),
-    ("缴费/退费", ("缴费", "诉讼费", "仲裁费", "退费")),
-    ("保全/执行", ("财产保全", "保全", "执行", "查封", "冻结", "扣押")),
-)
-
-
 def _now() -> str:
     return dt.datetime.now().replace(microsecond=0).isoformat(sep=" ")
-
-
-def extract_document_urls(text: str) -> List[str]:
-    """Extract and normalize HTTP(S) links without accepting local/file URLs."""
-    found = re.findall(r"https?://[^\s<>\]）】\"'，。；：！？]+", text or "", flags=re.I)
-    result: List[str] = []
-    for raw in found:
-        url = raw.rstrip("。；;，,!！?？)")
-        if url not in result:
-            result.append(url)
-    return result
-
-
-def _court_delivery_params(url: str) -> Dict[str, str]:
-    """Return the public SMS-delivery parameters embedded in the SPA hash URL."""
-    try:
-        parsed = urllib.parse.urlparse(url)
-        if parsed.hostname != "zxfw.court.gov.cn":
-            return {}
-        fragment_path, _, fragment_query = parsed.fragment.partition("?")
-        if "/pagesAjkj/app/wssd/index" not in f"/{fragment_path.lstrip('/')}":
-            return {}
-        values = urllib.parse.parse_qs(fragment_query, keep_blank_values=True)
-        result = {
-            key: str((values.get(key) or [""])[0])
-            for key in ("qdbh", "sdbh", "sdsin", "mm")
-        }
-        return result if result["qdbh"] and result["sdbh"] else {}
-    except (TypeError, ValueError):
-        return {}
-
-
-def _is_court_platform_homepage(url: str) -> bool:
-    """The optional login/homepage URL in court SMS messages is not a document."""
-    try:
-        parsed = urllib.parse.urlparse(url)
-        return (
-            parsed.hostname == "zxfw.court.gov.cn"
-            and parsed.path.rstrip("/") in {"", "/zxfw"}
-            and not _court_delivery_params(url)
-        )
-    except (TypeError, ValueError):
-        return False
-
-
-def _is_court_payment_page(url: str) -> bool:
-    """Court fee payment pages are actionable links, not delivery documents."""
-    try:
-        parsed = urllib.parse.urlparse(url)
-        return parsed.hostname == "my.e-court.gov.cn" and parsed.path.rstrip("/").lower() == "/pay/paydetail"
-    except (TypeError, ValueError):
-        return False
-
-
-GZAC_SEARCH_HOSTS = {"new.gzac.org", "new.gziac.cn"}
-GZAC_API_ORIGIN = "https://new.gzac.org"
-
-
-def _is_gzac_search_url(url: str) -> bool:
-    """Whether ``url`` is Guangzhou Arbitration Commission's SMS lookup page."""
-    try:
-        parsed = urllib.parse.urlparse(url)
-        return (
-            parsed.scheme in {"http", "https"}
-            and (parsed.hostname or "").lower().rstrip(".") in GZAC_SEARCH_HOSTS
-            and parsed.path.rstrip("/") == "/search"
-        )
-    except (TypeError, ValueError):
-        return False
-
-
-def _gzac_delivery_params(text: str) -> Dict[str, str]:
-    """Extract the three public lookup credentials from a GZAC SMS.
-
-    GZAC SMS messages do not contain a document URL.  Their public ``/search``
-    page verifies the case year, serial number and six-character lookup code,
-    then exposes the delivery attachments.  Keep this intentionally strict so
-    unrelated messages containing a short alphanumeric token never become a
-    download task.
-    """
-    message = text or ""
-    urls = extract_document_urls(message)
-    search_url = next((url for url in urls if _is_gzac_search_url(url)), "")
-    if "广州仲裁委员会" not in message and not search_url:
-        return {}
-    case_match = re.search(
-        r"[（(]\s*(20\d{2})\s*[）)]\s*穗仲案字第?\s*(\d{1,6})\s*号",
-        message,
-        flags=re.I,
-    )
-    code_match = re.search(
-        r"(?:联系方式\s*(?:查询)?码|联系(?:方式)?查询码|查询码)\s*(?:为|是|[:：])?\s*([A-Za-z0-9]{4,6})(?![A-Za-z0-9])",
-        message,
-        flags=re.I,
-    )
-    if not case_match or not code_match:
-        return {}
-    return {
-        "case_year": case_match.group(1),
-        "case_no": case_match.group(2),
-        "query_code": code_match.group(1).lower(),
-        "source_url": search_url or f"{GZAC_API_ORIGIN}/search/",
-    }
 
 
 def _gzac_document_params(document: Dict[str, Any]) -> Dict[str, str]:
@@ -261,121 +175,6 @@ def _gzac_document_params(document: Dict[str, Any]) -> Dict[str, str]:
 def _gzac_delivery_item_key(document: Dict[str, Any]) -> str:
     values = _loads(document.get("source_path"), {})
     return _norm(values.get("key"))[:500] if isinstance(values, dict) else ""
-
-
-def _gzac_sms_ref_id(url: str) -> str:
-    """Return the optional delivery reference embedded in a GZAC SMS link."""
-    try:
-        values = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-        return _norm((values.get("mc") or [""])[0])[:160]
-    except (TypeError, ValueError):
-        return ""
-
-
-def _gzac_sms_search_id(url: str) -> str:
-    """Return the ``s`` delivery id embedded in a GZAC SMS link.
-
-    The portal's own result page passes this value as ``deliveryId`` when it
-    loads the delivery materials, so the backend must use the same value.
-    """
-    try:
-        values = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-        return _norm((values.get("s") or [""])[0])[:80]
-    except (TypeError, ValueError):
-        return ""
-
-
-def _gdems_delivery_id(url: str) -> str:
-    """Return the opaque id from a Guangdong EMS electronic-delivery URL."""
-    try:
-        parsed = urllib.parse.urlparse(url)
-        if parsed.scheme != "https" or parsed.netloc.lower() != "sd.gdems.com":
-            return ""
-        match = re.fullmatch(r"/v3/dzsd/([A-Za-z0-9_-]{4,80})/?", parsed.path)
-        return match.group(1) if match else ""
-    except (TypeError, ValueError):
-        return ""
-
-
-def _is_gdems_identity_page(html: str) -> bool:
-    return "/v3/static/wssd/verify.js" in html
-
-
-def _html_download_candidates(html: str, base_url: str) -> List[str]:
-    """Extract likely document/download URLs from an authenticated delivery page."""
-    values: List[str] = []
-    patterns = (
-        r"(?:href|src|data-url|data-href|action)\s*=\s*['\"]([^'\"]+)['\"]",
-        r"['\"]((?:https?:)?//[^'\"\s<>]+)['\"]",
-        r"['\"](/[^'\"\s<>]+)['\"]",
-    )
-    for pattern in patterns:
-        values.extend(re.findall(pattern, html or "", flags=re.I))
-    blocked_suffixes = (".js", ".css", ".woff", ".woff2", ".ttf", ".svg", ".ico")
-    candidates: List[tuple[int, str]] = []
-    for raw in values:
-        value = raw.replace("&amp;", "&").strip()
-        if not value or value.startswith(("javascript:", "data:", "#")):
-            continue
-        url = urllib.parse.urljoin(base_url, value)
-        parsed = urllib.parse.urlparse(url)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            continue
-        lowered = f"{parsed.path}?{parsed.query}".lower()
-        if lowered.endswith(blocked_suffixes) or any(
-            marker in lowered for marker in ("validatecodeservlet", "/static/", "getcode", "validatecode")
-        ):
-            continue
-        score = 0
-        if re.search(r"\.(?:pdf|docx?|jpe?g|png|tiff?)(?:$|[?#])", lowered):
-            score += 5
-        if any(marker in lowered for marker in ("download", "file", "wj", "cl", "preview", "view")):
-            score += 3
-        if score and url not in {item[1] for item in candidates}:
-            candidates.append((score, url))
-    return [url for _, url in sorted(candidates, key=lambda item: -item[0])[:100]]
-
-
-def _gdems_document_manifest(html: str, base_url: str) -> List[Dict[str, str]]:
-    """Parse document ids and names from the verified Guangdong EMS page.
-
-    The page does not expose ordinary links. Its ``downloadWs`` JavaScript
-    combines the SMS link id, a per-delivery token, and each document id.
-    """
-    function_match = re.search(
-        r"function\s+downloadWs\s*\([^)]*\)\s*\{(.*?)\n\s*\}",
-        html or "",
-        flags=re.I | re.S,
-    )
-    if not function_match:
-        return []
-    string_parts = re.findall(r"['\"]([^'\"]+)['\"]", function_match.group(1))
-    prefix_text = "".join(string_parts)
-    prefix_match = re.search(r"(/v3/dzsd/d/[^\s]+/)", prefix_text)
-    if not prefix_match:
-        return []
-    prefix = urllib.parse.urljoin(base_url, prefix_match.group(1))
-    entries = re.findall(
-        r"onclick\s*=\s*['\"]downloadWs\(['\"]([^'\"]+)['\"]\)['\"][^>]*>"
-        r"(.*?)</div>",
-        html or "",
-        flags=re.I | re.S,
-    )
-    result: List[Dict[str, str]] = []
-    for index, (document_id, block) in enumerate(entries[:100]):
-        label_match = re.search(r"<label[^>]*>(.*?)</label>", block, flags=re.I | re.S)
-        label = re.sub(r"<[^>]+>", " ", label_match.group(1) if label_match else "")
-        label = re.sub(r"\s+", " ", label).strip()
-        label = re.sub(r"\s+\.(pdf|docx?|jpe?g|png|tiff?)$", r".\1", label, flags=re.I)
-        filename = re.sub(r'[<>:"/\\|?*]', "_", label).strip(" ._")
-        if not filename:
-            filename = f"法院文书-{index + 1}.pdf"
-        result.append({
-            "key": document_id,
-            "url": urllib.parse.urljoin(prefix, document_id),
-            "filename": filename,
-        })
-    return result
 
 
 def _validate_public_url(url: str) -> None:
@@ -411,95 +210,6 @@ def _safe_attachment_path(path_text: str) -> Path:
     return path
 
 
-def _valid_document(content: bytes, filename: str, content_type: str = "") -> tuple[bool, str]:
-    suffix = Path(filename).suffix.lower()
-    if content.startswith(b"%PDF-"):
-        return True, ".pdf"
-    if content.startswith(b"PK"):
-        try:
-            from io import BytesIO
-            with zipfile.ZipFile(BytesIO(content)) as archive:
-                if "word/document.xml" in archive.namelist():
-                    return True, ".docx"
-        except zipfile.BadZipFile:
-            pass
-    if "text/html" in (content_type or "").lower() or content.lstrip().lower().startswith(
-        (b"<!doctype html", b"<html")
-    ):
-        # HTML is not itself a document. Distinguish an SMS recipient check
-        # from an account login so public electronic-delivery links are not
-        # incorrectly reported as requiring a court-platform account.
-        html = content[:512_000].decode("utf-8", errors="ignore").lower()
-        if (
-            "validatecode" in html
-            and ("getcode" in html or "短信验证码" in html)
-            and ("手机号" in html or "手机号码" in html)
-        ):
-            return False, "verification"
-        if any(marker in html for marker in ("登录", "login", "sign in", "账号", "密码")):
-            return False, "login"
-        return False, "interaction"
-    if suffix in {".jpg", ".jpeg", ".png", ".tif", ".tiff"}:
-        return True, suffix
-    return False, ""
-
-
-def _document_case_numbers(content: bytes, suffix: str) -> List[str]:
-    """Best-effort text extraction used only to stop conflicting auto-archives."""
-    try:
-        from io import BytesIO
-        if suffix == ".pdf":
-            try:
-                from pypdf import PdfReader
-            except ImportError:
-                from PyPDF2 import PdfReader
-            text = "\n".join((page.extract_text() or "") for page in PdfReader(BytesIO(content)).pages[:8])
-        elif suffix == ".docx":
-            from docx import Document
-            document = Document(BytesIO(content))
-            text = "\n".join(
-                [paragraph.text for paragraph in document.paragraphs]
-                + [cell.text for table in document.tables for row in table.rows for cell in row.cells]
-            )
-        else:
-            return []
-        return extract_case_numbers(text)
-    except Exception:
-        return []
-
-
-def _infer_document_type(content: bytes, suffix: str, original: str = "") -> str:
-    candidates = (
-        "民事判决书", "刑事判决书", "行政判决书", "判决书", "民事裁定书", "刑事裁定书",
-        "行政裁定书", "裁定书", "民事调解书", "调解书", "开庭传票", "传票",
-        "应诉通知书", "举证通知书", "受理案件通知书", "执行通知书", "送达回证", "通知书",
-    )
-    original_stem = Path(original).stem
-    for name in candidates:
-        if name in original_stem:
-            return name
-    try:
-        from io import BytesIO
-        if suffix == ".pdf":
-            try:
-                from pypdf import PdfReader
-            except ImportError:
-                from PyPDF2 import PdfReader
-            text = "\n".join((page.extract_text() or "") for page in PdfReader(BytesIO(content)).pages[:3])
-        elif suffix == ".docx":
-            from docx import Document
-            document = Document(BytesIO(content))
-            text = "\n".join(paragraph.text for paragraph in document.paragraphs[:80])
-        else:
-            text = ""
-        for name in candidates:
-            if name in text:
-                return name
-    except Exception:
-        pass
-    return ""
-
-
 def _document_filename(message: Dict[str, Any], original: str, suffix: str, document_type: str = "") -> str:
     received = str(message.get("received_at") or "")[:10].replace("-", "") or dt.date.today().strftime("%Y%m%d")
     institution = re.sub(r'[<>:"/\\|?*]', "_", str(message.get("institution") or "法院"))
@@ -513,46 +223,6 @@ def _document_filename(message: Dict[str, Any], original: str, suffix: str, docu
     return f"{received}_{institution}_{category}_{case_no}{suffix}"
 
 
-def _message_attachments_by_rowid(path: Path, source_rowids: Sequence[int]) -> Dict[int, List[Dict[str, str]]]:
-    if not source_rowids:
-        return {}
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
-    conn.row_factory = sqlite3.Row
-    try:
-        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if not {"attachment", "message_attachment_join"}.issubset(tables):
-            return {}
-        placeholders = ",".join("?" for _ in source_rowids)
-        rows = conn.execute(
-            f"""SELECT j.message_id,a.filename,a.transfer_name,a.mime_type
-                FROM message_attachment_join j JOIN attachment a ON a.ROWID=j.attachment_id
-                WHERE j.message_id IN ({placeholders})""",
-            [int(item) for item in source_rowids],
-        ).fetchall()
-        result: Dict[int, List[Dict[str, str]]] = {}
-        for row in rows:
-            filename = str(row["filename"] or "")
-            if not filename:
-                continue
-            result.setdefault(int(row["message_id"]), []).append({
-                "path": filename,
-                "name": str(row["transfer_name"] or Path(filename).name),
-                "mime_type": str(row["mime_type"] or ""),
-            })
-        return result
-    finally:
-        conn.close()
-
-
-def full_disk_access_target() -> str:
-    """Return the exact executable macOS TCC attributes as responsible."""
-    return os.environ.get("LEGAL_KB_FDA_TARGET", os.path.realpath(sys.executable))
-
-
-def _norm(value: Any) -> str:
-    return "" if value is None else str(value).strip()
-
-
 def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
@@ -562,316 +232,6 @@ def _loads(value: Any, fallback: Any) -> Any:
         return json.loads(value or "")
     except (TypeError, ValueError, json.JSONDecodeError):
         return fallback
-
-
-def normalize_case_no(value: Any) -> str:
-    text = _norm(value).translate(str.maketrans({"(": "（", ")": "）", "﹙": "（", "﹚": "）"}))
-    return re.sub(r"[\s|｜]+", "", text)
-
-
-def extract_case_numbers(text: str) -> List[str]:
-    found: List[str] = []
-    patterns = (
-        r"(?:案\s*号|编号|原审案号)\s*[：:]?\s*([（(]\s*\d{4}\s*[）)]\s*[\u4e00-\u9fffA-Za-z0-9第#\-\s]{1,70}?号)",
-        r"([（(]\s*\d{4}\s*[）)]\s*[\u4e00-\u9fffA-Za-z0-9第#\-\s]{1,70}?号)",
-    )
-    for pattern in patterns:
-        for match in re.finditer(pattern, text or ""):
-            value = normalize_case_no(match.group(1).replace("#", "粤"))
-            if value and value not in found:
-                found.append(value)
-    return found
-
-
-def classify_text(text: str) -> str:
-    compact = re.sub(r"\s+", "", text or "")
-    if is_bankruptcy_meeting_notice(compact):
-        return "其他重要通知"
-    for category, words in CATEGORY_RULES:
-        if any(word in compact for word in words):
-            return category
-    return "其他重要通知" if any(word in compact for word in EVENT_TERMS) else ""
-
-
-def is_bankruptcy_meeting_notice(text: str) -> bool:
-    compact = re.sub(r"\s+", "", text or "")
-    return "债权人会议" in compact and any(term in compact for term in ("管理人", "投票表决", "破产", "重整"))
-
-
-def is_verification_code_text(text: str) -> bool:
-    """Verification codes are authentication traffic, not case reminders."""
-    compact = re.sub(r"\s+", "", text or "")
-    if "验证码" not in compact or extract_case_numbers(compact):
-        return False
-    return bool(re.search(r"验证码(?:是|为)?[:：]?([A-Za-z0-9]{4,8})(?![A-Za-z0-9])", compact))
-
-
-def extract_institution(text: str) -> str:
-    candidates = re.findall(r"([\u4e00-\u9fff]{2,35}(?:人民法院|法院|仲裁委员会|仲裁院|人民法庭))", text or "")
-    if candidates:
-        return min(candidates, key=len)
-    # Bankruptcy notices often end with the debtor group's administrator's signature.
-    for line in reversed((text or "").splitlines()):
-        match = re.search(r"([\u4e00-\u9fff\d]{2,60}(?:公司|企业)(?:等\d+家关联企业)?管理人)", line.strip())
-        if match:
-            return match.group(1)
-    for term in ("人民法院在线服务", "中国审判流程信息公开网", "电子送达平台", "12368"):
-        if term in (text or ""):
-            return term
-    return ""
-
-
-def _datetime_candidates(
-    text: str, received_at: str = "", *, allow_inferred_year: bool = True, at_start: bool = False,
-) -> List[str]:
-    base = dt.datetime.now()
-    try:
-        base = dt.datetime.fromisoformat((received_at or "").replace("Z", "+00:00")).replace(tzinfo=None)
-    except ValueError:
-        pass
-    values: List[str] = []
-    clock = r"(?:星期[一二三四五六日天])?[，,\s]*(上午|下午|晚上|中午)?\s*(\d{1,2})(?!\d)(?:\s*[:：时点]\s*(\d{1,2}|半))?"
-    patterns = (
-        r"(20\d{2})\s*[年\-/]\s*(\d{1,2})\s*[月\-/]\s*(\d{1,2})(?!\d)\s*日?" + clock,
-        r"(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*日" + clock,
-    )
-    for index, pattern in enumerate(patterns):
-        if index == 1 and not allow_inferred_year:
-            continue
-        matches = re.finditer((r"\A" if at_start else "") + pattern, text or "")
-        for match in matches:
-            groups = match.groups()
-            if index == 0:
-                year, month, day = map(int, groups[:3])
-            else:
-                year = base.year
-                month, day = map(int, groups[:2])
-            meridiem, hour_text, minute_text = groups[-3:]
-            hour = int(hour_text)
-            minute = 30 if minute_text == "半" else int(minute_text or 0)
-            if meridiem in {"下午", "晚上"} and hour < 12:
-                hour += 12
-            if meridiem == "中午" and hour < 11:
-                hour += 12
-            try:
-                parsed = dt.datetime(year, month, day, hour, minute)
-                if index == 1 and parsed < base - dt.timedelta(days=180):
-                    parsed = parsed.replace(year=year + 1)
-                value = parsed.isoformat(sep=" ", timespec="minutes")
-                if value not in values:
-                    values.append(value)
-            except ValueError:
-                continue
-    return values
-
-
-_HEARING_TERM = r"(?:开庭|庭询|听证)"
-_HEARING_BEFORE_CHANGE = (
-    rf"{_HEARING_TERM}(?:审理)?(?:时间|日期|安排)?(?:由[^，,。；;\n]{{1,48}})?"
-    r"\s*[，,]?\s*(?:现|随后|后)?\s*(?:又|已|将|暂)?\s*(?:因故)?\s*"
-)
-_HEARING_RESCHEDULE = re.compile(r"(?:变更|调整|改期|改定|延期|推迟|改)\s*(?:至|为|到)|(?:另行|重新)\s*定于")
-_HEARING_UNSCHEDULE = re.compile(
-    rf"(?P<original_before>原(?:定的?)?)?{_HEARING_BEFORE_CHANGE}"
-    r"(?:(?:取消|延期|改期|推迟)(?!\s*[至为到])|(?:变更|调整)(?=\s*[，,]?\s*(?:另行|择日|待定)))|"
-    rf"(?:取消|延期|推迟)\s*(?:(?P<original_after>原(?:定的?)?)|本次|此次)?\s*{_HEARING_TERM}"
-)
-
-
-def _hearing_schedule_change(
-    text: str, received_at: str, *, allow_inferred_year: bool,
-) -> Tuple[str, str]:
-    if not re.search(_HEARING_TERM, text):
-        return "", ""
-    cancellations = [
-        match for match in _HEARING_UNSCHEDULE.finditer(text)
-        if not re.search(r"(?:申请|如需|需要|可以|可|拟)\s*$", text[:match.start()])
-    ]
-    for marker in reversed(list(_HEARING_RESCHEDULE.finditer(text))):
-        before = text[:marker.start()]
-        after = re.sub(r"^[\s：:于]+", "", text[marker.end():])
-        if not (
-            re.search(rf"{_HEARING_BEFORE_CHANGE}$", before)
-            or re.match(rf"[^，,。；;！？\n]{{0,80}}?{_HEARING_TERM}(?!前|之前|以前)", after)
-        ):
-            continue
-        times = _datetime_candidates(after, received_at, allow_inferred_year=allow_inferred_year, at_start=True)
-        if times:
-            if any(
-                cancel.start() > marker.start() and not (cancel["original_before"] or cancel["original_after"])
-                for cancel in cancellations
-            ):
-                return "unscheduled", ""
-            return "rescheduled", times[0]
-        if re.match(r"\d|明日|明天|后天|次日|下周|下星期|另行通知|待定|择日", after):
-            return "unscheduled", ""
-    if cancellations:
-        return "unscheduled", ""
-    return "", ""
-
-
-def extract_fields(text: str, received_at: str = "", *, allow_inferred_year: bool = True) -> Dict[str, Any]:
-    category = classify_text(text)
-    datetimes = _datetime_candidates(text, received_at, allow_inferred_year=allow_inferred_year)
-    schedule_change, changed_at = _hearing_schedule_change(
-        text or "", received_at, allow_inferred_year=allow_inferred_year,
-    )
-    location = ""
-    match = re.search(r"(?:开庭地点|应到处所|地点|地址)\s*[：:]?\s*([^。；;\n]{2,120})", text or "")
-    if match:
-        location = match.group(1).strip()
-    event_type = ""
-    for token in ("二审庭询", "二审开庭", "再审开庭", "执行异议听证", "开庭", "庭询", "听证", "询问", "谈话", "调解"):
-        if token in (text or ""):
-            event_type = token
-            break
-    fields = {
-        "category": "变更/取消" if schedule_change else category,
-        "institution": extract_institution(text),
-        "case_numbers": extract_case_numbers(text),
-        "event_at": changed_at if schedule_change else (datetimes[0] if datetimes else ""),
-        "datetimes": datetimes,
-        "location": location,
-        "event_type": event_type,
-        "summary": re.sub(r"\s+", " ", text or "").strip()[:180],
-    }
-    if schedule_change:
-        fields["hearing_schedule_change"] = schedule_change
-    return fields
-
-
-def _apple_date(value: Any) -> str:
-    try:
-        number = float(value or 0)
-    except (TypeError, ValueError):
-        return ""
-    if not number:
-        return ""
-    if number > 1e15:
-        number /= 1e9
-    elif number > 1e12:
-        number /= 1e6
-    elif number > 1e10:
-        number /= 1e3
-    moment = dt.datetime(2001, 1, 1, tzinfo=dt.timezone.utc) + dt.timedelta(seconds=number)
-    return moment.astimezone().replace(tzinfo=None, microsecond=0).isoformat(sep=" ")
-
-
-def _attributed_text(value: Any) -> str:
-    if not value:
-        return ""
-    data = bytes(value) if not isinstance(value, bytes) else value
-    decoded = data.decode("utf-8", errors="ignore")
-    # streamtyped attributed strings put the visible NSString between binary
-    # control bytes. Keep all printable Unicode punctuation (including “”,
-    # ASCII commas and currency symbols) instead of an allow-list that can
-    # truncate legitimate court or arbitration content.
-    chunks = re.findall(r"[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]{4,}", decoded)
-    chunks = [re.sub(r"\s+", " ", item).strip() for item in chunks]
-    chunks = [item for item in chunks if item and not any(marker in item for marker in ("NSString", "NSObject", "NSKeyedArchiver", "DDScannerResult"))]
-    if not chunks:
-        return ""
-    def score(item: str) -> Tuple[int, int, int]:
-        cjk = len(re.findall(r"[\u3400-\u9fff]", item))
-        return (1 if "【" in item or cjk >= 4 else 0, cjk, min(len(item), 5000))
-    return max(chunks, key=score)[:5000]
-
-
-def _best_message_body(text: Any, attributed_body: Any) -> str:
-    plain = _norm(text)
-    rich = _attributed_text(attributed_body)
-    if not plain:
-        return rich
-    if rich and len(rich) > len(plain) and plain in rich:
-        return rich
-    return plain
-
-
-def _message_bodies_by_rowid(path: Path, source_rowids: Sequence[int]) -> Dict[int, str]:
-    ids = sorted({int(value) for value in source_rowids if int(value) > 0})
-    if not ids:
-        return {}
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
-    conn.row_factory = sqlite3.Row
-    try:
-        conn.execute("PRAGMA query_only=ON")
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(message)").fetchall()}
-        text_expr = "text" if "text" in columns else "NULL AS text"
-        attributed_expr = "attributedBody" if "attributedBody" in columns else "NULL AS attributedBody"
-        result: Dict[int, str] = {}
-        for start in range(0, len(ids), 500):
-            batch = ids[start:start + 500]
-            placeholders = ",".join("?" for _ in batch)
-            rows = conn.execute(
-                f"SELECT ROWID AS source_rowid,{text_expr},{attributed_expr} FROM message WHERE ROWID IN ({placeholders})",
-                batch,
-            ).fetchall()
-            for row in rows:
-                result[int(row["source_rowid"])] = _best_message_body(row["text"], row["attributedBody"])
-        return result
-    finally:
-        conn.close()
-
-
-def _message_rows(path: Path, last_rowid: int, initial: bool, backfill_days: int, replay_rowids: Sequence[int] = ()) -> Tuple[List[Dict[str, Any]], int]:
-    uri = f"file:{path}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True, timeout=5)
-    conn.row_factory = sqlite3.Row
-    try:
-        conn.execute("PRAGMA query_only=ON")
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(message)").fetchall()}
-        if not {"date", "is_from_me"}.issubset(columns):
-            raise RuntimeError("无法识别当前 macOS 的信息数据库结构")
-        selected = ["m.ROWID AS source_rowid"]
-        for column in ("guid", "text", "attributedBody", "service", "date"):
-            selected.append(f"m.{column}" if column in columns else f"NULL AS {column}")
-        join = "LEFT JOIN handle h ON h.ROWID=m.handle_id" if "handle_id" in columns else ""
-        selected.append("h.id AS sender" if join else "'' AS sender")
-        if initial:
-            query = f"SELECT {','.join(selected)} FROM message m {join} WHERE COALESCE(m.is_from_me,0)=0 ORDER BY m.ROWID DESC LIMIT 50000"
-            raw = list(reversed(conn.execute(query).fetchall()))
-        else:
-            replay_ids = sorted({int(value) for value in replay_rowids if int(value) > 0})
-            query = f"SELECT {','.join(selected)} FROM message m {join} WHERE COALESCE(m.is_from_me,0)=0 AND m.ROWID>? ORDER BY m.ROWID LIMIT 10000"
-            raw = conn.execute(query, (last_rowid,)).fetchall()
-            for start in range(0, len(replay_ids), 500):
-                batch = replay_ids[start:start + 500]
-                placeholders = ",".join("?" for _ in batch)
-                replay_query = f"SELECT {','.join(selected)} FROM message m {join} WHERE COALESCE(m.is_from_me,0)=0 AND m.ROWID IN ({placeholders})"
-                raw += conn.execute(replay_query, batch).fetchall()
-            raw = sorted({int(row["source_rowid"]): row for row in raw}.values(), key=lambda row: row["source_rowid"])
-        cutoff = dt.datetime.now() - dt.timedelta(days=max(1, backfill_days))
-        rows: List[Dict[str, Any]] = []
-        highwater = last_rowid
-        for row in raw:
-            item = dict(row)
-            highwater = max(highwater, int(item.get("source_rowid") or 0))
-            received_at = _apple_date(item.get("date"))
-            try:
-                received_dt = dt.datetime.fromisoformat(received_at)
-            except ValueError:
-                received_dt = dt.datetime.now()
-            if received_dt < cutoff:
-                continue
-            body = _best_message_body(item.get("text"), item.get("attributedBody"))
-            if not body:
-                continue
-            rows.append({
-                "source_rowid": int(item.get("source_rowid") or 0),
-                "source_guid": _norm(item.get("guid")),
-                "sender": _norm(item.get("sender")),
-                "service": _norm(item.get("service")),
-                "received_at": received_at,
-                "body": body[:10000],
-            })
-        attachments = _message_attachments_by_rowid(
-            path, [int(item["source_rowid"]) for item in rows]
-        )
-        for item in rows:
-            item["attachments"] = attachments.get(int(item["source_rowid"]), [])
-        return rows, highwater
-    finally:
-        conn.close()
 
 
 def _ensure_schema(get_db: Callable[[], Any]) -> None:

@@ -438,6 +438,7 @@ async function loadArticleKnowledge(tabId, articleId) {
   const panel = document.getElementById(`article-knowledge-${tabId}`);
   const content = panel?.querySelector('.article-knowledge-content');
   if (!content) return;
+  const meta = panel.querySelector('.article-knowledge-meta');
   try {
     const data = await apiFetch(`/api/articles/${articleId}/knowledge`);
     const claims = data.claims || [];
@@ -446,15 +447,43 @@ async function loadArticleKnowledge(tabId, articleId) {
       ? `<span class="knowledge-status ${escapeHtml(job.status)}">${escapeHtml(KNOWLEDGE_STATUS_LABELS[job.status] || job.status)}</span>`
       : '<span class="knowledge-status idle">尚未提取</span>';
     if (!claims.length) {
+      meta.textContent = '';
       content.innerHTML = `<div class="article-knowledge-empty">${jobBadge}<span>${job?.status === 'failed' ? escapeHtml(job.error || '提取失败，可重新尝试') : '暂无关联结论'}</span></div>`;
       return;
     }
+    meta.innerHTML = `<span>${claims.length} 条结论</span>${job && job.status !== 'completed' ? jobBadge : ''}`;
+    const expanded = content.querySelector('.article-knowledge-toggle')?.getAttribute('aria-expanded') === 'true';
+    const listId = `article-knowledge-list-${escapeAttr(tabId)}`;
+    const renderClaims = items => items.map(claim => renderArticleKnowledgeClaim(claim, tabId)).join('');
     content.innerHTML = `
-      <div class="article-knowledge-job">${jobBadge}<span>共 ${claims.length} 条结论</span></div>
-      <div class="article-knowledge-list">
-        ${claims.slice(0, 8).map(claim => renderArticleKnowledgeClaim(claim, tabId)).join('')}
+      <div class="article-knowledge-disclosure">
+        ${claims.length > 1 ? `<button class="article-knowledge-toggle" type="button" aria-controls="${listId}" aria-expanded="${expanded}" aria-label="${expanded ? '收起关联知识' : '展开关联知识'}">
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="m3.5 5 3.5 3.5L10.5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>` : ''}
+        <div id="${listId}" class="article-knowledge-list${expanded ? ' is-expanded' : ''}" role="region" aria-label="关联知识结论" ${expanded && claims.length > 3 ? 'tabindex="0"' : ''}>
+          <div class="article-knowledge-rows">
+            ${renderArticleKnowledgeClaim(claims[0], tabId)}
+            ${claims.length > 1 ? `<div class="article-knowledge-more" ${expanded ? '' : 'inert'}>
+              ${renderClaims(claims.slice(1, 3))}
+              ${claims.length > 3 ? `<div class="article-knowledge-tail">${renderClaims(claims.slice(3))}</div>` : ''}
+            </div>` : ''}
+          </div>
+        </div>
       </div>`;
+    const toggle = content.querySelector('.article-knowledge-toggle');
+    toggle?.addEventListener('click', () => {
+      const list = content.querySelector('.article-knowledge-list');
+      const open = toggle.getAttribute('aria-expanded') === 'false';
+      if (!open) list.scrollTop = 0;
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.setAttribute('aria-label', open ? '收起关联知识' : '展开关联知识');
+      list.classList.toggle('is-expanded', open);
+      list.querySelector('.article-knowledge-more').inert = !open;
+      if (open && claims.length > 3) list.tabIndex = 0;
+      else list.removeAttribute('tabindex');
+    });
   } catch (error) {
+    meta.textContent = '';
     content.innerHTML = `<div class="article-knowledge-empty">关联知识加载失败：${escapeHtml(error.message || String(error))}</div>`;
   }
 }
@@ -474,14 +503,13 @@ function renderArticleKnowledgeClaim(claim, tabId) {
     </button>` : '';
   return `
     <div class="article-knowledge-item" data-claim-id="${claimId}">
-      <button type="button" class="article-knowledge-main" onclick="openLegalKnowledgeTab(${claimId})"
+      <button type="button" class="article-knowledge-main" onclick="openLegalKnowledgeTab(${claimId}, '${escapeAttr(tabId)}')"
               title="在法律知识中心中打开这条规则结论">
-        <span class="knowledge-status ${escapeHtml(claim.review_status)}">${escapeHtml(KNOWLEDGE_STATUS_LABELS[claim.review_status] || claim.review_status)}</span>
-        <span class="article-knowledge-copy">
-          <b>${escapeHtml(claim.issue_title || '未命名问题')}</b>
-          <small>${escapeHtml(claim.statement)}</small>
-          <span class="article-knowledge-open-label">在知识中心查看结论 →</span>
+        <span class="article-knowledge-heading">
+          <b>${escapeHtml(claim.issue_title || '未命名问题')} <span class="article-knowledge-open-icon" aria-hidden="true">↗</span></b>
+          <span class="knowledge-status ${escapeHtml(claim.review_status)}">${escapeHtml(KNOWLEDGE_STATUS_LABELS[claim.review_status] || claim.review_status)}</span>
         </span>
+        <small>${escapeHtml(claim.statement)}</small>
       </button>
       ${sourceButton}
     </div>`;

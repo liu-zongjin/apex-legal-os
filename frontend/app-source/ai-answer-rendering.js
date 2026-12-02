@@ -106,11 +106,11 @@ function _renderOneMessage(chatArea, record) {
     const ctxTag = document.createElement('div');
     ctxTag.className = 'ask-msg-article-tag';
     if (ctx.type === 'article') {
-      ctxTag.innerHTML = `针对《${escapeHtml(ctx.title)}》`;
+      ctxTag.textContent = `针对《${ctx.title || ''}》`;
     } else if (ctx.type === 'tag') {
-      ctxTag.innerHTML = `标签「${escapeHtml(ctx.tag)}」`;
+      ctxTag.textContent = `标签「${ctx.tag || ''}」`;
     } else if (ctx.type === 'category') {
-      ctxTag.innerHTML = `目录「${escapeHtml(ctx.catName)}」`;
+      ctxTag.textContent = `目录「${ctx.catName || ''}」`;
     }
     msgEl.appendChild(ctxTag);
   }
@@ -140,11 +140,25 @@ function _renderOneMessage(chatArea, record) {
   if (role === 'ai') {
     const actions = document.createElement('div');
     actions.className = 'ask-msg-actions';
-    const linked = record.caseLink?.caseId;
-    const caseAction = linked
-      ? `<button type="button" class="ask-case-linked" onclick="openCaseResearchForCase(${Number(record.caseLink.caseId)}, 'qa')">已关联 · ${escapeHtml(record.caseLink.caseTitle || '案件')}</button>`
-      : `<button type="button" onclick="openAskCaseLinkModal('${id}')">关联案件</button>`;
-    actions.innerHTML = `<button type="button" onclick="copyAskAnswer('${id}', this)">复制回答</button><button type="button" onclick="exportAskAnswer('${id}', 'md', this)">导出 MD</button><button type="button" onclick="openAskWordExportModal('${id}', this)">导出 Word</button><button type="button" onclick="regenerateAskAnswer('${id}')">重新生成</button>${caseAction}${ctx?.type === 'case_database' ? `<button type="button" onclick="openCaseAiWorkModal('todo', '${id}')">整理为待办</button>` : ''}`;
+    const addAction = (label, run, className = '') => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = className;
+      button.textContent = label;
+      button.addEventListener('click', () => run(button));
+      actions.appendChild(button);
+    };
+    addAction('复制回答', button => copyAskAnswer(id, button));
+    addAction('导出 MD', button => exportAskAnswer(id, 'md', button));
+    addAction('导出 Word', button => openAskWordExportModal(id, button));
+    addAction('重新生成', () => regenerateAskAnswer(id));
+    const caseId = Number(record.caseLink?.caseId || 0);
+    if (caseId) {
+      addAction(`已关联 · ${record.caseLink.caseTitle || '案件'}`, () => openCaseResearchForCase(caseId, 'qa'), 'ask-case-linked');
+    } else {
+      addAction('关联案件', () => openAskCaseLinkModal(id));
+    }
+    if (ctx?.type === 'case_database') addAction('整理为待办', () => openCaseAiWorkModal('todo', id));
     contentContainer.appendChild(actions);
   }
 
@@ -264,7 +278,7 @@ function _renderOneMessage(chatArea, record) {
         : '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.7V5.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.8v4h4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>') + ' ' + escapeHtml(s.title) + (s.search_provider ? ' · ' + escapeHtml(s.search_provider) : '');
       tag.onclick = () => {
         if (s.url) {
-          window.open(s.url, '_blank', 'noopener,noreferrer');
+          openAskWebSource(s.url);
           return;
         }
         if (s.source_type === 'case_database') { openAskCitationSource(s); return; }
@@ -368,6 +382,15 @@ function cleanCaseAiContent(value) {
   return text;
 }
 
+function openAskWebSource(rawUrl) {
+  let url;
+  try { url = new URL(rawUrl); }
+  catch (_) { return; }
+  if (url.protocol === 'http:' || url.protocol === 'https:') {
+    window.open(url.href, '_blank', 'noopener,noreferrer');
+  }
+}
+
 function openAskCitationSource(citation) {
   if (citation?.source_type === 'fada' || /^fada-[a-f0-9]{8}$/.test(String(citation?.id || ''))) {
     if (/^fada-[a-f0-9]{8}$/.test(String(citation.id || ''))) openFadaNoteInTab(citation.id);
@@ -380,7 +403,7 @@ function openAskCitationSource(citation) {
     return;
   }
   if (citation?.url || (citation?.source_type === 'public_web' && citation?.source)) {
-    window.open(citation.url || citation.source, '_blank', 'noopener,noreferrer');
+    openAskWebSource(citation.url || citation.source);
     return;
   }
   if (citation?.source_type === 'local_file') {

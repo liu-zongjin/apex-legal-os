@@ -1,5 +1,4 @@
 import asyncio
-import ast
 import json
 import sqlite3
 import tempfile
@@ -11,6 +10,7 @@ from backend.mingsi_chapter_service import _load_metadata
 
 from backend.business_profile import KEY, chapter_approver, firm_defaults
 from backend.automated_filing import _ensure_schema
+from backend.main import _init_suohan_defaults, _init_suohan_tables
 
 
 class BusinessProfileTests(unittest.TestCase):
@@ -63,14 +63,9 @@ class BusinessProfileTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 422)
 
     def test_document_initialization_preserves_only_public_taxonomies(self):
-        tree = ast.parse((Path(__file__).resolve().parents[1] / 'backend/main.py').read_text())
-        functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-                     and node.name in ('_init_suohan_tables', '_init_suohan_defaults')]
-        namespace = {'sqlite3': sqlite3}
-        exec(compile(ast.Module(body=functions, type_ignores=[]), '<initialization>', 'exec'), namespace)
         with self.get_db() as conn:
-            namespace['_init_suohan_tables'](conn)
-            namespace['_init_suohan_defaults'](conn)
+            _init_suohan_tables(conn)
+            _init_suohan_defaults(conn)
             for table in ('suohan_lawyers', 'suohan_clients', 'suohan_parties'):
                 self.assertEqual(conn.execute('SELECT COUNT(*) FROM ' + table).fetchone()[0], 0)
             self.assertGreater(conn.execute('SELECT COUNT(*) FROM suohan_case_types').fetchone()[0], 0)

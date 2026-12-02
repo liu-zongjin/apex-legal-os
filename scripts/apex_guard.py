@@ -192,7 +192,7 @@ def discover_routes() -> List[dict]:
     routes = []
     for path in sorted((ROOT / "backend").glob("*.py")):
         text = path.read_text(encoding="utf-8")
-        relative = str(path.relative_to(ROOT))
+        relative = path.relative_to(ROOT).as_posix()
         for match in ROUTE_PATTERN.finditer(text):
             routes.append({
                 "method": match.group("method").upper(),

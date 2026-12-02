@@ -27,7 +27,11 @@ from threading import RLock
 from typing import AbstractSet, Any, Callable, Dict, Iterable
 
 from fastapi import File, HTTPException, Request, UploadFile
-from .business_profile import firm_defaults
+from starlette.concurrency import run_in_threadpool
+from . import contract_word_template
+from .appearance import logo_stream, read_appearance_profile
+from .case_stages import normalize_stage
+from .contract_document import render_reading_preview, write_builtin_template
 from .case_folder_recovery import find_candidates, recover_binding, pending_notice, consume_notice
 from .matter_local_links import local as require_local_request
 from fastapi.responses import FileResponse
@@ -57,6 +61,10 @@ DATA_DIR = Path(os.environ.get("LEGAL_KB_DATA_DIR", str(Path(__file__).resolve()
 TEMPLATE_DIR = DATA_DIR / "contract_templates"
 PREVIEW_DIR = DATA_DIR / "contract_previews"
 MAX_TEMPLATE_BYTES = 20 * 1024 * 1024
+DEFAULT_CONTRACT_TEMPLATE = "stella.contract-template.default.v1"
+BUILTIN_CONTRACT = {"id": -1, "name": "Stella 内置委托代理合同", "version": 1, "kind": "builtin"}
+CUSTOM_CONTRACT_FORMAT = "stella-word-v1"
+contract_export_lock = RLock()
 
 AUTHORIZATION_OPTIONS = [
     {"id": "investigate", "label": "调查、收集证据", "keyword": "调查取证"},
@@ -170,13 +178,13 @@ def _authority_ids_from_lines(lines: Iterable[str]) -> list[str]:
     matches: list[str] = []
     keyword_groups = {
         "investigate": ("调查", "收集、提供证据", "查阅"),
-        "file_case": ("起诉", "提起仲裁", "执行异议申请"),
+        "file_case": ("代为起诉", "提起诉讼", "提起仲裁"),
         "respond": ("应诉", "答辩"),
         "change_claims": ("变更", "放弃"),
         "admit_claims": ("承认",),
         "counterclaim": ("反诉",),
         "settle": ("调解", "和解"),
-        "appeal": ("上诉",),
+        "appeal": ("提起上诉", "代为上诉", "提起反诉或上诉"),
         "enforce": ("强制执行", "执行程序"),
         "documents": ("法律文书", "法律文件", "签收"),
     }
@@ -210,14 +218,14 @@ SEMANTIC_FIELDS: dict[str, dict[str, Any]] = {
     "client.email": {"label": "委托人电子邮箱", "patterns": ("委托人邮箱", "甲方邮箱", "电子邮箱", "Email")},
     "client.legal_representative": {"label": "法定代表人", "patterns": ("法定代表人", "负责人")},
     "client.phone": {"label": "委托人联系电话", "patterns": ("委托人电话", "甲方电话", "联系电话")},
-    "opponents.names": {"label": "对方当事人", "patterns": ("对方当事人", "相对方", "乙方")},
-    "firm.name": {"label": "律师事务所", "patterns": ("律师事务所", "承办律所")},
+    "opponents.names": {"label": "对方当事人", "patterns": ("对方当事人", "相对方")},
+    "firm.name": {"label": "律师事务所", "patterns": ("律师事务所", "承办律所", "乙方")},
     "firm.address": {"label": "律所地址", "patterns": ("律所地址", "事务所地址")},
     "firm.credit_code": {"label": "律所统一社会信用代码", "patterns": ("律所统一社会信用代码",)},
     "firm.bank": {"label": "开户银行", "patterns": ("开户银行", "开户行")},
     "firm.account": {"label": "银行账号", "patterns": ("银行账号", "收款账号", "账户")},
     "engagement.lawyers": {"label": "代理律师", "patterns": ("代理律师", "承办律师", "受委托人")},
-    "engagement.scope": {"label": "委托范围", "patterns": ("委托范围", "委托事项", "代理权限")},
+    "engagement.scope": {"label": "委托代理事项", "patterns": ("委托范围", "委托事项", "委托代理事项", "代理事项")},
     "engagement.fee_type": {"label": "收费方式", "patterns": ("收费方式", "收费模式")},
     "engagement.fee_amount": {"label": "律师费", "patterns": ("律师费", "代理费", "服务费")},
     "engagement.payment_terms": {"label": "付款安排", "patterns": ("付款安排", "付款方式", "支付方式")},
@@ -226,6 +234,37 @@ SEMANTIC_FIELDS: dict[str, dict[str, Any]] = {
     "engagement.copies": {"label": "合同份数", "patterns": ("合同份数", "一式")},
     "engagement.sign_date": {"label": "签署日期", "patterns": ("签署日期", "签订日期", "日期")},
 }
+SEMANTIC_FIELDS.update({
+    key: {"label": label, "patterns": (label,)} for key, label in {
+        "client.details": "各委托人的名称、证件号码及法定代表人",
+        "client.legal_representative_title": "委托人法定代表人职务",
+        "client.contact_person": "委托人联系人",
+        "firm.phone": "律所联系电话",
+        "firm.code": "律所文书字号",
+        "firm.logo": "律所标识",
+        "engagement.lawyer_phones": "代理律师联系电话",
+        "engagement.entrust_role": "委托身份",
+        "engagement.background_matter": "合同背景事项",
+        "engagement.background_stage": "合同背景代理阶段",
+        "engagement.matter_label": "案件或事项",
+        "engagement.authority_lines": "逐项列出的代理权限",
+        "engagement.fee_plan": "收费方案代码",
+        "engagement.fee_base_amount": "固定或基础律师费金额",
+        "engagement.fee_stage_items": "分阶段律师费明细",
+        "engagement.fee_risk_items": "风险代理费明细",
+        "engagement.risk_rate": "风险代理费比例",
+        "contract.current_year": "合同年份",
+        "contract.cover_month": "合同封面年月",
+    }.items()
+})
+for prefix, options in (("engagement.authorization", AUTHORIZATION_OPTIONS),
+                        ("engagement.fee_plan", FEE_PLAN_DEFINITIONS),
+                        ("engagement.matter_kind", ({"id": "case", "label": "案件"},
+                                                     {"id": "matter", "label": "事项"}))):
+    for option in options:
+        SEMANTIC_FIELDS[f"{prefix}.{option['id']}"] = {
+            "label": f"勾选 · {option['label']}", "patterns": (), "type": "boolean",
+        }
 
 
 def _now() -> str:
@@ -1328,20 +1367,39 @@ def build_fee_clause(profile: dict[str, Any]) -> str:
     if plan == "fixed":
         return f"本案律师服务费采用固定收费方式，共计{base_amount}；{payment}。"
     if plan == "staged_fixed":
-        first = _money(config.get("first_amount"))
-        second = _money(config.get("second_amount"))
+        stages = "；".join(f"{item['stage']}代理费为{_money(item['amount'])}" for item in _stage_fee_items(config))
+        return f"本案按代理阶段固定收费：{stages or '【待填写】'}；{payment}。"
+    if plan == "base_risk" and not config.get("risk_method"):
+        rate = str(config.get("rate") or "【待填写】").strip().rstrip("%％")
+        claim = config.get("claim_amount_wan")
+        comparison = f"对方主张金额{claim}万元" if claim else "对方主张金额"
+        baseline = config.get("baseline_amount_wan")
+        condition = f"，且最终承担金额低于{baseline}万元" if baseline else ""
+        payee = config.get("payee_name") or "对方当事人"
+        action = config.get("liability_action") or "承担付款责任"
+        success = config.get("no_liability_action") or "承担付款责任"
+        examples = f"（{config['liability_examples']}）" if config.get("liability_examples") else ""
+        success_amount = f"{config['success_amount_wan']}万元" if config.get("success_amount_wan") else "【待填写】"
         return (
-            f"本案按代理阶段固定收费：一审或仲裁阶段律师服务费为{first}；"
-            f"如进入二审阶段，律师服务费为{second}；{payment}。"
+            f"基础律师服务费为{base_amount}，{payment}。\n"
+            f"如生效裁判确定甲方应向{payee}{action}{condition}，"
+            f"按{comparison}与甲方最终承担金额的差额的{rate}%计收风险代理费。\n"
+            f"如甲方无需{success}{examples}，风险代理费为{success_amount}。"
         )
+    if plan == "recovery_tiered" or (plan == "pure_risk" and not config.get("risk_method")):
+        lines = [f"基础律师服务费为{base_amount}，{payment}。"] if plan == "recovery_tiered" else []
+        threshold, guarantee_fee = config.get("guarantee_threshold_wan"), config.get("guarantee_fee_wan")
+        if threshold and guarantee_fee:
+            lines.append(f"实际回款达到{threshold}万元时，风险代理费为{guarantee_fee}万元；"
+                         "未达到该金额时，按以下分段标准计收。")
+        tiers = _risk_tier_items(config)
+        lines.extend(_risk_tier_clause(item).rstrip("；") + "。" for item in tiers)
+        if not tiers:
+            lines.append("回款风险代理费：【待填写】")
+        return "\n".join(lines)
 
-    prefix = ""
-    if plan == "base_risk":
-        prefix = f"本案采用基础费加风险代理费方式，基础律师服务费为{base_amount}；"
-    elif plan == "pure_risk":
-        prefix = "本案采用纯风险代理方式，不预先收取基础律师服务费；"
     method = str(config.get("risk_method") or "recovery_rate")
-    rate = str(config.get("rate") or "【待填写】").rstrip("%")
+    rate = str(config.get("rate") or "【待填写】").strip().rstrip("%％")
     if method == "reduction_rate":
         risk = (
             f"以对方主张金额与生效裁判或经确认和解方案中委托人最终承担金额之差额"
@@ -1351,17 +1409,20 @@ def build_fee_clause(profile: dict[str, Any]) -> str:
         result = str(config.get("success_condition") or "委托人无需承担付款责任")
         risk = f"如实现“{result}”的约定结果，收取成功代理费{_money(config.get('success_amount'))}"
     elif method == "recovery_tiered":
-        tiers = config.get("tiers") or []
-        rendered = []
-        for item in tiers:
-            threshold = str(item.get("threshold") or "").strip()
-            tier_rate = str(item.get("rate") or "").strip().rstrip("%")
-            if threshold and tier_rate:
-                rendered.append(f"实际回款达到{threshold}时按{tier_rate}%计收")
-        risk = "；".join(rendered) or "按双方确认的实际回款分段比例计收风险代理费"
+        risk = "；".join(_legacy_threshold_clauses(config)) or "按双方确认的实际回款分段比例计收风险代理费"
     else:
         risk = f"以委托人实际收回的款项为计费基数，按{rate}%计收风险代理费"
+    prefix = {"base_risk": f"基础律师服务费为{base_amount}；",
+              "pure_risk": "本案采用纯风险代理方式，不预先收取基础律师服务费；"}.get(plan, "")
     return f"{prefix}{risk}；{payment}。"
+
+
+def _contract_firm(conn: Any) -> tuple[dict[str, Any], bytes | None]:
+    appearance = read_appearance_profile(conn)
+    firm = {field: appearance[f"firm_{field}"]
+            for field in ("name", "address", "phone", "code", "credit_code", "bank", "account")}
+    logo = logo_stream(appearance)
+    return {**firm, "has_logo": logo is not None}, logo.getvalue() if logo else None
 
 
 def contract_context(conn: Any, case_id: int, profile: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1423,8 +1484,9 @@ def contract_context(conn: Any, case_id: int, profile: dict[str, Any] | None = N
             "phone": values["client.phone"],
         },
         "opponents": {"names": values["opponents.names"]},
+        "suggested_entrust_type": values["engagement.entrust_type"],
         "defaults": {
-            "firm": firm_defaults(conn),
+            "firm": _contract_firm(conn)[0],
             "authorizations": [],
             "selected_lawyers": profile.get("lawyers") or [],
             "contract_copies": "3",
@@ -1458,33 +1520,48 @@ def build_contract_values(conn: Any, case_id: int, profile: dict[str, Any]) -> d
     ).fetchall()]
     clients = [item for item in parties if item.get("party_group") == "client"]
     opponents = [item for item in parties if item.get("party_group") != "client"]
-    client = clients[0] if clients else {}
+    client = clients[0] if len(clients) == 1 else {}
     stage = str(profile.get("representation_stage") or case["current_stage"] or "")
-    number = next(
-        (
-            item for item in reversed(numbers)
-            if stage and (
-                stage in str(item.get("number_type") or "")
-                or str(item.get("number_type") or "") in stage
-            )
-        ),
-        numbers[-1] if numbers else {},
-    )
-    firm = firm_defaults(conn)
-    firm.update({
-        key: value for key, value in (profile.get("firm") or {}).items()
-        if str(value or "").strip()
-    })
+    populated = [item for item in reversed(numbers) if item.get("case_no") or item.get("court")]
+    if stage.strip():
+        target = normalize_stage(stage) or stage.strip()
+        typed = [item for item in populated if str(item.get("number_type") or "").strip()]
+        if typed:
+            populated = [item for item in typed if (
+                normalize_stage(item["number_type"]) or item["number_type"].strip()
+            ) == target]
+    number = next((item for item in populated if item.get("case_no")), populated[0] if populated else {})
+    firm, _ = _contract_firm(conn)
     lawyers = profile.get("lawyers") or []
-    entrust_type = str(profile.get("entrust_type") or "")
+    lawyer_names = [str((item.get("name") if isinstance(item, dict) else item) or "").strip() for item in lawyers]
+    lawyer_phones = {
+        item["name"]: item["phone"] for item in conn.execute("SELECT name,phone FROM suohan_lawyers")
+    }
+    role_map = {
+        "一审": {"原告": "plaintiff", "被告": "defendant"},
+        "二审": {"上诉人": "appellant", "被上诉人": "appellee"},
+        "仲裁": {"申请人": "arbApplicant", "仲裁申请人": "arbApplicant",
+                 "被申请人": "arbRespondent", "仲裁被申请人": "arbRespondent"},
+        "执行": {"申请执行人": "execApplicant", "被执行人": "execRespondent"},
+        "执行异议": {"申请人": "execObjection", "异议申请人": "execObjection", "执行异议申请人": "execObjection"},
+        "破产清算": {"债权人": "bankruptcy"},
+    }
+    roles = role_map.get(normalize_stage(stage) or stage, {})
+    client_roles = {roles.get(str(item.get("role") or "").strip(), "") for item in clients}
+    inferred = next(iter(client_roles)) if len(client_roles) == 1 else ""
+    entrust_type = str(profile.get("entrust_type", inferred) or "")
     definition = next(
         (item for item in ENTRUST_TYPE_DEFINITIONS if item["id"] == entrust_type), {}
     )
-    authority_lines = (
-        profile.get("authority_lines")
-        or definition.get("authority_lines")
-        or []
-    )
+    authority_lines = profile.get("authority_lines")
+    if authority_lines is None:
+        authority_lines = definition.get("authority_lines") or []
+        if entrust_type:
+            custom_authority = conn.execute(
+                "SELECT authorities_json FROM power_attorney_authority_templates WHERE entrust_type=?", (entrust_type,),
+            ).fetchone()
+            if custom_authority is not None:
+                authority_lines = _loads(custom_authority["authorities_json"], authority_lines)
     authorizations = (
         profile.get("authorizations")
         or _authority_ids_from_lines(authority_lines)
@@ -1492,6 +1569,27 @@ def build_contract_values(conn: Any, case_id: int, profile: dict[str, Any]) -> d
     authorization_labels = [
         item["label"] for item in AUTHORIZATION_OPTIONS if item["id"] in authorizations
     ]
+    config = profile.get("fee_config") or {}
+    fee_plan = str(profile.get("fee_plan") or "fixed")
+    base_amount = (str(config.get("base_amount") or profile.get("fee_amount") or "").strip()
+                   if fee_plan in {"fixed", "base_risk", "recovery_tiered"} else "")
+    fee_method = config.get("risk_method") if fee_plan in {"base_risk", "pure_risk"} else None
+    risk_items = []
+    if fee_method == "recovery_tiered":
+        risk_items = _legacy_threshold_clauses(config)
+    elif fee_plan in {"recovery_tiered", "pure_risk"} and not fee_method:
+        risk_items = [_risk_tier_clause(item) for item in _risk_tier_items(config)]
+    matter_kind = "matter" if profile.get("matter_kind") == "matter" else "case"
+    client_details = []
+    for party in clients:
+        identity = party.get("client_identity_code") or party.get("credit_code")
+        representative = party.get("client_legal_representative")
+        details = [str(party.get("name") or "")]
+        if identity:
+            details.append(f"证件号码：{identity}")
+        if representative:
+            details.append(f"法定代表人：{representative}")
+        client_details.append("，".join(details))
     values = {
         "case.title": str(case["title"] or ""),
         "case.type": str(case["case_type"] or ""),
@@ -1500,6 +1598,7 @@ def build_contract_values(conn: Any, case_id: int, profile: dict[str, Any]) -> d
         "case.court": str(number.get("court") or ""),
         "case.subject_amount": str(profile.get("subject_amount") or ""),
         "client.name": "、".join(item.get("name") or "" for item in clients).strip("、"),
+        "client.details": "\n".join(client_details),
         "client.identity_code": str(client.get("client_identity_code") or client.get("credit_code") or ""),
         "client.address": str(client.get("client_address") or ""),
         "client.email": str((profile.get("custom_values") or {}).get("client.email") or ""),
@@ -1513,11 +1612,14 @@ def build_contract_values(conn: Any, case_id: int, profile: dict[str, Any]) -> d
         "firm.credit_code": str(firm.get("credit_code") or ""),
         "firm.bank": str(firm.get("bank") or ""),
         "firm.account": str(firm.get("account") or ""),
-        "engagement.lawyers": "、".join(
-            str(item.get("name") if isinstance(item, dict) else item) for item in lawyers
-        ).strip("、"),
+        "firm.phone": str(firm["phone"]),
+        "firm.code": str(firm["code"]),
+        "firm.logo": "已配置" if firm["has_logo"] else "",
+        "engagement.lawyers": "、".join(filter(None, lawyer_names)),
+        "engagement.lawyer_phones": "、".join(str(lawyer_phones[name]) for name in lawyer_names if lawyer_phones.get(name)),
         "engagement.scope": str(profile.get("engagement_scope") or ""),
         "engagement.entrust_type": entrust_type,
+        "engagement.entrust_role": str(definition.get("label") or ""),
         "engagement.background_matter": str(
             profile.get("background_matter")
             or (f"{case['case_type']}一案" if case["case_type"] else "")
@@ -1525,25 +1627,41 @@ def build_contract_values(conn: Any, case_id: int, profile: dict[str, Any]) -> d
         "engagement.background_stage": str(
             profile.get("background_stage") or stage
         ),
-        "engagement.matter_kind": (
-            "matter" if str(profile.get("matter_kind") or "case") == "matter" else "case"
-        ),
-        "engagement.fee_type": str(profile.get("fee_type") or ""),
-        "engagement.fee_amount": str(profile.get("fee_amount") or ""),
-        "engagement.payment_terms": str(profile.get("payment_terms") or ""),
+        "engagement.matter_kind": matter_kind,
+        "engagement.matter_label": "事项" if matter_kind == "matter" else "案件",
+        "engagement.fee_type": str(profile.get("fee_type") or next(
+            (plan["label"] for plan in FEE_PLAN_DEFINITIONS if plan["id"] == fee_plan), "")),
+        "engagement.fee_amount": base_amount,
+        "engagement.payment_terms": str(config.get("payment_terms") or profile.get("payment_terms") or "本合同签订后3日内支付"),
         "engagement.authorization": "；".join(authorization_labels),
         "engagement.authority_lines": "\n".join(str(item) for item in authority_lines),
         "engagement.authorization_ids": ",".join(str(item) for item in authorizations),
-        "engagement.fee_clause": build_fee_clause(profile),
-        "engagement.fee_plan": str(profile.get("fee_plan") or "fixed"),
+        "engagement.fee_clause": build_fee_clause({**profile, "fee_config": {
+            **config, "payee_name": config.get("payee_name") or "、".join(item["name"] for item in opponents if item.get("name")),
+        }}),
+        "engagement.fee_plan": fee_plan,
+        "engagement.fee_base_amount": base_amount,
+        "engagement.fee_stage_items": "\n".join(
+            f"{item['stage']}：{_money(item['amount'])}" for item in _stage_fee_items(config)
+        ) if fee_plan == "staged_fixed" else "",
+        "engagement.fee_risk_items": "\n".join(risk_items),
+        "engagement.risk_rate": str(config.get("rate") or ""),
         "engagement.fee_config_json": _json(profile.get("fee_config") or {}),
         "engagement.copies": str(profile.get("contract_copies") or "3"),
         "engagement.sign_date": str(profile.get("sign_date") or dt.date.today().isoformat()),
         "contract.current_year": str(dt.date.today().year),
         "contract.cover_month": _chinese_year_month(dt.date.today()),
     }
-    for key, value in (profile.get("custom_values") or {}).items():
-        values[str(key)] = str(value or "")
+    for key in SEMANTIC_FIELDS:
+        if key.startswith("engagement.authorization."):
+            values[key] = str(key.rsplit(".", 1)[1] in authorizations).lower()
+        elif key.startswith("engagement.fee_plan."):
+            values[key] = str(key.rsplit(".", 1)[1] == fee_plan).lower()
+        elif key.startswith("engagement.matter_kind."):
+            values[key] = str(key.rsplit(".", 1)[1] == matter_kind).lower()
+    for key in ("case.court", "client.address", "client.email"):
+        if key in (profile.get("custom_values") or {}):
+            values[key] = str(profile["custom_values"][key] or "")
     return values
 
 
@@ -1631,11 +1749,7 @@ def _fill_known_contract_labels(doc: Any, values: dict[str, str]) -> None:
                     for item in values["engagement.lawyers"].split("、")
                     if item.strip()
                 ]
-                designation = (
-                    "示上某 律师团队"
-                    if lawyer_names == ["示上某"]
-                    else f"{'、'.join(lawyer_names)} 律师"
-                )
+                designation = f"{'、'.join(lawyer_names)} 律师"
                 _replace_across_runs(
                     paragraph,
                     matched.group(0),
@@ -1657,12 +1771,12 @@ def _fill_known_contract_labels(doc: Any, values: dict[str, str]) -> None:
                 _replace_across_runs(paragraph, text, replaced)
                 text = paragraph.text or ""
         contract_year = values.get("contract.current_year", str(dt.date.today().year))
-        year_match = re.search(r"（\d{4}）粤明思律民字第", text)
+        year_match = re.search(r"（\d{4}）[^：:\r\n]{0,20}?律民字第", text)
         if year_match:
             _replace_across_runs(
                 paragraph,
                 year_match.group(0),
-                f"（{contract_year}）粤明思律民字第",
+                f"（{contract_year}）{values['firm.code'] + '律民字第' if values.get('firm.code') else year_match.group(0).split('）', 1)[1]}",
             )
             text = paragraph.text or ""
         if re.fullmatch(
@@ -1891,7 +2005,7 @@ def _stage_fee_items(config: dict[str, Any]) -> list[dict[str, str]]:
 def _risk_tier_items(config: dict[str, Any]) -> list[dict[str, str]]:
     items = []
     for item in config.get("tiers") or []:
-        rate = str(item.get("rate") or "").strip().rstrip("%")
+        rate = str(item.get("rate") or "").strip().rstrip("%％")
         if not rate:
             continue
         items.append({
@@ -1908,7 +2022,7 @@ def _risk_tier_items(config: dict[str, Any]) -> list[dict[str, str]]:
         ("tier4_lower_wan", "", "tier4_rate"),
     )
     for lower_key, upper_key, rate_key in legacy:
-        rate = str(config.get(rate_key) or "").strip().rstrip("%")
+        rate = str(config.get(rate_key) or "").strip().rstrip("%％")
         if rate:
             items.append({
                 "lower": str(config.get(lower_key) or "").strip() if lower_key else "",
@@ -1918,12 +2032,22 @@ def _risk_tier_items(config: dict[str, Any]) -> list[dict[str, str]]:
     return items
 
 
+def _legacy_threshold_clauses(config: dict[str, Any]) -> list[str]:
+    clauses = []
+    for item in config.get("tiers") or []:
+        threshold = str(item.get("threshold") or "").strip()
+        rate = str(item.get("rate") or "").strip().rstrip("%％")
+        if threshold and rate:
+            clauses.append(f"实际回款达到{threshold}时按{rate}%计收")
+    return clauses
+
+
 def _risk_tier_clause(item: dict[str, str]) -> str:
     lower, upper, rate = item["lower"], item["upper"], item["rate"]
     if lower and upper:
         bound = f"回款金额 {lower} 万元以上不足 {upper} 万元的部分"
     elif upper:
-        bound = f"回款金额 {upper} 万元以下的部分"
+        bound = f"回款金额不足 {upper} 万元的部分"
     elif lower:
         bound = f"回款金额 {lower} 万元以上的部分"
     else:
@@ -2203,46 +2327,90 @@ def fill_contract_docx(
     return output.getvalue(), list(dict.fromkeys(missing))
 
 
-def validate_contract_profile(values: dict[str, str], profile: dict[str, Any]) -> list[str]:
+def validate_contract_profile(
+    values: dict[str, str], profile: dict[str, Any], *, mapped_fields: AbstractSet[str] | None = None,
+) -> list[str]:
     missing: list[str] = []
     required_values = (
         ("委托人", values.get("client.name")),
         ("代理律师", values.get("engagement.lawyers")),
         ("代理阶段", values.get("case.stage")),
-        ("代理权限", values.get("engagement.authorization")),
+        ("代理权限", values.get("engagement.authority_lines") or values.get("engagement.authorization")),
     )
-    for label, value in required_values:
-        if not str(value or "").strip():
-            missing.append(label)
+    if mapped_fields is None:
+        missing.extend(label for label, value in required_values if not str(value or "").strip())
     plan = str(profile.get("fee_plan") or "fixed")
     config = profile.get("fee_config") or {}
-    if plan == "fixed" and not (config.get("base_amount") or profile.get("fee_amount")):
-        missing.append("固定律师费")
-    elif plan == "staged_fixed" and not _stage_fee_items(config):
-        missing.append("至少一个代理阶段及对应律师费")
-    elif plan == "base_risk":
-        if not (config.get("base_amount") or profile.get("fee_amount")):
-            missing.append("基础律师费")
-        if not config.get("rate"):
-            missing.append("风险代理费比例")
-        if not config.get("success_amount_wan"):
+    whole_fee = mapped_fields is None or "engagement.fee_clause" in mapped_fields
+    mapped_fields = mapped_fields or set()
+
+    def valid_rate(value: Any) -> bool:
+        normalized = str(value if value is not None else "").strip().rstrip("%％")
+        return bool(re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", normalized) and Decimal(normalized) <= 100)
+
+    if whole_fee and plan in {"fixed", "base_risk", "recovery_tiered"} and not values.get("engagement.fee_base_amount"):
+        missing.append("固定律师费" if plan == "fixed" else "基础律师费")
+
+    if plan == "staged_fixed" and (whole_fee or "engagement.fee_stage_items" in mapped_fields):
+        if whole_fee and not _stage_fee_items(config):
+            missing.append("至少一个代理阶段及对应律师费")
+        for item in config.get("stage_fees") or []:
+            stage = str(item.get("stage") or item.get("name") or "").strip()
+            if stage and not str(item.get("amount") or "").strip():
+                missing.append(f"{stage}阶段律师费")
+
+    method = config.get("risk_method") if plan in {"base_risk", "pure_risk"} else None
+    if method == "recovery_tiered" and (whole_fee or "engagement.fee_risk_items" in mapped_fields):
+        tiers = config.get("tiers") or []
+        if (whole_fee and not tiers) or any(not str(tier.get("threshold") or "").strip()
+                                           or not valid_rate(tier.get("rate")) for tier in tiers):
+            missing.append("历史回款收费方案的分段金额或费率")
+    elif method and whole_fee:
+        if method == "success_fixed":
+            if not str(config.get("success_amount") or "").strip():
+                missing.append("成功代理费")
+        elif not valid_rate(config.get("rate")):
+            missing.append("风险代理费比例（0–100%）")
+
+    if plan == "base_risk" and not method and whole_fee:
+        if not valid_rate(config.get("rate")):
+            missing.append("风险代理费比例（0–100%）")
+        if not str(config.get("success_amount_wan") or "").strip():
             missing.append("无需承担付款责任时的风险代理费")
-    elif plan in {"recovery_tiered", "pure_risk"}:
-        if plan == "recovery_tiered" and not (
-            config.get("base_amount") or profile.get("fee_amount")
-        ):
-            missing.append("基础律师费")
-        if not _risk_tier_items(config):
+    if "engagement.risk_rate" in mapped_fields and config.get("rate") and not valid_rate(config.get("rate")):
+        missing.append("风险代理费比例（0–100%）")
+
+    if plan in {"recovery_tiered", "pure_risk"} and not method and (whole_fee or "engagement.fee_risk_items" in mapped_fields):
+        tiers = _risk_tier_items(config)
+        if whole_fee and not tiers:
             missing.append("至少一档回款风险费率")
+        if whole_fee and bool(config.get("guarantee_threshold_wan")) != bool(config.get("guarantee_fee_wan")):
+            missing.append("同时填写回款判断线及对应固定风险费")
+        intervals = []
+        for index, tier in enumerate(config.get("tiers") or tiers, 1):
+            if not valid_rate(tier.get("rate")):
+                missing.append(f"第{index}档回款费率（0–100%）")
+            lower, upper = (str(tier.get(key) or "").strip() for key in ("lower", "upper"))
+            if any(value and not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value) for value in (lower, upper)):
+                missing.append(f"第{index}档回款金额区间（以万元填写数字）")
+                continue
+            lower_value, upper_value = Decimal(lower or "0"), Decimal(upper or "Infinity")
+            if lower_value >= upper_value:
+                missing.append(f"第{index}档回款金额上限须大于下限")
+            else:
+                intervals.append((lower_value, upper_value))
+        intervals.sort()
+        if any(previous[1] > current[0] for previous, current in zip(intervals, intervals[1:])):
+            missing.append("回款费率档位区间重叠")
     return missing
 
 
 def _contract_profile_fingerprint(case_id: int, template_id: int, profile: dict[str, Any]) -> str:
     relevant_keys = (
-        "template_id", "lawyers", "entrust_type", "representation_stage",
+        "lawyers", "entrust_type", "representation_stage",
         "engagement_scope", "background_matter", "background_stage", "matter_kind",
         "fee_type", "fee_amount", "payment_terms",
-        "contract_copies", "sign_date", "firm", "custom_values", "fee_plan",
+        "contract_copies", "sign_date", "custom_values", "fee_plan",
         "fee_config", "authorizations", "authority_lines", "subject_amount",
     )
     payload = {
@@ -2257,257 +2425,64 @@ def _contract_profile_fingerprint(case_id: int, template_id: int, profile: dict[
 
 
 def _render_contract_pdf(docx_path: Path) -> Path:
-    pdf_path = docx_path.with_suffix(".pdf")
-    render_docx = docx_path.with_name(f"{docx_path.stem}-render.docx")
-    # LibreOffice needs the installed PostScript family aliases to render
-    # several Word-only Chinese font names without dropping glyphs.
-    replacements = {
-        "仿宋": "Noto Sans CJK SC",
-        "华文楷体": "Noto Sans CJK SC",
-        "宋体": "Noto Sans CJK SC",
-    }
-    with zipfile.ZipFile(docx_path, "r") as source, zipfile.ZipFile(
-        render_docx, "w", zipfile.ZIP_DEFLATED
-    ) as target:
-        for info in source.infolist():
-            content = source.read(info.filename)
-            if info.filename.endswith(".xml"):
-                text = content.decode("utf-8")
-                for old, new in replacements.items():
-                    text = text.replace(old, new)
-                content = text.encode("utf-8")
-            target.writestr(info, content)
-    rendered_pdf = render_docx.with_suffix(".pdf")
-    candidates = [
-        Path(os.environ.get("LEGAL_KB_SOFFICE", "")),
-        Path("/Applications/LibreOffice.app/Contents/MacOS/soffice"),
-        Path("/Users/liuzongjin/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/soffice"),
-    ]
-    soffice = next((path for path in candidates if str(path) and path.is_file()), None)
-    if not soffice:
-        resolved = shutil.which("soffice")
-        soffice = Path(resolved) if resolved else None
-    if not soffice:
-        raise RuntimeError("未找到合同预览转换组件")
-    with tempfile.TemporaryDirectory(prefix="legal-kb-lo-") as profile_dir:
+    candidate = os.environ.get("LEGAL_KB_SOFFICE") or shutil.which("soffice")
+    if not candidate and sys.platform == "darwin":
+        installed = Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")
+        if installed.is_file():
+            candidate = str(installed)
+    if not candidate:
+        raise OSError("未找到合同预览转换组件")
+    with tempfile.TemporaryDirectory(prefix="stella-contract-") as render_dir:
+        temporary = Path(render_dir)
+        environment = os.environ.copy()
+        if sys.platform == "darwin":
+            from xml.sax.saxutils import escape
+
+            font_config = temporary / "fonts.conf"
+            font_config.write_text(
+                '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">'
+                '<fontconfig><dir>/System/Library/Fonts</dir><dir>/Library/Fonts</dir>'
+                f'<dir>{escape(str(Path.home() / "Library" / "Fonts"))}</dir>'
+                f'<cachedir>{escape(str(temporary / "font-cache"))}</cachedir></fontconfig>',
+                encoding="utf-8",
+            )
+            environment["FONTCONFIG_FILE"] = str(font_config)
         result = run_desktop(
             [
-                str(soffice),
-                f"-env:UserInstallation={Path(profile_dir).resolve().as_uri()}",
-                "--headless",
-                "--convert-to",
-                "pdf",
-                "--outdir",
-                str(docx_path.parent),
-                str(render_docx),
+                candidate, f"-env:UserInstallation={(temporary / 'profile').as_uri()}",
+                "--headless", "--convert-to", "pdf", "--outdir", str(temporary),
+                str(docx_path.resolve()),
             ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=45,
-            check=False,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=14, check=False, env=environment,
         )
-    if result.returncode != 0 or not rendered_pdf.is_file():
-        render_docx.unlink(missing_ok=True)
-        detail = (result.stderr or result.stdout or "转换失败").strip()
-        raise RuntimeError(detail[-500:])
-    os.replace(rendered_pdf, pdf_path)
-    render_docx.unlink(missing_ok=True)
+        rendered = temporary / docx_path.with_suffix(".pdf").name
+        if result.returncode or not rendered.is_file():
+            raise OSError("Word 转换组件未能生成 PDF")
+        pdf_path = docx_path.with_suffix(".pdf")
+        shutil.copyfile(rendered, pdf_path)
     return pdf_path
 
 
-def _render_contract_html(docx_path: Path) -> Path:
-    html_path = docx_path.with_suffix(".html")
-    with tempfile.TemporaryDirectory(prefix="legal-kb-ql-") as output_dir:
-        result = run_desktop(
-            ["/usr/bin/qlmanage", "-p", "-o", output_dir, str(docx_path)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        previews = list(Path(output_dir).glob("*.qlpreview/Preview.html"))
-        if result.returncode != 0 or not previews:
-            detail = (result.stderr or result.stdout or "预览转换失败").strip()
-            raise RuntimeError(detail[-500:])
-        source_html = previews[0]
-        content = source_html.read_text(encoding="utf-8")
-        content = re.sub(
-            r"line-height:-([0-9]+(?:\.[0-9]+)?)",
-            lambda match: f"line-height:{float(match.group(1)) * 10:g}px",
-            content,
-        )
-        content = content.replace(
-            '<div class="s1">',
-            '<div class="s1 contract-preview-page">',
-            1,
-        )
-        content = re.sub(
-            r'<span([^>]*)>\f</span></p>',
-            '</p></div><div class="s1 contract-preview-page">',
-            content,
-        )
-        bundle = source_html.parent
-        for attachment in bundle.iterdir():
-            if not attachment.is_file() or attachment.name == "Preview.html":
-                continue
-            mime = mimetypes.guess_type(attachment.name)[0] or "application/octet-stream"
-            encoded = base64.b64encode(attachment.read_bytes()).decode("ascii")
-            content = content.replace(
-                f'src="{attachment.name}"',
-                f'src="data:{mime};base64,{encoded}"',
-            )
-        preview_style = """
-        <style>
-          html { background:#e8ebf0; scroll-behavior:auto; }
-          body { margin:0!important; padding:14px 0 40px!important; background:#e8ebf0; }
-          body, body * { font-synthesis:none; text-rendering:geometricPrecision; }
-          .contract-preview-page { box-sizing:border-box!important; width:595px!important;
-            height:842px!important; min-height:842px!important; margin:0 auto 18px!important;
-            background:#fff; box-shadow:0 3px 18px rgba(15,23,42,.18);
-            overflow:hidden!important; position:relative!important; }
-          .contract-preview-page.contract-flow-page { padding-top:68px!important;
-            padding-bottom:142px!important; }
-          .contract-running-header { position:absolute; z-index:20; top:13px; left:70px; right:70px;
-            height:43px; border-bottom:1px solid #222; display:flex; align-items:center; }
-          .contract-running-header img { display:block; width:250px!important; max-height:38px!important;
-            object-fit:contain; object-position:left center; }
-          .contract-running-footer { position:absolute; z-index:20; bottom:14px; left:0; right:0;
-            color:#111; font-family:SimSun,Songti SC,serif; font-size:11px; text-align:center; }
-          [data-contract-section] { transition:background-color .18s ease, outline-color .18s ease; }
-          [data-contract-section].contract-focus { background:#fff4a8!important;
-            outline:3px solid rgba(190,122,18,.38); outline-offset:3px; border-radius:2px; }
-          .contract-cover-date { position:relative!important; z-index:251659265!important; }
-        </style>
-        <script>
-        (() => {
-          const sectionRules = [
-            ['cover', text => text.includes('民事委托代理合同')],
-            ['case', text => text.trim().startsWith('甲方：')],
-            ['client-contact', text => text.includes('送达地址') && text.includes('电子邮箱')],
-            ['background', text => text.includes('甲方因') && text.includes('聘请乙方')],
-            ['matter', text => text.includes('第一条') && text.includes('委托代理事项')],
-            ['matter-court', text => text.includes('受理机关：')],
-            ['matter-subject', text => text.includes('涉及标的：')],
-            ['authority', text => text.includes('第二条') && text.includes('委托代理权限')],
-            ['lawyer', text => text.includes('乙方委派') && text.includes('作为上述案件')],
-            ['fee', text => text.includes('第五条') && (text.includes('收费') || text.includes('律师代理费'))],
-            ['sign', text => text.includes('第十条') && text.includes('合同的生效')]
-          ];
-          function removeLegacyFooters() {
-            for (const element of document.querySelectorAll('p,div')) {
-              const text = (element.textContent || '').replace(/\\s+/g, ' ').trim();
-              if (/^第\\s*\\d+\\s*页\\s*共\\s*\\d+\\s*页$/.test(text) && element.children.length < 8) {
-                element.remove();
-              }
-            }
-          }
-          function paginate() {
-            const initialPages = [...document.querySelectorAll('.contract-preview-page')];
-            if (!initialPages.length) return;
-            const logo = document.querySelector('.contract-preview-page img');
-            for (let pageIndex = 1; pageIndex < initialPages.length; pageIndex++) {
-              let source = initialPages[pageIndex];
-              const children = [...source.children].filter(node =>
-                !node.classList?.contains('contract-running-header') &&
-                !node.classList?.contains('contract-running-footer'));
-              source.replaceChildren();
-              source.classList.add('contract-flow-page');
-              let current = source;
-              let guard = 0;
-              for (const child of children) {
-                if (++guard > 2500) break;
-                current.appendChild(child);
-                if (current.scrollHeight > current.clientHeight && current.children.length > 1) {
-                  current.removeChild(child);
-                  const next = source.cloneNode(false);
-                  current.after(next);
-                  current = next;
-                  current.appendChild(child);
-                  if (document.querySelectorAll('.contract-preview-page').length > 50) break;
-                }
-              }
-            }
-            const pages = [...document.querySelectorAll('.contract-preview-page')];
-            pages.forEach((page,index) => {
-              if (index > 0 && logo) {
-                const header = document.createElement('div');
-                header.className = 'contract-running-header';
-                header.appendChild(logo.cloneNode(true));
-                page.appendChild(header);
-              }
-              if (index > 0) {
-                const footer = document.createElement('div');
-                footer.className = 'contract-running-footer';
-                footer.textContent = `第 ${index + 1} 页 共 ${pages.length} 页`;
-                page.appendChild(footer);
-              }
-            });
-          }
-          function prepare() {
-            const claimed = new Set();
-            for (const element of document.querySelectorAll(
-              '.contract-preview-page p, .contract-preview-page div.s16, .contract-preview-page div.s33'
-            )) {
-              const text = (element.textContent || '').replace(/\\s+/g, ' ');
-              if (/^[二〇零一二三四五六七八九十]+年[一二三四五六七八九十]+月$/.test(text.trim())) {
-                element.classList.add('contract-cover-date');
-              }
-              for (const [name, match] of sectionRules) {
-                if (!claimed.has(name) && match(text)) {
-                  element.dataset.contractSection = name;
-                  claimed.add(name);
-                  break;
-                }
-              }
-            }
-          }
-          function focusSection(name) {
-            document.querySelectorAll('.contract-focus').forEach(node =>
-              node.classList.remove('contract-focus'));
-            const target = document.querySelector(`[data-contract-section="${name}"]`);
-            if (!target) return;
-            target.classList.add('contract-focus');
-            const top = target.getBoundingClientRect().top + window.scrollY - 58;
-            window.scrollTo({top:Math.max(0, top), behavior:'auto'});
-          }
-          addEventListener('DOMContentLoaded', () => {
-            removeLegacyFooters();
-            paginate();
-            prepare();
-            parent.postMessage({type:'contract-preview-ready'}, '*');
-          });
-          addEventListener('message', event => {
-            if (event.data && event.data.type === 'contract-focus') {
-              focusSection(event.data.section);
-            }
-          });
-        })();
-        </script>
-        """
-        content = content.replace("</head>", f"{preview_style}</head>", 1)
-        html_path.write_text(content, encoding="utf-8")
-    return html_path
-
-
-def _render_contract_exact_html(docx_path: Path) -> Path:
+def _render_contract_exact_html(docx_path: Path, anchors: dict[str, str] | None = None) -> Path:
     """Render the generated DOCX page-for-page, then add non-destructive focus overlays."""
     import fitz
 
     pdf_path = _render_contract_pdf(docx_path)
     html_path = docx_path.with_suffix(".html")
     document = fitz.open(pdf_path)
-    section_needles = (
-        ("cover", ("民事委托代理合同",)),
-        ("case", ("甲方：",)),
-        ("background", ("甲方因",)),
-        ("matter", ("第一条", "委托代理事项")),
-        ("authority", ("第二条", "委托代理权限")),
-        ("lawyer", ("乙方委派",)),
-        ("fee", ("第五条",)),
-        ("sign", ("第十条",)),
-    )
+    values = anchors or {}
+    section_needles = {
+        "cover": "委托代理合同", "case": "甲方", "client-contact": "送达地址",
+        "background": "甲方因", "matter": "委托代理事项", "matter-court": "仲裁机构",
+        "matter-subject": "争议标的额", "authority": "委托代理权限",
+        "lawyer": "代理律师", "fee": "律师代理费", "sign": "签署日期",
+    }
+    section_fields = {
+        "case": "client.name", "client-contact": "client.address", "background": "engagement.background_matter",
+        "matter": "engagement.scope", "matter-court": "case.court", "matter-subject": "case.subject_amount",
+        "authority": "engagement.authority_lines", "lawyer": "engagement.lawyers",
+        "fee": "engagement.fee_clause", "sign": "engagement.sign_date",
+    }
     claimed: set[str] = set()
     pages: list[str] = []
     scale = 1.65
@@ -2516,11 +2491,13 @@ def _render_contract_exact_html(docx_path: Path) -> Path:
         pixmap = page.get_pixmap(matrix=matrix, alpha=False)
         encoded = base64.b64encode(pixmap.tobytes("png")).decode("ascii")
         overlays: list[str] = []
-        page_text = page.get_text("text")
-        for section, needles in section_needles:
-            if section in claimed or not all(needle in page_text for needle in needles):
+        for section, heading in section_needles.items():
+            if section in claimed:
                 continue
-            rectangles = page.search_for(needles[0])
+            custom_text = values.get(section_fields.get(section, ""), "").split("\n", 1)[0][:18].strip()
+            rectangles = page.search_for(heading)
+            if not rectangles and len(custom_text) >= 2:
+                rectangles = page.search_for(custom_text)
             if not rectangles:
                 continue
             rect = rectangles[0]
@@ -2564,7 +2541,9 @@ function focusSection(name){{
 }}
 addEventListener('DOMContentLoaded',()=>parent.postMessage({{type:'contract-preview-ready'}},'*'));
 addEventListener('message',event=>{{
-  if(event.data&&event.data.type==='contract-focus')focusSection(event.data.section);
+  if(event.source===parent&&event.origin===location.origin&&event.data?.type==='contract-focus'
+     &&typeof event.data.section==='string'&&/^[a-z-]+$/.test(event.data.section))
+    focusSection(event.data.section);
 }});
 </script></body></html>"""
     html_path.write_text(content, encoding="utf-8")
@@ -2601,6 +2580,16 @@ def register_case_automation_routes(
             task.cancel()
     TEMPLATE_DIR.mkdir(parents=True, exist_ok=True)
     PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    with get_db() as conn:
+        stamp = _now()
+        conn.execute(
+            """INSERT OR IGNORE INTO contract_templates
+               (id,name,original_filename,stored_path,sha256,version,active,analysis_status,created_at,updated_at)
+               VALUES (?,?,?,'','stella-builtin-word',?,1,'ready',?,?)""",
+            (BUILTIN_CONTRACT["id"], BUILTIN_CONTRACT["name"], "Stella 委托代理合同.docx",
+             BUILTIN_CONTRACT["version"], stamp, stamp),
+        )
+        conn.commit()
 
     @app.get("/api/case-manager/folder-names")
     def read_folder_names(request: Request):
@@ -2820,128 +2809,255 @@ def register_case_automation_routes(
             items.append(item)
         return {"items": items}
 
+    def _template_metadata(template: Any) -> dict[str, Any]:
+        return {key: template[key] for key in ("id", "name", "original_filename", "version",
+                                               "active", "analysis_status", "updated_at") if key in template.keys()}
+
+    def _template_row(conn: Any, template_id: int):
+        row = conn.execute("SELECT * FROM contract_templates WHERE id=? AND id>0", (template_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="合同模板不存在")
+        return row
+
+    def _template_mappings(conn: Any, template_id: int) -> list[dict[str, Any]]:
+        items = []
+        for row in conn.execute(
+            "SELECT * FROM contract_template_mappings WHERE template_id=? ORDER BY sort_order,id",
+            (template_id,),
+        ):
+            item = dict(row)
+            item["locator"] = _loads(item.pop("locator_json"), {})
+            items.append(item)
+        return items
+
+    def _custom_template_info(conn: Any, template: Any) -> dict[str, Any]:
+        fields = conn.execute(
+            """SELECT DISTINCT semantic_key FROM contract_template_mappings
+               WHERE template_id=? AND confirmed=1 ORDER BY semantic_key""", (template["id"],),
+        )
+        return {**_template_metadata(template), "kind": "custom", "fields": [row[0] for row in fields]}
+
+    def _effective_template(conn: Any) -> dict[str, Any]:
+        row = conn.execute("SELECT value_json FROM app_preferences WHERE preference_key=?",
+                           (DEFAULT_CONTRACT_TEMPLATE,)).fetchone()
+        template_id = _loads(row[0], None) if row else None
+        if template_id is None:
+            return dict(BUILTIN_CONTRACT)
+        return _custom_template_info(conn, _template_row(conn, template_id))
+
+    def _set_default_template(conn: Any, template_id: int | None) -> None:
+        conn.execute(
+            """INSERT INTO app_preferences(preference_key,value_json,updated_at) VALUES(?,?,?)
+               ON CONFLICT(preference_key) DO UPDATE SET value_json=excluded.value_json,
+               updated_at=excluded.updated_at""", (DEFAULT_CONTRACT_TEMPLATE, _json(template_id), _now()),
+        )
+
+    def _prepared_template(template: Any) -> bool:
+        return (template["analysis_status"] == "ready"
+                and _loads(template["structure_json"], {}).get("format") == CUSTOM_CONTRACT_FORMAT)
+
+    def _require_contract_settings_origin(request: Request) -> None:
+        if request.headers.get("origin") not in (None, str(request.base_url).rstrip("/")):
+            raise HTTPException(status_code=403, detail="请从 Stella 设置页面操作合同模板")
+
+    @app.get("/api/contract-templates/default")
+    def get_default_contract_template():
+        with get_db() as conn:
+            return {"default_template": _effective_template(conn)}
+
+    @app.put("/api/contract-templates/default")
+    async def set_default_contract_template(request: Request):
+        _require_contract_settings_origin(request)
+        body = await request.json()
+        template_id = body.get("template_id")
+        if template_id == BUILTIN_CONTRACT["id"]:
+            template_id = None
+        if template_id is not None and (type(template_id) is not int or template_id <= 0):
+            raise HTTPException(status_code=400, detail="模板编号无效")
+        with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if template_id is not None:
+                template = _template_row(conn, template_id)
+                if not _prepared_template(template) or not Path(template["stored_path"]).is_file():
+                    raise HTTPException(status_code=409, detail="请先完成模板识别和字段确认")
+            _set_default_template(conn, template_id)
+            result = _effective_template(conn)
+            conn.commit()
+        return {"default_template": result}
+
     @app.post("/api/contract-templates")
-    async def upload_contract_template(name: str, file: UploadFile = File(...)):
-        filename = file.filename or ""
+    async def upload_contract_template(request: Request, name: str, file: UploadFile = File(...)):
+        _require_contract_settings_origin(request)
+        filename = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
         if Path(filename).suffix.lower() != ".docx":
             raise HTTPException(status_code=400, detail="仅支持未加密的 .docx 模板")
-        content = await file.read()
+        content = await file.read(MAX_TEMPLATE_BYTES + 1)
         if len(content) > MAX_TEMPLATE_BYTES:
             raise HTTPException(status_code=413, detail="模板文件不能超过20MB")
+        name = (name.strip() or Path(filename).stem)[:120]
         digest = _hash_bytes(content)
-        with get_db() as conn:
-            existing = conn.execute("SELECT * FROM contract_templates WHERE sha256=?", (digest,)).fetchone()
-            if existing:
-                return dict(existing)
-        stored_path = TEMPLATE_DIR / f"{uuid.uuid4().hex}.docx"
-        stored_path.write_bytes(content)
-        try:
-            from docx import Document
-            Document(str(stored_path))
-        except Exception as exc:
-            stored_path.unlink(missing_ok=True)
-            raise HTTPException(status_code=400, detail="模板损坏、加密或不是有效的 DOCX 文件") from exc
-        stamp = _now()
-        with get_db() as conn:
-            version = int(conn.execute(
-                "SELECT COALESCE(MAX(version),0)+1 FROM contract_templates WHERE name=?", (name,)
-            ).fetchone()[0])
-            conn.execute("UPDATE contract_templates SET active=0 WHERE name=?", (name,))
-            cur = conn.execute(
-                """INSERT INTO contract_templates
-                   (name,original_filename,stored_path,sha256,version,active,created_at,updated_at)
-                   VALUES (?,?,?,?,?,1,?,?)""",
-                (name.strip() or Path(filename).stem, filename, str(stored_path), digest, version, stamp, stamp),
-            )
-            conn.commit()
-            template_id = int(cur.lastrowid)
-        return {"id": template_id, "name": name, "version": version, "analysis_status": "pending"}
+
+        def store_upload() -> dict[str, Any]:
+            with get_db() as conn:
+                existing = conn.execute("SELECT * FROM contract_templates WHERE sha256=?", (digest,)).fetchone()
+                if existing and Path(existing["stored_path"]).is_file():
+                    return _template_metadata(existing)
+            stored_path = TEMPLATE_DIR / f"{uuid.uuid4().hex}.docx"
+            stored_path.write_bytes(content)
+            keep = False
+            try:
+                try:
+                    contract_word_template.validate_docx(stored_path)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+                with get_db() as conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    existing = conn.execute("SELECT * FROM contract_templates WHERE sha256=?", (digest,)).fetchone()
+                    if existing:
+                        if not Path(existing["stored_path"]).is_file():
+                            conn.execute("UPDATE contract_templates SET stored_path=? WHERE id=?",
+                                         (str(stored_path), existing["id"]))
+                            conn.commit()
+                            keep = True
+                        return _template_metadata(existing)
+                    stamp = _now()
+                    version = conn.execute(
+                        "SELECT COALESCE(MAX(version),0)+1 FROM contract_templates WHERE name=?", (name,),
+                    ).fetchone()[0]
+                    cursor = conn.execute(
+                        """INSERT INTO contract_templates
+                           (name,original_filename,stored_path,sha256,version,created_at,updated_at)
+                           VALUES (?,?,?,?,?,?,?)""",
+                        (name, filename, str(stored_path), digest, version, stamp, stamp),
+                    )
+                    result = _template_metadata(_template_row(conn, cursor.lastrowid))
+                    conn.commit()
+                    keep = True
+                    return result
+            finally:
+                if not keep:
+                    stored_path.unlink(missing_ok=True)
+
+        return await run_in_threadpool(store_upload)
 
     @app.get("/api/contract-templates")
     def list_contract_templates():
         with get_db() as conn:
             rows = conn.execute(
                 """SELECT t.*,(SELECT COUNT(*) FROM contract_template_mappings m
-                   WHERE m.template_id=t.id) AS mapping_count
-                   FROM contract_templates t ORDER BY t.active DESC,t.name,t.version DESC"""
+                   WHERE m.template_id=t.id AND m.confirmed=1) AS mapping_count
+                   FROM contract_templates t WHERE t.id>0 ORDER BY t.updated_at DESC,t.id DESC"""
             ).fetchall()
-        return {"items": [dict(row) for row in rows]}
+            return {
+                "items": [{**_template_metadata(row), "mapping_count": row["mapping_count"],
+                           "needs_review": not _prepared_template(row)} for row in rows],
+                "default_template": _effective_template(conn),
+            }
+
+    def _replace_template_mappings(conn: Any, template_id: int, items: list[dict[str, Any]], stamp: str):
+        conn.execute("DELETE FROM contract_template_mappings WHERE template_id=?", (template_id,))
+        conn.executemany(
+            """INSERT INTO contract_template_mappings
+               (template_id,semantic_key,label,locator_json,fill_type,token_text,required,
+                confidence,confirmed,sort_order,created_at,updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            ((template_id, item["semantic_key"], item["label"], _json(item["locator"]),
+              item["fill_type"], item["token_text"], int(bool(item["required"])), item["confidence"],
+              int(bool(item["confirmed"])), order, stamp, stamp) for order, item in enumerate(items)),
+        )
+
+    def _template_review(conn: Any, template_id: int) -> dict[str, Any]:
+        template = _template_row(conn, template_id)
+        items = _template_mappings(conn, template_id)
+        return {
+            "template_id": template_id, "template": _template_metadata(template),
+            "items": items, "mappings": items, "semantic_fields": SEMANTIC_FIELDS,
+            "structure": _loads(template["structure_json"], {}),
+            "warnings": _loads(template["warnings_json"], []),
+        }
 
     @app.post("/api/contract-templates/{template_id}/analyze")
-    def analyze_contract_template(template_id: int):
+    def analyze_contract_template(template_id: int, request: Request):
+        _require_contract_settings_origin(request)
         with get_db() as conn:
-            template = conn.execute("SELECT * FROM contract_templates WHERE id=?", (template_id,)).fetchone()
-        if not template:
-            raise HTTPException(status_code=404, detail="合同模板不存在")
-        structure, mappings, warnings = analyze_docx(Path(template["stored_path"]))
+            template = _template_row(conn, template_id)
+            if _loads(template["structure_json"], {}).get("format") == CUSTOM_CONTRACT_FORMAT:
+                return _template_review(conn, template_id)
+        try:
+            structure, mappings, warnings = contract_word_template.analyze_docx(
+                Path(template["stored_path"]), SEMANTIC_FIELDS,
+            )
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         stamp = _now()
         with get_db() as conn:
-            conn.execute("DELETE FROM contract_template_mappings WHERE template_id=?", (template_id,))
-            for item in mappings:
+            conn.execute("BEGIN IMMEDIATE")
+            current = _template_row(conn, template_id)
+            if _loads(current["structure_json"], {}).get("format") != CUSTOM_CONTRACT_FORMAT:
+                _replace_template_mappings(conn, template_id, mappings, stamp)
                 conn.execute(
-                    """INSERT INTO contract_template_mappings
-                       (template_id,semantic_key,label,locator_json,fill_type,token_text,required,
-                        confidence,confirmed,sort_order,created_at,updated_at)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (
-                        template_id, item["semantic_key"], item["label"], _json(item["locator"]),
-                        item["fill_type"], item["token_text"], int(item["required"]),
-                        item["confidence"], 0, item["sort_order"], stamp, stamp,
-                    ),
+                    """UPDATE contract_templates SET analysis_status='review',structure_json=?,
+                       warnings_json=?,updated_at=? WHERE id=?""",
+                    (_json({**structure, "format": CUSTOM_CONTRACT_FORMAT, "mapping_revision": uuid.uuid4().hex}),
+                     _json(warnings), stamp, template_id),
                 )
-            conn.execute(
-                """UPDATE contract_templates SET analysis_status='review',structure_json=?,
-                   warnings_json=?,updated_at=? WHERE id=?""",
-                (_json(structure), _json(warnings), stamp, template_id),
-            )
+            result = _template_review(conn, template_id)
             conn.commit()
-        return {"template_id": template_id, "mappings": mappings, "warnings": warnings}
+            return result
 
     @app.get("/api/contract-templates/{template_id}/mappings")
     def get_template_mappings(template_id: int):
         with get_db() as conn:
-            rows = conn.execute(
-                "SELECT * FROM contract_template_mappings WHERE template_id=? ORDER BY sort_order,id",
-                (template_id,),
-            ).fetchall()
-        items = []
-        for row in rows:
-            item = dict(row)
-            item["locator"] = _loads(item.pop("locator_json"), {})
-            items.append(item)
-        return {"items": items, "semantic_fields": SEMANTIC_FIELDS}
+            return _template_review(conn, template_id)
 
     @app.put("/api/contract-templates/{template_id}/mappings")
     async def save_template_mappings(template_id: int, request: Request):
+        _require_contract_settings_origin(request)
         body = await request.json()
-        items = body.get("items") or []
-        stamp = _now()
-        with get_db() as conn:
-            if not conn.execute("SELECT 1 FROM contract_templates WHERE id=?", (template_id,)).fetchone():
-                raise HTTPException(status_code=404, detail="合同模板不存在")
-            conn.execute("DELETE FROM contract_template_mappings WHERE template_id=?", (template_id,))
-            for order, item in enumerate(items):
-                key = str(item.get("semantic_key") or "")
-                if not key:
-                    continue
+        items = body.get("items")
+        if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+            raise HTTPException(status_code=400, detail="模板字段清单无效")
+
+        def save() -> dict[str, Any]:
+            stamp = _now()
+            with get_db() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                template = _template_row(conn, template_id)
+                structure = _loads(template["structure_json"], {})
+                if structure.get("format") != CUSTOM_CONTRACT_FORMAT:
+                    raise HTTPException(status_code=409, detail="请先识别 Word 模板")
+                if body.get("mapping_revision") and structure.get("mapping_revision") != body["mapping_revision"]:
+                    raise HTTPException(status_code=409, detail="字段映射已更新，请重新打开模板核对")
+                previous = {item["id"]: item for item in _template_mappings(conn, template_id)}
+                submitted = []
+                for item in items:
+                    old = previous.get(item.get("id"))
+                    if old:
+                        submitted.append({**old, **{key: item[key] for key in
+                                                     ("semantic_key", "required", "confirmed") if key in item}})
+                    else:
+                        submitted.append(item)
+                try:
+                    normalized = contract_word_template.validate_mappings(
+                        Path(template["stored_path"]), submitted, SEMANTIC_FIELDS,
+                    )
+                except (ValueError, OSError) as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+                if not any(item["confirmed"] for item in normalized):
+                    raise HTTPException(status_code=400, detail="请至少确认一个可自动填写的合同字段")
+                _replace_template_mappings(conn, template_id, normalized, stamp)
                 conn.execute(
-                    """INSERT INTO contract_template_mappings
-                       (template_id,semantic_key,label,locator_json,fill_type,token_text,required,
-                        confidence,confirmed,sort_order,created_at,updated_at)
-                       VALUES (?,?,?,?,?,?,?,?,1,?,?,?)""",
-                    (
-                        template_id, key, str(item.get("label") or SEMANTIC_FIELDS.get(key, {}).get("label") or key),
-                        _json(item.get("locator") or {}), str(item.get("fill_type") or "replace_token"),
-                        str(item.get("token_text") or ""), int(bool(item.get("required"))),
-                        float(item.get("confidence") or 1), order, stamp, stamp,
-                    ),
+                    "UPDATE contract_templates SET analysis_status='ready',structure_json=?,updated_at=? WHERE id=?",
+                    (_json({**structure, "mapping_revision": uuid.uuid4().hex}), stamp, template_id),
                 )
-            conn.execute(
-                "UPDATE contract_templates SET analysis_status='ready',updated_at=? WHERE id=?",
-                (stamp, template_id),
-            )
-            conn.commit()
-        return get_template_mappings(template_id)
+                if body.get("make_default") is True:
+                    _set_default_template(conn, template_id)
+                result = _template_review(conn, template_id)
+                result["default_template"] = _effective_template(conn)
+                conn.commit()
+                return result
+
+        return await run_in_threadpool(save)
 
     def _read_profile(conn: Any, case_id: int) -> dict[str, Any]:
         row = conn.execute("SELECT * FROM case_manager_contract_profiles WHERE case_id=?", (case_id,)).fetchone()
@@ -2949,22 +3065,21 @@ def register_case_automation_routes(
             return {
                 "case_id": case_id,
                 "lawyers": [],
-                "entrust_type": "",
                 "background_matter": "",
                 "background_stage": "",
                 "matter_kind": "case",
-                "firm": firm_defaults(conn),
+                "firm": _contract_firm(conn)[0],
                 "custom_values": {},
                 "fee_plan": "fixed",
                 "fee_config": {},
                 "authorizations": [],
-                "authority_lines": [],
                 "contract_copies": "3",
                 "sign_date": dt.date.today().isoformat(),
             }
         item = dict(row)
         item["lawyers"] = _loads(item.pop("lawyers_json"), [])
-        item["firm"] = {**firm_defaults(conn), **_loads(item.pop("firm_json"), {})}
+        item.pop("firm_json", None)
+        item["firm"] = _contract_firm(conn)[0]
         item["custom_values"] = _loads(item.pop("custom_values_json"), {})
         item["fee_config"] = _loads(item.pop("fee_config_json", "{}"), {})
         item["authorizations"] = _loads(item.pop("authorization_json", "[]"), [])
@@ -2983,6 +3098,8 @@ def register_case_automation_routes(
                 raise HTTPException(status_code=404, detail="案件不存在")
             profile = _read_profile(conn, case_id)
             profile["context"] = contract_context(conn, case_id, profile)
+            profile.setdefault("entrust_type", "")
+            profile["default_template"] = _effective_template(conn)
             return profile
 
     @app.get("/api/contract-fee-plans")
@@ -3098,7 +3215,7 @@ def register_case_automation_routes(
                     "matter" if str(body.get("matter_kind") or "case") == "matter" else "case",
                     str(body.get("fee_type") or ""), str(body.get("fee_amount") or ""),
                     str(body.get("payment_terms") or ""), str(body.get("contract_copies") or ""),
-                    str(body.get("sign_date") or ""), _json(body.get("firm") or {}),
+                    str(body.get("sign_date") or ""), "{}",
                     _json(body.get("custom_values") or {}),
                     str(body.get("fee_plan") or "fixed"),
                     _json(body.get("fee_config") or {}),
@@ -3111,79 +3228,117 @@ def register_case_automation_routes(
             conn.commit()
             return _read_profile(conn, case_id)
 
-    def _template_and_mappings(conn: Any, template_id: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        template = conn.execute("SELECT * FROM contract_templates WHERE id=?", (template_id,)).fetchone()
-        if not template:
-            raise HTTPException(status_code=404, detail="合同模板不存在")
-        rows = conn.execute(
-            """SELECT * FROM contract_template_mappings
-               WHERE template_id=? AND confirmed=1 ORDER BY sort_order,id""", (template_id,)
-        ).fetchall()
-        mappings = []
-        for row in rows:
-            item = dict(row)
-            item["locator"] = _loads(item.pop("locator_json"), {})
-            mappings.append(item)
-        return dict(template), mappings
+    def _contract_render_inputs(conn: Any, case_id: int, body: dict[str, Any]):
+        profile = _read_profile(conn, case_id)
+        profile.update(body.get("profile") or {})
+        explicit_id = body.get("template_id")
+        if explicit_id is not None and type(explicit_id) is not int:
+            raise HTTPException(status_code=400, detail="模板编号无效")
+        template = (_template_row(conn, explicit_id) if explicit_id and explicit_id != BUILTIN_CONTRACT["id"]
+                    else BUILTIN_CONTRACT if explicit_id == BUILTIN_CONTRACT["id"]
+                    else _effective_template(conn))
+        template_id = template["id"]
+        is_builtin = template_id == BUILTIN_CONTRACT["id"]
+        path, mappings, revision = None, [], str(template["version"])
+        if not is_builtin:
+            template = _template_row(conn, template_id)
+            path = Path(template["stored_path"])
+            if not _prepared_template(template) or not path.is_file():
+                raise HTTPException(status_code=409, detail="请去设置重新上传或确认委托合同模板")
+            mappings = [item for item in _template_mappings(conn, template_id) if item["confirmed"]]
+            structure = _loads(template["structure_json"], {})
+            revision = template["sha256"] + structure.get("mapping_revision", "")
+        values = build_contract_values(conn, case_id, profile)
+        _, logo = _contract_firm(conn)
+        fingerprint = _hash_bytes(_json({
+            "form": _contract_profile_fingerprint(case_id, template_id, profile),
+            "actual_values": values, "template_revision": revision,
+            "logo": _hash_bytes(logo) if logo else "",
+        }).encode("utf-8"))
+        return template, path, mappings, profile, values, logo, fingerprint
+
+    def _remove_contract_preview(path: Path) -> None:
+        for suffix in (".docx", ".html", ".pdf"):
+            try:
+                path.with_suffix(suffix).unlink(missing_ok=True)
+            except OSError:
+                _LOG.warning("Unable to clean up a contract preview", exc_info=True)
 
     @app.post("/api/case-manager/cases/{case_id}/contracts/preview")
     async def preview_contract(case_id: int, request: Request):
         body = await request.json()
-        template_id = int(body.get("template_id") or 0)
-        supersedes_token = str(body.get("supersedes_token") or "")
-        with get_db() as conn:
-            profile = _read_profile(conn, case_id)
-            profile.update(body.get("profile") or {})
-            template, mappings = _template_and_mappings(conn, template_id)
-            values = build_contract_values(conn, case_id, profile)
-        content, missing = fill_contract_docx(Path(template["stored_path"]), mappings, values)
-        missing = list(dict.fromkeys([*missing, *validate_contract_profile(values, profile)]))
-        token = uuid.uuid4().hex
-        preview_path = PREVIEW_DIR / f"{token}.docx"
-        preview_path.write_bytes(content)
-        try:
-            html_path = _render_contract_html(preview_path)
-        except Exception as exc:
-            preview_path.unlink(missing_ok=True)
-            raise HTTPException(status_code=500, detail=f"无法生成合同实时预览：{exc}") from exc
-        fingerprint = _contract_profile_fingerprint(case_id, template_id, profile)
-        stamp = _now()
-        with get_db() as conn:
-            conn.execute(
-                """INSERT INTO case_manager_contract_previews
-                   (token,case_id,template_id,file_path,profile_fingerprint,values_json,missing_json,created_at)
-                   VALUES (?,?,?,?,?,?,?,?)""",
-                (
-                    token, case_id, template_id, str(preview_path), fingerprint,
-                    _json(values), _json(missing), stamp,
-                ),
-            )
-            if supersedes_token and supersedes_token != token:
-                old = conn.execute(
-                    """SELECT file_path FROM case_manager_contract_previews
-                       WHERE token=? AND case_id=?""",
-                    (supersedes_token, case_id),
-                ).fetchone()
-                if old:
-                    old_path = Path(old["file_path"])
-                    old_path.unlink(missing_ok=True)
-                    old_path.with_suffix(".pdf").unlink(missing_ok=True)
-                    old_path.with_suffix(".html").unlink(missing_ok=True)
+
+        def generate():
+            with get_db() as conn:
+                conn.execute("BEGIN")
+                template, path, mappings, profile, values, logo, fingerprint = _contract_render_inputs(conn, case_id, body)
+            template_id = template["id"]
+            try:
+                if path is None:
+                    with tempfile.TemporaryDirectory(prefix="stella-builtin-contract-") as folder:
+                        path = Path(folder) / "template.docx"
+                        write_builtin_template(path)
+                        _, mappings, _ = contract_word_template.analyze_docx(path, SEMANTIC_FIELDS)
+                        content, missing = contract_word_template.fill_docx(path, mappings, values, logo=logo)
+                    missing += validate_contract_profile(values, profile)
+                    if not values["firm.name"]:
+                        missing.append("律所名称（在设置中填写）")
+                else:
+                    content, missing = contract_word_template.fill_docx(path, mappings, values, logo=logo)
+                    missing.extend(validate_contract_profile(
+                        values, profile, mapped_fields={item["semantic_key"] for item in mappings},
+                    ))
+            except (ValueError, OSError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+            missing = list(dict.fromkeys(missing))
+            token = uuid.uuid4().hex
+            preview_path = PREVIEW_DIR / f"{token}.docx"
+            renderer = "exact"
+            try:
+                preview_path.write_bytes(content)
+                try:
+                    fields = {item["semantic_key"] for item in mappings if item["confirmed"]}
+                    _render_contract_exact_html(preview_path, {key: value for key, value in values.items() if key in fields})
+                except (OSError, RuntimeError, ImportError, subprocess.TimeoutExpired):
+                    _LOG.info("Falling back to the Word reading preview", exc_info=True)
+                    preview_path.with_suffix(".pdf").unlink(missing_ok=True)
+                    render_reading_preview(preview_path)
+                    renderer = "approximate"
+                stamp = _now()
+                cutoff = (dt.datetime.now() - dt.timedelta(hours=24)).isoformat(sep=" ")
+                with contract_export_lock, get_db() as conn:
                     conn.execute(
-                        "DELETE FROM case_manager_contract_previews WHERE token=?",
-                        (supersedes_token,),
+                        """INSERT INTO case_manager_contract_previews
+                           (token,case_id,template_id,file_path,profile_fingerprint,values_json,missing_json,created_at)
+                           VALUES (?,?,?,?,?,?,?,?)""",
+                        (token, case_id, template_id, str(preview_path), fingerprint, _json(values), _json(missing), stamp),
                     )
-            conn.commit()
-        return {
-            "preview_token": token,
-            "download_url": f"/api/case-manager/cases/{case_id}/contracts/preview/{token}",
-            "pdf_url": f"/api/case-manager/cases/{case_id}/contracts/preview/{token}/pdf",
-            "html_url": f"/api/case-manager/cases/{case_id}/contracts/preview/{token}/html",
-            "profile_fingerprint": fingerprint,
-            "values": values,
-            "missing": missing,
-            "can_export": not missing,
-        }
+                    supersedes = str(body.get("supersedes_token") or "")
+                    stale = conn.execute(
+                        """SELECT token,file_path FROM case_manager_contract_previews
+                           WHERE case_id=? AND token<>? AND (token=? OR created_at < ?)""",
+                        (case_id, token, supersedes, cutoff),
+                    ).fetchall()
+                    conn.executemany("DELETE FROM case_manager_contract_previews WHERE token=?",
+                                     ((item["token"],) for item in stale))
+                    conn.commit()
+                    for item in stale:
+                        _remove_contract_preview(Path(item["file_path"]))
+            except Exception:
+                _remove_contract_preview(preview_path)
+                raise
+            return {
+                "preview_token": token,
+                "download_url": f"/api/case-manager/cases/{case_id}/contracts/preview/{token}",
+                "pdf_url": f"/api/case-manager/cases/{case_id}/contracts/preview/{token}/pdf" if renderer == "exact" else None,
+                "html_url": f"/api/case-manager/cases/{case_id}/contracts/preview/{token}/html",
+                "profile_fingerprint": fingerprint,
+                "template_id": template_id, "template_name": template["name"],
+                "renderer": renderer, "values": values, "missing": missing, "can_export": not missing,
+            }
+
+        return await run_in_threadpool(generate)
 
     @app.get("/api/case-manager/cases/{case_id}/contracts/preview/{token}")
     def download_contract_preview(case_id: int, token: str):
@@ -3198,6 +3353,7 @@ def register_case_automation_routes(
             row["file_path"],
             media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             filename="委托代理合同_预览.docx",
+            headers={"Cache-Control": "no-store"},
         )
 
     @app.get("/api/case-manager/cases/{case_id}/contracts/preview/{token}/pdf")
@@ -3210,7 +3366,7 @@ def register_case_automation_routes(
         pdf_path = Path(row["file_path"]).with_suffix(".pdf") if row else Path("")
         if not row or not pdf_path.is_file():
             raise HTTPException(status_code=404, detail="合同实时预览不存在或已经失效")
-        return FileResponse(pdf_path, media_type="application/pdf")
+        return FileResponse(pdf_path, media_type="application/pdf", headers={"Cache-Control": "no-store"})
 
     @app.get("/api/case-manager/cases/{case_id}/contracts/preview/{token}/html")
     def view_contract_preview_html(case_id: int, token: str):
@@ -3222,51 +3378,51 @@ def register_case_automation_routes(
         html_path = Path(row["file_path"]).with_suffix(".html") if row else Path("")
         if not row or not html_path.is_file():
             raise HTTPException(status_code=404, detail="合同实时预览不存在或已经失效")
-        return FileResponse(html_path, media_type="text/html; charset=utf-8")
+        return FileResponse(html_path, media_type="text/html; charset=utf-8", headers={
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; "
+                                       "script-src 'unsafe-inline'; frame-ancestors 'self'",
+        })
 
     @app.post("/api/case-manager/cases/{case_id}/contracts/export")
     async def export_contract(case_id: int, request: Request):
         body = await request.json()
         token = str(body.get("preview_token") or "")
-        with get_db() as conn:
-            preview = conn.execute(
-                "SELECT * FROM case_manager_contract_previews WHERE token=? AND case_id=?",
-                (token, case_id),
-            ).fetchone()
-            case = conn.execute("SELECT title FROM case_manager_cases WHERE id=?", (case_id,)).fetchone()
-            current_profile = _read_profile(conn, case_id)
-        if not preview or not case:
-            raise HTTPException(status_code=404, detail="合同预览不存在")
-        current_profile.update(body.get("profile") or {})
-        current_fingerprint = _contract_profile_fingerprint(
-            case_id, int(preview["template_id"]), current_profile
-        )
-        if not preview["profile_fingerprint"] or preview["profile_fingerprint"] != current_fingerprint:
-            raise HTTPException(
-                status_code=409,
-                detail="左侧内容已经变化，请等待右侧预览更新完成后再归档",
-            )
-        missing = _loads(preview["missing_json"], [])
-        if missing:
-            raise HTTPException(status_code=409, detail=f"以下必填字段尚未填写：{'、'.join(missing)}")
-        preview_path = Path(preview["file_path"])
-        if not preview_path.is_file():
-            raise HTTPException(status_code=404, detail="合同预览文件已经失效，请重新预览")
-        filename = f"{dt.date.today():%Y%m%d}_委托代理合同_{safe_filename(case['title'], '案件')}.docx"
-        item = store_case_file(
-            get_db, case_id, "contract", filename, preview_path.read_bytes(),
-            mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            source_type="contract_template", source_id=int(preview["template_id"]),
-            original_filename=filename,
-            metadata={"template_id": int(preview["template_id"]), "values": _loads(preview["values_json"], {})},
-        )
-        preview_path.unlink(missing_ok=True)
-        preview_path.with_suffix(".pdf").unlink(missing_ok=True)
-        preview_path.with_suffix(".html").unlink(missing_ok=True)
-        with get_db() as conn:
-            conn.execute("DELETE FROM case_manager_contract_previews WHERE token=?", (token,))
-            conn.commit()
-        return item
+
+        def archive():
+            with contract_export_lock:
+                with get_db() as conn:
+                    conn.execute("BEGIN")
+                    preview = conn.execute(
+                        "SELECT * FROM case_manager_contract_previews WHERE token=? AND case_id=?",
+                        (token, case_id),
+                    ).fetchone()
+                    if not preview:
+                        raise HTTPException(status_code=404, detail="合同预览不存在")
+                    template, _, _, _, values, _, fingerprint = _contract_render_inputs(conn, case_id, body)
+                if preview["template_id"] != template["id"] or preview["profile_fingerprint"] != fingerprint:
+                    raise HTTPException(status_code=409, detail="合同内容、模板或品牌设置已变化，请刷新预览后再归档")
+                missing = _loads(preview["missing_json"], [])
+                if missing:
+                    raise HTTPException(status_code=409, detail=f"以下必填字段尚未填写：{'、'.join(missing)}")
+                preview_path = Path(preview["file_path"])
+                if not preview_path.is_file():
+                    raise HTTPException(status_code=404, detail="合同预览文件已经失效，请重新预览")
+                filename = f"{dt.date.today():%Y%m%d}_委托代理合同_{safe_filename(values['case.title'], '案件')}.docx"
+                item = store_case_file(
+                    get_db, case_id, "contract", filename, preview_path.read_bytes(),
+                    mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    source_type="contract_template", source_id=int(template["id"]),
+                    original_filename=filename,
+                    metadata={"template_id": int(template["id"]), "template_name": template["name"], "values": values},
+                )
+                with get_db() as conn:
+                    conn.execute("DELETE FROM case_manager_contract_previews WHERE token=?", (token,))
+                    conn.commit()
+                _remove_contract_preview(preview_path)
+                return item
+
+        return await run_in_threadpool(archive)
 
     @app.get("/api/case-manager/cases/{case_id}/contracts")
     def list_case_contracts(case_id: int):

@@ -3,6 +3,7 @@ import datetime
 import json
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -23,8 +24,10 @@ class JsonRequest:
 
 class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        temporary = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.object(main, "DB_PATH", Path(temporary) / "anonymous.db"))
+        contexts = ExitStack()
+        self.addCleanup(contexts.close)
+        temporary = contexts.enter_context(tempfile.TemporaryDirectory())
+        contexts.enter_context(patch.object(main, "DB_PATH", Path(temporary) / "anonymous.db"))
         main.init_db()
         with main.get_db() as conn:
             main._init_power_attorney_tables(conn)
@@ -728,8 +731,10 @@ class ExploreEnterpriseCoverageTests(unittest.IsolatedAsyncioTestCase):
         execute.assert_not_awaited()
 
     def test_archive_options_keep_organization_metadata_across_both_archives(self):
-        directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.object(main, "DB_PATH", Path(directory) / "anonymous-enterprise.db"))
+        contexts = ExitStack()
+        self.addCleanup(contexts.close)
+        directory = contexts.enter_context(tempfile.TemporaryDirectory())
+        contexts.enter_context(patch.object(main, "DB_PATH", Path(directory) / "anonymous-enterprise.db"))
         code = "91310101MA1TENTQ6X"
         with main.get_db() as conn:
             conn.executescript("""

@@ -77,6 +77,47 @@
 .settings-case-folder-retry[hidden] { display: none; }
 @media (max-width: 680px) { .settings-case-folder-field { grid-template-columns: 1fr; } }
 
+.settings-contract-template { padding-top: var(--apex-space-2); }
+.settings-contract-template [hidden] { display: none; }
+.settings-contract-toolbar, .settings-contract-actions, .settings-contract-list > li, .settings-contract-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--apex-space-2) var(--apex-space-3);
+}
+.settings-contract-template strong { font-weight: 650; }
+.settings-contract-toolbar > div:first-child { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.settings-contract-toolbar small, .settings-contract-list small { display: block; margin-top: var(--apex-space-1); color: var(--text-muted); }
+.settings-contract-template button { max-width: 100%; overflow-wrap: anywhere; }
+.settings-contract-template button:disabled { opacity: .55; cursor: default; }
+.settings-contract-template :is(button, summary, input, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.settings-contract-note { margin: var(--apex-space-2) 0; color: var(--text-muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.settings-contract-note:empty { display: none; }
+.settings-contract-list { list-style: none; margin: var(--apex-space-3) 0 0; padding: 0; }
+.settings-contract-list > li { border-top: 1px solid var(--border-light); padding: var(--apex-space-2) 0; }
+.settings-contract-list > li > div { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.settings-contract-template form { margin-top: var(--apex-space-3); border-top: 1px solid var(--border-light); padding-top: var(--apex-space-3); }
+.settings-contract-template h4 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.settings-contract-warnings { padding-inline-start: var(--apex-space-5); }
+.settings-contract-row { margin-top: var(--apex-space-2); padding: var(--apex-space-3); border: 1px solid var(--border-light); border-radius: var(--apex-radius-md); background: var(--bg-secondary); }
+.settings-contract-position { display: block; color: var(--text-muted); font-size: 12px; font-weight: 650; }
+.settings-contract-excerpt { display: block; margin: var(--apex-space-1) 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.settings-contract-row-actions { margin-top: var(--apex-space-2); justify-content: flex-start; }
+.settings-contract-row-actions label { display: inline-flex; align-items: center; gap: var(--apex-space-1); font-size: 13px; }
+.settings-contract-row-actions input { accent-color: var(--theme-primary); }
+.settings-contract-choices { margin-top: var(--apex-space-2); }
+.settings-contract-choices .settings-contract-actions { justify-content: flex-start; margin-top: var(--apex-space-2); }
+.settings-contract-manual { border: 1px solid var(--border-light); border-radius: var(--apex-radius-md); padding: var(--apex-space-3); margin-top: var(--apex-space-3); }
+.settings-contract-manual summary { cursor: pointer; font-weight: 650; }
+.settings-contract-manual label { display: block; margin: var(--apex-space-2) 0 var(--apex-space-1); font-size: 13px; }
+.settings-contract-template :is(input[type="search"], textarea) { width: 100%; box-sizing: border-box; }
+.settings-contract-template textarea { resize: vertical; }
+.settings-contract-paragraphs { display: grid; gap: var(--apex-space-1); margin-top: var(--apex-space-2); }
+.settings-contract-paragraphs button { justify-content: flex-start; padding-block: var(--apex-space-1); text-align: left; }
+.settings-contract-paragraphs button[aria-pressed="true"] { border-color: var(--theme-primary); }
+.settings-contract-footer { justify-content: flex-end; margin-top: var(--apex-space-3); }
+
 /* Keep headings, dividers and expanded controls visually distinct. */
 .settings-modal .settings-section.active.settings-accordion-open > .settings-section-head { margin-bottom: 12px; }
 .settings-modal .settings-section.active .shortcut-section-head { display: flex; align-items: center; gap: 16px; }

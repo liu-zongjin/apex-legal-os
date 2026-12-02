@@ -65,21 +65,21 @@ macOS 用 AppKit 与 WKWebView 显示工作台，Windows 源码版在本机浏�
 | 自动化测试 | [`tests/`](tests/) |
 | 架构、设计与部署文档 | [`docs/`](docs/)，先读[系统地图](docs/architecture/SYSTEM_MAP.md) |
 
-根目录保留了以往的安装说明和排障记录，[`windows-installer/`](windows-installer/) 也保留了旧版 Windows 原生客户端相关源码。首次安装或更新请从上方「快速导航」进入，以当前平台的源码部署说明为准。
+早期图片排障记录见[历史归档](docs/history/README.md)。[`windows-installer/`](windows-installer/) 保留旧版 Windows 原生客户端源码。首次安装或更新请从上方「快速导航」进入，以当前平台的源码部署说明为准。
 
 本地启动服务的基本方式：
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python3 -m pip install -r requirements-private.txt
+python3.12 -m venv .venv
+lock="$(.venv/bin/python scripts/python_dependency_locks.py)"
+.venv/bin/python -m pip install --require-hashes --only-binary=:all: --no-binary=jieba -r "$lock"
 npm ci
-python3 start.py
+.venv/bin/python start.py
 ```
 
 默认访问 `http://localhost:8000`，可通过 `PORT` 环境变量调整端口。完整依赖、原生客户端构建及平台差异请参阅对应的源码部署文档。
 
-提交改动前请阅读 [开发约定](AGENTS.md) 和 [贡献指南](CONTRIBUTING.md)。仓库提供 `python3 scripts/apex_guard.py preflight`、`fast` 和 `extended` 检查，按变更范围使用。
+提交改动前请阅读 [开发约定](AGENTS.md) 和 [贡献指南](CONTRIBUTING.md)。仓库通过虚拟环境中的 Python 运行 `scripts/apex_guard.py preflight`、`fast` 和 `extended`，按变更范围选择检查。
 
 ## 反馈与安全
 

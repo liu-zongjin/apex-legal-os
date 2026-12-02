@@ -1,20 +1,15 @@
 """Exercise reminder saves against anonymous SQLite records through real routes."""
-import ast
-import contextlib
-import sqlite3
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
-from backend import case_manager as module
-from backend.migrations import _allow_standalone_todos
-from tests.test_series_manager import BASE_SCHEMA
+from backend import case_calendar
+from backend.case_manager_values import norm
+from tests.case_manager_fixture import case_manager_client
 
 
-ROOT = Path(__file__).resolve().parents[1]
 KINDS = {
     'todo': ('todos', {'todo_title': '核对材料', 'remind_at': '2026-11-20T09:00', 'recurrence': 'weekly'}, 'remind_at'),
     'hearing': ('hearings', {'reminder_type': '开庭', 'hearing_at': '2026-11-20T09:00', 'location': '第一法庭'}, 'hearing_at'),
@@ -25,52 +20,13 @@ KINDS = {
 
 class ReminderEditIdentityTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix='stella-reminder-edits-')
-        self.addCleanup(self.tmp.cleanup)
-        self.path = Path(self.tmp.name) / 'fixture.db'
-        with sqlite3.connect(self.path) as db:
-            db.executescript(BASE_SCHEMA)
-            db.executescript("""
-                ALTER TABLE case_manager_todos ADD COLUMN recurrence TEXT DEFAULT '';
-                ALTER TABLE case_manager_todos ADD COLUMN completed_at TEXT DEFAULT '';
-                ALTER TABLE case_manager_todos ADD COLUMN completed_ledger_id INTEGER;
-                INSERT INTO case_manager_cases(id,title,created_at,updated_at) VALUES(1,'匿名案件','old','old');
-                INSERT INTO case_manager_cases(id,title,created_at,updated_at) VALUES(2,'另一匿名案件','old','old');
-                CREATE TABLE research_projects(id INTEGER PRIMARY KEY,case_id,name,client,case_info,issues,status,notes,created_at,updated_at);
-                CREATE TABLE research_case_ledgers(id INTEGER PRIMARY KEY,project_id,title,content,happened_at,source_type,source_id,created_at,updated_at);
-            """)
-            _allow_standalone_todos(db)
-
-        @contextlib.contextmanager
-        def get_db():
-            db = sqlite3.connect(self.path)
-            db.row_factory = sqlite3.Row
-            db.execute('PRAGMA foreign_keys=ON')
-            try:
-                yield db
-            finally:
-                db.close()
-
-        self.get_db = get_db
-        app = FastAPI()
-        self.syncs = []
-        tree = ast.parse((ROOT / 'backend/case_manager.py').read_text())
-        register = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'register_case_manager_routes')
-        names = {'now_iso', 'norm', 'row_dict', 'normalize_todo_recurrence', 'to_iso', 'source_key',
-                 'merge_text_values', 'merge_record_text', 'audit_row', 'audit_text', 'add_audit_log',
-                 'save_reminder', 'ensure_case_research_project', 'sync_hearing_to_case_ledger', 'delete_hearing_case_ledger'}
-        names.update(f'{action}_{kind}' for kind in KINDS for action in ('upsert', 'create', 'update'))
-        functions = [n for n in register.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names]
-        scope = {**vars(module), 'app': app, 'get_db': get_db,
-                 'ENTITY_AUDIT_NAMES': dict.fromkeys(KINDS, '提醒'),
-                 'ENTITY_AUDIT_FIELDS': {kind: {} for kind in KINDS},
-                 'auto_sync_if_enabled': lambda *a, **k: self.syncs.append(a),
-                 'delete_calendar_sync_record': lambda *a: None,
-                 'move_matter_local_links': lambda *a: None}
-        exec(compile(ast.Module(body=functions, type_ignores=[]), '<real-reminder-routes>', 'exec'), scope)
-        self.scope = scope
-        self.client = TestClient(app)
+        temporary = tempfile.TemporaryDirectory(prefix='stella-reminder-edits-')
+        self.addCleanup(temporary.cleanup)
+        self.client, self.get_db = case_manager_client(Path(temporary.name) / 'fixture.db')
         self.addCleanup(self.client.close)
+        with self.get_db() as db:
+            db.execute("""INSERT INTO case_manager_cases(id,title,created_at,updated_at) VALUES
+                          (1,'匿名案件','old','old'), (2,'另一匿名案件','old','old')""")
 
     def body(self, kind):
         return {'case_id': 1, 'title': '匿名案件', 'notes': '原始备注', **KINDS[kind][1]}
@@ -128,7 +84,8 @@ class ReminderEditIdentityTests(unittest.TestCase):
                     'preservation': ['case_id', 'title', 'preservation_type', 'asset_content', 'start_at', 'deadline_at', 'period_years'],
                     'appeal': ['case_id', 'title', 'appeal_type', 'start_at', 'period_days', 'deadline_at'],
                 }[kind]
-                legacy_key = self.scope['source_key'](kind, *(before[field] for field in fields))
+                legacy_values = '|'.join([kind, *(norm(before[field]) for field in fields)])
+                legacy_key = hashlib.sha256(legacy_values.encode('utf-8')).hexdigest()
                 with self.get_db() as db:
                     db.execute(f"UPDATE case_manager_{plural} SET source_key=? WHERE id=?", (legacy_key, item_id))
                     db.commit()
@@ -155,12 +112,17 @@ class ReminderEditIdentityTests(unittest.TestCase):
                 self.assertEqual(rows[0], first)
 
     def test_missing_update_is_rejected_without_inserting(self):
-        for kind, (plural, _, _) in KINDS.items():
-            with self.subTest(kind=kind):
-                response = self.client.put(f'/api/case-manager/{plural}/999', json=self.body(kind))
-                self.assertEqual(response.status_code, 404, response.text)
-                self.assertEqual(self.rows(kind), [])
-        self.assertEqual(self.syncs, [])
+        with self.get_db() as db:
+            db.execute("INSERT OR REPLACE INTO case_manager_calendar_settings(id,enabled,updated_at) VALUES(1,1,'old')")
+        with patch.object(case_calendar.subprocess, 'run', side_effect=AssertionError('unexpected desktop sync')) as bridge:
+            for kind, (plural, _, _) in KINDS.items():
+                with self.subTest(kind=kind):
+                    response = self.client.put(f'/api/case-manager/{plural}/999', json=self.body(kind))
+                    self.assertEqual(response.status_code, 404, response.text)
+                    self.assertEqual(self.rows(kind), [])
+        bridge.assert_not_called()
+        with self.get_db() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM case_manager_calendar_sync').fetchone()[0], 0)
 
     def test_case_reassignment_preserves_incoming_links_and_hearing_ledger_id(self):
         for kind, (plural, _, _) in KINDS.items():
@@ -170,6 +132,11 @@ class ReminderEditIdentityTests(unittest.TestCase):
                 with self.get_db() as db:
                     db.execute(f'CREATE TABLE fixture_{plural}_links(item_id REFERENCES case_manager_{plural}(id) ON DELETE CASCADE)')
                     db.execute(f'INSERT INTO fixture_{plural}_links VALUES(?)', (item_id,))
+                    link_path = '/anonymous/attachment.txt'
+                    link_id = db.execute(
+                        f'INSERT INTO case_manager_matter_local_links({kind}_id,path,name,kind) VALUES(?,?,?,?)',
+                        (item_id, link_path, 'attachment.txt', 'file'),
+                    ).lastrowid
                     ledger = db.execute('SELECT id FROM research_case_ledgers WHERE source_id=?', (item_id,)).fetchone() if kind == 'hearing' else None
                     db.commit()
                 response = self.client.put(f'/api/case-manager/{plural}/{item_id}', json={**body, 'case_id': 2})
@@ -179,6 +146,8 @@ class ReminderEditIdentityTests(unittest.TestCase):
                 self.assertEqual((row['case_id'], row['title']), (2, '另一匿名案件'))
                 with self.get_db() as db:
                     self.assertEqual(db.execute(f'SELECT item_id FROM fixture_{plural}_links').fetchone()[0], item_id)
+                    link = db.execute(f'SELECT {kind}_id,path FROM case_manager_matter_local_links WHERE id=?', (link_id,)).fetchone()
+                    self.assertEqual(tuple(link), (item_id, link_path))
                     self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
                     if kind == 'hearing':
                         moved = db.execute('SELECT l.id,p.case_id FROM research_case_ledgers l JOIN research_projects p ON p.id=l.project_id').fetchone()

@@ -1,68 +1,47 @@
 """Case-picker contract checks use anonymous fixtures and disposable databases."""
-import ast
 import json
 import os
-import sqlite3
 import sys
 import tempfile
 import unittest
-from contextlib import contextmanager
 from pathlib import Path
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
-from backend.case_manager_queries import lookup_cases, lookup_parties
+from tests.case_manager_fixture import case_manager_client
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class CaseLookupTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.database = Path(self.temporary.name) / 'anonymous.sqlite'
-        with sqlite3.connect(self.database) as db:
-            db.executescript('''
-                CREATE TABLE case_manager_cases(id INTEGER PRIMARY KEY,title TEXT,case_kind TEXT DEFAULT 'ordinary',
-                    source_status TEXT DEFAULT 'active',parent_series_id INTEGER,series_code TEXT,series_display_name TEXT,
-                    series_order INTEGER DEFAULT 0,case_type TEXT,current_stage TEXT,memo TEXT,court_contact TEXT,updated_at TEXT);
-                CREATE TABLE case_manager_parties(id INTEGER PRIMARY KEY,case_id INTEGER,party_group TEXT,name TEXT,
-                    role TEXT,credit_code TEXT,sort_order INTEGER,client_id INTEGER,opponent_id INTEGER);
-                CREATE TABLE case_manager_clients(id INTEGER PRIMARY KEY,name TEXT,updated_at TEXT);
-                CREATE TABLE case_manager_opponents(id INTEGER PRIMARY KEY,name TEXT,updated_at TEXT);
-                CREATE TABLE case_manager_case_numbers(id INTEGER PRIMARY KEY,case_id INTEGER,number_type TEXT,case_no TEXT,court TEXT,sort_order INTEGER);
-                CREATE TABLE case_manager_hearings(case_id INTEGER,court TEXT);
-                CREATE TABLE case_manager_series_profiles(series_case_id INTEGER,table_columns_json TEXT);
-                CREATE TABLE case_manager_series_cell_values(id INTEGER,series_case_id INTEGER,child_case_id INTEGER,column_key TEXT,value_text TEXT);
-                CREATE TABLE case_manager_folder_bindings(case_id INTEGER PRIMARY KEY,real_path TEXT);
-            ''')
-            db.executemany('INSERT INTO case_manager_cases(id,title,updated_at) VALUES(?,?,?)', [(i,f'匿名案件{i}','2026-10-01') for i in range(1,206)])
-            db.execute("UPDATE case_manager_cases SET case_kind='series' WHERE id=1")
-            db.execute("INSERT INTO case_manager_cases(id,title,case_kind,parent_series_id,series_code,series_display_name,updated_at) VALUES(300,'匿名系列案件·匿名自然人甲完整子案名称','series_child',1,'22','22','2026-10-02')")
-            db.execute("INSERT INTO case_manager_cases(id,title,source_status,case_kind,parent_series_id) VALUES(301,'已归档子案','archived','series_child',1)")
-            db.execute("INSERT INTO case_manager_cases(id,title,source_status) VALUES(302,'已归档案件','archived')")
-            db.execute("INSERT INTO case_manager_clients VALUES(1,'匿名自然人甲','2026-10-01')")
-            db.execute("INSERT INTO case_manager_opponents VALUES(1,'匿名对方','2026-10-01')")
-            db.execute("INSERT INTO case_manager_parties VALUES(1,300,'client','匿名自然人甲','委托人','',0,NULL,NULL)")
-            db.execute("INSERT INTO case_manager_parties VALUES(2,2,'client','匿名委托人别名','委托人','',0,1,NULL)")
-            db.execute("INSERT INTO case_manager_parties VALUES(3,2,'other','匿名对方历史名称','被告','',0,NULL,1)")
-            db.execute("INSERT INTO case_manager_case_numbers VALUES(1,300,'仲裁','（2026）匿名仲案字22号','匿名仲裁委',0)")
-            db.execute("INSERT INTO case_manager_folder_bindings VALUES(300,'/anonymous/folder')")
-        @contextmanager
-        def get_db():
-            connection = sqlite3.connect(self.database); connection.row_factory = sqlite3.Row
-            try: yield connection
-            finally: connection.close()
-        # Exercise the real lookup adapters and queries without calendar or startup services.
-        tree = ast.parse((ROOT/'backend/case_manager.py').read_text())
-        register = next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name=='register_case_manager_routes')
-        functions = [node for node in register.body if isinstance(node,ast.FunctionDef) and node.name in {'case_lookup','party_lookup'}]
-        app=FastAPI()
-        scope={'app':app,'get_db':get_db,'lookup_cases':lookup_cases,'lookup_parties':lookup_parties}
-        exec(compile(ast.Module(body=functions,type_ignores=[]),'case-lookup-route','exec'),scope)
-        self.client=TestClient(app)
-
-    def tearDown(self):
-        self.temporary.cleanup()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.client, get_db = case_manager_client(Path(temporary.name) / 'anonymous.sqlite')
+        self.addCleanup(self.client.close)
+        with get_db() as db:
+            db.executemany(
+                'INSERT INTO case_manager_cases(id,title,created_at,updated_at) VALUES(?,?,?,?)',
+                [(i,f'匿名案件{i}','2026-10-01','2026-10-01') for i in range(1,206)],
+            )
+            db.executescript("""
+                UPDATE case_manager_cases SET case_kind='series' WHERE id=1;
+                INSERT INTO case_manager_cases(id,title,case_kind,parent_series_id,series_code,series_display_name,created_at,updated_at)
+                VALUES(300,'匿名系列案件·匿名自然人甲完整子案名称','series_child',1,'22','22','2026-10-01','2026-10-02');
+                INSERT INTO case_manager_cases(id,title,source_status,case_kind,parent_series_id,created_at,updated_at)
+                VALUES(301,'已归档子案','archived','series_child',1,'2026-10-01','2026-10-01');
+                INSERT INTO case_manager_cases(id,title,source_status,created_at,updated_at)
+                VALUES(302,'已归档案件','archived','2026-10-01','2026-10-01');
+                INSERT INTO case_manager_clients(id,name,created_at,updated_at)
+                VALUES(1,'匿名自然人甲','2026-10-01','2026-10-01');
+                INSERT INTO case_manager_opponents(id,name,created_at,updated_at)
+                VALUES(1,'匿名对方','2026-10-01','2026-10-01');
+                INSERT INTO case_manager_parties(case_id,party_group,name,role,client_id,opponent_id,created_at,updated_at) VALUES
+                    (300,'client','匿名自然人甲','委托人',NULL,NULL,'2026-10-01','2026-10-01'),
+                    (2,'client','匿名委托人别名','委托人',1,NULL,'2026-10-01','2026-10-01'),
+                    (2,'other','匿名对方历史名称','被告',NULL,1,'2026-10-01','2026-10-01');
+                INSERT INTO case_manager_case_numbers(case_id,number_type,case_no,court,created_at,updated_at)
+                VALUES(300,'仲裁','（2026）匿名仲案字22号','匿名仲裁委','2026-10-01','2026-10-01');
+                INSERT INTO case_manager_folder_bindings(case_id,folder_path,real_path,created_at,updated_at)
+                VALUES(300,'/anonymous/folder','/anonymous/folder','2026-10-01','2026-10-01');
+            """)
 
     def test_pagination_reaches_every_active_case_and_keeps_ids(self):
         first=self.client.get('/api/case-manager/case-lookup?limit=200').json()

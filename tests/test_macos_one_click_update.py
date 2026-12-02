@@ -172,16 +172,27 @@ class UpdateFixture(unittest.TestCase):
                 update.build_candidate(candidate, self.base / 'Candidate.app', base, io.StringIO(), self.current)
 
     def test_profile_backup_preserves_chromium_links_without_following_them(self):
-        profile = self.runtime / update.CHROMIUM_PROFILE
-        profile.mkdir(parents=True)
+        profiles = (update.CHROMIUM_PROFILE, update.CHROMIUM_ACCOUNT_PROFILES / 'acct_0123456789abcdef',
+                    update.CHROMIUM_ACCOUNT_PROFILES / 'legacy')
+        links = {'SingletonLock': socket.gethostname() + '-99999999',
+                 'SingletonSocket': '/tmp/missing-stella-fixture',
+                 'SingletonCookie': 'anonymous-cookie-token', 'RunningChromeVersion': '100.0.0.0:1'}
+        for relative in profiles:
+            profile = self.runtime / relative
+            profile.mkdir(parents=True)
+            (profile / 'Cookies').write_text('anonymous session fixture')
+            for name, target in links.items():
+                (profile / name).symlink_to(target)
         (self.runtime / 'case.txt').write_text('private fixture')
-        (profile / 'SingletonLock').symlink_to(socket.gethostname() + '-99999999')
-        (profile / 'SingletonSocket').symlink_to('/tmp/missing-stella-fixture')
         base = update.managed_directory(self.runtime)
         backup = update.backup_profile(self.runtime, base)
         self.assertEqual((backup / 'case.txt').read_text(), 'private fixture')
-        self.assertEqual(os.readlink(backup / update.CHROMIUM_PROFILE / 'SingletonSocket'),
-                         '/tmp/missing-stella-fixture')
+        for relative in profiles:
+            with self.subTest(profile=relative):
+                self.assertEqual((backup / relative / 'Cookies').read_text(), 'anonymous session fixture')
+                for name, target in links.items():
+                    self.assertEqual(os.readlink(backup / relative / name), target)
+                    self.assertEqual(os.readlink(self.runtime / relative / name), target)
         self.assertTrue((backup.parent / 'backup-complete').is_file())
         self.assertEqual((self.runtime / 'case.txt').read_text(), 'private fixture')
 
@@ -197,6 +208,64 @@ class UpdateFixture(unittest.TestCase):
         with self.assertRaisesRegex(update.UpdateError, '浏览器仍在使用'):
             update.backup_profile(self.runtime, base)
         self.assertEqual(list((base / 'backups').iterdir()), [])
+
+    def test_account_profile_active_or_ambiguous_lock_stops_backup(self):
+        base = update.managed_directory(self.runtime)
+        account_root = self.runtime / update.CHROMIUM_ACCOUNT_PROFILES
+        first = account_root / 'acct_0123456789abcdef'
+        second = account_root / 'acct_fedcba9876543210'
+        first.mkdir(parents=True)
+        second.mkdir()
+        (first / 'SingletonLock').symlink_to(socket.gethostname() + '-99999999')
+        lock = second / 'SingletonLock'
+        for target, message in ((socket.gethostname() + '-' + str(os.getpid()), '浏览器仍在使用'),
+                                ('foreign-host-99999999', '状态无法确认'),
+                                (socket.gethostname() + '-0', '状态无法确认')):
+            with self.subTest(target=target):
+                lock.symlink_to(target)
+                with self.assertRaisesRegex(update.UpdateError, message):
+                    update.backup_profile(self.runtime, base)
+                lock.unlink()
+        lock.write_text('invalid regular lock')
+        with self.assertRaisesRegex(update.UpdateError, '状态无法确认'):
+            update.backup_profile(self.runtime, base)
+        self.assertEqual(list((base / 'backups').iterdir()), [])
+
+    def test_profile_links_are_allowed_only_at_exact_browser_roots(self):
+        base = update.managed_directory(self.runtime)
+        accounts = self.runtime / update.CHROMIUM_ACCOUNT_PROFILES
+        account = accounts / 'acct_0123456789abcdef'
+        for parent, name in ((accounts, 'SingletonSocket'), (accounts / 'other-directory', 'SingletonSocket'),
+                             (account / 'Default', 'SingletonSocket'), (account, 'unknown-link')):
+            with self.subTest(parent=parent, name=name):
+                parent.mkdir(parents=True, exist_ok=True)
+                link = parent / name
+                link.symlink_to(self.base / 'outside-profile')
+                with self.assertRaisesRegex(update.UpdateError, '无法自动备份的链接'):
+                    update.backup_profile(self.runtime, base)
+                link.unlink()
+        shutil.rmtree(account)
+        account.symlink_to(self.base, target_is_directory=True)
+        with self.assertRaisesRegex(update.UpdateError, '不是普通目录'):
+            update.backup_profile(self.runtime, base)
+        self.assertEqual(list((base / 'backups').iterdir()), [])
+
+    def test_account_browser_started_during_copy_cannot_complete_backup(self):
+        profile = self.runtime / update.CHROMIUM_ACCOUNT_PROFILES / 'acct_0123456789abcdef'
+        profile.mkdir(parents=True)
+        base = update.managed_directory(self.runtime)
+        copytree = shutil.copytree
+
+        def start_browser_after_copy(source, *args, **kwargs):
+            result = copytree(source, *args, **kwargs)
+            if source == self.runtime:
+                (profile / 'SingletonLock').symlink_to(socket.gethostname() + '-' + str(os.getpid()))
+            return result
+
+        with patch.object(update.shutil, 'copytree', side_effect=start_browser_after_copy):
+            with self.assertRaisesRegex(update.UpdateError, '浏览器仍在使用'):
+                update.backup_profile(self.runtime, base)
+        self.assertFalse(list((base / 'backups').glob('*/backup-complete')))
 
     def test_changed_profile_is_not_marked_as_a_complete_backup(self):
         case = self.runtime / 'case.txt'
@@ -218,16 +287,33 @@ class UpdateFixture(unittest.TestCase):
     def test_complete_transaction_preserves_old_app_and_profile(self):
         (self.app / 'old-app').write_text('old')
         (self.runtime / 'case.txt').write_text('anonymous case')
+        browser_lock = update.CHROMIUM_ACCOUNT_PROFILES / 'acct_0123456789abcdef' / 'SingletonLock'
+        (self.runtime / browser_lock.parent).mkdir(parents=True)
+        stale_lock = socket.gethostname() + '-99999999'
+        (self.runtime / browser_lock).symlink_to(stale_lock)
+        real_backup = update.backup_profile
 
         def build(candidate, candidate_app, base, log, current_root):
+            with update.RuntimeLock(self.runtime):
+                self.assertEqual((self.runtime / 'case.txt').read_text(), 'anonymous case')
+            with self.assertRaisesRegex(update.UpdateError, '已有更新正在运行'):
+                with update.UpdateLock(base):
+                    self.fail('accepted a second updater for the same workspace')
             candidate_app.mkdir()
             (candidate_app / 'new-app').write_text('new')
+
+        def backup(runtime, base):
+            with self.assertRaisesRegex(update.UpdateError, 'locked fixture'):
+                with update.SourceFileLock(runtime / 'source.lock', 'locked fixture'):
+                    self.fail('the live runtime was unlocked during the backup')
+            return real_backup(runtime, base)
 
         arguments = ['source-update.py', '--root', str(self.current), '--app', str(self.app),
                      '--runtime', str(self.runtime), '--revision', self.second, '--parent-pid', '99999999']
         output = io.StringIO()
         with patch.object(update, 'OFFICIAL', self.remote.as_uri()), patch('sys.argv', arguments), \
              patch.object(update, 'build_candidate', side_effect=build), \
+             patch.object(update, 'backup_profile', side_effect=backup), \
              patch.object(update, 'smoke_test'), patch.object(update, 'verify_candidate'), \
              patch.object(update, 'launch_updated', return_value=True), redirect_stdout(output):
             self.assertEqual(update.main(), 0)
@@ -237,6 +323,63 @@ class UpdateFixture(unittest.TestCase):
         self.assertEqual((Path(previous) / 'old-app').read_text(), 'old')
         self.assertEqual((self.runtime / 'case.txt').read_text(), 'anonymous case')
         self.assertEqual((Path(backup) / 'case.txt').read_text(), 'anonymous case')
+        self.assertEqual(os.readlink(self.runtime / browser_lock), stale_lock)
+        self.assertEqual(os.readlink(Path(backup) / browser_lock), stale_lock)
+
+    def test_account_browser_started_after_backup_blocks_app_swap(self):
+        (self.app / 'old-app').write_text('old')
+        profile = self.runtime / update.CHROMIUM_ACCOUNT_PROFILES / 'acct_0123456789abcdef'
+        profile.mkdir(parents=True)
+        verified = []
+
+        def verify_candidate(*args):
+            verified.append(args)
+            if len(verified) == 2:
+                (profile / 'SingletonLock').symlink_to(socket.gethostname() + '-' + str(os.getpid()))
+
+        arguments = ['source-update.py', '--root', str(self.current), '--app', str(self.app),
+                     '--runtime', str(self.runtime), '--revision', self.second, '--parent-pid', '99999999']
+        with patch.object(update, 'OFFICIAL', self.remote.as_uri()), patch('sys.argv', arguments), \
+             patch.object(update, 'build_candidate'), patch.object(update, 'smoke_test'), \
+             patch.object(update, 'verify_candidate', side_effect=verify_candidate), \
+             patch.object(update, 'atomic_swap') as swap, redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(update.UpdateError, '浏览器仍在使用'):
+                update.main()
+        swap.assert_not_called()
+        self.assertEqual((self.app / 'old-app').read_text(), 'old')
+
+    def test_reopened_app_blocks_backup_and_switch_after_candidate_is_prepared(self):
+        (self.app / 'old-app').write_text('old')
+        arguments = ['source-update.py', '--root', str(self.current), '--app', str(self.app),
+                     '--runtime', str(self.runtime), '--revision', self.second, '--parent-pid', '99999999']
+        with update.RuntimeLock(self.runtime), \
+             patch.object(update, 'OFFICIAL', self.remote.as_uri()), patch('sys.argv', arguments), \
+             patch.object(update, 'build_candidate') as build, patch.object(update, 'smoke_test'), \
+             patch.object(update, 'verify_candidate'), \
+             patch.object(update, 'RuntimeLock', side_effect=lambda folder: update.SourceFileLock(
+                 folder / 'source.lock', '后台仍在使用资料')), \
+             patch.object(update, 'backup_profile') as backup, \
+             patch.object(update, 'atomic_swap') as swap, redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(update.UpdateError, '后台仍在使用资料'):
+                update.main()
+        build.assert_called_once()
+        backup.assert_not_called()
+        swap.assert_not_called()
+        self.assertEqual((self.app / 'old-app').read_text(), 'old')
+
+    def test_preparation_timeout_stops_the_candidate_process_group(self):
+        expired = subprocess.TimeoutExpired(['fixture'], 1)
+        with tempfile.TemporaryFile() as log, \
+             patch.object(update.subprocess, 'Popen') as spawn, \
+             patch.object(update.os, 'killpg') as kill:
+            child = spawn.return_value.__enter__.return_value
+            child.pid = 12345
+            child.wait.side_effect = [expired, 0]
+            with self.assertRaisesRegex(update.UpdateError, '超时'):
+                update.run_step(['fixture'], {}, log, 1)
+        self.assertTrue(spawn.call_args.kwargs['start_new_session'])
+        self.assertEqual([call.args for call in kill.call_args_list],
+                         [(12345, update.signal.SIGTERM), (12345, update.signal.SIGKILL)])
 
     def test_backup_failure_does_not_switch_the_original_app(self):
         (self.app / 'old-app').write_text('old')

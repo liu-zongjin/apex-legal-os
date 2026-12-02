@@ -352,10 +352,10 @@ async function renderArticleDetailInTab(tabId, a) {
         <div class="tab-article-body" onscroll="handleArticleScroll('${tabId}', this)">
           <div class="article-knowledge-panel" id="article-knowledge-${tabId}">
             <div class="article-knowledge-header">
-              <div><strong>关联知识</strong><span class="article-knowledge-hint">法律问题、规则结论与核验状态</span></div>
-              <div class="article-knowledge-actions">
-                <button class="btn-secondary" onclick="extractKnowledgeFromArticle(${a.id}, '${tabId}', this)">AI 重新提取</button>
-              </div>
+              <div class="article-knowledge-title"><strong>关联知识</strong><span class="article-knowledge-meta" aria-live="polite"></span></div>
+              <button type="button" class="article-knowledge-refresh" aria-label="AI 重新提取" title="AI 重新提取" onclick="extractKnowledgeFromArticle(${a.id}, '${tabId}', this)">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.25 3.5v3.75H9.5m3.65 0a5.25 5.25 0 1 0-.55 3.25"/></svg>
+              </button>
             </div>
             <div class="article-knowledge-content">正在加载…</div>
           </div>

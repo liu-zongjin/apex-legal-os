@@ -52,6 +52,7 @@ NODE_TYPES = (
 )
 EDGE_DIRECTIONS = ('forward', 'both', 'none')
 LAYOUT_TABLES = {'comparison', 'table'}
+LAYOUT_TIME = {'timeline', 'periods'}
 PILOT_CELL_TEMPLATES = frozenset({'issues-positions', 'claim-amounts'})
 SOURCE_COLUMN = re.compile(r'出处|来源|材料出处|材料来源|引用来源|证据来源|证据出处|出处及页码|来源及页码|依据来源|证据及出处')
 COLLECTIONS = {'node': 'nodes', 'edge': 'edges', 'column': 'columns', 'row': 'rows'}
@@ -71,6 +72,7 @@ SEMANTIC = {
 GROUNDING_WARNING = '部分图元的文字、关系方向或数值未获引句直接支持，已标为待核。'
 OCR_WARNING = '识读引句来自 OCR，相关图元需对照原件核对。'
 VISION_WARNING = '部分引句来自所选模型对原页的视觉识读，相关图元需对照原件核对。'
+TIME_LINK_WARNING = '时间版式已略去模型生成的连接线，请结合原文核对事件之间的关系。'
 BINDING_CHANGED = '案件绑定文件夹已变化，请重新核对材料后再试'
 REVISION_CONFLICT = {'X-Stella-Visualization-Conflict': 'revision'}
 ONE_SIDE_FILE = re.compile(r'起诉状|答辩状|上诉状|反诉状|(?:仲裁|再审|反请求)申请书|代理(?:词|意见)|当事人陈述')
@@ -107,16 +109,25 @@ SYSTEM = (
     '当事人材料里的争议陈述始终保留立场和来源，不当成既定事实。逐字引句要支持图元的关键信息。'
     '仅在用户明确提供了内容且无材料出处时标为人工提供(manual)。同一图稿最多标重点两处。'
 )
-SCHEMA = (
-    '{title,subtitle?,layout,nodes?,edges?,columns?,rows?,sources?,warnings?}。'
+NODE_SCHEMA = (
     f'nodes:[{{id,label,detail?,date?,end_date?,kind?:terminal|decision|step,type?:{"|".join(NODE_TYPES)},'
     'status?,emphasis?:boolean,source_ids?:[引用id]}]；'
+    f'节点最多 {LIMITS["node"]} 个。'
+)
+EDGE_SCHEMA = (
     f'edges:[{{id,from:节点id,to:节点id,label?,direction?:{"|".join(EDGE_DIRECTIONS)},status?,emphasis?,source_ids?:[引用id]}}]；'
+    f'连线最多 {LIMITS["edge"]} 条，关系原句须包含双方与关系，顺序支持连线方向。'
+)
+TABLE_SCHEMA = (
     'columns:[{id,label}]；rows:[{id,cells:[每列文字],status?,emphasis?,source_ids?:[引用id]}]；'
+    f'表格最多 {LIMITS["column"]} 列 {LIMITS["row"]} 行。'
+    '每行单元数必须与列数一致。表格若含出处列，把该列留空，将该行所用的每条引句 ID 填入该行 source_ids；'
+    '由系统呈现文件名及原文位置。'
+)
+SOURCE_SCHEMA = (
     'sources:[{id:自定引用id,chunk_id:摘录id,quote:摘录中的逐字引句}]。'
     'id 使用英文字母、数字、下划线或短横线。日期保留原件精度，日期不确定时留空或保留其原始表述。'
     '摘录 ID 和引用 ID 仅用于 source_ids 和 sources，不是页码，不要写入任何图面文字。'
-    '表格若含出处列，把该列留空，将该行所用的每条引句 ID 填入该行 source_ids；由系统呈现文件名及原文位置。'
 )
 CELL_GUIDANCE = (
     '对照表每行可加 cell_source_ids 对象，键是各实质列的 id，值是支持该格原话或数字的逐字引句 ID 数组。'
@@ -322,7 +333,7 @@ def _layout_document(raw, layout, sources, *, cell_pilot=False):
             raise HTTPException(422, '表格至少需要两列，且只能包含表格元素')
     elif output['columns'] or output['rows']:
         raise HTTPException(422, '图形版式不能包含表格单元')
-    if layout in ('timeline', 'periods') and output['edges']:
+    if layout in LAYOUT_TIME and output['edges']:
         raise HTTPException(422, '时间类版式按事件排列，不使用连接线')
     node_ids = {node['id'] for node in output['nodes']}
     if any(edge['from'] not in node_ids or edge['to'] not in node_ids for edge in output['edges']):
@@ -614,6 +625,9 @@ def _add_warnings(raw, warnings):
 
 def _ai_document(raw, layout, chunks, versions, *, cell_pilot=False):
     raw = _parse_object(raw)
+    # The time renderers use only events and periods. Do not reject a usable
+    # generated draft just because the model also returned connectors.
+    omitted_links = layout in LAYOUT_TIME and bool(raw.pop('edges', None))
     # Geometry starts with the deterministic renderer; only subsequent user
     # placement or a directed relative move may establish a manual position.
     for node in _array(raw.get('nodes', []), LIMITS['node'], '图元数量超出当前版式容量'):
@@ -639,6 +653,8 @@ def _ai_document(raw, layout, chunks, versions, *, cell_pilot=False):
                 row['cells'][index] = '见本行关联出处' if row.get('source_ids') or row.get('cell_source_ids') else '未关联出处'
     if rejected:
         warnings.append(GROUNDING_WARNING)
+    if omitted_links:
+        warnings.append(TIME_LINK_WARNING)
     _add_warnings(raw, warnings)
     output = _layout_document(raw, layout, list(refs.values()), cell_pilot=cell_pilot)
     if not (output['rows'] or output['nodes']):
@@ -1715,21 +1731,29 @@ def register_case_visualization_routes(app, workflow, require_action):
                 guidance = LAYOUT_GUIDANCE[layout] + TEMPLATE_GUIDANCE.get(template_id, '')
                 if cell_pilot:
                     guidance += CELL_GUIDANCE
-                if layout not in LAYOUT_TABLES:
+                if layout in LAYOUT_TABLES:
+                    fields, schema = 'columns,rows', TABLE_SCHEMA
+                else:
+                    fields, schema = 'nodes', NODE_SCHEMA
                     guidance += NODE_GUIDANCE
-                    if layout not in ('timeline', 'periods'):
+                    if layout in LAYOUT_TIME:
+                        guidance += ('时间类图稿只用节点，禁止输出 edges。材料明确记载的事件关系及其限定语写入相关节点的 detail，'
+                                     '并关联对应引句。')
+                    else:
+                        fields += ',edges?'
+                        schema += EDGE_SCHEMA
                         guidance += EDGE_GUIDANCE
                 try:
                     result = await service.ask(
-                        model, '按给定模板制作一张案卷示意图，仅返回 {document:图稿}。图稿结构 ' + SCHEMA +
+                        model, '按给定模板制作一张案卷示意图，仅返回 {document:图稿}。图稿结构 '
+                        f'{{title,subtitle?,layout,{fields},sources?,warnings?}}。' + schema + SOURCE_SCHEMA +
                         '每张图只回答一个读者问题。用简洁的中性标题。'
                         '长地址、完整案号、代理人名录和详细程序留在原文出处，只有对这张图的问题必要时才放入图元。'
                         + guidance +
-                        '表格只填 columns/rows，每行单元数一致；图形只填 nodes/edges；timeline 和 periods 不填连接线。'
                         '使用模板指定的 layout。优先画最相关且有引句支撑的要点，保留未核事项。'
-                        '节点最多36个，连线64条，表格最多8列80行，实际尽量简洁。'
+                        '图元数量尽量精简。'
                         '文字说明和引用只放在指定字段。时间节点按可信先后顺序排列，勿根据不精确日期推断。'
-                        '仅将引句直接记载的字面内容标为 supported，保留否定和前提。关系原句须包含双方与关系，顺序支持连线方向。'
+                        '仅将引句直接记载的字面内容标为 supported，保留否定和前提。'
                         'vision:true 或 ocr:true 的摘录需要对照原件，唯一出处为这些摘录时标记 uncertain。'
                         '如果没有能支持该类型图稿的材料，返回 {document:null}。',
                         {'case': metadata, 'instruction': instruction, 'template': template, 'excerpts': chunks},

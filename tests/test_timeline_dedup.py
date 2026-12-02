@@ -139,6 +139,11 @@ def test_same_day_payment_table_remains_separate_for_different_transactions():
     ]
     assert not duplicate_groups(rows)
     assert len(collapse_events(rows)) == len(rows)
+    # A statement can contain two word-for-word identical transfers.
+    repeated = copy.deepcopy(rows[0])
+    repeated['id'] = 'another-payment'
+    repeated['evidence'][0]['locator'] = '第2行'
+    assert not duplicate_groups([rows[0], repeated])
 
 
 def test_distinct_or_uncertain_occurrences_and_user_reviews_are_not_collapsed():
@@ -167,6 +172,30 @@ def test_distinct_or_uncertain_occurrences_and_user_reviews_are_not_collapsed():
     payment = event(8, quote, '2025年3月6日', '甲公司于2025年3月6日支付合同价款10000元')
     assert not duplicate_groups([contract, payment])
     assert len(ordered([payment, contract])) == 2
+
+
+def test_word_and_pdf_copies_of_a_dated_period_keep_both_citations():
+    for date, spaced in [('2024年', '2024 年'), ('2024年8月', '2024 年 8 月')]:
+        fact = '项目通过联合验收，主管部门审核通过。'
+        quote = date + fact
+        first = event(1, '前期材料已提交；' + quote + '后续交付日期待定。', date, fact, actors='')
+        second = event(2, spaced + fact, spaced, fact, actors='')
+        for row, name in ((first, '卷一/验收情况.docx'), (second, '卷一/验收情况.pdf')):
+            row['party'] = row['evidence'][0]['party'] = '待确认'
+            row['evidence'][0]['path'] = name
+        projection, = collapse_events([first, second])
+        assert len(projection['evidence']) == 2
+        assert projection['date_precision'] in ('year', 'month')
+        assert not duplicate_groups([first, second], [second['id']])
+        overlapping = copy.deepcopy(second)
+        overlapping['evidence'][0]['quote'] += '后续事项见附件。'
+        assert len(duplicate_groups([first, overlapping])) == 1
+        for path, passage in [('卷二/验收情况.pdf', spaced + fact),
+                              ('卷一/其他报告.pdf', spaced + fact),
+                              ('卷一/验收情况.pdf', spaced + '另一标段通过联合验收。')]:
+            other = copy.deepcopy(second)
+            other['evidence'][0].update(path=path, quote=passage)
+            assert not duplicate_groups([first, other])
 
 
 def test_different_case_types_and_page_markers_use_the_same_rule():

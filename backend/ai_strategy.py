@@ -321,7 +321,7 @@ def create_and_activate(conn: sqlite3.Connection, config: Any, summary: str, bas
     latest = conn.execute("SELECT COUNT(*) FROM ai_strategy_versions WHERE is_system=0").fetchone()[0]
     label = f"自定义 v{latest + 1}.0"
     now = utcnow()
-    with conn:
+    try:
         cursor = conn.execute(
             "INSERT INTO ai_strategy_versions(version_label,status,config_json,change_summary,source_version_id,is_system,created_at) VALUES(?,?,?,?,?,0,?)",
             (label, "active", json.dumps(checked["normalized_config"], ensure_ascii=False), str(summary or "更新 AI 增强策略")[:200], current["id"], now),
@@ -352,6 +352,10 @@ def create_and_activate(conn: sqlite3.Connection, config: Any, summary: str, bas
             f"DELETE FROM ai_strategy_versions WHERE is_system=0 AND status<>'active' AND id NOT IN ({placeholders})",
             tuple(sorted(protected)),
         )
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
     return {"valid": True, "warnings": checked["warnings"], "strategy": active_strategy(conn)}
 
 

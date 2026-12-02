@@ -1,0 +1,4 @@
+[project]
+name = "stella-legal-kb"
+requires-python = ">=3.12"
+dynamic = ["version", "dependencies"]

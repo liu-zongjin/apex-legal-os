@@ -1515,13 +1515,6 @@
         timer = setTimeout(() => finish(reject, new Error('指纹验证超时')), timeoutMs);
       });
     }
-    // 原生壳的指纹结果在顶层窗口回调，通过 postMessage 广播到本 iframe。
-    window.addEventListener('message', function(event) {
-      if (!event.data || event.data.type !== 'pcBiometricReply') return;
-      if (typeof window.__pcBiometricReply === 'function') {
-        window.__pcBiometricReply(event.data.requestId, event.data.payload);
-      }
-    });
     async function probeBiometric() {
       if (!isNativeShell()) { state.biometric.supported = false; return; }
       try {
@@ -1742,12 +1735,14 @@
       const button = $('setupBiometricBtn');
       if (button) { button.disabled = true; button.dataset.original = button.innerHTML; button.innerHTML = '<span class="gate-spinner"></span><span>请触摸 Touch ID…</span>'; }
       try {
-        const result = await callBiometric('verify');
+        const result = await callBiometric('enroll');
         if (result && result.ok) {
-          await api('/api/personal-center/security/biometric/enable', { method: 'POST', body: {} });
+          const session = await api('/api/personal-center/security/biometric/enable', { method: 'POST', body: { ticket: result.ticket } });
           state.security = await api('/api/personal-center/security/status');
           toast('指纹已录入，可使用 Touch ID 解锁');
+          state.token = session.token;
           state.unlocked = true;
+          saveSessionToken(state.token);
           $('gate').hidden = true;
           await loadActiveTab();
         } else {

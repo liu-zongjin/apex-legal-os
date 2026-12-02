@@ -53,17 +53,34 @@ function renderCourtReadings(co, status) {
   const counts = {...(co.counts || {}), total: status.record_count, todo: status.todo_count, message: status.message_count, delivery: status.delivery_count, cases: status.case_count, layy: status.layy_count, hearings: status.hearing_count};
   const tabs = courtKindTabs.map(({value,label}) => `<button class="tab ${co.kind===value?'active':''}" data-kind="${value}" onclick="courtSelectKind('${value}')">${label}<span class="tab-count">${Number(counts[value || 'total'] || 0)}</span></button>`).join('');
   const filters = [['','全部状态'],['11800006-2','待审查'],['11800006-3','已通过'],['11800006-5','已失效']].map(([value,label]) => `<button class="btn ${co.readingStatus===value?'primary':''}" onclick="courtReadingFilter('${value}')">${label}</button>`).join('');
-  const cards = co.items.map(item => `<article class="court-card">
+  const cards = co.items.map((item, index) => `<article class="court-card" data-reading-index="${index}">
     <header class="court-card-head"><div class="court-card-title"><span class="court-kind-badge kind-delivery">在线阅卷</span><strong>${esc(item.case_number)}</strong></div><span>${esc(item.status_label)}</span></header>
-    <div class="court-card-meta"><span>${esc(item.court_name)}</span>${item.linked_case_id ? `<button class="court-meta-link" onclick="openDetail('cases',${Number(item.linked_case_id)})">已关联：${esc(item.linked_case_title || '案件')}</button>`:''}</div>
+    <div class="court-card-meta"><span>${esc(item.court_name)}</span>${item.linked_case_id ? `<button class="court-meta-link" data-reading-action="open">已关联：${esc(item.linked_case_title || '案件')}</button>`:''}</div>
     <p class="court-card-body">阅卷有效期：${esc(item.valid_from || '尚未开放')} ${item.valid_until ? '至 '+esc(item.valid_until):''}</p>
-    <div class="court-card-actions"><button class="court-action" onclick="courtReadingDetail(${item.id})">申请详情</button><button class="court-action" onclick="courtLinkCase(${item.id},${Number(item.linked_case_id || 0)})">${item.linked_case_id?'重新关联':'关联案件'}</button>
-    ${item.can_download ? `<button class="court-action" onclick="courtReadingDirectory(${item.id})">查看卷宗目录</button><button class="court-action primary" onclick="courtReadingDownload(${item.id})">一键打包开放卷宗</button>` : '<span class="court-foot-hint">目前没有有效开放的卷宗</span>'}</div></article>`).join('');
-  $('content').innerHTML = `<div class="toolbar court-filter-toolbar"><div class="court-kind-tabs">${tabs}</div><div class="court-search-controls"><input class="input search" id="courtSearch" value="${esc(co.q)}" placeholder="搜索案号或法院" oninput="courtSearchInput(this)"><span class="court-result-count">共 ${co.total} 条</span></div></div>
+    <div class="court-card-actions"><button class="court-action" data-reading-action="detail">申请详情</button><button class="court-action" data-reading-action="link">${item.linked_case_id?'重新关联':'关联案件'}</button>
+    ${item.can_download ? '<button class="court-action" data-reading-action="directory">查看卷宗目录</button><button class="court-action primary" data-reading-action="download">一键打包开放卷宗</button>' : '<span class="court-foot-hint">目前没有有效开放的卷宗</span>'}</div></article>`).join('');
+  const content = $('content');
+  content.innerHTML = `<div class="toolbar court-filter-toolbar"><div class="court-kind-tabs">${tabs}</div><div class="court-search-controls"><input class="input search" id="courtSearch" value="${esc(co.q)}" placeholder="搜索案号或法院" oninput="courtSearchInput(this)"><span class="court-result-count">共 ${esc(co.total)} 条</span></div></div>
     <div class="toolbar court-service-toolbar"><div class="filters">${filters}</div><div class="filters"><button class="btn" onclick="courtLogin()">登录官网</button><button class="btn" onclick="courtReadingOfficial()">前往官网申请阅卷</button><button class="btn" onclick="courtDownloadProgress()">下载进度</button><button class="btn" onclick="state.courtOnline.readingRefresh=true;loadCourtOnline()">刷新记录</button></div></div>
     ${co.readingWarning ? `<p class="court-card-body" role="status">${esc(co.readingWarning)}</p>`:''}
     <div class="record-list court-online-list">${cards || '<div class="empty">暂无阅卷申请记录，可前往官网办理申请。</div>'}
-    <div class="court-card-actions"><button class="btn" ${co.page<=1?'disabled':''} onclick="courtReadingPage(-1)">上一页</button><span>第 ${co.page} 页</span><button class="btn" ${co.page*co.pageSize>=co.total?'disabled':''} onclick="courtReadingPage(1)">下一页</button></div></div>`;
+    <div class="court-card-actions"><button class="btn" ${co.page<=1?'disabled':''} onclick="courtReadingPage(-1)">上一页</button><span>第 ${esc(co.page)} 页</span><button class="btn" ${co.page*co.pageSize>=co.total?'disabled':''} onclick="courtReadingPage(1)">下一页</button></div></div>`;
+  content.querySelectorAll('[data-reading-index]').forEach(card => {
+    const item = co.items[Number(card.dataset.readingIndex)];
+    const id = Number(item.id);
+    const linkedCaseId = Number(item.linked_case_id || 0);
+    const actions = {
+      open: () => openDetail('cases', linkedCaseId),
+      detail: () => courtReadingDetail(id),
+      link: () => courtLinkCase(id, linkedCaseId),
+      directory: () => courtReadingDirectory(id),
+      download: () => courtReadingDownload(id),
+    };
+    card.querySelectorAll('[data-reading-action]').forEach(button => {
+      button.disabled = !Number.isSafeInteger(id) || id <= 0;
+      button.addEventListener('click', actions[button.dataset.readingAction]);
+    });
+  });
 }
 function courtReadingFilter(value) { state.courtOnline.readingStatus=value; state.courtOnline.page=1; loadCourtOnline(); }
 function courtReadingPage(delta) { state.courtOnline.page+=delta; loadCourtOnline(); }
@@ -77,8 +94,10 @@ async function courtReadingDetail(id) {
   courtReadingModal('阅卷申请详情', '正在加载…');
   try {
     const data = await api(`${CO_API}/readings/${id}/detail`);
-    if (!$('courtReadingModalBody')) return;
-    $('courtReadingModalBody').innerHTML = `<h3>${esc(data.item.case_number)}</h3><p>${esc(data.item.court_name)}</p><p>申请目的：${esc(data.purpose || '—')}</p><p>申请查阅内容：${esc(data.requested_content || '—')}</p><p>审核意见：${esc(data.review_comment || '—')}</p><h4>申请材料</h4><p>以下文件为申请时提交的材料。</p>${data.materials.map(f=>`<p>PDF · ${esc(f.name)}</p>`).join('')}${data.materials.length ? `<button class="btn" onclick="courtReadingDownload(${id},'application-test')">申请材料打包测试</button>`:''}`;
+    const body = $('courtReadingModalBody');
+    if (!body) return;
+    body.innerHTML = `<h3>${esc(data.item.case_number)}</h3><p>${esc(data.item.court_name)}</p><p>申请目的：${esc(data.purpose || '—')}</p><p>申请查阅内容：${esc(data.requested_content || '—')}</p><p>审核意见：${esc(data.review_comment || '—')}</p><h4>申请材料</h4><p>以下文件为申请时提交的材料。</p>${data.materials.map(f=>`<p>PDF · ${esc(f.name)}</p>`).join('')}${data.materials.length ? '<button class="btn" data-reading-material-download>申请材料打包测试</button>':''}`;
+    body.querySelector('[data-reading-material-download]')?.addEventListener('click', () => courtReadingDownload(id, 'application-test'));
   } catch(e) { if ($('courtReadingModalBody')) $('courtReadingModalBody').textContent=e.message; }
 }
 let courtReadingFiles = [];
@@ -97,7 +116,8 @@ async function courtReadingDirectory(id) {
 function courtReadingRenderFiles() {
   const el=$('courtReadingFiles'); if (!el) return;
   const start=courtReadingFilePage*50;
-  el.innerHTML=courtReadingFiles.slice(start,start+50).map((f,i)=>`<div class="court-card-actions"><span style="flex:1">${esc(f.relative_path)} · ${f.size_bytes===null?'大小待确认':(f.size_bytes/1024/1024).toFixed(2)+' MB'}</span><button class="btn" onclick="courtReadingDownloadFile(${start+i})">下载</button></div>`).join('') + (courtReadingFiles.length ? `<div class="court-card-actions"><button class="btn" ${start===0?'disabled':''} onclick="courtReadingFilePage--;courtReadingRenderFiles()">上一页</button><button class="btn" ${start+50>=courtReadingFiles.length?'disabled':''} onclick="courtReadingFilePage++;courtReadingRenderFiles()">下一页</button><button class="btn primary" onclick="courtReadingDownload(${courtReadingDirectoryId})">打包全部开放卷宗</button></div>`:'');
+  el.innerHTML=courtReadingFiles.slice(start,start+50).map((f,i)=>`<div class="court-card-actions"><span style="flex:1">${esc(f.relative_path)} · ${f.size_bytes===null?'大小待确认':(f.size_bytes/1024/1024).toFixed(2)+' MB'}</span><button class="btn" onclick="courtReadingDownloadFile(${start+i})">下载</button></div>`).join('') + (courtReadingFiles.length ? `<div class="court-card-actions"><button class="btn" ${start===0?'disabled':''} onclick="courtReadingFilePage--;courtReadingRenderFiles()">上一页</button><button class="btn" ${start+50>=courtReadingFiles.length?'disabled':''} onclick="courtReadingFilePage++;courtReadingRenderFiles()">下一页</button><button class="btn primary" data-reading-download-all>打包全部开放卷宗</button></div>`:'');
+  el.querySelector('[data-reading-download-all]')?.addEventListener('click', () => courtReadingDownload(courtReadingDirectoryId));
 }
 function courtReadingDownloadFile(index) { courtReadingDownload(courtReadingDirectoryId,'dossier',[courtReadingFiles[index].remote_id]); }
 async function courtReadingDownload(id, source='dossier', fileIds=null) {
@@ -127,9 +147,19 @@ async function loadMatterLocalLinks(tab, id) {
     const data = await api(`/api/case-manager/matters/${tab}/${id}/local-links`, {bypassOffline:true});
     if (currentMatterLinks(tab, id) !== host) return;
     host.innerHTML = `<h3>本地文件与文件夹</h3><p class="muted">只关联本事项。点击打开原文件或文件夹；解除绑定保留原文件。</p>
-      <div class="record-list">${data.items.map(link => `<article class="record-card"><div class="record-card-head"><button type="button" class="btn" ${link.exists ? '' : 'disabled'} onclick="openMatterLocalLink('${tab}',${id},${Number(link.id)})">${esc(link.kind === 'folder' ? '文件夹' : '文件')} · ${esc(link.name)}</button><button type="button" class="btn" onclick="removeMatterLocalLink('${tab}',${id},${Number(link.id)})">解除绑定</button></div><p class="matter-local-path">${esc(link.path)}</p>${link.exists ? '' : '<p class="danger">原位置不存在，请重新绑定。</p>'}</article>`).join('') || '<p class="muted">尚未绑定本地文件或文件夹。</p>'}</div>
-      <div class="matter-local-bind-actions"><button class="btn" type="button" onclick="selectMatterLocalLink('${tab}',${id},'file',this)">绑定文件</button><button class="btn" type="button" onclick="selectMatterLocalLink('${tab}',${id},'folder',this)">绑定文件夹</button></div>
-      <div class="matter-local-path-entry"><label for="matterLocalPath">或粘贴本地绝对路径</label><input class="input" id="matterLocalPath" placeholder="/Users/…/文件或文件夹"><button class="btn" type="button" onclick="saveMatterLocalLink('${tab}',${id},null,this)">绑定路径</button></div>`;
+      <div class="record-list">${data.items.map((link, index) => `<article class="record-card" data-matter-link-index="${index}"><div class="record-card-head"><button type="button" class="btn" ${link.exists ? '' : 'disabled'} data-matter-open>${esc(link.kind === 'folder' ? '文件夹' : '文件')} · ${esc(link.name)}</button><button type="button" class="btn" data-matter-remove>解除绑定</button></div><p class="matter-local-path">${esc(link.path)}</p>${link.exists ? '' : '<p class="danger">原位置不存在，请重新绑定。</p>'}</article>`).join('') || '<p class="muted">尚未绑定本地文件或文件夹。</p>'}</div>
+      <div class="matter-local-bind-actions"><button class="btn" type="button" data-matter-select="file">绑定文件</button><button class="btn" type="button" data-matter-select="folder">绑定文件夹</button></div>
+      <div class="matter-local-path-entry"><label for="matterLocalPath">或粘贴本地绝对路径</label><input class="input" id="matterLocalPath" placeholder="/Users/…/文件或文件夹"><button class="btn" type="button" data-matter-save>绑定路径</button></div>`;
+    host.querySelectorAll('[data-matter-link-index]').forEach(card => {
+      const linkId = Number(data.items[Number(card.dataset.matterLinkIndex)].id);
+      card.querySelector('[data-matter-open]').addEventListener('click', () => openMatterLocalLink(tab, id, linkId));
+      card.querySelector('[data-matter-remove]').addEventListener('click', () => removeMatterLocalLink(tab, id, linkId));
+    });
+    host.querySelectorAll('[data-matter-select]').forEach(button => {
+      button.addEventListener('click', () => selectMatterLocalLink(tab, id, button.dataset.matterSelect, button));
+    });
+    const save = host.querySelector('[data-matter-save]');
+    save.addEventListener('click', () => saveMatterLocalLink(tab, id, null, save));
   } catch (e) { if (currentMatterLinks(tab,id) === host) host.innerHTML = `<h3>本地文件与文件夹</h3><p class="muted">${esc(e.message || '读取失败')}</p>`; }
 }
 async function saveMatterLocalLink(tab, id, path = null, button = null) {

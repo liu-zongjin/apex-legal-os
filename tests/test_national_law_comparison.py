@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from backend import main
+from backend import main, national_law_workflow
 from backend import national_law_mcp
 from backend.library_law_review import law_candidate, law_text_evidence, meeting_minutes_source
 
@@ -17,9 +17,9 @@ class NationalLawComparisonTests(unittest.IsolatedAsyncioTestCase):
     async def evaluate(self, local, official):
         check = {'current': {'bbbs': 'law-1'}, 'preferred': None,
                  'status_changed': False, 'new_version_available': False}
-        with patch.object(main, 'check_national_law_update', AsyncMock(return_value=check)), \
-             patch.object(main, '_load_official_law_document', AsyncMock(return_value=({'bbbs': 'law-1'}, official, 'hash'))):
-            return await main._evaluate_bound_national_law(
+        with patch.object(national_law_workflow, 'check_national_law_update', AsyncMock(return_value=check)), \
+             patch.object(main._national_law_workflow, 'load_official_law_document', AsyncMock(return_value=({'bbbs': 'law-1'}, official, 'hash'))):
+            return await main._national_law_workflow.evaluate_bound_law(
                 {'title': '示例法规', 'content': local}, {'bbbs': 'law-1'})
 
     async def test_formatting_differences_do_not_report_revision(self):

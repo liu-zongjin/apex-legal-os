@@ -539,6 +539,12 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
         const frame = document.getElementById(existingTab.id)?.querySelector('iframe');
         if (frame) frame.src = '/court-online-downloads?job=' + encodeURIComponent(data.jobId);
       }
+      if (type === TAB_TYPES.LEGAL_KNOWLEDGE && existingTab.data?.sourceArticleTabId !== data.sourceArticleTabId) {
+        const entryChanged = Boolean(existingTab.data?.sourceArticleTabId) !== Boolean(data.sourceArticleTabId);
+        existingTab.data = {...existingTab.data, sourceArticleTabId: data.sourceArticleTabId};
+        const frame = document.getElementById(existingTab.id)?.querySelector('.legal-knowledge-frame');
+        if (entryChanged && frame) frame.src = legalKnowledgeFrameSrc(existingTab);
+      }
       // 切换到已存在的标签
       switchTab(existingTab.id);
       // 如果是文章，刷新内容
@@ -572,6 +578,13 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
   // 切换到新标签
   switchTab(tab.id);
   saveTabsState();
+}
+
+function legalKnowledgeFrameSrc(tab) {
+  if (!tab.data?.claimId) return '/legal-knowledge';
+  const params = new URLSearchParams({ claim_id: tab.data.claimId });
+  if (tab.data.sourceArticleTabId) params.set('from_article', '1');
+  return `/legal-knowledge?${params}`;
 }
 
 function caseManagerFrameSrc(tab) {
@@ -674,7 +687,7 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
       break;
 
     case TAB_TYPES.LEGAL_KNOWLEDGE:
-      pageEl.innerHTML = `<iframe src="/legal-knowledge${tab.data?.claimId ? `?claim_id=${encodeURIComponent(tab.data.claimId)}` : ''}" class="tab-iframe legal-knowledge-frame" frameborder="0"></iframe>`;
+      pageEl.innerHTML = `<iframe src="${legalKnowledgeFrameSrc(tab)}" class="tab-iframe legal-knowledge-frame" frameborder="0"></iframe>`;
       break;
 
     case TAB_TYPES.RECOMMENDATIONS:
@@ -1182,10 +1195,10 @@ async function renderArticleDetailInTab(tabId, a) {
         <div class="tab-article-body" onscroll="handleArticleScroll('${tabId}', this)">
           <div class="article-knowledge-panel" id="article-knowledge-${tabId}">
             <div class="article-knowledge-header">
-              <div><strong>关联知识</strong><span class="article-knowledge-hint">法律问题、规则结论与核验状态</span></div>
-              <div class="article-knowledge-actions">
-                <button class="btn-secondary" onclick="extractKnowledgeFromArticle(${a.id}, '${tabId}', this)">AI 重新提取</button>
-              </div>
+              <div class="article-knowledge-title"><strong>关联知识</strong><span class="article-knowledge-meta" aria-live="polite"></span></div>
+              <button type="button" class="article-knowledge-refresh" aria-label="AI 重新提取" title="AI 重新提取" onclick="extractKnowledgeFromArticle(${a.id}, '${tabId}', this)">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.25 3.5v3.75H9.5m3.65 0a5.25 5.25 0 1 0-.55 3.25"/></svg>
+              </button>
             </div>
             <div class="article-knowledge-content">正在加载…</div>
           </div>
@@ -1722,6 +1735,7 @@ async function loadArticleKnowledge(tabId, articleId) {
   const panel = document.getElementById(`article-knowledge-${tabId}`);
   const content = panel?.querySelector('.article-knowledge-content');
   if (!content) return;
+  const meta = panel.querySelector('.article-knowledge-meta');
   try {
     const data = await apiFetch(`/api/articles/${articleId}/knowledge`);
     const claims = data.claims || [];
@@ -1730,15 +1744,43 @@ async function loadArticleKnowledge(tabId, articleId) {
       ? `<span class="knowledge-status ${escapeHtml(job.status)}">${escapeHtml(KNOWLEDGE_STATUS_LABELS[job.status] || job.status)}</span>`
       : '<span class="knowledge-status idle">尚未提取</span>';
     if (!claims.length) {
+      meta.textContent = '';
       content.innerHTML = `<div class="article-knowledge-empty">${jobBadge}<span>${job?.status === 'failed' ? escapeHtml(job.error || '提取失败，可重新尝试') : '暂无关联结论'}</span></div>`;
       return;
     }
+    meta.innerHTML = `<span>${claims.length} 条结论</span>${job && job.status !== 'completed' ? jobBadge : ''}`;
+    const expanded = content.querySelector('.article-knowledge-toggle')?.getAttribute('aria-expanded') === 'true';
+    const listId = `article-knowledge-list-${escapeAttr(tabId)}`;
+    const renderClaims = items => items.map(claim => renderArticleKnowledgeClaim(claim, tabId)).join('');
     content.innerHTML = `
-      <div class="article-knowledge-job">${jobBadge}<span>共 ${claims.length} 条结论</span></div>
-      <div class="article-knowledge-list">
-        ${claims.slice(0, 8).map(claim => renderArticleKnowledgeClaim(claim, tabId)).join('')}
+      <div class="article-knowledge-disclosure">
+        ${claims.length > 1 ? `<button class="article-knowledge-toggle" type="button" aria-controls="${listId}" aria-expanded="${expanded}" aria-label="${expanded ? '收起关联知识' : '展开关联知识'}">
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="m3.5 5 3.5 3.5L10.5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>` : ''}
+        <div id="${listId}" class="article-knowledge-list${expanded ? ' is-expanded' : ''}" role="region" aria-label="关联知识结论" ${expanded && claims.length > 3 ? 'tabindex="0"' : ''}>
+          <div class="article-knowledge-rows">
+            ${renderArticleKnowledgeClaim(claims[0], tabId)}
+            ${claims.length > 1 ? `<div class="article-knowledge-more" ${expanded ? '' : 'inert'}>
+              ${renderClaims(claims.slice(1, 3))}
+              ${claims.length > 3 ? `<div class="article-knowledge-tail">${renderClaims(claims.slice(3))}</div>` : ''}
+            </div>` : ''}
+          </div>
+        </div>
       </div>`;
+    const toggle = content.querySelector('.article-knowledge-toggle');
+    toggle?.addEventListener('click', () => {
+      const list = content.querySelector('.article-knowledge-list');
+      const open = toggle.getAttribute('aria-expanded') === 'false';
+      if (!open) list.scrollTop = 0;
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.setAttribute('aria-label', open ? '收起关联知识' : '展开关联知识');
+      list.classList.toggle('is-expanded', open);
+      list.querySelector('.article-knowledge-more').inert = !open;
+      if (open && claims.length > 3) list.tabIndex = 0;
+      else list.removeAttribute('tabindex');
+    });
   } catch (error) {
+    meta.textContent = '';
     content.innerHTML = `<div class="article-knowledge-empty">关联知识加载失败：${escapeHtml(error.message || String(error))}</div>`;
   }
 }
@@ -1758,14 +1800,13 @@ function renderArticleKnowledgeClaim(claim, tabId) {
     </button>` : '';
   return `
     <div class="article-knowledge-item" data-claim-id="${claimId}">
-      <button type="button" class="article-knowledge-main" onclick="openLegalKnowledgeTab(${claimId})"
+      <button type="button" class="article-knowledge-main" onclick="openLegalKnowledgeTab(${claimId}, '${escapeAttr(tabId)}')"
               title="在法律知识中心中打开这条规则结论">
-        <span class="knowledge-status ${escapeHtml(claim.review_status)}">${escapeHtml(KNOWLEDGE_STATUS_LABELS[claim.review_status] || claim.review_status)}</span>
-        <span class="article-knowledge-copy">
-          <b>${escapeHtml(claim.issue_title || '未命名问题')}</b>
-          <small>${escapeHtml(claim.statement)}</small>
-          <span class="article-knowledge-open-label">在知识中心查看结论 →</span>
+        <span class="article-knowledge-heading">
+          <b>${escapeHtml(claim.issue_title || '未命名问题')} <span class="article-knowledge-open-icon" aria-hidden="true">↗</span></b>
+          <span class="knowledge-status ${escapeHtml(claim.review_status)}">${escapeHtml(KNOWLEDGE_STATUS_LABELS[claim.review_status] || claim.review_status)}</span>
         </span>
+        <small>${escapeHtml(claim.statement)}</small>
       </button>
       ${sourceButton}
     </div>`;
@@ -4739,7 +4780,9 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
     ? [...tabState.tabs].reverse().find(tab => tab.type === TAB_TYPES.CASE_MANAGER)?.id
     : null;
   const readingNoteReturn = closingTab.type === TAB_TYPES.ARTICLE ? closingTab.data?.caseReadingReturn : null;
-  const returnTabId = readingNoteReturn?.tabId || ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI, TAB_TYPES.CASE_FILES].includes(closingTab.type)
+  const claimArticleReturn = closingTab.type === TAB_TYPES.LEGAL_KNOWLEDGE && tabState.tabs.find(tab =>
+    tab.id === closingTab.data?.sourceArticleTabId && tab.type === TAB_TYPES.ARTICLE);
+  const returnTabId = readingNoteReturn?.tabId || claimArticleReturn?.id || ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI, TAB_TYPES.CASE_FILES].includes(closingTab.type)
     ? (closingTab.data?.returnTabId || fallbackCaseManagerTab)
     : null);
   if (isAskWorkspaceTab(closingTab) && document.getElementById(closingTab.id)?.contains(document.getElementById('ask-panel'))) detachAskPanelFromTab();
@@ -5911,12 +5954,14 @@ function updateLegalKnowledgeTabTitle(tabId, claimId) {
     });
 }
 
-function openLegalKnowledgeTab(claimId = null) {
+function openLegalKnowledgeTab(claimId = null, sourceArticleTabId = null) {
   const targetClaimId = Number(claimId || 0) || null;
+  const sourceArticleTab = tabState.tabs.find(tab =>
+    tab.id === sourceArticleTabId && tab.type === TAB_TYPES.ARTICLE);
   openTab(
     TAB_TYPES.LEGAL_KNOWLEDGE,
     '法律知识中心',
-    targetClaimId ? { claimId: targetClaimId } : {},
+    targetClaimId ? { claimId: targetClaimId, sourceArticleTabId: sourceArticleTab?.id } : {},
   );
   const tab = legalKnowledgeTabForClaim(targetClaimId);
   if (tab && targetClaimId) updateLegalKnowledgeTabTitle(tab.id, targetClaimId);
@@ -24812,9 +24857,11 @@ async function confirmPersonalCenterBiometric() {
   if (saveButton) { saveButton.disabled = true; saveButton.textContent = '处理中…'; }
   try {
     if (personalCenterBiometricMode === 'disable') {
+      const proof = state.password_set ? null : await callNativeBiometric('verify');
+      if (proof && !proof.token) throw new Error(proof.error || '指纹验证未通过');
       const res = await fetch('/api/personal-center/security/biometric/disable', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(proof?.token ? { 'X-PC-Token': proof.token } : {}) },
         body: JSON.stringify({ password }),
       });
       const data = await res.json().catch(() => ({}));
@@ -24826,11 +24873,12 @@ async function confirmPersonalCenterBiometric() {
     }
     if (!isNativeShellBiometricAvailable()) { showToast('当前环境不支持指纹验证', 'error'); return; }
     saveButton.textContent = '等待 Touch ID…';
-    await callNativeBiometric('verify');
+    const proof = await callNativeBiometric('enroll');
+    if (!proof.ticket) throw new Error(proof.error || '指纹验证未通过');
     const res = await fetch('/api/personal-center/security/biometric/enable', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password }),
+      body: JSON.stringify({ password, ticket: proof.ticket }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || '录入失败');
@@ -26327,6 +26375,12 @@ async function initApp() {
         } : null,
       };
       saveTabsState();
+    } else if (e.origin === location.origin && e.data?.type === 'apex:knowledge-close-article-claim' && e.data.version === 1) {
+      const claimTab = tabState.tabs.find(tab => tab.id === tabState.activeTabId
+        && tab.type === TAB_TYPES.LEGAL_KNOWLEDGE && tab.data?.sourceArticleTabId);
+      if (claimTab && document.getElementById(claimTab.id)?.querySelector('.legal-knowledge-frame')?.contentWindow === e.source) {
+        closeTab(claimTab.id);
+      }
     } else if (e.origin === location.origin && e.data?.type === 'apex:knowledge-prefill-ask') {
       const sourceTab = tabState.tabs.find(tab =>
         tab.type === TAB_TYPES.LEGAL_KNOWLEDGE &&
@@ -30798,11 +30852,11 @@ function _renderOneMessage(chatArea, record) {
     const ctxTag = document.createElement('div');
     ctxTag.className = 'ask-msg-article-tag';
     if (ctx.type === 'article') {
-      ctxTag.innerHTML = `针对《${escapeHtml(ctx.title)}》`;
+      ctxTag.textContent = `针对《${ctx.title || ''}》`;
     } else if (ctx.type === 'tag') {
-      ctxTag.innerHTML = `标签「${escapeHtml(ctx.tag)}」`;
+      ctxTag.textContent = `标签「${ctx.tag || ''}」`;
     } else if (ctx.type === 'category') {
-      ctxTag.innerHTML = `目录「${escapeHtml(ctx.catName)}」`;
+      ctxTag.textContent = `目录「${ctx.catName || ''}」`;
     }
     msgEl.appendChild(ctxTag);
   }
@@ -30832,11 +30886,25 @@ function _renderOneMessage(chatArea, record) {
   if (role === 'ai') {
     const actions = document.createElement('div');
     actions.className = 'ask-msg-actions';
-    const linked = record.caseLink?.caseId;
-    const caseAction = linked
-      ? `<button type="button" class="ask-case-linked" onclick="openCaseResearchForCase(${Number(record.caseLink.caseId)}, 'qa')">已关联 · ${escapeHtml(record.caseLink.caseTitle || '案件')}</button>`
-      : `<button type="button" onclick="openAskCaseLinkModal('${id}')">关联案件</button>`;
-    actions.innerHTML = `<button type="button" onclick="copyAskAnswer('${id}', this)">复制回答</button><button type="button" onclick="exportAskAnswer('${id}', 'md', this)">导出 MD</button><button type="button" onclick="openAskWordExportModal('${id}', this)">导出 Word</button><button type="button" onclick="regenerateAskAnswer('${id}')">重新生成</button>${caseAction}${ctx?.type === 'case_database' ? `<button type="button" onclick="openCaseAiWorkModal('todo', '${id}')">整理为待办</button>` : ''}`;
+    const addAction = (label, run, className = '') => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = className;
+      button.textContent = label;
+      button.addEventListener('click', () => run(button));
+      actions.appendChild(button);
+    };
+    addAction('复制回答', button => copyAskAnswer(id, button));
+    addAction('导出 MD', button => exportAskAnswer(id, 'md', button));
+    addAction('导出 Word', button => openAskWordExportModal(id, button));
+    addAction('重新生成', () => regenerateAskAnswer(id));
+    const caseId = Number(record.caseLink?.caseId || 0);
+    if (caseId) {
+      addAction(`已关联 · ${record.caseLink.caseTitle || '案件'}`, () => openCaseResearchForCase(caseId, 'qa'), 'ask-case-linked');
+    } else {
+      addAction('关联案件', () => openAskCaseLinkModal(id));
+    }
+    if (ctx?.type === 'case_database') addAction('整理为待办', () => openCaseAiWorkModal('todo', id));
     contentContainer.appendChild(actions);
   }
 
@@ -30956,7 +31024,7 @@ function _renderOneMessage(chatArea, record) {
         : '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.7V5.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.8v4h4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>') + ' ' + escapeHtml(s.title) + (s.search_provider ? ' · ' + escapeHtml(s.search_provider) : '');
       tag.onclick = () => {
         if (s.url) {
-          window.open(s.url, '_blank', 'noopener,noreferrer');
+          openAskWebSource(s.url);
           return;
         }
         if (s.source_type === 'case_database') { openAskCitationSource(s); return; }
@@ -31060,6 +31128,15 @@ function cleanCaseAiContent(value) {
   return text;
 }
 
+function openAskWebSource(rawUrl) {
+  let url;
+  try { url = new URL(rawUrl); }
+  catch (_) { return; }
+  if (url.protocol === 'http:' || url.protocol === 'https:') {
+    window.open(url.href, '_blank', 'noopener,noreferrer');
+  }
+}
+
 function openAskCitationSource(citation) {
   if (citation?.source_type === 'fada' || /^fada-[a-f0-9]{8}$/.test(String(citation?.id || ''))) {
     if (/^fada-[a-f0-9]{8}$/.test(String(citation.id || ''))) openFadaNoteInTab(citation.id);
@@ -31072,7 +31149,7 @@ function openAskCitationSource(citation) {
     return;
   }
   if (citation?.url || (citation?.source_type === 'public_web' && citation?.source)) {
-    window.open(citation.url || citation.source, '_blank', 'noopener,noreferrer');
+    openAskWebSource(citation.url || citation.source);
     return;
   }
   if (citation?.source_type === 'local_file') {

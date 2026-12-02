@@ -6,7 +6,11 @@
       "kind": "runtime",
       "source": [
         "scripts/source_checkout.py",
+        "scripts/court_browser_profiles.py",
         "scripts/source_constraints.py",
+        "scripts/python_dependency_locks.py",
+        "scripts/source_pip_install.py",
+        "scripts/source-pip-bootstrap.txt",
         "scripts/macos/source-update.py",
         "scripts/macos/source_cleanup.py",
         "scripts/macos/source-install.sh",
@@ -18,6 +22,7 @@
         "scripts/windows/source_browser_shortcut.py",
         "scripts/windows/source_storage.py",
         "scripts/windows/source_update_cleanup.py",
+        "scripts/windows/source-install.ps1",
         "scripts/windows/source-update-inspect.py",
         "scripts/windows/source-update.ps1",
         "scripts/windows/source-process.ps1",
@@ -34,6 +39,7 @@
       ],
       "data_source": [
         "official stella-stable source ref for in-app updates and explicit main ref for manual Windows updates",
+        "platform-specific Python 3.12 locks with dependency artifact hashes for fresh installs",
         "per-user source runtime and verified pre-update profile backup"
       ],
       "consumers": [
@@ -47,6 +53,7 @@
         "tests/test_macos_source_progress.py",
         "tests/test_macos_source_cleanup.py",
         "tests/test_source_constraints.py",
+        "tests/test_source_pip_install.py",
         "scripts/windows/test_source_atomic_replace.ps1",
         "scripts/windows/test_source_process.ps1",
         "scripts/windows/test_source_update_manual_dispatch.ps1",
@@ -61,7 +68,7 @@
         ".github/workflows/macos-source-test.yml",
         ".github/workflows/windows-source-test.yml"
       ],
-      "compatibility": "In-app updates use only the promoted stable source ref, while Windows manual updates can explicitly select the official main ref. Checks are foreground and limited to one attempt per 24 hours except explicit manual checks. Both validate an exact descendant; Windows candidates have independent Git metadata so unreferenced caches can be removed. Git failures identify the command, exit code and stderr with URL credentials redacted. Mac and Windows fetches expose progress and bounded retries; Mac uses a per-command HTTP/1.1 fallback, while Windows supports a configurable deadline and bypasses locked caches. Only unreferenced caches without active Git processes are reclaimed. Explicit manual adoption and temporary bootstrap cleanup require source identity, unchanged revision, no extra files or references and no active processes. The macOS helper reports progress and verifies disposable-profile startup. It passes its existing Python base interpreter to new and older candidate installers when no explicit override is set; initial checks validate Python 3.12 in common installation paths even with a minimal Finder PATH. Exact installed dependency versions are retained. Mac retries interrupted dependency downloads with the existing pip cache, while dependency conflicts fail immediately. Source modifications, ambiguous identity, active browser profiles, backup failure and version divergence fail closed. Full profile backups precede switching. Windows starts the new service privately, stops and restarts it, validates the real profile including key rows, settings and attachment hashes, and audits cleanup of identifiable transaction artifacts; unknown, modified or referenced sources are retained. Browser-mode writes require loopback, fixed host, same origin and a per-session token. Database rollback after migration remains explicit. The canonical development shell retains its source identity and is not replaced by a public binary. Old clients require one AI-assisted or manual transition. Source promotion is separate from binary packaging."
+      "compatibility": "In-app updates use only the promoted stable source ref, while Windows manual updates can explicitly select the official main ref. Checks are foreground and limited to one attempt per 24 hours except explicit manual checks. Both validate an exact descendant; Windows candidates have independent Git metadata so unreferenced caches can be removed. Git failures identify the command, exit code and stderr with URL credentials redacted. Mac and Windows fetches expose progress and bounded retries; Mac uses a per-command HTTP/1.1 fallback, while Windows supports a configurable deadline and bypasses locked caches. Only unreferenced caches without active Git processes are reclaimed. Explicit manual adoption and temporary bootstrap cleanup require source identity, unchanged revision, no extra files or references and no active processes. The macOS helper reports the latest log activity and verifies disposable-profile startup. A separate update lock serializes preparation while the current app can still use its profile. Backup and switching take the live profile lock and recheck app identity. Both platforms recognize legacy and per-account court browser locations when checking liveness. Mac backups copy only known Chromium links without following them. It passes its existing Python base interpreter to new and older candidate installers when no explicit override is set; initial checks validate Python 3.12 in common installation paths even with a minimal Finder PATH. Exact installed dependency versions are retained. Both installers reuse the pip cache and retry transient download errors. Fresh locked installs prepare a compatible pip for in-process resumption when needed. Dependency conflicts and checksum failures fail immediately. Source modifications, ambiguous identity, active browser profiles, backup failure and version divergence fail closed. Full profile backups precede switching. Windows starts the new service privately, stops and restarts it, validates the real profile including key rows, settings and attachment hashes, and audits cleanup of identifiable transaction artifacts; unknown, modified or referenced sources are retained. Browser-mode writes require loopback, fixed host, same origin and a per-session token. Database rollback after migration remains explicit. The canonical development shell retains its source identity and is not replaced by a public binary. Old clients require one AI-assisted or manual transition. Source promotion is separate from binary packaging."
     },
     {
       "id": "tribunal-picker",
@@ -338,6 +345,7 @@
       "source": [
         "backend/backup_management.py",
         "backend/storage_inventory.py",
+        "backend/storage_cleanup.py",
         "backend/storage_bridge_logs.py",
         "backend/main.py",
         "frontend/index.html",
@@ -382,6 +390,7 @@
         "backend/storage_exports.py",
         "backend/storage_temporary.py",
         "backend/storage_inventory.py",
+        "backend/storage_cleanup.py",
         "backend/main.py",
         "frontend/app.js",
         "frontend/style.css"
@@ -754,7 +763,13 @@
         "backend/court_dossiers.py",
         "backend/court_online_service.py",
         "backend/qq_mail_mcp.py",
+        "backend/invoice_parsing.py",
+        "backend/mail_mime.py",
+        "backend/mail_imap_metadata.py",
         "backend/judicial_messages.py",
+        "backend/apple_messages_store.py",
+        "backend/judicial_delivery_parsing.py",
+        "backend/judicial_sms_parsing.py",
         "native-shell/Sources/main.swift",
         "frontend/court-online-downloads.html",
         "frontend/court-online-downloads.js",
@@ -838,7 +853,7 @@
       "tests": [
         "tests/test_shared_capabilities.py"
       ],
-      "compatibility": "New events use the apex:* namespace and include a version when their payload is not trivial. apex:open-case-reading-note carries version 1, caseId, articleId and noteId; the parent validates the same origin and case-manager source frame before opening the note anchor. On article close, apex:return-case-reading-notes carries version 1 and caseId back to that source frame, which validates its parent and restores the notes panel. The archive picker inside case-files uses apex:archive-picker-ready, apex:archive-selection, and apex:archive-assign-request with version 1, caseId, and relative file paths; the archive workbench replies with apex:archive-status or apex:archive-clear-selection for the same caseId. Both frames check same origin and the expected source frame. Knowledge center uses apex:knowledge-prefill-ask with version 1 and question; the parent checks same origin and the source knowledge tab iframe before filling AI Ask. apex:open-court-downloads carries version 1 and optional jobId; the main host validates same origin and a court-online or download-center source iframe before opening the progress tab. apex:personal-center-open has no payload and asks an existing personal-center frame to show its default password page; the frame checks the same origin and parent window."
+      "compatibility": "New events use the apex:* namespace and include a version when their payload is not trivial. apex:open-case-reading-note carries version 1, caseId, articleId and noteId; the parent validates the same origin and case-manager source frame before opening the note anchor. On article close, apex:return-case-reading-notes carries version 1 and caseId back to that source frame, which validates its parent and restores the notes panel. The archive picker inside case-files uses apex:archive-picker-ready, apex:archive-selection, and apex:archive-assign-request with version 1, caseId, and relative file paths; the archive workbench replies with apex:archive-status or apex:archive-clear-selection for the same caseId. Both frames check same origin and the expected source frame. Knowledge center uses apex:knowledge-prefill-ask with version 1 and question; the parent checks same origin and the source knowledge tab iframe before filling AI Ask. The version 1 apex:knowledge-close-article-claim event is accepted only from the active article-origin knowledge iframe. The host returns to its recorded article tab when available. apex:open-court-downloads carries version 1 and optional jobId; the main host validates same origin and a court-online or download-center source iframe before opening the progress tab. apex:personal-center-open has no payload and asks an existing personal-center frame to show its default password page; the frame checks the same origin and parent window."
     },
     {
       "id": "page-lifecycle",
@@ -1237,6 +1252,7 @@
       "kind": "service",
       "source": [
         "backend/judicial_messages.py",
+        "backend/judicial_delivery_parsing.py",
         "frontend/case-manager.js",
         "frontend/case-manager.css"
       ],
@@ -1303,13 +1319,18 @@
       "id": "local-authentication-boundary",
       "kind": "data-adapter",
       "source": [
+        "backend/biometric_bridge.py",
         "backend/main.py",
+        "backend/personal_center.py",
         "frontend/case-manager.js",
-        "backend/pwa.py"
+        "backend/pwa.py",
+        "backend/security.py",
+        "native-shell/Sources/main.swift"
       ],
       "data_source": [
         "HTTP 401 X-Apex-Auth-Required: local",
-        "GET /api/pwa/session-status"
+        "GET /api/pwa/session-status",
+        "GET /access-link"
       ],
       "consumers": [
         "frontend/case-manager.html",
@@ -1319,9 +1340,10 @@
       "tests": [
         "tests/test_authentication_boundary.py",
         "tests/case_manager_api_errors_ui.js",
-        "tests/test_offline_app_shell.py"
+        "tests/test_offline_app_shell.py",
+        "tests/test_security.py"
       ],
-      "compatibility": "Only local access-gate 401 responses carry X-Apex-Auth-Required: local. Legacy plain Authentication required and local login HTML remain supported. Integration JSON 401 and other business 4xx preserve messages without login navigation or offline fallback. Session-status still controls actual session recovery; no protected endpoint is made public."
+      "compatibility": "Only local access-gate 401 responses carry X-Apex-Auth-Required: local. Legacy plain Authentication required and local login HTML remain supported. Integration JSON 401 and other business 4xx preserve messages without login navigation or offline fallback. Session-status controls recovery using the shared 30-day session lifetime. /access-link points to /login and prior URL tokens follow the standard access gate. CORS preflights use the configured origins and expose authentication and stale-runtime errors to those origins."
     },
     {
       "id": "case-workflow-delivery",
@@ -1398,7 +1420,7 @@
         "tests/timeline_progress_browser.py",
         "tests/timeline_confirmation_browser.py"
       ],
-      "compatibility": "Retired standalone case research tabs restore into the case workbench; historical project Q&A is read and exported there using existing research APIs. Additive fact-check and evidence-book workbench. Efficiency Center exposes case_workflows immediately before case_archive when migrating existing orders, while retaining per-case detail entry and tab reuse. Existing cases/folder bindings are the source of truth; JSON task metadata and immutable output versions live inside the bound folder. No schema migration. Validated literal quotes are AI preliminary classifications, with separate lawyer review and optimistic revision checks. Evidence booklet has independent numbering and original-page mapping, never changes case status. Shared PDF/image assembly is reused by existing archive export. Case-scoped source hashes, verified private input copies, fixed hash-checked parsed candidates and validated paths prevent stale citations and traversal. Shared PDF assembly flattens visible annotations/widgets in a private copy (PyMuPDF >=1.24.2). Workflow picker uses versioned apex:workflow-* messages; optional category description explains task-specific document/source roles. The shared assignment menu is a body-level, viewport-clamped overlay with keyboard navigation; archive messages remain compatible. Heavy job execution is bounded, hidden pages stop polling, process restarts mark unfinished tasks interrupted. Document-led evidence_plan jobs reuse fact checking and carry reviewed facts by immutable task/revision. Plans persist with optimistic revisions; normalized entries accept multiple source materials, physical page selection, summary, proof purpose, optional origin/group and validated document item IDs. Compilation verifies original inputs and records actual selected-page mapping, document-to-evidence relationships and explicit gap acknowledgement. Page images are served through case/task scoped material-info, material-preview and material-page routes. Legacy one-file book requests and stopped historical tasks are normalized on load and remain resumable. Converted preview caches carry SHA-256 manifests; altered previews are rejected. Atomic worker registration and a short-lived creation reservation prevent active jobs being marked interrupted between creation and launch. The evidence editor renders one active entry with a compact directory rail while validating every entry, including inactive page ranges. Splitting material clears proof summaries/associations for renewed lawyer review. Timeline jobs reuse verified source snapshots and parser caches. Every parsed chunk is processed with checkpointed batches; literal source citations are required, date precision is retained without inferring specific days. Same-topic date differences remain review candidates. Human edits and case-scoped manual additions require review notes and optimistic revisions; immutable DOCX/XLSX/Markdown/JSON/SVG/PDF exports retain sources. No schema migration. Fact and plan review exports recheck original hashes and folder binding after generation before publication; fact exports run outside the async event loop. DOCX chronology uses a fixed-width repeated-header event table and deduplicated indexed source/quote appendix, preserving complete event text, review states and citations. Citation headings use readable Chinese labels. Historical chunk-based paragraph locations are displayed as unverified positions. New Word workflow inputs prefer actual PDF conversion page markers, with explicit unlocated-text fallback. Local material index parser version v2 labels unpaginated chunks as extracted fragments rather than original paragraphs. Timeline export_options persist axis/table/cards and include_evidence via optimistic timeline reviews. Case-scoped SVG previews verify saved revision and original hashes and render at most eight included events without publishing files. Word exports use native decimal endnotes and bookmark NOTEREF reuse. Formal delivery omits review status and excluded events; the full JSON audit retains reviews and citations regardless of presentation options. Knowledge-match tasks reuse case snapshots, durable checkpoints and immutable outputs. Local FTS/LIKE retrieval produces bounded candidates; AI proposes grounded research topics and assesses article usefulness with literal article and case quotes. Explicit question-only matching uses verified article quotes and marks results as research leads without case evidence. Article snapshots are hash-checked and retain historical excerpts after article edits/deletion. No external retrieval or database migration; article attachment is explicit through the existing idempotent case-research route. Same-origin version-1 apex:workflow-open-article is accepted only from a registered workflow frame. Existing workflow types and messages remain compatible. Owned material_analysis children reuse the same timeline/parser and immutable publication, use deterministic internal IDs with atomic directory publication, and are hidden from the legacy history list. Parent-owned launch prevents bypassing model/request limits. Analysis citations and downloads revalidate their source versions. Material analysis presents records above the input and concise category views with collapsed verbatim evidence; all artifact/source endpoints remain compatible. New PDF parses exclude conservative margin furniture while retaining physical page markers and exclusion audit in the pinned parse cache; existing cached sources and finished artifacts are never rewritten. New analysis passages are bounded to 320 characters with exact offsets, and report evidence is deduplicated in a numbered appendix. Workflow pickers with one role assign directly using the unchanged apex:workflow-assign v1 payload; multi-role and archive menus remain unchanged. Second workbench review: new coordinator requests pin material_input_version=1 after computing the user request hash, preserving legacy idempotency keys and execution checkpoints. Pasted text is accepted alone or with files, added as immutable draft-* sources with nonphysical locators, included in audit exports, and exposed through the existing case/task-scoped source route. New material inputs do not generate a separate claim-check task; legacy jobs keep their prior semantics. Task lists add a bounded goal label without exposing request JSON. Atomic client selection, retry polling, disclosure preservation and explicit compose/result screens prevent stale reads and cross-case control completion from altering the current workspace. PDF filtering only excludes identifiable mastheads/page labels, never arbitrary repeated edge text. Shared context navigation is ordered consistently; a ResizeObserver aligns sticky content with actual context-bar height. Workbench CSS and workflow/task scripts use SHA-256 content-derived URLs; a regression check rejects reused immutable cache keys after asset edits. Existing tab mode and saved case/task data remain unchanged. Material task submission feedback remains next to the submit action while composing and in the workspace toolbar while reading results; initial fact-check mode is initialized consistently with subsequent mode switches. Default timeline entry performs idempotent pleading discovery; an explicitly created intake-folder case starts the same task. No pleading offers evidence selection. Incremental jobs preserve verified prior source snapshots, reviewed/excluded events and parent revisions; only new sources are extracted. Source parties, event types, possible conflicts, visual transcription labels and source-page previews remain case-scoped. Timeline classification uses case-scoped validated paths; optional party corrections apply only to newly appended sources and propagate into cited events. The timeline date index is centered in the visible workspace from the first screen, while source labels remain visible below the navigation during scrolling. Keyboard and reduced-motion behavior remain supported. Manual event entry now unifies optional quote checking, case file and folder links, and local native-picker file references. Picker tokens are scoped to the case and task; external absolute paths are omitted from API responses and audit exports, external opens and previews require a local client, and source hashes detect changes. Existing fragment-based manual-event API remains compatible. Removed events support batch selection, restore and revision-checked permanent removal; deletion IDs carry to successor timelines. Existing historical artifacts and downloaded files remain unchanged and the confirmation states this scope. Possible duplicate groups now show the actual records and source links, with an explicit non-merge explanation. Exact-day, identical-quote and matching-fact duplicate extractions are now grouped only in a reversible display projection, retaining individual IDs, reviews and source links. Distinct dates, facts, conflicting accounts and manual or amended records remain separate. Legacy records receive date normalization on read; previews and exports share the projection while historical artifacts remain immutable. Unsaved-edit recovery appears beside the review save control. The chronology toolbar exposes click and keyboard disclosures. The source sheet uses verified converted pages or numbered Word paragraphs with matching excerpts. Export style and citation choices stay local until generation and render a bounded preview from saved events. Page layouts keep complete event text, citations and immutable history; Excel retains its factual table schema. Timeline progress reuses the article summary glow while keeping real task messages, progress and controls visible. Polling preserves the glow and expanded steps and historical versions; inactive pages and finished tasks release animation resources. Selecting a task from history dismisses the input stage and invalidates earlier timeline discovery responses. Timeline export adds explicit file format selection, case-folder delivery and paginated dual-PDF previews using the same renderer as portrait and landscape exports; legacy endpoints and immutable task versions remain compatible. Timeline auto-selection orders leaf jobs by creation time; existing jobs remain readable. Explicit exports invoke only selected format renderers while legacy complete artifact generation is retained. Initial automatic timelines with more than three discovered pleadings including PDF wait for an explicit editable material selection. Confirmation validates the bound folder and discovery versions; omitted candidates remain excluded from later automatic additions and incremental successors, but can be added explicitly. Existing timeline behavior remains compatible. Pending folder and material-confirmation cards align with the timeline workspace, retain a visible gap below navigation, and present compact selectable files with their parent folders; the existing confirmation, picker and recovery contracts are unchanged."
+      "compatibility": "Retired standalone case research tabs restore into the case workbench; historical project Q&A is read and exported there using existing research APIs. Additive fact-check and evidence-book workbench. Efficiency Center exposes case_workflows immediately before case_archive when migrating existing orders, while retaining per-case detail entry and tab reuse. Existing cases/folder bindings are the source of truth; JSON task metadata and immutable output versions live inside the bound folder. No schema migration. Validated literal quotes are AI preliminary classifications, with separate lawyer review and optimistic revision checks. Evidence booklet has independent numbering and original-page mapping, never changes case status. Shared PDF/image assembly is reused by existing archive export. Case-scoped source hashes, verified private input copies, fixed hash-checked parsed candidates and validated paths prevent stale citations and traversal. Shared PDF assembly flattens visible annotations/widgets in a private copy (PyMuPDF >=1.24.2). Workflow picker uses versioned apex:workflow-* messages; optional category description explains task-specific document/source roles. The shared assignment menu is a body-level, viewport-clamped overlay with keyboard navigation; archive messages remain compatible. Heavy job execution is bounded, hidden pages stop polling, process restarts mark unfinished tasks interrupted. Document-led evidence_plan jobs reuse fact checking and carry reviewed facts by immutable task/revision. Plans persist with optimistic revisions; normalized entries accept multiple source materials, physical page selection, summary, proof purpose, optional origin/group and validated document item IDs. Compilation verifies original inputs and records actual selected-page mapping, document-to-evidence relationships and explicit gap acknowledgement. Page images are served through case/task scoped material-info, material-preview and material-page routes. Legacy one-file book requests and stopped historical tasks are normalized on load and remain resumable. Converted preview caches carry SHA-256 manifests; altered previews are rejected. Atomic worker registration and a short-lived creation reservation prevent active jobs being marked interrupted between creation and launch. The evidence editor renders one active entry with a compact directory rail while validating every entry, including inactive page ranges. Splitting material clears proof summaries/associations for renewed lawyer review. Timeline jobs reuse verified source snapshots and parser caches. Every parsed chunk is processed with checkpointed batches; literal source citations are required, date precision is retained without inferring specific days. Same-topic date differences remain review candidates. Human edits and case-scoped manual additions require review notes and optimistic revisions; immutable DOCX/XLSX/Markdown/JSON/SVG/PDF exports retain sources. No schema migration. Fact and plan review exports recheck original hashes and folder binding after generation before publication; fact exports run outside the async event loop. DOCX chronology uses a fixed-width repeated-header event table and deduplicated indexed source/quote appendix, preserving complete event text, review states and citations. Citation headings use readable Chinese labels. Historical chunk-based paragraph locations are displayed as unverified positions. New Word workflow inputs prefer actual PDF conversion page markers, with explicit unlocated-text fallback. Local material index parser version v2 labels unpaginated chunks as extracted fragments rather than original paragraphs. Timeline export_options persist axis/table/cards and include_evidence via optimistic timeline reviews. Case-scoped SVG previews verify saved revision and original hashes and render at most eight included events without publishing files. Word exports use native decimal endnotes and bookmark NOTEREF reuse. Formal delivery omits review status and excluded events; the full JSON audit retains reviews and citations regardless of presentation options. Knowledge-match tasks reuse case snapshots, durable checkpoints and immutable outputs. Local FTS/LIKE retrieval produces bounded candidates; AI proposes grounded research topics and assesses article usefulness with literal article and case quotes. Explicit question-only matching uses verified article quotes and marks results as research leads without case evidence. Article snapshots are hash-checked and retain historical excerpts after article edits/deletion. No external retrieval or database migration; article attachment is explicit through the existing idempotent case-research route. Same-origin version-1 apex:workflow-open-article is accepted only from a registered workflow frame. Existing workflow types and messages remain compatible. Owned material_analysis children reuse the same timeline/parser and immutable publication, use deterministic internal IDs with atomic directory publication, and are hidden from the legacy history list. Parent-owned launch prevents bypassing model/request limits. Analysis citations and downloads revalidate their source versions. Material analysis presents records above the input and concise category views with collapsed verbatim evidence; all artifact/source endpoints remain compatible. New PDF parses exclude conservative margin furniture while retaining physical page markers and exclusion audit in the pinned parse cache; existing cached sources and finished artifacts are never rewritten. New analysis passages are bounded to 320 characters with exact offsets, and report evidence is deduplicated in a numbered appendix. Workflow pickers with one role assign directly using the unchanged apex:workflow-assign v1 payload; multi-role and archive menus remain unchanged. Second workbench review: new coordinator requests pin material_input_version=1 after computing the user request hash, preserving legacy idempotency keys and execution checkpoints. Pasted text is accepted alone or with files, added as immutable draft-* sources with nonphysical locators, included in audit exports, and exposed through the existing case/task-scoped source route. New material inputs do not generate a separate claim-check task; legacy jobs keep their prior semantics. Task lists add a bounded goal label without exposing request JSON. Atomic client selection, retry polling, disclosure preservation and explicit compose/result screens prevent stale reads and cross-case control completion from altering the current workspace. PDF filtering only excludes identifiable mastheads/page labels, never arbitrary repeated edge text. Shared context navigation is ordered consistently; a ResizeObserver aligns sticky content with actual context-bar height. Workbench CSS and workflow/task scripts use SHA-256 content-derived URLs; a regression check rejects reused immutable cache keys after asset edits. Existing tab mode and saved case/task data remain unchanged. Material task submission feedback remains next to the submit action while composing and in the workspace toolbar while reading results; initial fact-check mode is initialized consistently with subsequent mode switches. Default timeline entry performs idempotent pleading discovery; an explicitly created intake-folder case starts the same task. No pleading offers evidence selection. Incremental jobs preserve verified prior source snapshots, reviewed/excluded events and parent revisions; only new sources are extracted. Source parties, event types, possible conflicts, visual transcription labels and source-page previews remain case-scoped. Timeline classification uses case-scoped validated paths; optional party corrections apply only to newly appended sources and propagate into cited events. The timeline date index is centered in the visible workspace from the first screen, while source labels remain visible below the navigation during scrolling. Keyboard and reduced-motion behavior remain supported. Manual event entry now unifies optional quote checking, case file and folder links, and local native-picker file references. Picker tokens are scoped to the case and task; external absolute paths are omitted from API responses and audit exports, external opens and previews require a local client, and source hashes detect changes. Existing fragment-based manual-event API remains compatible. Removed events support batch selection, restore and revision-checked permanent removal; deletion IDs carry to successor timelines. Existing historical artifacts and downloaded files remain unchanged and the confirmation states this scope. Possible duplicate groups now show the actual records and source links, with an explicit non-merge explanation. Matching exact-day extractions and matching dated passages from sibling Word/PDF copies at day, month or year precision share a reversible display projection with individual IDs, reviews and source links. After filtering, the index and timeline use one node per date or period. Per-side cards group distinct facts and literal payment details. Compact reading is a local preference and preserves saved text, export content and individual actions. Distinct dates, facts, conflicting accounts and manual or amended records remain separate. Legacy records receive date normalization on read; previews and exports share the projection while historical artifacts remain immutable. Unsaved-edit recovery appears beside the review save control. The chronology toolbar exposes click and keyboard disclosures. The source sheet uses verified converted pages or numbered Word paragraphs with matching excerpts. Export style and citation choices stay local until generation and render a bounded preview from saved events. Page layouts keep complete event text, citations and immutable history; Excel retains its factual table schema. Timeline progress reuses the article summary glow while keeping real task messages, progress and controls visible. Polling preserves the glow and expanded steps and historical versions; inactive pages and finished tasks release animation resources. Selecting a task from history dismisses the input stage and invalidates earlier timeline discovery responses. Timeline export adds explicit file format selection, case-folder delivery and paginated dual-PDF previews using the same renderer as portrait and landscape exports; legacy endpoints and immutable task versions remain compatible. Timeline auto-selection orders leaf jobs by creation time; existing jobs remain readable. Explicit exports invoke only selected format renderers while legacy complete artifact generation is retained. Initial automatic timelines with more than three discovered pleadings including PDF wait for an explicit editable material selection. Confirmation validates the bound folder and discovery versions; omitted candidates remain excluded from later automatic additions and incremental successors, but can be added explicitly. Existing timeline behavior remains compatible. Pending folder and material-confirmation cards align with the timeline workspace, retain a visible gap below navigation, and present compact selectable files with their parent folders; the existing confirmation, picker and recovery contracts are unchanged."
     },
     {
       "id": "case-litigation-visualization",
@@ -1546,16 +1568,18 @@
         "frontend/apex-appearance.css",
         "backend/customization.py",
         "frontend/apex-customization.js",
+        "backend/document_authorization.py",
         "backend/document_rendering.py"
       ],
       "data_source": [
-        "app_preferences stella.appearance.v1: username, firm name/logo, document prefix and contacts",
+        "app_preferences stella.appearance.v1: username, firm name/logo, document prefix, contacts, credit code and bank details",
         "Runtime-only localStorage acknowledgment for both firm-specific tools"
       ],
       "consumers": [
         "frontend/index.html",
         "frontend/app.js",
         "backend/main.py",
+        "backend/case_automation.py",
         "frontend/suohan-generator.html",
         "frontend/document-bundle-generator.html",
         "frontend/business-approval-generator.html",
@@ -1565,11 +1589,12 @@
       ],
       "tests": [
         "tests/test_appearance_custom_ai.py",
+        "tests/test_contract_generation_routes.py",
         "tests/document_branding_ui.js",
         "tests/appearance_api_manager_ui.js",
         "tests/test_private_preview.py"
       ],
-      "compatibility": "One local/public implementation; new runtime defaults are 新用户 and empty firm identity/logo. Existing configured runtime profile and browser preferences remain authoritative. Sidebar greeting defaults hidden; settings username synchronizes ordinary and contextual AI greetings without resetting chats. Firm identity is independent of application branding. PNG/WebP uploads are size/dimension bounded and re-encoded as PNG; the same profile drives browser previews, standalone DOCX, bundle exports and case-folder saves. No document CSS or table/page geometry fork. Public packaging never copies the application logo into the firm-logo slot. Registered same-origin frames may request appearance settings. Form drafts survive foreground refresh. First entries to meeting/approval show a notice and optional shared remember flag; explicit experience navigation serves the original HTML/API flow. No new local database migration, user data export or live-db test."
+      "compatibility": "One local/public implementation; new runtime defaults are 新用户 and empty firm identity/logo. Existing configured runtime profile and browser preferences remain authoritative. Sidebar greeting defaults hidden; settings username synchronizes ordinary and contextual AI greetings without resetting chats. Firm identity is independent of application branding. PNG/WebP uploads are size/dimension bounded and re-encoded as PNG; the same profile drives browser previews, standalone DOCX, bundle exports, engagement contracts and case-folder saves. No document CSS or table/page geometry fork. Public packaging never copies the application logo into the firm-logo slot. Registered same-origin frames may request appearance settings. Form drafts survive foreground refresh. First entries to meeting/approval show a notice and optional shared remember flag; explicit experience navigation serves the original HTML/API flow. No new local database migration, user data export or live-db test."
     },
     {
       "id": "mail-account-configuration",
@@ -1588,6 +1613,7 @@
         "frontend/qq-mail.html",
         "backend/mcp_manager.py",
         "backend/qq_mail_mcp.py",
+        "backend/mail_attachment_cards.py",
         "backend/qq_mail_routes.py"
       ],
       "tests": [
@@ -1792,7 +1818,7 @@
         "tests/test_automated_filing.py",
         "tests/test_mingsi_chapter_service.py"
       ],
-      "compatibility": "Private firm and bank defaults plus the configured chapter approver are stored in the existing local SQLite preferences. Existing people, clients, cases and contacts retain their established tables. Empty installations do not seed people or clients; unconfigured firm fields remain blank. Source updates never carry private identity values. Per-case contract profiles override installation defaults."
+      "compatibility": "Private firm and bank defaults plus the configured chapter approver are stored in the existing local SQLite preferences. Existing people, clients, cases and contacts retain their established tables. Empty installations do not seed people or clients; unconfigured firm fields remain blank. Source updates never carry private identity values. Engagement contracts resolve brand and bank details from Appearance settings, with legacy business values available until the matching settings are saved."
     },
     {
       "id": "selection-reminder-recognition",
@@ -1884,6 +1910,7 @@
       "kind": "service",
       "source": [
         "backend/case_manager.py",
+        "backend/case_calendar.py",
         "backend/migrations.py"
       ],
       "data_source": [
@@ -1964,6 +1991,8 @@
         "backend/article_web_import.py",
         "backend/web_article_html.py",
         "backend/library_law_review.py",
+        "backend/national_law_workflow.py",
+        "backend/national_law_documents.py",
         "frontend/app.js",
         "frontend/style.css",
         "frontend/summary-generation-glow.js",
@@ -2187,6 +2216,7 @@
         "backend/ask_context.py",
         "backend/ask_export_rendering.py",
         "backend/ask_intent.py",
+        "backend/ask_local_search.py",
         "backend/case_files.py",
         "backend/main.py",
         "backend/public_web_search.py",

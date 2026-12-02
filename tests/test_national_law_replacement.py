@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from backend import main
+from backend import main, national_law_workflow
 
 
 class NationalLawReplacementTests(unittest.IsolatedAsyncioTestCase):
@@ -39,9 +39,9 @@ class NationalLawReplacementTests(unittest.IsolatedAsyncioTestCase):
                     conn.commit()
                 detail = {'bbbs': 'test-law', 'title': '示例条例', 'normalized_title': '示例条例',
                           'status_code': 3, 'status_label': '有效'}
-                with patch.object(main, '_load_official_law_document', AsyncMock(
+                with patch.object(main._national_law_workflow, 'load_official_law_document', AsyncMock(
                     return_value=(detail, after, main.compute_hash(after))
-                )), patch.object(main, 'is_knowledge_article', return_value=False):
+                )), patch.object(national_law_workflow, 'is_knowledge_article', return_value=False):
                     payload = main.NationalLawApplyPayload(items=[{'item_id': item_id, 'action': 'replace'}])
                     result = (await main.apply_national_law_updates(scan_id, payload))['results'][0]
                     self.assertTrue(result['success'])
@@ -52,7 +52,7 @@ class NationalLawReplacementTests(unittest.IsolatedAsyncioTestCase):
                         snapshot = conn.execute('SELECT content FROM national_law_update_snapshots WHERE id=?', (result['snapshot_id'],)).fetchone()
                         self.assertEqual(snapshot[0], before)
                     with self.assertRaises(ValueError):
-                        await main._write_national_law_article(
+                        await main._national_law_workflow.write_article(
                             'test-law', existing_article_id=article_id, action='replace',
                             expected_local_hash=main.compute_hash(before), expected_official_hash=main.compute_hash(after),
                         )

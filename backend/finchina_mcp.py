@@ -77,7 +77,10 @@ def _decode_mcp_envelope(response: httpx.Response) -> Dict[str, Any]:
     raw = response.text.strip()
     values = []
     for frame in re.split(r"\r?\n[ \t]*\r?\n", raw):
-        data = [line[5:].removeprefix(" ") for line in frame.splitlines() if line.startswith("data:")]
+        data = [
+            line[6:] if line.startswith("data: ") else line[5:]
+            for line in frame.splitlines() if line.startswith("data:")
+        ]
         if data:
             values.append("\n".join(data))
     for value in reversed(values or [raw]):

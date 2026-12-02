@@ -1,5 +1,6 @@
 import Cocoa
 import CoreImage
+import CryptoKit
 import EventKit
 import Foundation
 import WebKit
@@ -27,14 +28,58 @@ private let legalKBHomeURL: URL = {
 }()
 private let legalKBStatusURL = URL(string: "http://127.0.0.1:\(legalKBPort)/api/server-status")!
 
-// 与后端 personal_center.py 共享的桥接密钥：只有通过系统 Touch ID 验证的原生壳
-// 才能用一次性挑战向后端兑换个人中心会话，页面 JavaScript 无法伪造指纹结果。
-private let biometricBridgeSecret = "apex-personal-center-biometric-2026-v1"
 private let biometricChallengeURL = URL(string: "http://127.0.0.1:\(legalKBPort)/api/personal-center/biometric/challenge")!
 private let biometricCompleteURL = URL(string: "http://127.0.0.1:\(legalKBPort)/api/personal-center/verify/biometric")!
-private let loginBiometricBridgeSecret = "apex-login-biometric-2026-v1"
 private let loginBiometricChallengeURL = URL(string: "http://127.0.0.1:\(legalKBPort)/api/login/biometric/challenge")!
 private let loginBiometricCompleteURL = URL(string: "http://127.0.0.1:\(legalKBPort)/api/login/biometric/verify")!
+
+private func biometricRuntimeDirectory() -> URL? {
+    let environment = ProcessInfo.processInfo.environment
+    let home = FileManager.default.homeDirectoryForCurrentUser
+#if STELLA_SOURCE
+    if let path = environment["STELLA_SOURCE_RUNTIME"], !path.isEmpty {
+        return URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+    }
+    return home.appendingPathComponent("Library/Application Support/StellaSource", isDirectory: true)
+#elseif STELLA_PUBLIC
+    return home.appendingPathComponent("Library/Application Support/StellaPublic", isDirectory: true)
+#else
+    if let path = environment["LEGAL_KB_RUNTIME_DIR"], !path.isEmpty {
+        return URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+    }
+    guard let path = Bundle.main.object(forInfoDictionaryKey: "LegalKBFrontendPath") as? String,
+          !path.isEmpty else { return nil }
+    return URL(fileURLWithPath: path, isDirectory: true).deletingLastPathComponent()
+#endif
+}
+
+private func biometricProof(challenge: String, purpose: String) -> String? {
+    guard let url = biometricRuntimeDirectory()?.appendingPathComponent("data/.native-biometric-key") else { return nil }
+    let descriptor = url.path.withCString { Darwin.open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) }
+    guard descriptor >= 0 else { return nil }
+    defer { Darwin.close(descriptor) }
+    var metadata = stat()
+    guard fstat(descriptor, &metadata) == 0,
+          metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+          metadata.st_mode & 0o7777 == 0o600,
+          metadata.st_uid == getuid(), metadata.st_size == 32 else { return nil }
+    var data = Data(count: 32)
+    let count = data.withUnsafeMutableBytes { buffer in
+        Darwin.read(descriptor, buffer.baseAddress, buffer.count)
+    }
+    guard count == 32 else { return nil }
+    let input = Data("stella-biometric-v1:\(purpose):\(challenge)".utf8)
+    return HMAC<SHA256>.authenticationCode(for: input, using: SymmetricKey(data: data))
+        .map { String(format: "%02x", $0) }.joined()
+}
+
+private final class BiometricURLDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
 
 final class DirectoryMonitor {
     private var descriptor: Int32 = -1
@@ -835,6 +880,12 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
         return url.host == "localhost" || url.host == "127.0.0.1"
     }
 
+    private func biometricOrigin(_ url: URL?) -> String? {
+        guard let url = url, url.scheme == "http", url.port == legalKBPort,
+              let host = url.host, host == "localhost" || host == "127.0.0.1" else { return nil }
+        return "http://\(host):\(legalKBPort)"
+    }
+
     private func openExternalURLRequest(_ url: URL) -> Bool {
         guard url.scheme == "legalkb-external" else { return false }
 
@@ -1251,11 +1302,12 @@ extension LegalKBWindowController: WKScriptMessageHandler {
         }
         let action = body["action"] as? String ?? ""
         let requestId = body["requestId"] as? String ?? ""
-        guard isLocalApplicationURL(webView.url) else {
-            replyBiometric(requestId: requestId, payload: ["ok": false, "error": "仅本机 Stella 页面可使用指纹登录"])
-            return
+        let frame = message.frameInfo
+        guard let origin = biometricOrigin(frame.request.url), origin == biometricOrigin(webView.url),
+              frame.securityOrigin.host == frame.request.url?.host else { return }
+        handleBiometricRequest(action: action, requestId: requestId) { [weak self] payload in
+            self?.replyBiometric(frame: frame, origin: origin, requestId: requestId, payload: payload)
         }
-        handleBiometricRequest(action: action, requestId: requestId)
     }
 
     private func updateBrandDockIcon(_ dataURL: String) {
@@ -1418,115 +1470,62 @@ extension LegalKBWindowController: WKScriptMessageHandler {
         }
     }
 
-    private func handleBiometricRequest(action: String, requestId: String) {
+    private func handleBiometricRequest(action: String, requestId: String, reply: @escaping ([String: Any]) -> Void) {
         let context = LAContext()
         context.localizedCancelTitle = "取消"
         var error: NSError?
-
+        let available = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
         if action == "available" {
-            let available = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
-            replyBiometric(requestId: requestId, payload: [
-                "available": available,
-                "error": error?.localizedDescription ?? "",
-            ])
+            reply(["available": available, "error": error?.localizedDescription ?? ""])
             return
         }
-
-        guard action == "verify" || action == "login" else {
-            replyBiometric(requestId: requestId, payload: ["ok": false, "error": "未知的指纹操作"])
+        guard action == "verify" || action == "enroll" || action == "login" else {
+            reply(["ok": false, "error": "未知的指纹操作"])
             return
         }
-
-        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
-            replyBiometric(requestId: requestId, payload: [
-                "ok": false,
-                "error": error?.localizedDescription ?? "本机未开启或未录入指纹，请使用密码验证",
-            ])
+        guard available else {
+            reply(["ok": false, "error": error?.localizedDescription ?? "本机未开启或未录入指纹，请使用密码验证"])
             return
         }
-
         activeBiometricContexts[requestId] = context
         context.evaluatePolicy(
             .deviceOwnerAuthenticationWithBiometrics,
-            localizedReason: action == "login" ? "验证指纹以登录 Stella" : "验证指纹以进入个人中心"
+            localizedReason: action == "login" ? "验证指纹以登录 Stella" : "验证指纹以管理个人中心"
         ) { [weak self] success, evalError in
             guard let self = self else { return }
             DispatchQueue.main.async {
                 self.activeBiometricContexts.removeValue(forKey: requestId)
             }
-            if !success {
-                self.replyBiometric(requestId: requestId, payload: [
-                    "ok": false,
-                    "error": evalError?.localizedDescription ?? "指纹验证未通过",
-                ])
+            guard success else {
+                reply(["ok": false, "error": evalError?.localizedDescription ?? "指纹验证未通过"])
                 return
             }
-            if action == "login" {
-                self.exchangeLoginBiometricSession(requestId: requestId)
-            } else {
-                self.exchangeBiometricSession(requestId: requestId)
-            }
+            self.exchangeBiometricSession(action: action, reply: reply)
         }
     }
 
-    /// Touch ID 通过后，以一次性票据让 WKWebView 建立常规登录 Cookie。
-    private func exchangeLoginBiometricSession(requestId: String) {
+    /// Touch ID 通过后签署一次性挑战。共享密钥留在本机文件中。
+    private func exchangeBiometricSession(action: String, reply: @escaping ([String: Any]) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
+            let login = action == "login"
             do {
                 let challengePayload = try self.syncJSONRequest(
-                    url: loginBiometricChallengeURL,
-                    method: "GET",
-                    body: nil
+                    url: login ? loginBiometricChallengeURL : biometricChallengeURL,
+                    method: "GET", body: nil
                 )
-                let challenge = challengePayload["challenge"] as? String ?? ""
-                guard !challenge.isEmpty else {
-                    self.finishBiometric(requestId: requestId, payload: [
-                        "ok": false, "error": "本地服务未返回指纹验证凭证",
-                    ])
+                guard let challenge = challengePayload["challenge"] as? String, !challenge.isEmpty,
+                      let proof = biometricProof(challenge: challenge, purpose: login ? "login" : "personal-center:\(action)") else {
+                    reply(["ok": false, "error": "本机 Touch ID 桥接不可用，请使用密码验证"])
                     return
                 }
-                let completePayload = try self.syncJSONRequest(
-                    url: loginBiometricCompleteURL,
-                    method: "POST",
-                    body: ["challenge": challenge, "secret": loginBiometricBridgeSecret]
+                let result = try self.syncJSONRequest(
+                    url: login ? loginBiometricCompleteURL : biometricCompleteURL,
+                    method: "POST", body: ["challenge": challenge, "proof": proof, "action": action]
                 )
-                self.finishBiometric(requestId: requestId, payload: completePayload)
+                reply(result)
             } catch {
-                self.finishBiometric(requestId: requestId, payload: [
-                    "ok": false, "error": "无法连接本地服务：\(error.localizedDescription)",
-                ])
-            }
-        }
-    }
-
-    /// Touch ID 通过后，向本地后端兑换个人中心会话；网络操作放到后台线程。
-    private func exchangeBiometricSession(requestId: String) {
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
-            do {
-                let challengePayload = try self.syncJSONRequest(
-                    url: biometricChallengeURL,
-                    method: "GET",
-                    body: nil
-                )
-                let challenge = challengePayload["challenge"] as? String ?? ""
-                guard !challenge.isEmpty else {
-                    self.finishBiometric(requestId: requestId, payload: [
-                        "ok": false, "error": "本地服务未返回指纹验证凭证",
-                    ])
-                    return
-                }
-                let completePayload = try self.syncJSONRequest(
-                    url: biometricCompleteURL,
-                    method: "POST",
-                    body: ["challenge": challenge, "secret": biometricBridgeSecret]
-                )
-                self.finishBiometric(requestId: requestId, payload: completePayload)
-            } catch {
-                self.finishBiometric(requestId: requestId, payload: [
-                    "ok": false, "error": "无法连接本地服务：\(error.localizedDescription)",
-                ])
+                reply(["ok": false, "error": "无法验证 Touch ID：\(error.localizedDescription)"])
             }
         }
     }
@@ -1542,7 +1541,9 @@ extension LegalKBWindowController: WKScriptMessageHandler {
         }
         var result: Result<[String: Any], Error>?
         let semaphore = DispatchSemaphore(value: 0)
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        let session = URLSession(configuration: .ephemeral, delegate: BiometricURLDelegate(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let task = session.dataTask(with: request) { data, response, error in
             defer { semaphore.signal() }
             if let error = error {
                 result = .failure(error)
@@ -1557,7 +1558,7 @@ extension LegalKBWindowController: WKScriptMessageHandler {
                 ))
                 return
             }
-            if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 let detail = payload["detail"] as? String ?? "请求失败"
                 result = .failure(NSError(
                     domain: "LegalKBBiometric",
@@ -1567,9 +1568,10 @@ extension LegalKBWindowController: WKScriptMessageHandler {
                 return
             }
             result = .success(payload)
-        }.resume()
-        _ = semaphore.wait(timeout: .now() + 12)
-        guard let result = result else {
+        }
+        task.resume()
+        guard semaphore.wait(timeout: .now() + 12) == .success, let result = result else {
+            task.cancel()
             throw NSError(
                 domain: "LegalKBBiometric",
                 code: -2,
@@ -1582,10 +1584,6 @@ extension LegalKBWindowController: WKScriptMessageHandler {
         case .failure(let error):
             throw error
         }
-    }
-
-    private func finishBiometric(requestId: String, payload: [String: Any]) {
-        replyBiometric(requestId: requestId, payload: payload)
     }
 
     // 系统剪贴板文件互通：前端在案件文件页按 ⌘C/⌘V 时，
@@ -1696,37 +1694,18 @@ extension LegalKBWindowController: WKScriptMessageHandler {
         }
     }
 
-    private func replyBiometric(requestId: String, payload: [String: Any]) {
+    private func replyBiometric(frame: WKFrameInfo, origin: String, requestId: String, payload: [String: Any]) {
         DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            guard
-                let data = try? JSONSerialization.data(withJSONObject: [requestId, payload], options: []),
-                let args = String(data: data, encoding: .utf8)
-            else { return }
-            // evaluateJavaScript 只在顶层窗口执行；个人中心运行在 iframe 中。
-            // window.postMessage 只会投递给被调用的那个 window，不会自动向子 frame
-            // 传播，因此必须显式遍历并投递给每个子 frame。
-            let script = """
-            (function () {
-              var args = \(args);
-              if (typeof window.__pcBiometricReply === 'function') { window.__pcBiometricReply(args[0], args[1]); }
-              if (typeof window.__pcSettingsBiometricReply === 'function') { window.__pcSettingsBiometricReply(args[0], args[1]); }
-              var message = { type: 'pcBiometricReply', requestId: args[0], payload: args[1] };
-              function notifyChildren(parentWindow) {
-                var count = 0;
-                try { count = parentWindow.frames.length; } catch (e) { return; }
-                for (var i = 0; i < count; i++) {
-                  var child = parentWindow.frames[i];
-                  try { child.postMessage(message, '*'); } catch (e) {}
-                  try { notifyChildren(child); } catch (e) {}
-                }
-              }
-              notifyChildren(window);
-            })();
-            """
-            self.webView.evaluateJavaScript(script, completionHandler: nil)
+            guard let self = self, self.biometricOrigin(self.webView.url) == origin else { return }
+            self.webView.callAsyncJavaScript("""
+                if (window.location.origin !== origin) return;
+                window.__pcBiometricReply?.(requestId, payload);
+                window.__pcSettingsBiometricReply?.(requestId, payload);
+                """, arguments: ["origin": origin, "requestId": requestId, "payload": payload],
+                in: frame, in: .page, completionHandler: nil)
         }
     }
+
 }
 
 extension Notification.Name {

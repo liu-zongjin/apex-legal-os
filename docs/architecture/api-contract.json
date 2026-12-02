@@ -2462,6 +2462,16 @@
       "source": "backend/case_automation.py"
     },
     {
+      "method": "GET",
+      "path": "/api/contract-templates/default",
+      "source": "backend/case_automation.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/contract-templates/default",
+      "source": "backend/case_automation.py"
+    },
+    {
       "method": "POST",
       "path": "/api/contract-templates/{template_id}/analyze",
       "source": "backend/case_automation.py"

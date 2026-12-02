@@ -61,10 +61,10 @@
     .inspector-backdrop { position:fixed; inset:0; z-index:35; background:rgba(20,24,32,.24); -webkit-backdrop-filter:blur(7px); backdrop-filter:blur(7px); } .inspector-backdrop[hidden] { display:none; }
     .inspector { position:fixed; top:78px; right:clamp(18px, 2.4vw, 38px); z-index:40; display:flex; width:min(620px, calc(100vw - 48px)); max-height:calc(100vh - 100px); flex-direction:column; overflow:hidden; padding:0; border-color:color-mix(in srgb,var(--kc-text) 12%,transparent); background:var(--kc-card-strong); box-shadow:0 28px 80px rgba(15,23,42,.20); } .inspector[hidden] { display:none; }
     .inspector-header { flex:none; padding:24px 30px 20px; border-bottom:1px solid var(--kc-line); background:linear-gradient(180deg,color-mix(in srgb,var(--kc-card-strong) 100%,transparent),color-mix(in srgb,var(--kc-card-strong) 92%,transparent)); } .inspector-header-top, .inspector-header-tools { display:flex; align-items:center; justify-content:space-between; gap:14px; } .inspector-header-top { margin-bottom:10px; } .inspector-kicker { display:flex; align-items:center; gap:8px; color:var(--kc-red); font-size:12px; font-weight:700; letter-spacing:.08em; } .inspector-id { color:var(--kc-muted); font-size:12px; font-weight:500; letter-spacing:0; } .inspector-status { display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:999px; color:var(--kc-muted); background:color-mix(in srgb,var(--kc-text) 7%,transparent); font-size:11px; white-space:nowrap; } .inspector-status::before { content:''; width:6px; height:6px; border-radius:50%; background:#d1a72c; } .inspector-status.review::before { background:var(--kc-blue); } .inspector-status.rejected::before { background:#b84b4b; } .inspector-status.approved::before { background:#32704d; } .inspector-header h2 { margin:0 38px 0 0; color:var(--kc-text); font-size:clamp(21px,2vw,28px); line-height:1.34; letter-spacing:-.03em; } .inspector-close { flex:none; border:0; border-radius:10px; padding:5px 9px; color:var(--kc-muted); background:transparent; font-size:24px; line-height:1; } .inspector-close:hover { color:var(--kc-text); background:color-mix(in srgb,var(--kc-text) 7%,transparent); }
-    .inspector-body { min-height:0; overflow:auto; padding:0 30px 26px; } .inspector-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; padding:17px 0 2px; } .inspector-summary-item { min-width:0; padding:10px 12px; border:1px solid var(--kc-line); border-radius:12px; background:color-mix(in srgb,var(--kc-text) 3%,transparent); } .inspector-summary-item span { display:block; color:var(--kc-muted); font-size:11px; } .inspector-summary-item strong { display:block; margin-top:2px; overflow:hidden; color:var(--kc-text); font-size:13px; font-weight:600; text-overflow:ellipsis; white-space:nowrap; }
-    .inspector-section { margin-top:24px; } .section-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-bottom:9px; } .section-head h3 { margin:0; color:var(--kc-text); font-size:15px; letter-spacing:-.01em; } .section-head small { color:var(--kc-muted); font-size:11px; } .section-note { margin:-3px 0 10px; color:var(--kc-muted); font-size:12px; } .read-content { padding:13px 15px; border:1px solid var(--kc-line); border-radius:13px; color:var(--kc-text); background:color-mix(in srgb,var(--kc-text) 4%,transparent); line-height:1.75; white-space:pre-wrap; } .read-content.is-empty { color:var(--kc-muted); }
+    .inspector-body { min-height:0; overflow:auto; padding:0 30px 26px; }
+    .inspector-section { margin-top:24px; } .section-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-bottom:9px; } .section-head h3 { margin:0; color:var(--kc-text); font-size:15px; letter-spacing:-.01em; } .section-head small { color:var(--kc-muted); font-size:11px; } .read-content { padding:13px 15px; border:1px solid var(--kc-line); border-radius:13px; color:var(--kc-text); background:color-mix(in srgb,var(--kc-text) 4%,transparent); line-height:1.75; white-space:pre-wrap; } .read-content.is-empty { color:var(--kc-muted); }
     .evidence-list { display:grid; gap:9px; } .evidence-item { margin:0; padding:13px 15px; border:1px solid var(--kc-line); border-left:3px solid color-mix(in srgb,var(--kc-red) 58%,transparent); border-radius:0 13px 13px 0; background:color-mix(in srgb,var(--kc-text) 4%,transparent); } .evidence-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:7px; color:var(--kc-muted); font-size:12px; line-height:1.45; } .evidence-heading strong { color:var(--kc-text); font-weight:600; } .evidence-heading .soft-button { flex:none; padding:2px 6px; color:var(--kc-red); font-size:12px; } .evidence-item p { margin:0; color:var(--kc-text); line-height:1.7; white-space:pre-wrap; } .evidence-empty { padding:14px 15px; border:1px dashed var(--kc-line); border-radius:13px; color:var(--kc-muted); font-size:12px; }
-    .metadata-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } .metadata-item { min-width:0; padding:10px 12px; border-radius:12px; background:color-mix(in srgb,var(--kc-text) 4%,transparent); } .metadata-item span { display:block; margin-bottom:2px; color:var(--kc-muted); font-size:11px; } .metadata-item strong { display:block; color:var(--kc-text); font-size:12px; font-weight:600; line-height:1.5; word-break:break-word; }
+    .metadata-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:0; } .metadata-item { min-width:0; padding:10px 12px; border-radius:12px; background:color-mix(in srgb,var(--kc-text) 4%,transparent); } .metadata-item span { display:block; margin-bottom:2px; color:var(--kc-muted); font-size:11px; } .metadata-item strong { display:block; color:var(--kc-text); font-size:12px; font-weight:600; line-height:1.5; word-break:break-word; }
     .edit-field { display:block; margin:0; color:var(--kc-text); font-size:12px; } .edit-field + .edit-field { margin-top:13px; } .field-label { display:block; font-weight:600; } .field-help { display:block; margin-top:2px; color:var(--kc-muted); font-size:11px; line-height:1.45; } .edit-field input, .edit-field textarea { display:block; width:100%; margin-top:7px; border:1px solid var(--kc-line); border-radius:12px; padding:11px 13px; color:var(--kc-text); background:var(--kc-card-strong); outline:0; line-height:1.65; box-shadow:inset 0 1px 2px rgba(15,23,42,.03); } .edit-field textarea { min-height:92px; max-height:280px; resize:vertical; overflow:auto; } .edit-field textarea.statement-field { min-height:132px; } .edit-field textarea.note-field { min-height:76px; } .edit-field textarea::placeholder { color:var(--kc-muted); opacity:.8; } .edit-field input:focus, .edit-field textarea:focus { border-color:color-mix(in srgb,var(--kc-red) 55%,transparent); box-shadow:0 0 0 3px color-mix(in srgb,var(--kc-red) 10%,transparent); }
     .inspector-feedback { flex-basis:100%; color:var(--kc-muted); font-size:13px; } .knowledge-case-layer { position:fixed; inset:0; z-index:55; display:grid; grid-template-columns:minmax(0,1fr); place-items:center; padding:20px; background:rgba(20,24,32,.3); } .knowledge-case-layer[hidden] { display:none; } .knowledge-case-dialog { display:flex; flex-direction:column; min-width:0; width:min(600px,100%); max-height:min(720px,calc(100vh - 40px)); padding:24px; gap:14px; border:1px solid var(--kc-line); border-radius:20px; background:var(--kc-card-strong); box-shadow:var(--apex-shadow-float); } .knowledge-case-dialog h3 { margin:0; } .knowledge-case-dialog p { margin:0; color:var(--kc-muted); } .knowledge-case-dialog input { width:100%; box-sizing:border-box; padding:10px 12px; border:1px solid var(--kc-line); border-radius:11px; color:var(--kc-text); background:var(--kc-card-strong); } .knowledge-case-dialog .apex-case-picker-inline { min-height:0; flex:1; } .knowledge-case-actions { display:flex; justify-content:flex-end; } .knowledge-case-actions button { border:1px solid var(--kc-line); border-radius:11px; padding:8px 14px; color:var(--kc-text); background:transparent; }
     .inspector-footer { flex:none; display:flex; flex-wrap:wrap; gap:8px; padding:14px 30px 16px; border-top:1px solid var(--kc-line); background:var(--kc-card-strong); } .inspector-footer button { border:1px solid var(--kc-line); border-radius:11px; padding:9px 13px; color:var(--kc-text); background:transparent; } .inspector-footer button:hover { background:color-mix(in srgb,var(--kc-text) 6%,transparent); } .inspector-footer .primary { color:#fff; border-color:var(--kc-red); background:var(--kc-red); } .inspector-footer .danger { color:var(--kc-red); }
@@ -79,10 +79,58 @@
     @media (prefers-reduced-transparency: reduce) { .glass-bar, .search-wrap input, .case-menu { background:var(--kc-card-strong); -webkit-backdrop-filter:none; backdrop-filter:none; } }
     @media (max-width:850px) { .shell { padding:0 14px 35px; } .glass-bar { gap:8px; padding-left:11px; } .brand { min-width:0; } .brand small { display:none; } .mode-nav button { padding:8px 9px; } .search-page.has-inspector { padding-right:0; } .inspector { inset:60px 12px 12px; width:auto; max-height:none; transform:none; } .inspector:not([hidden]) { animation:inspector-slide var(--apex-duration-normal) var(--apex-ease); } .inspector-header, .inspector-body, .inspector-footer { padding-left:20px; padding-right:20px; } .hero { grid-template-columns:1fr; gap:26px; } }
     @keyframes inspector-slide { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
-    @media (max-width:520px) { .inspector-summary, .metadata-grid { grid-template-columns:1fr; } .inspector-header h2 { font-size:21px; } }
+    @media (max-width:520px) { .metadata-grid { grid-template-columns:1fr; } .inspector-header h2 { font-size:21px; } }
     @media (max-width:900px) { .review-layout { grid-template-columns:minmax(220px,.8fr) minmax(0,1.2fr); gap:14px; } .review-layout .review-card { padding:30px 26px; } }
     @media (max-width:650px) { .glass-bar { position:static; border-radius:17px; } .mode-nav { order:3; flex-basis:100%; overflow:auto; justify-content:flex-start; } .glass-bar { flex-wrap:wrap; } .bar-action { margin-left:auto; } .hero { margin-top:18px; padding:32px 24px; } .hero h1 { font-size:32px; } .today-grid, .subgrid, .governance-stats { grid-template-columns:1fr; } .review-layout { grid-template-columns:1fr; gap:14px; } .review-layout .review-domain-picker { height:auto; } .review-layout .review-domain-hint { margin-top:10px; padding-top:0; } .review-layout .review-card { min-height:0; padding:27px 19px; } .review-card h3 { font-size:21px; } .review-source { align-items:flex-start; flex-direction:column; } .bulk-toolbar { align-items:flex-start; flex-wrap:wrap; } .bulk-count { flex-basis:100%; order:3; margin-right:0; } .governance-head { align-items:flex-start; flex-direction:column; } }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration:0ms !important; transition-duration:0ms !important; } }
+    .inspector.claim-reader { width:min(780px,calc(100vw - 48px)); max-height:calc(100dvh - 44px); }
+    body.article-claim-entry.inspector-open .shell { visibility:hidden; }
+    body.article-claim-entry .inspector-backdrop { background:transparent; -webkit-backdrop-filter:none; backdrop-filter:none; }
+    .claim-reader .inspector-header { padding:15px 24px 14px; background:var(--kc-card-strong); }
+    .claim-reader .inspector-header-top { margin-bottom:3px; }
+    .claim-reader .inspector-header h2 { margin:0; font-size:clamp(21px, 2.3vw, 26px); overflow-wrap:anywhere; }
+    .claim-reader .inspector-header-tools { gap:8px; }
+    .claim-reader .inspector-kicker { flex-wrap:wrap; gap:2px 9px; letter-spacing:0; }
+    .claim-reader .inspector-close { display:grid; place-items:center; min-width:32px; min-height:32px; padding:0; }
+    .claim-reader .inspector-body { padding:15px 24px 19px; overscroll-behavior:contain; }
+    .claim-reader .inspector-section { margin:0; min-width:0; }
+    .claim-reader .inspector-body > * + * { margin-top:16px; }
+    .claim-reader .section-head { margin-bottom:5px; }
+    .claim-reader .section-head h3 { font-size:13px; }
+    .claim-reader .read-content { padding:0; border:0; background:transparent; overflow-wrap:anywhere; }
+    .claim-reader .inspector-rule {
+      padding:12px 14px;
+      border-inline-start:3px solid color-mix(in srgb,var(--kc-red) 58%,var(--kc-line));
+      border-radius:var(--apex-radius-md);
+      background:color-mix(in srgb,var(--kc-red) 6%,var(--kc-card-strong));
+    }
+    .claim-reader .inspector-rule .read-content { font-size:15px; }
+    .inspector-boundaries { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 22px; }
+    .claim-reader .inspector-boundaries { padding-block:0 15px; border-bottom:1px solid var(--kc-line); }
+    .claim-reader .evidence-item { padding:10px 12px; border:1px solid var(--kc-line); border-radius:var(--apex-radius-md); }
+    .claim-reader .evidence-heading { gap:4px 10px; align-items:baseline; flex-wrap:wrap; }
+    .claim-reader .evidence-title { flex:1 1 240px; overflow-wrap:anywhere; }
+    .claim-reader .evidence-item p { overflow-wrap:anywhere; }
+    .claim-reader .metadata-grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px 14px; }
+    .claim-reader .metadata-item { padding:0; background:transparent; }
+    .metadata-item dd { margin:0; overflow-wrap:anywhere; }
+    .claim-reader .inspector-footer { padding:9px 24px; gap:5px 8px; }
+    .claim-reader .inspector-footer button { padding:6px 10px; border-radius:var(--apex-radius-sm); font-size:13px; }
+    .claim-reader .inspector-footer button:not(.primary) { border-color:transparent; }
+    .claim-reader .inspector-footer .primary { margin-inline-start:auto; }
+    .claim-reader .inspector-feedback:empty { display:none; }
+    .inspector button:focus-visible { outline:2px solid var(--kc-blue); outline-offset:2px; }
+    @media (max-width:850px) {
+      .inspector.claim-reader { inset:12px; width:auto; max-height:none; }
+    }
+    @media (max-width:560px) {
+      .claim-reader .inspector-header, .claim-reader .inspector-body, .claim-reader .inspector-footer { padding-inline:14px; }
+      .inspector-boundaries { grid-template-columns:1fr; }
+      .claim-reader .metadata-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .claim-reader .inspector-footer { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .claim-reader .inspector-footer .primary { margin-inline-start:0; }
+      .claim-reader .inspector-feedback { grid-column:1/-1; }
+    }
   </style>
   <link rel="stylesheet" href="/static/color-theme.css?v=12">
   <link rel="stylesheet" href="/static/apex-case-picker.css?v=1">
@@ -139,9 +187,9 @@
       <div class="governance-statuses" id="governance-statuses" aria-label="审核队列"><button type="button" class="active" data-gov-status="needs_review">需复核</button><button type="button" data-gov-status="pending">待审核</button></div>
       <div class="surface governance-list" id="governance-list"><div class="empty">正在加载治理队列…</div></div>
     </section>
-    <div class="inspector-backdrop" id="inspector-backdrop" hidden></div>
-    <aside class="surface inspector" id="inspector" hidden></aside>
   </div>
+  <div class="inspector-backdrop" id="inspector-backdrop" hidden></div>
+  <aside class="surface inspector" id="inspector" hidden></aside>
   <div class="knowledge-case-layer" id="inspector-case-select" hidden>
     <section class="knowledge-case-dialog" role="dialog" aria-modal="true" aria-labelledby="knowledge-case-title">
       <h3 id="knowledge-case-title">选择案件</h3><p>选择要加入案件研究的案件。</p>
@@ -159,6 +207,8 @@
   </div>
   <script>
     const REVIEW_DOMAINS_KEY = 'legalKnowledgeReviewDomains:v1';
+    const articleClaimEntry = window.parent !== window && new URLSearchParams(location.search).get('from_article') === '1';
+    let inspectorTrigger = null;
     function normalizeReviewDomains(values){ const result=[]; for(const value of Array.isArray(values)?values:[]){ const domain=String(value||'').replace(/\s+/g,' ').trim().slice(0,80); if(domain&&!result.includes(domain))result.push(domain); } return result; }
     function loadReviewDomains(){ try{return normalizeReviewDomains(JSON.parse(localStorage.getItem(REVIEW_DOMAINS_KEY)||'[]'));}catch(e){return [];} }
     function saveReviewDomains(){ try{localStorage.setItem(REVIEW_DOMAINS_KEY,JSON.stringify(state.reviewDomains));}catch(e){} }
@@ -174,7 +224,22 @@
     const claimBoundary = item => { const parts=[]; if(item.conditions_text) parts.push(['适用',compactText(item.conditions_text,108)]); if(item.exceptions_text) parts.push(['例外',compactText(item.exceptions_text,108)]); return parts; };
     async function logEvent(event_type, claim_id=null, issue_id=null){ try { await api('/api/legal-knowledge/events',{method:'POST',body:JSON.stringify({event_type,claim_id,issue_id,case_id:state.caseId})}); } catch(e) {} }
     function setTheme(dark, persist=true){ document.documentElement.classList.toggle('dark-mode',dark); document.body.classList.toggle('dark-mode',dark); document.getElementById('theme-toggle').textContent=dark?'☾':'☼'; if(persist){try{localStorage.setItem('theme',dark?'dark':'light');}catch(e){} if(window.parent!==window)window.parent.postMessage({type:'setTheme',dark},location.origin);} }
-    function hideInspector(){ const root=document.getElementById('inspector'); root.hidden=true; document.getElementById('inspector-backdrop').hidden=true; document.body.classList.remove('inspector-open'); document.getElementById('page-search').classList.remove('has-inspector'); }
+    function hideInspector(){
+      document.getElementById('inspector').hidden=true;
+      document.getElementById('inspector-backdrop').hidden=true;
+      document.querySelector('.shell').inert=false;
+      document.body.classList.remove('inspector-open');
+      document.getElementById('page-search').classList.remove('has-inspector');
+      if(inspectorTrigger?.isConnected)inspectorTrigger.focus({preventScroll:true});
+      inspectorTrigger=null;
+    }
+    function closeInspector(){
+      if (articleClaimEntry) {
+        window.parent.postMessage({type:'apex:knowledge-close-article-claim', version:1}, location.origin);
+      } else {
+        hideInspector();
+      }
+    }
     function setMode(mode){ state.mode=mode; if(mode!=='search'&&mode!=='governance')hideInspector(); document.querySelectorAll('[data-mode]').forEach(button=>{const active=button.dataset.mode===mode; if(button.closest('.mode-nav')){button.classList.toggle('active',active);button.setAttribute('aria-selected',String(active));}}); document.getElementById('search-bar').hidden=mode!=='search'; document.querySelectorAll('.page').forEach(page=>{const active=page.id===`page-${mode}`; page.classList.toggle('active',active); page.hidden=!active;}); if(mode==='search'){document.getElementById('search-input').focus(); if(!state.results.length)runSearch();} if(mode==='review')loadReview(); if(mode==='governance')loadGovernance(); }
     function renderCases(){ const selected=state.cases.find(item=>Number(item.id)===state.caseId); document.getElementById('case-toggle').textContent=selected?.title||'未选择案件'; document.getElementById('case-toggle').setAttribute('aria-expanded',String(!document.getElementById('case-menu').hidden)); caseContextPicker.setValue(state.caseId); const context=document.getElementById('search-case-context'); context.innerHTML=selected?`<span>当前案件：${esc(selected.title||'未命名案件')} · 仅对已命中的知识调整排序</span><button type="button" id="search-case-clear">清除案件</button>`:'<span>未限定案件</span>'; document.getElementById('search-case-clear')?.addEventListener('click',()=>{state.caseId=null;localStorage.removeItem('legalKnowledgeCaseId');renderCases();loadHome();runSearch();}); }
     function renderRows(target,items,empty){ const root=document.getElementById(target); root.innerHTML=items?.length?items.map(item=>`<button class="knowledge-row" type="button" data-claim-id="${Number(item.id)}"><span><b>${esc(claimTitle(item))}</b><small>${esc(item.statement||'')}</small>${target==='case-related'&&item.case_match_reasons?.length?`<small class="match-reason">${esc(item.case_match_reasons.join(' · '))}</small>`:''}</span><span class="arrow">›</span></button>`).join(''):`<div class="empty">${empty}</div>`; root.querySelectorAll('[data-claim-id]').forEach(button=>button.addEventListener('click',()=>openClaim(Number(button.dataset.claimId)))); }
@@ -224,17 +289,113 @@
       } catch(e){if(request===state.searchRequest)toast(e.message);}
       finally{if(request===state.searchRequest)state.searchLoading=false;}
     }
-    function evidenceMarkup(detail){ const items=(detail.evidence||[]).filter(item=>Number(item.verified)!==0).slice(0,6); if(!items.length)return '<div class="evidence-empty">暂无已核验的原文依据，补充依据后才能审核通过。</div>'; return `<div class="evidence-list">${items.map((item,index)=>`<div class="evidence-item"><div class="evidence-heading"><span><strong>依据 ${index+1}</strong> · 《${esc(item.article_title||'原文')}》第${esc(item.paragraph_index||'—')}段</span><button class="soft-button" type="button" data-source='${esc(JSON.stringify({articleId:item.article_id,title:item.article_title,charStart:item.char_start,quote:item.quote}))}'>查看原文</button></div><p>${esc(item.quote||'暂无引文')}</p></div>`).join('')}</div>`; }
+    function evidenceMarkup(detail, editable){
+      const items=(detail.evidence||[]).filter(item=>Number(item.verified)!==0).slice(0,6);
+      if(!items.length)return `<div class="evidence-empty">${editable?'暂无已核验的原文依据，补充依据后才能审核通过。':'暂无已核验的原文依据。'}</div>`;
+      return `<div class="evidence-list">${items.map(item=>{
+        const title=item.article_title||'原文';
+        const paragraph=item.paragraph_index ? ` · 第 ${esc(item.paragraph_index)} 段` : '';
+        const source=esc(JSON.stringify({articleId:item.article_id,title:item.article_title,charStart:item.char_start,quote:item.quote}));
+        return `<blockquote class="evidence-item">
+          <div class="evidence-heading"><span class="evidence-title"><strong>《${esc(title)}》</strong>${paragraph}</span>
+            <button class="soft-button" type="button" data-source='${source}'>查看原文 <span aria-hidden="true">↗</span></button></div>
+          <p>${esc(item.quote||'暂无引文')}</p>
+        </blockquote>`;
+      }).join('')}</div>`;
+    }
     async function openClaim(claimId){ const request=++state.claimRequest; try { const detail=await api(`/api/legal-knowledge/claims/${claimId}`); if(request!==state.claimRequest)return; state.selected=detail; renderInspector(detail); if(detail.review_status==='approved')await api(`/api/legal-knowledge/claims/${claimId}/use`,{method:'POST',body:JSON.stringify({action:'open',case_id:state.caseId})}); } catch(e){ if(request===state.claimRequest)toast(e.message); } }
     const reviewStatusLabel = status => ({pending:'待审核',needs_review:'需复核',rejected:'已驳回',approved:'已通过',merged:'已合并'}[status]||'待处理');
     const reviewStatusClass = status => status==='needs_review'?'review':status==='rejected'?'rejected':status==='approved'?'approved':'';
-    function inspectorContentSection({title,label,help,value,id,editable,empty='暂未补充',className='',placeholder=''}){ const text=String(value||'').trim(); return `<section class="inspector-section"><div class="section-head"><h3>${title}</h3><small>${editable?'可编辑':text?'已整理':'待补充'}</small></div>${editable?`<label class="edit-field"><span class="field-label">${label}</span><span class="field-help">${help}</span><textarea id="${id}" class="${className}" placeholder="${placeholder}">${esc(value||'')}</textarea></label>`:`<div class="read-content ${text?'':'is-empty'}">${esc(text||empty)}</div>`}</section>`; }
+    function inspectorContentSection({title,label,help,value,id,editable,empty,className,placeholder,emphasis=false}){
+      const text=String(value||'').trim();
+      return `<section class="inspector-section${emphasis?' inspector-rule':''}">
+        <div class="section-head"><h3>${title}</h3></div>
+        ${editable?`<label class="edit-field"><span class="field-label">${label}</span><span class="field-help">${help}</span>
+          <textarea id="${id}" class="${className}" placeholder="${placeholder}">${esc(value||'')}</textarea></label>`
+          :`<div class="read-content${text?'':' is-empty'}">${esc(text||empty)}</div>`}
+      </section>`;
+    }
     function renderInspector(detail){
-      const editable=state.mode==='governance'; const issue=(detail.issues||[])[0]||{}; const status=detail.review_status||'pending'; const evidenceCount=(detail.evidence||[]).filter(item=>Number(item.verified)!==0).length; const updated=detail.updated_at?String(detail.updated_at).slice(0,10):'未记录'; const root=document.getElementById('inspector'); const backdrop=document.getElementById('inspector-backdrop');
-      root.hidden=false; root.classList.toggle('governance-inspector',editable); root.setAttribute('role','dialog'); root.setAttribute('aria-modal','true'); root.setAttribute('aria-labelledby','inspector-title'); backdrop.hidden=false; document.body.classList.add('inspector-open'); document.getElementById('page-search').classList.toggle('has-inspector',state.mode==='search');
-      const metadata=[['结论类型',detail.claim_type||'规则'],['程序阶段',detail.procedural_stage||'未标注'],['权威层级',detail.authority_level||detail.authority_type||'以原文为准'],['地域 / 法院', [detail.jurisdiction,detail.court_level].filter(Boolean).join(' · ')||'未标注'],['有效期间', [detail.valid_from||'未标注',detail.valid_to||'未标注'].join(' 至 ')]];
-      root.innerHTML=`<div class="inspector-header"><div class="inspector-header-top"><div class="inspector-kicker"><span>${esc(issue.domain||'综合法律')}</span><span class="inspector-id">结论 #${Number(detail.id)||'—'}</span></div><div class="inspector-header-tools"><span class="inspector-status ${reviewStatusClass(status)}">${reviewStatusLabel(status)}</span><button class="inspector-close" type="button" aria-label="关闭知识详情" id="inspector-close">×</button></div></div><h2 id="inspector-title">${esc(issue.title||'法律结论')}</h2><p class="section-note">${editable?'请先核对规则、适用范围与原文依据，再决定审核状态。':'先看规则结论，再核对适用条件、例外和原文依据。'}</p></div><div class="inspector-body"><div class="inspector-summary"><div class="inspector-summary-item"><span>核验依据</span><strong>${evidenceCount} 项已核验</strong></div><div class="inspector-summary-item"><span>最近更新</span><strong>${esc(updated)}</strong></div><div class="inspector-summary-item"><span>使用提示</span><strong>${editable?'审核时自动保存修改':'可复制或加入案件'}</strong></div></div>${inspectorContentSection({title:'规则结论',label:'结论内容',help:'用一句完整、可独立引用的话说明法律规则。',value:detail.statement,id:'edit-statement',editable,className:'statement-field',placeholder:'请填写可独立引用的规则结论',empty:'暂无规则结论'})}${inspectorContentSection({title:'适用条件',label:'适用条件',help:'写明触发规则所需的事实、程序或效力条件。没有特别条件可留空。',value:detail.conditions_text,id:'edit-conditions',editable,className:'conditions-field',placeholder:'例如：当……且……时',empty:'暂无特别适用条件'})}${inspectorContentSection({title:'例外与限制',label:'例外与限制',help:'写明不适用、排除或需要特别注意的情形。没有特别限制可留空。',value:detail.exceptions_text,id:'edit-exceptions',editable,className:'exceptions-field',placeholder:'例如：但……情形除外',empty:'暂无特别例外或限制'})}<section class="inspector-section"><div class="section-head"><h3>核验依据</h3><small>${evidenceCount} 项已核验</small></div>${evidenceMarkup(detail)}</section><section class="inspector-section"><div class="section-head"><h3>来源与效力</h3><small>辅助判断</small></div><div class="metadata-grid">${metadata.map(([label,value])=>`<div class="metadata-item"><span>${label}</span><strong>${esc(value)}</strong></div>`).join('')}</div></section>${editable?`<section class="inspector-section"><div class="section-head"><h3>审核备注</h3><small>仅供内部记录</small></div><label class="edit-field"><span class="field-label">备注内容</span><span class="field-help">记录本次审核的依据、疑点或后续处理建议。</span><textarea id="edit-note" class="note-field" placeholder="例如：已核对第15条，建议补充适用条件。">${esc(detail.reviewer_note||'')}</textarea></label></section>`:''}</div><div class="inspector-footer">${editable?`<button type="button" id="save-claim">保存修改</button><button class="primary" type="button" data-review="approve">审核通过</button><button class="danger" type="button" data-review="reject">驳回</button><button type="button" data-review="mark_needs_review">标记需复核</button>`:`<button type="button" id="favorite-claim">${detail.learning?.is_favorite?'取消收藏':'收藏'}</button><button class="primary" type="button" id="copy-claim">复制规范引用</button><button type="button" id="add-to-case">加入案件研究</button><button type="button" id="ask-claim">基于此提问</button><div id="inspector-feedback" class="inspector-feedback" role="status" aria-live="polite"></div>`}</div>`;
-      document.getElementById('inspector-close').addEventListener('click',hideInspector); root.querySelectorAll('[data-source]').forEach(button=>button.addEventListener('click',()=>{try{parent.postMessage({type:'openKnowledgeSource',...JSON.parse(button.dataset.source)},location.origin);logEvent('source_open',detail.id);}catch(e){}})); if(editable){document.getElementById('save-claim').addEventListener('click',()=>saveClaim());root.querySelectorAll('[data-review]').forEach(button=>button.addEventListener('click',()=>reviewClaim(button.dataset.review)));}else{document.getElementById('favorite-claim').addEventListener('click',()=>toggleFavorite(detail));document.getElementById('copy-claim').addEventListener('click',()=>copyClaim(detail));document.getElementById('add-to-case').addEventListener('click',()=>addToCase(detail));document.getElementById('ask-claim').addEventListener('click',()=>askAboutClaim(detail));}
+      const editable=state.mode==='governance';
+      const issue=(detail.issues||[])[0]||{};
+      const status=detail.review_status||'pending';
+      const evidenceCount=(detail.evidence||[]).filter(item=>Number(item.verified)!==0).length;
+      const updated=detail.updated_at?String(detail.updated_at).slice(0,10):'';
+      const root=document.getElementById('inspector');
+      const firstOpen=root.hidden;
+      const previousFocus=root.contains(document.activeElement)?document.activeElement.id:'';
+      const previousScroll=root.querySelector('.inspector-body')?.scrollTop||0;
+      if(firstOpen)inspectorTrigger=document.activeElement;
+      root.hidden=false;
+      root.classList.toggle('governance-inspector',editable);
+      root.classList.toggle('claim-reader',!editable);
+      root.setAttribute('role','dialog');
+      root.setAttribute('aria-modal','true');
+      root.setAttribute('aria-labelledby','inspector-title');
+      document.getElementById('inspector-backdrop').hidden=false;
+      hideSearchHistoryPanels();
+      document.querySelector('.shell').inert=true;
+      document.body.classList.add('inspector-open');
+      document.body.classList.toggle('article-claim-entry',articleClaimEntry);
+      document.getElementById('page-search').classList.toggle('has-inspector',state.mode==='search');
+      const metadata=[
+        ['结论类型',detail.claim_type||'规则'],
+        ['程序阶段',detail.procedural_stage||'未标注'],
+        ['权威层级',detail.authority_level||detail.authority_type||'以原文为准'],
+        ['地域 / 法院',[detail.jurisdiction,detail.court_level].filter(Boolean).join(' · ')||'未标注'],
+        ['有效期间',[detail.valid_from||'未标注',detail.valid_to||'未标注'].join(' 至 ')]
+      ];
+      const rule=inspectorContentSection({title:'规则结论',label:'结论内容',help:'用一句完整、可独立引用的话说明法律规则。',
+        value:detail.statement,id:'edit-statement',editable,className:'statement-field',placeholder:'请填写可独立引用的规则结论',empty:'暂无规则结论',emphasis:true});
+      const conditions=inspectorContentSection({title:'适用条件',label:'适用条件',help:'写明触发规则所需的事实、程序或效力条件。没有特别条件可留空。',
+        value:detail.conditions_text,id:'edit-conditions',editable,className:'conditions-field',placeholder:'例如：当……且……时',empty:'暂无特别适用条件'});
+      const exceptions=inspectorContentSection({title:'例外与限制',label:'例外与限制',help:'写明不适用、排除或需要特别注意的情形。没有特别限制可留空。',
+        value:detail.exceptions_text,id:'edit-exceptions',editable,className:'exceptions-field',placeholder:'例如：但……情形除外',empty:'暂无特别例外或限制'});
+      root.innerHTML=`
+        <div class="inspector-header">
+          <div class="inspector-header-top">
+            <div class="inspector-kicker"><span>${esc(issue.domain||'综合法律')}</span>
+              ${editable?`<span class="inspector-id">结论 #${Number(detail.id)||'—'}</span>`:''}
+              ${updated?`<span class="inspector-id">${esc(updated)} 更新</span>`:''}
+            </div>
+            <div class="inspector-header-tools">
+              <span class="inspector-status ${reviewStatusClass(status)}">${reviewStatusLabel(status)}</span>
+              <button class="inspector-close" type="button" aria-label="关闭知识详情" title="${articleClaimEntry?'返回文章':'关闭知识详情'}" id="inspector-close">×</button>
+            </div>
+          </div>
+          <h2 id="inspector-title">${esc(issue.title||'法律结论')}</h2>
+        </div>
+        <div class="inspector-body">
+          ${rule}
+          ${editable?conditions+exceptions:`<div class="inspector-boundaries">${conditions}${exceptions}</div>`}
+          <section class="inspector-section">
+            <div class="section-head"><h3>核验依据</h3>${evidenceCount?`<small>${evidenceCount} 项已核验</small>`:''}</div>
+            ${evidenceMarkup(detail,editable)}
+          </section>
+          <section class="inspector-section">
+            <div class="section-head"><h3>来源与效力</h3></div>
+            <dl class="metadata-grid">${metadata.map(([label,value])=>`<div class="metadata-item"><dt><span>${label}</span></dt><dd><strong>${esc(value)}</strong></dd></div>`).join('')}</dl>
+          </section>
+          ${editable?`<section class="inspector-section">
+            <div class="section-head"><h3>审核备注</h3></div><label class="edit-field"><span class="field-label">备注内容</span>
+            <span class="field-help">记录本次审核的依据、疑点或后续处理建议。</span>
+            <textarea id="edit-note" class="note-field" placeholder="例如：已核对第15条，建议补充适用条件。">${esc(detail.reviewer_note||'')}</textarea></label>
+          </section>`:''}
+        </div>
+        <div class="inspector-footer">
+          ${editable?`<button type="button" id="save-claim">保存修改</button>
+            <button class="primary" type="button" data-review="approve">审核通过</button>
+            <button class="danger" type="button" data-review="reject">驳回</button>
+            <button type="button" data-review="mark_needs_review">标记需复核</button>`
+            :`<button type="button" id="favorite-claim">${detail.learning?.is_favorite?'取消收藏':'收藏'}</button>
+            <button type="button" id="add-to-case">加入案件研究</button>
+            <button type="button" id="ask-claim">基于此提问</button>
+            <button class="primary" type="button" id="copy-claim">复制规范引用</button>
+            <div id="inspector-feedback" class="inspector-feedback" role="status" aria-live="polite"></div>`}
+        </div>`;
+      root.querySelector('.inspector-body').scrollTop=previousScroll;
+      if(firstOpen||previousFocus)(document.getElementById(previousFocus)||document.getElementById('inspector-close')).focus({preventScroll:true});
+      document.getElementById('inspector-close').addEventListener('click',closeInspector); root.querySelectorAll('[data-source]').forEach(button=>button.addEventListener('click',()=>{try{parent.postMessage({type:'openKnowledgeSource',...JSON.parse(button.dataset.source)},location.origin);logEvent('source_open',detail.id);}catch(e){}})); if(editable){document.getElementById('save-claim').addEventListener('click',()=>saveClaim());root.querySelectorAll('[data-review]').forEach(button=>button.addEventListener('click',()=>reviewClaim(button.dataset.review)));}else{document.getElementById('favorite-claim').addEventListener('click',()=>toggleFavorite(detail));document.getElementById('copy-claim').addEventListener('click',()=>copyClaim(detail));document.getElementById('add-to-case').addEventListener('click',()=>addToCase(detail));document.getElementById('ask-claim').addEventListener('click',()=>askAboutClaim(detail));}
     }
     async function toggleFavorite(detail){ try{const favorite=!Number(detail.learning?.is_favorite); const data=await api(`/api/legal-knowledge/claims/${detail.id}/personal-state`,{method:'PUT',body:JSON.stringify({is_favorite:favorite})});detail.learning=data.learning;renderInspector(detail);loadHome();toast(favorite?'已加入收藏':'已取消收藏');}catch(e){toast(e.message);} }
     function claimFeedback(message){ const el=document.getElementById('inspector-feedback'); if(el)el.textContent=message; else toast(message); }
@@ -299,9 +460,15 @@
     const caseContextPicker=ApexCasePicker.attach({input:document.getElementById('case-search'),menu:document.getElementById('case-options'),inline:true,allowClear:true,clearLabel:'不限定案件',
       onClear:()=>{state.caseId=null;localStorage.removeItem('legalKnowledgeCaseId');document.getElementById('case-menu').hidden=true;caseContextPicker.close();renderCases();const refresh=loadHome();if(state.mode==='search')refresh.then(()=>runSearch());},
       onSelect:item=>{state.caseId=Number(item.id);localStorage.setItem('legalKnowledgeCaseId',String(state.caseId));document.getElementById('case-menu').hidden=true;caseContextPicker.close();document.getElementById('case-toggle').setAttribute('aria-expanded','false');const refresh=loadHome();if(state.mode==='search')refresh.then(()=>runSearch());}});
-    document.getElementById('case-toggle').addEventListener('click',()=>{const menu=document.getElementById('case-menu');menu.hidden=!menu.hidden;document.getElementById('case-toggle').setAttribute('aria-expanded',String(!menu.hidden));if(!menu.hidden){document.getElementById('case-search').value='';document.getElementById('case-search').focus();caseContextPicker.open();}else caseContextPicker.close();}); document.addEventListener('click',event=>{const picker=document.querySelector('.case-picker');if(picker&&!picker.contains(event.target)){document.getElementById('case-menu').hidden=true;caseContextPicker.close();document.getElementById('case-toggle').setAttribute('aria-expanded','false');}if(!event.target.closest('.search-history-wrap'))hideSearchHistoryPanels();}); document.addEventListener('keydown',event=>{if(event.key==='Escape'){const menu=document.getElementById('case-menu');if(!menu.hidden){menu.hidden=true;caseContextPicker.close();document.getElementById('case-toggle').setAttribute('aria-expanded','false');}else if([...document.querySelectorAll('.search-history-panel')].some(panel=>!panel.hidden)){hideSearchHistoryPanels();}else if(!document.getElementById('inspector').hidden)hideInspector();}});
-    document.getElementById('inspector-backdrop').addEventListener('click',hideInspector); document.querySelectorAll('[data-gov-tab]').forEach(button=>button.addEventListener('click',()=>{hideInspector();state.govTab=button.dataset.govTab;document.querySelectorAll('[data-gov-tab]').forEach(item=>item.classList.toggle('active',item===button));updateGovernanceStatusControls();loadGovernanceListV2();})); document.getElementById('governance-statuses').addEventListener('click',event=>{const button=event.target.closest('[data-gov-status]');if(!button)return;hideInspector();state.govStatus=button.dataset.govStatus;updateGovernanceStatusControls();loadGovernanceListV2();}); document.getElementById('governance-refresh').addEventListener('click',loadGovernance); document.getElementById('merge-confirm-cancel').addEventListener('click',()=>{state.pendingSuggestionId=null;state.pendingSuggestionIds=[];document.getElementById('merge-confirm-title').textContent='确认合并相似问题？';document.getElementById('merge-confirm-message').textContent='合并后原问题会保留治理记录，并从日常检索中退出。';document.getElementById('merge-confirm').hidden=true;}); document.getElementById('merge-confirm-submit').addEventListener('click',()=>{const id=state.pendingSuggestionId;const ids=state.pendingSuggestionIds;state.pendingSuggestionId=null;state.pendingSuggestionIds=[];document.getElementById('merge-confirm').hidden=true;if(ids.length)processSuggestionBatch(ids,'accept');else if(id)performSuggestionReview(id,'accept');}); document.getElementById('merge-confirm').addEventListener('click',event=>{if(event.target.id==='merge-confirm')document.getElementById('merge-confirm-cancel').click();});
-    setTheme(document.documentElement.classList.contains('dark-mode'), false); loadHome();
+    document.getElementById('case-toggle').addEventListener('click',()=>{const menu=document.getElementById('case-menu');menu.hidden=!menu.hidden;document.getElementById('case-toggle').setAttribute('aria-expanded',String(!menu.hidden));if(!menu.hidden){document.getElementById('case-search').value='';document.getElementById('case-search').focus();caseContextPicker.open();}else caseContextPicker.close();}); document.addEventListener('click',event=>{const picker=document.querySelector('.case-picker');if(picker&&!picker.contains(event.target)){document.getElementById('case-menu').hidden=true;caseContextPicker.close();document.getElementById('case-toggle').setAttribute('aria-expanded','false');}if(!event.target.closest('.search-history-wrap'))hideSearchHistoryPanels();}); document.addEventListener('keydown',event=>{if(event.key==='Escape'){const menu=document.getElementById('case-menu');if(!menu.hidden){menu.hidden=true;caseContextPicker.close();document.getElementById('case-toggle').setAttribute('aria-expanded','false');}else if([...document.querySelectorAll('.search-history-panel')].some(panel=>!panel.hidden)){hideSearchHistoryPanels();}else if(!document.getElementById('inspector').hidden)closeInspector();}});
+    document.getElementById('inspector-backdrop').addEventListener('click',closeInspector); document.querySelectorAll('[data-gov-tab]').forEach(button=>button.addEventListener('click',()=>{hideInspector();state.govTab=button.dataset.govTab;document.querySelectorAll('[data-gov-tab]').forEach(item=>item.classList.toggle('active',item===button));updateGovernanceStatusControls();loadGovernanceListV2();})); document.getElementById('governance-statuses').addEventListener('click',event=>{const button=event.target.closest('[data-gov-status]');if(!button)return;hideInspector();state.govStatus=button.dataset.govStatus;updateGovernanceStatusControls();loadGovernanceListV2();}); document.getElementById('governance-refresh').addEventListener('click',loadGovernance); document.getElementById('merge-confirm-cancel').addEventListener('click',()=>{state.pendingSuggestionId=null;state.pendingSuggestionIds=[];document.getElementById('merge-confirm-title').textContent='确认合并相似问题？';document.getElementById('merge-confirm-message').textContent='合并后原问题会保留治理记录，并从日常检索中退出。';document.getElementById('merge-confirm').hidden=true;}); document.getElementById('merge-confirm-submit').addEventListener('click',()=>{const id=state.pendingSuggestionId;const ids=state.pendingSuggestionIds;state.pendingSuggestionId=null;state.pendingSuggestionIds=[];document.getElementById('merge-confirm').hidden=true;if(ids.length)processSuggestionBatch(ids,'accept');else if(id)performSuggestionReview(id,'accept');}); document.getElementById('merge-confirm').addEventListener('click',event=>{if(event.target.id==='merge-confirm')document.getElementById('merge-confirm-cancel').click();});
+    setTheme(document.documentElement.classList.contains('dark-mode'), false);
+    if(articleClaimEntry&&state.launchClaimId){
+      const claimId=state.launchClaimId;
+      state.launchClaimId=null;
+      openClaim(claimId);
+    }
+    loadHome();
   </script>
 <script src="/static/search-shortcut.js?v=2"></script>
 </body>

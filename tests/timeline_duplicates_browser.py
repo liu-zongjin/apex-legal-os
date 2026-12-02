@@ -54,8 +54,25 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
             shutil.copyfile(case/'02_付款凭证.pdf', case/name)
         independent = '同日交付记录.txt'
         (case/independent).write_text('2026年1月1日，甲公司向乙公司交付货物。', encoding='utf-8')
+        facts = {
+            '分期一.txt': ('2026/1/1', '附表记载申请人于2026/1/1支付首款12000.50元至乙公司账户DEMO0001。', '履行付款'),
+            '分期二.txt': ('2026 年 1 月 1 日', '附表记载申请人于2026 年 1 月 1 日支付服务费5000元至Demo Bank（分行）账户DEMO0002。', '履行付款'),
+            '分期三.txt': ('2026-01-01', '附表记载申请人于2026-01-01支付首款7200元至乙公司账户DEMO0003。', '履行付款'),
+            '计息.txt': ('2026年1月1日', '仲裁请求载明以首款12000.50元为本金，自2026年1月1日支付之日起计算资金占用利息。', '履行付款'),
+            '期限.txt': ('2026/1/1', '申请人主张2026/1/1尚未付款，双方约定2026/1/10前支付尾款，但利息除外。'
+                       '双方在合同编号2026-01-01-02的补充协议中约定，在交接清单经双方授权代表签字确认后办理尾款结算，'
+                       '申请人对该交接条件是否已经成就仍有异议。', '合同订立'),
+            '按月.txt': ('2026年1月', '2026年1月，工程进场。', '其他'),
+            '按年.txt': ('2026年', '2026年，工程竣工。', '其他'),
+            '相对日期.txt': ('次日', '次日收到货物。', '其他'),
+            '另一相对日期.txt': ('次日', '通知后收回盖章文件。', '其他'),
+            '日期范围.txt': ('2026/1/1至2026/1/31', '进行第一轮检查。', '其他'),
+            '月份范围.txt': ('2026年1月至2026年1月', '进行第二轮检查。', '其他'),
+        }
+        for name, (_, description, _) in facts.items():
+            (case/name).write_text(description, encoding='utf-8')
         task = request(base + '/api/case-workflows/cases/1/tasks',
-                       {'kind': 'timeline', 'paths': [*source_prefixes, independent]})
+                       {'kind': 'timeline', 'paths': [*source_prefixes, independent, *facts]})
         task_url = base + '/api/case-workflows/cases/1/tasks/' + task['id']
         for _ in range(200):
             task = request(task_url)
@@ -65,7 +82,7 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
         assert task['status'] == 'completed', task
         path = case/'Stella办案成果'/task['id']/'task.json'
         saved = json.loads(path.read_text())
-        assert len(saved['timeline_events']) == 4
+        assert len(saved['timeline_events']) == 4 + len(facts)
         # Model an existing task that analyzed a copied input and used different
         # source attributions for the same fact. Keep a separate same-day event.
         saved['timeline_conflicts'] = []
@@ -73,6 +90,11 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
         for row in saved['timeline_events']:
             source_path = row['evidence'][0]['path']
             if source_path == independent:
+                continue
+            if source_path in facts:
+                date, description, category = facts[source_path]
+                row.update(date_text=date, description=description, category=category)
+                row['original'].update(date_text=date, description=description)
                 continue
             # The PDF fixture extracts spaces between year digits; the date
             # remains the exact substring from each cited passage.
@@ -86,16 +108,22 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
         assert len(projected['timeline_duplicate_groups'][0]) == 3
 
         with sync_playwright() as play:
-            engine = play.webkit if os.environ.get('STELLA_TEST_WEBKIT') == '1' else play.chromium
-            browser = engine.launch(headless=True)
-            page = browser.new_page(viewport={'width': 1440, 'height': 900})
+            webkit = os.environ.get('STELLA_TEST_WEBKIT') == '1'
+            engine = play.webkit if webkit else play.chromium
+            browser = engine.launch(headless=True, executable_path=os.getenv('STELLA_TEST_WEBKIT_PATH' if webkit else 'STELLA_TEST_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce')
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
-            page.goto(base + '/case-workflows?case_id=1')
+            page.goto(base + '/case-workflows?case_id=1&restored=1')
             page.locator('.timeline-entry').first.wait_for(timeout=30000)
-            page.wait_for_function("document.querySelectorAll('.timeline-entry').length === 2")
-            assert page.locator('.timeline-mini [data-mini-target]').count() == 1
-            group = page.locator('.timeline-entry').filter(has=page.get_by_text('查看 3 条材料记载'))
+            assert page.locator('[data-timeline-node]').count() == page.locator('[data-mini-target]').count() == 6
+            assert set(page.locator('.timeline-date').all_text_contents()) == {
+                '2026年1月1日', '2026年1月', '2026年', '日期不确定', '2026/1/1至2026/1/31', '2026年1月至2026年1月',
+            }
+            unknown = page.locator('[data-timeline-node="unknown"]')
+            assert unknown.locator('.timeline-fact').count() == 2
+            assert all('次日' in text for text in unknown.locator('[data-time-event]').all_text_contents())
+            group = page.locator('.timeline-fact').filter(has=page.get_by_text('查看 3 条材料记载'))
             assert group.count() == 1
             assert group.locator('.timeline-card-lane').inner_text() == '多方材料'
             group.get_by_text('查看 3 条材料记载').click()
@@ -116,12 +144,79 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
             page.locator('#closeTimelineReview').click()
 
             group.locator('[data-delete-event]').click()
-            page.wait_for_function("document.querySelectorAll('.timeline-entry').length === 1")
+            group.wait_for(state='hidden')
             after = request(task_url)
             assert sum(row['review_status'] == 'excluded' for row in after['timeline_events']) == 3
             remaining = [row for row in after['timeline_events'] if row['review_status'] != 'excluded']
-            assert [row['evidence'][0]['path'] for row in remaining] == [independent]
+            assert {row['evidence'][0]['path'] for row in remaining} == {independent, *facts}
+
+            page.locator('#refresh').click()
+            page.locator('[data-time-category="履行付款"]').click()
+            page.locator('#refresh').click()
+            node = page.locator('[data-timeline-node]')
+            assert node.count() == node.locator('.timeline-entry').count() == 1
+            assert node.locator('.timeline-fact').count() == 4
+            assert sorted(node.locator('h4').all_text_contents()) == sorted([
+                '仲裁请求', '附表记载 · 申请人付至乙公司', '附表记载 · 申请人付至Demo Bank（分行）',
+            ])
+            assert node.locator('.timeline-source-link:visible').count() == 4
+            regular_height = node.bounding_box()['height']
+            selected = node.locator('.timeline-fact').filter(has_text='服务费')
+            selected.locator('[data-time-select]').check()
+            switch = page.get_by_role('button', name='极简模式')
+            switch.focus()
+            page.keyboard.press('Space')
+            assert switch.get_attribute('aria-pressed') == 'true'
+            assert selected.locator('[data-time-select]').is_checked()
+            assert node.locator('.timeline-source-link,.timeline-event-file,.timeline-card-lane').count() == 0
+            assert page.locator('.timeline-legend,.timeline-review-reference').count() == 0
+            compact_height = node.bounding_box()['height']
+            assert compact_height < regular_height * .75, (compact_height, regular_height)
+            assert 'DEMO000' not in node.inner_text() and '附表记载' in node.inner_text()
+            assert '首款 12,000.50元' in node.inner_text() and '服务费 5,000元' in node.inner_text()
+            assert '首款 7,200元' in node.inner_text()
+            assert '仲裁请求以首款12,000.50元为本金' in node.inner_text()
+            selected.locator('[data-time-event]').click()
+            assert page.locator('.timeline-editor').get_by_label('事件内容', exact=True).input_value() == facts['分期二.txt'][1]
+            page.locator('[data-time-field=review_note]').fill('金额待核')
+            switch.click()
+            selected.locator('[data-time-event]').click()
+            assert page.locator('[data-time-field=review_note]').input_value() == '金额待核'
+            assert page.locator('.timeline-review-reference [data-time-source]').is_visible()
+            page.locator('#restoreTimeline').click()
+            page.wait_for_function("!document.querySelector('#timelineUnsaved') || document.querySelector('#timelineUnsaved').hidden")
+            switch.click()
+            page.reload()
+            page.locator('.timeline-compact').wait_for()
+            assert switch.get_attribute('aria-pressed') == 'true'
+            assert '申请人主张当日尚未付款，双方约定2026/1/10前支付尾款，但利息除外' in page.locator('.timeline-list').inner_text()
+            page.set_viewport_size({'width': 390, 'height': 740})
+            page.emulate_media(color_scheme='dark')
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            assert page.locator('.timeline-date:visible').count() == 6
+            preview = page.locator('.timeline-event-description.is-preview').filter(has_text='合同编号2026-01-01-02')
+            assert preview.evaluate('(el) => el.scrollHeight > el.clientHeight && el.clientHeight <= 2 * parseFloat(getComputedStyle(el).lineHeight)')
+            preview.click()
+            assert page.locator('#timelineReviewDescription').input_value() == facts['期限.txt'][1]
+            page.locator('#closeTimelineReview').click()
+            switch.click()
+            assert page.locator('.timeline-source-link:visible').count() == len(remaining)
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            installment = page.locator('.timeline-fact').filter(has_text='首款 7,200元')
+            with page.expect_response(lambda resp: resp.request.method == 'PUT' and resp.url.endswith('/timeline')):
+                installment.locator('[data-delete-event]').click()
+            installment.wait_for(state='hidden')
+            previous = {row['id']: row['review_status'] for row in after['timeline_events']}
+            changed = [row for row in request(task_url)['timeline_events'] if row['review_status'] != previous[row['id']]]
+            assert [(row['evidence'][0]['path'], row['review_status']) for row in changed] == [('分期三.txt', 'excluded')]
+            page.locator('#refresh').click()
+            page.locator('[data-time-filter="excluded"]').click()
+            page.locator('#refresh').click()
+            with page.expect_response(lambda resp: resp.request.method == 'PUT' and resp.url.endswith('/timeline')):
+                page.locator('.timeline-fact').filter(has_text='分期三.txt').locator('[data-restore-event]').click()
+            assert {row['id']:row['review_status'] for row in request(task_url)['timeline_events']} == previous
             assert not errors, errors
+            print(f'Timeline browser check passed. Four filtered facts share one node: {regular_height:.0f}px detailed, {compact_height:.0f}px compact.')
             browser.close()
     finally:
         proc.terminate()

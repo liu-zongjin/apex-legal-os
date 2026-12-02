@@ -35,6 +35,32 @@ editing. Common starting points:
   Check the [stable source update policy](docs/SOURCE_UPDATE_CHANNEL.md) for
   changes that affect updates.
 
+## Python environment
+
+Use Python 3.12 for local development and CI. On macOS, run `python3.12 -m
+venv .venv`, then use `.venv/bin/python` for dependency installation, tests and
+the guard. On Windows, use `py -3.12 -m venv .venv` and
+`.venv\Scripts\python.exe`. Check the selected interpreter with `-V` before
+running tests. The platform source installers and Linux CI select the Python
+3.12 lock for their platform from [`requirements/locks/`](requirements/locks/).
+The locks record exact direct and transitive versions and check distribution
+hashes. All packages use wheels except Jieba, which is built from its verified
+source archive.
+
+When changing a Python requirement or compatibility constraint, install
+`uv` and run `python3.12 scripts/python_dependency_locks.py --compile` to
+regenerate the four locks, then run the script with `--check` to verify that
+each lock matches its input manifests. To reevaluate compatible versions,
+add `--upgrade` to the compile command. Keep the source install checks for
+Windows and both Mac architectures in the review.
+
+Managed source updates preserve the currently installed versions through
+[`scripts/source_constraints.py`](scripts/source_constraints.py).
+
+Install `pytest` in the development environment before running the extended
+guard. Run `python -m pytest -q tests/test_article_spreadsheets.py` to execute
+the spreadsheet tests that use pytest fixtures and parameterization.
+
 ## Editing workspace JavaScript and styles
 
 [`frontend/source-bundles.json`](frontend/source-bundles.json) lists the source
