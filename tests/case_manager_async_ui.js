@@ -22,7 +22,7 @@ function deferred() {
   return {promise, resolve, reject};
 }
 function setup(tab = 'todos') {
-  const requests = [], opened = [], messages = [], nodes = new Map();
+  const requests = [], opened = [], messages = [], menuClosures = [], nodes = new Map();
   const noop = () => {};
   const state = {editing: {tab, item: {id: 1, title: '匿名案件'}, mode: 'detail'}, items: {cases: []}};
   const context = vm.createContext({
@@ -33,6 +33,7 @@ function setup(tab = 'todos') {
       return nodes.get(id);
     },
     clearContractWorkspaceChrome: noop, setSeriesChildDetailOverlay: noop,
+    hideCaseFolderMenu: (restoreFocus, immediate) => menuClosures.push({restoreFocus, immediate}),
     offlineCaseById: () => null, isOfflineReadonly: () => false,
     openCaseDetailDrawer: item => opened.push(item),
     ApexCasePicker: {closeAll: noop}, closeSeriesSide: noop, closeOptionManager: noop,
@@ -50,7 +51,7 @@ function setup(tab = 'todos') {
     scheduleCaseOfflineSnapshot: noop,
   });
   vm.runInContext(`let caseDetailLoadSequence = 0;\n${code}`, context);
-  return {context, state, requests, opened, messages};
+  return {context, state, requests, opened, messages, menuClosures};
 }
 
 const tests = {
@@ -61,12 +62,16 @@ const tests = {
     fx.requests[1].resolve({id: 2}); await second;
     fx.requests[0].resolve({id: 1}); await first;
     assert.deepEqual(fx.opened.map(x => x.id), [2]);
+    assert.equal(fx.menuClosures.length, 2);
+    assert(fx.menuClosures.every(close => close.immediate && !close.restoreFocus));
   },
   async 'closing or creating cancels an older detail response'() {
     for (const action of ['closeEditor', 'openNewCaseDetail']) {
       const fx = setup('cases');
       const pending = fx.context.openDetail('cases', 1);
+      fx.menuClosures.length = 0;
       fx.context[action]();
+      if (action === 'closeEditor') assert.deepEqual(fx.menuClosures, [{restoreFocus: false, immediate: true}]);
       const editor = fx.state.editing;
       fx.requests[0].resolve({id: 1}); await pending;
       assert.deepEqual(fx.opened, []);
