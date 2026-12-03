@@ -33,6 +33,7 @@
   const titleLimit = 140;
   const instructionsLimit = 1600;
   const positionLimit = 50000;
+  const undoLimit = 30;
   const emphasisStyles = {off:'无', fill:'底色', outline:'加粗边框', both:'底色和加粗边框'};
   const edgeEmphasisStyles = {off:'无', fill:'底色', outline:'加粗连线', both:'底色和加粗连线'};
   // Keep 14-unit diagram text at a rendered size of at least 12 CSS pixels.
@@ -143,6 +144,7 @@
     let current;
     let view;
     let drag;
+    let fieldEdit;
     let trackpadPinch;
     let touchDistance = 0;
     let frame = 0;
@@ -352,6 +354,11 @@
         const byId = new Map(diagrams.map(diagram => [diagram.id,diagram]));
         const dirty = new Map(state.diagrams.filter(diagram => state.dirty.has(diagram.id)).map(diagram => [diagram.id,diagram]));
         if (result.has_folder) {
+          for (const previous of state.diagrams) {
+            if (bindingChanged || !dirty.has(previous.id) && byId.get(previous.id)?.revision !== previous.revision) {
+              state.undo.delete(previous.id);
+            }
+          }
           for (const [id,draft] of dirty) {
             const latest = byId.get(id);
             const origin = state.draftBindings.get(id);
@@ -450,6 +457,28 @@
       });
     }
 
+    async function regenerate() {
+      const state = current;
+      const original = active(state);
+      if (!original || !state.bindingId || !state.hasFolder || state.conflicts.has(original.id)) return;
+      await run(state, '正在重新读取案卷并生成图稿…', async () => {
+        const result = await request(base(state) + '/' + encodeURIComponent(original.id) + '/regenerate', 'POST', {
+          revision:original.revision, binding_id:state.bindingId,
+        });
+        const diagram = result.diagrams?.[0];
+        if (!diagram?.id || diagram.id === original.id) throw new Error('未收到新图稿，请重试。');
+        state.diagrams.unshift(diagram);
+        state.active = diagram.id;
+        state.zoom = 'reading';
+        state.batchWarnings = (result.warnings || []).filter(warning => !diagram.document.warnings?.includes(warning));
+        updateNotice(state, '已生成新图稿，原图稿已保留。');
+      },original.id);
+      if (visible(state)) {
+        if (state.active !== original.id) get('drafts')?.querySelector('[aria-current]')?.focus({preventScroll:true});
+        else (get('regenerate')?.disabled ? get('canvas') : get('regenerate'))?.focus({preventScroll:true});
+      }
+    }
+
     function replaceDiagram(state, diagram) {
       const index = state.diagrams.findIndex(item => item.id === diagram.id);
       if (index >= 0) state.diagrams[index] = diagram;
@@ -482,7 +511,7 @@
       const diagram = active(state);
       const instruction = revInstruction(state).trim();
       if (!diagram || !instruction) return;
-      const before = copy(diagram.document);
+      const before = undoSnapshot(state, 'revise');
       const choice = target(state);
       const positions = view?.movable ? Object.fromEntries([...view.positions].map(([id, {x,y}]) => [
         id, {x:Math.max(0,Math.min(positionLimit,Math.round(x))),y:Math.max(0,Math.min(positionLimit,Math.round(y)))},
@@ -494,7 +523,7 @@
           ...(state.bindingId ? {binding_id:state.bindingId} : {}),
         });
         replaceDiagram(state, result.diagram);
-        state.undo.set(diagram.id,{revision:result.diagram.revision,document:before});
+        pushUndo(state,diagram.id,before);
         state.revisionInstructions.delete(diagram.id);
         updateNotice(state, '已保存调整后的图稿');
       },diagram.id);
@@ -531,6 +560,7 @@
       get('citation-export')?.close();
       cancelAnimationFrame(frame);
       view = null;
+      fieldEdit = null;
       trackpadPinch = null;
       touchDistance = 0;
       const state = current;
@@ -680,6 +710,8 @@
           <div class="cv-stage-toolbar">
             <div class="cv-stage-title"><strong data-v-part="stage-title">${esc(document.title)}</strong><span class="cv-meta" data-v-part="save-state"></span></div>
             <div class="cv-actions cv-stage-actions">
+              ${button('regenerate','重新生成','data-v-lock data-v-part="regenerate" title="重新生成一份图稿，保留当前图稿"')}
+              ${button('undo','撤销','data-v-lock data-v-part="undo" title="撤销当前图稿的上一步编辑"')}
               ${button('presentation','逐条查看关系','data-v-part="presentation" hidden')}
               ${button('fullscreen', root.classList.contains('cv-fullscreen') ? '退出展开' : '展开编辑区', 'data-v-part="fullscreen" title="让编辑区铺满窗口，仍可编辑图稿" aria-pressed="' + root.classList.contains('cv-fullscreen') + '"')}
               ${button('review','图稿复核','data-v-lock')}
@@ -723,9 +755,11 @@
       canvas.replaceChildren(next.svg);
       const toggle = get('presentation');
       toggle.hidden = !next.supportsRelations;
-      toggle.textContent = next.presentation === 'relations' ? '切换为连线图' : '逐条查看关系';
+      toggle.textContent = next.presentation === 'relations' ? '切换为连线图' :
+        diagram.document.layout === 'network' ? '按主体查看关系' : '逐条查看关系';
       get('stage-help').textContent = next.presentation === 'relations' ?
         '单击名称或关系可编辑。切换为连线图可查看原摆放并拖动节点。' :
+        next.hasAdditionalRelations ? '可拖动节点调整位置。其余关系在图下，也可按主体查看全部关系。' :
         next.movable ? '单击元素编辑，拖动节点可调整位置。' : '单击元素即可编辑。';
       view = next;
     }
@@ -852,6 +886,7 @@
     function renderInspector() {
       const host = get('inspector');
       if (!host) return;
+      fieldEdit = null;
       const state = current;
       const diagram = active(state);
       const document = diagram.document;
@@ -919,8 +954,8 @@
       const addActions = isTable ? [['row','添加行'],['column','添加列']] :
         isGraph ? [['node','添加节点'],['edge','添加连线']] : [['node',document.layout === 'periods' ? '添加期间' : '添加事件']];
       const currentTarget = labelFor(document,choice);
-      const previous = state.undo.get(diagram.id);
-      const canUndo = previous?.revision === diagram.revision && !state.conflicts.has(diagram.id);
+      const previous = state.undo.get(diagram.id)?.at(-1);
+      const canUndo = previous && !state.conflicts.has(diagram.id);
       const canArrange = document.layout === 'network' && document.nodes.some(node => 'x' in node || 'y' in node);
       host.innerHTML = `
         <div class="cv-inspector-heading"><h3>编辑${documentSelected ? '图稿' : kinds[choice.kind]}</h3>${picker}</div>
@@ -933,7 +968,7 @@
           }).join('')}
           ${orderedActions}
           ${canArrange ? button('arrange','重新排布','data-v-lock title="按现有关系重新排布全部节点"') : ''}
-          ${canUndo && previous.layout ? button('undo','撤回重新排布','data-v-lock','small cv-text-action') : ''}
+          ${canUndo && previous.action === 'arrange' ? button('undo','撤回重新排布','data-v-lock','small cv-text-action') : ''}
           ${!documentSelected && isGraph && choice.kind === 'node' && ('x' in item || 'y' in item) ?
             button('reset-position','恢复自动位置','data-v-lock') : ''}
           ${!documentSelected && editableByCount ? button('remove-element',`删除${kinds[choice.kind]}`,'data-v-lock','small cv-text-action') : ''}
@@ -946,7 +981,7 @@
           <p class="cv-meta">AI 使用当前图稿及其已有出处。</p>
           <div class="cv-actions">
             ${button('revise','交给 AI 调整','data-v-lock')}
-            ${canUndo && !previous.layout ? button('undo','撤回上次 AI 调整','data-v-lock','small cv-text-action') : ''}
+            ${canUndo && previous.action === 'revise' ? button('undo','撤回上次 AI 调整','data-v-lock','small cv-text-action') : ''}
           </div>
         </section>
         ${renderReferences(document,item,documentSelected)}
@@ -1007,6 +1042,8 @@
       if (generateButton) generateButton.textContent = state.marked.size ? `生成 ${state.marked.size} 份图稿` : '生成图稿';
       if (!diagram || state.setup) return;
       const conflicted = !state.hasFolder || state.conflicts.has(diagram.id);
+      disable('regenerate',conflicted || !state.bindingId);
+      disable('undo',state.conflicts.has(diagram.id) || !state.undo.get(diagram.id)?.length);
       disable('revise',conflicted || !revInstruction(state).trim());
       disable('review',conflicted || !state.bindingId);
       disable('svg',conflicted || !state.bindingId);
@@ -1019,20 +1056,73 @@
       get('stage-title').textContent = diagram.document.title;
     }
 
+    function undoSnapshot(state, action) {
+      const diagram = active(state);
+      const {sources,warnings,...editable} = diagram.document;
+      return {
+        action, revision:diagram.revision, dirty:state.dirty.has(diagram.id),
+        document:{...copy(editable),sources,warnings}, target:state.targets.get(diagram.id),
+        presentation:state.presentations.get(diagram.id),
+      };
+    }
+
+    function pushUndo(state,id,snapshot) {
+      let history = state.undo.get(id);
+      if (!history) state.undo.set(id,history = []);
+      history.push(snapshot);
+      if (history.length > undoLimit) history.shift();
+    }
+
+    function recordUndo(action,input) {
+      if (input && fieldEdit === input) return;
+      fieldEdit = input;
+      pushUndo(current,current.active,undoSnapshot(current,action));
+    }
+
+    function undoEdit() {
+      const state = current;
+      const diagram = active(state);
+      if (state.conflicts.has(diagram.id)) return;
+      const history = state.undo.get(diagram.id);
+      const previous = history?.pop();
+      if (!previous) return;
+      if (!history.length) state.undo.delete(diagram.id);
+      diagram.document = previous.document;
+      if (previous.target) state.targets.set(diagram.id,previous.target);
+      else state.targets.delete(diagram.id);
+      if (previous.presentation) state.presentations.set(diagram.id,previous.presentation);
+      else state.presentations.delete(diagram.id);
+      if (previous.revision === diagram.revision && !previous.dirty) {
+        state.dirty.delete(diagram.id);
+        state.draftBindings.delete(diagram.id);
+      } else {
+        state.dirty.add(diagram.id);
+        state.draftBindings.set(diagram.id,state.bindingId);
+      }
+      const message = previous.action === 'arrange' ? '已恢复重新排布前的节点位置。'
+        : previous.action === 'revise' ? '已恢复调整前的内容，保存后更新图稿。' : '已撤销上一步编辑。';
+      updateNotice(state,message);
+      stashDrafts(state);
+      get('drafts').innerHTML = draftMarkup(state);
+      renderCanvas();
+      renderInspector();
+      (get('undo').disabled ? get('canvas') : get('undo')).focus({preventScroll:true});
+    }
+
     function edited(redrawList = false) {
       const diagram = active(current);
       if (!diagram) return;
       const newlyDirty = !current.dirty.has(diagram.id);
       current.dirty.add(diagram.id);
       if (newlyDirty) current.draftBindings.set(diagram.id,current.bindingId);
-      if (current.undo.delete(diagram.id)) root.querySelector('[data-v-action="undo"]')?.remove();
+      get('inspector').querySelector('[data-v-action="undo"]')?.remove();
       stashDrafts(current);
       if (redrawList || newlyDirty) get('drafts').innerHTML = draftMarkup(current);
       scheduleCanvas();
       refreshControls();
     }
 
-    function updateField(key,value) {
+    function updateField(key,value,input) {
       const choice = target(current);
       const item = currentElement(current);
       if (!item) return;
@@ -1041,19 +1131,22 @@
         updateNotice(current,'请先清空结束日期，再改为日期节点。',true);
         return;
       }
-      if (['type','direction'].includes(key) && (item[key] || '') === value) return;
+      const cell = key.startsWith('cell-') ? Number(key.slice(5)) : null;
+      const currentValue = key === 'emphasis_style' ? (item.emphasis ? item.emphasis_style || 'both' : 'off')
+        : cell === null ? item[key] ?? '' : item.cells[cell];
+      if (currentValue === value) return;
       if (choice.kind === 'edge' && (key === 'from' && value === item.to || key === 'to' && value === item.from)) {
         updateNotice(current,'连线的起点和终点应为不同节点。',true);
         return;
       }
       const sameArrow = key === 'direction' && ['network','flow'].includes(layout) &&
         (item.direction || 'forward') === (value || 'forward');
+      recordUndo('edit',input);
       if (key === 'emphasis_style') {
-        if ((item.emphasis ? item.emphasis_style || 'both' : 'off') === value) return;
         item.emphasis = value !== 'off';
         if (item.emphasis) item.emphasis_style = value;
         else delete item.emphasis_style;
-      } else if (key.startsWith('cell-')) item.cells[Number(key.slice(5))] = value;
+      } else if (cell !== null) item.cells[cell] = value;
       else item[key] = value;
       if (!sameArrow && ['row','node','edge'].includes(choice.kind) && !['emphasis_style','status','kind','type'].includes(key)) {
         item.status = 'manual';
@@ -1073,8 +1166,9 @@
 
     function addElement(kind) {
       const document = active(current).document;
+      if ((document[fields[kind]]?.length || 0) >= limits[kind]) return;
+      recordUndo('edit');
       const list = document[fields[kind]] ||= [];
-      if (list.length >= limits[kind]) return;
       const id = kind + '_' + crypto.getRandomValues(new Uint32Array(2)).join('');
       const nodeIds = document.nodes?.map(node => node.id) || [];
       if (kind === 'node') {
@@ -1098,6 +1192,7 @@
       const index = list.findIndex(item => item.id === choice.id);
       const next = index + offset;
       if (next < 0 || next >= list.length) return;
+      recordUndo('edit');
       [list[index],list[next]] = [list[next],list[index]];
       if (choice.kind === 'column') (document.rows || []).forEach(row => {
         [row.cells[index],row.cells[next]] = [row.cells[next],row.cells[index]];
@@ -1114,6 +1209,7 @@
       if (index < 0) return;
       const hasEdges = choice.kind === 'node' && document.edges?.some(edge => edge.from === choice.id || edge.to === choice.id);
       const remove = () => {
+        recordUndo('edit');
         list.splice(index,1);
         if (hasEdges) document.edges = document.edges.filter(edge => edge.from !== choice.id && edge.to !== choice.id);
         if (choice.kind === 'column') (document.rows || []).forEach(row => row.cells.splice(index,1));
@@ -2037,6 +2133,7 @@
         case 'choose-files': void chooseFiles(control); break;
         case 'recommend': void recommend(); break;
         case 'generate': void generate(); break;
+        case 'regenerate': void regenerate(); break;
         case 'save': void save(); break;
         case 'review': void openReview(control); break;
         case 'revise': void revise(); break;
@@ -2109,6 +2206,7 @@
           break;
         }
         case 'reset-position':
+          recordUndo('edit');
           delete item.x;
           delete item.y;
           edited();
@@ -2116,39 +2214,19 @@
           break;
         case 'arrange': {
           const diagram = active(state);
-          const previous = {revision:diagram.revision,document:copy(diagram.document),layout:true,dirty:state.dirty.has(diagram.id)};
+          recordUndo('arrange');
           for (const node of diagram.document.nodes) {
             delete node.x;
             delete node.y;
           }
           state.presentations.set(diagram.id,'connections');
           edited();
-          state.undo.set(diagram.id,previous);
           renderInspector();
           updateNotice(state,'已按关系重新排布节点，可以撤回或保存。');
           get('inspector').querySelector('[data-v-action="undo"]')?.focus({preventScroll:true});
           break;
         }
-        case 'undo': {
-          const diagram = active(state);
-          const previous = state.undo.get(diagram.id);
-          if (previous?.revision !== diagram.revision || state.conflicts.has(diagram.id)) return;
-          diagram.document = previous.document;
-          state.undo.delete(diagram.id);
-          if (!previous.layout) state.targets.delete(diagram.id);
-          if (previous.layout && !previous.dirty) {
-            state.dirty.delete(diagram.id);
-            state.draftBindings.delete(diagram.id);
-          } else {
-            state.dirty.add(diagram.id);
-            state.draftBindings.set(diagram.id,state.bindingId);
-          }
-          updateNotice(state,previous.layout ? '已恢复重新排布前的节点位置。' : '已恢复调整前的内容，保存后更新图稿。');
-          stashDrafts(state);
-          render();
-          if (previous.layout) get('inspector').querySelector('[data-v-action="arrange"]')?.focus({preventScroll:true});
-          break;
-        }
+        case 'undo': undoEdit(); break;
       }
     }
 
@@ -2156,7 +2234,7 @@
       const input = event.target;
       if (input.disabled || current.busy || input.type === 'checkbox') return;
       const state = current;
-      if (input.dataset.vField) return updateField(input.dataset.vField,input.value);
+      if (input.dataset.vField) return updateField(input.dataset.vField,input.value,input);
       switch (input.dataset.vInput) {
         case 'search':
           state.query = input.value;
@@ -2191,6 +2269,7 @@
             input.checked = false;
             return updateNotice(current,'每个图元最多关联八条出处。',true);
           }
+          recordUndo('edit');
           if (input.checked) references.add(input.value);
           else references.delete(input.value);
           item.source_ids = [...references];
@@ -2204,6 +2283,10 @@
           break;
         }
       }
+    }
+
+    function onFocusOut(event) {
+      if (event.target === fieldEdit) fieldEdit = null;
     }
 
     function onKey(event) {
@@ -2284,6 +2367,7 @@
       const diagram = active(current);
       const item = diagram?.document.nodes?.find(node => node.id === motion.id);
       if (!item) return;
+      recordUndo('edit');
       item.x = motion.left;
       item.y = motion.top;
       if (diagram.document.layout === 'network') current.presentations.set(diagram.id, 'connections');
@@ -2291,7 +2375,7 @@
       edited();
     }
 
-    const listeners = {click:onClick,input:onInput,change:onChange,keydown:onKey,
+    const listeners = {click:onClick,input:onInput,change:onChange,focusout:onFocusOut,keydown:onKey,
       pointerdown:pointerDown,pointermove:pointerMove,pointerup:pointerEnd,pointercancel:pointerEnd};
     const zoomListeners = {wheel:wheelZoom,gesturestart:gestureZoom,gesturechange:gestureZoom,gestureend:gestureZoom,
       touchstart:touchZoom,touchmove:touchZoom,touchend:touchZoom,touchcancel:touchZoom};

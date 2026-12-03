@@ -209,21 +209,26 @@ image content without another model call. A bounded process cache also reuses
 located previews for the same file version, requested page and quotation.
 The workbench can display a fast result directly or show the original while
 bounded local recognition runs.
-New diagrams focus on one reader question. Dense relationship diagrams use
-independent directed rows, with supporting details below. The same editable
-elements can switch to the connections view and export in either presentation.
-New party relationship graphs place direct relationships on lines and attribute
-pleading positions to their speakers. The editor keeps existing saved drafts
-available for manual edits and AI refinement.
+New diagrams focus on one reader question. Party relationship generation uses
+short captions with operative terms and qualifiers, attributes pleading
+positions to their speakers, and retains associated source passages. Complex
+overviews may lead to separate diagrams for distinct issues. The editor keeps
+existing saved drafts available for manual edits and AI refinement.
+Dense relationship diagrams use directed rows with adjacent links between the
+same endpoints grouped together. Each relation retains its own direction,
+caption, status, and edit target. The same editable elements can switch to
+the connections view and export in either presentation.
 Graph nodes can store an optional element type independently of the flow shape
 and factual status. The renderer resolves older untyped nodes during display,
 and explicit types take precedence. Edges support a forward arrow, arrows at
 both ends, or a plain line. An omitted direction preserves the layout default.
-The connected network view aligns directly related parties and keeps linked
-projects and events near them. Clear connectors use straight segments with
-separate paths for parallel links. Obstructed links route around cards or appear
-in the connection notes. Existing manual positions can be restored after
-reapplying the automatic layout in the editor.
+The connected network view aligns directly related parties, arranges small
+directed party chains in reading order, and keeps linked projects and events
+nearby. Parallel links have separate paths. If a route or its caption cannot
+be placed safely, the default switches to the grouped rows. In the explicitly
+selected connections view, remaining relations appear with both endpoints and
+full text. Existing manual positions can be restored after reapplying the
+automatic layout in the editor.
 The editor and exports use the same chart-specific visual hierarchy.
 The catalog exposes an opaque binding identifier so a file selection prepared
 for a previous folder cannot be reused after rebinding. Shared parsers read
@@ -1298,10 +1303,11 @@ generated fee clause or use conditional paragraphs to supply their own terms by
 fee plan. The built-in template keeps the selected terms only. Contract-specific
 case and client fields are stored in the existing profile; confirmed company
 lookup results populate these fields without editing the client archive.
-The workspace paginates each settled form revision from the generated Word file.
-An unavailable converter falls back to a labeled reading view using the same
-preview token and source file. Archive writes compare current case values,
-settings and the template revision before storing those same DOCX bytes.
+The editing preview uses HTML laid out from the generated Word file. Form
+changes refresh this view without running the page converter. An explicit
+pagination check converts the current preview token's DOCX. Archive writes
+compare current case values, settings and the template revision before storing
+those same DOCX bytes.
 
 ## Managed case folder names
 
@@ -1364,6 +1370,12 @@ resolves case-relative selections against the current binding at save time.
 The manual generate action shares the scheduled worker's claim and stored outcome,
 and polls with the case and deadline identity. It can also draft outside the
 automatic window and never replaces an existing generated file.
+When the notice identifies distinct underlying preservation proceedings, the
+generator verifies the applicant, docket numbers and asset against source text
+for each proceeding and produces separately named applications. Ambiguous
+associations fail visibly. Re-generation preserves existing files and publishes
+the new group together; clients receive `renewal_files` alongside the legacy
+`renewal_file` field.
 
 ## Native Touch ID bridge
 
@@ -1497,7 +1509,10 @@ identity is independent of display filenames. Previous export revisions remain
 downloadable. The workbench reuses the registered case picker and file browser.
 Timeline export offers explicit file-format selection and writes named files into
 `stella办案工作成果/时间轴成果`, with download-center records. Visualization exports
-save SVG and PNG under `诉讼可视化`. Explicit delivery of existing workflow artifacts
+save SVG and PNG under `诉讼可视化`. Regeneration uses the saved generation settings
+or the materials cited by legacy diagrams and saves a separate diagram in the same
+case. The editor keeps a bounded per-diagram undo history in the open workbench;
+undoing a saved change creates an editable draft. Explicit delivery of existing workflow artifacts
 copies the verified revision to the corresponding product category, and the
 historical artifact retrieval API stays available. Batch diagram review records
 eligible confirmations in one revision after checking the displayed source-version

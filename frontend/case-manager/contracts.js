@@ -128,19 +128,30 @@ async function openContractWorkspace(caseId) {
           <div class="contract-preview-actions">
             <details class="contract-template-picker"><summary class="btn">选用模板</summary><div id="contractTemplateChoices" class="contract-template-choices"></div></details>
             <button class="btn" type="button" onclick="openContractTemplateSettings()">上传与管理模板</button>
-            <button class="btn" id="contractPagination" type="button" onclick="retryContractPagination()" hidden>重试 Word 分页</button>
+            <button class="btn" id="contractPagination" type="button" onclick="toggleContractPagination()" hidden>核对 Word 分页</button>
           </div>
         </div>
         <div class="contract-preview-status" id="contractPreviewStatus" role="status"></div>
-        <div class="contract-paper" id="contractLivePreview"><div class="contract-preview-loading">正在生成 Word 预览…</div></div>
+        <div class="contract-paper" id="contractLivePreview"><div class="contract-preview-loading">正在生成合同预览…</div></div>
       </aside>
     </div>`;
     const editor = $('drawerBody').querySelector('.contract-editor');
     const focusEditedField = event => {
       const section = event.target.closest('[data-preview-section]')?.dataset.previewSection;
       if (section && (event.type === 'change' || workspace.focusSection !== section)) contractFocusSection(section);
+      if (section && event.type === 'input' && !event.isComposing && !workspace.composing) {
+        patchContractPreviewText(workspace, event.target, section);
+      }
     };
     for (const event of ['focusin', 'input', 'change']) editor.addEventListener(event, focusEditedField);
+    editor.addEventListener('compositionstart', () => { workspace.composing = true; });
+    editor.addEventListener('compositionend', event => {
+      workspace.composing = false;
+      if (workspace.previewState !== 'pending') return;
+      const section = event.target.closest('[data-preview-section]')?.dataset.previewSection;
+      if (section) patchContractPreviewText(workspace, event.target, section);
+      updateContractLivePreview(true);
+    });
     renderContractFeeFields();
     renderContractSettingsSummary(workspace, firm);
     renderContractFooter();
@@ -697,7 +708,7 @@ function contractFocusSection(section, scrollPane=false) {
   const workspace = state.contractWorkspace;
   if (!isContractWorkspaceActive(workspace) || !section) return;
   workspace.focusSection = section;
-  $('contractLivePreview').querySelector('iframe:not([hidden])')?.contentWindow?.postMessage(
+  visibleContractPreviewFrame()?.contentWindow?.postMessage(
     {type:'contract-focus', section}, location.origin
   );
   if (scrollPane && window.matchMedia('(max-width:900px)').matches) {
@@ -705,27 +716,84 @@ function contractFocusSection(section, scrollPane=false) {
   }
 }
 
+function visibleContractPreviewFrame() {
+  return $('contractLivePreview')?.querySelector('iframe:not([hidden])');
+}
+
+function contractPreviewAnchor(frame, section) {
+  return section && /^[a-z-]+$/.test(section)
+    ? frame?.contentDocument?.querySelector(`[data-contract-section~="${section}"]`)
+    : null;
+}
+
+const liveContractTextFields = {
+  contractScope:'engagement.scope', contractSubjectAmount:'case.subject_amount',
+  contractCaseNumber:'case.number', contractCourt:'case.court',
+  contractClientAddress:'client.address', contractClientEmail:'client.email',
+  contractClientIdentityCode:'client.identity_code', contractClientRepresentative:'client.legal_representative',
+  contractClientRepresentativeTitle:'client.legal_representative_title',
+  contractClientContact:'client.contact_person', contractClientPhone:'client.phone',
+};
+
+function patchContractPreviewText(workspace, input, section) {
+  const key = liveContractTextFields[input.id];
+  const preview = workspace.preview;
+  const template = workspace.template;
+  if (!key || !preview?.values || template?.kind !== 'builtin' || preview.template_id !== template.id ||
+      (input.dataset.contractOverride && input.dataset.contractOverride !== key)) return;
+  const frame = visibleContractPreviewFrame();
+  if (frame?.dataset.paginated !== 'false') return;
+  const value = input.value.trim();
+  const previous = frame.contractDraftText?.[key] ?? preview.values[key];
+  if (!previous || previous.length < 2 || previous === value || !value || /[\r\n]/.test(previous + value)) return;
+  const anchor = contractPreviewAnchor(frame, section);
+  if (!anchor) return;
+  const document = anchor.ownerDocument;
+  const walker = document.createTreeWalker(anchor, NodeFilter.SHOW_TEXT);
+  let match;
+  let offset;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const index = node.data.indexOf(previous);
+    if (index < 0) continue;
+    if (match || node.data.indexOf(previous, index + 1) >= 0) return;
+    match = node;
+    offset = index;
+  }
+  if (!match) return;
+  match.replaceData(offset, previous.length, value);
+  (frame.contractDraftText ||= {})[key] = value;
+}
+
 function updateContractLivePreview(immediate=false) {
   const workspace = state.contractWorkspace;
   if (!isContractWorkspaceActive(workspace)) return;
-  const revision = ++workspace.previewRevision;
+  workspace.previewRevision += 1;
+  workspace.paginationRequest = null;
+  workspace.paginationError = '';
+  returnToLiveContractPreview();
+  $('contractLivePreview').querySelector('iframe[data-loading]')?.remove();
   workspace.previewState = 'pending';
-  workspace.previewMessage = '正在更新 Word 预览…';
-  clearTimeout(workspace.previewTimer);
-  workspace.previewTimer = setTimeout(() => {
+  workspace.previewMessage = '正在更新合同预览…';
+  if (immediate) {
+    clearTimeout(workspace.previewTimer);
     workspace.previewTimer = null;
-    generateContractLivePreview(workspace, revision);
-  }, immediate ? 0 : 220);
+  }
+  if (!workspace.previewTimer) {
+    workspace.previewTimer = setTimeout(() => {
+      workspace.previewTimer = null;
+      generateContractLivePreview(workspace, workspace.previewRevision);
+    }, immediate ? 0 : 80);
+  }
   setContractFooter(workspace);
 }
 
 async function generateContractLivePreview(workspace, revision) {
-  if (!isContractWorkspaceActive(workspace) || revision !== workspace.previewRevision || workspace.previewRequest || workspace.settingsPending ||
+  if (!isContractWorkspaceActive(workspace) || revision !== workspace.previewRevision || workspace.previewRequest ||
+      workspace.settingsPending || workspace.composing ||
       workspace.writeInProgress === 'export' || workspace.writeInProgress === 'apply') return;
   const profile = contractProfilePayload();
   workspace.previewRequest = true;
   workspace.previewState = 'running';
-  workspace.previewMessage = '正在生成 Word 预览…';
   setContractFooter(workspace);
   try {
     const preview = await api(`/api/case-manager/cases/${workspace.caseId}/contracts/preview`, {
@@ -737,50 +805,14 @@ async function generateContractLivePreview(workspace, revision) {
     workspace.previewToken = preview.preview_token;
     if (revision !== workspace.previewRevision) return;
     if (!preview.html_url || !preview.preview_token || !preview.download_url) throw new Error('预览结果不完整，请重新生成');
-    let url = preview.html_url;
-    let paginated = preview.renderer === 'exact';
-    if (preview.pagination_url && !workspace.paginationError) {
-      workspace.previewMessage = '正在按 Word 版式更新…';
-      setContractFooter(workspace);
-      try {
-        const pages = await api(preview.pagination_url, {method:'POST'});
-        if (pages.html_url) {
-          url = pages.html_url;
-          paginated = true;
-        }
-      } catch (e) {
-        if (revision === workspace.previewRevision) {
-          workspace.paginationError = e.message || '暂时无法生成 Word 分页';
-        }
-      }
-    }
-    if (!isContractWorkspaceActive(workspace) || revision !== workspace.previewRevision) return;
-    workspace.preview = preview;
-    if (preview.template_name) {
-      $('contractTemplateName').textContent = preview.template_name;
-      $('contractTemplateName').title = preview.template_name;
-    }
-    if (preview.values) {
-      $('drawerBody').querySelectorAll('[data-contract-value]').forEach(node => {
-        const value = preview.values[node.dataset.contractValue];
-        if (typeof value === 'string') node.textContent = value || '尚未填写';
-      });
-      for (const input of contractOverrideInputs()) {
-        const key = input.dataset.contractOverride;
-        if (input !== document.activeElement && !workspace.overrideKeys.has(key) && typeof preview.values[key] === 'string') {
-          input.value = preview.values[key];
-        }
-      }
-    }
-    showContractPreviewFrame(workspace, url, paginated);
+    showContractPreviewFrame(workspace, preview.html_url, {
+      paginated: preview.renderer === 'exact',
+      onReady: () => applyContractPreview(workspace, preview),
+      onError: () => failContractLivePreview(workspace, '合同预览页面加载失败')
+    });
   } catch (e) {
     if (isContractWorkspaceActive(workspace) && revision === workspace.previewRevision) {
-      workspace.previewState = 'error';
-      workspace.previewMessage = e.message || '预览生成失败';
-      const notice = document.createElement('div');
-      notice.className = 'contract-preview-loading';
-      notice.textContent = workspace.previewMessage;
-      $('contractLivePreview').replaceChildren(notice);
+      failContractLivePreview(workspace, e.message || '预览生成失败');
     }
   } finally {
     workspace.previewRequest = false;
@@ -793,14 +825,44 @@ async function generateContractLivePreview(workspace, revision) {
   }
 }
 
-function showContractPreviewFrame(workspace, url, paginated=false) {
+function applyContractPreview(workspace, preview) {
+  workspace.preview = preview;
+  workspace.previewState = 'ready';
+  if (preview.template_name) {
+    $('contractTemplateName').textContent = preview.template_name;
+    $('contractTemplateName').title = preview.template_name;
+  }
+  if (preview.values) {
+    $('drawerBody').querySelectorAll('[data-contract-value]').forEach(node => {
+      const value = preview.values[node.dataset.contractValue];
+      if (typeof value === 'string') node.textContent = value || '尚未填写';
+    });
+    for (const input of contractOverrideInputs()) {
+      const key = input.dataset.contractOverride;
+      if (input !== document.activeElement && !workspace.overrideKeys.has(key) && typeof preview.values[key] === 'string') {
+        input.value = preview.values[key];
+      }
+    }
+  }
+  setContractFooter(workspace);
+}
+
+function failContractLivePreview(workspace, message) {
+  workspace.previewState = 'error';
+  workspace.previewMessage = message;
+  const notice = $('contractLivePreview').querySelector('.contract-preview-loading');
+  if (notice) notice.textContent = message;
+  setContractFooter(workspace);
+}
+
+function showContractPreviewFrame(workspace, url, {paginated, onReady, onError, keepLive=false}) {
   const revision = workspace.previewRevision;
   const holder = $('contractLivePreview');
-  holder.querySelector('iframe[hidden]')?.remove();
   const frame = document.createElement('iframe');
   frame.className = 'contract-pdf-frame';
   frame.title = '委托代理合同预览';
   frame.dataset.paginated = String(paginated);
+  frame.dataset.loading = '';
   frame.hidden = true;
   frame.style.display = 'none';
   frame.addEventListener('load', () => {
@@ -808,26 +870,81 @@ function showContractPreviewFrame(workspace, url, paginated=false) {
       frame.remove();
       return;
     }
-    const scrollY = holder.querySelector('iframe:not([hidden])')?.contentWindow?.scrollY;
-    for (const child of [...holder.children]) {
-      if (child !== frame) child.remove();
+    if (!frame.contentDocument?.querySelector(paginated ? '.contract-rendered-page' : 'main')) {
+      frame.remove();
+      onError();
+      return;
+    }
+    delete frame.dataset.loading;
+    const previous = visibleContractPreviewFrame();
+    const scrollY = previous?.contentWindow?.scrollY;
+    const sameView = previous?.dataset.paginated === frame.dataset.paginated;
+    const section = workspace.focusSection;
+    const keepFocusPosition = sameView && contractPreviewAnchor(previous, section)?.classList.contains('contract-focus');
+    if (keepLive && previous?.dataset.paginated === 'false') {
+      previous.contractScrollY = scrollY;
+      previous.hidden = true;
+      previous.style.display = 'none';
+    } else {
+      for (const child of [...holder.children]) if (child !== frame) child.remove();
     }
     frame.hidden = false;
     frame.style.display = '';
-    if (workspace.focusSection) contractFocusSection(workspace.focusSection);
-    else if (Number.isFinite(scrollY)) frame.contentWindow?.scrollTo(0, scrollY);
-    workspace.previewState = 'ready';
-    setContractFooter(workspace);
+    const anchor = contractPreviewAnchor(frame, section);
+    if (keepFocusPosition && anchor) anchor.classList.add('contract-focus');
+    if (section && !keepFocusPosition) contractFocusSection(section);
+    else if (Number.isFinite(scrollY) && sameView) frame.contentWindow?.scrollTo(0, scrollY);
+    onReady();
   }, {once:true});
   frame.src = url;
   holder.append(frame);
 }
 
-function retryContractPagination() {
+function returnToLiveContractPreview() {
+  const paginated = visibleContractPreviewFrame();
+  const live = $('contractLivePreview')?.querySelector('iframe[data-paginated="false"]:not([data-loading])');
+  if (paginated?.dataset.paginated !== 'true' || !live) return;
+  paginated.remove();
+  live.hidden = false;
+  live.style.display = '';
+  const section = state.contractWorkspace.focusSection;
+  const anchor = contractPreviewAnchor(live, section);
+  if (anchor && !anchor.classList.contains('contract-focus')) contractFocusSection(section);
+  else if (Number.isFinite(live.contractScrollY)) live.contentWindow?.scrollTo(0, live.contractScrollY);
+}
+
+async function toggleContractPagination() {
   const workspace = state.contractWorkspace;
-  if (!isContractWorkspaceActive(workspace)) return;
+  if (!isContractWorkspaceActive(workspace) || workspace.previewState !== 'ready' || workspace.paginationRequest) return;
+  if (visibleContractPreviewFrame()?.dataset.paginated === 'true') {
+    returnToLiveContractPreview();
+    setContractFooter(workspace);
+    return;
+  }
+  const url = workspace.preview?.pagination_url;
+  if (!url) return;
+  const request = {};
+  workspace.paginationRequest = request;
   workspace.paginationError = '';
-  updateContractLivePreview(true);
+  setContractFooter(workspace);
+  const isCurrent = () => isContractWorkspaceActive(workspace) && workspace.paginationRequest === request;
+  const settle = (message='') => {
+    if (!isCurrent()) return;
+    workspace.paginationRequest = null;
+    workspace.paginationError = message;
+    setContractFooter(workspace);
+  };
+  try {
+    const pages = await api(url, {method:'POST'});
+    if (!isCurrent()) return;
+    if (!pages.html_url) throw new Error('Word 分页预览结果不完整');
+    showContractPreviewFrame(workspace, pages.html_url, {
+      paginated:true, keepLive:true, onReady: () => settle(),
+      onError: () => settle('Word 分页页面加载失败')
+    });
+  } catch (e) {
+    settle(e.message || '暂时无法生成 Word 分页');
+  }
 }
 
 function renderContractFooter() {
@@ -845,9 +962,9 @@ function setContractFooter(workspace) {
   const failed = workspace.previewState === 'error';
   const missing = Boolean(workspace.preview?.missing?.length);
   const status = $('contractPreviewStatus');
-  const paginated = $('contractLivePreview').querySelector('iframe:not([hidden])')?.dataset.paginated === 'true';
+  const paginated = visibleContractPreviewFrame()?.dataset.paginated === 'true';
   status.textContent = current ? [
-    paginated ? '按当前 Word 文件分页预览' : '合同阅读预览',
+    paginated ? '按当前 Word 文件分页预览' : '实时预览',
     workspace.paginationError || '',
     missing ? `待核对项 ${workspace.preview.missing.join('、')}` : ''
   ].filter(Boolean).join(' · ') : workspace.previewMessage || '';
@@ -859,7 +976,13 @@ function setContractFooter(workspace) {
   $('contractSavePreset').disabled = Boolean(workspace.writeInProgress);
   $('contractApplyPreset').disabled = Boolean(workspace.writeInProgress);
   $('contractOpenWord').hidden = !current;
-  $('contractPagination').hidden = !current || !workspace.paginationError;
+  const pagination = $('contractPagination');
+  pagination.hidden = !current || !workspace.preview?.pagination_url;
+  pagination.disabled = Boolean(workspace.paginationRequest);
+  pagination.setAttribute('aria-pressed', String(paginated));
+  pagination.textContent = paginated ? '返回实时预览'
+    : workspace.paginationRequest ? '正在生成 Word 分页…'
+    : workspace.paginationError ? '重试 Word 分页' : '核对 Word 分页';
   $('contractRetry').hidden = !failed;
   $('contractExport').disabled = !current || !workspace.preview?.can_export || Boolean(workspace.writeInProgress);
   $('contractExport').textContent = workspace.writeInProgress === 'export' ? '正在归档…' : '确认并归档当前版本';

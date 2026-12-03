@@ -570,7 +570,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=463', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=465', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -3693,6 +3693,7 @@ function dueClass(value) {
 
 let caseDetailLoadSequence = 0;
 async function openDetail(tab, id, encodedItem = '') {
+  hideCaseFolderMenu(false, true);
   const requestSequence = ++caseDetailLoadSequence;
   clearContractWorkspaceChrome();
   setSeriesChildDetailOverlay(false);
@@ -3771,6 +3772,7 @@ function openContactSyncGuide() {
 }
 
 function openCaseDetailDrawer(item, seriesId = 0) {
+  hideCaseFolderMenu(false, true);
   caseDetailLoadSequence += 1;
   resetCaseResearchWorkspace();
   $('drawer')?.classList.remove('case-research-active');
@@ -4465,6 +4467,195 @@ function openCaseArchive(caseId, caseTitle) {
   }
   location.href = `/?open_case_archive=${id}`;
 }
+// Adapted from the supplied Liquid Pull-out Menu — Vanilla, design reference @imharshin.
+// Uses its reversible easing, rounded-trapezoid droplet and 3D unfold with subtler motion for the case drawer.
+function createCaseFolderLiquidMotion(host, onInteractive) {
+  const surface = host.querySelector('.case-folder-liquid-surface');
+  const content = host.querySelector('.case-folder-liquid-content');
+  const bridge = host.querySelector('.case-folder-liquid-bridge');
+  const origin = bridge.querySelector('.case-folder-liquid-origin');
+  const goo = bridge.querySelector('.case-folder-liquid-goo');
+  const blur = bridge.querySelector('feGaussianBlur');
+  const drop = goo.querySelector('path');
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const OPEN_DURATION = 260;
+  const CLOSE_DURATION = 150;
+  let direction = -1;
+  let pullDirection = 1;
+  let progress = 0;
+  let elapsed = 0;
+  let frame = 0;
+  let lastTime = null;
+
+  const clamp = value => Math.min(1, Math.max(0, value));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const easeOutCubic = t => 1 - (1 - t) ** 3;
+  const easeInOutCubic = t => t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
+  function smoothstep(start, end, value) {
+    const t = clamp((value - start) / (end - start));
+    return t * t * (3 - 2 * t);
+  }
+
+  function cubicBezier(x1, y1, x2, y2, time) {
+    const cx = 3 * x1;
+    const bx = 3 * (x2 - x1) - cx;
+    const ax = 1 - cx - bx;
+    const cy = 3 * y1;
+    const by = 3 * (y2 - y1) - cy;
+    const ay = 1 - cy - by;
+    let x = time;
+    for (let i = 0; i < 6; i++) {
+      const slope = (3 * ax * x + 2 * bx) * x + cx;
+      if (Math.abs(slope) < 1e-6) break;
+      x -= (((ax * x + bx) * x + cx) * x - time) / slope;
+    }
+    x = clamp(x);
+    return ((ay * x + by) * x + cy) * x;
+  }
+
+  function progressAt(time) {
+    return direction > 0
+      ? cubicBezier(0.22, 0.16, 0.30, 1, time)
+      : 1 - cubicBezier(0.36, 0, 0.45, 1, time);
+  }
+
+  // Find the corresponding elapsed time when reversing the animation mid-flight.
+  function invertCurve(target) {
+    let low = 0;
+    let high = 1;
+    for (let i = 0; i < 14; i++) {
+      const midpoint = (low + high) / 2;
+      const value = progressAt(midpoint);
+      if (direction > 0 ? value < target : value > target) low = midpoint;
+      else high = midpoint;
+    }
+    return (low + high) / 2;
+  }
+
+  function roundedTrapezoid(topLeft, topRight, top, bottomLeft, bottomRight, bottom, radius) {
+    const height = bottom - top;
+    const r = Math.min(radius, (topRight - topLeft) * 0.48, (bottomRight - bottomLeft) * 0.48, height * 0.48);
+    const left = bottomLeft - topLeft;
+    const right = bottomRight - topRight;
+    const leftLength = Math.hypot(left, height);
+    const rightLength = Math.hypot(right, height);
+    const lx = r * left / leftLength;
+    const ly = r * height / leftLength;
+    const rx = r * right / rightLength;
+    const ry = r * height / rightLength;
+    return [
+      `M ${topLeft + r} ${top}`,
+      `L ${topRight - r} ${top}`,
+      `Q ${topRight} ${top} ${topRight + rx} ${top + ry}`,
+      `L ${bottomRight - rx} ${bottom - ry}`,
+      `Q ${bottomRight} ${bottom} ${bottomRight - r} ${bottom}`,
+      `L ${bottomLeft + r} ${bottom}`,
+      `Q ${bottomLeft} ${bottom} ${bottomLeft - lx} ${bottom - ly}`,
+      `L ${topLeft + lx} ${top + ly}`,
+      `Q ${topLeft} ${top} ${topLeft + r} ${top}`,
+      'Z',
+    ].join(' ');
+  }
+
+  function renderDroplet(value) {
+    const visible = value > 0.03 && value < 0.40;
+    bridge.style.visibility = visible ? 'visible' : 'hidden';
+    if (!visible) return;
+    const phase = clamp(value / 0.38);
+    const pull = easeInOutCubic(phase);
+    const top = lerp(-2, 12, smoothstep(0.18, 1, phase));
+    const bottom = lerp(14, 46, pull);
+    drop.setAttribute('d', roundedTrapezoid(
+      lerp(-13, -21, smoothstep(0.15, 1, phase)), lerp(13, 15, pull), top,
+      lerp(-15, -27, pull), lerp(15, 17, pull), bottom, lerp(12, 15, pull)
+    ));
+    const gooEnvelope = phase < 0.88 ? Math.sin(clamp(phase / 0.88) * Math.PI) : 0;
+    const blurSize = gooEnvelope * 3.6;
+    if (blurSize > 0.2) {
+      blur.setAttribute('stdDeviation', blurSize.toFixed(2));
+      goo.setAttribute('filter', 'url(#case-folder-liquid-goo)');
+    } else {
+      goo.removeAttribute('filter');
+    }
+    bridge.style.opacity = String(0.62 * smoothstep(0.03, 0.14, value) * (1 - smoothstep(0.24, 0.40, value)));
+  }
+
+  function renderCard(value) {
+    if (value <= 0.10 || value === 1) {
+      surface.style.opacity = value === 1 ? '1' : '0';
+      surface.style.transform = '';
+      content.style.opacity = surface.style.opacity;
+      return;
+    }
+    const unfold = easeOutCubic((value - 0.10) / 0.90);
+    const scale = lerp(0.94, 1, unfold);
+    const tilt = pullDirection * lerp(10, 0, unfold);
+    const y = pullDirection * lerp(-8, 0, unfold);
+    const z = lerp(-14, 0, unfold);
+    surface.style.opacity = String(smoothstep(0.10, 0.51, value));
+    surface.style.transform = `translate3d(0, ${y}px, ${z}px) rotateX(${tilt}deg) scale(${scale})`;
+    content.style.opacity = String(smoothstep(0.19, 0.58, value));
+  }
+
+  function render() {
+    renderDroplet(progress);
+    renderCard(progress);
+    const interactive = progress > 0.68 && direction > 0;
+    if (interactive === surface.inert) {
+      surface.inert = !interactive;
+      host.classList.toggle('is-interactive', interactive);
+      if (interactive) onInteractive();
+    }
+  }
+
+  function finish() {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    lastTime = null;
+    progress = direction > 0 ? 1 : 0;
+    render();
+    host.hidden = direction < 0;
+  }
+
+  function tick(time) {
+    if (lastTime !== null) {
+      const duration = direction > 0 ? OPEN_DURATION : CLOSE_DURATION;
+      elapsed = clamp(elapsed + Math.min(time - lastTime, 50) / duration);
+    }
+    if (elapsed === 1) {
+      finish();
+      return;
+    }
+    lastTime = time;
+    progress = progressAt(elapsed);
+    render();
+    frame = requestAnimationFrame(tick);
+  }
+
+  reducedMotion.addEventListener('change', event => {
+    if (event.matches && frame) finish();
+  });
+  return {
+    position(x, y, radius, opensAbove) {
+      pullDirection = opensAbove ? -1 : 1;
+      origin.setAttribute('transform', `translate(${x} ${y}) scale(1 ${pullDirection})`);
+      goo.querySelector('circle').setAttribute('r', radius - 1);
+      bridge.querySelector('mask circle').setAttribute('r', radius - 1.5);
+      surface.style.transformOrigin = `${x}px ${y}px`;
+      host.style.perspectiveOrigin = surface.style.transformOrigin;
+    },
+    setOpen(open, immediate = false) {
+      direction = open ? 1 : -1;
+      if (immediate || reducedMotion.matches || (!open && progress === 0)) {
+        finish();
+        return;
+      }
+      elapsed = invertCurve(progress);
+      render();
+      if (!frame) frame = requestAnimationFrame(tick);
+    },
+  };
+}
 
 const caseFolderRecoveryChoices = new Map();
 const caseFolderClaimedNotices = new Map();
@@ -4573,15 +4764,25 @@ async function loadCaseAutomationPanel(caseId) {
       : { text: '未绑定', className: 'unbound' };
     panel.dataset.folderCaseId = String(caseId);
     panel.dataset.folderCasePath = folderPath;
+    if (panel.contains(caseFolderMenuTrigger)) hideCaseFolderMenu(false, true);
     panel.innerHTML = `${!caseId && state.editing?.isNew && !pendingFolder ? `<div class="intake-welcome"><div><span class="intake-eyebrow">从案件材料开始</span><h4>让 AI 帮你填写案件信息</h4><p>选择本地案件文件夹，再勾选起诉状、答辩状或合同等材料。识别后逐项核对，最后保存创建案件。</p></div><button class="btn primary" type="button" onclick="selectIntakeFolder(true)">选择案件材料 →</button></div>` : ''}<h3>案件文件夹与文书</h3>
       <div class="case-folder-summary">
         <span class="case-folder-name" title="${esc(folderPath)}">${esc(folderName)}</span>
         <span class="case-folder-status ${folderState.className}">${folderState.text}</span>
         ${folderPath ? `<details class="case-folder-path"><summary title="${esc(folderPath)}">${esc(folderPath)}</summary><code>${esc(folderPath)}</code></details>` : ''}
         <div class="case-folder-actions">
-          ${binding.available ? '<button class="btn primary" onclick="openCaseFolder(' + caseId + ')">在 Finder 中打开</button>' : ''}
-          ${!binding.bound ? `<button class="btn primary" type="button" onclick="selectCaseFolder(${caseId})">绑定案件文件夹</button>` : ''}
-          <button class="btn case-folder-more-btn" type="button" aria-haspopup="menu" aria-expanded="false" onmouseenter="openCaseFolderMenuOnHover(this, ${caseId}, ${!!binding.bound})" onmouseleave="scheduleCaseFolderMenuClose()" onkeydown="if(event.key==='ArrowDown'){event.preventDefault();showCaseFolderMenu(this, ${caseId}, ${!!binding.bound}, true)}" onclick="hideCaseFolderMenu();openCaseWorkflows(${caseId})">案件中台 <span aria-hidden="true">⌄</span></button>
+          ${binding.available ? `<button class="btn case-folder-finder-btn" type="button" onclick="openCaseFolder(${caseId})">在 Finder 中打开</button>` : ''}
+          ${!binding.bound ? `<button class="btn case-folder-finder-btn" type="button" onclick="selectCaseFolder(${caseId})">绑定案件文件夹</button>` : ''}
+          <div class="case-folder-entry-pair">
+            <button class="btn case-folder-workflows-btn" type="button" onclick="openCaseWorkflows(${caseId})">
+              <span class="case-folder-workflows-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.75" y="3.25" width="14.5" height="13.5" rx="2.5"/><path d="M8 3.5v13M8 8.25h9"/></svg></span>
+              <span>案件中台</span>
+              <svg class="case-folder-workflows-arrow" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.25 8h9m-3.5-3.5L12.25 8l-3.5 3.5"/></svg>
+            </button>
+            <button class="btn case-folder-tools-btn" type="button" aria-label="文书与文件夹工具" aria-haspopup="menu" aria-expanded="false" aria-controls="caseFolderToolsMenu" onclick="toggleCaseFolderMenu(this, ${caseId}, ${!!binding.bound})" onkeydown="handleCaseFolderMenuTriggerKey(event, this, ${caseId}, ${!!binding.bound})">
+              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M10 4.5v11M4.5 10h11"/></svg>
+            </button>
+          </div>
         </div>
       </div>
       ${caseFolderRecoveryMarkup(caseId, binding)}
@@ -4590,6 +4791,7 @@ async function loadCaseAutomationPanel(caseId) {
     showCaseFolderRecoveryNotice(panel, caseId, binding);
   } catch (e) {
     if ($('caseAutomationPanel') !== panel || panel._folderRequest !== request) return;
+    if (panel.contains(caseFolderMenuTrigger)) hideCaseFolderMenu(false, true);
     panel.innerHTML = `${!caseId && state.editing?.isNew && !pendingFolder ? `<div class="intake-welcome"><div><span class="intake-eyebrow">从案件材料开始</span><h4>让 AI 帮你填写案件信息</h4><p>选择本地案件文件夹，再勾选起诉状、答辩状或合同等材料。识别后逐项核对，最后保存创建案件。</p></div><button class="btn primary" type="button" onclick="selectIntakeFolder(true)">选择案件材料 →</button></div>` : ''}<h3>案件文件夹与文书</h3><p class="danger">${esc(e.message || '读取失败')}</p>`;
   }
 }
@@ -4616,77 +4818,157 @@ function renderCaseFolderUnboundPanel() {
   makeDetailFieldsCopyable(panel);
   if (!caseId && state.editing?.isNew) refreshIntake();
 }
+let caseFolderMenuTrigger = null;
+let caseFolderMenuMotion = null;
+
 function caseFolderMenuHost() {
   let host = $('caseFolderMenuHost');
-  if (!host) {
-    host = document.createElement('div');
-    host.id = 'caseFolderMenuHost';
-    host.className = 'case-folder-menu-host';
-    document.body.appendChild(host);
-  }
+  if (host) return host;
+  host = document.createElement('div');
+  host.id = 'caseFolderMenuHost';
+  host.className = 'case-folder-liquid-menu';
+  host.hidden = true;
+  host.innerHTML = `
+    <svg class="case-folder-liquid-bridge" aria-hidden="true" focusable="false">
+      <defs>
+        <filter id="case-folder-liquid-goo" x="-100%" y="-100%" width="300%" height="300%" color-interpolation-filters="sRGB">
+          <feGaussianBlur in="SourceGraphic" result="blur"/>
+          <feColorMatrix in="blur" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -10"/>
+        </filter>
+        <mask id="case-folder-liquid-cutout" maskUnits="userSpaceOnUse" x="-120" y="-40" width="240" height="180">
+          <rect x="-120" y="-40" width="240" height="180" fill="white"/><circle fill="black"/>
+        </mask>
+      </defs>
+      <g class="case-folder-liquid-origin" mask="url(#case-folder-liquid-cutout)">
+        <g class="case-folder-liquid-goo"><circle/><path/></g>
+      </g>
+    </svg>
+    <div class="case-folder-liquid-surface" inert>
+      <div class="case-folder-liquid-content" id="caseFolderToolsMenu" role="menu" aria-label="文书与文件夹工具"></div>
+    </div>`;
+  document.body.appendChild(host);
+  caseFolderMenuMotion = createCaseFolderLiquidMotion(host, () => focusCaseFolderMenuItem());
   return host;
 }
-let caseFolderMenuTrigger = null;
-let caseFolderMenuCloseTimer = null;
-function openCaseFolderMenuOnHover(button, caseId, bound) {
-  clearTimeout(caseFolderMenuCloseTimer);
-  if (caseFolderMenuTrigger !== button) showCaseFolderMenu(button, caseId, bound);
+
+function focusCaseFolderMenuItem(item) {
+  const menu = $('caseFolderToolsMenu');
+  item ??= menu.querySelector('[role="menuitem"][tabindex="0"]');
+  if (!item) return;
+  menu.querySelector('[tabindex="0"]')?.setAttribute('tabindex', '-1');
+  item.tabIndex = 0;
+  item.focus({preventScroll:true});
+  const itemRect = item.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  if (itemRect.top < menuRect.top || itemRect.bottom > menuRect.bottom) {
+    item.scrollIntoView({block:'nearest'});
+  }
 }
-function scheduleCaseFolderMenuClose() {
-  clearTimeout(caseFolderMenuCloseTimer);
-  caseFolderMenuCloseTimer = setTimeout(() => {
-    const host = $('caseFolderMenuHost');
-    if (!host?.contains(document.activeElement) && document.activeElement !== caseFolderMenuTrigger) hideCaseFolderMenu();
-  }, 250);
-}
-function showCaseFolderMenu(button, caseId, bound, focus = false) {
+
+function showCaseFolderMenu(button, caseId, bound, lastItem = false) {
+  if (!button.isConnected) return;
   const host = caseFolderMenuHost();
-  clearTimeout(caseFolderMenuCloseTimer);
-  if (caseFolderMenuTrigger && caseFolderMenuTrigger !== button) caseFolderMenuTrigger.setAttribute('aria-expanded', 'false');
+  const menu = $('caseFolderToolsMenu');
+  if (caseFolderMenuTrigger === button) {
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    focusCaseFolderMenuItem(lastItem ? items.at(-1) : items[0]);
+    return;
+  }
+  if (caseFolderMenuTrigger) hideCaseFolderMenu(false, true);
   caseFolderMenuTrigger = button;
   button.setAttribute('aria-expanded', 'true');
-  host.setAttribute('role', 'menu');
-  host.setAttribute('aria-label', '文书与文件夹管理');
-  host.innerHTML = `<div class="case-folder-menu-label">文书工具</div>
-    <button role="menuitem" type="button" onclick="hideCaseFolderMenu();openContractWorkspace(${caseId})"><strong>合同</strong><small>生成合同与授权文书</small></button>
-    <button role="menuitem" type="button" onclick="hideCaseFolderMenu();openCaseDocumentBundleTool(${caseId})"><strong>文书合集</strong><small>整理常用文书</small></button>
-    <button role="menuitem" type="button" onclick="hideCaseFolderMenu();openCaseArchive(${caseId})"><strong>案卷归档</strong><small>查看与整理案卷</small></button>
-    ${bound ? `<div class="case-folder-menu-label">文件夹</div><button role="menuitem" type="button" onclick="hideCaseFolderMenu();selectCaseFolder(${caseId})"><strong>重新绑定文件夹</strong></button><button role="menuitem" class="case-folder-menu-danger" type="button" onclick="hideCaseFolderMenu();unbindCaseFolder(${caseId})"><strong>解绑文件夹</strong></button>` : ''}`;
-  host.classList.add('show');
-  const rect = button.getBoundingClientRect(), mw = host.offsetWidth, mh = host.offsetHeight;
-  host.style.left = `${Math.max(12, Math.min(rect.right - mw, window.innerWidth - mw - 12))}px`;
-  host.style.top = `${Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - mh - 12))}px`;
-  host.onmouseenter = () => clearTimeout(caseFolderMenuCloseTimer);
-  host.onmouseleave = scheduleCaseFolderMenuClose;
-  if (focus) host.querySelector('[role="menuitem"]')?.focus();
+  menu.innerHTML = `<div role="group" aria-labelledby="caseFolderDocumentTools">
+      <div class="case-folder-menu-label" id="caseFolderDocumentTools">文书工具</div>
+      <button role="menuitem" tabindex="-1" type="button" onclick="hideCaseFolderMenu(true);openContractWorkspace(${caseId})"><strong>合同</strong><small>生成合同与授权文书</small></button>
+      <button role="menuitem" tabindex="-1" type="button" onclick="hideCaseFolderMenu(true);openCaseDocumentBundleTool(${caseId})"><strong>文书合集</strong><small>整理常用文书</small></button>
+      <button role="menuitem" tabindex="-1" type="button" onclick="hideCaseFolderMenu(true);openCaseArchive(${caseId})"><strong>案卷归档</strong><small>查看与整理案卷</small></button>
+    </div>
+    ${bound ? `<div role="group" aria-labelledby="caseFolderBindingTools">
+      <div class="case-folder-menu-label" id="caseFolderBindingTools">文件夹</div>
+      <button role="menuitem" tabindex="-1" type="button" onclick="hideCaseFolderMenu(true);selectCaseFolder(${caseId})"><strong>重新绑定文件夹</strong></button>
+      <button role="menuitem" tabindex="-1" class="case-folder-menu-danger" type="button" onclick="hideCaseFolderMenu(true);unbindCaseFolder(${caseId})"><strong>解绑文件夹</strong></button>
+    </div>` : ''}`;
+  menu.querySelector(lastItem ? '[role="group"]:last-child button:last-child' : 'button').tabIndex = 0;
+  menu.scrollTop = 0;
+  host.hidden = false;
+
+  const rect = button.getBoundingClientRect();
+  const margin = 12;
+  const gap = 8;
+  host.style.removeProperty('--case-folder-menu-max-height');
+  const availableBelow = window.innerHeight - rect.bottom - gap - margin;
+  const availableAbove = rect.top - gap - margin;
+  const opensAbove = host.offsetHeight > availableBelow && availableAbove > availableBelow;
+  host.style.setProperty('--case-folder-menu-max-height', `${Math.max(48, opensAbove ? availableAbove : availableBelow)}px`);
+  const left = Math.max(margin, Math.min(rect.right - host.offsetWidth, window.innerWidth - host.offsetWidth - margin));
+  const top = Math.max(margin, opensAbove ? rect.top - gap - host.offsetHeight : rect.bottom + gap);
+  host.style.left = `${left}px`;
+  host.style.top = `${top}px`;
+  caseFolderMenuMotion.position(rect.left + rect.width / 2 - left, rect.top + rect.height / 2 - top, rect.width / 2, opensAbove);
+  caseFolderMenuMotion.setOpen(true);
 }
-function hideCaseFolderMenu(restoreFocus = false) {
-  clearTimeout(caseFolderMenuCloseTimer);
-  const host = $('caseFolderMenuHost');
-  if (host) host.classList.remove('show');
-  caseFolderMenuTrigger?.setAttribute('aria-expanded', 'false');
-  if (restoreFocus) caseFolderMenuTrigger?.focus();
+
+function hideCaseFolderMenu(restoreFocus = false, immediate = false) {
+  const trigger = caseFolderMenuTrigger;
+  if (!trigger && !immediate) return;
   caseFolderMenuTrigger = null;
+  trigger?.setAttribute('aria-expanded', 'false');
+  if (restoreFocus && trigger?.isConnected) trigger.focus({preventScroll:true});
+  caseFolderMenuMotion?.setOpen(false, immediate);
 }
+
 function toggleCaseFolderMenu(button, caseId, bound) {
-  const host = $('caseFolderMenuHost');
-  if (host?.classList.contains('show')) { hideCaseFolderMenu(); return; }
-  showCaseFolderMenu(button, caseId, bound);
+  if (caseFolderMenuTrigger === button) hideCaseFolderMenu(true);
+  else showCaseFolderMenu(button, caseId, bound);
 }
-window.addEventListener('resize', () => hideCaseFolderMenu());
-document.addEventListener('scroll', (event) => { if (!$('caseFolderMenuHost')?.contains(event.target)) hideCaseFolderMenu(); }, true);
-document.addEventListener('mousedown', (e) => {
-  const host = $('caseFolderMenuHost');
-  if (!host?.classList.contains('show')) return;
-  if (host.contains(e.target) || e.target.closest('.case-folder-more-btn')) return;
-  hideCaseFolderMenu();
-}, true);
-document.addEventListener('keydown', (e) => {
-  const host = $('caseFolderMenuHost');
-  if (!host?.classList.contains('show')) return;
-  if (e.key === 'Escape') { e.stopPropagation(); hideCaseFolderMenu(true); }
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { const items = [...host.querySelectorAll('[role=menuitem]')]; const index = items.indexOf(document.activeElement); e.preventDefault(); items[(index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus(); }
+
+function handleCaseFolderMenuTriggerKey(event, button, caseId, bound) {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  event.preventDefault();
+  showCaseFolderMenu(button, caseId, bound, event.key === 'ArrowUp');
+}
+
+window.addEventListener('resize', () => hideCaseFolderMenu(true, true));
+window.addEventListener('blur', () => hideCaseFolderMenu(false, true));
+window.ApexLifecycle?.onChange(active => {
+  if (!active) hideCaseFolderMenu(false, true);
 });
+document.addEventListener('scroll', event => {
+  if (caseFolderMenuTrigger && !$('caseFolderMenuHost').contains(event.target)) hideCaseFolderMenu(true, true);
+}, true);
+for (const eventName of ['pointerdown', 'focusin']) {
+  document.addEventListener(eventName, event => {
+    if (caseFolderMenuTrigger && !caseFolderMenuTrigger.contains(event.target)
+        && !$('caseFolderMenuHost').contains(event.target)) hideCaseFolderMenu();
+  }, true);
+}
+document.addEventListener('keydown', event => {
+  if (!caseFolderMenuTrigger) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    hideCaseFolderMenu(true);
+    return;
+  }
+  const menu = $('caseFolderToolsMenu');
+  if (!menu.contains(event.target)) return;
+  if (event.key === 'Tab') {
+    hideCaseFolderMenu(true);
+    return;
+  }
+  const items = [...menu.querySelectorAll('[role="menuitem"]')];
+  const current = items.indexOf(event.target);
+  let next;
+  switch (event.key) {
+    case 'ArrowDown': next = (current + 1) % items.length; break;
+    case 'ArrowUp': next = (current + items.length - 1) % items.length; break;
+    case 'Home': next = 0; break;
+    case 'End': next = items.length - 1; break;
+    default: return;
+  }
+  event.preventDefault();
+  focusCaseFolderMenuItem(items[next]);
+}, true);
 
 async function selectCaseFolder(caseId, refresh) {
   if (!requireOnlineAction()) return;
@@ -5100,19 +5382,30 @@ async function openContractWorkspace(caseId) {
           <div class="contract-preview-actions">
             <details class="contract-template-picker"><summary class="btn">选用模板</summary><div id="contractTemplateChoices" class="contract-template-choices"></div></details>
             <button class="btn" type="button" onclick="openContractTemplateSettings()">上传与管理模板</button>
-            <button class="btn" id="contractPagination" type="button" onclick="retryContractPagination()" hidden>重试 Word 分页</button>
+            <button class="btn" id="contractPagination" type="button" onclick="toggleContractPagination()" hidden>核对 Word 分页</button>
           </div>
         </div>
         <div class="contract-preview-status" id="contractPreviewStatus" role="status"></div>
-        <div class="contract-paper" id="contractLivePreview"><div class="contract-preview-loading">正在生成 Word 预览…</div></div>
+        <div class="contract-paper" id="contractLivePreview"><div class="contract-preview-loading">正在生成合同预览…</div></div>
       </aside>
     </div>`;
     const editor = $('drawerBody').querySelector('.contract-editor');
     const focusEditedField = event => {
       const section = event.target.closest('[data-preview-section]')?.dataset.previewSection;
       if (section && (event.type === 'change' || workspace.focusSection !== section)) contractFocusSection(section);
+      if (section && event.type === 'input' && !event.isComposing && !workspace.composing) {
+        patchContractPreviewText(workspace, event.target, section);
+      }
     };
     for (const event of ['focusin', 'input', 'change']) editor.addEventListener(event, focusEditedField);
+    editor.addEventListener('compositionstart', () => { workspace.composing = true; });
+    editor.addEventListener('compositionend', event => {
+      workspace.composing = false;
+      if (workspace.previewState !== 'pending') return;
+      const section = event.target.closest('[data-preview-section]')?.dataset.previewSection;
+      if (section) patchContractPreviewText(workspace, event.target, section);
+      updateContractLivePreview(true);
+    });
     renderContractFeeFields();
     renderContractSettingsSummary(workspace, firm);
     renderContractFooter();
@@ -5669,7 +5962,7 @@ function contractFocusSection(section, scrollPane=false) {
   const workspace = state.contractWorkspace;
   if (!isContractWorkspaceActive(workspace) || !section) return;
   workspace.focusSection = section;
-  $('contractLivePreview').querySelector('iframe:not([hidden])')?.contentWindow?.postMessage(
+  visibleContractPreviewFrame()?.contentWindow?.postMessage(
     {type:'contract-focus', section}, location.origin
   );
   if (scrollPane && window.matchMedia('(max-width:900px)').matches) {
@@ -5677,27 +5970,84 @@ function contractFocusSection(section, scrollPane=false) {
   }
 }
 
+function visibleContractPreviewFrame() {
+  return $('contractLivePreview')?.querySelector('iframe:not([hidden])');
+}
+
+function contractPreviewAnchor(frame, section) {
+  return section && /^[a-z-]+$/.test(section)
+    ? frame?.contentDocument?.querySelector(`[data-contract-section~="${section}"]`)
+    : null;
+}
+
+const liveContractTextFields = {
+  contractScope:'engagement.scope', contractSubjectAmount:'case.subject_amount',
+  contractCaseNumber:'case.number', contractCourt:'case.court',
+  contractClientAddress:'client.address', contractClientEmail:'client.email',
+  contractClientIdentityCode:'client.identity_code', contractClientRepresentative:'client.legal_representative',
+  contractClientRepresentativeTitle:'client.legal_representative_title',
+  contractClientContact:'client.contact_person', contractClientPhone:'client.phone',
+};
+
+function patchContractPreviewText(workspace, input, section) {
+  const key = liveContractTextFields[input.id];
+  const preview = workspace.preview;
+  const template = workspace.template;
+  if (!key || !preview?.values || template?.kind !== 'builtin' || preview.template_id !== template.id ||
+      (input.dataset.contractOverride && input.dataset.contractOverride !== key)) return;
+  const frame = visibleContractPreviewFrame();
+  if (frame?.dataset.paginated !== 'false') return;
+  const value = input.value.trim();
+  const previous = frame.contractDraftText?.[key] ?? preview.values[key];
+  if (!previous || previous.length < 2 || previous === value || !value || /[\r\n]/.test(previous + value)) return;
+  const anchor = contractPreviewAnchor(frame, section);
+  if (!anchor) return;
+  const document = anchor.ownerDocument;
+  const walker = document.createTreeWalker(anchor, NodeFilter.SHOW_TEXT);
+  let match;
+  let offset;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const index = node.data.indexOf(previous);
+    if (index < 0) continue;
+    if (match || node.data.indexOf(previous, index + 1) >= 0) return;
+    match = node;
+    offset = index;
+  }
+  if (!match) return;
+  match.replaceData(offset, previous.length, value);
+  (frame.contractDraftText ||= {})[key] = value;
+}
+
 function updateContractLivePreview(immediate=false) {
   const workspace = state.contractWorkspace;
   if (!isContractWorkspaceActive(workspace)) return;
-  const revision = ++workspace.previewRevision;
+  workspace.previewRevision += 1;
+  workspace.paginationRequest = null;
+  workspace.paginationError = '';
+  returnToLiveContractPreview();
+  $('contractLivePreview').querySelector('iframe[data-loading]')?.remove();
   workspace.previewState = 'pending';
-  workspace.previewMessage = '正在更新 Word 预览…';
-  clearTimeout(workspace.previewTimer);
-  workspace.previewTimer = setTimeout(() => {
+  workspace.previewMessage = '正在更新合同预览…';
+  if (immediate) {
+    clearTimeout(workspace.previewTimer);
     workspace.previewTimer = null;
-    generateContractLivePreview(workspace, revision);
-  }, immediate ? 0 : 220);
+  }
+  if (!workspace.previewTimer) {
+    workspace.previewTimer = setTimeout(() => {
+      workspace.previewTimer = null;
+      generateContractLivePreview(workspace, workspace.previewRevision);
+    }, immediate ? 0 : 80);
+  }
   setContractFooter(workspace);
 }
 
 async function generateContractLivePreview(workspace, revision) {
-  if (!isContractWorkspaceActive(workspace) || revision !== workspace.previewRevision || workspace.previewRequest || workspace.settingsPending ||
+  if (!isContractWorkspaceActive(workspace) || revision !== workspace.previewRevision || workspace.previewRequest ||
+      workspace.settingsPending || workspace.composing ||
       workspace.writeInProgress === 'export' || workspace.writeInProgress === 'apply') return;
   const profile = contractProfilePayload();
   workspace.previewRequest = true;
   workspace.previewState = 'running';
-  workspace.previewMessage = '正在生成 Word 预览…';
   setContractFooter(workspace);
   try {
     const preview = await api(`/api/case-manager/cases/${workspace.caseId}/contracts/preview`, {
@@ -5709,50 +6059,14 @@ async function generateContractLivePreview(workspace, revision) {
     workspace.previewToken = preview.preview_token;
     if (revision !== workspace.previewRevision) return;
     if (!preview.html_url || !preview.preview_token || !preview.download_url) throw new Error('预览结果不完整，请重新生成');
-    let url = preview.html_url;
-    let paginated = preview.renderer === 'exact';
-    if (preview.pagination_url && !workspace.paginationError) {
-      workspace.previewMessage = '正在按 Word 版式更新…';
-      setContractFooter(workspace);
-      try {
-        const pages = await api(preview.pagination_url, {method:'POST'});
-        if (pages.html_url) {
-          url = pages.html_url;
-          paginated = true;
-        }
-      } catch (e) {
-        if (revision === workspace.previewRevision) {
-          workspace.paginationError = e.message || '暂时无法生成 Word 分页';
-        }
-      }
-    }
-    if (!isContractWorkspaceActive(workspace) || revision !== workspace.previewRevision) return;
-    workspace.preview = preview;
-    if (preview.template_name) {
-      $('contractTemplateName').textContent = preview.template_name;
-      $('contractTemplateName').title = preview.template_name;
-    }
-    if (preview.values) {
-      $('drawerBody').querySelectorAll('[data-contract-value]').forEach(node => {
-        const value = preview.values[node.dataset.contractValue];
-        if (typeof value === 'string') node.textContent = value || '尚未填写';
-      });
-      for (const input of contractOverrideInputs()) {
-        const key = input.dataset.contractOverride;
-        if (input !== document.activeElement && !workspace.overrideKeys.has(key) && typeof preview.values[key] === 'string') {
-          input.value = preview.values[key];
-        }
-      }
-    }
-    showContractPreviewFrame(workspace, url, paginated);
+    showContractPreviewFrame(workspace, preview.html_url, {
+      paginated: preview.renderer === 'exact',
+      onReady: () => applyContractPreview(workspace, preview),
+      onError: () => failContractLivePreview(workspace, '合同预览页面加载失败')
+    });
   } catch (e) {
     if (isContractWorkspaceActive(workspace) && revision === workspace.previewRevision) {
-      workspace.previewState = 'error';
-      workspace.previewMessage = e.message || '预览生成失败';
-      const notice = document.createElement('div');
-      notice.className = 'contract-preview-loading';
-      notice.textContent = workspace.previewMessage;
-      $('contractLivePreview').replaceChildren(notice);
+      failContractLivePreview(workspace, e.message || '预览生成失败');
     }
   } finally {
     workspace.previewRequest = false;
@@ -5765,14 +6079,44 @@ async function generateContractLivePreview(workspace, revision) {
   }
 }
 
-function showContractPreviewFrame(workspace, url, paginated=false) {
+function applyContractPreview(workspace, preview) {
+  workspace.preview = preview;
+  workspace.previewState = 'ready';
+  if (preview.template_name) {
+    $('contractTemplateName').textContent = preview.template_name;
+    $('contractTemplateName').title = preview.template_name;
+  }
+  if (preview.values) {
+    $('drawerBody').querySelectorAll('[data-contract-value]').forEach(node => {
+      const value = preview.values[node.dataset.contractValue];
+      if (typeof value === 'string') node.textContent = value || '尚未填写';
+    });
+    for (const input of contractOverrideInputs()) {
+      const key = input.dataset.contractOverride;
+      if (input !== document.activeElement && !workspace.overrideKeys.has(key) && typeof preview.values[key] === 'string') {
+        input.value = preview.values[key];
+      }
+    }
+  }
+  setContractFooter(workspace);
+}
+
+function failContractLivePreview(workspace, message) {
+  workspace.previewState = 'error';
+  workspace.previewMessage = message;
+  const notice = $('contractLivePreview').querySelector('.contract-preview-loading');
+  if (notice) notice.textContent = message;
+  setContractFooter(workspace);
+}
+
+function showContractPreviewFrame(workspace, url, {paginated, onReady, onError, keepLive=false}) {
   const revision = workspace.previewRevision;
   const holder = $('contractLivePreview');
-  holder.querySelector('iframe[hidden]')?.remove();
   const frame = document.createElement('iframe');
   frame.className = 'contract-pdf-frame';
   frame.title = '委托代理合同预览';
   frame.dataset.paginated = String(paginated);
+  frame.dataset.loading = '';
   frame.hidden = true;
   frame.style.display = 'none';
   frame.addEventListener('load', () => {
@@ -5780,26 +6124,81 @@ function showContractPreviewFrame(workspace, url, paginated=false) {
       frame.remove();
       return;
     }
-    const scrollY = holder.querySelector('iframe:not([hidden])')?.contentWindow?.scrollY;
-    for (const child of [...holder.children]) {
-      if (child !== frame) child.remove();
+    if (!frame.contentDocument?.querySelector(paginated ? '.contract-rendered-page' : 'main')) {
+      frame.remove();
+      onError();
+      return;
+    }
+    delete frame.dataset.loading;
+    const previous = visibleContractPreviewFrame();
+    const scrollY = previous?.contentWindow?.scrollY;
+    const sameView = previous?.dataset.paginated === frame.dataset.paginated;
+    const section = workspace.focusSection;
+    const keepFocusPosition = sameView && contractPreviewAnchor(previous, section)?.classList.contains('contract-focus');
+    if (keepLive && previous?.dataset.paginated === 'false') {
+      previous.contractScrollY = scrollY;
+      previous.hidden = true;
+      previous.style.display = 'none';
+    } else {
+      for (const child of [...holder.children]) if (child !== frame) child.remove();
     }
     frame.hidden = false;
     frame.style.display = '';
-    if (workspace.focusSection) contractFocusSection(workspace.focusSection);
-    else if (Number.isFinite(scrollY)) frame.contentWindow?.scrollTo(0, scrollY);
-    workspace.previewState = 'ready';
-    setContractFooter(workspace);
+    const anchor = contractPreviewAnchor(frame, section);
+    if (keepFocusPosition && anchor) anchor.classList.add('contract-focus');
+    if (section && !keepFocusPosition) contractFocusSection(section);
+    else if (Number.isFinite(scrollY) && sameView) frame.contentWindow?.scrollTo(0, scrollY);
+    onReady();
   }, {once:true});
   frame.src = url;
   holder.append(frame);
 }
 
-function retryContractPagination() {
+function returnToLiveContractPreview() {
+  const paginated = visibleContractPreviewFrame();
+  const live = $('contractLivePreview')?.querySelector('iframe[data-paginated="false"]:not([data-loading])');
+  if (paginated?.dataset.paginated !== 'true' || !live) return;
+  paginated.remove();
+  live.hidden = false;
+  live.style.display = '';
+  const section = state.contractWorkspace.focusSection;
+  const anchor = contractPreviewAnchor(live, section);
+  if (anchor && !anchor.classList.contains('contract-focus')) contractFocusSection(section);
+  else if (Number.isFinite(live.contractScrollY)) live.contentWindow?.scrollTo(0, live.contractScrollY);
+}
+
+async function toggleContractPagination() {
   const workspace = state.contractWorkspace;
-  if (!isContractWorkspaceActive(workspace)) return;
+  if (!isContractWorkspaceActive(workspace) || workspace.previewState !== 'ready' || workspace.paginationRequest) return;
+  if (visibleContractPreviewFrame()?.dataset.paginated === 'true') {
+    returnToLiveContractPreview();
+    setContractFooter(workspace);
+    return;
+  }
+  const url = workspace.preview?.pagination_url;
+  if (!url) return;
+  const request = {};
+  workspace.paginationRequest = request;
   workspace.paginationError = '';
-  updateContractLivePreview(true);
+  setContractFooter(workspace);
+  const isCurrent = () => isContractWorkspaceActive(workspace) && workspace.paginationRequest === request;
+  const settle = (message='') => {
+    if (!isCurrent()) return;
+    workspace.paginationRequest = null;
+    workspace.paginationError = message;
+    setContractFooter(workspace);
+  };
+  try {
+    const pages = await api(url, {method:'POST'});
+    if (!isCurrent()) return;
+    if (!pages.html_url) throw new Error('Word 分页预览结果不完整');
+    showContractPreviewFrame(workspace, pages.html_url, {
+      paginated:true, keepLive:true, onReady: () => settle(),
+      onError: () => settle('Word 分页页面加载失败')
+    });
+  } catch (e) {
+    settle(e.message || '暂时无法生成 Word 分页');
+  }
 }
 
 function renderContractFooter() {
@@ -5817,9 +6216,9 @@ function setContractFooter(workspace) {
   const failed = workspace.previewState === 'error';
   const missing = Boolean(workspace.preview?.missing?.length);
   const status = $('contractPreviewStatus');
-  const paginated = $('contractLivePreview').querySelector('iframe:not([hidden])')?.dataset.paginated === 'true';
+  const paginated = visibleContractPreviewFrame()?.dataset.paginated === 'true';
   status.textContent = current ? [
-    paginated ? '按当前 Word 文件分页预览' : '合同阅读预览',
+    paginated ? '按当前 Word 文件分页预览' : '实时预览',
     workspace.paginationError || '',
     missing ? `待核对项 ${workspace.preview.missing.join('、')}` : ''
   ].filter(Boolean).join(' · ') : workspace.previewMessage || '';
@@ -5831,7 +6230,13 @@ function setContractFooter(workspace) {
   $('contractSavePreset').disabled = Boolean(workspace.writeInProgress);
   $('contractApplyPreset').disabled = Boolean(workspace.writeInProgress);
   $('contractOpenWord').hidden = !current;
-  $('contractPagination').hidden = !current || !workspace.paginationError;
+  const pagination = $('contractPagination');
+  pagination.hidden = !current || !workspace.preview?.pagination_url;
+  pagination.disabled = Boolean(workspace.paginationRequest);
+  pagination.setAttribute('aria-pressed', String(paginated));
+  pagination.textContent = paginated ? '返回实时预览'
+    : workspace.paginationRequest ? '正在生成 Word 分页…'
+    : workspace.paginationError ? '重试 Word 分页' : '核对 Word 分页';
   $('contractRetry').hidden = !failed;
   $('contractExport').disabled = !current || !workspace.preview?.can_export || Boolean(workspace.writeInProgress);
   $('contractExport').textContent = workspace.writeInProgress === 'export' ? '正在归档…' : '确认并归档当前版本';
@@ -6119,6 +6524,11 @@ function preservationRenewalDetailHtml(item) {
   return `<section class="preservation-renewal-detail" id="preservationRenewalDetail" aria-label="续封申请书">${preservationRenewalDetailContent(item)}</section>`;
 }
 
+function preservationRenewalFiles(item) {
+  if (Array.isArray(item.renewal_files)) return item.renewal_files.filter(file => typeof file === 'string' && file);
+  return item.renewal_file ? [item.renewal_file] : [];
+}
+
 function preservationRenewalDetailContent(item) {
   const labels = { generated: '续封申请书已生成', failed: '续封申请书生成待处理', processing: '正在生成续封申请书' };
   const label = Object.hasOwn(labels, item.renewal_status) ? labels[item.renewal_status] : '';
@@ -6126,21 +6536,22 @@ function preservationRenewalDetailContent(item) {
   const generated = item.renewal_status === 'generated';
   const processing = item.renewal_status === 'processing';
   const local = canBindPreservationRenewalMaterials();
-  const canGenerate = local && !needsMaterials && !generated && Boolean(dateOnly(item.deadline_at)) &&
+  const files = preservationRenewalFiles(item);
+  const canGenerate = local && (!needsMaterials || files.length) && Boolean(dateOnly(item.deadline_at)) &&
     !/解除|^(行为|证据)保全$/.test(item.preservation_type || '');
   const message = item.renewal_message || (generated ? '请核对申请书，及时签字并邮寄。' : '');
   return `
     ${label ? `<div class="preservation-renewal-callout" data-tone="${generated ? 'success' : item.renewal_status === 'failed' ? 'attention' : 'neutral'}">
       <div role="status" id="preservationRenewalDetailStatus" tabindex="-1"><strong>${label}</strong>${message ? `<p>${esc(message)}</p>` : ''}</div>
-      ${generated && item.renewal_file ? `<p class="preservation-renewal-file">案件文件夹 / ${esc(item.renewal_file)}</p>` : ''}
-      ${local && generated && item.renewal_file ? '<button class="btn" type="button" onclick="openPreservationRenewalFolder()">打开文件夹</button>' : ''}
+      ${files.map(file => `<p class="preservation-renewal-file">案件文件夹 / ${esc(file)}</p>`).join('')}
+      ${local && files.length ? '<button class="btn" type="button" onclick="openPreservationRenewalFolder()">打开文件夹</button>' : ''}
     </div>` : ''}
     ${needsMaterials && !generated ? `<div class="preservation-renewal-callout" data-tone="attention">
       <strong>建议绑定续封参考材料</strong>
       <p>${PRESERVATION_RENEWAL_BINDING_HINT}</p>
       ${local ? '<button class="btn" type="button" onclick="editPreservationRenewalMaterials()">绑定参考材料</button>' : ''}
     </div>` : ''}
-    ${canGenerate && !processing ? '<div class="preservation-renewal-detail-actions"><button class="btn" type="button" onclick="generatePreservationRenewal()">立即生成续封申请书</button></div>' : ''}`;
+    ${canGenerate && !processing ? `<div class="preservation-renewal-detail-actions"><button class="btn" type="button" onclick="generatePreservationRenewal()">${files.length ? '重新生成续封申请书' : '立即生成续封申请书'}</button></div>` : ''}`;
 }
 
 async function editPreservationRenewalMaterials() {
@@ -6153,7 +6564,7 @@ async function editPreservationRenewalMaterials() {
 
 function applyPreservationRenewalStatus(editor, result, focus = false) {
   const item = editor.item;
-  const updates = { renewal_status: result.renewal_status, renewal_message: result.renewal_message, renewal_file: result.renewal_file };
+  const updates = { renewal_status: result.renewal_status, renewal_message: result.renewal_message, renewal_file: result.renewal_file, renewal_files: result.renewal_files };
   Object.assign(item, updates);
   const listed = (state.items.preservations || []).find(record => Number(record.id) === Number(item.id) &&
     Number(record.case_id) === Number(item.case_id) && dateOnly(record.deadline_at) === dateOnly(item.deadline_at));
@@ -6193,13 +6604,14 @@ function pollPreservationRenewal(editor) {
 
 async function generatePreservationRenewal() {
   const editor = state.editing, item = editor?.item;
-  if (!item?.id || !item.renewal_material_count || ['processing', 'generated'].includes(item.renewal_status)) return;
-  const previous = { renewal_status: item.renewal_status, renewal_message: item.renewal_message, renewal_file: item.renewal_file };
-  applyPreservationRenewalStatus(editor, { renewal_status: 'processing', renewal_message: '', renewal_file: '' }, true);
+  if (!item?.id || (!item.renewal_material_count && !preservationRenewalFiles(item).length) || item.renewal_status === 'processing') return;
+  const regenerate = preservationRenewalFiles(item).length > 0;
+  const previous = { renewal_status: item.renewal_status, renewal_message: item.renewal_message, renewal_file: item.renewal_file, renewal_files: item.renewal_files };
+  applyPreservationRenewalStatus(editor, { ...previous, renewal_status: 'processing', renewal_message: '' }, true);
   try {
     const result = await api(`/api/case-manager/preservations/${Number(item.id)}/renewal/generate`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ case_id: item.case_id, deadline: dateOnly(item.deadline_at) }),
+      body: JSON.stringify({ case_id: item.case_id, deadline: dateOnly(item.deadline_at), regenerate }),
     });
     applyPreservationRenewalStatus(editor, result, state.editing === editor && document.activeElement === $('preservationRenewalDetailStatus'));
     if (state.editing === editor) pollPreservationRenewal(editor);
@@ -6211,7 +6623,7 @@ async function generatePreservationRenewal() {
 
 async function openPreservationRenewalFolder() {
   const item = state.editing?.item;
-  if (!item?.id || item.renewal_status !== 'generated' || !item.renewal_file) return;
+  if (!item?.id || !preservationRenewalFiles(item).length) return;
   try {
     await api(`/api/case-manager/preservations/${Number(item.id)}/renewal/open-folder`, { method: 'POST' });
   } catch (error) {
@@ -6705,6 +7117,7 @@ async function prepareCaseSection(section) {
 function renderOpenCaseDetail() {
   const item = state.editing?.item;
   if (!item || state.editing?.tab !== 'cases') return;
+  hideCaseFolderMenu(false, true);
   destroyMountedClientPickers();
   $('drawerTitle').textContent = item.title || (state.editing.isNew ? '新建案件' : '案件详情');
   $('drawerBody').innerHTML = detailHtml('cases', item);
@@ -7608,6 +8021,7 @@ function closeEditor(discardIntake = false) {
     return;
   }
   caseDetailLoadSequence += 1;
+  hideCaseFolderMenu(false, true);
   state.editing?.renewalMaterials?.folderDialog?.close();
   if (state.editing?.renewalPoll) clearInterval(state.editing.renewalPoll);
   ApexCasePicker.closeAll();

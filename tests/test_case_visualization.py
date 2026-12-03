@@ -22,6 +22,44 @@ from backend.case_workflows import register_case_workflow_routes
 
 
 class CaseVisualizationTests(unittest.TestCase):
+    def test_network_keeps_the_transfer_readable_and_preserves_distinct_sources(self):
+        from backend.case_visualization import _ai_document, _manual_document
+
+        transfer = '甲某向乙某转让债权，见《债权转让协议》。'
+        notice = '乙某向丙某寄出通知，邮件遭拒收退回。'
+        chunks = [
+            {'id': 'contract', 'path': '协议.pdf', 'locator': '第 1 页', 'text': transfer},
+            {'id': 'application', 'path': '仲裁申请书.pdf', 'locator': '第 2 页', 'text': notice},
+        ]
+        raw = {'title': '债权转让与通知', 'layout': 'network', 'nodes': [
+            {'id': 'a', 'label': '甲某', 'type': 'subject', 'detail': '转让人'},
+            {'id': 'b', 'label': '乙某', 'type': 'subject', 'detail': '受让人'},
+            {'id': 'c', 'label': '丙某', 'type': 'subject', 'detail': '债务人'},
+            {'id': 'agreement', 'label': '《债权转让协议》', 'type': 'contract', 'status': 'supported', 'source_ids': ['s1']},
+            {'id': 'unverified', 'label': '退回日期待核', 'type': 'document', 'status': 'uncertain', 'source_ids': ['s2']},
+        ], 'edges': [
+            {'id': 'assign', 'from': 'a', 'to': 'b', 'label': '转让债权', 'direction': 'forward',
+             'status': 'supported', 'source_ids': ['s1']},
+            {'id': 'notice', 'from': 'b', 'to': 'c', 'label': '寄出通知；拒收退回', 'direction': 'forward',
+             'status': 'claimed', 'source_ids': ['s2']},
+        ], 'sources': [
+            {'id': 's1', 'chunk_id': 'contract', 'quote': transfer},
+            {'id': 's2', 'chunk_id': 'application', 'quote': notice},
+        ]}
+
+        result = _ai_document(copy.deepcopy(raw), 'network', chunks, {}, template_id='debt-assignment')
+        self.assertEqual([node['id'] for node in result['nodes']], ['a', 'b', 'c', 'unverified'])
+        self.assertEqual([(edge['label'], edge['status'], edge['source_ids']) for edge in result['edges']], [
+            ('转让债权', 'supported', ['s1']), ('寄出通知；拒收退回', 'claimed', ['s2']),
+        ])
+        self.assertEqual([source['quote'] for source in result['sources']], [transfer, notice])
+
+        edited = copy.deepcopy(result)
+        edited['nodes'].append(raw['nodes'][3])
+        saved = _manual_document(edited, result)
+        self.assertEqual(saved['nodes'][-1]['label'], '《债权转让协议》')
+        self.assertEqual(saved['nodes'][-1]['status'], 'manual')
+
     def test_party_network_places_contract_between_parties_and_requests_with_speakers(self):
         from backend.case_visualization import _ai_document
 
@@ -366,6 +404,60 @@ class CaseVisualizationTests(unittest.TestCase):
         self.assertEqual(self.client.get(other_case).json()['diagrams'], [])
         self.assertEqual(self.client.delete(other_case + '/' + diagrams[0]['id'] + '?revision=1').status_code, 404)
 
+    def test_regeneration_reuses_saved_settings_and_preserves_the_original(self):
+        (self.root / '另存材料.txt').write_text('无关案卷文字', encoding='utf-8')
+        instruction = '只突出股权关系'
+        original, = self.generate(template_ids=['equity-control'], paths=['交易材料.txt'], instruction=instruction)
+        self.assertNotIn('generation', original)
+        endpoint = self.base + '/' + original['id']
+        original['document']['subtitle'] = '人工修改内容'
+        saved = self.client.put(endpoint, json={'revision': 1, 'document': original['document']})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        original = saved.json()['diagram']
+        catalog = self.client.get(self.base).json()
+        options = {'revision': original['revision'], 'binding_id': catalog['binding_id']}
+
+        response = self.client.post(endpoint + '/regenerate', json=options)
+        self.assertEqual(response.status_code, 200, response.text)
+        regenerated, = response.json()['diagrams']
+        self.assertNotEqual(regenerated['id'], original['id'])
+        self.assertNotIn('generation', regenerated)
+        self.assertEqual(regenerated['revision'], 1)
+        self.assertEqual(self.calls[-1]['template']['id'], 'equity-control')
+        self.assertEqual(self.calls[-1]['instruction'], instruction)
+        self.assertEqual({item['path'] for item in self.calls[-1]['excerpts']}, {'交易材料.txt'})
+        self.assertEqual(self.client.get(self.base).json()['diagrams'], [regenerated, original])
+        self.assertNotIn('review', regenerated)
+        calls = len(self.calls)
+        stale = self.client.post(endpoint + '/regenerate', json={**options, 'revision': 1})
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(stale.headers['X-Stella-Visualization-Conflict'], 'revision')
+        self.assertEqual(len(self.calls), calls)
+
+    def test_regeneration_does_not_expand_automatic_scope_after_new_uploads(self):
+        original, = self.generate(template_ids=['equity-control'])
+        (self.root / '新增材料.txt').write_text('案卷后来加入的材料', encoding='utf-8')
+        token = self.client.get(self.base).json()['binding_id']
+        response = self.client.post(self.base + '/' + original['id'] + '/regenerate',
+                                    json={'revision': 1, 'binding_id': token})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual({item['path'] for item in self.calls[-1]['excerpts']}, {'交易材料.txt'})
+
+    def test_legacy_regeneration_uses_only_cited_files_and_reports_fallback(self):
+        original, = self.generate(template_ids=['equity-control'])
+        (self.root / '新增材料.txt').write_text('案卷后来加入的材料', encoding='utf-8')
+        store = next(self.root.glob('*/过程文件/visualizations-1.json'))
+        store.write_text(json.dumps({'case_id': 1, 'diagrams': [original]}, ensure_ascii=False), encoding='utf-8')
+        token = self.client.get(self.base).json()['binding_id']
+
+        response = self.client.post(self.base + '/' + original['id'] + '/regenerate',
+                                    json={'revision': 1, 'binding_id': token})
+        self.assertEqual(response.status_code, 200, response.text)
+        regenerated, = response.json()['diagrams']
+        self.assertIn('原图生成设置未记录', regenerated['document']['warnings'][0])
+        self.assertEqual({item['path'] for item in self.calls[-1]['excerpts']}, {'交易材料.txt'})
+        self.assertEqual(self.client.get(self.base).json()['diagrams'], [regenerated, original])
+
     def test_ai_patch_keeps_unsaved_manual_position_text_and_rejects_stale_changes(self):
         diagram, = self.generate(template_ids=['equity-control'])
         url = self.base + '/' + diagram['id']
@@ -501,6 +593,26 @@ class CaseVisualizationTests(unittest.TestCase):
             operation.join(5)
         self.assertEqual(outcome[0].status_code, 409)
         self.assertEqual(self.client.get(self.base).json()['diagrams'][0], saved.json()['diagram'])
+
+    def test_regeneration_rechecks_revision_before_adding_a_new_diagram(self):
+        original, = self.generate(template_ids=['equity-control'])
+        endpoint = self.base + '/' + original['id']
+        token = self.client.get(self.base).json()['binding_id']
+        responses = []
+
+        async def edit_during_generation(*args):
+            edited = dict(original['document'], subtitle='另一窗口的修改')
+            fields = {'revision': 1, 'binding_id': token, 'document': edited}
+            saved = await asyncio.get_running_loop().run_in_executor(None, lambda: self.client.put(endpoint, json=fields))
+            responses.append(saved)
+            return await self.ai(*args)
+
+        self.workflow.call_ai = edit_during_generation
+        regenerated = self.client.post(endpoint + '/regenerate', json={'revision': 1, 'binding_id': token})
+        self.assertEqual(responses[0].status_code, 200, responses[0].text)
+        self.assertEqual(regenerated.status_code, 409, regenerated.text)
+        self.assertEqual(regenerated.headers['X-Stella-Visualization-Conflict'], 'revision')
+        self.assertEqual(self.client.get(self.base).json()['diagrams'], [responses[0].json()['diagram']])
 
     def test_model_cannot_modify_a_different_target_or_publish_after_rebinding(self):
         diagram, = self.generate(template_ids=['equity-control'])
@@ -889,6 +1001,11 @@ class CaseVisualizationTests(unittest.TestCase):
         self.assertEqual(consents, [False, True])
         self.assertTrue(diagram['document']['sources'][0]['ocr'])
         self.assertNotIn('vision', diagram['document']['sources'][0])
+        token = self.client.get(self.base).json()['binding_id']
+        regenerated = self.client.post(self.base + '/' + diagram['id'] + '/regenerate',
+                                       json={'revision': 1, 'binding_id': token})
+        self.assertEqual(regenerated.status_code, 200, regenerated.text)
+        self.assertEqual(consents, [False, True, True])
 
     def test_review_only_confirms_saved_version_and_rechecks_file_and_semantic_changes(self):
         diagram, = self.generate(template_ids=['equity-control'])

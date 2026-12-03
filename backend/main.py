@@ -10316,7 +10316,8 @@ def _home_reminder_local_signature() -> str:
             row = conn.execute(query, (start_text, end_text)).fetchone()
             snapshots.append((int(row[0] or 0), str(row[1] or "")))
         snapshots.extend((item["id"], item["due_at"], item["renewal_status"], item["title"],
-                          item["summary"], item["renewal_file"]) for item in home_renewals(conn, today))
+                          item["summary"], item["renewal_file"], item.get("renewal_files", []))
+                         for item in home_renewals(conn, today))
         snapshots.extend(home_judicial_automation_notices(conn))
         try:
             row = conn.execute("""

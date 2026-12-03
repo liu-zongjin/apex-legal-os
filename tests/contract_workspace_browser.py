@@ -23,6 +23,7 @@ def run():
             errors = []
             requests = []
             pagination_requests = []
+            html_requests = []
             saved_profile = {}
             profile_writes = []
             company_queries = []
@@ -34,6 +35,29 @@ def run():
                 'id': 4, 'name': custom_name, 'version': 1, 'kind': 'custom',
                 'fields': ['client.name', 'engagement.payment_terms'],
             }
+            original_scope = '代为办理原委托事项'
+            focus_script = """
+                <script>
+                addEventListener('message', event => {
+                  if (event.data?.type !== 'contract-focus') return;
+                  const section = event.data.section;
+                  document.body.dataset.focus = section;
+                  document.querySelector('.contract-focus')?.classList.remove('contract-focus');
+                  const target = document.querySelector(`[data-contract-section~="${section}"]`);
+                  target?.classList.add('contract-focus');
+                  target?.scrollIntoView({block:'center'});
+                });
+                </script>
+            """
+
+            def live_html(title='示例合同预览', scope=original_scope):
+                return f'''
+                    <main><p>{title}</p>
+                    <div data-contract-section="lawyer">乙方委派示例代理律师</div>
+                    <div style="height:1200px"></div>
+                    <div data-contract-section="matter-scope">具体委托代理事项：<u>{scope}</u></div>
+                    <div style="height:1200px"></div></main>{focus_script}
+                '''
 
             def dispatch(route):
                 path = route.request.url[len(ORIGIN):]
@@ -51,7 +75,8 @@ def run():
                 elif path == CASE + '/contract-profile':
                     route.fulfill(json={
                         'default_template': template, 'updated_at': '2026-01-01', 'sign_date': '2026-01-01',
-                        'available_templates': [{'id': 8, 'name': '备用合同版式', 'version': 1, 'kind': 'custom'}],
+                        'available_templates': [{'id': 8, 'name': '备用合同版式', 'version': 1, 'kind': 'custom',
+                                                 'fields': ['engagement.scope']}],
                         'authority_lines': [], 'representation_stage': '一审', 'entrust_type': 'plaintiff',
                         **saved_profile,
                         'context': {
@@ -91,20 +116,17 @@ def run():
                 elif path == CASE + '/contracts/preview':
                     requests.append(route)
                 elif path == '/word-preview':
-                    route.fulfill(content_type='text/html; charset=utf-8', body='<p>示例合同预览</p>')
+                    route.fulfill(content_type='text/html; charset=utf-8', body=live_html())
+                elif path == '/word-live-deferred':
+                    html_requests.append(route)
                 elif path == '/word-paginate':
                     pagination_requests.append(route)
                 elif path.startswith('/word-pages'):
                     route.fulfill(content_type='text/html; charset=utf-8', body=f'''
-                        <p>示例 Word 分页 {path}</p>
-                        <div data-section="matter-scope">具体委托代理事项</div>
-                        <div data-section="lawyer">乙方委派示例代理律师</div>
-                        <script>
-                        addEventListener('message', (event) => {{
-                          if (event.data?.type !== 'contract-focus') return;
-                          document.body.dataset.focus = event.data.section;
-                        }});
-                        </script>
+                        <section class="contract-rendered-page"><p>示例 Word 分页 {path}</p>
+                        <div data-contract-section="matter-scope">具体委托代理事项</div>
+                        <div data-contract-section="lawyer">乙方委派示例代理律师</div></section>
+                        {focus_script}
                     ''')
                 else:
                     route.fulfill(status=404, json={'detail': 'fixture route missing'})
@@ -166,7 +188,7 @@ def run():
                 'values': {'case.number': '示例新案号', 'case.court': '示例新审判机构'},
             })
             expect(page.locator('#contractExport')).to_be_enabled()
-            expect(page.locator('#contractPreviewStatus')).to_contain_text('合同阅读预览')
+            expect(page.locator('#contractPreviewStatus')).to_contain_text('实时预览')
             expect(page.locator('#contractCaseNumber')).to_have_value('示例新案号')
             expect(page.locator('#contractCourt')).to_have_value('示例新审判机构')
             expect(page.frame_locator('.contract-pdf-frame').locator('p')).to_have_text('示例合同预览')
@@ -184,17 +206,17 @@ def run():
             expect(page.locator('#contractExport')).to_be_disabled()
             with page.expect_request('**/contracts/preview'):
                 page.locator('#contractRetry').click()
-            preview_request(3).fulfill(json={**answer, 'preview_token': 'retry', 'renderer': 'exact'})
+            preview_request(3).fulfill(json={**answer, 'preview_token': 'retry'})
             expect(page.locator('#contractExport')).to_be_enabled()
-            expect(page.locator('#contractPreviewStatus')).to_have_text('按当前 Word 文件分页预览')
+            expect(page.locator('#contractPreviewStatus')).to_have_text('实时预览')
 
-            template.update(id=None, name='内置合同', kind='builtin', fields=[])
+            template.update(id=-1, name='内置合同', kind='builtin', fields=[])
             with page.expect_request('**/contracts/preview'):
                 page.evaluate("window.dispatchEvent(new StorageEvent('storage',{key:'stella.contract-template.changed'}))")
             expect(page.locator('#contractTemplateName')).to_have_text('内置合同')
             expect(page.locator('#contractExport')).to_be_disabled()
             assert preview_request(4).request.post_data_json['profile']['payment_terms'] == '确认后付款'
-            preview_request(4).fulfill(json={**answer, 'preview_token': 'builtin', 'template_name': template['name'], 'renderer': 'exact'})
+            preview_request(4).fulfill(json={**answer, 'preview_token': 'builtin', 'template_name': template['name']})
             expect(page.locator('#contractExport')).to_be_enabled()
 
             page.locator('[name=contractFeePlan][value=staged_fixed]').check()
@@ -314,42 +336,94 @@ def run():
                 page.get_by_role('button', name='备用合同版式').click()
             switched = preview_request(request_count + 3)
             assert switched.request.post_data_json['profile']['custom_values']['template.selection'] == '8'
-            with page.expect_request('**/word-paginate'):
+            with page.expect_request('**/word-live-deferred'):
                 switched.fulfill(json={**answer, 'preview_token': 'alt', 'template_name': '备用合同版式',
-                                       'pagination_url': '/word-paginate'})
+                                       'html_url': '/word-live-deferred', 'pagination_url': '/word-paginate'})
             visible = page.frame_locator('iframe.contract-pdf-frame:not([hidden])')
             expect(visible.locator('p')).to_have_text('示例合同预览')
             expect(page.locator('#contractExport')).to_be_disabled()
+            assert pagination_requests == []
+            intercepted_request(html_requests, 0).fulfill(content_type='text/html; charset=utf-8', body=live_html('备用版式实时预览'))
+            expect(visible.locator('p')).to_have_text('备用版式实时预览')
+            expect(page.locator('#contractExport')).to_be_enabled()
+            with page.expect_request('**/word-paginate'):
+                page.get_by_role('button', name='核对 Word 分页').click()
+            expect(visible.locator('p')).to_have_text('备用版式实时预览')
+            expect(page.locator('#contractExport')).to_be_enabled()
             intercepted_request(pagination_requests, 0).fulfill(json={'html_url': '/word-pages-one'})
             expect(visible.locator('p')).to_have_text('示例 Word 分页 /word-pages-one')
+            expect(page.get_by_role('button', name='返回实时预览')).to_be_visible()
             expect(page.locator('#contractTemplateName')).to_have_text('备用合同版式')
             expect(page.locator('#contractExport')).to_be_enabled()
 
             with page.expect_request('**/contracts/preview'):
                 page.locator('input[name="contractLawyer"]').check()
             expect(visible.locator('body')).to_have_attribute('data-focus', 'lawyer')
+            expect(visible.locator('p')).to_have_text('备用版式实时预览')
+            expect(page.locator('#contractExport')).to_be_disabled()
             lawyer_edit = preview_request(request_count + 4)
             assert lawyer_edit.request.post_data_json['profile']['lawyers'] == [{'name': '示例代理律师'}]
-            with page.expect_request('**/word-paginate'):
-                lawyer_edit.fulfill(json={**answer, 'preview_token': 'lawyer', 'pagination_url': '/word-paginate'})
-            intercepted_request(pagination_requests, 1).fulfill(json={'html_url': '/word-pages-two'})
-            expect(visible.locator('p')).to_have_text('示例 Word 分页 /word-pages-two')
-            expect(visible.locator('body')).to_have_attribute('data-focus', 'lawyer')
+            lawyer_edit.fulfill(json={**answer, 'preview_token': 'lawyer', 'template_id': 8,
+                                      'pagination_url': '/word-paginate', 'values': {'engagement.scope': original_scope}})
+            expect(visible.locator('p')).to_have_text('示例合同预览')
+            expect(visible.locator('[data-contract-section="lawyer"]')).to_have_class('contract-focus')
+            assert len(pagination_requests) == 1
 
+            with page.expect_request('**/word-paginate'):
+                page.get_by_role('button', name='核对 Word 分页').click()
+            stale_pagination = intercepted_request(pagination_requests, 1)
+
+            draft_scope = '代为办理匿名示例事项 <em>'
             with page.expect_request('**/contracts/preview'):
                 page.locator('#contractMatterKind').select_option('matter')
-                page.locator('#contractScope').fill('代为办理匿名示例事项')
+                page.locator('#contractScope').fill(draft_scope)
             scope_edit = preview_request(request_count + 5)
-            assert scope_edit.request.post_data_json['profile']['engagement_scope'] == '代为办理匿名示例事项'
+            assert scope_edit.request.post_data_json['profile']['engagement_scope'] == draft_scope
             assert scope_edit.request.post_data_json['profile']['background_matter'] == '示例纠纷'
-            with page.expect_request('**/word-paginate'):
-                scope_edit.fulfill(json={**answer, 'preview_token': 'scope', 'pagination_url': '/word-paginate'})
-            intercepted_request(pagination_requests, 2).fulfill(json={'html_url': '/word-pages-three'})
-            expect(visible.locator('p')).to_have_text('示例 Word 分页 /word-pages-three')
-            expect(visible.locator('body')).to_have_attribute('data-focus', 'matter-scope')
+            expect(visible.locator('[data-contract-section="matter-scope"] u')).to_have_text(original_scope)
+            expect(page.locator('#contractExport')).to_be_disabled()
+            stale_pagination.fulfill(json={'html_url': '/word-pages-two'})
+            with page.expect_request('**/word-live-deferred'):
+                scope_edit.fulfill(json={**answer, 'preview_token': 'scope', 'template_id': 8, 'pagination_url': '/word-paginate',
+                                         'html_url': '/word-live-deferred', 'values': {'engagement.scope': '服务端确认的具体事项'}})
+            expect(visible.locator('[data-contract-section="matter-scope"] u')).to_have_text(original_scope)
+            # Simulate independent review scrolling before the next preview finishes.
+            scroll_y = visible.locator('body').evaluate('(body) => {body.ownerDocument.defaultView.scrollTo(0, 900); return body.ownerDocument.defaultView.scrollY;}')
+            intercepted_request(html_requests, 1).fulfill(content_type='text/html; charset=utf-8',
+                                                         body=live_html('更新版实时预览', '服务端确认的具体事项'))
+            expect(visible.locator('[data-contract-section="matter-scope"] u')).to_have_text('服务端确认的具体事项')
+            expect(visible.locator('[data-contract-section="matter-scope"]')).to_have_class('contract-focus')
+            assert scroll_y and visible.locator('body').evaluate('(body) => body.ownerDocument.defaultView.scrollY') == scroll_y
+            assert len(pagination_requests) == 2
+            expect(page.get_by_role('button', name='核对 Word 分页')).to_be_enabled()
             page.get_by_role('button', name='保存本案合同').click()
             expect(page.locator('#contractSave')).to_be_enabled()
             assert profile_writes[-1]['custom_values']['template.selection'] == '8'
+
+            page.get_by_text('选用模板', exact=True).click()
+            with page.expect_request('**/contracts/preview'):
+                page.get_by_role('button', name='使用默认模板 · 内置合同').click()
+            preview_request(request_count + 6).fulfill(json={
+                **answer, 'preview_token': 'builtin-typing', 'template_id': -1,
+                'values': {'engagement.scope': original_scope}, 'pagination_url': '/word-paginate',
+            })
+            expect(visible.locator('[data-contract-section="matter-scope"] u')).to_have_text(original_scope)
+            with page.expect_request('**/contracts/preview'):
+                page.locator('#contractScope').fill(draft_scope)
+            expect(visible.locator('[data-contract-section="matter-scope"] u')).to_have_text(draft_scope)
+            expect(visible.locator('[data-contract-section="matter-scope"] em')).to_have_count(0)
+            expect(page.locator('#contractOpenWord')).to_be_hidden()
+            expect(page.locator('#contractExport')).to_be_disabled()
+            with page.expect_request('**/word-live-deferred'):
+                preview_request(request_count + 7).fulfill(json={
+                    **answer, 'preview_token': 'typed', 'template_id': -1,
+                    'html_url': '/word-live-deferred', 'values': {'engagement.scope': '核对后的事项'},
+                })
+            intercepted_request(html_requests, 2).fulfill(content_type='text/html; charset=utf-8',
+                                                         body=live_html('核对后的实时预览', '核对后的事项'))
+            expect(visible.locator('[data-contract-section="matter-scope"] u')).to_have_text('核对后的事项')
+            expect(page.locator('#contractOpenWord')).to_be_visible()
+            assert len(pagination_requests) == 2
             assert errors == []
         finally:
             browser.close()

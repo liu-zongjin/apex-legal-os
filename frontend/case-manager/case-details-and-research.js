@@ -1,6 +1,7 @@
 
 let caseDetailLoadSequence = 0;
 async function openDetail(tab, id, encodedItem = '') {
+  hideCaseFolderMenu(false, true);
   const requestSequence = ++caseDetailLoadSequence;
   clearContractWorkspaceChrome();
   setSeriesChildDetailOverlay(false);
@@ -79,6 +80,7 @@ function openContactSyncGuide() {
 }
 
 function openCaseDetailDrawer(item, seriesId = 0) {
+  hideCaseFolderMenu(false, true);
   caseDetailLoadSequence += 1;
   resetCaseResearchWorkspace();
   $('drawer')?.classList.remove('case-research-active');

@@ -302,10 +302,11 @@
       ],
       "tests": [
         "tests/test_preservation_renewals.py",
+        "tests/test_preservation_renewal_grouping.py",
         "tests/test_preservation_renewal_document.py",
         "tests/test_database_migrations.py"
       ],
-      "compatibility": "Additive preservation form and reminder payload. From 45 days before the local deadline through the deadline day, generate at most one application per preservation, case and deadline. User-requested generation uses the same claim outside that window. Use only explicitly designated reference links. The existing case-files workflow picker selects one file under the current binding; the native selector also supports files elsewhere. Resolve case-relative selections against the current case at save. Require the original preservation court for arbitration. Retain already generated and edited Word files, including on retry, and expose separate generated or failed outcomes. Local file selection and opening retain direct loopback restrictions."
+      "compatibility": "Additive preservation form and reminder payload. From 45 days before the local deadline through the deadline day, generate applications per preservation, case and deadline. Distinct underlying proceedings have separate source-verified applicants, dockets, assets and deadlines; ambiguous grouping fails visibly. Return renewal_files alongside the legacy renewal_file, preserving existing documents on regeneration and resuming interrupted batches. User-requested generation uses the same claim outside the automatic window. Use only explicitly designated reference links. The case-files workflow picker selects one file under the current binding; the native selector also supports files elsewhere. Resolve case-relative selections against the current case at save. Require the original preservation court for arbitration. Local file selection and opening retain direct loopback restrictions."
     },
     {
       "id": "case-material-intake",
@@ -1494,6 +1495,7 @@
         "GET /api/case-workflows/cases/{case_id}/visualizations",
         "POST /api/case-workflows/cases/{case_id}/visualizations/recommend",
         "POST /api/case-workflows/cases/{case_id}/visualizations/generate",
+        "POST /api/case-workflows/cases/{case_id}/visualizations/{diagram_id}/regenerate",
         "PUT /api/case-workflows/cases/{case_id}/visualizations/{diagram_id}",
         "POST /api/case-workflows/cases/{case_id}/visualizations/{diagram_id}/review",
         "PUT /api/case-workflows/cases/{case_id}/visualizations/{diagram_id}/review",

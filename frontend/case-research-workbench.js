@@ -21,6 +21,7 @@
     const briefToggle = $('caseResearchBriefToggle');
     const briefPreviewRatio = 4 / 15;
     let briefAnimation = null;
+    let renderedSuggestion = null;
 
     function updateBriefOverflow() {
       if (!current || !active || current.editing || !brief.getClientRects().length) {
@@ -113,6 +114,17 @@
       };
     }
 
+    function renderBriefText(element, text) {
+      const markdown = isLikelyMarkdown(text) || /(^|[^*])\*[^*\n]+\*/.test(text);
+      element.classList.toggle('is-markdown', markdown);
+      if (markdown) {
+        // Preserve ordinary line breaks in existing briefs while rendering Markdown.
+        element.innerHTML = markdownBodyToHtml(text.replace(/([^\n ])\n(?=\S)/g, '$1  \n'));
+      } else {
+        element.textContent = text;
+      }
+    }
+
     function renderBrief(view) {
       if (view.renderedBrief !== view.brief) {
         view.briefExpanded = false;
@@ -121,14 +133,7 @@
       const text = view.brief || (view.articles === null
         ? (view.linkedError ? '案件要点读取失败。可点击「刷新研究」重试。' : '正在读取案件要点…')
         : '还没有整理案件要点。');
-      if (view.brief && (isLikelyMarkdown(text) || /(^|[^*])\*[^*\n]+\*/.test(text))) {
-        // Preserve ordinary line breaks in existing briefs while rendering Markdown.
-        brief.innerHTML = markdownBodyToHtml(text.replace(/([^\n ])\n(?=\S)/g, '$1  \n'));
-        brief.classList.add('is-markdown');
-      } else {
-        brief.textContent = text;
-        brief.classList.remove('is-markdown');
-      }
+      renderBriefText(brief, text);
       brief.classList.toggle('is-empty', !view.brief);
       brief.hidden = view.editing;
       requestAnimationFrame(updateBriefOverflow);
@@ -155,7 +160,10 @@
       $('caseResearchSuggestion').hidden = !suggestion || Boolean(view.conflict);
       $('caseResearchUseAI').disabled = $('caseResearchKeepDraft').disabled = Boolean(view.saving || view.aiRequest || view.conflict);
       if (suggestion) {
-        $('caseResearchSuggestionText').textContent = suggestion.text;
+        if (suggestion.text !== renderedSuggestion) {
+          renderBriefText($('caseResearchSuggestionText'), suggestion.text);
+          renderedSuggestion = suggestion.text;
+        }
         $('caseResearchSuggestionDiverged').hidden = issues.value === suggestion.basedOn;
         const sources = $('caseResearchSuggestionSources');
         sources.hidden = !suggestion.sources.length;

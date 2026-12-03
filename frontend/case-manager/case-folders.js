@@ -106,15 +106,25 @@ async function loadCaseAutomationPanel(caseId) {
       : { text: '未绑定', className: 'unbound' };
     panel.dataset.folderCaseId = String(caseId);
     panel.dataset.folderCasePath = folderPath;
+    if (panel.contains(caseFolderMenuTrigger)) hideCaseFolderMenu(false, true);
     panel.innerHTML = `${!caseId && state.editing?.isNew && !pendingFolder ? `<div class="intake-welcome"><div><span class="intake-eyebrow">从案件材料开始</span><h4>让 AI 帮你填写案件信息</h4><p>选择本地案件文件夹，再勾选起诉状、答辩状或合同等材料。识别后逐项核对，最后保存创建案件。</p></div><button class="btn primary" type="button" onclick="selectIntakeFolder(true)">选择案件材料 →</button></div>` : ''}<h3>案件文件夹与文书</h3>
       <div class="case-folder-summary">
         <span class="case-folder-name" title="${esc(folderPath)}">${esc(folderName)}</span>
         <span class="case-folder-status ${folderState.className}">${folderState.text}</span>
         ${folderPath ? `<details class="case-folder-path"><summary title="${esc(folderPath)}">${esc(folderPath)}</summary><code>${esc(folderPath)}</code></details>` : ''}
         <div class="case-folder-actions">
-          ${binding.available ? '<button class="btn primary" onclick="openCaseFolder(' + caseId + ')">在 Finder 中打开</button>' : ''}
-          ${!binding.bound ? `<button class="btn primary" type="button" onclick="selectCaseFolder(${caseId})">绑定案件文件夹</button>` : ''}
-          <button class="btn case-folder-more-btn" type="button" aria-haspopup="menu" aria-expanded="false" onmouseenter="openCaseFolderMenuOnHover(this, ${caseId}, ${!!binding.bound})" onmouseleave="scheduleCaseFolderMenuClose()" onkeydown="if(event.key==='ArrowDown'){event.preventDefault();showCaseFolderMenu(this, ${caseId}, ${!!binding.bound}, true)}" onclick="hideCaseFolderMenu();openCaseWorkflows(${caseId})">案件中台 <span aria-hidden="true">⌄</span></button>
+          ${binding.available ? `<button class="btn case-folder-finder-btn" type="button" onclick="openCaseFolder(${caseId})">在 Finder 中打开</button>` : ''}
+          ${!binding.bound ? `<button class="btn case-folder-finder-btn" type="button" onclick="selectCaseFolder(${caseId})">绑定案件文件夹</button>` : ''}
+          <div class="case-folder-entry-pair">
+            <button class="btn case-folder-workflows-btn" type="button" onclick="openCaseWorkflows(${caseId})">
+              <span class="case-folder-workflows-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.75" y="3.25" width="14.5" height="13.5" rx="2.5"/><path d="M8 3.5v13M8 8.25h9"/></svg></span>
+              <span>案件中台</span>
+              <svg class="case-folder-workflows-arrow" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.25 8h9m-3.5-3.5L12.25 8l-3.5 3.5"/></svg>
+            </button>
+            <button class="btn case-folder-tools-btn" type="button" aria-label="文书与文件夹工具" aria-haspopup="menu" aria-expanded="false" aria-controls="caseFolderToolsMenu" onclick="toggleCaseFolderMenu(this, ${caseId}, ${!!binding.bound})" onkeydown="handleCaseFolderMenuTriggerKey(event, this, ${caseId}, ${!!binding.bound})">
+              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M10 4.5v11M4.5 10h11"/></svg>
+            </button>
+          </div>
         </div>
       </div>
       ${caseFolderRecoveryMarkup(caseId, binding)}
@@ -123,6 +133,7 @@ async function loadCaseAutomationPanel(caseId) {
     showCaseFolderRecoveryNotice(panel, caseId, binding);
   } catch (e) {
     if ($('caseAutomationPanel') !== panel || panel._folderRequest !== request) return;
+    if (panel.contains(caseFolderMenuTrigger)) hideCaseFolderMenu(false, true);
     panel.innerHTML = `${!caseId && state.editing?.isNew && !pendingFolder ? `<div class="intake-welcome"><div><span class="intake-eyebrow">从案件材料开始</span><h4>让 AI 帮你填写案件信息</h4><p>选择本地案件文件夹，再勾选起诉状、答辩状或合同等材料。识别后逐项核对，最后保存创建案件。</p></div><button class="btn primary" type="button" onclick="selectIntakeFolder(true)">选择案件材料 →</button></div>` : ''}<h3>案件文件夹与文书</h3><p class="danger">${esc(e.message || '读取失败')}</p>`;
   }
 }
@@ -149,77 +160,157 @@ function renderCaseFolderUnboundPanel() {
   makeDetailFieldsCopyable(panel);
   if (!caseId && state.editing?.isNew) refreshIntake();
 }
+let caseFolderMenuTrigger = null;
+let caseFolderMenuMotion = null;
+
 function caseFolderMenuHost() {
   let host = $('caseFolderMenuHost');
-  if (!host) {
-    host = document.createElement('div');
-    host.id = 'caseFolderMenuHost';
-    host.className = 'case-folder-menu-host';
-    document.body.appendChild(host);
-  }
+  if (host) return host;
+  host = document.createElement('div');
+  host.id = 'caseFolderMenuHost';
+  host.className = 'case-folder-liquid-menu';
+  host.hidden = true;
+  host.innerHTML = `
+    <svg class="case-folder-liquid-bridge" aria-hidden="true" focusable="false">
+      <defs>
+        <filter id="case-folder-liquid-goo" x="-100%" y="-100%" width="300%" height="300%" color-interpolation-filters="sRGB">
+          <feGaussianBlur in="SourceGraphic" result="blur"/>
+          <feColorMatrix in="blur" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -10"/>
+        </filter>
+        <mask id="case-folder-liquid-cutout" maskUnits="userSpaceOnUse" x="-120" y="-40" width="240" height="180">
+          <rect x="-120" y="-40" width="240" height="180" fill="white"/><circle fill="black"/>
+        </mask>
+      </defs>
+      <g class="case-folder-liquid-origin" mask="url(#case-folder-liquid-cutout)">
+        <g class="case-folder-liquid-goo"><circle/><path/></g>
+      </g>
+    </svg>
+    <div class="case-folder-liquid-surface" inert>
+      <div class="case-folder-liquid-content" id="caseFolderToolsMenu" role="menu" aria-label="文书与文件夹工具"></div>
+    </div>`;
+  document.body.appendChild(host);
+  caseFolderMenuMotion = createCaseFolderLiquidMotion(host, () => focusCaseFolderMenuItem());
   return host;
 }
-let caseFolderMenuTrigger = null;
-let caseFolderMenuCloseTimer = null;
-function openCaseFolderMenuOnHover(button, caseId, bound) {
-  clearTimeout(caseFolderMenuCloseTimer);
-  if (caseFolderMenuTrigger !== button) showCaseFolderMenu(button, caseId, bound);
+
+function focusCaseFolderMenuItem(item) {
+  const menu = $('caseFolderToolsMenu');
+  item ??= menu.querySelector('[role="menuitem"][tabindex="0"]');
+  if (!item) return;
+  menu.querySelector('[tabindex="0"]')?.setAttribute('tabindex', '-1');
+  item.tabIndex = 0;
+  item.focus({preventScroll:true});
+  const itemRect = item.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  if (itemRect.top < menuRect.top || itemRect.bottom > menuRect.bottom) {
+    item.scrollIntoView({block:'nearest'});
+  }
 }
-function scheduleCaseFolderMenuClose() {
-  clearTimeout(caseFolderMenuCloseTimer);
-  caseFolderMenuCloseTimer = setTimeout(() => {
-    const host = $('caseFolderMenuHost');
-    if (!host?.contains(document.activeElement) && document.activeElement !== caseFolderMenuTrigger) hideCaseFolderMenu();
-  }, 250);
-}
-function showCaseFolderMenu(button, caseId, bound, focus = false) {
+
+function showCaseFolderMenu(button, caseId, bound, lastItem = false) {
+  if (!button.isConnected) return;
   const host = caseFolderMenuHost();
-  clearTimeout(caseFolderMenuCloseTimer);
-  if (caseFolderMenuTrigger && caseFolderMenuTrigger !== button) caseFolderMenuTrigger.setAttribute('aria-expanded', 'false');
+  const menu = $('caseFolderToolsMenu');
+  if (caseFolderMenuTrigger === button) {
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    focusCaseFolderMenuItem(lastItem ? items.at(-1) : items[0]);
+    return;
+  }
+  if (caseFolderMenuTrigger) hideCaseFolderMenu(false, true);
   caseFolderMenuTrigger = button;
   button.setAttribute('aria-expanded', 'true');
-  host.setAttribute('role', 'menu');
-  host.setAttribute('aria-label', '文书与文件夹管理');
-  host.innerHTML = `<div class="case-folder-menu-label">文书工具</div>
-    <button role="menuitem" type="button" onclick="hideCaseFolderMenu();openContractWorkspace(${caseId})"><strong>合同</strong><small>生成合同与授权文书</small></button>
-    <button role="menuitem" type="button" onclick="hideCaseFolderMenu();openCaseDocumentBundleTool(${caseId})"><strong>文书合集</strong><small>整理常用文书</small></button>
-    <button role="menuitem" type="button" onclick="hideCaseFolderMenu();openCaseArchive(${caseId})"><strong>案卷归档</strong><small>查看与整理案卷</small></button>
-    ${bound ? `<div class="case-folder-menu-label">文件夹</div><button role="menuitem" type="button" onclick="hideCaseFolderMenu();selectCaseFolder(${caseId})"><strong>重新绑定文件夹</strong></button><button role="menuitem" class="case-folder-menu-danger" type="button" onclick="hideCaseFolderMenu();unbindCaseFolder(${caseId})"><strong>解绑文件夹</strong></button>` : ''}`;
-  host.classList.add('show');
-  const rect = button.getBoundingClientRect(), mw = host.offsetWidth, mh = host.offsetHeight;
-  host.style.left = `${Math.max(12, Math.min(rect.right - mw, window.innerWidth - mw - 12))}px`;
-  host.style.top = `${Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - mh - 12))}px`;
-  host.onmouseenter = () => clearTimeout(caseFolderMenuCloseTimer);
-  host.onmouseleave = scheduleCaseFolderMenuClose;
-  if (focus) host.querySelector('[role="menuitem"]')?.focus();
+  menu.innerHTML = `<div role="group" aria-labelledby="caseFolderDocumentTools">
+      <div class="case-folder-menu-label" id="caseFolderDocumentTools">文书工具</div>
+      <button role="menuitem" tabindex="-1" type="button" onclick="hideCaseFolderMenu(true);openContractWorkspace(${caseId})"><strong>合同</strong><small>生成合同与授权文书</small></button>
+      <button role="menuitem" tabindex="-1" type="button" onclick="hideCaseFolderMenu(true);openCaseDocumentBundleTool(${caseId})"><strong>文书合集</strong><small>整理常用文书</small></button>
+      <button role="menuitem" tabindex="-1" type="button" onclick="hideCaseFolderMenu(true);openCaseArchive(${caseId})"><strong>案卷归档</strong><small>查看与整理案卷</small></button>
+    </div>
+    ${bound ? `<div role="group" aria-labelledby="caseFolderBindingTools">
+      <div class="case-folder-menu-label" id="caseFolderBindingTools">文件夹</div>
+      <button role="menuitem" tabindex="-1" type="button" onclick="hideCaseFolderMenu(true);selectCaseFolder(${caseId})"><strong>重新绑定文件夹</strong></button>
+      <button role="menuitem" tabindex="-1" class="case-folder-menu-danger" type="button" onclick="hideCaseFolderMenu(true);unbindCaseFolder(${caseId})"><strong>解绑文件夹</strong></button>
+    </div>` : ''}`;
+  menu.querySelector(lastItem ? '[role="group"]:last-child button:last-child' : 'button').tabIndex = 0;
+  menu.scrollTop = 0;
+  host.hidden = false;
+
+  const rect = button.getBoundingClientRect();
+  const margin = 12;
+  const gap = 8;
+  host.style.removeProperty('--case-folder-menu-max-height');
+  const availableBelow = window.innerHeight - rect.bottom - gap - margin;
+  const availableAbove = rect.top - gap - margin;
+  const opensAbove = host.offsetHeight > availableBelow && availableAbove > availableBelow;
+  host.style.setProperty('--case-folder-menu-max-height', `${Math.max(48, opensAbove ? availableAbove : availableBelow)}px`);
+  const left = Math.max(margin, Math.min(rect.right - host.offsetWidth, window.innerWidth - host.offsetWidth - margin));
+  const top = Math.max(margin, opensAbove ? rect.top - gap - host.offsetHeight : rect.bottom + gap);
+  host.style.left = `${left}px`;
+  host.style.top = `${top}px`;
+  caseFolderMenuMotion.position(rect.left + rect.width / 2 - left, rect.top + rect.height / 2 - top, rect.width / 2, opensAbove);
+  caseFolderMenuMotion.setOpen(true);
 }
-function hideCaseFolderMenu(restoreFocus = false) {
-  clearTimeout(caseFolderMenuCloseTimer);
-  const host = $('caseFolderMenuHost');
-  if (host) host.classList.remove('show');
-  caseFolderMenuTrigger?.setAttribute('aria-expanded', 'false');
-  if (restoreFocus) caseFolderMenuTrigger?.focus();
+
+function hideCaseFolderMenu(restoreFocus = false, immediate = false) {
+  const trigger = caseFolderMenuTrigger;
+  if (!trigger && !immediate) return;
   caseFolderMenuTrigger = null;
+  trigger?.setAttribute('aria-expanded', 'false');
+  if (restoreFocus && trigger?.isConnected) trigger.focus({preventScroll:true});
+  caseFolderMenuMotion?.setOpen(false, immediate);
 }
+
 function toggleCaseFolderMenu(button, caseId, bound) {
-  const host = $('caseFolderMenuHost');
-  if (host?.classList.contains('show')) { hideCaseFolderMenu(); return; }
-  showCaseFolderMenu(button, caseId, bound);
+  if (caseFolderMenuTrigger === button) hideCaseFolderMenu(true);
+  else showCaseFolderMenu(button, caseId, bound);
 }
-window.addEventListener('resize', () => hideCaseFolderMenu());
-document.addEventListener('scroll', (event) => { if (!$('caseFolderMenuHost')?.contains(event.target)) hideCaseFolderMenu(); }, true);
-document.addEventListener('mousedown', (e) => {
-  const host = $('caseFolderMenuHost');
-  if (!host?.classList.contains('show')) return;
-  if (host.contains(e.target) || e.target.closest('.case-folder-more-btn')) return;
-  hideCaseFolderMenu();
-}, true);
-document.addEventListener('keydown', (e) => {
-  const host = $('caseFolderMenuHost');
-  if (!host?.classList.contains('show')) return;
-  if (e.key === 'Escape') { e.stopPropagation(); hideCaseFolderMenu(true); }
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { const items = [...host.querySelectorAll('[role=menuitem]')]; const index = items.indexOf(document.activeElement); e.preventDefault(); items[(index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus(); }
+
+function handleCaseFolderMenuTriggerKey(event, button, caseId, bound) {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  event.preventDefault();
+  showCaseFolderMenu(button, caseId, bound, event.key === 'ArrowUp');
+}
+
+window.addEventListener('resize', () => hideCaseFolderMenu(true, true));
+window.addEventListener('blur', () => hideCaseFolderMenu(false, true));
+window.ApexLifecycle?.onChange(active => {
+  if (!active) hideCaseFolderMenu(false, true);
 });
+document.addEventListener('scroll', event => {
+  if (caseFolderMenuTrigger && !$('caseFolderMenuHost').contains(event.target)) hideCaseFolderMenu(true, true);
+}, true);
+for (const eventName of ['pointerdown', 'focusin']) {
+  document.addEventListener(eventName, event => {
+    if (caseFolderMenuTrigger && !caseFolderMenuTrigger.contains(event.target)
+        && !$('caseFolderMenuHost').contains(event.target)) hideCaseFolderMenu();
+  }, true);
+}
+document.addEventListener('keydown', event => {
+  if (!caseFolderMenuTrigger) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    hideCaseFolderMenu(true);
+    return;
+  }
+  const menu = $('caseFolderToolsMenu');
+  if (!menu.contains(event.target)) return;
+  if (event.key === 'Tab') {
+    hideCaseFolderMenu(true);
+    return;
+  }
+  const items = [...menu.querySelectorAll('[role="menuitem"]')];
+  const current = items.indexOf(event.target);
+  let next;
+  switch (event.key) {
+    case 'ArrowDown': next = (current + 1) % items.length; break;
+    case 'ArrowUp': next = (current + items.length - 1) % items.length; break;
+    case 'Home': next = 0; break;
+    case 'End': next = items.length - 1; break;
+    default: return;
+  }
+  event.preventDefault();
+  focusCaseFolderMenuItem(items[next]);
+}, true);
 
 async function selectCaseFolder(caseId, refresh) {
   if (!requireOnlineAction()) return;

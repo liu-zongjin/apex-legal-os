@@ -227,6 +227,7 @@
     .contract-preview-toolbar { position:relative; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:9px; }
     .contract-preview-toolbar > div:first-child { min-width:0; display:grid; gap:2px; flex:1 1 9rem; }
     .contract-preview-actions { display:flex; gap:6px; flex-wrap:wrap; }
+    .contract-preview-actions > [hidden] { display:none; }
     .contract-template-picker summary { list-style:none; cursor:pointer; }
     .contract-template-picker summary::-webkit-details-marker { display:none; }
     .contract-template-choices { position:absolute; z-index:4; right:0; top:calc(100% + 4px); display:grid; width:min(18rem,100%); max-height:min(18rem,60vh); overflow:auto; padding:4px; background:var(--panel); border:1px solid var(--border); border-radius:10px; box-shadow:var(--apex-shadow-popover,0 10px 30px rgba(15,23,42,.12)); }

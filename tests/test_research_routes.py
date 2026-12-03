@@ -212,11 +212,16 @@ class ResearchRouteTests(unittest.TestCase):
                 "INSERT INTO case_manager_cases(title,memo,source_status,created_at,updated_at) "
                 "VALUES ('匿名另案','无关卷宗内容','deleted','2026-01-01','2026-01-01')"
             ).lastrowid
-        model = AsyncMock(return_value=("验收记录待复核。", "", "fixture-ai"))
+        model = AsyncMock(return_value=("## 待查证事项\n- **验收记录**待复核。", "", "fixture-ai"))
         with patch.object(main, "require_remote_management_enabled"), \
              patch.object(main, "_call_ai_answer_with_continuation", model):
             proposed = self.request("POST", case + "/brief/ai", json={}).json()
-            self.assertEqual(proposed, {"draft": "验收记录待复核。", "model": "fixture-ai", "sources": ["本案记录"]})
+            self.assertEqual(proposed, {"draft": "## 待查证事项\n- **验收记录**待复核。", "model": "fixture-ai", "sources": ["本案记录"]})
+            system_prompt = model.await_args.args[1][0]["content"]
+            self.assertIn("Markdown", system_prompt)
+            self.assertIn("多级标题", system_prompt)
+            self.assertIn("严禁补写未提供的事实", system_prompt)
+            self.assertIn("图片或外链", system_prompt)
             self.assertIsNone(self.request("GET", case + "/articles", params={"recommend": "false"}).json()["project"])
             self.request("PUT", case + "/brief", json={"issues": "已保存的案件要点"})
             self.request("POST", case + "/brief/ai", json={"draft": "尚未保存的手工文字", "instruction": "补充验收节点"})

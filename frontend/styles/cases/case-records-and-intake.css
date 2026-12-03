@@ -375,10 +375,3 @@ textarea.case-intake-value { min-height:76px; resize:vertical; }
 @media(max-width:600px) { .intake-welcome { align-items:stretch; flex-direction:column; margin:14px; padding:18px; } .intake-next { align-items:stretch; flex-direction:column; } .case-intake-results { padding:14px; } }
 @media(prefers-reduced-transparency:reduce) { .intake-close-overlay { backdrop-filter:none; background:rgba(20,24,32,.6); } }
 .case-folder-menu-host { width:min(280px, calc(100vw - 24px)); max-height:calc(100vh - 24px); overflow-y:auto; white-space:normal; padding:8px; gap:2px; border-radius:16px; background:var(--panel); color:var(--text); box-shadow:0 18px 48px rgba(20,24,32,.2); }
-.case-folder-menu-host .case-folder-menu-label { padding:9px 11px 5px; color:var(--muted); font-size:11px; font-weight:700; }
-.case-folder-menu-host [role=menuitem] { display:flex; flex-direction:column; align-items:flex-start; gap:3px; width:100%; padding:9px 11px; border:0; border-radius:10px; background:transparent; color:inherit; text-align:left; cursor:pointer; font:inherit; }
-.case-folder-menu-host [role=menuitem]:hover, .case-folder-menu-host [role=menuitem]:focus-visible { background:var(--primary-weak); outline:none; }
-.case-folder-menu-host [role=menuitem] strong { font-size:13px; font-weight:600; }
-.case-folder-menu-host [role=menuitem] small { color:var(--muted); font-size:11px; }
-.case-folder-menu-host .case-folder-menu-danger { color:var(--primary); }
-.case-folder-more-btn span { margin-left:5px; color:var(--muted); }

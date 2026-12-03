@@ -19,6 +19,7 @@
   const partyNames = '原告|被告|第三人|案外人|上诉人|被上诉人|申请人|被申请人|申请执行人|被执行人|保全申请人|被保全人';
   const leadingPartyRole = new RegExp(
     `^(?:${partyNames})(?:[（(](?:${partyNames})[）)])?(?:、(?:${partyNames}))*(?=\\s*(?:[：:；;，,、\\n]|$))`, 'u');
+  const relationshipRole = /^(?:原债权人|债权受让人|债权转让人|原出借人|出借人|借款人|债务人|保证人|实际控制人|出卖人|买受人|仲裁机构)$/u;
   const minimumWidth = 960;
   const margin = 46;
   const nonXml = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu;
@@ -254,6 +255,20 @@
     return leadingPartyRole.exec((detail || '').trim())?.[0] || '';
   }
 
+  function graphPartyRole(detail, layout) {
+    if (layout !== 'network') return partyRole(detail);
+    const clauses = (detail || '').trim().split(/[；;\n]/, 3).map(clause => clause.trim());
+    const procedureRole = partyRole(detail);
+    if (procedureRole && clauses[0] === procedureRole && relationshipRole.test(clauses[1])) {
+      return `${procedureRole}；${clauses[1]}`;
+    }
+    return procedureRole || (relationshipRole.test(clauses[0]) ? clauses[0] : '');
+  }
+
+  function hasPartyContext(detail, role) {
+    return (detail || '').split(/[；;\n]/).map(part => part.trim()).join('；') !== role;
+  }
+
   function graphPartyDetail(node, type, layout) {
     const detail = (node.detail || '').trim();
     if (layout !== 'network' || type !== 'subject') return { positions: '', context: detail };
@@ -292,13 +307,13 @@
       const measure = open ? width - leftPad - 17 : width - pad * 2;
       const secondary = { fill: color.secondary };
       const { role, hint } = flowAnnotations?.get(node.id) || {};
-      const shortRole = compact && type === 'subject' ? partyRole(node.detail) : '';
+      const shortRole = compact && type === 'subject' ? graphPartyRole(node.detail, layout) : '';
       const { positions, context } = graphPartyDetail(node, type, layout);
       const category = type === 'subject' ? shortRole : typeCaption(type);
       const status = labels[node.status];
       const parts = [
         compact ? networkName(node.label, measure, 17) : block(node.label, measure, 17, { weight: '650' }),
-        compact ? graphMetadata([category !== node.label ? category : '', status], measure) : block(status, measure, 14, secondary),
+        compact ? graphMetadata([category !== node.label ? category.replace('；', ' · ') : '', status], measure) : block(status, measure, 14, secondary),
         block(compact ? '' : typeCaption(type), measure, 14, secondary),
         block(role, measure, 14, secondary),
         block(separateDate(node), measure, 14, secondary),
@@ -308,7 +323,7 @@
       const contentHeight = parts.reduce((sum, part) => sum + part.height, 0) + 3 * Math.max(0, parts.length - 1);
       const height = compact ? Math.max(62, 22 + contentHeight) : Math.max(74, 26 + contentHeight);
       return { node, type, open, leftPad, width, height, contentHeight, parts, role, hint,
-        noteDetail: compact && context !== shortRole ? context : '' };
+        noteDetail: compact && hasPartyContext(context, shortRole) ? context : '' };
     });
   }
 
@@ -558,7 +573,7 @@
 
   function placeRelationshipRows(rows, columns, width, top) {
     const cardWidth = rows[0].find(Boolean).width;
-    const columnGap = 92;
+    const columnGap = columns === 2 ? 164 : 92;
     const span = columns * cardWidth + (columns - 1) * columnGap;
     width = Math.max(width, span + margin * 2);
     let y = top;
@@ -618,6 +633,49 @@
     return placeRelationshipRows([...rows].sort(([a], [b]) => a - b).map(([, row]) => row), 3, width, top);
   }
 
+  function placeDirectedPartyChain(cards, edges, width, top) {
+    if (cards.length < 3 || cards.length > 6 || !cards.every(isPartyCard)) return null;
+    if (edges.some(edge => edge.from === edge.to || edge.direction && edge.direction !== 'forward')) return null;
+    const following = new Map(cards.map(card => [card.node.id, new Set()]));
+    const incoming = new Map(cards.map(card => [card.node.id, new Set()]));
+    for (const { from, to } of edges) {
+      following.get(from).add(to);
+      incoming.get(to).add(from);
+    }
+    const roots = cards.filter(card => !incoming.get(card.node.id).size);
+    if (roots.length !== 1) return null;
+    const levels = [];
+    let rank = roots;
+    while (rank.length) {
+      levels.push(rank);
+      for (const card of rank) {
+        for (const other of following.get(card.node.id)) incoming.get(other).delete(card.node.id);
+        incoming.delete(card.node.id);
+      }
+      rank = cards.filter(card => incoming.get(card.node.id)?.size === 0);
+    }
+    if (incoming.size || levels.length !== 3 || levels[1].length !== 1) return null;
+    const columnGap = 176;
+    const rowGap = 72;
+    const span = 3 * cards[0].width + 2 * columnGap;
+    width = Math.max(width, span + margin * 2);
+    const heights = levels.map(level => level.reduce((height, card) => height + card.height, (level.length - 1) * rowGap));
+    const hasBypass = edges.some(edge => edge.from === roots[0].node.id && levels[2].some(card => card.node.id === edge.to));
+    const chainTop = top + (hasBypass ? 88 : 26);
+    const center = chainTop + Math.max(...heights) / 2;
+    for (const [column, level] of levels.entries()) {
+      let y = center - heights[column] / 2;
+      for (const card of level) {
+        card.x = (width - span) / 2 + column * (card.width + columnGap);
+        card.y = y;
+        card.chainColumn = column;
+        card.chainTop = chainTop;
+        y += card.height + rowGap;
+      }
+    }
+    return width;
+  }
+
   function relationshipNetwork(cards, edges, width, top) {
     const byId = new Map(cards.map(card => [card.node.id, card]));
     const neighbors = new Map(cards.map(card => [card.node.id, new Set()]));
@@ -650,8 +708,8 @@
       const links = edges.filter(edge => members.has(edge.from) && members.has(edge.to));
       const leaves = component.filter(id => neighbors.get(id).size === 1);
       const chain = leaves.length === 2 && component.every(id => neighbors.get(id).size <= 2);
-      let groupWidth;
-      if (chain) {
+      let groupWidth = placeDirectedPartyChain(connected, links, width, y);
+      if (!groupWidth && chain) {
         const ordered = [];
         let previous;
         let id = leaves.find(leaf => !links.some(edge => edge.from !== leaf && edge.to === leaf)) || leaves[0];
@@ -672,7 +730,7 @@
           rows.push(row);
         }
         groupWidth = placeRelationshipRows(rows, columns, width, y);
-      } else {
+      } else if (!groupWidth) {
         const spine = relationshipSpine(connected, links, neighbors);
         groupWidth = spine ? placeRelationshipSpine(connected, spine, neighbors, width, y) : network(connected, links, width, y);
       }
@@ -834,7 +892,7 @@
     return { data: `${data} L ${last.x} ${last.y}`, route };
   }
 
-  function labelPlacement(item, segments, cards, occupied, index, scene, width, otherLines) {
+  function labelPlacement(item, segments, cards, occupied, index, scene, width, otherLines, direct) {
     const textWidth = item.extent;
     const conflicts = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
     const blockers = cards.map(card => ({
@@ -853,18 +911,20 @@
         const position = (vertical ? dy : dx) < 0 ? 1 - fraction : fraction;
         const cx = a.x + dx * position, cy = a.y + dy * position;
         for (const alternative of [false, true]) {
-          const anchor = vertical ? (alternative ? 'end' : 'start') : 'middle';
-          const x = cx + (vertical ? (alternative ? -1 : 1) * (8 + gap) : 0);
-          const y = cy + (vertical ? -item.height / 2 : alternative ? 6 + gap : -item.height - 6 - gap);
-          const left = x - (anchor === 'middle' ? textWidth / 2 : anchor === 'end' ? textWidth : 0);
-          const box = { left: left - 3, right: left + textWidth + 3, top: y + 1, bottom: y + item.height };
-          const crosses = blockers.filter(obstacle => conflicts(box, obstacle)).length +
-            otherLines.filter(line => !segmentClearsBox(line.a, line.b, box)).length;
-          const outside = box.left < 8 || box.right > width - 8 || box.top < scene.top - 6;
-          const preferAlternative = vertical && index < 0;
-          const score = crosses * 1000 + (outside ? 500 : 0) - Math.min(length, 85) +
-            Math.abs(fraction - preferredFraction) * 27 + (alternative === preferAlternative ? 0 : 3);
-          if (!best || score < best.score) best = { x, y, anchor, box, score, fits: !crosses && !outside };
+          for (const nudge of direct ? [0, 10, 22] : [0]) {
+            const anchor = vertical ? (alternative ? 'end' : 'start') : 'middle';
+            const x = cx + (vertical ? (alternative ? -1 : 1) * (8 + gap + nudge) : 0);
+            const y = cy + (vertical ? -item.height / 2 : alternative ? 6 + gap + nudge : -item.height - 6 - gap - nudge);
+            const left = x - (anchor === 'middle' ? textWidth / 2 : anchor === 'end' ? textWidth : 0);
+            const box = { left: left - 3, right: left + textWidth + 3, top: y + 1, bottom: y + item.height };
+            const crosses = blockers.filter(obstacle => conflicts(box, obstacle)).length +
+              otherLines.filter(line => !segmentClearsBox(line.a, line.b, box)).length;
+            const outside = box.left < 8 || box.right > width - 8 || box.top < scene.top - 6;
+            const preferAlternative = vertical && index < 0;
+            const score = crosses * 1000 + (outside ? 500 : 0) - Math.min(length, 85) + nudge +
+              Math.abs(fraction - preferredFraction) * 27 + (alternative === preferAlternative ? 0 : 3);
+            if (!best || score < best.score) best = { x, y, anchor, box, score, fits: !crosses && !outside };
+          }
         }
       }
     }
@@ -895,15 +955,47 @@
     const description = [endpoints, ...label, edge.emphasis ? '重点' : ''].filter(Boolean).join('，');
     if (!points) {
       notes.push({ edge, description, direction: endpoints,
-        caption: [...label, reason || '当前布局没有独立的连线路径'].join(' · '), unrouted: true });
+        caption: direct ? label.join(' · ') : [...label, reason || '当前布局没有独立的连线路径'].join(' · '), unrouted: true });
       return;
     }
     const { data, route } = connectorPath(points, !direct);
+    const end = route.at(-1), before = route.at(-2);
+    let item, slot;
+    if (label.length && before) {
+      const segments = route.slice(1).map((b, i) => {
+        const a = route[i];
+        return { a, b, length: Math.hypot(b.x - a.x, b.y - a.y) };
+      });
+      const otherLines = lineSegments || [];
+      // Try different wraps before considering a separate, fully labeled relationship.
+      const measures = direct
+        ? (segments.some(({a,b}) => a.y === b.y && Math.abs(a.x - b.x) > 310) ? [286, 176, 152, 118] : [176, 152, 118, 208])
+        : [166];
+      for (const measure of measures) {
+        item = block(label.join(direct ? ' · ' : '\n'), measure, 14);
+        if (direct && status && edge.label && !item.lines.at(-1)?.endsWith(status)) {
+          item = block(`${edge.label}\n${status}`, measure, 14);
+        }
+        if (item.lines.length > 3) continue;
+        slot = labelPlacement(item, segments, cards, occupied, index, scene, width, otherLines, direct);
+        if (slot?.fits) break;
+      }
+      if (!slot?.fits) {
+        if (direct) {
+          notes.push({ edge, description, direction: endpoints, caption: label.join(' · '), unrouted: true });
+          return;
+        }
+        const number = notes.length + 1;
+        item = block(`[${number}]`, 60, 14, { fill: color.secondary });
+        slot = labelPlacement(item, segments, cards, occupied, index, scene, width, otherLines);
+        const prefix = slot?.fits ? `[${number}]  ` : '';
+        notes.push({ edge, description, direction: prefix + endpoints, caption: label.join(' · ') });
+      }
+    }
     const stroke = style.border ? color.focus : direct ? color.muted : color.line;
     const g = target(scene, parent, 'edge', edge.id, description);
     if (style.fill) g.append(element('path', { d: data, fill: 'none', stroke: color.focusPaper, 'stroke-width': 8 }));
     g.append(element('path', { d: data, fill: 'none', stroke, 'stroke-width': style.border ? 3 : direct ? 1.8 : 1.65 }));
-    const end = route.at(-1), before = route.at(-2);
     if (direction !== 'none' && before) g.append(arrowHead(end, before, stroke));
     if (direction === 'both' && route[1]) {
       const start = route[0], after = route[1];
@@ -918,42 +1010,24 @@
         'pointer-events': 'none', 'data-diagram-outline': '', visibility: 'hidden'
       })
     );
-    if (label.length && before) {
-      const segments = route.slice(1).map((b, i) => {
-        const a = route[i];
-        return { a, b, length: Math.hypot(b.x - a.x, b.y - a.y) };
-      });
-      const otherLines = lineSegments || [];
-      const caption = block(label.join(direct ? ' · ' : '\n'), 166, 14);
-      let item = caption;
-      let slot = caption.lines.length <= 3
-        ? labelPlacement(item, segments, cards, occupied, index, scene, width, otherLines) : null;
-      if (!slot?.fits) {
-        const number = notes.length + 1;
-        item = block(`[${number}]`, 60, 14, { fill: color.secondary });
-        slot = labelPlacement(item, segments, cards, occupied, index, scene, width, otherLines);
-        const prefix = slot?.fits ? `[${number}]  ` : '';
-        notes.push({ edge, description, direction: prefix + endpoints, caption: label.join(' · ') });
+    if (slot?.fits) {
+      occupied.push(slot.box);
+      if (style.fill) {
+        const {left, right, top, bottom} = slot.box;
+        g.append(rectangle(left, top, right - left, bottom - top, { rx: 3, fill: color.focusPaper }));
       }
-      if (slot?.fits) {
-        occupied.push(slot.box);
-        if (style.fill) {
-          const {left, right, top, bottom} = slot.box;
-          g.append(rectangle(left, top, right - left, bottom - top, { rx: 3, fill: color.focusPaper }));
-        }
-        textBlock(g, item, slot.x, slot.y, { halo: !style.fill, anchor: slot.anchor });
-      }
+      textBlock(g, item, slot.x, slot.y, { halo: !style.fill, anchor: slot.anchor });
     }
   }
 
-  function drawEdgeNotes(scene, notes, width, y) {
+  function drawEdgeNotes(scene, notes, width, y, direct) {
     if (!notes.length) return y;
     const list = element('g');
     scene.svg.append(list);
     const measure = Math.min(width - margin * 2, 980);
     const x = (width - measure) / 2;
     list.append(line(x, y, x + measure, y, { stroke: color.border, 'stroke-width': 1 }));
-    y = textBlock(list, block('连线说明', measure, 16, { weight: '700' }), x, y + 11) + 8;
+    y = textBlock(list, block(direct ? '其余关系' : '连线说明', measure, 16, { weight: '700' }), x, y + 11) + 8;
     for (const { edge, description, direction, caption, unrouted } of notes) {
       const g = target(scene, list, 'edge', edge.id, description);
       if (scene.interactive && !unrouted) g.setAttribute('tabindex', '-1');
@@ -1039,6 +1113,7 @@
     const routes = [];
     const routed = [];
     const directConnections = diagram.layout === 'network';
+    const manualLayout = nodes.some(({node}) => Number.isFinite(node.x) || Number.isFinite(node.y));
     const available = points => !sharesConnector(points, routed);
     for (const group of pairs.values()) {
       const first = lookup.get(group[0].from), last = lookup.get(group[0].to);
@@ -1058,7 +1133,15 @@
           if (from !== to) {
             const lane = (from === first ? 1 : -1) * spacing * offsetIndex;
             const alternative = Math.min(14, radius);
+            if (!manualLayout && from.chainColumn === 0 && to.chainColumn === 2) {
+              const y = from.chainTop - 23 + lane;
+              const a = { x: cardCenter(from).x + lane, y: from.y };
+              const b = { x: cardCenter(to).x + lane, y: to.y - 4 };
+              const bypass = [a, {...a, y}, {...b, y}, b];
+              if (clear(bypass) && available(bypass)) points = bypass;
+            }
             for (const straightOffset of group.length === 1 && alternative ? [0, -alternative, alternative] : [lane]) {
+              if (points) break;
               const direct = straightLink(from, to, straightOffset);
               if (clear(direct) && available(direct)) { points = direct; break; }
             }
@@ -1088,20 +1171,20 @@
     for (const connection of routes) {
       drawEdge(scene, connections, connection, nodes, occupied, width, notes, lineSegments, directConnections);
     }
-    if (fallbackToRelationRows && notes.length >= 2) {
+    if (fallbackToRelationRows && notes.length >= (directConnections ? 1 : 2)) {
       scene.positions.clear();
       return null;
     }
     scene.svg.append(connections, parties);
     for (const card of nodes) drawCard(scene, parties, card, diagram.layout);
     height = Math.max(height, ...occupied.map(box => box.bottom + margin));
-    height = drawEdgeNotes(scene, notes, width, height);
+    height = drawEdgeNotes(scene, notes, width, height, directConnections);
     const nodeNotes = nodes.filter(card => card.noteDetail).map(card => ({ ...card.node, detail: card.noteDetail }));
     if (nodeNotes.length) {
       const shown = new Set(nodeNotes.map(node => node.id));
       height = drawNodeNotes(scene, nodeNotes, width, height, diagram.layout, shown, shown) + margin;
     }
-    return { width, height };
+    return { width, height, hasAdditionalRelations: directConnections && notes.length > 0 };
   }
 
   function graphPresentation(diagram, edges, requested) {
@@ -1152,7 +1235,7 @@
       const measure = actorWidth - 20;
       const emphasis = node.emphasis && !highlighted.has(node.id);
       if (emphasis) highlighted.add(node.id);
-      const category = type === 'subject' ? partyRole(node.detail) : typeCaption(type);
+      const category = type === 'subject' ? graphPartyRole(node.detail, diagram.layout) : typeCaption(type);
       let positions = '';
       if (!shownPositions.has(node.id)) {
         const detail = graphPartyDetail(node, type, diagram.layout);
@@ -1161,7 +1244,7 @@
       }
       const parts = [
         networkName(node.label, measure, 16),
-        graphMetadata([category !== node.label ? category : '', separateDate(node), labels[node.status]], measure),
+        graphMetadata([category !== node.label ? category.replace('；', ' · ') : '', separateDate(node), labels[node.status]], measure),
         block(positions, measure, 14, { fill: color.secondary })
       ];
       return { node, type, parts, emphasis, positions, height: parts.reduce((total, part) => total + part.height, 0) };
@@ -1181,46 +1264,60 @@
       for (const part of parts) baseline = textBlock(group, part, x + 10, baseline);
     }
 
+    const pairs = [];
     for (const edge of edges) {
+      const previous = pairs.at(-1);
+      if (diagram.layout === 'network' && previous?.[0].from === edge.from && previous[0].to === edge.to) previous.push(edge);
+      else pairs.push([edge]);
+    }
+    for (const pair of pairs) {
       const row = element('g', { 'data-diagram-lane': scene.interactive ? '' : undefined });
       g.append(row);
-      const from = lookup.get(edge.from), to = lookup.get(edge.to);
+      const from = lookup.get(pair[0].from), to = lookup.get(pair[0].to);
       const left = endpoint(from), right = endpoint(to);
-      const style = emphasisFor(edge);
-      const parts = [
-        block(edge.label, relationWidth - 20, 16, { weight: '500' }),
-        block(labels[edge.status], relationWidth - 20, 14, { fill: color.secondary })
-      ];
-      const contentHeight = parts.reduce((total, part) => total + part.height, 0);
-      const height = Math.max(52, left.height + 18, right.height + 18, contentHeight + 18);
-      const middle = y + height / 2;
       const lineEnd = destinationX - 6;
       const lineStart = margin + actorWidth + 6;
-      const unlabeled = !contentHeight;
-      const direction = edge.direction || (diagram.layout === 'tree' ? 'none' : 'forward');
-      const description = [edgeDirection(from.label, to.label, direction), edge.label, labels[edge.status], edge.emphasis ? '重点' : ''];
-      drawEndpoint(row, left, margin, y, height);
-      const relation = target(scene, row, 'edge', edge.id, description.filter(Boolean).join('，'));
-      if (scene.interactive) relation.append(rectangle(lineStart, y + 2, lineEnd - lineStart, height - 4, { fill: 'transparent' }));
-      emphasisBox(relation, {fill: style.fill}, lineStart, y + 4, lineEnd - lineStart, height - 8);
-      const stroke = style.border ? color.focus : color.line;
-      const lineStyle = { stroke, 'stroke-width': style.border ? 3 : 1 };
-      relation.append(line(lineStart, middle, unlabeled ? lineEnd : relationX - 6, middle, lineStyle));
-      if (!unlabeled) relation.append(line(relationX + relationWidth + 6, middle, lineEnd, middle, lineStyle));
-      if (direction !== 'none') relation.append(arrowHead({ x: lineEnd, y: middle }, { x: lineStart, y: middle }, stroke));
-      if (direction === 'both') relation.append(arrowHead({ x: lineStart, y: middle }, { x: lineEnd, y: middle }, stroke));
-      outline(scene, relation, lineStart - 2, y + 2, lineEnd - lineStart + 4, height - 4, 6);
-      let baseline = y + (height - contentHeight) / 2;
-      const relationCenter = relationX + relationWidth / 2;
-      for (const part of parts) baseline = textBlock(relation, part, relationCenter, baseline, { anchor: 'middle' });
-      drawEndpoint(row, right, destinationX, y, height);
-      y += height;
+      const lanes = pair.map(edge => {
+        const parts = [
+          block(edge.label, relationWidth - 20, 16, { weight: '500' }),
+          block(labels[edge.status], relationWidth - 20, 14, { fill: color.secondary })
+        ];
+        const contentHeight = parts.reduce((total, part) => total + part.height, 0);
+        return { edge, parts, contentHeight, height: Math.max(52, contentHeight + 18) };
+      });
+      const lanesHeight = lanes.reduce((total, lane) => total + lane.height, 0);
+      const groupTop = y;
+      const groupHeight = Math.max(lanesHeight, left.height + 18, right.height + 18);
+      drawEndpoint(row, left, margin, groupTop, groupHeight);
+      y += (groupHeight - lanesHeight) / 2;
+      for (const { edge, parts, contentHeight, height } of lanes) {
+        const style = emphasisFor(edge);
+        const middle = y + height / 2;
+        const direction = edge.direction || (diagram.layout === 'tree' ? 'none' : 'forward');
+        const description = [edgeDirection(from.label, to.label, direction), edge.label, labels[edge.status], edge.emphasis ? '重点' : ''];
+        const relation = target(scene, row, 'edge', edge.id, description.filter(Boolean).join('，'));
+        if (scene.interactive) relation.append(rectangle(lineStart, y + 2, lineEnd - lineStart, height - 4, { fill: 'transparent' }));
+        emphasisBox(relation, {fill: style.fill}, lineStart, y + 4, lineEnd - lineStart, height - 8);
+        const stroke = style.border ? color.focus : color.line;
+        const lineStyle = { stroke, 'stroke-width': style.border ? 3 : 1 };
+        relation.append(line(lineStart, middle, contentHeight ? relationX - 6 : lineEnd, middle, lineStyle));
+        if (contentHeight) relation.append(line(relationX + relationWidth + 6, middle, lineEnd, middle, lineStyle));
+        if (direction !== 'none') relation.append(arrowHead({ x: lineEnd, y: middle }, { x: lineStart, y: middle }, stroke));
+        if (direction === 'both') relation.append(arrowHead({ x: lineStart, y: middle }, { x: lineEnd, y: middle }, stroke));
+        outline(scene, relation, lineStart - 2, y + 2, lineEnd - lineStart + 4, height - 4, 6);
+        let baseline = y + (height - contentHeight) / 2;
+        const relationCenter = relationX + relationWidth / 2;
+        for (const part of parts) baseline = textBlock(relation, part, relationCenter, baseline, { anchor: 'middle' });
+        y += height;
+      }
+      drawEndpoint(row, right, destinationX, groupTop, groupHeight);
+      y = groupTop + groupHeight;
       g.append(line(margin, y, width - margin, y, { stroke: color.grid, 'stroke-width': 1 }));
     }
 
     const details = diagram.nodes.map(node => ({ ...node, detail: shownPositions.get(node.id) ?? node.detail })).filter(node =>
-      !used.has(node.id) || (node.detail || '').trim() !==
-        (nodeType(node, diagram.layout) === 'subject' ? partyRole(node.detail) : ''));
+      !used.has(node.id) || hasPartyContext(node.detail,
+        nodeType(node, diagram.layout) === 'subject' ? graphPartyRole(node.detail, diagram.layout) : ''));
     return { width, height: drawNodeNotes(scene, details, width, y + 16, diagram.layout, named, highlighted) + margin };
   }
 
@@ -1600,7 +1697,7 @@
     svg.setAttribute('height', height);
     if (interactive) setSelected(svg, selected);
     return { svg, positions: scene.positions, movable: graph && effectivePresentation !== 'relations',
-      presentation: effectivePresentation, supportsRelations };
+      presentation: effectivePresentation, supportsRelations, hasAdditionalRelations: Boolean(bounds.hasAdditionalRelations) };
   }
 
   function serialize(diagram, { presentation = 'auto', citationIndex = null } = {}) {

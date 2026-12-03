@@ -64,7 +64,8 @@
     "styles/cases/contacts.css",
     "styles/cases/series-table-tools.css",
     "styles/cases/record-filters-and-workspace-chrome.css",
-    "styles/cases/case-directory.css"
+    "styles/cases/case-directory.css",
+    "styles/cases/case-folder-actions.css"
   ],
   "app.js": [
     "app-source/tab-workspace.js",
@@ -127,6 +128,7 @@
     "case-manager/party-directory.js",
     "case-manager/case-list.js",
     "case-manager/case-details-and-research.js",
+    "case-manager/case-folder-liquid-menu.js",
     "case-manager/case-folders.js",
     "case-manager/contracts.js",
     "case-manager/case-detail-fields.js",

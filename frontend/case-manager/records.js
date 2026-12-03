@@ -596,6 +596,7 @@ function closeEditor(discardIntake = false) {
     return;
   }
   caseDetailLoadSequence += 1;
+  hideCaseFolderMenu(false, true);
   state.editing?.renewalMaterials?.folderDialog?.close();
   if (state.editing?.renewalPoll) clearInterval(state.editing.renewalPoll);
   ApexCasePicker.closeAll();

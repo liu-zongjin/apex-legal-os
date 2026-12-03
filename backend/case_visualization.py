@@ -167,11 +167,23 @@ EDGE_GUIDANCE = (
     '仅材料明确同一关系对双方均成立时用 both，纯并列、层级归类或无方向关联用 none。'
     '不能判明方向时保留待核说明或省略连线；缺少依据不能据此改用双向。'
 )
+NETWORK_LABEL_GUIDANCE = (
+    '读者应能直接从两端主体和线上的短语读出完整关系。label 只写动作或关系及必要限定，通常一行约 8–14 个汉字，'
+    '关键金额、时间、否定、条件、争议归属会改变含义时保留，必要时可用两句短语。'
+    '主体名称已在节点中，线签无需重复；不要用编号、文书名或“相关”“见说明”代替关系。'
+    '线签放不下且与理解这条关系无关的条款、文书名称和完整原句，通过关联引句供核查。'
+    '简写只压缩表达，不改变谁向谁做了什么，不把请求履行改成已经履行，也不把寄出通知改成已送达。'
+)
 LAYOUT_GUIDANCE = {
-    'network': '先排入核心主体与确需作为关系端点的标的，主线通常只需 3–6 条直接关系。'
-               '每条线写出谁与谁有什么关系；两方之间的买卖、借贷、担保等关系名称写在线上。'
-               '有独立证明作用的具体合同文本、多方合同或者确需串联不同履行环节的协议可作为节点。'
-               '线上的关系名称保留主张归属、否定和条件，只有实际发生或被主张的动作才用行动方向。',
+    'network': '先确定这一张图要回答的关系问题，从关系起点经关键中间方读到请求或争议指向的对象。'
+               '把主线所需主体和直接关系按阅读顺序放在 nodes、edges 前部，简单案件通常 3–6 条关系即可。'
+               '主体节点的 detail 首行写具体角色，例如原债权人、受让人、债务人。'
+               '合同、通知、凭证或程序用于说明关系时，作为相应连线的出处，只有本身构成待解释的关系端点时才入图。'
+               '同一主体对之间必须区分的动作分别标明，同义描述只写一次。'
+               '多名当事人仅在材料明确其角色相同、图上相连的每项关系均同样适用时才可共用一个节点，且 label 须列出姓名；'
+               '不同金额、责任、通知结果或立场分别绘制。共用节点不代表材料未记载的连带或共同责任。'
+               '复杂案件的概览只画决定读者理解的主体和关系。其他链条按交易、担保、资金或争点各自使用专题图模板，'
+               '同一案件批量选中多种模板时各图只回答各自的问题。' + NETWORK_LABEL_GUIDANCE,
     'tree': '先定根节点和真实层级，同层内容按同一维度展开。请求、依据、要件和待证事实逐层组织；'
             '并列事项同属上层时，不按顺序串成因果。循环、交叉或并列权益按材料如实保留。'
             '须同时满足、可择一满足或备位关系，仅在依据明确时按原意标明。',
@@ -192,15 +204,14 @@ LAYOUT_GUIDANCE = {
 }
 TEMPLATE_GUIDANCE = {
     'case-overview': '用一条主线串起主体、核心交易或行为与标的；真正需要法院判断的共同问题可以作为争点节点。'
-                     '每方的请求与抗辩分别写入该方的 detail 并关联该方原文，另起一行用“诉讼请求 · ”或“答辩意见 · ”开头，'
-                     '必要时用线标明针对的标的。'
+                     '请求或抗辩如直接定义两方的关系，写在相应连线上；无对应连线的必要立场才写在该方 detail 并关联原文。'
                      '逐笔付款、法规要件和一般程序经过留在对应的专题图中，除非它们本身就是本图的核心争点。',
     'party-relationships': '节点主要是当事人、必要的机构和标的。原告、被告、申请人等身份写在主体 detail 的开头。'
-                           '原告诉请、被告答辩等单方意见写在该主体的 detail，另起一行用“诉讼请求 · ”或“答辩意见 · ”开头，'
-                           '并附同一方原文出处；'
+                           '用关系线上的“请求”“主张”“否认”等词保留事实归属；无对应连线的必要立场可写在该方 detail 并关联原文。'
                            '只保留描述关系所需的意见。使用具体对象间的直接关系，如出卖人与买受人间的商品房买卖合同关系、'
                            '登记权利人与房屋间的登记关系。不要把诉请和答辩各做成节点，也不要为两方关系单设中转卡片。'
-                           '仅保留帮助读者理解这条关系的程序事实。',
+                           '仅保留帮助读者理解这条关系的程序事实。'
+                           '债权转让类案件应呈现原债权、转让、通知及受让人提出的清偿请求，区分约定金额变化和再次交付。',
     'liability-allocation': '从待分配的责任或争议事项开始，逐层写清责任主体、责任范围与承担方式。'
                             '同一主体的责任条件、分担比例或顺位随该主体或相应责任项呈现。'
                             '只有直接决定责任范围的事实或依据才纳入本图，其余事实经过、当事人意见可另图呈现。',
@@ -208,6 +219,10 @@ TEMPLATE_GUIDANCE = {
     'equity-control': '从持有人到目标公司，按实际持股层级逐层标比例。区分登记持股、控制主张和间接权益，勿把间接持股绘成登记持股。',
     'beneficial-ownership': '以名义股东和目标公司为主线，分开标记登记持股、出资来源与代持主张。',
     'contract-chain': '围绕案涉合同的签订主体、交易标的及上游、下游关系排布。未签约的实际履行方单独标角色。',
+    'debt-assignment': '主线依次交代原债权由谁对谁享有、谁转让给谁、谁向谁主张清偿。'
+                       '如有通知，另写发出者、对象和材料记载的签收或退回情况，保留争议。'
+                       '区分初始出借与后续金额约定；约定金额变化不写成再次交付。区分本金、本息和清偿请求。'
+                       '转让协议和通知书对应各自的连线出处，程序机构只有其行为影响本图问题时才成为节点。',
     'security-network': '把主债权作为锚点；区分出借、受偿、保证、担保物和实际追偿，分别标注关系与方向。',
     'issues-positions': '一行一个真正有分歧的问题，用当事人各自的立场转述，保留承认、否认与未回应的差异。',
     'evidence-chain': '从拟证明的事实回溯证据出处，把证据断点、直接记载和推断分开呈现。',
@@ -761,6 +776,22 @@ def _organize_party_network(document):
                          if (edge := replaced_edges.get(original['id'], original)) is not None]
 
 
+def _remove_repeated_source_cards(document):
+    endpoints = {edge[key] for edge in document['edges'] for key in ('from', 'to')}
+    edge_refs = {ref for edge in document['edges'] for ref in edge['source_ids']}
+    nodes = []
+    for node in document['nodes']:
+        cited = node['source_ids']
+        # A standalone card is redundant only if every one of its facts is
+        # already literally grounded in excerpts available from the connectors.
+        if (node['id'] not in endpoints and node.get('type') in ('document', 'evidence', 'contract')
+                and not node['emphasis'] and node['status'] == 'supported' and cited
+                and all(ref in edge_refs for ref in cited)):
+            continue
+        nodes.append(node)
+    document['nodes'] = nodes
+
+
 def _ai_document(raw, layout, chunks, versions, *, cell_pilot=False, template_id=None):
     raw = _parse_object(raw)
     # The time renderers use only events and periods. Do not reject a usable
@@ -801,6 +832,8 @@ def _ai_document(raw, layout, chunks, versions, *, cell_pilot=False, template_id
     output = _layout_document(raw, layout, list(refs.values()), cell_pilot=cell_pilot)
     if template_id in ('party-relationships', 'case-overview'):
         _organize_party_network(output)
+    if layout == 'network':
+        _remove_repeated_source_cards(output)
     if not (output['rows'] or output['nodes']):
         raise HTTPException(422, '材料不足以生成所选图稿，请补充材料或缩小题目')
     return output
@@ -1114,6 +1147,16 @@ def _normalized_scope(body):
     return paths, consent
 
 
+def _generation_settings(body):
+    paths, consent = _normalized_scope(body)
+    return {'paths': paths, 'allow_cloud_ocr': consent,
+            'instruction': _text(body.get('instruction') or '', 1600)}
+
+
+def _public_diagram(diagram):
+    return {key: value for key, value in diagram.items() if key != 'generation'}
+
+
 def _brief_templates():
     return [{key: value for key, value in template.items() if key != 'keywords'} for template in TEMPLATES]
 
@@ -1400,7 +1443,7 @@ class CaseVisualizationService:
                 if temporary is not None:
                     temporary.unlink(missing_ok=True)
 
-    def write(self, case_id, location, *, drafts=(), original=None, delete=False, versions=None):
+    def write(self, case_id, location, *, drafts=(), original=None, delete=False, versions=None, regenerate_from=None):
         with self.workflow.lock, case_folder_lock:
             root, identity = self.root(case_id, writable=True)
             if (root, identity) != location:
@@ -1408,10 +1451,12 @@ class CaseVisualizationService:
             self.confirm_versions(root, versions or {})
             diagrams = self.read(case_id, root)
             saved = None
-            if original is not None:
-                current = next((item for item in diagrams if item['id'] == original['id']), None)
-                if current is None or current['revision'] != original['revision']:
+            reference = original if original is not None else regenerate_from
+            if reference is not None:
+                current = next((item for item in diagrams if item['id'] == reference['id']), None)
+                if current is None or current['revision'] != reference['revision']:
                     raise HTTPException(409, '图稿已有更新，请重新打开最新版本后再试', headers=REVISION_CONFLICT)
+            if original is not None:
                 diagrams.remove(current)
                 if not delete:
                     saved = {**current, 'document': drafts[0]['document'],
@@ -1849,7 +1894,8 @@ class CaseVisualizationService:
         case = await _run_in_thread(self.case_metadata, case_id)
         catalog = [{key: template[key] for key in ('id', 'name', 'description')} for template in TEMPLATES]
         rule = (
-            '按用户指令在模板库中决定一张或多张图；用户未要求多图且任务单一时选一张，最多六张。'
+            '按用户指令在模板库中决定一张或多张图；单一关系问题选最贴合的一张。'
+            '总览任务遇到多条独立且都与请求有关的链条时，可用一张概览配必要专题，最多六张。'
             if choose else '按案卷摘录推荐 3 至 6 种真正贴合本案的模板，将最适合者排在前面。程序经过、主体关系和逐笔金额回答不同读者问题时，优先给出相应的各自版式。'
         )
         result = await self.ask(
@@ -1931,6 +1977,7 @@ def register_case_visualization_routes(app, workflow, require_action):
         action(request)
         catalog = await _run_in_thread(service.catalog, case_id)
         _, vision = await service.active_model()
+        catalog['diagrams'] = [_public_diagram(diagram) for diagram in catalog['diagrams']]
         return JSONResponse({**catalog, 'vision_capable': vision}, headers={'Cache-Control': 'no-store'})
 
     @app.post('/api/case-workflows/cases/{case_id}/visualizations/recommend')
@@ -1966,23 +2013,49 @@ def register_case_visualization_routes(app, workflow, require_action):
     @app.post('/api/case-workflows/cases/{case_id}/visualizations/generate')
     async def generate(case_id: int, request: Request):
         body = await body_for(request)
-        paths, consent = _normalized_scope(body)
-        instruction = _text(body.get('instruction') or '', 1600)
+        settings = _generation_settings(body)
         selected = list(dict.fromkeys(_id(item) for item in _array(
             body.get('template_ids', []), MAX_BATCH, '每次最多生成 6 张示意图')))
         if any(template_id not in TEMPLATE_BY_ID for template_id in selected):
             raise HTTPException(422, '选择的示意图模板无法识别')
-        if not selected and not instruction:
+        if not selected and not settings['instruction']:
             raise HTTPException(422, '请选择模板或输入绘图指令')
+        return await generate_diagrams(case_id, selected, settings, body.get('binding_id'))
+
+    @app.post('/api/case-workflows/cases/{case_id}/visualizations/{diagram_id}/regenerate')
+    async def regenerate(case_id: int, diagram_id: str, request: Request):
+        body = await body_for(request)
+        location, original = await _run_in_thread(service.read_checked, case_id, diagram_id,
+                                                   body.get('revision'), body.get('binding_id'))
+        settings = original.get('generation')
+        warning = None
+        if settings is None:
+            paths = list(dict.fromkeys(source['path'] for source in original['document']['sources']))
+            settings = {'paths': paths}
+            warning = '原图生成设置未记录，本次使用原图模板和已有出处文件。'
+        settings = _parse_object(settings)
+        if not isinstance(settings.get('paths'), list) or not 0 < len(settings['paths']) <= MAX_FILES:
+            raise HTTPException(422, '这份图稿没有可直接复用的选材范围，请在「新建示意图」中选择材料后生成。')
+        return await generate_diagrams(case_id, [original['template_id']], _generation_settings(settings),
+                                       service.binding_id(case_id, location), regenerate_from=original, warning=warning)
+
+    async def generate_diagrams(case_id, selected, settings, binding_id, *, regenerate_from=None, warning=None):
+        instruction = settings['instruction']
         service.begin(case_id)
         try:
             model, vision = await service.active_model()
             keywords = ' '.join(keyword for template_id in selected for keyword in TEMPLATE_BY_ID[template_id]['keywords'])
             location, chunks, sources, warnings, versions = await service.material(
-                case_id, paths, consent, instruction + ' ' + keywords, body.get('binding_id'), model, vision)
+                case_id, settings['paths'], settings['allow_cloud_ocr'], instruction + ' ' + keywords,
+                binding_id, model, vision)
             if not chunks:
                 raise HTTPException(422, '当前范围没有可用于绘图的案卷文字。' + ' '.join(
                     f'{message[:180]}' for message in warnings[:4]))
+            if warning:
+                warnings.insert(0, warning)
+            if settings['paths'] is None:
+                # Capture the original automatic scope before later uploads can change it.
+                settings = {**settings, 'paths': [source['path'] for source in sources]}
             if not selected:
                 selected = [entry['template_id'] for entry in await service.selection(model, case_id, chunks, instruction, choose=True)]
             metadata = await _run_in_thread(service.case_metadata, case_id)
@@ -1994,6 +2067,8 @@ def register_case_visualization_routes(app, workflow, require_action):
                 guidance = LAYOUT_GUIDANCE[layout] + TEMPLATE_GUIDANCE.get(template_id, '')
                 if cell_pilot:
                     guidance += CELL_GUIDANCE
+                if regenerate_from is not None:
+                    guidance += '本轮尝试新的表述和图元组织，遵循原有绘图指令，保留材料上的限定与出处。'
                 if layout in LAYOUT_TABLES:
                     fields, schema = 'columns,rows', TABLE_SCHEMA
                 else:
@@ -2030,11 +2105,13 @@ def register_case_visualization_routes(app, workflow, require_action):
                     continue
                 _add_warnings(document, [warning[:240] for warning in warnings[:12]])
                 drafts.append({'id': uuid.uuid4().hex, 'revision': 1, 'template_id': template_id,
-                               'document': document, 'updated_at': stamp()})
+                               'document': document, 'generation': settings, 'updated_at': stamp()})
             if not drafts:
                 raise HTTPException(failures[0][0], ' '.join(message for _, message in failures))
-            await _run_in_thread(service.write, case_id, location, drafts=drafts, versions=versions)
-            return {'diagrams': drafts, 'sources': sources, 'warnings': warnings + [message for _, message in failures]}
+            await _run_in_thread(service.write, case_id, location, drafts=drafts, versions=versions,
+                                 regenerate_from=regenerate_from)
+            return {'diagrams': [_public_diagram(draft) for draft in drafts], 'sources': sources,
+                    'warnings': warnings + [message for _, message in failures]}
         finally:
             service.end(case_id)
 
@@ -2046,7 +2123,7 @@ def register_case_visualization_routes(app, workflow, require_action):
         document = _manual_document(body.get('document'), original['document'],
                                     cell_pilot=original['template_id'] in PILOT_CELL_TEMPLATES)
         diagram = await _run_in_thread(service.write, case_id, location, original=original, drafts=[{'document': document}])
-        return {'diagram': diagram}
+        return {'diagram': _public_diagram(diagram)}
 
     @app.post('/api/case-workflows/cases/{case_id}/visualizations/{diagram_id}/export')
     async def export(case_id: int, diagram_id: str, request: Request, revision: int,
@@ -2097,6 +2174,11 @@ def register_case_visualization_routes(app, workflow, require_action):
                     case_id, paths, consent, instruction, body.get('binding_id'), model, vision)
                 if material_location != location:
                     raise HTTPException(409, BINDING_CHANGED)
+            design_guidance = ''
+            if not target and document['layout'] in ('network', 'tree'):
+                design_guidance = LAYOUT_GUIDANCE[document['layout']] + TEMPLATE_GUIDANCE.get(original['template_id'], '')
+            elif target and target[0] == 'edge' and document['layout'] == 'network':
+                design_guidance = NETWORK_LABEL_GUIDANCE
             proposed = await service.ask(
                 model, '对当前图稿做最小范围的补丁，保留所有未被点名的人工修改和手动位置。只返回 JSON '
                 '{operations:[{op,kind,id?,fields?,ids?}],sources?:[{id,chunk_id,quote}]}。'
@@ -2106,15 +2188,15 @@ def register_case_visualization_routes(app, workflow, require_action):
                 '仅要求调整图形样式或区分节点时，只改 type、kind、emphasis 或 emphasis_style，保留事实文字、连接方向、核验状态和出处。'
                 '要求突出多方关系时，先定位指定主体或其直接连线，对相关现有图元分别设置 emphasis:true；'
                 '根据用户所指的对象和样式选择图元，不为突出显示增加节点或编造关系。'
+                '如要求精简文字，用已关联的引句核对原意，保留动作主体、对象、法律含义及影响含义的限定。'
+                '如明确要求合并或精简全图，把仍支持保留内容的引句关联到相应图元。仅调整表述时保留现有出处。'
                 '除非用户明确要求删减或合并，不移除图元。'
                 '无出处且只有用户指令明确给定的文字可标 manual。若修改只是设计无需改动事实或引用。'
                 '指定节点移动使用 op:move,fields:{dx,dy}，相对 positions 或节点已有坐标，未给可用位置不要移动。'
                 'op:reorder 时 ids 必须包含该类型全部现有元素。仅当用户明确要求时调整顺序。'
                 'document 只可更新 title、subtitle。节点只写 label、detail、date、end_date、kind、type 及通用字段。'
                 '边只写 from、to、label、direction 及通用字段。'
-                + NODE_GUIDANCE + EDGE_GUIDANCE + (CELL_GUIDANCE if cell_pilot else '') +
-                (LAYOUT_GUIDANCE[document['layout']] + TEMPLATE_GUIDANCE.get(original['template_id'], '')
-                 if not target and document['layout'] in ('network', 'tree') else '') +
+                + NODE_GUIDANCE + EDGE_GUIDANCE + (CELL_GUIDANCE if cell_pilot else '') + design_guidance +
                 '可添加图元时，用与同类型现有 id 不同的 id。当前指令无法执行时返回空 operations。',
                 {'instruction': instruction, 'target': body.get('target'), 'document': {
                     **document, 'sources': [{key: value for key, value in source.items() if key != 'version'}
@@ -2130,7 +2212,7 @@ def register_case_visualization_routes(app, workflow, require_action):
                 raise HTTPException(422, '本次指令没有改变图稿')
             diagram = await _run_in_thread(service.write, case_id, location, original=original,
                                            drafts=[{'document': updated}], versions=versions)
-            return {'diagram': diagram}
+            return {'diagram': _public_diagram(diagram)}
         finally:
             service.end(case_id)
 
@@ -2144,6 +2226,7 @@ def register_case_visualization_routes(app, workflow, require_action):
     async def save_review(case_id: int, diagram_id: str, request: Request):
         body = await body_for(request)
         result = await _run_in_thread(service.review, case_id, diagram_id, body, True)
+        result['diagram'] = _public_diagram(result['diagram'])
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
     @app.delete('/api/case-workflows/cases/{case_id}/visualizations/{diagram_id}')

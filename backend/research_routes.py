@@ -275,7 +275,8 @@ def create_case_brief_ai_router(get_db, *, workflows, call_ai, require_action):
                 "案件备注、材料分析和待核时间轴均不能当作已证实事实；信息不足时标记待核或省略，"
                 "严禁补写未提供的事实、请求、证据、案情结论或法条。"
                 "修改时以现有草稿为底稿，只改指令涉及的内容，其余保留；未给指令则整理结构和表达。"
-                "直接输出简明正文，支持换行和分点，不使用 Markdown 标题、代码块或表格。"
+                "直接输出 Markdown 正文，使用多级标题组织案件要点，根据内容适当使用列表和加粗突出重点；"
+                "标题使用 # 加空格的标准语法，不要使用代码围栏包裹全文，不要输出 HTML、表格、图片或外链。"
             )},
             {"role": "user", "content": json.dumps(
                 {**context, "现有草稿": draft, "修改要求": instruction}, ensure_ascii=False

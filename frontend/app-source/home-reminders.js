@@ -72,16 +72,16 @@ function renderHomePreservationRenewal(item, index, { offline = false } = {}) {
   const summary = escapeHtml(item.summary || (generated
     ? '财产保全即将到期，续封申请书已自动保存至案件文件夹，请核对后及时签字并邮寄。'
     : '财产保全即将到期，请查看保全记录并处理续封申请。'));
-  const file = generated ? escapeHtml(item.renewal_file || '') : '';
+  const files = (Array.isArray(item.renewal_files) ? item.renewal_files : [item.renewal_file]).filter(file => typeof file === 'string' && file);
   const itemId = Number(item.target?.item_id || item.id || 0);
-  const canOpenFolder = file && itemId > 0 && !offline && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  const canOpenFolder = files.length && itemId > 0 && !offline && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   return `<article class="kb-reminder-renewal${generated ? '' : ' is-pending'}">
     <div class="kb-reminder-renewal-heading"><strong>${status}</strong><time datetime="${escapeHtml(item.due_at || '')}">到期 ${escapeHtml(formatHomeReminderTime(item.due_at))}</time></div>
     <div class="kb-reminder-renewal-case" title="${title}">${title}</div>
     <p class="kb-reminder-renewal-summary" title="${summary}">${summary}</p>
-    ${file ? `<p class="kb-reminder-renewal-file">案件文件夹 / ${file}</p>` : ''}
+    ${files.map(file => `<p class="kb-reminder-renewal-file">案件文件夹 / ${escapeHtml(file)}</p>`).join('')}
     <div class="kb-reminder-renewal-actions">
-      ${canOpenFolder ? `<button type="button" class="kb-reminder-renewal-action is-primary" data-reminder-renewal-folder="${itemId}" title="${file}">打开文件夹</button>` : ''}
+      ${canOpenFolder ? `<button type="button" class="kb-reminder-renewal-action is-primary" data-reminder-renewal-folder="${itemId}">打开文件夹</button>` : ''}
       <button type="button" class="kb-reminder-renewal-action" data-reminder-detail="${index}">查看保全</button>
     </div>
   </article>`;

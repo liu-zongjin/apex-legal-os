@@ -210,6 +210,23 @@ def check(output=None, executable=None):
                 page.locator('#visualizationMode').click()
                 expect(create).to_be_visible()
                 check_canvas_zoom(view)
+                undo = view.get_by_role('button', name='撤销', exact=True)
+                expect(undo).to_be_disabled()
+                title = view.locator('[data-v-field="title"]')
+                original_title = title.input_value()
+                title.fill('匿名付款关系复核图')
+                chart_nodes = canvas.locator('[data-diagram-kind="node"]')
+                node_count = chart_nodes.count()
+                view.get_by_role('button', name='添加节点').click()
+                expect(chart_nodes).to_have_count(node_count + 1)
+                undo.click()
+                expect(chart_nodes).to_have_count(node_count)
+                expect(title).to_have_value('匿名付款关系复核图')
+                undo.click()
+                expect(title).to_have_value(original_title)
+                expect(action('save')).to_be_disabled()
+                expect(undo).to_be_disabled()
+
                 node('payer').click()
                 # Scrolling the editor must not move the diagram or the outer page.
                 inspector = view.locator('[data-v-part="inspector"]')
@@ -326,15 +343,27 @@ def check(output=None, executable=None):
                     switch_to_connections.click()
                 view.locator('[data-v-field="label"]').fill('甲公司（人工校对）')
                 payer_label = node('payer').get_by_text('甲公司（人工校对）', exact=True)
-                payer_label.evaluate("element => element.scrollIntoView({block:'center', inline:'center', behavior:'instant'})")
-                payer_label.hover()
-                payer = payer_label.bounding_box()
-                x, y = payer['x'] + payer['width'] / 2, payer['y'] + payer['height'] / 2
-                page.mouse.move(x, y)
-                page.mouse.down()
-                page.mouse.move(x - 20, y + 42, steps=7)
-                page.mouse.up()
-                view.get_by_role('button', name='恢复自动位置').wait_for()
+                expect(payer_label).to_be_visible()
+                connector = canvas.locator('[data-diagram-kind="edge"][data-diagram-id="payment"] > path').first
+                auto_path = connector.get_attribute('d')
+
+                def drag_payer():
+                    payer_label.evaluate("element => element.scrollIntoView({block:'center', inline:'center', behavior:'instant'})")
+                    payer_label.hover()
+                    payer = payer_label.bounding_box()
+                    x, y = payer['x'] + payer['width'] / 2, payer['y'] + payer['height'] / 2
+                    page.mouse.move(x, y)
+                    page.mouse.down()
+                    page.mouse.move(x - 20, y + 42, steps=7)
+                    page.mouse.up()
+                    view.get_by_role('button', name='恢复自动位置').wait_for()
+
+                drag_payer()
+                expect(connector).not_to_have_attribute('d', auto_path)
+                undo.click()
+                expect(connector).to_have_attribute('d', auto_path)
+                expect(payer_label).to_be_visible()
+                drag_payer()
                 node('payee').click()
                 view.get_by_role('textbox', name='AI 微调指令').fill('将选定节点改为乙公司（收款方）。')
                 action('revise').click()
@@ -343,7 +372,6 @@ def check(output=None, executable=None):
                 node('payee').get_by_text('乙公司（收款方）', exact=True).wait_for()
                 saved = page.request.get(base + '/api/case-workflows/cases/1/visualizations').json()['diagrams'][0]
                 assert {'x', 'y'} <= set(saved['document']['nodes'][0])
-                connector = canvas.locator('[data-diagram-kind="edge"][data-diagram-id="payment"] > path').first
                 manual_path = connector.get_attribute('d')
                 action('arrange').click()
                 expect(connector).not_to_have_attribute('d', manual_path)
@@ -352,6 +380,15 @@ def check(output=None, executable=None):
                 view.get_by_role('button', name='撤回重新排布').click()
                 expect(connector).to_have_attribute('d', manual_path)
                 expect(action('save')).to_be_disabled()
+                undo.click()
+                expect(node('payee').get_by_text('乙公司', exact=True)).to_be_visible()
+                expect(payer_label).to_be_visible()
+                expect(action('save')).to_be_enabled()
+                view.get_by_role('textbox', name='AI 微调指令').fill('将选定节点改为乙公司（收款方）。')
+                action('revise').click()
+                notice.get_by_text('已保存调整后的图稿').wait_for()
+                expect(node('payee').get_by_text('乙公司（收款方）', exact=True)).to_be_visible()
+                saved = page.request.get(base + '/api/case-workflows/cases/1/visualizations').json()['diagrams'][0]
 
                 # The real workspace is embedded inside Stella. Test the same-origin
                 # iframe boundary, including editing and both exit controls.
@@ -466,6 +503,34 @@ def check(output=None, executable=None):
                 view.get_by_role('button', name='重新读取', exact=True).click()
                 canvas.get_by_role('button', name='另一窗口已保存标题', exact=False).wait_for()
                 node('payer').get_by_text('甲公司（人工校对）', exact=True).wait_for()
+
+                catalog_url = base + '/api/case-workflows/cases/1/visualizations'
+                original = response.json()['diagram']
+                binding_id = page.request.get(catalog_url).json()['binding_id']
+                node('payer').click()
+                view.locator('[data-v-field="label"]').fill('甲公司（重画前的未保存修改）')
+                regenerate_url = catalog_url + '/' + original['id'] + '/regenerate'
+                with page.expect_response(regenerate_url) as regeneration:
+                    view.get_by_role('button', name='重新生成', exact=True).click()
+                generated = regeneration.value
+                assert generated.ok, generated.text()
+                assert generated.request.method == 'POST'
+                assert generated.request.post_data_json == {'revision': original['revision'], 'binding_id': binding_id}
+                regenerated, = generated.json()['diagrams']
+                assert regenerated['id'] != original['id']
+                new_draft = view.locator(f'[data-v-action="draft"][data-v-value="{regenerated["id"]}"]')
+                expect(new_draft).to_have_attribute('aria-current', 'true')
+                expect(action('draft')).to_have_count(3)
+                expect(undo).to_be_disabled()
+                stored = page.request.get(catalog_url).json()['diagrams']
+                assert next(diagram for diagram in stored if diagram['id'] == original['id']) == original
+                view.locator(f'[data-v-action="draft"][data-v-value="{original["id"]}"]').click()
+                expect(node('payer').get_by_text('甲公司（重画前的未保存修改）', exact=True)).to_be_visible()
+                expect(action('save')).to_be_enabled()
+                undo.click()
+                expect(node('payer').get_by_text('甲公司（人工校对）', exact=True)).to_be_visible()
+                expect(action('save')).to_be_disabled()
+
                 action('draft').filter(has_text='付款与抵扣明细表').click()
                 canvas.locator('[data-diagram-kind="row"]').get_by_text('货款', exact=True).wait_for()
                 create.click()

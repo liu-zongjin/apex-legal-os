@@ -35,8 +35,16 @@ def exercise(page, base, output):
     expect(page.locator('#caseResearchInstruction')).to_be_focused()
     expect(generate).to_have_text('生成 AI 初稿')
     original = editor.input_value()
+    markdown_draft = '# 案件要点\n## 已了解案情\n合同约定的价款为**10000元**。实际付款情况待核。\n- 核对付款凭证\n<script>window.briefInjected = true</script>'
+    page.route(research + '1/brief/ai', lambda route: route.fulfill(json={'draft': markdown_draft, 'sources': []}))
     generate.click()
     expect(suggestion).to_contain_text('合同约定的价款为10000元。实际付款情况待核。')
+    expect(page.locator('#caseResearchSuggestionText h1')).to_have_text('案件要点')
+    expect(page.locator('#caseResearchSuggestionText h2')).to_have_text('已了解案情')
+    expect(page.locator('#caseResearchSuggestionText strong')).to_have_text('10000元')
+    expect(page.locator('#caseResearchSuggestionText li')).to_have_text('核对付款凭证')
+    assert page.locator('#caseResearchSuggestionText script').count() == 0
+    assert page.evaluate('window.briefInjected') is None
     assert not saved_brief(1), 'AI must not save before the user accepts and confirms'
     expect(editor).to_have_value(original)
     editor.fill('生成后新补的手工内容。')
@@ -56,10 +64,21 @@ def exercise(page, base, output):
             page.screenshot(path=str(output / f'案件要点-{width}-{"dark" if dark else "light"}.png'), animations='disabled')
 
     page.locator('#caseResearchUseAI').click()
-    expect(editor).to_have_value('合同约定的价款为10000元。实际付款情况待核。')
+    expect(editor).to_have_value(markdown_draft)
     assert not saved_brief(1), 'accepting a suggestion fills the editor only'
     page.locator('#caseResearchUndoAI').click()
     expect(editor).to_have_value(original)
+    generate.click()
+    expect(suggestion).to_be_visible()
+    page.locator('#caseResearchUseAI').click()
+    page.locator('#caseResearchSave').click()
+    expect(page.locator('#caseResearchBrief h1')).to_have_text('案件要点')
+    assert saved_brief(1) == markdown_draft
+    page.unroute(research + '1/brief/ai')
+    page.reload()
+    expect(page.locator('#caseResearchBrief h2')).to_have_text('已了解案情')
+    page.locator('#caseResearchEdit').click()
+    expect(editor).to_have_value(markdown_draft)
     editor.fill('手动修订：另需核对验收材料。')
     instruction = page.locator('#caseResearchInstruction')
     instruction.fill('列出付款凭证')

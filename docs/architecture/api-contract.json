@@ -2478,6 +2478,11 @@
     },
     {
       "method": "POST",
+      "path": "/api/case-workflows/cases/{case_id}/visualizations/{diagram_id}/regenerate",
+      "source": "backend/case_visualization.py"
+    },
+    {
+      "method": "POST",
       "path": "/api/case-workflows/cases/{case_id}/visualizations/{diagram_id}/review",
       "source": "backend/case_visualization.py"
     },

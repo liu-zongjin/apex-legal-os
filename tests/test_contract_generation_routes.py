@@ -7,9 +7,12 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from docx import Document
-from docx.oxml import OxmlElement
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import nsdecls
+from docx.shared import Inches, Pt
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from lxml import html as html_parser
 from PIL import Image
 
 from backend import case_automation as contracts, contract_word_template as word
@@ -53,6 +56,81 @@ def test_reading_preview_shows_content_controls_and_inline_text(tmp_path):
     assert "后续正文页眉" not in html[:html.index("可选收费条款")]
 
 
+def _fidelity_word(path):
+    document = Document()
+    section = document.sections[0]
+    section.page_width, section.page_height = Inches(7.5), Inches(10)
+    section.top_margin, section.right_margin = Inches(.8), Inches(.6)
+    section.bottom_margin, section.left_margin = Inches(.9), Inches(1.05)
+    section.different_first_page_header_footer = True
+    section.first_page_header.paragraphs[0].text = "COVER HEADER"
+    section.header.paragraphs[0].text = "BODY HEADER"
+
+    logo = BytesIO()
+    Image.new("RGB", (48, 16), "teal").save(logo, "PNG")
+    logo.seek(0)
+    section.first_page_header.paragraphs[0].add_run().add_picture(logo, width=Inches(.75))
+    document.add_paragraph("CONTRACT COVER", style="Title")
+    document.add_page_break()
+    paragraph = document.add_paragraph("CUSTOM TERMS")
+    paragraph.paragraph_format.first_line_indent = Pt(18)
+    paragraph.paragraph_format.line_spacing = Pt(23)
+    paragraph.paragraph_format.space_after = Pt(9)
+    paragraph.runs[0].font.size = Pt(16)
+    table = document.add_table(rows=3, cols=3)
+    table.cell(0, 0).merge(table.cell(0, 1)).text = "案号：{{case.number}}"
+    table.cell(0, 2).text = "OTHER COLUMN"
+    table.cell(1, 0).merge(table.cell(2, 0)).text = "VERTICAL MERGE"
+    alternative = (
+        '<w:r><w:pict><v:rect style="width:90pt;height:18pt"><v:textbox><w:txbxContent>'
+        '<w:p><w:r><w:t>TEXTBOX NOTE</w:t></w:r></w:p>'
+        '</w:txbxContent></v:textbox></v:rect></w:pict></w:r>'
+    )
+    document.add_paragraph()._p.append(parse_xml(
+        f'<mc:AlternateContent {nsdecls("w")} '
+        'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+        'xmlns:v="urn:schemas-microsoft-com:vml" '
+        'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
+        f'<mc:Choice Requires="wps">{alternative}</mc:Choice>'
+        f'<mc:Fallback>{alternative}</mc:Fallback></mc:AlternateContent>'
+    ))
+    document.save(path)
+    _, mappings, _ = word.analyze_docx(path, contracts.SEMANTIC_FIELDS)
+    values = {"case.number": "SAMPLE-CASE-2026"}
+    generated, _ = word.fill_docx(path, mappings, values)
+    path.write_bytes(generated)
+    return path
+
+
+def test_reading_preview_preserves_custom_page_layout_and_word_objects(tmp_path):
+    path = _fidelity_word(tmp_path / "custom.docx")
+    document = Document(path)
+    assert document.tables[0].cell(0, 0).text == "案号：SAMPLE-CASE-2026"
+    reading = html_parser.fromstring(render_reading_preview(path).read_text(encoding="utf-8"))
+    first, second = reading.xpath("//article[contains(concat(' ', @class, ' '), ' word-page ')]")
+
+    def style(node):
+        return {key.strip(): value.strip() for key, value in (
+            declaration.split(":", 1) for declaration in node.get("style", "").split(";") if ":" in declaration
+        )}
+
+    assert style(first)["width"] == "540pt"
+    assert style(first)["min-height"] == "720pt"
+    assert style(first)["padding"].split() == ["57.6pt", "43.2pt", "64.8pt", "75.6pt"]
+    assert "COVER HEADER" in first.text_content() and "BODY HEADER" not in first.text_content()
+    assert "CONTRACT COVER" in first.text_content() and "CUSTOM TERMS" in second.text_content()
+    assert "BODY HEADER" in second.text_content() and "COVER HEADER" not in second.text_content()
+    logo, = reading.xpath("//img")
+    assert style(logo)["width"] == "54pt" and style(logo)["height"] == "18pt"
+    rows = second.xpath(".//table[1]//tr")
+    assert len(rows[0].xpath("./td")) == 2
+    assert rows[0].xpath("./td[@colspan='2']")[0].text_content() == "案号：SAMPLE-CASE-2026"
+    assert rows[1].xpath("./td[@rowspan='2']")[0].text_content() == "VERTICAL MERGE"
+    assert second.text_content().count("TEXTBOX NOTE") == 1
+    terms, = second.xpath(".//p[normalize-space(.) = 'CUSTOM TERMS']")
+    assert style(terms)["text-indent"] == "18pt" and style(terms)["line-height"] == "23pt"
+
+
 def test_contract_focus_targets_requested_clauses_in_both_previews(tmp_path, monkeypatch):
     import fitz
 
@@ -74,12 +152,18 @@ def test_contract_focus_targets_requested_clauses_in_both_previews(tmp_path, mon
             doc.add_paragraph(content)
     doc.save(path)
     for anchors in ({}, values):
-        reading = render_reading_preview(path, anchors=anchors).read_text()
-        assert f'data-contract-section="matter" style="text-align:left">{matter}' in reading
-        assert f'data-contract-section="case-number matter-court" style="text-align:left">{court}' in reading
-        assert f'data-contract-section="matter-scope" style="text-align:left">{scope}' in reading
-        assert f'data-contract-section="lawyer" style="text-align:left">{appointment}' in reading
-        assert f'data-contract-section="fee" style="text-align:left">{heading}' in reading
+        reading = html_parser.fromstring(render_reading_preview(path, anchors=anchors).read_text(encoding="utf-8"))
+        anchored_text = {
+            key: node.text_content()
+            for node in reading.xpath("//*[@data-contract-section]")
+            for key in node.get("data-contract-section").split()
+        }
+        assert {key: anchored_text.get(key) for key in (
+            "matter", "case-number", "matter-court", "matter-scope", "lawyer", "fee",
+        )} == {
+            "matter": matter, "case-number": court, "matter-court": court,
+            "matter-scope": scope, "lawyer": appointment, "fee": heading,
+        }
 
     pdf = path.with_suffix(".pdf")
     with fitz.open() as pages:
@@ -416,6 +500,18 @@ def test_default_template_branding_and_preview_archive(tmp_path, monkeypatch):
             return rendered
 
         monkeypatch.setattr(contracts, "_render_contract_exact_html", paginate_same_word)
+        draft = {"template_id": -1, "preview_mode": "live", "profile": {"engagement_scope": "初稿委托事项"}}
+        initial = client.post(case + "/contracts/preview", json=draft).json()
+        draft["supersedes_token"] = initial["preview_token"]
+        draft["profile"]["engagement_scope"] = "修改后的委托事项"
+        updated = client.post(case + "/contracts/preview", json=draft).json()
+        assert client.get(initial["html_url"]).status_code == 404
+        updated_html = client.get(updated["html_url"]).text
+        assert "修改后的委托事项" in updated_html and "初稿委托事项" not in updated_html
+        updated_word = Document(BytesIO(client.get(updated["download_url"]).content))
+        assert any("修改后的委托事项" in paragraph.text for paragraph in updated_word.paragraphs)
+        assert calls == []
+
         live = client.post(case + "/contracts/preview", json={"preview_mode": "live"}).json()
         assert live["renderer"] == "reading" and live["template_id"] == template_id
         assert calls == []

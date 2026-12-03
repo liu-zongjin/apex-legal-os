@@ -130,6 +130,11 @@ function preservationRenewalDetailHtml(item) {
   return `<section class="preservation-renewal-detail" id="preservationRenewalDetail" aria-label="续封申请书">${preservationRenewalDetailContent(item)}</section>`;
 }
 
+function preservationRenewalFiles(item) {
+  if (Array.isArray(item.renewal_files)) return item.renewal_files.filter(file => typeof file === 'string' && file);
+  return item.renewal_file ? [item.renewal_file] : [];
+}
+
 function preservationRenewalDetailContent(item) {
   const labels = { generated: '续封申请书已生成', failed: '续封申请书生成待处理', processing: '正在生成续封申请书' };
   const label = Object.hasOwn(labels, item.renewal_status) ? labels[item.renewal_status] : '';
@@ -137,21 +142,22 @@ function preservationRenewalDetailContent(item) {
   const generated = item.renewal_status === 'generated';
   const processing = item.renewal_status === 'processing';
   const local = canBindPreservationRenewalMaterials();
-  const canGenerate = local && !needsMaterials && !generated && Boolean(dateOnly(item.deadline_at)) &&
+  const files = preservationRenewalFiles(item);
+  const canGenerate = local && (!needsMaterials || files.length) && Boolean(dateOnly(item.deadline_at)) &&
     !/解除|^(行为|证据)保全$/.test(item.preservation_type || '');
   const message = item.renewal_message || (generated ? '请核对申请书，及时签字并邮寄。' : '');
   return `
     ${label ? `<div class="preservation-renewal-callout" data-tone="${generated ? 'success' : item.renewal_status === 'failed' ? 'attention' : 'neutral'}">
       <div role="status" id="preservationRenewalDetailStatus" tabindex="-1"><strong>${label}</strong>${message ? `<p>${esc(message)}</p>` : ''}</div>
-      ${generated && item.renewal_file ? `<p class="preservation-renewal-file">案件文件夹 / ${esc(item.renewal_file)}</p>` : ''}
-      ${local && generated && item.renewal_file ? '<button class="btn" type="button" onclick="openPreservationRenewalFolder()">打开文件夹</button>' : ''}
+      ${files.map(file => `<p class="preservation-renewal-file">案件文件夹 / ${esc(file)}</p>`).join('')}
+      ${local && files.length ? '<button class="btn" type="button" onclick="openPreservationRenewalFolder()">打开文件夹</button>' : ''}
     </div>` : ''}
     ${needsMaterials && !generated ? `<div class="preservation-renewal-callout" data-tone="attention">
       <strong>建议绑定续封参考材料</strong>
       <p>${PRESERVATION_RENEWAL_BINDING_HINT}</p>
       ${local ? '<button class="btn" type="button" onclick="editPreservationRenewalMaterials()">绑定参考材料</button>' : ''}
     </div>` : ''}
-    ${canGenerate && !processing ? '<div class="preservation-renewal-detail-actions"><button class="btn" type="button" onclick="generatePreservationRenewal()">立即生成续封申请书</button></div>' : ''}`;
+    ${canGenerate && !processing ? `<div class="preservation-renewal-detail-actions"><button class="btn" type="button" onclick="generatePreservationRenewal()">${files.length ? '重新生成续封申请书' : '立即生成续封申请书'}</button></div>` : ''}`;
 }
 
 async function editPreservationRenewalMaterials() {
@@ -164,7 +170,7 @@ async function editPreservationRenewalMaterials() {
 
 function applyPreservationRenewalStatus(editor, result, focus = false) {
   const item = editor.item;
-  const updates = { renewal_status: result.renewal_status, renewal_message: result.renewal_message, renewal_file: result.renewal_file };
+  const updates = { renewal_status: result.renewal_status, renewal_message: result.renewal_message, renewal_file: result.renewal_file, renewal_files: result.renewal_files };
   Object.assign(item, updates);
   const listed = (state.items.preservations || []).find(record => Number(record.id) === Number(item.id) &&
     Number(record.case_id) === Number(item.case_id) && dateOnly(record.deadline_at) === dateOnly(item.deadline_at));
@@ -204,13 +210,14 @@ function pollPreservationRenewal(editor) {
 
 async function generatePreservationRenewal() {
   const editor = state.editing, item = editor?.item;
-  if (!item?.id || !item.renewal_material_count || ['processing', 'generated'].includes(item.renewal_status)) return;
-  const previous = { renewal_status: item.renewal_status, renewal_message: item.renewal_message, renewal_file: item.renewal_file };
-  applyPreservationRenewalStatus(editor, { renewal_status: 'processing', renewal_message: '', renewal_file: '' }, true);
+  if (!item?.id || (!item.renewal_material_count && !preservationRenewalFiles(item).length) || item.renewal_status === 'processing') return;
+  const regenerate = preservationRenewalFiles(item).length > 0;
+  const previous = { renewal_status: item.renewal_status, renewal_message: item.renewal_message, renewal_file: item.renewal_file, renewal_files: item.renewal_files };
+  applyPreservationRenewalStatus(editor, { ...previous, renewal_status: 'processing', renewal_message: '' }, true);
   try {
     const result = await api(`/api/case-manager/preservations/${Number(item.id)}/renewal/generate`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ case_id: item.case_id, deadline: dateOnly(item.deadline_at) }),
+      body: JSON.stringify({ case_id: item.case_id, deadline: dateOnly(item.deadline_at), regenerate }),
     });
     applyPreservationRenewalStatus(editor, result, state.editing === editor && document.activeElement === $('preservationRenewalDetailStatus'));
     if (state.editing === editor) pollPreservationRenewal(editor);
@@ -222,7 +229,7 @@ async function generatePreservationRenewal() {
 
 async function openPreservationRenewalFolder() {
   const item = state.editing?.item;
-  if (!item?.id || item.renewal_status !== 'generated' || !item.renewal_file) return;
+  if (!item?.id || !preservationRenewalFiles(item).length) return;
   try {
     await api(`/api/case-manager/preservations/${Number(item.id)}/renewal/open-folder`, { method: 'POST' });
   } catch (error) {
@@ -716,6 +723,7 @@ async function prepareCaseSection(section) {
 function renderOpenCaseDetail() {
   const item = state.editing?.item;
   if (!item || state.editing?.tab !== 'cases') return;
+  hideCaseFolderMenu(false, true);
   destroyMountedClientPickers();
   $('drawerTitle').textContent = item.title || (state.editing.isNew ? '新建案件' : '案件详情');
   $('drawerBody').innerHTML = detailHtml('cases', item);

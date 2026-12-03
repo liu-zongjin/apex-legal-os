@@ -22,6 +22,7 @@ def check(engine, executable):
             catalog = run_path(str(ROOT / 'backend/case_visualization_catalog.py'))['TEMPLATES']
             results = page.evaluate(r"""async catalog => {
               const renderer = window.StellaCaseVisualizationRenderer;
+              const visibleText = text => text.replace(/\s+/g, '');
 
               const citationTable = {title:'争点对照',layout:'comparison',
                 columns:[{id:'topic',label:'争点'},{id:'position',label:'意见'},{id:'source',label:'出处'}],
@@ -207,8 +208,14 @@ def check(engine, executable):
               const eventTextPreserved = graphItem('talk').textContent.includes(semantic.nodes[2].label) &&
                 graphItem('talk').textContent.includes('一方主张') && !graphItem('talk').textContent.includes('2026-02-05');
               const heads = (parent, id) => parent.querySelectorAll(`[data-diagram-id="${id}"] path[fill]:not([fill="none"])`).length;
-              const directionsVisible = ['both','none','forward'].every((id, index) => heads(semanticGraph, id) === [2,0,1][index]) &&
-                !graphItem('both').querySelector('path[stroke-dasharray="5 4"]') && semanticGraph.textContent.includes('存在争议');
+              const bothRelation = graphItem('both');
+              const reciprocalDisclosure = heads(semanticGraph, 'both') === 2 ||
+                ['示例建设有限公司', '2026年2月5日以房抵款协商', '协商付款', '存在争议', '双向']
+                  .every(part => visibleText(bothRelation.textContent).includes(part)) &&
+                bothRelation.getAttribute('aria-label').includes('双向');
+              const directionsVisible = reciprocalDisclosure && heads(semanticGraph, 'none') === 0 &&
+                heads(semanticGraph, 'forward') === 1 && !bothRelation.querySelector('path[stroke-dasharray="5 4"]') &&
+                bothRelation.textContent.includes('存在争议');
               const semanticRows = show(semantic, {presentation:'relations'}).svg;
               const rowsKeepTypesAndDirections = semanticRows.querySelector('[data-diagram-lane] [data-node-type="project"]').textContent.includes('项目') &&
                 semanticRows.querySelector('[data-diagram-lane] [data-node-type="contract"]').textContent.includes('合同／协议') &&
@@ -229,6 +236,43 @@ def check(engine, executable):
                 .map(([, x, y]) => ({x:+x,y:+y}));
               const isStraight = path => /^M\s+[-+\d.eE]+\s+[-+\d.eE]+\s+L\s+[-+\d.eE]+\s+[-+\d.eE]+$/.test(path?.getAttribute('d') || '');
               const close = (a,b) => Math.abs(a - b) < .0001;
+
+              const debtAssignment = {title:'借款债权转让与还款请求',layout:'network',nodes:[
+                {id:'borrowers',type:'subject',label:'匿名丙、丁',detail:'借款人'},
+                {id:'assignor',type:'subject',label:'匿名甲',detail:'原出借人；债权转让人'},
+                {id:'assignee',type:'subject',label:'匿名乙',detail:'申请人；债权受让人'},
+              ],edges:[
+                {id:'loan',from:'assignor',to:'borrowers',label:'出借60万元'},
+                {id:'assignment',from:'assignor',to:'assignee',label:'转让借款债权本息'},
+                {id:'notice',from:'assignee',to:'borrowers',label:'寄出转让通知，被拒收退回',status:'uncertain'},
+                {id:'claim',from:'assignee',to:'borrowers',label:'请求共同偿还本息',status:'claimed'},
+              ]};
+              const debtGraph = show(debtAssignment);
+              const debtRoles = [['assignor', '原出借人'], ['assignee', '债权受让人'], ['borrowers', '借款人']];
+              const debtStoryOrder = debtRoles.map(([id]) => debtGraph.positions.get(id)?.x);
+              const debtGraphInline = debtGraph.presentation === 'connections' && debtGraph.movable &&
+                debtStoryOrder.every((x, index) => !index || debtStoryOrder[index - 1] < x) &&
+                debtRoles.every(([id, role]) =>
+                  debtGraph.svg.querySelector(`[data-diagram-id="${id}"]:not([data-diagram-note])`)?.textContent.includes(role)) &&
+                !debtGraph.svg.textContent.includes('其余关系') && debtAssignment.edges.every(relation =>
+                  connector(debtGraph.svg, relation.id) && heads(debtGraph.svg, relation.id) === 1 &&
+                  visibleText(edgeGroup(debtGraph.svg, relation.id).textContent).includes(relation.label)) &&
+                edgeGroup(debtGraph.svg, 'notice').textContent.includes('待核实') &&
+                edgeGroup(debtGraph.svg, 'claim').textContent.includes('一方主张');
+              const debtExport = new DOMParser().parseFromString(renderer.serialize(debtAssignment), 'image/svg+xml');
+              const debtExportsInline = !/\[\d+\]|其余关系/.test(debtExport.documentElement.textContent) &&
+                debtAssignment.edges.every(edge => visibleText(debtExport.documentElement.textContent).includes(edge.label)) &&
+                await exportAsImage(debtAssignment);
+              const debtRows = show(debtAssignment, {presentation:'relations'}).svg;
+              const debtorLanes = [...debtRows.querySelectorAll('[data-diagram-lane]')];
+              const borrowerPair = debtorLanes.at(-1);
+              const groupedDebtRelationships = debtorLanes.length === 3 &&
+                debtRows.querySelectorAll('[data-diagram-lane] [data-diagram-kind="edge"][tabindex="0"]').length === 4 &&
+                [...borrowerPair.querySelectorAll('[data-diagram-id]')].map(el => el.getAttribute('data-diagram-id')).join(',') ===
+                  'assignee,notice,claim,borrowers' &&
+                heads(borrowerPair, 'notice') === 1 && heads(borrowerPair, 'claim') === 1 &&
+                edgeGroup(borrowerPair, 'notice').textContent.includes('待核实') &&
+                edgeGroup(borrowerPair, 'claim').textContent.includes('一方主张');
 
               const sharedSide = show({title:'同侧两条关系',layout:'network',nodes:[
                 {id:'a',label:'建设公司甲',type:'subject',x:90,y:200},
@@ -297,10 +341,18 @@ def check(engine, executable):
               const execution = show(executionDispute,{presentation:'connections'});
               const branchedIds = ['order','payment','equipment','procedure','seizure','agreement'];
               const branchColumns = new Set(branchedIds.map(id => execution.positions.get(id).x));
+              const executionRows = show(executionDispute, {presentation:'relations'}).svg;
               const executionBranchesStayReadable = branchColumns.size >= 3 &&
                 close(execution.positions.get('buyer').y,execution.positions.get('seller').y) &&
-                executionDispute.edges.every(edge => connector(execution.svg,edge.id) &&
-                  heads(execution.svg,edge.id) === (edge.direction === 'none' ? 0 : 1)) &&
+                executionDispute.edges.every(edge => {
+                  const arrows = edge.direction === 'none' ? 0 : 1;
+                  if (heads(executionRows, edge.id) !== arrows) return false;
+                  if (connector(execution.svg, edge.id)) return heads(execution.svg, edge.id) === arrows;
+                  if (edge.id !== 'lawsuit') return false;
+                  const relation = edgeGroup(execution.svg, edge.id);
+                  return ['匿名申请执行方', '样例执行裁定', edge.label].every(part => relation.textContent.includes(part)) &&
+                    relation.getAttribute('aria-label').includes('匿名申请执行方 至 样例执行裁定');
+                }) &&
                 JSON.stringify(executionDispute) === savedExecution;
 
               const parallel = {title:'共有端点的多条关系',layout:'network',nodes:[
@@ -359,9 +411,10 @@ def check(engine, executable):
                 farther.every(b => !close(a.x,b.x) || Math.min(a.max,b.max) - Math.max(a.min,b.min) <= 8));
               const overlap = show({...obstacle,nodes:[obstacle.nodes[0],{...obstacle.nodes[2],x:80,y:260}]},
                 {presentation:'connections'}).svg;
-              const blockedRelationRemainsEditable = !connector(overlap,'detour') && overlap.textContent.includes('连线说明') &&
-                edgeGroup(overlap,'detour')?.getAttribute('tabindex') === '0' &&
-                edgeGroup(overlap,'detour').textContent.includes('通知交付');
+              const blockedRelation = edgeGroup(overlap,'detour');
+              const blockedRelationRemainsEditable = !connector(overlap,'detour') && overlap.textContent.includes('其余关系') &&
+                blockedRelation?.getAttribute('tabindex') === '0' &&
+                ['甲方', '乙方', '通知交付'].every(part => blockedRelation.textContent.includes(part));
               const selfLoop = show({...obstacle,nodes:[obstacle.nodes[0]],edges:[{id:'loop',from:'left',to:'left',label:'内部分工'}]},
                 {presentation:'connections'}).svg;
               const loop = connector(selfLoop,'loop');
@@ -401,8 +454,17 @@ def check(engine, executable):
               }));
               const network = {title:'密集关联关系',layout:'network',nodes,edges};
               const networkSvg = show(network, {presentation:'connections'}).svg;
-              const notesPreserveCaptions = networkSvg.textContent.includes('连线说明') &&
-                networkSvg.textContent.replace(/\s/g, '').includes(edges.at(-1).label);
+              const notesPreserveCaptions = networkSvg.textContent.includes('其余关系') &&
+                !/\[\d+\]/.test(networkSvg.textContent) && edges.every(edge => {
+                  const relation = edgeGroup(networkSvg, edge.id);
+                  return visibleText(relation?.textContent || '').includes(edge.label) &&
+                    relation.textContent.includes('一方主张');
+                });
+              const denseExportKeepsLabels = ['connections', 'auto'].every(presentation => {
+                const markup = renderer.serialize(network, {presentation});
+                const exported = new DOMParser().parseFromString(markup, 'image/svg+xml').documentElement.textContent;
+                return !/\[\d+\]/.test(exported) && edges.every(edge => visibleText(exported).includes(edge.label));
+              });
 
               const litigation = {
                 title:'执行异议与审理关系',layout:'network',
@@ -449,7 +511,7 @@ def check(engine, executable):
               const compact = {...semantic, edges:semantic.edges.slice(0,2).map(edge =>
                 ({...edge, label:'这条关系需要逐字保留相关条件与意见归属。'.repeat(6)}))};
               const longLabelsStayReadable = show(compact).presentation === 'relations' &&
-                show(compact, {presentation:'connections'}).svg.textContent.includes('连线说明');
+                show(compact, {presentation:'connections'}).svg.textContent.includes('其余关系');
               const contractDispute = {title:'设备交付争议',subtitle:'请求交付验收设备',layout:'network',nodes:[
                 {id:'supplier',type:'subject',label:'示例自动化系统工程有限公司',status:'uncertain',
                   detail:'原告；补充协议中约定由受托单位代表其核对交接清单，具体审核内容仍待核实。',source_ids:['ref']},
@@ -473,7 +535,6 @@ def check(engine, executable):
                 ...node, x:75 + index % 3 * 304, y:208 + Math.floor(index / 3) * 166,
               }))};
               const storedDispute = JSON.stringify(placedDispute);
-              const visibleText = text => text.replace(/\s+/g, '');
               const readableDispute = [contractDispute, placedDispute].every(diagram => {
                 const view = show(diagram);
                 const rows = [...view.svg.querySelectorAll('[data-diagram-lane]')];
@@ -550,7 +611,8 @@ def check(engine, executable):
                 projectStructureReadable, executionBranchesStayReadable, parallelArrowsSeparate, sameGeometryInExport, blockedEdgeGetsSafeDetour,
                 blockedRelationRemainsEditable, independentDetours, selfLoopRetainsDirection, diagonalLabelHasRoom,
                 semanticGraphExports:await exportAsImage(semantic), projectGraphExports:await exportAsImage(projectDispute,{presentation:'connections'}),
-                notesPreserveCaptions, denseGraphExports:await exportAsImage(network),
+                debtGraphInline, debtExportsInline, groupedDebtRelationships, notesPreserveCaptions, denseExportKeepsLabels,
+                denseGraphExports:await exportAsImage(network),
                 automaticRows:lanes.presentation === 'relations' && !lanes.movable,
                 relationDirectionIntact, relationTabOrder, renderedDetails,
                 manualDenseIsReadable:manual.presentation === 'relations' && !manual.movable,
