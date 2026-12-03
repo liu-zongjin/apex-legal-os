@@ -212,6 +212,9 @@ bounded local recognition runs.
 New diagrams focus on one reader question. Dense relationship diagrams use
 independent directed rows, with supporting details below. The same editable
 elements can switch to the connections view and export in either presentation.
+New party relationship graphs place direct relationships on lines and attribute
+pleading positions to their speakers. The editor keeps existing saved drafts
+available for manual edits and AI refinement.
 Graph nodes can store an optional element type independently of the flow shape
 and factual status. The renderer resolves older untyped nodes during display,
 and explicit types take precedence. Edges support a forward arrow, arrows at
@@ -239,6 +242,9 @@ work products directory. A browser session can recover unsaved editable fields
 after reloading without duplicating source excerpts in browser storage. A stale
 recovery stays separate from the current saved revision and can be exported.
 SVG and PNG export uses the same geometry as the canvas.
+Pinch gestures over the canvas change the chart scale. Element emphasis has an
+optional saved fill, outline or combined style shared by the canvas and exports.
+Older highlighted elements default to the combined style.
 
 The issue and amount comparison templates accept per-cell references keyed by
 column ID. Older rows retain their row-level references. Human review is stored
@@ -1266,12 +1272,23 @@ files, active jobs or unassigned/pending case materials.
 The engagement contract workspace and Appearance settings share the installation
 brand and the existing lawyer directory. The default template preference
 `stella.contract-template.default.v1` points to a reviewed local DOCX in the
-existing contract template store. An empty preference resolves to the neutral
-built-in layout. Field anchors identify exact spans and controls in the original
-Word parts. Unconfirmed anchors preserve the uploaded content. Archive writes
-reuse the preview DOCX after checking current case values, settings and the
-mapping revision. If pagination conversion is unavailable, the workspace labels
-the reading preview and retains access to the generated DOCX.
+existing contract template store. An empty preference resolves to the complete
+civil engagement DOCX. The installation may provide its original private copy
+in the template store. The current firm must match the firm in the local original
+for it to supply the cover and branded header. Other firms use the bundled
+de-identified layout starting with the contract body.
+The settings editor marks exact spans and controls and previews sample
+substitutions. Confirmed templates can be selected per case independently of the
+installation default. A template can also be used without any field mappings.
+Unconfirmed anchors preserve the uploaded content. Templates can insert one
+generated fee clause or use conditional paragraphs to supply their own terms by
+fee plan. The built-in template keeps the selected terms only. Contract-specific
+case and client fields are stored in the existing profile; confirmed company
+lookup results populate these fields without editing the client archive.
+The workspace paginates each settled form revision from the generated Word file.
+An unavailable converter falls back to a labeled reading view using the same
+preview token and source file. Archive writes compare current case values,
+settings and the template revision before storing those same DOCX bytes.
 
 ## Managed case folder names
 

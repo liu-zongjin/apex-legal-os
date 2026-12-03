@@ -19,6 +19,67 @@ from docx import Document
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_canvas_zoom(view):
+    canvas = view.locator('[data-v-part="canvas"]')
+    result = canvas.evaluate('''canvas => {
+      const svg = canvas.querySelector('svg');
+      const toolbar = canvas.previousElementSibling;
+      const width = () => svg.getBoundingClientRect().width;
+      const rect = canvas.getBoundingClientRect();
+      const clientX = rect.left + rect.width / 2;
+      const clientY = rect.top + rect.height / 3;
+      const canvasAnchor = () => (clientX - svg.getBoundingClientRect().left) / width();
+      const wheel = (target, ctrlKey, deltaY) => target.dispatchEvent(new WheelEvent('wheel', {
+        bubbles:true, cancelable:true, ctrlKey, deltaY, clientX, clientY,
+      }));
+      const gesture = (type, scale) => svg.dispatchEvent(Object.assign(new Event(type, {
+        cancelable:true, bubbles:true,
+      }), {scale,clientX,clientY}));
+      const touch = (type,offset) => svg.dispatchEvent(Object.assign(new Event(type, {
+        cancelable:true, bubbles:true,
+      }), {touches:offset ? [{target:svg,clientX:clientX - offset,clientY},
+        {target:svg,clientX:clientX + offset,clientY}] : []}));
+      const reading = width();
+      const toolbarWidth = toolbar.getBoundingClientRect().width;
+      const normalWheel = wheel(svg,false,60);
+      const outsideWheel = wheel(toolbar,true,-60);
+      const beforePinch = width();
+      const anchorBefore = canvasAnchor();
+      const wheelPinch = wheel(svg,true,-60);
+      const spread = width();
+      const anchorAfter = canvasAnchor();
+      const wheelClose = wheel(svg,true,60);
+      const closed = width();
+      const gestureStart = gesture('gesturestart',1);
+      const gestureChange = gesture('gesturechange',1.25);
+      const grew = width();
+      const gestureEnd = gesture('gestureend',1.25);
+      touch('touchstart',30);
+      const touchSpread = touch('touchmove',37.5);
+      const touched = width();
+      touch('touchend',0);
+      return {reading, beforePinch, spread, closed, grew, touched, toolbarWidth, anchorBefore, anchorAfter,
+        toolbarAfter:toolbar.getBoundingClientRect().width, normalWheel,outsideWheel,
+        wheelPinch,wheelClose,gestureStart,gestureChange,gestureEnd,touchSpread};
+    }''')
+    assert result['normalWheel'] and result['outsideWheel']
+    assert result['beforePinch'] == result['reading']
+    assert result['spread'] > 1.5 * result['reading']
+    assert abs(result['anchorAfter'] - result['anchorBefore']) < .01
+    assert abs(result['closed'] - result['reading']) < 1
+    assert abs(result['grew'] - 1.25 * result['closed']) < 1
+    assert abs(result['touched'] - 1.25 * result['grew']) < 1
+    assert result['toolbarWidth'] == result['toolbarAfter']
+    assert not any(result[key] for key in ('wheelPinch','wheelClose','gestureStart','gestureChange','gestureEnd','touchSpread'))
+    toggle = view.locator('[data-v-action="zoom"]')
+    expect(toggle).to_have_text('全图总览')
+    toggle.click()
+    expect(toggle).to_have_text('阅读尺寸')
+    toggle.click()
+    assert abs(canvas.locator('svg').bounding_box()['width'] - result['reading']) < 1
+    expect(view.locator('[data-v-action="save"]')).to_be_disabled()
+
+
 def check(output=None, executable=None):
     with tempfile.TemporaryDirectory(prefix='stella-visualization-browser-') as temporary:
         runtime = Path(temporary)
@@ -121,6 +182,7 @@ def check(output=None, executable=None):
                 action('generate').click()
                 notice.get_by_text('已生成 2 份可编辑图稿').wait_for(timeout=20000)
                 assert action('draft').count() == 2
+                check_canvas_zoom(view)
                 node('payer').click()
                 # Scrolling the editor must not move the diagram or the outer page.
                 inspector = view.locator('[data-v-part="inspector"]')
@@ -140,15 +202,25 @@ def check(output=None, executable=None):
                 assert type_menu.evaluate('element => document.activeElement === element')
                 expect(node('payer')).to_have_attribute('data-node-type', 'generic')
                 assert '材料支持' in view.locator('summary[aria-label="事实标注"]').inner_text()
+                highlight = view.locator('summary[aria-label="突出显示"]')
+                highlight.click()
+                view.locator('[data-v-key="emphasis_style"][data-v-value="fill"]').click()
+                expect(highlight).to_have_text('底色')
+                expect(node('payer').locator('rect[fill="#f9e8e6"]')).to_be_visible()
                 canvas.locator('[data-diagram-kind="edge"][data-diagram-id="payment"][tabindex="0"]').press('Enter')
                 view.locator('summary[aria-label="箭头方向"]').click()
                 view.locator('[data-v-key="direction"][data-v-value="forward"]').click()
+                highlight.click()
+                view.locator('[data-v-key="emphasis_style"][data-v-value="outline"]').click()
+                expect(highlight).to_have_text('加粗连线')
                 action('save').click()
                 notice.get_by_text('图稿已保存').wait_for()
                 normalized = page.request.get(base + '/api/case-workflows/cases/1/visualizations').json()['diagrams'][0]['document']
                 assert normalized['nodes'][0]['type'] == 'generic'
                 assert normalized['nodes'][0]['status'] == 'supported' and normalized['nodes'][0]['source_ids']
                 assert normalized['edges'][0]['direction'] == 'forward' and normalized['edges'][0]['status'] == 'supported'
+                assert normalized['nodes'][0]['emphasis_style'] == 'fill'
+                assert normalized['edges'][0]['emphasis_style'] == 'outline'
 
                 action('review').click()
                 review = view.get_by_role('dialog', name='图稿复核')
@@ -222,6 +294,9 @@ def check(output=None, executable=None):
                 assert preview.locator('.cv-source-changed').is_visible()
                 assert '甲公司向乙公司支付货款10000元。' in preview.locator('blockquote').inner_text()
                 view.get_by_role('button', name='关闭原文').click()
+                switch_to_connections = view.get_by_role('button', name='切换为连线图')
+                if switch_to_connections.is_visible():
+                    switch_to_connections.click()
                 view.locator('[data-v-field="label"]').fill('甲公司（人工校对）')
                 payer_label = node('payer').get_by_text('甲公司（人工校对）', exact=True)
                 payer_label.evaluate("element => element.scrollIntoView({block:'center', inline:'center', behavior:'instant'})")
@@ -279,6 +354,7 @@ def check(output=None, executable=None):
                 assert abs(bounds['width'] - 1100) < 1 and abs(bounds['height'] - 700) < 1
                 exit_button = frame.get_by_role('button', name='退出全屏')
                 assert exit_button.is_visible()
+                check_canvas_zoom(frame.locator('#caseVisualization'))
                 # The pressed state must not paint red text on the red button.
                 for dark in (False, True):
                     frame.locator('html').evaluate("(el, dark) => el.classList.toggle('dark-mode', dark)", dark)

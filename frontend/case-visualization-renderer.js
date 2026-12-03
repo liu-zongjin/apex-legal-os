@@ -5,7 +5,7 @@
   const color = {
     paper: '#fff', ink: '#232325', secondary: '#4f5054', muted: '#626367',
     line: '#8b8b8f', border: '#cccdd0', grid: '#e9e9eb', soft: '#f6f6f7',
-    focus: '#991b1b', selection: '#365f96'
+    focus: '#991b1b', focusPaper: '#f9e8e6', selection: '#365f96'
   };
   const bodyFont = '"PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
   const titleFont = '"Songti SC", "SimSun", "Noto Serif CJK SC", serif';
@@ -17,7 +17,8 @@
     rule: '规则／依据', outcome: '结果', generic: '通用图元'
   });
   const partyNames = '原告|被告|第三人|案外人|上诉人|被上诉人|申请人|被申请人|申请执行人|被执行人|保全申请人|被保全人';
-  const leadingPartyRole = new RegExp(`^(?:${partyNames})(?:[（(](?:${partyNames})[）)])?(?=\\s*(?:[：:；;，,\\n]|$))`, 'u');
+  const leadingPartyRole = new RegExp(
+    `^(?:${partyNames})(?:[（(](?:${partyNames})[）)])?(?:、(?:${partyNames}))*(?=\\s*(?:[：:；;，,、\\n]|$))`, 'u');
   const minimumWidth = 960;
   const margin = 46;
   const nonXml = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu;
@@ -186,8 +187,20 @@
     }));
   }
 
-  function marked(scene, item) {
-    return scene.emphasis.has(item);
+  function emphasisFor(item) {
+    const style = item.emphasis ? item.emphasis_style || 'both' : '';
+    return {
+      fill: style === 'fill' || style === 'both',
+      border: style === 'outline' || style === 'both'
+    };
+  }
+
+  function emphasisBox(g, style, x, y, width, height, radius = 4) {
+    if (!style.fill && !style.border) return;
+    g.append(rectangle(x, y, width, height, {
+      rx: radius, fill: style.fill ? color.focusPaper : 'none',
+      stroke: style.border ? color.focus : 'none', 'stroke-width': 2.5, 'pointer-events': 'none'
+    }));
   }
 
   function drawHeader(scene, name, subtitle, width) {
@@ -237,12 +250,19 @@
     return day !== null && day === strictDay(node.date) ? '' : dateLabel(node);
   }
 
-  function focusLabel(emphasis, width) {
-    return block(emphasis ? '重点' : '', width, 14, { weight: '650', fill: color.focus });
-  }
-
   function partyRole(detail) {
     return leadingPartyRole.exec((detail || '').trim())?.[0] || '';
+  }
+
+  function graphPartyDetail(node, type, layout) {
+    const detail = (node.detail || '').trim();
+    if (layout !== 'network' || type !== 'subject') return { positions: '', context: detail };
+    const positions = [];
+    const context = [];
+    for (const line of detail.split(/\r?\n/)) {
+      (/^(?:诉讼请求|答辩意见) · /.test(line) ? positions : context).push(line);
+    }
+    return { positions: positions.join('\n'), context: context.join('\n').trim() };
   }
 
   function graphMetadata(values, width) {
@@ -262,7 +282,7 @@
     return wrapped.lines.length <= original.lines.length ? wrapped : original;
   }
 
-  function cards(nodes, width, layout, scene, flowAnnotations) {
+  function cards(nodes, width, layout, flowAnnotations) {
     return nodes.map(node => {
       const type = nodeType(node, layout);
       const compact = layout === 'network';
@@ -273,7 +293,7 @@
       const secondary = { fill: color.secondary };
       const { role, hint } = flowAnnotations?.get(node.id) || {};
       const shortRole = compact && type === 'subject' ? partyRole(node.detail) : '';
-      const detailInNotes = compact && (node.detail || '').trim() !== shortRole;
+      const { positions, context } = graphPartyDetail(node, type, layout);
       const category = type === 'subject' ? shortRole : typeCaption(type);
       const status = labels[node.status];
       const parts = [
@@ -282,21 +302,23 @@
         block(compact ? '' : typeCaption(type), measure, 14, secondary),
         block(role, measure, 14, secondary),
         block(separateDate(node), measure, 14, secondary),
-        block(compact ? '' : node.detail, measure, 14, secondary),
-        block(hint, measure, 14, secondary),
-        focusLabel(marked(scene, node), measure)
+        block(compact ? positions : node.detail, measure, 14, secondary),
+        block(hint, measure, 14, secondary)
       ].filter(part => part.height);
       const contentHeight = parts.reduce((sum, part) => sum + part.height, 0) + 3 * Math.max(0, parts.length - 1);
       const height = compact ? Math.max(62, 22 + contentHeight) : Math.max(74, 26 + contentHeight);
-      return { node, type, open, leftPad, width, height, contentHeight, parts, role, hint, detailInNotes };
+      return { node, type, open, leftPad, width, height, contentHeight, parts, role, hint,
+        noteDetail: compact && context !== shortRole ? context : '' };
     });
   }
 
-  function nodeShape(g, type, x, y, width, height, layout, kind) {
+  function nodeShape(g, type, x, y, width, height, layout, kind, style) {
+    const fill = base => style.fill ? color.focusPaper : base;
+    const stroke = base => style.border ? color.focus : base;
     const attrs = {
-      fill: color.paper,
-      stroke: color.border,
-      'stroke-width': 1.25
+      fill: fill(color.paper),
+      stroke: stroke(color.border),
+      'stroke-width': style.border ? 2.5 : 1.25
     };
     const detailStroke = color.line;
     const right = x + width, bottom = y + height;
@@ -316,14 +338,16 @@
       }));
     } else if (layout === 'flow') {
       g.append(rectangle(x, y, width, height, { rx: kind === 'terminal' ? Math.min(height / 2, 40) : 8,
-        ...attrs, fill: kind === 'terminal' ? color.soft : color.paper }));
+        ...attrs, fill: fill(kind === 'terminal' ? color.soft : color.paper) }));
     } else if (type === 'event') {
       g.append(rectangle(x, y, width, height, { fill: 'transparent' }));
+      emphasisBox(g, style, x, y, width, height);
       const middle = y + height / 2;
       g.append(line(x, middle, x + 17, middle, { stroke: detailStroke }));
       g.append(element('circle', { cx: x + 17, cy: middle, r: 4, fill: detailStroke }));
     } else if (type === 'project' || type === 'object') {
       g.append(rectangle(x, y, width, height, { fill: color.paper }));
+      emphasisBox(g, style, x, y, width, height, 1);
       const side = 8;
       g.append(element('path', {
         d: `M ${x + side} ${y} H ${x} V ${bottom} H ${x + side} M ${right - side} ${y} H ${right} V ${bottom} H ${right - side}`,
@@ -340,6 +364,7 @@
       }));
     } else if (type === 'rule' || type === 'issue' || type === 'outcome') {
       g.append(rectangle(x, y, width, height, { fill: color.soft }));
+      emphasisBox(g, style, x, y, width, height, 1);
       g.append(type === 'issue'
         ? line(x, y, x, bottom, { stroke: detailStroke, 'stroke-width': 2 })
         : line(x, type === 'rule' ? y : bottom, right, type === 'rule' ? y : bottom, { stroke: detailStroke, 'stroke-width': 2 }));
@@ -347,21 +372,20 @@
       const subject = type === 'subject';
       g.append(rectangle(x, y, width, height, {
         rx: subject ? 8 : 3, ...attrs,
-        fill: subject && layout !== 'network' ? color.soft : color.paper,
-        stroke: subject && layout !== 'network' ? color.line : attrs.stroke
+        fill: fill(subject && layout !== 'network' ? color.soft : color.paper),
+        stroke: stroke(subject && layout !== 'network' ? color.line : color.border)
       }));
     }
   }
 
   function drawCard(scene, parent, card, layout) {
     const { node, type, open, leftPad, x, y, width, height, role, hint } = card;
-    const emphasis = marked(scene, node);
     const shapeText = role || (layout === 'flow' && node.kind === 'terminal' ? '起止节点' : '');
     const accessibility = [node.label, labels[node.status], typeCaption(type), shapeText,
-      dateLabel(node), node.detail, hint, emphasis ? '重点' : ''];
+      dateLabel(node), node.detail, hint, node.emphasis ? '重点' : ''];
     const g = target(scene, parent, 'node', node.id, accessibility.filter(Boolean).join('，'));
     g.setAttribute('data-node-type', type);
-    nodeShape(g, type, x, y, width, height, layout, node.kind);
+    nodeShape(g, type, x, y, width, height, layout, node.kind, emphasisFor(node));
     outline(scene, g, x - 4, y - 4, width + 8, height + 8, 13);
     let baseline = y + (height - card.contentHeight) / 2;
     const leftAligned = open || layout === 'network';
@@ -828,22 +852,23 @@
     return `${from}${direction === 'none' ? ' 与 ' : ' 至 '}${to}`;
   }
 
-  function drawEdge(scene, parent, connection, cards, occupied, width, notes, lineSegments) {
+  function drawEdge(scene, parent, connection, cards, occupied, width, notes, lineSegments, direct) {
     const { edge, points, direction, index, from, to, reason } = connection;
-    const emphasis = marked(scene, edge);
+    const style = emphasisFor(edge);
     const status = labels[edge.status];
     const label = [edge.label, status].filter(Boolean);
     const endpoints = edgeDirection(from.node.label, to.node.label, direction);
-    const description = [endpoints, ...label, emphasis ? '重点' : ''].filter(Boolean).join('，');
+    const description = [endpoints, ...label, edge.emphasis ? '重点' : ''].filter(Boolean).join('，');
     if (!points) {
       notes.push({ edge, description, direction: endpoints,
-        caption: [...label, reason || '节点位置遮挡连线'].join(' · '), emphasis, unrouted: true });
+        caption: [...label, reason || '节点位置遮挡连线'].join(' · '), unrouted: true });
       return;
     }
-    const { data, route } = connectorPath(points, !lineSegments);
-    const stroke = lineSegments ? (emphasis ? color.focus : color.muted) : color.line;
+    const { data, route } = connectorPath(points, !direct);
+    const stroke = style.border ? color.focus : direct ? color.muted : color.line;
     const g = target(scene, parent, 'edge', edge.id, description);
-    g.append(element('path', { d: data, fill: 'none', stroke, 'stroke-width': lineSegments ? 1.8 : 1.65 }));
+    if (style.fill) g.append(element('path', { d: data, fill: 'none', stroke: color.focusPaper, 'stroke-width': 8 }));
+    g.append(element('path', { d: data, fill: 'none', stroke, 'stroke-width': style.border ? 3 : direct ? 1.8 : 1.65 }));
     const end = route.at(-1), before = route.at(-2);
     if (direction !== 'none' && before) g.append(arrowHead(end, before, stroke));
     if (direction === 'both' && route[1]) {
@@ -859,30 +884,30 @@
         'pointer-events': 'none', 'data-diagram-outline': '', visibility: 'hidden'
       })
     );
-    if ((label.length || emphasis) && before) {
+    if (label.length && before) {
       const segments = route.slice(1).map((b, i) => {
         const a = route[i];
         return { a, b, length: Math.hypot(b.x - a.x, b.y - a.y) };
       });
       const otherLines = lineSegments || [];
-      const caption = block(label.join(lineSegments ? ' · ' : '\n'), 166, 14);
-      const focus = focusLabel(emphasis, 166);
-      let parts = [caption, focus].filter(part => part.height);
-      const size = { extent: Math.max(caption.extent, focus.extent), height: caption.height + focus.height };
+      const caption = block(label.join(direct ? ' · ' : '\n'), 166, 14);
+      let item = caption;
       let slot = caption.lines.length <= 3
-        ? labelPlacement(size, segments, cards, occupied, index, scene, width, otherLines) : null;
+        ? labelPlacement(item, segments, cards, occupied, index, scene, width, otherLines) : null;
       if (!slot?.fits) {
         const number = notes.length + 1;
-        const item = block(`[${number}]`, 60, 14, { fill: color.secondary });
-        parts = [item];
+        item = block(`[${number}]`, 60, 14, { fill: color.secondary });
         slot = labelPlacement(item, segments, cards, occupied, index, scene, width, otherLines);
         const prefix = slot?.fits ? `[${number}]  ` : '';
-        notes.push({ edge, description, direction: prefix + endpoints, caption: label.join(' · '), emphasis });
+        notes.push({ edge, description, direction: prefix + endpoints, caption: label.join(' · ') });
       }
       if (slot?.fits) {
         occupied.push(slot.box);
-        let y = slot.y;
-        for (const part of parts) y = textBlock(g, part, slot.x, y, { halo: true, anchor: slot.anchor });
+        if (style.fill) {
+          const {left, right, top, bottom} = slot.box;
+          g.append(rectangle(left, top, right - left, bottom - top, { rx: 3, fill: color.focusPaper }));
+        }
+        textBlock(g, item, slot.x, slot.y, { halo: !style.fill, anchor: slot.anchor });
       }
     }
   }
@@ -895,16 +920,16 @@
     const x = (width - measure) / 2;
     list.append(line(x, y, x + measure, y, { stroke: color.border, 'stroke-width': 1 }));
     y = textBlock(list, block('连线说明', measure, 16, { weight: '700' }), x, y + 11) + 8;
-    for (const { edge, description, direction, caption, emphasis, unrouted } of notes) {
+    for (const { edge, description, direction, caption, unrouted } of notes) {
       const g = target(scene, list, 'edge', edge.id, description);
       if (scene.interactive && !unrouted) g.setAttribute('tabindex', '-1');
       const parts = [
         block(direction, measure - 20, 14, { weight: '650' }),
-        block(caption, measure - 20, 14),
-        focusLabel(emphasis, measure - 20)
+        block(caption, measure - 20, 14)
       ];
       const height = parts.reduce((total, part) => total + part.height, 12);
       g.append(rectangle(x, y, measure, height, { fill: 'transparent' }));
+      emphasisBox(g, emphasisFor(edge), x, y, measure, height, 3);
       outline(scene, g, x, y, measure, height, 3);
       let baseline = y + 4;
       for (const part of parts) baseline = textBlock(g, part, x + 10, baseline);
@@ -943,7 +968,7 @@
     const ids = new Set(documentNodes.map(node => node.id));
     const edges = (diagram.edges || []).filter(edge => ids.has(edge.from) && ids.has(edge.to));
     const flowAnnotations = diagram.layout === 'flow' ? describeFlow(documentNodes, edges) : undefined;
-    const nodes = cards(documentNodes, 223, diagram.layout, scene, flowAnnotations);
+    const nodes = cards(documentNodes, 223, diagram.layout, flowAnnotations);
     const lookup = new Map(nodes.map(card => [card.node.id, card]));
     let tree = false;
     if (diagram.layout === 'network') {
@@ -1016,14 +1041,14 @@
         routes.push({ edge, points, index: offsetIndex, from, to, direction, reason });
       });
     }
-    const lineSegments = directConnections ? routes.flatMap(({ points }) =>
+    const lineSegments = diagram.layout !== 'flow' ? routes.flatMap(({ points }) =>
       points ? points.slice(1).map((b, index) => ({ a: points[index], b })) : []) : null;
     const occupied = [];
     const notes = [];
     for (const connection of routes) {
-      drawEdge(scene, connections, connection, nodes, occupied, width, notes, lineSegments);
+      drawEdge(scene, connections, connection, nodes, occupied, width, notes, lineSegments, directConnections);
     }
-    if (fallbackToRelationRows && (notes.length >= 2 || notes.some(note => note.emphasis))) {
+    if (fallbackToRelationRows && notes.length >= 2) {
       scene.positions.clear();
       return null;
     }
@@ -1031,7 +1056,7 @@
     for (const card of nodes) drawCard(scene, parties, card, diagram.layout);
     height = Math.max(height, ...occupied.map(box => box.bottom + margin));
     height = drawEdgeNotes(scene, notes, width, height);
-    const nodeNotes = nodes.filter(card => card.detailInNotes).map(card => card.node);
+    const nodeNotes = nodes.filter(card => card.noteDetail).map(card => ({ ...card.node, detail: card.noteDetail }));
     if (nodeNotes.length) {
       const shown = new Set(nodeNotes.map(node => node.id));
       height = drawNodeNotes(scene, nodeNotes, width, height, diagram.layout, shown, shown) + margin;
@@ -1063,6 +1088,7 @@
     const used = new Set(edges.flatMap(edge => [edge.from, edge.to]));
     const named = new Set();
     const highlighted = new Set();
+    const shownPositions = new Map();
     const full = width - margin * 2;
     const actorWidth = 226;
     const connectorWidth = 36;
@@ -1084,25 +1110,32 @@
     const endpoint = node => {
       const type = nodeType(node, diagram.layout);
       const measure = actorWidth - 20;
-      const emphasis = marked(scene, node) && !highlighted.has(node.id);
+      const emphasis = node.emphasis && !highlighted.has(node.id);
       if (emphasis) highlighted.add(node.id);
       const category = type === 'subject' ? partyRole(node.detail) : typeCaption(type);
+      let positions = '';
+      if (!shownPositions.has(node.id)) {
+        const detail = graphPartyDetail(node, type, diagram.layout);
+        positions = detail.positions;
+        shownPositions.set(node.id, detail.context);
+      }
       const parts = [
         networkName(node.label, measure, 16),
         graphMetadata([category !== node.label ? category : '', separateDate(node), labels[node.status]], measure),
-        focusLabel(emphasis, measure)
+        block(positions, measure, 14, { fill: color.secondary })
       ];
-      return { node, type, parts, emphasis, height: parts.reduce((total, part) => total + part.height, 0) };
+      return { node, type, parts, emphasis, positions, height: parts.reduce((total, part) => total + part.height, 0) };
     };
 
     function drawEndpoint(row, item, x, top, height) {
-      const { node, type, parts, emphasis } = item;
-      const description = [node.label, typeCaption(type), dateLabel(node), labels[node.status], emphasis ? '重点' : ''];
+      const { node, type, parts, emphasis, positions } = item;
+      const description = [node.label, typeCaption(type), dateLabel(node), labels[node.status], positions, emphasis ? '重点' : ''];
       const group = target(scene, row, 'node', node.id, description.filter(Boolean).join('，'));
       group.setAttribute('data-node-type', type);
       if (scene.interactive && named.has(node.id)) group.setAttribute('tabindex', '-1');
       named.add(node.id);
       if (scene.interactive) group.append(rectangle(x, top + 2, actorWidth, height - 4, { fill: 'transparent' }));
+      if (emphasis) emphasisBox(group, emphasisFor(node), x, top + 2, actorWidth, height - 4);
       outline(scene, group, x, top + 2, actorWidth, height - 4, 6);
       let baseline = top + (height - item.height) / 2;
       for (const part of parts) baseline = textBlock(group, part, x + 10, baseline);
@@ -1113,11 +1146,10 @@
       g.append(row);
       const from = lookup.get(edge.from), to = lookup.get(edge.to);
       const left = endpoint(from), right = endpoint(to);
-      const emphasis = marked(scene, edge);
+      const style = emphasisFor(edge);
       const parts = [
         block(edge.label, relationWidth - 20, 16, { weight: '500' }),
-        block(labels[edge.status], relationWidth - 20, 14, { fill: color.secondary }),
-        focusLabel(emphasis, relationWidth - 20)
+        block(labels[edge.status], relationWidth - 20, 14, { fill: color.secondary })
       ];
       const contentHeight = parts.reduce((total, part) => total + part.height, 0);
       const height = Math.max(52, left.height + 18, right.height + 18, contentHeight + 18);
@@ -1125,15 +1157,18 @@
       const lineEnd = destinationX - 6;
       const lineStart = margin + actorWidth + 6;
       const unlabeled = !contentHeight;
-      const direction = edge.direction || 'forward';
-      const description = [edgeDirection(from.label, to.label, direction), edge.label, labels[edge.status], emphasis ? '重点' : ''];
+      const direction = edge.direction || (diagram.layout === 'tree' ? 'none' : 'forward');
+      const description = [edgeDirection(from.label, to.label, direction), edge.label, labels[edge.status], edge.emphasis ? '重点' : ''];
       drawEndpoint(row, left, margin, y, height);
       const relation = target(scene, row, 'edge', edge.id, description.filter(Boolean).join('，'));
       if (scene.interactive) relation.append(rectangle(lineStart, y + 2, lineEnd - lineStart, height - 4, { fill: 'transparent' }));
-      relation.append(line(lineStart, middle, unlabeled ? lineEnd : relationX - 6, middle, { 'stroke-width': 1 }));
-      if (!unlabeled) relation.append(line(relationX + relationWidth + 6, middle, lineEnd, middle, { 'stroke-width': 1 }));
-      if (direction !== 'none') relation.append(arrowHead({ x: lineEnd, y: middle }, { x: lineStart, y: middle }, color.line));
-      if (direction === 'both') relation.append(arrowHead({ x: lineStart, y: middle }, { x: lineEnd, y: middle }, color.line));
+      emphasisBox(relation, {fill: style.fill}, lineStart, y + 4, lineEnd - lineStart, height - 8);
+      const stroke = style.border ? color.focus : color.line;
+      const lineStyle = { stroke, 'stroke-width': style.border ? 3 : 1 };
+      relation.append(line(lineStart, middle, unlabeled ? lineEnd : relationX - 6, middle, lineStyle));
+      if (!unlabeled) relation.append(line(relationX + relationWidth + 6, middle, lineEnd, middle, lineStyle));
+      if (direction !== 'none') relation.append(arrowHead({ x: lineEnd, y: middle }, { x: lineStart, y: middle }, stroke));
+      if (direction === 'both') relation.append(arrowHead({ x: lineStart, y: middle }, { x: lineEnd, y: middle }, stroke));
       outline(scene, relation, lineStart - 2, y + 2, lineEnd - lineStart + 4, height - 4, 6);
       let baseline = y + (height - contentHeight) / 2;
       const relationCenter = relationX + relationWidth / 2;
@@ -1143,7 +1178,7 @@
       g.append(line(margin, y, width - margin, y, { stroke: color.grid, 'stroke-width': 1 }));
     }
 
-    const details = diagram.nodes.filter(node =>
+    const details = diagram.nodes.map(node => ({ ...node, detail: shownPositions.get(node.id) ?? node.detail })).filter(node =>
       !used.has(node.id) || (node.detail || '').trim() !==
         (nodeType(node, diagram.layout) === 'subject' ? partyRole(node.detail) : ''));
     return { width, height: drawNodeNotes(scene, details, width, y + 16, diagram.layout, named, highlighted) + margin };
@@ -1161,22 +1196,21 @@
       for (const [column, node] of nodes.slice(index, index + 2).entries()) {
         const x = margin + column * (columnWidth + 32);
         const type = nodeType(node, layout);
-        const emphasis = marked(scene, node) && !highlighted.has(node.id);
+        const emphasis = node.emphasis && !highlighted.has(node.id);
         const name = block(node.label, columnWidth - 20, 14, { weight: '650' });
         const context = named.has(node.id) ? node.detail :
           [typeCaption(type), dateLabel(node), labels[node.status], node.detail].filter(Boolean).join('\n');
         const detail = block(context, columnWidth - 20, 14, { fill: color.secondary });
-        const focus = focusLabel(emphasis, columnWidth - 20);
-        const height = name.height + detail.height + focus.height + 16;
+        const height = name.height + detail.height + 16;
         const group = target(scene, g, 'node', node.id, [node.label, context, emphasis ? '重点' : ''].filter(Boolean).join('，'));
         group.setAttribute('data-diagram-note', '');
         group.setAttribute('data-node-type', type);
         if (scene.interactive && named.has(node.id)) group.setAttribute('tabindex', '-1');
         if (scene.interactive) group.append(rectangle(x, y, columnWidth, height, { fill: 'transparent' }));
+        if (emphasis) emphasisBox(group, emphasisFor(node), x, y + 1, columnWidth, height - 2);
         outline(scene, group, x - 2, y, columnWidth + 4, height, 6);
         const next = textBlock(group, name, x + 10, y + 3);
-        const afterDetail = textBlock(group, detail, x + 10, next);
-        textBlock(group, focus, x + 10, afterDetail);
+        textBlock(group, detail, x + 10, next);
         bottom = Math.max(bottom, y + height);
       }
       y = bottom;
@@ -1210,14 +1244,14 @@
         block(date, measure, 14, { fill: color.secondary }),
         block(node.label, measure, 17, { weight: '650' }),
         block(status, measure, 14, { fill: color.secondary }),
-        focusLabel(marked(scene, node), measure),
         block(node.detail, measure, 14, { fill: color.secondary })
       ].filter(part => part.height);
       const height = parts.reduce((sum, part) => sum + part.height + 3, 0) + 16;
       const event = target(scene, g, 'node', node.id,
-        [String(index + 1), rawDate || date, node.label, status, node.detail].filter(Boolean).join('，'));
+        [String(index + 1), rawDate || date, node.label, status, node.detail, node.emphasis ? '重点' : ''].filter(Boolean).join('，'));
       event.setAttribute('data-node-type', nodeType(node, 'timeline'));
       if (scene.interactive) event.append(rectangle(margin, y, width - margin * 2, height, { fill: 'transparent' }));
+      emphasisBox(event, emphasisFor(node), margin, y, width - margin * 2, height);
       outline(scene, event, margin - 2, y, width - margin * 2 + 4, height);
       last = y + 18;
       event.append(element('circle', {
@@ -1307,13 +1341,14 @@
         block(node.label, measure, 16, { weight: '650' }),
         block([date, notice].filter(Boolean).join(' · '), measure, 14, { fill: color.secondary }),
         block(status, measure, 14, { fill: color.secondary }),
-        focusLabel(marked(scene, node), measure),
         block(node.detail, measure, 14, { fill: color.secondary }),
       ];
       const height = 22 + parts.reduce((sum, part) => sum + part.height, 0);
-      const rowGroup = target(scene, g, 'node', node.id, [node.label, date, notice, status, node.detail].filter(Boolean).join('，'));
+      const rowGroup = target(scene, g, 'node', node.id,
+        [node.label, date, notice, status, node.detail, node.emphasis ? '重点' : ''].filter(Boolean).join('，'));
       rowGroup.setAttribute('data-node-type', type);
       rowGroup.append(rectangle(margin, y, width - margin * 2, height, { fill: index % 2 ? color.soft : color.paper }));
+      emphasisBox(rowGroup, emphasisFor(node), margin + 1, y + 1, width - margin * 2 - 2, height - 2, 1);
       outline(scene, rowGroup, margin - 2, y, width - margin * 2 + 4, height, 2);
       let textY = y + 10;
       for (const part of parts) textY = textBlock(rowGroup, part, margin + 13, textY);
@@ -1391,12 +1426,7 @@
     }
     let y = headY + headHeight;
     for (const [index, row] of (diagram.rows || []).entries()) {
-      const markedRow = marked(scene, row);
-      const notes = [
-        block(labels[row.status], widths[0] - 32, 14, { fill: color.secondary, weight: '600' }),
-        block(markedRow ? '重点' : '', widths[0] - 32, 14, { fill: color.focus, weight: '650' })
-      ];
-      const notesHeight = notes.reduce((height, note) => height + note.height, 0);
+      const status = block(labels[row.status], widths[0] - 32, 14, { fill: color.secondary, weight: '600' });
       const cells = widths.map((cellWidth, cellIndex) => {
         const referencesForCell = sourceCellReferences(diagram,row,cellIndex);
         const indexedSource = scene.citationIndex && sourceColumns[cellIndex] &&
@@ -1419,13 +1449,14 @@
         return { body, references, height, rightAligned: numericColumns[cellIndex] && numericTableValue(value) };
       });
       const height = Math.max(49, ...cells.map((cell, cellIndex) =>
-        cell.height + 23 + (cellIndex === 0 ? notesHeight : 0)
+        cell.height + 23 + (cellIndex === 0 ? status.height : 0)
       ));
       const rowGroup = target(scene, g, 'row', row.id, [
-        `第 ${index + 1} 行`, row.cells?.find(Boolean), labels[row.status], markedRow ? '重点' : ''
+        `第 ${index + 1} 行`, row.cells?.find(Boolean), labels[row.status], row.emphasis ? '重点' : ''
       ].filter(Boolean).join('，'));
       rowGroup.append(rectangle(margin, y, full, height, { fill: index % 2 ? color.soft : color.paper }));
       if (issueWidth) rowGroup.append(rectangle(margin, y, widths[0], height, { fill: index % 2 ? color.grid : color.soft }));
+      emphasisBox(rowGroup, emphasisFor(row), margin + 1, y + 1, full - 2, height - 2, 1);
       cells.forEach((cell, cellIndex) => {
         const x = offsets[cellIndex];
         if (cellIndex) rowGroup.append(line(x, y, x, y + height, { stroke: color.grid, 'stroke-width': 1 }));
@@ -1439,9 +1470,7 @@
           rowGroup.append(link);
           nextY = textBlock(link, reference.text, x + 16, nextY, {fill:scene.interactive ? color.selection : undefined});
         }
-        if (cellIndex === 0) {
-          for (const note of notes) nextY = textBlock(rowGroup, note, x + 16, nextY);
-        }
+        if (cellIndex === 0) textBlock(rowGroup, status, x + 16, nextY);
       });
       rowGroup.append(line(margin, y + height, margin + full, y + height, { stroke: color.grid, 'stroke-width': 1 }));
       outline(scene, rowGroup, margin - 2, y, full + 4, height, 2);
@@ -1495,11 +1524,9 @@
     svg.append(paper, heading);
     const title = block(diagram.title || '未命名图稿', minimumWidth - margin * 2, 32, { font: titleFont, weight: '700' });
     const subtitle = block(diagram.subtitle, minimumWidth - margin * 2 - 68, 15, { fill: color.secondary });
-    const emphasis = (diagram.nodes || []).concat(diagram.edges || [], diagram.rows || [])
-      .filter(item => item.emphasis).slice(0, 2);
     const scene = {
       svg, heading, interactive, top: 59 + title.height + subtitle.height,
-      emphasis: new Set(emphasis), positions: new Map(), citationIndex
+      positions: new Map(), citationIndex
     };
     const graph = graphLayouts.has(diagram.layout);
     const ids = new Set((diagram.nodes || []).map(node => node.id));
@@ -1510,7 +1537,9 @@
     let bounds;
     if (effectivePresentation === 'relations') bounds = drawRelationRows(scene, diagram, relationEdges, minimumWidth);
     else if (graph) {
-      const fallbackToRelationRows = diagram.layout === 'network' && supportsRelations && presentation === 'auto';
+      const hasManualPositions = (diagram.nodes || []).some(node => Number.isFinite(node.x) || Number.isFinite(node.y));
+      const fallbackToRelationRows = supportsRelations && presentation === 'auto' &&
+        (diagram.layout === 'network' || !hasManualPositions);
       bounds = drawGraph(scene, diagram, minimumWidth, fallbackToRelationRows);
       if (!bounds) {
         effectivePresentation = 'relations';

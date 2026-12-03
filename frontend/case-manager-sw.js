@@ -1,4 +1,4 @@
-const SHELL_VERSION = '456';
+const SHELL_VERSION = '458';
 const CACHE_PREFIX = 'legal-kb-app-shell-v';
 const CACHE_NAME = `${CACHE_PREFIX}${SHELL_VERSION}`;
 const STAGING_CACHE = `legal-kb-app-shell-staging-v${SHELL_VERSION}`;
@@ -22,9 +22,9 @@ const SHELL_URLS = [
   '/static/judicial-document-glow.js?v=1',
   '/static/summary-generation-glow.css?v=1',
   '/static/summary-generation-glow.js?v=1',
-  '/static/case-manager.css?v=456&rev=20261203contract-review',
+  '/static/case-manager.css?v=458&rev=20261203contract-pages',
   '/static/series-table-advanced.js?v=403',
-  '/static/case-manager.js?v=456&rev=20261203contract-review',
+  '/static/case-manager.js?v=458&rev=20261203contract-pages',
   '/static/case-intake.js?v=12',
   '/static/apex-downloads.js?v=20261128word',
   '/static/apex-downloads.js?v=2026101903',
@@ -89,8 +89,8 @@ const HOME_RESOURCES = [
   '/static/home-workbench.js?v=2026111501',
   '/static/home-workbench.css?v=2026112101',
   '/static/settings-accordion.js?v=2026112201',
-  '/static/settings-accordion.css?v=20261203contract',
-  '/static/contract-template-settings.js?v=20261203review',
+  '/static/settings-accordion.css?v=20261203contractmapping',
+  '/static/contract-template-settings.js?v=20261203contract-upload',
   '/static/case-folder-settings.js?v=1',
   '/static/stella-welcome.js?v=16',
   '/static/stella-welcome.css?v=14',

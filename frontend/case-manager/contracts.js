@@ -22,6 +22,7 @@ async function openContractWorkspace(caseId) {
       presets:presets.items || [], presetId:null, preview:null, previewState:'pending',
       previewRevision:0, focusSection:null, feePlanDrafts:{}, overrideKeys:new Set(Object.keys(profile.custom_values || {}))
     };
+    setContractTemplateOptions(workspace, profile);
     const caseData = context.case || {};
     const client = context.client || {};
     const opponents = context.opponents || {};
@@ -59,30 +60,25 @@ async function openContractWorkspace(caseId) {
           <div class="contract-card-head"><div><h3>合同方案库</h3><span>复用已保存的收费、代理和条款设置</span></div></div>
           <div class="contract-preset-bar">
             <div><label for="contractPresetSelect">已有方案</label><select id="contractPresetSelect"><option value="">选择已保存方案</option>${workspace.presets.map(item=>`<option value="${Number(item.id)}">${esc(item.name)}</option>`).join('')}</select></div>
-            <div><label for="contractPresetName">当前方案名称（保存时可修改）</label><input class="input" id="contractPresetName" value="${esc(`${caseData.title||'委托代理合同'}方案`)}"></div>
             <button class="btn" id="contractApplyPreset" type="button" onclick="applyContractPreset()">套用</button>
+            <div><label for="contractPresetName">当前方案名称</label><input class="input" id="contractPresetName" value="${esc(`${caseData.title||'委托代理合同'}方案`)}"></div>
+            <button class="btn" id="contractSavePreset" type="button" onclick="saveCurrentContractPreset()">存入方案库</button>
           </div>
         </section>
         <section class="contract-card" data-preview-section="case">
-          <div class="contract-card-head"><div><h3>合同首部与案件资料</h3><span>与合同首页的出现顺序一致</span></div><span>自动同步</span></div>
-          <div class="contract-auto-grid">
-            <div class="contract-auto-item wide"><small>案件名称</small><strong data-contract-value="case.title">${esc(caseData.title || '尚未填写')}</strong></div>
-            <div class="contract-auto-item"><small>委托人</small><strong data-contract-value="client.name">${esc(client.name || '尚未填写')}</strong></div>
-            <div class="contract-auto-item"><small>案号</small><strong data-contract-value="case.number">${esc(caseData.number || '尚未填写')}</strong></div>
-            <div class="contract-auto-item"><small>法定代表人</small><strong data-contract-value="client.legal_representative">${esc(client.legal_representative || '尚未填写')}</strong></div>
-            <div class="contract-auto-item"><small>统一社会信用代码</small><strong data-contract-value="client.identity_code">${esc(client.identity_code || '尚未填写')}</strong></div>
+          <div class="contract-card-head"><div><h3>合同首部与案件资料</h3><span>修改仅用于本案合同</span></div><button class="btn" type="button" id="contractResetCaseNumber" ${workspace.overrideKeys.has('case.number') ? '' : 'hidden'} onclick="resetContractCaseNumber()">恢复自动案号</button></div>
+          <div class="contract-form-grid">
+            <div class="contract-auto-item"><small>案件名称</small><strong data-contract-value="case.title">${esc(caseData.title || '尚未填写')}</strong></div>
+            <div data-preview-section="case-number"><label for="contractCaseNumber">案号</label><input class="input" id="contractCaseNumber" data-contract-override="case.number" value="${esc(profile.custom_values?.['case.number'] ?? caseData.number ?? '')}" placeholder="自动带入当前阶段案号，可修改" oninput="contractOverrideChanged(this)"></div>
+            ${context.clients?.length ? context.clients.map(item=>contractClientFieldsMarkup(item, profile)).join('') : contractClientFieldsMarkup(client, profile)}
           </div>
-          <div class="contract-form-grid" style="margin-top:10px">
-            <div data-preview-section="client-contact"><label for="contractClientAddress">甲方送达地址</label><input class="input" id="contractClientAddress" value="${esc(profile.custom_values?.['client.address']||client.address||'')}" placeholder="合同首部甲方送达地址" oninput="contractOverrideChanged('client.address')"></div>
-            <div data-preview-section="client-contact"><label for="contractClientEmail">甲方电子邮箱</label><input class="input" id="contractClientEmail" type="email" value="${esc(profile.custom_values?.['client.email']||client.email||'')}" placeholder="合同首部甲方电子邮箱" oninput="contractOverrideChanged('client.email')"></div>
-          </div>
-          <p class="contract-source-note">委托人、对方当事人或案由有误时，请回到案件信息修改，合同会自动同步。</p>
+          <p class="contract-source-note">案件名称、委托人、对方当事人及案由取自案件信息。</p>
         </section>
         <section class="contract-card" data-preview-section="background">
           <div class="contract-card-head"><div><h3>合同订立背景</h3><span>对应“甲方因……聘请乙方律师作为……”</span></div></div>
           <div class="contract-form-grid">
             <div data-preview-section="background"><label>代理阶段</label>${ApexCaseStagePicker.markup(profile.representation_stage||activeEntrust.stage||caseData.stage||'', 'id="contractStage" aria-label="代理阶段" onchange="contractFormChanged()"')}</div>
-            <div class="wide" data-preview-section="background"><label>合同背景中的纠纷／事项（“甲方因 XXX”）</label><input class="input" id="contractBackgroundMatter" value="${esc(profile.background_matter||(caseData.type?`${caseData.type}一案`:''))}" placeholder="例如：建设工程施工合同纠纷一案" oninput="contractFormChanged()"></div>
+            <div class="wide" data-preview-section="background"><label>合同背景中的纠纷／事项（“甲方因 XXX”）</label><input class="input" id="contractBackgroundMatter" value="${esc(profile.background_matter || contractDefaultBackgroundMatter(caseData.type, profile.matter_kind))}" placeholder="例如：建设工程施工合同纠纷一案" oninput="contractFormChanged()"></div>
             <div data-preview-section="background"><label>合同背景中的代理阶段（“作为 XXX 阶段”）</label>${ApexCaseStagePicker.markup(profile.background_stage||profile.representation_stage||caseData.stage||'', 'id="contractBackgroundStage" aria-label="合同背景中的代理阶段" onchange="contractFormChanged()"')}</div>
           </div>
         </section>
@@ -93,12 +89,12 @@ async function openContractWorkspace(caseId) {
             <div class="contract-auto-item"><small>2. 案由</small><strong data-contract-value="case.type">${esc(caseData.type || '尚未填写')}</strong></div>
           </div>
           <div class="contract-form-grid">
-            <div data-preview-section="matter"><label>委托身份／程序</label><select id="contractEntrustType" onchange="contractEntrustTypeChanged()"><option value="">请选择委托身份</option>${entrustTypes.map(item=>`<option value="${esc(item.id)}" ${profile.entrust_type===item.id?'selected':''}>${esc(item.label)}</option>`).join('')}</select></div>
-            <div data-preview-section="matter"><label>固定条款选择</label><select id="contractMatterKind" onchange="contractFormChanged()"><option value="case" ${(profile.matter_kind||'case')==='case'?'selected':''}>案件</option><option value="matter" ${profile.matter_kind==='matter'?'selected':''}>事项</option></select></div>
-            <div data-preview-section="matter-court"><label for="contractCourt">3. 审判／仲裁机构</label><input class="input" id="contractCourt" data-apex-tribunal autocomplete="off" value="${esc(profile.custom_values?.['case.court']||caseData.court||'')}" placeholder="从本案案号与机构库选择" oninput="contractOverrideChanged('case.court')"></div>
+            <div data-preview-section="matter-scope"><label>委托身份／程序</label><select id="contractEntrustType" onchange="contractEntrustTypeChanged()"><option value="">请选择委托身份</option>${entrustTypes.map(item=>`<option value="${esc(item.id)}" ${profile.entrust_type===item.id?'selected':''}>${esc(item.label)}</option>`).join('')}</select></div>
+            <div data-preview-section="matter"><label>固定条款选择</label><select id="contractMatterKind" onchange="contractMatterKindChanged()"><option value="case" ${(profile.matter_kind||'case')==='case'?'selected':''}>案件</option><option value="matter" ${profile.matter_kind==='matter'?'selected':''}>事项</option></select></div>
+            <div data-preview-section="matter-court"><label for="contractCourt">3. 审判／仲裁机构</label><input class="input" id="contractCourt" data-apex-tribunal data-contract-override="case.court" autocomplete="off" value="${esc(profile.custom_values?.['case.court'] ?? caseData.court ?? '')}" placeholder="从本案案号与机构库选择" oninput="contractOverrideChanged(this)"></div>
             <div data-preview-section="matter-subject"><label>4. 争议标的额</label><input class="input" id="contractSubjectAmount" value="${esc(profile.subject_amount||'')}" placeholder="例如：人民币500万元" oninput="contractFormChanged()"></div>
           </div>
-          <div class="contract-form-grid" style="margin-top:10px"><div class="wide" data-preview-section="matter"><label for="contractScope">具体委托代理事项</label><textarea id="contractScope" rows="2" placeholder="选择委托身份后自动生成，也可补充特别限制" oninput="contractFormChanged()">${esc(profile.engagement_scope ?? activeEntrust.matter ?? '')}</textarea></div></div>
+          <div class="contract-form-grid" style="margin-top:10px"><div class="wide" data-preview-section="matter-scope"><label for="contractScope">具体委托代理事项</label><textarea id="contractScope" rows="2" placeholder="选择委托身份后自动生成，也可补充特别限制" oninput="contractFormChanged()">${esc(profile.updated_at ? (profile.engagement_scope ?? '') : (profile.engagement_scope || activeEntrust.matter || ''))}</textarea></div></div>
         </section>
         <section class="contract-card" data-preview-section="authority">
           <div class="contract-card-head"><div><h3>委托代理权限</h3><span>与授权委托书生成器共用权限选项</span></div></div>
@@ -111,7 +107,7 @@ async function openContractWorkspace(caseId) {
           </div>
         </section>
         <section class="contract-card" data-preview-section="fee">
-          <div class="contract-card-head"><div><h3>律师代理费</h3><span id="contractFeeMappingNote"></span></div></div>
+          <div class="contract-card-head"><div><h3>律师代理费</h3><span id="contractFeeMappingNote"></span></div><button class="btn" type="button" onclick="contractFocusSection('fee', true)">定位收费条款</button></div>
           <div class="fee-plan-grid">${feePlans.map(item=>`<label class="fee-plan"><input type="radio" name="contractFeePlan" value="${esc(item.id)}" ${profile.fee_plan===item.id?'checked':''} onchange="contractFeePlanChanged()"><strong>${esc(item.label)}</strong><span>${esc(item.description)}</span></label>`).join('')}</div>
           <div id="contractFeeFields" style="margin-top:12px"></div>
           <div id="contractPaymentTermsHolder"></div>
@@ -127,15 +123,24 @@ async function openContractWorkspace(caseId) {
         </section>
       </div>
       <aside class="contract-preview-pane">
-        <div class="contract-preview-toolbar"><div><strong>Word 合同预览</strong><span class="contract-template-name" id="contractTemplateName">${esc(template?.name || '默认委托代理合同')}</span></div><button class="btn" type="button" onclick="openContractTemplateSettings()">模板设置</button></div>
+        <div class="contract-preview-toolbar">
+          <div><strong>合同预览</strong><span class="contract-template-name" id="contractTemplateName"></span></div>
+          <div class="contract-preview-actions">
+            <details class="contract-template-picker"><summary class="btn">选用模板</summary><div id="contractTemplateChoices" class="contract-template-choices"></div></details>
+            <button class="btn" type="button" onclick="openContractTemplateSettings()">上传与管理模板</button>
+            <button class="btn" id="contractPagination" type="button" onclick="retryContractPagination()" hidden>重试 Word 分页</button>
+          </div>
+        </div>
         <div class="contract-preview-status" id="contractPreviewStatus" role="status"></div>
         <div class="contract-paper" id="contractLivePreview"><div class="contract-preview-loading">正在生成 Word 预览…</div></div>
       </aside>
     </div>`;
-    $('drawerBody').querySelector('.contract-editor')?.addEventListener('focusin', event => {
+    const editor = $('drawerBody').querySelector('.contract-editor');
+    const focusEditedField = event => {
       const section = event.target.closest('[data-preview-section]')?.dataset.previewSection;
-      if (section) contractFocusSection(section);
-    });
+      if (section && (event.type === 'change' || workspace.focusSection !== section)) contractFocusSection(section);
+    };
+    for (const event of ['focusin', 'input', 'change']) editor.addEventListener(event, focusEditedField);
     renderContractFeeFields();
     renderContractSettingsSummary(workspace, firm);
     renderContractFooter();
@@ -152,8 +157,36 @@ function openContractTemplateSettings() {
   if (window.parent !== window) {
     window.parent.postMessage({type:'apex:open-contract-template-settings'}, location.origin);
   } else {
-    location.assign('/?settings=contract-template');
+    window.open('/?settings=contract-template', '_blank', 'noopener');
   }
+}
+
+const contractTemplateChoiceKey = 'template.selection';
+
+function setContractTemplateOptions(workspace, profile) {
+  workspace.defaultTemplate = profile.default_template;
+  workspace.templates = profile.available_templates || [];
+  const saved = workspace.profile.custom_values?.[contractTemplateChoiceKey];
+  workspace.template = workspace.templates.find(item => String(item.id) === saved) || workspace.defaultTemplate;
+  if (saved && String(workspace.template?.id) !== saved) {
+    delete workspace.profile.custom_values[contractTemplateChoiceKey];
+    if (isContractWorkspaceActive(workspace)) toast('本案模板已不可用，已切回默认模板');
+  }
+}
+
+function chooseContractTemplate(id) {
+  const workspace = state.contractWorkspace;
+  if (!isContractWorkspaceActive(workspace) || workspace.writeInProgress) return;
+  const custom = workspace.profile.custom_values ||= {};
+  const template = workspace.templates.find(item => item.id === id);
+  if (template) custom[contractTemplateChoiceKey] = String(id);
+  else delete custom[contractTemplateChoiceKey];
+  workspace.template = template || workspace.defaultTemplate;
+  const picker = $('contractTemplateChoices').closest('details');
+  picker.open = false;
+  renderContractSettingsSummary(workspace, workspace.context.defaults?.firm || {});
+  picker.querySelector('summary').focus();
+  updateContractLivePreview(true);
 }
 
 function renderContractSettingsSummary(workspace, firm) {
@@ -161,18 +194,42 @@ function renderContractSettingsSummary(workspace, firm) {
   const templateName = $('contractTemplateName');
   templateName.textContent = template?.name || '默认委托代理合同';
   templateName.title = templateName.textContent;
+  const chosen = workspace.profile.custom_values?.[contractTemplateChoiceKey] || '';
+  const option = (id, label) => `<button type="button" aria-pressed="${String(id || '') === chosen}" onclick="chooseContractTemplate(${id})">${esc(label)}</button>`;
+  const choices = $('contractTemplateChoices');
+  choices.innerHTML = option(0, `使用默认模板 · ${workspace.defaultTemplate?.name || '内置模板'}`) + workspace.templates.map(item =>
+    option(Number(item.id), `${item.name}${item.version > 1 && item.kind === 'custom' ? `（第 ${item.version} 版）` : ''}`)
+  ).join('');
+  choices.closest('details').addEventListener('keydown', closeContractTemplateMenu);
   $('contractFirmSummary').textContent = ['律所资料来自设置', firm.name || '待填写律所名称', firm.has_logo ? '已配置 Logo' : ''].filter(Boolean).join(' · ');
   const fields = template?.fields || [];
   const isCustom = template?.kind === 'custom';
-  $('contractFeeMappingNote').textContent = isCustom && !fields.some(key=>/fee|payment|risk/.test(key))
-    ? '当前模板未映射收费内容' : '';
+  const feeBlocks = template?.fee_blocks || [];
+  const restrictFeePlans = feeBlocks.length > 0 && !template.has_generic_fee_clause;
+  const feeNote = $('contractFeeMappingNote');
+  feeNote.textContent = restrictFeePlans && !feeBlocks.includes(selectedContractFeePlan())
+    ? '请选择此模板支持的收费方式'
+    : isCustom && !feeBlocks.length && !fields.some(key=>/fee|payment|risk/.test(key))
+      ? '本模板沿用原有收费文字，可在模板设置中标注收费条款' : '';
+  document.querySelectorAll('input[name="contractFeePlan"]').forEach(input => {
+    input.disabled = restrictFeePlans && !feeBlocks.includes(input.value);
+  });
   const payment = $('contractPaymentTerms');
   const hasPayment = !isCustom || fields.some(key=>['engagement.payment_terms','engagement.fee_clause'].includes(key));
   if (hasPayment && !payment) {
     $('contractPaymentTermsHolder').innerHTML = `<div class="contract-form-grid"><div class="wide"><label for="contractPaymentTerms">付款安排</label><textarea id="contractPaymentTerms" rows="2" oninput="contractFormChanged()">${esc(workspace.profile.payment_terms || '')}</textarea></div></div>`;
   } else if (!hasPayment && payment) {
+    workspace.profile.payment_terms = payment.value;
     $('contractPaymentTermsHolder').replaceChildren();
   }
+}
+
+function closeContractTemplateMenu(event) {
+  if (event.key !== 'Escape') return;
+  event.preventDefault();
+  event.stopPropagation();
+  event.currentTarget.open = false;
+  event.currentTarget.querySelector('summary').focus();
 }
 
 async function refreshContractSettings() {
@@ -185,7 +242,8 @@ async function refreshContractSettings() {
   try {
     const profile = await api(`/api/case-manager/cases/${workspace.caseId}/contract-profile`);
     if (!isContractWorkspaceActive(workspace) || workspace.settingsRevision !== revision) return;
-    workspace.template = profile.default_template;
+    workspace.context.defaults = profile.context?.defaults || workspace.context.defaults;
+    setContractTemplateOptions(workspace, profile);
     renderContractSettingsSummary(workspace, profile.context?.defaults?.firm || {});
   } catch (e) {
     if (isContractWorkspaceActive(workspace)) toast(e.message || '刷新合同设置失败');
@@ -330,6 +388,8 @@ function contractFeePlanChanged() {
   workspace.profile.fee_plan = selectedContractFeePlan();
   workspace.profile.fee_config = workspace.feePlanDrafts[workspace.profile.fee_plan] || {base_amount:previous.base_amount};
   renderContractFeeFields();
+  const note = $('contractFeeMappingNote');
+  if (workspace.template?.fee_blocks?.length) note.textContent = '';
   contractFocusSection('fee');
   contractFormChanged();
 }
@@ -410,15 +470,35 @@ function contractEntrustTypeChanged() {
   const typeId = $('contractEntrustType')?.value || '';
   const rule = (workspace.context?.entrust_types || []).find(item => item.id === typeId);
   if (rule) {
-    if ($('contractStage')) ApexCaseStagePicker.setValue($('contractStage'), rule.stage || '');
+    const stage = $('contractStage');
+    const background = $('contractBackgroundStage');
+    if (background && (!background.value || background.value === stage?.value)) {
+      ApexCaseStagePicker.setValue(background, rule.stage || '');
+    }
+    if (stage) ApexCaseStagePicker.setValue(stage, rule.stage || '');
     if ($('contractScope')) $('contractScope').value = rule.matter || '';
   }
   const holder = $('contractAuthorityLines');
   if (holder) holder.innerHTML = (rule?.authority_lines || []).map(line =>
     `<label class="contract-permission"><input type="checkbox" name="contractAuthorityLine" value="${esc(line)}" checked onchange="contractAuthorityChanged()"><span>${esc(line)}</span></label>`
   ).join('');
-  contractFocusSection('matter');
+  contractFocusSection('matter-scope');
   contractAuthorityChanged();
+}
+
+function contractDefaultBackgroundMatter(caseType, matterKind) {
+  return caseType && matterKind !== 'matter' ? `${caseType}一案` : (caseType || '');
+}
+
+function contractMatterKindChanged() {
+  const workspace = state.contractWorkspace;
+  if (!workspace) return;
+  const background = $('contractBackgroundMatter');
+  const caseType = workspace.context.case?.type;
+  if (background.value === contractDefaultBackgroundMatter(caseType, workspace.profile.matter_kind)) {
+    background.value = contractDefaultBackgroundMatter(caseType, $('contractMatterKind').value);
+  }
+  contractFormChanged();
 }
 
 function contractFeeConfigPayload(plan) {
@@ -471,15 +551,100 @@ function contractFeeConfigPayload(plan) {
   return config;
 }
 
-const contractOverrideInputs = {
-  'case.court':'contractCourt', 'client.address':'contractClientAddress', 'client.email':'contractClientEmail'
-};
+function contractClientFieldsMarkup(client, profile) {
+  const id = Number(client.id) || '';
+  const prefix = client.override_prefix || 'client';
+  const isCompany = !client.type || client.type === '单位';
+  const identityLabel = isCompany ? '统一社会信用代码' : clientIdentityLabel(client.type);
+  const fields = [
+    ['identity_code', 'IdentityCode', identityLabel, 'text', 'client-id'],
+    ...(isCompany ? [
+      ['legal_representative', 'Representative', '法定代表人', 'text', 'client-representative'],
+      ['legal_representative_title', 'RepresentativeTitle', '法定代表人职务', 'text', 'client-representative-title'],
+    ] : []),
+    ['address', 'Address', '甲方送达地址', 'text', 'client-contact'],
+    ['email', 'Email', '甲方电子邮箱', 'email', 'client-email'],
+    ['contact_person', 'Contact', '甲方联系人', 'text', 'client-contact-name'],
+    ['phone', 'Phone', '甲方联系电话', 'tel', 'client-phone'],
+  ];
+  return `<div class="wide" data-contract-client>
+    <div class="contract-card-head">
+      <div><span>委托人</span><div><strong>${esc(client.name || '尚未填写')}</strong></div></div>
+      ${client.name && isCompany ? `<button class="btn" type="button" data-contract-company="${esc(client.name)}" onclick="importContractCompany(this)">导入工商信息</button>` : ''}
+    </div>
+    <div class="contract-form-grid">${fields.map(([key, suffix, label, type, section]) => {
+      const name = `${prefix}.${key}`;
+      const inputId = `contractClient${suffix}${id}`;
+      return `<div data-preview-section="${section}"><label for="${inputId}">${label}</label>
+        <input class="input" id="${inputId}" type="${type}" data-contract-override="${esc(name)}" data-client-field="${key}"
+          value="${esc(profile.custom_values?.[name] ?? client[key] ?? '')}" oninput="contractOverrideChanged(this)"></div>`;
+    }).join('')}</div>
+  </div>`;
+}
 
-function contractOverrideChanged(key) {
-  const keys = state.contractWorkspace?.overrideKeys;
-  if ($(contractOverrideInputs[key])?.value.trim()) keys?.add(key);
-  else keys?.delete(key);
+function contractOverrideInputs() {
+  return $('drawerBody').querySelectorAll('[data-contract-override]');
+}
+
+function contractOverrideChanged(input) {
+  const key = input.dataset.contractOverride;
+  state.contractWorkspace?.overrideKeys.add(key);
+  if (key === 'case.number') $('contractResetCaseNumber').hidden = false;
   contractFormChanged();
+}
+
+function resetContractCaseNumber() {
+  state.contractWorkspace?.overrideKeys.delete('case.number');
+  $('contractResetCaseNumber').hidden = true;
+  $('contractCaseNumber').value = '';
+  contractFocusSection('case-number');
+  contractFormChanged();
+}
+
+async function importContractCompany(button) {
+  const workspace = state.contractWorkspace;
+  const name = button.dataset.contractCompany;
+  if (!name || !isContractWorkspaceActive(workspace)) return;
+  const clientGroup = button.closest('[data-contract-client]');
+  const fields = ['identity_code', 'legal_representative', 'legal_representative_title', 'address']
+    .map(key => [key, clientGroup.querySelector(`[data-client-field="${key}"]`)]);
+  const initialValues = new Map(fields.map(([, input]) => [input, input?.value]));
+  button.disabled = true;
+  button.textContent = '正在查询…';
+  try {
+    const data = await api('/api/case-manager/clients/ai-lookup', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'profile', name}),
+    });
+    if (!isContractWorkspaceActive(workspace) || !button.isConnected) return;
+    const normalizeName = value => String(value || '').normalize('NFKC').replace(/\s+/g, '');
+    const matchedName = data.matched_name || data.name;
+    if (!matchedName || normalizeName(matchedName) !== normalizeName(name)) {
+      toast('工商查询未匹配委托人全称，请核对案件中的企业名称。');
+      return;
+    }
+    const currentCode = fields[0][1]?.value.trim();
+    if (currentCode && data.identity_code && normalizeName(currentCode).toUpperCase() !== normalizeName(data.identity_code).toUpperCase()) {
+      toast('工商查询的信用代码与当前填写的代码不同，请核对后再导入。');
+      return;
+    }
+    let changed = false;
+    for (const [key, input] of fields) {
+      const value = String(data[key] || '').trim();
+      if (!input || !value || input.value !== initialValues.get(input) || (key === 'address' && input.value.trim())) continue;
+      input.value = value;
+      workspace.overrideKeys.add(input.dataset.contractOverride);
+      changed = true;
+    }
+    if (!changed) return toast('未导入新字段，请核对当前资料。');
+    contractFormChanged();
+    toast(`已导入工商信息${data.data_source ? `（${data.data_source}）` : ''}，请核对后保存。`);
+  } catch (error) {
+    if (isContractWorkspaceActive(workspace)) toast(error.message || '工商信息查询失败');
+  } finally {
+    button.disabled = false;
+    button.textContent = '导入工商信息';
+  }
 }
 
 function contractAuthorityChanged() {
@@ -495,9 +660,9 @@ function contractProfilePayload() {
   const feeConfig = contractFeeConfigPayload(feePlan);
   const planLabel = workspace.context?.fee_plans?.find(x=>x.id===feePlan)?.label || (feePlan==='pure_risk' ? '纯风险代理' : '');
   const customValues = {...workspace.profile.custom_values};
-  for (const [key, inputId] of Object.entries(contractOverrideInputs)) {
-    const value = $(inputId)?.value.trim();
-    if (value && workspace.overrideKeys.has(key)) customValues[key] = value;
+  for (const input of contractOverrideInputs()) {
+    const key = input.dataset.contractOverride;
+    if (workspace.overrideKeys.has(key)) customValues[key] = input.value.trim();
     else delete customValues[key];
   }
   return {
@@ -528,13 +693,16 @@ function contractFormChanged() {
   updateContractLivePreview();
 }
 
-function contractFocusSection(section) {
+function contractFocusSection(section, scrollPane=false) {
   const workspace = state.contractWorkspace;
   if (!isContractWorkspaceActive(workspace) || !section) return;
   workspace.focusSection = section;
-  $('contractLivePreview').querySelector('iframe')?.contentWindow?.postMessage(
+  $('contractLivePreview').querySelector('iframe:not([hidden])')?.contentWindow?.postMessage(
     {type:'contract-focus', section}, location.origin
   );
+  if (scrollPane && window.matchMedia('(max-width:900px)').matches) {
+    $('contractLivePreview').closest('.contract-preview-pane').scrollIntoView({block:'start'});
+  }
 }
 
 function updateContractLivePreview(immediate=false) {
@@ -547,7 +715,7 @@ function updateContractLivePreview(immediate=false) {
   workspace.previewTimer = setTimeout(() => {
     workspace.previewTimer = null;
     generateContractLivePreview(workspace, revision);
-  }, immediate ? 0 : 850);
+  }, immediate ? 0 : 220);
   setContractFooter(workspace);
 }
 
@@ -563,18 +731,31 @@ async function generateContractLivePreview(workspace, revision) {
     const preview = await api(`/api/case-manager/cases/${workspace.caseId}/contracts/preview`, {
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({profile, supersedes_token:workspace.previewToken || ''})
+      body:JSON.stringify({profile, preview_mode:'live', supersedes_token:workspace.previewToken || ''})
     });
     if (!isContractWorkspaceActive(workspace)) return;
     workspace.previewToken = preview.preview_token;
     if (revision !== workspace.previewRevision) return;
     if (!preview.html_url || !preview.preview_token || !preview.download_url) throw new Error('预览结果不完整，请重新生成');
+    let url = preview.html_url;
+    let paginated = preview.renderer === 'exact';
+    if (preview.pagination_url && !workspace.paginationError) {
+      workspace.previewMessage = '正在按 Word 版式更新…';
+      setContractFooter(workspace);
+      try {
+        const pages = await api(preview.pagination_url, {method:'POST'});
+        if (pages.html_url) {
+          url = pages.html_url;
+          paginated = true;
+        }
+      } catch (e) {
+        if (revision === workspace.previewRevision) {
+          workspace.paginationError = e.message || '暂时无法生成 Word 分页';
+        }
+      }
+    }
+    if (!isContractWorkspaceActive(workspace) || revision !== workspace.previewRevision) return;
     workspace.preview = preview;
-    workspace.previewState = 'ready';
-    workspace.previewMessage = [
-      preview.renderer === 'approximate' ? '近似排版预览，请打开 Word 核对版式' : '预览与待导出的 Word 为同一版本',
-      preview.missing?.length ? `待核对项 ${preview.missing.join('、')}` : ''
-    ].filter(Boolean).join(' · ');
     if (preview.template_name) {
       $('contractTemplateName').textContent = preview.template_name;
       $('contractTemplateName').title = preview.template_name;
@@ -584,23 +765,14 @@ async function generateContractLivePreview(workspace, revision) {
         const value = preview.values[node.dataset.contractValue];
         if (typeof value === 'string') node.textContent = value || '尚未填写';
       });
-      for (const [key, inputId] of Object.entries(contractOverrideInputs)) {
-        const input = $(inputId);
-        if (input && input !== document.activeElement && !workspace.overrideKeys.has(key) && typeof preview.values[key] === 'string') {
+      for (const input of contractOverrideInputs()) {
+        const key = input.dataset.contractOverride;
+        if (input !== document.activeElement && !workspace.overrideKeys.has(key) && typeof preview.values[key] === 'string') {
           input.value = preview.values[key];
         }
       }
     }
-    const frame = document.createElement('iframe');
-    frame.className = 'contract-pdf-frame';
-    frame.title = '委托代理合同预览';
-    frame.addEventListener('load', () => {
-      if (isContractWorkspaceActive(workspace) && revision === workspace.previewRevision && workspace.focusSection) {
-        contractFocusSection(workspace.focusSection);
-      }
-    }, {once:true});
-    frame.src = preview.html_url;
-    $('contractLivePreview').replaceChildren(frame);
+    showContractPreviewFrame(workspace, url, paginated);
   } catch (e) {
     if (isContractWorkspaceActive(workspace) && revision === workspace.previewRevision) {
       workspace.previewState = 'error';
@@ -621,11 +793,48 @@ async function generateContractLivePreview(workspace, revision) {
   }
 }
 
+function showContractPreviewFrame(workspace, url, paginated=false) {
+  const revision = workspace.previewRevision;
+  const holder = $('contractLivePreview');
+  holder.querySelector('iframe[hidden]')?.remove();
+  const frame = document.createElement('iframe');
+  frame.className = 'contract-pdf-frame';
+  frame.title = '委托代理合同预览';
+  frame.dataset.paginated = String(paginated);
+  frame.hidden = true;
+  frame.style.display = 'none';
+  frame.addEventListener('load', () => {
+    if (!isContractWorkspaceActive(workspace) || revision !== workspace.previewRevision || !frame.isConnected) {
+      frame.remove();
+      return;
+    }
+    const scrollY = holder.querySelector('iframe:not([hidden])')?.contentWindow?.scrollY;
+    for (const child of [...holder.children]) {
+      if (child !== frame) child.remove();
+    }
+    frame.hidden = false;
+    frame.style.display = '';
+    if (workspace.focusSection) contractFocusSection(workspace.focusSection);
+    else if (Number.isFinite(scrollY)) frame.contentWindow?.scrollTo(0, scrollY);
+    workspace.previewState = 'ready';
+    setContractFooter(workspace);
+  }, {once:true});
+  frame.src = url;
+  holder.append(frame);
+}
+
+function retryContractPagination() {
+  const workspace = state.contractWorkspace;
+  if (!isContractWorkspaceActive(workspace)) return;
+  workspace.paginationError = '';
+  updateContractLivePreview(true);
+}
+
 function renderContractFooter() {
   $('drawerFoot').innerHTML = `<span class="contract-footer-hint" id="contractFooterHint"></span>
     <button class="btn" type="button" onclick="returnToContractCase()">返回案件</button>
-    <button class="btn" id="contractSave" type="button" onclick="saveContractProfile()">保存</button>
-    <button class="btn" id="contractOpenWord" type="button" onclick="openContractPreviewWord()">打开当前 Word</button>
+    <button class="btn" id="contractSave" type="button" onclick="saveContractProfile()">保存本案合同</button>
+    <button class="btn" id="contractOpenWord" type="button" onclick="openContractPreviewWord()">下载当前 Word</button>
     <button class="btn" id="contractRetry" type="button" onclick="updateContractLivePreview(true)">重新生成预览</button>
     <button class="btn primary" id="contractExport" type="button" onclick="exportContract()">确认并归档当前版本</button>`;
 }
@@ -636,14 +845,21 @@ function setContractFooter(workspace) {
   const failed = workspace.previewState === 'error';
   const missing = Boolean(workspace.preview?.missing?.length);
   const status = $('contractPreviewStatus');
-  status.textContent = workspace.previewMessage || '';
+  const paginated = $('contractLivePreview').querySelector('iframe:not([hidden])')?.dataset.paginated === 'true';
+  status.textContent = current ? [
+    paginated ? '按当前 Word 文件分页预览' : '合同阅读预览',
+    workspace.paginationError || '',
+    missing ? `待核对项 ${workspace.preview.missing.join('、')}` : ''
+  ].filter(Boolean).join(' · ') : workspace.previewMessage || '';
   status.classList.toggle('danger', failed || (current && missing));
   $('contractFooterHint').textContent = current
     ? (missing ? '核对标记项后即可归档' : '')
     : failed ? '可重新生成预览' : '当前版本生成中';
   $('contractSave').disabled = Boolean(workspace.writeInProgress);
+  $('contractSavePreset').disabled = Boolean(workspace.writeInProgress);
   $('contractApplyPreset').disabled = Boolean(workspace.writeInProgress);
   $('contractOpenWord').hidden = !current;
+  $('contractPagination').hidden = !current || !workspace.paginationError;
   $('contractRetry').hidden = !failed;
   $('contractExport').disabled = !current || !workspace.preview?.can_export || Boolean(workspace.writeInProgress);
   $('contractExport').textContent = workspace.writeInProgress === 'export' ? '正在归档…' : '确认并归档当前版本';
@@ -678,14 +894,27 @@ function contractPresetProfile(profile) {
 async function saveContractProfile() {
   const workspace = state.contractWorkspace;
   if (!isContractWorkspaceActive(workspace) || workspace.writeInProgress) return;
+  workspace.writeInProgress = 'save';
+  setContractFooter(workspace);
+  try {
+    await writeContractProfile(workspace.caseId, contractProfilePayload());
+    if (isContractWorkspaceActive(workspace)) toast('本案合同已保存');
+  } catch (e) {
+    if (isContractWorkspaceActive(workspace)) toast(e.message || '保存委托合同失败');
+  } finally {
+    workspace.writeInProgress = null;
+    setContractFooter(workspace);
+  }
+}
+
+async function saveCurrentContractPreset() {
+  const workspace = state.contractWorkspace;
+  if (!isContractWorkspaceActive(workspace) || workspace.writeInProgress) return;
   const payload = contractProfilePayload();
   const presetName = $('contractPresetName').value.trim() || `${workspace.context.case?.title || '委托代理合同'}方案`;
   workspace.writeInProgress = 'save';
   setContractFooter(workspace);
-  let caseSaved = false;
   try {
-    await writeContractProfile(workspace.caseId, payload);
-    caseSaved = true;
     const sameNamedPreset = workspace.presets.find(item=>Number(item.source_case_id)===workspace.caseId && item.name===presetName);
     const preset = await api('/api/contract-profile-presets', {
       method:'POST', headers:{'Content-Type':'application/json'},
@@ -708,11 +937,9 @@ async function saveContractProfile() {
     }
     option.textContent = preset.name;
     select.value = option.value;
-    toast('合同已保存，并存入合同方案库');
+    toast('已存入合同方案库');
   } catch (e) {
-    if (isContractWorkspaceActive(workspace)) toast(caseSaved
-      ? `本案合同已保存，方案库保存失败${e.message ? ' · '+e.message : ''}`
-      : (e.message || '保存委托合同失败'));
+    if (isContractWorkspaceActive(workspace)) toast(e.message || '保存合同方案失败');
   } finally {
     workspace.writeInProgress = null;
     setContractFooter(workspace);

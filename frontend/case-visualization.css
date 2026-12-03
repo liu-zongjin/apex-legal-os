@@ -35,13 +35,11 @@
   letter-spacing: -.045em;
   font-weight: 650;
 }
-#caseVisualization .cv-heading p,
 #caseVisualization .cv-meta {
   color: var(--apex-text-secondary);
   font-size: 12px;
   line-height: 1.6;
 }
-#caseVisualization .cv-heading p { margin-top: var(--apex-space-1); font-size: 13px; }
 #caseVisualization .cv-actions {
   display: flex;
   align-items: center;
@@ -397,14 +395,16 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  overflow-anchor: none;
   padding: clamp(8px, 1.7vw, 24px);
   flex: 1 1 auto;
 }
 #caseVisualization .cv-canvas > svg {
   display: block;
-  width: auto;
+  width: var(--cv-zoom-width, auto);
   height: auto;
-  max-width: 100%;
+  max-width: var(--cv-zoom-width, 100%);
   margin-inline: auto;
   border-radius: var(--apex-radius-sm);
   box-shadow: var(--apex-shadow-sm);

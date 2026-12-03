@@ -33,9 +33,11 @@
   const titleLimit = 140;
   const instructionsLimit = 1600;
   const positionLimit = 50000;
+  const emphasisStyles = {off:'无', fill:'底色', outline:'加粗边框', both:'底色和加粗边框'};
+  const edgeEmphasisStyles = {off:'无', fill:'底色', outline:'加粗连线', both:'底色和加粗连线'};
   // Keep 14-unit diagram text at a rendered size of at least 12 CSS pixels.
   const readingScale = 12 / 14;
-  const zoomLabel = overview => overview ? '阅读尺寸' : '全图总览';
+  const zoomLabel = zoom => zoom === 'overview' ? '阅读尺寸' : '全图总览';
   const draftKey = caseId => `stella:case-visualization:drafts:${caseId}`;
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
     '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
@@ -129,7 +131,7 @@
       bindingId:null, scopeNeedsReview:false, visionCapable:null, choosingFiles:false,
       active:'', setup:true, category:'', query:'', fullLibrary:false,
       marked:new Set(), paths:new Set(), recommendations:[], sourceWarnings:[], sources:[],
-      catalogWarnings:[], batchWarnings:[], ocr:false, instruction:'', overview:false, dirty:new Set(), undo:new Map(),
+      catalogWarnings:[], batchWarnings:[], ocr:false, instruction:'', zoom:'reading', dirty:new Set(), undo:new Map(),
       targets:new Map(), presentations:new Map(), revisionInstructions:new Map(), conflicts:new Set(), draftBindings:new Map(),
       unbacked:false, busy:'', notice:'', error:false,
     };
@@ -140,6 +142,8 @@
     let current;
     let view;
     let drag;
+    let trackpadPinch;
+    let touchDistance = 0;
     let frame = 0;
     let disposed = false;
     const get = name => root.querySelector(`[data-v-part="${name}"]`);
@@ -380,7 +384,7 @@
           const previous = state.active;
           state.active = [...dirty.keys()][0] || state.diagrams[0]?.id || '';
           state.setup = !state.active;
-          if (state.active !== previous) state.overview = false;
+          if (state.active !== previous) state.zoom = 'reading';
         } else {
           const diagram = active(state);
           const selection = target(state);
@@ -438,7 +442,7 @@
         state.diagrams.unshift(...diagrams);
         state.active = diagrams[0].id;
         state.setup = false;
-        state.overview = false;
+        state.zoom = 'reading';
         state.marked.clear();
         state.instruction = '';
         updateNotice(state, `已生成 ${diagrams.length} 份可编辑图稿`);
@@ -515,7 +519,7 @@
           state.revisionInstructions.delete(diagram.id);
           state.active = state.diagrams[0]?.id || '';
           state.setup = !state.active;
-          state.overview = false;
+          state.zoom = 'reading';
           updateNotice(state, '图稿已删除');
         },diagram.id);
       });
@@ -526,6 +530,8 @@
       get('citation-export')?.close();
       cancelAnimationFrame(frame);
       view = null;
+      trackpadPinch = null;
+      touchDistance = 0;
       const state = current;
       if (!state.caseId) {
         root.innerHTML = '<p class="panel empty-state">先选择一个案件，再使用诉讼可视化。</p>';
@@ -534,7 +540,7 @@
       const diagram = active(state);
       root.innerHTML = `<section class="panel cv-workbench" aria-labelledby="cv-title">
         <header class="cv-heading">
-          <div><h2 id="cv-title">诉讼可视化</h2><p>从案卷提炼关系、时间与争点，形成可编辑的示意图。</p></div>
+          <h2 id="cv-title">诉讼可视化</h2>
           <div class="cv-actions">
             ${diagram ? button('setup', state.setup ? '返回图稿' : icon('plus') + '新建示意图', 'data-v-lock') : ''}
             ${!state.loaded && state.error ? button('refresh', '重试') : ''}
@@ -550,6 +556,8 @@
         renderLibrary();
       }
       if (diagram && !state.setup) {
+        const canvas = get('canvas');
+        for (const [name,listener] of Object.entries(zoomListeners)) canvas.addEventListener(name,listener,{passive:false});
         renderCanvas();
         renderInspector();
       }
@@ -677,7 +685,7 @@
             <div class="cv-stage-title"><strong data-v-part="stage-title">${esc(document.title)}</strong><span class="cv-meta" data-v-part="save-state"></span></div>
             <div class="cv-actions cv-stage-actions">
               ${button('presentation','逐条查看关系','data-v-part="presentation" hidden')}
-              ${button('zoom', zoomLabel(state.overview), 'data-v-part="zoom"')}
+              ${button('zoom', zoomLabel(state.zoom), 'data-v-part="zoom"')}
               ${button('fullscreen', root.classList.contains('cv-fullscreen') ? '退出全屏' : '全屏编辑', 'data-v-part="fullscreen" aria-pressed="' + root.classList.contains('cv-fullscreen') + '"')}
               ${button('review','图稿复核','data-v-lock')}
               ${button('svg', 'SVG', 'data-v-lock aria-label="导出 SVG"')}
@@ -713,7 +721,7 @@
       });
       next.svg.classList.toggle('cv-movable',next.movable);
       canvas.style.setProperty('--cv-reading-width', `${Math.ceil(next.svg.viewBox.baseVal.width * readingScale)}px`);
-      canvas.classList.toggle('cv-reading', !current.overview);
+      applyCanvasZoom(canvas,next.svg);
       canvas.replaceChildren(next.svg);
       const toggle = get('presentation');
       toggle.hidden = !next.supportsRelations;
@@ -727,6 +735,83 @@
     function scheduleCanvas() {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(renderCanvas);
+    }
+
+    function applyCanvasZoom(canvas,svg) {
+      const zoom = current.zoom;
+      canvas.classList.toggle('cv-reading',zoom === 'reading');
+      canvas.style.setProperty('--cv-zoom-width',typeof zoom === 'number' ? `${svg.viewBox.baseVal.width * zoom}px` : '');
+      const control = get('zoom');
+      const label = zoomLabel(zoom);
+      if (control.textContent !== label) control.textContent = label;
+    }
+
+    function zoomCanvas(canvas,factor,x,y) {
+      const svg = view?.svg;
+      if (!svg || !canvas?.contains(svg) || factor === 1) return;
+      const bounds = svg.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return;
+      const scale = bounds.width / svg.viewBox.baseVal.width;
+      const zoom = Math.max(Math.min(scale,.12),Math.min(4,scale * factor));
+      if (zoom === scale) return;
+      current.zoom = zoom;
+      applyCanvasZoom(canvas,svg);
+      // Keep the point under the gesture fixed as the SVG grows or shrinks.
+      const resized = svg.getBoundingClientRect();
+      canvas.scrollLeft += resized.left + (x - bounds.left) * resized.width / bounds.width - x;
+      canvas.scrollTop += resized.top + (y - bounds.top) * resized.height / bounds.height - y;
+    }
+
+    function wheelZoom(event) {
+      if (!event.ctrlKey || !event.cancelable) return;
+      event.preventDefault();
+      const canvas = event.currentTarget;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1;
+      if (!trackpadPinch && !touchDistance) {
+        zoomCanvas(canvas,Math.exp(-event.deltaY * unit / 100),event.clientX,event.clientY);
+      }
+    }
+
+    function gestureZoom(event) {
+      if (event.type === 'gesturestart') {
+        trackpadPinch = {canvas:event.currentTarget,scale:1};
+      }
+      if (!trackpadPinch) return;
+      event.preventDefault();
+      if (event.type === 'gestureend') {
+        trackpadPinch = null;
+      } else if (event.type === 'gesturechange' && Number.isFinite(event.scale) && event.scale > 0) {
+        if (!touchDistance) {
+          zoomCanvas(trackpadPinch.canvas,event.scale / trackpadPinch.scale,event.clientX,event.clientY);
+        }
+        trackpadPinch.scale = event.scale;
+      }
+    }
+
+    function touchZoom(event) {
+      const canvas = event.currentTarget;
+      const [first,second] = event.touches;
+      if (event.touches.length !== 2 || !canvas.contains(first.target) || !canvas.contains(second.target)) {
+        touchDistance = 0;
+        return;
+      }
+      const distance = Math.hypot(first.clientX - second.clientX,first.clientY - second.clientY);
+      if (!distance) return;
+      event.preventDefault();
+      if (touchDistance && event.type === 'touchmove') {
+        zoomCanvas(canvas,distance / touchDistance,(first.clientX + second.clientX) / 2,(first.clientY + second.clientY) / 2);
+      }
+      touchDistance = distance;
+      if (drag) {
+        const motion = drag;
+        drag = null;
+        if (motion.moved) {
+          if (motion.svg.hasPointerCapture(motion.pointer)) motion.svg.releasePointerCapture(motion.pointer);
+          motion.svg.classList.remove('cv-dragging');
+          if (motion.transform === null) motion.node.removeAttribute('transform');
+          else motion.node.setAttribute('transform',motion.transform);
+        }
+      }
     }
 
     function labelFor(document, choice) {
@@ -819,7 +904,8 @@
       }
       if (!documentSelected && choice.kind !== 'column') {
         selectionFields += dropdown('事实标注','status',item.status || '',statuses);
-        selectionFields += `<label class="cv-check"><input type="checkbox" data-v-field="emphasis" data-v-lock ${item.emphasis ? 'checked' : ''}>突出显示</label>`;
+        selectionFields += dropdown('突出显示','emphasis_style',item.emphasis ? item.emphasis_style || 'both' : 'off',
+          choice.kind === 'edge' ? edgeEmphasisStyles : emphasisStyles);
       }
       const picker = documentSelected ? '' : button('select-document','整张图','data-v-lock','small cv-text-action');
       const rows = choice.kind === 'row' || choice.kind === 'column' || choice.kind === 'node' && isDates;
@@ -926,7 +1012,6 @@
       get('save-state').textContent = hasChanges ?
         state.unbacked ? '有未保存的修改，请在关闭前保存' : '有未保存的修改' : '已保存';
       get('stage-title').textContent = diagram.document.title;
-      get('zoom').textContent = zoomLabel(state.overview);
     }
 
     function edited(redrawList = false) {
@@ -956,21 +1041,16 @@
         updateNotice(current,'连线的起点和终点应为不同节点。',true);
         return;
       }
-      if (key === 'emphasis' && value && !item.emphasis) {
-        const document = active(current).document;
-        const count = [...document.nodes || [], ...document.edges || [], ...document.rows || []]
-          .filter(element => element.emphasis).length;
-        if (count >= 2) {
-          get('inspector').querySelector('[data-v-field="emphasis"]').checked = false;
-          updateNotice(current,'一张示意图最多突出两处，请先取消其他重点。',true);
-          return;
-        }
-      }
       const sameArrow = key === 'direction' && ['network','flow'].includes(layout) &&
         (item.direction || 'forward') === (value || 'forward');
-      if (key.startsWith('cell-')) item.cells[Number(key.slice(5))] = value;
+      if (key === 'emphasis_style') {
+        if ((item.emphasis ? item.emphasis_style || 'both' : 'off') === value) return;
+        item.emphasis = value !== 'off';
+        if (item.emphasis) item.emphasis_style = value;
+        else delete item.emphasis_style;
+      } else if (key.startsWith('cell-')) item.cells[Number(key.slice(5))] = value;
       else item[key] = value;
-      if (!sameArrow && ['row','node','edge'].includes(choice.kind) && !['emphasis','status','kind','type'].includes(key)) {
+      if (!sameArrow && ['row','node','edge'].includes(choice.kind) && !['emphasis_style','status','kind','type'].includes(key)) {
         item.status = 'manual';
         const status = get('inspector').querySelector('[aria-label="事实标注"]');
         if (status) status.firstChild.textContent = statuses.manual;
@@ -1882,7 +1962,7 @@
     function draft(id) {
       current.active = id;
       current.setup = false;
-      current.overview = false;
+      current.zoom = 'reading';
       updateNotice(current,'');
       render();
       get('drafts')?.querySelector('[aria-current]')?.focus({preventScroll:true});
@@ -2003,9 +2083,8 @@
           }
           break;
         case 'zoom':
-          state.overview = !state.overview;
-          get('canvas').classList.toggle('cv-reading', !state.overview);
-          refreshControls();
+          state.zoom = state.zoom === 'overview' ? 'reading' : 'overview';
+          if (view) applyCanvasZoom(get('canvas'),view.svg);
           break;
         case 'fullscreen': void toggleFullscreen(); break;
         case 'svg': void exportDiagram('svg'); break;
@@ -2159,7 +2238,7 @@
     }
 
     function pointerDown(event) {
-      if (current.busy || event.button !== 0 || !event.isPrimary || !view?.movable) return;
+      if (touchDistance || current.busy || event.button !== 0 || !event.isPrimary || !view?.movable) return;
       const node = event.target.closest('[data-diagram-kind="node"]');
       if (!node || node.hasAttribute('data-diagram-note') || !view.svg.contains(node)) return;
       const id = node.dataset.diagramId;
@@ -2208,6 +2287,8 @@
 
     const listeners = {click:onClick,input:onInput,change:onChange,keydown:onKey,
       pointerdown:pointerDown,pointermove:pointerMove,pointerup:pointerEnd,pointercancel:pointerEnd};
+    const zoomListeners = {wheel:wheelZoom,gesturestart:gestureZoom,gesturechange:gestureZoom,gestureend:gestureZoom,
+      touchstart:touchZoom,touchmove:touchZoom,touchend:touchZoom,touchcancel:touchZoom};
     const guardUnbackedEdits = event => {
       if (![...cases.values()].some(state => state.unbacked)) return;
       event.preventDefault();

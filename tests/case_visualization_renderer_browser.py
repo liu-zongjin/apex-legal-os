@@ -105,7 +105,8 @@ def check(engine, executable):
               const figuresReadable = headerWidth('left') === headerWidth('right') &&
                 headerWidth('source') < headerWidth('left') && zero?.getAttribute('text-anchor') === 'end' &&
                 figureRow.textContent.includes('未填写') && figures.rows[0].cells[2] === '' &&
-                figureRow.textContent.includes('重点') && figureRow.querySelector('[data-diagram-source="ref"]') &&
+                figureRow.getAttribute('aria-label').includes('重点') && figureRow.querySelector('[data-diagram-source="ref"]') &&
+                figureRow.querySelector('rect[fill="#f9e8e6"][stroke="#991b1b"]') &&
                 figuresSvg.querySelector('[data-diagram-id="item-2"]').textContent.includes('明确未回应');
 
               const tree = show({title:'人工调整后仍有充足空间显示图稿标题'.repeat(4),layout:'tree',
@@ -121,6 +122,26 @@ def check(engine, executable):
               const keyboardTargets = window.document.activeElement === edge &&
                 ['甲','乙'].every(name => edge.getAttribute('aria-label').includes(name)) &&
                 tree.svg.querySelector('[tabindex="0"]') === heading;
+
+              const emphasisDocument = {title:'突出显示',layout:'network',
+                nodes:[
+                  {id:'fill',type:'subject',label:'甲方',emphasis:true,emphasis_style:'fill'},
+                  {id:'outline',type:'subject',label:'乙方',emphasis:true,emphasis_style:'outline'},
+                  {id:'legacy',type:'subject',label:'丙方',emphasis:true},
+                ],
+                edges:[{id:'edge',from:'fill',to:'outline',label:'合同关系',emphasis:true,emphasis_style:'outline'}],
+              };
+              const emphasisOptions = {presentation:'connections'};
+              const emphasized = show(emphasisDocument, emphasisOptions).svg;
+              const targetFor = id => emphasized.querySelector(`[data-diagram-id="${id}"]`);
+              const emphasisExport = renderer.serialize(emphasisDocument, emphasisOptions);
+              const emphasisStylesRendered =
+                targetFor('fill').querySelector('rect[fill="#f9e8e6"]:not([stroke="#991b1b"])') &&
+                targetFor('outline').querySelector('rect[fill="#fff"][stroke="#991b1b"]') &&
+                targetFor('legacy').querySelector('rect[fill="#f9e8e6"][stroke="#991b1b"]') &&
+                targetFor('edge').querySelector('path[stroke="#991b1b"][stroke-width="3"]') &&
+                !emphasized.textContent.includes('重点') && emphasisExport.includes('stroke="#991b1b"') &&
+                emphasisExport.includes('fill="#f9e8e6"') && await exportAsImage(emphasisDocument, emphasisOptions);
 
               const timelineDocument = {title:'时间轴',layout:'timeline',nodes:[
                 {id:'a',label:'事件',date:'2024-02-01',end_date:'2024-02-28'},
@@ -437,6 +458,21 @@ def check(engine, executable):
                   placedConnections.positions.get(node.id).y === node.y) && JSON.stringify(placedDispute) === storedDispute;
               const sparseManual = show({...placedDispute,nodes:placedDispute.nodes.slice(0,3),
                 edges:[{id:'handover',from:'supplier',to:'buyer',direction:'forward',label:'移交'}]});
+              const partyRequest = '诉讼请求 · 请求继续查封涉案房屋（一方主张）';
+              const partyGraph = {title:'当事人及法律关系',layout:'network',nodes:[
+                {id:'seller',type:'subject',label:'匿名甲公司',detail:'原告；补充说明\n' + partyRequest},
+                {id:'buyer',type:'subject',label:'匿名乙方',detail:'被告\n答辩意见 · 请求驳回'},
+              ],edges:[{id:'sale',from:'seller',to:'buyer',label:'商品房买卖合同关系',direction:'none'}]};
+              const parties = show(partyGraph, {presentation:'connections'}).svg;
+              const namedParty = parties.querySelector('[data-diagram-id="seller"]:not([data-diagram-note])');
+              const partyNote = parties.querySelector('[data-diagram-id="seller"][data-diagram-note]');
+              const partyRows = show(partyGraph, {presentation:'relations'}).svg;
+              const rowParty = partyRows.querySelector('[data-diagram-lane] [data-diagram-id="seller"]');
+              const positionsWithParty = visibleText(namedParty?.textContent || '').includes(visibleText(partyRequest)) &&
+                visibleText(rowParty?.textContent || '').includes(visibleText(partyRequest)) &&
+                partyNote?.textContent.includes('补充说明') && !partyNote.textContent.includes('诉讼请求') &&
+                [...parties.querySelectorAll('[data-diagram-kind="edge"]')].some(edge =>
+                  edge.textContent.includes('商品房买卖合同关系'));
               const fixtures = {
                 network:semantic, tree:{...semantic,nodes:semantic.nodes.slice(0,2),edges:[]},
                 flow:flowDocument, comparison:figures, table:figures,
@@ -449,6 +485,7 @@ def check(engine, executable):
                   return !chart.querySelector('parsererror') && chart.querySelector('title').textContent === name;
                 });
               return {
+                emphasisStylesRendered,
                 mixedTextExport, textContained, graphemesIntact,
                 citedContentsStayPublic, citedPng:await exportAsImage(citationTable,citationOptions),
                 figuresReadable, catalogRenders, timelineReadable, periodsReadable, periodTicksClear, longLabelsStayReadable,
@@ -468,7 +505,7 @@ def check(engine, executable):
                 automaticRows:lanes.presentation === 'relations' && !lanes.movable,
                 relationDirectionIntact, relationTabOrder, renderedDetails,
                 manualDenseIsReadable:manual.presentation === 'relations' && !manual.movable,
-                readableDispute, compactNodesKeepDetails, explicitDiagramPreservesPositions,
+                readableDispute, compactNodesKeepDetails, explicitDiagramPreservesPositions, positionsWithParty,
                 sparseManualKeepsConnections:sparseManual.presentation === 'connections' && sparseManual.movable,
                 reversibleRows:chosenLanes.presentation === 'relations' &&
                   backToConnection.movable && backToConnection.positions.get('creditor').x === 153,

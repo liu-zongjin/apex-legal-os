@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import asyncio
 import base64
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 import hashlib
 import json
 import logging
@@ -31,10 +31,15 @@ from starlette.concurrency import run_in_threadpool
 from . import contract_word_template
 from .appearance import logo_stream, read_appearance_profile
 from .case_stages import normalize_stage
-from .contract_document import render_reading_preview, write_builtin_template
+from .contract_builtin import (
+    BUNDLED_CONTRACT, _amount_upper_wan, _amount_upper_yuan, _amount_yuan,
+    _legacy_threshold_clauses, _risk_tier_clause, _risk_tier_items, _stage_fee_items,
+    builtin_contract_template,
+)
+from .contract_document import contract_preview_anchors, render_reading_preview
 from .case_folder_recovery import find_candidates, recover_binding, pending_notice, consume_notice
 from .matter_local_links import local as require_local_request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 
 COURT_DOCUMENT_SUBDIR = "#Stella短信电子送达"
@@ -61,10 +66,12 @@ DATA_DIR = Path(os.environ.get("LEGAL_KB_DATA_DIR", str(Path(__file__).resolve()
 TEMPLATE_DIR = DATA_DIR / "contract_templates"
 PREVIEW_DIR = DATA_DIR / "contract_previews"
 MAX_TEMPLATE_BYTES = 20 * 1024 * 1024
+CONTRACT_DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 DEFAULT_CONTRACT_TEMPLATE = "stella.contract-template.default.v1"
-BUILTIN_CONTRACT = {"id": -1, "name": "Stella 内置委托代理合同", "version": 1, "kind": "builtin"}
+BUILTIN_CONTRACT = {"id": -1, "name": "Stella 内置民事委托代理合同", "version": 3, "kind": "builtin"}
 CUSTOM_CONTRACT_FORMAT = "stella-word-v1"
 contract_export_lock = RLock()
+contract_pagination_lock = RLock()
 
 AUTHORIZATION_OPTIONS = [
     {"id": "investigate", "label": "调查、收集证据", "keyword": "调查取证"},
@@ -1425,9 +1432,57 @@ def _contract_firm(conn: Any) -> tuple[dict[str, Any], bytes | None]:
     return {**firm, "has_logo": logo is not None}, logo.getvalue() if logo else None
 
 
+CONTRACT_CLIENT_FIELDS = {
+    "identity_code": "client_identity_code",
+    "address": "client_address",
+    "email": "client_email",
+    "legal_representative": "client_legal_representative",
+    "legal_representative_title": "client_legal_representative_title",
+    "contact_person": "client_contact_person",
+    "phone": "client_phone",
+}
+
+
+def _contract_parties(conn: Any, case_id: int) -> list[dict[str, Any]]:
+    return [dict(row) for row in conn.execute(
+        """SELECT p.*,c.client_type AS client_type,c.identity_code AS client_identity_code,
+                  c.address AS client_address,c.legal_representative AS client_legal_representative,
+                  c.phone AS client_phone,c.legal_representative_title AS client_legal_representative_title,
+                  c.contact_person AS client_contact_person
+           FROM case_manager_parties p
+           LEFT JOIN case_manager_clients c ON c.id=p.client_id
+           WHERE p.case_id=? ORDER BY p.sort_order,p.id""", (case_id,),
+    ).fetchall()]
+
+
+def _contract_client_fields(party: dict[str, Any], overrides: dict[str, Any], prefix: str) -> dict[str, str]:
+    return {
+        key: str(overrides.get(f"{prefix}.{key}", party.get(column) or (
+            party.get("credit_code") if key == "identity_code" else ""
+        )) or "")
+        for key, column in CONTRACT_CLIENT_FIELDS.items()
+    }
+
+
+def _contract_client_prefix(party: dict[str, Any]) -> str:
+    linked_id = party.get("client_id")
+    return f"client.id:{linked_id}" if linked_id else f"client.name:{str(party.get('name') or '').strip()}"
+
+
+def _contract_clients(parties: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    clients = {}
+    for party in parties:
+        if party["party_group"] == "client":
+            clients.setdefault(_contract_client_prefix(party), party)
+    return clients
+
+
 def contract_context(conn: Any, case_id: int, profile: dict[str, Any] | None = None) -> dict[str, Any]:
     profile = profile or {}
-    values = build_contract_values(conn, case_id, profile)
+    parties = _contract_parties(conn, case_id)
+    values = build_contract_values(conn, case_id, profile, parties=parties)
+    clients = _contract_clients(parties)
+    overrides = profile.get("custom_values") or {}
     case_numbers = [
         dict(row) for row in conn.execute(
             """SELECT case_no,court,number_type,sort_order
@@ -1482,7 +1537,15 @@ def contract_context(conn: Any, case_id: int, profile: dict[str, Any] | None = N
             "legal_representative_title": values["client.legal_representative_title"],
             "contact_person": values["client.contact_person"],
             "phone": values["client.phone"],
+            "type": values["client.type"],
         },
+        "clients": [
+            {
+                "id": party["id"], "name": party["name"], "type": party["client_type"] or "",
+                "override_prefix": prefix, **_contract_client_fields(party, overrides, prefix),
+            }
+            for prefix, party in clients.items()
+        ] if len(clients) > 1 else [],
         "opponents": {"names": values["opponents.names"]},
         "suggested_entrust_type": values["engagement.entrust_type"],
         "defaults": {
@@ -1502,25 +1565,20 @@ def contract_context(conn: Any, case_id: int, profile: dict[str, Any] | None = N
     }
 
 
-def build_contract_values(conn: Any, case_id: int, profile: dict[str, Any]) -> dict[str, str]:
+def build_contract_values(
+    conn: Any, case_id: int, profile: dict[str, Any], *, parties: list[dict[str, Any]] | None = None,
+) -> dict[str, str]:
     case = conn.execute("SELECT * FROM case_manager_cases WHERE id=?", (case_id,)).fetchone()
     if not case:
         raise HTTPException(status_code=404, detail="案件不存在")
-    parties = [dict(row) for row in conn.execute(
-        """SELECT p.*,c.identity_code AS client_identity_code,c.address AS client_address,
-                  c.legal_representative AS client_legal_representative,c.phone AS client_phone,
-                  c.legal_representative_title AS client_legal_representative_title,
-                  c.contact_person AS client_contact_person
-           FROM case_manager_parties p
-           LEFT JOIN case_manager_clients c ON c.id=p.client_id
-           WHERE p.case_id=? ORDER BY p.sort_order,p.id""", (case_id,)
-    ).fetchall()]
+    if parties is None:
+        parties = _contract_parties(conn, case_id)
     numbers = [dict(row) for row in conn.execute(
         "SELECT * FROM case_manager_case_numbers WHERE case_id=? ORDER BY sort_order,id", (case_id,)
     ).fetchall()]
-    clients = [item for item in parties if item.get("party_group") == "client"]
+    clients = _contract_clients(parties)
     opponents = [item for item in parties if item.get("party_group") != "client"]
-    client = clients[0] if len(clients) == 1 else {}
+    client = next(iter(clients.values())) if len(clients) == 1 else {}
     stage = str(profile.get("representation_stage") or case["current_stage"] or "")
     populated = [item for item in reversed(numbers) if item.get("case_no") or item.get("court")]
     if stage.strip():
@@ -1547,7 +1605,7 @@ def build_contract_values(conn: Any, case_id: int, profile: dict[str, Any]) -> d
         "破产清算": {"债权人": "bankruptcy"},
     }
     roles = role_map.get(normalize_stage(stage) or stage, {})
-    client_roles = {roles.get(str(item.get("role") or "").strip(), "") for item in clients}
+    client_roles = {roles.get(str(item.get("role") or "").strip(), "") for item in parties if item["party_group"] == "client"}
     inferred = next(iter(client_roles)) if len(client_roles) == 1 else ""
     entrust_type = str(profile.get("entrust_type", inferred) or "")
     definition = next(
@@ -1580,32 +1638,36 @@ def build_contract_values(conn: Any, case_id: int, profile: dict[str, Any]) -> d
     elif fee_plan in {"recovery_tiered", "pure_risk"} and not fee_method:
         risk_items = [_risk_tier_clause(item) for item in _risk_tier_items(config)]
     matter_kind = "matter" if profile.get("matter_kind") == "matter" else "case"
+    case_type = str(case["case_type"] or "")
+    default_background = f"{case_type}一案" if case_type and matter_kind == "case" else case_type
+    overrides = profile.get("custom_values") or {}
+    client_fields = _contract_client_fields(client, overrides, "client")
     client_details = []
-    for party in clients:
-        identity = party.get("client_identity_code") or party.get("credit_code")
-        representative = party.get("client_legal_representative")
+    for prefix, party in clients.items():
+        fields = client_fields if len(clients) == 1 else _contract_client_fields(
+            party, overrides, prefix,
+        )
         details = [str(party.get("name") or "")]
-        if identity:
-            details.append(f"证件号码：{identity}")
-        if representative:
-            details.append(f"法定代表人：{representative}")
+        for label, key in (
+            ("身份证号" if party["client_type"] == "个人" else "证件号码", "identity_code"),
+            ("法定代表人", "legal_representative"), ("法定代表人职务", "legal_representative_title"),
+            ("送达地址", "address"), ("电子邮箱", "email"), ("联系人", "contact_person"), ("联系电话", "phone"),
+        ):
+            if fields[key]:
+                details.append(f"{label}：{fields[key]}")
         client_details.append("，".join(details))
     values = {
         "case.title": str(case["title"] or ""),
-        "case.type": str(case["case_type"] or ""),
+        "case.type": case_type,
         "case.stage": stage,
         "case.number": str(number.get("case_no") or ""),
         "case.court": str(number.get("court") or ""),
         "case.subject_amount": str(profile.get("subject_amount") or ""),
-        "client.name": "、".join(item.get("name") or "" for item in clients).strip("、"),
+        "client.name": "、".join(item.get("name") or "" for item in clients.values()).strip("、"),
         "client.details": "\n".join(client_details),
-        "client.identity_code": str(client.get("client_identity_code") or client.get("credit_code") or ""),
-        "client.address": str(client.get("client_address") or ""),
-        "client.email": str((profile.get("custom_values") or {}).get("client.email") or ""),
-        "client.legal_representative": str(client.get("client_legal_representative") or ""),
-        "client.legal_representative_title": str(client.get("client_legal_representative_title") or ""),
-        "client.contact_person": str(client.get("client_contact_person") or ""),
-        "client.phone": str(client.get("client_phone") or ""),
+        **{f"client.{key}": value for key, value in client_fields.items()},
+        "client.multiple": str(len(clients) > 1).lower(),
+        "client.type": client.get("client_type") or "",
         "opponents.names": "、".join(item.get("name") or "" for item in opponents).strip("、"),
         "firm.name": str(firm.get("name") or ""),
         "firm.address": str(firm.get("address") or ""),
@@ -1621,8 +1683,7 @@ def build_contract_values(conn: Any, case_id: int, profile: dict[str, Any]) -> d
         "engagement.entrust_type": entrust_type,
         "engagement.entrust_role": str(definition.get("label") or ""),
         "engagement.background_matter": str(
-            profile.get("background_matter")
-            or (f"{case['case_type']}一案" if case["case_type"] else "")
+            profile.get("background_matter") or default_background
         ),
         "engagement.background_stage": str(
             profile.get("background_stage") or stage
@@ -1659,9 +1720,9 @@ def build_contract_values(conn: Any, case_id: int, profile: dict[str, Any]) -> d
             values[key] = str(key.rsplit(".", 1)[1] == fee_plan).lower()
         elif key.startswith("engagement.matter_kind."):
             values[key] = str(key.rsplit(".", 1)[1] == matter_kind).lower()
-    for key in ("case.court", "client.address", "client.email"):
-        if key in (profile.get("custom_values") or {}):
-            values[key] = str(profile["custom_values"][key] or "")
+    for key in ("case.court", "case.number"):
+        if key in overrides:
+            values[key] = str(overrides[key] or "")
     return values
 
 
@@ -1862,80 +1923,6 @@ def _replace_authority_lines(doc: Any, authority_lines: Iterable[str]) -> bool:
     return True
 
 
-def _decimal_amount(value: Any) -> Decimal | None:
-    text = str(value or "").strip().replace(",", "").replace("￥", "").replace("¥", "")
-    multiplier = Decimal("10000") if "万" in text else Decimal("1")
-    matched = re.search(r"-?\d+(?:\.\d+)?", text)
-    if not matched:
-        return None
-    try:
-        return Decimal(matched.group(0)) * multiplier
-    except InvalidOperation:
-        return None
-
-
-def _cn_integer(value: int) -> str:
-    if value == 0:
-        return "零"
-    digits = "零壹贰叁肆伍陆柒捌玖"
-    small_units = ("", "拾", "佰", "仟")
-    big_units = ("", "万", "亿", "兆")
-    groups: list[int] = []
-    while value:
-        groups.append(value % 10000)
-        value //= 10000
-    rendered: list[str] = []
-    pending_zero = False
-    for group_index in range(len(groups) - 1, -1, -1):
-        group = groups[group_index]
-        if group == 0:
-            pending_zero = bool(rendered)
-            continue
-        chars: list[str] = []
-        inner_zero = False
-        for unit_index in range(3, -1, -1):
-            divisor = 10 ** unit_index
-            digit = group // divisor % 10
-            if digit:
-                if (pending_zero or inner_zero) and (not chars or chars[-1] != "零"):
-                    chars.append("零")
-                chars.append(digits[digit] + small_units[unit_index])
-                pending_zero = False
-                inner_zero = False
-            elif chars:
-                inner_zero = True
-        rendered.append("".join(chars).rstrip("零") + big_units[group_index])
-        if group < 1000 and group_index:
-            pending_zero = True
-    return "".join(rendered).replace("零零", "零").rstrip("零")
-
-
-def _amount_yuan(value: Any) -> str:
-    amount = _decimal_amount(value)
-    if amount is None:
-        return str(value or "").strip()
-    if amount == amount.to_integral():
-        return str(int(amount))
-    return format(amount.normalize(), "f")
-
-
-def _amount_upper_yuan(value: Any) -> str:
-    amount = _decimal_amount(value)
-    if amount is None:
-        return ""
-    return _cn_integer(int(amount))
-
-
-def _amount_upper_wan(value: Any) -> str:
-    amount = _decimal_amount(value)
-    if amount is None:
-        return ""
-    wan = amount / Decimal("10000")
-    if wan == wan.to_integral():
-        return _cn_integer(int(wan))
-    return format(wan.normalize(), "f")
-
-
 def _replace_fee_blanks(paragraph: Any, replacements: Iterable[Any]) -> None:
     for value in replacements:
         text = paragraph.text or ""
@@ -1984,75 +1971,6 @@ def _strip_fee_brackets(paragraph: Any) -> None:
     matched = re.match(r"方案\s*[A-DＡ-Ｄ]\s*[.．、]?\s*", text)
     if matched:
         _replace_first_across_runs(paragraph, matched.group(0), "")
-
-
-def _stage_fee_items(config: dict[str, Any]) -> list[dict[str, str]]:
-    items = []
-    for item in config.get("stage_fees") or []:
-        name = str(item.get("stage") or item.get("name") or "").strip()
-        amount = str(item.get("amount") or "").strip()
-        if name and amount:
-            items.append({"stage": name, "amount": amount})
-    if items:
-        return items
-    for name, key in (("一审", "first_amount"), ("二审", "second_amount")):
-        amount = str(config.get(key) or "").strip()
-        if amount:
-            items.append({"stage": name, "amount": amount})
-    return items
-
-
-def _risk_tier_items(config: dict[str, Any]) -> list[dict[str, str]]:
-    items = []
-    for item in config.get("tiers") or []:
-        rate = str(item.get("rate") or "").strip().rstrip("%％")
-        if not rate:
-            continue
-        items.append({
-            "lower": str(item.get("lower") or "").strip(),
-            "upper": str(item.get("upper") or "").strip(),
-            "rate": rate,
-        })
-    if items:
-        return items
-    legacy = (
-        ("", "tier1_upper_wan", "tier1_rate"),
-        ("tier2_lower_wan", "tier2_upper_wan", "tier2_rate"),
-        ("tier3_lower_wan", "tier3_upper_wan", "tier3_rate"),
-        ("tier4_lower_wan", "", "tier4_rate"),
-    )
-    for lower_key, upper_key, rate_key in legacy:
-        rate = str(config.get(rate_key) or "").strip().rstrip("%％")
-        if rate:
-            items.append({
-                "lower": str(config.get(lower_key) or "").strip() if lower_key else "",
-                "upper": str(config.get(upper_key) or "").strip() if upper_key else "",
-                "rate": rate,
-            })
-    return items
-
-
-def _legacy_threshold_clauses(config: dict[str, Any]) -> list[str]:
-    clauses = []
-    for item in config.get("tiers") or []:
-        threshold = str(item.get("threshold") or "").strip()
-        rate = str(item.get("rate") or "").strip().rstrip("%％")
-        if threshold and rate:
-            clauses.append(f"实际回款达到{threshold}时按{rate}%计收")
-    return clauses
-
-
-def _risk_tier_clause(item: dict[str, str]) -> str:
-    lower, upper, rate = item["lower"], item["upper"], item["rate"]
-    if lower and upper:
-        bound = f"回款金额 {lower} 万元以上不足 {upper} 万元的部分"
-    elif upper:
-        bound = f"回款金额不足 {upper} 万元的部分"
-    elif lower:
-        bound = f"回款金额 {lower} 万元以上的部分"
-    else:
-        bound = "全部回款金额"
-    return f"{bound}，按 {rate}% 计收风险代理费；"
 
 
 def _replace_fee_section(doc: Any, values: dict[str, str]) -> None:
@@ -2469,53 +2387,39 @@ def _render_contract_exact_html(docx_path: Path, anchors: dict[str, str] | None 
 
     pdf_path = _render_contract_pdf(docx_path)
     html_path = docx_path.with_suffix(".html")
-    document = fitz.open(pdf_path)
-    values = anchors or {}
-    section_needles = {
-        "cover": "委托代理合同", "case": "甲方", "client-contact": "送达地址",
-        "background": "甲方因", "matter": "委托代理事项", "matter-court": "仲裁机构",
-        "matter-subject": "争议标的额", "authority": "委托代理权限",
-        "lawyer": "代理律师", "fee": "律师代理费", "sign": "签署日期",
-    }
-    section_fields = {
-        "case": "client.name", "client-contact": "client.address", "background": "engagement.background_matter",
-        "matter": "engagement.scope", "matter-court": "case.court", "matter-subject": "case.subject_amount",
-        "authority": "engagement.authority_lines", "lawyer": "engagement.lawyers",
-        "fee": "engagement.fee_clause", "sign": "engagement.sign_date",
-    }
-    claimed: set[str] = set()
     pages: list[str] = []
     scale = 1.65
     matrix = fitz.Matrix(scale, scale)
-    for page_index, page in enumerate(document):
-        pixmap = page.get_pixmap(matrix=matrix, alpha=False)
-        encoded = base64.b64encode(pixmap.tobytes("png")).decode("ascii")
-        overlays: list[str] = []
-        for section, heading in section_needles.items():
-            if section in claimed:
-                continue
-            custom_text = values.get(section_fields.get(section, ""), "").split("\n", 1)[0][:18].strip()
-            rectangles = page.search_for(heading)
-            if not rectangles and len(custom_text) >= 2:
-                rectangles = page.search_for(custom_text)
-            if not rectangles:
-                continue
-            rect = rectangles[0]
-            claimed.add(section)
-            left = max(0.0, rect.x0 / page.rect.width * 100)
-            top = max(0.0, rect.y0 / page.rect.height * 100)
-            width = min(100.0 - left, max(14.0, rect.width / page.rect.width * 100))
-            height = max(2.2, rect.height / page.rect.height * 100)
-            overlays.append(
-                f'<div class="contract-focus-target" data-contract-section="{section}" '
-                f'style="left:{left:.4f}%;top:{top:.4f}%;width:{width:.4f}%;height:{height:.4f}%"></div>'
+    with fitz.open(pdf_path) as document:
+        lines = [
+            (page_index, line["bbox"], "".join(span["text"] for span in line["spans"]))
+            for page_index, page in enumerate(document)
+            for block in page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)["blocks"]
+            for line in block.get("lines", [])
+        ]
+        locations: dict[int, list[tuple[str, Any]]] = {}
+        for section, index in contract_preview_anchors((text for _, _, text in lines), anchors or {}).items():
+            page_index, box, _ = lines[index]
+            locations.setdefault(page_index, []).append((section, fitz.Rect(box)))
+        for page_index, page in enumerate(document):
+            pixmap = page.get_pixmap(matrix=matrix, alpha=False)
+            encoded = base64.b64encode(pixmap.tobytes("png")).decode("ascii")
+            overlays: list[str] = []
+            for section, rect in locations.get(page_index, []):
+                left = max(0.0, rect.x0 / page.rect.width * 100)
+                top = max(0.0, rect.y0 / page.rect.height * 100)
+                width = min(100.0 - left, max(14.0, rect.width / page.rect.width * 100))
+                height = max(2.2, rect.height / page.rect.height * 100)
+                overlays.append(
+                    f'<div class="contract-focus-target" data-contract-section="{section}" '
+                    f'style="left:{left:.4f}%;top:{top:.4f}%;width:{width:.4f}%;height:{height:.4f}%"></div>'
+                )
+            pages.append(
+                '<section class="contract-rendered-page">'
+                f'<img alt="合同第{page_index + 1}页" width="{pixmap.width}" height="{pixmap.height}" '
+                f'src="data:image/png;base64,{encoded}">'
+                f'{"".join(overlays)}</section>'
             )
-        pages.append(
-            '<section class="contract-rendered-page">'
-            f'<img alt="合同第{page_index + 1}页" src="data:image/png;base64,{encoded}">'
-            f'{"".join(overlays)}</section>'
-        )
-    document.close()
     content = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <style>
@@ -2548,6 +2452,17 @@ addEventListener('message',event=>{{
 </script></body></html>"""
     html_path.write_text(content, encoding="utf-8")
     return html_path
+
+
+def _render_contract_html(docx_path: Path, anchors: dict[str, str] | None = None) -> str:
+    try:
+        _render_contract_exact_html(docx_path, anchors)
+        return "exact"
+    except (OSError, RuntimeError, ImportError, subprocess.TimeoutExpired):
+        _LOG.info("Word pagination unavailable, showing the document reading preview", exc_info=True)
+        docx_path.with_suffix(".pdf").unlink(missing_ok=True)
+        render_reading_preview(docx_path, anchors=anchors)
+        return "approximate"
 
 
 def register_case_automation_routes(
@@ -2831,11 +2746,17 @@ def register_case_automation_routes(
         return items
 
     def _custom_template_info(conn: Any, template: Any) -> dict[str, Any]:
-        fields = conn.execute(
-            """SELECT DISTINCT semantic_key FROM contract_template_mappings
+        mappings = conn.execute(
+            """SELECT semantic_key,locator_json FROM contract_template_mappings
                WHERE template_id=? AND confirmed=1 ORDER BY semantic_key""", (template["id"],),
-        )
-        return {**_template_metadata(template), "kind": "custom", "fields": [row[0] for row in fields]}
+        ).fetchall()
+        return {
+            **_template_metadata(template), "kind": "custom",
+            "fields": list(dict.fromkeys(row["semantic_key"] for row in mappings)),
+            "fee_blocks": _loads(template["structure_json"], {}).get("fee_blocks", []),
+            "has_generic_fee_clause": any(row["semantic_key"] == "engagement.fee_clause"
+                and not _loads(row["locator_json"], {}).get("fee_plan") for row in mappings),
+        }
 
     def _effective_template(conn: Any) -> dict[str, Any]:
         row = conn.execute("SELECT value_json FROM app_preferences WHERE preference_key=?",
@@ -2886,15 +2807,23 @@ def register_case_automation_routes(
         return {"default_template": result}
 
     @app.post("/api/contract-templates")
-    async def upload_contract_template(request: Request, name: str, file: UploadFile = File(...)):
+    async def upload_contract_template(request: Request, name: str = "", file: UploadFile = File(...)):
         _require_contract_settings_origin(request)
-        filename = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
-        if Path(filename).suffix.lower() != ".docx":
-            raise HTTPException(status_code=400, detail="仅支持未加密的 .docx 模板")
+        filename = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+        filename = filename or "委托代理合同.docx"
         content = await file.read(MAX_TEMPLATE_BYTES + 1)
         if len(content) > MAX_TEMPLATE_BYTES:
-            raise HTTPException(status_code=413, detail="模板文件不能超过20MB")
-        name = (name.strip() or Path(filename).stem)[:120]
+            raise HTTPException(status_code=413, detail="模板文件不能超过 20 MB。")
+        if not content:
+            raise HTTPException(status_code=400, detail="文件为空，请选择包含正文的 Word 文件。")
+        if content.startswith((b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", b"{\\rtf")):
+            raise HTTPException(
+                status_code=400,
+                detail="文件使用旧版 Office、富文本或加密格式。请在 Word 或 WPS 中将合同另存为普通 .docx 后上传。",
+            )
+        has_docx_suffix = unicodedata.normalize("NFKC", filename[-5:]).lower() == ".docx"
+        stem = filename[:-5].rstrip() if has_docx_suffix else filename
+        name = (name.strip() or stem or "委托代理合同")[:120]
         digest = _hash_bytes(content)
 
         def store_upload() -> dict[str, Any]:
@@ -2966,13 +2895,20 @@ def register_case_automation_routes(
               int(bool(item["confirmed"])), order, stamp, stamp) for order, item in enumerate(items)),
         )
 
-    def _template_review(conn: Any, template_id: int) -> dict[str, Any]:
+    def _template_review(conn: Any, template_id: int, *, document_view: bool = False) -> dict[str, Any]:
         template = _template_row(conn, template_id)
         items = _template_mappings(conn, template_id)
+        structure = _loads(template["structure_json"], {})
+        if document_view and structure.get("format") == CUSTOM_CONTRACT_FORMAT and structure.get("view_version") != 2:
+            try:
+                display, _, _ = contract_word_template.analyze_docx(Path(template["stored_path"]), SEMANTIC_FIELDS)
+            except (ValueError, OSError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            structure = {**structure, **display}
         return {
             "template_id": template_id, "template": _template_metadata(template),
             "items": items, "mappings": items, "semantic_fields": SEMANTIC_FIELDS,
-            "structure": _loads(template["structure_json"], {}),
+            "structure": structure,
             "warnings": _loads(template["warnings_json"], []),
         }
 
@@ -2981,8 +2917,11 @@ def register_case_automation_routes(
         _require_contract_settings_origin(request)
         with get_db() as conn:
             template = _template_row(conn, template_id)
-            if _loads(template["structure_json"], {}).get("format") == CUSTOM_CONTRACT_FORMAT:
-                return _template_review(conn, template_id)
+            structure = _loads(template["structure_json"], {})
+            if structure.get("format") == CUSTOM_CONTRACT_FORMAT and (
+                template["analysis_status"] == "ready" or structure.get("view_version") == 2
+            ):
+                return _template_review(conn, template_id, document_view=True)
         try:
             structure, mappings, warnings = contract_word_template.analyze_docx(
                 Path(template["stored_path"]), SEMANTIC_FIELDS,
@@ -2993,12 +2932,16 @@ def register_case_automation_routes(
         with get_db() as conn:
             conn.execute("BEGIN IMMEDIATE")
             current = _template_row(conn, template_id)
-            if _loads(current["structure_json"], {}).get("format") != CUSTOM_CONTRACT_FORMAT:
+            current_structure = _loads(current["structure_json"], {})
+            if current_structure.get("format") != CUSTOM_CONTRACT_FORMAT or (
+                current["analysis_status"] != "ready" and current_structure.get("view_version") != 2
+            ):
                 _replace_template_mappings(conn, template_id, mappings, stamp)
                 conn.execute(
                     """UPDATE contract_templates SET analysis_status='review',structure_json=?,
                        warnings_json=?,updated_at=? WHERE id=?""",
-                    (_json({**structure, "format": CUSTOM_CONTRACT_FORMAT, "mapping_revision": uuid.uuid4().hex}),
+                    (_json({**structure, "format": CUSTOM_CONTRACT_FORMAT, "view_version": 2,
+                            "mapping_revision": uuid.uuid4().hex}),
                      _json(warnings), stamp, template_id),
                 )
             result = _template_review(conn, template_id)
@@ -3008,15 +2951,79 @@ def register_case_automation_routes(
     @app.get("/api/contract-templates/{template_id}/mappings")
     def get_template_mappings(template_id: int):
         with get_db() as conn:
-            return _template_review(conn, template_id)
+            return _template_review(conn, template_id, document_view=True)
+
+    def _validate_template_edits(conn: Any, template: Any, items: Any) -> list[dict[str, Any]]:
+        if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+            raise HTTPException(status_code=400, detail="模板字段清单无效")
+        previous = {item["id"]: item for item in _template_mappings(conn, template["id"])}
+        submitted = []
+        for item in items:
+            item_id = item.get("id")
+            old = previous.get(item_id) if type(item_id) is int else None
+            submitted.append({
+                **old, **{key: item[key] for key in ("semantic_key", "required", "confirmed") if key in item},
+            } if old else item)
+        try:
+            return contract_word_template.validate_mappings(Path(template["stored_path"]), submitted, SEMANTIC_FIELDS)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/contract-templates/{template_id}/preview")
+    def preview_template_mapping(template_id: int, request: Request, body: dict, format: str = "html"):
+        _require_contract_settings_origin(request)
+        if format not in ("html", "docx"):
+            raise HTTPException(status_code=400, detail="预览格式无效")
+        values = body.get("values", {})
+        if not isinstance(values, dict) or any(
+            key not in SEMANTIC_FIELDS or not isinstance(value, str) or len(value) > 1000
+            for key, value in values.items()
+        ):
+            raise HTTPException(status_code=400, detail="合同预览示例值无效")
+        with get_db() as conn:
+            template = _template_row(conn, template_id)
+            fee_blocks = _loads(template["structure_json"], {}).get("fee_blocks", [])
+            items = body.get("items", [])
+            mappings = _validate_template_edits(conn, template, items)
+        source = Path(template["stored_path"])
+        try:
+            if fee_blocks or any(item["confirmed"] for item in mappings):
+                logo = None
+                if values.get("firm.logo") and any(
+                    item["confirmed"] and item["semantic_key"] == "firm.logo" for item in mappings
+                ):
+                    from PIL import Image, ImageDraw
+
+                    sample = Image.new("RGBA", (180, 60))
+                    draw = ImageDraw.Draw(sample)
+                    draw.rounded_rectangle((5, 5, 55, 55), radius=8, fill="#66588d")
+                    draw.line([(19, 31), (27, 38), (41, 22)], fill="white", width=4)
+                    draw.rounded_rectangle((67, 17, 169, 25), radius=4, fill="#66588d")
+                    draw.rounded_rectangle((67, 34, 140, 41), radius=3, fill="#a59bc1")
+                    buffer = BytesIO()
+                    sample.save(buffer, "PNG")
+                    logo = buffer.getvalue()
+                content, _ = contract_word_template.fill_docx(source, mappings, values, logo=logo)
+            else:
+                content = source.read_bytes()
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if format == "docx":
+            return Response(content, media_type=CONTRACT_DOCX_MEDIA_TYPE, headers={"Cache-Control": "no-store"})
+        with tempfile.TemporaryDirectory(prefix="stella-template-preview-") as folder:
+            path = Path(folder) / "contract.docx"
+            path.write_bytes(content)
+            renderer = _render_contract_html(path)
+            return {
+                "html": path.with_suffix(".html").read_text(encoding="utf-8"),
+                "renderer": "paginated" if renderer == "exact" else "reading",
+            }
 
     @app.put("/api/contract-templates/{template_id}/mappings")
     async def save_template_mappings(template_id: int, request: Request):
         _require_contract_settings_origin(request)
         body = await request.json()
         items = body.get("items")
-        if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
-            raise HTTPException(status_code=400, detail="模板字段清单无效")
 
         def save() -> dict[str, Any]:
             stamp = _now()
@@ -3028,23 +3035,7 @@ def register_case_automation_routes(
                     raise HTTPException(status_code=409, detail="请先识别 Word 模板")
                 if body.get("mapping_revision") and structure.get("mapping_revision") != body["mapping_revision"]:
                     raise HTTPException(status_code=409, detail="字段映射已更新，请重新打开模板核对")
-                previous = {item["id"]: item for item in _template_mappings(conn, template_id)}
-                submitted = []
-                for item in items:
-                    old = previous.get(item.get("id"))
-                    if old:
-                        submitted.append({**old, **{key: item[key] for key in
-                                                     ("semantic_key", "required", "confirmed") if key in item}})
-                    else:
-                        submitted.append(item)
-                try:
-                    normalized = contract_word_template.validate_mappings(
-                        Path(template["stored_path"]), submitted, SEMANTIC_FIELDS,
-                    )
-                except (ValueError, OSError) as exc:
-                    raise HTTPException(status_code=400, detail=str(exc)) from exc
-                if not any(item["confirmed"] for item in normalized):
-                    raise HTTPException(status_code=400, detail="请至少确认一个可自动填写的合同字段")
+                normalized = _validate_template_edits(conn, template, items)
                 _replace_template_mappings(conn, template_id, normalized, stamp)
                 conn.execute(
                     "UPDATE contract_templates SET analysis_status='ready',structure_json=?,updated_at=? WHERE id=?",
@@ -3100,6 +3091,11 @@ def register_case_automation_routes(
             profile["context"] = contract_context(conn, case_id, profile)
             profile.setdefault("entrust_type", "")
             profile["default_template"] = _effective_template(conn)
+            rows = conn.execute("SELECT * FROM contract_templates WHERE id>0 AND analysis_status='ready' ORDER BY name,version DESC,id DESC")
+            profile["available_templates"] = [dict(BUILTIN_CONTRACT)] + [
+                _custom_template_info(conn, row) for row in rows
+                if _prepared_template(row) and Path(row["stored_path"]).is_file()
+            ]
             return profile
 
     @app.get("/api/contract-fee-plans")
@@ -3232,6 +3228,13 @@ def register_case_automation_routes(
         profile = _read_profile(conn, case_id)
         profile.update(body.get("profile") or {})
         explicit_id = body.get("template_id")
+        if explicit_id is None:
+            selection = (profile.get("custom_values") or {}).get("template.selection")
+            if selection:
+                try:
+                    explicit_id = int(selection)
+                except (TypeError, ValueError) as exc:
+                    raise HTTPException(status_code=400, detail="模板编号无效") from exc
         if explicit_id is not None and type(explicit_id) is not int:
             raise HTTPException(status_code=400, detail="模板编号无效")
         template = (_template_row(conn, explicit_id) if explicit_id and explicit_id != BUILTIN_CONTRACT["id"]
@@ -3239,8 +3242,16 @@ def register_case_automation_routes(
                     else _effective_template(conn))
         template_id = template["id"]
         is_builtin = template_id == BUILTIN_CONTRACT["id"]
-        path, mappings, revision = None, [], str(template["version"])
-        if not is_builtin:
+        values = build_contract_values(conn, case_id, profile)
+        fill_values = values
+        transform = None
+        if is_builtin:
+            try:
+                path, mappings, fill_values, digest, transform = builtin_contract_template(TEMPLATE_DIR, values, profile)
+            except (OSError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            revision = f"{template['version']}:{digest}"
+        else:
             template = _template_row(conn, template_id)
             path = Path(template["stored_path"])
             if not _prepared_template(template) or not path.is_file():
@@ -3248,17 +3259,16 @@ def register_case_automation_routes(
             mappings = [item for item in _template_mappings(conn, template_id) if item["confirmed"]]
             structure = _loads(template["structure_json"], {})
             revision = template["sha256"] + structure.get("mapping_revision", "")
-        values = build_contract_values(conn, case_id, profile)
         _, logo = _contract_firm(conn)
         fingerprint = _hash_bytes(_json({
             "form": _contract_profile_fingerprint(case_id, template_id, profile),
             "actual_values": values, "template_revision": revision,
             "logo": _hash_bytes(logo) if logo else "",
         }).encode("utf-8"))
-        return template, path, mappings, profile, values, logo, fingerprint
+        return template, path, mappings, profile, values, fill_values, logo, fingerprint, transform
 
     def _remove_contract_preview(path: Path) -> None:
-        for suffix in (".docx", ".html", ".pdf"):
+        for suffix in (".docx", ".html", ".pdf", ".paginated.html"):
             try:
                 path.with_suffix(suffix).unlink(missing_ok=True)
             except OSError:
@@ -3267,26 +3277,29 @@ def register_case_automation_routes(
     @app.post("/api/case-manager/cases/{case_id}/contracts/preview")
     async def preview_contract(case_id: int, request: Request):
         body = await request.json()
+        live = body.get("preview_mode") == "live"
 
         def generate():
             with get_db() as conn:
                 conn.execute("BEGIN")
-                template, path, mappings, profile, values, logo, fingerprint = _contract_render_inputs(conn, case_id, body)
+                template, path, mappings, profile, values, fill_values, logo, fingerprint, transform = _contract_render_inputs(
+                    conn, case_id, body,
+                )
             template_id = template["id"]
+            anchors: dict[str, str] = {}
             try:
-                if path is None:
-                    with tempfile.TemporaryDirectory(prefix="stella-builtin-contract-") as folder:
-                        path = Path(folder) / "template.docx"
-                        write_builtin_template(path)
-                        _, mappings, _ = contract_word_template.analyze_docx(path, SEMANTIC_FIELDS)
-                        content, missing = contract_word_template.fill_docx(path, mappings, values, logo=logo)
+                content, missing = contract_word_template.fill_docx(
+                    path, mappings, fill_values, logo=logo, transform=transform, anchors=anchors,
+                )
+                if template_id == BUILTIN_CONTRACT["id"]:
                     missing += validate_contract_profile(values, profile)
-                    if not values["firm.name"]:
+                    if path == BUNDLED_CONTRACT and not values["firm.name"]:
                         missing.append("律所名称（在设置中填写）")
                 else:
-                    content, missing = contract_word_template.fill_docx(path, mappings, values, logo=logo)
+                    plan = values["engagement.fee_plan"]
                     missing.extend(validate_contract_profile(
-                        values, profile, mapped_fields={item["semantic_key"] for item in mappings},
+                        values, profile, mapped_fields={item["semantic_key"] for item in mappings
+                            if item["locator"].get("fee_plan") in (None, plan)},
                     ))
             except (ValueError, OSError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -3294,17 +3307,14 @@ def register_case_automation_routes(
             missing = list(dict.fromkeys(missing))
             token = uuid.uuid4().hex
             preview_path = PREVIEW_DIR / f"{token}.docx"
-            renderer = "exact"
             try:
                 preview_path.write_bytes(content)
-                try:
-                    fields = {item["semantic_key"] for item in mappings if item["confirmed"]}
-                    _render_contract_exact_html(preview_path, {key: value for key, value in values.items() if key in fields})
-                except (OSError, RuntimeError, ImportError, subprocess.TimeoutExpired):
-                    _LOG.info("Falling back to the Word reading preview", exc_info=True)
-                    preview_path.with_suffix(".pdf").unlink(missing_ok=True)
-                    render_reading_preview(preview_path)
-                    renderer = "approximate"
+                anchors = {**values, **anchors}
+                if live:
+                    render_reading_preview(preview_path, anchors=anchors)
+                    renderer = "reading"
+                else:
+                    renderer = _render_contract_html(preview_path, anchors)
                 stamp = _now()
                 cutoff = (dt.datetime.now() - dt.timedelta(hours=24)).isoformat(sep=" ")
                 with contract_export_lock, get_db() as conn:
@@ -3312,7 +3322,7 @@ def register_case_automation_routes(
                         """INSERT INTO case_manager_contract_previews
                            (token,case_id,template_id,file_path,profile_fingerprint,values_json,missing_json,created_at)
                            VALUES (?,?,?,?,?,?,?,?)""",
-                        (token, case_id, template_id, str(preview_path), fingerprint, _json(values), _json(missing), stamp),
+                        (token, case_id, template_id, str(preview_path), fingerprint, _json(anchors), _json(missing), stamp),
                     )
                     supersedes = str(body.get("supersedes_token") or "")
                     stale = conn.execute(
@@ -3333,6 +3343,7 @@ def register_case_automation_routes(
                 "download_url": f"/api/case-manager/cases/{case_id}/contracts/preview/{token}",
                 "pdf_url": f"/api/case-manager/cases/{case_id}/contracts/preview/{token}/pdf" if renderer == "exact" else None,
                 "html_url": f"/api/case-manager/cases/{case_id}/contracts/preview/{token}/html",
+                "pagination_url": f"/api/case-manager/cases/{case_id}/contracts/preview/{token}/paginate" if live else None,
                 "profile_fingerprint": fingerprint,
                 "template_id": template_id, "template_name": template["name"],
                 "renderer": renderer, "values": values, "missing": missing, "can_export": not missing,
@@ -3351,7 +3362,7 @@ def register_case_automation_routes(
             raise HTTPException(status_code=404, detail="预览文件不存在或已经失效")
         return FileResponse(
             row["file_path"],
-            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            media_type=CONTRACT_DOCX_MEDIA_TYPE,
             filename="委托代理合同_预览.docx",
             headers={"Cache-Control": "no-store"},
         )
@@ -3368,14 +3379,44 @@ def register_case_automation_routes(
             raise HTTPException(status_code=404, detail="合同实时预览不存在或已经失效")
         return FileResponse(pdf_path, media_type="application/pdf", headers={"Cache-Control": "no-store"})
 
+    @app.post("/api/case-manager/cases/{case_id}/contracts/preview/{token}/paginate")
+    def paginate_contract_preview(case_id: int, token: str, request: Request):
+        _require_contract_settings_origin(request)
+        result = {"html_url": f"/api/case-manager/cases/{case_id}/contracts/preview/{token}/html?paginated=true"}
+        with contract_pagination_lock, tempfile.TemporaryDirectory(prefix="stella-contract-pagination-") as folder:
+            with contract_export_lock, get_db() as conn:
+                row = conn.execute(
+                    "SELECT file_path,values_json FROM case_manager_contract_previews WHERE token=? AND case_id=?",
+                    (token, case_id),
+                ).fetchone()
+                if not row or not Path(row["file_path"]).is_file():
+                    raise HTTPException(status_code=404, detail="合同预览已经更新，请查看当前版本")
+                source = Path(row["file_path"])
+                target = source.with_suffix(".paginated.html")
+                if target.is_file():
+                    return result
+                copy = Path(folder) / source.name
+                shutil.copyfile(source, copy)
+            try:
+                rendered = _render_contract_exact_html(copy, _loads(row["values_json"], {}))
+            except (OSError, RuntimeError, ImportError, subprocess.TimeoutExpired) as exc:
+                _LOG.info("Word pagination unavailable", exc_info=True)
+                raise HTTPException(status_code=503, detail="暂时无法生成分页预览，可下载 Word 查看原版式") from exc
+            with contract_export_lock:
+                if not source.is_file():
+                    raise HTTPException(status_code=404, detail="合同预览已经更新，请查看当前版本")
+                shutil.copyfile(copy.with_suffix(".pdf"), source.with_suffix(".pdf"))
+                shutil.copyfile(rendered, target)
+        return result
+
     @app.get("/api/case-manager/cases/{case_id}/contracts/preview/{token}/html")
-    def view_contract_preview_html(case_id: int, token: str):
+    def view_contract_preview_html(case_id: int, token: str, paginated: bool = False):
         with get_db() as conn:
             row = conn.execute(
                 "SELECT * FROM case_manager_contract_previews WHERE token=? AND case_id=?",
                 (token, case_id),
             ).fetchone()
-        html_path = Path(row["file_path"]).with_suffix(".html") if row else Path("")
+        html_path = Path(row["file_path"]).with_suffix(".paginated.html" if paginated else ".html") if row else Path("")
         if not row or not html_path.is_file():
             raise HTTPException(status_code=404, detail="合同实时预览不存在或已经失效")
         return FileResponse(html_path, media_type="text/html; charset=utf-8", headers={
@@ -3399,7 +3440,7 @@ def register_case_automation_routes(
                     ).fetchone()
                     if not preview:
                         raise HTTPException(status_code=404, detail="合同预览不存在")
-                    template, _, _, _, values, _, fingerprint = _contract_render_inputs(conn, case_id, body)
+                    template, _, _, _, values, _, _, fingerprint, _ = _contract_render_inputs(conn, case_id, body)
                 if preview["template_id"] != template["id"] or preview["profile_fingerprint"] != fingerprint:
                     raise HTTPException(status_code=409, detail="合同内容、模板或品牌设置已变化，请刷新预览后再归档")
                 missing = _loads(preview["missing_json"], [])
@@ -3411,7 +3452,7 @@ def register_case_automation_routes(
                 filename = f"{dt.date.today():%Y%m%d}_委托代理合同_{safe_filename(values['case.title'], '案件')}.docx"
                 item = store_case_file(
                     get_db, case_id, "contract", filename, preview_path.read_bytes(),
-                    mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    mime_type=CONTRACT_DOCX_MEDIA_TYPE,
                     source_type="contract_template", source_id=int(template["id"]),
                     original_filename=filename,
                     metadata={"template_id": int(template["id"]), "template_name": template["name"], "values": values},

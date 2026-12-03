@@ -50,7 +50,22 @@ STATUS = {'supported', 'claimed', 'disputed', 'uncertain', 'manual', ''}
 NODE_TYPES = (
     'subject', 'event', 'project', 'object', 'contract', 'document', 'issue', 'rule', 'evidence', 'outcome', 'generic',
 )
+AI_NODE_TYPE_ALIASES = {
+    'party': 'subject', 'person': 'subject', 'organization': 'subject', '主体': 'subject', '当事人': 'subject',
+    '事件': 'event', '事实': 'event', '项目': 'project', '工程': 'project',
+    'asset': 'object', 'property': 'object', '标的': 'object', '财产': 'object', '标的/财产': 'object',
+    'agreement': 'contract', '合同': 'contract', '协议': 'contract', '合同/协议': 'contract',
+    '文书': 'document', '证据': 'evidence',
+    'claim': 'issue', 'request': 'issue', 'dispute': 'issue', '争点': 'issue', '诉求': 'issue',
+    '请求': 'issue', '争点/要件': 'issue', 'legal_basis': 'rule', '规则': 'rule', '依据': 'rule', '规则/依据': 'rule',
+    'result': 'outcome', '结果': 'outcome', '通用': 'generic', '通用图元': 'generic',
+}
 EDGE_DIRECTIONS = ('forward', 'both', 'none')
+EMPHASIS_STYLES = ('fill', 'outline', 'both')
+AI_EMPHASIS_ALIASES = {
+    '底色': 'fill', '背景色': 'fill', '加粗边框': 'outline', '加粗连线': 'outline',
+    '底色和加粗边框': 'both', '底色和加粗连线': 'both',
+}
 LAYOUT_TABLES = {'comparison', 'table'}
 LAYOUT_TIME = {'timeline', 'periods'}
 PILOT_CELL_TEMPLATES = frozenset({'issues-positions', 'claim-amounts'})
@@ -59,10 +74,10 @@ COLLECTIONS = {'node': 'nodes', 'edge': 'edges', 'column': 'columns', 'row': 'ro
 LIMITS = {'node': 36, 'edge': 64, 'column': 8, 'row': 80}
 FIELDS = {
     'document': {'title', 'subtitle'},
-    'node': {'label', 'detail', 'date', 'end_date', 'kind', 'type', 'status', 'emphasis', 'source_ids'},
-    'edge': {'from', 'to', 'label', 'direction', 'status', 'emphasis', 'source_ids'},
+    'node': {'label', 'detail', 'date', 'end_date', 'kind', 'type', 'status', 'emphasis', 'emphasis_style', 'source_ids'},
+    'edge': {'from', 'to', 'label', 'direction', 'status', 'emphasis', 'emphasis_style', 'source_ids'},
     'column': {'label'},
-    'row': {'cells', 'status', 'emphasis', 'source_ids'},
+    'row': {'cells', 'status', 'emphasis', 'emphasis_style', 'source_ids'},
 }
 SEMANTIC = {
     'node': ('label', 'detail', 'date', 'end_date'),
@@ -107,19 +122,22 @@ SYSTEM = (
     '准确保留主体名称、比例、金额、日期精度、箭头方向、否定词和主张归属。不补写未见事实，不计算未知金额或期间。'
     '严格区分材料直接记载(supported)、当事人主张(claimed)、不同立场或材料不一致(disputed)、待核(uncertain)。'
     '当事人材料里的争议陈述始终保留立场和来源，不当成既定事实。逐字引句要支持图元的关键信息。'
-    '仅在用户明确提供了内容且无材料出处时标为人工提供(manual)。同一图稿最多标重点两处。'
+    '仅在用户明确提供了内容且无材料出处时标为人工提供(manual)。'
+    '突出显示使用 emphasis:true 和可选的 emphasis_style。fill 表示底色，outline 表示加粗边框或连线，both 表示同时使用。'
 )
 NODE_SCHEMA = (
     f'nodes:[{{id,label,detail?,date?,end_date?,kind?:terminal|decision|step,type?:{"|".join(NODE_TYPES)},'
-    'status?,emphasis?:boolean,source_ids?:[引用id]}]；'
+    'status?,emphasis?:boolean,emphasis_style?:fill|outline|both,source_ids?:[引用id]}]；'
     f'节点最多 {LIMITS["node"]} 个。'
 )
 EDGE_SCHEMA = (
-    f'edges:[{{id,from:节点id,to:节点id,label?,direction?:{"|".join(EDGE_DIRECTIONS)},status?,emphasis?,source_ids?:[引用id]}}]；'
+    f'edges:[{{id,from:节点id,to:节点id,label?,direction?:{"|".join(EDGE_DIRECTIONS)},'
+    'status?,emphasis?:boolean,emphasis_style?:fill|outline|both,source_ids?:[引用id]}]；'
     f'连线最多 {LIMITS["edge"]} 条，关系原句须包含双方与关系，顺序支持连线方向。'
 )
 TABLE_SCHEMA = (
-    'columns:[{id,label}]；rows:[{id,cells:[每列文字],status?,emphasis?,source_ids?:[引用id]}]；'
+    'columns:[{id,label}]；rows:[{id,cells:[每列文字],status?,emphasis?:boolean,'
+    'emphasis_style?:fill|outline|both,source_ids?:[引用id]}]；'
     f'表格最多 {LIMITS["column"]} 列 {LIMITS["row"]} 行。'
     '每行单元数必须与列数一致。表格若含出处列，把该列留空，将该行所用的每条引句 ID 填入该行 source_ids；'
     '由系统呈现文件名及原文位置。'
@@ -137,7 +155,8 @@ CELL_GUIDANCE = (
 NODE_GUIDANCE = (
     '用 type 区分图元用途：subject 当事人或机构，event 发生的动作或时间节点，project 工程或项目，object 资产等其他标的，'
     'contract 合同或协议，document 其他文书，issue 争点、待证事实或诉求，rule 法律依据、约定义务或要件，'
-    'evidence 作为证明来源的证据，outcome 实际结果或裁判处理，generic 其他。类型与事实核验状态 status 分开。'
+    'evidence 作为证明来源的证据，outcome 实际结果或裁判处理，generic 其他。type 只填写上列英文值，可省略。'
+    '类型与事实核验状态 status 分开。'
     '同一文本承担多种作用时，按本图中的用途取一种：合同名称用 contract，签约行为用 event，合同作为证据时用 evidence。'
     'label 放可辨识的名称或动作，日期填 date/end_date，主体角色、限定条件或金额放 detail；'
     '同一信息只保留在适合的字段。如从标题移出日期会损失日期精度或归属，保留原标题。'
@@ -148,9 +167,10 @@ EDGE_GUIDANCE = (
     '不能判明方向时保留待核说明或省略连线；缺少依据不能据此改用双向。'
 )
 LAYOUT_GUIDANCE = {
-    'network': '把核心主体或核心事项放在首位，优先呈现能回答读者问题的少量直接关系，通常为 3–6 条。'
-               '合同、标的、事件独立成节点只限于它们确需作为关系端点时；签约、付款等动作若已在线上说清，无须重复为节点。'
-               '线上的关系名称保留主张归属、否定和条件，使关系与限定语能够一起阅读。',
+    'network': '先排入核心主体与确需作为关系端点的标的，主线通常只需 3–6 条直接关系。'
+               '每条线写出谁与谁有什么关系；两方之间的买卖、借贷、担保等关系名称写在线上。'
+               '有独立证明作用的具体合同文本、多方合同或者确需串联不同履行环节的协议可作为节点。'
+               '线上的关系名称保留主张归属、否定和条件，只有实际发生或被主张的动作才用行动方向。',
     'tree': '先定根节点和真实层级，同层内容按同一维度展开。请求、依据、要件和待证事实逐层组织；'
             '并列事项同属上层时，不按顺序串成因果。循环、交叉或并列权益按材料如实保留。'
             '须同时满足、可择一满足或备位关系，仅在依据明确时按原意标明。',
@@ -170,11 +190,19 @@ LAYOUT_GUIDANCE = {
              '原文数值、用户明确提供的重算结果及其依据分列。',
 }
 TEMPLATE_GUIDANCE = {
-    'case-overview': '用一条主线交代主要主体、核心交易或行为与争点，程序经过仅在它本身就是争点时出现。',
-    'party-relationships': '把原告、被告、申请人、被申请人等诉讼位置作为主体角色。'
-                           '工程项目用 project，以房抵款协商或结算行为用 event，具体协议用 contract。'
-                           '用连线交代各主体与它们的关系，相关背景不足以成为关系端点时放简注。'
-                           '送达、保全、裁定等程序经过集中放到程序图；法院、仲裁机构只在管辖或审级确为图上问题时出现。',
+    'case-overview': '用一条主线串起主体、核心交易或行为与标的；真正需要法院判断的共同问题可以作为争点节点。'
+                     '每方的请求与抗辩分别写入该方的 detail 并关联该方原文，另起一行用“诉讼请求 · ”或“答辩意见 · ”开头，'
+                     '必要时用线标明针对的标的。'
+                     '逐笔付款、法规要件和一般程序经过留在对应的专题图中，除非它们本身就是本图的核心争点。',
+    'party-relationships': '节点主要是当事人、必要的机构和标的。原告、被告、申请人等身份写在主体 detail 的开头。'
+                           '原告诉请、被告答辩等单方意见写在该主体的 detail，另起一行用“诉讼请求 · ”或“答辩意见 · ”开头，'
+                           '并附同一方原文出处；'
+                           '只保留描述关系所需的意见。使用具体对象间的直接关系，如出卖人与买受人间的商品房买卖合同关系、'
+                           '登记权利人与房屋间的登记关系。不要把诉请和答辩各做成节点，也不要为两方关系单设中转卡片。'
+                           '仅保留帮助读者理解这条关系的程序事实。',
+    'liability-allocation': '从待分配的责任或争议事项开始，逐层写清责任主体、责任范围与承担方式。'
+                            '同一主体的责任条件、分担比例或顺位随该主体或相应责任项呈现。'
+                            '只有直接决定责任范围的事实或依据才纳入本图，其余事实经过、当事人意见可另图呈现。',
     'fund-flow': '实际付款线从付款人指向收款人，以付款凭证核定方向。应付、实付、退款及代付分别标注，勿用合同义务推断转账。',
     'equity-control': '从持有人到目标公司，按实际持股层级逐层标比例。区分登记持股、控制主张和间接权益，勿把间接持股绘成登记持股。',
     'beneficial-ownership': '以名义股东和目标公司为主线，分开标记登记持股、出资来源与代持主张。',
@@ -264,7 +292,6 @@ def _layout_document(raw, layout, sources, *, cell_pilot=False):
         'warnings': list(dict.fromkeys(_text(item, 240) for item in _array(
             raw.get('warnings', []), 24, '待核说明过多'))),
     }
-    emphasis_count = 0
     for kind, collection in COLLECTIONS.items():
         normalized = []
         seen = set()
@@ -319,15 +346,17 @@ def _layout_document(raw, layout, sources, *, cell_pilot=False):
                 emphasis = current.get('emphasis', False)
                 if not isinstance(status, str) or status not in STATUS or type(emphasis) is not bool:
                     raise HTTPException(422, '图元状态或重点标记无效')
+                style = current.get('emphasis_style')
+                if style not in (None, '') and style not in EMPHASIS_STYLES:
+                    raise HTTPException(422, '突出显示样式无效')
+                if emphasis and style:
+                    entry['emphasis_style'] = style
                 refs = list(dict.fromkeys(_id(ref) for ref in _array(current.get('source_ids', []), 8, '图元关联出处过多')))
                 if any(ref not in source_ids for ref in refs):
                     raise HTTPException(422, '图元引用了未保存的出处')
-                emphasis_count += emphasis
                 entry.update(status=status, emphasis=emphasis, source_ids=refs)
             normalized.append(entry)
         output[collection] = normalized
-    if emphasis_count > 2:
-        raise HTTPException(422, '每张示意图最多标记两处重点')
     if layout in LAYOUT_TABLES:
         if output['nodes'] or output['edges'] or len(output['columns']) < 2:
             raise HTTPException(422, '表格至少需要两列，且只能包含表格元素')
@@ -623,16 +652,128 @@ def _add_warnings(raw, warnings):
     raw['warnings'] = list(dict.fromkeys([*warnings, *(_text(item, 240) for item in current)]))[:24]
 
 
-def _ai_document(raw, layout, chunks, versions, *, cell_pilot=False):
+def _normalize_ai_display(fields, kind):
+    enums = [('emphasis_style', EMPHASIS_STYLES, AI_EMPHASIS_ALIASES)]
+    if kind == 'node':
+        enums.append(('type', NODE_TYPES, AI_NODE_TYPE_ALIASES))
+    for name, values, aliases in enums:
+        value = fields.get(name)
+        if value in (None, ''):
+            continue
+        key = unicodedata.normalize('NFKC', value).strip().casefold() if isinstance(value, str) else ''
+        canonical = key if key in values else aliases.get(key)
+        if canonical:
+            fields[name] = canonical
+            if name == 'emphasis_style':
+                fields.setdefault('emphasis', True)
+        else:
+            # Unrecognized optional display fields do not invalidate sourced contents.
+            fields.pop(name)
+
+
+def _combined_graph_metadata(*elements):
+    sources = list(dict.fromkeys(ref for element in elements for ref in element['source_ids']))
+    if len(sources) > 8:
+        return None
+    statuses = {element['status'] for element in elements}
+    styles = {element.get('emphasis_style', 'both') for element in elements if element['emphasis']}
+    # A composite statement should not claim stronger support than its parts.
+    result = {'source_ids': sources, 'emphasis': bool(styles), 'status': next(
+        (status for status in ('disputed', 'uncertain', 'claimed') if status in statuses), 'uncertain')}
+    if styles:
+        result['emphasis_style'] = next(iter(styles)) if len(styles) == 1 else 'both'
+    return result
+
+
+NETWORK_CLAIM_LABELS = {
+    '起诉请求': '诉讼请求', '提起诉讼请求': '诉讼请求', '提出诉讼请求': '诉讼请求',
+    '诉讼请求': '诉讼请求', '诉请': '诉讼请求',
+    '答辩请求': '答辩意见', '答辩意见': '答辩意见', '抗辩意见': '答辩意见',
+}
+NETWORK_QUALIFICATIONS = {'claimed': '一方主张', 'disputed': '存在争议', 'uncertain': '待核实'}
+
+
+def _network_note(label, entry):
+    qualification = NETWORK_QUALIFICATIONS.get(entry['status'])
+    return f'{label}（{qualification}）' if qualification else label
+
+
+def _organize_party_network(document):
+    nodes = {node['id']: node for node in document['nodes']}
+    links = {node_id: [] for node_id in nodes}
+    for edge in document['edges']:
+        links[edge['from']].append(edge)
+        if edge['from'] != edge['to']:
+            links[edge['to']].append(edge)
+    absorbed_nodes, replaced_edges = set(), {}
+    for node in document['nodes']:
+        node_id = node['id']
+        incident = links[node_id]
+        node_type = node.get('type')
+        label = node['label']
+        qualifiers = [value for value in (node['date'], '止于 ' + node['end_date'] if node['end_date'] else '',
+                                          node['detail']) if value]
+        if node_type == 'issue' and len(incident) == 1 and re.match(r'^(?:请求|诉请|主张|抗辩|否认)', label):
+            edge = incident[0]
+            subject = nodes[edge['from']]
+            note_label = NETWORK_CLAIM_LABELS.get(edge['label'])
+            if subject.get('type') != 'subject' or edge['to'] != node_id or edge.get('direction') == 'both' or not note_label:
+                continue
+            metadata = _combined_graph_metadata(subject, node, edge)
+            note = f'{note_label} · ' + '；'.join([_network_note(label, node), *qualifiers])
+            detail = '\n'.join(value for value in (subject['detail'], note) if value)
+            if metadata is None or len(detail) > 360:
+                continue
+            subject.update(detail=detail, **metadata)
+            absorbed_nodes.add(node_id)
+            replaced_edges[edge['id']] = None
+        elif node_type == 'contract' and len(incident) == 2 and re.search(r'(?:合同|协议)关系$', label):
+            parties = [nodes[edge['from']] for edge in incident]
+            if (not all(edge['to'] == node_id and edge.get('direction') != 'both' for edge in incident)
+                    or parties[0] is parties[1]):
+                continue
+            if any(party.get('type') != 'subject' for party in parties):
+                continue
+            descriptions = [edge['label'] + ' ' + party['detail'] for party, edge in zip(parties, incident)]
+            sellers = [index for index, detail in enumerate(descriptions) if re.search(r'出卖人|卖方', detail)]
+            buyers = [index for index, detail in enumerate(descriptions) if re.search(r'买受人|买方', detail)]
+            if len(sellers) != 1 or len(buyers) != 1 or sellers == buyers:
+                continue
+            seller, buyer = sellers[0], buyers[0]
+            metadata = _combined_graph_metadata(node, *incident)
+            # Keep each side's qualifications when moving the relationship
+            # name onto a single, non-directional contract link.
+            captions = [f'{parties[index]["label"]} · {_network_note(incident[index]["label"], incident[index])}'
+                        for index in (seller, buyer) if incident[index]['label']]
+            caption = '\n'.join([label, *qualifiers, *captions])
+            if metadata is None or len(caption) > 120:
+                continue
+            first, second = incident
+            replaced_edges[first['id']] = {
+                'id': first['id'], 'from': parties[seller]['id'], 'to': parties[buyer]['id'],
+                'label': caption, 'direction': 'none', **metadata,
+            }
+            replaced_edges[second['id']] = None
+            absorbed_nodes.add(node_id)
+    document['nodes'] = [node for node in document['nodes'] if node['id'] not in absorbed_nodes]
+    document['edges'] = [edge for original in document['edges']
+                         if (edge := replaced_edges.get(original['id'], original)) is not None]
+
+
+def _ai_document(raw, layout, chunks, versions, *, cell_pilot=False, template_id=None):
     raw = _parse_object(raw)
     # The time renderers use only events and periods. Do not reject a usable
     # generated draft just because the model also returned connectors.
     omitted_links = layout in LAYOUT_TIME and bool(raw.pop('edges', None))
     # Geometry starts with the deterministic renderer; only subsequent user
     # placement or a directed relative move may establish a manual position.
-    for node in _array(raw.get('nodes', []), LIMITS['node'], '图元数量超出当前版式容量'):
-        _parse_object(node).pop('x', None)
-        node.pop('y', None)
+    for kind in SEMANTIC:
+        for item in _array(raw.get(COLLECTIONS[kind], []), LIMITS[kind], '图元数量超出当前版式容量'):
+            element = _parse_object(item)
+            if kind == 'node':
+                element.pop('x', None)
+                element.pop('y', None)
+            _normalize_ai_display(element, kind)
     refs, rejected = _quote_refs(raw.get('sources', []), chunks, versions=versions)
     source_columns = []
     if layout in LAYOUT_TABLES:
@@ -657,6 +798,8 @@ def _ai_document(raw, layout, chunks, versions, *, cell_pilot=False):
         warnings.append(TIME_LINK_WARNING)
     _add_warnings(raw, warnings)
     output = _layout_document(raw, layout, list(refs.values()), cell_pilot=cell_pilot)
+    if template_id in ('party-relationships', 'case-overview'):
+        _organize_party_network(output)
     if not (output['rows'] or output['nodes']):
         raise HTTPException(422, '材料不足以生成所选图稿，请补充材料或缩小题目')
     return output
@@ -736,6 +879,8 @@ def _apply_revision(current, proposed, target, positions, chunks, instruction, v
         if target and target != (kind, item_id):
             raise HTTPException(422, 'AI 返回了选定元素范围之外的修改，当前图稿未改动')
         fields = _parse_object(edit.get('fields', {}))
+        if kind in SEMANTIC and op in ('update', 'add'):
+            _normalize_ai_display(fields, kind)
         collection = result[COLLECTIONS[kind]] if kind != 'document' else []
         item = result if kind == 'document' else next((entry for entry in collection if entry['id'] == item_id), None)
         allowed_fields = FIELDS[kind] | {'cell_source_ids'} if cell_pilot and kind == 'row' else FIELDS[kind]
@@ -1760,7 +1905,8 @@ def register_case_visualization_routes(app, workflow, require_action):
                     )
                     if result.get('document') is None:
                         raise HTTPException(422, '材料不足以建立该类型图稿。')
-                    document = _ai_document(result.get('document'), layout, chunks, versions, cell_pilot=cell_pilot)
+                    document = _ai_document(result.get('document'), layout, chunks, versions, cell_pilot=cell_pilot,
+                                            template_id=template_id)
                 except HTTPException as error:
                     failures.append((error.status_code, template['name'] + '未能生成。' + str(error.detail)))
                     continue
@@ -1825,7 +1971,9 @@ def register_case_visualization_routes(app, workflow, require_action):
                 'op 可用 update/add/remove/reorder/move；kind 可用 document/node/edge/column/row。'
                 '有 target 时，只能更新、移除或移动指定对象，禁止修改其他对象，禁止增加和重排。'
                 '未要求改动的所有字段都不要返回。修改事实文字时写清 status 和 source_ids，需要时仍可引用已保存的出处 ID。'
-                '仅要求调整图形样式或区分节点时，只改 type、kind 或 emphasis，保留事实文字、连接方向、核验状态和出处。'
+                '仅要求调整图形样式或区分节点时，只改 type、kind、emphasis 或 emphasis_style，保留事实文字、连接方向、核验状态和出处。'
+                '要求突出多方关系时，先定位指定主体或其直接连线，对相关现有图元分别设置 emphasis:true；'
+                '根据用户所指的对象和样式选择图元，不为突出显示增加节点或编造关系。'
                 '除非用户明确要求删减或合并，不移除图元。'
                 '无出处且只有用户指令明确给定的文字可标 manual。若修改只是设计无需改动事实或引用。'
                 '指定节点移动使用 op:move,fields:{dx,dy}，相对 positions 或节点已有坐标，未给可用位置不要移动。'
@@ -1833,6 +1981,8 @@ def register_case_visualization_routes(app, workflow, require_action):
                 'document 只可更新 title、subtitle。节点只写 label、detail、date、end_date、kind、type 及通用字段。'
                 '边只写 from、to、label、direction 及通用字段。'
                 + NODE_GUIDANCE + EDGE_GUIDANCE + (CELL_GUIDANCE if cell_pilot else '') +
+                (LAYOUT_GUIDANCE[document['layout']] + TEMPLATE_GUIDANCE.get(original['template_id'], '')
+                 if not target and document['layout'] in ('network', 'tree') else '') +
                 '可添加图元时，用与同类型现有 id 不同的 id。当前指令无法执行时返回空 operations。',
                 {'instruction': instruction, 'target': body.get('target'), 'document': {
                     **document, 'sources': [{key: value for key, value in source.items() if key != 'version'}

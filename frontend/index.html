@@ -2977,44 +2977,62 @@
         <section class="settings-section" data-settings-group="appearance" id="settings-section-contract-template" aria-labelledby="settings-contract-template-title">
           <div class="settings-section-head">
             <h3 id="settings-contract-template-title">委托代理合同模板</h3>
-            <p>上传 Word 模板，确认案件和合同字段的填充位置，再设为默认。</p>
+            <p>上传自己的 Word 合同版式，保存到模板库后按案选用或设为默认。</p>
           </div>
           <div class="settings-contract-template">
-            <div class="settings-contract-toolbar">
-              <div><strong>当前默认模板</strong><small id="contract-default-setting-name">…</small></div>
-              <div class="settings-contract-actions">
-                <button class="settings-logo-reset-button" id="contract-template-restore" type="button" hidden>切回内置模板</button>
-                <button class="settings-logo-upload-button" id="contract-template-upload-button" type="button">上传 Word 模板</button>
-                <input id="contract-template-upload" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
-              </div>
-            </div>
-            <p class="settings-contract-note">支持 20 MB 以内的 .docx 文件。使用 {{委托人}}、{{收费条款}}、{{委托事项}} 等占位符可明确填充位置。带有原文的模板也可以手动标注。</p>
-            <p class="settings-contract-note" id="contract-template-setting-status" role="status"></p>
-            <button class="settings-logo-reset-button" id="contract-template-retry" type="button" hidden>重新读取</button>
-            <ul class="settings-contract-list" id="contract-template-setting-list" aria-label="已上传的合同模板" hidden></ul>
-            <form id="contract-template-mapping-form" novalidate hidden>
-              <h4 id="contract-template-mapping-title" tabindex="-1"></h4>
-              <p class="settings-contract-note">逐项核对来源和填充位置。请选择保留原文或确认对应字段，重点核对收费、付款、委托事项和授权范围。</p>
-              <ul class="settings-contract-note settings-contract-warnings" id="contract-template-warnings" hidden></ul>
-              <div id="contract-template-mapping-rows"></div>
-              <details class="settings-contract-manual" id="contract-template-manual" hidden>
-                <summary>手动标注填充位置</summary>
-                <label for="contract-template-paragraph-search">在模板中查找段落</label>
-                <input class="pc-security-input" id="contract-template-paragraph-search" type="search" placeholder="输入条款、标签或原文中的关键词" autocomplete="off">
-                <div class="settings-contract-paragraphs" id="contract-template-paragraphs" aria-label="匹配的段落"></div>
-                <div id="contract-template-paragraph-detail" hidden>
-                  <label for="contract-template-paragraph-text">选中要替换的文字，或在段末填入字段</label>
-                  <textarea class="pc-security-input" id="contract-template-paragraph-text" rows="4" readonly></textarea>
-                  <div class="settings-contract-actions">
-                    <button class="settings-logo-reset-button" id="contract-template-replace-text" type="button">映射所选文字</button>
-                    <button class="settings-logo-reset-button" id="contract-template-insert-text" type="button">在段末填入</button>
-                  </div>
+            <div id="contract-template-library">
+              <div class="settings-contract-toolbar">
+                <div><strong>当前默认模板</strong><small id="contract-default-setting-name">…</small></div>
+                <div class="settings-contract-actions">
+                  <button class="settings-logo-reset-button" id="contract-template-restore" type="button" hidden>切回内置模板</button>
+                  <button class="settings-logo-upload-button" id="contract-template-upload-button" type="button">上传 Word 模板</button>
+                  <input id="contract-template-upload" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
                 </div>
-              </details>
+              </div>
+              <p class="settings-contract-note">支持 20 MB 以内的普通 Word（.docx）文件，保留原版式。旧版 .doc 请先另存为 .docx。</p>
+              <p class="settings-contract-note" id="contract-template-setting-status" role="status"></p>
+              <button class="settings-logo-reset-button" id="contract-template-retry" type="button" hidden>重新读取</button>
+              <ul class="settings-contract-list" id="contract-template-setting-list" aria-label="已上传的合同模板" hidden></ul>
+            </div>
+            <form id="contract-template-mapping-form" novalidate hidden>
+              <div class="settings-contract-actions settings-contract-editor-head">
+                <h4 id="contract-template-mapping-title" tabindex="-1"></h4>
+                <div class="settings-contract-modes" role="group" aria-label="模板视图">
+                  <button id="contract-template-edit-view" type="button" aria-pressed="true">标注字段</button>
+                  <button id="contract-template-word-view" type="button" aria-pressed="false">样例 Word 预览</button>
+                </div>
+              </div>
+              <div id="contract-template-edit-panel">
+                <p class="settings-contract-note">点击标记可修改字段，拖选文字可标注要替换的内容，点正文可标注插入位置。高亮显示示例值。</p>
+                <details class="settings-contract-note">
+                  <summary>让模板随收费方式切换条款</summary>
+                  <p>在 Word 中用 <code>{{engagement.fee_clause}}</code> 占位，或在本页将该位置标注为「收费条款」，由 Stella 写入当前方式的条款。</p>
+                  <p>使用自拟收费条文时，可在每组条款前后另起一段，分别写入如 <code>{{#engagement.fee_plan.fixed}}</code> 和 <code>{{/engagement.fee_plan.fixed}}</code> 的起止标记。收费方式代码为 <code>fixed</code>（固定）、<code>staged_fixed</code>（分阶段固定）、<code>base_risk</code>（责任减免风险）和 <code>recovery_tiered</code>（分段回款风险）。</p>
+                </details>
+                <div class="settings-contract-actions settings-contract-edit-toolbar">
+                  <div>
+                    <span class="settings-contract-note" id="contract-template-mapping-count" role="status"></span>
+                    <button class="settings-logo-reset-button" id="contract-template-next-field" type="button" hidden>下一个建议</button>
+                  </div>
+                  <button class="settings-logo-reset-button" id="contract-template-add-field" type="button" disabled>标注所选文字</button>
+                </div>
+                <div class="settings-contract-mapping-layout">
+                  <div class="settings-contract-document" id="contract-template-document" role="region" aria-label="合同原文与填充位置" tabindex="0"></div>
+                  <aside class="settings-contract-inspector" id="contract-template-inspector" aria-label="填写位置"></aside>
+                </div>
+                <ul class="settings-contract-note settings-contract-warnings" id="contract-template-warnings" hidden></ul>
+              </div>
+              <div id="contract-template-preview-panel" hidden>
+                <div class="settings-contract-actions settings-contract-preview-toolbar">
+                  <p class="settings-contract-note" id="contract-template-preview-status" role="status"></p>
+                  <button class="settings-logo-reset-button" id="contract-template-preview-download" type="button">下载样例 Word</button>
+                </div>
+                <iframe class="settings-contract-word-preview" id="contract-template-preview-frame" title="合同 Word 排版预览" sandbox hidden></iframe>
+              </div>
               <p class="settings-contract-note" id="contract-template-mapping-status" role="status"></p>
               <div class="settings-contract-actions settings-contract-footer">
                 <button class="settings-logo-reset-button" id="contract-template-cancel" type="button">返回模板列表</button>
-                <button class="settings-logo-upload-button" id="contract-template-confirm" type="submit">确认映射并设为默认</button>
+                <button class="settings-logo-upload-button" id="contract-template-confirm" type="submit">保存模板</button>
               </div>
             </form>
           </div>
@@ -3351,11 +3369,11 @@
     </div>
   </div>
 
-  <link rel="stylesheet" href="/static/settings-accordion.css?v=20261203contract">
+  <link rel="stylesheet" href="/static/settings-accordion.css?v=20261203contractmapping">
   <link rel="stylesheet" href="/static/stella-welcome.css?v=14">
   <script defer src="/static/stella-welcome.js?v=16"></script>
   <script defer src="/static/settings-accordion.js?v=2026112201"></script>
-  <script defer src="/static/contract-template-settings.js?v=20261203review"></script>
+  <script defer src="/static/contract-template-settings.js?v=20261203contract-upload"></script>
   <script defer src="/static/case-folder-settings.js?v=1"></script>
   <script defer src="/static/home-workbench.js?v=2026111501"></script>
   <script src="/static/apex-feature-loader.js?v=2026120206"></script>
@@ -3374,7 +3392,7 @@
   <script>
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell) {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=456', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=458', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

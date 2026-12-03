@@ -21,6 +21,49 @@ from backend.case_workflows import register_case_workflow_routes
 
 
 class CaseVisualizationTests(unittest.TestCase):
+    def test_party_network_places_contract_between_parties_and_requests_with_speakers(self):
+        from backend.case_visualization import _ai_document
+
+        chunks = [
+            {'id': 'p1', 'path': '起诉状.pdf', 'locator': '第 1 页',
+             'text': '甲公司作为出卖人签订商品房买卖合同。甲公司请求继续查封涉案房屋。'},
+            {'id': 'p2', 'path': '答辩状.pdf', 'locator': '第 1 页',
+             'text': '乙某主张作为买受人签订商品房买卖合同。乙某请求驳回原告诉讼请求。'},
+        ]
+        document = {'title': '当事人及法律关系', 'layout': 'network', 'nodes': [
+            {'id': 'a', 'type': 'subject', 'label': '甲公司', 'detail': '原告'},
+            {'id': 'b', 'type': 'subject', 'label': '乙某', 'detail': '被告'},
+            {'id': 'sale', 'type': 'contract', 'label': '商品房买卖合同关系', 'status': 'disputed',
+             'source_ids': ['s1', 's2']},
+            {'id': 'claim', 'type': 'issue', 'label': '请求继续查封涉案房屋', 'status': 'claimed',
+             'source_ids': ['s1'], 'emphasis': True, 'emphasis_style': 'fill'},
+            {'id': 'defense', 'type': 'issue', 'label': '请求驳回原告诉讼请求', 'status': 'claimed',
+             'source_ids': ['s2']},
+            {'id': 'issue', 'type': 'issue', 'label': '是否足以排除执行'},
+        ], 'edges': [
+            {'id': 'a-sale', 'from': 'a', 'to': 'sale', 'label': '作为出卖人签约', 'status': 'claimed', 'source_ids': ['s1']},
+            {'id': 'b-sale', 'from': 'b', 'to': 'sale', 'label': '主张作为买受人签约', 'status': 'claimed', 'source_ids': ['s2']},
+            {'id': 'a-request', 'from': 'a', 'to': 'claim', 'label': '起诉请求', 'source_ids': ['s1']},
+            {'id': 'b-request', 'from': 'b', 'to': 'defense', 'label': '答辩请求', 'source_ids': ['s2']},
+        ], 'sources': [{'id': f's{index}', 'chunk_id': chunk['id'], 'quote': chunk['text']}
+                       for index, chunk in enumerate(chunks, start=1)]}
+
+        for template in ('party-relationships', 'case-overview'):
+            with self.subTest(template=template):
+                result = _ai_document(copy.deepcopy(document), 'network', chunks, {}, template_id=template)
+                a, b, issue = result['nodes']
+                self.assertEqual([a['id'], b['id'], issue['id']], ['a', 'b', 'issue'])
+                self.assertIn('诉讼请求 · 请求继续查封涉案房屋', a['detail'])
+                self.assertIn('答辩意见 · 请求驳回原告诉讼请求', b['detail'])
+                self.assertEqual((a['source_ids'], a['emphasis_style'], b['source_ids']), (['s1'], 'fill', ['s2']))
+                relation, = result['edges']
+                self.assertEqual((relation['from'], relation['to'], relation['direction']), ('a', 'b', 'none'))
+                self.assertEqual((relation['status'], relation['source_ids']), ('disputed', ['s1', 's2']))
+                self.assertTrue(relation['label'].startswith('商品房买卖合同关系'))
+                self.assertIn('乙某 · 主张作为买受人签约', relation['label'])
+        self.assertEqual(len(_ai_document(copy.deepcopy(document), 'network', chunks, {},
+                                          template_id='contract-chain')['nodes']), 6)
+
     def test_generated_source_cells_use_verified_row_references(self):
         from backend.case_visualization import _ai_document
 
@@ -385,6 +428,49 @@ class CaseVisualizationTests(unittest.TestCase):
         self.assertEqual(revised.status_code, 200, revised.text)
         node = self.client.get(self.base).json()['diagrams'][0]['document']['nodes'][0]
         self.assertEqual((node['type'], node['status'], node['source_ids']), ('generic', 'supported', ['r']))
+
+    def test_overview_accepts_ai_type_aliases_and_refinement_can_highlight_three_parties(self):
+        async def model(model, messages):
+            payload = json.loads(messages[-1]['content'])
+            if 'template' not in payload:
+                return json.dumps({'operations': [
+                    {'op': 'update', 'kind': 'node', 'id': node_id,
+                     'fields': {'emphasis_style': '加粗边框', 'type': '当事人'}}
+                    for node_id in ('a', 'b', 'c')
+                ]}), '', 'fixture'
+            chunk = payload['excerpts'][0]
+            return json.dumps({'document': {
+                'title': '三方交易概况', 'layout': 'network',
+                'nodes': [{'id': 'a', 'label': '甲公司', 'type': 'Party', 'status': 'supported', 'source_ids': ['r']},
+                          {'id': 'b', 'label': '乙公司', 'type': '主体', 'status': 'supported', 'source_ids': ['r']},
+                          {'id': 'c', 'label': '丙公司', 'type': 'other-model-specific-type'}],
+                'edges': [{'id': 'ab', 'from': 'a', 'to': 'b', 'label': '持有60%股权',
+                           'status': 'supported', 'source_ids': ['r']}],
+                'sources': [{'id': 'r', 'chunk_id': chunk['id'], 'quote': '甲公司持有乙公司60%股权。'}],
+            }}), '', 'fixture'
+
+        self.workflow.call_ai = model
+        diagram, = self.generate(template_ids=['case-overview'])
+        document = diagram['document']
+        nodes = {node['id']: node for node in document['nodes']}
+        self.assertEqual([nodes[key]['type'] for key in ('a', 'b')], ['subject', 'subject'])
+        self.assertNotIn('type', nodes['c'])
+        url = self.base + '/' + diagram['id']
+        revised = self.client.post(url + '/revise', json={
+            'revision': diagram['revision'], 'document': document,
+            'instruction': '用加粗边框突出甲、乙、丙三方',
+        })
+        self.assertEqual(revised.status_code, 200, revised.text)
+        updated = self.client.get(self.base).json()['diagrams'][0]['document']
+        self.assertEqual(len(updated['nodes']), 3)
+        for node in updated['nodes']:
+            self.assertTrue(node['emphasis'])
+            self.assertEqual(node['emphasis_style'], 'outline')
+            self.assertEqual(node['type'], 'subject')
+            self.assertEqual((node['status'], node['source_ids']),
+                             (nodes[node['id']]['status'], nodes[node['id']]['source_ids']))
+        self.assertEqual(updated['edges'], document['edges'])
+        self.assertEqual(updated['sources'], document['sources'])
 
     def test_ai_completion_cannot_overwrite_a_faster_human_edit(self):
         diagram, = self.generate(template_ids=['equity-control'])

@@ -12,15 +12,17 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from backend import case_automation as contracts
+from backend import case_automation as contracts, contract_word_template as word
 from backend.appearance import register_appearance_routes
 from backend.business_profile import KEY as BUSINESS_KEY
+from backend.contract_builtin import BUNDLED_CONTRACT, LOCAL_CONTRACT_NAME, builtin_contract_template
 from backend.contract_document import render_reading_preview
 
 
 def test_reading_preview_shows_content_controls_and_inline_text(tmp_path):
     document = Document()
     document.sections[0].different_first_page_header_footer = True
+    document.sections[0].header.paragraphs[0].text = "后续正文页眉"
     document.sections[0].first_page_header.paragraphs[0].text = "首页页眉"
     document.sections[0].even_page_header.paragraphs[0].text = "未启用的偶数页页眉"
     paragraph = document.add_paragraph("委托人：")
@@ -32,18 +34,152 @@ def test_reading_preview_shows_content_controls_and_inline_text(tmp_path):
     hyperlink = OxmlElement("w:hyperlink")
     hyperlink.append(paragraph.add_run("<示例链接文字>")._r)
     paragraph._p.append(hyperlink)
+    paragraph.add_run("带下划线字段").underline = True
     block = OxmlElement("w:sdt")
     block_content = OxmlElement("w:sdtContent")
     block.append(block_content)
     line = document.add_paragraph("可选收费条款")
     line._p.addprevious(block)
     block_content.append(line._p)
+    document.add_section().different_first_page_header_footer = False
+    document.add_paragraph("后续正文段落")
     output = tmp_path / "preview.docx"
     document.save(output)
     html = render_reading_preview(output).read_text()
-    for text in ("首页页眉", "委托人：示例委托人", "&lt;示例链接文字&gt;", "可选收费条款"):
+    for text in ("首页页眉", "委托人：示例委托人", "&lt;示例链接文字&gt;", "<u>带下划线字段</u>", "可选收费条款"):
         assert text in html
     assert "未启用的偶数页页眉" not in html
+    assert html.index("首页页眉") < html.index("可选收费条款") < html.index("后续正文段落")
+    assert "后续正文页眉" not in html[:html.index("可选收费条款")]
+
+
+def test_contract_focus_targets_requested_clauses_in_both_previews(tmp_path, monkeypatch):
+    import fitz
+
+    obligation = "甲方应向乙方支付律师代理费和工作费用。"
+    generic_lawyer = "代理律师应当遵循本条规定。"
+    matter = "第一条 委托代理事项"
+    court = "3.受理机关：样例法院；案号：样例案号"
+    scope = "5.具体委托代理事项：代为办理样例委托事项。"
+    appointment = "（一）乙方委派样例律师律师团队作为上述案件中甲方的委托代理人。"
+    heading = "第五条  律师代理费收款方案、账号及发票"
+    page_lines = ((obligation, generic_lawyer, matter), (court, scope, appointment, heading))
+    values = {"engagement.lawyers": "样例律师、另一示例律师", "case.number": "样例案号"}
+    path = tmp_path / "focus.docx"
+    doc = Document()
+    for index, lines in enumerate(page_lines):
+        if index:
+            doc.add_page_break()
+        for content in lines:
+            doc.add_paragraph(content)
+    doc.save(path)
+    for anchors in ({}, values):
+        reading = render_reading_preview(path, anchors=anchors).read_text()
+        assert f'data-contract-section="matter" style="text-align:left">{matter}' in reading
+        assert f'data-contract-section="case-number matter-court" style="text-align:left">{court}' in reading
+        assert f'data-contract-section="matter-scope" style="text-align:left">{scope}' in reading
+        assert f'data-contract-section="lawyer" style="text-align:left">{appointment}' in reading
+        assert f'data-contract-section="fee" style="text-align:left">{heading}' in reading
+
+    pdf = path.with_suffix(".pdf")
+    with fitz.open() as pages:
+        for lines in page_lines:
+            page = pages.new_page()
+            for index, content in enumerate(lines):
+                page.insert_text((40, 60 + index * 18), content, fontname="china-s")
+        pages.save(pdf)
+    monkeypatch.setattr(contracts, "_render_contract_pdf", lambda _: pdf)
+    paginated = contracts._render_contract_exact_html(path, anchors=values).read_text()
+    first, second = paginated.split('class="contract-rendered-page">')[1:3]
+    for section in ("case-number", "matter-scope", "lawyer", "fee"):
+        assert f'data-contract-section="{section}"' not in first
+        assert f'data-contract-section="{section}"' in second
+
+
+def test_built_in_cover_requires_matching_brand_and_scope_has_its_own_paragraph(tmp_path):
+    private_name = "样例封面律师事务所"
+    private_marker = "样例封面专属文字"
+    private = word._WordTemplate(BUNDLED_CONTRACT)
+    for index, text in ((1, private_marker), (38, f"乙方：{private_name}")):
+        paragraph = private.paragraphs[word.MAIN][index]
+        word._replace_span(paragraph, word._nodes(paragraph), 0, len(word._text(paragraph)), word._text_elements(text))
+    private.changed.add(word.MAIN)
+    (tmp_path / LOCAL_CONTRACT_NAME).write_bytes(private.write())
+
+    for firm, cover in ((private_name, True), ("其他样例律师事务所", False), ("", False)):
+        source, mappings, values, _digest, transform = builtin_contract_template(tmp_path, {
+            "firm.name": firm,
+            "engagement.matter_label": "事项",
+            "engagement.scope": "代为处理第一项内容。\n代为处理第二项内容。",
+            "case.subject_amount": "样例标的额",
+        }, {})
+        content, missing = word.fill_docx(source, mappings, values, transform=transform)
+        assert missing == []
+        doc = Document(BytesIO(content))
+        text = [paragraph.text for paragraph in doc.paragraphs]
+        assert (private_marker in text) is cover
+        assert len(doc.sections) == (2 if cover else 1)
+        assert "在下列事项中" in "\n".join(text)
+        assert any(line.startswith("2.事项类型：") for line in text)
+        amount = next(index for index, line in enumerate(text) if line.startswith("4.涉及标的："))
+        assert text[amount].strip() == "4.涉及标的：样例标的额"
+        assert text[amount + 1] == "5.具体委托代理事项：代为处理第一项内容。\n代为处理第二项内容。"
+        if not cover:
+            assert text[0] == "民事委托代理合同"
+            with ZipFile(BytesIO(content)) as output:
+                assert "word/media/image1.png" not in output.namelist()
+                assert private_name.encode() not in output.read(word.MAIN)
+
+
+def test_small_word_template_upload_checks_contents_and_reports_format_separately(tmp_path, monkeypatch):
+    def get_db():
+        conn = sqlite3.connect(tmp_path / "case.db")
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    monkeypatch.setattr(contracts, "TEMPLATE_DIR", tmp_path / "templates")
+    monkeypatch.setattr(contracts, "PREVIEW_DIR", tmp_path / "previews")
+    monkeypatch.setenv("CASE_BINDING_VERIFICATION_DISABLED", "1")
+    app = FastAPI()
+    contracts.register_case_automation_routes(app, get_db)
+    template = Document()
+    template.add_paragraph("委托人：{{client.name}}")
+    template.add_table(rows=1, cols=1).cell(0, 0).text = "自定义合同版式"
+    buffer = BytesIO()
+    template.save(buffer)
+
+    with TestClient(app) as client:
+        path = "/api/contract-templates"
+        filename = "匿名样例．ＤＯＣＸ"
+        uploaded = client.post(path, files={"file": (filename, buffer.getvalue(), "application/octet-stream")})
+        assert uploaded.status_code == 200, uploaded.text
+        assert uploaded.json()["name"] == "匿名样例"
+        assert uploaded.json()["original_filename"] == filename
+        review = f"{path}/{uploaded.json()['id']}"
+        fields = client.post(review + "/analyze").json()["mappings"]
+        result = client.post(review + "/preview?format=docx", json={
+            "items": fields, "values": {"client.name": "匿名公司"},
+        })
+        assert result.status_code == 200, result.text
+        filled = Document(BytesIO(result.content))
+        assert filled.paragraphs[0].text == "委托人：匿名公司"
+        assert filled.tables[0].cell(0, 0).text == "自定义合同版式"
+
+        for invalid_name, content, reason in (
+            ("匿名样例.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "旧版 Office"),
+            ("破损文件.docx", b"sample plain text", "有效的 DOCX"),
+            ("空白文件.docx", b"", "文件为空"),
+        ):
+            invalid = client.post(path, files={"file": (invalid_name, content)})
+            assert invalid.status_code == 400
+            assert reason in invalid.json()["detail"]
+            assert "20 MB" not in invalid.json()["detail"]
+
+        monkeypatch.setattr(contracts, "MAX_TEMPLATE_BYTES", 10)
+        oversized = client.post(path, files={"file": ("过大文件.docx", buffer.getvalue())})
+        assert oversized.status_code == 413
+        assert "20 MB" in oversized.json()["detail"]
+        assert len(list((tmp_path / "templates").glob("*.docx"))) == 1
 
 
 def test_default_template_branding_and_preview_archive(tmp_path, monkeypatch):
@@ -59,7 +195,7 @@ def test_default_template_branding_and_preview_archive(tmp_path, monkeypatch):
         conn.executescript("""
         CREATE TABLE case_manager_cases(id INTEGER PRIMARY KEY, title TEXT, current_stage TEXT, case_type TEXT);
         INSERT INTO case_manager_cases VALUES(1,'匿名合同查验案件','一审','示例纠纷');
-        CREATE TABLE case_manager_clients(id INTEGER PRIMARY KEY, identity_code TEXT, address TEXT,
+        CREATE TABLE case_manager_clients(id INTEGER PRIMARY KEY, client_type TEXT, identity_code TEXT, address TEXT,
             legal_representative TEXT, phone TEXT, legal_representative_title TEXT, contact_person TEXT);
         CREATE TABLE case_manager_parties(id INTEGER PRIMARY KEY, case_id INTEGER, sort_order INTEGER,
             client_id INTEGER, party_group TEXT, name TEXT, credit_code TEXT, role TEXT);
@@ -119,6 +255,11 @@ def test_default_template_branding_and_preview_archive(tmp_path, monkeypatch):
             "fee_plan": "staged_fixed", "fee_config": {"stage_fees": [
                 {"stage": "一审", "amount": "1000"}, {"stage": "执行", "amount": "800"},
             ]}, "fee_amount": "1000", "firm": {"name": "历史覆盖值"},
+            "custom_values": {
+                "case.number": "手动样例案号", "client.identity_code": "MANUAL-ID",
+                "client.legal_representative": "匿名代表人", "client.legal_representative_title": "经理",
+                "client.address": "匿名送达地址", "client.phone": "000-00000000",
+            },
         }})
         assert builtin.status_code == 200, builtin.text
         result = builtin.json()
@@ -130,6 +271,24 @@ def test_default_template_branding_and_preview_archive(tmp_path, monkeypatch):
         assert result["values"]["firm.bank"] == ""
         assert result["values"]["firm.account"] == "NEW-TEST-ACCOUNT"
         assert 'src="data:image/png;base64,' in client.get(result["html_url"]).text
+        builtin_word = client.get(result["download_url"]).content
+        builtin_text = "\n".join(p.text for p in Document(BytesIO(builtin_word)).paragraphs)
+        for text in ("案号：手动样例案号", "统一社会信用代码：MANUAL-ID", "法定代表人：匿名代表人（经理）",
+                     "送达地址：匿名送达地址", "联系电话：000-00000000"):
+            assert text in builtin_text
+        assert all(f"第{ordinal}条" in builtin_text for ordinal in "一二三四五六七八九十")
+        assert "第十一条" in builtin_text
+        assert "诉讼、仲裁及刑事案件辩护代理合同告知书" in builtin_text
+        staged_clause = builtin_text.split("（一）收费方案", 1)[1].split("（二）收款账号", 1)[0]
+        assert "一审代理费人民币1000元" in staged_clause
+        assert "执行代理费人民币800元" in staged_clause
+        assert "二审代理费" not in staged_clause
+        assert "本合同仅适用" not in staged_clause
+        assert all(f"方案{label}" not in staged_clause for label in "ABCD")
+        with ZipFile(BUNDLED_CONTRACT) as source, ZipFile(BytesIO(builtin_word)) as filled:
+            for part in ("word/styles.xml", "word/settings.xml", "word/footer1.xml"):
+                assert source.read(part) == filled.read(part)
+            assert b"NUMPAGES" in filled.read("word/footer3.xml")
         fee_profile = {"lawyers": [{"name": "示例代理律师"}], "authority_lines": ["代为答辩。"]}
         for plan, config, expected in (
             ("fixed", {"base_amount": "  "}, ["固定律师费"]),
@@ -145,6 +304,22 @@ def test_default_template_branding_and_preview_archive(tmp_path, monkeypatch):
             assert response["missing"] == expected
             if config.get("risk_method") == "recovery_tiered":
                 assert response["values"]["engagement.fee_risk_items"] == "实际回款达到5万元时按10%计收"
+
+        for plan, config, expected_text in (
+            ("fixed", {"base_amount": "1000"}, "本次法律服务为人民币"),
+            ("base_risk", {"base_amount": "1000", "rate": "5", "success_amount_wan": "3"}, "最终承担金额之差额部分的5%"),
+            ("recovery_tiered", {"base_amount": "1000", "tiers": [{"upper": "20", "rate": "5"}]},
+             "回款金额不足 20 万元的部分，按 5% 计收风险代理费。"),
+        ):
+            response = client.post(case + "/contracts/preview", json={"profile": {
+                **fee_profile, "fee_plan": plan, "fee_config": config,
+            }}).json()
+            content = client.get(response["download_url"]).content
+            paragraphs = "\n".join(p.text for p in Document(BytesIO(content)).paragraphs)
+            clause = paragraphs.split("（一）收费方案", 1)[1].split("（二）收款账号", 1)[0]
+            assert expected_text in clause
+            assert "本合同仅适用" not in clause and "不适用" not in clause
+            assert all(f"方案{label}" not in clause for label in "ABCD")
 
         template = Document()
         template.sections[0].header.paragraphs[0].text = "{{firm.logo}}"
@@ -165,6 +340,16 @@ def test_default_template_branding_and_preview_archive(tmp_path, monkeypatch):
         review_path = f"{settings}/{template_id}"
         reviewed = client.post(review_path + "/analyze").json()
         assert client.get(settings + "/default").json()["default_template"]["kind"] == "builtin"
+        sample_url = review_path + "/preview"
+        assert client.post(sample_url + "?format=docx", json={}).content == buffer.getvalue()
+        sample_request = {"items": reviewed["mappings"], "values": {"client.name": "映射示例公司"}}
+        sample_word = client.post(sample_url + "?format=docx", json=sample_request)
+        assert sample_word.status_code == 200, sample_word.text
+        assert Document(BytesIO(sample_word.content)).paragraphs[0].text == "甲方：映射示例公司"
+        sample_preview = client.post(sample_url, json=sample_request).json()
+        assert sample_preview["renderer"] == "reading"
+        assert "映射示例公司" in sample_preview["html"]
+        assert "由双方另行确认的原文。" in sample_preview["html"]
         saved = client.put(review_path + "/mappings", json={
             "mapping_revision": reviewed["structure"]["mapping_revision"],
             "items": reviewed["mappings"], "make_default": True,
@@ -207,4 +392,68 @@ def test_default_template_branding_and_preview_archive(tmp_path, monkeypatch):
         assert exported.status_code == 200, exported.text
         assert Path(exported.json()["absolute_path"]).read_bytes() == word
         assert client.post(case + "/contracts/export", json={"preview_token": current["preview_token"]}).status_code == 404
+        assert client.put(review_path + "/mappings", json={
+            "items": [], "make_default": True,
+        }).status_code == 200
+        preserve = client.post(case + "/contracts/preview", json={}).json()
+        assert client.get(preserve["download_url"]).content == buffer.getvalue()
         assert client.put(settings + "/default", json={"template_id": None}).json()["default_template"]["kind"] == "builtin"
+
+        # A template in the library can be used for one case without changing
+        # the installation default. Live and paginated views share one DOCX.
+        state = client.get(case + "/contract-profile").json()
+        assert state["default_template"]["kind"] == "builtin"
+        assert [item["id"] for item in state["available_templates"]] == [-1, template_id]
+        choice = {"custom_values": {"template.selection": str(template_id)}}
+        assert client.put(case + "/contract-profile", json=choice).status_code == 200
+        calls = []
+
+        def paginate_same_word(path, anchors):
+            calls.append(path.read_bytes())
+            path.with_suffix(".pdf").write_bytes(b"fixture pdf")
+            rendered = path.with_suffix(".html")
+            rendered.write_text("fixture paginated preview", encoding="utf-8")
+            return rendered
+
+        monkeypatch.setattr(contracts, "_render_contract_exact_html", paginate_same_word)
+        live = client.post(case + "/contracts/preview", json={"preview_mode": "live"}).json()
+        assert live["renderer"] == "reading" and live["template_id"] == template_id
+        assert calls == []
+        live_word = client.get(live["download_url"]).content
+        assert live_word == buffer.getvalue()
+        live_html = client.get(live["html_url"]).text
+        assert "由双方另行确认的原文。" in live_html
+        pagination = client.post(live["pagination_url"])
+        assert pagination.status_code == 200, pagination.text
+        assert client.get(pagination.json()["html_url"]).text == "fixture paginated preview"
+        assert client.get(live["html_url"]).text == live_html
+        assert client.post(live["pagination_url"]).status_code == 200
+        assert calls == [live_word]
+        archived = client.post(case + "/contracts/export", json={"preview_token": live["preview_token"]})
+        assert archived.status_code == 200, archived.text
+        assert Path(archived.json()["absolute_path"]).read_bytes() == live_word
+        assert client.post(live["pagination_url"]).status_code == 404
+
+        with get_db() as conn:
+            conn.execute("INSERT INTO case_manager_clients VALUES(2,'单位','ARCHIVE-ID','','','','','')")
+            conn.execute("INSERT INTO case_manager_parties VALUES(2,1,1,2,'client','另一匿名公司','','被告')")
+        overrides = {
+            "client.name:匿名测试委托人.identity_code": "FIRST-MANUAL-ID",
+            "client.id:2.legal_representative": "匿名第二代表",
+            "client.id:2.address": "匿名第二地址",
+        }
+        assert client.put(case + "/contract-profile", json={"custom_values": overrides}).status_code == 200
+        with get_db() as conn:
+            conn.execute("UPDATE case_manager_parties SET id=3 WHERE id=2")
+        state = client.get(case + "/contract-profile").json()
+        assert state["custom_values"] == overrides
+        first_party, second_party = state["context"]["clients"]
+        assert first_party["identity_code"] == "FIRST-MANUAL-ID"
+        assert second_party["legal_representative"] == "匿名第二代表"
+        multiple = client.post(case + "/contracts/preview", json={}).json()
+        assert multiple["values"]["client.details"].splitlines() == [
+            "匿名测试委托人，证件号码：FIRST-MANUAL-ID",
+            "另一匿名公司，证件号码：ARCHIVE-ID，法定代表人：匿名第二代表，送达地址：匿名第二地址",
+        ]
+        multiple_word = client.get(multiple["download_url"]).content
+        assert multiple["values"]["client.details"] in "\n".join(p.text for p in Document(BytesIO(multiple_word)).paragraphs)

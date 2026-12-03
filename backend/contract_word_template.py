@@ -7,7 +7,9 @@ import re
 import unicodedata
 from bisect import bisect_right
 from collections import defaultdict
+from collections.abc import Callable, Iterator
 from copy import deepcopy
+from dataclasses import dataclass
 from io import BytesIO
 from math import isfinite
 from pathlib import Path
@@ -38,13 +40,16 @@ MAX_MAPPINGS = 1000
 MAX_PARAGRAPHS = 5000
 
 TOKEN = re.compile(r"\{\{\s*([^{}\r\n]{1,100}?)\s*\}\}|【\s*([^【】\r\n]{1,100}?)\s*】")
-BLANK = re.compile(r"[_＿﹏]{2,}|〔[\s　]*〕|[（(][\s　]*[）)]|\[\s*\]|…{2,}")
-LABEL = re.compile(r"^\s*([^：:\r\n]{1,36})\s*[：:]\s*")
+BLANK = re.compile(r"[_＿﹏]{2,}|【\s*】|〔\s*〕|[（(]\s*[）)]|\[\s*\]|…{2,}")
+LABEL = re.compile(r"^\s*([^：:；;，,　\r\n]{1,36})\s*[：:]\s*")
 PARTY_FIELDS = {"client.name", "firm.name", "opponents.names"}
-PARTY_LABEL_DIVIDER = re.compile(r"[；;　]+| {2,}")
+INLINE_LABEL_DIVIDER = re.compile(r"[；;，,　]+| {2,}")
 CLAUSE_HEADING = re.compile(r"^(?:第[一二三四五六七八九十百〇\d]+条\s*|[一二三四五六七八九十百〇\d]+[、．.]\s*)")
 DANGEROUS_FIELDS = re.compile(r"(?:^|\s)(?:DDE(?:AUTO)?|INCLUDETEXT|INCLUDEPICTURE|LINK|DATABASE|RD)(?:\s|$)", re.I)
 BOOLEAN_KEY = re.compile(r"^engagement\.(authorization|fee_plan|matter_kind)\.")
+FEE_MARKER = re.compile(r"\{\{\s*([#/])\s*engagement\.fee_plan\.([a-z_]+)\s*\}\}")
+FEE_OPTION_LABEL = re.compile(r"^\s*方案\s*[A-DＡ-Ｄ]\s*[.．、:：。)）][ \u3000]*", re.I)
+FEE_PLANS = frozenset({"fixed", "staged_fixed", "base_risk", "recovery_tiered"})
 
 ROLE_ALIASES = {
     "甲方(委托人)": "client.name",
@@ -67,7 +72,12 @@ ROLE_ALIASES = {
     "乙方电话": "firm.phone",
     "乙方邮箱": "firm.email",
     "乙方统一社会信用代码": "firm.credit_code",
+    "乙方法定代表人": "firm.legal_representative",
     "甲方统一社会信用代码": "client.identity_code",
+    "委托人统一社会信用代码": "client.identity_code",
+    "甲方法定代表人": "client.legal_representative",
+    "委托人法定代表人": "client.legal_representative",
+    "甲方联系人": "client.contact_person",
     "甲方送达地址": "client.address",
     "甲方电子邮箱": "client.email",
     "委托人名称": "client.name",
@@ -81,6 +91,8 @@ ROLE_ALIASES = {
     "代理权限清单": "engagement.authority_lines",
     "委托事项条款": "engagement.scope",
     "代理事项": "engagement.scope",
+    "案件编号": "case.number",
+    "案件案号": "case.number",
     "律师费条款": "engagement.fee_clause",
     "律师服务费条款": "engagement.fee_clause",
     "律师代理费": "engagement.fee_amount",
@@ -216,6 +228,14 @@ class _WordTemplate:
         }
         if sum(map(len, self.paragraphs.values())) > MAX_PARAGRAPHS:
             raise ValueError("Word 模板段落超过 5000 段")
+        self.fee_blocks = _fee_blocks(self.paragraphs[MAIN])
+        self.fee_markers = {
+            marker for block in self.fee_blocks for marker in (block.opening, block.closing)
+        }
+        self.paragraph_fee_plans = {
+            paragraph: block.plan for block in self.fee_blocks
+            for paragraph in block.paragraphs()
+        }
         self.changed: set[str] = set()
         self.new_media: dict[str, bytes] = {}
         self.replaced_picture_ids: dict[str, set[str]] = defaultdict(set)
@@ -329,6 +349,8 @@ class _WordTemplate:
         return targets
 
     def write(self) -> bytes:
+        if not self.changed:
+            return self.path.read_bytes()
         removed = self._discard_stale_images()
         output = BytesIO()
         with ZipFile(self.path) as source, ZipFile(output, "w", ZIP_DEFLATED) as target:
@@ -349,15 +371,64 @@ def validate_docx(path: Path) -> None:
 
 
 def _nodes(paragraph: etree._Element) -> list[etree._Element]:
-    return [
-        node for node in paragraph.iter(_q(W, "t"))
+    return list(_paragraph_nodes(paragraph, _q(W, "t")))
+
+
+def _paragraph_nodes(paragraph: etree._Element, *tags: str):
+    return (
+        node for node in paragraph.iter(*tags)
         if next(node.iterancestors(_q(W, "p")), None) is paragraph
         and next(node.iterancestors(_q(W, "del")), None) is None
-    ]
+    )
 
 
 def _text(element: etree._Element) -> str:
     return "".join(node.text or "" for node in _nodes(element))
+
+
+@dataclass(frozen=True)
+class _FeeBlock:
+    plan: str
+    opening: etree._Element
+    closing: etree._Element
+    content: tuple[etree._Element, ...]
+
+    def paragraphs(self) -> Iterator[etree._Element]:
+        return (paragraph for item in self.content for paragraph in item.iter(_q(W, "p")))
+
+
+def _fee_blocks(paragraphs: list[etree._Element]) -> list[_FeeBlock]:
+    blocks = []
+    pending = None
+    for paragraph in paragraphs:
+        source = _text(paragraph).strip()
+        marker = FEE_MARKER.search(source)
+        if not marker:
+            continue
+        if marker[0] != source or _placeholder_interrupts(paragraph) or paragraph.xpath(
+            "./w:pPr/w:sectPr", namespaces=NS,
+        ):
+            raise ValueError("收费方案起止标记必须各自占一段，且与条款位于同一正文或表格单元格内")
+        action, plan = marker.groups()
+        if plan not in FEE_PLANS:
+            raise ValueError(f"Word 模板中的收费方案标记无法识别：{plan}")
+        if action == "#" and pending is None:
+            pending = (plan, paragraph)
+            continue
+        if action != "/" or pending is None or plan != pending[0]:
+            raise ValueError("收费方案起止标记需成对使用，各方案条款不得嵌套")
+        opening = pending[1]
+        parent = opening.getparent()
+        if parent is not paragraph.getparent():
+            raise ValueError("收费方案的两个标记须处于同一正文或同一个表格单元格内")
+        content = tuple(parent[parent.index(opening) + 1:parent.index(paragraph)])
+        if not content:
+            raise ValueError("收费方案起止标记之间须填写该方案的条款")
+        blocks.append(_FeeBlock(plan, opening, paragraph, content))
+        pending = None
+    if pending is not None:
+        raise ValueError("Word 模板中的收费方案缺少结束标记")
+    return blocks
 
 
 PLACEHOLDER_INTERRUPTS = {
@@ -371,15 +442,42 @@ def _placeholder_interrupts(paragraph: etree._Element) -> list[int]:
     positions = []
     offset = 0
     text_tag = _q(W, "t")
-    for node in paragraph.iter(text_tag, *PLACEHOLDER_INTERRUPTS):
-        if (next(node.iterancestors(_q(W, "p")), None) is not paragraph
-                or next(node.iterancestors(_q(W, "del")), None) is not None):
-            continue
+    for node in _paragraph_nodes(paragraph, text_tag, *PLACEHOLDER_INTERRUPTS):
         if node.tag == text_tag:
             offset += len(node.text or "")
         else:
             positions.append(offset)
     return positions
+
+
+def _paragraph_display(paragraph: etree._Element) -> dict[str, Any]:
+    properties = paragraph.find(f"./{{{W}}}pPr/{{{W}}}jc")
+    value = properties.get(_q(W, "val"), "") if properties is not None else ""
+    alignment = {
+        "start": "left", "end": "right", "left": "left", "right": "right",
+        "center": "center", "both": "justify", "distribute": "justify",
+    }.get(value, "left")
+    fragments = []
+    separators = []
+    offset = 0
+    text_tag = _q(W, "t")
+    tab = _q(W, "tab")
+    for node in _paragraph_nodes(paragraph, text_tag, tab, _q(W, "br"), _q(W, "cr")):
+        if node.tag != text_tag:
+            separators.append({"offset": offset, "kind": "tab" if node.tag == tab else "break"})
+            continue
+        end = offset + len(node.text or "")
+        run_properties = node.getparent().find(_q(W, "rPr"))
+        styles = {}
+        if run_properties is not None:
+            for tag, name in (("b", "bold"), ("i", "italic"), ("u", "underline")):
+                element = run_properties.find(_q(W, tag))
+                if element is not None and element.get(_q(W, "val")) not in {"0", "false", "off", "none"}:
+                    styles[name] = True
+        if styles and end > offset:
+            fragments.append({"start": offset, "end": end, **styles})
+        offset = end
+    return {"alignment": alignment, "fragments": fragments, "separators": separators}
 
 
 def _crosses_placeholder_interrupt(span: tuple[int, int], interrupts: list[int]) -> bool:
@@ -522,8 +620,119 @@ def _adjacent_cell_label(paragraph: etree._Element) -> str:
     return " ".join(_text(item) for item in previous.findall(_q(W, "p"))).strip()
 
 
-def _infer_heading_label(text: str) -> str:
-    return CLAUSE_HEADING.sub("", text.strip()).rstrip("：:")
+def _table_column(paragraph: etree._Element) -> tuple[etree._Element, int] | None:
+    cell = next(paragraph.iterancestors(_q(W, "tc")), None)
+    if cell is None:
+        return None
+    table = next(cell.iterancestors(_q(W, "tbl")), None)
+    row = next(cell.iterancestors(_q(W, "tr")), None)
+    if table is None or row is None:
+        return None
+    properties = row.find(f"./{{{W}}}trPr/{{{W}}}gridBefore")
+    first_column = properties.get(_q(W, "val"), "0") if properties is not None else "0"
+    column = int(first_column) if first_column.isdecimal() else 0
+    for previous in cell.itersiblings(_q(W, "tc"), preceding=True):
+        span = previous.find(f"./{{{W}}}tcPr/{{{W}}}gridSpan")
+        width = span.get(_q(W, "val"), "1") if span is not None else "1"
+        column += int(width) if width.isdecimal() else 1
+    return table, column
+
+
+def _label_segments(source: str, interrupts: list[int]):
+    """Split combined field lines at real leading labels, keeping value punctuation."""
+    candidates = [(match.start(), match.end()) for match in INLINE_LABEL_DIVIDER.finditer(source)]
+    candidates.extend((offset, offset) for offset in interrupts)
+    start = 0
+    for before, after in sorted(set(candidates)):
+        if before > start and LABEL.match(source[after:]):
+            yield start, before
+            start = after
+    yield start, len(source)
+
+
+def _text_mappings(
+    source: str, location: dict[str, Any], semantic_fields: dict[str, dict[str, Any]],
+    aliases: dict[str, set[str]], role: str, adjacent_label: str, interrupts: list[int],
+    controlled_spans: list[tuple[int, int]], warnings: set[str],
+) -> tuple[list[dict[str, Any]], set[str]]:
+    mappings = []
+    seen_roles = set()
+    for start, end in _label_segments(source, interrupts):
+        segment = source[start:end]
+        label_match = LABEL.match(segment)
+        label = label_match[1] if label_match else adjacent_label if start == 0 else ""
+        key, confidence = _detect_field(label, semantic_fields, aliases, role)
+        heading_key, _ = _detect_field(segment.strip().rstrip("：:"), semantic_fields, aliases)
+        party = key if key in PARTY_FIELDS else heading_key if heading_key in PARTY_FIELDS else ""
+        if party:
+            role = party.split(".", 1)[0]
+            seen_roles.add(role)
+
+        tokens = []
+        for token in TOKEN.finditer(source, start, end):
+            if any(_overlaps(token.span(), span) for span in controlled_spans):
+                continue
+            if _crosses_placeholder_interrupt(token.span(), interrupts):
+                warnings.add("跨换行、制表符或图片的占位符未自动匹配，请在 Word 中将占位符写在同一行。")
+            else:
+                tokens.append(token)
+        if tokens:
+            for token in tokens:
+                token_label = token.group(1) or token.group(2)
+                token_key, token_confidence = _detect_field(token_label, semantic_fields, aliases, role)
+                if not token_key and token.group(1) is None and len(token_label) < 2:
+                    continue
+                mappings.append(_mapping(
+                    semantic_fields, {**location, "start": token.start(), "end": token.end()},
+                    "replace_token", token[0], token_key, token_confidence, label=token_label,
+                    confirmed=bool(token_key) and (
+                        token.group(1) is not None or segment.strip() != token[0] or token_key in PARTY_FIELDS
+                    ),
+                ))
+            continue
+
+        if key or _normalize_label(label) in GENERIC_LABELS:
+            offset = start + (label_match.end() if label_match else 0)
+            remainder = source[offset:end]
+            blanks = list(BLANK.finditer(remainder))
+            exact_blank = BLANK.fullmatch(remainder.strip())
+            unit_blank = re.fullmatch(rf"(?:{BLANK.pattern})\s*[元份%％]", remainder.strip())
+            if not remainder.strip() or exact_blank or (unit_blank and key.endswith(("amount", "copies"))):
+                blank_start = offset + (blanks[0].start() if blanks else len(remainder))
+                blank_end = offset + (blanks[0].end() if blanks else len(remainder))
+                if not remainder.strip() and label_match:
+                    # Use the style of the trailing spaces when they form a Word blank.
+                    blank_start = start + len(label_match[0].rstrip())
+                blank_span = (blank_start, blank_end)
+                if not _crosses_placeholder_interrupt(blank_span, interrupts) and not any(
+                    _overlaps(blank_span, span) for span in controlled_spans
+                ):
+                    mappings.append(_mapping(
+                        semantic_fields, {**location, "start": blank_start, "end": blank_end},
+                        "fill_blank", source[blank_start:blank_end], key, confidence, label=label,
+                    ))
+                continue
+            if not blanks:
+                value_end = offset + len(remainder.rstrip())
+                if not _crosses_placeholder_interrupt((offset, value_end), interrupts) and not any(
+                    _overlaps((offset, value_end), span) for span in controlled_spans
+                ):
+                    mappings.append(_mapping(
+                        semantic_fields, {**location, "start": offset, "end": value_end},
+                        "replace_text", source[offset:value_end], key, min(confidence, 0.75),
+                        label=label, confirmed=False,
+                    ))
+                    continue
+        for blank in BLANK.finditer(source, start, end):
+            if blank[0].strip() in {"()", "（）", "[]"} or any(
+                _overlaps(blank.span(), span) for span in controlled_spans
+            ):
+                continue
+            mappings.append(_mapping(
+                semantic_fields, {**location, "start": blank.start(), "end": blank.end()},
+                "fill_blank", blank[0], "", 0.0, label="待匹配的填写空白",
+            ))
+    return mappings, seen_roles
 
 
 def analyze_docx(
@@ -537,6 +746,7 @@ def analyze_docx(
         "paragraphs": [],
         "tables": len(list(body.iter(_q(W, "tbl")))),
         "sections": len(list(body.iter(_q(W, "sectPr")))),
+        "fee_blocks": list(dict.fromkeys(block.plan for block in template.fee_blocks)),
     }
     mappings: list[dict[str, Any]] = []
     warnings: set[str] = set()
@@ -549,45 +759,41 @@ def analyze_docx(
                 controlled_paragraphs[paragraph].append((index, control))
             elif _control_label(control) and not _pictures_in_control(control):
                 warnings.add("多段或嵌套 Word 内容控件需在 Word 内简化后才能自动填写。")
-        role = ""
-        last_party_paragraph = -1
-        pending_clause = ""
+        party_context: dict[tuple[etree._Element, int] | None, tuple[str, int]] = {}
         for index, paragraph in enumerate(template.paragraphs[part]):
+            if paragraph in template.fee_markers:
+                continue
             source = _text(paragraph)
             location = {
                 "scope": _scope(part), "part": part, "paragraph": index,
                 "source": source, "context": _paragraph_context(paragraph),
             }
-            structure["paragraphs"].append({"locator": location, "text": source})
-            if index - last_party_paragraph > 7 or CLAUSE_HEADING.match(source.strip()):
+            if paragraph in template.paragraph_fee_plans:
+                location["fee_plan"] = template.paragraph_fee_plans[paragraph]
+            structure["paragraphs"].append({
+                "locator": location, "text": source, "display": _paragraph_display(paragraph),
+            })
+            column = _table_column(paragraph)
+            role, last_party_paragraph = party_context.get(column, party_context.get(None, ("", -1)))
+            if (column is None and index - last_party_paragraph > 7) or CLAUSE_HEADING.match(source.strip()):
                 role = ""
-            label_match = LABEL.match(source)
-            adjacent_label = _adjacent_cell_label(paragraph)
-            label = label_match[1] if label_match else adjacent_label
-            key, confidence = _detect_field(label, semantic_fields, aliases, role)
-            leading_key, _ = _detect_field(_infer_heading_label(source), semantic_fields, aliases)
-            party_fields = {key, leading_key}.intersection(PARTY_FIELDS)
-            if party_fields:
-                for segment in PARTY_LABEL_DIVIDER.split(source)[1:]:
-                    match = LABEL.match(segment)
-                    if match:
-                        other_key, _ = _detect_field(match[1], semantic_fields, aliases)
-                        if other_key in PARTY_FIELDS:
-                            party_fields.add(other_key)
-                role = next(iter(party_fields)).split(".", 1)[0] if len(party_fields) == 1 else ""
-                last_party_paragraph = index
+                party_context.pop(column, None)
             detected_controls = controlled_paragraphs.get(paragraph, [])
             controlled_spans: list[tuple[int, int]] = []
             for control_index, control in detected_controls:
                 control_key, control_confidence = _control_field(control, semantic_fields, aliases)
                 control_label = _control_label(control)
-                if span := _control_span(control, paragraph):
+                span = _control_span(control, paragraph)
+                if span is not None:
                     controlled_spans.append(span)
                 checkbox = control.find(f"./{{{W}}}sdtPr/{{{W14}}}checkbox") is not None
                 if checkbox and not BOOLEAN_KEY.match(control_key):
                     control_key, control_confidence = "", 0.0
+                control_location = {**location, "control": control_index, "checkbox": checkbox}
+                if span is not None:
+                    control_location.update(start=span[0], end=span[1])
                 mappings.append(_mapping(
-                    semantic_fields, {**location, "control": control_index, "checkbox": checkbox},
+                    semantic_fields, control_location,
                     "content_control", control_label, control_key, control_confidence,
                     label=control_label or ("未命名复选框" if checkbox else "未命名内容控件"),
                 ))
@@ -605,83 +811,21 @@ def analyze_docx(
                     warnings.add("复杂兼容图形中的律所标识需分别核对各个图片位置。")
                 mappings.append(_mapping(
                     semantic_fields, {**location, "image": image_index}, "replace_image",
-                    next((label for label in labels if label.strip()), f"图片 {image_index + 1}"),
+                    "律所标识" if recognized else f"图片 {image_index + 1}",
                     "firm.logo" if recognized else "", 1.0 if recognized else 0.0,
                     label="图片（可指定为律所标识）", confirmed=recognized and not separate_alternative,
                 ))
-            tokens = []
-            interrupts = None
-            for token in TOKEN.finditer(source):
-                if any(_overlaps(token.span(), span) for span in controlled_spans):
-                    continue
-                if interrupts is None:
-                    interrupts = _placeholder_interrupts(paragraph)
-                if _crosses_placeholder_interrupt(token.span(), interrupts):
-                    warnings.add("跨换行、制表符或图片的占位符未自动匹配，请在 Word 中将占位符写在同一行。")
-                else:
-                    tokens.append(token)
-            if tokens:
-                for token in tokens:
-                    label = token.group(1) or token.group(2)
-                    key, confidence = _detect_field(label, semantic_fields, aliases, role)
-                    if not key and token.group(1) is None and len(label) < 2:
-                        continue
-                    mappings.append(_mapping(
-                        semantic_fields, {**location, "start": token.start(), "end": token.end()},
-                        "replace_token", token[0], key, confidence, label=label,
-                    ))
-                pending_clause = ""
-                continue
-            if detected_controls:
-                continue
-            generic_label = _normalize_label(label) in GENERIC_LABELS
-            if (key or generic_label) and (label_match or adjacent_label):
-                offset = label_match.end() if label_match else 0
-                remainder = source[offset:]
-                blanks = list(BLANK.finditer(remainder))
-                exact_blank = BLANK.fullmatch(remainder.strip())
-                unit_blank = re.fullmatch(rf"(?:{BLANK.pattern})\s*[元份%％]", remainder.strip())
-                if not remainder.strip() or exact_blank or (unit_blank and key.endswith(("amount", "copies"))):
-                    start = offset + (blanks[0].start() if blanks else len(remainder))
-                    end = offset + (blanks[0].end() if blanks else len(remainder))
-                    mappings.append(_mapping(
-                        semantic_fields, {**location, "start": start, "end": end},
-                        "fill_blank", source[start:end], key, confidence, label=label,
-                    ))
-                    pending_clause = ""
-                    continue
-                if not blanks:
-                    end = len(source.rstrip())
-                    mappings.append(_mapping(
-                        semantic_fields, {**location, "start": offset, "end": end},
-                        "replace_text", source[offset:end], key, min(confidence, 0.75),
-                        label=label, confirmed=False,
-                    ))
-                    pending_clause = ""
-                    continue
-            for blank in BLANK.finditer(source):
-                if blank.start() == blank.end() or blank[0].strip() in {"()", "（）", "[]"}:
-                    continue
-                mappings.append(_mapping(
-                    semantic_fields, {**location, "start": blank.start(), "end": blank.end()},
-                    "fill_blank", blank[0], "", 0.0, label="待匹配的填写空白",
-                ))
-            heading = _infer_heading_label(source)
-            heading_key, _ = _detect_field(heading, semantic_fields, aliases)
-            if heading_key in {"engagement.fee_clause", "engagement.scope", "engagement.authorization"}:
-                pending_clause = heading_key
-            elif pending_clause and source.strip().startswith(("本案", "甲方", "乙方", "委托", "代理", "律师")):
-                mappings.append(_mapping(
-                    semantic_fields, {**location, "start": 0, "end": len(source)},
-                    "replace_text", source, pending_clause, 0.6, confirmed=False,
-                ))
-                pending_clause = ""
-            elif source.strip():
-                pending_clause = ""
+            text_mappings, seen_roles = _text_mappings(
+                source, location, semantic_fields, aliases, role, _adjacent_cell_label(paragraph),
+                _placeholder_interrupts(paragraph), controlled_spans, warnings,
+            )
+            mappings.extend(text_mappings)
+            if seen_roles:
+                party_context[column] = (next(iter(seen_roles)) if len(seen_roles) == 1 else "", index)
         if root.xpath(".//w:checkBox", namespaces=NS):
             warnings.add("旧式 Word 表单复选框按原样保留，可换成带字段标签的内容控件。")
     if any(not item["confirmed"] for item in mappings):
-        warnings.add("部分位置需要确认。仅填写启用的映射，原有条款和图片会按模板保留。")
+        warnings.add("可按需确认建议。未设置字段的位置保留原文和图片。")
     if not any(item["semantic_key"] for item in mappings):
         warnings.add("未识别到可直接匹配的字段，可通过模板段落选择填写位置。")
     if len(mappings) > MAX_MAPPINGS:
@@ -703,19 +847,15 @@ def _content_nodes(control: etree._Element, paragraph: etree._Element) -> list[e
 
 
 def _span(source: str, locator: dict[str, Any], token: str, mode: str) -> tuple[int, int]:
-    if mode == "insert_text":
+    if mode == "insert_text" and "start" not in locator and "end" not in locator and not token:
         return len(source), len(source)
     start, end = locator.get("start"), locator.get("end")
     if (
-        isinstance(start, int) and isinstance(end, int)
-        and not isinstance(start, bool) and not isinstance(end, bool)
+        type(start) is int and type(end) is int
         and 0 <= start <= end <= len(source) and token == source[start:end]
-        and (start != end or mode == "fill_blank")
+        and (start == end if mode == "insert_text" else start != end or mode == "fill_blank")
     ):
         return start, end
-    if token and source.count(token) == 1:
-        start = source.index(token)
-        return start, start + len(token)
     raise ValueError("无法确定要替换的原文，请重新选择字段位置")
 
 
@@ -762,6 +902,11 @@ def _prepare_mappings(
             positioned.append((normalized, None, None))
             continue
         part, paragraph = template.paragraph(locator)
+        if paragraph in template.fee_markers:
+            raise ValueError("收费方案起止标记不能映射为合同字段")
+        locator.pop("fee_plan", None)
+        if paragraph in template.paragraph_fee_plans:
+            locator["fee_plan"] = template.paragraph_fee_plans[paragraph]
         source = _text(paragraph)
         if locator.get("source") != source:
             raise ValueError("Word 模板内容已变更，请重新分析并确认映射")
@@ -791,12 +936,10 @@ def _prepare_mappings(
             target = pictures[image_id]
         elif mode in {"replace_text", "replace_token", "insert_text", "fill_blank"}:
             span = _span(source, locator, token, mode)
-            if mode == "replace_token":
-                if paragraph not in paragraph_interrupts:
-                    paragraph_interrupts[paragraph] = _placeholder_interrupts(paragraph)
-                if _crosses_placeholder_interrupt(span, paragraph_interrupts[paragraph]):
-                    raise ValueError("占位符跨越换行、制表符或图片，请修正 Word 模板并重新识别")
-            locator["start"], locator["end"] = span
+            if paragraph not in paragraph_interrupts:
+                paragraph_interrupts[paragraph] = _placeholder_interrupts(paragraph)
+            if _crosses_placeholder_interrupt(span, paragraph_interrupts[paragraph]):
+                raise ValueError("字段跨越换行、制表符或图片，请分别选择位置")
         else:
             raise ValueError("存在未识别的映射方式")
         if target is not None:
@@ -804,6 +947,7 @@ def _prepare_mappings(
                 raise ValueError("同一 Word 位置不能重复映射")
             selected.add(target)
         if span is not None:
+            locator["start"], locator["end"] = span
             existing = ranges[(part, locator["paragraph"])]
             if any(_overlaps(span, other) for other in existing):
                 raise ValueError("同一段落中的字段位置重叠，请保留其中一个映射")
@@ -867,19 +1011,31 @@ def _text_elements(value: str) -> list[etree._Element]:
     return nodes
 
 
-def _join_run_text(paragraph: etree._Element) -> None:
-    # Word permits adjacent text nodes in one run. Some renderers skip later
-    # nodes when an earlier placeholder left an empty text node in that run.
-    for run in paragraph.xpath(".//w:r", namespaces=NS):
-        current = None
-        for node in list(run):
-            if node.tag != _q(W, "t"):
-                current = None
-            elif current is None:
-                current = node
+def _insert_outside_field(
+    container: etree._Element, node: etree._Element, nodes: list[etree._Element],
+    *, after: bool, elements: list[etree._Element],
+) -> bool:
+    """An insertion at the outside edge of a hyperlink or control stays outside it."""
+    wrappers = []
+    for ancestor in node.iterancestors():
+        if ancestor is container:
+            break
+        if ancestor.tag in {_q(W, "hyperlink"), _q(W, "sdt"), _q(W, "fldSimple")}:
+            wrappers.append(ancestor)
+    for wrapper in reversed(wrappers):
+        contained = [text for text in nodes if wrapper in text.iterancestors() and text.text]
+        if contained and contained[-1 if after else 0] is node:
+            run = etree.Element(_q(W, "r"))
+            style = node.getparent().find(_q(W, "rPr"))
+            if style is not None:
+                run.append(deepcopy(style))
+            run.extend(elements)
+            if after:
+                wrapper.addnext(run)
             else:
-                _set_text(current, (current.text or "") + (node.text or ""))
-                run.remove(node)
+                wrapper.addprevious(run)
+            return True
+    return False
 
 
 def _replace_span(
@@ -888,30 +1044,60 @@ def _replace_span(
 ) -> None:
     if not nodes:
         if elements:
-            run = container.find(_q(W, "r"))
-            if run is None:
+            runs = container.findall(_q(W, "r"))
+            if runs:
+                run = runs[-1]
+            else:
                 run = etree.SubElement(container, _q(W, "r"))
+                style = container.find(f"./{{{W}}}pPr/{{{W}}}rPr")
+                if style is not None:
+                    run_style = deepcopy(style)
+                    for change in run_style.xpath(
+                        "./w:ins | ./w:del | ./w:moveFrom | ./w:moveTo | ./w:rPrChange", namespaces=NS,
+                    ):
+                        run_style.remove(change)
+                    run.append(run_style)
             run.extend(elements)
         return
     offsets = [0]
     for node in nodes:
         offsets.append(offsets[-1] + len(node.text or ""))
-    first = next((index for index in range(len(nodes)) if offsets[index + 1] > start), len(nodes) - 1)
+    at_caret = start == end and container.tag == _q(W, "p")
+    if at_caret and start:
+        first = next((index for index in range(len(nodes)) if offsets[index + 1] >= start), len(nodes) - 1)
+    else:
+        first = next((index for index in range(len(nodes)) if offsets[index + 1] > start), len(nodes) - 1)
     last = next((index for index in range(first, len(nodes)) if offsets[index + 1] >= end), len(nodes) - 1)
     node = nodes[first]
+    if at_caret and elements and start in (offsets[first], offsets[first + 1]):
+        if _insert_outside_field(
+            container, node, nodes, after=start == offsets[first + 1], elements=elements,
+        ):
+            return
+    prefix = (node.text or "")[:start - offsets[first]]
     tail = (nodes[last].text or "")[end - offsets[last]:]
-    _set_text(node, (node.text or "")[:start - offsets[first]])
-    if first == last:
-        if tail:
-            tail_node = etree.Element(_q(W, "t"))
-            _set_text(tail_node, tail)
-            elements = [*elements, tail_node]
-    else:
+    text_tag = _q(W, "t")
+    if elements and elements[0].tag == text_tag:
+        prefix += elements[0].text or ""
+        elements = elements[1:]
+    if first != last:
         for removed in nodes[first + 1:last]:
             _set_text(removed, "")
         _set_text(nodes[last], tail)
+    elif not elements:
+        prefix += tail
+    elif tail:
+        if elements[-1].tag == text_tag:
+            _set_text(elements[-1], (elements[-1].text or "") + tail)
+        else:
+            tail_node = etree.Element(text_tag)
+            _set_text(tail_node, tail)
+            elements = [*elements, tail_node]
+    _set_text(node, prefix)
     for element in reversed(elements):
         node.addnext(element)
+    if elements and not prefix:
+        node.getparent().remove(node)
 
 
 def _fill_checkbox(properties: etree._Element, checked: bool) -> str:
@@ -995,13 +1181,9 @@ def _inline_logo(
 
 
 def _replace_picture(
-    template: _WordTemplate, part: str, picture: etree._Element, logo: bytes | None,
+    template: _WordTemplate, part: str, picture: etree._Element, logo: bytes,
 ) -> None:
-    container, alternatives = _picture_alternatives(picture)
-    if logo is None:
-        template.replaced_picture_ids[part].update(_relationship_ids(container))
-        container.getparent().remove(container)
-        return
+    _, alternatives = _picture_alternatives(picture)
     identifier = template.logo_relationship(part, logo)
     for original in alternatives:
         template.replaced_picture_ids[part].update(_relationship_ids(original))
@@ -1014,13 +1196,27 @@ def _replace_picture(
 
 def fill_docx(
     path: Path, mappings: list[dict[str, Any]], values: dict[str, str], *, logo: bytes | None = None,
+    transform: Callable[[_WordTemplate], None] | None = None,
+    anchors: dict[str, str] | None = None,
 ) -> tuple[bytes, list[str]]:
     """Fill selected fields in the original package, returning named missing inputs."""
     template = _WordTemplate(path)
     positioned = [
         item for item in _prepare_mappings(template, mappings, None) if item[1] is not None
     ]
-    logo, logo_size = _as_logo(logo)
+    plan = None
+    if template.fee_blocks:
+        plan = values.get("engagement.fee_plan") or template.fee_blocks[0].plan
+        if not any(block.plan == plan for block in template.fee_blocks) and not any(
+            item[0]["semantic_key"] == "engagement.fee_clause" and not item[0]["locator"].get("fee_plan")
+            for item in positioned
+        ):
+            raise ValueError("当前 Word 模板没有所选收费方式的条款，请切换收费方式或合同模板")
+        positioned = [
+            item for item in positioned if item[0]["locator"].get("fee_plan", plan) == plan
+        ]
+        _apply_fee_blocks(template, plan)
+    logo, logo_size = _as_logo(logo if any(item[0]["semantic_key"] == "firm.logo" for item in positioned) else None)
     missing: list[str] = []
     # Right-to-left replacements leave the original offsets of earlier fields intact.
     positioned.sort(key=lambda item: (
@@ -1031,12 +1227,18 @@ def fill_docx(
         mode = mapping["fill_type"]
         location = mapping["locator"]
         part = location["part"]
-        value = str(values.get(key) or "")
+        raw_value = values.get(key)
+        value = str(raw_value) if raw_value is not None else ""
         if mapping["required"] and (not logo if key == "firm.logo" else not value.strip()):
             missing.append(mapping["label"] or key)
-        template.changed.add(part)
         if mode == "replace_image":
-            _replace_picture(template, part, target, logo)
+            if logo:
+                _replace_picture(template, part, target, logo)
+                template.changed.add(part)
+            continue
+        if not value.strip() and key != "firm.logo" and mode != "replace_token":
+            continue
+        if key != "firm.logo" and not BOOLEAN_KEY.match(key) and mode != "content_control" and value == mapping["token_text"]:
             continue
         if key == "firm.logo":
             elements = [_inline_logo(template, part, logo, logo_size)] if logo else []
@@ -1046,17 +1248,42 @@ def fill_docx(
             elements = _text_elements(value)
         if mode == "content_control":
             _fill_control(target, paragraph, value, elements if key == "firm.logo" else None)
-        elif mode == "insert_text":
-            if elements:
-                original = paragraph.findall(_q(W, "r"))
-                run = etree.SubElement(paragraph, _q(W, "r"))
-                if original:
-                    style = original[-1].find(_q(W, "rPr"))
-                    if style is not None:
-                        run.append(deepcopy(style))
-                run.extend(elements)
         else:
             _replace_span(paragraph, _nodes(paragraph), location["start"], location["end"], elements)
-    for paragraph in {item[1] for item in positioned}:
-        _join_run_text(paragraph)
+        template.changed.add(part)
+    if transform is not None:
+        transform(template)
+    if plan is not None:
+        selected_blocks = [block for block in template.fee_blocks if block.plan == plan]
+        for block in selected_blocks:
+            for paragraph in block.paragraphs():
+                source = _text(paragraph)
+                if source.strip():
+                    label = FEE_OPTION_LABEL.match(source)
+                    if label:
+                        _replace_span(paragraph, _nodes(paragraph), 0, label.end(), [])
+                    break
+        if anchors is not None:
+            selected = (_text(paragraph).strip() for block in selected_blocks for paragraph in block.paragraphs())
+            anchor = next(filter(None, selected), "")
+            if anchor:
+                anchors["fee.anchor"] = anchor
     return template.write(), list(dict.fromkeys(missing))
+
+
+def _apply_fee_blocks(template: _WordTemplate, plan: str) -> None:
+    affected_cells = set()
+    for block in template.fee_blocks:
+        parent = block.opening.getparent()
+        remove = (block.opening, block.closing) if block.plan == plan else (
+            block.opening, *block.content, block.closing,
+        )
+        for item in remove:
+            template.replaced_picture_ids[MAIN].update(_relationship_ids(item))
+            parent.remove(item)
+        if parent.tag == _q(W, "tc"):
+            affected_cells.add(parent)
+    for cell in affected_cells:
+        if not len(cell) or cell[-1].tag != _q(W, "p"):
+            etree.SubElement(cell, _q(W, "p"))
+    template.changed.add(MAIN)

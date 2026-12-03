@@ -1012,6 +1012,11 @@
       "source": "backend/case_automation.py"
     },
     {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/contracts/preview/{token}/paginate",
+      "source": "backend/case_automation.py"
+    },
+    {
       "method": "GET",
       "path": "/api/case-manager/cases/{case_id}/contracts/preview/{token}/pdf",
       "source": "backend/case_automation.py"
@@ -2484,6 +2489,11 @@
     {
       "method": "PUT",
       "path": "/api/contract-templates/{template_id}/mappings",
+      "source": "backend/case_automation.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/contract-templates/{template_id}/preview",
       "source": "backend/case_automation.py"
     },
     {
