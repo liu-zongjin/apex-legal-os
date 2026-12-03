@@ -1,6 +1,10 @@
 (function () {
   'use strict';
 
+  // The article renderer escapes Markdown text and only emits approved URLs.
+  window.escapeHtml = window.escapeAttr = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  window.getProxyImageUrl = url => '/proxy/image?url=' + encodeURIComponent(url);
+
   function attach({ $, api, send, esc, icon, toast, openAsk }) {
     const pageSize = 20;
     const panel = $('caseResearch');
@@ -13,6 +17,54 @@
     let current = null;
     let active = false;
     let unlinkId = 0;
+    const brief = $('caseResearchBrief');
+    const briefToggle = $('caseResearchBriefToggle');
+    const briefPreviewRatio = 4 / 15;
+    let briefAnimation = null;
+
+    function updateBriefOverflow() {
+      if (!current || !active || current.editing || !brief.getClientRects().length) {
+        briefToggle.hidden = true;
+        return;
+      }
+      const overflowing = brief.scrollHeight > window.innerHeight / 3 + 1;
+      brief.classList.toggle('is-collapsed', overflowing && !current.briefExpanded);
+      brief.querySelectorAll('a[href]').forEach(link => {
+        if (overflowing && !current.briefExpanded) link.setAttribute('tabindex', '-1');
+        else link.removeAttribute('tabindex');
+      });
+      briefToggle.hidden = !overflowing;
+      briefToggle.textContent = current.briefExpanded ? '收起' : '展开全文';
+      briefToggle.setAttribute('aria-expanded', String(Boolean(current.briefExpanded)));
+    }
+
+    briefToggle.addEventListener('click', () => {
+      if (!current) return;
+      briefAnimation?.cancel();
+      briefAnimation = null;
+      const collapsing = current.briefExpanded;
+      const fullHeight = brief.getBoundingClientRect().height;
+      current.briefExpanded = !current.briefExpanded;
+      updateBriefOverflow();
+      if (collapsing) {
+        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!reducedMotion) {
+          briefAnimation = brief.animate([
+            { maxHeight: `${fullHeight}px` },
+            { maxHeight: `${window.innerHeight * briefPreviewRatio}px` },
+          ], { duration: 260, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+          briefAnimation.onfinish = () => { briefAnimation = null; };
+        }
+        window.scrollTo({ top: 0, behavior: reducedMotion ? 'instant' : 'smooth' });
+      }
+    });
+    window.addEventListener('resize', updateBriefOverflow);
+    let briefWidth = 0;
+    new ResizeObserver(entries => {
+      const width = entries[0].contentRect.width;
+      if (width !== briefWidth) { briefWidth = width; updateBriefOverflow(); }
+    }).observe(brief.parentElement);
+    brief.addEventListener('load', updateBriefOverflow, true);
 
     function endpoint(view, suffix) {
       return `/api/case-research/cases/${view.id}/${suffix}`;
@@ -20,6 +72,7 @@
 
     function setVisible() {
       panel.hidden = !active || !current;
+      requestAnimationFrame(updateBriefOverflow);
     }
 
     function setCase(id) {
@@ -61,12 +114,24 @@
     }
 
     function renderBrief(view) {
-      const brief = $('caseResearchBrief');
-      brief.textContent = view.brief || (view.articles === null
+      if (view.renderedBrief !== view.brief) {
+        view.briefExpanded = false;
+        view.renderedBrief = view.brief;
+      }
+      const text = view.brief || (view.articles === null
         ? (view.linkedError ? '案件要点读取失败。可点击「刷新研究」重试。' : '正在读取案件要点…')
         : '还没有整理案件要点。');
+      if (view.brief && (isLikelyMarkdown(text) || /(^|[^*])\*[^*\n]+\*/.test(text))) {
+        // Preserve ordinary line breaks in existing briefs while rendering Markdown.
+        brief.innerHTML = markdownBodyToHtml(text.replace(/([^\n ])\n(?=\S)/g, '$1  \n'));
+        brief.classList.add('is-markdown');
+      } else {
+        brief.textContent = text;
+        brief.classList.remove('is-markdown');
+      }
       brief.classList.toggle('is-empty', !view.brief);
       brief.hidden = view.editing;
+      requestAnimationFrame(updateBriefOverflow);
       $('caseResearchStart').hidden = view.editing;
       $('caseResearchEdit').disabled = startAI.disabled = view.articles === null;
       startAI.querySelector('span').textContent = view.brief ? 'AI 完善' : 'AI 起草';

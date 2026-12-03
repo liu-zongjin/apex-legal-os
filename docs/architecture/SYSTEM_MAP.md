@@ -1212,6 +1212,19 @@ their original content and date and display no inferred status. The version
 endpoint returns the current record and historical snapshots from one read.
 Shell 387 refreshes the frontend assets while preserving offline business data.
 
+## Automatic judicial case work
+
+Migration 32 adds local judicial automation switches and persistent homepage
+notices. Court Online uses the registered hearing saver and legal document
+folder binding. Judicial SMS retains its own matching and write flow. The
+homepage records successful automated hearing inserts and actual archive counts;
+repeat operations do not duplicate notices. Notice folder actions resolve the
+current validated case folder binding and are restricted to the local desktop.
+Turning an automation off preserves case suggestions and explicit actions.
+Background SMS downloads are separately opt-in because the provider can submit
+an electronic receipt. The case ledger resolves current and historical SMS
+references through the existing case-manager SMS deep link.
+
 ## Judicial SMS document download progress
 
 The existing download POST remains synchronous and adds a `progress` result.
@@ -1307,10 +1320,12 @@ path changes allow older download and workflow records to locate moved files.
 An interrupted filesystem move is reconciled using the recorded directory
 identity before its corresponding database paths are updated.
 Judicial SMS and court-online attachments share the default
-`#Stella电子送达归档`. Folder creation and migration of legacy court directories
+`#Stella短信电子送达`. Folder creation and migration of legacy court directories
 retain the existing Important Finder tag behavior. Renaming a current directory
-preserves its existing tags. Timeline output stays inside the work-products
-directory. Series child bindings keep their own directory names.
+preserves its existing tags. The default work-products directory is
+`stella办案工作成果`. Previous standard names are upgraded through the managed
+rename flow, and customized names remain available. Series child bindings keep
+their own directory names.
 
 ## Matter local shortcuts
 
@@ -1325,6 +1340,30 @@ existing middleware. Case API 403 errors retain their permission detail; only 40
 or actual login HTML triggers authentication navigation.
 Selection uses the existing macOS osascript picker pattern; opening uses argv without
 a shell and validates existence and saved kind. Only metadata is removed on unbind.
+
+## Preservation renewals
+
+`preservation_renewals.py` scans open cases at startup and every ten minutes while
+Stella runs. It catches up within the 45 calendar days before expiry and on the
+deadline day. Migration 31 adds the original court, two optional reference roles
+on matter shortcuts, and one durable job per preservation, case and deadline.
+Only shortcuts explicitly marked as the notice or initial application enter AI
+context. Case, party and preservation facts come from the case manager. The original
+court comes from the user's entry or the original preservation sources, and an
+arbitration institution or unrelated case court cannot substitute for it.
+
+The configured AI model drafts prose from those facts. A dedicated Word renderer
+controls the five reference layouts and emits no branded header. Files land at the
+root of the bound case folder. The worker checks for changes before publishing and
+never overwrites an existing file. The reminder center adds a dedicated
+`preservationRenewals` item only after a recorded outcome, and a failed job can
+retry. The folder-opening action uses the same direct-local permission as matter
+shortcuts. Reference inputs reuse the case-files workflow picker for a single
+file within the bound case folder or the native desktop file picker. The server
+resolves case-relative selections against the current binding at save time.
+The manual generate action shares the scheduled worker's claim and stored outcome,
+and polls with the case and deadline identity. It can also draft outside the
+automatic window and never replaces an existing generated file.
 
 ## Native Touch ID bridge
 
@@ -1430,8 +1469,10 @@ are skipped, and missed due dates catch up. Existing archives and history persis
 `backend/case_workflows.py` owns the additive `/case-workflows` workbench and
 `/api/case-workflows/cases/{case_id}/tasks` APIs. Existing case rows and folder
 bindings remain authoritative. Durable task metadata and unique output versions
-are atomic JSON/files under the bound folder's `Stella办案成果/<task_id>`; no
-database migration or live-data rewrite is introduced. Sources carry SHA-256
+are atomic JSON/files under the bound folder's `stella办案工作成果/过程文件/<task_id>`.
+Saved editable diagrams use `过程文件/visualizations-<case_id>.json`. Recognized
+legacy records move into the process directory using the existing path journal
+when the workbench opens, without rewriting job contents. Sources carry SHA-256
 snapshots and verified private input copies; fixed parsed candidates are hash-checked on resume. Changed originals block continuation, source retrieval and review export.
 
 Fact checking parses every selected file, retrieves bounded candidates for every
@@ -1454,8 +1495,14 @@ heavy worker runs at a time. Cancelled synchronous conversions may finish only
 in unpublished staging, never register a downloadable artifact. Task/artifact
 identity is independent of display filenames. Previous export revisions remain
 downloadable. The workbench reuses the registered case picker and file browser.
-Timeline export offers explicit file-format selection and writes a unique set under
-`Stella办案成果/时间轴成果`, with download-center records. The dual-sided
+Timeline export offers explicit file-format selection and writes named files into
+`stella办案工作成果/时间轴成果`, with download-center records. Visualization exports
+save SVG and PNG under `诉讼可视化`. Explicit delivery of existing workflow artifacts
+copies the verified revision to the corresponding product category, and the
+historical artifact retrieval API stays available. Batch diagram review records
+eligible confirmations in one revision after checking the displayed source-version
+token and the current originals. Missing or changed sources and cells with
+unsupported values remain pending. The dual-sided
 option outputs PDF only; portrait and landscape previews render each actual PDF
 page through the same renderer as export. Existing task versions and the legacy
 dual-PDF endpoint remain available. Automatic selection uses the timeline's
@@ -1463,7 +1510,9 @@ creation time rather than the last modification time, and selected-format
 exports invoke only their requested renderers.
 Its picker messages are version-1 `apex:workflow-status`, `-assign`, `-selection`,
 `-clear-selection` and `-picker-ready` (same caseId/paths/itemCode shape as archive
-picker messages). Host opening uses `apex:open-case-workflows`, accepted only from
+picker messages). Source pickers can set `allowMultiple` in `-status` for checkboxes
+that retain their state across folder navigation and search. Host opening uses
+`apex:open-case-workflows`, accepted only from
 a case-manager frame; case changes use `apex:case-workflow-case-selected` from the
 registered workflow frame. Hidden pages pause bounded serial polling.
 

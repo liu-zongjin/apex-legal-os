@@ -209,9 +209,12 @@ def extract_fields(text: str, received_at: str = "", *, allow_inferred_year: boo
         text or "", received_at, allow_inferred_year=allow_inferred_year,
     )
     location = ""
-    match = re.search(r"(?:开庭地点|应到处所|地点|地址)\s*[：:]?\s*([^。；;\n]{2,120})", text or "")
+    match = re.search(
+        r"(?:开庭地点|应到处所|庭室地址|地点|地址)\s*(?:为\s*)?[：:]?\s*([^。；;\n]{2,120})",
+        text or "",
+    )
     if match:
-        location = match.group(1).strip()
+        location = re.split(r"[，,]\s*(?=请|敬请|如有|案号|联系电话)|\s*https?://", match.group(1), maxsplit=1)[0].strip()
     event_type = ""
     for token in ("二审庭询", "二审开庭", "再审开庭", "执行异议听证", "开庭", "庭询", "听证", "询问", "谈话", "调解"):
         if token in (text or ""):

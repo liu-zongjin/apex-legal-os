@@ -432,6 +432,7 @@ def init_db(db_path, get_db):
             start_at TEXT,
             deadline_at TEXT,
             period_years REAL,
+            renewal_court TEXT NOT NULL DEFAULT '',
             notes TEXT DEFAULT '',
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,

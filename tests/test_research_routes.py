@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 
-from backend import article_trash, case_automation, knowledge_search, main, series_manager
+from backend import article_trash, case_automation, judicial_messages, knowledge_search, main, series_manager
 from backend.research_routes import case_linked_article_ids
 
 
@@ -78,6 +78,35 @@ class ResearchRouteTests(unittest.TestCase):
         document = self.request("GET", path + "?format=docx")
         with ZipFile(BytesIO(document.content)) as archive:
             self.assertIn("匿名答案", archive.read("word/document.xml").decode())
+
+    def test_ledger_sources_resolve_direct_sms_and_hearing_only_while_sms_exists(self):
+        judicial_messages._ensure_schema(main.get_db)
+        path = f"/api/case-research/cases/{self.case_id}"
+        project = self.request("GET", path).json()["project"]["id"]
+        stamp = "2026-01-01"
+        with main.get_db() as db:
+            message_id = db.execute(
+                """INSERT INTO case_manager_judicial_messages(fingerprint,received_at,created_at,updated_at)
+                   VALUES ('anonymous-sms',?,?,?)""", (stamp, stamp, stamp),
+            ).lastrowid
+            db.execute(
+                """INSERT INTO case_manager_message_links
+                   (message_id,case_id,target_type,target_id,creation_mode,target_created_at,created_at)
+                   VALUES (?,?,'hearing',12,'manual',?,?)""", (message_id, self.case_id, stamp, stamp),
+            )
+            db.executemany(
+                """INSERT INTO research_case_ledgers(project_id,title,content,source_type,source_id,created_at,updated_at)
+                   VALUES (?,?,'事由',?,?,?,?)""", [
+                    (project, "短信台账", "case_manager_sms", message_id, stamp, stamp),
+                    (project, "短信开庭台账", "case_manager_hearing", 12, stamp, stamp),
+                    (project, "手工开庭台账", "case_manager_hearing", 13, stamp, stamp),
+                ],
+            )
+        sources = {row["title"]: row["source_message_id"] for row in self.request("GET", path).json()["ledgers"]}
+        self.assertEqual(sources, {"短信台账": message_id, "短信开庭台账": message_id, "手工开庭台账": None})
+        with main.get_db() as db:
+            db.execute("UPDATE case_manager_judicial_messages SET is_deleted=1 WHERE id=?", (message_id,))
+        self.assertTrue(all(row["source_message_id"] is None for row in self.request("GET", path).json()["ledgers"]))
 
     def test_case_article_recommendations_reuse_live_exact_case_links(self):
         case = f"/api/case-research/cases/{self.case_id}"

@@ -147,7 +147,11 @@ async function loadMatterLocalLinks(tab, id) {
     const data = await api(`/api/case-manager/matters/${tab}/${id}/local-links`, {bypassOffline:true});
     if (currentMatterLinks(tab, id) !== host) return;
     host.innerHTML = `<h3>本地文件与文件夹</h3><p class="muted">只关联本事项。点击打开原文件或文件夹；解除绑定保留原文件。</p>
-      <div class="record-list">${data.items.map((link, index) => `<article class="record-card" data-matter-link-index="${index}"><div class="record-card-head"><button type="button" class="btn" ${link.exists ? '' : 'disabled'} data-matter-open>${esc(link.kind === 'folder' ? '文件夹' : '文件')} · ${esc(link.name)}</button><button type="button" class="btn" data-matter-remove>解除绑定</button></div><p class="matter-local-path">${esc(link.path)}</p>${link.exists ? '' : '<p class="danger">原位置不存在，请重新绑定。</p>'}</article>`).join('') || '<p class="muted">尚未绑定本地文件或文件夹。</p>'}</div>
+      <div class="record-list">${data.items.map((link, index) => {
+        const roleLabel = tab === 'preservations' && Object.hasOwn(PRESERVATION_RENEWAL_MATERIALS, link.reference_role)
+          ? PRESERVATION_RENEWAL_MATERIALS[link.reference_role] : '';
+        return `<article class="record-card" data-matter-link-index="${index}"><div class="record-card-head"><button type="button" class="btn" ${link.exists ? '' : 'disabled'} data-matter-open>${esc(roleLabel || (link.kind === 'folder' ? '文件夹' : '文件'))} · ${esc(link.name)}</button><button type="button" class="btn" data-matter-remove>解除绑定</button></div><p class="matter-local-path">${esc(link.path)}</p>${link.exists ? '' : '<p class="danger">原位置不存在，请重新绑定。</p>'}</article>`;
+      }).join('') || '<p class="muted">尚未绑定本地文件或文件夹。</p>'}</div>
       <div class="matter-local-bind-actions"><button class="btn" type="button" data-matter-select="file">绑定文件</button><button class="btn" type="button" data-matter-select="folder">绑定文件夹</button></div>
       <div class="matter-local-path-entry"><label for="matterLocalPath">或粘贴本地绝对路径</label><input class="input" id="matterLocalPath" placeholder="/Users/…/文件或文件夹"><button class="btn" type="button" data-matter-save>绑定路径</button></div>`;
     host.querySelectorAll('[data-matter-link-index]').forEach(card => {

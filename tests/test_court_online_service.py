@@ -1,5 +1,6 @@
 import asyncio
 import builtins
+import datetime as dt
 import httpx
 import sqlite3
 import tempfile
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 from backend import court_online_service as court
 from backend.case_automation import COURT_DOCUMENT_SUBDIR, bind_case_folder, ensure_case_automation_schema
+from backend.judicial_automation import add_schema as add_judicial_automation_schema
 
 
 class LifecycleAppStub:
@@ -889,6 +891,109 @@ class CourtOnlineServiceTests(unittest.TestCase):
         self.assertEqual(Path(one["path"]).parent, expected_dir)
         self.assertTrue(all(item["saved_to_case"] for item in all_result["results"]))
         self.assertEqual(len(list(expected_dir.iterdir())), 3)
+
+    def test_automation_switches_leave_suggestions_and_confirm_actions_are_idempotent(self):
+        from fastapi import FastAPI
+
+        def closure(fn):
+            return dict(zip(fn.__code__.co_freevars, fn.__closure__))
+
+        root = Path(self.directory.name) / "case"
+        root.mkdir()
+        cached = Path(self.directory.name) / "cached.pdf"
+        cached.write_bytes(b"%PDF-1.7\nfixture")
+        hearing_at = (dt.datetime.now() + dt.timedelta(days=7)).strftime("%Y-%m-%d 09:30")
+        with self.get_db() as conn:
+            conn.executescript("""
+                CREATE TABLE case_manager_cases(id INTEGER PRIMARY KEY,title TEXT,source_status TEXT);
+                INSERT INTO case_manager_cases VALUES (7,'甲方公司与乙方公司合同争议','active');
+                CREATE TABLE case_manager_case_numbers(case_id INTEGER,case_no TEXT,court TEXT);
+                INSERT INTO case_manager_case_numbers VALUES (7,'（2026）粤01民初1号','示例法院');
+                CREATE TABLE case_manager_parties(case_id INTEGER,name TEXT);
+                INSERT INTO case_manager_parties VALUES (7,'甲方公司'),(7,'乙方公司');
+                CREATE TABLE case_manager_hearings(id INTEGER PRIMARY KEY,case_id INTEGER,case_no TEXT,hearing_at TEXT,source_key TEXT);
+                INSERT INTO case_manager_court_online_records
+                    (id,remote_id,kind,case_number,account_id,stored_at,updated_at)
+                    VALUES(1,'legacy:doc-1','delivery','（2026）粤01民初1号','legacy','2026-06-01','2026-06-01'),
+                          (2,'legacy:doc-2','delivery','（2026）粤01民初1号','legacy','2026-06-01','2026-06-01');
+            """)
+            add_judicial_automation_schema(conn)
+            conn.executemany("INSERT INTO case_manager_judicial_automation_settings VALUES(?,0)", [("court_hearings",), ("court_deliveries",)])
+            conn.executemany("""INSERT INTO case_manager_court_online_attachments
+                (record_id,remote_id,filename,staging_path) VALUES(?,?,'文书.pdf',?)""",
+                [(1, "1", str(cached)), (2, "2", str(cached))])
+            conn.execute("""INSERT INTO case_manager_court_online_attachments
+                (record_id,remote_id,filename,source_url) VALUES(2,'3','补充文书.pdf','https://zxfw.court.gov.cn/third.pdf')""")
+            conn.executemany("""INSERT INTO case_manager_court_online_hearings
+                (id,remote_id,case_name,hearing_at,account_id,first_seen,updated_at) VALUES(?,?,?,?, 'legacy',?,?)""",
+                [(1, "legacy:hearing-1", "甲方公司诉乙方公司合同纠纷", hearing_at, court._now(), court._now()),
+                 (2, "legacy:hearing-2", "甲方公司诉乙方公司合同纠纷", hearing_at.replace("09:30", "10:30"), court._now(), court._now())])
+            conn.commit()
+        ensure_case_automation_schema(self.get_db)
+        bind_case_folder(self.get_db, 7, str(root), root, root.stat())
+        calendar = []
+
+        def save_hearing(conn, item):
+            return conn.execute("INSERT INTO case_manager_hearings(case_id,case_no,hearing_at,source_key) VALUES(?,?,?,?)",
+                                (item["case_id"], item["case_no"], item["hearing_at"], item["source_key"])).lastrowid
+
+        app = FastAPI()
+        court.register_court_online_service_routes(app, self.get_db,
+                                                  case_services={"save_hearing": save_hearing, "sync_hearing_calendar": calendar.append})
+        endpoints = {route.endpoint.__name__: route.endpoint for route in app.routes}
+        sync = closure(closure(endpoints["sync"])["sync_once"].cell_contents)["_sync_once"].cell_contents
+        process = closure(sync)
+        auto_add = process["auto_add_hearings"].cell_contents
+        auto_archive = process["auto_archive_deliveries"].cell_contents
+        auto_link = process["auto_link_pending_records"].cell_contents
+        archive_cells = closure(auto_archive)
+        download_cells = closure(archive_cells["download_attachment"].cell_contents)
+        reads = []
+
+        async def fetch(item, _account_id):
+            reads.append(item["id"])
+            if len(reads) == 1:
+                raise court.CourtOnlineError("暂时无法下载")
+            return b"%PDF-1.7\nadditional fixture", "application/pdf"
+
+        download_cells["fetch_attachment"].cell_contents = fetch
+        with self.get_db() as conn:
+            self.assertEqual(auto_link(conn, "legacy", automation_only=True), 0)
+        self.assertEqual(auto_add("legacy"), 0)
+        asyncio.run(auto_archive("legacy"))
+        self.assertFalse((root / COURT_DOCUMENT_SUBDIR).exists())
+        self.assertEqual(endpoints["list_court_hearings"]()["items"][0]["suggested_case_id"], 7)
+        self.assertEqual(endpoints["list_records"](kind="delivery")["items"][0]["suggested_case_id"], 7)
+
+        self.assertTrue(endpoints["confirm_hearing_reminder"](1, {"case_id": 7})["created"])
+        self.assertFalse(endpoints["confirm_hearing_reminder"](1, {"case_id": 7})["created"])
+        for _ in range(2):
+            self.assertEqual(asyncio.run(endpoints["confirm_delivery_archive"](1, {"case_id": 7}))["saved"], 1)
+        self.assertEqual(len(list((root / COURT_DOCUMENT_SUBDIR).iterdir())), 1)
+        with self.get_db() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM case_manager_judicial_automation_notices").fetchone()[0], 0)
+            conn.execute("UPDATE case_manager_judicial_automation_settings SET enabled=1")
+            self.assertEqual(auto_link(conn, "legacy", automation_only=True), 2)
+            conn.commit()
+
+        self.assertEqual(auto_add("legacy"), 1)
+        self.assertEqual(auto_add("legacy"), 0)
+        asyncio.run(auto_archive("legacy"))
+        asyncio.run(auto_archive("legacy"))
+        self.assertEqual(len(calendar), 2)
+        self.assertEqual(reads, [3])
+        self.assertEqual(len(list((root / COURT_DOCUMENT_SUBDIR).iterdir())), 2)
+        with self.get_db() as conn:
+            notices = conn.execute("SELECT kind,source,case_id,file_count FROM case_manager_judicial_automation_notices ORDER BY kind").fetchall()
+            self.assertEqual([tuple(row) for row in notices], [("delivery", "court_online", 7, 1), ("hearing", "court_online", 7, 0)])
+            conn.execute("UPDATE case_manager_files SET metadata_json='invalid historical metadata' WHERE source_id=1")
+            conn.commit()
+        archive_cells["archive_retry_after"].cell_contents[3] = 0
+        asyncio.run(auto_archive("legacy"))
+        self.assertEqual(reads, [3, 3])
+        self.assertEqual(len(list((root / COURT_DOCUMENT_SUBDIR).iterdir())), 3)
+        with self.get_db() as conn:
+            self.assertEqual(conn.execute("SELECT file_count FROM case_manager_judicial_automation_notices WHERE kind='delivery'").fetchone()[0], 2)
 
     def test_missing_optional_finder_dependency_keeps_one_and_all_downloads_in_case(self):
         original_import = builtins.__import__

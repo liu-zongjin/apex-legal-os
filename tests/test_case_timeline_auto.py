@@ -181,7 +181,7 @@ class AutoTimelineTests(unittest.TestCase):
                          (str(replacement),replacement.stat().st_ino,replacement.stat().st_dev));conn.commit()
         response=self.client.post(endpoint,json={'confirm_selection':True,'confirmation_token':pending['confirmation_token'],'paths':names})
         self.assertEqual(response.status_code,409,response.text)
-        self.assertFalse((replacement/'#Stella办案成果').exists())
+        self.assertFalse((replacement/'stella办案工作成果').exists())
 
     def test_simultaneous_confirmations_create_one_task(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -218,13 +218,12 @@ class AutoTimelineTests(unittest.TestCase):
         endpoint = '/api/case-workflows/cases/1/timeline-auto'
         legacy = 'Stella办案成果'
         custom = '匿名成果目录'
-        save_case_folder_names(self.service.get_db, {'ai_answer': legacy})
         original = self.root / '原告起诉状.docx'
         original.write_text('匿名文书')
         first = self.done(self.client.post(endpoint, json={}).json()['job'])
         self.assertEqual(first['status'], 'completed', first)
 
-        for applied in (legacy, custom):
+        for applied in ('stella办案工作成果', custom):
             with self.subTest(applied=applied):
                 save_case_folder_names(self.service.get_db, {'ai_answer': applied})
                 self.assertEqual(self.service.output_name(self.root), applied)

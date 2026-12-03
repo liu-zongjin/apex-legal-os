@@ -176,7 +176,7 @@ class KnowledgeTests(unittest.TestCase):
         old=self.client.get(prefix+'2').json();self.assertEqual(old['current']['state'],'deleted');self.assertTrue(old['fragments'])
         self.assertEqual(self.client.get(prefix+'999').status_code,404)
         self.assertEqual(self.client.get(prefix.replace('/cases/1/','/cases/2/')+'1').status_code,404)
-        cache=self.root/'#Stella办案成果'/job['id']/'knowledge-snapshot.json';cache.write_text('{}')
+        cache=self.root/'stella办案工作成果'/'过程文件'/job['id']/'knowledge-snapshot.json';cache.write_text('{}')
         self.assertEqual(self.client.get(prefix+'1').status_code,409)
 
     def test_invalid_quotes_and_wrong_article_are_not_recommended(self):

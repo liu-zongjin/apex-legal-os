@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
                 break
             time.sleep(.05)
         assert task['status'] == 'completed', task
-        path = case/'Stella办案成果'/task['id']/'task.json'
+        path = case/'stella办案工作成果'/'过程文件'/task['id']/'task.json'
         saved = json.loads(path.read_text())
         assert len(saved['timeline_events']) == 4 + len(facts)
         # Model an existing task that analyzed a copied input and used different

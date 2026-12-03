@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from calendar import monthrange
 from contextvars import ContextVar
 import datetime as dt
 import hashlib
@@ -42,6 +43,7 @@ from .apple_messages_store import (
 from .judicial_delivery_parsing import (
     GZAC_API_ORIGIN,
     GZAC_SEARCH_HOSTS,
+    document_opening_text,
     _court_delivery_params,
     _document_case_numbers,
     _gdems_delivery_id,
@@ -56,7 +58,10 @@ from .judicial_delivery_parsing import (
     _is_gdems_identity_page,
     _is_gzac_search_url,
     _valid_document,
+    judgment_stage,
 )
+from .judicial_automation import automation_enabled, record_delivery_notice, record_hearing_notice
+from .case_manager_values import parse_date
 from .judicial_sms_parsing import (
     CATEGORY_RULES,
     EVENT_TERMS,
@@ -122,7 +127,7 @@ STATUS_LABELS = {
     "pending": "待分类",
     "suggested": "建议确认",
     "confirmed": "已归类/关联",
-    "auto_written": "自动写入",
+    "auto_written": "自动归入",
     "ignored": "已忽略",
 }
 
@@ -232,6 +237,27 @@ def _loads(value: Any, fallback: Any) -> Any:
         return json.loads(value or "")
     except (TypeError, ValueError, json.JSONDecodeError):
         return fallback
+
+
+def judgment_deadline_date(start: dt.date, stage: str) -> dt.date:
+    if stage == "first":
+        return start + dt.timedelta(days=15)
+    years, month = divmod(start.month - 1 + 6, 12)
+    year = start.year + years
+    month += 1
+    return dt.date(year, month, min(start.day, monthrange(year, month)[1]))
+
+
+def judgment_deadline_note(stage: str, recorded: bool) -> str:
+    if stage == "first":
+        basis = "按案件已登记的一审判决送达日期计算上诉期限（15天）。" if recorded else "按短信收到日暂估一审上诉期限（15天），请核实实际送达日期。"
+    else:
+        basis = "按案件已登记的二审判决生效日期计算再审申请期限（6个月）。" if recorded else "按短信收到日暂估再审申请期限（6个月），请核实二审判决生效日期。"
+    return f"来源：司法短信。{basis}"
+
+
+def judgment_deadline_key(case_id: int, stage: str, case_no: str) -> str:
+    return hashlib.sha256(f"judicial-judgment|{case_id}|{stage}|{normalize_case_no(case_no)}".encode()).hexdigest()
 
 
 def _ensure_schema(get_db: Callable[[], Any]) -> None:
@@ -427,7 +453,7 @@ def register_judicial_message_routes(
     # Short-lived in-memory sessions for recipient verification. Phone
     # numbers, captcha answers, and SMS codes are never written to disk.
     delivery_verifications: Dict[int, Dict[str, Any]] = {}
-    active_gdems_downloads: set[tuple[int, str]] = set()
+    active_document_downloads: set[tuple[int, str]] = set()
 
     # Request-local transfer counters. No URLs, credentials or document content.
     download_progress: Dict[tuple[int, int], Dict[str, Any]] = {}
@@ -858,6 +884,8 @@ def register_judicial_message_routes(
         content: bytes | None = None,
         filename: str = "",
         mime_type: str = "",
+        *,
+        automatic: bool = False,
     ) -> Dict[str, Any]:
         with get_db() as conn:
             row = conn.execute(
@@ -870,11 +898,20 @@ def register_judicial_message_routes(
         if not row:
             raise HTTPException(status_code=404, detail="文书任务不存在")
         document = dict(row)
+        if document["status"] == "archived" and document.get("file_id") and document["case_id"] == case_id:
+            return next(item for item in document_rows(int(document["message_id"])) if item["id"] == document_id)
         if content is None:
             staging = Path(document.get("staging_path") or "")
             if not staging.is_file():
                 raise HTTPException(status_code=409, detail="文书尚未下载完成")
             content = staging.read_bytes()
+        original = filename or document.get("original_filename") or "法院文书"
+        valid, detected = _valid_document(content, original, mime_type or document.get("mime_type") or "")
+        if not valid:
+            raise HTTPException(status_code=400, detail="下载内容不是可识别的法院文书")
+        notice_numbers = _loads(document.get("case_numbers_json"), [])
+        opening_text = document_opening_text(content, detected)
+        stage, judgment_number = judgment_stage(opening_text, original, notice_numbers)
         digest = hashlib.sha256(content).hexdigest()
         with get_db() as conn:
             duplicate = conn.execute(
@@ -886,22 +923,11 @@ def register_judicial_message_routes(
         if duplicate:
             file_item = dict(duplicate)
         else:
-            valid, detected = _valid_document(
-                content,
-                filename or document.get("original_filename") or "",
-                mime_type or document.get("mime_type") or "",
-            )
-            if not valid:
-                raise HTTPException(status_code=400, detail="下载内容不是可识别的法院文书")
             output_name = _document_filename(
                 document,
-                filename or document.get("original_filename") or "法院文书",
+                original,
                 detected,
-                _infer_document_type(
-                    content,
-                    detected,
-                    filename or document.get("original_filename") or "",
-                ),
+                _infer_document_type(content, detected, original),
             )
             file_item = callbacks["store_case_file"](
                 case_id,
@@ -944,7 +970,26 @@ def register_judicial_message_routes(
                 {"路径": file_item["relative_path"]},
                 {"路径": "电子送达归档"},
             )
+            appeal_id = None
+            if stage and (not notice_numbers or judgment_number in {normalize_case_no(x) for x in notice_numbers}):
+                appeal_id = create_judgment_deadline(conn, document, case_id, stage, judgment_number, stamp, automatic)
+            hearing_links = []
+            if automatic:
+                if re.search(r"开庭通知", re.sub(r"\s+", "", opening_text)[:240]):
+                    hearing_links = add_archived_arbitration_hearing(conn, document, case_id, opening_text)
+                count = conn.execute(
+                    """SELECT COUNT(DISTINCT file_id) FROM case_manager_message_documents
+                       WHERE message_id=? AND case_id=? AND status='archived'""",
+                    (document["message_id"], case_id),
+                ).fetchone()[0]
+                record_delivery_notice(conn, source="judicial_sms", source_id=int(document["message_id"]),
+                                       case_id=case_id, file_count=count)
             conn.commit()
+        if appeal_id:
+            sync_output_calendar("appeal", appeal_id)
+        for item in hearing_links:
+            if item["target_type"] == "hearing":
+                sync_output_calendar("hearing", item["target_id"])
         staging_path = document.get("staging_path") or ""
         if staging_path:
             try:
@@ -952,6 +997,76 @@ def register_judicial_message_routes(
             except OSError:
                 pass
         return dict(next(item for item in document_rows(int(document["message_id"])) if item["id"] == document_id))
+
+    def add_archived_arbitration_hearing(conn, document, case_id, text):
+        message = conn.execute(
+            "SELECT * FROM case_manager_judicial_messages WHERE id=? AND matched_case_id=? AND is_deleted=0",
+            (document["message_id"], case_id),
+        ).fetchone()
+        if not message or not automation_enabled(conn, "sms_write"):
+            return []
+        fields = extract_fields(text, document.get("received_at") or "", allow_inferred_year=False)
+        fields["institution"] = fields.get("institution") or document.get("institution") or ""
+        if not is_future_arbitration_hearing(fields):
+            return []
+        numbers = set(fields.get("case_numbers") or [])
+        saved_numbers = conn.execute("SELECT case_no FROM case_manager_case_numbers WHERE case_id=?", (case_id,)).fetchall()
+        matched = numbers & {normalize_case_no(row["case_no"]) for row in saved_numbers}
+        if len(matched) != 1:
+            return []
+        fields["case_no"] = matched.pop()
+        if conn.execute("SELECT 1 FROM case_manager_message_links WHERE message_id=? AND target_type='hearing'", (document["message_id"],)).fetchone():
+            return []
+        return create_outputs(conn, dict(message), case_id, "开庭/庭询/听证", ["hearing", "ledger"], fields, "auto")
+
+    def create_judgment_deadline(conn, document, case_id, stage, case_no, stamp, automatic):
+        dates = conn.execute(
+            """SELECT case_no,first_judgment_served_at,second_judgment_effective_at
+               FROM case_manager_case_numbers WHERE case_id=?""", (case_id,),
+        ).fetchall()
+        field = "first_judgment_served_at" if stage == "first" else "second_judgment_effective_at"
+        recorded = {
+            date for row in dates if normalize_case_no(row["case_no"]) == case_no
+            if (date := parse_date(row[field]))
+        }
+        start = next(iter(recorded)) if len(recorded) == 1 else parse_date(document.get("received_at"))
+        if not start:
+            return None
+        case = conn.execute("SELECT title FROM case_manager_cases WHERE id=?", (case_id,)).fetchone()
+        appeal_type = "上诉" if stage == "first" else "再审审查"
+        deadline = judgment_deadline_date(start, stage)
+        notes = judgment_deadline_note(stage, len(recorded) == 1)
+        existing = conn.execute(
+            "SELECT appeal_type,case_no FROM case_manager_appeals WHERE case_id=?", (case_id,),
+        ).fetchall()
+        aliases = {"上诉", "上诉期"} if stage == "first" else {"再审审查", "申请再审", "再审申请"}
+        if any(item["appeal_type"] in aliases and normalize_case_no(item["case_no"]) == case_no for item in existing):
+            return None
+        key = judgment_deadline_key(case_id, stage, case_no)
+        created = conn.execute(
+            """INSERT INTO case_manager_appeals
+               (case_id,title,appeal_type,start_at,period_days,deadline_at,case_no,court,notes,created_at,updated_at,source_key)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_key) DO NOTHING""",
+            (case_id, case["title"], appeal_type, start.isoformat(), (deadline - start).days,
+             deadline.isoformat(), case_no, document.get("institution") or "", notes, stamp, stamp, key),
+        )
+        if not created.rowcount:
+            return None
+        item_id = int(created.lastrowid)
+        conn.execute(
+            """INSERT OR IGNORE INTO case_manager_message_links
+               (message_id,case_id,target_type,target_id,creation_mode,target_created_at,created_at) VALUES (?,?,'appeal',?,?,?,?)""",
+            (document["message_id"], case_id, item_id, "auto" if automatic else "manual", stamp, stamp),
+        )
+        return item_id
+
+    def sync_output_calendar(kind: str, item_id: int) -> None:
+        callback = callbacks.get("auto_sync_if_enabled")
+        if callback:
+            try:
+                callback(kind, item_id, force=kind == "todo")
+            except Exception as exc:
+                print(f"[judicial-messages] calendar sync failed for {kind} {item_id}: {exc}")
 
     async def fetch_url_document(url: str) -> tuple[bytes, str, str]:
         async with httpx.AsyncClient(
@@ -1402,7 +1517,7 @@ def register_judicial_message_routes(
                     )
                     item_target = 0
                 if item_target:
-                    archive_document(item_id, item_target, content, filename, content_type)
+                    archive_document(item_id, item_target, content, filename, content_type, automatic=automatic)
                 else:
                     staging_path = stage_document(item_id, content, filename)
                     with get_db() as conn:
@@ -1784,7 +1899,7 @@ def register_judicial_message_routes(
                     )
                     item_target = 0
                 if item_target:
-                    archive_document(item_id, item_target, content, filename, content_type)
+                    archive_document(item_id, item_target, content, filename, content_type, automatic=automatic)
                 else:
                     staging_path = stage_document(item_id, content, filename)
                     with get_db() as conn:
@@ -1976,14 +2091,13 @@ def register_judicial_message_routes(
             if not row:
                 raise HTTPException(status_code=404, detail="文书任务不存在")
         document = dict(row)
-        gdems_key = None
-        if _gdems_delivery_id(document.get("source_url") or ""):
-            gdems_key = (int(document["message_id"]), document["source_url"])
-            if gdems_key in active_gdems_downloads:
-                raise HTTPException(status_code=409, detail="此送达链接的文书正在获取，请查看进度")
-            active_gdems_downloads.add(gdems_key)
+        source_url = document.get("source_url") or ""
+        key = (int(document["message_id"]), source_url or str(document_id))
+        if key in active_document_downloads:
+            raise HTTPException(status_code=409, detail="此送达链接的文书正在获取，请查看进度")
+        active_document_downloads.add(key)
         try:
-            if gdems_key:
+            if _gdems_delivery_id(source_url):
                 return await process_gdems_delivery(document, case_id, automatic)
             if _court_delivery_params(document.get("source_url") or ""):
                 return await process_court_delivery(document, case_id, automatic)
@@ -2071,7 +2185,7 @@ def register_judicial_message_routes(
                 )
                 target_case = 0
             if target_case:
-                return archive_document(document_id, target_case, content, safe_name, content_type)
+                return archive_document(document_id, target_case, content, safe_name, content_type, automatic=automatic)
             staging_path = stage_document(document_id, content, safe_name)
             with get_db() as conn:
                 conn.execute(
@@ -2116,8 +2230,7 @@ def register_judicial_message_routes(
                 conn.commit()
             raise HTTPException(status_code=502, detail=f"文书处理失败：{exc}") from exc
         finally:
-            if gdems_key:
-                active_gdems_downloads.discard(gdems_key)
+            active_document_downloads.discard(key)
 
     def settings() -> Dict[str, Any]:
         with get_db() as conn:
@@ -2151,7 +2264,7 @@ def register_judicial_message_routes(
         if not row:
             return False
         expected = _norm(row["institution"])
-        return not expected or expected in institution or institution in expected
+        return not expected or bool(institution and (expected in institution or institution in expected))
 
     def relevance_score(body: str, sender: str) -> int:
         if is_verification_code_text(body):
@@ -2197,9 +2310,9 @@ def register_judicial_message_routes(
         for item in by_case.values():
             if item["title"] and item["title"] in body:
                 item["score"] += 55; item["reasons"].append("短信包含案件名称")
-            party_hits = [name for name in item["parties"] if len(name) >= 2 and name in body]
+            party_hits = {name for name in item["parties"] if len(name) >= 2 and name in body}
             if party_hits:
-                item["score"] += min(35, 18 * len(party_hits)); item["reasons"].append("短信包含当事人")
+                item["score"] += min(50, 24 * len(party_hits)); item["reasons"].append("短信包含当事人")
             if institution and any(institution in court or court in institution for court in item["courts"] if court):
                 item["score"] += 15; item["reasons"].append("受理机构相符")
             item["score"] = min(item["score"], 95)
@@ -2261,10 +2374,10 @@ def register_judicial_message_routes(
         schedule_change = extracted.get("hearing_schedule_change")
         if schedule_change == "unscheduled":
             return ["ledger"]
-        if (schedule_change == "rescheduled" or category == "开庭/庭询/听证"
+        if extracted.get("event_at") and (schedule_change == "rescheduled" or category == "开庭/庭询/听证"
                 or (category == "调解/谈话/询问" and extracted.get("event_type") == "询问")):
             return ["hearing", "ledger"]
-        if category in {"举证/答辩/补正期限", "上诉/异议/复议期限"}:
+        if extracted.get("event_at") and category in {"举证/答辩/补正期限", "上诉/异议/复议期限"}:
             return ["todo"]
         return ["ledger"]
 
@@ -2288,7 +2401,7 @@ def register_judicial_message_routes(
         for target_type in dict.fromkeys(destinations):
             if target_type not in {"hearing", "todo", "ledger", "memo"}:
                 continue
-            existing = conn.execute("SELECT target_id FROM case_manager_message_links WHERE message_id=? AND target_type=?", (message["id"], target_type)).fetchone()
+            existing = conn.execute("SELECT target_id,creation_mode FROM case_manager_message_links WHERE message_id=? AND target_type=?", (message["id"], target_type)).fetchone()
             if existing and target_type != "hearing":
                 links.append({"target_type": target_type, "target_id": int(existing["target_id"])})
                 continue
@@ -2301,7 +2414,7 @@ def register_judicial_message_routes(
                         if hearing["case_id"] != case_id:
                             raise HTTPException(status_code=409, detail="这条短信已在其他案件写入开庭提醒，请核对关联案件")
                         previous_at = _norm(hearing["hearing_at"]).replace("T", " ", 1)[:16]
-                        if creation_mode == "manual" and submitted_event_at and hearing_at[:16] != previous_at:
+                        if creation_mode == "manual" and existing["creation_mode"] != "existing" and submitted_event_at and hearing_at[:16] != previous_at:
                             conn.execute("UPDATE case_manager_hearings SET hearing_at=?,updated_at=? WHERE id=?", (hearing_at, stamp, target_id))
                             callbacks["sync_hearing_to_case_ledger"](conn, target_id)
                         links.append({"target_type": target_type, "target_id": target_id})
@@ -2310,12 +2423,33 @@ def register_judicial_message_routes(
                     conn.execute("DELETE FROM case_manager_message_links WHERE message_id=? AND target_type='hearing'", (message["id"],))
                 if not hearing_at:
                     raise HTTPException(status_code=400, detail="创建开庭记录需要明确时间")
+                same_time = conn.execute(
+                    """SELECT id,case_no,created_at FROM case_manager_hearings WHERE case_id=?
+                       AND SUBSTR(REPLACE(REPLACE(hearing_at,'T',' '),'/','-'),1,16)=? ORDER BY id""",
+                    (case_id, hearing_at.replace("/", "-")[:16]),
+                ).fetchall()
+                matching_number = normalize_case_no(case_no)
+                duplicate = next((item for item in same_time if normalize_case_no(item["case_no"]) == matching_number), None)
+                if not duplicate and len(same_time) == 1 and (not matching_number or not normalize_case_no(same_time[0]["case_no"])):
+                    duplicate = same_time[0]
+                if duplicate:
+                    # Preserve reminders created from another SMS, a court scan or the manual form.
+                    conn.execute(
+                        """INSERT INTO case_manager_message_links
+                           (message_id,case_id,target_type,target_id,creation_mode,target_created_at,created_at)
+                           VALUES (?,?,'hearing',?,'existing',?,?)""",
+                        (message["id"], case_id, int(duplicate["id"]), duplicate["created_at"], stamp),
+                    )
+                    links.append({"target_type": target_type, "target_id": int(duplicate["id"])})
+                    continue
                 cur = conn.execute(
                     """INSERT INTO case_manager_hearings(case_id,title,reminder_type,hearing_at,location,case_no,court,court_contact,party_contact,notes,created_at,updated_at,source_key)
                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (case_id,title,event_type or "开庭",hearing_at,location,case_no,institution,"","",f"来源：司法短信\n{summary}",stamp,stamp,source_key),
                 ); target_id = int(cur.lastrowid)
                 callbacks["sync_hearing_to_case_ledger"](conn, target_id)
+                if creation_mode == "auto":
+                    record_hearing_notice(conn, source="judicial_sms", hearing_id=target_id)
             elif target_type == "todo":
                 if not event_at: raise HTTPException(status_code=400, detail="创建待办需要明确提醒或截止时间")
                 cur = conn.execute(
@@ -2351,8 +2485,7 @@ def register_judicial_message_routes(
         event_type = extracted.get("event_type") or ""
         time_sensitive = category in {"开庭/庭询/听证", "举证/答辩/补正期限", "上诉/异议/复议期限"} or (category == "调解/谈话/询问" and event_type == "询问")
         event_at = extracted.get("event_at") or ""
-        try: future = dt.datetime.fromisoformat(event_at) > dt.datetime.now() - dt.timedelta(hours=1)
-        except ValueError: future = False
+        future = future_event(event_at)
         return bool(
             time_sensitive and future and local_case_id and match_mode == "exact_unique"
             and trusted_sender(message.get("sender") or "", extracted.get("institution") or "")
@@ -2361,6 +2494,98 @@ def register_judicial_message_routes(
             and _norm(ai.get("event_at")).replace("T", " ")[:16] == _norm(event_at).replace("T", " ")[:16]
             and int(ai.get("category_confidence") or 0) == 100 and int(ai.get("case_confidence") or 0) == 100
         )
+
+    def future_event(value: str) -> bool:
+        try:
+            return dt.datetime.fromisoformat(value).replace(tzinfo=None) > dt.datetime.now()
+        except ValueError:
+            return False
+
+    def is_future_arbitration_hearing(fields: Dict[str, Any]) -> bool:
+        return bool(
+            re.search(r"仲裁(?:委员会|院|委)$", fields.get("institution") or "")
+            and fields.get("category") == "开庭/庭询/听证" and fields.get("event_type") == "开庭"
+            and not fields.get("hearing_schedule_change") and len(fields.get("datetimes") or []) == 1
+            and future_event(fields.get("event_at") or "")
+        )
+
+    def promote_suggested_message(message: Dict[str, Any]) -> bool:
+        message_id = int(message["id"])
+        case_id = int(message.get("suggested_case_id") or 0)
+        category = message.get("category") or ""
+        if not case_id or not category or message.get("decision_mode") == "manual" or str(message.get("service") or "").startswith("manual-"):
+            return False
+        candidates = _loads(message.get("candidate_cases_json"), [])
+        ai = _loads(message.get("analysis_json"), {})
+        exact = len(candidates) == 1 and candidates[0].get("reasons") == ["案号唯一精确匹配"]
+        if not exact and (ai.get("conflicts") or any("案号对应多个在办案件" in item.get("reasons", []) for item in candidates)):
+            return False
+        extracted = _loads(message.get("extracted_json"), {})
+        local = extract_fields(message.get("raw_body") or "", message.get("received_at") or "")
+        hearing = is_future_arbitration_hearing(local)
+        strict = strict_auto_allowed(message, extracted, case_id, "exact_unique" if exact else "", ai)
+        destinations = []
+        if hearing:
+            destinations = ["hearing", "ledger"]
+            extracted.update({key: local[key] for key in ("event_at", "location", "event_type")})
+        elif strict:
+            destinations = ["hearing" if category in {"开庭/庭询/听证", "调解/谈话/询问"} else "todo"]
+        stamp = _now()
+        with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not automation_enabled(conn, "sms_write"):
+                return False
+            latest = conn.execute("SELECT * FROM case_manager_judicial_messages WHERE id=? AND is_deleted=0", (message_id,)).fetchone()
+            if not latest or latest["workflow_status"] != "suggested" or latest["decision_mode"] == "manual" or latest["suggested_case_id"] != case_id:
+                return False
+            kind = conn.execute("SELECT case_kind FROM case_manager_cases WHERE id=? AND COALESCE(source_status,'active')='active'", (case_id,)).fetchone()
+            if not kind:
+                return False
+            if strict and kind["case_kind"] == "series_child" and "ledger" not in destinations:
+                destinations.append("ledger")
+            links = create_outputs(conn, dict(latest), case_id, category, destinations, extracted, "auto") if destinations else []
+            conn.execute(
+                """UPDATE case_manager_judicial_messages SET matched_case_id=?,workflow_status='auto_written',
+                   decision_mode='auto',confirmed_at=?,updated_at=? WHERE id=?""",
+                (case_id, stamp, stamp, message_id),
+            )
+            conn.commit()
+        for link in links:
+            if link["target_type"] in {"hearing", "todo"}:
+                sync_output_calendar(link["target_type"], link["target_id"])
+        return True
+
+    async def download_matched_documents(message_id: int, case_id: int) -> None:
+        if not case_folder_available(case_id):
+            return
+        for document in document_rows(message_id):
+            with get_db() as conn:
+                if not (automation_enabled(conn, "sms_write") and automation_enabled(conn, "sms_downloads")):
+                    return
+                linked = conn.execute(
+                    "SELECT sender,institution FROM case_manager_judicial_messages WHERE id=? AND matched_case_id=? AND is_deleted=0",
+                    (message_id, case_id),
+                ).fetchone()
+            if not linked:
+                return
+            source_url = document.get("source_url") or ""
+            trusted = trusted_sender(linked["sender"], linked["institution"])
+            supported = document["source_kind"] in {"attachment", "gzac_delivery", "gzac_delivery_item"} or (
+                trusted and source_url
+            )
+            if document["status"] != "discovered" or not supported:
+                continue
+            try:
+                await process_document(int(document["id"]), case_id, automatic=True)
+            except HTTPException as exc:
+                # Some multi-file providers raise before the first document row is updated.
+                with get_db() as conn:
+                    conn.execute(
+                        """UPDATE case_manager_message_documents SET status='failed',last_error=?,updated_at=?
+                           WHERE id=? AND status='discovered'""",
+                        (str(exc.detail)[:1000], _now(), document["id"]),
+                    )
+                    conn.commit()
 
     async def analyze_saved(message_id: int, allow_auto: bool = True) -> Dict[str, Any]:
         with get_db() as conn:
@@ -2372,10 +2597,11 @@ def register_judicial_message_routes(
         manual = str(message.get('service') or '').startswith('manual-')
         if manual:
             allow_auto = False
-        if not body: return message
+        if not body or message.get("is_deleted") or message.get("workflow_status") == "ignored":
+            return message
         discover_documents(message_id, body)
         extracted = extract_fields(body, message.get("received_at") or "", allow_inferred_year=not manual or bool(message.get('received_at')))
-        local_case_id, local_confidence, candidates, match_mode = case_candidates(extracted, body)
+        local_case_id, local_confidence, candidates, _ = case_candidates(extracted, body)
         ai: Dict[str, Any] = {}; actual_model = ""; error = ""
         if config["ai_enabled"] and model_available(config["ai_model"]):
             try:
@@ -2397,8 +2623,8 @@ def register_judicial_message_routes(
         for field in ("location", "event_type", "summary"):
             if not extracted.get(field) and ai.get(field): extracted[field] = _norm(ai[field])
         extracted["category"] = category
-        manually_confirmed = bool(message.get("matched_case_id") and message.get("decision_mode") == "manual")
-        if manually_confirmed:
+        already_linked = bool(message.get("matched_case_id"))
+        if already_linked:
             suggested_case_id = int(message["matched_case_id"])
             status = message.get("workflow_status") or "confirmed"
         else:
@@ -2407,44 +2633,56 @@ def register_judicial_message_routes(
         with get_db() as conn:
             conn.execute(
                 """UPDATE case_manager_judicial_messages SET institution=?,category=?,extracted_json=?,analysis_json=?,
-                   candidate_cases_json=?,suggested_case_id=?,case_numbers_json=?,workflow_status=?,category_confidence=?,
-                   case_confidence=?,ai_model=?,prompt_version=?,analysis_error=?,analyzed_at=?,updated_at=? WHERE id=?""",
+                   candidate_cases_json=?,suggested_case_id=COALESCE(matched_case_id,?),case_numbers_json=?,
+                   workflow_status=CASE WHEN matched_case_id IS NULL THEN ? ELSE workflow_status END,category_confidence=?,
+                   case_confidence=?,ai_model=?,prompt_version=?,analysis_error=?,analyzed_at=?,updated_at=?
+                   WHERE id=? AND is_deleted=0 AND workflow_status<>'ignored'""",
                 (extracted.get("institution") or "",category,_json(extracted),_json(ai),_json(candidates),suggested_case_id,
                  _json(extracted.get("case_numbers") or []),status,category_confidence,case_confidence,actual_model,PROMPT_VERSION,error,stamp,stamp,message_id),
             ); conn.commit()
             refreshed = dict(conn.execute("SELECT * FROM case_manager_judicial_messages WHERE id=?", (message_id,)).fetchone())
-        if allow_auto and strict_auto_allowed(refreshed, extracted, local_case_id, match_mode, ai):
-            destinations = ["hearing"] if category in {"开庭/庭询/听证", "调解/谈话/询问"} else ["todo"]
-            with get_db() as conn:
-                kind_row = conn.execute("SELECT case_kind FROM case_manager_cases WHERE id=?", (int(local_case_id),)).fetchone()
-                if kind_row and kind_row["case_kind"] == "series_child" and "ledger" not in destinations:
-                    destinations.append("ledger")
-                latest = dict(conn.execute("SELECT * FROM case_manager_judicial_messages WHERE id=?", (message_id,)).fetchone())
-                links = create_outputs(conn, latest, int(local_case_id), category, destinations, extracted, "auto")
-                conn.execute("UPDATE case_manager_judicial_messages SET matched_case_id=?,workflow_status='auto_written',decision_mode='auto',confirmed_at=?,updated_at=? WHERE id=?", (local_case_id,stamp,stamp,message_id))
-                conn.commit()
-            for link in links:
-                if link["target_type"] in {"hearing", "todo"}:
-                    try: callbacks["auto_sync_if_enabled"](link["target_type"], link["target_id"], force=link["target_type"] == "todo")
-                    except Exception: pass
-            refreshed = get_message(message_id)
-        if (
-            allow_auto
-            and local_case_id
-            and match_mode == "exact_unique"
-            and trusted_sender(message.get("sender") or "", extracted.get("institution") or "")
-        ):
-            # 案件尚未绑定本地文件夹时下载也不再失败：文书自动进入应用暂存区，
-            # 绑定后可通过“确认案件并归档”完成归档。
-            for document in document_rows(message_id):
-                if document["status"] == "discovered":
-                    try:
-                        await process_document(int(document["id"]), int(local_case_id), automatic=True)
-                    except Exception:
-                        # The task row retains the actionable failure state.
-                        pass
+        if allow_auto and promote_suggested_message(refreshed):
+            await download_matched_documents(message_id, int(refreshed["suggested_case_id"]))
             refreshed = get_message(message_id)
         return refreshed
+
+    def process_saved_suggestions() -> int:
+        with get_db() as conn:
+            if not automation_enabled(conn, "sms_write"):
+                return 0
+            suggestions = conn.execute(
+                """SELECT m.* FROM case_manager_judicial_messages m
+                   JOIN case_manager_cases c ON c.id=m.suggested_case_id
+                   WHERE m.workflow_status='suggested' AND m.decision_mode<>'manual' AND m.is_deleted=0
+                     AND m.source_rowid>0 AND m.service NOT LIKE 'manual-%' AND m.category<>''
+                     AND COALESCE(c.source_status,'active')='active'
+                     AND m.candidate_cases_json NOT LIKE '%案号对应多个在办案件%'
+                     AND COALESCE(json_array_length(m.analysis_json,'$.conflicts'),0)=0
+                   ORDER BY m.received_at DESC,m.id DESC LIMIT 40""",
+            ).fetchall()
+        return sum(promote_suggested_message(dict(message)) for message in suggestions)
+
+    async def process_recent_matched_documents() -> None:
+        with get_db() as conn:
+            if not (automation_enabled(conn, "sms_write") and automation_enabled(conn, "sms_downloads")):
+                return
+            cutoff = (dt.datetime.now() - dt.timedelta(days=7)).isoformat(sep=" ", timespec="seconds")
+            matches = conn.execute(
+                """SELECT m.id,m.matched_case_id FROM case_manager_judicial_messages m
+                   JOIN case_manager_cases c ON c.id=m.matched_case_id
+                   JOIN case_manager_folder_bindings b ON b.case_id=m.matched_case_id
+                   WHERE m.workflow_status='auto_written' AND m.is_deleted=0 AND m.received_at>=?
+                     AND COALESCE(c.source_status,'active')='active' AND EXISTS (
+                         SELECT 1 FROM case_manager_message_documents d WHERE d.message_id=m.id AND d.status='discovered'
+                         AND (d.source_kind IN ('attachment','gzac_delivery','gzac_delivery_item') OR EXISTS (
+                             SELECT 1 FROM case_manager_trusted_senders s WHERE s.sender=m.sender AND s.verified=1
+                         ))
+                     )
+                   ORDER BY m.received_at DESC,m.id DESC LIMIT 12""",
+                (cutoff,),
+            ).fetchall()
+        for message in matches:
+            await download_matched_documents(int(message["id"]), int(message["matched_case_id"]))
 
     def get_message(message_id: int) -> Dict[str, Any]:
         with get_db() as conn:
@@ -2550,6 +2788,7 @@ def register_judicial_message_routes(
             # historical hearing or todo merely because its body was repaired.
             for message_id in repaired_ids:
                 await analyze_saved(message_id, False)
+            auto_count += process_saved_suggestions()
             with get_db() as conn:
                 cutoff = (dt.datetime.now() - dt.timedelta(days=max(1, int(config["backfill_days"] or 90)))).isoformat(sep=" ")
                 legacy_ignored = conn.execute(
@@ -2604,6 +2843,7 @@ def register_judicial_message_routes(
                 analyzed = await analyze_saved(message_id, True)
                 if analyzed.get("workflow_status") == "auto_written": auto_count += 1
                 processed_highwater = max(processed_highwater, int(item["source_rowid"] or 0))
+            await process_recent_matched_documents()
             with get_db() as conn:
                 for row in legacy_ignored:
                     conn.execute(
@@ -3304,33 +3544,56 @@ def register_judicial_message_routes(
     @app.post("/api/case-manager/judicial-messages/{message_id}/confirm")
     async def confirm_message(message_id: int, request: Request):
         body = await request.json(); case_id = int(body.get("case_id") or 0); category = _norm(body.get("category")); destinations = body.get("destinations") or []
-        if not case_id or category not in CATEGORIES or not destinations: raise HTTPException(status_code=400, detail="请选择案件、类别和至少一个写入目标")
+        if not case_id or category not in CATEGORIES:
+            raise HTTPException(status_code=400, detail="请选择案件及短信类别")
         async def run_confirmation():
             yield {"stage": "writing"}
             stamp = _now()
             with get_db() as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 row = conn.execute("SELECT * FROM case_manager_judicial_messages WHERE id=?", (message_id,)).fetchone()
-                if not row: raise HTTPException(status_code=404, detail="短信不存在")
-                message = dict(row); links = create_outputs(conn,message,case_id,category,destinations,body.get("fields") or {},"manual")
-                conn.execute("UPDATE case_manager_judicial_messages SET matched_case_id=?,category=?,workflow_status='confirmed',decision_mode='manual',confirmed_at=?,updated_at=? WHERE id=?", (case_id,category,stamp,stamp,message_id)); conn.commit()
+                if not row or row["is_deleted"] or row["workflow_status"] == "ignored":
+                    raise HTTPException(status_code=404, detail="短信不存在")
+                if row["matched_case_id"] and row["matched_case_id"] != case_id and conn.execute(
+                    """SELECT 1 FROM case_manager_message_links WHERE message_id=?
+                       UNION ALL SELECT 1 FROM case_manager_message_documents WHERE message_id=? AND status='archived' LIMIT 1""",
+                    (message_id, message_id),
+                ).fetchone():
+                    raise HTTPException(status_code=409, detail="这条短信已写入或归档至其他案件，请核对关联案件")
+                if destinations:
+                    links = create_outputs(conn, dict(row), case_id, category, destinations, body.get("fields") or {}, "manual")
+                    conn.execute(
+                        """UPDATE case_manager_judicial_messages SET matched_case_id=?,category=?,workflow_status='confirmed',
+                           decision_mode='manual',confirmed_at=?,updated_at=? WHERE id=?""",
+                        (case_id, category, stamp, stamp, message_id),
+                    )
+                else:
+                    case = conn.execute("SELECT 1 FROM case_manager_cases WHERE id=? AND COALESCE(source_status,'active')='active'", (case_id,)).fetchone()
+                    if row["matched_case_id"] != case_id or not case:
+                        raise HTTPException(status_code=400, detail="请选择写入目标，或先确认关联案件")
+                    links = []
+                conn.commit()
             yield {"stage": "syncing"}
             for link in links:
                 if link["target_type"] in {"hearing","todo"}:
-                    try: callbacks["auto_sync_if_enabled"](link["target_type"],link["target_id"],force=link["target_type"]=="todo")
-                    except Exception: pass
+                    sync_output_calendar(link["target_type"], link["target_id"])
             documents = list(document_rows(message_id))
             total = len(documents)
+            failures = []
             yield {"stage": "documents", "completed": 0, "total": total}
             for index, document in enumerate(documents):
-                if (_court_delivery_params(document.get("source_url") or "") and document.get("source_kind") == "url") or document["status"] in {"discovered", "failed", "needs_login"}:
-                    try: await process_document(int(document["id"]), case_id)
-                    except Exception: pass
-                elif document["status"] in {"waiting_confirmation", "downloaded", "verified"}:
-                    try: archive_document(int(document["id"]), case_id)
-                    except Exception: pass
+                document_id = int(document["id"])
+                with get_db() as conn:
+                    current = conn.execute("SELECT status FROM case_manager_message_documents WHERE id=?", (document_id,)).fetchone()
+                try:
+                    if current and current["status"] in {"discovered", "failed", "needs_login"}:
+                        await process_document(document_id, case_id)
+                    elif current and current["status"] in {"waiting_confirmation", "downloaded", "verified"}:
+                        archive_document(document_id, case_id)
+                except HTTPException as exc:
+                    failures.append({"id": document_id, "error": str(exc.detail)[:1000]})
                 yield {"stage": "documents", "completed": index + 1, "total": total}
-            yield {"stage": "done", "ok": True, "message": get_message(message_id)}
+            yield {"stage": "done", "ok": True, "message": get_message(message_id), "document_failures": failures}
 
         if request.query_params.get("stream") == "1":
             async def stream():
@@ -3343,7 +3606,7 @@ def register_judicial_message_routes(
         result = None
         async for result in run_confirmation():
             pass
-        return {"ok": True, "message": result["message"]}
+        return {"ok": True, "message": result["message"], "document_failures": result["document_failures"]}
 
     @app.post("/api/case-manager/judicial-messages/{message_id}/ignore")
     def ignore_message(message_id: int):
@@ -3392,6 +3655,10 @@ def register_judicial_message_routes(
         with get_db() as conn:
             message = conn.execute("SELECT * FROM case_manager_judicial_messages WHERE id=?", (message_id,)).fetchone()
             if not message or message["workflow_status"] != "auto_written": raise HTTPException(status_code=400, detail="只能撤销短信自动创建且尚未修改的记录")
+            if any(key[0] == message_id for key in active_document_downloads) or conn.execute(
+                "SELECT 1 FROM case_manager_message_documents WHERE message_id=? AND status='archived' LIMIT 1", (message_id,),
+            ).fetchone():
+                raise HTTPException(status_code=409, detail="文书正在下载或已归档，请在文书列表中处理")
             links = [dict(row) for row in conn.execute("SELECT * FROM case_manager_message_links WHERE message_id=? AND creation_mode='auto'", (message_id,)).fetchall()]
             tables = {"hearing":"case_manager_hearings","todo":"case_manager_todos","ledger":"research_case_ledgers"}
             for link in links:
@@ -3404,7 +3671,7 @@ def register_judicial_message_routes(
                 if link["target_type"] == "hearing": conn.execute("DELETE FROM research_case_ledgers WHERE source_type='case_manager_hearing' AND source_id=?", (link["target_id"],))
                 conn.execute(f"DELETE FROM {tables[link['target_type']]} WHERE id=?", (link["target_id"],))
             conn.execute("DELETE FROM case_manager_message_links WHERE message_id=?", (message_id,))
-            conn.execute("UPDATE case_manager_judicial_messages SET workflow_status='suggested',decision_mode='',matched_case_id=NULL,confirmed_at='',updated_at=? WHERE id=?", (_now(),message_id)); conn.commit()
+            conn.execute("UPDATE case_manager_judicial_messages SET workflow_status='suggested',decision_mode='manual',matched_case_id=NULL,confirmed_at='',updated_at=? WHERE id=?", (_now(),message_id)); conn.commit()
         return {"ok":True,"message":get_message(message_id)}
 
     async def scheduler_loop() -> None:

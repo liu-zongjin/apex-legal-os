@@ -65,12 +65,13 @@
   function syncVisualization() {
     const root = $('caseVisualization');
     root.hidden = state.kind !== 'case_visualization' || !state.caseTitle;
+    $('visualizationActions').hidden = root.hidden;
     if (root.hidden) return;
     const caseContext = {caseId:state.caseId, caseTitle:state.caseTitle};
     if (visualization) {
       visualization.activate(caseContext);
     } else {
-      visualization = window.CaseVisualization.mount(root, {...caseContext, toast,
+      visualization = window.CaseVisualization.mount(root, {...caseContext, toast, actions:$('visualizationActions'),
         chooseFolder:chooseVisualizationFolder, chooseFiles:chooseVisualizationFiles});
     }
   }
@@ -81,7 +82,7 @@
     if (!state.caseId || visualizationFileSelection) return Promise.resolve(null);
     const id = state.caseId;
     const opener = document.activeElement;
-    $('visualizationFilesScope').textContent = `${paths.length ? `已指定 ${paths.length} 份，` : ''}一次最多使用 ${limit} 份材料。`;
+    $('visualizationFilesScope').textContent = `可勾选不同文件夹里的材料，再一起添加。${paths.length ? `已指定 ${paths.length} 份，` : ''}一次最多使用 ${limit} 份材料。`;
     $('visualizationFilesError').hidden = true;
     visualizationFileDialog.showModal();
     const result = new Promise(resolve => {
@@ -111,7 +112,7 @@
         Number(data.caseId) !== selection.id || selection.id !== state.caseId) return;
     if (data.type === 'apex:workflow-picker-ready') {
       visualizationFileFrame.contentWindow.postMessage({type:'apex:workflow-status',version:1,caseId:selection.id,
-        statuses:{},categories:[{code:'source',name:'添加到本次图稿'}],allowFolders:false,aiOnly:true},location.origin);
+        statuses:{},categories:[{code:'source',name:'添加到本次图稿'}],allowFolders:false,aiOnly:true,allowMultiple:true},location.origin);
       syncFileTheme();
       syncVisualizationFileVisibility();
       return;
@@ -325,8 +326,8 @@
     }
     $('materialsTitle').textContent = legacy ? '选择材料' : role === 'draft' ?
       (state.kind === 'evidence_book' ? '选择拟提交的文书' : '选择要检查的文书') : '从案件文件夹选材料';
-    $('materialsHint').textContent = legacy ? '选中文件后添加，可确认或调整来源方。' :
-      role === 'draft' ? ($('draft').value.trim() ? '选定文件后，本次将使用该文件。' : '一次选择一份文书。') : '可以多选文件。';
+    $('materialsHint').textContent = legacy ? '可跨文件夹勾选材料，一起添加后可调整来源方。' :
+      role === 'draft' ? ($('draft').value.trim() ? '选定文件后，本次将使用该文件。' : '一次选择一份文书。') : '可跨文件夹勾选多份材料，再一起添加。';
     sendPickerRoles();
     if (trigger) {
       materialsTrigger = trigger;
@@ -649,7 +650,11 @@
       : state.kind === 'fact_check'
       ? [{code:'draft',name:'核对这份文书的事实',description:'起诉状、申请书、答辩状等 · 选一份'}, {code:'source',name:'用这些材料核对文书',description:'合同、付款凭证、往来记录等 · 可多选'}]
       : [{code:'draft',name:'按这份定稿文书编排',description:'定稿起诉状、申请书、答辩状等 · 选一份'}, {code:'source',name:'把这些材料列为候选证据',description:'审阅后决定编册内容与选页 · 可多选'}];
-    $('filePicker').contentWindow?.postMessage({type:'apex:workflow-status',version:1,caseId:state.caseId,statuses:{},categories:materialsRole ? roles.filter(role => role.code === materialsRole) : roles,allowFolders:state.kind==='timeline',analyzedPaths:state.kind==='timeline'&&!state.timelineRegenerate&&state.job?.kind==='timeline'&&state.job.status==='completed'?state.job.sources.map(row=>row.path):[]}, location.origin);
+    const categories = materialsRole ? roles.filter(role => role.code === materialsRole) : roles;
+    $('filePicker').contentWindow?.postMessage({type:'apex:workflow-status',version:1,caseId:state.caseId,statuses:{},
+      categories,allowFolders:state.kind==='timeline',allowMultiple:categories.length===1&&categories[0].code==='source',
+      analyzedPaths:state.kind==='timeline'&&!state.timelineRegenerate&&state.job?.kind==='timeline'&&state.job.status==='completed'?
+        state.job.sources.map(row=>row.path):[]}, location.origin);
   }
   addEventListener('message', event => {
     if (event.origin !== location.origin || event.source !== $('filePicker').contentWindow || event.data?.version !== 1 || Number(event.data.caseId) !== state.caseId) return;
@@ -987,7 +992,7 @@
     const confirmation=state.timelineConfirmation, frame=$('timelineConfirmPicker');
     if(!confirmation||!frame||event.origin!==location.origin||event.source!==frame.contentWindow||event.data?.version!==1||Number(event.data.caseId)!==confirmation.id||!currentTimeline(confirmation.id,confirmation.sequence))return;
     if(event.data.type==='apex:workflow-picker-ready'){
-      frame.contentWindow.postMessage({type:'apex:workflow-status',version:1,caseId:confirmation.id,statuses:{},categories:[{code:'source',name:'添加材料'}],allowFolders:true},location.origin);
+      frame.contentWindow.postMessage({type:'apex:workflow-status',version:1,caseId:confirmation.id,statuses:{},categories:[{code:'source',name:'添加材料'}],allowFolders:true,allowMultiple:true},location.origin);
       syncConfirmationPickerVisibility();
       return;
     }
@@ -1283,7 +1288,7 @@
   }
   $('tasks').onclick = event => openTaskFromHistory(state.tasks.find(row=>row.id===event.target.closest('[data-job]')?.dataset.job));
   $('workspaceTasks').onclick = event => openTaskFromHistory(state.tasks.find(row=>row.id===event.target.closest('[data-workspace-job]')?.dataset.workspaceJob));
-  function artifactLinks(job, revision, artifacts){return artifacts.map((row,index)=>`<a href="${base()}/${job.id}/artifacts/${index}?revision=${revision}" download>${esc(row.name)}</a>`).join('');}
+  function artifactLinks(job, revision, artifacts){return artifacts.map((row,index)=>`<a href="${base()}/${job.id}/artifacts/${index}?revision=${revision}" download ${row.name.endsWith('.json')?'':'data-save-work-product'}>${esc(row.name)}</a>`).join('');}
   function sourceLocation(ref){if(/^第\s*\d+\s*段$/.test(ref.locator))return '未取得原件页码或段落位置，请按引句查找';if(/\.docx?$/i.test(ref.path)&&/^第\s*\d+\s*页$/.test(ref.locator))return '页码依据尚未确认，请按引句查找';return ref.locator;}
   function timelineSourceLocation(ref, eventId) {
     return state.timelineLocations?.[eventId] || sourceLocation(ref);
@@ -1297,7 +1302,8 @@
   function renderTimelineExport(job, visibleCount) {
     const settings = state.timelineExportDraft || job.export_options || {style:'axis',include_evidence:true};
     const preview = `${base()}/${job.id}/timeline-preview?revision=${job.revision}&style=${settings.style}&include_evidence=${settings.include_evidence}&orientation=${state.timelineOrientation || 'landscape'}&page=${state.timelinePreviewPage || 1}&filter=${encodeURIComponent(timelineFilter)}&party=${encodeURIComponent(timelineParty)}&category=${encodeURIComponent(timelineCategory)}`;
-    const delivered = state.timelineExportRecord?.jobId === job.id ? `<div class="timeline-export-done" role="status">${icon('check')}<span>已导出：${esc(state.timelineExportRecord.name)}</span><button id="timelineExportFolder" class="button small" type="button">查看所在文件夹</button><button id="timelineDownloadCenter" class="button small" type="button">下载中心</button></div>` : '';
+    const record = state.timelineExportRecord;
+    const delivered = record?.jobId === job.id ? `<div class="timeline-export-done" role="status">${icon('check')}<span>已导出：${esc(record.name)}</span>${record.id ? '<button id="timelineExportFolder" class="button small" type="button">查看所在文件夹</button><button id="timelineDownloadCenter" class="button small" type="button">下载中心</button>' : ''}</div>` : '';
     const formats = state.timelineFormats || ['pdf','svg','docx','xlsx','md'];
     const dual = settings.style === 'dual';
     const sketch = style => `<span class="style-sketch sketch-${style}" aria-hidden="true"><span class="sketch-paper"><i></i><i></i><i></i></span></span>`;
@@ -1346,7 +1352,7 @@
   }
   function renderTimelineDelivery(job, visibleCount) {
     const links = (items, revision) => items.map((row,index)=>({row,index})).filter(({row})=>!row.name.endsWith('.json')).map(({row,index})=>`
-      <a href="${base()}/${job.id}/artifacts/${index}?revision=${revision}" download="${esc(row.name)}" title="${esc(row.name)}" data-download-category="case" data-download-source="案件时间轴">
+      <a href="${base()}/${job.id}/artifacts/${index}?revision=${revision}" download="${esc(row.name)}" title="${esc(row.name)}" data-save-work-product>
         <span class="file-format" data-format="${esc(row.name.split('.').pop().toUpperCase())}" aria-hidden="true"></span><span>${esc(row.name)}</span>${icon('download')}
       </a>`).join('');
     const history = (job.versions || []).filter(version => version.revision !== job.revision);
@@ -2165,8 +2171,10 @@
         const result = await send(`${base()}/${job.id}/timeline-export-files`, 'POST', {revision:job.revision,style:settings.style,include_evidence:settings.include_evidence,orientation:state.timelineOrientation||'landscape',formats,filter:timelineFilter,party:timelineParty,category:timelineCategory});
         if (state.job?.id !== job.id) return true;
         const records = result.records || [];
-        state.timelineExportRecord = {jobId:job.id,id:records[0]?.id,name:records.map(row=>row.name).join('、')};
-        renderDetail(); toast(`已保存 ${records.length} 个文件到时间轴成果`);
+        const folder = records[0]?.path?.split('/').slice(0,-1).join('/') || '时间轴成果';
+        state.timelineExportRecord = {jobId:job.id,id:records.find(row=>row.id)?.id,name:records.map(row=>row.name).join('、')};
+        renderDetail();
+        toast(`已保存 ${records.length} 个文件到 ${folder}${records.some(row=>row.warning) ? '。部分下载中心记录暂未登记' : ''}`);
       } catch(error) { toast(error.message); } finally { busy(false); }
       return true;
     }
@@ -2275,6 +2283,19 @@
     }
   }, true);
   $('detail').onclick=async event=>{
+    const exportLink=event.target.closest('[data-save-work-product]');
+    if(exportLink){
+      event.preventDefault();
+      if(exportLink.getAttribute('aria-busy')==='true')return;
+      exportLink.setAttribute('aria-busy','true');
+      const destination=new URL(exportLink.href);
+      try {
+        const result=await send(destination.pathname+'/export'+destination.search,'POST',{});
+        toast(`已保存到 ${result.path}${result.warning ? '。' + result.warning : ''}`);
+      } catch(error) { toast(error.message); }
+      finally { exportLink.removeAttribute('aria-busy'); }
+      return;
+    }
     if(await window.StellaCaseKnowledge.handle(event,knowledgeContext()))return;
     if(await handleTimeline(event))return;
     if (event.target.closest('#restoreFactReview') && state.job?.kind === 'fact_check' && !state.busy) {
@@ -2893,7 +2914,7 @@
     const links = filenames.map(name => {
       const index = job.artifacts.findIndex(item => item.name === name);
       if (index < 0) return '';
-      return `<a class="button workflow-tool ${name === filenames[0] ? 'primary' : ''}" href="${base()}/${job.id}/artifacts/${index}?revision=${job.revision}" download>${icon('download')}${esc(name.replace(/\.(\w+)$/, (_, ext) => ` ${ext.toUpperCase()}`))}</a>`;
+      return `<a class="button workflow-tool ${name === filenames[0] ? 'primary' : ''}" href="${base()}/${job.id}/artifacts/${index}?revision=${job.revision}" download data-save-work-product>${icon('download')}${esc(name.replace(/\.(\w+)$/, (_, ext) => ` ${ext.toUpperCase()}`))}</a>`;
     }).join('');
     const extra = job.artifacts.map((item, index) => !filenames.includes(item.name) ?
       `<a href="${base()}/${job.id}/artifacts/${index}?revision=${job.revision}" download>${esc(item.name)}</a>` : '').join('');

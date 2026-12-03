@@ -31,6 +31,9 @@ materials. Clarity and information hierarchy take priority over decoration.
   loading treatment, error language, and keyboard semantics across pages.
 - New colors, radii, shadows, or spacing values require a token or an explicit
   feature-specific reason in the change description.
+- Never use a parenthesis-shaped decorative edge with curved ends. A colored
+  or thickened side border must not follow a card's rounded corners. Use status
+  text, an icon, or a subtle background color to distinguish callouts and alerts.
 
 ## Review views
 

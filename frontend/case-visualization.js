@@ -37,7 +37,7 @@
   const edgeEmphasisStyles = {off:'无', fill:'底色', outline:'加粗连线', both:'底色和加粗连线'};
   // Keep 14-unit diagram text at a rendered size of at least 12 CSS pixels.
   const readingScale = 12 / 14;
-  const zoomLabel = zoom => zoom === 'overview' ? '阅读尺寸' : '全图总览';
+  const zoomLabel = zoom => zoom === 'overview' ? '恢复阅读尺寸' : '缩放至整图';
   const draftKey = caseId => `stella:case-visualization:drafts:${caseId}`;
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
     '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
@@ -109,11 +109,12 @@
   }
 
   async function request(url, method = 'GET', body, signal) {
+    const file = body instanceof Blob;
     const response = await fetch(url, {
       method,
       cache:'no-store',
       signal,
-      ...(body === undefined ? {} : {headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),
+      ...(body === undefined ? {} : {headers:{'Content-Type':file ? body.type : 'application/json'},body:file ? body : JSON.stringify(body)}),
     });
     const data = await response.json().catch(() => null);
     if (!response.ok) {
@@ -215,7 +216,7 @@
       const control = get('fullscreen');
       if (!control) return;
       const enabled = root.classList.contains('cv-fullscreen');
-      control.textContent = enabled ? '退出全屏' : '全屏编辑';
+      control.textContent = enabled ? '退出展开' : '展开编辑区';
       control.setAttribute('aria-pressed', String(enabled));
     }
     function exitFullscreen(restoreFocus = true) {
@@ -533,20 +534,15 @@
       trackpadPinch = null;
       touchDistance = 0;
       const state = current;
+      const diagram = active(state);
+      options.actions.innerHTML = diagram ? button('setup', state.setup ? '返回图稿' : icon('plus') + '新建示意图', 'data-v-lock', state.setup ? 'workflow-tool' : 'workflow-tool export-trigger') : '';
       if (!state.caseId) {
         root.innerHTML = '<p class="panel empty-state">先选择一个案件，再使用诉讼可视化。</p>';
         return;
       }
-      const diagram = active(state);
-      root.innerHTML = `<section class="panel cv-workbench" aria-labelledby="cv-title">
-        <header class="cv-heading">
-          <h2 id="cv-title">诉讼可视化</h2>
-          <div class="cv-actions">
-            ${diagram ? button('setup', state.setup ? '返回图稿' : icon('plus') + '新建示意图', 'data-v-lock') : ''}
-            ${!state.loaded && state.error ? button('refresh', '重试') : ''}
-          </div>
-        </header>
+      root.innerHTML = `<section class="panel cv-workbench" aria-label="诉讼可视化工作区">
         <p class="cv-notice" data-v-part="notice" role="status" aria-live="polite"></p>
+        ${!state.loaded && state.error ? button('refresh', '重试') : ''}
         ${!state.setup && state.batchWarnings.length ? `<div class="cv-batch-warning">${warningMarkup(state.batchWarnings,'本次生成提示',true)}</div>` : ''}
         ${state.loaded ? state.setup ? setupMarkup(state) : editorMarkup(state) : ''}
       </section>
@@ -685,15 +681,17 @@
             <div class="cv-stage-title"><strong data-v-part="stage-title">${esc(document.title)}</strong><span class="cv-meta" data-v-part="save-state"></span></div>
             <div class="cv-actions cv-stage-actions">
               ${button('presentation','逐条查看关系','data-v-part="presentation" hidden')}
-              ${button('zoom', zoomLabel(state.zoom), 'data-v-part="zoom"')}
-              ${button('fullscreen', root.classList.contains('cv-fullscreen') ? '退出全屏' : '全屏编辑', 'data-v-part="fullscreen" aria-pressed="' + root.classList.contains('cv-fullscreen') + '"')}
+              ${button('fullscreen', root.classList.contains('cv-fullscreen') ? '退出展开' : '展开编辑区', 'data-v-part="fullscreen" title="让编辑区铺满窗口，仍可编辑图稿" aria-pressed="' + root.classList.contains('cv-fullscreen') + '"')}
               ${button('review','图稿复核','data-v-lock')}
               ${button('svg', 'SVG', 'data-v-lock aria-label="导出 SVG"')}
               ${button('png', 'PNG', 'data-v-lock aria-label="导出 PNG"')}
             </div>
           </div>
           <div class="cv-canvas" data-v-part="canvas" role="group" aria-label="图稿画布" tabindex="0"></div>
-          <p class="cv-stage-help cv-meta" data-v-part="stage-help"></p>
+          <div class="cv-stage-footer">
+            <p class="cv-meta" data-v-part="stage-help"></p>
+            ${button('zoom',zoomLabel(state.zoom),'data-v-part="zoom" title="调整图稿在画布中的显示大小"','small')}
+          </div>
         </section>
         <section class="cv-inspector" data-v-part="inspector" aria-label="编辑图稿"></section>
       </div>`;
@@ -740,6 +738,9 @@
     function applyCanvasZoom(canvas,svg) {
       const zoom = current.zoom;
       canvas.classList.toggle('cv-reading',zoom === 'reading');
+      canvas.classList.toggle('cv-overview',zoom === 'overview');
+      const {width,height} = svg.viewBox.baseVal;
+      canvas.style.setProperty('--cv-paper-ratio',width / height);
       canvas.style.setProperty('--cv-zoom-width',typeof zoom === 'number' ? `${svg.viewBox.baseVal.width * zoom}px` : '');
       const control = get('zoom');
       const label = zoomLabel(zoom);
@@ -992,6 +993,8 @@
       root.querySelectorAll('[data-v-lock]').forEach(element => {
         element.disabled = Boolean(state.busy) || element.hasAttribute('data-v-disabled');
       });
+      const setupButton = options.actions.querySelector('[data-v-action="setup"]');
+      if (setupButton) setupButton.disabled = Boolean(state.busy);
       const disable = (action,test) => {
         const element = root.querySelector(`[data-v-action="${action}"]`);
         if (element) element.disabled = Boolean(state.busy) || test;
@@ -1006,6 +1009,8 @@
       const conflicted = !state.hasFolder || state.conflicts.has(diagram.id);
       disable('revise',conflicted || !revInstruction(state).trim());
       disable('review',conflicted || !state.bindingId);
+      disable('svg',conflicted || !state.bindingId);
+      disable('png',conflicted || !state.bindingId);
       const hasChanges = state.dirty.has(diagram.id);
       disable('save',conflicted || !hasChanges);
       disable('remove-draft',conflicted);
@@ -1147,13 +1152,16 @@
           </nav>
           <section class="cv-review-detail" data-v-review-detail aria-label="当前复核项目"></section>
         </div>
-        <footer class="cv-actions"><button type="button" class="button small" data-v-review-export disabled>带出处导出</button></footer>`;
+        <footer class="cv-actions">
+          <button type="button" class="button small" data-v-review-confirm-all disabled>一键确认已核对</button>
+          <button type="button" class="button small" data-v-review-export disabled>带出处导出</button>
+        </footer>`;
       root.append(dialog);
       const getReview = name => dialog.querySelector(`[data-v-review-${name}]`);
       const list = getReview('list');
       const detail = getReview('detail');
       const status = getReview('notice');
-      let items = [], sources = [], index = -1, filter = 'all';
+      let items = [], sources = [], index = -1, filter = 'all', versionToken;
       let expandedRow = null;
       let heading = '', refs = new Set();
       let saving = false, checkingSource = false, changed = false, blocked = false, exportRequested = false, editRequested;
@@ -1242,6 +1250,10 @@
         if (getReview('restore')) getReview('restore').disabled = busy || blocked || !pendingEdits();
         if (getReview('confirm')) getReview('confirm').disabled = busy || blocked || !canConfirm;
         if (getReview('unconfirm')) getReview('unconfirm').disabled = busy || blocked;
+        const eligible = items.filter(item => item.batch_eligible).length;
+        const confirmAll = getReview('confirm-all');
+        confirmAll.textContent = eligible ? `一键确认已核对（${eligible} 项）` : '一键确认已核对';
+        confirmAll.disabled = busy || blocked || !eligible;
         getReview('export').disabled = busy || blocked || !items.length;
         getReview('close').disabled = saving;
         list.inert = busy || blocked;
@@ -1359,11 +1371,11 @@
           if (visibleReview()) refreshReviewControls();
         }
       }
-      async function saveReview(confirm) {
+      async function saveReview(confirm, all = false) {
         const item = items[index];
-        if (!item || saving || blocked) return;
+        if ((!item && !all) || saving || blocked) return;
         const revision = diagram.revision;
-        const updates = item.editable_sources && confirm !== false ? {source_ids:[...refs],
+        const updates = !all && item.editable_sources && confirm !== false ? {source_ids:[...refs],
           ...(item.target.kind === 'title' ? {heading_type:heading} : {})} : {};
         if (confirm === true) updates.source_checks = Object.fromEntries(sources
           .filter(source => refs.has(source.id) && source.check_token).map(source => [source.id,source.check_token]));
@@ -1371,8 +1383,9 @@
         notify('正在保存复核…');
         refreshReviewControls();
         try {
-          const result = await request(endpoint,'PUT',{revision,binding_id:binding,target:item.target,...updates,
-            ...(confirm === undefined ? {} : {confirmed:confirm})});
+          const mutation = all ? {confirm_all:true,version_token:versionToken} : {target:item.target,...updates,
+            ...(confirm === undefined ? {} : {confirmed:confirm})};
+          const result = await request(endpoint,'PUT',{revision,binding_id:binding,...mutation});
           const local = state.diagrams.find(item => item.id === diagramId);
           const unchanged = local?.revision === revision && state.bindingId === binding && !state.dirty.has(diagramId);
           if (unchanged) {
@@ -1389,8 +1402,12 @@
           diagram = result.diagram;
           items = result.items;
           sources = result.sources;
+          versionToken = result.version_token;
           selectVisibleItem();
-          notify(confirm === true ? '已记录本版复核。' : confirm === false ? '已撤回本版复核。' : '复核设置已保存。');
+          if (all) {
+            const remaining = items.filter(item => item.state !== 'confirmed').length;
+            notify(`已记录 ${result.confirmed_count} 项为本版已对照。${remaining ? `还有 ${remaining} 项待单独核对。` : ''}`);
+          } else notify(confirm === true ? '已记录本版复核。' : confirm === false ? '已撤回本版复核。' : '复核设置已保存。');
           renderItems();
           status.focus({preventScroll:true});
         } catch (error) {
@@ -1418,6 +1435,7 @@
         if ('vReviewRestore' in action) { select(index); renderItems(); notify('已还原设置。'); }
         if ('vReviewSave' in action) void saveReview();
         if ('vReviewConfirm' in action) void saveReview(true);
+        if ('vReviewConfirmAll' in action && canLeave()) void saveReview(undefined,true);
         if ('vReviewUnconfirm' in action) void saveReview(false);
         if ('vReviewHeading' in action) {
           heading = action.vReviewHeading;
@@ -1475,11 +1493,12 @@
         if (!visibleReview()) return;
         items = result.items;
         sources = result.sources;
+        versionToken = result.version_token;
         const choice = target(state);
         const selected = items.findIndex(item => choice.kind === 'document' ? item.target.kind === 'title' :
           item.target.kind === choice.kind && item.target.id === choice.id);
         select(selected === -1 && items.length ? 0 : selected);
-        notify('对照原文后，记录当前版本的复核结果。');
+        notify('对照原文后，可以逐项确认，或一次确认当前图稿中可核对的项目。');
         getReview('body').hidden = false;
         renderItems();
       } catch (error) {
@@ -1724,37 +1743,14 @@
       }
     }
 
-    async function saveExport(blob,name,caseId) {
-      const url = URL.createObjectURL(blob);
-      try {
-        const downloads = window.ApexDownloads;
-        const link = document.createElement('a');
-        link.href = url;
-        if (downloads) {
-          const registered = await downloads.fetch(url,{}, {
-            name,case_id:caseId,category:'case',purpose:'case',source:'案件中台 · 诉讼可视化',
-          });
-          if (!registered.ok) throw new Error('文件未能保存到下载中心，请重试');
-          link.href = downloads.objectURL(await registered.blob());
-        }
-        link.download = name;
-        document.body.append(link);
-        link.click();
-        link.remove();
-      } finally {
-        setTimeout(() => URL.revokeObjectURL(url),1500);
-      }
-    }
-
     async function downloadDiagram(state, diagram, format, renderOptions, allowed = () => true) {
       const renderer = window.StellaCaseVisualizationRenderer;
-      const title = diagram.document.title.replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').trim().slice(0,100) || '诉讼示意图';
-      const filename = title + (renderOptions.citationIndex ? '（含出处）' : '') + '.' + format;
+      const query = new URLSearchParams({format,revision:diagram.revision,binding_id:state.bindingId,
+        citations:Boolean(renderOptions.citationIndex)});
+      const urlPath = `${base(state)}/${encodeURIComponent(diagram.id)}/export?${query}`;
+      const save = blob => allowed() ? request(urlPath,'POST',blob) : null;
       const svg = new Blob([renderer.serialize(diagram.document,renderOptions)], {type:'image/svg+xml;charset=utf-8'});
-      if (format === 'svg') {
-        if (allowed()) await saveExport(svg,filename,state.caseId);
-        return;
-      }
+      if (format === 'svg') return save(svg);
       const url = URL.createObjectURL(svg);
       try {
         const image = new Image();
@@ -1772,7 +1768,7 @@
         canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
         const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/png'));
         if (!blob) throw new Error('无法生成 PNG，请尝试导出 SVG');
-        if (allowed()) await saveExport(blob,filename,state.caseId);
+        return await save(blob);
       } finally {
         URL.revokeObjectURL(url);
       }
@@ -1782,11 +1778,16 @@
       const state = current;
       const diagram = active(state);
       if (!diagram || !view) return;
+      if (state.dirty.has(diagram.id)) return updateNotice(state,'请先保存当前修改，再导出图稿。',true);
       const renderOptions = {presentation:view.presentation || presentation(state)};
       await run(state, `正在导出 ${format.toUpperCase()}…`, async () => {
-        await downloadDiagram(state,diagram,format,renderOptions);
-        updateNotice(state,`已准备 ${format.toUpperCase()} 下载`);
-      });
+        const file = await downloadDiagram(state,diagram,format,renderOptions);
+        updateNotice(state,exportNotice(file));
+      },diagram.id);
+    }
+
+    function exportNotice(file) {
+      return `已保存至案卷 · ${file.path}${file.warning ? `。${file.warning}` : ''}`;
     }
 
     async function openCitationExport(state, opener) {
@@ -1908,8 +1909,8 @@
             displayStatus('核对结果有变化，请查看更新后的预览，再选择导出。',true);
             return;
           }
-          await downloadDiagram(state,diagram,control.dataset.cvExportFormat,{...renderOptions,citationIndex},isCurrent);
-          if (isCurrent()) displayStatus('带出处图稿已准备下载。');
+          const file = await downloadDiagram(state,diagram,control.dataset.cvExportFormat,{...renderOptions,citationIndex},isCurrent);
+          if (file && isCurrent()) displayStatus(exportNotice(file));
         } catch (error) {
           reportError(error);
         } finally {
@@ -2025,11 +2026,12 @@
         return;
       }
       const control = event.target.closest('[data-v-action]');
-      if (!control || control.disabled || (current.busy && control.dataset.vAction !== 'fullscreen')) return;
+      const action = control?.dataset.vAction;
+      if (!control || control.disabled || (current.busy && !['fullscreen','zoom','presentation'].includes(action))) return;
       const id = control.dataset.vValue;
       const state = current;
       const item = currentElement(state);
-      switch (control.dataset.vAction) {
+      switch (action) {
         case 'refresh':
         case 'refresh-files': void refresh(); break;
         case 'choose-files': void chooseFiles(control); break;
@@ -2047,7 +2049,7 @@
           if (!state.setup) exitFullscreen(false);
           state.setup = !state.setup;
           render();
-          root.querySelector('[data-v-action="setup"]')?.focus({preventScroll:true});
+          options.actions.querySelector('[data-v-action="setup"]')?.focus({preventScroll:true});
           break;
         case 'draft': draft(id); break;
         case 'category':
@@ -2084,7 +2086,11 @@
           break;
         case 'zoom':
           state.zoom = state.zoom === 'overview' ? 'reading' : 'overview';
-          if (view) applyCanvasZoom(get('canvas'),view.svg);
+          if (view) {
+            const canvas = get('canvas');
+            applyCanvasZoom(canvas,view.svg);
+            canvas.scrollTo(0,0);
+          }
           break;
         case 'fullscreen': void toggleFullscreen(); break;
         case 'svg': void exportDiagram('svg'); break;
@@ -2295,6 +2301,7 @@
       event.returnValue = '';
     };
     for (const [name,listener] of Object.entries(listeners)) root.addEventListener(name,listener);
+    options.actions.addEventListener('click',onClick);
     document.addEventListener('fullscreenchange',fullscreenChanged);
     const hideFullscreen = () => { if (document.hidden) exitFullscreen(false); };
     document.addEventListener('visibilitychange',hideFullscreen);
@@ -2318,6 +2325,8 @@
         get('citation-export')?.close();
         cancelAnimationFrame(frame);
         for (const [name,listener] of Object.entries(listeners)) root.removeEventListener(name,listener);
+        options.actions.removeEventListener('click',onClick);
+        options.actions.replaceChildren();
         document.removeEventListener('fullscreenchange',fullscreenChanged);
         document.removeEventListener('visibilitychange',hideFullscreen);
         pageObserver?.disconnect();

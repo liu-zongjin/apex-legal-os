@@ -454,22 +454,39 @@ def create_router(
         return item
 
 
+    def _ledger_rows(conn, project_ids):
+        marks = ",".join("?" for _ in project_ids)
+        # Research data can be loaded before the judicial-message service initializes its tables.
+        sms_schema_ready = conn.execute(
+            """SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+               AND name IN ('case_manager_judicial_messages','case_manager_message_links')"""
+        ).fetchone()[0] == 2
+        sms_source = """CASE ledger.source_type
+                       WHEN 'case_manager_sms' THEN (
+                           SELECT m.id FROM case_manager_judicial_messages m
+                           WHERE m.id=ledger.source_id AND COALESCE(m.is_deleted,0)=0
+                       )
+                       WHEN 'case_manager_hearing' THEN (
+                           SELECT m.id FROM case_manager_message_links link
+                           JOIN case_manager_judicial_messages m ON m.id=link.message_id
+                           WHERE link.target_type='hearing' AND link.target_id=ledger.source_id
+                             AND COALESCE(m.is_deleted,0)=0
+                           ORDER BY link.id LIMIT 1
+                       )
+                   END""" if sms_schema_ready else "NULL"
+        return conn.execute(
+            f"""SELECT ledger.*, {sms_source} AS source_message_id
+               FROM research_case_ledgers ledger WHERE ledger.project_id IN ({marks})
+               ORDER BY COALESCE(NULLIF(ledger.happened_at, ''), ledger.created_at) DESC, ledger.id DESC""",
+            project_ids,
+        ).fetchall()
+
+
     def _case_research_detail(conn, case_id: int) -> dict:
         project_id = ensure_case_research_project(conn, case_id)
         case = conn.execute("SELECT * FROM case_manager_cases WHERE id=?", (case_id,)).fetchone()
         detail = _project_detail(conn, project_id)
         detail["case"] = _case_to_research_case(conn, case)
-        detail["ledgers"] = [
-            timeline_public_entry(r)
-            for r in conn.execute(
-                """
-            SELECT * FROM research_case_ledgers
-            WHERE project_id=?
-            ORDER BY COALESCE(NULLIF(happened_at, ''), created_at) DESC, id DESC
-            """,
-                (project_id,),
-            ).fetchall()
-        ]
         detail["memo_entries"] = [
             timeline_public_entry(r)
             for r in conn.execute(
@@ -514,11 +531,7 @@ def create_router(
             marks = ",".join("?" for _ in project_ids)
             detail["ledgers"] = [
                 {**timeline_public_entry(row), "series_case_label": project_labels.get(int(row["project_id"]), "系列事项")}
-                for row in conn.execute(
-                    f"""SELECT * FROM research_case_ledgers WHERE project_id IN ({marks})
-                    ORDER BY COALESCE(NULLIF(happened_at, ''), created_at) DESC,id DESC""",
-                    project_ids,
-                ).fetchall()
+                for row in _ledger_rows(conn, project_ids)
             ]
             detail["memo_entries"] = [
                 {**timeline_public_entry(row), "series_case_label": project_labels.get(int(row["project_id"]), "系列事项")}
@@ -616,10 +629,7 @@ def create_router(
             "SELECT id, title, question, created_at, updated_at FROM research_memos WHERE project_id=? ORDER BY updated_at DESC",
             (project_id,)
         ).fetchall()
-        ledgers = conn.execute(
-            "SELECT * FROM research_case_ledgers WHERE project_id=? ORDER BY COALESCE(NULLIF(happened_at, ''), created_at) DESC, id DESC",
-            (project_id,)
-        ).fetchall()
+        ledgers = _ledger_rows(conn, [project_id])
         memo_entries = conn.execute(
             "SELECT * FROM research_case_memo_entries WHERE project_id=? ORDER BY COALESCE(NULLIF(happened_at, ''), created_at) DESC, id DESC",
             (project_id,)

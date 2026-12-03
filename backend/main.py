@@ -9604,6 +9604,7 @@ def list_home_backgrounds():
     return {"items": items}
 
 from .case_manager import register_case_manager_routes
+from .preservation_renewals import PreservationRenewals, home_renewals, register_manual_routes
 case_manager_services = register_case_manager_routes(app, get_db, FRONTEND_DIR, ai_call=_call_ai_with_fallback)
 
 from .workbuddy_connector import create_router as create_workbuddy_router
@@ -9739,6 +9740,15 @@ async def _case_file_call_ai(model: str, messages: List[Dict[str, str]]):
     return answer, reasoning, ("workbuddy" if requested == "workbuddy" else actual)
 
 
+_preservation_renewals = PreservationRenewals(
+    lambda: get_db(), _call_ai_with_fallback, _parse_case_local_file, _case_file_call_ai,
+    lambda: ai_config_module.effective_default_model(),
+)
+register_manual_routes(app, _preservation_renewals)
+app.on_event("startup")(_preservation_renewals.start)
+app.on_event("shutdown")(_preservation_renewals.stop)
+
+
 async def _automated_filing_call_ai(model: str, messages: List[Dict[str, str]]):
     """Use the model selected for automated filing in AI API 管理."""
     requested = ai_config_module.effective_purpose_model("automated_filing")
@@ -9829,7 +9839,10 @@ register_scanner_inbox_routes(
     require_action=require_remote_management_enabled,
 )
 from .court_online_service import register_court_online_service_routes
-register_court_online_service_routes(app, get_db)
+from .judicial_automation import home_notices as home_judicial_automation_notices, register_routes as register_judicial_automation_routes
+
+register_judicial_automation_routes(app, get_db)
+register_court_online_service_routes(app, get_db, case_services=case_manager_services)
 from .filing_workspace import register_filing_workspace_routes
 register_filing_workspace_routes(app, get_db)
 from .automated_filing import register_automated_filing_routes
@@ -10146,9 +10159,13 @@ async def _build_home_reminder_center():
     end_date = today + datetime.timedelta(days=14)
     start_text, end_text = today.isoformat(), end_date.isoformat()
     items: List[Dict[str, Any]] = []
-    counts = {key: 0 for key in ("todos", "hearings", "preservations", "appeals", "judicial_messages", "mails")}
+    counts = {key: 0 for key in ("todos", "hearings", "preservations", "appeals", "judicial_messages", "mails", "preservation_renewals")}
 
     with get_db() as conn:
+        renewals = home_renewals(conn, today)
+        renewal_ids = {item["id"] for item in renewals}
+        counts["preservation_renewals"] = len(renewals)
+        items.extend(renewals)
         reminder_queries = (
             ("todos", "待办", "remind_at", "notes", """
                 SELECT t.id,t.title,t.todo_title AS reminder_type,t.remind_at,t.notes
@@ -10168,7 +10185,7 @@ async def _build_home_reminder_center():
                 WHERE COALESCE(c.source_status,'active')='active'
                   AND date(p.deadline_at) BETWEEN date(?) AND date(?)
             """),
-            ("appeals", "上诉到期", "deadline_at", "case_no", """
+            ("appeals", "上诉/异议期", "deadline_at", "case_no", """
                 SELECT a.id,a.title,a.appeal_type AS reminder_type,a.deadline_at,a.case_no
                 FROM case_manager_appeals a JOIN case_manager_cases c ON c.id=a.case_id
                 WHERE COALESCE(c.source_status,'active')='active'
@@ -10178,7 +10195,13 @@ async def _build_home_reminder_center():
         for item_type, label, due_field, detail_field, query in reminder_queries:
             rows = conn.execute(query, (start_text, end_text)).fetchall()
             counts[item_type] = len(rows)
-            items.extend(_home_reminder_item(row, item_type, due_field, label, detail_field) for row in rows)
+            items.extend(_home_reminder_item(row, item_type, due_field, label, detail_field) for row in rows
+                         if item_type != "preservations" or row["id"] not in renewal_ids)
+
+        auto_notices = home_judicial_automation_notices(conn)
+        for notice_type in ("autoHearings", "autoDeliveries"):
+            counts[notice_type] = sum(item["type"] == notice_type for item in auto_notices)
+        items.extend(auto_notices)
 
         # `is_new` is the explicit unread marker maintained by the judicial-SMS inbox.
         try:
@@ -10239,6 +10262,10 @@ async def _build_home_reminder_center():
     def sort_key(item: Dict[str, Any]):
         date = _home_reminder_date(item.get("due_at") or "")
         # Deadline items lead by date; newly received messages then follow newest-first.
+        if item["type"] == "preservationRenewals":
+            return (-1, date or end_date, item["id"])
+        if item["type"] in {"autoHearings", "autoDeliveries"}:
+            return (-2, datetime.date.min, 0)
         if item.get("target", {}).get("kind") == "case" and item.get("type") != "judicialMessages":
             return (0, date or end_date, 0)
         return (1, datetime.date.max, -int(item.get("id") or 0) if str(item.get("id") or "").isdigit() else 0)
@@ -10288,6 +10315,9 @@ def _home_reminder_local_signature() -> str:
         for query in queries:
             row = conn.execute(query, (start_text, end_text)).fetchone()
             snapshots.append((int(row[0] or 0), str(row[1] or "")))
+        snapshots.extend((item["id"], item["due_at"], item["renewal_status"], item["title"],
+                          item["summary"], item["renewal_file"]) for item in home_renewals(conn, today))
+        snapshots.extend(home_judicial_automation_notices(conn))
         try:
             row = conn.execute("""
                 SELECT COUNT(*),COALESCE(MAX(updated_at),'') FROM case_manager_judicial_messages

@@ -537,9 +537,12 @@
     return width;
   }
 
+  function isPartyCard(card) {
+    return card.type === 'subject' || (card.type === 'generic' && Boolean(partyRole(card.node.detail)));
+  }
+
   function relationshipSpine(cards, edges, neighbors) {
-    const subjects = new Map(cards.filter(card => card.type === 'subject' ||
-      (card.type === 'generic' && partyRole(card.node.detail))).map(card => [card.node.id, card]));
+    const subjects = new Map(cards.filter(isPartyCard).map(card => [card.node.id, card]));
     const pairs = new Map();
     for (const { from, to } of edges) {
       if (from === to || !subjects.has(from) || !subjects.has(to)) continue;
@@ -572,33 +575,47 @@
   }
 
   function placeRelationshipSpine(cards, spine, neighbors, width, top) {
-    const above = [];
-    const below = [];
-    const placement = new Map(spine.map((card, index) => [card.node.id, { column: index * 2, row: -1 }]));
+    const placement = new Map(spine.map((card, index) => [card.node.id, { x: index * 2, y: 0 }]));
+    const rows = new Map([[0, [spine[0], null, spine[1]]]]);
+    const bounds = ({ x, y }) => ({ left: x - .38, right: x + .38, top: y - .34, bottom: y + .34 });
     let pending = cards.filter(card => !placement.has(card.node.id));
     while (pending.length) {
-      const next = [];
-      for (const card of pending) {
-        const attached = [...neighbors.get(card.node.id)].map(id => placement.get(id)).filter(Boolean);
-        if (attached.length) next.push({ card, attached });
-      }
-      for (const { card, attached } of next) {
-        const column = Math.round(attached.reduce((sum, position) => sum + position.column, 0) / attached.length);
-        const shared = attached.length === 2 && attached.every(position => position.row === -1);
-        let rows = attached[0].rows || below;
-        if (shared) {
-          rows = card.type === 'event' ? below : above;
-          const opposite = rows === above ? below : above;
-          if (rows.length > opposite.length + 1) rows = opposite;
+      const candidates = pending.map(card => {
+        const links = neighbors.get(card.node.id);
+        return { card, attached: [...links].map(id => placement.get(id)).filter(Boolean), degree: links.size };
+      });
+      // Prioritize shared endpoints and other parties so branch nodes can be placed around them.
+      const { card, attached } = candidates.sort((a, b) => b.attached.length - a.attached.length ||
+        Number(isPartyCard(b.card)) - Number(isPartyCard(a.card)) || b.degree - a.degree)[0];
+      const shared = attached.filter(point => point.y === 0).length === 2;
+      const occupied = [...placement.values()];
+      const connections = [...placement].flatMap(([id, point]) => [...neighbors.get(id)]
+        .filter(other => other > id && placement.has(other)).map(other => [point, placement.get(other)]));
+      const first = shared || attached.some(point => point.y < 0) ? Math.min(...rows.keys()) - 1 : 1;
+      const last = Math.max(...rows.keys()) + 1;
+      let best;
+      for (let y = first; y <= last; y++) {
+        if (y === 0) continue; // Keep the direct relationship between the two main parties clear.
+        for (let x = 0; x < 3; x++) {
+          if (rows.get(y)?.[x]) continue;
+          const point = { x, y };
+          let cost = Math.abs(y) * .3;
+          if (shared && (y < 0) === (card.type === 'event')) cost += .8;
+          for (const neighbor of attached) {
+            cost += Math.hypot((x - neighbor.x) * 1.35, y - neighbor.y);
+            cost += occupied.filter(other => other !== neighbor && !segmentClearsBox(point, neighbor, bounds(other))).length * 3;
+          }
+          cost += connections.filter(([a, b]) => !segmentClearsBox(a, b, bounds(point))).length * 3;
+          if (!best || cost < best.cost) best = { point, cost };
         }
-        let row = Math.max(-1, ...attached.filter(position => position.rows === rows).map(position => position.row)) + 1;
-        while (rows[row]?.[column]) row++;
-        (rows[row] ||= [null, null, null])[column] = card;
-        placement.set(card.node.id, { column, row, rows });
       }
-      pending = pending.filter(card => !placement.has(card.node.id));
+      const { point } = best;
+      if (!rows.has(point.y)) rows.set(point.y, []);
+      rows.get(point.y)[point.x] = card;
+      placement.set(card.node.id, point);
+      pending = pending.filter(other => other !== card);
     }
-    return placeRelationshipRows([...above.reverse(), [spine[0], null, spine[1]], ...below], 3, width, top);
+    return placeRelationshipRows([...rows].sort(([a], [b]) => a - b).map(([, row]) => row), 3, width, top);
   }
 
   function relationshipNetwork(cards, edges, width, top) {
@@ -715,7 +732,7 @@
       { x: b.x + shiftX - dx * finish, y: b.y + shiftY - dy * finish }];
   }
 
-  function edgeRoute(from, to, cards, layout, offset, top) {
+  function edgeRoute(from, to, cards, layout, offset, top, available = () => true) {
     const a = cardCenter(from), b = cardCenter(to);
     if (from === to) {
       const rise = Math.max(24, 32 + offset);
@@ -729,7 +746,7 @@
     const horizontal = horizontalLink(dx, dy, layout);
     const directions = horizontal ? [true, false] : [false, true];
     const blockers = cards.filter(card => card !== from && card !== to);
-    const goesClear = points => blockers.every(card =>
+    const goesClear = points => available(points) && blockers.every(card =>
       points.slice(1).every((point, index) => clearSegment(points[index], point, card))
     );
     const ports = [];
@@ -780,6 +797,23 @@
       }
     }
     return layout === 'network' ? null : preferred;
+  }
+
+  function sharesConnector(points, routed) {
+    // Crossing at one point is readable. Sharing a segment can look like a new junction.
+    return points.slice(1).some((end, index) => {
+      const start = points[index];
+      const length = Math.hypot(end.x - start.x, end.y - start.y);
+      if (length < 8) return false;
+      const dx = (end.x - start.x) / length, dy = (end.y - start.y) / length;
+      const perpendicular = point => (point.x - start.x) * dy - (point.y - start.y) * dx;
+      const along = point => (point.x - start.x) * dx + (point.y - start.y) * dy;
+      return routed.some(({ a, b }) => {
+        if (Math.abs(perpendicular(a)) > 1.5 || Math.abs(perpendicular(b)) > 1.5) return false;
+        const first = along(a), last = along(b);
+        return Math.min(length, Math.max(first, last)) - Math.max(0, Math.min(first, last)) > 8;
+      });
+    });
   }
 
   function connectorPath(points, rounded) {
@@ -861,7 +895,7 @@
     const description = [endpoints, ...label, edge.emphasis ? '重点' : ''].filter(Boolean).join('，');
     if (!points) {
       notes.push({ edge, description, direction: endpoints,
-        caption: [...label, reason || '节点位置遮挡连线'].join(' · '), unrouted: true });
+        caption: [...label, reason || '当前布局没有独立的连线路径'].join(' · '), unrouted: true });
       return;
     }
     const { data, route } = connectorPath(points, !direct);
@@ -1003,7 +1037,9 @@
     width = Math.max(width, ...nodes.map(card => card.x + card.width + margin));
     let height = Math.max(...nodes.map(card => card.y + card.height)) + margin;
     const routes = [];
+    const routed = [];
     const directConnections = diagram.layout === 'network';
+    const available = points => !sharesConnector(points, routed);
     for (const group of pairs.values()) {
       const first = lookup.get(group[0].from), last = lookup.get(group[0].to);
       const radius = Math.max(0, Math.min(first.width, first.height, last.width, last.height) / 2 - 12);
@@ -1024,17 +1060,21 @@
             const alternative = Math.min(14, radius);
             for (const straightOffset of group.length === 1 && alternative ? [0, -alternative, alternative] : [lane]) {
               const direct = straightLink(from, to, straightOffset);
-              if (clear(direct)) { points = direct; break; }
+              if (clear(direct) && available(direct)) { points = direct; break; }
             }
           }
           if (!points) {
-            const detour = edgeRoute(from, to, nodes, diagram.layout, from === to ? offset : spacing * offsetIndex, scene.top);
-            if (clear(detour)) points = detour;
+            const preferred = from === to ? offset : spacing * offsetIndex;
+            for (const lane of [preferred, preferred - 12, preferred + 12]) {
+              const detour = edgeRoute(from, to, nodes, diagram.layout, lane, scene.top, available);
+              if (clear(detour) && available(detour)) { points = detour; break; }
+            }
           }
         }
         if (points) {
           width = Math.max(width, ...points.map(point => point.x + margin));
           height = Math.max(height, ...points.map(point => point.y + margin));
+          if (directConnections) points.slice(1).forEach((b, index) => routed.push({ a: points[index], b }));
         }
         const direction = edge.direction || (!tree || to.y < from.y + from.height ? 'forward' : 'none');
         const reason = index >= capacity ? '同一对节点的其余关系' : '';

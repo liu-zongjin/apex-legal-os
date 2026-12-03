@@ -49,6 +49,8 @@ from .case_automation import (
     store_case_file,
 )
 from .platform_capabilities import source_chromium_install_hint
+from .judicial_sms_parsing import extract_case_numbers, normalize_case_no
+from .judicial_automation import automation_enabled, record_delivery_notice, record_hearing_notice
 
 COURT_ORIGIN = "https://zxfw.court.gov.cn"
 # 官网 API 使用 /yzw 作为网关前缀，后续服务名同样以 /yzw- 开头。
@@ -70,6 +72,58 @@ ALLOWED_KINDS = {"todo", "message", "delivery"}
 # component updater or an unbounded HTTP disk cache. Keep these limits scoped
 # to this profile so the user's normal Chrome installation is unaffected.
 COURT_BROWSER_DISK_CACHE_BYTES = 32 * 1024 * 1024
+
+
+def _case_label(value: Any) -> str:
+    return re.sub(r"[^\w\u3400-\u9fff]", "", str(value or "")).casefold()
+
+
+def _court_case_catalog(conn: Any) -> dict[int, dict[str, Any]]:
+    catalog = {
+        int(row["id"]): {
+            "id": int(row["id"]), "title": row["title"],
+            "numbers": set(extract_case_numbers(row["title"] or "")), "courts": set(), "parties": set(),
+        }
+        for row in conn.execute("SELECT id,title FROM case_manager_cases WHERE source_status='active'")
+    }
+    for row in conn.execute("SELECT case_id,case_no,court FROM case_manager_case_numbers"):
+        if item := catalog.get(row["case_id"]):
+            item["numbers"].update(extract_case_numbers(row["case_no"] or ""))
+            item["numbers"].add(normalize_case_no(row["case_no"]))
+            item["courts"].add(_case_label(row["court"]))
+    for row in conn.execute("SELECT case_id,name FROM case_manager_parties WHERE name<>''"):
+        if item := catalog.get(row["case_id"]):
+            item["parties"].add(_case_label(row["name"]))
+    return catalog
+
+
+def _court_case_suggestion(catalog: dict[int, dict[str, Any]], record: dict[str, Any]) -> dict[str, Any] | None:
+    case_no = normalize_case_no(record.get("case_number"))
+    exact = [item for item in catalog.values() if case_no and case_no in item["numbers"]]
+    if len(exact) == 1:
+        return exact[0]
+    title = _case_label(record.get("case_name"))
+    document = _case_label(" ".join(str(record.get(key) or "") for key in ("case_name", "title", "content", "parties")))
+    court = _case_label(record.get("court_name"))
+    number_series = re.sub(r"\d+号$", "", case_no) if re.search(r"\d+号$", case_no) else ""
+    scored = []
+    for item in exact or catalog.values():
+        if not exact and number_series and any(number_series == re.sub(r"\d+号$", "", value) for value in item["numbers"]):
+            continue
+        case_title = _case_label(item["title"])
+        names = {name for name in item["parties"] if len(name) >= 2 and name in document}
+        # An alias contained in the same party's full name is one match.
+        count = sum(not any(name != other and name in other for other in names) for name in names)
+        same_title = len(title) >= 8 and title == case_title
+        same_court = bool(court and any(other and (other in court or court in other) for other in item["courts"]))
+        if same_title or count >= 2 or (exact and count and same_court):
+            scored.append((60 * same_title + 25 * min(count, 3) + 10 * same_court, item))
+    scored.sort(key=lambda match: match[0], reverse=True)
+    if scored and (len(scored) == 1 or scored[0][0] - scored[1][0] >= 20):
+        return scored[0][1]
+    return None
+
+
 class CourtOnlineError(HTTPException):
     def __init__(self, detail: str, status_code: int = 502):
         super().__init__(status_code=status_code, detail=detail)
@@ -503,7 +557,7 @@ def _merge_duplicate_court_hearings(conn: Any) -> int:
             if hearing_table_exists:
                 for duplicate_id in duplicate_ids:
                     conn.execute(
-                        "UPDATE case_manager_hearings SET source_key=? WHERE source_key=?",
+                        "UPDATE OR IGNORE case_manager_hearings SET source_key=? WHERE source_key=?",
                         (f"court-hearing:{survivor_id}", f"court-hearing:{duplicate_id}"),
                     )
             conn.execute(
@@ -512,8 +566,8 @@ def _merge_duplicate_court_hearings(conn: Any) -> int:
             )
             removed += len(duplicate_ids)
         conn.execute(
-            "UPDATE case_manager_court_online_hearings SET remote_id=?,linked_case_id=COALESCE(?,linked_case_id),updated_at=? WHERE id=?",
-            (canonical, linked, _now(), survivor_id),
+            "UPDATE case_manager_court_online_hearings SET remote_id=?,linked_case_id=COALESCE(?,linked_case_id),reminder_recorded=?,updated_at=? WHERE id=?",
+            (canonical, linked, max(row["reminder_recorded"] for row in rows), _now(), survivor_id),
         )
     return removed
 
@@ -1123,6 +1177,7 @@ def _ensure_schema(get_db: Callable[[], Any]) -> None:
           case_name TEXT DEFAULT '', court_name TEXT DEFAULT '', hearing_type TEXT DEFAULT '',
           hearing_at TEXT DEFAULT '', location TEXT DEFAULT '', judge TEXT DEFAULT '',
           status TEXT DEFAULT '', raw_json TEXT DEFAULT '{}',
+          reminder_recorded INTEGER NOT NULL DEFAULT 0,
           linked_case_id INTEGER, first_seen TEXT NOT NULL, updated_at TEXT NOT NULL,
           UNIQUE(remote_id), FOREIGN KEY(linked_case_id) REFERENCES case_manager_cases(id) ON DELETE SET NULL
         );
@@ -1134,6 +1189,9 @@ def _ensure_schema(get_db: Callable[[], Any]) -> None:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(case_manager_court_online_settings)").fetchall()}
         if "download_directory" not in columns:
             conn.execute("ALTER TABLE case_manager_court_online_settings ADD COLUMN download_directory TEXT DEFAULT ''")
+        hearing_columns = {row[1] for row in conn.execute("PRAGMA table_info(case_manager_court_online_hearings)")}
+        if "reminder_recorded" not in hearing_columns:
+            conn.execute("ALTER TABLE case_manager_court_online_hearings ADD COLUMN reminder_recorded INTEGER NOT NULL DEFAULT 0")
         # Separate every account's local records. Existing records are assigned
         # to the account that was already configured before this upgrade.
         legacy_account_id = _active_account_id()
@@ -1190,7 +1248,7 @@ def _ensure_schema(get_db: Callable[[], Any]) -> None:
         conn.commit()
 
 
-def register_court_online_service_routes(app: Any, get_db: Callable[[], Any]) -> None:
+def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *, case_services: dict | None = None) -> None:
     _ensure_schema(get_db)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -1973,7 +2031,30 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any]) ->
                 return int(row[0])
         return None
 
-    def auto_link_pending_records(conn: Any, account_id: str | None = None) -> int:
+    def suggest_case(conn: Any, record: dict[str, Any], catalog: dict | None) -> dict[str, Any] | None:
+        if catalog is None:
+            catalog = _court_case_catalog(conn)
+        if linked := int(record.get("linked_case_id") or 0):
+            return catalog.get(linked)
+        if not record.get("case_name") and record.get("case_number"):
+            official = conn.execute(
+                """SELECT case_name,parties FROM case_manager_court_online_cases
+                   WHERE account_id=? AND case_number=? ORDER BY id DESC LIMIT 1""",
+                (record.get("account_id"), record["case_number"]),
+            ).fetchone()
+            if official:
+                record = {**record, **dict(official)}
+        return _court_case_suggestion(catalog, record)
+
+    def suggested_fields(conn: Any, record: dict[str, Any], catalog: dict | None) -> dict[str, Any]:
+        if record.get("linked_case_id") or catalog is None:
+            return {}
+        match = suggest_case(conn, record, catalog)
+        if not match:
+            return {}
+        return {"suggested_case_id": match["id"], "suggested_case_title": match["title"]}
+
+    def auto_link_pending_records(conn: Any, account_id: str, *, automation_only: bool = False) -> int:
         """为所有尚未关联案件的官网记录执行一次案号自动匹配。
 
         覆盖三类实体：通知记录（case_manager_court_online_records）、
@@ -1981,40 +2062,104 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any]) ->
         （case_manager_court_online_hearings）。
         """
         targets = (
-            "case_manager_court_online_records",
-            "case_manager_court_online_cases",
-            "case_manager_court_online_hearings",
+            ("case_manager_court_online_records", not automation_only, "AND kind<>'delivery'", False),
+            ("case_manager_court_online_cases", not automation_only, "", False),
+            ("case_manager_court_online_records", automation_enabled(conn, "court_deliveries"), "AND kind='delivery'", True),
+            ("case_manager_court_online_hearings", automation_enabled(conn, "court_hearings"), "", True),
         )
         linked = 0
-        for table in targets:
+        catalog = None
+        for table, enabled, criteria, is_automation in targets:
+            if not enabled:
+                continue
             rows = conn.execute(
-                f"""SELECT id,case_number,case_name FROM {table}
-                    WHERE linked_case_id IS NULL AND COALESCE(case_number,'')<>''
-                    {"AND account_id=?" if account_id else ""} ORDER BY id""",
-                [account_id] if account_id else [],
+                f"SELECT * FROM {table} WHERE linked_case_id IS NULL AND account_id=? {criteria} ORDER BY id",
+                (account_id,),
             ).fetchall()
+            if rows and is_automation and catalog is None:
+                catalog = _court_case_catalog(conn)
             for row in rows:
-                matched = _auto_match_case(conn, row["case_number"], row["case_name"])
-                if matched:
+                if is_automation:
+                    case_id = (suggest_case(conn, dict(row), catalog) or {}).get("id")
+                else:
+                    case_id = _auto_match_case(conn, row["case_number"], row["case_name"])
+                if case_id:
                     conn.execute(
                         f"UPDATE {table} SET linked_case_id=?,updated_at=? WHERE id=?",
-                        (matched, _now(), row["id"]),
+                        (case_id, _now(), row["id"]),
                     )
                     linked += 1
         return linked
+
+    def existing_hearing(conn: Any, item: dict[str, Any], case_id: int) -> Any:
+        rows = conn.execute(
+            """SELECT id,case_no,source_key FROM case_manager_hearings
+               WHERE case_id=? AND (source_key=? OR strftime('%Y-%m-%d %H:%M',hearing_at)=?)
+               ORDER BY id""",
+            (case_id, f"court-hearing:{item['id']}", item["hearing_at"].replace("T", " ")[:16]),
+        ).fetchall()
+        number = normalize_case_no(item["case_number"])
+        return next((row for row in rows if row["source_key"] == f"court-hearing:{item['id']}"
+                     or not number or not row["case_no"] or normalize_case_no(row["case_no"]) == number), None)
+
+    def add_hearing_reminder(conn: Any, item: dict[str, Any], case_id: int, *, automatic: bool) -> tuple[int, bool]:
+        case = conn.execute("SELECT title FROM case_manager_cases WHERE id=? AND source_status='active'", (case_id,)).fetchone()
+        if not case:
+            raise HTTPException(404, "在办案件不存在")
+        conn.execute("UPDATE case_manager_court_online_hearings SET reminder_recorded=1 WHERE id=?", (item["id"],))
+        if existing := existing_hearing(conn, item, case_id):
+            return int(existing["id"]), False
+        hearing_id = case_services["save_hearing"](conn, {
+            "case_id": case_id,
+            "title": case["title"],
+            "reminder_type": item["hearing_type"] or "开庭",
+            "hearing_at": item["hearing_at"],
+            "location": item["location"],
+            "case_no": item["case_number"],
+            "court": item["court_name"],
+            "notes": f"来源：一张网开庭扫描\n{item['case_name'] or item['case_number']}".strip(),
+            "source_key": f"court-hearing:{item['id']}",
+        })
+        if automatic:
+            record_hearing_notice(conn, source="court_online", hearing_id=hearing_id)
+        return hearing_id, True
+
+    def auto_add_hearings(account_id: str) -> int:
+        if not case_services:
+            return 0
+        created = []
+        with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not automation_enabled(conn, "court_hearings"):
+                return 0
+            rows = conn.execute(
+                """SELECT h.* FROM case_manager_court_online_hearings h
+                   JOIN case_manager_cases c ON c.id=h.linked_case_id AND c.source_status='active'
+                   WHERE h.account_id=? AND h.reminder_recorded=0 AND datetime(h.hearing_at)>=datetime('now','localtime')""",
+                (account_id,),
+            ).fetchall()
+            for row in rows:
+                if re.search(r"取消|撤销|不再开庭|已结束|已经结案|已结案", row["status"] or ""):
+                    continue
+                hearing_id, new = add_hearing_reminder(conn, dict(row), int(row["linked_case_id"]), automatic=True)
+                if new:
+                    created.append(hearing_id)
+            conn.commit()
+        for hearing_id in created:
+            case_services["sync_hearing_calendar"](hearing_id)
+        return len(created)
 
     def upsert_court_hearing(conn: Any, remote_id: str, source: str, raw: dict[str, Any],
                              case_number: str = "", case_name: str = "", court_name: str = "",
                              hearing_type: str = "", hearing_at: str = "", location: str = "",
                              judge: str = "", status: str = "", account_id: str | None = None) -> None:
-        """把一张网读取到的开庭时间写入开庭扫描表，并按案号智能关联本地案件。"""
+        """把一张网读取到的开庭时间写入开庭扫描表。"""
         local_at = _parse_hearing_at(hearing_at)
         if not local_at:
             return
         account_id = account_id or _active_account_id()
         if not str(remote_id).startswith(f"{account_id}:"):
             remote_id = _scoped_remote_id(account_id, remote_id)
-        linked = _auto_match_case(conn, case_number, case_name)
         stamp = _now()
         conn.execute(
             """INSERT INTO case_manager_court_online_hearings
@@ -2028,7 +2173,7 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any]) ->
                  linked_case_id=COALESCE(linked_case_id,excluded.linked_case_id),
                  updated_at=excluded.updated_at""",
             (remote_id, source, case_number, case_name, court_name, hearing_type,
-             local_at, location, judge, status, _json(raw), linked or None, stamp, stamp, account_id),
+             local_at, location, judge, status, _json(raw), None, stamp, stamp, account_id),
         )
 
     async def sync_once(manual: bool = False) -> dict[str, Any]:
@@ -2170,7 +2315,7 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any]) ->
                     content = pick(raw, "content", "xxnr", "xxxq", "nr", "message")
                     title = pick(raw, "title", "xxbt", "wsMc", "wsmc", "ajmc", "name") or pick(raw, "xxlxmc") or ("电子送达" if kind == "delivery" else "法院通知")
                     case_number = human_case_number(raw)
-                    linked = _auto_match_case(conn, case_number, pick(raw, "ajmc", "caseName"))
+                    linked = None if kind == "delivery" else _auto_match_case(conn, case_number, pick(raw, "ajmc", "caseName"))
                     previous = conn.execute("SELECT id FROM case_manager_court_online_records WHERE kind=? AND remote_id=? AND account_id=?", (kind, remote_id, account_id)).fetchone()
                     values = (title, content, pick(raw, "createTime", "fbsj", "fbsjS", "sendTime", "sdsj", "fssj"), pick(raw, "_delivery_status", "status", "sdzt"), case_number, pick(raw, "ajmc", "caseName"), pick(raw, "fyMc", "fymc", "fsfy", "fsfymc", "courtName"), pick(raw, "caseSpaceUrl", "ajkjUrl"), _json(raw.get("chatContext") or {}), _json(raw), linked if linked else None, _now())
                     if previous:
@@ -2324,10 +2469,16 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any]) ->
                 # 切换账号多少次，都以账号内的案号、时间、法院作为最终业务键。
                 # 在提交同步事务前合并，前端永远不会读到中间重复状态。
                 merged_hearings = _merge_duplicate_court_hearings(conn)
+                if case_services:
+                    auto_link_pending_records(conn, account_id, automation_only=True)
                 conn.execute("UPDATE case_manager_court_online_settings SET last_sync_at=?,last_error='',updated_at=? WHERE id=1", (_now(), _now()))
                 conn.commit()
             if merged_hearings:
                 log("info", f"同步时合并 {merged_hearings} 条重复开庭记录")
+            if case_services:
+                scheduler["sync_stage"] = "正在写入开庭提醒并归档电子送达"
+                auto_add_hearings(account_id)
+                await auto_archive_deliveries(account_id)
             # 立案预约详情与审核记录：列表接口不返回审核时间/审核人/承办人等，
             # 对本次有变化的记录调用官网详情接口补齐（事务外发起网络请求）。
             if layy_detail_targets:
@@ -2421,13 +2572,21 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any]) ->
             if removed: log("info", f"同步完成，移除 {removed} 条官网已删除的法院在线服务记录")
             return {"ok": True, "added": added, "removed": removed, "count": len(incoming)}
 
-    def record_dict(row: Any, conn: Any) -> dict[str, Any]:
+    def record_dict(row: Any, conn: Any, catalog: dict | None = None) -> dict[str, Any]:
         item = dict(row)
         item["unread"] = bool(item["unread"])
         item["attachments"] = [dict(entry) for entry in conn.execute("SELECT * FROM case_manager_court_online_attachments WHERE record_id=? ORDER BY id", (item["id"],)).fetchall()]
         try: raw = json.loads(item.get("raw_json") or "{}")
         except json.JSONDecodeError: raw = {}
         item["chat_available"] = bool(isinstance(raw, dict) and any(raw.get(key) not in (None, "") for key in ("fyId", "ajbh", "ahdm", "caseId")))
+        if item["kind"] == "delivery" and catalog is not None:
+            item.update(suggested_fields(conn, item, catalog))
+            item["case_archive_count"] = int(conn.execute(
+                """SELECT COUNT(DISTINCT f.source_id) FROM case_manager_files f
+                   JOIN case_manager_court_online_attachments a ON a.id=f.source_id
+                   WHERE a.record_id=? AND f.case_id=? AND f.source_type='court_online_attachment'""",
+                (item["id"], item["linked_case_id"]),
+            ).fetchone()[0])
         return item
 
     @app.get("/api/case-manager/court-online/status")
@@ -2982,7 +3141,8 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any]) ->
             counts = conn.execute("SELECT kind, COUNT(*) AS n FROM case_manager_court_online_records WHERE account_id=? GROUP BY kind", (_active_account_id(),)).fetchall()
             kind_counts: Dict[str, int] = {row["kind"]: int(row["n"]) for row in counts}
             kind_counts["total"] = sum(kind_counts.values())
-            return {"items": [record_dict(row, conn) for row in rows], "total": total, "page": page, "page_size": page_size, "kind_counts": kind_counts}
+            catalog = _court_case_catalog(conn) if case_services and any(row["kind"] == "delivery" for row in rows) else None
+            return {"items": [record_dict(row, conn, catalog) for row in rows], "total": total, "page": page, "page_size": page_size, "kind_counts": kind_counts}
 
     @app.post("/api/case-manager/court-online/auto-link")
     def auto_link_all():
@@ -2991,7 +3151,7 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any]) ->
             linked = auto_link_pending_records(conn, _active_account_id())
             conn.commit()
         if linked:
-            log("info", f"自动关联完成，按案号匹配 {linked} 条法院记录")
+            log("info", f"自动关联完成，匹配 {linked} 条法院记录")
         return {"ok": True, "linked": linked}
 
     @app.get("/api/case-manager/court-online/cases")
@@ -3564,13 +3724,22 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any]) ->
             total = int(conn.execute(f"SELECT COUNT(*) FROM {source} WHERE {where}", params).fetchone()[0])
             rows = conn.execute(
                 f"""SELECT h.*, c.title AS linked_case_title,
-                       EXISTS(SELECT 1 FROM case_manager_hearings ch WHERE ch.source_key='court-hearing:'||h.id) AS added
+                       EXISTS(SELECT 1 FROM case_manager_hearings ch WHERE ch.source_key='court-hearing:'||h.id AND ch.case_id=h.linked_case_id) AS added
                     FROM {source} WHERE {where}
                     ORDER BY datetime(h.hearing_at) DESC, h.id DESC LIMIT ? OFFSET ?""",
                 [*params, page_size, (page - 1) * page_size],
             ).fetchall()
+            catalog = _court_case_catalog(conn) if case_services and rows else None
+            items = []
+            for row in rows:
+                item = dict(row)
+                item.update(suggested_fields(conn, item, catalog))
+                item["added"] = bool(item["added"])
+                if item.get("linked_case_id") and not item["added"]:
+                    item["added"] = existing_hearing(conn, item, int(item["linked_case_id"])) is not None
+                items.append(item)
             return {
-                "items": [{**dict(row), "added": bool(row["added"])} for row in rows],
+                "items": items,
                 "total": total, "page": page, "page_size": page_size,
             }
 
@@ -3599,6 +3768,37 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any]) ->
                 raise HTTPException(status_code=404, detail="案件不存在")
             conn.execute("UPDATE case_manager_court_online_hearings SET linked_case_id=?,updated_at=? WHERE id=?", (case_id or None, _now(), hearing_id)); conn.commit()
         return {"ok": True}
+
+    def confirm_action_case(conn: Any, item: dict[str, Any], body: dict[str, Any], table: str) -> int:
+        linked = int(item["linked_case_id"] or 0)
+        try:
+            case_id = int(body.get("case_id") or linked)
+        except (TypeError, ValueError):
+            raise HTTPException(422, "关联案件无效") from None
+        if not case_id:
+            raise HTTPException(422, "请先确认要关联的本地案件")
+        if linked and linked != case_id:
+            raise HTTPException(409, "关联案件已变更，请刷新后重试")
+        if not conn.execute("SELECT 1 FROM case_manager_cases WHERE id=? AND source_status='active'", (case_id,)).fetchone():
+            raise HTTPException(404, "在办案件不存在")
+        if not linked:
+            conn.execute(f"UPDATE {table} SET linked_case_id=?,updated_at=? WHERE id=?", (case_id, _now(), item["id"]))
+        return case_id
+
+    @app.post("/api/case-manager/court-online/hearings/{hearing_id}/reminder")
+    def confirm_hearing_reminder(hearing_id: int, body: Dict[str, Any]):
+        with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM case_manager_court_online_hearings WHERE id=? AND account_id=?", (hearing_id, _active_account_id())).fetchone()
+            if not row:
+                raise HTTPException(404, "开庭扫描记录不存在")
+            item = dict(row)
+            case_id = confirm_action_case(conn, item, body, "case_manager_court_online_hearings")
+            local_id, created = add_hearing_reminder(conn, item, case_id, automatic=False)
+            conn.commit()
+        if created:
+            case_services["sync_hearing_calendar"](local_id)
+        return {"ok": True, "id": local_id, "created": created}
 
     @app.post("/api/case-manager/court-online/records/{record_id}/read")
     def mark_read(record_id: int):
@@ -3653,24 +3853,123 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any]) ->
         target.write_bytes(response.content)
         return FileResponse(target, filename=filename)
 
-    async def download_attachment(attachment_id: int) -> dict[str, Any]:
+    def archived_attachment(conn: Any, case_id: int, attachment_id: int) -> dict[str, Any] | None:
+        for row in conn.execute(
+            """SELECT id,absolute_path,size_bytes FROM case_manager_files WHERE case_id=?
+               AND source_type='court_online_attachment' AND source_id=? ORDER BY id DESC""",
+            (case_id, attachment_id),
+        ):
+            if Path(row["absolute_path"]).is_file():
+                return {"ok": True, "attachment_id": attachment_id, "filename": Path(row["absolute_path"]).name,
+                        "size_bytes": row["size_bytes"], "path": row["absolute_path"], "linked_case_id": case_id,
+                        "saved_to_case": True, "case_file_id": row["id"], "already_archived": True}
+        return None
+
+    async def download_attachment(attachment_id: int, *, archive_case_id: int = 0, automatic: bool = False,
+                                  account_id: str | None = None) -> dict[str, Any]:
+        account_id = account_id or _active_account_id()
         with get_db() as conn:
             row = conn.execute("""SELECT a.*,r.kind,r.remote_id AS record_remote_id,r.linked_case_id
                                   FROM case_manager_court_online_attachments a
                                   JOIN case_manager_court_online_records r ON r.id=a.record_id
-                                  WHERE a.id=? AND r.account_id=?""", (attachment_id, _active_account_id())).fetchone()
+                                  WHERE a.id=? AND r.account_id=?""", (attachment_id, account_id)).fetchone()
+            if row and archive_case_id:
+                if archive_case_id != row["linked_case_id"]:
+                    raise HTTPException(409, "关联案件已变更，请刷新后重试")
+                if automatic and not automation_enabled(conn, "court_deliveries"):
+                    raise HTTPException(409, "自动归档已关闭")
+                if archived := archived_attachment(conn, archive_case_id, attachment_id):
+                    return archived
         if not row: raise HTTPException(status_code=404, detail="附件不存在")
         item = dict(row)
+        if archive_case_id:
+            get_folder_binding(get_db, archive_case_id, required=True)
+        cached = Path(item["staging_path"]) if archive_case_id and item["staging_path"] else None
+        if cached is not None and cached.is_file():
+            content = cached.read_bytes()
+            content_type = mimetypes.guess_type(cached.name)[0] or "application/octet-stream"
+        else:
+            content, content_type = await fetch_attachment(item, account_id)
+        from .download_center import current_transfer, get_store, report_transfer
+        report_transfer(status='saving',phase='正在校验并保存法院附件',received_bytes=len(content))
+        content_head = content.lstrip()[:64].lower()
+        if not content or "text/html" in content_type.lower() or content_head.startswith((b"<!doctype html", b"<html", b"<head")):
+            raise HTTPException(status_code=502, detail="法院官网未返回有效文书，请重新登录后再下载")
+        name = _document_filename(item["filename"], item["extension"], content_type)
+        saved_to_case = False
+        case_file_id = None
+        with case_folder_lock:
+            with get_db() as conn:
+                latest = conn.execute("SELECT linked_case_id FROM case_manager_court_online_records WHERE id=? AND account_id=?", (item["record_id"], account_id)).fetchone()
+                if not latest or account_id != _active_account_id():
+                    raise HTTPException(409, "法院账号或送达记录已变更")
+                linked_case_id = int(latest["linked_case_id"] or 0)
+                if archive_case_id:
+                    if archive_case_id != linked_case_id:
+                        raise HTTPException(409, "关联案件已变更，请刷新后重试")
+                    if automatic and not automation_enabled(conn, "court_deliveries"):
+                        raise HTTPException(409, "自动归档已关闭")
+                    if archived := archived_attachment(conn, linked_case_id, attachment_id):
+                        return archived
+            if linked_case_id:
+                try:
+                    case_file = store_case_file(
+                        get_db, linked_case_id, "court_document", name, content, mime_type=content_type,
+                        source_type="court_online_attachment", source_id=attachment_id,
+                        original_filename=str(item.get("filename") or name),
+                        metadata={"court_online_record_id": int(item["record_id"]),
+                                  "court_online_attachment_id": attachment_id,
+                                  "remote_id": str(item["remote_id"] or ""),
+                                  "automatic": automatic},
+                    )
+                    target = Path(case_file["absolute_path"])
+                    saved_to_case = True
+                    case_file_id = int(case_file["id"])
+                except (HTTPException, OSError) as exc:
+                    if archive_case_id:
+                        raise
+                    log("warning", f"附件 #{attachment_id} 未能保存至关联案件文件夹：{getattr(exc, 'detail', exc)}")
+            if not saved_to_case:
+                target = download_directory() / f"{attachment_id}-{name}"
+                target.write_bytes(content)
+            with get_db() as conn:
+                conn.execute("UPDATE case_manager_court_online_attachments SET staging_path=?,size_bytes=?,status='downloaded',downloaded_at=?,last_error='' WHERE id=?", (str(target), len(content), _now(), attachment_id))
+                if automatic:
+                    count = int(conn.execute(
+                        """SELECT COUNT(DISTINCT f.source_id) FROM case_manager_files f
+                           JOIN case_manager_court_online_attachments a ON a.id=f.source_id
+                           WHERE f.case_id=? AND f.source_type='court_online_attachment' AND a.record_id=?
+                             AND CASE WHEN json_valid(f.metadata_json) THEN json_extract(f.metadata_json,'$.automatic')=1 ELSE 0 END""",
+                        (linked_case_id, item["record_id"]),
+                    ).fetchone()[0])
+                    record_delivery_notice(conn, source="court_online", source_id=item["record_id"],
+                                           case_id=linked_case_id, file_count=count)
+                conn.commit()
+        if transfer := current_transfer.get():
+            parent = get_store().get(transfer["id"])
+            report_transfer(completed_files=parent["completed_files"] + 1)
+        return {"ok": True, "attachment_id": attachment_id, "filename": name, "size_bytes": len(content),
+                "path": str(target), "linked_case_id": linked_case_id or None,
+                "saved_to_case": saved_to_case, "case_file_id": case_file_id}
+
+    async def fetch_attachment(item: dict[str, Any], account_id: str) -> tuple[bytes, str]:
         if not item["source_url"]: raise HTTPException(status_code=409, detail="该附件尚未提供可下载地址，请在官网案件空间中查看")
         url = _validate_download_url(item["source_url"])
-        token = _read_secret().get("session_token", "")
-        headers = {"Authorization": token}
+        secret = _read_secret()
+        if (secret.get("_account_id") or "legacy") != account_id:
+            raise HTTPException(409, "法院账号已变更，请刷新后重试")
+        headers = {"Authorization": secret.get("session_token", "")}
         if cookie_header := await browser_cookie_header(): headers["Cookie"] = cookie_header
         from .download_center import report_transfer, MAX_BYTES as CENTER_MAX_BYTES
         report_transfer(status='downloading',name=item.get('filename') or '法院材料',phase='正在下载法院附件',received_bytes=0,total_bytes=0)
         async with httpx.AsyncClient(timeout=60, follow_redirects=False, headers=headers) as client:
             async with client.stream('GET',url) as streamed:
+                if streamed.status_code in (401, 403):
+                    raise CourtOnlineError("法院官网会话已失效，请登录后重试")
                 streamed.raise_for_status()
+                content_type = streamed.headers.get("content-type", "")
+                if "json" in content_type.lower() and str(item["extension"]).lower().lstrip(".") != "json":
+                    raise CourtOnlineError("法院官网未返回有效文书，请检查官网会话")
                 declared = 0 if streamed.headers.get('content-encoding') else int(streamed.headers.get('content-length') or 0)
                 if declared>CENTER_MAX_BYTES: raise HTTPException(413,'附件超过 500MB')
                 report_transfer(total_bytes=declared)
@@ -3679,66 +3978,88 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any]) ->
                     count+=len(chunk)
                     if count>CENTER_MAX_BYTES: raise HTTPException(413,'附件超过 500MB')
                     chunks.append(chunk);report_transfer(received_bytes=count)
-                response=httpx.Response(streamed.status_code,headers=streamed.headers,content=b''.join(chunks),request=streamed.request)
-        report_transfer(status='saving',phase='正在校验并保存法院附件',received_bytes=len(response.content))
-        content_type = response.headers.get("content-type", "")
-        content_head = response.content.lstrip()[:64].lower()
-        if "text/html" in content_type.lower() or content_head.startswith((b"<!doctype html", b"<html", b"<head")):
-            raise HTTPException(status_code=502, detail="法院官网返回了网页而非文书，请重新登录后再下载")
-        name = _document_filename(item["filename"], item["extension"], content_type)
-        linked_case_id = int(item.get("linked_case_id") or 0)
-        saved_to_case = False
-        case_file_id = None
-        target: Path
-        with case_folder_lock:
-            if linked_case_id:
-                # 已关联案件时，“下载”和“下载全部”按相同规则直接归档。
-                try:
-                    binding = get_folder_binding(get_db, linked_case_id, required=False)
-                    if binding.get("available"):
-                        case_file = store_case_file(
-                            get_db,
-                            linked_case_id,
-                            "court_document",
-                            name,
-                            response.content,
-                            mime_type=content_type,
-                            source_type="court_online_attachment",
-                            source_id=attachment_id,
-                            original_filename=str(item.get("filename") or name),
-                            metadata={
-                                "court_online_record_id": int(item.get("record_id") or 0),
-                                "court_online_attachment_id": attachment_id,
-                                "remote_id": str(item.get("remote_id") or ""),
-                            },
-                        )
-                        target = Path(case_file["absolute_path"])
-                        saved_to_case = True
-                        case_file_id = int(case_file["id"])
-                    else:
-                        log("warning", f"附件 #{attachment_id} 的关联案件文件夹不可用，已保存到一张网默认目录")
-                except Exception as exc:
-                    # Keep the download available when the case binding cannot be used.
-                    log("warning", f"附件 #{attachment_id} 未能保存至关联案件文件夹：{getattr(exc, 'detail', exc)}")
-            if not saved_to_case:
-                target = download_directory() / f"{attachment_id}-{name}"
-                target.write_bytes(response.content)
-            with get_db() as conn:
-                conn.execute("UPDATE case_manager_court_online_attachments SET staging_path=?,size_bytes=?,status='downloaded',downloaded_at=?,last_error='' WHERE id=?", (str(target), len(response.content), _now(), attachment_id)); conn.commit()
-        from .download_center import current_transfer, get_store
-        if transfer := current_transfer.get():
-            parent=get_store().get(transfer["id"])
-            report_transfer(completed_files=parent["completed_files"]+1)
-        return {
-            "ok": True,
-            "attachment_id": attachment_id,
-            "filename": name,
-            "size_bytes": len(response.content),
-            "path": str(target),
-            "linked_case_id": linked_case_id or None,
-            "saved_to_case": saved_to_case,
-            "case_file_id": case_file_id,
-        }
+                return b"".join(chunks), content_type
+
+    archive_retry_after: dict[int, float] = {}
+
+    async def auto_archive_deliveries(account_id: str) -> None:
+        now = time.monotonic()
+        for attachment_id, retry_at in list(archive_retry_after.items()):
+            if retry_at <= now:
+                archive_retry_after.pop(attachment_id)
+        cooldown = tuple(archive_retry_after)
+        with get_db() as conn:
+            if not automation_enabled(conn, "court_deliveries"):
+                return
+            # Recover a notice if the process stopped after committing the managed
+            # file and before updating the attachment and publishing the notice.
+            counts = conn.execute(
+                """SELECT r.id,r.linked_case_id,COUNT(DISTINCT f.source_id) AS count
+                   FROM case_manager_court_online_records r
+                   JOIN case_manager_court_online_attachments a ON a.record_id=r.id
+                   JOIN case_manager_files f ON f.case_id=r.linked_case_id AND f.source_id=a.id
+                   LEFT JOIN case_manager_judicial_automation_notices n ON n.kind='delivery' AND n.source='court_online'
+                     AND n.source_id=r.id AND n.case_id=r.linked_case_id
+                   WHERE r.account_id=? AND r.kind='delivery' AND f.source_type='court_online_attachment'
+                     AND CASE WHEN json_valid(f.metadata_json) THEN json_extract(f.metadata_json,'$.automatic')=1 ELSE 0 END
+                   GROUP BY r.id,r.linked_case_id HAVING count>COALESCE(MAX(n.file_count),0)
+                   LIMIT 12""",
+                (account_id,),
+            ).fetchall()
+            for row in counts:
+                record_delivery_notice(conn, source="court_online", source_id=row["id"],
+                                       case_id=row["linked_case_id"], file_count=row["count"])
+            conn.commit()
+            candidates = conn.execute(
+                f"""SELECT a.id,r.linked_case_id FROM case_manager_court_online_attachments a
+                   JOIN case_manager_court_online_records r ON r.id=a.record_id
+                   JOIN case_manager_cases c ON c.id=r.linked_case_id AND c.source_status='active'
+                   JOIN case_manager_folder_bindings b ON b.case_id=c.id
+                   WHERE r.account_id=? AND r.kind='delivery' AND (a.source_url<>'' OR a.staging_path<>'')
+                     {f"AND a.id NOT IN ({','.join('?' for _ in cooldown)})" if cooldown else ''}
+                     AND NOT EXISTS(SELECT 1 FROM case_manager_files f WHERE f.case_id=r.linked_case_id
+                       AND f.source_type='court_online_attachment' AND f.source_id=a.id)
+                   ORDER BY datetime(r.published_at) DESC,a.id LIMIT 12""",
+                (account_id, *cooldown),
+            ).fetchall()
+        for row in candidates:
+            try:
+                await download_attachment(int(row["id"]), archive_case_id=int(row["linked_case_id"]),
+                                          automatic=True, account_id=account_id)
+            except (HTTPException, httpx.HTTPError, OSError) as exc:
+                if len(archive_retry_after) >= 256:
+                    archive_retry_after.pop(next(iter(archive_retry_after)))
+                archive_retry_after[row["id"]] = time.monotonic() + 3600
+                log("warning", f"附件 #{row['id']} 自动归档待重试：{getattr(exc, 'detail', None) or type(exc).__name__}")
+
+    @app.post("/api/case-manager/court-online/records/{record_id}/archive-all")
+    async def confirm_delivery_archive(record_id: int, body: Dict[str, Any]):
+        account_id = _active_account_id()
+        with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            record = conn.execute(
+                "SELECT * FROM case_manager_court_online_records WHERE id=? AND account_id=? AND kind='delivery'",
+                (record_id, account_id),
+            ).fetchone()
+            if not record:
+                raise HTTPException(404, "电子送达记录不存在")
+            attachment_ids = [row[0] for row in conn.execute(
+                "SELECT id FROM case_manager_court_online_attachments WHERE record_id=? ORDER BY id", (record_id,),
+            )]
+            if not attachment_ids:
+                raise HTTPException(409, "这条送达尚未同步到文书")
+            case_id = confirm_action_case(conn, dict(record), body, "case_manager_court_online_records")
+            conn.commit()
+        get_folder_binding(get_db, case_id, required=True)
+        results = []
+        for attachment_id in attachment_ids:
+            try:
+                results.append(await download_attachment(attachment_id, archive_case_id=case_id, account_id=account_id))
+            except (HTTPException, httpx.HTTPError, OSError) as exc:
+                results.append({"ok": False, "attachment_id": attachment_id,
+                                "error": getattr(exc, "detail", None) or "文书暂无法下载或保存"})
+        saved = sum(bool(item["ok"]) for item in results)
+        return {"ok": saved == len(results), "saved": saved, "failed": len(results) - saved, "results": results}
 
     @app.post("/api/case-manager/court-online/attachments/{attachment_id}/download")
     async def download_one(attachment_id: int): return await download_attachment(attachment_id)

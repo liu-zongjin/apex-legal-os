@@ -570,7 +570,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=458', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=463', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -967,7 +967,7 @@ function caseManagerApiTimeout(method, isCaseManagerRead, url = '') {
   if (path.includes('/api/case-manager/court-online/browser/reveal')) return 120000;
   if (path.includes('/api/case-research/') && path.includes('/resources/select')) return 125000;
   if (path.includes('/with-resources')) return 120000;
-  if (/\/matters\/[^/]+\/\d+\/local-links\/select/.test(path)) return 125000;
+  if (/\/matters\/[^/]+\/\d+\/local-links\/select/.test(path) || path.includes('/preservations/renewal-materials/select')) return 125000;
   if (path.includes('/api/case-manager/calendar/sync')) return 10 * 60 * 1000;
   if (path.includes('/api/case-manager/calendar/')) return 120000;
   if (/\/api\/case-manager\/(hearings|preservations|todos|appeals)\/recognize/.test(path)) return 3 * 60 * 1000;
@@ -975,6 +975,7 @@ function caseManagerApiTimeout(method, isCaseManagerRead, url = '') {
   if (path.includes('/documents/') && path.includes('/browser-download')) return 6 * 60 * 1000;
   // These requests are monitored by live byte progress; large bundles can exceed 30 seconds.
   if (method === 'POST' && /\/judicial-messages\/\d+\/documents\/\d+\/download$/.test(path)) return 0;
+  if (method === 'POST' && /\/court-online\/records\/\d+\/archive-all$/.test(path)) return 0;
   if (method !== 'GET') return 30000;
   if (!isCaseManagerRead) return 15000;
   if (state.offlineMode && state.offlineReady) return 0;
@@ -3703,7 +3704,8 @@ async function openDetail(tab, id, encodedItem = '') {
     if (requestSequence !== caseDetailLoadSequence) return;
     if (item?.case_kind === 'series') return openSeriesWorkspace(id);
   } else if (encodedItem) {
-    item = JSON.parse(decodeURIComponent(encodedItem));
+    if (tab === 'preservations') item = (state.items[tab] || []).find(record => Number(record.id) === Number(id));
+    item ||= JSON.parse(decodeURIComponent(encodedItem));
   } else {
     item = (state.items[tab] || []).find(x => x.id === id);
   }
@@ -3734,6 +3736,7 @@ async function openDetail(tab, id, encodedItem = '') {
     : `${tabMeta[tab]?.label || '记录'}详情`;
   $('drawerBody').innerHTML = detailHtml(tab, item) + (['todos','hearings','preservations','appeals'].includes(tab) ? matterLocalLinksSection(tab, item.id) : '');
   if (['todos','hearings','preservations','appeals'].includes(tab)) loadMatterLocalLinks(tab, item.id);
+  if (tab === 'preservations' && canBindPreservationRenewalMaterials()) pollPreservationRenewal(state.editing);
   if (tab === 'hearings') loadHearingContactSection(item);
   makeDetailFieldsCopyable($('drawerBody'));
   $('drawerFoot').innerHTML = `
@@ -3858,11 +3861,12 @@ function caseResearchEntriesHtml() {
     const text = window.ApexCaseRecordEditor?.text?.(item.content) ?? String(item.content || '');
     const preview = item.has_calculation ? text.split('\n').find(line => line.trim()) || '' : text;
     const brief = preview.length > 220 ? `${preview.slice(0, 220)}…` : preview;
+    const sourceMessage = state.caseResearch.section === 'ledger' && Number(item.source_message_id) > 0;
     return `<article class="case-research-entry">
       <div class="case-research-entry-head"><strong>${esc(item.title || `未命名${label.replace('案件', '')}`)}</strong><time>${esc(dateOnly(item.happened_at || item.created_at))}</time></div>
       <p>${item.has_calculation ? esc(brief).replace(/　+/g, '<br>') : esc(brief)}</p>
       <div class="case-research-entry-actions">
-        <button type="button" onclick="openCaseResearchEntryView(${Number(item.id)})">查看</button>
+        <button type="button" ${sourceMessage ? 'title="查看原司法短信"' : ''} onclick="openCaseResearchEntryView(${Number(item.id)})">查看</button>
         ${item.has_calculation ? `<button type="button" onclick="openCaseMemoCalculation(${Number(item.id)})">打开计算工具</button>` : ''}
         <button type="button" onclick="syncCaseRecordTodo(${Number(item.id)}, this)">同步到待办</button>
         <button type="button" onclick="openCaseResearchEntryEditor(${Number(item.id)})">修改</button>
@@ -4253,7 +4257,19 @@ async function showCaseEntryDialog(entryId, editing, savedPosition = null) {
 }
 
 function openCaseResearchEntryEditor(entryId = 0) { return showCaseEntryDialog(entryId, true); }
-function openCaseResearchEntryView(entryId) { return showCaseEntryDialog(entryId, false); }
+function openCaseResearchEntryView(entryId) {
+  if (state.caseResearch.section === 'ledger' && !isOfflineReadonly()) {
+    const entry = caseResearchItems().find(item => Number(item.id) === Number(entryId));
+    const messageId = Number(entry?.source_message_id || 0);
+    if (messageId > 0) {
+      closeCaseResearchTimelineModal();
+      closeEditor();
+      switchTab('judicialMessages');
+      return openJudicialMessage(messageId).then(() => { $('drawerBody').scrollTop = 0; });
+    }
+  }
+  return showCaseEntryDialog(entryId, false);
+}
 
 function addCaseEntryFiles(input) {
   const dialog = caseEntryDialog;
@@ -6070,13 +6086,14 @@ function detailHtml(tab, item) {
     `;
   }
   if (tab === 'preservations') {
-    return detailSection('财产保全', [
+    return preservationRenewalDetailHtml(item) + detailSection('财产保全', [
       ['案件名称', item.title],
       ['类型', item.preservation_type],
       ['保全财产内容', item.asset_content],
       ['起算时间', dateOnly(item.start_at)],
       ['截止时间', dateOnly(item.deadline_at)],
       ['期限（年）', item.period_years ?? ''],
+      ['原保全法院', item.renewal_court],
       ['备注', item.notes],
       ['更新时间', fmt(item.updated_at)]
     ]);
@@ -6096,6 +6113,110 @@ function detailHtml(tab, item) {
       ['委托方及对方联系方式', item.party_contact, true]
     ])}
   `;
+}
+
+function preservationRenewalDetailHtml(item) {
+  return `<section class="preservation-renewal-detail" id="preservationRenewalDetail" aria-label="续封申请书">${preservationRenewalDetailContent(item)}</section>`;
+}
+
+function preservationRenewalDetailContent(item) {
+  const labels = { generated: '续封申请书已生成', failed: '续封申请书生成待处理', processing: '正在生成续封申请书' };
+  const label = Object.hasOwn(labels, item.renewal_status) ? labels[item.renewal_status] : '';
+  const needsMaterials = !Number(item.renewal_material_count);
+  const generated = item.renewal_status === 'generated';
+  const processing = item.renewal_status === 'processing';
+  const local = canBindPreservationRenewalMaterials();
+  const canGenerate = local && !needsMaterials && !generated && Boolean(dateOnly(item.deadline_at)) &&
+    !/解除|^(行为|证据)保全$/.test(item.preservation_type || '');
+  const message = item.renewal_message || (generated ? '请核对申请书，及时签字并邮寄。' : '');
+  return `
+    ${label ? `<div class="preservation-renewal-callout" data-tone="${generated ? 'success' : item.renewal_status === 'failed' ? 'attention' : 'neutral'}">
+      <div role="status" id="preservationRenewalDetailStatus" tabindex="-1"><strong>${label}</strong>${message ? `<p>${esc(message)}</p>` : ''}</div>
+      ${generated && item.renewal_file ? `<p class="preservation-renewal-file">案件文件夹 / ${esc(item.renewal_file)}</p>` : ''}
+      ${local && generated && item.renewal_file ? '<button class="btn" type="button" onclick="openPreservationRenewalFolder()">打开文件夹</button>' : ''}
+    </div>` : ''}
+    ${needsMaterials && !generated ? `<div class="preservation-renewal-callout" data-tone="attention">
+      <strong>建议绑定续封参考材料</strong>
+      <p>${PRESERVATION_RENEWAL_BINDING_HINT}</p>
+      ${local ? '<button class="btn" type="button" onclick="editPreservationRenewalMaterials()">绑定参考材料</button>' : ''}
+    </div>` : ''}
+    ${canGenerate && !processing ? '<div class="preservation-renewal-detail-actions"><button class="btn" type="button" onclick="generatePreservationRenewal()">立即生成续封申请书</button></div>' : ''}`;
+}
+
+async function editPreservationRenewalMaterials() {
+  const editor = await openEditor('preservations', state.editing?.item);
+  if (editor && state.editing === editor) {
+    const folderButton = $('preservation-material-preservation_notice');
+    (folderButton?.disabled ? folderButton.nextElementSibling : folderButton)?.focus();
+  }
+}
+
+function applyPreservationRenewalStatus(editor, result, focus = false) {
+  const item = editor.item;
+  const updates = { renewal_status: result.renewal_status, renewal_message: result.renewal_message, renewal_file: result.renewal_file };
+  Object.assign(item, updates);
+  const listed = (state.items.preservations || []).find(record => Number(record.id) === Number(item.id) &&
+    Number(record.case_id) === Number(item.case_id) && dateOnly(record.deadline_at) === dateOnly(item.deadline_at));
+  if (listed) Object.assign(listed, updates);
+  const host = $('preservationRenewalDetail');
+  if (state.editing === editor && host) {
+    host.innerHTML = preservationRenewalDetailContent(item);
+    if (focus) $('preservationRenewalDetailStatus')?.focus({ preventScroll: true });
+  }
+}
+
+function pollPreservationRenewal(editor) {
+  if (editor.renewalPoll || editor.item.renewal_status !== 'processing') return;
+  const item = editor.item;
+  const params = new URLSearchParams({ case_id: item.case_id, deadline: dateOnly(item.deadline_at) });
+  let failures = 0;
+  const stopPoll = () => { clearInterval(editor.renewalPoll); editor.renewalPoll = null; };
+  const poll = async () => {
+    if (state.editing !== editor) { stopPoll(); return; }
+    try {
+      const result = await api(`/api/case-manager/preservations/${Number(item.id)}/renewal?${params}`, { bypassOffline: true });
+      failures = 0;
+      if (result.renewal_status !== 'processing') {
+        stopPoll();
+        applyPreservationRenewalStatus(editor, result, document.activeElement === $('preservationRenewalDetailStatus'));
+      }
+    } catch (error) {
+      failures += 1;
+      if (failures >= 3 || error.status === 409 || error.status === 404) {
+        stopPoll();
+        if (state.editing === editor) toast(error.message || '无法更新续封申请书生成状态');
+      }
+    }
+  };
+  editor.renewalPoll = (window.ApexLifecycle?.interval || window.setInterval)(poll, 2500);
+}
+
+async function generatePreservationRenewal() {
+  const editor = state.editing, item = editor?.item;
+  if (!item?.id || !item.renewal_material_count || ['processing', 'generated'].includes(item.renewal_status)) return;
+  const previous = { renewal_status: item.renewal_status, renewal_message: item.renewal_message, renewal_file: item.renewal_file };
+  applyPreservationRenewalStatus(editor, { renewal_status: 'processing', renewal_message: '', renewal_file: '' }, true);
+  try {
+    const result = await api(`/api/case-manager/preservations/${Number(item.id)}/renewal/generate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ case_id: item.case_id, deadline: dateOnly(item.deadline_at) }),
+    });
+    applyPreservationRenewalStatus(editor, result, state.editing === editor && document.activeElement === $('preservationRenewalDetailStatus'));
+    if (state.editing === editor) pollPreservationRenewal(editor);
+  } catch (error) {
+    applyPreservationRenewalStatus(editor, previous);
+    if (state.editing === editor) toast(error.message || '无法启动续封申请书生成');
+  }
+}
+
+async function openPreservationRenewalFolder() {
+  const item = state.editing?.item;
+  if (!item?.id || item.renewal_status !== 'generated' || !item.renewal_file) return;
+  try {
+    await api(`/api/case-manager/preservations/${Number(item.id)}/renewal/open-folder`, { method: 'POST' });
+  } catch (error) {
+    toast(error.message || '无法打开续封文件夹');
+  }
 }
 
 function detailSection(title, rows) {
@@ -7441,7 +7562,14 @@ async function openEditor(tab, item = null) {
   } else if (tab === 'hearings') {
     await loadCourts();
   } else if (tab === 'preservations') {
-    await loadPreservationTypes();
+    const [, materials] = await Promise.all([
+      loadPreservationTypes(),
+      loadPreservationRenewalMaterials(item?.id),
+    ]);
+    const original = Object.fromEntries(materials.links.map(link => [link.reference_role, {
+      value: link.path, name: link.name, exists: link.exists,
+    }]));
+    editor.renewalMaterials = { ...materials, original, selected: { ...original }, caseId: Number(item?.case_id || 0) };
   } else if (tab === 'appeals') {
     await loadCourts();
   }
@@ -7480,6 +7608,8 @@ function closeEditor(discardIntake = false) {
     return;
   }
   caseDetailLoadSequence += 1;
+  state.editing?.renewalMaterials?.folderDialog?.close();
+  if (state.editing?.renewalPoll) clearInterval(state.editing.renewalPoll);
   ApexCasePicker.closeAll();
   if (state.contractWorkspace?.caseId) {
     return returnToContractCase();
@@ -7676,8 +7806,9 @@ function editorHtml(tab, item) {
     </div>`)}
   `;
   if (tab === 'preservations') return `
-    ${preservationNoticeRecognizerHtml()}
     ${formSection('关联案件', '可搜索并带入既有案件信息', `<div class="form-grid">${casePickerField(item)}</div>`)}
+    ${preservationRenewalEditorHtml(item, state.editing.renewalMaterials)}
+    ${preservationNoticeRecognizerHtml()}
     ${preservationEditorGroupsHtml(item)}
   `;
   return `
@@ -7697,6 +7828,183 @@ function editorHtml(tab, item) {
       ${area('party_contact','委托方及对方联系方式', item.party_contact, 'full tall', 'tall')}
     </div>`)}
   `;
+}
+
+const PRESERVATION_RENEWAL_MATERIALS = {
+  preservation_notice: '财产保全情况告知书',
+  initial_application: '原财产保全申请书',
+};
+const PRESERVATION_RENEWAL_BINDING_HINT = '绑定法院告知书或原保全申请书，可使到期前自动生成的续封申请书更准确。';
+
+function canBindPreservationRenewalMaterials() {
+  return ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && !isOfflineReadonly();
+}
+
+async function loadPreservationRenewalMaterials(id) {
+  if (!id || !canBindPreservationRenewalMaterials()) return { links: [] };
+  try {
+    const data = await api(`/api/case-manager/matters/preservations/${id}/local-links`, { bypassOffline: true });
+    return { links: (data.items || []).filter(link => Object.hasOwn(PRESERVATION_RENEWAL_MATERIALS, link.reference_role)) };
+  } catch (error) {
+    return { links: [], error: error.message || '续封参考材料读取失败' };
+  }
+}
+
+function preservationRenewalEditorHtml(item, { selected = {}, error = '' } = {}) {
+  const canBind = canBindPreservationRenewalMaterials();
+  const hasMaterials = Object.values(selected).some(link => link.exists);
+  return formSection('续封申请书', '到期前 45 天由 AI 生成，存入已绑定的案件文件夹', `
+    <div class="preservation-renewal-panel">
+      <div class="field">
+        <label for="preservationRenewalCourt">原保全法院</label>
+        <input class="input" id="preservationRenewalCourt" name="renewal_court" value="${esc(item.renewal_court || '')}" aria-describedby="preservationRenewalCourtHint" placeholder="请输入办理原财产保全的法院" maxlength="120">
+        <p class="muted" id="preservationRenewalCourtHint">仲裁案件请填写办理原保全的法院。续封仍向该法院申请。</p>
+      </div>
+      <div class="preservation-renewal-callout" id="preservationRenewalBindingHint" data-tone="${hasMaterials ? 'neutral' : 'attention'}" role="status">
+        <strong>${hasMaterials ? '已绑定续封参考材料' : '建议绑定续封参考材料'}</strong>
+        <p>${PRESERVATION_RENEWAL_BINDING_HINT}</p>
+      </div>
+      ${error ? `<p class="muted" role="status">${esc(error)}。重新编辑可再次读取。</p>` : ''}
+      ${canBind ? Object.entries(PRESERVATION_RENEWAL_MATERIALS).map(([role, label]) => {
+        return `<div class="field" role="group" aria-labelledby="preservation-material-${role}-label">
+          <span class="preservation-renewal-material-label" id="preservation-material-${role}-label">${label}（选填）</span>
+          <p class="preservation-renewal-material-name" id="preservation-material-${role}-name" role="status">${esc(preservationRenewalMaterialName(selected[role]))}</p>
+          <div class="preservation-renewal-material-actions">
+            <button class="btn" type="button" id="preservation-material-${role}" aria-label="从案件文件夹选择${label}" onclick="openPreservationRenewalFilePicker('${role}', this)" ${Number(item.case_id) ? '' : 'disabled'}>从案件文件夹选择</button>
+            <button class="btn" type="button" aria-label="从电脑选择${label}" onclick="selectPreservationRenewalMaterial('${role}', this)">从电脑选择</button>
+            <button class="btn" type="button" id="preservation-material-${role}-remove" aria-label="移除${label}" onclick="removePreservationRenewalMaterial('${role}', this)" ${selected[role] ? '' : 'hidden'}>移除</button>
+          </div>
+        </div>`;
+      }).join('') + `<p id="preservationRenewalCaseFolderHint" class="muted" ${Number(item.case_id) ? 'hidden' : ''}>选择已建案件后，即可从该案件文件夹挑选材料。</p>` : '<p class="muted">请在本机 Stella 中绑定续封参考材料。</p>'}
+    </div>
+  `);
+}
+
+function preservationRenewalMaterialName(material) {
+  if (!material) return '尚未选择文件';
+  return material.exists ? material.name : `${material.name}（原文件无法访问，请重新选择）`;
+}
+
+function refreshPreservationRenewalMaterials() {
+  const draft = state.editing?.renewalMaterials;
+  const hint = $('preservationRenewalBindingHint');
+  if (!draft || !hint) return;
+  const available = Object.entries(draft.selected).filter(([, material]) => material.exists);
+  const saved = available.length && available.every(([role, material]) => material === draft.original[role]);
+  const title = saved ? '已绑定续封参考材料' : available.length ? '已选择续封参考材料' : '建议绑定续封参考材料';
+  hint.dataset.tone = available.length ? 'neutral' : 'attention';
+  const heading = hint.querySelector('strong');
+  if (heading.textContent !== title) heading.textContent = title;
+  const folderHint = $('preservationRenewalCaseFolderHint');
+  if (folderHint) folderHint.hidden = Boolean(draft.caseId);
+  for (const role of Object.keys(PRESERVATION_RENEWAL_MATERIALS)) {
+    const name = $(`preservation-material-${role}-name`);
+    if (!name) continue;
+    const text = preservationRenewalMaterialName(draft.selected[role]);
+    if (name.textContent !== text) name.textContent = text;
+    $(`preservation-material-${role}`).disabled = !draft.caseId;
+    $(`preservation-material-${role}-remove`).hidden = !draft.selected[role];
+  }
+}
+
+function syncPreservationRenewalCase(caseId) {
+  const editor = state.editing, draft = editor?.renewalMaterials;
+  const nextId = Number(caseId || 0);
+  if (!draft || nextId === draft.caseId) return;
+  draft.folderDialog?.close();
+  draft.nativeChoice = null;
+  if (nextId && nextId === Number(editor.item?.case_id)) {
+    draft.selected = { ...draft.original };
+    $('preservationRenewalCourt').value = editor.item.renewal_court || '';
+  } else if (draft.caseId) {
+    draft.selected = {};
+    $('preservationRenewalCourt').value = '';
+  }
+  draft.caseId = nextId;
+  refreshPreservationRenewalMaterials();
+}
+
+function removePreservationRenewalMaterial(role, button) {
+  const draft = state.editing?.renewalMaterials;
+  if (!draft) return;
+  delete draft.selected[role];
+  refreshPreservationRenewalMaterials();
+  const folderButton = $(`preservation-material-${role}`);
+  (folderButton.disabled ? button.previousElementSibling : folderButton).focus();
+}
+
+async function selectPreservationRenewalMaterial(role, button) {
+  const editor = state.editing, draft = editor?.renewalMaterials;
+  if (!draft || draft.nativeChoice || editor.saving) return;
+  const choice = {};
+  draft.nativeChoice = choice;
+  button.disabled = true;
+  try {
+    const selected = await api('/api/case-manager/preservations/renewal-materials/select', { method: 'POST' });
+    if (state.editing === editor && draft.nativeChoice === choice && !selected.cancelled && selected.path) {
+      draft.selected[role] = { value: selected.path, name: selected.name || selected.path.split(/[\\/]/).at(-1), exists: true };
+      refreshPreservationRenewalMaterials();
+    }
+  } catch (error) {
+    if (state.editing === editor && draft.nativeChoice === choice) toast(error.message || '无法选择电脑文件');
+  } finally {
+    if (draft.nativeChoice === choice) draft.nativeChoice = null;
+    button.disabled = false;
+  }
+}
+
+function openPreservationRenewalFilePicker(role, button) {
+  const editor = state.editing, draft = editor?.renewalMaterials;
+  const caseId = draft?.caseId;
+  if (!caseId || draft.folderDialog || draft.nativeChoice || editor.saving) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'preservation-renewal-picker';
+  dialog.setAttribute('aria-labelledby', 'preservationRenewalPickerTitle');
+  dialog.innerHTML = `<div class="preservation-renewal-picker-content">
+    <header><h2 id="preservationRenewalPickerTitle">选择${PRESERVATION_RENEWAL_MATERIALS[role]}</h2><button class="btn" type="button" autofocus>取消</button></header>
+    <p class="preservation-renewal-picker-error" role="alert" hidden></p>
+    <iframe title="浏览案件文件夹"></iframe>
+  </div>`;
+  const frame = dialog.querySelector('iframe'), feedback = dialog.querySelector('[role="alert"]');
+  const post = data => frame.contentWindow?.postMessage({ version: 1, caseId, ...data }, location.origin);
+  const sameCase = () => state.editing === editor && draft.caseId === caseId;
+  const syncVisibility = () => post({ type: 'apex:workflow-visibility', active: dialog.open && window.ApexLifecycle?.active !== false });
+  const stopVisibility = window.ApexLifecycle?.onChange(syncVisibility);
+  const receive = event => {
+    const data = event.data;
+    if (!dialog.open || !sameCase() || event.origin !== location.origin || event.source !== frame.contentWindow ||
+        data?.version !== 1 || Number(data.caseId) !== caseId) return;
+    if (data.type === 'apex:workflow-picker-ready') {
+      post({ type: 'apex:workflow-status', statuses: {}, categories: [{ code: role, name: '关联所选材料' }], allowFolders: false, allowMultiple: false, singleSelection: true, eventSource: true });
+      post({ type: 'theme', dark: document.documentElement.classList.contains('dark-mode') });
+      syncVisibility();
+      return;
+    }
+    if (data.type !== 'apex:workflow-assign' || data.itemCode !== role || !Array.isArray(data.paths)) return;
+    const path = data.paths[0];
+    if (data.paths.length !== 1 || typeof path !== 'string' || data.items?.some(item => item.is_directory) ||
+        !/\.(docx?|pdf|txt|png|jpe?g|webp)$/i.test(path)) {
+      feedback.textContent = '请选择一份 Word、PDF、文本或图片文件。';
+      feedback.hidden = false;
+      return;
+    }
+    draft.selected[role] = { value: { case_relative_path: path }, name: path.split(/[\\/]/).at(-1), exists: true };
+    refreshPreservationRenewalMaterials();
+    dialog.close();
+  };
+  window.addEventListener('message', receive);
+  dialog.addEventListener('close', () => {
+    window.removeEventListener('message', receive);
+    stopVisibility?.();
+    dialog.remove();
+    if (draft.folderDialog === dialog) draft.folderDialog = null;
+    if (sameCase() && button.isConnected) button.focus({ preventScroll: true });
+  }, { once: true });
+  dialog.querySelector('button').onclick = () => dialog.close();
+  draft.folderDialog = dialog;
+  document.body.append(dialog);
+  dialog.showModal();
+  frame.src = `/case-files?case_id=${caseId}&workflow_picker=1`;
 }
 
 function preservationEditorItems(item = {}) {
@@ -9025,13 +9333,16 @@ function attachRelatedCasePicker() {
   if (!input) return;
   const hidden = input.closest('.case-picker').querySelector('[name=case_id]');
   ApexCasePicker.attach({ input, menu: $('caseLookupResults'), request: api, value: hidden.value,
-    onInput: () => { hidden.value = ''; },
+    onInput: () => { hidden.value = ''; syncPreservationRenewalCase(0); },
     onSelect: item => selectExistingCase(Number(item.id)).catch(error => toast(error.message)) });
 }
 function setNamedValue(name, value, overwrite = true) {
   const el = $('drawerBody').querySelector(`[name="${name}"]`);
   if (!el) return;
-  if (overwrite || !el.value) el.value = value || '';
+  if (overwrite || !el.value) {
+    el.value = value || '';
+    if (name === 'case_id') syncPreservationRenewalCase(el.value);
+  }
 }
 async function selectExistingCase(caseId) {
   const input = document.querySelector('#drawerBody .case-picker [name=title]');
@@ -9311,20 +9622,41 @@ async function saveEditor() {
         toast('请至少填写一组财产保全信息');
         return;
       }
-      const common = { case_id: body.case_id || '', title: body.title || '' };
+      const draft = editor.renewalMaterials;
+      if (draft.nativeChoice) {
+        toast('请先完成电脑文件选择');
+        return;
+      }
+      const selected = Object.entries(draft.selected);
+      const paths = selected.map(([, material]) => JSON.stringify(material.value));
+      if (new Set(paths).size < paths.length) {
+        toast('请为两种续封参考材料分别选择文件');
+        return;
+      }
+      const common = { case_id: body.case_id || '', title: body.title || '', renewal_court: body.renewal_court || '' };
+      let savedWithMaterials;
       for (let index = 0; index < groups.length; index += 1) {
         const payload = {...common, ...groups[index]};
         const isExisting = Boolean(item?.id) && index === 0;
+        const changes = isExisting
+          ? Object.keys(PRESERVATION_RENEWAL_MATERIALS).filter(role => draft.selected[role] !== draft.original[role])
+            .map(role => [role, draft.selected[role]?.value || ''])
+          : selected.map(([role, material]) => [role, material.value]);
+        if (changes.length) payload.renewal_materials = Object.fromEntries(changes);
         const url = isExisting ? `${meta.endpoint}/${item.id}` : meta.endpoint;
-        await api(url, {
+        const result = await api(url, {
           method: isExisting ? 'PUT' : 'POST',
           headers: {'Content-Type':'application/json'},
           body: JSON.stringify(payload),
         });
+        if (changes.some(([, value]) => value)) savedWithMaterials ||= Number(result.id);
       }
       toast(groups.length > 1 ? `已保存 ${groups.length} 组财产保全信息` : '已保存');
       await refreshAll();
-      if (state.editing === editor) closeEditor();
+      if (state.editing === editor) {
+        closeEditor();
+        if (savedWithMaterials) await openDetail('preservations', savedWithMaterials);
+      }
       return;
     }
     if (tab === 'todos' && !body.remind_at) {
@@ -12562,6 +12894,7 @@ async function openSeriesForArchive(seriesId){ await openSeriesWorkspace(seriesI
 async function deleteSeries(seriesId){openCaseActionDialog('series_delete',[Number(seriesId)],'确定删除该系列及全部子案？删除后进入垃圾站并保留原状态。');}
 
 const JM_API = '/api/case-manager/judicial-messages';
+const JM_AUTOMATION_API = '/api/case-manager/judicial-automation/settings';
 async function openManualJudicialImport() {
   $('drawerTitle').textContent='导入司法短信';
   $('drawerBody').innerHTML=`<section class="detail-section"><p class="jm-help">粘贴短信，或选择文本文件、短信截图。识别后可修改文字；确认导入后沿用现有分析和案件关联流程，不会直接写入开庭或待办。</p><div class="jm-confirm-grid"><div class="full"><label>文本文件或截图</label><input class="input" id="jmImportFile" type="file" accept=".txt,.png,.jpg,.jpeg,.webp"></div><div class="full"><label>短信内容（截图识别后请核对）</label><textarea class="input" id="jmImportText" rows="10" maxlength="100000"></textarea></div><div><label>发件人（可留空）</label><input class="input" id="jmImportSender" maxlength="100"></div><div><label>接收时间（不确定时留空）</label><input class="input" id="jmImportReceived" placeholder="2026-10-20T09:00:00"></div></div><p id="jmImportStatus" class="jm-help" role="status"></p></section>`;
@@ -12583,7 +12916,7 @@ async function openManualJudicialImport() {
     catch(e){if($('jmImportStatus'))$('jmImportStatus').textContent=e.message;}finally{setBusy(false);}
   };
 }
-const JM_STATUS_LABELS = { pending:'待分类', suggested:'建议确认', confirmed:'已归类/关联', auto_written:'自动写入', ignored:'已忽略' };
+const JM_STATUS_LABELS = { pending:'待分类', suggested:'建议确认', confirmed:'已归类/关联', auto_written:'自动归入', ignored:'已忽略' };
 const JM_DEST_LABELS = { hearing:'开庭/听证记录', todo:'待办提醒', ledger:'案件台账', memo:'研究备忘录' };
 
 function linkifyJudicialMessageText(value, completeValue = value) {
@@ -12850,14 +13183,14 @@ function renderJudicialMessages(preserveScroll = false) {
   const allPageSelected = selectablePageIds.length > 0 && selectablePageIds.every(id => selectedIds.has(id));
   const cards = jm.items.length ? jm.items.map(item => {
     const action = item.workflow_status === 'auto_written'
-      ? `<button class="btn" onclick="event.stopPropagation(); undoJudicialMessage(${item.id})">撤销自动写入</button>`
+      ? `<button class="btn" onclick="event.stopPropagation(); openJudicialMessage(${item.id})">查看</button>`
       : item.workflow_status === 'pending' || item.workflow_status === 'suggested'
         ? `<button class="btn primary" onclick="event.stopPropagation(); openJudicialMessage(${item.id})">确认关联</button><button class="btn" title="仅忽略本条，不影响后续短信" onclick="event.stopPropagation(); ignoreJudicialMessage(${item.id})">忽略本条</button>`
         : `<button class="btn" onclick="event.stopPropagation(); openJudicialMessage(${item.id})">查看</button>`;
     return `<article class="jm-card ${Number(item.is_new||0) ? 'is-new' : ''} ${selectedIds.has(Number(item.id)) ? 'selected' : ''}" onclick="openJudicialMessage(${item.id})">
       <div><div class="jm-card-head"><input class="jm-card-select" type="checkbox" aria-label="选择短信" ${selectedIds.has(Number(item.id))?'checked':''} onclick="event.stopPropagation()" onchange="toggleJudicialSelection(${item.id},this.checked,this)">${Number(item.is_new||0) ? '<span class="jm-new-badge">本次新增</span>' : ''}${judicialStatusBadge(item.workflow_status)}${item.category ? `<span class="tag">${esc(item.category)}</span>` : ''}<strong>${esc(item.institution || item.sender || '疑似司法机构')}</strong></div>
       <p class="jm-card-body">${linkifyJudicialMessageText(item.raw_body_preview || '正文已按隐私规则清除', item.raw_body || item.raw_body_preview || '')}</p>
-      <div class="jm-card-meta"><span>收到：${esc(fmt(item.received_at))}</span><span>案号：${esc((JSON.parse(item.case_numbers_json || '[]')).join('、') || '未识别')}</span><span>关联：${esc(item.case_title || '待关联')}</span><span>类别/案件置信：${Number(item.category_confidence||0)}% / ${Number(item.case_confidence||0)}%</span></div></div>
+      <div class="jm-card-meta"><span>收到：${esc(fmt(item.received_at))}</span><span>案号：${esc((JSON.parse(item.case_numbers_json || '[]')).join('、') || '未识别')}</span><span>${item.workflow_status === 'suggested' ? '建议关联' : '关联'}：${esc(item.case_title || '待关联')}</span><span>类别/案件置信：${Number(item.category_confidence||0)}% / ${Number(item.case_confidence||0)}%</span></div></div>
       <div class="jm-actions">${action}</div>
     </article>`;
   }).join('') : `<div class="empty">当前筛选条件下没有司法短信</div>`;
@@ -12934,10 +13267,12 @@ async function openJudicialMessage(messageId) {
     const extracted = item.extracted || {};
     const selectedCase = Number(item.matched_case_id || item.suggested_case_id || 0);
     const selectedDestinations = new Set(item.default_destinations || ['ledger']);
+    const autoLinked = item.workflow_status === 'auto_written';
     const selectedCaseTitle = cases.find(row=>Number(row.id)===selectedCase)?.title || '';
-    const categoryOptions = (state.judicialMessages.categories || []).map(value=>`<option value="${esc(value)}" ${value===item.category?'selected':''}>${esc(value)}</option>`).join('');
-    const destinationHtml = Object.entries(JM_DEST_LABELS).map(([value,label])=>`<label><input type="checkbox" name="jmDestination" value="${value}" ${selectedDestinations.has(value)?'checked':''}> ${label}</label>`).join('');
-    const links = (item.links || []).map(link=>`<span class="tag">${esc(JM_DEST_LABELS[link.target_type] || link.target_type)} #${Number(link.target_id)}</span>`).join(' ');
+    const categories = state.judicialMessages.categories?.length ? state.judicialMessages.categories : [item.category].filter(Boolean);
+    const categoryOptions = categories.map(value=>`<option value="${esc(value)}" ${value===item.category?'selected':''}>${esc(value)}</option>`).join('');
+    const destinationHtml = Object.entries(JM_DEST_LABELS).map(([value,label])=>`<label><input type="checkbox" name="jmDestination" value="${value}" ${selectedDestinations.has(value)?'checked':''} onchange="updateJudicialConfirmLabel()"> ${label}</label>`).join('');
+    const links = (item.links || []).map(link=>`<span class="tag">${esc(JM_DEST_LABELS[link.target_type] || (link.target_type === 'appeal' ? '上诉/异议期' : link.target_type))} #${Number(link.target_id)}</span>`).join(' ');
     const documentStatus = {discovered:'待下载',downloading:'下载中',needs_login:'需要页面操作',waiting_confirmation:'文件已下载 · 待确认案件',downloaded:'文件已下载',verified:'文件已下载 · 已校验',archived:'文件已下载 · 已归档',failed:'下载失败',cancelled:'已取消'};
     const documentBatchActions = [];
     const documentRows = (item.documents || []).map(doc => {
@@ -12982,9 +13317,10 @@ async function openJudicialMessage(messageId) {
       <section class="detail-section jm-detail-section"><div class="jm-document-heading"><h3>送达文书</h3><div class="jm-document-heading-actions">${documentBatchActions.join('')}</div></div><div class="jm-section-content">
         <div id="jmDownloadProgress" hidden></div>
         ${documentRows?`<div class="jm-document-glow-host"><div class="jm-document-glow-content"><div class="mini-table-wrap jm-document-table"><table class="mini-table"><thead><tr><th>文件/来源</th><th>状态</th><th>提示/归档位置</th><th>操作</th></tr></thead><tbody>${documentRows}</tbody></table></div></div></div>`:'<p class="muted">这条短信中暂未发现文书链接或附件。</p>'}
-        <p class="jm-help">人民法院在线服务短信文书自动获取时，会向法院反馈签收回执，可能影响签收时间；文件状态与回执状态分别显示。已识别的广州仲裁委短信会经官网验证后下载全部材料。案件未确认或尚未绑定本地文件夹时，文件会保存在应用暂存区，绑定后点击“确认案件并归档”即可写入案件文件夹。正式归档时会按需创建短信送达归档文件夹，名称以主设置中的“案件文件夹命名”为准。</p>
+        <p class="jm-help">获取人民法院在线服务的文书时，可能向法院反馈签收回执并影响签收时间。文件状态和回执状态分别显示。需要验证的送达页可在此继续处理。未绑定本地文件夹时，文书保存在暂存区，绑定后可归档。</p>
       </div></section>
-      <section class="detail-section jm-detail-section"><h3>${item.workflow_status === 'auto_written' ? '自动写入结果' : '确认分类与关联'}</h3><div class="jm-confirm-grid jm-section-content">
+      <section class="detail-section jm-detail-section"><h3>${autoLinked ? '自动关联结果' : '确认分类与关联'}</h3><div class="jm-confirm-grid jm-section-content">
+        ${autoLinked ? `<div class="full"><label>已关联案件</label><strong>${esc(item.case_title || selectedCaseTitle || '未找到关联案件')}</strong></div>` : `
         <div class="full case-picker jm-case-picker"><label>关联案件</label><input type="hidden" id="jmCaseId" value="${selectedCase || ''}"><input class="input" id="jmCaseSearch" value="${esc(selectedCaseTitle)}" placeholder="输入案件名称、案号或当事人搜索" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="jmCaseLookupResults"><div class="lookup-results" id="jmCaseLookupResults" role="listbox"></div><p class="jm-help">可按案件名称、案号、当事人、案由或系列子案信息搜索。</p></div>
         <div><label>事项类别</label><select id="jmCategory">${categoryOptions}</select></div>
         <div><label>案号</label><input class="input" id="jmCaseNo" value="${esc((item.case_numbers || [])[0] || '')}"></div>
@@ -12992,20 +13328,37 @@ async function openJudicialMessage(messageId) {
         <div><label>时间/截止时间</label><input class="input" id="jmEventAt" type="datetime-local" value="${esc(String(extracted.event_at || '').replace(' ','T').slice(0,16))}"></div>
         <div class="full"><label>地点</label><input class="input" id="jmLocation" value="${esc(extracted.location || '')}"></div>
         <div class="full"><label>事项摘要</label><textarea id="jmSummary">${esc(extracted.summary || '')}</textarea></div>
-        <div class="full"><label>写入目标（可多选）</label><div class="jm-destinations">${destinationHtml}</div><p class="jm-help">开庭记录会复用现有案件台账和日历同步。研究备忘录会单独创建，不覆盖案件基本信息中的备忘字段。</p></div>
+        <div class="full"><label>写入目标（可多选）</label><div class="jm-destinations">${destinationHtml}</div><p class="jm-help">开庭记录会复用现有案件台账和日历同步。研究备忘录会单独创建，不覆盖案件基本信息中的备忘字段。</p></div>`}
       </div></section></div>`;
-    const controls = item.workflow_status === 'auto_written'
-      ? `<button class="btn" onclick="closeEditor()">关闭</button><button class="btn danger" onclick="bulkDeleteJudicialMessages([${item.id}])">删除短信</button><button class="btn danger" onclick="undoJudicialMessage(${item.id})">撤销自动写入</button>`
-      : `<button class="btn" onclick="closeEditor()">关闭</button><button class="btn danger" onclick="bulkDeleteJudicialMessages([${item.id}])">删除短信</button>${['pending','suggested'].includes(item.workflow_status)?`<button class="btn" onclick="reanalyzeJudicialMessage(${item.id})">重新分析</button><button class="btn danger" title="仅忽略本条，不影响后续短信" onclick="ignoreJudicialMessage(${item.id})">忽略本条</button>`:''}<button class="btn primary" onclick="confirmJudicialMessage(${item.id})">${item.workflow_status==='confirmed'?'补充写入':'确认并写入'}</button>`;
-    ApexCasePicker.attach({ input: $('jmCaseSearch'), menu: $('jmCaseLookupResults'), request: api, value: selectedCase,
+    const controls = autoLinked
+      ? `<button class="btn" onclick="closeEditor()">关闭</button><button class="btn danger" onclick="bulkDeleteJudicialMessages([${item.id}])">删除短信</button><button class="btn danger" onclick="undoJudicialMessage(${item.id})">撤销自动归入</button>${hasUnarchivedJudicialDocuments(item) ? `<button class="btn primary" onclick="confirmJudicialMessage(${item.id}, true)">保存送达文书</button>` : ''}`
+      : `<button class="btn" onclick="closeEditor()">关闭</button><button class="btn danger" onclick="bulkDeleteJudicialMessages([${item.id}])">删除短信</button>${['pending','suggested'].includes(item.workflow_status)?`<button class="btn" onclick="reanalyzeJudicialMessage(${item.id})">重新分析</button><button class="btn danger" title="仅忽略本条，不影响后续短信" onclick="ignoreJudicialMessage(${item.id})">忽略本条</button>`:''}<button class="btn primary" id="jmConfirmAction" onclick="confirmJudicialMessage(${item.id})">确认并写入</button>`;
+    if (!autoLinked) ApexCasePicker.attach({ input: $('jmCaseSearch'), menu: $('jmCaseLookupResults'), request: api, value: selectedCase,
       onInput: () => { $('jmCaseId').value = ''; },
       onSelect: selected => { $('jmCaseId').value = String(selected.id); $('jmCaseSearch').value = selected.title || ''; } });
     $('drawerFoot').innerHTML = controls;
+    updateJudicialConfirmLabel();
     $('drawerMask').classList.add('show'); $('drawer').classList.add('show','detail-mode');
     renderJudicialDownloadProgress();
     resumeJudicialDownloadProgress();
     if (Number(item.is_new || 0)) markJudicialMessagesRead([item.id], false);
   } catch (e) { toast(e.message || '短信详情加载失败'); }
+}
+
+function hasUnarchivedJudicialDocuments(item) {
+  return (item?.documents || []).some(doc => !['archived', 'cancelled'].includes(doc.status));
+}
+
+function updateJudicialConfirmLabel() {
+  const button = $('jmConfirmAction');
+  if (!button) return;
+  const item = state.judicialMessages.selected;
+  const hearing = Boolean(document.querySelector('input[name="jmDestination"][value="hearing"]:checked'));
+  const documents = hasUnarchivedJudicialDocuments(item);
+  if (hearing && documents) button.textContent = '确认开庭并处理文书';
+  else if (hearing) button.textContent = '确认并添加开庭';
+  else if (documents) button.textContent = '确认并归档文书';
+  else button.textContent = item?.workflow_status === 'confirmed' ? '补充写入' : '确认并写入';
 }
 
 const judicialDownloads = new Map();
@@ -13280,7 +13633,7 @@ function importJudicialDocument(messageId, documentId) {
 }
 
 async function archiveJudicialDocument(messageId, documentId) {
-  const caseId=Number($('jmCaseId')?.value||0);
+  const caseId = Number($('jmCaseId')?.value ?? state.judicialMessages.selected?.matched_case_id ?? 0);
   if(!caseId) return toast('请先选择关联案件');
   try {
     await api(`${JM_API}/${messageId}/documents/${documentId}/archive`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({case_id:caseId})});
@@ -13294,14 +13647,15 @@ async function openJudicialDocument(messageId, documentId) {
   catch(e) { toast(e.message||'文件当前不可用'); }
 }
 
-async function confirmJudicialMessage(messageId) {
+async function confirmJudicialMessage(messageId, archiveOnly = false) {
   if (globalThis.judicialConfirmBusy) return;
-  const destinations = [...document.querySelectorAll('input[name="jmDestination"]:checked')].map(input=>input.value);
+  const selected = state.judicialMessages.selected;
+  const destinations = archiveOnly ? [] : [...document.querySelectorAll('input[name="jmDestination"]:checked')].map(input=>input.value);
   const payload = {
-    case_id:Number($('jmCaseId')?.value || 0), category:$('jmCategory')?.value || '', destinations,
+    case_id:Number((archiveOnly ? selected?.matched_case_id : $('jmCaseId')?.value) || 0), category:$('jmCategory')?.value || '', destinations,
     fields:{ case_no:$('jmCaseNo')?.value || '', event_type:$('jmEventType')?.value || '', event_at:$('jmEventAt')?.value || '', location:$('jmLocation')?.value || '', summary:$('jmSummary')?.value || '' }
   };
-  if (!payload.case_id || !payload.category || !destinations.length) return toast('请选择案件、类别和至少一个写入目标');
+  if (!payload.case_id || (!archiveOnly && (!payload.category || !destinations.length))) return toast('请选择案件、类别和至少一个写入目标');
   globalThis.judicialConfirmBusy = true;
   const host = $('drawerBody');
   host.classList.add('jm-document-glow-host', 'jm-confirm-progress-host');
@@ -13309,13 +13663,13 @@ async function confirmJudicialMessage(messageId) {
   const disabled = controls.map(control => control.disabled);
   controls.forEach(control => { control.disabled = true; });
   const glow = startJudicialDocumentGlow(host);
-  glow.update('正在写入案件信息…');
+  glow.update(archiveOnly ? '正在准备归档文书…' : '正在写入案件信息…');
   const progress = document.createElement('div');
   progress.className = 'jm-confirm-progress';
   progress.innerHTML = '<progress aria-label="司法短信处理进度"></progress><span></span>';
   host.querySelector('.summary-generation-glow').appendChild(progress);
   const bar = progress.querySelector('progress'), detail = progress.querySelector('span');
-  let completed = false;
+  let completion = null;
   try {
     const response = await fetch(`${JM_API}/${messageId}/confirm?stream=1`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
     if (!response.ok || !response.body) throw new Error('无法启动处理，请重试');
@@ -13329,20 +13683,30 @@ async function confirmJudicialMessage(messageId) {
         if (!line.trim()) continue;
         const event = JSON.parse(line);
         if (event.stage === 'error') throw new Error(event.message);
-        if (event.stage === 'syncing') glow.update('案件信息已写入，正在同步…');
+        if (event.stage === 'syncing' && !archiveOnly) glow.update('案件信息已写入，正在同步…');
         if (event.stage === 'documents') {
           glow.update(event.total ? '正在处理关联文书…' : '正在完成处理…');
           if (event.total) { bar.max = event.total; bar.value = event.completed; detail.textContent = `已处理 ${event.completed} / ${event.total} 份文书`; }
         }
-        if (event.stage === 'done') completed = true;
+        if (event.stage === 'done') completion = event;
       }
       if (chunk.done) break;
     }
-    if (!completed) throw new Error('连接中断，请查看短信状态后再操作');
-    glow.update('处理完成');
+    if (!completion) throw new Error('连接中断，请查看短信状态后再操作');
+    const failure = completion.document_failures?.[0];
+    const pendingDocuments = Boolean(failure) || hasUnarchivedJudicialDocuments(completion.message);
+    glow.update(pendingDocuments ? '仍有文书待处理' : '处理完成');
     await glow.finish();
     globalThis.judicialConfirmBusy = false;
-    closeEditor(); toast('短信已确认，文书处理结果可在详情中查看'); await loadJudicialMessages(); await loadDashboard();
+    if (pendingDocuments || archiveOnly) {
+      await openJudicialMessage(messageId);
+      toast(pendingDocuments ? (failure?.error || '仍有文书待处理，请查看送达文书状态') : '送达文书已归档');
+    } else {
+      closeEditor();
+      toast('司法短信已处理');
+    }
+    await loadJudicialMessages();
+    await loadDashboard();
   } catch (e) {
     await glow.finish();
     toast(e.message || '确认失败，请查看短信状态后重试');
@@ -13389,33 +13753,57 @@ function openJudicialPermissionGuide() {
 
 async function openJudicialSettings() {
   try {
-    const settings = await api(`${JM_API}/settings`); state.judicialMessages.settings = settings;
+    const [settings, automation] = await Promise.all([api(`${JM_API}/settings`), api(JM_AUTOMATION_API)]);
+    state.judicialMessages.settings = settings;
+    state.judicialMessages.automationSettings = automation;
     const senderLines = (settings.trusted_senders || []).map(item=>`${item.sender} | ${item.institution || ''} | ${item.verified ? '是' : '否'}`).join('\n');
     const recipientPhoneLines = (settings.recipient_phones || []).join('\n');
     $('drawerTitle').textContent = '司法短信设置';
-    $('drawerBody').innerHTML = `<div class="jm-confirm-grid">
+    $('drawerBody').innerHTML = `<section class="detail-section jm-detail-section"><h3>案件自动处理</h3><div class="jm-confirm-grid jm-section-content">
+      <div class="full"><div class="jm-destinations"><label><input type="checkbox" role="switch" id="jmAutoWrite" aria-describedby="jmAutoWriteHelp" ${automation.sms_write ? 'checked' : ''} onchange="$('jmAutoDownload').disabled=!this.checked"> 自动关联案件并添加仲裁开庭提醒</label></div><p class="jm-help" id="jmAutoWriteHelp">关闭后仍会推荐关联案件，可在短信详情一键添加开庭或归档文书。</p></div>
+      <div class="full"><div class="jm-destinations"><label><input type="checkbox" role="switch" id="jmAutoDownload" aria-describedby="jmAutoDownloadHelp" ${automation.sms_downloads ? 'checked' : ''} ${automation.sms_write ? '' : 'disabled'}> 自动获取并归档送达文书</label></div><p class="jm-help" id="jmAutoDownloadHelp">仅在自动关联开启时生效。获取法院文书可能反馈签收回执并影响签收时间。关闭时仍可在短信详情中手动保存文书。</p></div>
+    </div></section><div class="jm-confirm-grid">
       <div><label>启用定时读取</label><select id="jmEnabled"><option value="1" ${settings.enabled?'selected':''}>启用</option><option value="0" ${!settings.enabled?'selected':''}>停用</option></select></div>
       <div><label>扫描间隔（分钟）</label><input class="input" id="jmInterval" type="number" min="1" max="60" value="${Math.round(Number(settings.poll_interval_seconds||300)/60)}"></div>
       <div><label>首次补扫天数</label><input class="input" id="jmBackfill" type="number" min="1" max="3650" value="${Number(settings.backfill_days||90)}"></div>
       <div><label>云端智能分析</label><select id="jmAiEnabled"><option value="1" ${settings.ai_enabled?'selected':''}>启用（仅候选短信）</option><option value="0" ${!settings.ai_enabled?'selected':''}>关闭</option></select></div>
       <div class="full"><label>AI 模型</label><select id="jmAiModel">${(settings.available_models||[]).map(model=>`<option value="${esc(model)}" ${model===settings.ai_model?'selected':''}>${esc(model)}</option>`).join('')}</select></div>
       <div class="full"><label>电子送达预置收件手机号（最多三个，每行一个）</label><textarea id="jmRecipientPhones" placeholder="每行输入一个 11 位手机号">${esc(recipientPhoneLines)}</textarea><p class="jm-help">法院身份核验将按填写顺序依次尝试前三个号码的后四位；如现有号码超过三个，请删除多余号码后保存。</p></div>
-      <div class="full"><label>受信发件人（每行：发件人 | 机构 | 是否验证）</label><textarea class="jm-settings-senders" id="jmTrustedSenders">${esc(senderLines)}</textarea><p class="jm-help">只有“是否验证”为“是”、机构相符、案号唯一、规则与 AI 完全一致且时间明确时，才允许自动写入。12368 默认仅作为候选来源，不默认授予自动写入资格。</p></div>
+      <div class="full"><label>受信发件人（每行：发件人 | 机构 | 是否验证）</label><textarea class="jm-settings-senders" id="jmTrustedSenders">${esc(senderLines)}</textarea><p class="jm-help">用于判断短信来源和机构。自动关联还会核对案号、当事人等案件信息。</p></div>
     </div>`;
-    $('drawerFoot').innerHTML = `<button class="btn" onclick="closeEditor()">取消</button><button class="btn primary" onclick="saveJudicialSettings()">保存设置</button>`;
+    $('drawerFoot').innerHTML = `<button class="btn" onclick="closeEditor()">取消</button><button class="btn primary" id="jmSaveSettings" onclick="saveJudicialSettings()">保存设置</button>`;
     $('drawerMask').classList.add('show'); $('drawer').classList.add('show');
   } catch (e) { toast(e.message || '设置加载失败'); }
 }
 
 async function saveJudicialSettings() {
+  const button = $('jmSaveSettings');
+  if (button.disabled) return;
   const trusted_senders = ($('jmTrustedSenders')?.value || '').split(/\n/).map(line=>line.trim()).filter(Boolean).map(line=>{
     const [sender,institution,verified] = line.split('|').map(value=>value.trim());
     return { sender, institution, verified:/^(是|1|true|verified)$/i.test(verified || '') };
   });
   const recipient_phones = [...new Set(($('jmRecipientPhones')?.value || '').split(/\n/).map(value=>value.replace(/\D/g,'')).filter(Boolean))];
   const payload = { enabled:$('jmEnabled').value==='1', poll_interval_seconds:Math.max(1,Number($('jmInterval').value||5))*60, backfill_days:Number($('jmBackfill').value||90), ai_enabled:$('jmAiEnabled').value==='1', ai_model:$('jmAiModel').value, trusted_senders, recipient_phones };
-  try { await api(`${JM_API}/settings`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}); closeEditor(); toast('司法短信设置已保存'); await loadJudicialMessages(); }
-  catch (e) { toast(e.message || '保存失败'); }
+  const automation = Object.fromEntries([
+    ['sms_write', $('jmAutoWrite').checked], ['sms_downloads', $('jmAutoDownload').checked],
+  ].filter(([key, value]) => state.judicialMessages.automationSettings[key] !== value));
+  let settingsSaved = false;
+  button.disabled = true;
+  try {
+    await api(`${JM_API}/settings`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    settingsSaved = true;
+    if (Object.keys(automation).length) {
+      await api(JM_AUTOMATION_API, {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(automation)});
+    }
+    if (button.isConnected) closeEditor();
+    toast('司法短信设置已保存');
+    await loadJudicialMessages();
+  } catch (e) {
+    toast(settingsSaved ? `自动处理设置未保存：${e.message || '请重试'}` : (e.message || '设置保存失败'));
+  } finally {
+    button.disabled = false;
+  }
 }
 
 window.addEventListener('online', recoverOnlineIfPossible);
@@ -13775,6 +14163,7 @@ async function openFilingFromCase(caseId) {
 
 // ── 人民法院在线服务 ──────────────────────────────────────────────────
 const CO_API = '/api/case-manager/court-online';
+const CO_AUTOMATION_API = '/api/case-manager/judicial-automation/settings';
 function courtIsEntityKind() { return state.courtOnline.kind === 'cases' || state.courtOnline.kind === 'layy' || state.courtOnline.kind === 'hearings' || state.courtOnline.kind === 'readings'; }
 let courtOnlineLoadSequence = 0;
 async function loadCourtOnline() {
@@ -14351,15 +14740,16 @@ function courtHearingCard(item) {
     item.court_name ? `<span>${esc(item.court_name)}</span>` : '',
     item.hearing_type ? `<span>${esc(item.hearing_type)}</span>` : '',
     linked ? `<span class="court-meta-linked">已关联：${esc(item.linked_case_title || '本地案件')}</span>` : '',
+    !linked && item.suggested_case_id ? `<span>建议关联：${esc(item.suggested_case_title)}</span>` : '',
   ].filter(Boolean);
   const detailParts = [courtDetailRow('开庭地点', item.location), courtDetailRow('承办人', item.judge), courtDetailRow('状态', item.status)].join('');
   const actions = [
     `<button class="court-action" type="button" onclick="openCourtHearingDetail(${Number(item.id)})">查看详情</button>`,
     linked ? `<button class="court-action primary" type="button" onclick="event.stopPropagation();openDetail('cases', ${linked})">打开本地案件</button>` : '',
-    `<button class="court-action ${linked ? '' : 'primary'}" type="button" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${linked ? '重新关联' : '关联案件'}</button>`,
+    `<button class="court-action ${linked || item.suggested_case_id ? '' : 'primary'}" type="button" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${linked ? '重新关联' : '关联案件'}</button>`,
     added
       ? `<button class="court-action court-action-added" type="button" onclick="event.stopPropagation();switchTab('hearings')">已添加到开庭提醒</button>`
-      : `<button class="court-action" type="button" onclick="event.stopPropagation();courtAddHearingReminder(${Number(item.id)})">添加到开庭提醒</button>`,
+      : courtHearingReminderButton(item),
   ].join('');
   return `<article class="court-card court-card-clickable court-hearing-card ${past ? 'is-past' : ''}" onclick="openCourtHearingDetail(${Number(item.id)})" title="点击查看开庭扫描详情">
     <header class="court-card-head">
@@ -14375,6 +14765,18 @@ function courtHearingCard(item) {
       <div class="court-card-actions court-hearing-actions">${actions}</div>
     </div>
   </article>`;
+}
+function courtHearingReminderButton(item, buttonClass = 'court-action') {
+  const linked = Number(item.linked_case_id || 0);
+  const suggested = Number(item.suggested_case_id || 0);
+  if (item.added || (!linked && !suggested)) return '';
+  return `<button class="${buttonClass} ${linked ? '' : 'primary'}" type="button" onclick="event.stopPropagation();courtAddHearingReminder(${Number(item.id)}, ${linked || suggested}, this)">${linked ? '添加到开庭提醒' : '确认关联并添加开庭'}</button>`;
+}
+function courtDeliveryArchiveButton(item, buttonClass = 'court-action') {
+  const linked = Number(item.linked_case_id || 0);
+  const suggested = Number(item.suggested_case_id || 0);
+  if (item.kind !== 'delivery' || (!linked && !suggested) || (item.attachments?.length || 0) <= Number(item.case_archive_count || 0)) return '';
+  return `<button class="${buttonClass} primary" type="button" onclick="event.stopPropagation();courtConfirmDeliveryArchive(${Number(item.id)}, ${linked || suggested}, this)">${linked ? '归档全部文书' : '确认关联并归档'}</button>`;
 }
 function courtCaseAjlbLabel(ajlb) {
   return ajlb === 'zx' ? '执行案件' : ajlb === 'pc' ? '破产案件' : '审判案件';
@@ -14624,8 +15026,9 @@ function renderCourtOnlineDetail() {
       ${!isHearing && item.unread ? `<button class="btn" type="button" onclick="courtOnlineDetailMarkRead()">标为已读</button>` : ''}
       ${item.chat_available && !isHearing ? `<button class="btn" type="button" onclick="closeCourtOnlineDetail();courtLoadChat(${Number(item.id)})">查看私信</button>` : ''}
       ${linked ? `<button class="btn" type="button" onclick="courtOnlineDetailOpenLocal()">打开本地案件</button>` : ''}
-      ${isHearing && !Number(item.added || 0) ? `<button class="btn" type="button" onclick="closeCourtOnlineDetail();courtAddHearingReminder(${Number(item.id)})">添加到开庭提醒</button>` : ''}
-      <button class="btn primary" type="button" onclick="courtOnlineDetailLink()">${linked ? '重新关联' : '关联案件'}</button>
+      ${!linked && item.suggested_case_id ? `<span class="court-foot-hint">建议关联：${esc(item.suggested_case_title)}</span>` : ''}
+      ${isHearing ? courtHearingReminderButton(item, 'btn') : courtDeliveryArchiveButton(item, 'btn')}
+      <button class="btn ${item.suggested_case_id ? '' : 'primary'}" type="button" onclick="courtOnlineDetailLink()">${linked ? '重新关联' : '关联案件'}</button>
     </div></section>`;
   document.body.appendChild(modal);
   revealCourtModal();
@@ -14665,13 +15068,16 @@ function renderCourtOnline() {
     if (deliveryPending) metaParts.push('<span class="court-meta-pending">待签收</span>');
     if (deliveryDone) metaParts.push('<span class="court-meta-done">已签收</span>');
     if (linked) metaParts.push(`<button class="court-meta-link" title="点击查看关联案件详情" onclick="event.stopPropagation();openDetail('cases', ${linked})">已关联：${esc(item.linked_case_title || '案件')}</button>`);
+    if (!linked && item.suggested_case_id) metaParts.push(`<span>建议关联：${esc(item.suggested_case_title)}</span>`);
+    if (item.case_archive_count) metaParts.push(`<span class="court-meta-linked">已归档 ${Number(item.case_archive_count)} 份</span>`);
     const metaLine = metaParts.length ? `<div class="court-card-meta" title="${esc(metaParts.map(p => (p.match(/>([^<]+)</) || ['', ''])[1]).join(' · '))}">${metaParts.join('<span class="court-meta-sep">·</span>')}</div>` : '';
     const actionsHtml = [
       `<button class="court-action" type="button" onclick="openCourtRecordDetail(${Number(item.id)})">查看详情</button>`,
       item.unread ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtMarkRead(${Number(item.id)})">标为已读</button>` : '',
       item.case_space_url ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtOpenSpace(${Number(item.id)})">打开案件空间</button>` : '',
       item.chat_available ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtLoadChat(${Number(item.id)})">查看私信</button>` : '',
-      `<button class="court-action primary" type="button" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${linked ? '重新关联' : '关联案件'}</button>`,
+      `<button class="court-action ${linked || item.suggested_case_id ? '' : 'primary'}" type="button" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${linked ? '重新关联' : '关联案件'}</button>`,
+      courtDeliveryArchiveButton(item),
       attachments.length ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtDownloadAll(${Number(item.id)})">下载全部（${attachments.length}）</button>` : '',
     ].join('');
     return `<article id="court-record-${Number(item.id)}" class="court-card court-card-clickable court-record-card ${item.unread ? 'is-new' : ''}" onclick="openCourtRecordDetail(${Number(item.id)})" title="点击查看详情">
@@ -15152,7 +15558,20 @@ async function courtLogin() {
   }
 }
 async function courtMarkRead(id) { try { await api(`${CO_API}/records/${id}/read`, {method:'POST'}); await loadCourtOnline(); } catch(e) { toast(e.message || '操作失败'); } }
-async function courtSaveSettings() { try { await api(`${CO_API}/settings`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({account:$('coAccount')?.value||'',password:$('coPassword')?.value||'',baidu_api_key:$('coBaiduKey')?.value||'',baidu_secret_key:$('coBaiduSecret')?.value||'',sync_interval_minutes:Number($('coInterval')?.value||5),ocr_enabled:$('coOcr')?.checked,enabled:true})}); toast('设置已安全保存到 macOS 钥匙串'); closeCourtSettings(); await loadCourtOnline(); } catch(e) { toast(e.message || '保存失败'); } }
+async function courtSaveSettings() {
+  const automation = $('coAutomationOptions');
+  const updated = {};
+  for (const input of automation?.querySelectorAll('input[data-automation-key]') || []) {
+    if (!input.disabled && input.checked !== input.defaultChecked) updated[input.dataset.automationKey] = input.checked;
+  }
+  try {
+    await api(`${CO_API}/settings`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({account:$('coAccount')?.value||'',password:$('coPassword')?.value||'',baidu_api_key:$('coBaiduKey')?.value||'',baidu_secret_key:$('coBaiduSecret')?.value||'',sync_interval_minutes:Number($('coInterval')?.value||5),ocr_enabled:$('coOcr')?.checked,enabled:true})});
+    if (Object.keys(updated).length) {
+      await api(CO_AUTOMATION_API, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(updated)});
+    }
+    toast('设置已保存'); closeCourtSettings(); await loadCourtOnline();
+  } catch(e) { toast(e.message || '保存失败'); }
+}
 async function courtChooseDownloadDirectory() { try { const r = await api(`${CO_API}/download-directory/select`, {method:'POST'}); if (r.cancelled) return; toast('已更新文书下载目录'); await loadCourtOnline(); } catch(e) { toast(e.message || '选择目录失败'); } }
 async function courtOpenDownloadDirectory() { try { await api(`${CO_API}/download-directory/open`, {method:'POST'}); } catch(e) { toast(e.message || '无法打开文件夹'); } }
 async function courtClearCredentials() { if (!confirm('确定清除法院账号、OCR 密钥和登录会话吗？')) return; try { await api(`${CO_API}/credentials`, {method:'DELETE'}); toast('已清除凭据'); closeCourtSettings(); await loadCourtOnline(); } catch(e) { toast(e.message || '清除失败'); } }
@@ -15177,6 +15596,7 @@ function openCourtSettings() {
             <label>文书下载目录<div class="jm-actions"><input class="input" id="coDownloadDir" value="${esc(status.download_directory || 'Stella 默认法院文书目录')}" readonly><button class="btn" onclick="courtChooseDownloadDirectory()">选择目录</button><button class="btn" onclick="courtOpenDownloadDirectory()">打开文件夹</button></div></label>
             <label class="court-settings-check"><input type="checkbox" id="coOcr" ${status.ocr_enabled?'checked':''}> 自动 OCR 验证码</label>
           </div>
+          <div class="court-settings-note" id="coAutomationOptions" aria-live="polite">正在读取案件自动化设置…</div>
         </div>
         <div class="court-dialog-foot">
           <span class="court-foot-hint">修改后点击“保存设置”立即生效</span>
@@ -15187,6 +15607,14 @@ function openCourtSettings() {
       </section>
     </div>`);
   revealCourtModal();
+  const options = $('coAutomationOptions');
+  api(CO_AUTOMATION_API, {bypassOffline:true}).then(settings => {
+    if (!options?.isConnected) return;
+    options.innerHTML = `<div class="court-settings-grid">
+      <label class="court-settings-check"><input type="checkbox" data-automation-key="court_hearings" ${settings.court_hearings ? 'checked' : ''}> 自动关联案件并添加开庭提醒</label>
+      <label class="court-settings-check"><input type="checkbox" data-automation-key="court_deliveries" ${settings.court_deliveries ? 'checked' : ''}> 自动关联案件并下载归档电子送达</label>
+    </div><span>关闭后仍会推荐关联案件，可在记录上确认并添加或归档。</span>`;
+  }).catch(() => { if (options?.isConnected) options.textContent = '暂时无法读取案件自动化设置'; });
 }
 
 async function openCourtLoginSetup() {
@@ -15270,29 +15698,39 @@ async function courtConfirmCaseLink(caseId) {
     closeCourtLinkModal(); toast('已关联案件'); await loadCourtOnline();
   } catch(e) { toast(e.message || '关联失败'); }
 }
-async function courtAddHearingReminder(id) {
-  const item = state.courtOnline.items.find(row => Number(row.id) === Number(id));
-  if (!item) return;
-  if (!Number(item.linked_case_id)) { toast('请先关联本地案件，再添加到开庭提醒'); return; }
+async function courtAddHearingReminder(id, caseId, button) {
+  if (button) button.disabled = true;
   try {
-    await api('/api/case-manager/hearings', {
-      method: 'POST',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({
-        case_id: Number(item.linked_case_id),
-        title: item.case_name || item.case_number || '开庭提醒',
-        reminder_type: item.hearing_type || '开庭',
-        hearing_at: item.hearing_at || '',
-        location: item.location || '',
-        case_no: item.case_number || '',
-        court: item.court_name || '',
-        notes: `来源：一张网开庭扫描${(item.case_name || item.case_number || '').trim() ? `\n${(item.case_name || item.case_number).trim()}` : ''}`,
-        source_key: `court-hearing:${Number(item.id)}`,
-      }),
+    const result = await api(`${CO_API}/hearings/${id}/reminder`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({case_id:caseId}),
     });
-    toast('已添加到开庭提醒');
+    closeCourtOnlineDetail();
+    toast(result.created ? '已添加到开庭提醒' : '开庭提醒已存在');
     await loadCourtOnline();
   } catch(e) { toast(e.message || '添加失败'); }
+  finally { if (button) button.disabled = false; }
+}
+const courtDeliveryArchives = new Set();
+async function courtConfirmDeliveryArchive(id, caseId, button) {
+  if (courtDeliveryArchives.has(id)) return;
+  courtDeliveryArchives.add(id);
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = '正在归档…';
+  try {
+    const result = await api(`${CO_API}/records/${id}/archive-all`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({case_id:caseId}),
+    });
+    closeCourtOnlineDetail();
+    const error = result.results?.find(item => !item.ok)?.error;
+    toast(result.failed ? `已归档 ${result.saved} 份，${result.failed} 份待处理${error ? `。${error}` : ''}` : `已归档 ${result.saved} 份送达文书`);
+  } catch(e) { toast(e.message || '归档失败'); }
+  finally {
+    courtDeliveryArchives.delete(id);
+    button.disabled = false;
+    button.textContent = label;
+    if (activeTab === 'courtOnline') await loadCourtOnline();
+  }
 }
 function courtOpenSpace(id) { const item = state.courtOnline.items.find(row => Number(row.id)===Number(id)); if (item?.case_space_url) window.open(item.case_space_url, '_blank', 'noopener'); }
 async function courtLoadChat(id) { try { const r = await api(`${CO_API}/records/${id}/chat`, {method:'POST'}); const lines = (r.items || []).map(item => { if(typeof item==='string') return esc(item); const text=esc(item.content||item.msg||item.text||JSON.stringify(item)); const fileUrl=item.url||item.fileUrl||item.previewUrl||item.downloadUrl||''; const fileName=esc(item.fileName||item.filename||item.name||'预览附件'); return `${text}${fileUrl?`<div><a class="btn" target="_blank" rel="noopener" href="${CO_API}/chat-file-preview?url=${encodeURIComponent(fileUrl)}">${fileName}</a></div>`:''}`; }).join('<hr>') || esc(r.message || '暂无可读取的私信'); $('drawerTitle').textContent='法院私信'; $('drawerBody').innerHTML=`<section class="detail-section"><div class="full-value">${lines}</div></section>`; $('drawerFoot').innerHTML='<button class="btn" onclick="closeEditor()">关闭</button>'; $('drawerMask').classList.add('show');$('drawer').classList.add('show','detail-mode'); } catch(e) { toast(e.message || '私信读取失败'); } }
@@ -15445,7 +15883,11 @@ async function loadMatterLocalLinks(tab, id) {
     const data = await api(`/api/case-manager/matters/${tab}/${id}/local-links`, {bypassOffline:true});
     if (currentMatterLinks(tab, id) !== host) return;
     host.innerHTML = `<h3>本地文件与文件夹</h3><p class="muted">只关联本事项。点击打开原文件或文件夹；解除绑定保留原文件。</p>
-      <div class="record-list">${data.items.map((link, index) => `<article class="record-card" data-matter-link-index="${index}"><div class="record-card-head"><button type="button" class="btn" ${link.exists ? '' : 'disabled'} data-matter-open>${esc(link.kind === 'folder' ? '文件夹' : '文件')} · ${esc(link.name)}</button><button type="button" class="btn" data-matter-remove>解除绑定</button></div><p class="matter-local-path">${esc(link.path)}</p>${link.exists ? '' : '<p class="danger">原位置不存在，请重新绑定。</p>'}</article>`).join('') || '<p class="muted">尚未绑定本地文件或文件夹。</p>'}</div>
+      <div class="record-list">${data.items.map((link, index) => {
+        const roleLabel = tab === 'preservations' && Object.hasOwn(PRESERVATION_RENEWAL_MATERIALS, link.reference_role)
+          ? PRESERVATION_RENEWAL_MATERIALS[link.reference_role] : '';
+        return `<article class="record-card" data-matter-link-index="${index}"><div class="record-card-head"><button type="button" class="btn" ${link.exists ? '' : 'disabled'} data-matter-open>${esc(roleLabel || (link.kind === 'folder' ? '文件夹' : '文件'))} · ${esc(link.name)}</button><button type="button" class="btn" data-matter-remove>解除绑定</button></div><p class="matter-local-path">${esc(link.path)}</p>${link.exists ? '' : '<p class="danger">原位置不存在，请重新绑定。</p>'}</article>`;
+      }).join('') || '<p class="muted">尚未绑定本地文件或文件夹。</p>'}</div>
       <div class="matter-local-bind-actions"><button class="btn" type="button" data-matter-select="file">绑定文件</button><button class="btn" type="button" data-matter-select="folder">绑定文件夹</button></div>
       <div class="matter-local-path-entry"><label for="matterLocalPath">或粘贴本地绝对路径</label><input class="input" id="matterLocalPath" placeholder="/Users/…/文件或文件夹"><button class="btn" type="button" data-matter-save>绑定路径</button></div>`;
     host.querySelectorAll('[data-matter-link-index]').forEach(card => {

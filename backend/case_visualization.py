@@ -7,6 +7,7 @@ import hashlib
 import heapq
 import hmac
 import inspect
+import io
 import json
 import logging
 import math
@@ -18,16 +19,16 @@ import unicodedata
 import uuid
 import zipfile
 from pathlib import Path
-from xml.etree.ElementTree import ParseError
+from xml.etree.ElementTree import ParseError, fromstring
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from .case_automation import CASE_FOLDER_NAMES, case_folder_lock
+from .case_automation import case_folder_lock, case_work_product_names
 from .case_files import SUPPORTED_AI_SUFFIXES, _chunks, _iso_timestamp, _located_chunks, _run_in_thread, _safe_relative
 from .case_timeline import numeric_claims_supported
 from .case_visualization_catalog import TEMPLATES, TEMPLATE_BY_ID
-from .case_workflows import _atomic_json, plain, stamp
+from .case_workflows import _atomic_json, plain, publish_product, stamp
 
 
 logger = logging.getLogger(__name__)
@@ -937,7 +938,39 @@ def _apply_revision(current, proposed, target, positions, chunks, instruction, v
 
 
 def _output_directories(output_name):
-    return {output_name, CASE_FOLDER_NAMES['ai_answer'][0], 'Stella办案成果'}
+    return set(case_work_product_names(output_name))
+
+
+def _validate_export_image(payload, format):
+    if format == 'png':
+        from PIL import Image
+
+        try:
+            with Image.open(io.BytesIO(payload)) as image:
+                if image.format != 'PNG' or max(image.size) > 8192 or math.prod(image.size) > 20_020_000:
+                    raise ValueError('invalid export PNG')
+                image.verify()
+        except (OSError, ValueError, Image.DecompressionBombError) as error:
+            raise HTTPException(422, '文件不是有效的图稿 PNG') from error
+        return
+    namespace = '{http://www.w3.org/2000/svg}'
+    tags = {namespace + tag for tag in ('svg', 'title', 'desc', 'g', 'path', 'rect', 'line', 'circle', 'text', 'tspan')}
+    try:
+        text = payload.decode('utf-8')
+        if re.search(r'<[!?]', text):
+            raise ValueError('unexpected XML declaration')
+        document = fromstring(text)
+        if document.tag != namespace + 'svg':
+            raise ValueError('invalid SVG root')
+        for element in document.iter():
+            if element.tag not in tags or any(
+                key.lower().startswith('on') or key.lower() in ('style', 'href')
+                or (key.startswith('{') and key != '{http://www.w3.org/XML/1998/namespace}space')
+                or re.search(r'url\s*\(', value, re.I) for key, value in element.attrib.items()
+            ):
+                raise ValueError('unexpected element or attribute')
+    except (UnicodeError, ValueError, ParseError) as error:
+        raise HTTPException(422, '文件不是有效的图稿 SVG') from error
 
 
 def _archive_files(root, output_name, limit=MAX_LIST_FILES):
@@ -1265,8 +1298,19 @@ class CaseVisualizationService:
 
     def state_path(self, case_id, root, create=False):
         base = self.workflow.directory(root, create=create)
-        path = base / ('visualizations-' + str(case_id) + '.json')
-        if path.is_symlink():
+        name = 'visualizations-' + str(case_id) + '.json'
+        legacy = base / name
+        legacy_available = not legacy.is_symlink() and legacy.is_file()
+        try:
+            path = self.workflow.process_entry(root, name, create=create)
+            if not path.exists() and legacy_available:
+                return self.workflow.process_entry(root, name, move_legacy=True)
+        except HTTPException:
+            if not create and legacy_available and legacy.is_file():
+                logger.warning('Case process directory is unavailable; reading the legacy diagram record')
+                return legacy
+            raise
+        if not path.exists() and legacy.is_symlink():
             raise HTTPException(409, '案件图稿记录不能是符号链接')
         return path
 
@@ -1310,6 +1354,7 @@ class CaseVisualizationService:
                             'warnings': ['绑定案卷当前不可用，请检查案件文件夹。']}
                 raise
             diagrams = self.read(case_id, root)
+            self.workflow.organize_legacy_tasks(root)
             files, warnings = _archive_files(root, self.workflow.output_name(root))
         return {'templates': _brief_templates(), 'diagrams': diagrams, 'files': files,
                 'has_folder': True, 'binding_id': self.binding_id(case_id, location), 'warnings': warnings}
@@ -1328,6 +1373,32 @@ class CaseVisualizationService:
             if current['revision'] != revision:
                 raise HTTPException(409, '图稿已有更新，请重新打开最新版本后再试', headers=REVISION_CONFLICT)
             return (root, identity), current
+
+    def export(self, case_id, diagram_id, revision, binding_id, format, citations, payload):
+        from .download_center import filename
+
+        _validate_export_image(payload, format)
+        with self.workflow.lock, case_folder_lock:
+            (root, _), diagram = self.read_checked(case_id, diagram_id, revision, binding_id)
+            output = self.workflow.product_directory(root, '诉讼可视化', create=True)
+            title = diagram['document']['title'] or '诉讼示意图'
+            suffix = '（含出处）' if citations else ''
+            name = filename(title + suffix + '.' + format)
+            target = None
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(prefix='.图稿-', dir=output, delete=False) as staged:
+                    temporary = Path(staged.name)
+                    staged.write(payload)
+                target = publish_product(temporary, output, name)
+                return self.workflow.register_product(case_id, root, target, '案件中台 · 诉讼可视化')
+            except OSError as error:
+                if target is not None:
+                    target.unlink(missing_ok=True)
+                raise HTTPException(409, '图稿无法导出，请检查案件成果目录写入权限') from error
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
 
     def write(self, case_id, location, *, drafts=(), original=None, delete=False, versions=None):
         with self.workflow.lock, case_folder_lock:
@@ -1408,14 +1479,21 @@ class CaseVisualizationService:
                         for ref, (state, fingerprint) in versions]
         return _review_digest(versions)
 
-    def _review_response(self, root, diagram):
+    def _review_snapshot(self, root, diagram):
         items = list(_review_items(diagram, assess_cells=True))
         sources = diagram['document']['sources']
         needed = {ref for item in items for ref in item['source_ids']}
         observed, preview_paths = self._review_versions(root, sources, needed)
+        return items, observed, preview_paths
+
+    def _review_response(self, diagram, snapshot):
+        items, observed, preview_paths = snapshot
+        sources = diagram['document']['sources']
         by_id = {source['id']: source for source in sources}
         confirmed = diagram.get('review', {}).get('confirmations', {})
-        for item in items:
+        results = []
+        for signature_item in items:
+            item = {**signature_item, 'warnings': list(signature_item['warnings'])}
             refs = item['source_ids']
             warnings = item['warnings']
             optional = item.get('heading_type') in ('label', 'summary')
@@ -1441,8 +1519,18 @@ class CaseVisualizationService:
                                self._review_source_signature(refs, observed),
                                self._review_source_signature(refs, observed, legacy=True)))
                 item['state'] = 'confirmed' if matches else 'stale'
+            item['batch_eligible'] = (
+                item['state'] != 'confirmed'
+                and (item['target']['kind'] != 'title' or bool(item.get('heading_type')))
+                and (bool(refs) or optional)
+                and all(observed[ref][0] not in ('changed', 'missing') for ref in refs)
+            )
+            if item['batch_eligible'] and item['target']['kind'] == 'cell':
+                quotes = '；'.join(by_id[ref]['quote'] for ref in refs if not by_id[ref].get('number_fragment'))
+                item['batch_eligible'] = _cell_numbers_supported(item['text'], quotes)
+            results.append(item)
         material_keys = {path: _review_digest([diagram['id'], path]) for path in {source['path'] for source in sources}}
-        return {'items': items, 'sources': [
+        return {'items': results, 'sources': [
             {'id': source['id'], 'name': Path(source['path']).name, 'locator': source['locator'],
              'material_key': material_keys[source['path']],
              'version_state': observed.get(source['id'], ('unchecked', None))[0],
@@ -1529,6 +1617,34 @@ class CaseVisualizationService:
                 records.pop(key, None)
         return draft, versions
 
+    def _review_confirm_all(self, case_id, location, diagram, version_token):
+        snapshot = self._review_snapshot(location[0], diagram)
+        response = self._review_response(diagram, snapshot)
+        if (not isinstance(version_token, str) or not re.fullmatch(r'[a-f0-9]{64}', version_token)
+                or not hmac.compare_digest(response['version_token'], version_token)):
+            raise HTTPException(409, '复核期间关联原件发生变化，请重新打开复核并对照原件')
+        items, observed, _ = snapshot
+        draft = copy.deepcopy(diagram)
+        records = draft.setdefault('review', {}).setdefault('confirmations', {})
+        paths = {source['id']: source['path'] for source in diagram['document']['sources']}
+        versions = {}
+        confirmed_at = stamp()
+        count = 0
+        for item, result in zip(items, response['items']):
+            if not result['batch_eligible']:
+                continue
+            refs = item['source_ids']
+            records[_review_key(item['target'])] = {
+                'signature': item['signature'], 'confirmed_at': confirmed_at,
+                'source_signature': self._review_source_signature(refs, observed),
+            }
+            versions.update((paths[ref], observed[ref][1]) for ref in refs)
+            count += 1
+        if count:
+            diagram = self.write(case_id, location, original=diagram, drafts=[draft], versions=versions)
+            response = self._review_response(diagram, snapshot)
+        return {**response, 'diagram': diagram, 'confirmed_count': count}
+
     def review(self, case_id, diagram_id, body, update=False):
         expected_binding = body.get('binding_id')
         if not isinstance(expected_binding, str) or not expected_binding:
@@ -1537,9 +1653,11 @@ class CaseVisualizationService:
             location, diagram = self.read_checked(case_id, diagram_id, body.get('revision'), expected_binding)
             root = location[0]
             if update:
+                if body.get('confirm_all') is True:
+                    return self._review_confirm_all(case_id, location, diagram, body.get('version_token'))
                 draft, versions = self._review_update(root, diagram, body)
                 diagram = self.write(case_id, location, original=diagram, drafts=[draft], versions=versions)
-            result = self._review_response(root, diagram)
+            result = self._review_response(diagram, self._review_snapshot(root, diagram))
             if update:
                 result['diagram'] = diagram
             return result
@@ -1929,6 +2047,20 @@ def register_case_visualization_routes(app, workflow, require_action):
                                     cell_pilot=original['template_id'] in PILOT_CELL_TEMPLATES)
         diagram = await _run_in_thread(service.write, case_id, location, original=original, drafts=[{'document': document}])
         return {'diagram': diagram}
+
+    @app.post('/api/case-workflows/cases/{case_id}/visualizations/{diagram_id}/export')
+    async def export(case_id: int, diagram_id: str, request: Request, revision: int,
+                     binding_id: str, format: str, citations: bool = False):
+        action(request)
+        media_types = {'svg': 'image/svg+xml', 'png': 'image/png'}
+        if format not in media_types or request.headers.get('content-type', '').partition(';')[0] != media_types[format]:
+            raise HTTPException(422, '请选择有效的图稿导出格式')
+        payload = bytearray()
+        async for block in request.stream():
+            if len(payload) + len(block) > MAX_FILE_BYTES:
+                raise HTTPException(413, '图稿导出文件超过 25 MB')
+            payload.extend(block)
+        return await _run_in_thread(service.export, case_id, diagram_id, revision, binding_id, format, citations, payload)
 
     @app.post('/api/case-workflows/cases/{case_id}/visualizations/{diagram_id}/revise')
     async def revise(case_id: int, diagram_id: str, request: Request):

@@ -31,7 +31,7 @@ from bs4 import BeautifulSoup
 from fastapi import File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 
-from .case_automation import CASE_FOLDER_NAMES, case_folder_lock, get_case_folder_names, get_folder_binding
+from .case_automation import CASE_FOLDER_NAMES, case_folder_lock, case_work_product_names, get_case_folder_names, get_folder_binding
 from .ask_cancel import register_current_task
 from .ask_context import DEFER_COMPLETION as _ASK_DEFER_COMPLETION
 from . import ask_intent
@@ -90,6 +90,7 @@ def _expand_ai_paths(root: Path, values: list[Any], *, limit: int = MAX_AI_FILES
         limit += 1
     results: list[str] = []
     seen: set[str] = set()
+    work_products = {name.casefold() for name in case_work_product_names(output_name)}
 
     def add_file(candidate: Path) -> None:
         if len(results) >= limit or candidate.is_symlink() or not candidate.is_file():
@@ -97,6 +98,8 @@ def _expand_ai_paths(root: Path, values: list[Any], *, limit: int = MAX_AI_FILES
         if candidate.suffix.lower() not in SUPPORTED_AI_SUFFIXES:
             return
         relative = _relative(root, candidate)
+        if whole_case and Path(relative).parts[0].casefold() in work_products:
+            return
         if relative not in seen:
             seen.add(relative)
             results.append(relative)
@@ -113,7 +116,7 @@ def _expand_ai_paths(root: Path, values: list[Any], *, limit: int = MAX_AI_FILES
                 directory_names[:] = [
                     name for name in directory_names
                     if not name.startswith(".") and name not in TEMPORARY_NAMES
-                    and not (whole_case and current == root and name == output_name)
+                    and not (whole_case and current == root and name.casefold() in work_products)
                     and not (current / name).is_symlink()
                 ]
                 for name in sorted(file_names, key=str.casefold):
@@ -1757,10 +1760,12 @@ def register_case_file_routes(
             directory = _resolve_inside(root, path, allow_root=True)
             if not directory.is_dir():
                 raise HTTPException(status_code=400, detail="所选路径不是文件夹")
+            output_name = get_case_folder_names(get_db, root)['ai_answer']
             return {
                 "case_id": case_id,
                 "path": _relative(root, directory),
-                "work_output_name": get_case_folder_names(get_db, root)['ai_answer'],
+                "work_output_name": output_name,
+                "work_output_names": case_work_product_names(output_name),
                 "folder_finder_tags": _finder_tags_for_path(directory),
                 "items": _directory_items(root, directory, show_hidden),
             }

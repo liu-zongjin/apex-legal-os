@@ -97,13 +97,14 @@ function detailHtml(tab, item) {
     `;
   }
   if (tab === 'preservations') {
-    return detailSection('财产保全', [
+    return preservationRenewalDetailHtml(item) + detailSection('财产保全', [
       ['案件名称', item.title],
       ['类型', item.preservation_type],
       ['保全财产内容', item.asset_content],
       ['起算时间', dateOnly(item.start_at)],
       ['截止时间', dateOnly(item.deadline_at)],
       ['期限（年）', item.period_years ?? ''],
+      ['原保全法院', item.renewal_court],
       ['备注', item.notes],
       ['更新时间', fmt(item.updated_at)]
     ]);
@@ -123,6 +124,110 @@ function detailHtml(tab, item) {
       ['委托方及对方联系方式', item.party_contact, true]
     ])}
   `;
+}
+
+function preservationRenewalDetailHtml(item) {
+  return `<section class="preservation-renewal-detail" id="preservationRenewalDetail" aria-label="续封申请书">${preservationRenewalDetailContent(item)}</section>`;
+}
+
+function preservationRenewalDetailContent(item) {
+  const labels = { generated: '续封申请书已生成', failed: '续封申请书生成待处理', processing: '正在生成续封申请书' };
+  const label = Object.hasOwn(labels, item.renewal_status) ? labels[item.renewal_status] : '';
+  const needsMaterials = !Number(item.renewal_material_count);
+  const generated = item.renewal_status === 'generated';
+  const processing = item.renewal_status === 'processing';
+  const local = canBindPreservationRenewalMaterials();
+  const canGenerate = local && !needsMaterials && !generated && Boolean(dateOnly(item.deadline_at)) &&
+    !/解除|^(行为|证据)保全$/.test(item.preservation_type || '');
+  const message = item.renewal_message || (generated ? '请核对申请书，及时签字并邮寄。' : '');
+  return `
+    ${label ? `<div class="preservation-renewal-callout" data-tone="${generated ? 'success' : item.renewal_status === 'failed' ? 'attention' : 'neutral'}">
+      <div role="status" id="preservationRenewalDetailStatus" tabindex="-1"><strong>${label}</strong>${message ? `<p>${esc(message)}</p>` : ''}</div>
+      ${generated && item.renewal_file ? `<p class="preservation-renewal-file">案件文件夹 / ${esc(item.renewal_file)}</p>` : ''}
+      ${local && generated && item.renewal_file ? '<button class="btn" type="button" onclick="openPreservationRenewalFolder()">打开文件夹</button>' : ''}
+    </div>` : ''}
+    ${needsMaterials && !generated ? `<div class="preservation-renewal-callout" data-tone="attention">
+      <strong>建议绑定续封参考材料</strong>
+      <p>${PRESERVATION_RENEWAL_BINDING_HINT}</p>
+      ${local ? '<button class="btn" type="button" onclick="editPreservationRenewalMaterials()">绑定参考材料</button>' : ''}
+    </div>` : ''}
+    ${canGenerate && !processing ? '<div class="preservation-renewal-detail-actions"><button class="btn" type="button" onclick="generatePreservationRenewal()">立即生成续封申请书</button></div>' : ''}`;
+}
+
+async function editPreservationRenewalMaterials() {
+  const editor = await openEditor('preservations', state.editing?.item);
+  if (editor && state.editing === editor) {
+    const folderButton = $('preservation-material-preservation_notice');
+    (folderButton?.disabled ? folderButton.nextElementSibling : folderButton)?.focus();
+  }
+}
+
+function applyPreservationRenewalStatus(editor, result, focus = false) {
+  const item = editor.item;
+  const updates = { renewal_status: result.renewal_status, renewal_message: result.renewal_message, renewal_file: result.renewal_file };
+  Object.assign(item, updates);
+  const listed = (state.items.preservations || []).find(record => Number(record.id) === Number(item.id) &&
+    Number(record.case_id) === Number(item.case_id) && dateOnly(record.deadline_at) === dateOnly(item.deadline_at));
+  if (listed) Object.assign(listed, updates);
+  const host = $('preservationRenewalDetail');
+  if (state.editing === editor && host) {
+    host.innerHTML = preservationRenewalDetailContent(item);
+    if (focus) $('preservationRenewalDetailStatus')?.focus({ preventScroll: true });
+  }
+}
+
+function pollPreservationRenewal(editor) {
+  if (editor.renewalPoll || editor.item.renewal_status !== 'processing') return;
+  const item = editor.item;
+  const params = new URLSearchParams({ case_id: item.case_id, deadline: dateOnly(item.deadline_at) });
+  let failures = 0;
+  const stopPoll = () => { clearInterval(editor.renewalPoll); editor.renewalPoll = null; };
+  const poll = async () => {
+    if (state.editing !== editor) { stopPoll(); return; }
+    try {
+      const result = await api(`/api/case-manager/preservations/${Number(item.id)}/renewal?${params}`, { bypassOffline: true });
+      failures = 0;
+      if (result.renewal_status !== 'processing') {
+        stopPoll();
+        applyPreservationRenewalStatus(editor, result, document.activeElement === $('preservationRenewalDetailStatus'));
+      }
+    } catch (error) {
+      failures += 1;
+      if (failures >= 3 || error.status === 409 || error.status === 404) {
+        stopPoll();
+        if (state.editing === editor) toast(error.message || '无法更新续封申请书生成状态');
+      }
+    }
+  };
+  editor.renewalPoll = (window.ApexLifecycle?.interval || window.setInterval)(poll, 2500);
+}
+
+async function generatePreservationRenewal() {
+  const editor = state.editing, item = editor?.item;
+  if (!item?.id || !item.renewal_material_count || ['processing', 'generated'].includes(item.renewal_status)) return;
+  const previous = { renewal_status: item.renewal_status, renewal_message: item.renewal_message, renewal_file: item.renewal_file };
+  applyPreservationRenewalStatus(editor, { renewal_status: 'processing', renewal_message: '', renewal_file: '' }, true);
+  try {
+    const result = await api(`/api/case-manager/preservations/${Number(item.id)}/renewal/generate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ case_id: item.case_id, deadline: dateOnly(item.deadline_at) }),
+    });
+    applyPreservationRenewalStatus(editor, result, state.editing === editor && document.activeElement === $('preservationRenewalDetailStatus'));
+    if (state.editing === editor) pollPreservationRenewal(editor);
+  } catch (error) {
+    applyPreservationRenewalStatus(editor, previous);
+    if (state.editing === editor) toast(error.message || '无法启动续封申请书生成');
+  }
+}
+
+async function openPreservationRenewalFolder() {
+  const item = state.editing?.item;
+  if (!item?.id || item.renewal_status !== 'generated' || !item.renewal_file) return;
+  try {
+    await api(`/api/case-manager/preservations/${Number(item.id)}/renewal/open-folder`, { method: 'POST' });
+  } catch (error) {
+    toast(error.message || '无法打开续封文件夹');
+  }
 }
 
 function detailSection(title, rows) {

@@ -10,9 +10,11 @@ import datetime as dt
 import hashlib
 import inspect
 import json
+import logging
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import threading
 import tempfile
@@ -28,8 +30,8 @@ from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from .case_automation import (
-    case_folder_in_use, case_folder_lock, get_case_folder_names, get_folder_binding,
-    resolve_moved_case_path,
+    CASE_PROCESS_SUBDIR, _move_managed_folder, case_folder_in_use, case_folder_lock,
+    get_case_folder_names, get_folder_binding, resolve_moved_case_path,
 )
 from .case_files import _bound_root, _resolve_inside, _located_chunks, _plain_text, _safe_relative, SUPPORTED_AI_SUFFIXES, _run_in_thread
 from .pdf_assembly import append_document, numbered_copy
@@ -39,6 +41,7 @@ from .citation_locations import display_locator
 MAX_FILES = 40
 MAX_SOURCE_CHARS = 240000
 MAX_CLAIMS = 80
+logger = logging.getLogger(__name__)
 STATUSES = {'supported', 'contradicted', 'not_found', 'inference'}
 REVIEW_LABELS = {'pending':'待复核','confirmed':'确认初核','rejected':'否定初核','amended':'需修改'}
 STATEMENT_LABELS = {'fact':'事实','legal':'法律观点','request':'请求','opinion':'推测'}
@@ -169,6 +172,25 @@ def _atomic_json(path, value):
         temp.unlink(missing_ok=True)
 
 
+def publish_product(staged, directory, name):
+    stem, suffix = Path(name).stem, Path(name).suffix
+    for number in range(1, 1000):
+        sequence = '' if number == 1 else f' ({number})'
+        target = directory / f'{stem}{sequence}{suffix}'
+        try:
+            descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            continue
+        os.close(descriptor)
+        try:
+            os.replace(staged, target)
+        except OSError:
+            target.unlink(missing_ok=True)
+            raise
+        return target
+    raise HTTPException(409, '同名成果过多，请先整理成果目录')
+
+
 def _model_json(text):
     text = str(text).strip()
     if text.startswith('```'):
@@ -224,7 +246,6 @@ class CaseWorkflowService:
         return _bound_root(self.get_db, case_id, writable=writable)
 
     def parties(self, case_id):
-        import sqlite3
         try:
             with self.get_db() as conn:
                 return [dict(row) for row in conn.execute(
@@ -261,12 +282,104 @@ class CaseWorkflowService:
             return base
         if not isinstance(job_id,str) or not re.fullmatch(r'[a-f0-9]{32}', job_id):
             raise HTTPException(404, '任务不存在')
-        folder = base / job_id
-        if folder.is_symlink():
-            raise HTTPException(409, '任务目录不能是符号链接')
+        with case_folder_lock:
+            legacy = base / job_id
+            marker = legacy / 'task.json'
+            legacy_available = not legacy.is_symlink() and not marker.is_symlink() and marker.is_file()
+            try:
+                folder = self.process_entry(root, job_id, create=create)
+                if folder.exists() and not folder.is_dir():
+                    raise HTTPException(409, '任务目录名称已被同名文件占用')
+                if folder.exists():
+                    return folder
+                if legacy_available and not case_folder_in_use[root, 'ai_answer']:
+                    return self.process_entry(root, job_id, move_legacy=True)
+            except HTTPException:
+                if not create and legacy_available and marker.is_file():
+                    return legacy
+                raise
+            if legacy.is_symlink() or marker.is_symlink():
+                raise HTTPException(409, '任务目录不能使用符号链接')
+            if os.path.lexists(legacy) and not create:
+                return legacy
+            if create:
+                folder.mkdir()
+            return folder
+
+    def product_directory(self, root, name, create=False):
+        base = self.directory(root, create=create)
+        directory = base / name
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise HTTPException(409, f'“{name}”已被同名文件或链接占用')
         if create:
-            folder.mkdir()
-        return folder
+            try:
+                directory.mkdir(exist_ok=True)
+            except OSError as error:
+                raise HTTPException(409, f'无法建立“{name}”目录，请检查案件文件夹权限') from error
+            if directory.resolve().parent != base.resolve():
+                raise HTTPException(409, f'“{name}”目录不可用')
+        return directory
+
+    def register_product(self, case_id, root, file, source):
+        from .download_center import get_store
+
+        with self.get_db() as connection:
+            case = connection.execute('SELECT title FROM case_manager_cases WHERE id=?', (case_id,)).fetchone()
+        size = file.stat().st_size
+        result = {'id': None, 'name': file.name, 'path': file.relative_to(root).as_posix()}
+        try:
+            record = get_store().create(name=file.name, source=source, category='case', purpose='case',
+                                        status='completed', phase='导出完成', case_id=case_id,
+                                        case_title=case[0] if case else '', case_saved=True, path=str(file),
+                                        destination=str(file), received_bytes=size, total_bytes=size, completed_files=1)
+        except OSError:
+            logger.warning('Could not register a saved case product in the download center', exc_info=True)
+            return {**result, 'warning': '文件已保存，下载中心暂未能登记'}
+        return {**result, 'id': record['id']}
+
+    def process_entry(self, root, name, *, create=False, move_legacy=False):
+        with case_folder_lock:
+            target = self.product_directory(root, CASE_PROCESS_SUBDIR, create=create) / name
+            if target.is_symlink():
+                raise HTTPException(409, '过程文件不能是符号链接')
+            if move_legacy and not target.exists():
+                legacy = self.directory(root) / name
+                if legacy.is_symlink():
+                    raise HTTPException(409, '过程文件不能是符号链接')
+                self.product_directory(root, CASE_PROCESS_SUBDIR, create=True)
+                try:
+                    with self.get_db() as connection:
+                        bindings = connection.execute("SELECT case_id,real_path FROM case_manager_folder_bindings").fetchall()
+                    _move_managed_folder(self.get_db, root, legacy, target, bindings)
+                except (OSError, sqlite3.Error) as error:
+                    raise HTTPException(409, '原有过程文件无法归拢，已保留原文件') from error
+            return target
+
+    def organize_legacy_tasks(self, root):
+        if case_folder_in_use[root, 'ai_answer']:
+            return
+        for marker in self.directory(root).glob('*/task.json'):
+            if re.fullmatch(r'[a-f0-9]{32}', marker.parent.name) and not marker.is_symlink() and not marker.parent.is_symlink():
+                self.directory(root, marker.parent.name)
+
+    def task_records(self, root):
+        base = self.directory(root)
+        directories = [base]
+        try:
+            directories.insert(0, self.product_directory(root, CASE_PROCESS_SUBDIR))
+        except HTTPException:
+            logger.warning('Case process directory is unavailable; using legacy task paths')
+        records = {}
+        for directory in directories:
+            for record in directory.glob('*/task.json'):
+                job_id = record.parent.name
+                if (job_id in records or not re.fullmatch(r'[a-f0-9]{32}', job_id)
+                        or record.is_symlink() or record.parent.is_symlink()):
+                    continue
+                path = self.directory(root, job_id) / 'task.json'
+                if path.is_file():
+                    records[job_id] = path.stat().st_mtime
+        return sorted(records, key=records.__getitem__, reverse=True)[:100]
 
     def save(self, root, job):
         job['updated_at'] = stamp()
@@ -309,16 +422,14 @@ class CaseWorkflowService:
     def list(self, case_id):
         with self.lock, case_folder_lock:
             root = self.root(case_id)
-            base = self.directory(root)
             rows = []
-            if base.exists():
-                for path in sorted(base.glob('*/task.json'), key=lambda p: p.stat().st_mtime, reverse=True)[:100]:
-                    try:
-                        _, row = self._load_locked(case_id, path.parent.name)
-                        if not row.get('owner_task'):
-                            rows.append(row)
-                    except HTTPException:
-                        continue
+            for job_id in self.task_records(root):
+                try:
+                    _, row = self._load_locked(case_id, job_id)
+                    if not row.get('owner_task'):
+                        rows.append(row)
+                except HTTPException:
+                    continue
         return {'items': rows}
 
     def latest_timeline(self, case_id):
@@ -341,12 +452,11 @@ class CaseWorkflowService:
             if not binding.get('available'):
                 return {}, {}
             root = Path(binding['real_path'])
-            base = self.directory(root)
             latest_timeline = {}
             latest_time = ""
-            for path in sorted(base.glob('*/task.json'), key=lambda item: item.stat().st_mtime, reverse=True)[:100]:
+            for job_id in self.task_records(root):
                 try:
-                    job = self._read_task(root, case_id, path.parent.name)
+                    job = self._read_task(root, case_id, job_id)
                 except HTTPException:
                     continue
                 if job.get('kind') == 'timeline' and job.get('status') == 'completed' and not job.get('owner_task'):
@@ -698,7 +808,7 @@ class CaseWorkflowService:
         if parent_plan:
             job['results'] = parent_plan['results']
             job['coverage'] = parent_plan.get('coverage',{})
-        self.directory(root, create=True)
+        self.product_directory(root, CASE_PROCESS_SUBDIR, create=True)
         final_folder = self.directory(root, job['id'])
         folder = final_folder.parent / ('.preparing-' + uuid.uuid4().hex) if owner_task else final_folder
         folder.mkdir()
@@ -1913,7 +2023,6 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         def export():
             from .timeline_presentation import fishbone_pdf
             from .case_timeline import ordered
-            from .download_center import get_store
             with service.lock, case_folder_lock:
                 root,job=service.load(case_id,job_id)
                 if job['kind']!='timeline' or job['status']!='completed' or body['revision']!=job['revision']:
@@ -1922,7 +2031,6 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 for event in job['timeline_events']:
                     if event.get('manual_unverified') and event.get('review_status') != 'excluded':
                         for ref in event['evidence']:service.reference_source(root,ref)
-                base=service.directory(root,create=True)
                 scope=body.get('filter','all');party=body.get('party','');category=body.get('category','')
                 if scope not in ('all','unknown','pending') or not isinstance(party,str) or len(party)>100 or not isinstance(category,str) or len(category)>100:
                     raise HTTPException(422,'请先选择要导出的时间轴事件')
@@ -1933,29 +2041,15 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 from .case_timeline import numeric_claims_supported
                 valid={row['id'] for row in job['timeline_events'] if row.get('review_status')!='excluded' and row.get('evidence') and numeric_claims_supported(row.get('description',''),row['evidence'][0].get('quote',''))}
                 conflicts={identity for issue in job.get('timeline_issues',[]) if issue.get('type')=='possible_conflict' and len(set(issue.get('event_ids',[]))&valid)>=2 for identity in issue['event_ids'] if identity in valid}
-                output=base/'时间轴成果'
-                if output.is_symlink():raise HTTPException(409,'时间轴成果目录不能是符号链接')
-                try:output.mkdir(exist_ok=True)
-                except FileExistsError:raise HTTPException(409,'时间轴成果位置被文件占用，请先调整名称')
-                if not output.is_dir() or output.resolve().parent!=base.resolve():raise HTTPException(409,'时间轴成果目录不可用')
+                output=service.product_directory(root,'时间轴成果',create=True)
                 fd,tmp=tempfile.mkstemp(prefix='.时间轴-',suffix='.pdf',dir=output);os.close(fd);target=None
                 try:
                     fishbone_pdf(selected,timeline_party_sides(service.parties(case_id)),tmp,include_evidence=True,conflict_ids=conflicts)
                     for source in job['sources']+([job['draft_source']] if job.get('draft_source') else []):service.source(root,source['path'],source['sha256'])
                     if service.root(case_id,writable=True)!=root:raise HTTPException(409,'案件文件夹绑定已变化')
                     date=dt.datetime.now().strftime('%Y-%m-%d %H-%M-%S')
-                    for number in range(1,1000):
-                        suffix='' if number==1 else f' ({number})'
-                        target=output/f'案件事实时间轴 {date}{suffix}.pdf'
-                        try:
-                            reserve=os.open(target,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600);os.close(reserve);break
-                        except FileExistsError:target=None
-                    if target is None:raise HTTPException(409,'导出文件过多，请稍后重试')
-                    os.replace(tmp,target)
-                    with service.get_db() as conn:case=conn.execute('SELECT title FROM case_manager_cases WHERE id=?',(case_id,)).fetchone()
-                    size=target.stat().st_size
-                    record=get_store().create(name=target.name,source='案件时间轴',category='case',purpose='case',status='completed',phase='导出完成',case_id=case_id,case_title=case[0] if case else '',case_saved=True,path=str(target),destination=str(target),received_bytes=size,total_bytes=size,completed_files=1)
-                    return {'id':record['id'],'name':target.name}
+                    target=publish_product(tmp,output,f'案件事实时间轴 {date}.pdf')
+                    return service.register_product(case_id,root,target,'案件时间轴')
                 except Exception:
                     if target is not None:target.unlink(missing_ok=True)
                     raise
@@ -1981,7 +2075,6 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         def export():
             from .case_timeline import artifacts, ordered
             from .timeline_presentation import fishbone_pdf
-            from .download_center import get_store
             with service.lock, case_folder_lock:
                 root, job = service.load(case_id, job_id)
                 if job['kind'] != 'timeline' or job['status'] != 'completed' or job['revision'] != body['revision']:
@@ -1995,14 +2088,9 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                           if style == 'dual' else ordered(job['timeline_events']))
                 if not any(row['review_status'] != 'excluded' for row in events):
                     raise HTTPException(422, '没有可导出的事件')
-                base = service.directory(root, create=True)
-                output = base / '时间轴成果'
-                if output.is_symlink(): raise HTTPException(409, '时间轴成果目录不能是符号链接')
-                try: output.mkdir(exist_ok=True)
-                except FileExistsError: raise HTTPException(409, '时间轴成果位置被文件占用，请先调整名称')
-                if not output.is_dir() or output.resolve().parent != base.resolve(): raise HTTPException(409, '时间轴成果目录不可用')
+                output = service.product_directory(root, '时间轴成果', create=True)
                 staging = Path(tempfile.mkdtemp(prefix='.时间轴-', dir=output))
-                target = None
+                published = []
                 try:
                     if style == 'dual':
                         fishbone_pdf(events, timeline_party_sides(service.parties(case_id)), staging/'双侧时间轴.pdf', include_evidence=include, conflict_ids=timeline_conflict_ids(job), orientation=orientation)
@@ -2016,17 +2104,16 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                         if event.get('manual_unverified') and event.get('review_status') != 'excluded':
                             for ref in event['evidence']: service.reference_source(root, ref)
                     if service.root(case_id, writable=True) != root: raise HTTPException(409, '案件文件夹绑定已变化')
-                    target = output / (dt.datetime.now().strftime('%Y-%m-%d %H-%M-%S') + '-' + uuid.uuid4().hex[:8])
-                    staging.rename(target)
-                    with service.get_db() as conn: case = conn.execute('SELECT title FROM case_manager_cases WHERE id=?', (case_id,)).fetchone()
-                    records = []
-                    for file in sorted(target.iterdir()):
-                        size = file.stat().st_size
-                        record = get_store().create(name=file.name, source='案件时间轴', category='case', purpose='case', status='completed', phase='导出完成', case_id=case_id, case_title=case[0] if case else '', case_saved=True, path=str(file), destination=str(file), received_bytes=size, total_bytes=size, completed_files=1)
-                        records.append({'id': record['id'], 'name': file.name})
-                    return {'records': records}
+                    date = dt.datetime.now().strftime('%Y-%m-%d %H-%M-%S')
+                    for file in sorted(staging.iterdir()):
+                        published.append(publish_product(file, output, f'{file.stem} {date}{file.suffix}'))
+                except (OSError, HTTPException):
+                    for file in published:
+                        file.unlink(missing_ok=True)
+                    raise
                 finally:
-                    if staging.exists(): shutil.rmtree(staging, ignore_errors=True)
+                    shutil.rmtree(staging, ignore_errors=True)
+                return {'records': [service.register_product(case_id, root, file, '案件时间轴') for file in published]}
         return await _run_in_thread(export)
 
     @app.get('/api/case-workflows/cases/{case_id}/tasks/{job_id}/timeline-preview')
@@ -2247,8 +2334,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
             pixels=source.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False,annots=True)
             return Response(pixels.tobytes('png'),media_type='image/png',headers=headers)
 
-    @app.get('/api/case-workflows/cases/{case_id}/tasks/{job_id}/artifacts/{artifact_index}')
-    def download(case_id: int, job_id: str, artifact_index: int, revision: int = 0):
+    def artifact(case_id, job_id, artifact_index, revision):
         root, job = service.load(case_id, job_id)
         if job.get('owner_task'):
             for source in job['sources']:
@@ -2261,7 +2347,40 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         path = _resolve_inside(folder, item['path'], allow_root=False)
         if not path.is_file() or path.is_symlink() or digest(path) != item['sha256']:
             raise HTTPException(409, '成果已变化或不可用')
+        return root, job, item, path
+
+    @app.get('/api/case-workflows/cases/{case_id}/tasks/{job_id}/artifacts/{artifact_index}')
+    def download(case_id: int, job_id: str, artifact_index: int, revision: int = 0):
+        _, _, item, path = artifact(case_id, job_id, artifact_index, revision)
         return FileResponse(path, filename=item['name'], headers={'Cache-Control': 'no-store'})
+
+    @app.post('/api/case-workflows/cases/{case_id}/tasks/{job_id}/artifacts/{artifact_index}/export')
+    def export_artifact(case_id: int, job_id: str, artifact_index: int, request: Request, revision: int):
+        from .download_center import filename
+
+        require_action(request)
+        categories = {'timeline': '时间轴成果', 'fact_check': '事实核对', 'evidence_plan': '证据编排',
+                      'evidence_book': '证据册', 'knowledge_match': '案件知识检索', 'material_analysis': '材料分析'}
+        with service.lock, case_folder_lock:
+            root, job, item, path = artifact(case_id, job_id, artifact_index, revision)
+            name = filename(item['name'])
+            if Path(name).suffix.casefold() == '.json':
+                raise HTTPException(422, '内部核对文件可在任务详情中查看或下载')
+            category = categories[job['kind']]
+            directory = service.product_directory(root, category, create=True)
+            descriptor, temporary = tempfile.mkstemp(prefix='.成果-', dir=directory)
+            os.close(descriptor)
+            staging = Path(temporary)
+            try:
+                shutil.copyfile(path, staging)
+                if digest(staging) != item['sha256']:
+                    raise HTTPException(409, '成果已变化或不可用')
+                target = publish_product(staging, directory, name)
+            except OSError as error:
+                raise HTTPException(409, '无法保存成果，请检查案件成果目录写入权限') from error
+            finally:
+                staging.unlink(missing_ok=True)
+            return service.register_product(case_id, root, target, category)
 
     @app.get('/api/case-workflows/cases/{case_id}/tasks/{job_id}/source')
     def source(case_id: int, job_id: str, source_id: str):

@@ -1392,6 +1392,11 @@
       "source": "backend/court_online_service.py"
     },
     {
+      "method": "POST",
+      "path": "/api/case-manager/court-online/hearings/{hearing_id}/reminder",
+      "source": "backend/court_online_service.py"
+    },
+    {
       "method": "GET",
       "path": "/api/case-manager/court-online/layy",
       "source": "backend/court_online_service.py"
@@ -1454,6 +1459,11 @@
     {
       "method": "GET",
       "path": "/api/case-manager/court-online/records",
+      "source": "backend/court_online_service.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/court-online/records/{record_id}/archive-all",
       "source": "backend/court_online_service.py"
     },
     {
@@ -1600,6 +1610,26 @@
       "method": "POST",
       "path": "/api/case-manager/intake/recognize",
       "source": "backend/case_intake.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/judicial-automation/notices/{notice_id}/dismiss",
+      "source": "backend/judicial_automation.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/judicial-automation/notices/{notice_id}/open-folder",
+      "source": "backend/judicial_automation.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/case-manager/judicial-automation/settings",
+      "source": "backend/judicial_automation.py"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/case-manager/judicial-automation/settings",
+      "source": "backend/judicial_automation.py"
     },
     {
       "method": "GET",
@@ -1917,6 +1947,11 @@
       "source": "backend/case_manager.py"
     },
     {
+      "method": "POST",
+      "path": "/api/case-manager/preservations/renewal-materials/select",
+      "source": "backend/case_manager.py"
+    },
+    {
       "method": "DELETE",
       "path": "/api/case-manager/preservations/{item_id}",
       "source": "backend/case_manager.py"
@@ -1925,6 +1960,21 @@
       "method": "PUT",
       "path": "/api/case-manager/preservations/{item_id}",
       "source": "backend/case_manager.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/case-manager/preservations/{item_id}/renewal",
+      "source": "backend/preservation_renewals.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/preservations/{item_id}/renewal/generate",
+      "source": "backend/preservation_renewals.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/preservations/{item_id}/renewal/open-folder",
+      "source": "backend/preservation_renewals.py"
     },
     {
       "method": "POST",
@@ -2288,6 +2338,11 @@
     },
     {
       "method": "POST",
+      "path": "/api/case-workflows/cases/{case_id}/tasks/{job_id}/artifacts/{artifact_index}/export",
+      "source": "backend/case_workflows.py"
+    },
+    {
+      "method": "POST",
       "path": "/api/case-workflows/cases/{case_id}/tasks/{job_id}/cancel",
       "source": "backend/case_workflows.py"
     },
@@ -2414,6 +2469,11 @@
     {
       "method": "PUT",
       "path": "/api/case-workflows/cases/{case_id}/visualizations/{diagram_id}",
+      "source": "backend/case_visualization.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-workflows/cases/{case_id}/visualizations/{diagram_id}/export",
       "source": "backend/case_visualization.py"
     },
     {

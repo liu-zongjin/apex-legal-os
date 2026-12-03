@@ -1,6 +1,7 @@
 """Case-scoped manuscript routes with anonymous folders and a deterministic model."""
 import asyncio
 import copy
+import io
 import json
 import os
 import shutil
@@ -725,12 +726,55 @@ class CaseVisualizationTests(unittest.TestCase):
 
     def test_corrupt_store_is_preserved_and_reported(self):
         self.generate(template_ids=['equity-control'])
-        store = next(self.root.glob('*/visualizations-1.json'))
+        store = next(self.root.glob('*/过程文件/visualizations-1.json'))
         contents = '{"case_id":1,"diagrams":[null]}'
         store.write_text(contents, encoding='utf-8')
         result = self.client.get(self.base)
         self.assertEqual(result.status_code, 409, result.text)
         self.assertEqual(store.read_text(encoding='utf-8'), contents)
+
+    def test_legacy_diagram_reopens_and_svg_png_exports_save_in_case(self):
+        from backend.download_center import DownloadStore
+
+        diagram, = self.generate(template_ids=['equity-control'])
+        process = self.root / 'stella办案工作成果' / '过程文件'
+        record = process / 'visualizations-1.json'
+        legacy = process.parent / record.name
+        record.rename(legacy)
+        process.rmdir()
+        process.write_text('同名匿名文件')
+        blocked = self.client.get(self.base)
+        self.assertEqual(blocked.status_code, 200, blocked.text)
+        self.assertEqual(blocked.json()['diagrams'], [diagram])
+        self.assertTrue(legacy.is_file())
+        process.unlink()
+        catalog = self.client.get(self.base)
+        self.assertEqual(catalog.status_code, 200, catalog.text)
+        self.assertEqual(catalog.json()['diagrams'], [diagram])
+        self.assertTrue(record.is_file())
+        self.assertFalse(legacy.exists())
+        endpoint = self.base + '/' + diagram['id'] + '/export'
+        params = {'revision': diagram['revision'], 'binding_id': catalog.json()['binding_id']}
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><text xml:space="preserve">Case</text></svg>'
+        png = io.BytesIO()
+        Image.new('RGB', (20, 20), 'white').save(png, format='PNG')
+        store = DownloadStore(self.root.parent / 'exports')
+        with patch('backend.download_center.get_store', return_value=store):
+            self.assertEqual(self.client.post(endpoint, params={**params, 'format': 'svg', 'revision': 2},
+                content=svg, headers={'Content-Type': 'image/svg+xml'}).status_code, 409)
+            self.assertEqual(self.client.post(endpoint, params={**params, 'format': 'svg'},
+                content=b'not SVG', headers={'Content-Type': 'image/svg+xml'}).status_code, 422)
+            for format, value in (('svg', svg), ('png', png.getvalue())):
+                content_type = 'image/svg+xml' if format == 'svg' else 'image/png'
+                result = self.client.post(endpoint, params={**params, 'format': format, 'citations': 'true'},
+                    content=value, headers={'Content-Type': content_type})
+                self.assertEqual(result.status_code, 200, result.text)
+                path = self.root / result.json()['path']
+                self.assertEqual(path.parent, process.parent / '诉讼可视化')
+                self.assertEqual(path.name, result.json()['name'])
+                self.assertTrue(path.name.endswith('（含出处）.' + format))
+                self.assertEqual(path.read_bytes(), value)
+                self.assertTrue(store.get(result.json()['id'])['case_saved'])
 
     def test_binding_id_survives_service_restart_and_rejects_copied_diagram_writes(self):
         diagram, = self.generate(template_ids=['equity-control'])
@@ -898,6 +942,32 @@ class CaseVisualizationTests(unittest.TestCase):
         self.assertEqual(self.client.post(url.replace('/cases/1/', '/cases/2/') + '/review', json=request).status_code, 409)
         self.assertEqual(len(self.calls), calls)
 
+    def test_batch_review_records_one_revision_and_leaves_ineligible_items_pending(self):
+        diagram, = self.generate(template_ids=['equity-control'], paths=['交易材料.txt'])
+        payload = {'binding_id': self.client.get(self.base).json()['binding_id'], 'revision': diagram['revision']}
+        endpoint = self.base + '/' + diagram['id'] + '/review'
+        snapshot = self.client.post(endpoint, json=payload).json()
+        expected = [item['target'] for item in snapshot['items'] if item['batch_eligible']]
+        self.assertGreater(len(expected), 1)
+        self.assertNotIn({'kind': 'title'}, expected)
+        batch = {**payload, 'confirm_all': True, 'version_token': snapshot['version_token']}
+        response = self.client.put(endpoint, json=batch)
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result['confirmed_count'], len(expected))
+        self.assertEqual([item['target'] for item in result['items'] if item['state'] == 'confirmed'], expected)
+        self.assertEqual(result['diagram']['revision'], diagram['revision'] + 1)
+        self.assertEqual(result['diagram']['document'], diagram['document'])
+        self.assertEqual(self.client.put(endpoint, json=batch).status_code, 409)
+        batch['revision'] = result['diagram']['revision']
+        retried = self.client.put(endpoint, json=batch).json()
+        self.assertEqual(retried['confirmed_count'], 0)
+        self.assertEqual(retried['diagram']['revision'], batch['revision'])
+        (self.root / '交易材料.txt').write_text('复核后发生变化的匿名原件', encoding='utf-8')
+        self.assertEqual(self.client.put(endpoint, json=batch).status_code, 409)
+        latest = self.client.post(endpoint, json=batch).json()
+        self.assertTrue(all(not item['batch_eligible'] for item in latest['items']))
+
     def test_review_detects_replaced_file_with_preserved_size_and_modified_time(self):
         diagram, = self.generate(template_ids=['equity-control'])
         request = {'binding_id': self.client.get(self.base).json()['binding_id'], 'revision': diagram['revision']}
@@ -992,7 +1062,7 @@ class CaseVisualizationTests(unittest.TestCase):
 
     def test_review_can_compare_current_original_for_legacy_source_without_claiming_version_match(self):
         diagram, = self.generate(template_ids=['equity-control'])
-        stored_path = next(self.root.glob('*/visualizations-1.json'))
+        stored_path = next(self.root.glob('*/过程文件/visualizations-1.json'))
         store = json.loads(stored_path.read_text(encoding='utf-8'))
         store['diagrams'][0]['document']['sources'][0].pop('version')
         stored_path.write_text(json.dumps(store, ensure_ascii=False), encoding='utf-8')
@@ -1026,7 +1096,7 @@ class CaseVisualizationTests(unittest.TestCase):
 
     def test_ai_revision_can_reuse_source_id_from_older_metadata(self):
         diagram, = self.generate(template_ids=['equity-control'])
-        stored_path = next(self.root.glob('*/visualizations-1.json'))
+        stored_path = next(self.root.glob('*/过程文件/visualizations-1.json'))
         store = json.loads(stored_path.read_text(encoding='utf-8'))
         document = store['diagrams'][0]['document']
         source = document['sources'][0]

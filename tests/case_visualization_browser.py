@@ -72,9 +72,14 @@ def check_canvas_zoom(view):
     assert result['toolbarWidth'] == result['toolbarAfter']
     assert not any(result[key] for key in ('wheelPinch','wheelClose','gestureStart','gestureChange','gestureEnd','touchSpread'))
     toggle = view.locator('[data-v-action="zoom"]')
-    expect(toggle).to_have_text('全图总览')
+    expect(toggle).to_have_text('缩放至整图')
     toggle.click()
-    expect(toggle).to_have_text('阅读尺寸')
+    expect(toggle).to_have_text('恢复阅读尺寸')
+    assert canvas.evaluate('''canvas => {
+      const chart = canvas.querySelector('svg').getBoundingClientRect();
+      const bounds = canvas.getBoundingClientRect();
+      return chart.width <= bounds.width && chart.height <= bounds.height;
+    }''')
     toggle.click()
     assert abs(canvas.locator('svg').bounding_box()['width'] - result['reading']) < 1
     expect(view.locator('[data-v-action="save"]')).to_be_disabled()
@@ -125,8 +130,16 @@ def check(output=None, executable=None):
                         browser = playwright.chromium.launch()
                     except Exception:
                         browser = playwright.chromium.launch(channel='chrome')
-                page = browser.new_page(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce',
-                                        accept_downloads=True)
+                page = browser.new_page(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce')
+                def exported_diagram(control):
+                    with page.expect_response(lambda response: '/visualizations/' in response.url and '/export?' in response.url) as saved:
+                        control.click()
+                    response = saved.value
+                    assert response.ok, response.text()
+                    path = materials / response.json()['path']
+                    assert path.parent == materials / 'stella办案工作成果' / '诉讼可视化'
+                    return path
+
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 page.add_init_script('''
@@ -149,6 +162,7 @@ def check(output=None, executable=None):
                   }
                 ''')
                 page.goto(base + '/case-workflows?case_id=1&mode=fact')
+                expect(page.locator('#visualizationActions')).to_be_hidden()
                 active_streams = "document.getElementById('filePicker').contentWindow.activeFileStreams?.size"
                 page.wait_for_function(active_streams + ' === 1')
                 page.locator('#visualizationMode').click()
@@ -182,6 +196,19 @@ def check(output=None, executable=None):
                 action('generate').click()
                 notice.get_by_text('已生成 2 份可编辑图稿').wait_for(timeout=20000)
                 assert action('draft').count() == 2
+                create = page.locator('#visualizationActions [data-v-action="setup"]')
+                expect(create).to_have_text('新建示意图')
+                expect(create).to_be_visible()
+                assert not view.locator('.cv-heading').count()
+                assert view.locator('.cv-editor').bounding_box()['y'] < 300
+                create.click()
+                expect(create).to_have_text('返回图稿')
+                create.click()
+                expect(create).to_have_text('新建示意图')
+                page.locator('#timelineMode').click()
+                expect(page.locator('#visualizationActions')).to_be_hidden()
+                page.locator('#visualizationMode').click()
+                expect(create).to_be_visible()
                 check_canvas_zoom(view)
                 node('payer').click()
                 # Scrolling the editor must not move the diagram or the outer page.
@@ -252,6 +279,8 @@ def check(output=None, executable=None):
                 action('review').click()
                 review = view.get_by_role('dialog', name='图稿复核')
                 review.locator('[data-v-review-item]').first.wait_for()
+                review.get_by_role('button', name='一键确认已核对').click()
+                expect(review.get_by_role('status')).to_contain_text('项为本版已对照')
                 review.get_by_role('button', name='带出处导出').click()
                 cited = view.get_by_role('dialog', name='带出处导出')
                 paper = cited.get_by_role('region', name='带出处图稿预览')
@@ -262,11 +291,9 @@ def check(output=None, executable=None):
                 expect(paper).to_contain_text('〔1〕匿名证据一')
                 assert '可视化核验.txt' not in paper.text_content()
                 for cited_format in ('SVG', 'PNG'):
-                    with page.expect_download() as cited_download:
-                        cited.get_by_role('button', name='导出带出处 ' + cited_format).click()
-                    exported = cited_download.value
-                    data = Path(exported.path()).read_bytes()
-                    assert '含出处' in exported.suggested_filename
+                    exported = exported_diagram(cited.get_by_role('button', name='导出带出处 ' + cited_format))
+                    data = exported.read_bytes()
+                    assert '含出处' in exported.name
                     if cited_format == 'SVG':
                         markup = data.decode('utf-8')
                         assert '〔1〕匿名证据一' in markup and '出处索引' in markup
@@ -352,7 +379,7 @@ def check(output=None, executable=None):
                 nested.wait_for_function("document.querySelector('iframe').style.position === 'fixed'")
                 bounds = nested.locator('iframe[title="workflow"]').bounding_box()
                 assert abs(bounds['width'] - 1100) < 1 and abs(bounds['height'] - 700) < 1
-                exit_button = frame.get_by_role('button', name='退出全屏')
+                exit_button = frame.get_by_role('button', name='退出展开')
                 assert exit_button.is_visible()
                 check_canvas_zoom(frame.locator('#caseVisualization'))
                 # The pressed state must not paint red text on the red button.
@@ -380,7 +407,7 @@ def check(output=None, executable=None):
                 frame.get_by_text('甲公司（全屏核对）', exact=True).first.wait_for()
                 nested.set_viewport_size({'width': 390, 'height': 844})
                 frame.locator('#caseVisualization [data-v-action="fullscreen"]').click()
-                frame.get_by_role('button', name='退出全屏').wait_for(state='visible')
+                frame.get_by_role('button', name='退出展开').wait_for(state='visible')
                 assert frame.locator('#caseVisualization [data-v-part="inspector"]').is_visible()
                 nested.keyboard.press('Escape')
                 frame.locator('#caseVisualization.cv-fullscreen').wait_for(state='detached')
@@ -399,23 +426,21 @@ def check(output=None, executable=None):
                     ''')
                     if width == 390:
                         reading_width = chart.bounding_box()['width']
-                        expect(action('zoom')).to_have_text('全图总览')
+                        expect(action('zoom')).to_have_text('缩放至整图')
                         action('zoom').click()
-                        expect(action('zoom')).to_have_text('阅读尺寸')
+                        expect(action('zoom')).to_have_text('恢复阅读尺寸')
                         assert chart.bounding_box()['width'] < reading_width
                         action('zoom').click()
-                        expect(action('zoom')).to_have_text('全图总览')
+                        expect(action('zoom')).to_have_text('缩放至整图')
                         assert abs(chart.bounding_box()['width'] - reading_width) < 1
                     if output:
                         page.screenshot(path=str(output / f'editor-{width}.png'))
 
                 page.set_viewport_size({'width': 1440, 'height': 900})
                 for format in ['svg', 'png']:
-                    with page.expect_download() as downloaded:
-                        action(format).click()
-                    artifact = downloaded.value
-                    assert artifact.suggested_filename.endswith('.' + format)
-                    data = Path(artifact.path()).read_bytes()
+                    artifact = exported_diagram(action(format))
+                    assert artifact.suffix == '.' + format
+                    data = artifact.read_bytes()
                     if format == 'svg':
                         assert b'<svg' in data and '乙公司（收款方）'.encode() in data
                     else:
@@ -443,8 +468,32 @@ def check(output=None, executable=None):
                 node('payer').get_by_text('甲公司（人工校对）', exact=True).wait_for()
                 action('draft').filter(has_text='付款与抵扣明细表').click()
                 canvas.locator('[data-diagram-kind="row"]').get_by_text('货款', exact=True).wait_for()
-                action('setup').click()
-                choose_material('可视化核验.txt')
+                create.click()
+                shallow = materials / '补充材料'
+                deep = materials / '往来文件' / '二级目录'
+                shallow.mkdir()
+                deep.mkdir(parents=True)
+                (shallow / '补充核验甲.txt').write_text('匿名补充甲。', encoding='utf-8')
+                (deep / '补充核验乙.txt').write_text('匿名补充乙。', encoding='utf-8')
+                action('choose-files').click()
+                picker_dialog.wait_for()
+                picker.get_by_role('checkbox', name='选中 可视化核验.txt').check()
+                picker.get_by_role('button', name='补充材料', exact=True).click()
+                picker.get_by_role('checkbox', name='选中 补充核验甲.txt').check()
+                picker.get_by_role('button', name='往来文件', exact=True).click()
+                picker.get_by_role('button', name='二级目录', exact=True).click()
+                picker.get_by_role('checkbox', name='选中 补充核验乙.txt').check()
+                expect(picker.locator('#archiveSelectionCount')).to_have_text('已选 3 项')
+                picker.locator('#fileSearch').fill('补充核验')
+                picker.locator('.search-row').first.wait_for()
+                expect(picker.get_by_role('checkbox', name='选中 补充核验甲.txt')).to_be_checked()
+                picker.get_by_role('checkbox', name='选中 补充核验甲.txt').uncheck()
+                expect(picker.locator('#archiveSelectionCount')).to_have_text('已选 2 项')
+                picker.locator('#archiveAssignBtn').click()
+                picker_dialog.wait_for(state='hidden')
+                view.get_by_role('button', name='移除 可视化核验.txt', exact=True).wait_for()
+                view.get_by_role('button', name='移除 往来文件/二级目录/补充核验乙.txt', exact=True).click()
+                expect(view.get_by_role('button', name='移除 补充材料/补充核验甲.txt', exact=True)).to_have_count(0)
                 view.locator('#cv-instruction').fill('检查选中的材料。')
                 assert action('generate').is_enabled()
                 original_file = materials / '可视化核验.txt'
@@ -695,18 +744,14 @@ def check(output=None, executable=None):
                     cited.locator('[data-cv-export-name]').press('Tab')
                     expect(paper).to_contain_text('第 1 行 · 金额')
                     expect(paper).to_contain_text('〔1〕匿名付款证据')
-                    with page.expect_download() as pilot_download:
-                        cited.get_by_role('button', name='导出带出处 SVG').click()
-                    pilot_svg = Path(pilot_download.value.path()).read_text(encoding='utf-8')
+                    pilot_svg = exported_diagram(cited.get_by_role('button', name='导出带出处 SVG')).read_text(encoding='utf-8')
                     assert '〔1〕匿名付款证据' in pilot_svg and '03_草稿.txt' not in pilot_svg
                     page.evaluate('''() => {
                       const renderer = window.StellaCaseVisualizationRenderer;
                       const serialize = renderer.serialize;
                       renderer.serialize = (...args) => window.citedRasterSource = serialize(...args);
                     }''')
-                    with page.expect_download() as pilot_png_download:
-                        cited.get_by_role('button', name='导出带出处 PNG').click()
-                    with Image.open(pilot_png_download.value.path()) as raster:
+                    with Image.open(exported_diagram(cited.get_by_role('button', name='导出带出处 PNG'))) as raster:
                         assert raster.format == 'PNG' and raster.height > 1
                     assert page.evaluate('window.citedRasterSource') == pilot_svg
                     cited.get_by_role('button', name='关闭').click()
@@ -746,9 +791,7 @@ def check(output=None, executable=None):
                 expect(paper).to_contain_text('第 1 行　〔1〕（待核）')
                 expect(paper).to_contain_text('第 2 行　（待核）')
                 expect(paper).to_contain_text('定位待核')
-                with page.expect_download() as verified_table_download:
-                    cited.get_by_role('button', name='导出带出处 SVG').click()
-                cited_table_svg = Path(verified_table_download.value.path()).read_text(encoding='utf-8')
+                cited_table_svg = exported_diagram(cited.get_by_role('button', name='导出带出处 SVG')).read_text(encoding='utf-8')
                 assert '内部路径.txt' not in cited_table_svg and '定位待核' in cited_table_svg
 
                 current_table = next(item for item in page.request.get(catalog).json()['diagrams'] if item['id'] == table['id'])

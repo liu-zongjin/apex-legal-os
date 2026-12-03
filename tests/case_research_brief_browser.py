@@ -78,6 +78,54 @@ def exercise(page, base, output):
     expect(page.locator('#caseResearchBrief')).to_contain_text('待补核查：列出付款凭证')
     expect(ai).to_have_text('AI 完善')
 
+    page.locator('#caseResearchEdit').click()
+    long_brief = '# 案件概况\n## 事实\n**重点**与*说明*\n- 第一项\n- 第二项\n<script>window.briefInjected = true</script>\n[不安全](javascript:alert(1))\n[安全](https://example.com)\n\n' + '\n'.join(f'第 {i} 行：需要核对的案件事实。' for i in range(50))
+    editor.fill(long_brief)
+    page.locator('#caseResearchSave').click()
+    brief = page.locator('#caseResearchBrief')
+    toggle = page.locator('#caseResearchBriefToggle')
+    expect(toggle).to_be_visible()
+    expect(toggle).to_have_text('展开全文')
+    expect(toggle).to_have_attribute('aria-expanded', 'false')
+    expect(brief.locator('h1')).to_have_text('案件概况')
+    expect(brief.locator('h2')).to_have_text('事实')
+    expect(brief.locator('strong')).to_have_text('重点')
+    expect(brief.locator('em')).to_have_text('说明')
+    expect(brief.locator('li')).to_have_count(2)
+    assert brief.locator('script').count() == 0
+    assert page.evaluate('window.briefInjected') is None
+    assert brief.locator('a[href^="javascript:"]').count() == 0
+    expect(brief.locator('a')).to_have_attribute('tabindex', '-1')
+    assert saved_brief(1) == long_brief
+    assert brief.evaluate('(el) => el.clientHeight <= innerHeight * 4 / 15 + 1 && el.scrollHeight > el.clientHeight')
+    toggle.click()
+    expect(toggle).to_have_text('收起')
+    expect(toggle).to_have_attribute('aria-expanded', 'true')
+    assert brief.evaluate('(el) => el.clientHeight == el.scrollHeight')
+    assert brief.locator('a').get_attribute('tabindex') is None
+    page.emulate_media(reduced_motion='no-preference')
+    page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
+    assert page.evaluate('window.scrollY') > 0
+    assert toggle.evaluate("el => { el.click(); return document.querySelector('#caseResearchBrief').getAnimations().length > 0; }")
+    page.wait_for_function("window.scrollY === 0 && document.querySelector('#caseResearchBrief').getAnimations().length === 0")
+    expect(toggle).to_have_text('展开全文')
+    page.set_viewport_size({'width': 1024, 'height': 600})
+    assert brief.evaluate('(el) => el.clientHeight <= innerHeight * 4 / 15 + 1')
+    page.emulate_media(reduced_motion='reduce')
+    toggle.click()
+    page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
+    assert toggle.evaluate("el => { el.click(); return document.querySelector('#caseResearchBrief').getAnimations().length === 0 && window.scrollY === 0; }")
+    page.locator('#caseResearchEdit').click()
+    editor.fill('\n'.join('普通文本' for _ in range(7)))
+    page.locator('#caseResearchSave').click()
+    page.wait_for_function("document.querySelector('#caseResearchBrief').textContent.startsWith('普通文本') && !document.querySelector('#caseResearchBrief').classList.contains('is-collapsed')")
+    expect(toggle).to_be_hidden()
+    assert brief.evaluate('(el) => el.clientHeight > innerHeight * 4 / 15 && el.clientHeight < innerHeight / 3')
+    page.locator('#caseResearchEdit').click()
+    editor.fill('简短要点。')
+    page.locator('#caseResearchSave').click()
+    expect(toggle).to_be_hidden()
+
     second = page.context.new_page()
     try:
         second.goto(base + '/case-workflows?case_id=1&mode=research')
@@ -169,10 +217,9 @@ def run(engine, output=None):
                     options = {'executable_path': executable} if executable else {}
                     browser = playwright.webkit.launch(headless=True, **options)
                 else:
-                    try:
-                        browser = playwright.chromium.launch(headless=True)
-                    except Exception:
-                        browser = playwright.chromium.launch(headless=True, channel='chrome')
+                    executable = os.environ.get('STELLA_TEST_CHROMIUM_PATH')
+                    options = {'executable_path': executable} if executable else {}
+                    browser = playwright.chromium.launch(headless=True, **options)
                 try:
                     context = browser.new_context(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce')
                     exercise(context.new_page(), base, output)

@@ -1237,6 +1237,25 @@ html.dark-mode .timeline-progress-glow .summary-glow-spinner::after, html[data-t
 }
 .case-research-brief-text { margin: var(--apex-space-2) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; font-size: 14px; }
 .case-research-brief-text.is-empty { color: var(--apex-text-secondary); }
+.case-research-brief-text.is-markdown { white-space: normal; }
+.case-research-brief-text.is-markdown > :first-child { margin-top: 0; }
+.case-research-brief-text.is-markdown > :last-child { margin-bottom: 0; }
+.case-research-brief-text.is-markdown :is(h1,h2,h3,h4,h5,h6) { margin: 1em 0 .4em; line-height: 1.4; }
+.case-research-brief-text.is-markdown h1 { font-size: 1.35em; }
+.case-research-brief-text.is-markdown h2 { font-size: 1.2em; }
+.case-research-brief-text.is-markdown h3 { font-size: 1.1em; }
+.case-research-brief-text.is-markdown :is(h4,h5,h6) { font-size: 1em; }
+.case-research-brief-text.is-markdown :is(p,ul,ol,blockquote,pre) { margin: .6em 0; }
+.case-research-brief-text.is-markdown :is(ul,ol) { padding-left: 1.6em; }
+.case-research-brief-text.is-markdown :is(pre,.markdown-table-wrap) { overflow-x: auto; }
+.case-research-brief-text.is-markdown img { max-width: 100%; height: auto; }
+.case-research-brief-text.is-collapsed {
+  max-height: 26.6667vh;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+}
+.case-research-brief-toggle { margin-top: var(--apex-space-2); }
 .case-research-draft-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--apex-space-3) var(--apex-space-5); margin-top: var(--apex-space-4); }
 .case-research-draft-editor { grid-column: 1; grid-row: span 2; min-width: 0; }
 .case-research-ai, .case-research-ai-suggestion {

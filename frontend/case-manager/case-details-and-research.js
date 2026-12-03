@@ -12,7 +12,8 @@ async function openDetail(tab, id, encodedItem = '') {
     if (requestSequence !== caseDetailLoadSequence) return;
     if (item?.case_kind === 'series') return openSeriesWorkspace(id);
   } else if (encodedItem) {
-    item = JSON.parse(decodeURIComponent(encodedItem));
+    if (tab === 'preservations') item = (state.items[tab] || []).find(record => Number(record.id) === Number(id));
+    item ||= JSON.parse(decodeURIComponent(encodedItem));
   } else {
     item = (state.items[tab] || []).find(x => x.id === id);
   }
@@ -43,6 +44,7 @@ async function openDetail(tab, id, encodedItem = '') {
     : `${tabMeta[tab]?.label || '记录'}详情`;
   $('drawerBody').innerHTML = detailHtml(tab, item) + (['todos','hearings','preservations','appeals'].includes(tab) ? matterLocalLinksSection(tab, item.id) : '');
   if (['todos','hearings','preservations','appeals'].includes(tab)) loadMatterLocalLinks(tab, item.id);
+  if (tab === 'preservations' && canBindPreservationRenewalMaterials()) pollPreservationRenewal(state.editing);
   if (tab === 'hearings') loadHearingContactSection(item);
   makeDetailFieldsCopyable($('drawerBody'));
   $('drawerFoot').innerHTML = `
@@ -167,11 +169,12 @@ function caseResearchEntriesHtml() {
     const text = window.ApexCaseRecordEditor?.text?.(item.content) ?? String(item.content || '');
     const preview = item.has_calculation ? text.split('\n').find(line => line.trim()) || '' : text;
     const brief = preview.length > 220 ? `${preview.slice(0, 220)}…` : preview;
+    const sourceMessage = state.caseResearch.section === 'ledger' && Number(item.source_message_id) > 0;
     return `<article class="case-research-entry">
       <div class="case-research-entry-head"><strong>${esc(item.title || `未命名${label.replace('案件', '')}`)}</strong><time>${esc(dateOnly(item.happened_at || item.created_at))}</time></div>
       <p>${item.has_calculation ? esc(brief).replace(/　+/g, '<br>') : esc(brief)}</p>
       <div class="case-research-entry-actions">
-        <button type="button" onclick="openCaseResearchEntryView(${Number(item.id)})">查看</button>
+        <button type="button" ${sourceMessage ? 'title="查看原司法短信"' : ''} onclick="openCaseResearchEntryView(${Number(item.id)})">查看</button>
         ${item.has_calculation ? `<button type="button" onclick="openCaseMemoCalculation(${Number(item.id)})">打开计算工具</button>` : ''}
         <button type="button" onclick="syncCaseRecordTodo(${Number(item.id)}, this)">同步到待办</button>
         <button type="button" onclick="openCaseResearchEntryEditor(${Number(item.id)})">修改</button>
@@ -562,7 +565,19 @@ async function showCaseEntryDialog(entryId, editing, savedPosition = null) {
 }
 
 function openCaseResearchEntryEditor(entryId = 0) { return showCaseEntryDialog(entryId, true); }
-function openCaseResearchEntryView(entryId) { return showCaseEntryDialog(entryId, false); }
+function openCaseResearchEntryView(entryId) {
+  if (state.caseResearch.section === 'ledger' && !isOfflineReadonly()) {
+    const entry = caseResearchItems().find(item => Number(item.id) === Number(entryId));
+    const messageId = Number(entry?.source_message_id || 0);
+    if (messageId > 0) {
+      closeCaseResearchTimelineModal();
+      closeEditor();
+      switchTab('judicialMessages');
+      return openJudicialMessage(messageId).then(() => { $('drawerBody').scrollTop = 0; });
+    }
+  }
+  return showCaseEntryDialog(entryId, false);
+}
 
 function addCaseEntryFiles(input) {
   const dialog = caseEntryDialog;

@@ -70,6 +70,7 @@ async function openFilingFromCase(caseId) {
 
 // ── 人民法院在线服务 ──────────────────────────────────────────────────
 const CO_API = '/api/case-manager/court-online';
+const CO_AUTOMATION_API = '/api/case-manager/judicial-automation/settings';
 function courtIsEntityKind() { return state.courtOnline.kind === 'cases' || state.courtOnline.kind === 'layy' || state.courtOnline.kind === 'hearings' || state.courtOnline.kind === 'readings'; }
 let courtOnlineLoadSequence = 0;
 async function loadCourtOnline() {
@@ -646,15 +647,16 @@ function courtHearingCard(item) {
     item.court_name ? `<span>${esc(item.court_name)}</span>` : '',
     item.hearing_type ? `<span>${esc(item.hearing_type)}</span>` : '',
     linked ? `<span class="court-meta-linked">已关联：${esc(item.linked_case_title || '本地案件')}</span>` : '',
+    !linked && item.suggested_case_id ? `<span>建议关联：${esc(item.suggested_case_title)}</span>` : '',
   ].filter(Boolean);
   const detailParts = [courtDetailRow('开庭地点', item.location), courtDetailRow('承办人', item.judge), courtDetailRow('状态', item.status)].join('');
   const actions = [
     `<button class="court-action" type="button" onclick="openCourtHearingDetail(${Number(item.id)})">查看详情</button>`,
     linked ? `<button class="court-action primary" type="button" onclick="event.stopPropagation();openDetail('cases', ${linked})">打开本地案件</button>` : '',
-    `<button class="court-action ${linked ? '' : 'primary'}" type="button" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${linked ? '重新关联' : '关联案件'}</button>`,
+    `<button class="court-action ${linked || item.suggested_case_id ? '' : 'primary'}" type="button" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${linked ? '重新关联' : '关联案件'}</button>`,
     added
       ? `<button class="court-action court-action-added" type="button" onclick="event.stopPropagation();switchTab('hearings')">已添加到开庭提醒</button>`
-      : `<button class="court-action" type="button" onclick="event.stopPropagation();courtAddHearingReminder(${Number(item.id)})">添加到开庭提醒</button>`,
+      : courtHearingReminderButton(item),
   ].join('');
   return `<article class="court-card court-card-clickable court-hearing-card ${past ? 'is-past' : ''}" onclick="openCourtHearingDetail(${Number(item.id)})" title="点击查看开庭扫描详情">
     <header class="court-card-head">
@@ -670,6 +672,18 @@ function courtHearingCard(item) {
       <div class="court-card-actions court-hearing-actions">${actions}</div>
     </div>
   </article>`;
+}
+function courtHearingReminderButton(item, buttonClass = 'court-action') {
+  const linked = Number(item.linked_case_id || 0);
+  const suggested = Number(item.suggested_case_id || 0);
+  if (item.added || (!linked && !suggested)) return '';
+  return `<button class="${buttonClass} ${linked ? '' : 'primary'}" type="button" onclick="event.stopPropagation();courtAddHearingReminder(${Number(item.id)}, ${linked || suggested}, this)">${linked ? '添加到开庭提醒' : '确认关联并添加开庭'}</button>`;
+}
+function courtDeliveryArchiveButton(item, buttonClass = 'court-action') {
+  const linked = Number(item.linked_case_id || 0);
+  const suggested = Number(item.suggested_case_id || 0);
+  if (item.kind !== 'delivery' || (!linked && !suggested) || (item.attachments?.length || 0) <= Number(item.case_archive_count || 0)) return '';
+  return `<button class="${buttonClass} primary" type="button" onclick="event.stopPropagation();courtConfirmDeliveryArchive(${Number(item.id)}, ${linked || suggested}, this)">${linked ? '归档全部文书' : '确认关联并归档'}</button>`;
 }
 function courtCaseAjlbLabel(ajlb) {
   return ajlb === 'zx' ? '执行案件' : ajlb === 'pc' ? '破产案件' : '审判案件';
@@ -919,8 +933,9 @@ function renderCourtOnlineDetail() {
       ${!isHearing && item.unread ? `<button class="btn" type="button" onclick="courtOnlineDetailMarkRead()">标为已读</button>` : ''}
       ${item.chat_available && !isHearing ? `<button class="btn" type="button" onclick="closeCourtOnlineDetail();courtLoadChat(${Number(item.id)})">查看私信</button>` : ''}
       ${linked ? `<button class="btn" type="button" onclick="courtOnlineDetailOpenLocal()">打开本地案件</button>` : ''}
-      ${isHearing && !Number(item.added || 0) ? `<button class="btn" type="button" onclick="closeCourtOnlineDetail();courtAddHearingReminder(${Number(item.id)})">添加到开庭提醒</button>` : ''}
-      <button class="btn primary" type="button" onclick="courtOnlineDetailLink()">${linked ? '重新关联' : '关联案件'}</button>
+      ${!linked && item.suggested_case_id ? `<span class="court-foot-hint">建议关联：${esc(item.suggested_case_title)}</span>` : ''}
+      ${isHearing ? courtHearingReminderButton(item, 'btn') : courtDeliveryArchiveButton(item, 'btn')}
+      <button class="btn ${item.suggested_case_id ? '' : 'primary'}" type="button" onclick="courtOnlineDetailLink()">${linked ? '重新关联' : '关联案件'}</button>
     </div></section>`;
   document.body.appendChild(modal);
   revealCourtModal();
@@ -960,13 +975,16 @@ function renderCourtOnline() {
     if (deliveryPending) metaParts.push('<span class="court-meta-pending">待签收</span>');
     if (deliveryDone) metaParts.push('<span class="court-meta-done">已签收</span>');
     if (linked) metaParts.push(`<button class="court-meta-link" title="点击查看关联案件详情" onclick="event.stopPropagation();openDetail('cases', ${linked})">已关联：${esc(item.linked_case_title || '案件')}</button>`);
+    if (!linked && item.suggested_case_id) metaParts.push(`<span>建议关联：${esc(item.suggested_case_title)}</span>`);
+    if (item.case_archive_count) metaParts.push(`<span class="court-meta-linked">已归档 ${Number(item.case_archive_count)} 份</span>`);
     const metaLine = metaParts.length ? `<div class="court-card-meta" title="${esc(metaParts.map(p => (p.match(/>([^<]+)</) || ['', ''])[1]).join(' · '))}">${metaParts.join('<span class="court-meta-sep">·</span>')}</div>` : '';
     const actionsHtml = [
       `<button class="court-action" type="button" onclick="openCourtRecordDetail(${Number(item.id)})">查看详情</button>`,
       item.unread ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtMarkRead(${Number(item.id)})">标为已读</button>` : '',
       item.case_space_url ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtOpenSpace(${Number(item.id)})">打开案件空间</button>` : '',
       item.chat_available ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtLoadChat(${Number(item.id)})">查看私信</button>` : '',
-      `<button class="court-action primary" type="button" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${linked ? '重新关联' : '关联案件'}</button>`,
+      `<button class="court-action ${linked || item.suggested_case_id ? '' : 'primary'}" type="button" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${linked ? '重新关联' : '关联案件'}</button>`,
+      courtDeliveryArchiveButton(item),
       attachments.length ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtDownloadAll(${Number(item.id)})">下载全部（${attachments.length}）</button>` : '',
     ].join('');
     return `<article id="court-record-${Number(item.id)}" class="court-card court-card-clickable court-record-card ${item.unread ? 'is-new' : ''}" onclick="openCourtRecordDetail(${Number(item.id)})" title="点击查看详情">
@@ -1447,7 +1465,20 @@ async function courtLogin() {
   }
 }
 async function courtMarkRead(id) { try { await api(`${CO_API}/records/${id}/read`, {method:'POST'}); await loadCourtOnline(); } catch(e) { toast(e.message || '操作失败'); } }
-async function courtSaveSettings() { try { await api(`${CO_API}/settings`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({account:$('coAccount')?.value||'',password:$('coPassword')?.value||'',baidu_api_key:$('coBaiduKey')?.value||'',baidu_secret_key:$('coBaiduSecret')?.value||'',sync_interval_minutes:Number($('coInterval')?.value||5),ocr_enabled:$('coOcr')?.checked,enabled:true})}); toast('设置已安全保存到 macOS 钥匙串'); closeCourtSettings(); await loadCourtOnline(); } catch(e) { toast(e.message || '保存失败'); } }
+async function courtSaveSettings() {
+  const automation = $('coAutomationOptions');
+  const updated = {};
+  for (const input of automation?.querySelectorAll('input[data-automation-key]') || []) {
+    if (!input.disabled && input.checked !== input.defaultChecked) updated[input.dataset.automationKey] = input.checked;
+  }
+  try {
+    await api(`${CO_API}/settings`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({account:$('coAccount')?.value||'',password:$('coPassword')?.value||'',baidu_api_key:$('coBaiduKey')?.value||'',baidu_secret_key:$('coBaiduSecret')?.value||'',sync_interval_minutes:Number($('coInterval')?.value||5),ocr_enabled:$('coOcr')?.checked,enabled:true})});
+    if (Object.keys(updated).length) {
+      await api(CO_AUTOMATION_API, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(updated)});
+    }
+    toast('设置已保存'); closeCourtSettings(); await loadCourtOnline();
+  } catch(e) { toast(e.message || '保存失败'); }
+}
 async function courtChooseDownloadDirectory() { try { const r = await api(`${CO_API}/download-directory/select`, {method:'POST'}); if (r.cancelled) return; toast('已更新文书下载目录'); await loadCourtOnline(); } catch(e) { toast(e.message || '选择目录失败'); } }
 async function courtOpenDownloadDirectory() { try { await api(`${CO_API}/download-directory/open`, {method:'POST'}); } catch(e) { toast(e.message || '无法打开文件夹'); } }
 async function courtClearCredentials() { if (!confirm('确定清除法院账号、OCR 密钥和登录会话吗？')) return; try { await api(`${CO_API}/credentials`, {method:'DELETE'}); toast('已清除凭据'); closeCourtSettings(); await loadCourtOnline(); } catch(e) { toast(e.message || '清除失败'); } }
@@ -1472,6 +1503,7 @@ function openCourtSettings() {
             <label>文书下载目录<div class="jm-actions"><input class="input" id="coDownloadDir" value="${esc(status.download_directory || 'Stella 默认法院文书目录')}" readonly><button class="btn" onclick="courtChooseDownloadDirectory()">选择目录</button><button class="btn" onclick="courtOpenDownloadDirectory()">打开文件夹</button></div></label>
             <label class="court-settings-check"><input type="checkbox" id="coOcr" ${status.ocr_enabled?'checked':''}> 自动 OCR 验证码</label>
           </div>
+          <div class="court-settings-note" id="coAutomationOptions" aria-live="polite">正在读取案件自动化设置…</div>
         </div>
         <div class="court-dialog-foot">
           <span class="court-foot-hint">修改后点击“保存设置”立即生效</span>
@@ -1482,6 +1514,14 @@ function openCourtSettings() {
       </section>
     </div>`);
   revealCourtModal();
+  const options = $('coAutomationOptions');
+  api(CO_AUTOMATION_API, {bypassOffline:true}).then(settings => {
+    if (!options?.isConnected) return;
+    options.innerHTML = `<div class="court-settings-grid">
+      <label class="court-settings-check"><input type="checkbox" data-automation-key="court_hearings" ${settings.court_hearings ? 'checked' : ''}> 自动关联案件并添加开庭提醒</label>
+      <label class="court-settings-check"><input type="checkbox" data-automation-key="court_deliveries" ${settings.court_deliveries ? 'checked' : ''}> 自动关联案件并下载归档电子送达</label>
+    </div><span>关闭后仍会推荐关联案件，可在记录上确认并添加或归档。</span>`;
+  }).catch(() => { if (options?.isConnected) options.textContent = '暂时无法读取案件自动化设置'; });
 }
 
 async function openCourtLoginSetup() {
@@ -1565,29 +1605,39 @@ async function courtConfirmCaseLink(caseId) {
     closeCourtLinkModal(); toast('已关联案件'); await loadCourtOnline();
   } catch(e) { toast(e.message || '关联失败'); }
 }
-async function courtAddHearingReminder(id) {
-  const item = state.courtOnline.items.find(row => Number(row.id) === Number(id));
-  if (!item) return;
-  if (!Number(item.linked_case_id)) { toast('请先关联本地案件，再添加到开庭提醒'); return; }
+async function courtAddHearingReminder(id, caseId, button) {
+  if (button) button.disabled = true;
   try {
-    await api('/api/case-manager/hearings', {
-      method: 'POST',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({
-        case_id: Number(item.linked_case_id),
-        title: item.case_name || item.case_number || '开庭提醒',
-        reminder_type: item.hearing_type || '开庭',
-        hearing_at: item.hearing_at || '',
-        location: item.location || '',
-        case_no: item.case_number || '',
-        court: item.court_name || '',
-        notes: `来源：一张网开庭扫描${(item.case_name || item.case_number || '').trim() ? `\n${(item.case_name || item.case_number).trim()}` : ''}`,
-        source_key: `court-hearing:${Number(item.id)}`,
-      }),
+    const result = await api(`${CO_API}/hearings/${id}/reminder`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({case_id:caseId}),
     });
-    toast('已添加到开庭提醒');
+    closeCourtOnlineDetail();
+    toast(result.created ? '已添加到开庭提醒' : '开庭提醒已存在');
     await loadCourtOnline();
   } catch(e) { toast(e.message || '添加失败'); }
+  finally { if (button) button.disabled = false; }
+}
+const courtDeliveryArchives = new Set();
+async function courtConfirmDeliveryArchive(id, caseId, button) {
+  if (courtDeliveryArchives.has(id)) return;
+  courtDeliveryArchives.add(id);
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = '正在归档…';
+  try {
+    const result = await api(`${CO_API}/records/${id}/archive-all`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({case_id:caseId}),
+    });
+    closeCourtOnlineDetail();
+    const error = result.results?.find(item => !item.ok)?.error;
+    toast(result.failed ? `已归档 ${result.saved} 份，${result.failed} 份待处理${error ? `。${error}` : ''}` : `已归档 ${result.saved} 份送达文书`);
+  } catch(e) { toast(e.message || '归档失败'); }
+  finally {
+    courtDeliveryArchives.delete(id);
+    button.disabled = false;
+    button.textContent = label;
+    if (activeTab === 'courtOnline') await loadCourtOnline();
+  }
 }
 function courtOpenSpace(id) { const item = state.courtOnline.items.find(row => Number(row.id)===Number(id)); if (item?.case_space_url) window.open(item.case_space_url, '_blank', 'noopener'); }
 async function courtLoadChat(id) { try { const r = await api(`${CO_API}/records/${id}/chat`, {method:'POST'}); const lines = (r.items || []).map(item => { if(typeof item==='string') return esc(item); const text=esc(item.content||item.msg||item.text||JSON.stringify(item)); const fileUrl=item.url||item.fileUrl||item.previewUrl||item.downloadUrl||''; const fileName=esc(item.fileName||item.filename||item.name||'预览附件'); return `${text}${fileUrl?`<div><a class="btn" target="_blank" rel="noopener" href="${CO_API}/chat-file-preview?url=${encodeURIComponent(fileUrl)}">${fileName}</a></div>`:''}`; }).join('<hr>') || esc(r.message || '暂无可读取的私信'); $('drawerTitle').textContent='法院私信'; $('drawerBody').innerHTML=`<section class="detail-section"><div class="full-value">${lines}</div></section>`; $('drawerFoot').innerHTML='<button class="btn" onclick="closeEditor()">关闭</button>'; $('drawerMask').classList.add('show');$('drawer').classList.add('show','detail-mode'); } catch(e) { toast(e.message || '私信读取失败'); } }

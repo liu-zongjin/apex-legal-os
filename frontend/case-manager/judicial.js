@@ -1,5 +1,6 @@
 
 const JM_API = '/api/case-manager/judicial-messages';
+const JM_AUTOMATION_API = '/api/case-manager/judicial-automation/settings';
 async function openManualJudicialImport() {
   $('drawerTitle').textContent='导入司法短信';
   $('drawerBody').innerHTML=`<section class="detail-section"><p class="jm-help">粘贴短信，或选择文本文件、短信截图。识别后可修改文字；确认导入后沿用现有分析和案件关联流程，不会直接写入开庭或待办。</p><div class="jm-confirm-grid"><div class="full"><label>文本文件或截图</label><input class="input" id="jmImportFile" type="file" accept=".txt,.png,.jpg,.jpeg,.webp"></div><div class="full"><label>短信内容（截图识别后请核对）</label><textarea class="input" id="jmImportText" rows="10" maxlength="100000"></textarea></div><div><label>发件人（可留空）</label><input class="input" id="jmImportSender" maxlength="100"></div><div><label>接收时间（不确定时留空）</label><input class="input" id="jmImportReceived" placeholder="2026-10-20T09:00:00"></div></div><p id="jmImportStatus" class="jm-help" role="status"></p></section>`;
@@ -21,7 +22,7 @@ async function openManualJudicialImport() {
     catch(e){if($('jmImportStatus'))$('jmImportStatus').textContent=e.message;}finally{setBusy(false);}
   };
 }
-const JM_STATUS_LABELS = { pending:'待分类', suggested:'建议确认', confirmed:'已归类/关联', auto_written:'自动写入', ignored:'已忽略' };
+const JM_STATUS_LABELS = { pending:'待分类', suggested:'建议确认', confirmed:'已归类/关联', auto_written:'自动归入', ignored:'已忽略' };
 const JM_DEST_LABELS = { hearing:'开庭/听证记录', todo:'待办提醒', ledger:'案件台账', memo:'研究备忘录' };
 
 function linkifyJudicialMessageText(value, completeValue = value) {
@@ -288,14 +289,14 @@ function renderJudicialMessages(preserveScroll = false) {
   const allPageSelected = selectablePageIds.length > 0 && selectablePageIds.every(id => selectedIds.has(id));
   const cards = jm.items.length ? jm.items.map(item => {
     const action = item.workflow_status === 'auto_written'
-      ? `<button class="btn" onclick="event.stopPropagation(); undoJudicialMessage(${item.id})">撤销自动写入</button>`
+      ? `<button class="btn" onclick="event.stopPropagation(); openJudicialMessage(${item.id})">查看</button>`
       : item.workflow_status === 'pending' || item.workflow_status === 'suggested'
         ? `<button class="btn primary" onclick="event.stopPropagation(); openJudicialMessage(${item.id})">确认关联</button><button class="btn" title="仅忽略本条，不影响后续短信" onclick="event.stopPropagation(); ignoreJudicialMessage(${item.id})">忽略本条</button>`
         : `<button class="btn" onclick="event.stopPropagation(); openJudicialMessage(${item.id})">查看</button>`;
     return `<article class="jm-card ${Number(item.is_new||0) ? 'is-new' : ''} ${selectedIds.has(Number(item.id)) ? 'selected' : ''}" onclick="openJudicialMessage(${item.id})">
       <div><div class="jm-card-head"><input class="jm-card-select" type="checkbox" aria-label="选择短信" ${selectedIds.has(Number(item.id))?'checked':''} onclick="event.stopPropagation()" onchange="toggleJudicialSelection(${item.id},this.checked,this)">${Number(item.is_new||0) ? '<span class="jm-new-badge">本次新增</span>' : ''}${judicialStatusBadge(item.workflow_status)}${item.category ? `<span class="tag">${esc(item.category)}</span>` : ''}<strong>${esc(item.institution || item.sender || '疑似司法机构')}</strong></div>
       <p class="jm-card-body">${linkifyJudicialMessageText(item.raw_body_preview || '正文已按隐私规则清除', item.raw_body || item.raw_body_preview || '')}</p>
-      <div class="jm-card-meta"><span>收到：${esc(fmt(item.received_at))}</span><span>案号：${esc((JSON.parse(item.case_numbers_json || '[]')).join('、') || '未识别')}</span><span>关联：${esc(item.case_title || '待关联')}</span><span>类别/案件置信：${Number(item.category_confidence||0)}% / ${Number(item.case_confidence||0)}%</span></div></div>
+      <div class="jm-card-meta"><span>收到：${esc(fmt(item.received_at))}</span><span>案号：${esc((JSON.parse(item.case_numbers_json || '[]')).join('、') || '未识别')}</span><span>${item.workflow_status === 'suggested' ? '建议关联' : '关联'}：${esc(item.case_title || '待关联')}</span><span>类别/案件置信：${Number(item.category_confidence||0)}% / ${Number(item.case_confidence||0)}%</span></div></div>
       <div class="jm-actions">${action}</div>
     </article>`;
   }).join('') : `<div class="empty">当前筛选条件下没有司法短信</div>`;
@@ -372,10 +373,12 @@ async function openJudicialMessage(messageId) {
     const extracted = item.extracted || {};
     const selectedCase = Number(item.matched_case_id || item.suggested_case_id || 0);
     const selectedDestinations = new Set(item.default_destinations || ['ledger']);
+    const autoLinked = item.workflow_status === 'auto_written';
     const selectedCaseTitle = cases.find(row=>Number(row.id)===selectedCase)?.title || '';
-    const categoryOptions = (state.judicialMessages.categories || []).map(value=>`<option value="${esc(value)}" ${value===item.category?'selected':''}>${esc(value)}</option>`).join('');
-    const destinationHtml = Object.entries(JM_DEST_LABELS).map(([value,label])=>`<label><input type="checkbox" name="jmDestination" value="${value}" ${selectedDestinations.has(value)?'checked':''}> ${label}</label>`).join('');
-    const links = (item.links || []).map(link=>`<span class="tag">${esc(JM_DEST_LABELS[link.target_type] || link.target_type)} #${Number(link.target_id)}</span>`).join(' ');
+    const categories = state.judicialMessages.categories?.length ? state.judicialMessages.categories : [item.category].filter(Boolean);
+    const categoryOptions = categories.map(value=>`<option value="${esc(value)}" ${value===item.category?'selected':''}>${esc(value)}</option>`).join('');
+    const destinationHtml = Object.entries(JM_DEST_LABELS).map(([value,label])=>`<label><input type="checkbox" name="jmDestination" value="${value}" ${selectedDestinations.has(value)?'checked':''} onchange="updateJudicialConfirmLabel()"> ${label}</label>`).join('');
+    const links = (item.links || []).map(link=>`<span class="tag">${esc(JM_DEST_LABELS[link.target_type] || (link.target_type === 'appeal' ? '上诉/异议期' : link.target_type))} #${Number(link.target_id)}</span>`).join(' ');
     const documentStatus = {discovered:'待下载',downloading:'下载中',needs_login:'需要页面操作',waiting_confirmation:'文件已下载 · 待确认案件',downloaded:'文件已下载',verified:'文件已下载 · 已校验',archived:'文件已下载 · 已归档',failed:'下载失败',cancelled:'已取消'};
     const documentBatchActions = [];
     const documentRows = (item.documents || []).map(doc => {
@@ -420,9 +423,10 @@ async function openJudicialMessage(messageId) {
       <section class="detail-section jm-detail-section"><div class="jm-document-heading"><h3>送达文书</h3><div class="jm-document-heading-actions">${documentBatchActions.join('')}</div></div><div class="jm-section-content">
         <div id="jmDownloadProgress" hidden></div>
         ${documentRows?`<div class="jm-document-glow-host"><div class="jm-document-glow-content"><div class="mini-table-wrap jm-document-table"><table class="mini-table"><thead><tr><th>文件/来源</th><th>状态</th><th>提示/归档位置</th><th>操作</th></tr></thead><tbody>${documentRows}</tbody></table></div></div></div>`:'<p class="muted">这条短信中暂未发现文书链接或附件。</p>'}
-        <p class="jm-help">人民法院在线服务短信文书自动获取时，会向法院反馈签收回执，可能影响签收时间；文件状态与回执状态分别显示。已识别的广州仲裁委短信会经官网验证后下载全部材料。案件未确认或尚未绑定本地文件夹时，文件会保存在应用暂存区，绑定后点击“确认案件并归档”即可写入案件文件夹。正式归档时会按需创建短信送达归档文件夹，名称以主设置中的“案件文件夹命名”为准。</p>
+        <p class="jm-help">获取人民法院在线服务的文书时，可能向法院反馈签收回执并影响签收时间。文件状态和回执状态分别显示。需要验证的送达页可在此继续处理。未绑定本地文件夹时，文书保存在暂存区，绑定后可归档。</p>
       </div></section>
-      <section class="detail-section jm-detail-section"><h3>${item.workflow_status === 'auto_written' ? '自动写入结果' : '确认分类与关联'}</h3><div class="jm-confirm-grid jm-section-content">
+      <section class="detail-section jm-detail-section"><h3>${autoLinked ? '自动关联结果' : '确认分类与关联'}</h3><div class="jm-confirm-grid jm-section-content">
+        ${autoLinked ? `<div class="full"><label>已关联案件</label><strong>${esc(item.case_title || selectedCaseTitle || '未找到关联案件')}</strong></div>` : `
         <div class="full case-picker jm-case-picker"><label>关联案件</label><input type="hidden" id="jmCaseId" value="${selectedCase || ''}"><input class="input" id="jmCaseSearch" value="${esc(selectedCaseTitle)}" placeholder="输入案件名称、案号或当事人搜索" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="jmCaseLookupResults"><div class="lookup-results" id="jmCaseLookupResults" role="listbox"></div><p class="jm-help">可按案件名称、案号、当事人、案由或系列子案信息搜索。</p></div>
         <div><label>事项类别</label><select id="jmCategory">${categoryOptions}</select></div>
         <div><label>案号</label><input class="input" id="jmCaseNo" value="${esc((item.case_numbers || [])[0] || '')}"></div>
@@ -430,20 +434,37 @@ async function openJudicialMessage(messageId) {
         <div><label>时间/截止时间</label><input class="input" id="jmEventAt" type="datetime-local" value="${esc(String(extracted.event_at || '').replace(' ','T').slice(0,16))}"></div>
         <div class="full"><label>地点</label><input class="input" id="jmLocation" value="${esc(extracted.location || '')}"></div>
         <div class="full"><label>事项摘要</label><textarea id="jmSummary">${esc(extracted.summary || '')}</textarea></div>
-        <div class="full"><label>写入目标（可多选）</label><div class="jm-destinations">${destinationHtml}</div><p class="jm-help">开庭记录会复用现有案件台账和日历同步。研究备忘录会单独创建，不覆盖案件基本信息中的备忘字段。</p></div>
+        <div class="full"><label>写入目标（可多选）</label><div class="jm-destinations">${destinationHtml}</div><p class="jm-help">开庭记录会复用现有案件台账和日历同步。研究备忘录会单独创建，不覆盖案件基本信息中的备忘字段。</p></div>`}
       </div></section></div>`;
-    const controls = item.workflow_status === 'auto_written'
-      ? `<button class="btn" onclick="closeEditor()">关闭</button><button class="btn danger" onclick="bulkDeleteJudicialMessages([${item.id}])">删除短信</button><button class="btn danger" onclick="undoJudicialMessage(${item.id})">撤销自动写入</button>`
-      : `<button class="btn" onclick="closeEditor()">关闭</button><button class="btn danger" onclick="bulkDeleteJudicialMessages([${item.id}])">删除短信</button>${['pending','suggested'].includes(item.workflow_status)?`<button class="btn" onclick="reanalyzeJudicialMessage(${item.id})">重新分析</button><button class="btn danger" title="仅忽略本条，不影响后续短信" onclick="ignoreJudicialMessage(${item.id})">忽略本条</button>`:''}<button class="btn primary" onclick="confirmJudicialMessage(${item.id})">${item.workflow_status==='confirmed'?'补充写入':'确认并写入'}</button>`;
-    ApexCasePicker.attach({ input: $('jmCaseSearch'), menu: $('jmCaseLookupResults'), request: api, value: selectedCase,
+    const controls = autoLinked
+      ? `<button class="btn" onclick="closeEditor()">关闭</button><button class="btn danger" onclick="bulkDeleteJudicialMessages([${item.id}])">删除短信</button><button class="btn danger" onclick="undoJudicialMessage(${item.id})">撤销自动归入</button>${hasUnarchivedJudicialDocuments(item) ? `<button class="btn primary" onclick="confirmJudicialMessage(${item.id}, true)">保存送达文书</button>` : ''}`
+      : `<button class="btn" onclick="closeEditor()">关闭</button><button class="btn danger" onclick="bulkDeleteJudicialMessages([${item.id}])">删除短信</button>${['pending','suggested'].includes(item.workflow_status)?`<button class="btn" onclick="reanalyzeJudicialMessage(${item.id})">重新分析</button><button class="btn danger" title="仅忽略本条，不影响后续短信" onclick="ignoreJudicialMessage(${item.id})">忽略本条</button>`:''}<button class="btn primary" id="jmConfirmAction" onclick="confirmJudicialMessage(${item.id})">确认并写入</button>`;
+    if (!autoLinked) ApexCasePicker.attach({ input: $('jmCaseSearch'), menu: $('jmCaseLookupResults'), request: api, value: selectedCase,
       onInput: () => { $('jmCaseId').value = ''; },
       onSelect: selected => { $('jmCaseId').value = String(selected.id); $('jmCaseSearch').value = selected.title || ''; } });
     $('drawerFoot').innerHTML = controls;
+    updateJudicialConfirmLabel();
     $('drawerMask').classList.add('show'); $('drawer').classList.add('show','detail-mode');
     renderJudicialDownloadProgress();
     resumeJudicialDownloadProgress();
     if (Number(item.is_new || 0)) markJudicialMessagesRead([item.id], false);
   } catch (e) { toast(e.message || '短信详情加载失败'); }
+}
+
+function hasUnarchivedJudicialDocuments(item) {
+  return (item?.documents || []).some(doc => !['archived', 'cancelled'].includes(doc.status));
+}
+
+function updateJudicialConfirmLabel() {
+  const button = $('jmConfirmAction');
+  if (!button) return;
+  const item = state.judicialMessages.selected;
+  const hearing = Boolean(document.querySelector('input[name="jmDestination"][value="hearing"]:checked'));
+  const documents = hasUnarchivedJudicialDocuments(item);
+  if (hearing && documents) button.textContent = '确认开庭并处理文书';
+  else if (hearing) button.textContent = '确认并添加开庭';
+  else if (documents) button.textContent = '确认并归档文书';
+  else button.textContent = item?.workflow_status === 'confirmed' ? '补充写入' : '确认并写入';
 }
 
 const judicialDownloads = new Map();
@@ -718,7 +739,7 @@ function importJudicialDocument(messageId, documentId) {
 }
 
 async function archiveJudicialDocument(messageId, documentId) {
-  const caseId=Number($('jmCaseId')?.value||0);
+  const caseId = Number($('jmCaseId')?.value ?? state.judicialMessages.selected?.matched_case_id ?? 0);
   if(!caseId) return toast('请先选择关联案件');
   try {
     await api(`${JM_API}/${messageId}/documents/${documentId}/archive`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({case_id:caseId})});
@@ -732,14 +753,15 @@ async function openJudicialDocument(messageId, documentId) {
   catch(e) { toast(e.message||'文件当前不可用'); }
 }
 
-async function confirmJudicialMessage(messageId) {
+async function confirmJudicialMessage(messageId, archiveOnly = false) {
   if (globalThis.judicialConfirmBusy) return;
-  const destinations = [...document.querySelectorAll('input[name="jmDestination"]:checked')].map(input=>input.value);
+  const selected = state.judicialMessages.selected;
+  const destinations = archiveOnly ? [] : [...document.querySelectorAll('input[name="jmDestination"]:checked')].map(input=>input.value);
   const payload = {
-    case_id:Number($('jmCaseId')?.value || 0), category:$('jmCategory')?.value || '', destinations,
+    case_id:Number((archiveOnly ? selected?.matched_case_id : $('jmCaseId')?.value) || 0), category:$('jmCategory')?.value || '', destinations,
     fields:{ case_no:$('jmCaseNo')?.value || '', event_type:$('jmEventType')?.value || '', event_at:$('jmEventAt')?.value || '', location:$('jmLocation')?.value || '', summary:$('jmSummary')?.value || '' }
   };
-  if (!payload.case_id || !payload.category || !destinations.length) return toast('请选择案件、类别和至少一个写入目标');
+  if (!payload.case_id || (!archiveOnly && (!payload.category || !destinations.length))) return toast('请选择案件、类别和至少一个写入目标');
   globalThis.judicialConfirmBusy = true;
   const host = $('drawerBody');
   host.classList.add('jm-document-glow-host', 'jm-confirm-progress-host');
@@ -747,13 +769,13 @@ async function confirmJudicialMessage(messageId) {
   const disabled = controls.map(control => control.disabled);
   controls.forEach(control => { control.disabled = true; });
   const glow = startJudicialDocumentGlow(host);
-  glow.update('正在写入案件信息…');
+  glow.update(archiveOnly ? '正在准备归档文书…' : '正在写入案件信息…');
   const progress = document.createElement('div');
   progress.className = 'jm-confirm-progress';
   progress.innerHTML = '<progress aria-label="司法短信处理进度"></progress><span></span>';
   host.querySelector('.summary-generation-glow').appendChild(progress);
   const bar = progress.querySelector('progress'), detail = progress.querySelector('span');
-  let completed = false;
+  let completion = null;
   try {
     const response = await fetch(`${JM_API}/${messageId}/confirm?stream=1`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
     if (!response.ok || !response.body) throw new Error('无法启动处理，请重试');
@@ -767,20 +789,30 @@ async function confirmJudicialMessage(messageId) {
         if (!line.trim()) continue;
         const event = JSON.parse(line);
         if (event.stage === 'error') throw new Error(event.message);
-        if (event.stage === 'syncing') glow.update('案件信息已写入，正在同步…');
+        if (event.stage === 'syncing' && !archiveOnly) glow.update('案件信息已写入，正在同步…');
         if (event.stage === 'documents') {
           glow.update(event.total ? '正在处理关联文书…' : '正在完成处理…');
           if (event.total) { bar.max = event.total; bar.value = event.completed; detail.textContent = `已处理 ${event.completed} / ${event.total} 份文书`; }
         }
-        if (event.stage === 'done') completed = true;
+        if (event.stage === 'done') completion = event;
       }
       if (chunk.done) break;
     }
-    if (!completed) throw new Error('连接中断，请查看短信状态后再操作');
-    glow.update('处理完成');
+    if (!completion) throw new Error('连接中断，请查看短信状态后再操作');
+    const failure = completion.document_failures?.[0];
+    const pendingDocuments = Boolean(failure) || hasUnarchivedJudicialDocuments(completion.message);
+    glow.update(pendingDocuments ? '仍有文书待处理' : '处理完成');
     await glow.finish();
     globalThis.judicialConfirmBusy = false;
-    closeEditor(); toast('短信已确认，文书处理结果可在详情中查看'); await loadJudicialMessages(); await loadDashboard();
+    if (pendingDocuments || archiveOnly) {
+      await openJudicialMessage(messageId);
+      toast(pendingDocuments ? (failure?.error || '仍有文书待处理，请查看送达文书状态') : '送达文书已归档');
+    } else {
+      closeEditor();
+      toast('司法短信已处理');
+    }
+    await loadJudicialMessages();
+    await loadDashboard();
   } catch (e) {
     await glow.finish();
     toast(e.message || '确认失败，请查看短信状态后重试');
@@ -827,31 +859,55 @@ function openJudicialPermissionGuide() {
 
 async function openJudicialSettings() {
   try {
-    const settings = await api(`${JM_API}/settings`); state.judicialMessages.settings = settings;
+    const [settings, automation] = await Promise.all([api(`${JM_API}/settings`), api(JM_AUTOMATION_API)]);
+    state.judicialMessages.settings = settings;
+    state.judicialMessages.automationSettings = automation;
     const senderLines = (settings.trusted_senders || []).map(item=>`${item.sender} | ${item.institution || ''} | ${item.verified ? '是' : '否'}`).join('\n');
     const recipientPhoneLines = (settings.recipient_phones || []).join('\n');
     $('drawerTitle').textContent = '司法短信设置';
-    $('drawerBody').innerHTML = `<div class="jm-confirm-grid">
+    $('drawerBody').innerHTML = `<section class="detail-section jm-detail-section"><h3>案件自动处理</h3><div class="jm-confirm-grid jm-section-content">
+      <div class="full"><div class="jm-destinations"><label><input type="checkbox" role="switch" id="jmAutoWrite" aria-describedby="jmAutoWriteHelp" ${automation.sms_write ? 'checked' : ''} onchange="$('jmAutoDownload').disabled=!this.checked"> 自动关联案件并添加仲裁开庭提醒</label></div><p class="jm-help" id="jmAutoWriteHelp">关闭后仍会推荐关联案件，可在短信详情一键添加开庭或归档文书。</p></div>
+      <div class="full"><div class="jm-destinations"><label><input type="checkbox" role="switch" id="jmAutoDownload" aria-describedby="jmAutoDownloadHelp" ${automation.sms_downloads ? 'checked' : ''} ${automation.sms_write ? '' : 'disabled'}> 自动获取并归档送达文书</label></div><p class="jm-help" id="jmAutoDownloadHelp">仅在自动关联开启时生效。获取法院文书可能反馈签收回执并影响签收时间。关闭时仍可在短信详情中手动保存文书。</p></div>
+    </div></section><div class="jm-confirm-grid">
       <div><label>启用定时读取</label><select id="jmEnabled"><option value="1" ${settings.enabled?'selected':''}>启用</option><option value="0" ${!settings.enabled?'selected':''}>停用</option></select></div>
       <div><label>扫描间隔（分钟）</label><input class="input" id="jmInterval" type="number" min="1" max="60" value="${Math.round(Number(settings.poll_interval_seconds||300)/60)}"></div>
       <div><label>首次补扫天数</label><input class="input" id="jmBackfill" type="number" min="1" max="3650" value="${Number(settings.backfill_days||90)}"></div>
       <div><label>云端智能分析</label><select id="jmAiEnabled"><option value="1" ${settings.ai_enabled?'selected':''}>启用（仅候选短信）</option><option value="0" ${!settings.ai_enabled?'selected':''}>关闭</option></select></div>
       <div class="full"><label>AI 模型</label><select id="jmAiModel">${(settings.available_models||[]).map(model=>`<option value="${esc(model)}" ${model===settings.ai_model?'selected':''}>${esc(model)}</option>`).join('')}</select></div>
       <div class="full"><label>电子送达预置收件手机号（最多三个，每行一个）</label><textarea id="jmRecipientPhones" placeholder="每行输入一个 11 位手机号">${esc(recipientPhoneLines)}</textarea><p class="jm-help">法院身份核验将按填写顺序依次尝试前三个号码的后四位；如现有号码超过三个，请删除多余号码后保存。</p></div>
-      <div class="full"><label>受信发件人（每行：发件人 | 机构 | 是否验证）</label><textarea class="jm-settings-senders" id="jmTrustedSenders">${esc(senderLines)}</textarea><p class="jm-help">只有“是否验证”为“是”、机构相符、案号唯一、规则与 AI 完全一致且时间明确时，才允许自动写入。12368 默认仅作为候选来源，不默认授予自动写入资格。</p></div>
+      <div class="full"><label>受信发件人（每行：发件人 | 机构 | 是否验证）</label><textarea class="jm-settings-senders" id="jmTrustedSenders">${esc(senderLines)}</textarea><p class="jm-help">用于判断短信来源和机构。自动关联还会核对案号、当事人等案件信息。</p></div>
     </div>`;
-    $('drawerFoot').innerHTML = `<button class="btn" onclick="closeEditor()">取消</button><button class="btn primary" onclick="saveJudicialSettings()">保存设置</button>`;
+    $('drawerFoot').innerHTML = `<button class="btn" onclick="closeEditor()">取消</button><button class="btn primary" id="jmSaveSettings" onclick="saveJudicialSettings()">保存设置</button>`;
     $('drawerMask').classList.add('show'); $('drawer').classList.add('show');
   } catch (e) { toast(e.message || '设置加载失败'); }
 }
 
 async function saveJudicialSettings() {
+  const button = $('jmSaveSettings');
+  if (button.disabled) return;
   const trusted_senders = ($('jmTrustedSenders')?.value || '').split(/\n/).map(line=>line.trim()).filter(Boolean).map(line=>{
     const [sender,institution,verified] = line.split('|').map(value=>value.trim());
     return { sender, institution, verified:/^(是|1|true|verified)$/i.test(verified || '') };
   });
   const recipient_phones = [...new Set(($('jmRecipientPhones')?.value || '').split(/\n/).map(value=>value.replace(/\D/g,'')).filter(Boolean))];
   const payload = { enabled:$('jmEnabled').value==='1', poll_interval_seconds:Math.max(1,Number($('jmInterval').value||5))*60, backfill_days:Number($('jmBackfill').value||90), ai_enabled:$('jmAiEnabled').value==='1', ai_model:$('jmAiModel').value, trusted_senders, recipient_phones };
-  try { await api(`${JM_API}/settings`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}); closeEditor(); toast('司法短信设置已保存'); await loadJudicialMessages(); }
-  catch (e) { toast(e.message || '保存失败'); }
+  const automation = Object.fromEntries([
+    ['sms_write', $('jmAutoWrite').checked], ['sms_downloads', $('jmAutoDownload').checked],
+  ].filter(([key, value]) => state.judicialMessages.automationSettings[key] !== value));
+  let settingsSaved = false;
+  button.disabled = true;
+  try {
+    await api(`${JM_API}/settings`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    settingsSaved = true;
+    if (Object.keys(automation).length) {
+      await api(JM_AUTOMATION_API, {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(automation)});
+    }
+    if (button.isConnected) closeEditor();
+    toast('司法短信设置已保存');
+    await loadJudicialMessages();
+  } catch (e) {
+    toast(settingsSaved ? `自动处理设置未保存：${e.message || '请重试'}` : (e.message || '设置保存失败'));
+  } finally {
+    button.disabled = false;
+  }
 }

@@ -4,10 +4,11 @@ from __future__ import annotations
 import re
 import urllib.parse
 import zipfile
+from io import BytesIO
 from pathlib import Path
 from typing import Dict, List
 
-from .judicial_sms_parsing import _norm, extract_case_numbers, extract_document_urls
+from .judicial_sms_parsing import _norm, extract_case_numbers, extract_document_urls, normalize_case_no
 
 
 GZAC_SEARCH_HOSTS = {"new.gzac.org", "new.gziac.cn"}
@@ -306,3 +307,50 @@ def _infer_document_type(content: bytes, suffix: str, original: str = "") -> str
     except Exception:
         pass
     return ""
+
+
+def document_opening_text(content: bytes, suffix: str) -> str:
+    """Read the first text page when the delivered document has one."""
+    try:
+        if suffix == ".pdf":
+            try:
+                from pypdf import PdfReader
+            except ImportError:
+                from PyPDF2 import PdfReader
+            return (PdfReader(BytesIO(content)).pages[0].extract_text() or "")[:3500]
+        if suffix == ".docx":
+            from docx import Document
+            return "\n".join(p.text for p in Document(BytesIO(content)).paragraphs[:25])[:3500]
+    except Exception:
+        # Scanned and damaged inputs may have no readable text or trigger reader-specific exceptions.
+        pass
+    return ""
+
+
+def judgment_stage(opening_text: str, filename: str, notice_numbers: List[str]) -> tuple[str, str]:
+    """Recognize a civil or administrative judgment and its own case number."""
+    number_pattern = re.compile(r"^（\d{4}）[\u4e00-\u9fff]{1,3}\d*(民初|行初|民终|行终)\d+号$")
+    title_pattern = r"(?P<kind>民事|行政)?判决书"
+    heading_and_number = re.search(
+        rf"(民事|行政)判决书([（(]\d{{4}}[）)][\u4e00-\u9fff]{{1,3}}\d*(?:民初|行初|民终|行终)\d+号)",
+        re.sub(r"\s+", "", opening_text)[:300],
+    )
+    if heading_and_number:
+        numbers = [normalize_case_no(heading_and_number[2])]
+        kind = heading_and_number[1]
+    else:
+        stem = re.sub(r"\s+", "", Path(filename).stem)
+        filename_title = re.search(title_pattern, stem)
+        if not filename_title or re.search(r"裁定书|通知书|上诉状|送达回证|质证|证据|法律意见|判决书的|判决书说明|刑事|仲裁", stem):
+            return "", ""
+        kind = filename_title["kind"] or ""
+        numbers = extract_case_numbers(stem) or notice_numbers
+    stages = {
+        (match[1], number) for value in numbers
+        if (number := normalize_case_no(value)) and (match := number_pattern.fullmatch(number))
+        and (not kind or match[1][0] == kind[0])
+    }
+    if len(stages) != 1:
+        return "", ""
+    case_stage, case_no = stages.pop()
+    return ("first" if case_stage.endswith("初") else "second"), case_no

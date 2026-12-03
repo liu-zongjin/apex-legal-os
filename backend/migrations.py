@@ -498,6 +498,16 @@ def _add_document_history_representative_details(connection: sqlite3.Connection)
             connection.execute(f"ALTER TABLE document_history ADD COLUMN {column} TEXT DEFAULT ''")
 
 
+def _add_preservation_renewals(connection):
+    from .preservation_renewals import add_schema
+    add_schema(connection)
+
+
+def _add_judicial_automation(connection):
+    from .judicial_automation import add_schema
+    add_schema(connection)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     (1, "baseline_pre_numbered_schema", _baseline),
     (2, "series_detail_field_mappings", _add_series_detail_field_mappings),
@@ -529,6 +539,8 @@ MIGRATIONS: tuple[Migration, ...] = (
     (28, "ai_history_case_assignment", _add_ai_history_case),
     (29, "memory_version_status", _add_memory_version_status),
     (30, "document_history_representative_details", _add_document_history_representative_details),
+    (31, "preservation_renewals", _add_preservation_renewals),
+    (32, "judicial_automation", _add_judicial_automation),
 )
 
 

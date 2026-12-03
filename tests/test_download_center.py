@@ -65,7 +65,7 @@ class DownloadCenterTests(unittest.TestCase):
                                   json={'case_id': 1, 'confirmed': True, 'purpose': 'ai_answer'})
         self.assertEqual(result.status_code, 200, result.text)
         output = Path(result.json()['path'])
-        self.assertEqual(output.parent, self.case_root / 'Stella办案成果')
+        self.assertEqual(output.parent, self.case_root / 'stella办案工作成果')
         (self.case_root / '原始材料.txt').write_text('匿名材料')
         self.assertEqual(_expand_ai_paths(self.case_root, ['__CASE_ROOT__'], output_name='Stella办案成果'), ['原始材料.txt'])
 

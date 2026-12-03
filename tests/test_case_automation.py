@@ -64,8 +64,8 @@ class CaseAutomationTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def test_folder_defaults_preserve_existing_bindings_until_reset(self):
-        expected = {"ai_answer": "#Stella办案成果", "mail_material": "#Stella邮箱材料",
+    def test_folder_defaults_upgrade_only_previous_work_product_name_until_reset(self):
+        expected = {"ai_answer": "stella办案工作成果", "mail_material": "#Stella邮箱材料",
                     "court_document": "#Stella短信电子送达", "download_material": "#Stella下载材料",
                     "contract": "#委托合同及授权", "case_archive": "#Stella案卷归档"}
         self.assertEqual(get_folder_binding(self.get_db, 1)["subdirs"], expected)
@@ -78,7 +78,7 @@ class CaseAutomationTests(unittest.TestCase):
         with self.get_db() as connection:
             connection.execute("DELETE FROM app_preferences WHERE preference_key='case_folder_names'")
             connection.execute("UPDATE case_manager_folder_bindings SET subdirs_json='{}'")
-        self.assertEqual(get_folder_binding(self.get_db, 1)["subdirs"], legacy)
+        self.assertEqual(get_folder_binding(self.get_db, 1)["subdirs"], {**legacy, "ai_answer": expected["ai_answer"]})
         self.assertTrue((old / "材料.txt").exists())
         save_case_folder_names(self.get_db, expected)
         self.assertTrue((self.case_folder / expected["mail_material"] / "材料.txt").exists())

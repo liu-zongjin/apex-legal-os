@@ -19,22 +19,6 @@
 #caseVisualization :is(h2,h3,h4,p) { margin: 0; }
 #caseVisualization :is(h3,h4) { font-size: 14px; line-height: 1.5; }
 #caseVisualization small { font-weight: 500; color: var(--apex-text-secondary); }
-#caseVisualization .cv-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  column-gap: var(--apex-space-4);
-  row-gap: var(--apex-space-2);
-  padding: var(--apex-space-5) var(--apex-space-6);
-  border-bottom: 1px solid var(--cv-line);
-}
-#caseVisualization .cv-heading h2 {
-  font-size: clamp(20px, 2.25vw, 25px);
-  line-height: 1.3;
-  letter-spacing: -.045em;
-  font-weight: 650;
-}
 #caseVisualization .cv-meta {
   color: var(--apex-text-secondary);
   font-size: 12px;
@@ -410,13 +394,23 @@
   box-shadow: var(--apex-shadow-sm);
 }
 #caseVisualization .cv-canvas.cv-reading > svg { min-width: var(--cv-reading-width, 0px); }
+#caseVisualization .cv-canvas.cv-overview { container-type: size; }
+#caseVisualization .cv-canvas.cv-overview > svg { width: min(100%, calc(100cqh * var(--cv-paper-ratio))); }
 #caseVisualization .cv-canvas:focus-visible { outline: 2px solid var(--apex-accent); outline-offset: -2px; }
 #caseVisualization .cv-canvas svg [data-diagram-kind] { cursor: pointer; }
 #caseVisualization .cv-canvas svg [data-diagram-source]:focus-visible { outline: 2px solid var(--apex-accent); outline-offset: 2px; }
 #caseVisualization .cv-canvas svg.cv-movable [data-diagram-kind="node"]:not([data-diagram-note]) { touch-action: none; }
 #caseVisualization .cv-canvas svg.cv-dragging { user-select: none; }
 #caseVisualization .cv-canvas svg.cv-dragging [data-diagram-kind="node"]:not([data-diagram-note]) { cursor: grabbing; }
-#caseVisualization .cv-stage-help { padding: var(--apex-space-2) var(--apex-space-4); }
+#caseVisualization .cv-stage-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--apex-space-2);
+  padding: var(--apex-space-2) var(--apex-space-4);
+  border-top: 1px solid var(--cv-line);
+}
+#caseVisualization .cv-stage-footer .button { flex: none; }
 
 #caseVisualization .cv-inspector {
   display: grid;
@@ -806,7 +800,6 @@
   border-radius: 0;
   overflow: hidden;
 }
-#caseVisualization.cv-fullscreen .cv-heading { display: none; }
 #caseVisualization.cv-fullscreen .cv-editor { flex: 1 1 auto; height: auto; min-height: 0; }
 #caseVisualization.cv-fullscreen :is(.cv-stage,.cv-inspector,.cv-drafts) { min-height: 0; }
 #caseVisualization.cv-fullscreen .cv-canvas { max-height: none; }
@@ -819,8 +812,7 @@
 
 @media (max-width: 1000px) {
   #caseVisualization .cv-library,
-  #caseVisualization .cv-composer,
-  #caseVisualization .cv-heading { padding-inline: var(--apex-space-4); }
+  #caseVisualization .cv-composer { padding-inline: var(--apex-space-4); }
   #caseVisualization .cv-editor { grid-template-columns: minmax(0,1fr) minmax(225px,270px); grid-template-rows: auto minmax(0,1fr); }
   #caseVisualization .cv-drafts {
     grid-column: 1/-1;

@@ -95,11 +95,50 @@ class WorkflowTests(unittest.TestCase):
 
         save_case_folder_names(self.service.get_db, {'ai_answer': '匿名成果目录'})
 
-        self.assertFalse((self.root / '#Stella办案成果').exists())
-        self.assertTrue((self.root / '匿名成果目录' / job['id'] / 'task.json').is_file())
+        self.assertFalse((self.root / 'stella办案工作成果').exists())
+        self.assertTrue((self.root / '匿名成果目录' / '过程文件' / job['id'] / 'task.json').is_file())
         response = self.client.get(endpoint + '/artifacts/0')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content, original.content)
+
+    def test_previous_default_migrates_task_and_explicit_export_keeps_its_original(self):
+        from backend.download_center import DownloadStore
+
+        job = self.fact()
+        output = self.root / 'stella办案工作成果'
+        legacy = self.root / '#Stella办案成果'
+        (output / '过程文件' / job['id']).rename(output / job['id'])
+        output.rename(legacy)
+        (legacy / '保留成果.txt').write_text('匿名手工成果')
+        with self.service.get_db() as connection:
+            connection.execute("UPDATE case_manager_folder_bindings SET subdirs_json=?",
+                               (json.dumps({'ai_answer': legacy.name}),))
+            connection.commit()
+        response = self.client.get('/api/case-workflows/cases/1/tasks')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(legacy.exists())
+        self.assertTrue((output / '过程文件' / job['id'] / 'task.json').is_file())
+        self.assertTrue((output / '保留成果.txt').is_file())
+        index = next(index for index, row in enumerate(job['artifacts']) if row['name'].endswith('.docx'))
+        endpoint = f"/api/case-workflows/cases/1/tasks/{job['id']}/artifacts/{index}"
+        original = self.client.get(endpoint)
+        store = DownloadStore(self.folder / 'exports')
+        with patch('backend.download_center.get_store', return_value=store):
+            first = self.client.post(endpoint + '/export', params={'revision': job['revision']})
+            second = self.client.post(endpoint + '/export', params={'revision': job['revision']})
+            with patch.object(store, 'create', side_effect=OSError('unavailable')):
+                unregistered = self.client.post(endpoint + '/export', params={'revision': job['revision']})
+        for result in (first, second):
+            self.assertEqual(result.status_code, 200, result.text)
+            artifact = self.root / result.json()['path']
+            self.assertEqual(artifact.parent, output / '事实核对')
+            self.assertEqual(artifact.read_bytes(), original.content)
+            self.assertTrue(store.get(result.json()['id'])['case_saved'])
+        self.assertNotEqual(first.json()['name'], second.json()['name'])
+        self.assertEqual(unregistered.status_code, 200, unregistered.text)
+        self.assertIsNone(unregistered.json()['id'])
+        self.assertTrue(unregistered.json()['warning'])
+        self.assertEqual((self.root / unregistered.json()['path']).read_bytes(), original.content)
 
     def test_running_workflow_finishes_before_its_output_folder_is_moved(self):
         started, resume = threading.Event(), threading.Event()
@@ -117,14 +156,14 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(created.status_code, 200, created.text)
             self.assertTrue(started.wait(5))
             save_case_folder_names(self.service.get_db, {'ai_answer': '匿名成果目录'})
-            self.assertTrue((self.root / '#Stella办案成果').is_dir())
+            self.assertTrue((self.root / 'stella办案工作成果').is_dir())
         finally:
             resume.set()
 
         job = self.done(created.json())
         self.assertEqual(job['status'], 'completed', job)
-        self.assertFalse((self.root / '#Stella办案成果').exists())
-        self.assertTrue((self.root / '匿名成果目录' / job['id'] / 'task.json').is_file())
+        self.assertFalse((self.root / 'stella办案工作成果').exists())
+        self.assertTrue((self.root / '匿名成果目录' / '过程文件' / job['id'] / 'task.json').is_file())
 
     def plan(self):
         pdf(self.root/'证据A.pdf',3)
@@ -163,7 +202,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual((mapping['start'],mapping['end']),(1,3))
         self.assertEqual(mapping['source_mappings'][0]['selected_pages'],[1,3])
         self.assertEqual(mapping['source_mappings'][1]['start'],3)
-        directory=self.root/'#Stella办案成果'/book['id']
+        directory=self.root/'stella办案工作成果'/'过程文件'/book['id']
         with fitz.open(directory/next(a['path'] for a in book['artifacts'] if a['name']=='证据册.pdf')) as compiled:
             self.assertIn('page 1',compiled[0].get_text());self.assertIn('page 3',compiled[1].get_text());self.assertIn('page 2',compiled[2].get_text())
         workbook=load_workbook(directory/next(a['path'] for a in book['artifacts'] if a['name']=='证据目录.xlsx'))
@@ -347,7 +386,7 @@ class WorkflowTests(unittest.TestCase):
         job['status']='cancelled';self.service.save(root,job)
         prefix=f'/api/case-workflows/cases/1/tasks/{job["id"]}'
         self.assertEqual(self.client.get(prefix+'/material-info',params={'path':'scan.png'}).status_code,200)
-        preview=root/'#Stella办案成果'/job['id']/('preview-'+job['sources'][0]['sha256'][:20])/'material.pdf'
+        preview=root/'stella办案工作成果'/'过程文件'/job['id']/('preview-'+job['sources'][0]['sha256'][:20])/'material.pdf'
         preview.write_bytes(b'not the original preview')
         self.assertEqual(self.client.get(prefix+'/material-info',params={'path':'scan.png'}).status_code,409)
 
@@ -513,7 +552,7 @@ class WorkflowTests(unittest.TestCase):
             records = result.json()['records']
             self.assertEqual({Path(item['name']).suffix for item in records}, {'.pdf','.docx'})
             files = [Path(store.get(item['id'])['path']) for item in records]
-            self.assertTrue(all(file.is_file() and file.parent.parent.name == '时间轴成果' for file in files))
+            self.assertTrue(all(file.is_file() and file.parent.name == '时间轴成果' for file in files))
             self.assertEqual({file.name for file in files}, {file.name for file in files[0].parent.iterdir()})
             all_formats = self.client.post(prefix+'/timeline-export-files', json={**body,'formats':['pdf','svg','docx','xlsx','md']})
             self.assertEqual(all_formats.status_code, 200, all_formats.text)
@@ -544,7 +583,7 @@ class WorkflowTests(unittest.TestCase):
     def test_timeline_pdf_export_rejects_symlink_output_directory(self):
         job=self.done(self.create({'kind':'timeline','paths':['合同.txt']}).json())
         outside=self.folder/'outside';outside.mkdir()
-        (self.root/'#Stella办案成果'/'时间轴成果').symlink_to(outside,target_is_directory=True)
+        (self.root/'stella办案工作成果'/'时间轴成果').symlink_to(outside,target_is_directory=True)
         prefix=f'/api/case-workflows/cases/1/tasks/{job["id"]}'
         with patch('backend.download_center.get_store') as store:
             response=self.client.post(prefix+'/timeline-export-pdf',json={'revision':job['revision']})
@@ -891,7 +930,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.client.get(prefix+'/artifacts/0?revision=99').status_code,404)
         self.assertEqual(self.client.put(prefix+'/review',json={'revision':1,'reviews':[]}).status_code,409)
         for artifact in response.json()['artifacts']:
-            path=self.root/'#Stella办案成果'/job['id']/artifact['path']
+            path=self.root/'stella办案工作成果'/'过程文件'/job['id']/artifact['path']
             if path.suffix=='.xlsx':
                 wb=load_workbook(path);self.assertEqual(wb.active.max_row,3);wb.close()
             if path.suffix=='.docx':self.assertIn('事实核对',Document(path).paragraphs[0].text)
@@ -971,7 +1010,7 @@ class WorkflowTests(unittest.TestCase):
         for job in jobs:
             self.assertEqual(job['status'],'completed',job)
             self.assertEqual([(m['start'],m['end']) for m in job['mapping']],[(1,1),(2,3)])
-            directory=self.root/'#Stella办案成果'/job['id']
+            directory=self.root/'stella办案工作成果'/'过程文件'/job['id']
             artifact=next(a for a in job['artifacts'] if a['name']=='证据册.pdf')
             with fitz.open(directory/artifact['path']) as doc:
                 self.assertEqual(len(doc),3);self.assertEqual(len(doc.get_toc()),2)
@@ -1016,7 +1055,7 @@ class WorkflowTests(unittest.TestCase):
     def test_formula_text_is_not_executable_in_workbook(self):
         job=self.done(self.create({'kind':'fact_check','paths':['合同.txt'],'draft':'=HYPERLINK("bad","x")'}).json())
         artifact=next(a for a in job['artifacts'] if a['name'].endswith('.xlsx'))
-        wb=load_workbook(self.root/'#Stella办案成果'/job['id']/artifact['path']);self.assertEqual(wb.active.cell(2,2).data_type,'s');wb.close()
+        wb=load_workbook(self.root/'stella办案工作成果'/'过程文件'/job['id']/artifact['path']);self.assertEqual(wb.active.cell(2,2).data_type,'s');wb.close()
 
     def test_pdf_analysis_body_excludes_mastheads_and_keeps_original_pages(self):
         path = self.root / 'anonymous-letter.pdf'

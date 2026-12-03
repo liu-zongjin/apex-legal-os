@@ -196,7 +196,7 @@ class AgentTaskTests(unittest.TestCase):
         self.assertIn('原文校验', job['error'])
         self.assertEqual(job['child'].get('analysis_items', []), [])
         self.assertFalse(job['child']['artifacts'])
-        response_file = self.root / '#Stella办案成果' / job['child_id'] / 'analysis-response-1.json'
+        response_file = self.root / 'stella办案工作成果' / '过程文件' / job['child_id'] / 'analysis-response-1.json'
         self.assertTrue(response_file.is_file())
         proposal = json.loads(json.loads(response_file.read_text())['response'])
         self.assertEqual(proposal['items'][0]['evidence'][0]['quote'], '不存在的引句')
@@ -261,7 +261,7 @@ class AgentTaskTests(unittest.TestCase):
         self.assertEqual(job['status'], 'succeeded', job)
         self.assertEqual(job['calls_used'], 2)
         self.assertEqual(job['child']['coverage']['chunks'], 2)
-        parsed = json.loads((self.root / '#Stella办案成果' / job['child_id'] / 'parsed-sources.json').read_text())
+        parsed = json.loads((self.root / 'stella办案工作成果' / '过程文件' / job['child_id'] / 'parsed-sources.json').read_text())
         ref = job['child']['analysis_items'][0]['evidence'][0]
         original = next(row['text'] for row in parsed['sources'] if row['id'] == ref['id'])
         self.assertIn(ref['quote'], original)
@@ -296,7 +296,7 @@ class AgentTaskTests(unittest.TestCase):
         response = self.client.post(self.url(job['id']) + '/resume', json={'generation': current['generation']})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(self.done(job['id'])['status'], 'succeeded')
-        self.assertEqual(len(list((self.root / '#Stella办案成果').glob('*/task.json'))), 1)
+        self.assertEqual(len(list((self.root / 'stella办案工作成果' / '过程文件').glob('*/task.json'))), 1)
 
     def test_source_change_blocks_resume_and_old_artifact_download(self):
         job = self.done(self.create()['id'])
@@ -313,7 +313,7 @@ class AgentTaskTests(unittest.TestCase):
         _, first = self.workflows.create_owned(*args)
         _, second = self.workflows.create_owned(*args)
         self.assertEqual(first['id'], second['id'])
-        self.assertEqual(len(list((self.root / '#Stella办案成果').glob('*/task.json'))), 1)
+        self.assertEqual(len(list((self.root / 'stella办案工作成果' / '过程文件').glob('*/task.json'))), 1)
         self.assertEqual(self.create()['id'], task_id)
         self.assertEqual(self.done(task_id)['status'], 'succeeded')
         self.assertEqual(self.calls, ['timeline', 'analysis'])
@@ -389,7 +389,7 @@ class AgentTaskTests(unittest.TestCase):
         job = self.done(self.create(draft=draft)['id'])
         self.assertEqual(job['status'], 'succeeded', job)
         self.assertEqual(self.calls, ['timeline', 'analysis'])
-        cache = self.root / '#Stella办案成果' / job['child_id'] / 'parsed-sources.json'
+        cache = self.root / 'stella办案工作成果' / '过程文件' / job['child_id'] / 'parsed-sources.json'
         parsed = json.loads(cache.read_text())
         self.assertEqual([row['path'] for row in parsed['sources']], ['contract.txt', '本次粘贴文书'])
         self.assertEqual(parsed['sources'][1]['text'], draft)

@@ -12,6 +12,9 @@ from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs
 
 from backend import judicial_messages as jm
+from backend.judicial_automation import add_schema as add_automation_schema
+from backend.case_automation import COURT_DOCUMENT_SUBDIR, bind_case_folder
+from tests.case_manager_fixture import case_manager_client
 from backend.judicial_messages import (
     _attributed_text,
     _best_message_body,
@@ -332,6 +335,7 @@ class JudicialMessageStorageTests(unittest.TestCase):
             )
             conn.execute("INSERT INTO case_manager_cases(id,title) VALUES (1,'测试案件')")
             conn.execute("INSERT INTO case_manager_todos(id,case_id,title,updated_at) VALUES (7,1,'提交材料','2026-07-22 10:00:00')")
+            add_automation_schema(conn)
             conn.commit()
         _ensure_schema(self.get_db)
 
@@ -1154,6 +1158,175 @@ class JudicialMessageStorageTests(unittest.TestCase):
         self.assertEqual(repeated["candidates"], 0)
         with self.get_db() as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM case_manager_judicial_messages").fetchone()[0], 1)
+
+
+class JudicialAutomationWorkflowTests(unittest.TestCase):
+    sms_path = "/api/case-manager/judicial-messages"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        staging = patch.object(jm, "JUDICIAL_STAGING_DIR", self.root / "staging")
+        staging.start()
+        self.addCleanup(staging.stop)
+        self.client, self.db = case_manager_client(self.root / "case-manager.db")
+        self.addCleanup(self.client.close)
+        with self.db() as conn:
+            conn.execute("INSERT INTO case_manager_cases(id,title,created_at,updated_at) VALUES (1,'示例案件','old','old')")
+            conn.execute("UPDATE case_manager_message_settings SET ai_enabled=0")
+        self.case_dir = self.root / "示例案件文件"
+        self.case_dir.mkdir()
+        bind_case_folder(self.db, 1, str(self.case_dir), self.case_dir, self.case_dir.stat())
+
+    def insert_sms(self, body, received_at, number):
+        with self.db() as conn:
+            return int(conn.execute(
+                """INSERT INTO case_manager_judicial_messages
+                   (source_rowid, fingerprint, received_at, raw_body, case_numbers_json, service,created_at,updated_at)
+                   VALUES (1,?,?,?,?,'SMS','old','old')""",
+                (hashlib.sha256((body + received_at).encode()).hexdigest(), received_at, body, json.dumps([number], ensure_ascii=False)),
+            ).lastrowid)
+
+    def test_arbitration_hearing_deduplication_and_manual_fallback(self):
+        number = "（2026）穗仲案字第888号"
+        tomorrow = dt.date.today() + dt.timedelta(days=1)
+        with self.db() as conn:
+            conn.execute(
+                "INSERT INTO case_manager_case_numbers(case_id,case_no,court,created_at,updated_at) VALUES (1,?,'示例仲裁委员会','old','old')",
+                (number,),
+            )
+        for second, hour in enumerate(["09", "09", "15"]):
+            disabled = hour == "15"
+            if disabled:
+                with self.db() as conn:
+                    conn.execute("INSERT INTO case_manager_judicial_automation_settings VALUES ('sms_write',0)")
+            body = f"【示例仲裁委员会】案号：{number}，定于{tomorrow.isoformat()} {hour}:30在第六仲裁庭开庭，庭室地址为：测试路1号，敬请准时到庭。"
+            message_id = self.insert_sms(body, f"2026-01-01 08:30:0{second}", number)
+            response = self.client.post(f"{self.sms_path}/{message_id}/reanalyze")
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["workflow_status"], "suggested" if disabled else "auto_written")
+        response = self.client.post(f"{self.sms_path}/{message_id}/confirm", json={
+            "case_id": 1, "category": "开庭/庭询/听证", "destinations": ["hearing"],
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        with self.db() as conn:
+            hearings = conn.execute("SELECT hearing_at FROM case_manager_hearings ORDER BY hearing_at").fetchall()
+            notices = conn.execute("SELECT source FROM case_manager_judicial_automation_notices WHERE kind='hearing'").fetchall()
+        self.assertEqual([row[0] for row in hearings], [f"{tomorrow} 09:30", f"{tomorrow} 15:30"])
+        self.assertEqual([row[0] for row in notices], ["judicial_sms"])
+
+    def test_archived_judgments_generate_deduplicated_calendar_deadlines(self):
+        from io import BytesIO
+        from PIL import Image
+
+        buffer = BytesIO()
+        Image.new("RGB", (5, 5)).save(buffer, "PNG")
+        png = buffer.getvalue()
+        attachments = (
+            ("2026-01-31", "（2026）粤0101民初101号", "民事判决书.png"),
+            ("2026-08-31", "（2026）粤01民终102号", "民事判决书.png"),
+            ("2026-09-03", "（2026）粤01民终102号", "民事判决书.png"),
+            ("2026-09-04", "（2026）粤01民终103号", "对民事判决书的质证意见.png"),
+        )
+        for received_at, number, filename in attachments:
+            body = f"【示例人民法院】请查收{number}文书 https://example.test/delivery"
+            message_id = self.insert_sms(body, received_at, number)
+            detail = self.client.get(f"{self.sms_path}/{message_id}").json()
+            document_id = detail["documents"][0]["id"]
+            stem = f"{self.sms_path}/{message_id}/documents/{document_id}"
+            self.assertEqual(self.client.post(f"{stem}/import", files={"file": (filename, png, "image/png")}).status_code, 200)
+            with patch("backend.case_automation._set_court_document_default_tag"):
+                saved = self.client.post(f"{stem}/archive", json={"case_id": 1})
+                self.assertEqual(saved.status_code, 200, saved.text)
+                self.assertEqual(self.client.post(f"{stem}/archive", json={"case_id": 1}).status_code, 200)
+        with self.db() as conn:
+            rows = conn.execute("SELECT appeal_type,start_at,deadline_at,notes FROM case_manager_appeals ORDER BY id").fetchall()
+        self.assertEqual([tuple(row)[:3] for row in rows], [
+            ("上诉", "2026-01-31", "2026-02-15"), ("再审审查", "2026-08-31", "2027-02-28"),
+        ])
+        self.assertTrue(all("按短信收到日暂估" in row["notes"] for row in rows))
+        self.assertTrue((self.case_dir / COURT_DOCUMENT_SUBDIR).is_dir())
+        case_dates = {"title": "示例案件", "case_numbers": [
+            {"case_no": "（2026）粤0101民初101号", "first_judgment_served_at": "2026-02-02"},
+            {"case_no": "（2026）粤01民终102号", "second_judgment_effective_at": "2026-09-02"},
+        ]}
+        revised = self.client.put("/api/case-manager/cases/1", json=case_dates)
+        self.assertEqual(revised.status_code, 200, revised.text)
+        with self.db() as conn:
+            rows = conn.execute("SELECT appeal_type,start_at,deadline_at FROM case_manager_appeals ORDER BY id").fetchall()
+        self.assertEqual([tuple(row) for row in rows], [
+            ("上诉", "2026-02-02", "2026-02-17"), ("再审审查", "2026-09-02", "2027-03-02"),
+        ])
+
+    def test_sms_download_opt_in_archives_pending_attachments_and_groups_notice(self):
+        no = "（2026）粤0101民初66号"
+        received = dt.datetime.now().isoformat(sep=" ", timespec="seconds")
+        body = f"【示例人民法院】请查收{no}电子送达材料。"
+        with self.db() as conn:
+            conn.execute(
+                "INSERT INTO case_manager_case_numbers(case_id,case_no,court,created_at,updated_at) VALUES (1,?,'示例人民法院','old','old')",
+                (no,),
+            )
+        message_id = self.insert_sms(body, received, no)
+        for index in range(2):
+            filename = f"送达材料{index}.pdf"
+            source = self.root / filename
+            source.write_bytes(f"%PDF-1.7\nexample-{index}".encode())
+            with self.db() as conn:
+                conn.execute(
+                    """INSERT INTO case_manager_message_documents
+                       (message_id,source_kind,source_path,original_filename,created_at,updated_at)
+                       VALUES (?,'attachment',?,?,'old','old')""",
+                    (message_id, str(source), filename),
+                )
+        response = self.client.post(f"{self.sms_path}/{message_id}/reanalyze")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["workflow_status"], "auto_written")
+        self.assertEqual([item["status"] for item in response.json()["documents"]], ["discovered", "discovered"])
+        with self.db() as conn:
+            conn.execute("INSERT INTO case_manager_judicial_automation_settings VALUES ('sms_downloads',1)")
+        with patch.object(jm, "_message_rows", return_value=([], 0)), \
+                patch.object(jm, "_safe_attachment_path", side_effect=Path), \
+                patch("backend.case_automation._set_court_document_default_tag"):
+            for _ in range(2):
+                scanned = self.client.post(f"{self.sms_path}/scan")
+                self.assertEqual(scanned.status_code, 200, scanned.text)
+        with self.db() as conn:
+            grouped = conn.execute("SELECT source,source_id,file_count FROM case_manager_judicial_automation_notices WHERE kind='delivery'").fetchall()
+        self.assertEqual([tuple(row) for row in grouped], [("judicial_sms", message_id, 2)])
+        self.assertEqual(len(list((self.case_dir / COURT_DOCUMENT_SUBDIR).glob("*.pdf"))), 2)
+
+    def test_hearing_time_can_come_from_an_archived_arbitration_notice(self):
+        from docx import Document
+
+        case_no = "（2026）穗仲案字第606号"
+        tomorrow = dt.date.today() + dt.timedelta(days=1)
+        notice = Document()
+        notice.add_paragraph("示例仲裁委员会")
+        notice.add_paragraph("开庭通知书")
+        notice.add_paragraph(f"案号：{case_no}，本案定于{tomorrow} 10:30开庭，开庭地点：测试路3号。")
+        attachment = self.root / "开庭通知书.docx"
+        notice.save(attachment)
+        body = f"【示例仲裁委员会】请查收{case_no}电子送达材料。"
+        message_id = self.insert_sms(body, dt.datetime.now().isoformat(sep=" "), case_no)
+        with self.db() as conn:
+            conn.execute(
+                "INSERT INTO case_manager_case_numbers(case_id,case_no,court,created_at,updated_at) VALUES (1,?,'示例仲裁委员会','old','old')",
+                (case_no,),
+            )
+            conn.execute("INSERT INTO case_manager_judicial_automation_settings VALUES ('sms_downloads',1)")
+            conn.execute(
+                """INSERT INTO case_manager_message_documents
+                   (message_id,source_kind,source_path,original_filename,created_at,updated_at)
+                   VALUES (?,'attachment',?,?,'old','old')""", (message_id, str(attachment), attachment.name),
+            )
+        with patch.object(jm, "_safe_attachment_path", side_effect=Path), patch("backend.case_automation._set_court_document_default_tag"):
+            response = self.client.post(f"{self.sms_path}/{message_id}/reanalyze")
+        self.assertEqual(response.status_code, 200, response.text)
+        with self.db() as conn:
+            hearings = conn.execute("SELECT hearing_at,location FROM case_manager_hearings").fetchall()
+        self.assertEqual([tuple(row) for row in hearings], [(f"{tomorrow} 10:30", "测试路3号")])
 
 
 if __name__ == "__main__":

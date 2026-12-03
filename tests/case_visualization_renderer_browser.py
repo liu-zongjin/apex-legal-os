@@ -270,6 +270,39 @@ def check(engine, executable):
                 projectDispute.edges.every(relation => edgeGroup(projectGraph.svg,relation.id)) &&
                 JSON.stringify(projectDispute) === savedProject;
 
+              const executionDispute = {title:'样例设备执行异议案',layout:'network',nodes:[
+                {id:'buyer',type:'subject',label:'匿名买受方'},
+                {id:'seller',type:'subject',label:'匿名出卖方'},
+                {id:'creditor',type:'subject',label:'匿名申请执行方'},
+                {id:'order',type:'document',label:'样例执行裁定'},
+                {id:'payment',type:'issue',label:'价款是否付清'},
+                {id:'equipment',type:'object',label:'样例机床'},
+                {id:'procedure',type:'issue',label:'异议审查程序争议'},
+                {id:'seizure',type:'event',label:'查封设备'},
+                {id:'agreement',type:'contract',label:'样例设备订购协议'},
+              ],edges:[
+                {id:'sale',from:'buyer',to:'seller',label:'订购设备'},
+                {id:'contract',from:'buyer',to:'seller',label:'签订买卖合同'},
+                {id:'objection',from:'buyer',to:'order',label:'提出执行异议'},
+                {id:'debt',from:'creditor',to:'seller',label:'主张债权'},
+                {id:'lawsuit',from:'creditor',to:'order',label:'不服裁定提起诉讼'},
+                {id:'review-payment',from:'order',to:'payment',direction:'none',label:'涉及付款事实'},
+                {id:'suspension',from:'order',to:'equipment',label:'裁定中止执行'},
+                {id:'review-procedure',from:'order',to:'procedure',direction:'none',label:'涉及审查程序'},
+                {id:'seizure-asset',from:'seizure',to:'equipment',label:'查封标的'},
+                {id:'agreement-asset',from:'agreement',to:'equipment',direction:'none',label:'约定标的'},
+                {id:'agreement-party',from:'buyer',to:'agreement',label:'签订协议'},
+              ]};
+              const savedExecution = JSON.stringify(executionDispute);
+              const execution = show(executionDispute,{presentation:'connections'});
+              const branchedIds = ['order','payment','equipment','procedure','seizure','agreement'];
+              const branchColumns = new Set(branchedIds.map(id => execution.positions.get(id).x));
+              const executionBranchesStayReadable = branchColumns.size >= 3 &&
+                close(execution.positions.get('buyer').y,execution.positions.get('seller').y) &&
+                executionDispute.edges.every(edge => connector(execution.svg,edge.id) &&
+                  heads(execution.svg,edge.id) === (edge.direction === 'none' ? 0 : 1)) &&
+                JSON.stringify(executionDispute) === savedExecution;
+
               const parallel = {title:'共有端点的多条关系',layout:'network',nodes:[
                 {id:'a',label:'甲公司',type:'subject',x:90,y:230},
                 {id:'b',label:'乙公司',type:'subject',x:690,y:306},
@@ -308,6 +341,22 @@ def check(engine, executable):
               });
               const blockedEdgeGetsSafeDetour = pathPoints(detour).length > 2 && !detour.getAttribute('d').includes('Q') &&
                 avoids(pathPoints(detour),blocker);
+              const stacked = {title:'同列节点的独立连线',layout:'network',nodes:['source','block','near','far']
+                .map((id,index) => ({id,label:`样例节点 ${index + 1}`,x:130,y:180 + index * 180})),edges:[
+                {id:'nearby',from:'source',to:'near',label:'第一项关系'},
+                {id:'farther',from:'source',to:'far',label:'第二项关系'},
+              ]};
+              const stackedSvg = show(stacked,{presentation:'connections'}).svg;
+              const verticalSegments = path => {
+                const points = pathPoints(path);
+                return points.slice(1).flatMap((end,index) => {
+                  const start = points[index];
+                  return close(start.x,end.x) ? [{x:start.x,min:Math.min(start.y,end.y),max:Math.max(start.y,end.y)}] : [];
+                });
+              };
+              const [nearby,farther] = stacked.edges.map(edge => verticalSegments(connector(stackedSvg,edge.id)));
+              const independentDetours = nearby.length > 0 && farther.length > 0 && nearby.every(a =>
+                farther.every(b => !close(a.x,b.x) || Math.min(a.max,b.max) - Math.max(a.min,b.min) <= 8));
               const overlap = show({...obstacle,nodes:[obstacle.nodes[0],{...obstacle.nodes[2],x:80,y:260}]},
                 {presentation:'connections'}).svg;
               const blockedRelationRemainsEditable = !connector(overlap,'detour') && overlap.textContent.includes('连线说明') &&
@@ -498,8 +547,8 @@ def check(engine, executable):
                 partialDateRetained, invalidDateOmitted, leapDayScaled, datedEventIsPoint,
                 typesVisible, distinctShapes, eventTextPreserved, directionsVisible, rowsKeepTypesAndDirections,
                 exportedShapesMatch, separateStartPorts, displacedEdgesStayStraight, flowKeepsStructure,
-                projectStructureReadable, parallelArrowsSeparate, sameGeometryInExport, blockedEdgeGetsSafeDetour,
-                blockedRelationRemainsEditable, selfLoopRetainsDirection, diagonalLabelHasRoom,
+                projectStructureReadable, executionBranchesStayReadable, parallelArrowsSeparate, sameGeometryInExport, blockedEdgeGetsSafeDetour,
+                blockedRelationRemainsEditable, independentDetours, selfLoopRetainsDirection, diagonalLabelHasRoom,
                 semanticGraphExports:await exportAsImage(semantic), projectGraphExports:await exportAsImage(projectDispute,{presentation:'connections'}),
                 notesPreserveCaptions, denseGraphExports:await exportAsImage(network),
                 automaticRows:lanes.presentation === 'relations' && !lanes.movable,

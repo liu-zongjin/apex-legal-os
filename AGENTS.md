@@ -199,6 +199,10 @@ existing installers still send every minute. Track completion in
 
 - Preserve APEX's restrained Apple-inspired visual language. Use design tokens;
   do not introduce near-duplicate colors, spacing, radii, shadows, or controls.
+- Never use a decorative side stripe with inward-curving ends that resembles a
+  parenthesis. This includes using a thicker or differently colored side border
+  on a rounded container, and equivalent SVG or pseudo-element treatments.
+  Distinguish alerts with text, icons, or a subtle background color.
 - Do not use system- or browser-native dropdowns, dialogs, alerts, or similar
   controls inside an APEX page, including unstyled native HTML controls. Build
   or reuse APEX-styled menus, modals, drawers, and feedback components so their

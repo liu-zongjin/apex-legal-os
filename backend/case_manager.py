@@ -27,11 +27,18 @@ from .qcc_mcp import (
     lookup_company_profile as qcc_lookup_company_profile,
     resolve_company_candidates as qcc_search_company_candidates,
 )
-from .judicial_messages import annotate_message_sources, register_judicial_message_routes
+from .judicial_messages import (
+    annotate_message_sources, judgment_deadline_date, judgment_deadline_key, judgment_deadline_note,
+    register_judicial_message_routes,
+)
 from .download_center import create_judicial_tracker, update_judicial_tracker
 from .prepaid_expenses import prepaid_expense_offline_snapshot, register_prepaid_expense_routes
 from .pwa import PWA_SHELL_VERSION
-from .matter_local_links import register_routes as register_matter_local_link_routes
+from .matter_local_links import (
+    choose_local_path, local as require_local_matter_request,
+    register_routes as register_matter_local_link_routes, renewal_material_paths, save_renewal_materials,
+)
+from .preservation_renewals import annotate_preservations, register_routes as register_preservation_renewal_routes
 from .hearing_case_numbers import sync_hearing_case_numbers
 from .case_calendar import (
     BASE_REMINDER_DAYS,
@@ -920,6 +927,7 @@ def register_case_manager_routes(
     )
     register_prepaid_expense_routes(app, get_db)
     register_matter_local_link_routes(app, get_db)
+    register_preservation_renewal_routes(app, get_db)
 
     def db_get_case(conn, title: str) -> Optional[Dict[str, Any]]:
         row = conn.execute("SELECT * FROM case_manager_cases WHERE title=?", (title,)).fetchone()
@@ -1480,7 +1488,9 @@ def register_case_manager_routes(
             case["case_numbers"] = [row_dict(r) for r in conn.execute("SELECT * FROM case_manager_case_numbers WHERE case_id=? ORDER BY sort_order,id", (case_id,)).fetchall()]
             case["todos"] = [row_dict(r) for r in conn.execute("SELECT * FROM case_manager_todos WHERE case_id=? ORDER BY datetime(remind_at) DESC,id DESC", (case_id,)).fetchall()]
             case["hearings"] = [row_dict(r) for r in conn.execute("SELECT * FROM case_manager_hearings WHERE case_id=? ORDER BY datetime(hearing_at) DESC,id DESC", (case_id,)).fetchall()]
-            case["preservations"] = [row_dict(r) for r in conn.execute("SELECT * FROM case_manager_preservations WHERE case_id=? ORDER BY date(deadline_at) DESC,id DESC", (case_id,)).fetchall()]
+            case["preservations"] = annotate_preservations(conn, [row_dict(r) for r in conn.execute(
+                "SELECT * FROM case_manager_preservations WHERE case_id=? ORDER BY date(deadline_at) DESC,id DESC",
+                (case_id,)).fetchall()])
             case["appeals"] = [row_dict(r) for r in conn.execute("SELECT * FROM case_manager_appeals WHERE case_id=? ORDER BY date(deadline_at) DESC,id DESC", (case_id,)).fetchall()]
             case["claims"] = [row_dict(r) for r in conn.execute("SELECT * FROM case_manager_claims WHERE case_id=? ORDER BY sort_order,id", (case_id,)).fetchall()]
             case["milestones"] = [row_dict(r) for r in conn.execute("SELECT * FROM case_manager_milestones WHERE case_id=? ORDER BY datetime(happened_at),sort_order,id", (case_id,)).fetchall()]
@@ -1589,7 +1599,7 @@ def register_case_manager_routes(
         return {"counts": counts, "upcoming": upcoming, "calendar": settings or {"enabled": 0, "calendar_name": DEFAULT_CALENDAR_NAME}}
 
 
-    def sync_first_judgment_appeals(case_id: int, case_title: str, case_numbers: List[Dict[str, Any]]) -> None:
+    def sync_judgment_appeals(case_id: int, case_title: str, case_numbers: List[Dict[str, Any]]) -> None:
         with get_db() as conn:
             old_ids = [
                 int(r[0])
@@ -1605,8 +1615,30 @@ def register_case_manager_routes(
             if old_ids:
                 conn.executemany("DELETE FROM case_manager_appeals WHERE id=?", [(item_id,) for item_id in old_ids])
             for case_no in case_numbers:
+                number = norm(case_no.get("case_no"))
+                sms_reminders = {}
+                for stage, field in (("first", "first_judgment_served_at"), ("second", "second_judgment_effective_at")):
+                    start = parse_date(case_no.get(field))
+                    if not start or not number:
+                        continue
+                    reminder = conn.execute(
+                        "SELECT * FROM case_manager_appeals WHERE case_id=? AND source_key=?",
+                        (case_id, judgment_deadline_key(case_id, stage, number)),
+                    ).fetchone()
+                    if not reminder:
+                        continue
+                    sms_reminders[stage] = reminder
+                    if reminder["notes"] != judgment_deadline_note(stage, False) or reminder["updated_at"] != reminder["created_at"]:
+                        continue
+                    deadline = judgment_deadline_date(start, stage)
+                    conn.execute(
+                        "UPDATE case_manager_appeals SET start_at=?,period_days=?,deadline_at=?,notes=?,updated_at=? WHERE id=?",
+                        (start.isoformat(), (deadline - start).days, deadline.isoformat(), judgment_deadline_note(stage, True),
+                         now_iso(), reminder["id"]),
+                    )
+                    new_ids.append(int(reminder["id"]))
                 served = parse_date(case_no.get("first_judgment_served_at"))
-                if not served:
+                if not served or "first" in sms_reminders:
                     continue
                 deadline = served + dt.timedelta(days=15)
                 appeal_item = {
@@ -2816,7 +2848,7 @@ def register_case_manager_routes(
                 CASE_AUDIT_LABELS,
             )
             conn.commit()
-        sync_first_judgment_appeals(case_id, norm(body.get("title")), saved_case_numbers)
+        sync_judgment_appeals(case_id, norm(body.get("title")), saved_case_numbers)
         return get_case_detail(case_id)
 
     @app.put("/api/case-manager/cases/{case_id}")
@@ -2895,7 +2927,7 @@ def register_case_manager_routes(
                 CASE_AUDIT_LABELS,
             )
             conn.commit()
-        sync_first_judgment_appeals(case_id, norm(body.get("title")), saved_case_numbers)
+        sync_judgment_appeals(case_id, norm(body.get("title")), saved_case_numbers)
         return get_case_detail(case_id)
 
     @app.put("/api/case-manager/cases/{case_id}/pinned")
@@ -3024,12 +3056,42 @@ def register_case_manager_routes(
 
     async def save_reminder(table: str, item_type: str, request: Request, item_id: int = 0):
         body = await request.json()
+        renewal_paths = {}
+        if item_type == "preservation" and "renewal_materials" in body:
+            try:
+                material_case_id = int(body.get("case_id") or 0) or None
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="关联案件无效")
+            renewal_paths = renewal_material_paths(
+                request, body["renewal_materials"], get_db=get_db, case_id=material_case_id,
+            )
         title = norm(body.get("title"))
         if not title and item_type != "todo":
             raise HTTPException(status_code=400, detail="案件名称不能为空")
         if item_type == "todo" and not norm(body.get("todo_title")):
             raise HTTPException(status_code=400, detail="待办事项不能为空")
         with get_db() as conn:
+            case_materials = {role: value["case_relative_path"] for role, value in
+                              (body.get("renewal_materials") or {}).items()
+                              if isinstance(value, dict) and "case_relative_path" in value} if item_type == "preservation" else {}
+            if case_materials:
+                # Fence a folder rebind between selection validation and the record write.
+                conn.execute("BEGIN IMMEDIATE")
+                binding = conn.execute("SELECT real_path FROM case_manager_folder_bindings WHERE case_id=?",
+                                       (material_case_id,)).fetchone()
+                if not binding:
+                    raise HTTPException(409, "案件文件夹绑定已变化，请重新选择材料")
+                from .case_files import _resolve_inside
+                try:
+                    root = Path(binding["real_path"]).resolve(strict=True)
+                    paths_changed = any(_resolve_inside(root, value, allow_root=False) != renewal_paths[role]
+                                        for role, value in case_materials.items())
+                except (OSError, RuntimeError):
+                    raise HTTPException(409, "案件文件夹当前不可用，请重新选择材料") from None
+                except HTTPException:
+                    raise HTTPException(409, "案件文件夹绑定或所选材料已变化，请重新选择材料") from None
+                if paths_changed:
+                    raise HTTPException(409, "案件文件夹绑定已变化，请重新选择材料")
             before = audit_row(conn, table, item_id)
             if item_id and not before:
                 raise HTTPException(status_code=404, detail="提醒记录不存在，请刷新列表后重试")
@@ -3093,6 +3155,20 @@ def register_case_manager_routes(
                 new_id = upsert_preservation(conn, body)
             else:
                 new_id = upsert_appeal(conn, body)
+            if item_type == "preservation":
+                if old_case_id and old_case_id != case_id:
+                    conn.execute("""DELETE FROM case_manager_matter_local_links
+                        WHERE preservation_id=? AND reference_role<>''""", (new_id,))
+                    if "renewal_court" not in body:
+                        body["renewal_court"] = ""
+                if "renewal_court" in body:
+                    court = norm(body["renewal_court"])
+                    if len(court) > 120 or len(court.splitlines()) > 1:
+                        raise HTTPException(400, "请填写原保全法院全称")
+                    conn.execute("UPDATE case_manager_preservations SET renewal_court=? WHERE id=?", (court, new_id))
+                save_renewal_materials(conn, new_id, renewal_paths)
+                conn.execute("""UPDATE case_manager_preservation_renewals SET retry_at=''
+                    WHERE preservation_id=? AND status='failed' """, (new_id,))
             if item_type == "hearing":
                 sync_hearing_to_case_ledger(conn, new_id)
             after = audit_row(conn, table, new_id)
@@ -3386,7 +3462,14 @@ def register_case_manager_routes(
 
     @app.get("/api/case-manager/preservations")
     def get_preservations(q: str = "", search_field: str = "all", due: str = "", limit: int = 300):
-        return {"items": annotate_series_reminders(list_table(get_db, "preservations", q=q, search_field=search_field, due=due, limit=limit))}
+        items = annotate_series_reminders(list_table(get_db, "preservations", q=q, search_field=search_field, due=due, limit=limit))
+        with get_db() as conn:
+            return {"items": annotate_preservations(conn, items)}
+
+    @app.post("/api/case-manager/preservations/renewal-materials/select")
+    def select_renewal_material(request: Request):
+        require_local_matter_request(request)
+        return choose_local_path("file")
 
     @app.post("/api/case-manager/preservations/recognize")
     async def recognize_preservation_notice(
@@ -3704,7 +3787,17 @@ def register_case_manager_routes(
             ),
         },
     )
+    def save_imported_hearing(conn, item: Dict[str, Any]) -> int:
+        item = {**item, "hearing_at": to_iso(item["hearing_at"])}
+        hearing_id = upsert_hearing(conn, item)
+        sync_hearing_to_case_ledger(conn, hearing_id)
+        add_audit_log(conn, item["case_id"], "hearing", hearing_id, "created", "一张网登记开庭提醒",
+                      {}, audit_row(conn, "case_manager_hearings", hearing_id), ENTITY_AUDIT_FIELDS["hearing"])
+        return hearing_id
+
     return {
         "clear_case_calendar_items": calendar.clear_case_calendar_items,
         "sync_case_calendar_items_if_enabled": calendar.sync_case_calendar_items_if_enabled,
+        "save_hearing": save_imported_hearing,
+        "sync_hearing_calendar": lambda hearing_id: calendar.auto_sync_if_enabled("hearing", hearing_id),
     }

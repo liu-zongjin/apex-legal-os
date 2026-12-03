@@ -48,8 +48,10 @@ CONTRACT_SUBDIR = "#委托合同及授权"
 CASE_ARCHIVE_SUBDIR = "#Stella案卷归档"
 LEGACY_CASE_ARCHIVE_SUBDIR = "APEX案卷归档"
 LEGACY_CASE_WORK_PRODUCT_SUBDIR = "Stella办案成果"
+PREVIOUS_CASE_WORK_PRODUCT_SUBDIR = "#Stella办案成果"
+CASE_PROCESS_SUBDIR = "过程文件"
 CASE_FOLDER_NAMES = {
-    "ai_answer": ("#Stella办案成果", "Stella 办案成果", "案件问答、时间轴及工作流生成的文件"),
+    "ai_answer": ("stella办案工作成果", "Stella 办案工作成果", "案件问答、时间轴、诉讼可视化及其他工作成果"),
     "mail_material": ("#Stella邮箱材料", "邮箱案件材料", "电子邮箱收取并归档到案件的附件"),
     "court_document": (COURT_DOCUMENT_SUBDIR, "电子送达归档", "司法短信、仲裁短信及法院在线服务文书"),
     "download_material": ("#Stella下载材料", "下载材料", "下载中心保存到案件的材料和扫描仪导入件"),
@@ -535,9 +537,17 @@ def _folder_names(conn: Any) -> dict[str, str]:
     ).fetchone()
     if row:
         stored = _loads(row[0], {})
-        return {key: stored.get(key, default) for key, default in _DEFAULT_FOLDER_NAMES.items()}
+        names = {key: stored.get(key, default) for key, default in _DEFAULT_FOLDER_NAMES.items()}
+        if names["ai_answer"] in (LEGACY_CASE_WORK_PRODUCT_SUBDIR, PREVIOUS_CASE_WORK_PRODUCT_SUBDIR):
+            names["ai_answer"] = _DEFAULT_FOLDER_NAMES["ai_answer"]
+        return names
     existing = conn.execute("SELECT 1 FROM case_manager_folder_bindings LIMIT 1").fetchone()
-    return dict(_LEGACY_FOLDER_NAMES if existing else _DEFAULT_FOLDER_NAMES)
+    return {**(_LEGACY_FOLDER_NAMES if existing else _DEFAULT_FOLDER_NAMES), "ai_answer": _DEFAULT_FOLDER_NAMES["ai_answer"]}
+
+
+def case_work_product_names(output_name: str) -> tuple[str, ...]:
+    return tuple(dict.fromkeys((output_name, _DEFAULT_FOLDER_NAMES["ai_answer"],
+                                LEGACY_CASE_WORK_PRODUCT_SUBDIR, PREVIOUS_CASE_WORK_PRODUCT_SUBDIR)))
 
 
 def get_case_folder_names(get_db: Callable[[], Any], root: Path | None = None) -> dict[str, str]:
@@ -564,6 +574,8 @@ def _validate_folder_names(value: Any, current: dict[str, str]) -> dict[str, str
         raise HTTPException(status_code=400, detail="请提供有效的案件子文件夹名称")
     reserved = {_folder_name_key(name): key for key, name in _DEFAULT_FOLDER_NAMES.items()}
     reserved.update({_folder_name_key(name): None for name in (*LEGACY_COURT_DOCUMENT_SUBDIRS, LEGACY_CASE_ARCHIVE_SUBDIR)})
+    reserved.update({_folder_name_key(name): None
+                     for name in (LEGACY_CASE_WORK_PRODUCT_SUBDIR, PREVIOUS_CASE_WORK_PRODUCT_SUBDIR)})
     names = dict(current)
     for key, name in value.items():
         label = CASE_FOLDER_NAMES[key][1]
@@ -932,6 +944,14 @@ def _reconcile_case_folders(
     get_db: Callable[[], Any], root: Path, applied: dict[str, str], desired: dict[str, str], changes: list,
 ) -> tuple[int, list[str]]:
     legacy_names = {"court_document": LEGACY_COURT_DOCUMENT_SUBDIRS}
+    if (applied["ai_answer"] == LEGACY_CASE_WORK_PRODUCT_SUBDIR and
+            desired["ai_answer"] == _DEFAULT_FOLDER_NAMES["ai_answer"] and
+            not os.path.lexists(root / applied["ai_answer"]) and
+            not os.path.lexists(root / desired["ai_answer"])):
+        # Bindings created before folder names were recorded can still hold the
+        # previous standard directory. Recover it as the applied location first.
+        if (root / PREVIOUS_CASE_WORK_PRODUCT_SUBDIR).is_dir():
+            applied["ai_answer"] = PREVIOUS_CASE_WORK_PRODUCT_SUBDIR
     if applied["case_archive"] != desired["case_archive"]:
         legacy_names["case_archive"] = (LEGACY_CASE_ARCHIVE_SUBDIR,)
     legacy_present = {key: [root / name for name in names if name not in (applied[key], desired[key]) and (root / name).is_dir() and not (root / name).is_symlink()]
@@ -2580,6 +2600,7 @@ def register_case_automation_routes(
         return {_folder_name_key(name) for name in (
             *binding["subdirs"].values(), *get_case_folder_names(get_db).values(),
             *LEGACY_COURT_DOCUMENT_SUBDIRS, LEGACY_CASE_ARCHIVE_SUBDIR,
+            *case_work_product_names(binding["subdirs"]["ai_answer"]),
         )}
 
     @app.put("/api/case-manager/cases/{case_id}/folder-binding")

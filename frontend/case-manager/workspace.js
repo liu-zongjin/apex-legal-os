@@ -569,7 +569,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=458', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=463', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -966,7 +966,7 @@ function caseManagerApiTimeout(method, isCaseManagerRead, url = '') {
   if (path.includes('/api/case-manager/court-online/browser/reveal')) return 120000;
   if (path.includes('/api/case-research/') && path.includes('/resources/select')) return 125000;
   if (path.includes('/with-resources')) return 120000;
-  if (/\/matters\/[^/]+\/\d+\/local-links\/select/.test(path)) return 125000;
+  if (/\/matters\/[^/]+\/\d+\/local-links\/select/.test(path) || path.includes('/preservations/renewal-materials/select')) return 125000;
   if (path.includes('/api/case-manager/calendar/sync')) return 10 * 60 * 1000;
   if (path.includes('/api/case-manager/calendar/')) return 120000;
   if (/\/api\/case-manager\/(hearings|preservations|todos|appeals)\/recognize/.test(path)) return 3 * 60 * 1000;
@@ -974,6 +974,7 @@ function caseManagerApiTimeout(method, isCaseManagerRead, url = '') {
   if (path.includes('/documents/') && path.includes('/browser-download')) return 6 * 60 * 1000;
   // These requests are monitored by live byte progress; large bundles can exceed 30 seconds.
   if (method === 'POST' && /\/judicial-messages\/\d+\/documents\/\d+\/download$/.test(path)) return 0;
+  if (method === 'POST' && /\/court-online\/records\/\d+\/archive-all$/.test(path)) return 0;
   if (method !== 'GET') return 30000;
   if (!isCaseManagerRead) return 15000;
   if (state.offlineMode && state.offlineReady) return 0;
