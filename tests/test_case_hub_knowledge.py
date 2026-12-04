@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
-from backend import ask_combined, case_files
+from backend import ask_combined, case_files, pkulaw_mcp, qcc_mcp
 
 
 class CaseFolderScopeTests(unittest.TestCase):
@@ -38,7 +38,13 @@ class CombinedCaseHubTests(unittest.IsolatedAsyncioTestCase):
              patch.object(ask_combined, 'knowledge_evidence', return_value=([article], [])) as knowledge, \
              patch.object(ask_combined, 'fada_evidence', return_value=([fada], [])) as fada_search, \
              patch('backend.case_research.search_cases_structured', search):
-            result = await ask_combined.answer_combined('生成报告','model',{'knowledge','fada','files','publicweb'},get_db=Connection,call_ai=ai,parse_file=None,file_scope={'case_id':1,'paths':['__CASE_ROOT__']},case_hub=True,original_question='检索支持被告观点的类案并生成报告')
+            result = await ask_combined.answer_combined(
+                '生成报告', 'model', {'knowledge', 'fada', 'files', 'publicweb'},
+                get_db=Connection, call_ai=ai, parse_file=None, search_articles=None,
+                load_fada_items=None, national_law_context=None,
+                file_scope={'case_id': 1, 'paths': ['__CASE_ROOT__']}, case_hub=True,
+                original_question='检索支持被告观点的类案并生成报告',
+            )
         self.assertEqual(knowledge.call_args.args[0], '工程款支付争议')
         self.assertEqual(fada_search.call_args.args[0], '工程款支付争议')
         self.assertEqual(search.call_args.args[0], '工程款支付争议\n检索目标：支持被告观点')
@@ -49,31 +55,49 @@ class CombinedCaseHubTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(ask_combined, 'file_evidence', AsyncMock(return_value=([], ['没有文字']))), \
              patch.object(ask_combined, 'knowledge_evidence') as knowledge:
             with self.assertRaises(HTTPException) as error:
-                await ask_combined.answer_combined('问题','model',{'files','knowledge'},get_db=lambda:None,call_ai=AsyncMock(),parse_file=None,case_hub=True,file_scope={'case_id':1,'paths':['__CASE_ROOT__']})
+                await ask_combined.answer_combined(
+                    '问题', 'model', {'files', 'knowledge'}, get_db=lambda: None, call_ai=AsyncMock(),
+                    parse_file=None, search_articles=None, load_fada_items=None, national_law_context=None,
+                    case_hub=True, file_scope={'case_id': 1, 'paths': ['__CASE_ROOT__']},
+                )
         self.assertEqual(error.exception.status_code, 422)
         knowledge.assert_not_called()
 
     async def test_legal_mcp_is_explicit_and_failure_does_not_invent_evidence(self):
-        from backend import main
         file_item = {'kind':'files','title':'材料','source':'a.txt','case_id':1,'block':'案件原文','excerpt':'原文'}
         async def ai(model, messages, **kwargs):
             return ('合同争议' if '提取具体争议焦点' in messages[0]['content'] else '结论【依据1】【依据2】', '', model)
         national = AsyncMock(return_value=('实际法规原文', []))
+        case_search = AsyncMock(return_value='实际案例原文')
         failed = AsyncMock(side_effect=RuntimeError('offline'))
+        unselected = AsyncMock(side_effect=AssertionError('unselected source called'))
         with patch.object(ask_combined, 'file_evidence', AsyncMock(return_value=([file_item], []))), \
-             patch.object(main, '_national_law_qa_context', national), \
-             patch.object(main, 'search_qcc_mcp_laws', failed):
-            result = await ask_combined.answer_combined('问题','model',{'files'},get_db=lambda:None,call_ai=ai,parse_file=None,case_hub=True,case_mcp_sources={'national_law','qcc_law'},file_scope={'case_id':1,'paths':['__CASE_ROOT__']})
-        self.assertEqual(national.await_count, 1)
-        self.assertEqual(failed.await_count, 1)
-        self.assertEqual(result['source_breakdown']['case_mcp'], 1)
+             patch.object(qcc_mcp, 'search_cases', case_search), \
+             patch.object(qcc_mcp, 'search_laws', failed), \
+             patch.object(pkulaw_mcp, 'search_cases', unselected):
+            result = await ask_combined.answer_combined(
+                '问题', 'model', {'files'}, get_db=lambda: None, call_ai=ai, parse_file=None,
+                search_articles=None, load_fada_items=None, national_law_context=national,
+                case_hub=True, case_mcp_sources={'national_law', 'qcc_case', 'qcc_law'},
+                file_scope={'case_id': 1, 'paths': ['__CASE_ROOT__']},
+                original_question='检索支持被告观点的类案',
+            )
+        national.assert_awaited_once_with('合同争议')
+        case_search.assert_awaited_once_with('合同争议\n检索目标：支持被告观点', top_k=8)
+        failed.assert_awaited_once_with('合同争议', top_k=6)
+        unselected.assert_not_awaited()
+        self.assertEqual(result['source_breakdown']['case_mcp'], 2)
         self.assertTrue(any('企查查法律法规检索失败' in warning for warning in result['warnings']))
 
     async def test_case_hub_rejects_missing_or_non_case_material_before_retrieval(self):
         for sources, scope in [({'knowledge'}, None), ({'knowledge','files'}, {'session_id':'local','file_ids':['1']}),
                                ({'files'}, {'case_id':1,'paths':[]})]:
             with self.subTest(sources=sources, scope=scope), self.assertRaises(HTTPException) as error:
-                await ask_combined.answer_combined('问题','model',sources,get_db=lambda:None,call_ai=AsyncMock(),parse_file=None,case_hub=True,file_scope=scope)
+                await ask_combined.answer_combined(
+                    '问题', 'model', sources, get_db=lambda: None, call_ai=AsyncMock(),
+                    parse_file=None, search_articles=None, load_fada_items=None, national_law_context=None,
+                    case_hub=True, file_scope=scope,
+                )
             self.assertEqual(error.exception.status_code, 422)
 
 class KnowledgePackTests(unittest.IsolatedAsyncioTestCase):

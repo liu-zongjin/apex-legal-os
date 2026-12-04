@@ -248,7 +248,8 @@ class SearchTransportTests(unittest.IsolatedAsyncioTestCase):
         call = AsyncMock(return_value=('结论【依据1】', '', 'fixture-model'))
         with patch.object(public_web_search, 'general_web_context', AsyncMock(return_value=(text, sources, ''))):
             result = await ask_combined.answer_combined('匿名合同', 'fixture-model', {'web'},
-                get_db=lambda: None, call_ai=call, parse_file=lambda *a: None)
+                get_db=lambda: None, call_ai=call, parse_file=None,
+                search_articles=None, load_fada_items=None, national_law_context=None)
         self.assertEqual(result['cited_sources'][0]['url'], 'https://example.org/a')
         self.assertEqual(result['external_sources'][0]['search_provider'], '元宝搜索')
         self.assertIn('匿名合同内容', call.call_args.args[1][1]['content'])
@@ -260,7 +261,8 @@ class SearchTransportTests(unittest.IsolatedAsyncioTestCase):
         call = AsyncMock(return_value=('结论【依据1】', '', 'fixture-model'))
         with patch.object(public_web_search, 'general_web_context', retrieval):
             await ask_combined.answer_combined('匿名合同', 'fixture-model', {'web'},
-                get_db=lambda: None, call_ai=call, parse_file=lambda *a: None, search_provider='tavily')
+                get_db=lambda: None, call_ai=call, parse_file=None, search_provider='tavily',
+                search_articles=None, load_fada_items=None, national_law_context=None)
         self.assertEqual(retrieval.call_args.kwargs['provider_override'], 'tavily')
 
     async def test_routes_do_not_return_secret_and_reject_cross_origin(self):

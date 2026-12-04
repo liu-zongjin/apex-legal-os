@@ -1,9 +1,13 @@
 import json
 import sqlite3
 import sys
-import types
+import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
+
+import httpx
+from fastapi import FastAPI
 
 from backend import ask_combined
 
@@ -16,6 +20,7 @@ class _Connection:
 class ArticleScopeTests(unittest.TestCase):
     def setUp(self):
         self.conn = sqlite3.connect(':memory:')
+        self.addCleanup(self.conn.close)
         self.conn.execute('CREATE TABLE articles (id INTEGER, title TEXT, tags TEXT, domains TEXT, created_at TEXT)')
         self.conn.execute('CREATE TABLE tag_groups (id INTEGER, name TEXT, category_id INTEGER)')
         self.conn.executemany('INSERT INTO articles VALUES (?,?,?,?,?)', [
@@ -39,11 +44,23 @@ class ArticleScopeTests(unittest.TestCase):
                 self.assertEqual(sorted(ask_combined.article_ids_for_scope(self.conn, scope) or []), expected)
 
     def test_invalid_explicit_scope_never_searches_the_whole_library(self):
-        for scope in ({'type': 'unknown'}, {'type': 'results', 'ids': '123'}, {'type': 'article', 'id': 'abc'}):
-            self.assertEqual(ask_combined.article_ids_for_scope(self.conn, scope), [])
+        scopes = [
+            {'type': 'unknown'}, {'type': 'results', 'ids': '123'}, {'type': 'article', 'id': 'abc'},
+            *({'type': value} for value in (None, '', False, 0)),
+        ]
+        search = Mock(side_effect=AssertionError('invalid selection expanded to the whole library'))
+        for scope in scopes:
+            with self.subTest(scope=scope):
+                evidence, notes = ask_combined.knowledge_evidence(
+                    '查找匿名材料', self.conn, scope, 5000, search_articles=search,
+                )
+                self.assertEqual(evidence, [])
+                self.assertTrue(notes)
+        search.assert_not_called()
 
     def test_whole_library_returns_none(self):
-        self.assertIsNone(ask_combined.article_ids_for_scope(self.conn, {'type': 'section'}))
+        for scope in (None, {}, {'type': 'section'}):
+            self.assertIsNone(ask_combined.article_ids_for_scope(self.conn, scope))
 
     def test_case_article_scope_reads_live_links_and_handles_broad_questions(self):
         self.conn.executescript("""
@@ -64,19 +81,18 @@ class ArticleScopeTests(unittest.TestCase):
         scope = {'type': 'case_articles', 'caseId': 61}
         self.assertEqual(ask_combined.article_ids_for_scope(self.conn, scope), [1])
         search = Mock(return_value=([], []))
-        main = types.ModuleType('backend.main')
-        main._search_ask_articles = search
-        main._plain_article_text = str
-        with patch.dict(sys.modules, {'backend.main': main}), patch('backend.main', main, create=True):
-            evidence, notes = ask_combined.knowledge_evidence('概括这些文章', self.conn, scope, 6000)
-            self.assertEqual([entry['article_id'] for entry in evidence], [1])
-            self.assertIn('本案原文', evidence[0]['block'])
-            self.assertTrue(notes)
-            self.assertEqual(search.call_args.kwargs['article_ids'], [1])
-            self.conn.execute('DELETE FROM research_project_articles WHERE project_id=10')
-            self.assertEqual(ask_combined.knowledge_evidence('概括这些文章', self.conn, scope, 6000),
-                             ([], ['本案没有可用的已绑定文章。']))
-            search.assert_called_once()
+        evidence, notes = ask_combined.knowledge_evidence(
+            '概括这些文章', self.conn, scope, 6000, search_articles=search,
+        )
+        self.assertEqual([entry['article_id'] for entry in evidence], [1])
+        self.assertIn('本案原文', evidence[0]['block'])
+        self.assertTrue(notes)
+        self.assertEqual(search.call_args.kwargs['article_ids'], [1])
+        self.conn.execute('DELETE FROM research_project_articles WHERE project_id=10')
+        self.assertEqual(ask_combined.knowledge_evidence(
+            '概括这些文章', self.conn, scope, 6000, search_articles=search,
+        ), ([], ['本案没有可用的已绑定文章。']))
+        search.assert_called_once()
 
 
 class CitationTests(unittest.TestCase):
@@ -123,30 +139,76 @@ class CitationTests(unittest.TestCase):
     def test_noncontiguous_retrieval_passages_never_share_a_citation(self):
         text = '第一处原文。' + '\n\n…（相关段落分隔）…\n\n' + '第二处原文。'
         self.assertEqual(list(ask_combined._evidence_spans(text)), ['第一处原文。', '第二处原文。'])
-        with patch('backend.main._search_ask_articles', return_value=([{'id': 1, 'title': '匿名文章', 'content': text}], [])):
-            items, _ = ask_combined.knowledge_evidence('问题', None, {'type': 'section'}, 5000)
+        search = Mock(return_value=([{'id': 1, 'title': '匿名文章', 'content': text}], []))
+        items, _ = ask_combined.knowledge_evidence(
+            '问题', None, {'type': 'section'}, 5000, search_articles=search,
+        )
         self.assertEqual([item['excerpt'] for item in items], ['第一处原文。', '第二处原文。'])
         self.assertEqual(ask_combined.citation_payload(items[1], 2)['quote'], '第二处原文。')
 
 
 class AnswerFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_route_passes_scoped_adapters_and_keeps_citations(self):
+        from backend import main
+
+        article = {'id': 11, 'title': '匿名文章', 'source': '本地知识库', 'content': '匿名文章原文。'}
+        selected_fada = {**CitationTests.items[1], 'answer': '已选答问原文。'}
+        other_fada = {**selected_fada, 'id': 'fada-00000001', 'answer': '未选答问原文。'}
+        search = Mock(return_value=([article], []))
+        load_fada_items = Mock(return_value=[selected_fada, other_fada])
+        model_call = AsyncMock(return_value=('结论【依据1】【依据2】', '', 'deepseek-chat'))
+        request_id = 'fixture_combined_adapters'
+        app = FastAPI()
+        app.post('/api/ask-combined')(main.ask_combined_sources)
+        with tempfile.TemporaryDirectory(prefix='stella-combined-ask-') as directory, \
+             patch.object(main, 'DB_PATH', Path(directory) / 'anonymous.db'), \
+             patch.object(main, '_plan_ask_intent', AsyncMock(return_value={'status': 'skipped'})), \
+             patch.object(main, '_resolve_follow_up_question', AsyncMock(return_value='检索问题')), \
+             patch.object(main, '_search_ask_articles', search), \
+             patch.object(main, '_load_fada_structured_items', load_fada_items), \
+             patch.object(main, '_call_ai_answer_with_continuation', model_call):
+            main.init_db()
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://fixture') as client:
+                response = await client.post('/api/ask-combined', data={
+                    'question': '匿名问题', 'model': 'deepseek-chat', 'sources': 'knowledge,fada',
+                    'kb_scope': json.dumps({'type': 'results', 'ids': [11]}), 'fada_ids': selected_fada['id'],
+                    'memory_enabled': 'false', 'request_id': request_id,
+                })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(search.call_args.args[0], '检索问题')
+        self.assertEqual(search.call_args.kwargs['article_ids'], [11])
+        load_fada_items.assert_called_once_with(include_notes=True)
+        evidence = model_call.await_args.args[1][1]['content']
+        self.assertIn('已选答问原文。', evidence)
+        self.assertNotIn('未选答问原文。', evidence)
+        result = response.json()
+        self.assertEqual([item['source_type'] for item in result['cited_sources']], ['article', 'fada'])
+        progress = main.get_ask_progress(request_id)
+        self.assertIn('combined_search', [event['stage'] for event in progress['events']])
+        self.assertEqual(progress['status'], 'complete')
+
     async def run_answer(self, reply, sources=('knowledge', 'fada'), file_scope=None):
         calls = []
+        article = {'id': 11, 'title': '文章甲', 'source': '最高法', 'content': '正文甲'}
+        fada = {**CitationTests.items[1], 'answer': '答问原文'}
+        search_articles = Mock(return_value=([article], []))
+        load_fada_items = Mock(return_value=[fada])
 
         async def call_ai(model, messages, **options):
             calls.append(messages)
             return reply, '', model
 
-        with patch.object(ask_combined, 'knowledge_evidence',
-                          return_value=([CitationTests.items[0]], [])), \
-                patch.object(ask_combined, 'fada_evidence',
-                             return_value=([CitationTests.items[1]], [])), \
-                patch.object(ask_combined, 'file_evidence',
-                             return_value=([CitationTests.items[2]], [])):
+        with patch.dict(sys.modules, {'backend.main': None}), patch('backend.main', None, create=True), \
+             patch.object(ask_combined, 'file_evidence', return_value=([CitationTests.items[2]], [])):
             result = await ask_combined.answer_combined(
                 '违约金能否调整？', 'deepseek-chat', set(sources), get_db=_Connection,
-                call_ai=call_ai, parse_file=lambda *_a, **_k: None,
-                kb_scope={'type': 'section'}, fada_scope={'ids': []}, file_scope=file_scope)
+                call_ai=call_ai, parse_file=None, search_articles=search_articles,
+                load_fada_items=load_fada_items, national_law_context=None,
+                kb_scope={'type': 'section'}, fada_scope={'ids': [fada['id']]}, file_scope=file_scope)
+        self.assertEqual(search_articles.call_count, int('knowledge' in sources))
+        self.assertEqual(load_fada_items.call_count, int('fada' in sources))
+        if 'fada' in sources:
+            load_fada_items.assert_called_once_with(include_notes=True)
         return result, calls
 
     async def test_two_sources_answer_once_with_unified_citations(self):
@@ -171,12 +233,11 @@ class AnswerFlowTests(unittest.IsolatedAsyncioTestCase):
         async def call_ai(model, messages, **options):
             return '不应调用', '', model
 
-        with patch.object(ask_combined, 'knowledge_evidence', return_value=([], ['知识库未命中'])), \
-                patch.object(ask_combined, 'fada_evidence', return_value=([], ['法答网未命中'])):
-            with self.assertRaises(Exception) as context:
-                await ask_combined.answer_combined(
-                    '问题', 'deepseek-chat', {'knowledge', 'fada'}, get_db=_Connection,
-                    call_ai=call_ai, parse_file=lambda *_a, **_k: None)
+        with self.assertRaises(Exception) as context:
+            await ask_combined.answer_combined(
+                '问题', 'deepseek-chat', {'knowledge', 'fada'}, get_db=_Connection,
+                call_ai=call_ai, parse_file=None, search_articles=Mock(return_value=([], [])),
+                load_fada_items=Mock(return_value=[]), national_law_context=None)
         self.assertIn('没有取得可用材料', str(getattr(context.exception, 'detail', context.exception)))
 
     async def test_files_only_uses_its_own_evidence(self):
@@ -193,7 +254,8 @@ class AnswerFlowTests(unittest.IsolatedAsyncioTestCase):
         with patch('backend.ai_context.model_budget', return_value=9000), \
              patch.object(ask_combined, 'knowledge_evidence', return_value=(large, [])):
             result = await ask_combined.answer_combined(
-                '问题', 'model', {'knowledge'}, get_db=_Connection, call_ai=ai, parse_file=None)
+                '问题', 'model', {'knowledge'}, get_db=_Connection, call_ai=ai, parse_file=None,
+                search_articles=None, load_fada_items=None, national_law_context=None)
         self.assertLess(result['source_breakdown']['knowledge'], 3)
         self.assertTrue(any('未纳入回答' in warning for warning in result['warnings']))
 

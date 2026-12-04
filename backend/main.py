@@ -5584,6 +5584,9 @@ async def ask_combined_sources(
     result = await answer_combined(
         resolved_question, model, wanted,
         get_db=get_db, call_ai=combined_model_call, parse_file=_parse_case_local_file,
+        search_articles=_search_ask_articles,
+        load_fada_items=_load_fada_structured_items,
+        national_law_context=_national_law_qa_context,
         kb_scope=kb_scope, fada_scope=fada_scope, file_scope=file_scope,
         skill_instruction=skill_instruction,
         progress=lambda text: _ask_progress_event(request_id, "combined_search", text),

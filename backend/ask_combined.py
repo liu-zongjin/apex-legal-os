@@ -77,7 +77,7 @@ def _ids_by_tags(conn, names):
 def article_ids_for_scope(conn, scope):
     """Resolve a knowledge scope to article IDs; None means the whole library."""
     scope = scope if isinstance(scope, dict) else {}
-    kind = str(scope.get("type") or "section")
+    kind = scope.get("type", "section")
     if kind == "article":
         try:
             article_id = int(scope.get("id") or 0)
@@ -118,17 +118,18 @@ def article_ids_for_scope(conn, scope):
     return None if kind == "section" else []
 
 
-def knowledge_evidence(question, conn, scope, budget, progress=None):
+def knowledge_evidence(question, conn, scope, budget, progress=None, *, search_articles):
     """Ranked local articles, trimmed to the knowledge share of the budget."""
-    from . import main
     case_articles = isinstance(scope, dict) and scope.get("type") == "case_articles"
     ids = article_ids_for_scope(conn, scope)
     if ids is not None and not ids:
         return [], ["本案没有可用的已绑定文章。" if case_articles else "所选知识库范围中没有可用的文章，本次未提供知识库材料。"]
-    articles, _counts = main._search_ask_articles(
+    articles, _counts = search_articles(
         question, conn, top_k=MAX_KNOWLEDGE_ARTICLES, article_ids=ids, original_question=question)
     notes = []
     if not articles and case_articles:
+        from .article_paragraphs import _plain_article_text
+
         # Broad prompts such as “总结这些文章” may contain none of the terms in the texts.
         candidates = ids[:MAX_KNOWLEDGE_ARTICLES]
         placeholders = ",".join("?" for _ in candidates)
@@ -137,7 +138,7 @@ def knowledge_evidence(question, conn, scope, budget, progress=None):
             candidates,
         ).fetchall()
         articles_by_id = {
-            article_id: {"id": article_id, "title": title, "content": main._plain_article_text(content or summary or "")[:6000],
+            article_id: {"id": article_id, "title": title, "content": _plain_article_text(content or summary or "")[:6000],
                          "source": url or filename or ""}
             for article_id, title, content, summary, url, filename in rows
         }
@@ -168,22 +169,23 @@ def knowledge_evidence(question, conn, scope, budget, progress=None):
     return items, notes
 
 
-def fada_evidence(question, scope, budget, progress=None):
+def fada_evidence(question, scope, budget, progress=None, *, load_fada_items):
     """法答网 authoritative answers, verbatim, trimmed to its share."""
-    from . import main
+    from .fada_catalog import _fada_query_tokens, _fada_score_item
+
     scope = scope if isinstance(scope, dict) else {}
     try:
-        library = main._load_fada_structured_items(include_notes=True)
+        library = load_fada_items(include_notes=True)
     except Exception as exc:  # noqa: BLE001 - surface a readable reason, not a 500
         return [], [f"法答网数据读取失败：{str(exc)[:120]}"]
     ids = {str(value) for value in (scope.get("ids") or []) if str(value).strip()}
     scoped = [item for item in library if str(item.get("id")) in ids] if ids else library
     if ids and not scoped:
         return [], ["所选法答网答问已不存在，本次未提供法答网材料。"]
-    tokens = main._fada_query_tokens(question)
+    tokens = _fada_query_tokens(question)
     scored = []
     for item in scoped:
-        score, snippets = main._fada_score_item(dict(item), tokens, "all")
+        score, snippets = _fada_score_item(dict(item), tokens, "all")
         hit_tokens = set()
         for snippet in snippets:
             hit_tokens.update(snippet.get("tokens", []))
@@ -355,6 +357,7 @@ def citation_payload(item, index):
 
 
 async def answer_combined(question, model, sources, *, get_db, call_ai, parse_file,
+                          search_articles, load_fada_items, national_law_context,
                           kb_scope=None, fada_scope=None, file_scope=None,
                           skill_instruction="", progress=None, case_hub=False, case_mcp_sources=None,
                           search_provider=None, original_question=None):
@@ -401,7 +404,9 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
             if progress:
                 progress("正在检索知识库文章")
             conn = get_db()
-            found, notes = knowledge_evidence(search_question, conn, kb_scope, shares["knowledge"], progress)
+            found, notes = knowledge_evidence(
+                search_question, conn, kb_scope, shares["knowledge"], progress, search_articles=search_articles,
+            )
             conn.close()
             conn = None
             items.extend(found)
@@ -409,7 +414,9 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
         if "fada" in wanted:
             if progress:
                 progress("正在检索法答网答问")
-            found, notes = fada_evidence(search_question, fada_scope, shares["fada"], progress)
+            found, notes = fada_evidence(
+                search_question, fada_scope, shares["fada"], progress, load_fada_items=load_fada_items,
+            )
             items.extend(found)
             warnings.extend(notes)
         if "files" in wanted and not case_hub:
@@ -459,6 +466,7 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
             if result.get('errors'):
                 warnings.append('部分公开案例检索未完成，请查看原文并补充检索。')
         if 'case_mcp' in wanted:
+            from . import pkulaw_mcp, qcc_mcp, yuandian_mcp
             from .case_research import search_cases_structured
             names = tuple('yuandian' if name == 'yuandian_case' else name for name in sorted(case_mcp_sources & {'aluris', 'yuandian_case'}))
             if progress:
@@ -475,14 +483,13 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
                 items.append({'kind':'case_mcp','title':title,'url':url if url.startswith(('http://', 'https://')) else '','excerpt':body[:400],'block':title+'\n'+body})
             if names and (not cases or result.get('errors')):
                 warnings.append('专业案例数据库未返回完整结果，请检查所选 MCP 的连接及权限。')
-            from . import main
             adapters = {
-                'national_law': ('国家法规库', lambda: main._national_law_qa_context(search_question)),
-                'yuandian_law': ('元典法律法规', lambda: main.search_yuandian_mcp_laws(search_question, top_k=6)),
-                'pkulaw_case': ('北大法宝案例库', lambda: main.search_pkulaw_mcp_cases(case_search_question, top_k=10)),
-                'pkulaw_law': ('北大法宝法律法规', lambda: main.search_pkulaw_mcp_laws(search_question, top_k=8)),
-                'qcc_case': ('企查查司法案例', lambda: main.search_qcc_mcp_cases(case_search_question, top_k=8)),
-                'qcc_law': ('企查查法律法规', lambda: main.search_qcc_mcp_laws(search_question, top_k=6)),
+                'national_law': ('国家法规库', lambda: national_law_context(search_question)),
+                'yuandian_law': ('元典法律法规', lambda: yuandian_mcp.search_laws(search_question, top_k=6)),
+                'pkulaw_case': ('北大法宝案例库', lambda: pkulaw_mcp.search_cases(case_search_question, top_k=10)),
+                'pkulaw_law': ('北大法宝法律法规', lambda: pkulaw_mcp.search_laws(search_question, top_k=8)),
+                'qcc_case': ('企查查司法案例', lambda: qcc_mcp.search_cases(case_search_question, top_k=8)),
+                'qcc_law': ('企查查法律法规', lambda: qcc_mcp.search_laws(search_question, top_k=6)),
             }
             for source in sorted(case_mcp_sources & adapters.keys()):
                 label, call = adapters[source]

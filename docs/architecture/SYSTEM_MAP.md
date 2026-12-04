@@ -740,6 +740,10 @@ against articles in the active search scope. The application supplies its
 existing paragraph retriever and database connection factory.
 `ask_local_search.py` selects local articles, ranks paragraph evidence and
 assembles citation context in source order.
+`ask_combined.py` receives article search, the installation's Fada catalog and
+national-law retrieval from the HTTP entry point. Provider modules own the
+remaining legal database searches. An explicitly invalid knowledge-scope type
+omits local knowledge evidence and leaves the other selected sources available.
 `ask_export_rendering.py` builds Markdown and Word exports from prepared turns
 and renders the selected Word layout. `main.py` resolves saved layouts and
 registers the download route.
