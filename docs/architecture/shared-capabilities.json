@@ -1422,6 +1422,7 @@
         "backend/pdf_assembly.py",
         "frontend/case-workflows.html",
         "frontend/case-workflows.js",
+        "frontend/case-workflow-evidence.js",
         "frontend/case-workflows.css",
         "frontend/case-workspace.css",
         "frontend/case-workspace-evidence.css",

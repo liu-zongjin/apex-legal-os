@@ -4,7 +4,7 @@
   const icon = name => `<svg class="workflow-icon" aria-hidden="true"><use href="#wf-${name}"/></svg>`;
   const scrollBehavior = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const state = {caseId: Number(new URLSearchParams(location.search).get('case_id') || 0), kind: 'timeline', caseTitle:'', sources: [], entries: [], draftPath: '', tasks: [], job: null, busy: false, sequence: 0, timelineSequence:0, timer: null, drafts: new Map(), reviewDirty: false, plan:null, planDirty:false, pageCounts:{}, factReference:null, activeEntry:0, exportPreviewOpen:true};
+  const state = {caseId: Number(new URLSearchParams(location.search).get('case_id') || 0), kind: 'timeline', caseTitle:'', sources: [], draftPath: '', tasks: [], job: null, busy: false, sequence: 0, timelineSequence:0, timer: null, drafts: new Map(), reviewDirty: false, factReference:null, exportPreviewOpen:true};
   const displayTime=value=>{const date=new Date(value);return Number.isNaN(date.getTime())?String(value||''):date.toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});};
   const statusNames = {queued:'排队中',running:'办理中',completed:'已交付',failed:'失败',cancelled:'已停止',interrupted:'已中断'};
   const resultNames = {supported:'AI初核支持',contradicted:'AI初核矛盾',not_found:'未找到出处',inference:'推断／待核'};
@@ -24,7 +24,27 @@
   const send = (url, method, body) => api(url, {method, headers:{'Content-Type':'application/json'},body:JSON.stringify(body || {})});
   const base = (id = state.caseId) => `/api/case-workflows/cases/${id}/tasks`;
   function toast(text) { $('toast').textContent = text; $('toast').classList.add('visible'); clearTimeout(toast.timer); toast.timer = setTimeout(() => $('toast').classList.remove('visible'), 4000); }
-  function busy(value) { $('visualizationMode').disabled=value; $('agentMode').disabled=value; $('researchMode').disabled=value; state.busy = value; syncSubmitAvailability(); $('caseSearch').disabled = value; $('caseTitleSwitch').disabled = value; $('factMode').disabled = value; $('bookMode').disabled = value;$('timelineMode').disabled=value;$('knowledgeMode').disabled=value;$('knowledgePosition').disabled=value;$('knowledgeFocus').disabled=value; $('draft').disabled=value;$('ocrConsent').disabled=value;$('savePlan').disabled=value;$('restorePlan').disabled=value;$('bookConfirmed').disabled=value;$('gapsAcknowledged').disabled=value;document.querySelectorAll('#entries input,#entries textarea,#entries button,#detail input,#detail textarea,#detail button').forEach(el=>{if(value){el.dataset.busyDisabled=String(el.disabled);el.disabled=true;}else if(el.dataset.busyDisabled!==undefined){el.disabled=el.dataset.busyDisabled==='true';delete el.dataset.busyDisabled;}});if(value)$('compileBook').disabled=true;else if(state.plan)updateLayout();updateSourceCount();for(const id of ['chooseSources','closeMaterials','clearDraftFile','workflowBack','workflowNew'])$(id).disabled=value;syncTimelineToolbar(); }
+  function busy(value) {
+    state.busy = value;
+    for (const id of ['visualizationMode', 'agentMode', 'researchMode', 'caseSearch', 'caseTitleSwitch',
+      'factMode', 'bookMode', 'timelineMode', 'knowledgeMode', 'knowledgePosition', 'knowledgeFocus',
+      'draft', 'ocrConsent', 'chooseSources', 'closeMaterials', 'clearDraftFile', 'workflowBack', 'workflowNew']) {
+      $(id).disabled = value;
+    }
+    syncSubmitAvailability();
+    $('detail').querySelectorAll('input, textarea, button').forEach(element => {
+      if (value) {
+        element.dataset.busyDisabled = String(element.disabled);
+        element.disabled = true;
+      } else if (element.dataset.busyDisabled !== undefined) {
+        element.disabled = element.dataset.busyDisabled === 'true';
+        delete element.dataset.busyDisabled;
+      }
+    });
+    evidencePlan.setBusy(value);
+    updateSourceCount();
+    syncTimelineToolbar();
+  }
   const picker = ApexCasePicker.attach({input:$('caseSearch'),menu:$('caseResults'),value:state.caseId,onSelect:item => selectCase(item)});
   function closeCasePicker(restoreFocus = false) {
     const open = !$('casePickerPopover').hidden;
@@ -257,12 +277,6 @@
   new ResizeObserver(updateContextOffset).observe(contextBar);
   addEventListener('resize',syncTimelinePosition,{passive:true});
   let positionFrame=0;addEventListener('scroll',()=>{if(positionFrame)return;positionFrame=requestAnimationFrame(()=>{positionFrame=0;syncTimelinePosition();});},{passive:true});
-  function captureEntries() {
-    $('entries').querySelectorAll('[data-entry]').forEach(el=>{const entry=state.entries[Number(el.dataset.entry)];if(!entry)return;
-      el.querySelectorAll('[data-field]').forEach(input=>entry[input.dataset.field]=input.value);
-      el.querySelectorAll('[data-material]').forEach(part=>{entry.materials[Number(part.dataset.material)].pages=part.querySelector('[data-pages]').value;});
-    });
-  }
   const workspaceModes = {
     fact_check: {
       action:'新建核对', submit:'逐句检查事实', setup:'文书里的事实，材料对得上吗？', document:'要检查的文书',
@@ -362,10 +376,10 @@
     state.workspaceView = 'compose';
     $('workspaceHistory').open = false;
     $('detailPanel').hidden = true;
-    $('planPanel').hidden = true;
+    evidencePlan.hide();
     $('inputStage').hidden = false;
     $('inputStage').open = true;
-    document.body.classList.remove('reviewing-result','reviewing-plan');
+    document.body.classList.remove('reviewing-result');
     setMaterialsPicker('');
     renderTasks();
   }
@@ -381,10 +395,9 @@
     setMaterialsPicker('');
     if (job.kind === 'evidence_plan' && job.status === 'completed') {
       $('detailPanel').hidden = true;
-      loadPlan(job);
+      evidencePlan.load(job);
     } else {
-      $('planPanel').hidden = true;
-      document.body.classList.remove('reviewing-plan');
+      evidencePlan.hide();
       renderDetail();
     }
     renderTasks();
@@ -449,10 +462,10 @@
   }
   $('reuseFactForEvidence').onclick = () => {
     const job = latestCompletedFact();
-    if (job && !state.busy && !state.reviewDirty && !state.planDirty) useFactForEvidence(job);
+    if (job && !state.busy && !state.reviewDirty && !evidencePlan.hasUnsavedChanges()) useFactForEvidence(job);
   };
   $('workflowNew').onclick = () => {
-    if (state.busy || state.reviewDirty || state.planDirty) return toast('请先保存当前修改');
+    if (state.busy || state.reviewDirty || evidencePlan.hasUnsavedChanges()) return toast('请先保存当前修改');
     showWorkspaceComposer();
     $(state.kind === 'knowledge_match' ? 'knowledgeFocus' : 'formTitle').focus({preventScroll:true});
   };
@@ -461,7 +474,7 @@
     openWorkspaceJob(records.find(row => row.id === workspaceRecords.get(workspaceKey())) || records[0]);
   };
   function selectCase(item, {restored=false} = {}) {
-    if(state.reviewDirty||state.planDirty){closeCasePicker(true);return toast('请先保存复核意见或编排草稿，再切换案件');}
+    if(state.reviewDirty||evidencePlan.hasUnsavedChanges()){closeCasePicker(true);return toast('请先保存复核意见或编排草稿，再切换案件');}
     if (Number(item.id) !== state.caseId && research.hasDraft()) {
       closeCasePicker(true);
       return toast('请先保存或取消案件要点修改');
@@ -469,15 +482,18 @@
     stopTimelineGlow();
     timelineClassifications.clear();
     document.body.classList.remove('timeline-progress-active');
-    captureEntries();
+    evidencePlan.captureEntries();
     saveWorkspaceInput();
-    state.factReference=null;state.activeEntry=0;state.pageCounts={};document.body.classList.remove('reviewing-plan');state.caseId = Number(item.id); state.plan=null;state.planDirty=false;$('planPanel').hidden=true;state.sequence++; state.job = null; state.reviewDirty = false;
+    state.factReference = null;
+    state.caseId = Number(item.id);
+    state.sequence++;
+    state.job = null;
+    state.reviewDirty = false;
+    evidencePlan.hide();
     restoreWorkspaceInput();
-    state.entries = [];
+    evidencePlan.reset();
     state.tasks = [];
     state.workspaceView = null;
-    $('entries').textContent = '';
-    $('bookConfirmed').checked = false;
     $('workspaceHistory').open = false;
     state.timelineRegenerate=false;
     state.timelineSides={};
@@ -520,9 +536,7 @@
       state.kind = kind;
       restoreWorkspaceInput();
       state.job = null;
-      state.plan = null;
-      state.entries = [];
-      $('entries').textContent = '';
+      evidencePlan.reset();
       state.workspaceView = null;
     }
     state.sequence++;
@@ -532,8 +546,8 @@
     $('timelineDiscovery').hidden = true;
     syncConfirmationPickerVisibility();
     $('detailPanel').hidden = true;
-    $('planPanel').hidden = true;
-    document.body.classList.remove('reviewing-plan','reviewing-result');
+    evidencePlan.hide();
+    document.body.classList.remove('reviewing-result');
     clearTimeout(state.timer);
     syncModeUrl();
     research.setActive(kind === 'case_research');
@@ -615,7 +629,7 @@
   }
   function switchMode(kind) {
     if (state.kind === kind) return;
-    if (state.reviewDirty || state.planDirty) return toast('请先保存或撤销当前修改');
+    if (state.reviewDirty || evidencePlan.hasUnsavedChanges()) return toast('请先保存或撤销当前修改');
     setMode(kind);
     window.scrollTo(0, 0);
     if (kind === 'timeline') activateTimeline();
@@ -666,7 +680,7 @@
     if (!role || role !== event.data.itemCode || intake.hidden || !intake.open) return;
     const paths = [...new Set(event.data.paths.filter(path => typeof path === 'string'))];
     if(!paths.length)return;
-    captureEntries();
+    evidencePlan.captureEntries();
     if (event.data.itemCode === 'draft') {
       if (paths.length !== 1) return toast('请选择一份法律文书');
       state.draftPath = paths[0];
@@ -728,7 +742,7 @@
     $('draftFileRow').hidden = !state.draftPath;
     $('draftOptions').hidden = state.kind === 'timeline' || Boolean(state.draftPath);
     updateSourceCount();
-    if(state.plan)updateLayout();
+    evidencePlan.updateLayout();
   }
   function updateSourceCount(){
     const pasted = Boolean($('draft').value.trim());
@@ -743,8 +757,8 @@
     $('chooseDraftLabel').textContent = state.draftPath ? '更换文书' : pasted ? '改用文书文件' :
       workspaceModes[state.kind]?.choose || '从案件文件选择';
   }
-  $('draft').addEventListener('input',()=>{updateSourceCount();if(state.plan)updateLayout();});
-  $('sources').onclick=event=>{const party=event.target.closest('[data-source-party]');if(party){state.sourceParties=state.sourceParties||{};state.sourceParties[party.dataset.sourcePath]=party.dataset.sourceParty;renderInputs();return;}const removed=event.target.closest('[data-remove-path]');if(removed){state.sources=state.sources.filter(path=>path!==removed.dataset.removePath);renderInputs();return;}const button=event.target.closest('[data-remove-source]');if(button&&!state.busy){captureEntries();state.sources.splice(Number(button.dataset.removeSource),1);renderInputs();}};
+  $('draft').addEventListener('input',()=>{updateSourceCount();evidencePlan.updateLayout();});
+  $('sources').onclick=event=>{const party=event.target.closest('[data-source-party]');if(party){state.sourceParties=state.sourceParties||{};state.sourceParties[party.dataset.sourcePath]=party.dataset.sourceParty;renderInputs();return;}const removed=event.target.closest('[data-remove-path]');if(removed){state.sources=state.sources.filter(path=>path!==removed.dataset.removePath);renderInputs();return;}const button=event.target.closest('[data-remove-source]');if(button&&!state.busy){evidencePlan.captureEntries();state.sources.splice(Number(button.dataset.removeSource),1);renderInputs();}};
   $('clearDraftFile').onclick = () => {
     state.draftPath = '';
     renderInputs();
@@ -759,7 +773,7 @@
   addEventListener('blur',()=>{if(document.activeElement===$('filePicker'))closeTimelineFilter();});
   $('submit').onclick = async () => {
     if (state.busy || !state.caseId) return;
-    if(state.reviewDirty||state.planDirty)return toast('请先保存复核意见或编排草稿，再交办新任务');
+    if(state.reviewDirty||evidencePlan.hasUnsavedChanges())return toast('请先保存复核意见或编排草稿，再交办新任务');
     if(state.kind==='material_analysis'){
       if(!state.sources.length&&!state.draftPath&&!$('draft').value.trim())return toast('请添加文件或粘贴材料文字');
       const calls=Number($('agentMaxCalls').value);
@@ -787,7 +801,7 @@
         return toast(state.kind === 'fact_check' ? '请选择至少一份能和文书对照的材料' : '请加入至少一份要编排的证据文件');
       }
     }
-    captureEntries(); const id = state.caseId;
+    evidencePlan.captureEntries(); const id = state.caseId;
     const reference=state.factReference;
     const referenceId = matchesFactReview(reference) ? reference.id : '';
     const payload = {reference_task_id:referenceId,knowledge_position:$('knowledgePosition').value,knowledge_focus:$('knowledgeFocus').value,kind:state.kind==='knowledge_match'?'knowledge_match':state.kind==='timeline'?'timeline':state.kind==='fact_check'?'fact_check':'evidence_plan',paths:state.sources,draft,draft_path:state.draftPath,allow_cloud_ocr:cloudOcrAuthorized()};
@@ -1035,7 +1049,7 @@
           const latest = data.items.find(row => row.id === state.job?.id);
           if (latest && ['status','progress','revision','message','updated_at'].some(key => latest[key] !== state.job[key])) {
             if (latest.kind === 'evidence_plan' && latest.status === 'completed') {
-              refreshOpenEvidencePlan(latest);
+              evidencePlan.refresh(latest);
             } else {
               state.job = latest.kind === 'fact_check' ? structuredClone(latest) : latest;
               if (!(latest.kind === 'evidence_plan' && latest.status === 'completed')) renderDetail();
@@ -1269,7 +1283,7 @@
   }
   function openTaskFromHistory(job) {
     if (!job || state.busy) return;
-    if (state.reviewDirty || state.planDirty) return toast('请先保存或撤销当前修改');
+    if (state.reviewDirty || evidencePlan.hasUnsavedChanges()) return toast('请先保存或撤销当前修改');
     if (job.kind === 'timeline') {
       state.timelineSequence++;
       timelineClassifications.clear();
@@ -1653,7 +1667,7 @@
       return;
     }
     if (job.status === 'completed' && job.kind === 'evidence_book') {
-      $('detail').innerHTML = renderEvidenceDelivery(job);
+      $('detail').innerHTML = evidencePlan.renderDelivery(job);
       return;
     }
     const busyJob = ['running','queued'].includes(job.status);
@@ -2352,7 +2366,7 @@
       return;
     }
     if (event.target.closest('#useForBook')) {
-      if (state.reviewDirty || state.planDirty) return toast('请先保存复核意见或编排草稿');
+      if (state.reviewDirty || evidencePlan.hasUnsavedChanges()) return toast('请先保存复核意见或编排草稿');
       useFactForEvidence(state.job);
       refresh();
       return;
@@ -2384,578 +2398,20 @@
       action.disabled = false;
     }
   };
-  let evidenceView = 'source';
-  let evidenceMaterial = 0;
-  let evidenceGapCount = 0;
-  let evidencePageTotal = 0;
-  let evidenceLoad;
-
-  function loadPlan(job) {
-    evidenceLoad?.abort();
-    evidenceLoad = new AbortController();
-    $('entries').replaceChildren();
-    $('evidenceRail').replaceChildren();
-    $('inlinePreview').removeAttribute('src');
-    $('addEvidence').open = false;
-    $('bookConfirmed').checked = false;
-    $('gapsAcknowledged').checked = false;
-    state.activeEntry = state.plan?.id === job.id ? Math.min(state.activeEntry, Math.max(0, (job.plan_entries || []).length - 1)) : 0;
-    state.plan = job;
-    state.planDirty = false;
-    state.entries = structuredClone(job.plan_entries || []);
-    state.pageCounts = Object.create(null);
-    $('planPanel').hidden = false;
-    document.body.classList.add('reviewing-plan');
-    evidenceMaterial = 0;
-    showEvidenceView('source');
-    renderPlan();
-    readEvidencePageCounts(state.caseId, job, evidenceLoad.signal);
-  }
-
-  function refreshOpenEvidencePlan(job) {
-    if (state.plan?.id !== job.id) {
-      openWorkspaceJob(job);
-    } else if (state.plan.revision === job.revision) {
-      state.job = job;
-    } else if (!state.planDirty && !state.busy) {
-      if ($('bookCompileDialog').open) {
-        $('bookCompileDialog').close();
-        toast('其他窗口已更新证据目录，请核对新版后再生成证据册。');
-      }
-      openWorkspaceJob(job);
-    }
-  }
-
-  async function readEvidencePageCounts(caseId, job, signal) {
-    // Read selected and currently used files first, with bounded conversions.
-    const used = state.entries.flatMap(entry => entry.materials.map(row => row.path));
-    const paths = [...new Set([...used, ...job.sources.map(row => row.path)])];
-    const current = () => !signal.aborted && state.caseId === caseId && state.plan?.id === job.id &&
-      state.job?.id === job.id && state.workspaceView === 'record';
-    for (let start = 0; start < paths.length && current(); start += 3) {
-      await Promise.all(paths.slice(start, start + 3).map(async path => {
-        let info;
-        try {
-          info = await api(`${base(caseId)}/${job.id}/material-info?path=${encodeURIComponent(path)}`, {signal});
-        } catch (error) {
-          info = {error:error.message};
-        }
-        if (current()) state.pageCounts[path] = info;
-      }));
-      if (current()) { updateLayout(); showMaterial(); }
-    }
-  }
-
-  function evidencePageRanges(selection, total) {
-    const value = selection.trim();
-    if (!value || value === '全部') return [[1, total]];
-    let previous = 0;
-    return value.replaceAll('，', ',').split(',').map(part => {
-      const match = part.match(/^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/);
-      if (!match) throw Error('选页格式应为 1-3,5');
-      const first = Number(match[1]), last = Number(match[2] || match[1]);
-      if (first < 1 || last < first || last > total) throw Error(`选页超出原件范围（共 ${total} 页）`);
-      if (first <= previous) throw Error('选页不得重复，须按升序填写');
-      previous = last;
-      return [first, last];
-    });
-  }
-
-  function evidenceLabel(path) { return path.split('/').pop(); }
-
-  function showEvidenceView(view, scroll = false) {
-    evidenceView = view;
-    $('planPanel').querySelectorAll('[data-book-view]').forEach(button => {
-      button.setAttribute('aria-pressed', String(button.dataset.bookView === view));
-    });
-    $('planPanel').querySelectorAll('[data-book-pane]').forEach(pane => { pane.hidden = pane.dataset.bookPane !== view; });
-    if (view === 'source') showMaterial();
-    if (scroll && matchMedia('(max-width: 900px)').matches) {
-      $('planPanel').querySelector('.evidence-reference').scrollIntoView({block:'nearest'});
-    }
-  }
-
-  function showMaterial() {
-    if (evidenceView !== 'source' || !state.plan) return;
-    const material = state.entries[state.activeEntry]?.materials[evidenceMaterial];
-    const info = material && state.pageCounts[material.path];
-    const frame = $('inlinePreview');
-    const empty = $('evidencePreviewEmpty');
-    const title = $('inlinePreviewTitle');
-    title.textContent = material ? evidenceLabel(material.path) : '材料原件';
-    title.title = material?.path || '';
-    $('inlinePreviewPages').textContent = info?.pages ? `${info.page_basis} · 共 ${info.pages} 页` : '';
-    if (!info || info.error) {
-      frame.hidden = true;
-      frame.removeAttribute('src');
-      empty.hidden = false;
-      empty.textContent = !material ? '从目录选择一项证据，即可查看原件。' : info?.error || '正在读取原件页数…';
-      return;
-    }
-    let page = 1;
-    try { page = evidencePageRanges(material.pages, info.pages)[0][0]; }
-    catch { /* An invalid selection remains editable while page one is available. */ }
-    empty.hidden = true;
-    frame.hidden = false;
-    const url = `${base()}/${state.plan.id}/material-preview?path=${encodeURIComponent(material.path)}&page=${page}`;
-    if (frame.getAttribute('src') !== url) frame.src = url;
-  }
-
-  function markPlanDirty() {
-    state.planDirty = true;
-    $('bookConfirmed').checked = false;
-    $('gapsAcknowledged').checked = false;
-  }
-
-  function planClaim(row, control = '', note = '') {
-    return `<article class="evidence-basis"><div class="note">${esc(row.document_locator || `事项 ${row.id}`)} · ${esc({fact:'事实',legal:'法律观点',request:'请求',opinion:'推测'}[row.statement_type] || '事实')}</div>
-      <p>${esc(row.claim)}</p>${note ? `<p class="note">${esc(note)}</p>` : ''}${control}</article>`;
-  }
-
-  function renderPlan() {
-    $('evidenceDraftText').textContent = state.plan.draft || '';
-    $('viewEvidenceDraft').hidden = !state.plan.draft;
-    renderEntries();
-    updateLayout();
-    showMaterial();
-  }
-
-  function evidenceCandidateButtons(paths, attribute) {
-    return paths.map(path => `<button class="button small" type="button" ${attribute}="${esc(path)}" title="${esc(path)}">${icon('document')}${esc(evidenceLabel(path))}</button>`).join('');
-  }
-
-  function renderEntries() {
-    const index = state.activeEntry;
-    const row = state.entries[index];
-    $('evidenceIndexCount').textContent = `${state.entries.length} 项`;
-    $('evidenceRail').innerHTML = state.entries.map((entry, i) => `<button class="evidence-order-item" type="button" data-entry-select="${i}" aria-pressed="${i === index}">
-      <span class="evidence-order-number">${String(i + 1).padStart(2, '0')}</span>
-      <span><strong data-rail-title title="${esc(entry.title)}">${esc(entry.title || '未命名证据')}</strong><small data-rail-range>${entry.materials.length} 份材料</small></span>
-    </button>`).join('');
-    const used = new Set(state.entries.flatMap(entry => entry.materials.map(material => material.path)));
-    const unused = state.plan.sources.map(source => source.path).filter(path => !used.has(path));
-    $('addEvidence').hidden = !unused.length || state.entries.length >= 80;
-    $('addEvidenceChoices').innerHTML = evidenceCandidateButtons(unused, 'data-new-evidence');
-    if (!row) {
-      $('entries').innerHTML = '<p class="evidence-empty note">目录还没有证据。可从「添加证据」选入本次候选材料。</p>';
-      $('basisItems').replaceChildren();
-      return;
-    }
-    const otherFiles = state.plan.sources.map(source => source.path).filter(path => !row.materials.some(material => material.path === path));
-    $('entries').innerHTML = `<article class="evidence-entry" data-entry="${index}">
-      <header class="evidence-entry-header">
-        <div><h3>证据 ${index + 1}</h3><span class="note" data-page-range></span></div>
-        <div class="evidence-order-actions">
-          <button class="button small" type="button" data-entry-action="up" data-index="${index}" ${index === 0 ? 'disabled' : ''}>上移</button>
-          <button class="button small" type="button" data-entry-action="down" data-index="${index}" ${index === state.entries.length - 1 ? 'disabled' : ''}>下移</button>
-          <details class="evidence-picker evidence-more">
-            <summary class="button small" aria-label="更多证据操作">${icon('more')}</summary>
-            <div class="evidence-picker-list">
-              <button class="button small" type="button" data-entry-action="merge" data-index="${index}" ${index === state.entries.length - 1 ? 'disabled' : ''}>合并下一项</button>
-              <button class="button small" type="button" data-entry-action="duplicate" data-index="${index}" ${state.entries.length >= 80 ? 'disabled' : ''}>复制为分项</button>
-              <button class="button small" type="button" data-entry-action="split" data-index="${index}" ${row.materials.length < 2 ? 'disabled' : ''}>按材料拆分</button>
-              <button class="button small danger" type="button" data-entry-action="remove" data-index="${index}">移出目录</button>
-            </div>
-          </details>
-        </div>
-      </header>
-      <div class="evidence-fields">
-        <label>证据名称<input data-field="title" type="text" maxlength="200" value="${esc(row.title)}"></label>
-        <label>证明内容<textarea data-field="purpose" rows="2" maxlength="2000" placeholder="这项证据用来证明的具体事实">${esc(row.purpose)}</textarea></label>
-      </div>
-      <section class="evidence-entry-section">
-        <header><h4>关联文书事项 <span id="entryLinksCount" class="note"></span></h4><button class="button small" type="button" data-edit-book-claims>查看并关联</button></header>
-        <div id="entryLinkedClaims"></div>
-      </section>
-      <section class="evidence-entry-section">
-        <header><h4>原件与选页</h4>${otherFiles.length && row.materials.length < 40 ? `<details class="evidence-picker">
-          <summary class="button small">加入原件</summary><div class="evidence-picker-list">${evidenceCandidateButtons(otherFiles, 'data-add-book-material')}</div>
-        </details>` : ''}</header>
-        ${row.materials.map((material, mi) => `<div class="evidence-material" data-material="${mi}">
-          <button class="button evidence-open-material" type="button" data-preview-material="${mi}" aria-pressed="${mi === evidenceMaterial}" title="${esc(material.path)}">${icon('document')}<span>${esc(evidenceLabel(material.path))}</span>${icon('chevron')}</button>
-          <label class="evidence-pages"><span>选页</span><input data-pages type="text" maxlength="2000" value="${esc(material.pages)}" placeholder="全部，或 1-3,5" aria-describedby="evidence-page-hint-${mi}"></label>
-          ${row.materials.length > 1 ? `<button class="button small text-button danger" type="button" data-remove-book-material="${mi}">移出</button>` : ''}
-          <p class="note evidence-page-hint" id="evidence-page-hint-${mi}"></p>
-        </div>`).join('')}
-      </section>
-      <div class="evidence-entry-section evidence-fields">
-        <label>证据摘要<textarea data-field="summary" rows="2" maxlength="3000" placeholder="概括原件内容">${esc(row.summary)}</textarea></label>
-      </div>
-      <details class="evidence-entry-options"><summary>证据来源与分组</summary><div class="evidence-entry-meta">
-        <label>证据来源<input data-field="origin" type="text" maxlength="600" value="${esc(row.origin)}" placeholder="如：当事人提供"></label>
-        <label>分组<input data-field="group" type="text" maxlength="200" value="${esc(row.group)}" placeholder="如：合同履行"></label>
-      </div></details>
-      ${row.warning ? `<p class="warning note">${esc(row.warning)}</p>` : ''}
-      ${(row.summary_refs || []).length ? `<details class="evidence-entry-options"><summary>摘要参考原文</summary>
-        ${row.summary_refs.map(ref => `<blockquote class="quote">${esc(ref.path)} · ${esc(sourceLocation(ref))}<br>${esc(ref.quote)}</blockquote>`).join('')}
-      </details>` : ''}
-    </article>`;
-    $('basisItems').innerHTML = state.plan.results.map(claim => planClaim(claim, `<label class="evidence-link-control">
-      <input type="checkbox" data-book-claim="${esc(claim.id)}" ${row.claim_ids.includes(claim.id) ? 'checked' : ''}>关联至证据 ${index + 1}</label>`)).join('') ||
-      '<p class="note">这份文书暂无可关联事项。</p>';
-    renderEntryLinks();
-  }
-
-  function renderEntryLinks() {
-    const entry = state.entries[state.activeEntry];
-    if (!entry) return;
-    const linked = state.plan.results.filter(row => entry.claim_ids.includes(row.id));
-    $('entryLinksCount').textContent = `${linked.length} 项`;
-    $('entryLinkedClaims').innerHTML = linked.length ? `<ul>${linked.map(row => `<li title="${esc(row.claim)}">${esc(row.document_locator || `事项 ${row.id}`)} · ${esc(row.claim)}</li>`).join('')}</ul>` : '<p class="note">暂无关联事项</p>';
-  }
-
-  function evidenceGaps(pageRanges) {
-    return state.plan.results.flatMap(row => {
-      if (['legal', 'request'].includes(row.statement_type)) return [];
-      const linked = state.entries.filter(entry => entry.claim_ids.includes(row.id));
-      if (!linked.length) return [{row, issue:'尚未关联编册证据'}];
-      if (row.status !== 'supported' || ['rejected', 'amended'].includes(row.review_status)) {
-      const status = ['rejected', 'amended'].includes(row.review_status) ? reviewNames[row.review_status] : resultNames[row.status];
-      return [{row, issue:[status, row.review_note || row.reason].filter(Boolean).join(' · ')}];
-      }
-      const covered = row.evidence.length && row.evidence.every(ref => linked.some(entry => entry.materials.some(material => {
-        if (material.path !== ref.path) return false;
-        if (!material.pages.trim() || material.pages.trim() === '全部') return true;
-        const page = Number(ref.locator?.match(/第\s*(\d+)\s*页/)?.[1]);
-        return pageRanges.get(material)?.some(([first, last]) => page >= first && page <= last);
-      })));
-      return covered ? [] : [{row, issue:'所关联的原件或选页未覆盖全部引用'}];
-    });
-  }
-
-  function updateLayout() {
-    if (!state.plan || $('planPanel').hidden) return;
-    captureEntries();
-    let total = 0, pageIssue = '', missingFields = 0;
-    const pageRanges = new Map();
-    const rail = $('evidenceRail').querySelectorAll('[data-entry-select]');
-    const active = $('entries').querySelector('[data-page-range]');
-    state.entries.forEach((entry, index) => {
-      let count = 0, issue = '';
-      const incomplete = !entry.title.trim() || !entry.purpose.trim();
-      if (incomplete) missingFields++;
-      entry.materials.forEach((material, mi) => {
-        const info = state.pageCounts[material.path];
-        let hint = info ? info.page_basis : '正在读取原件页数…';
-        let invalid = false;
-        try {
-          if (!info || info.error) throw Error(info?.error || hint);
-          const ranges = evidencePageRanges(material.pages, info.pages);
-          pageRanges.set(material, ranges);
-          const selected = ranges.reduce((sum, [first, last]) => sum + last - first + 1, 0);
-          count += selected;
-          hint = `已选 ${selected} / ${info.pages} 页 · ${info.page_basis}`;
-        } catch (error) {
-          issue ||= error.message;
-          hint = error.message;
-          invalid = Boolean(info);
-        }
-        if (index === state.activeEntry) {
-          const error = $(`evidence-page-hint-${mi}`);
-          error.textContent = hint;
-          error.classList.toggle('warning', invalid);
-          error.closest('.evidence-material').querySelector('[data-pages]').setAttribute('aria-invalid', String(invalid));
-        }
-      });
-      const label = issue ? '页码待确认' : pageIssue ? `${count} 页 · 位置待确认` :
-        count === 1 ? `第 ${total + 1} 页` : `第 ${total + 1}–${total + count} 页`;
-      pageIssue ||= issue;
-      total += count;
-      if (rail[index]) {
-        const heading = rail[index].querySelector('[data-rail-title]');
-        heading.textContent = entry.title || '未命名证据';
-        heading.title = entry.title || '未命名证据';
-        rail[index].querySelector('[data-rail-range]').textContent = label + (incomplete ? ' · 待补写' : '');
-      }
-      if (active && index === state.activeEntry) active.textContent = label;
-    });
-    const gaps = evidenceGaps(pageRanges);
-    evidenceGapCount = gaps.length;
-    evidencePageTotal = total;
-    $('evidenceGapCount').textContent = gaps.length || '';
-    const gapMarkup = gaps.map(({row, issue}) => planClaim(row, row.evidence.map((ref, i) =>
-      `<button class="button small text-button evidence-gap-ref" type="button" data-gap-claim="${esc(row.id)}" data-gap-ref="${i}" title="${esc(ref.path)}">${icon('document')}${esc(evidenceLabel(ref.path))} · ${esc(sourceLocation(ref))}</button>`).join(''), issue)).join('') ||
-      '<p class="note">当前没有待核查事项。</p>';
-    if ($('planGaps').innerHTML !== gapMarkup) $('planGaps').innerHTML = gapMarkup;
-    $('gapConsent').hidden = !gaps.length;
-    const status = [
-      `${state.entries.length} 项证据`,
-      pageIssue ? '页码待确认' : `预计 ${total} 页`,
-      missingFields ? `${missingFields} 项缺少名称或证明内容` : '',
-      total > 1500 ? '超过 1500 页，请分册编排' : '',
-      state.planDirty ? '有未保存修改' : `草稿第 ${state.plan.revision} 版`,
-    ].filter(Boolean).join(' · ');
-    if ($('pageTotal').textContent !== status) $('pageTotal').textContent = status;
-    $('reviewBook').disabled = state.busy || Boolean(pageIssue || missingFields) || !total || total > 1500;
-    $('savePlan').disabled = state.busy || !state.planDirty || !state.entries.length;
-    $('restorePlan').hidden = !state.planDirty;
-    $('restorePlan').disabled = state.busy;
-    updateCompileButton();
-  }
-
-  function updateCompileButton() {
-    $('compileBook').disabled = $('reviewBook').disabled || state.busy || !$('bookConfirmed').checked ||
-      (evidenceGapCount > 0 && !$('gapsAcknowledged').checked);
-  }
-
-  function selectEvidenceEntry(index) {
-    captureEntries();
-    state.activeEntry = index;
-    evidenceMaterial = 0;
-    renderEntries();
-    updateLayout();
-    showMaterial();
-  }
-
-  $('evidenceRail').onclick = event => {
-    const button = event.target.closest('[data-entry-select]');
-    if (!button || state.busy) return;
-    const index = Number(button.dataset.entrySelect);
-    selectEvidenceEntry(index);
-    $('evidenceRail').querySelector(`[data-entry-select="${index}"]`).focus({preventScroll:true});
-  };
-  $('entries').addEventListener('input', () => { markPlanDirty(); updateLayout(); });
-  $('entries').addEventListener('change', event => { if (event.target.matches('[data-pages]')) showMaterial(); });
-  $('planPanel').addEventListener('change', event => {
-    const checkbox = event.target.closest('[data-book-claim]');
-    if (!checkbox || state.busy) return;
-    const ids = state.entries[state.activeEntry].claim_ids;
-    const id = checkbox.dataset.bookClaim;
-    state.entries[state.activeEntry].claim_ids = checkbox.checked ? [...new Set([...ids, id])] : ids.filter(value => value !== id);
-    markPlanDirty();
-    renderEntryLinks();
-    updateLayout();
+  const evidencePlan = window.StellaWorkflowEvidence.create({
+    $, icon, esc, api, send, base, toast, busy, sourceLocation, resultNames, reviewNames,
+    openWorkspaceJob, refresh, schedule,
+    previewReference: (ref, button) => openSource(ref, null, button),
+    workspace: {
+      get caseId() { return state.caseId; },
+      get job() { return state.job; },
+      set job(job) { state.job = job; },
+      get tasks() { return state.tasks; },
+      get busy() { return state.busy; },
+      get isRecord() { return state.workspaceView === 'record'; },
+    },
   });
 
-  function applyEvidenceAction(action, index) {
-    const entry = state.entries[index], next = state.entries[index + 1];
-    if (action === 'remove') state.entries.splice(index, 1);
-    else if (action === 'merge') {
-      if (!next) return false;
-      if (entry.materials.some(material => next.materials.some(row => row.path === material.path))) {
-        return toast('两项含同一原件。请在一项中合并选页范围，再移出重复项。');
-      }
-      const summary = [entry.summary, next.summary].filter(Boolean).join('；');
-      const purpose = [entry.purpose, next.purpose].filter(Boolean).join('；');
-      const origin = [...new Set([entry.origin, next.origin].filter(Boolean))].join('；');
-      if (summary.length > 3000 || purpose.length > 2000 || origin.length > 600) return toast('合并后文字超过字段上限，请精简后重试');
-      if (entry.materials.length + next.materials.length > 40) return toast('每项证据最多包含 40 份原件');
-      Object.assign(entry, {summary, purpose, origin});
-      entry.materials.push(...next.materials);
-      entry.claim_ids = [...new Set([...entry.claim_ids, ...next.claim_ids])];
-      entry.summary_refs = [...(entry.summary_refs || []), ...(next.summary_refs || [])];
-      state.entries.splice(index + 1, 1);
-    } else if (action === 'duplicate') {
-      if (state.entries.length >= 80) return toast('目录最多 80 项');
-      const copy = structuredClone(entry);
-      Object.assign(copy, {purpose:'', summary:'', claim_ids:[], warning:'请调整选页、补写证明内容并核对文书关联。'});
-      state.entries.splice(index + 1, 0, copy);
-      state.activeEntry = index + 1;
-    } else if (action === 'split') {
-      if (state.entries.length + entry.materials.length - 1 > 80) return toast('目录最多 80 项，请分册整理');
-      const materials = entry.materials.splice(1), refs = entry.summary_refs || [];
-      Object.assign(entry, {summary:'', purpose:'', claim_ids:[], origin:'', warning:'原件已拆分，请重新核对摘要、证明内容和文书关联。'});
-      entry.summary_refs = refs.filter(ref => ref.path === entry.materials[0].path);
-      state.entries.splice(index + 1, 0, ...materials.map(material => ({...structuredClone(entry),
-        title:evidenceLabel(material.path).replace(/\.[^.]+$/, ''), materials:[material],
-        summary_refs:refs.filter(ref => ref.path === material.path)})));
-    } else if (action === 'up' || action === 'down') {
-      const target = index + (action === 'up' ? -1 : 1);
-      if (!state.entries[target]) return false;
-      [state.entries[index], state.entries[target]] = [state.entries[target], entry];
-      state.activeEntry = target;
-    }
-    return true;
-  }
-
-  function refreshEvidenceEditor(focusSelector) {
-    markPlanDirty();
-    state.activeEntry = Math.min(state.activeEntry, Math.max(0, state.entries.length - 1));
-    evidenceMaterial = Math.min(evidenceMaterial, Math.max(0, (state.entries[state.activeEntry]?.materials.length || 0) - 1));
-    renderEntries();
-    updateLayout();
-    showMaterial();
-    const panel = $('planPanel');
-    (panel.querySelector(focusSelector) || panel.querySelector('[data-entry-select][aria-pressed="true"]') ||
-      panel.querySelector('#addEvidence:not([hidden]) summary'))?.focus({preventScroll:true});
-  }
-
-  $('planPanel').addEventListener('click', event => {
-    const button = event.target.closest('button');
-    if (!button || state.busy) return;
-    if (button.dataset.bookView) { showEvidenceView(button.dataset.bookView); return; }
-    if (button.hasAttribute('data-gap-ref')) {
-      const ref = state.plan.results.find(row => row.id === button.dataset.gapClaim)?.evidence[Number(button.dataset.gapRef)];
-      if (ref) openSource(ref, null, button);
-      return;
-    }
-    if (button.hasAttribute('data-edit-book-claims')) {
-      showEvidenceView('draft', true);
-      $('basisItems').querySelector('input:checked, input')?.focus({preventScroll:true});
-      return;
-    }
-    if (button.hasAttribute('data-preview-material')) {
-      evidenceMaterial = Number(button.dataset.previewMaterial);
-      $('entries').querySelectorAll('[data-preview-material]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
-      showEvidenceView('source', true);
-      if (matchMedia('(max-width: 900px)').matches) $('inlinePreview').focus({preventScroll:true});
-      return;
-    }
-    captureEntries();
-    if (button.hasAttribute('data-new-evidence')) {
-      const path = button.dataset.newEvidence;
-      state.entries.push({title:evidenceLabel(path).replace(/\.[^.]+$/, '').slice(0, 200), summary:'', purpose:'', origin:'', group:'', claim_ids:[], materials:[{path, pages:''}]});
-      state.activeEntry = state.entries.length - 1;
-      evidenceMaterial = 0;
-      $('addEvidence').open = false;
-      refreshEvidenceEditor('[data-field="title"]');
-    } else if (button.hasAttribute('data-add-book-material')) {
-      const materials = state.entries[state.activeEntry].materials;
-      materials.push({path:button.dataset.addBookMaterial, pages:''});
-      evidenceMaterial = materials.length - 1;
-      refreshEvidenceEditor(`[data-preview-material="${evidenceMaterial}"]`);
-      showEvidenceView('source', true);
-    } else if (button.hasAttribute('data-remove-book-material')) {
-      const index = Number(button.dataset.removeBookMaterial);
-      state.entries[state.activeEntry].materials.splice(index, 1);
-      if (index < evidenceMaterial) evidenceMaterial--;
-      refreshEvidenceEditor('.evidence-open-material');
-    } else if (button.hasAttribute('data-entry-action')) {
-      if (applyEvidenceAction(button.dataset.entryAction, Number(button.dataset.index))) {
-        refreshEvidenceEditor(`[data-entry-action="${button.dataset.entryAction}"]:not(:disabled)`);
-      }
-    }
-  });
-
-  $('inlinePreview').addEventListener('load', () => {
-    const frame = $('inlinePreview');
-    const doc = frame.contentDocument;
-    if (frame.hidden || !frame.hasAttribute('src') || !doc || doc.URL === 'about:blank' || doc.querySelector('#pageViewer,#textViewer')) return;
-    frame.hidden = true;
-    $('evidencePreviewEmpty').hidden = false;
-    $('evidencePreviewEmpty').textContent = '原件预览读取失败，请检查文件后重新打开草稿。';
-  });
-  $('viewEvidenceDraft').onclick = () => $('evidenceDraftDialog').showModal();
-  $('closeEvidenceDraft').onclick = () => $('evidenceDraftDialog').close();
-
-  $('restorePlan').onclick = async () => {
-    if (state.busy || !state.plan) return;
-    busy(true);
-    try {
-      const job = await api(`${base()}/${state.plan.id}`);
-      openWorkspaceJob(job);
-      $('evidenceTitle').focus({preventScroll:true});
-      toast('已载入最后保存的编排草稿');
-    } catch (error) { toast(error.message); }
-    finally { busy(false); }
-  };
-  $('savePlan').onclick = async () => {
-    if (state.busy || !state.plan) return;
-    captureEntries();
-    busy(true);
-    try {
-      const job = await saveEvidencePlan();
-      state.job = job;
-      state.entries = structuredClone(job.plan_entries);
-      renderEntries();
-      toast('编排草稿已保存');
-      await refresh();
-    } catch (error) { toast(error.message); }
-    finally { busy(false); }
-  };
-  async function saveEvidencePlan() {
-    const job = await send(`${base()}/${state.plan.id}/plan`, 'PUT', {revision:state.plan.revision, entries:state.entries});
-    state.plan = job;
-    state.planDirty = false;
-    return job;
-  }
-
-  $('reviewBook').onclick = () => {
-    $('bookConfirmed').checked = false;
-    $('gapsAcknowledged').checked = false;
-    $('bookCompileSummary').textContent = `${state.entries.length} 项证据，预计 ${evidencePageTotal} 页。${evidenceGapCount ? `还有 ${evidenceGapCount} 项待核查。` : ''}`;
-    updateCompileButton();
-    $('bookCompileDialog').showModal();
-  };
-  $('closeBookCompile').onclick = () => $('bookCompileDialog').close();
-  $('reviewBookGaps').onclick = () => {
-    $('bookCompileDialog').close();
-    showEvidenceView('gaps', true);
-    $('planPanel').querySelector('[data-book-view="gaps"]').focus({preventScroll:true});
-  };
-  $('bookConfirmed').onchange = updateCompileButton;
-  $('gapsAcknowledged').onchange = updateCompileButton;
-  $('compileBook').onclick = async () => {
-    if (state.busy || !state.plan || $('compileBook').disabled) return;
-    captureEntries();
-    busy(true);
-    let needsRefresh = false;
-    try {
-      if (state.planDirty) await saveEvidencePlan();
-      const plan = state.plan;
-      const job = await send(base(), 'POST', {kind:'evidence_book', plan_id:plan.id, plan_revision:plan.revision,
-        paths:plan.sources.map(row => row.path), entries:state.entries, confirmed:true,
-        gaps_acknowledged:$('gapsAcknowledged').checked});
-      $('bookCompileDialog').close();
-      openWorkspaceJob(job);
-      await refresh();
-      schedule();
-    } catch (error) {
-      $('bookCompileDialog').close();
-      toast(error.message);
-      needsRefresh = error.status === 409 && !state.planDirty;
-    } finally { busy(false); }
-    if (needsRefresh) await refresh();
-  };
-
-  function renderEvidenceDelivery(job) {
-    const rows = job.mapping || [];
-    const filenames = ['证据册.pdf', '证据目录.docx', '证据目录.xlsx'];
-    const links = filenames.map(name => {
-      const index = job.artifacts.findIndex(item => item.name === name);
-      if (index < 0) return '';
-      return `<a class="button workflow-tool ${name === filenames[0] ? 'primary' : ''}" href="${base()}/${job.id}/artifacts/${index}?revision=${job.revision}" download data-save-work-product>${icon('download')}${esc(name.replace(/\.(\w+)$/, (_, ext) => ` ${ext.toUpperCase()}`))}</a>`;
-    }).join('');
-    const extra = job.artifacts.map((item, index) => !filenames.includes(item.name) ?
-      `<a href="${base()}/${job.id}/artifacts/${index}?revision=${job.revision}" download>${esc(item.name)}</a>` : '').join('');
-    return `<section class="evidence-delivery" aria-labelledby="evidenceDeliveryTitle">
-      <header class="evidence-delivery-heading">
-        <div><h2 id="evidenceDeliveryTitle">证据册已生成</h2><p class="note">${rows.length} 项证据 · ${rows.at(-1)?.end || 0} 页${job.plan_revision ? ` · 编排草稿第 ${job.plan_revision} 版` : ''}</p></div>
-        ${job.plan_id ? `<button type="button" class="button" data-open-evidence-plan="${esc(job.plan_id)}">返回编排草稿</button>` : ''}
-      </header>
-      <div class="evidence-delivery-links">${links}</div>
-      ${rows.length ? `<table class="evidence-delivery-table"><thead><tr><th scope="col">证据目录</th><th scope="col">编入页码</th></tr></thead><tbody>
-        ${rows.map(row => `<tr><td><details><summary><span class="evidence-order-number">${String(row.number).padStart(2, '0')}</span><span>${esc(row.title)}${row.group ? `<small class="note">${esc(row.group)}</small>` : ''}</span></summary>
-          ${row.purpose ? `<p>${esc(row.purpose)}</p>` : ''}
-          ${row.source_mappings?.length ? `<ul class="note">${row.source_mappings.map(item => `<li title="${esc(item.path)}">${esc(evidenceLabel(item.path))} · 原件 ${esc(evidenceSourcePages(item.selected_pages))} → 册内第 ${item.start}${item.start !== item.end ? `–${item.end}` : ''} 页</li>`).join('')}</ul>` : ''}
-        </details></td><td>${row.start}${row.start !== row.end ? `–${row.end}` : ''}</td></tr>`).join('')}
-        </tbody></table>` : ''}
-      ${extra ? `<details class="evidence-entry-options"><summary>内部核对文件</summary><div class="downloads">${extra}</div></details>` : ''}
-    </section>`;
-  }
-
-  function evidenceSourcePages(pages = []) {
-    const ranges = [];
-    for (const page of pages) {
-      const last = ranges.at(-1);
-      if (last && page === last[1] + 1) last[1] = page;
-      else ranges.push([page, page]);
-    }
-    return ranges.map(([first, last]) => first === last ? String(first) : `${first}–${last}`).join('、') + ' 页';
-  }
-  $('detail').addEventListener('click', async event => {
-    const button = event.target.closest('[data-open-evidence-plan]');
-    if (!button || state.busy) return;
-    let plan = state.tasks.find(job => job.id === button.dataset.openEvidencePlan);
-    if (!plan) {
-      const caseId = state.caseId, active = state.job?.id;
-      try { plan = await api(`${base(caseId)}/${button.dataset.openEvidencePlan}`); }
-      catch (error) { if (state.caseId === caseId) toast(error.message); return; }
-      if (state.caseId !== caseId || state.job?.id !== active) return;
-    }
-    openWorkspaceJob(plan);
-    $('evidenceTitle').focus({preventScroll:true});
-  });
   let previewFocus = null;
   function openSource(ref, timelineEvent = null, trigger = document.activeElement, jobId = state.job?.id, statement = null) {
     if (!jobId) return;
