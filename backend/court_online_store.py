@@ -3,11 +3,44 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 from typing import Any, Callable
 
 
 def _now() -> str:
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _parse_hearing_at(value: Any) -> str:
+    """把官网返回的开庭时间转换为本地时间字符串（YYYY-MM-DD HH:MM）。
+
+    兼容 ISO 8601 带时区/不带时区、以及常见的“2026年4月23日 15:30”等中文格式；
+    无法识别时返回空字符串，由调用方决定是否落库。
+    """
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone()
+        return parsed.strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        pass
+    match = re.search(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})(?:日)?(?:\s+(\d{1,2})[:点时](\d{1,2})?)?", text)
+    if match:
+        year, month, day = int(match[1]), int(match[2]), int(match[3])
+        hour = int(match[4] or 0)
+        minute = int(match[5] or 0)
+        try:
+            return dt.datetime(year, month, day, hour, minute).strftime("%Y-%m-%d %H:%M")
+        except ValueError:
+            return ""
+    return ""
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
 def _scoped_remote_id(account_id: str, remote_id: Any) -> str:

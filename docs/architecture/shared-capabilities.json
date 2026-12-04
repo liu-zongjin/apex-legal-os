@@ -856,6 +856,7 @@
         "backend/judicial_automation.py",
         "backend/court_online_service.py",
         "backend/court_online_store.py",
+        "backend/court_case_sync.py",
         "backend/judicial_messages.py",
         "backend/legal_deadlines.py",
         "backend/case_calendar.py",

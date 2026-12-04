@@ -1247,6 +1247,11 @@ the receive day with `reminder_status` set to `待核送达日`. Missing officia
 holiday data produces `待核休假安排`. Migration 33 corrects identifiable
 generated legacy rows while preserving manual edits, record IDs and sync links.
 
+`court_case_sync.py` builds Court Online case details and the local sync plan.
+Detail, plan and confirmed writes all resolve the court case in the active
+account. An invalid legacy payload cannot supply a service date, and usable
+indexed fields remain available.
+
 ## Judicial SMS document download progress
 
 The existing download POST remains synchronous and adds a `progress` result.

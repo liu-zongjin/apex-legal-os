@@ -1096,8 +1096,9 @@ class CourtOnlineServiceTests(unittest.TestCase):
         case_id = created.json()['id']
         with get_db() as conn:
             row_id = conn.execute(
-                """INSERT INTO case_manager_court_online_cases(remote_id,case_number,judgment_date,raw_json,
-                   first_seen,updated_at,account_id) VALUES('anonymous-court-case',?,'2026-01-31',?,'old','old','legacy')""",
+                """INSERT INTO case_manager_court_online_cases(remote_id,case_number,filing_date,judgment_date,raw_json,
+                   first_seen,updated_at,account_id)
+                   VALUES('anonymous-court-case',?,'2026-01-15','2026-01-31',?,'old','old','legacy')""",
                 (number, json.dumps({'cah': number, 'dsxrq': '2026-02-10'})),
             ).lastrowid
             for remote, status, raw, account in (
@@ -1113,6 +1114,35 @@ class CourtOnlineServiceTests(unittest.TestCase):
                 )
             conn.commit()
         path = f'/api/case-manager/court-online/cases/{row_id}'
+        detail = client.get(f'{path}/detail')
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(detail.json()['filing_date'], '2026-01-15')
+        with get_db() as conn:
+            conn.execute('UPDATE case_manager_court_online_cases SET raw_json=? WHERE id=?', ('[]', row_id))
+            conn.execute("UPDATE case_manager_court_online_records SET raw_json='malformed' WHERE remote_id='generic-date'")
+            conn.commit()
+        detail = client.get(f'{path}/detail')
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(detail.json()['case_number'], number)
+        self.assertEqual(detail.json()['filing_date'], '2026-01-15')
+        self.assertEqual(detail.json()['served_date'], '')
+        with patch.object(court, '_active_account_id', return_value='another-account'):
+            unavailable = (
+                client.get(f'{path}/detail'),
+                client.get(f'{path}/sync-plan', params={'case_id': case_id}),
+                client.post(f'{path}/sync', json={'case_id': case_id, 'fields': ['filing_at']}),
+            )
+        for result in unavailable:
+            self.assertEqual(result.status_code, 404, result.text)
+            self.assertEqual(result.json()['detail'], '官网案件记录不存在')
+        with get_db() as conn:
+            saved_filing_date = conn.execute(
+                'SELECT first_filing_at FROM case_manager_case_numbers WHERE case_id=?', (case_id,),
+            ).fetchone()[0]
+            self.assertEqual(saved_filing_date, '2026-01-12')
+            self.assertIsNone(conn.execute(
+                "SELECT 1 FROM case_manager_audit_logs WHERE case_id=? AND action='synced'", (case_id,),
+            ).fetchone())
         plan = client.get(f'{path}/sync-plan', params={'case_id': case_id})
         self.assertEqual(plan.status_code, 200, plan.text)
         self.assertFalse(any(field['key'] == 'judgment_at' for field in plan.json()['fields']))
