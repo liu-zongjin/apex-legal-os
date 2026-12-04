@@ -789,11 +789,13 @@
         "frontend/app.js",
         "backend/court_dossiers.py",
         "backend/court_online_service.py",
+        "backend/court_online_store.py",
         "backend/qq_mail_mcp.py",
         "backend/invoice_parsing.py",
         "backend/mail_mime.py",
         "backend/mail_imap_metadata.py",
         "backend/judicial_messages.py",
+        "backend/judicial_download_progress.py",
         "backend/apple_messages_store.py",
         "backend/judicial_delivery_parsing.py",
         "backend/judicial_sms_parsing.py",
@@ -853,6 +855,7 @@
       "source": [
         "backend/judicial_automation.py",
         "backend/court_online_service.py",
+        "backend/court_online_store.py",
         "backend/judicial_messages.py",
         "backend/legal_deadlines.py",
         "backend/case_calendar.py",
@@ -882,7 +885,8 @@
       "kind": "bridge",
       "source": [
         "native-shell/Sources/main.swift",
-        "backend/court_online_service.py"
+        "backend/court_online_service.py",
+        "backend/court_online_store.py"
       ],
       "data_source": [
         "GET /api/case-manager/court-online/records"
@@ -1309,6 +1313,7 @@
       "kind": "service",
       "source": [
         "backend/judicial_messages.py",
+        "backend/judicial_download_progress.py",
         "backend/judicial_delivery_parsing.py",
         "frontend/case-manager.js",
         "frontend/case-manager.css"

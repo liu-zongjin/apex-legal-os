@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import base64
 from calendar import monthrange
-from contextvars import ContextVar
 import datetime as dt
 import hashlib
 import hmac
@@ -20,7 +19,6 @@ import subprocess
 import sys
 import tempfile
 import traceback
-import time
 import urllib.parse
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -40,6 +38,7 @@ from .apple_messages_store import (
     _message_rows,
     full_disk_access_target,
 )
+from .judicial_download_progress import JudicialDownloadProgress
 from .judicial_delivery_parsing import (
     GZAC_API_ORIGIN,
     GZAC_SEARCH_HOSTS,
@@ -572,27 +571,9 @@ def register_judicial_message_routes(
     delivery_verifications: Dict[int, Dict[str, Any]] = {}
     active_document_downloads: set[tuple[int, str]] = set()
 
-    # Request-local transfer counters. No URLs, credentials or document content.
-    download_progress: Dict[tuple[int, int], Dict[str, Any]] = {}
-    current_progress: ContextVar = ContextVar("judicial_download_progress", default=None)
-
-    def report_download(**values: Any) -> None:
-        progress = current_progress.get()
-        if progress is not None:
-            progress.update(values)
-            if progress.get('_center_id') and (set(values) != {'received_bytes'} or time.monotonic()-progress.get('_center_stamp',0)>.4):
-                progress['_center_stamp']=time.monotonic()
-                callbacks['download_center_progress'](progress['_center_id'],progress)
-
-    def begin_download_file(filename: str) -> None:
-        report_download(phase="downloading", filename=filename, received_bytes=0, total_bytes=0)
-
-    def complete_download_file(failed: bool = False) -> None:
-        progress = current_progress.get()
-        if progress is not None:
-            field = "failed_files" if failed else "completed_files"
-            progress[field] += 1
-            report_download()
+    download_progress = JudicialDownloadProgress(
+        callbacks.get("download_center_start"), callbacks.get("download_center_progress"),
+    )
 
     def verification_session(document_id: int) -> Dict[str, Any]:
         session = delivery_verifications.get(document_id)
@@ -938,7 +919,7 @@ def register_judicial_message_routes(
                     or _is_gzac_search_url(stale["source_url"] or "")
                     or _is_court_payment_page(stale["source_url"] or "")
                 ):
-                    if download_progress.get((message_id, int(stale["id"])), {}).get("status") == "running":
+                    if download_progress.is_running(message_id, int(stale["id"])):
                         continue
                     conn.execute(
                         "DELETE FROM case_manager_message_documents WHERE id=?",
@@ -1223,7 +1204,7 @@ def register_judicial_message_routes(
                     declared = 0  # aiter_bytes reports decoded, not wire bytes.
                 if declared > MAX_DOCUMENT_BYTES:
                     raise HTTPException(status_code=413, detail=f"文书超过 {MAX_DOCUMENT_MB}MB 限制")
-                report_download(total_bytes=declared, received_bytes=0)
+                download_progress.report(total_bytes=declared, received_bytes=0)
                 chunks: List[bytes] = []
                 total = 0
                 async for chunk in response.aiter_bytes():
@@ -1231,7 +1212,7 @@ def register_judicial_message_routes(
                     if total > MAX_DOCUMENT_BYTES:
                         raise HTTPException(status_code=413, detail=f"文书超过 {MAX_DOCUMENT_MB}MB 限制")
                     chunks.append(chunk)
-                    report_download(received_bytes=total)
+                    download_progress.report(received_bytes=total)
                 return b"".join(chunks), response_filename(response), response.headers.get("content-type") or ""
         raise HTTPException(status_code=502, detail="下载地址重定向次数过多")
 
@@ -1489,7 +1470,7 @@ def register_judicial_message_routes(
                         declared = 0  # aiter_bytes reports decoded, not wire bytes.
                     if declared > MAX_DOCUMENT_BYTES:
                         raise HTTPException(status_code=413, detail=f"文书超过 {MAX_DOCUMENT_MB}MB 限制")
-                    report_download(total_bytes=declared, received_bytes=0)
+                    download_progress.report(total_bytes=declared, received_bytes=0)
                     chunks: List[bytes] = []
                     total = 0
                     async for chunk in response.aiter_bytes():
@@ -1497,7 +1478,7 @@ def register_judicial_message_routes(
                         if total > MAX_DOCUMENT_BYTES:
                             raise HTTPException(status_code=413, detail=f"文书超过 {MAX_DOCUMENT_MB}MB 限制")
                         chunks.append(chunk)
-                        report_download(received_bytes=total)
+                        download_progress.report(received_bytes=total)
                     disposition = response.headers.get("content-disposition") or ""
                     match = re.search(r"filename\\*?=(?:UTF-8''|[\"']?)([^\"';]+)", disposition, re.I)
                     filename = urllib.parse.unquote(match.group(1)) if match else Path(urllib.parse.urlparse(current).path).name
@@ -1582,11 +1563,11 @@ def register_judicial_message_routes(
                 assignments.append((item_id, item))
             conn.commit()
 
-        report_download(total_files=len(assignments))
+        download_progress.report(total_files=len(assignments))
         successes = 0
         failures: List[str] = []
         for item_id, item in assignments:
-            begin_download_file(item["filename"])
+            download_progress.begin_file(item["filename"])
             with get_db() as conn:
                 current = conn.execute(
                     "SELECT status FROM case_manager_message_documents WHERE id=?",
@@ -1594,7 +1575,7 @@ def register_judicial_message_routes(
                 ).fetchone()
                 if current and current["status"] == "archived":
                     successes += 1
-                    complete_download_file()
+                    download_progress.complete_file()
                     continue
                 conn.execute(
                     """UPDATE case_manager_message_documents
@@ -1605,7 +1586,7 @@ def register_judicial_message_routes(
                 conn.commit()
             try:
                 content, fetched_name, content_type = await fetch_document(item["url"])
-                report_download(phase="saving", received_bytes=len(content))
+                download_progress.report(phase="saving", received_bytes=len(content))
                 filename = item["filename"] or fetched_name
                 valid, detected = _valid_document(content, filename, content_type)
                 if not valid:
@@ -1663,12 +1644,12 @@ def register_judicial_message_routes(
                         )
                         conn.commit()
                 successes += 1
-                complete_download_file()
+                download_progress.complete_file()
             except Exception as exc:
-                complete_download_file(failed=True)
+                download_progress.complete_file(failed=True)
                 detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
                 failures.append(f"{item['filename']}：{detail}")
-                report_download(error=failures[0][:1000])
+                download_progress.report(error=failures[0][:1000])
                 with get_db() as conn:
                     conn.execute(
                         """UPDATE case_manager_message_documents
@@ -1953,18 +1934,18 @@ def register_judicial_message_routes(
                 assignments.append((item_id, item))
             conn.commit()
 
-        report_download(total_files=len(assignments))
+        download_progress.report(total_files=len(assignments))
         successes = 0
         failures: List[str] = []
         for item_id, item in assignments:
-            begin_download_file(item["filename"])
+            download_progress.begin_file(item["filename"])
             with get_db() as conn:
                 current = conn.execute(
                     "SELECT status FROM case_manager_message_documents WHERE id=?", (item_id,)
                 ).fetchone()
                 if current and current["status"] == "archived":
                     successes += 1
-                    complete_download_file()
+                    download_progress.complete_file()
                     continue
                 conn.execute(
                     """UPDATE case_manager_message_documents
@@ -1987,7 +1968,7 @@ def register_judicial_message_routes(
                         content, fetched_name, content_type = await fetch_gzac_document(
                             client, item["preflight_url"], item["url"]
                         )
-                report_download(phase="saving", received_bytes=len(content))
+                download_progress.report(phase="saving", received_bytes=len(content))
                 filename = item["filename"] or fetched_name
                 valid, detected = _valid_document(content, filename, content_type)
                 if not valid:
@@ -2045,12 +2026,12 @@ def register_judicial_message_routes(
                         )
                         conn.commit()
                 successes += 1
-                complete_download_file()
+                download_progress.complete_file()
             except Exception as exc:
-                complete_download_file(failed=True)
+                download_progress.complete_file(failed=True)
                 detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
                 failures.append(f"{item['filename']}：{detail}")
-                report_download(error=failures[0][:1000])
+                download_progress.report(error=failures[0][:1000])
                 with get_db() as conn:
                     conn.execute(
                         """UPDATE case_manager_message_documents
@@ -2222,8 +2203,8 @@ def register_judicial_message_routes(
                 return await process_court_delivery(document, case_id, automatic)
             if document.get("source_kind") in {"gzac_delivery", "gzac_delivery_item"}:
                 return await process_gzac_delivery(document, case_id, automatic)
-            report_download(total_files=1)
-            begin_download_file(document.get("original_filename") or "法院文书")
+            download_progress.report(total_files=1)
+            download_progress.begin_file(document.get("original_filename") or "法院文书")
             with get_db() as conn:
                 conn.execute(
                     """UPDATE case_manager_message_documents
@@ -2264,7 +2245,7 @@ def register_judicial_message_routes(
                 content_type = document.get("mime_type") or mimetypes.guess_type(filename)[0] or ""
             else:
                 content, filename, content_type = await fetch_url_document(document["source_url"])
-            report_download(phase="saving", received_bytes=len(content))
+            download_progress.report(phase="saving", received_bytes=len(content))
             valid, detected = _valid_document(content, filename, content_type)
             if not valid and detected in {"login", "verification", "interaction"}:
                 access_messages = {
@@ -3257,7 +3238,7 @@ def register_judicial_message_routes(
             ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="文书任务不存在")
-        return dict(download_progress.get((message_id, document_id), {"status": "idle"}))
+        return download_progress.snapshot(message_id, document_id)
 
     @app.post("/api/case-manager/judicial-messages/{message_id}/documents/{document_id}/download")
     async def download_message_document(message_id: int, document_id: int, request: Request):
@@ -3269,42 +3250,11 @@ def register_judicial_message_routes(
             ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="文书任务不存在")
-        key = (message_id, document_id)
-        if download_progress.get(key, {}).get("status") == "running":
-            raise HTTPException(status_code=409, detail="文书正在下载，请查看进度")
-        # Retain a bounded set of results for drawer reopen/reconnect.
-        while len(download_progress) >= 64:
-            finished = next((key for key, value in download_progress.items() if value["status"] != "running"), None)
-            if finished is None:
-                raise HTTPException(status_code=429, detail="下载任务较多，请稍后重试")
-            download_progress.pop(finished)
-        progress = {
-            "status": "running", "phase": "preparing", "filename": "",
-            "received_bytes": 0, "total_bytes": 0, "total_files": 0,
-            "completed_files": 0, "failed_files": 0, "error": "",
-        }
-        if callbacks.get('download_center_start'):
-            progress['_center_id']=callbacks['download_center_start'](document_id)
-        download_progress[key] = progress
-        token = current_progress.set(progress)
-        try:
-            item = await process_document(document_id, int(body.get("case_id") or 0))
-            if item.get("status") == "needs_login":
-                progress.update(status="needs_action", error=item.get("last_error") or "请完成页面验证")
-            else:
-                if not progress["completed_files"] and not progress["failed_files"]:
-                    progress.update(total_files=1, completed_files=1)
-                progress["status"] = "partial" if progress["failed_files"] else "completed"
-            return {"ok": True, "document": item, "progress": dict(progress)}
-        except asyncio.CancelledError:
-            progress.update(status="failed", error="下载已中断，请重试")
-            raise
-        except Exception as exc:
-            progress.update(status="failed", error=str(exc.detail if isinstance(exc, HTTPException) else exc)[:1000])
-            raise
-        finally:
-            report_download()
-            current_progress.reset(token)
+        document, progress = await download_progress.run(
+            message_id, document_id,
+            lambda: process_document(document_id, int(body.get("case_id") or 0)),
+        )
+        return {"ok": True, "document": document, "progress": progress}
 
     @app.post("/api/case-manager/judicial-messages/{message_id}/documents/{document_id}/archive")
     async def archive_message_document(message_id: int, document_id: int, request: Request):
