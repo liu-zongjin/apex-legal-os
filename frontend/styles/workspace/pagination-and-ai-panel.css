@@ -1230,14 +1230,6 @@ body.dark-mode .ask-msg-article-tag {
   font-weight: 600;
 }
 
-.ask-cited-card.verified {
-  border-left: 3px solid #22a06b;
-}
-
-.ask-cited-card.verified:hover {
-  border-left-color: #15803d;
-}
-
 .ask-cited-card-excerpt {
   font-size: 12px;
   color: #9ca3af;

@@ -23,7 +23,6 @@
 
 .nav-item {
   margin: 0;
-  border-left: 3px solid transparent;
   border-radius: 0;
   background: transparent;
   transition: background-color .15s ease, border-color .15s ease, color .15s ease;
@@ -34,7 +33,6 @@
 }
 
 .nav-item.active {
-  border-left-color: var(--theme-sidebar-mark, #e8c873);
   background: rgba(255, 255, 255, .11);
   box-shadow: none;
 }

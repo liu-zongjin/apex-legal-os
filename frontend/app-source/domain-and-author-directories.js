@@ -412,7 +412,7 @@ function renderAuthors(authors) {
     container.innerHTML = sortedAuthors.map(a => `
       <div class="domain-item ${state.author === a.author ? 'active' : ''}"
            data-author="${escapeHtml(a.author)}"
-           onclick='selectAuthor(${JSON.stringify(a.author)})'>
+           onclick="selectAuthor(this.dataset.author)">
         <span style="flex:1;overflow:hidden;text-overflow:ellipsis">${SIDEBAR_ICONS.user} ${escapeHtml(a.author)}</span>
         <span class="domain-count">${a.count}</span>
         <button class="domain-ask-btn" title="AI增强（${escapeHtml(a.author)}）"

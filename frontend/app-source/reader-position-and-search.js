@@ -372,15 +372,9 @@ async function refreshCurrentArticleView(articleId) {
 }
 
 function handlePendingTabArticleNavigation(tabId) {
-  const pendingNoteId = state.pendingNoteId;
   const pendingOffset = state.pendingScrollOffset;
   const pendingCitationQuote = state.pendingCitationQuote;
   const pendingHighlight = state.pendingHighlight;
-
-  if (pendingNoteId) {
-    state.pendingNoteId = null;
-    setTimeout(() => jumpToNoteInTab(tabId, pendingNoteId), 180);
-  }
 
   if (pendingOffset !== null && pendingOffset !== undefined) {
     state.pendingScrollOffset = null;

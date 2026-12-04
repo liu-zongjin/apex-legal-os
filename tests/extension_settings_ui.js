@@ -11,6 +11,7 @@ const list=index.slice(start,end);
 assert(!index.includes("closeAskPanel();openCaseWorkflowsTab(0, '', 'tasks')"));
 const pages={'/ai-api-manager':'ai-api-manager.html','/search-api-manager':'search-api-manager.html','/ocr-settings':'ocr-settings.html','/mcp-manager':'mcp-manager.html','/skill-manager':'skill-manager.html','/workbuddy-manager':'workbuddy-manager.html'};
 let permissions={knowledge:true,cases:false,schedule:false,contacts:false,case_records:false,case_materials:false,deadlines:false,business_finance:false,documents:false,saved_memories:false,article_details:false}, saves=[];
+const mcpServers=[['fixture_cases','示例服务·案例'],['fixture_laws','示例服务·法规'],['fixture_single','独立示例服务']].map(([id,name])=>({id,name,configured:true,usable:true,caption:'匿名连接',protocol_label:'HTTP',url:'https://example.invalid/a-long-service-address',tools:['示例工具'],portal_url:'https://example.invalid/settings',color:'#8b1f1f'}));
 const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://fixture'),pathname=url.pathname;
  const json=data=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(data))};
@@ -34,6 +35,8 @@ const server=http.createServer(async(req,res)=>{
   return json({enabled:saves.length>0,registered:false,permissions});
  }
  if(pathname.startsWith('/api/')){
+  if(pathname==='/api/mcp-servers')return json({servers:mcpServers,configured_count:3,total_count:3,pending_auth_count:0});
+  if(pathname==='/api/mcp-servers/fixture_single/test')return json({ok:true,latency_ms:10});
   if(pathname==='/api/search-providers')return json({selected:'builtin',providers:[]});
   if(pathname==='/api/ocr-settings')return json({key_mode:'shared',configured:true,key_masked:'••••',managed_mode:false,managed_key:false});
   if(pathname==='/api/skills')return json({skills:[],summary:{total:0,created:0,applied:0,plugins:0}});
@@ -48,7 +51,7 @@ const server=http.createServer(async(req,res)=>{
 });
 (async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const origin='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({headless:true,executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
+ const origin='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
   await page.goto(origin+'/fixture?open_article=8');
@@ -113,6 +116,24 @@ const server=http.createServer(async(req,res)=>{
   await page.screenshot({path:'/private/tmp/stella-workbuddy-settings-mobile.png'});
   await page.getByRole('button',{name:'返回设置'}).click();
   await page.waitForURL(url=>url.pathname==='/' && url.searchParams.get('settings')==='ai-extensions');
+  const mcpPage=await browser.newPage({reducedMotion:'reduce'});
+  await mcpPage.goto(origin+'/mcp-manager');
+  await mcpPage.locator('[data-group-toggle]').click();
+  for(const width of [1440,1080,1024,860,560,390]){
+   await mcpPage.setViewportSize({width,height:900});
+   for(const dark of [false,true]){
+    await mcpPage.locator('body').evaluate((body,dark)=>body.classList.toggle('dark',dark),dark);
+    const clipped=await mcpPage.locator('.provider-actions .icon-btn:visible').evaluateAll(children=>children.flatMap(button=>{
+     const r=button.getBoundingClientRect(),row=button.closest('.provider,.group-head').getBoundingClientRect();
+     return r.left<row.left || r.right>row.right || r.top<row.top || r.bottom>row.bottom ? [button.textContent] : [];
+    }));
+    assert.deepEqual(clipped,[],`${width}px MCP controls should stay within their card`);
+   }
+  }
+  await mcpPage.setViewportSize({width:1024,height:768});
+  await mcpPage.locator('[data-test="fixture_single"]').click();
+  await mcpPage.getByText('连接正常，响应 10 ms').waitFor();
+  await mcpPage.close();
   const appPage=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce',serviceWorkers:'block'});
   await appPage.route('**/*',route=>new URL(route.request().url()).origin===origin ? route.continue() : route.abort());
   await appPage.addInitScript(()=>localStorage.setItem('stella.welcome.dismissed.v1','1'));

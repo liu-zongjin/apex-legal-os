@@ -900,39 +900,37 @@ function scrollToBodyNoteAnchorInTab(tabId, noteId) {
   anchor.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
-function jumpToNoteInTab(tabId, noteId) {
-  const articleId = state.currentArticle ? state.currentArticle.id : currentArticleId;
+async function jumpToNoteInTab(tabId, noteId) {
+  const page = $(tabId);
+  const articleId = Number(page?.dataset.articleId);
   if (!articleId) {
     showToast('无法定位笔记，文章未加载', 'error');
     return;
   }
   
-  apiFetch(`/api/notes/${articleId}`)
-    .then(async notes => {
-      const note = findNoteById(notes, noteId);
-      if (!note) {
-        showToast('笔记不存在', 'error');
-        return;
+  const loadId = page.articleLoadId;
+  const isCurrent = () => page.isConnected && page.articleLoadId === loadId;
+  try {
+    const notes = await apiFetch(`/api/notes/${articleId}`);
+    if (!isCurrent()) return;
+    const note = findNoteById(notes, noteId);
+    if (!note) {
+      if (tabState.activeTabId === tabId) showToast('笔记不存在', 'error');
+      return;
+    }
+    scrollToNoteCardInTab(tabId, noteId);
+    const pdfPage = pdfPageFromNote(note);
+    if (pdfPage > 0) {
+      const bodyEl = $(`tab-detail-body-${tabId}`);
+      if (!scrollToPdfPageFigure(bodyEl, pdfPage) && tabState.activeTabId === tabId) {
+        showToast('未定位到对应 PDF 页面', 'warning');
       }
-      const pdfPage = pdfPageFromNote(note);
-      if (pdfPage > 0) {
-        scrollToNoteCardInTab(tabId, noteId);
-        const bodyEl = $(`tab-detail-body-${tabId}`);
-        if (!scrollToPdfPageFigure(bodyEl, pdfPage)) {
-          showToast('未定位到对应 PDF 页面', 'warning');
-        }
-        return;
-      }
-      if (!note.selected_text || !note.selected_text.trim()) {
-        showToast('该笔记未记录选中文本，无法跳转', 'error');
-        return;
-      }
-
+    } else if (note.selected_text?.trim()) {
       await renderArticleNoteAnchorsInTab(tabId, notes, noteId);
-      scrollToBodyNoteAnchorInTab(tabId, noteId);
-    })
-    .catch(e => {
-      console.error('Failed to load note:', e);
-      showToast('加载笔记失败', 'error');
-    });
+      if (isCurrent() && tabState.activeTabId === tabId) scrollToBodyNoteAnchorInTab(tabId, noteId);
+    }
+  } catch (e) {
+    console.error('Failed to load note:', e);
+    if (isCurrent() && tabState.activeTabId === tabId) showToast('加载笔记失败', 'error');
+  }
 }

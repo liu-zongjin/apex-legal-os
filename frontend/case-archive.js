@@ -9,23 +9,67 @@
   const api = async (url, options = {}) => { const response = await fetch(url, {credentials:'same-origin', ...options}); const raw = await response.text(); let data; try { data = JSON.parse(raw); } catch (_) { data = {}; } if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `请求失败 (${response.status})`); return data; };
   const send = (url, method, body) => api(url, {method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(body || {})});
   function toast(message) { const element = $('toast'); element.textContent = message; element.classList.add('show'); clearTimeout(toast.timer); toast.timer = setTimeout(() => element.classList.remove('show'), 4200); }
-  function modal(title, body, confirmLabel, action) { $('modalTitle').textContent = title; $('modalBody').innerHTML = body; $('modalConfirm').textContent = confirmLabel; state.modalAction = action; $('modal').hidden = false; $('modalCancel').focus(); }
-  function closeModal() { $('modal').hidden = true; state.modalAction = null; }
+  function modal(title, body, confirmLabel, action) {
+    $('modalTitle').textContent = title;
+    $('modalBody').innerHTML = body;
+    $('modalConfirm').textContent = confirmLabel;
+    state.modalAction = action;
+    $('modal').hidden = false;
+    updateCasePicker();
+    $('modalCancel').focus();
+  }
+  function closeModal() {
+    $('modal').hidden = true;
+    state.modalAction = null;
+    updateCasePicker();
+  }
   $('modalCancel').addEventListener('click', closeModal);
   $('modal').addEventListener('click', event => { if (event.target === $('modal')) closeModal(); });
   document.addEventListener('keydown', event => { if (event.key === 'Escape') { closeModal(); document.querySelectorAll('.material-options').forEach(el => el.remove()); } });
-  $('modalConfirm').addEventListener('click', async () => { if (!state.modalAction) return; const action = state.modalAction; $('modalConfirm').disabled = true; try { await action(); closeModal(); } catch(error) { toast(error.message); } finally { $('modalConfirm').disabled = false; } });
+  $('modalConfirm').addEventListener('click', async () => {
+    const action = state.modalAction;
+    if (state.busy || !action) return;
+    $('modalConfirm').disabled = true;
+    setBusy(true);
+    try {
+      await action();
+      closeModal();
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      setBusy(false);
+      $('modalConfirm').disabled = false;
+    }
+  });
 
   const casePicker = ApexCasePicker.attach({ input: $('caseSearch'), menu: $('caseResults'), value: state.caseId,
     onSelect: item => {
+      if (state.busy || !$('modal').hidden) return;
       state.caseId = Number(item.id); state.folder = ''; state.selected.clear();
+      state.data = null;
+      state.expanded.clear();
+      document.querySelectorAll('.material-options').forEach(element => element.remove());
       $('caseSearch').value = ApexCasePicker.caseName(item);
+      $('caseLabel').textContent = $('caseSearch').value;
+      $('categoryChoices').replaceChildren();
+      $('summary').textContent = '';
+      $('workspace').innerHTML = '<div class="empty-state" role="status">正在读取案件归档清单…</div>';
       history.replaceState(null, '', `?case_id=${state.caseId}`);
       parent.postMessage({type:'apex:case-archive-case-selected',version:1,caseId:state.caseId,caseTitle:item.title},location.origin);
       refresh(true);
     } });
 
-  function setBusy(busy) { state.busy = busy; $('scanButton').disabled = busy || !state.caseId; $('saveListButton').disabled = busy || !state.data?.bound; $('exportButton').disabled = busy || !state.data?.bound; }
+  function updateCasePicker() {
+    $('caseSearch').disabled = state.busy || !$('modal').hidden;
+    if ($('caseSearch').disabled) casePicker.close();
+  }
+  function setBusy(busy) {
+    state.busy = busy;
+    updateCasePicker();
+    $('scanButton').disabled = busy || !state.caseId;
+    $('saveListButton').disabled = busy || !state.data?.bound;
+    $('exportButton').disabled = busy || !state.data?.bound;
+  }
   let refreshSequence = 0;
   async function refresh(scan = false) {
     if (!state.caseId) return;
@@ -40,7 +84,11 @@
       if (parent !== window) parent.postMessage({type:'apex:case-archive-case-selected',version:1,
         caseId:state.caseId,caseTitle:state.data.case.display_name},location.origin);
       render();
-    } catch(error) { if (sequence === refreshSequence) toast(error.message); }
+    } catch(error) {
+      if (sequence !== refreshSequence) return;
+      if (!state.data) $('workspace').innerHTML = '<div class="empty-state">读取归档清单失败，请点击“重新扫描”重试。</div>';
+      toast(error.message);
+    }
     finally { if (sequence === refreshSequence) setBusy(false); }
   }
   $('scanButton').addEventListener('click', () => refresh(true));
@@ -52,7 +100,11 @@
     if (!data.bound) {
       $('summary').textContent = '尚未连接案件文件夹';
       $('workspace').innerHTML = `<div class="empty-state"><strong>${esc(data.message || '请先绑定案件文件夹')}</strong><p>工作台直接读取案件管理中绑定的本地文件夹。</p><button class="button primary" id="goBind" type="button">前往案件管理绑定</button></div>`;
-      $('goBind').onclick = () => parent.postMessage({type:'apex:open-case-manager',version:1},location.origin);
+      $('goBind').onclick = () => {
+        const caseId = state.caseId;
+        if (parent !== window) parent.postMessage({type:'apex:open-case-manager',version:1,caseId},location.origin);
+        else location.href = `/case-manager?case_id=${caseId}&tab=cases`;
+      };
       return;
     }
     const confirmed = data.materials.filter(m => m.state === 'confirmed').length;
@@ -102,7 +154,7 @@
     const frame=$('archiveFileBrowser');
     if (event.origin!==location.origin || event.source!==frame?.contentWindow || Number(event.data?.caseId)!==state.caseId) return;
     if (event.data.type==='apex:archive-picker-ready') return sendArchiveStatuses();
-    if (!Array.isArray(event.data.paths)) return;
+    if (state.busy || !$('modal').hidden || !Array.isArray(event.data.paths)) return;
     const allowed=new Set((state.data?.materials||[]).filter(item=>item.state!=='confirmed').map(item=>item.path));
     state.selected=new Set(event.data.paths.filter(path=>typeof path==='string' && allowed.has(path)));
     if (event.data.type==='apex:archive-assign') {
@@ -112,7 +164,7 @@
       setBusy(true);
       send(`/api/case-archive/cases/${state.caseId}/materials/batch`,'PUT',{paths,item_code:event.data.itemCode})
         .then(data=>{state.data=data;state.selected.clear();render();$('archiveFileBrowser')?.contentWindow?.postMessage({type:'apex:archive-clear-selection',version:1,caseId:state.caseId});toast(`已归档 ${paths.length} 份材料`);})
-        .catch(error=>toast(error.message)).finally(()=>{state.busy=false;setBusy(false)});
+        .catch(error=>toast(error.message)).finally(()=>setBusy(false));
     }
   });
   function renderExports(data) {
@@ -125,7 +177,7 @@
   }
 
   $('saveListButton').addEventListener('click',async()=>{
-    if(!state.data?.bound||state.busy)return;
+    if(!state.data?.bound||state.busy||!$('modal').hidden)return;
     setBusy(true);
     try{await send(`/api/case-archive/cases/${state.caseId}/saves`,'POST');await refresh();toast('归档清单已保存到本地数据库');}
     catch(error){toast(error.message)}finally{setBusy(false)}
@@ -133,29 +185,30 @@
 
   $('categoryChoices').addEventListener('click', event => {
     const code = event.target.closest('[data-category]')?.dataset.category;
-    if (!code || !state.data || code === state.data.category) return;
+    if (state.busy || !$('modal').hidden || !code || !state.data || code === state.data.category) return;
     modal('切换案卷类型', '<p>将改用对应的默认清单。已有材料分类将回到待核对状态；原文件和既有导出版本不受影响。</p>', '切换', async () => {
       const template = await api(`/api/case-archive/templates/${code}`);
       state.data = await send(`/api/case-archive/cases/${state.caseId}/checklist`, 'PUT', {category:code,items:template.items}); render();
     });
   });
   $('workspace').addEventListener('click', async event => {
-    const button = event.target.closest('[data-action]'); if (!button || state.busy) return;
+    const button = event.target.closest('[data-action]'); if (!button || state.busy || !$('modal').hidden) return;
     const action = button.dataset.action;
+    if (action === 'edit-checklist') return editChecklist();
+    if (action === 'expand') { const code=button.closest('[data-code]').dataset.code; state.expanded.has(code)?state.expanded.delete(code):state.expanded.add(code); return render(); }
+    setBusy(true);
     try {
-      if (action === 'edit-checklist') return editChecklist();
-      if (action === 'expand') { const code=button.closest('[data-code]').dataset.code; state.expanded.has(code)?state.expanded.delete(code):state.expanded.add(code); return render(); }
-      if (action === 'batch-assign') return showBatchAssignment();
       if (action === 'toggle-na') { const code = button.closest('[data-code]').dataset.code; const items = state.data.checklist.map(i => i.code===code ? {...i,applicability:i.applicability==='na'?'review':'na'} : i); state.data = await send(`/api/case-archive/cases/${state.caseId}/checklist`,'PUT',{category:state.data.category,items}); return render(); }
       const path = button.closest('[data-path]')?.dataset.path;
       const material = state.data.materials.find(m => m.path === path);
       if (!material) return;
-      if (action === 'preview') return preview(material);
+      if (action === 'preview') return await preview(material);
       if (action === 'unassign') { state.data = await send(`/api/case-archive/cases/${state.caseId}/materials`,'PUT',{path,state:'review'}); toast('已从归档清单移出，原文件仍保留在案件材料中'); return render(); }
       if (action === 'assign') return showAssignment(button,material);
       if (action === 'exclude') { state.data = await send(`/api/case-archive/cases/${state.caseId}/materials`,'PUT',{path,state:material.state==='excluded'?'review':'excluded'}); return render(); }
-      if (action === 'up' || action === 'down') return reorder(material,action==='up'?-1:1);
+      if (action === 'up' || action === 'down') await reorder(material,action==='up'?-1:1);
     } catch(error) { toast(error.message); }
+    finally { setBusy(false); }
   });
   async function preview(material) {
     const info=await send(`/api/case-manager/cases/${state.caseId}/local-files/preview`,'POST',{path:material.path});
@@ -163,12 +216,28 @@
     modal(material.name,content,'关闭',async()=>{});
   }
   function showAssignment(anchor, material) {
+    const caseId = state.caseId;
     document.querySelectorAll('.material-options').forEach(el => el.remove());
     const popup = document.createElement('div'); popup.className = 'material-options';
     popup.innerHTML = state.data.checklist.filter(item=>item.applicability!=='na'&&!['办案小结','工作小结'].includes(item.name)).map(item => `<button type="button" data-code="${esc(item.code)}">${esc(item.name)}</button>`).join('');
     document.body.appendChild(popup);
     const rect = anchor.getBoundingClientRect(); popup.style.left = `${Math.min(rect.left,window.innerWidth-popup.offsetWidth-12)}px`; popup.style.top = `${Math.min(rect.bottom+4,window.innerHeight-popup.offsetHeight-12)}px`;
-    popup.addEventListener('click', async event => { const code = event.target.closest('[data-code]')?.dataset.code; if (!code) return; popup.remove(); try { state.data = await send(`/api/case-archive/cases/${state.caseId}/materials`,'PUT',{path:material.path,item_code:code,state:'confirmed',position:material.position}); render(); } catch(error){toast(error.message);} });
+    popup.addEventListener('click', async event => {
+      const code = event.target.closest('[data-code]')?.dataset.code;
+      if (!code || state.busy || state.caseId !== caseId) return;
+      popup.remove();
+      setBusy(true);
+      try {
+        state.data = await send(`/api/case-archive/cases/${caseId}/materials`, 'PUT', {
+          path: material.path, item_code: code, state: 'confirmed', position: material.position,
+        });
+        render();
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        setBusy(false);
+      }
+    });
     const dismiss = event => { if (!popup.contains(event.target) && event.target !== anchor) { popup.remove(); document.removeEventListener('pointerdown',dismiss); } }; setTimeout(()=>document.addEventListener('pointerdown',dismiss),0);
   }
   async function reorder(material,direction) {
@@ -185,12 +254,12 @@
     modal('编辑归档清单','', '保存清单',async()=>{capture();state.data=await send(`/api/case-archive/cases/${state.caseId}/checklist`,'PUT',{category:state.data.category,items});render();}); draw();
   }
   $('exportButton').addEventListener('click', () => {
-    if (!state.data?.bound) return;
+    if (!state.data?.bound || state.busy || !$('modal').hidden) return;
     const confirmed = state.data.materials.filter(m=>m.state==='confirmed');
     const unresolved = state.data.materials.filter(m=>!['confirmed','excluded'].includes(m.state));
     const missing = state.data.checklist.filter(item=>item.applicability!=='na' && !['办案小结','工作小结'].includes(item.name) && !state.data.counts?.[item.code]);
     const warning = unresolved.length || missing.length ? `<p>仍有 ${unresolved.length} 份材料待核对、${missing.length} 个适用项目尚无已确认材料。它们不会自动入卷。</p>` : '';
-    modal('生成电子案卷', `<p>本次将按已确认顺序合并 ${confirmed.length} 份材料，自动生成卷内目录${state.data.category==='criminal'?'':'和办案小结'}并连续编页。原文件不会更改。</p>${warning}`, '生成新版本', async()=>{setBusy(true);try{const result=await send(`/api/case-archive/cases/${state.caseId}/exports`,'POST');toast(`已生成 ${result.pages} 页电子案卷`);await refresh();}finally{setBusy(false);}});
+    modal('生成电子案卷', `<p>本次将按已确认顺序合并 ${confirmed.length} 份材料，自动生成卷内目录${state.data.category==='criminal'?'':'和办案小结'}并连续编页。原文件不会更改。</p>${warning}`, '生成新版本', async()=>{const result=await send(`/api/case-archive/cases/${state.caseId}/exports`,'POST');toast(`已生成 ${result.pages} 页电子案卷`);await refresh();});
   });
   window.addEventListener('message', event => { if(event.origin===location.origin && event.data?.type==='apex:page-visibility' && event.data.visible===false) { $('caseResults').hidden=true; document.querySelectorAll('.material-options').forEach(el=>el.remove()); } });
   if (state.caseId) refresh(true);

@@ -646,7 +646,6 @@ body.dark-mode .article-back-to-top {
   border-color: rgba(139, 31, 31, .25);
   background: #fffaf8;
 }
-.ask-cited-card.verified { border-left-color: #2f9e67; }
 .ask-cited-card-title { color: #403632; line-height: 1.45; }
 .ask-cited-card-excerpt { color: #77706c; line-height: 1.55; }
 

@@ -211,7 +211,7 @@
 
 .saved-view-dropdown-item.active {
   border-color: rgba(139, 26, 26, .3);
-  box-shadow: inset 3px 0 0 var(--primary);
+  background: var(--accent-bg);
 }
 
 .saved-view-item-main {
@@ -269,7 +269,6 @@
 
 .saved-view-dropdown-item.drag-over {
   border-color: var(--primary) !important;
-  box-shadow: inset 3px 0 0 var(--primary);
 }
 
 .saved-view-item-actions {

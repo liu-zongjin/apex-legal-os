@@ -313,7 +313,8 @@ async function initApp() {
     } else if (e.origin === location.origin && e.data?.type === 'apex:return-home') {
       switchTab('main');
     } else if (e.origin === location.origin && e.data?.type === 'apex:open-case-manager') {
-      openCaseManagerTab();
+      const caseId = Number(e.data.caseId);
+      openCaseManagerTab(Number.isSafeInteger(caseId) && caseId > 0 ? {caseId} : {});
     } else if (e.origin === location.origin && e.data?.type === 'apex:case-archive-case-selected') {
       const tab = tabState.tabs.find(item => item.type === TAB_TYPES.CASE_ARCHIVE &&
         document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === e.source);

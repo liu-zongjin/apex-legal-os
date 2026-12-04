@@ -12,4 +12,4 @@ class CaseManagerAsyncUITests(unittest.TestCase):
                                 cwd=Path(__file__).resolve().parents[1],
                                 capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.stdout.count('PASS '), 12, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count('PASS '), 14, result.stdout + result.stderr)

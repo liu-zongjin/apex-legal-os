@@ -2,6 +2,7 @@
   'use strict';
   const $ = id => document.getElementById(id);
   let config = null, mode = 'shared', busy = false;
+  let loadSequence = 0;
   const media = matchMedia('(prefers-color-scheme: dark)');
   function theme() {
     let dark = localStorage.getItem('theme') === 'dark' || (localStorage.getItem('theme') !== 'light' && media.matches);
@@ -63,6 +64,7 @@
   $('api-key').addEventListener('input', () => { showTest(config.test); controls(); });
   $('config-form').addEventListener('submit', async event => {
     event.preventDefault(); if (busy || !config || !dirty()) return;
+    ++loadSequence;
     busy = true; controls(); feedback('正在保存…');
     try {
       render(await api('/api/ocr-settings', {method:'PUT', body:JSON.stringify({key_mode:mode, api_key:$('api-key').value.trim()})}));
@@ -72,14 +74,14 @@
   });
   $('test-button').addEventListener('click', async () => {
     if (busy || !config?.configured || dirty()) return;
+    ++loadSequence;
     busy = true; controls(); $('test-state').textContent = '正在识别…'; $('test-result').hidden = true;
     try {
-      const result = await api('/api/ocr-settings/test', {method:'POST'});
+      await api('/api/ocr-settings/test', {method:'POST'});
       // Refresh configuration as it may have changed in another settings tab during the request.
       const latest = await api('/api/ocr-settings');
       render(latest);
-      if (!latest.test) { showTest(null); feedback('配置已变化，请使用当前配置重新测试。'); }
-      else showTest(result);
+      feedback(latest.test ? '' : '配置已变化，请使用当前配置重新测试。');
     } catch (error) { $('test-state').textContent = '测试未完成'; feedback(error.message, true); }
     finally { busy = false; controls(); }
   });
@@ -87,13 +89,12 @@
     try { if (parent !== window && typeof parent.openAiApiManagerTab === 'function') { parent.openAiApiManagerTab(); return; } } catch (_) {}
     location.href = '/ai-api-manager';
   });
-  let loadSequence = 0;
   async function load() {
     const sequence = ++loadSequence;
     try {
       const value = await api('/api/ocr-settings');
       if (sequence === loadSequence && !busy && !dirty()) render(value);
-    } catch (error) { if (sequence === loadSequence) feedback(error.message, true); }
+    } catch (error) { if (sequence === loadSequence && !busy && !dirty()) feedback(error.message, true); }
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && !dirty()) load(); });
   window.addEventListener('focus', () => { if (!busy && !dirty()) load(); });

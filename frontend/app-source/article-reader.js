@@ -9,7 +9,7 @@ async function loadArticleInTab(tabId, articleId, searchMatch = null) {
   flushArticleReadPositionForTab(tabId);
   // 引用/笔记/关键词等明确跳转优先于上次阅读位置；渲染前先记录，渲染过程中这些标记会被消费
   const hasPendingNavigation = Boolean(
-    searchMatch || state.pendingNoteId ||
+    searchMatch ||
     (state.pendingScrollOffset !== null && state.pendingScrollOffset !== undefined) ||
     state.pendingHighlight
   );
@@ -41,7 +41,11 @@ async function loadArticleInTab(tabId, articleId, searchMatch = null) {
     // 渲染完整文章详情
     await renderArticleDetailInTab(tabId, a);
     if (!isCurrentLoad()) return;
-    if (searchMatch) scrollTabBodyToOffset(tabId, searchMatch.offset, searchMatch.quote, searchMatch.term);
+    if (searchMatch?.noteId) {
+      await jumpToNoteInTab(tabId, searchMatch.noteId);
+    } else if (searchMatch) {
+      scrollTabBodyToOffset(tabId, searchMatch.offset, searchMatch.quote, searchMatch.term);
+    }
     
     // 恢复上次阅读位置（强制刷新 / 关闭标签 / 服务器重启后再次打开时自动定位）
     if (!hasPendingNavigation) restoreArticleReadPositionInTab(tabId, a.id);
@@ -229,6 +233,21 @@ function openArticleListSource(event, articleId) {
   else if (article?.source_filename) openLocalFile(article.source_filename);
 }
 
+function renderArticleReaderSource(article) {
+  if (article.source_url) {
+    return `<a class="meta-link" href="${escapeHtml(article.source_url)}" target="_blank" rel="noopener">${escapeHtml(truncate(article.source_url, 60))}</a>`;
+  }
+  if (article.source_localpath) {
+    const path = escapeHtml(article.source_localpath);
+    return `<button type="button" class="meta-localpath" title="${path}" data-path="${path}" onclick="openLocalPath(this.dataset.path)">${ARTICLE_META_FILE_ICON}<span>${path}</span></button>`;
+  }
+  if (article.source_filename) {
+    const label = article.source_filename.replace(/^[0-9a-f]{32}--(?=.*\.xlsx?$)/i, '');
+    return `<button type="button" class="meta-link" title="${escapeHtml(label)}" data-filename="${escapeHtml(article.source_filename)}" onclick="openLocalFile(this.dataset.filename)">${escapeHtml(label)}</button>`;
+  }
+  return '';
+}
+
 async function renderArticleDetailInTab(tabId, a) {
   if (document.getElementById(tabId)?.querySelector('iframe.article-workbook-frame')?.contentWindow?.ApexWorkbook?.hasChanges()) return;
   const pageEl = $(tabId);
@@ -247,7 +266,7 @@ async function renderArticleDetailInTab(tabId, a) {
     .filter(t => t.startsWith('作者:'))
     .map(t => {
       const author = t.replace('作者:', '');
-      return `<span class="meta-tag author" onclick="openEditAuthorModal('${escapeHtml(author)}')">${ARTICLE_META_PERSON_ICON}<span>${escapeHtml(author)}</span></span>`;
+      return `<button type="button" class="meta-tag author" data-author="${escapeHtml(author)}" onclick="openEditAuthorModal(this.dataset.author)">${ARTICLE_META_PERSON_ICON}<span>${escapeHtml(author)}</span></button>`;
     })
     .join('');
 
@@ -260,14 +279,7 @@ async function renderArticleDetailInTab(tabId, a) {
   // 编辑标签按钮
   const editTagsBtn = `<button class="btn-secondary article-meta-edit-btn" title="编辑标签" aria-label="编辑标签" onclick="openEditTagsModal()">${ARTICLE_META_EDIT_ICON}<span>编辑标签</span></button>`;
 
-  const sourceLink = a.source_url
-    ? `<a class="meta-link" href="${escapeHtml(a.source_url)}" target="_blank" rel="noopener">${escapeHtml(truncate(a.source_url, 60))}</a>`
-    : a.source_localpath
-      ? `<span class="meta-localpath" title="点击在原路径打开文件" onclick="openLocalPath('${escapeHtml(a.source_localpath)}')">
-           <svg width="13" height="13" viewBox="0 0 13 13" style="margin-right:4px;vertical-align:-2px"><path d="M1.5 3H5l1 1.5h5.5a.5.5 0 01.5.5v5a.5.5 0 01-.5.5h-10a.5.5 0 01-.5-.5V3.5a.5.5 0 01.5-.5z" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>${escapeHtml(a.source_localpath)}</span>`
-      : (a.source_filename
-        ? `<span class="meta-tag date" style="cursor:pointer" onclick="openLocalFile('${escapeHtml(a.source_filename)}')">${ARTICLE_META_FILE_ICON}<span>${escapeHtml(a.source_filename.replace(/^[0-9a-f]{32}--(?=.*\.xlsx?$)/i, ''))}</span></span>`
-        : '');
+  const sourceLink = renderArticleReaderSource(a);
 
   const isWorkbook = /\.xlsx?$/i.test(a.source_filename || a.source_localpath || '');
   // 正文与智能目录一起渲染：系统生成的目录不再插入正文，改由左侧侧栏展示

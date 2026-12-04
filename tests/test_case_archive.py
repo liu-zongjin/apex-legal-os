@@ -275,6 +275,40 @@ class CaseArchiveTests(unittest.TestCase):
     def test_word_conversion_failure_does_not_publish_partial_export(self):
         self._temp(_check_word_conversion_failure_does_not_publish_partial_export)
 
+    def test_unavailable_word_converter_reports_dependency_and_cleans_staging(self):
+        mac_converter = Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")
+        path_is_file = Path.is_file
+        for has_word_material in (False, True):
+            with self.subTest(has_word_material=has_word_material), tempfile.TemporaryDirectory() as temp_dir:
+                client, root = _client(Path(temp_dir))
+                if has_word_material:
+                    source = root / "1.委托代理协议.docx"
+                    document = Document()
+                    document.add_paragraph("匿名材料")
+                    document.save(source)
+                else:
+                    source = root / "1.委托代理协议.pdf"
+                    _pdf(source, 1)
+                original = _sha(source)
+                assert client.post("/api/case-archive/cases/1/scan").status_code == 200
+                assert client.put("/api/case-archive/cases/1/materials", json={
+                    "path": source.name, "item_code": "li_1", "state": "confirmed"}).status_code == 200
+
+                if has_word_material:
+                    with patch.dict(os.environ, {"LEGAL_KB_SOFFICE": str(Path(temp_dir) / "absent-soffice")}):
+                        result = client.post("/api/case-archive/cases/1/exports")
+                    self.assertIn("LEGAL_KB_SOFFICE", result.json()["detail"])
+                else:
+                    with patch.dict(os.environ, {"LEGAL_KB_SOFFICE": ""}), \
+                         patch.object(archive.shutil, "which", return_value=None), \
+                         patch.object(Path, "is_file", lambda path: path != mac_converter and path_is_file(path)):
+                        result = client.post("/api/case-archive/cases/1/exports")
+                    self.assertIn("请安装 LibreOffice", result.json()["detail"])
+                self.assertEqual(result.status_code, 503, result.text)
+                self.assertEqual(list((root / "#Stella案卷归档").iterdir()), [])
+                self.assertEqual(client.get("/api/case-archive/cases/1").json()["exports"], [])
+                self.assertEqual(_sha(source), original)
+
 
 def test_walk_excludes_current_and_legacy_archive_outputs(tmp_path):
     from backend.case_archive import _walk

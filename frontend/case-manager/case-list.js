@@ -579,22 +579,23 @@ function remainingDaysHtml(value) {
   const urgencyClass = days <= 3 ? ' remaining-days-urgent' : days <= 14 ? ' remaining-days-soon' : '';
   return `<span class="remaining-days${urgencyClass}" title="距截止时间还有 ${days} 日"><span class="remaining-days-number">${days}</span> 日</span>`;
 }
-function actionButtons(tab, item, itemJson) {
+function actionButtons(tab, item, encoded) {
   if (tab === 'cases') {
     return `<div class="actions">
-      <button class="btn case-workflows-action" type="button" onclick='event.stopPropagation(); openCaseWorkflows(${Number(item.id)}, ${JSON.stringify(item.title || '案件').replace(/'/g, '\\u0027')})'>案件中台 <span aria-hidden="true">↗</span></button>
+      <button class="btn case-workflows-action" type="button" onclick="event.stopPropagation(); openCaseWorkflows(${Number(item.id)}, ${esc(JSON.stringify(item.title || '案件'))})">案件中台 <span aria-hidden="true">↗</span></button>
     </div>`;
   }
   if (isOfflineReadonly()) {
     return `<div class="actions">
-      <button class="btn" onclick="event.stopPropagation(); openDetail('${tab}', ${item.id}, '${encodeURIComponent(itemJson)}')">查看</button>
+      <button class="btn" onclick="event.stopPropagation(); openDetail('${tab}', ${item.id}, '${encoded}')">查看</button>
     </div>`;
   }
+  const itemValue = `JSON.parse(decodeURIComponent('${encoded}'))`;
   return `<div class="actions matter-row-actions">
-    <button class="btn matter-local-trigger" type="button" onclick="event.stopPropagation(); openMatterLocalFiles('${tab}', ${Number(item.id)}, '${encodeMobileRecord(item)}', this)">本地文件</button>
-    <button class="btn" onclick="event.stopPropagation(); openDetail('${tab}', ${item.id}, '${encodeURIComponent(itemJson)}')">查看</button>
-    ${tab === 'appeals' && item.reminder_status ? '' : `<button class="btn" onclick='event.stopPropagation(); openEditor("${tab}", ${itemJson})'>编辑</button>`}
-    ${tab === 'todos' ? `<button class="btn complete" onclick='event.stopPropagation(); openCompleteTodoDialog(${itemJson})'>完成</button>` : ''}
+    <button class="btn matter-local-trigger" type="button" onclick="event.stopPropagation(); openMatterLocalFiles('${tab}', ${Number(item.id)}, '${encoded}', this)">本地文件</button>
+    <button class="btn" onclick="event.stopPropagation(); openDetail('${tab}', ${item.id}, '${encoded}')">查看</button>
+    ${tab === 'appeals' && item.reminder_status ? '' : `<button class="btn" onclick="event.stopPropagation(); openEditor('${tab}', ${itemValue})">编辑</button>`}
+    ${tab === 'todos' ? `<button class="btn complete" onclick="event.stopPropagation(); openCompleteTodoDialog(${itemValue})">完成</button>` : ''}
     <button class="btn danger" onclick="event.stopPropagation(); deleteItem('${tab}', ${item.id})">删除</button>
   </div>`;
 }
@@ -639,12 +640,12 @@ async function confirmCompleteTodo() {
   }
 }
 function rowHtml(item, archived = false) {
-  const itemJson = JSON.stringify(item).replace(/'/g, '&#39;');
-  const actions = actionButtons(activeTab, item, itemJson);
+  const encoded = activeTab === 'cases' ? '' : encodeMobileRecord(item);
+  const actions = actionButtons(activeTab, item, encoded);
   const rowCls = archived ? ' class="archived-overdue"' : '';
   if (item.series_group) {
     const columnCount = {todos:6,hearings:7,preservations:7,appeals:7}[activeTab] || 5;
-    return `<tr${rowCls} onclick='openSeriesReminderGroup(${itemJson})'><td colspan="${columnCount}"><div class="row-title"><span class="series-badge">系列汇总 · ${Number(item.group_count||0)}项</span>${esc(item.series_title||item.title||'')}</div><div class="series-row-summary">${esc(item.group_date||'')} · 涉及 ${(item.group_items||[]).map(x=>`${x.series_code||''} ${x.child_display_name||''}`).join('、')}</div></td></tr>`;
+    return `<tr${rowCls} onclick="openSeriesReminderGroup(JSON.parse(decodeURIComponent('${encoded}')))"><td colspan="${columnCount}"><div class="row-title"><span class="series-badge">系列汇总 · ${Number(item.group_count||0)}项</span>${esc(item.series_title||item.title||'')}</div><div class="series-row-summary">${esc(item.group_date||'')} · 涉及 ${esc((item.group_items||[]).map(x=>`${x.series_code||''} ${x.child_display_name||''}`).join('、'))}</div></td></tr>`;
   }
   if (activeTab === 'cases') {
     const isSeries = item.case_kind === 'series';
@@ -673,7 +674,7 @@ function rowHtml(item, archived = false) {
     </tr>`;
   }
   if (activeTab === 'todos') {
-    return `<tr${rowCls} onclick="openDetail('todos', ${item.id}, '${encodeURIComponent(itemJson)}')">
+    return `<tr${rowCls} onclick="openDetail('todos', ${item.id}, '${encoded}')">
       <td class="title-cell"><div class="row-title" title="${esc(item.title)}">${esc(item.title || '普通待办')}${messageSourceBadge(item)}</div>${seriesReminderSummary(item)}</td>
       <td class="todo-cell"><div class="todo-tags"><span class="tag todo-tag">${esc(item.todo_title || '待办事项')}</span>${TODO_RECURRENCE_LABELS[item.recurrence] ? `<span class="tag todo-tag">${TODO_RECURRENCE_LABELS[item.recurrence]}</span>` : ''}</div></td>
       <td>${dateBlock(item.remind_at)}</td>
@@ -683,7 +684,7 @@ function rowHtml(item, archived = false) {
     </tr>`;
   }
   if (activeTab === 'hearings') {
-    return `<tr${rowCls} onclick="openDetail('hearings', ${item.id}, '${encodeURIComponent(itemJson)}')">
+    return `<tr${rowCls} onclick="openDetail('hearings', ${item.id}, '${encoded}')">
       <td class="title-cell"><div class="row-title" title="${esc(item.title)}">${esc(item.title)}${messageSourceBadge(item)}</div>${seriesReminderSummary(item)}</td>
       <td><span class="tag">${esc(item.reminder_type)}</span></td>
       <td>${dateBlock(item.hearing_at)}</td>
@@ -694,7 +695,7 @@ function rowHtml(item, archived = false) {
     </tr>`;
   }
   if (activeTab === 'preservations') {
-    return `<tr${rowCls} onclick="openDetail('preservations', ${item.id}, '${encodeURIComponent(itemJson)}')">
+    return `<tr${rowCls} onclick="openDetail('preservations', ${item.id}, '${encoded}')">
       <td class="title-cell"><div class="row-title" title="${esc(item.title)}">${esc(item.title)}</div>${seriesReminderSummary(item)}</td>
       <td><span class="tag">${esc(item.preservation_type || '保全')}</span></td>
       <td><div class="multi-text">${formatMulti(item.asset_content)}</div></td>
@@ -704,7 +705,7 @@ function rowHtml(item, archived = false) {
       <td class="action-cell">${actions}</td>
     </tr>`;
   }
-  return `<tr${rowCls} onclick="openDetail('appeals', ${item.id}, '${encodeURIComponent(itemJson)}')">
+  return `<tr${rowCls} onclick="openDetail('appeals', ${item.id}, '${encoded}')">
     <td class="title-cell"><div class="row-title" title="${esc(item.title)}">${esc(item.title)}${messageSourceBadge(item)}</div>${seriesReminderSummary(item)}</td>
     <td><span class="tag">${esc(item.reminder_status || item.appeal_type)}</span></td>
     <td>${item.reminder_status === '待核送达日' ? '' : dateBlock(item.start_at)}</td>

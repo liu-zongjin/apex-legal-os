@@ -150,7 +150,7 @@ const explicitTab = String(initialPageParams.get('tab') || '');
 let activeTab = isTeamExpensesMode && explicitTab === 'prepaidExpenses'
   ? 'prepaidExpenses'
   : (isCourtOnlineMode ? 'courtOnline' : (rememberedActiveTab() || 'cases'));
-if (['judicialMessages', 'todos', 'hearings', 'preservations', 'appeals'].includes(explicitTab) && !isCourtOnlineMode && !isTeamExpensesMode) activeTab = explicitTab;
+if (RESTORABLE_TABS.has(explicitTab) && explicitTab !== 'courtOnline' && explicitTab !== 'prepaidExpenses' && !isCourtOnlineMode && !isTeamExpensesMode) activeTab = explicitTab;
 if (isTeamExpensesMode) {
   document.body.classList.add('team-expenses-mode');
   document.title = '团队费用管理';
@@ -570,7 +570,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=469', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=470', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -764,13 +764,13 @@ function offlineOption(items, url) {
 }
 function offlineEvents(url) {
   const parsed = new URL(url, location.origin);
-  const types = new Set((parsed.searchParams.get('types') || 'todo,hearing,preservation,appeal').split(',').filter(Boolean));
+  const types = new Set((parsed.searchParams.get('types') ?? 'todo,hearing,preservation,appeal').split(',').filter(Boolean));
   const start = parseDateLoose(parsed.searchParams.get('start') || '1970-01-01');
   const end = parseDateLoose(parsed.searchParams.get('end') || '2100-12-31');
   const limit = Number(parsed.searchParams.get('limit') || 1000);
   const items = (state.offlineSnapshot?.events || []).filter(item => {
     if (!types.has(item.item_type || item.event_type)) return false;
-    const due = parseDateLoose(item.due_at);
+    const due = parseDateLoose(dateOnly(item.due_at));
     return due && (!start || due >= start) && (!end || due <= end);
   });
   return { items: items.slice(0, limit) };
@@ -3508,22 +3508,23 @@ function remainingDaysHtml(value) {
   const urgencyClass = days <= 3 ? ' remaining-days-urgent' : days <= 14 ? ' remaining-days-soon' : '';
   return `<span class="remaining-days${urgencyClass}" title="距截止时间还有 ${days} 日"><span class="remaining-days-number">${days}</span> 日</span>`;
 }
-function actionButtons(tab, item, itemJson) {
+function actionButtons(tab, item, encoded) {
   if (tab === 'cases') {
     return `<div class="actions">
-      <button class="btn case-workflows-action" type="button" onclick='event.stopPropagation(); openCaseWorkflows(${Number(item.id)}, ${JSON.stringify(item.title || '案件').replace(/'/g, '\\u0027')})'>案件中台 <span aria-hidden="true">↗</span></button>
+      <button class="btn case-workflows-action" type="button" onclick="event.stopPropagation(); openCaseWorkflows(${Number(item.id)}, ${esc(JSON.stringify(item.title || '案件'))})">案件中台 <span aria-hidden="true">↗</span></button>
     </div>`;
   }
   if (isOfflineReadonly()) {
     return `<div class="actions">
-      <button class="btn" onclick="event.stopPropagation(); openDetail('${tab}', ${item.id}, '${encodeURIComponent(itemJson)}')">查看</button>
+      <button class="btn" onclick="event.stopPropagation(); openDetail('${tab}', ${item.id}, '${encoded}')">查看</button>
     </div>`;
   }
+  const itemValue = `JSON.parse(decodeURIComponent('${encoded}'))`;
   return `<div class="actions matter-row-actions">
-    <button class="btn matter-local-trigger" type="button" onclick="event.stopPropagation(); openMatterLocalFiles('${tab}', ${Number(item.id)}, '${encodeMobileRecord(item)}', this)">本地文件</button>
-    <button class="btn" onclick="event.stopPropagation(); openDetail('${tab}', ${item.id}, '${encodeURIComponent(itemJson)}')">查看</button>
-    ${tab === 'appeals' && item.reminder_status ? '' : `<button class="btn" onclick='event.stopPropagation(); openEditor("${tab}", ${itemJson})'>编辑</button>`}
-    ${tab === 'todos' ? `<button class="btn complete" onclick='event.stopPropagation(); openCompleteTodoDialog(${itemJson})'>完成</button>` : ''}
+    <button class="btn matter-local-trigger" type="button" onclick="event.stopPropagation(); openMatterLocalFiles('${tab}', ${Number(item.id)}, '${encoded}', this)">本地文件</button>
+    <button class="btn" onclick="event.stopPropagation(); openDetail('${tab}', ${item.id}, '${encoded}')">查看</button>
+    ${tab === 'appeals' && item.reminder_status ? '' : `<button class="btn" onclick="event.stopPropagation(); openEditor('${tab}', ${itemValue})">编辑</button>`}
+    ${tab === 'todos' ? `<button class="btn complete" onclick="event.stopPropagation(); openCompleteTodoDialog(${itemValue})">完成</button>` : ''}
     <button class="btn danger" onclick="event.stopPropagation(); deleteItem('${tab}', ${item.id})">删除</button>
   </div>`;
 }
@@ -3568,12 +3569,12 @@ async function confirmCompleteTodo() {
   }
 }
 function rowHtml(item, archived = false) {
-  const itemJson = JSON.stringify(item).replace(/'/g, '&#39;');
-  const actions = actionButtons(activeTab, item, itemJson);
+  const encoded = activeTab === 'cases' ? '' : encodeMobileRecord(item);
+  const actions = actionButtons(activeTab, item, encoded);
   const rowCls = archived ? ' class="archived-overdue"' : '';
   if (item.series_group) {
     const columnCount = {todos:6,hearings:7,preservations:7,appeals:7}[activeTab] || 5;
-    return `<tr${rowCls} onclick='openSeriesReminderGroup(${itemJson})'><td colspan="${columnCount}"><div class="row-title"><span class="series-badge">系列汇总 · ${Number(item.group_count||0)}项</span>${esc(item.series_title||item.title||'')}</div><div class="series-row-summary">${esc(item.group_date||'')} · 涉及 ${(item.group_items||[]).map(x=>`${x.series_code||''} ${x.child_display_name||''}`).join('、')}</div></td></tr>`;
+    return `<tr${rowCls} onclick="openSeriesReminderGroup(JSON.parse(decodeURIComponent('${encoded}')))"><td colspan="${columnCount}"><div class="row-title"><span class="series-badge">系列汇总 · ${Number(item.group_count||0)}项</span>${esc(item.series_title||item.title||'')}</div><div class="series-row-summary">${esc(item.group_date||'')} · 涉及 ${esc((item.group_items||[]).map(x=>`${x.series_code||''} ${x.child_display_name||''}`).join('、'))}</div></td></tr>`;
   }
   if (activeTab === 'cases') {
     const isSeries = item.case_kind === 'series';
@@ -3602,7 +3603,7 @@ function rowHtml(item, archived = false) {
     </tr>`;
   }
   if (activeTab === 'todos') {
-    return `<tr${rowCls} onclick="openDetail('todos', ${item.id}, '${encodeURIComponent(itemJson)}')">
+    return `<tr${rowCls} onclick="openDetail('todos', ${item.id}, '${encoded}')">
       <td class="title-cell"><div class="row-title" title="${esc(item.title)}">${esc(item.title || '普通待办')}${messageSourceBadge(item)}</div>${seriesReminderSummary(item)}</td>
       <td class="todo-cell"><div class="todo-tags"><span class="tag todo-tag">${esc(item.todo_title || '待办事项')}</span>${TODO_RECURRENCE_LABELS[item.recurrence] ? `<span class="tag todo-tag">${TODO_RECURRENCE_LABELS[item.recurrence]}</span>` : ''}</div></td>
       <td>${dateBlock(item.remind_at)}</td>
@@ -3612,7 +3613,7 @@ function rowHtml(item, archived = false) {
     </tr>`;
   }
   if (activeTab === 'hearings') {
-    return `<tr${rowCls} onclick="openDetail('hearings', ${item.id}, '${encodeURIComponent(itemJson)}')">
+    return `<tr${rowCls} onclick="openDetail('hearings', ${item.id}, '${encoded}')">
       <td class="title-cell"><div class="row-title" title="${esc(item.title)}">${esc(item.title)}${messageSourceBadge(item)}</div>${seriesReminderSummary(item)}</td>
       <td><span class="tag">${esc(item.reminder_type)}</span></td>
       <td>${dateBlock(item.hearing_at)}</td>
@@ -3623,7 +3624,7 @@ function rowHtml(item, archived = false) {
     </tr>`;
   }
   if (activeTab === 'preservations') {
-    return `<tr${rowCls} onclick="openDetail('preservations', ${item.id}, '${encodeURIComponent(itemJson)}')">
+    return `<tr${rowCls} onclick="openDetail('preservations', ${item.id}, '${encoded}')">
       <td class="title-cell"><div class="row-title" title="${esc(item.title)}">${esc(item.title)}</div>${seriesReminderSummary(item)}</td>
       <td><span class="tag">${esc(item.preservation_type || '保全')}</span></td>
       <td><div class="multi-text">${formatMulti(item.asset_content)}</div></td>
@@ -3633,7 +3634,7 @@ function rowHtml(item, archived = false) {
       <td class="action-cell">${actions}</td>
     </tr>`;
   }
-  return `<tr${rowCls} onclick="openDetail('appeals', ${item.id}, '${encodeURIComponent(itemJson)}')">
+  return `<tr${rowCls} onclick="openDetail('appeals', ${item.id}, '${encoded}')">
     <td class="title-cell"><div class="row-title" title="${esc(item.title)}">${esc(item.title)}${messageSourceBadge(item)}</div>${seriesReminderSummary(item)}</td>
     <td><span class="tag">${esc(item.reminder_status || item.appeal_type)}</span></td>
     <td>${item.reminder_status === '待核送达日' ? '' : dateBlock(item.start_at)}</td>
@@ -3908,6 +3909,10 @@ async function syncCaseRecordTodo(id, button) {
   button.textContent = '正在同步…';
   try {
     const result = await api(`/api/case-manager/cases/${caseId}/records/${kind}/${id}/todo`, {method:'POST'});
+    if (!result.existing) {
+      scheduleCaseOfflineSnapshot(true, 3000);
+      loadDashboard().catch(error => toast(error.message || '待办数量刷新失败'));
+    }
     toast(result.completed ? '该记录对应的待办已完成' : result.existing ? '该记录已同步到待办' : result.fallback ? '已同步到待办，标题取自记录，请按需修改' : '已同步到待办');
   } catch (error) { toast(error.message || '同步失败，请重试'); }
   finally { button.disabled = false; button.textContent = original; }
@@ -5715,23 +5720,20 @@ async function addContractLawyer() {
   finally { button.disabled = false; }
 }
 
-function openCaseAuthorizationTool(tool) {
-  const caseId = Number(state.contractWorkspace?.caseId || 0);
-  if (!caseId) return;
+function openCaseAuthorizationTool(tool, caseId = state.contractWorkspace?.caseId) {
+  const id = Number(caseId || 0);
+  if (!id) return toast('请先保存案件后再打开文书工具');
+  if (!['power-attorney', 'suohan', 'rep-identity-cert', 'document-bundle'].includes(tool)) return;
   if (window.parent && window.parent !== window) {
-    window.parent.postMessage({type:'openCaseAuthorizationTool',tool,caseId}, location.origin);
+    window.parent.postMessage({type:'openCaseAuthorizationTool',tool,caseId:id}, location.origin);
+    return;
   }
+  location.href = `/${tool}-generator?case_id=${id}`;
 }
 
 // 在主窗口新标签页打开文书合集生成工具，并携带案件 id 自动关联已录入案号。
 function openCaseDocumentBundleTool(caseId) {
-  const id = Number(caseId || 0);
-  if (!id) return toast('请先保存案件后再打开文书合集');
-  if (window.parent && window.parent !== window) {
-    window.parent.postMessage({type:'openCaseAuthorizationTool',tool:'document-bundle',caseId:id}, location.origin);
-    return;
-  }
-  location.href = `/document-bundle-generator?v=2026090402&case_id=${id}`;
+  openCaseAuthorizationTool('document-bundle', caseId);
 }
 
 function contractEntrustTypeChanged() {
@@ -10217,24 +10219,35 @@ async function savePreservationEditor(editor, endpoint, body) {
   }
 }
 
-function calendarRange() {
+function calendarGridStart() {
   const base = state.caseCalendarDate;
   const first = new Date(base.getFullYear(), base.getMonth(), 1);
-  const gridStart = new Date(first);
-  gridStart.setDate(first.getDate() - first.getDay());
-  const last = new Date(base.getFullYear(), base.getMonth() + 1, 0);
-  const gridEnd = new Date(last);
-  gridEnd.setDate(last.getDate() + (6 - last.getDay()));
+  first.setDate(1 - first.getDay());
+  return first;
+}
+function calendarRange() {
+  const gridStart = calendarGridStart();
+  const gridEnd = new Date(gridStart);
+  gridEnd.setDate(gridEnd.getDate() + 41);
   return { start: formatDateInput(gridStart), end: formatDateInput(gridEnd) };
 }
+let caseCalendarLoadSequence = 0;
 async function loadCaseCalendar() {
+  const requestSequence = ++caseCalendarLoadSequence;
   const types = Object.entries(state.caseCalendarTypes).filter(([, on]) => on).map(([type]) => type).join(',');
   const range = calendarRange();
-  const data = await api(`/api/case-manager/events?types=${encodeURIComponent(types)}&start=${range.start}&end=${range.end}&limit=2000`);
-  let events = data.items || [];
-  if (state.hideOverdue) events = events.filter(event => !isEventOverdue(event));
-  state.caseCalendarEvents = groupSeriesCalendarEvents(events);
-  renderCaseCalendar();
+  try {
+    const data = await api(`/api/case-manager/events?types=${encodeURIComponent(types)}&start=${range.start}&end=${range.end}&limit=2000`);
+    if (requestSequence !== caseCalendarLoadSequence || activeTab !== 'caseCalendar') return;
+    const events = data.items || [];
+    state.caseCalendarEvents = groupSeriesCalendarEvents(state.hideOverdue ? events.filter(event => !isEventOverdue(event)) : events);
+    renderCaseCalendar();
+  } catch (error) {
+    if (requestSequence !== caseCalendarLoadSequence || activeTab !== 'caseCalendar') return;
+    state.caseCalendarEvents = [];
+    renderCaseCalendar();
+    toast(error.message || '案件日历加载失败');
+  }
 }
 function groupSeriesCalendarEvents(items) {
   const ordinary = [];
@@ -10336,9 +10349,7 @@ function calendarMonthGrid() {
   const weekdays = ['日','一','二','三','四','五','六'].map(d => `<div class="weekday">${d}</div>`).join('');
   const byDate = eventsByDate();
   const base = state.caseCalendarDate;
-  const first = new Date(base.getFullYear(), base.getMonth(), 1);
-  const start = new Date(first);
-  start.setDate(first.getDate() - first.getDay());
+  const start = calendarGridStart();
   const today = formatDateInput(new Date());
   const cells = [];
   for (let i = 0; i < 42; i++) {
@@ -10350,18 +10361,24 @@ function calendarMonthGrid() {
     cells.push(`<div class="day-cell ${cls}">
       <div class="day-num">${day.getDate()}</div>
       ${events.slice(0, 4).map(event => eventPill(event)).join('')}
-      ${events.length > 4 ? `<button class="cal-event appeal" onclick="openDayAgenda('${key}')">还有 ${events.length - 4} 项</button>` : ''}
+      ${events.length > 4 ? `<button class="cal-event appeal" onclick="openDayAgenda('${key}')"><span class="cal-event-label">还有 ${events.length - 4} 项</span></button>` : ''}
     </div>`);
   }
   return `<div class="calendar-grid">${weekdays}${cells.join('')}</div>`;
 }
 function eventPill(event) {
   const urgency = calendarEventAttention(event) ? ' urgent' : '';
-  return `<button class="cal-event ${event.item_type}${urgency}" title="${esc(event.title)}" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>${esc(eventShortLabel(event))}</button>`;
+  return `<button class="cal-event ${esc(event.item_type)}${urgency}" title="${esc(calendarEventTitle(event))}" onclick="${calendarEventClick(event)}"><span class="cal-event-label">${esc(eventShortLabel(event))}</span></button>`;
+}
+function calendarEventClick(event) {
+  return `openCalendarEvent(${esc(JSON.stringify(event))})`;
+}
+function calendarEventTitle(event) {
+  return event.title || (event.item_type === 'todo' ? event.event_type || '普通待办' : '未命名案件');
 }
 function eventShortLabel(event) {
   const prefix = event.reminder_status || { todo: '待办', hearing: '开庭', preservation: '保全', appeal: '期限' }[event.item_type] || '事项';
-  return `${prefix}${event.message_created_mode === 'auto' ? ' · 短信自动' : event.source_message_id ? ' · 短信' : ''}${event.series_group ? ` · ${event.group_count}项` : ''} ${event.title || ''}`;
+  return `${prefix}${event.message_created_mode === 'auto' ? ' · 短信自动' : event.source_message_id ? ' · 短信' : ''}${event.series_group ? ` · ${event.group_count}项` : ''} ${calendarEventTitle(event)}`;
 }
 function daysLeftText(days) {
   if (days === null || days === undefined) return '';
@@ -10391,8 +10408,8 @@ function agendaListHtml() {
   const events = [...(state.caseCalendarEvents || [])].sort((a, b) => String(a.due_at).localeCompare(String(b.due_at)));
   if (!events.length) return '<div class="empty">当前筛选下暂无日历事项</div>';
   const tagClass = event => event.item_type === 'todo' ? 'success' : event.item_type === 'preservation' ? 'success' : event.item_type === 'appeal' ? '' : 'danger';
-  return events.map(event => `<button class="agenda-item ${event.item_type || ''} ${calendarEventAttention(event)}" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>
-    <div class="agenda-item-title"><span class="tag ${tagClass(event)}">${esc(event.label)}</span>${messageSourceBadge(event)} ${esc(event.title || (event.item_type === 'todo' ? '普通待办' : ''))}</div>
+  return events.map(event => `<button class="agenda-item ${esc(event.item_type)} ${calendarEventAttention(event)}" onclick="${calendarEventClick(event)}">
+    <div class="agenda-item-title"><span class="tag ${tagClass(event)}">${esc(event.label)}</span>${messageSourceBadge(event)} ${esc(calendarEventTitle(event))}</div>
     <div class="agenda-meta"><span>${esc(fmt(event.due_at))}</span><span class="days-left">${agendaRemainingDaysHtml(event.days_left)}</span></div>
   </button>`).join('');
 }
@@ -10421,9 +10438,9 @@ function mobileCalendarListHtml() {
       <div class="mobile-calendar-events">${items.map(event => {
         const attention = calendarEventAttention(event);
         const detail = String(event.detail || '').trim();
-        return `<button class="mobile-calendar-event ${esc(event.item_type || '')} ${attention}" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>
+        return `<button class="mobile-calendar-event ${esc(event.item_type || '')} ${attention}" onclick="${calendarEventClick(event)}">
           <div class="mobile-calendar-event-head"><span class="tag">${esc(event.reminder_status || typeLabels[event.item_type] || event.label || '事项')}</span>${messageSourceBadge(event)}<span class="mobile-calendar-event-time">${esc(fmt(event.due_at).slice(11) || '全天')}</span></div>
-          <strong>${esc(event.title || '未命名案件')}</strong>
+          <strong>${esc(calendarEventTitle(event))}</strong>
           ${detail ? `<span class="mobile-calendar-event-detail">${esc(detail)}</span>` : ''}
           <span class="mobile-calendar-event-due">${agendaRemainingDaysHtml(event.days_left)}</span>
         </button>`;
@@ -10434,7 +10451,7 @@ function mobileCalendarListHtml() {
 function openDayAgenda(date) {
   const events = (eventsByDate()[date] || []);
   $('drawerTitle').textContent = `${date} 日历事项`;
-  $('drawerBody').innerHTML = `<section class="detail-section"><h3>事项清单</h3><div class="record-list">${events.map((event, index) => `<article class="record-card"><div class="record-card-head"><span>${index + 1}. ${esc(event.label)} ${esc(event.title || (event.item_type === 'todo' ? '普通待办' : ''))}</span><button class="btn" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>查看</button></div></article>`).join('')}</div></section>`;
+  $('drawerBody').innerHTML = `<section class="detail-section"><h3>事项清单</h3><div class="record-list">${events.map((event, index) => `<article class="record-card"><div class="record-card-head"><span>${index + 1}. ${esc(event.label)} ${esc(calendarEventTitle(event))}</span><button class="btn" onclick="${calendarEventClick(event)}">查看</button></div></article>`).join('')}</div></section>`;
   $('drawerFoot').innerHTML = `<button class="btn" onclick="closeEditor()">关闭</button>`;
   $('drawerMask').classList.add('show');
   $('drawer').classList.add('show');
@@ -10475,7 +10492,7 @@ function openCalendarEvent(event) {
   $('drawerFoot').innerHTML = `
     <button class="btn" onclick="closeEditor()">关闭</button>
     ${event.source_message_id ? `<button class="btn" onclick="closeEditor();switchTab('judicialMessages');setTimeout(()=>openJudicialMessage(${Number(event.source_message_id)}),80)">查看原短信</button>` : ''}
-    <button class="btn primary" onclick="openDetail('cases', ${event.case_id})">打开案件</button>
+    ${Number(event.case_id) > 0 ? `<button class="btn primary" onclick="openDetail('cases', ${Number(event.case_id)}).catch(error=>toast(error.message || '案件详情加载失败'))">打开案件</button>` : ''}
   `;
   $('drawerMask').classList.add('show');
   $('drawer').classList.add('show');

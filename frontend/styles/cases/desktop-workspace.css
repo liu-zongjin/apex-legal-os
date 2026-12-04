@@ -413,7 +413,6 @@
         position: relative;
         padding: 12px 13px 12px 18px;
         border: 1px solid rgba(29, 29, 31, .09);
-        border-left-color: rgba(29, 29, 31, .09);
         border-radius: 10px;
         background: #fff;
       }
@@ -421,41 +420,36 @@
       .contact-card::before {
         content: '';
         position: absolute;
-        top: 11px;
-        bottom: 11px;
+        top: 13px;
         left: 7px;
         width: 3px;
-        border-radius: 3px;
+        height: 12px;
+        border-radius: 1px;
         background: var(--contact-accent);
       }
 
       .contact-card.judicial {
         --contact-accent: #5277a8;
-        border-left-color: rgba(29, 29, 31, .09);
         background: #fbfcfe;
       }
 
       .contact-card.enforcement {
         --contact-accent: #b56b28;
-        border-left-color: rgba(29, 29, 31, .09);
         background: #fffdf8;
       }
 
       .contact-card.investigation {
         --contact-accent: #3f877b;
-        border-left-color: rgba(29, 29, 31, .09);
         background: #f9fcfb;
       }
 
       .contact-card.party {
         --contact-accent: #7663a7;
-        border-left-color: rgba(29, 29, 31, .09);
         background: #fcfbfe;
       }
 
       .contact-card.memo {
         --contact-accent: #7c7c84;
-        border-left-color: rgba(29, 29, 31, .09);
       }
 
       .contact-card-title {

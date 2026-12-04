@@ -3046,7 +3046,6 @@ body.dark-mode .sidebar-lock-all-btn {
   background: rgba(255,255,255,.13);
   color: #fff;
   font-weight: 700;
-  border-left: 3px solid var(--gold);
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.06);
   text-shadow: none;
 }
@@ -3129,7 +3128,6 @@ body.dark-mode .sidebar-lock-all-btn {
 .domain-item.active {
   background: rgba(255,255,255,.11);
   color: var(--gold-light);
-  border-left: 3px solid var(--gold);
 }
 
 .domain-dot {
@@ -5138,7 +5136,6 @@ body.dark-mode .article-back-to-top {
   border-color: rgba(139, 31, 31, .25);
   background: #fffaf8;
 }
-.ask-cited-card.verified { border-left-color: #2f9e67; }
 .ask-cited-card-title { color: #403632; line-height: 1.45; }
 .ask-cited-card-excerpt { color: #77706c; line-height: 1.55; }
 
@@ -9513,7 +9510,6 @@ body.dark-mode mark.search-highlight.scroll-anchor {
   margin-left: -10px !important;
   margin-right: -10px !important;
   padding: 8px 10px !important;
-  border-left: 4px solid var(--theme-primary, #a83b32);
   border-radius: 5px;
   background: rgba(255, 224, 102, .42) !important;
   box-shadow: 0 0 0 2px rgba(168, 59, 50, .12);
@@ -9528,7 +9524,6 @@ body.dark-mode mark.search-highlight.scroll-anchor {
 
 body.dark-mode .citation-target-highlight {
   background: rgba(202, 138, 4, .26) !important;
-  border-left-color: #f59e0b;
   color: inherit;
 }
 
@@ -10323,6 +10318,7 @@ body.dark-mode .detail-search-dropdown-footer {
 .meta-localpath {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   font-size: 12px;
   color: var(--text-secondary);
   background: var(--border-light);
@@ -10335,6 +10331,8 @@ body.dark-mode .detail-search-dropdown-footer {
   transition: background 0.15s, color 0.15s;
   max-width: 100%;
 }
+.meta-localpath > svg { flex: none; }
+.meta-localpath > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .meta-localpath:hover {
   background: var(--accent-bg);
   color: var(--accent);
@@ -11505,7 +11503,6 @@ body.dark-mode .nav-item:hover {
 body.dark-mode .nav-item.active {
   background: rgba(251, 191, 36, 0.1);
   color: #fbbf24;
-  border-left: 3px solid var(--gold);
 }
 
 body.dark-mode .nav-count {
@@ -11530,7 +11527,6 @@ body.dark-mode .domain-item:hover {
 body.dark-mode .domain-item.active {
   background: rgba(251, 191, 36, 0.09);
   color: #fbbf24;
-  border-left: 3px solid var(--gold);
 }
 
 body.dark-mode .domain-dot {
@@ -13679,14 +13675,6 @@ body.dark-mode .ask-msg-article-tag {
   font-weight: 600;
 }
 
-.ask-cited-card.verified {
-  border-left: 3px solid #22a06b;
-}
-
-.ask-cited-card.verified:hover {
-  border-left-color: #15803d;
-}
-
 .ask-cited-card-excerpt {
   font-size: 12px;
   color: #9ca3af;
@@ -14865,14 +14853,11 @@ body.dark-mode .domain-count {
   cursor: pointer;
   white-space: nowrap;
   margin-top: 4px;
-  border-left: 3px solid transparent;
 }
 
 .nav-item-ai:hover {
   background: rgba(255,255,255,.08);
   color: #fff;
-  transform: translateX(2px);
-  border-left-color: var(--gold);
 }
 
 .nav-item-ai svg {
@@ -16832,7 +16817,7 @@ body.dark-mode .ask-file-picker-row.located { background: rgba(217, 164, 65, .16
 .nav-item.active {
   background: rgba(255,255,255,0.15);
   color: #fff;
-  box-shadow: inset 3px 0 0 var(--gold), 0 6px 18px rgba(0,0,0,0.08);
+  box-shadow: 0 6px 18px rgba(0,0,0,0.08);
 }
 
 .nav-count {
@@ -17412,7 +17397,6 @@ body.dark-mode .home-recommend-reason {
 
 .nav-item.active {
   background: rgba(255,255,255,0.17);
-  box-shadow: inset 3px 0 0 #e5c44f;
 }
 
 .topbar {
@@ -21837,7 +21821,7 @@ body.dark-mode .saved-view-chip.active {
 
 .saved-view-dropdown-item.active {
   border-color: rgba(139, 26, 26, .3);
-  box-shadow: inset 3px 0 0 var(--primary);
+  background: var(--accent-bg);
 }
 
 .saved-view-item-main {
@@ -21895,7 +21879,6 @@ body.dark-mode .saved-view-chip.active {
 
 .saved-view-dropdown-item.drag-over {
   border-color: var(--primary) !important;
-  box-shadow: inset 3px 0 0 var(--primary);
 }
 
 .saved-view-item-actions {
@@ -24320,7 +24303,6 @@ body.dark-mode .settings-modal .settings-section.active:not(.settings-group-lead
 
 .nav-item {
   margin: 0;
-  border-left: 3px solid transparent;
   border-radius: 0;
   background: transparent;
   transition: background-color .15s ease, border-color .15s ease, color .15s ease;
@@ -24331,7 +24313,6 @@ body.dark-mode .settings-modal .settings-section.active:not(.settings-group-lead
 }
 
 .nav-item.active {
-  border-left-color: var(--theme-sidebar-mark, #e8c873);
   background: rgba(255, 255, 255, .11);
   box-shadow: none;
 }
@@ -29805,21 +29786,7 @@ body.dark-mode .ask-case-search-toggle.active {
 }
 
 .ask-cited-card.verified {
-  position: relative;
-  background: rgba(47, 158, 103, .05);
-  border-color: var(--ask-line);
-}
-
-.ask-cited-card.verified::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 14px;
-  bottom: 14px;
-  width: 3px;
-  border-radius: 0;
-  background: #2f9e67;
-  z-index: 1;
+  background: color-mix(in srgb, #2f9e67 7%, var(--ask-paper));
 }
 
 .ask-cited-card.verified:hover { border-color: rgba(47, 158, 103, .35); }
@@ -30207,6 +30174,10 @@ body.dark-mode .ask-cited-card {
 body.dark-mode .ask-cited-card:hover {
   border-color: rgba(224, 139, 139, .4);
   background: var(--ask-paper);
+}
+
+body.dark-mode .ask-cited-card.verified {
+  background: color-mix(in srgb, #2f9e67 12%, var(--ask-paper));
 }
 
 body.dark-mode .ask-cited-card-title { color: #cdd6e2; }
@@ -31054,18 +31025,6 @@ body.dark-mode .ask-history-advanced-panel button.primary { color: var(--ask-pap
   cursor: default;
 }
 
-.ask-panel .ask-history-item.active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: var(--apex-space-2);
-  bottom: var(--apex-space-2);
-  width: 3px;
-  border-radius: 999px;
-  background: var(--ask-accent);
-  pointer-events: none;
-}
-
 .ask-panel .ask-history-entry,
 .ask-panel .ask-history-file,
 .ask-panel .ask-history-delete {
@@ -31253,10 +31212,6 @@ body.dark-mode .ask-panel .ask-history-item.active {
   border-color: rgba(224, 139, 139, .12);
   background: linear-gradient(135deg, rgba(224, 139, 139, .12), rgba(224, 139, 139, .07));
   box-shadow: 0 4px 14px -7px rgba(0, 0, 0, .5);
-}
-
-body.dark-mode .ask-panel .ask-history-item.active::before {
-  background: linear-gradient(180deg, #e08b8b, #c96a6a);
 }
 
 /* AI增强标签页：空白新对话品牌与收起历史栏后的自适应布局。 */
@@ -36147,6 +36102,18 @@ html.native-shell #settings-modal-overlay .settings-section.active {
 .article-reader-provenance > .meta-localpath {
   flex:1 1 0; min-width:0; max-width:none; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; font:inherit; color:var(--accent); cursor:pointer;
+}
+:is(.tab-article-meta, #detail-meta) .article-reader-provenance { flex-wrap:wrap; }
+:is(.tab-article-meta, #detail-meta) .article-reader-provenance > :is(.meta-link, .meta-localpath) {
+  min-width:min(5em, 100%);
+}
+:is(.tab-article-meta, #detail-meta) .article-metadata-bar:has(.article-tag-items:empty) {
+  grid-template-columns:minmax(0, 1fr);
+}
+:is(.tab-article-meta, #detail-meta) .article-metadata-bar:has(.article-tag-items:empty) > .article-tag-row { display:none; }
+:is(.tab-article-meta, #detail-meta) .article-metadata-bar:has(.article-tag-items:empty) > .article-reader-provenance {
+  padding-left:0;
+  border-left:0;
 }
 button.meta-link { border:0; background:transparent; padding:0; text-align:left; }
 .article-reader-provenance .article-meta-edit-btn { flex:0 0 auto; }

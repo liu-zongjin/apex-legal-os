@@ -7,21 +7,6 @@ async function loadNotes(articleId) {
     const notes = await apiFetch(`/api/notes/${articleId}`);
     const displayNotes = (await renderArticleNoteAnchors(notes)) || notes || [];
     renderNotes(displayNotes);
-    
-    // 如果有待定位的笔记，高亮显示
-    if (state.pendingNoteId) {
-      setTimeout(() => {
-        const noteEl = getNoteElementById($('notes-list'), state.pendingNoteId);
-        if (noteEl) {
-          noteEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          noteEl.classList.add('active');
-          setTimeout(() => {
-            noteEl.classList.remove('active');
-          }, 3000);
-        }
-        state.pendingNoteId = null;
-      }, 100);
-    }
   } catch (e) {
     console.error('加载笔记失败:', e);
     renderNotes([]);
@@ -264,10 +249,10 @@ async function openEditAuthorModal(currentAuthor) {
   const top5 = (_allAuthors || []).slice(0, 5);
   if (top5.length > 0) {
     list.innerHTML = top5.map(a =>
-      `<span class="author-suggest-chip" onclick="selectAuthorSuggestion('${escapeAttr(a.author)}')">
+      `<button type="button" class="author-suggest-chip" data-name="${escapeHtml(a.author)}" onclick="selectAuthorSuggestion(this.dataset.name)">
         <svg width="12" height="12" viewBox="0 0 16 16"><path d="M8 2.5l1.5 3 3.5.5-2.5 2.5.5 3.5-3-1.5-3 1.5.5-3.5-2.5-2.5 3.5-.5z" fill="currentColor"/></svg>
         ${escapeHtml(a.author)}<span class="chip-count">${a.count}</span>
-      </span>`
+      </button>`
     ).join('');
     bar.style.display = 'block';
   } else {
@@ -305,7 +290,7 @@ function filterAuthorSuggestions(q) {
   if (matched.length === 0) { hideAuthorDropdown(); return; }
   _authorSuggestHighlight = -1;
   dd.innerHTML = matched.map((a, i) =>
-    `<div class="author-dropdown-item" data-idx="${i}" data-name="${escapeAttr(a.author)}" onmousedown="selectAuthorSuggestion('${escapeAttr(a.author)}')">${escapeHtml(a.author)}<span style="float:right;color:#aaa;font-size:12px;">${a.count}篇</span></div>`
+    `<div class="author-dropdown-item" data-idx="${i}" data-name="${escapeHtml(a.author)}" onmousedown="selectAuthorSuggestion(this.dataset.name)">${escapeHtml(a.author)}<span style="float:right;color:#aaa;font-size:12px;">${a.count}篇</span></div>`
   ).join('');
   dd.style.display = 'block';
 }

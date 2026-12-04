@@ -63,7 +63,7 @@
     .inspector-header { flex:none; padding:24px 30px 20px; border-bottom:1px solid var(--kc-line); background:linear-gradient(180deg,color-mix(in srgb,var(--kc-card-strong) 100%,transparent),color-mix(in srgb,var(--kc-card-strong) 92%,transparent)); } .inspector-header-top, .inspector-header-tools { display:flex; align-items:center; justify-content:space-between; gap:14px; } .inspector-header-top { margin-bottom:10px; } .inspector-kicker { display:flex; align-items:center; gap:8px; color:var(--kc-red); font-size:12px; font-weight:700; letter-spacing:.08em; } .inspector-id { color:var(--kc-muted); font-size:12px; font-weight:500; letter-spacing:0; } .inspector-status { display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:999px; color:var(--kc-muted); background:color-mix(in srgb,var(--kc-text) 7%,transparent); font-size:11px; white-space:nowrap; } .inspector-status::before { content:''; width:6px; height:6px; border-radius:50%; background:#d1a72c; } .inspector-status.review::before { background:var(--kc-blue); } .inspector-status.rejected::before { background:#b84b4b; } .inspector-status.approved::before { background:#32704d; } .inspector-header h2 { margin:0 38px 0 0; color:var(--kc-text); font-size:clamp(21px,2vw,28px); line-height:1.34; letter-spacing:-.03em; } .inspector-close { flex:none; border:0; border-radius:10px; padding:5px 9px; color:var(--kc-muted); background:transparent; font-size:24px; line-height:1; } .inspector-close:hover { color:var(--kc-text); background:color-mix(in srgb,var(--kc-text) 7%,transparent); }
     .inspector-body { min-height:0; overflow:auto; padding:0 30px 26px; }
     .inspector-section { margin-top:24px; } .section-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-bottom:9px; } .section-head h3 { margin:0; color:var(--kc-text); font-size:15px; letter-spacing:-.01em; } .section-head small { color:var(--kc-muted); font-size:11px; } .read-content { padding:13px 15px; border:1px solid var(--kc-line); border-radius:13px; color:var(--kc-text); background:color-mix(in srgb,var(--kc-text) 4%,transparent); line-height:1.75; white-space:pre-wrap; } .read-content.is-empty { color:var(--kc-muted); }
-    .evidence-list { display:grid; gap:9px; } .evidence-item { margin:0; padding:13px 15px; border:1px solid var(--kc-line); border-left:3px solid color-mix(in srgb,var(--kc-red) 58%,transparent); border-radius:0 13px 13px 0; background:color-mix(in srgb,var(--kc-text) 4%,transparent); } .evidence-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:7px; color:var(--kc-muted); font-size:12px; line-height:1.45; } .evidence-heading strong { color:var(--kc-text); font-weight:600; } .evidence-heading .soft-button { flex:none; padding:2px 6px; color:var(--kc-red); font-size:12px; } .evidence-item p { margin:0; color:var(--kc-text); line-height:1.7; white-space:pre-wrap; } .evidence-empty { padding:14px 15px; border:1px dashed var(--kc-line); border-radius:13px; color:var(--kc-muted); font-size:12px; }
+    .evidence-list { display:grid; gap:9px; } .evidence-item { margin:0; padding:13px 15px; border:1px solid var(--kc-line); border-radius:13px; background:color-mix(in srgb,var(--kc-text) 4%,transparent); } .evidence-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:7px; color:var(--kc-muted); font-size:12px; line-height:1.45; } .evidence-heading strong { color:var(--kc-text); font-weight:600; } .evidence-heading .soft-button { flex:none; padding:2px 6px; color:var(--kc-red); font-size:12px; } .evidence-item p { margin:0; color:var(--kc-text); line-height:1.7; white-space:pre-wrap; } .evidence-empty { padding:14px 15px; border:1px dashed var(--kc-line); border-radius:13px; color:var(--kc-muted); font-size:12px; }
     .metadata-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:0; } .metadata-item { min-width:0; padding:10px 12px; border-radius:12px; background:color-mix(in srgb,var(--kc-text) 4%,transparent); } .metadata-item span { display:block; margin-bottom:2px; color:var(--kc-muted); font-size:11px; } .metadata-item strong { display:block; color:var(--kc-text); font-size:12px; font-weight:600; line-height:1.5; word-break:break-word; }
     .edit-field { display:block; margin:0; color:var(--kc-text); font-size:12px; } .edit-field + .edit-field { margin-top:13px; } .field-label { display:block; font-weight:600; } .field-help { display:block; margin-top:2px; color:var(--kc-muted); font-size:11px; line-height:1.45; } .edit-field input, .edit-field textarea { display:block; width:100%; margin-top:7px; border:1px solid var(--kc-line); border-radius:12px; padding:11px 13px; color:var(--kc-text); background:var(--kc-card-strong); outline:0; line-height:1.65; box-shadow:inset 0 1px 2px rgba(15,23,42,.03); } .edit-field textarea { min-height:92px; max-height:280px; resize:vertical; overflow:auto; } .edit-field textarea.statement-field { min-height:132px; } .edit-field textarea.note-field { min-height:76px; } .edit-field textarea::placeholder { color:var(--kc-muted); opacity:.8; } .edit-field input:focus, .edit-field textarea:focus { border-color:color-mix(in srgb,var(--kc-red) 55%,transparent); box-shadow:0 0 0 3px color-mix(in srgb,var(--kc-red) 10%,transparent); }
     .inspector-feedback { flex-basis:100%; color:var(--kc-muted); font-size:13px; } .knowledge-case-layer { position:fixed; inset:0; z-index:55; display:grid; grid-template-columns:minmax(0,1fr); place-items:center; padding:20px; background:rgba(20,24,32,.3); } .knowledge-case-layer[hidden] { display:none; } .knowledge-case-dialog { display:flex; flex-direction:column; min-width:0; width:min(600px,100%); max-height:min(720px,calc(100vh - 40px)); padding:24px; gap:14px; border:1px solid var(--kc-line); border-radius:20px; background:var(--kc-card-strong); box-shadow:var(--apex-shadow-float); } .knowledge-case-dialog h3 { margin:0; } .knowledge-case-dialog p { margin:0; color:var(--kc-muted); } .knowledge-case-dialog input { width:100%; box-sizing:border-box; padding:10px 12px; border:1px solid var(--kc-line); border-radius:11px; color:var(--kc-text); background:var(--kc-card-strong); } .knowledge-case-dialog .apex-case-picker-inline { min-height:0; flex:1; } .knowledge-case-actions { display:flex; justify-content:flex-end; } .knowledge-case-actions button { border:1px solid var(--kc-line); border-radius:11px; padding:8px 14px; color:var(--kc-text); background:transparent; }
@@ -100,7 +100,6 @@
     .claim-reader .read-content { padding:0; border:0; background:transparent; overflow-wrap:anywhere; }
     .claim-reader .inspector-rule {
       padding:12px 14px;
-      border-inline-start:3px solid color-mix(in srgb,var(--kc-red) 58%,var(--kc-line));
       border-radius:var(--apex-radius-md);
       background:color-mix(in srgb,var(--kc-red) 6%,var(--kc-card-strong));
     }
@@ -212,7 +211,7 @@
     function normalizeReviewDomains(values){ const result=[]; for(const value of Array.isArray(values)?values:[]){ const domain=String(value||'').replace(/\s+/g,' ').trim().slice(0,80); if(domain&&!result.includes(domain))result.push(domain); } return result; }
     function loadReviewDomains(){ try{return normalizeReviewDomains(JSON.parse(localStorage.getItem(REVIEW_DOMAINS_KEY)||'[]'));}catch(e){return [];} }
     function saveReviewDomains(){ try{localStorage.setItem(REVIEW_DOMAINS_KEY,JSON.stringify(state.reviewDomains));}catch(e){} }
-    const state = { mode:'today', caseId:Number(localStorage.getItem('legalKnowledgeCaseId')||0)||null, cases:[], home:null, query:'', domain:'', reviewDomains:loadReviewDomains(), results:[], resultTotal:0, searchLoading:false, selected:null, review:{cards:[],index:0,revealed:false,submitting:false}, govTab:'review', govStatus:'needs_review', selectedSuggestions:new Set(), pendingSuggestionId:null, pendingSuggestionIds:[], launchClaimId:Number(new URLSearchParams(location.search).get('claim_id')||0)||null, homeRequest:0, searchRequest:0, claimRequest:0, reviewRequest:0, govRequest:0 };
+    const state = { mode:'today', caseId:Number(localStorage.getItem('legalKnowledgeCaseId')||0)||null, cases:[], home:null, domain:'', reviewDomains:loadReviewDomains(), results:[], resultTotal:0, searchResultKey:null, searchLoading:false, selected:null, review:{cards:[],index:0,revealed:false,submitting:false}, govTab:'review', govStatus:'needs_review', selectedSuggestions:new Set(), pendingSuggestionId:null, pendingSuggestionIds:[], launchClaimId:Number(new URLSearchParams(location.search).get('claim_id')||0)||null, homeRequest:0, searchRequest:0, claimRequest:0, reviewRequest:0, govRequest:0 };
     const SEARCH_HISTORY_KEY = 'legalKnowledgeSearchHistory:v1';
     const SEARCH_HISTORY_LIMIT = 10;
     const esc = value => String(value ?? '').replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
@@ -240,7 +239,7 @@
         hideInspector();
       }
     }
-    function setMode(mode){ state.mode=mode; if(mode!=='search'&&mode!=='governance')hideInspector(); document.querySelectorAll('[data-mode]').forEach(button=>{const active=button.dataset.mode===mode; if(button.closest('.mode-nav')){button.classList.toggle('active',active);button.setAttribute('aria-selected',String(active));}}); document.getElementById('search-bar').hidden=mode!=='search'; document.querySelectorAll('.page').forEach(page=>{const active=page.id===`page-${mode}`; page.classList.toggle('active',active); page.hidden=!active;}); if(mode==='search'){document.getElementById('search-input').focus(); if(!state.results.length)runSearch();} if(mode==='review')loadReview(); if(mode==='governance')loadGovernance(); }
+    function setMode(mode){ state.mode=mode; if(mode!=='search'&&mode!=='governance')hideInspector(); document.querySelectorAll('[data-mode]').forEach(button=>{const active=button.dataset.mode===mode; if(button.closest('.mode-nav')){button.classList.toggle('active',active);button.setAttribute('aria-selected',String(active));}}); document.getElementById('search-bar').hidden=mode!=='search'; document.querySelectorAll('.page').forEach(page=>{const active=page.id===`page-${mode}`; page.classList.toggle('active',active); page.hidden=!active;}); if(mode==='search'){document.getElementById('search-input').focus(); if(!state.results.length||searchResultKey()!==state.searchResultKey)runSearch();} if(mode==='review')loadReview(); if(mode==='governance')loadGovernance(); }
     function renderCases(){ const selected=state.cases.find(item=>Number(item.id)===state.caseId); document.getElementById('case-toggle').textContent=selected?.title||'未选择案件'; document.getElementById('case-toggle').setAttribute('aria-expanded',String(!document.getElementById('case-menu').hidden)); caseContextPicker.setValue(state.caseId); const context=document.getElementById('search-case-context'); context.innerHTML=selected?`<span>当前案件：${esc(selected.title||'未命名案件')} · 仅对已命中的知识调整排序</span><button type="button" id="search-case-clear">清除案件</button>`:'<span>未限定案件</span>'; document.getElementById('search-case-clear')?.addEventListener('click',()=>{state.caseId=null;localStorage.removeItem('legalKnowledgeCaseId');renderCases();loadHome();runSearch();}); }
     function renderRows(target,items,empty){ const root=document.getElementById(target); root.innerHTML=items?.length?items.map(item=>`<button class="knowledge-row" type="button" data-claim-id="${Number(item.id)}"><span><b>${esc(claimTitle(item))}</b><small>${esc(item.statement||'')}</small>${target==='case-related'&&item.case_match_reasons?.length?`<small class="match-reason">${esc(item.case_match_reasons.join(' · '))}</small>`:''}</span><span class="arrow">›</span></button>`).join(''):`<div class="empty">${empty}</div>`; root.querySelectorAll('[data-claim-id]').forEach(button=>button.addEventListener('click',()=>openClaim(Number(button.dataset.claimId)))); }
     function renderHome(){ const home=state.home||{}; renderRows('case-related',home.case_related,'暂未找到与当前案件直接相关的知识。'); renderRows('favorites',home.favorites,'还没有收藏的知识。'); renderRows('recent',home.recent,'最近还没有使用记录。'); document.getElementById('due-count').textContent=home.stats?.due?` · ${home.stats.due}张待复习`:''; document.getElementById('case-hint').textContent=state.caseId?'根据案件类型、争点和办案事项优先推荐':'选择案件后，这里会优先显示相关知识'; document.getElementById('review-hint').textContent=home.stats?.due?`有 ${home.stats.due} 张卡片到期，约5分钟完成。`:'从已通过的知识中建立你的第一轮复习。'; }
@@ -267,27 +266,47 @@
     function recordSearchHistory(value){ const query=String(value||'').trim(); if(!query)return; const normalized=query.toLocaleLowerCase(); const history=getSearchHistory().filter(item=>item.query.toLocaleLowerCase()!==normalized); history.unshift({query,searchedAt:Date.now(),caseId:state.caseId}); writeSearchHistory(history); const active=document.activeElement; if(active?.matches('#hero-search,#search-input'))renderSearchHistory(active,true); }
     function removeSearchHistory(query){ const normalized=String(query||'').trim().toLocaleLowerCase(); writeSearchHistory(getSearchHistory().filter(item=>item.query.toLocaleLowerCase()!==normalized)); }
     function selectSearchHistory(input,query){ const value=String(query||'').trim(); if(!value)return; input.value=value; hideSearchHistoryPanels(); if(input.id==='hero-search'){ document.getElementById('search-input').value=value; state.results=[]; setMode('search'); }else{ runSearch(); } }
+    function getSearchText(){return document.getElementById('search-input').value.trim();}
+    function searchResultKey(q=getSearchText()){return JSON.stringify([q,state.domain,state.caseId]);}
     async function runSearch(append=false){
       if(append&&state.searchLoading)return;
-      const q=(document.getElementById('search-input')?.value||'').trim();
-      const queryChanged=q!==state.query;
-      if(queryChanged)append=false;
-      state.query=q;
+      const q=getSearchText();
+      const {domain,caseId}=state;
+      const searchKey=searchResultKey(q);
+      append=append&&searchKey===state.searchResultKey;
       const request=++state.searchRequest;
+      const root=document.getElementById('results');
+      const isCurrent=()=>request===state.searchRequest&&domain===state.domain&&caseId===state.caseId;
+      if(!append){
+        state.results=[];
+        state.resultTotal=0;
+        state.searchResultKey=null;
+        root.innerHTML='<div class="empty" role="status">正在检索…</div>';
+      }
       state.searchLoading=true;
+      root.setAttribute('aria-busy','true');
       try {
         const params=new URLSearchParams({q,semantic:'true',limit:'50',offset:String(append?state.results.length:0)});
-        if(state.domain)params.set('domain',state.domain);
-        if(state.caseId)params.set('case_id',state.caseId);
+        if(domain)params.set('domain',domain);
+        if(caseId)params.set('case_id',caseId);
         const data=await api(`/api/legal-knowledge/search?${params}`);
-        if(request!==state.searchRequest)return;
+        if(!isCurrent())return;
+        state.searchResultKey=searchKey;
         state.results=append?[...state.results,...(data.results||[])]:data.results||[];
         state.resultTotal=Number(data.total)||0;
         state.searchInfo=data.search_info||{};
         if(!append)recordSearchHistory(q);
         renderResults();
-      } catch(e){if(request===state.searchRequest)toast(e.message);}
-      finally{if(request===state.searchRequest)state.searchLoading=false;}
+      } catch(e){
+        if(!isCurrent())return;
+        if(append)toast(e.message);
+        else root.innerHTML=`<div class="empty" role="alert">检索失败：${esc(e.message)}</div>`;
+      } finally {
+        if(request===state.searchRequest){
+          state.searchLoading=false;
+          root.removeAttribute('aria-busy');
+        }
+      }
     }
     function evidenceMarkup(detail, editable){
       const items=(detail.evidence||[]).filter(item=>Number(item.verified)!==0).slice(0,6);

@@ -1,34 +1,24 @@
 
 // ── 文章内问答模式 ──────────────────────────────
 
-/**
- * 从文章详情弹窗触发，进入"仅针对该文章"的问答模式
- * 支持普通模式和全屏模式
- */
-function openArticleAskPanel() {
-  // 优先用 state.currentArticle，若为空则尝试用 currentArticleId + DOM标题兜底
-  let articleId = null;
-  let articleTitle = '';
-
-  if (state.currentArticle) {
-    articleId = state.currentArticle.id;
-    articleTitle = state.currentArticle.title;
-  } else if (currentArticleId) {
-    articleId = currentArticleId;
-    // 从 DOM 读取标题作为兜底
-    const titleEl = document.getElementById('detail-title');
-    articleTitle = titleEl ? titleEl.textContent : '当前文章';
-  }
-
+function openArticleAskPanel(articleId = currentArticleId) {
+  articleId = Number(articleId);
   if (!articleId) {
-    console.warn('[openArticleAskPanel] 无法获取文章信息，currentArticleId=', currentArticleId, 'state.currentArticle=', state.currentArticle);
     showToast('无法获取文章信息，请重试', 'error');
     return;
   }
 
-  askContext = { type: 'article', id: articleId, title: articleTitle };
+  const articleTab = tabState.tabs.find(tab => tab.type === TAB_TYPES.ARTICLE && Number(tab.data?.articleId) === articleId);
+  const article = Number(state.currentArticle?.id) === articleId ? state.currentArticle : articleTab?.data?.article;
+  const detail = $('detail-modal');
+  const fromDetail = detail?.classList.contains('open') && Number(currentArticleId) === articleId;
+  const title = article?.title || articleTab?.title || (fromDetail && $('detail-title')?.textContent) || '当前文章';
+  if (fromDetail) {
+    closeDetailModal();
+    if (detail.classList.contains('open')) return;
+  }
 
-  // 打开面板（会自动更新提示条和历史记录）
+  askContext = { type: 'article', id: articleId, title };
   openAskPanel();
 }
 

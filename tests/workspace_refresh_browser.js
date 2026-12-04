@@ -62,7 +62,8 @@ async function serve(route) {
     if (name.endsWith('/session-status')) json = { server_reachable: true, authenticated: true };
     return route.fulfill({ json });
   }
-  const relative = name === '/' ? 'index.html' : name === '/case-manager' ? 'case-manager.html' :
+  const pages = new Set(['/case-manager', '/qq-mail', '/invoice-center', '/power-attorney-generator']);
+  const relative = name === '/' ? 'index.html' : pages.has(name) ? name.slice(1) + '.html' :
     name.startsWith('/static/') ? name.slice('/static/'.length) : '';
   const file = path.resolve(root, relative);
   if (!relative || !file.startsWith(root + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
@@ -88,13 +89,16 @@ async function checkAiPosition(page, type, id, key) {
 
 (async () => {
   const browsers = [
-    ['Chromium', chromium, { channel: process.env.STELLA_UI_BROWSER || 'chrome' }],
-    ['WebKit', webkit, {}],
+    ['Chromium', chromium, {}],
+    ['WebKit', webkit, {executablePath: process.env.STELLA_TEST_WEBKIT_PATH}],
   ];
   for (const [name, engine, options] of browsers) {
     const browser = await engine.launch(options);
     try {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+      await context.addInitScript(() => {
+        if (location.origin === 'http://workspace-refresh.test') localStorage.setItem('stella.welcome.dismissed.v1', '1');
+      });
       await context.route(origin + '/**', serve);
       const page = await context.newPage();
       await page.goto(origin + '/?native-shell=1');
@@ -130,7 +134,7 @@ async function checkAiPosition(page, type, id, key) {
         const tip = tooltip.getBoundingClientRect();
         return Math.abs(tip.top + tip.height / 2 - box.top - box.height / 2) < 1;
       });
-      const tip = page.getByRole('tooltip', { name: '可视化统计' });
+      const tip = page.locator('#work-sidebar-tooltip[aria-hidden="false"][aria-label="可视化统计"]');
       await tip.waitFor();
       assert.ok((await tip.boundingBox()).x > box.x + box.width);
       await capture('stella-article-tooltip.png');
@@ -389,6 +393,39 @@ async function checkAiPosition(page, type, id, key) {
       await gear.press('Enter');
       await page.locator('#settings-modal-overlay.open').waitFor();
       assert.equal(await page.locator('#tools-popup').getAttribute('aria-hidden'), 'true');
+
+      await page.evaluate(() => { closeSettingsModal(); goToMainView(); });
+      for (const width of [1024, 820]) {
+        await page.setViewportSize({ width, height: 670 });
+        await page.locator('.assist-island-trigger').click();
+        await page.locator('#tools-popup [data-tool-id="invoice_center"]').click();
+        await page.locator('.tab-page.active iframe.invoice-center-frame').waitFor();
+        await page.evaluate(() => goToMainView());
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.evaluate(() => openInvoiceCenterTab());
+      const invoiceFrame = page.frameLocator('iframe.invoice-center-frame');
+      assert.equal(await invoiceFrame.locator('#account-select').inputValue(), 'qq_mail');
+      for (const [open, account] of [['openQqExmailTab', 'qq_exmail'], ['openNeteaseExmailTab', 'netease_exmail']]) {
+        await page.evaluate(open => window[open](), open);
+        await page.frameLocator('.tab-page.active iframe.qq-mail-frame').locator('#invoice-center-btn').click();
+        await page.waitForFunction(account => document.querySelector('.tab-page.active iframe.invoice-center-frame')
+          ?.contentDocument?.getElementById('account-select')?.value === account, account);
+        assert.equal(await page.locator('iframe.invoice-center-frame').count(), 1);
+      }
+
+      await page.evaluate(() => openPowerAttorneyTab(901));
+      const activeDocument = page.locator('.tab-page.active iframe');
+      const draft = page.frameLocator('.tab-page.active iframe').locator('#lawyerInput');
+      await draft.fill('匿名文书草稿');
+      const firstTab = await activeDocument.evaluate(frame => frame.closest('.tab-page').id);
+      await page.evaluate(() => openPowerAttorneyTab(902));
+      assert.match(await activeDocument.getAttribute('src'), /[?&]case_id=902(?:&|$)/);
+      assert.equal(await draft.inputValue(), '');
+      await page.evaluate(() => openPowerAttorneyTab(901));
+      assert.equal(await activeDocument.evaluate(frame => frame.closest('.tab-page').id), firstTab);
+      assert.equal(await draft.inputValue(), '匿名文书草稿');
+      assert.equal(await page.locator('iframe[src*="/power-attorney-generator?"]').count(), 2);
 
       const mobile = await context.newPage();
       await mobile.setViewportSize({ width: 390, height: 844 });

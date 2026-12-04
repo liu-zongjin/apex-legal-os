@@ -567,6 +567,7 @@ function initOpenPagesOverview() {
   // 并持续观察后续新开的页面，避免每个工具页面分别维护一套逻辑。
   const installFrameBridge = iframe => {
     if (iframe?.tagName !== 'IFRAME') return;
+    if (iframe.hasAttribute('sandbox') && !iframe.sandbox.contains('allow-same-origin')) return;
     const attach = () => {
       try {
         const frameWindow = iframe.contentWindow;

@@ -1073,6 +1073,7 @@
     let caseNumberCandidates = [];  // 本案已录入的案号（来自案件档案），供待选列表切换
     let authorityTemplates = {};  // 用户保存的各类别默认授权内容
     let clientProfileTimer = null;
+    let clientProfileRequest = 0;
     let currentCaseContext = null;
     let documentArtifactId = '';
     let documentArtifactSha256 = '';
@@ -1674,28 +1675,36 @@
     // 按名称自动同步委托人管理档案（法定代表人、职务、住所地、联系方式等）。
     async function syncClientProfile(name, { silent = true } = {}) {
       const trimmed = (name || '').trim();
-      if (!trimmed) return;
+      if (!trimmed || clientInput.value.trim() !== trimmed) return;
+      clearTimeout(clientProfileTimer);
+      const request = ++clientProfileRequest;
       try {
         const response = await fetch(`/api/document-generators/client-profile?name=${encodeURIComponent(trimmed)}`);
+        if (request !== clientProfileRequest || clientInput.value.trim() !== trimmed) return;
         if (!response.ok) {
           if (!silent) alert('未找到该委托人的管理档案');
           return;
         }
-        applyClientProfile(await response.json());
+        const profile = await response.json();
+        if (request !== clientProfileRequest || clientInput.value.trim() !== trimmed) return;
+        applyClientProfile(profile);
         updatePreview();
       } catch (e) { console.warn('同步委托人管理档案失败', e); }
     }
 
     async function fillClientFromFinchina() {
-      const name = document.getElementById('clientInput').value.trim();
+      const name = clientInput.value.trim();
       if (!name) return alert('请先输入企业名称');
+      clearTimeout(clientProfileTimer);
+      const request = ++clientProfileRequest;
       try {
         const response = await fetch('/api/document-generators/finchina-profile', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});
         const profile = await response.json();
+        if (request !== clientProfileRequest || clientInput.value.trim() !== name) return;
         if (!response.ok) throw new Error(profile.detail || '查询失败');
         applyClientProfile(profile);
         updatePreview();
-      } catch (e) { alert(e.message || '万得财汇查询失败'); }
+      } catch (e) { if (request === clientProfileRequest && clientInput.value.trim() === name) alert(e.message || '万得财汇查询失败'); }
     }
 
     // ── 预览 ──
@@ -2427,6 +2436,7 @@
       items: () => optionsData.clients || [],
       onInput(name) {
         // 输入停顿后自动从委托人管理档案同步法定代表人、职务、联系方式等。
+        ++clientProfileRequest;
         clearTimeout(clientProfileTimer);
         clientProfileTimer = setTimeout(() => syncClientProfile(name), 500);
       },

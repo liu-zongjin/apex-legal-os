@@ -3,9 +3,9 @@
 /* ─────────────────────────────────────────────
    笔记列表加载
 ───────────────────────────────────────────── */
-async function loadAllNotes() {
-  const version = articleListRequestVersion;
+function loadNotesList(query, requestVersion) {
   const grid = $('article-grid');
+  const isCurrent = () => requestVersion === articleListRequestVersion && state.view === 'notes' && state.q === query;
 
   // 显示骨架屏
   grid.innerHTML = `
@@ -15,15 +15,21 @@ async function loadAllNotes() {
 
   // 使用 requestAnimationFrame 优化渲染
   requestAnimationFrame(async () => {
+    if (!isCurrent()) return;
     try {
-      const data = await apiFetch('/api/notes/all');
-      if (version !== articleListRequestVersion || state.view !== 'notes') return;
+      const data = await apiFetch(query ? `/api/notes/search?q=${encodeURIComponent(query)}` : '/api/notes/all');
+      if (!isCurrent()) return;
       state.total = data.notes.length;
-      renderNotesList(data.notes);
-      refreshNavCounts();
+      if (query) {
+        renderNoteSearchResults(data.notes, query);
+      } else {
+        renderNotesList(data.notes);
+        refreshNavCounts();
+      }
     } catch (e) {
-      if (version !== articleListRequestVersion || state.view !== 'notes') return;
-      grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:60px;color:#dc2626">加载失败：${escapeHtml(e.message)}</div>`;
+      if (!isCurrent()) return;
+      const label = query ? '搜索笔记失败' : '加载笔记失败';
+      grid.innerHTML = `<div role="alert" style="grid-column:1/-1;text-align:center;padding:60px;color:var(--danger)">${label}：${escapeHtml(e.message)}</div>`;
     }
   });
 }
@@ -102,11 +108,8 @@ async function loadArticles() {
   const pinScope = generateArticleListPinScope();
   // 如果是笔记视图
   if (filter.view === 'notes') {
-    if (filter.q) {
-      searchNotes();
-    } else {
-      loadAllNotes();
-    }
+    renderPagination(0, 1, filter.pageSize);
+    loadNotesList(filter.q, requestVersion);
     return;
   }
 

@@ -462,6 +462,11 @@ function normalizeCaseManagerTabs() {
     });
 }
 
+const CASE_DOCUMENT_TAB_TYPES = new Set([
+  TAB_TYPES.SUOHAN, TAB_TYPES.POWER_ATTORNEY, TAB_TYPES.REP_IDENTITY_CERT,
+  TAB_TYPES.DOCUMENT_BUNDLE, TAB_TYPES.BUSINESS_APPROVAL,
+]);
+
 /**
  * 打开一个标签页
  * @param {string} type - 标签类型
@@ -479,10 +484,7 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
        (type === TAB_TYPES.LEGAL_KNOWLEDGE && Number(t.data?.claimId || 0) === Number(data.claimId || 0)) ||
        (type === TAB_TYPES.FADA_WANG) ||
        (type === TAB_TYPES.INTEREST_CALC) ||
-       (type === TAB_TYPES.SUOHAN) ||
-       (type === TAB_TYPES.POWER_ATTORNEY) ||
-       (type === TAB_TYPES.REP_IDENTITY_CERT) ||
-       (type === TAB_TYPES.DOCUMENT_BUNDLE) ||
+       (CASE_DOCUMENT_TAB_TYPES.has(type) && Number(t.data?.caseId || 0) === Number(data.caseId || 0)) ||
        (type === TAB_TYPES.QUICK_APPROVAL) ||
        (type === TAB_TYPES.KB_STATS) ||
        (type === TAB_TYPES.CASE_STATS) ||
@@ -518,20 +520,16 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
         const src = calculatorFrameSrc(existingTab);
         if (frame) frame.src = src;
       }
-      if (
-        data.caseId &&
-        [TAB_TYPES.SUOHAN, TAB_TYPES.POWER_ATTORNEY, TAB_TYPES.REP_IDENTITY_CERT, TAB_TYPES.DOCUMENT_BUNDLE].includes(type)
-      ) {
-        existingTab.data = {...(existingTab.data || {}), caseId:Number(data.caseId)};
+      if (type === TAB_TYPES.INVOICE_CENTER && data.account) {
+        existingTab.data = {...existingTab.data, account: data.account};
         const frame = document.getElementById(existingTab.id)?.querySelector('iframe');
-        const paths = {
-          [TAB_TYPES.SUOHAN]:'/suohan-generator',
-          [TAB_TYPES.POWER_ATTORNEY]:'/power-attorney-generator',
-          [TAB_TYPES.REP_IDENTITY_CERT]:'/rep-identity-cert-generator',
-          [TAB_TYPES.DOCUMENT_BUNDLE]:'/document-bundle-generator',
-          [TAB_TYPES.BUSINESS_APPROVAL]:'/business-approval-generator'
-        };
-        if (frame) frame.src = `${paths[type]}?v=2026090402&case_id=${encodeURIComponent(data.caseId)}`;
+        const frameDocument = frame?.contentDocument;
+        if (frameDocument?.readyState === 'complete' && frameDocument.URL === frame.src &&
+            frameDocument.getElementById('account-select')) {
+          frame.contentWindow?.postMessage({type: 'apex:invoice-account', version: 1, account: data.account}, location.origin);
+        } else if (frame && new URL(frame.src).searchParams.get('account') !== data.account) {
+          frame.src = `/invoice-center?account=${encodeURIComponent(data.account)}`;
+        }
       }
       if (type === TAB_TYPES.COURT_DOWNLOADS && data.jobId) {
         existingTab.data = {...(existingTab.data || {}), jobId: String(data.jobId)};

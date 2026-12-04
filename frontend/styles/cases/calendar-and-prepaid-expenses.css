@@ -26,7 +26,7 @@
     .calendar-head {
       min-height: 78px;
       display: grid;
-      grid-template-columns: minmax(150px, 1fr) auto;
+      grid-template-columns: max-content minmax(0, 1fr);
       align-items: center;
       gap: 18px;
       padding: 14px 16px;
@@ -79,14 +79,14 @@
 
     .calendar-toolbar {
       min-width: 0;
-      height: 36px;
+      min-height: 36px;
       justify-self: end;
       align-self: center;
       display: flex;
       align-items: center;
       justify-content: flex-end;
       gap: 8px;
-      flex-wrap: nowrap;
+      flex-wrap: wrap;
     }
 
     .calendar-toolbar > * {
@@ -160,11 +160,12 @@
     }
 
     .calendar-type-filters {
-      height: 36px;
+      min-height: 36px;
       min-width: 0;
       display: flex;
       align-items: center;
       gap: 5px;
+      flex-wrap: wrap;
     }
 
     .check-pill {
@@ -266,6 +267,8 @@
     .calendar-grid {
       background: var(--calendar-line);
       gap: 1px;
+      grid-template-rows: auto repeat(6, minmax(min-content, 1fr));
+      overflow-y: auto;
     }
 
     .weekday {
@@ -339,6 +342,12 @@
       opacity: .82;
     }
 
+    .cal-event-label {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
     .cal-event:hover {
       filter: brightness(.98);
       box-shadow: inset 0 0 0 1px currentColor;
@@ -402,12 +411,6 @@
     .agenda-item:hover {
       border-color: var(--calendar-line);
       background: var(--calendar-soft);
-    }
-
-    .agenda-item.todo,
-    .agenda-item.overdue,
-    .agenda-item.due-soon {
-      border-left: 1px solid transparent;
     }
 
     .agenda-item.todo { background: #fcfbff; }
@@ -510,7 +513,7 @@
         justify-content: flex-start;
       }
       .calendar-type-filters {
-        flex: 1 1 auto;
+        flex: 0 1 auto;
       }
     }
 
@@ -530,12 +533,13 @@
         width: 100%;
         justify-self: stretch;
         justify-content: flex-start;
+        flex-wrap: nowrap;
         overflow-x: auto;
         scrollbar-width: none;
       }
       .calendar-type-filters {
-        display: flex;
         flex: 0 0 auto;
+        flex-wrap: nowrap;
       }
       .calendar-board,
       .agenda-board {
@@ -611,6 +615,7 @@
       }
       .mobile-calendar-events { display: grid; gap: 7px; }
       .mobile-calendar-event {
+        --calendar-event-accent: #77808d;
         position: relative;
         display: grid;
         gap: 6px;
@@ -618,18 +623,17 @@
         padding: 12px 13px;
         overflow: hidden;
         border: 1px solid var(--calendar-line);
-        border-left: 4px solid #77808d;
         border-radius: 12px;
         background: var(--calendar-surface);
         color: var(--text);
         text-align: left;
         box-shadow: 0 3px 12px rgba(15, 23, 42, .045);
       }
-      .mobile-calendar-event.todo { border-left-color: #16806d; }
-      .mobile-calendar-event.hearing { border-left-color: #b42318; }
-      .mobile-calendar-event.preservation { border-left-color: #2270b5; }
-      .mobile-calendar-event.appeal { border-left-color: #a05b05; }
-      .mobile-calendar-event.overdue { border-left-color: #c12b2b; background: #fff8f8; }
+      .mobile-calendar-event.todo { --calendar-event-accent: #16806d; }
+      .mobile-calendar-event.hearing { --calendar-event-accent: #b42318; }
+      .mobile-calendar-event.preservation { --calendar-event-accent: #2270b5; }
+      .mobile-calendar-event.appeal { --calendar-event-accent: #a05b05; }
+      .mobile-calendar-event.overdue { --calendar-event-accent: #c12b2b; background: color-mix(in srgb, #c12b2b 6%, var(--calendar-surface)); }
       .mobile-calendar-event.due-soon { box-shadow: inset 0 0 0 1px rgba(180, 70, 25, .14); }
       .mobile-calendar-event-head {
         display: flex;
@@ -641,8 +645,8 @@
         flex: 0 0 auto;
         padding: 2px 6px;
         border-radius: 5px;
-        background: var(--calendar-soft);
-        color: #5e6875;
+        background: color-mix(in srgb, var(--calendar-event-accent) 13%, var(--calendar-surface));
+        color: var(--text);
         font-size: 11px;
         font-weight: 700;
       }

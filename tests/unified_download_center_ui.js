@@ -1,5 +1,5 @@
 const fs=require('fs'),path=require('path'),http=require('http'),assert=require('assert');
-const {chromium,webkit}=require('playwright');
+const {chromium,webkit}=require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
 (async()=>{
   const frontend=path.resolve('frontend');let next=10,saved=0,uploaded=0,lastQuery=null,cleaned=0,trashed=0,caseFolderOpened=0,caseFolderFails=false;
   const rows=[
@@ -47,7 +47,7 @@ const {chromium,webkit}=require('playwright');
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const origin='http://127.0.0.1:'+server.address().port;
-  const browser=process.env.STELLA_UI_ENGINE==='webkit'?await webkit.launch({headless:true}):await chromium.launch({headless:true,channel:process.env.STELLA_UI_BROWSER||'chrome'});
+  const browser=process.env.STELLA_UI_ENGINE==='webkit'?await webkit.launch({headless:true}):await chromium.launch({headless:true});
   const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(origin+'/download-center');await page.waitForFunction(()=>document.querySelectorAll('.dc-record').length>=7);
   assert((await page.textContent('#dc-records')).includes('匿名合同纠纷案件'));
@@ -69,8 +69,12 @@ const {chromium,webkit}=require('playwright');
   await page.waitForFunction(()=>document.getElementById('ad-binding').textContent.includes('已绑定案件'));
   fs.mkdirSync('outputs/unified-download-center',{recursive:true});
   await page.screenshot({path:'outputs/unified-download-center/confirmation.png',animations:'disabled'});
-  await page.click('[data-confirm]');await page.waitForFunction(()=>document.querySelector('.ad-modal')===null);await page.waitForTimeout(150);
+  await page.click('[data-confirm]');await page.waitForFunction(()=>document.querySelector('.ad-modal')===null);
+  await page.waitForFunction(()=>document.getElementById('dc-notice').textContent.includes('已保存到：/匿名目录/已绑定案件'));
   assert.equal(saved,1);
+  const refreshed=page.waitForResponse(r=>r.url().includes('/api/download-center/records?'));
+  await page.click('#dc-refresh');await (await refreshed).finished();
+  assert.match(await page.textContent('#dc-notice'),/已保存到：/);
   for(const width of [1440,1024]){await page.setViewportSize({width,height:width===1440?900:768});for(const dark of [false,true]){await page.evaluate(d=>document.body.classList.toggle('dark-mode',d),dark);await page.screenshot({path:`outputs/unified-download-center/${width}-${dark?'dark':'light'}.png`,animations:'disabled'});assert(await page.locator('main').evaluate(el=>el.scrollWidth<=el.clientWidth+1));}}
   // Test real streaming transfer rather than a timer-based fabricated percentage.
   await page.evaluate(()=>{window.downloadPromise=ApexDownloads.fetch('/api/suohan/generate',{method:'POST'}).then(r=>r.blob());});
@@ -95,7 +99,12 @@ const {chromium,webkit}=require('playwright');
   await page.setViewportSize({width:1440,height:1000});
   await page.click('#dc-sort-menu summary');await page.click('[data-sort="smallest"]');await page.waitForResponse(r=>r.url().includes('sort=smallest'));
   await page.click('#dc-filter-toggle');await page.fill('#dc-min','2');await page.fill('#dc-max','10');await page.fill('#dc-from','2026-10-01');await page.fill('#dc-to','2026-10-19');
-  await page.click('#dc-apply');await page.waitForResponse(r=>r.url().includes('min_bytes=2097152'));
+  const beforeApply=page.waitForRequest(r=>r.url().includes('/api/download-center/records?'));
+  await page.click('#dc-refresh');
+  const draftQuery=new URL((await beforeApply).url()).searchParams;
+  assert.equal(draftQuery.get('min_bytes'),'0');assert.equal(draftQuery.get('date_from'),'');
+  const applied=page.waitForResponse(r=>r.url().includes('min_bytes=2097152'));
+  await page.click('#dc-apply');await applied;
   assert.equal(lastQuery.get('max_bytes'),'10485760');assert.equal(lastQuery.get('date_from'),'2026-10-01');assert.equal(lastQuery.get('date_to'),'2026-10-19');
   await page.click('#dc-filter-toggle');await page.click('#dc-reset');await page.waitForResponse(r=>r.url().includes('min_bytes=0'));
   await page.click('#dc-select-page');assert(await page.locator('[data-select]:checked').count()>=2);

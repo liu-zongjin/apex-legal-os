@@ -698,7 +698,6 @@ body.dark-mode .sidebar-lock-all-btn {
   background: rgba(255,255,255,.13);
   color: #fff;
   font-weight: 700;
-  border-left: 3px solid var(--gold);
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.06);
   text-shadow: none;
 }
@@ -781,7 +780,6 @@ body.dark-mode .sidebar-lock-all-btn {
 .domain-item.active {
   background: rgba(255,255,255,.11);
   color: var(--gold-light);
-  border-left: 3px solid var(--gold);
 }
 
 .domain-dot {

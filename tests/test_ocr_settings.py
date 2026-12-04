@@ -23,7 +23,13 @@ def response(status=200, data=None):
 
 class OcrSettingsTests(unittest.TestCase):
     def setUp(self):
-        self.env = patch.dict(os.environ, {}, clear=True)
+        # Keep the disposable paths from tests/__init__.py when a test imports backend.main.
+        runtime_keys = (
+            "LEGAL_KB_RUNTIME_DIR", "LEGAL_KB_CONFIG_DIR", "LEGAL_KB_PRIVATE_ENV_PATH",
+            "LEGAL_KB_DATA_DIR", "LEGAL_KB_BACKUP_DIR",
+        )
+        runtime_env = {key: os.environ[key] for key in runtime_keys if key in os.environ}
+        self.env = patch.dict(os.environ, runtime_env, clear=True)
         self.env.start()
         self.addCleanup(self.env.stop)
         self.temp = tempfile.TemporaryDirectory()

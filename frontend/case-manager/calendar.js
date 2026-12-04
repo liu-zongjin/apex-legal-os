@@ -1,22 +1,33 @@
 
-function calendarRange() {
+function calendarGridStart() {
   const base = state.caseCalendarDate;
   const first = new Date(base.getFullYear(), base.getMonth(), 1);
-  const gridStart = new Date(first);
-  gridStart.setDate(first.getDate() - first.getDay());
-  const last = new Date(base.getFullYear(), base.getMonth() + 1, 0);
-  const gridEnd = new Date(last);
-  gridEnd.setDate(last.getDate() + (6 - last.getDay()));
+  first.setDate(1 - first.getDay());
+  return first;
+}
+function calendarRange() {
+  const gridStart = calendarGridStart();
+  const gridEnd = new Date(gridStart);
+  gridEnd.setDate(gridEnd.getDate() + 41);
   return { start: formatDateInput(gridStart), end: formatDateInput(gridEnd) };
 }
+let caseCalendarLoadSequence = 0;
 async function loadCaseCalendar() {
+  const requestSequence = ++caseCalendarLoadSequence;
   const types = Object.entries(state.caseCalendarTypes).filter(([, on]) => on).map(([type]) => type).join(',');
   const range = calendarRange();
-  const data = await api(`/api/case-manager/events?types=${encodeURIComponent(types)}&start=${range.start}&end=${range.end}&limit=2000`);
-  let events = data.items || [];
-  if (state.hideOverdue) events = events.filter(event => !isEventOverdue(event));
-  state.caseCalendarEvents = groupSeriesCalendarEvents(events);
-  renderCaseCalendar();
+  try {
+    const data = await api(`/api/case-manager/events?types=${encodeURIComponent(types)}&start=${range.start}&end=${range.end}&limit=2000`);
+    if (requestSequence !== caseCalendarLoadSequence || activeTab !== 'caseCalendar') return;
+    const events = data.items || [];
+    state.caseCalendarEvents = groupSeriesCalendarEvents(state.hideOverdue ? events.filter(event => !isEventOverdue(event)) : events);
+    renderCaseCalendar();
+  } catch (error) {
+    if (requestSequence !== caseCalendarLoadSequence || activeTab !== 'caseCalendar') return;
+    state.caseCalendarEvents = [];
+    renderCaseCalendar();
+    toast(error.message || '案件日历加载失败');
+  }
 }
 function groupSeriesCalendarEvents(items) {
   const ordinary = [];
@@ -118,9 +129,7 @@ function calendarMonthGrid() {
   const weekdays = ['日','一','二','三','四','五','六'].map(d => `<div class="weekday">${d}</div>`).join('');
   const byDate = eventsByDate();
   const base = state.caseCalendarDate;
-  const first = new Date(base.getFullYear(), base.getMonth(), 1);
-  const start = new Date(first);
-  start.setDate(first.getDate() - first.getDay());
+  const start = calendarGridStart();
   const today = formatDateInput(new Date());
   const cells = [];
   for (let i = 0; i < 42; i++) {
@@ -132,18 +141,24 @@ function calendarMonthGrid() {
     cells.push(`<div class="day-cell ${cls}">
       <div class="day-num">${day.getDate()}</div>
       ${events.slice(0, 4).map(event => eventPill(event)).join('')}
-      ${events.length > 4 ? `<button class="cal-event appeal" onclick="openDayAgenda('${key}')">还有 ${events.length - 4} 项</button>` : ''}
+      ${events.length > 4 ? `<button class="cal-event appeal" onclick="openDayAgenda('${key}')"><span class="cal-event-label">还有 ${events.length - 4} 项</span></button>` : ''}
     </div>`);
   }
   return `<div class="calendar-grid">${weekdays}${cells.join('')}</div>`;
 }
 function eventPill(event) {
   const urgency = calendarEventAttention(event) ? ' urgent' : '';
-  return `<button class="cal-event ${event.item_type}${urgency}" title="${esc(event.title)}" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>${esc(eventShortLabel(event))}</button>`;
+  return `<button class="cal-event ${esc(event.item_type)}${urgency}" title="${esc(calendarEventTitle(event))}" onclick="${calendarEventClick(event)}"><span class="cal-event-label">${esc(eventShortLabel(event))}</span></button>`;
+}
+function calendarEventClick(event) {
+  return `openCalendarEvent(${esc(JSON.stringify(event))})`;
+}
+function calendarEventTitle(event) {
+  return event.title || (event.item_type === 'todo' ? event.event_type || '普通待办' : '未命名案件');
 }
 function eventShortLabel(event) {
   const prefix = event.reminder_status || { todo: '待办', hearing: '开庭', preservation: '保全', appeal: '期限' }[event.item_type] || '事项';
-  return `${prefix}${event.message_created_mode === 'auto' ? ' · 短信自动' : event.source_message_id ? ' · 短信' : ''}${event.series_group ? ` · ${event.group_count}项` : ''} ${event.title || ''}`;
+  return `${prefix}${event.message_created_mode === 'auto' ? ' · 短信自动' : event.source_message_id ? ' · 短信' : ''}${event.series_group ? ` · ${event.group_count}项` : ''} ${calendarEventTitle(event)}`;
 }
 function daysLeftText(days) {
   if (days === null || days === undefined) return '';
@@ -173,8 +188,8 @@ function agendaListHtml() {
   const events = [...(state.caseCalendarEvents || [])].sort((a, b) => String(a.due_at).localeCompare(String(b.due_at)));
   if (!events.length) return '<div class="empty">当前筛选下暂无日历事项</div>';
   const tagClass = event => event.item_type === 'todo' ? 'success' : event.item_type === 'preservation' ? 'success' : event.item_type === 'appeal' ? '' : 'danger';
-  return events.map(event => `<button class="agenda-item ${event.item_type || ''} ${calendarEventAttention(event)}" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>
-    <div class="agenda-item-title"><span class="tag ${tagClass(event)}">${esc(event.label)}</span>${messageSourceBadge(event)} ${esc(event.title || (event.item_type === 'todo' ? '普通待办' : ''))}</div>
+  return events.map(event => `<button class="agenda-item ${esc(event.item_type)} ${calendarEventAttention(event)}" onclick="${calendarEventClick(event)}">
+    <div class="agenda-item-title"><span class="tag ${tagClass(event)}">${esc(event.label)}</span>${messageSourceBadge(event)} ${esc(calendarEventTitle(event))}</div>
     <div class="agenda-meta"><span>${esc(fmt(event.due_at))}</span><span class="days-left">${agendaRemainingDaysHtml(event.days_left)}</span></div>
   </button>`).join('');
 }
@@ -203,9 +218,9 @@ function mobileCalendarListHtml() {
       <div class="mobile-calendar-events">${items.map(event => {
         const attention = calendarEventAttention(event);
         const detail = String(event.detail || '').trim();
-        return `<button class="mobile-calendar-event ${esc(event.item_type || '')} ${attention}" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>
+        return `<button class="mobile-calendar-event ${esc(event.item_type || '')} ${attention}" onclick="${calendarEventClick(event)}">
           <div class="mobile-calendar-event-head"><span class="tag">${esc(event.reminder_status || typeLabels[event.item_type] || event.label || '事项')}</span>${messageSourceBadge(event)}<span class="mobile-calendar-event-time">${esc(fmt(event.due_at).slice(11) || '全天')}</span></div>
-          <strong>${esc(event.title || '未命名案件')}</strong>
+          <strong>${esc(calendarEventTitle(event))}</strong>
           ${detail ? `<span class="mobile-calendar-event-detail">${esc(detail)}</span>` : ''}
           <span class="mobile-calendar-event-due">${agendaRemainingDaysHtml(event.days_left)}</span>
         </button>`;
@@ -216,7 +231,7 @@ function mobileCalendarListHtml() {
 function openDayAgenda(date) {
   const events = (eventsByDate()[date] || []);
   $('drawerTitle').textContent = `${date} 日历事项`;
-  $('drawerBody').innerHTML = `<section class="detail-section"><h3>事项清单</h3><div class="record-list">${events.map((event, index) => `<article class="record-card"><div class="record-card-head"><span>${index + 1}. ${esc(event.label)} ${esc(event.title || (event.item_type === 'todo' ? '普通待办' : ''))}</span><button class="btn" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>查看</button></div></article>`).join('')}</div></section>`;
+  $('drawerBody').innerHTML = `<section class="detail-section"><h3>事项清单</h3><div class="record-list">${events.map((event, index) => `<article class="record-card"><div class="record-card-head"><span>${index + 1}. ${esc(event.label)} ${esc(calendarEventTitle(event))}</span><button class="btn" onclick="${calendarEventClick(event)}">查看</button></div></article>`).join('')}</div></section>`;
   $('drawerFoot').innerHTML = `<button class="btn" onclick="closeEditor()">关闭</button>`;
   $('drawerMask').classList.add('show');
   $('drawer').classList.add('show');
@@ -257,7 +272,7 @@ function openCalendarEvent(event) {
   $('drawerFoot').innerHTML = `
     <button class="btn" onclick="closeEditor()">关闭</button>
     ${event.source_message_id ? `<button class="btn" onclick="closeEditor();switchTab('judicialMessages');setTimeout(()=>openJudicialMessage(${Number(event.source_message_id)}),80)">查看原短信</button>` : ''}
-    <button class="btn primary" onclick="openDetail('cases', ${event.case_id})">打开案件</button>
+    ${Number(event.case_id) > 0 ? `<button class="btn primary" onclick="openDetail('cases', ${Number(event.case_id)}).catch(error=>toast(error.message || '案件详情加载失败'))">打开案件</button>` : ''}
   `;
   $('drawerMask').classList.add('show');
   $('drawer').classList.add('show');

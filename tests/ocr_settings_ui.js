@@ -1,5 +1,5 @@
 /* Synthetic credentials and mocked OCR; never contacts SCNet or a live database. */
-const {chromium}=require('playwright');
+const {chromium}=require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
 const fs=require('fs'),path=require('path'),http=require('http'),assert=require('node:assert/strict'),acorn=require('acorn');
 const root=path.resolve(__dirname,'..'),out=path.join(root,'.tmp/ocr-settings-ui');fs.mkdirSync(out,{recursive:true});
 const app=fs.readFileSync(path.join(root,'frontend/app.js'),'utf8'),tree=acorn.parse(app,{ecmaVersion:'latest'});
@@ -35,7 +35,7 @@ const server=http.createServer(async(req,res)=>{
 });
 (async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='http://127.0.0.1:'+server.address().port;
- const browser=await chromium.launch({headless:true,executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
+ const browser=await chromium.launch({headless:true});
  const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  try{
   await page.goto(origin+'/settings');await page.locator('[onclick="openOcrSettingsFromSettings()"]').click();
@@ -58,8 +58,18 @@ const server=http.createServer(async(req,res)=>{
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await intercepted;
   await page.locator('#api-key').fill('UNSAVED-DRAFT');complete();await page.waitForTimeout(100);
   assert.equal(await page.locator('#api-key').inputValue(),'UNSAVED-DRAFT');
+  // A delayed focus request must not restore a previous saved mode after a successful save.
+  await page.locator('#api-key').fill('');
+  const beforeSave=new Promise(resolve=>{delayedGet=resolve;});
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  const releaseBeforeSave=await beforeSave;
   await page.locator('[data-mode="shared"]').click();await page.locator('#save-button').click();
   await page.getByText('配置已保存，新的 OCR 请求立即生效。',{exact:true}).waitFor();assert.equal(saves.at(-1).key_mode,'shared');
+  const staleResponse=page.waitForResponse(response=>response.url().endsWith('/api/ocr-settings')&&response.request().method()==='GET');
+  releaseBeforeSave();await (await staleResponse).finished();
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(await page.locator('[data-mode="shared"]').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('#dedicated-fields').isVisible(),false);
   for(const width of [1440,1024,390])for(const dark of [false,true]){
    await page.setViewportSize({width,height:900});await page.evaluate(d=>{localStorage.setItem('theme',d?'dark':'light');window.dispatchEvent(new Event('storage'));},dark);
    assert.equal(await page.evaluate(()=>document.body.classList.contains('dark-mode')),dark);

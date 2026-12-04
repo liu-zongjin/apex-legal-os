@@ -12,6 +12,7 @@
       transition: transform .22s ease; display: flex; flex-direction: column;
       box-shadow: -16px 0 40px rgba(10, 15, 28, .18);
     }
+    .drawer:not(.show) { visibility: hidden; }
     .drawer.series-child-detail-overlay { z-index: 1702; }
     /* 桌面详情区固定占视口约 76%，为左侧台账/备忘录预留约 24%。
        这样浮卡展开与否都不会改变中、右两栏的横向比例。 */
@@ -491,8 +492,7 @@
     .preservation-recognition-item {
       margin-top: 7px;
       padding: 7px 9px;
-      border-left: 3px solid var(--primary);
-      background: #fff;
+      background: var(--primary-weak);
       line-height: 1.55;
     }
     .notice-ai-grid {

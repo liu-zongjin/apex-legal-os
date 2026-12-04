@@ -149,7 +149,7 @@ const explicitTab = String(initialPageParams.get('tab') || '');
 let activeTab = isTeamExpensesMode && explicitTab === 'prepaidExpenses'
   ? 'prepaidExpenses'
   : (isCourtOnlineMode ? 'courtOnline' : (rememberedActiveTab() || 'cases'));
-if (['judicialMessages', 'todos', 'hearings', 'preservations', 'appeals'].includes(explicitTab) && !isCourtOnlineMode && !isTeamExpensesMode) activeTab = explicitTab;
+if (RESTORABLE_TABS.has(explicitTab) && explicitTab !== 'courtOnline' && explicitTab !== 'prepaidExpenses' && !isCourtOnlineMode && !isTeamExpensesMode) activeTab = explicitTab;
 if (isTeamExpensesMode) {
   document.body.classList.add('team-expenses-mode');
   document.title = '团队费用管理';
@@ -569,7 +569,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=469', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=470', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -763,13 +763,13 @@ function offlineOption(items, url) {
 }
 function offlineEvents(url) {
   const parsed = new URL(url, location.origin);
-  const types = new Set((parsed.searchParams.get('types') || 'todo,hearing,preservation,appeal').split(',').filter(Boolean));
+  const types = new Set((parsed.searchParams.get('types') ?? 'todo,hearing,preservation,appeal').split(',').filter(Boolean));
   const start = parseDateLoose(parsed.searchParams.get('start') || '1970-01-01');
   const end = parseDateLoose(parsed.searchParams.get('end') || '2100-12-31');
   const limit = Number(parsed.searchParams.get('limit') || 1000);
   const items = (state.offlineSnapshot?.events || []).filter(item => {
     if (!types.has(item.item_type || item.event_type)) return false;
-    const due = parseDateLoose(item.due_at);
+    const due = parseDateLoose(dateOnly(item.due_at));
     return due && (!start || due >= start) && (!end || due <= end);
   });
   return { items: items.slice(0, limit) };

@@ -340,7 +340,6 @@ body.dark-mode .nav-item:hover {
 body.dark-mode .nav-item.active {
   background: rgba(251, 191, 36, 0.1);
   color: #fbbf24;
-  border-left: 3px solid var(--gold);
 }
 
 body.dark-mode .nav-count {
@@ -365,7 +364,6 @@ body.dark-mode .domain-item:hover {
 body.dark-mode .domain-item.active {
   background: rgba(251, 191, 36, 0.09);
   color: #fbbf24;
-  border-left: 3px solid var(--gold);
 }
 
 body.dark-mode .domain-dot {

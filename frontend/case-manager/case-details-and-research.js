@@ -211,6 +211,10 @@ async function syncCaseRecordTodo(id, button) {
   button.textContent = '正在同步…';
   try {
     const result = await api(`/api/case-manager/cases/${caseId}/records/${kind}/${id}/todo`, {method:'POST'});
+    if (!result.existing) {
+      scheduleCaseOfflineSnapshot(true, 3000);
+      loadDashboard().catch(error => toast(error.message || '待办数量刷新失败'));
+    }
     toast(result.completed ? '该记录对应的待办已完成' : result.existing ? '该记录已同步到待办' : result.fallback ? '已同步到待办，标题取自记录，请按需修改' : '已同步到待办');
   } catch (error) { toast(error.message || '同步失败，请重试'); }
   finally { button.disabled = false; button.textContent = original; }

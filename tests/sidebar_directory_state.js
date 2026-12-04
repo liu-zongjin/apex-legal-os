@@ -52,8 +52,6 @@ const ctx = {
   generateArticleListPinScope: () => '',
   applyArticleOrder: (x) => x,
   renderPagination: () => {},
-  loadAllNotes: () => {},
-  searchNotes: () => {},
   renderNotesList: (notes) => {
     grid.innerHTML = notes.map((x) => x.title).join(',');
   },
@@ -139,11 +137,7 @@ vm.runInContext(
   ctx
 );
 vm.runInContext(
-  app.slice(app.indexOf('async function loadAllNotes('), app.indexOf('function renderNotesList(')),
-  ctx
-);
-vm.runInContext(
-  app.slice(app.indexOf('async function searchNotes('), app.indexOf('function highlightText(')),
+  app.slice(app.indexOf('function loadNotesList('), app.indexOf('function renderNotesList(')),
   ctx
 );
 vm.runInContext(
@@ -194,6 +188,22 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   requests[4].resolve({ notes: [{ title: '旧笔记' }] });
   await tick();
   assert.equal(grid.innerHTML, '文章结果');
+
+  ctx.state.view = 'notes';
+  ctx.state.q = '旧查询';
+  ctx.loadArticles();
+  ctx.state.q = '新查询';
+  ctx.loadArticles();
+  const [oldSearch, newSearch] = requests.slice(-2);
+  assert.equal(oldSearch.url, `/api/notes/search?q=${encodeURIComponent('旧查询')}`);
+  newSearch.resolve({ notes: [{ title: '新笔记' }] });
+  await tick();
+  oldSearch.resolve({ notes: [{ title: '过期笔记' }] });
+  await tick();
+  assert.equal(grid.innerHTML, '新笔记');
+  ctx.state.view = 'all';
+  ctx.state.q = '';
+
   ctx._domainsEditorCache = [
     {
       id: 1,

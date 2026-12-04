@@ -723,6 +723,18 @@ html.native-shell #settings-modal-overlay .settings-section.active {
   flex:1 1 0; min-width:0; max-width:none; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; font:inherit; color:var(--accent); cursor:pointer;
 }
+:is(.tab-article-meta, #detail-meta) .article-reader-provenance { flex-wrap:wrap; }
+:is(.tab-article-meta, #detail-meta) .article-reader-provenance > :is(.meta-link, .meta-localpath) {
+  min-width:min(5em, 100%);
+}
+:is(.tab-article-meta, #detail-meta) .article-metadata-bar:has(.article-tag-items:empty) {
+  grid-template-columns:minmax(0, 1fr);
+}
+:is(.tab-article-meta, #detail-meta) .article-metadata-bar:has(.article-tag-items:empty) > .article-tag-row { display:none; }
+:is(.tab-article-meta, #detail-meta) .article-metadata-bar:has(.article-tag-items:empty) > .article-reader-provenance {
+  padding-left:0;
+  border-left:0;
+}
 button.meta-link { border:0; background:transparent; padding:0; text-align:left; }
 .article-reader-provenance .article-meta-edit-btn { flex:0 0 auto; }
 .article-reader-provenance .article-meta-edit-btn span { display:none; }

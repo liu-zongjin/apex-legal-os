@@ -308,7 +308,6 @@
       text-overflow: ellipsis;
       white-space: nowrap;
       box-shadow: none;
-      border-left: 3px solid currentColor;
     }
     .cal-event.hearing { color: #9f2d2d; background: #fff1f1; }
     .cal-event.todo { color: #6d28d9; background: #f4f0ff; }
@@ -320,7 +319,6 @@
       width: 100%;
       border: 0;
       border-bottom: 1px solid #edf0f4;
-      border-left: 3px solid transparent;
       background: #fff;
       padding: 12px 14px;
       display: grid;
@@ -329,9 +327,9 @@
       color: var(--text);
     }
     .agenda-item:hover { background: #fafbfc; }
-    .agenda-item.todo { border-left-color: #7c3aed; background: #fcfaff; }
-    .agenda-item.overdue { border-left-color: #d92d20; background: #fff8f7; }
-    .agenda-item.due-soon { border-left-color: #f79009; background: #fffcf5; }
+    .agenda-item.todo { background: #fcfaff; }
+    .agenda-item.overdue { background: #fff8f7; }
+    .agenda-item.due-soon { background: #fffcf5; }
     .agenda-item.overdue .days-left { color: #d92d20; }
     .agenda-item.due-soon .days-left { color: #b54708; }
     .agenda-item-title { font-size: 13px; font-weight: 680; line-height: 1.45; }

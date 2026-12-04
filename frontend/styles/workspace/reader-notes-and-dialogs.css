@@ -384,7 +384,6 @@ body.dark-mode mark.search-highlight.scroll-anchor {
   margin-left: -10px !important;
   margin-right: -10px !important;
   padding: 8px 10px !important;
-  border-left: 4px solid var(--theme-primary, #a83b32);
   border-radius: 5px;
   background: rgba(255, 224, 102, .42) !important;
   box-shadow: 0 0 0 2px rgba(168, 59, 50, .12);
@@ -399,7 +398,6 @@ body.dark-mode mark.search-highlight.scroll-anchor {
 
 body.dark-mode .citation-target-highlight {
   background: rgba(202, 138, 4, .26) !important;
-  border-left-color: #f59e0b;
   color: inherit;
 }
 
@@ -1194,6 +1192,7 @@ body.dark-mode .detail-search-dropdown-footer {
 .meta-localpath {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   font-size: 12px;
   color: var(--text-secondary);
   background: var(--border-light);
@@ -1206,6 +1205,8 @@ body.dark-mode .detail-search-dropdown-footer {
   transition: background 0.15s, color 0.15s;
   max-width: 100%;
 }
+.meta-localpath > svg { flex: none; }
+.meta-localpath > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .meta-localpath:hover {
   background: var(--accent-bg);
   color: var(--accent);

@@ -206,7 +206,6 @@
   min-width: 0;
   padding: var(--apex-space-2) var(--apex-space-3);
   border: 1px solid transparent;
-  border-inline-start-width: 3px;
   border-radius: var(--apex-radius-sm);
   background: transparent;
   color: var(--apex-text);
@@ -228,7 +227,6 @@
 }
 .agent-index-button:hover { background: var(--apex-surface-muted); }
 .agent-index-button[aria-current="true"] {
-  border-inline-start-color: var(--apex-accent);
   background: var(--apex-accent-soft);
   font-weight: 650;
 }
@@ -271,7 +269,6 @@
 .agent-review-pair .agent-item > p { margin: var(--apex-space-3) 0; }
 .agent-review-pair .agent-next {
   padding: var(--apex-space-3);
-  border-inline-start: 3px solid var(--apex-border-subtle);
   border-radius: var(--apex-radius-sm);
   background: var(--apex-surface-muted);
 }

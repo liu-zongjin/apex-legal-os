@@ -30,7 +30,7 @@ def run():
                 task["materials"] = state["scan_body"].get("materials") or task["materials"]
                 data = task
             elif path.endswith("/jobs/latest"):
-                data = {"job": None}
+                data = {"job": task}
             elif path.endswith("/jobs"):
                 data = {"jobs": []}
             elif path.endswith("/execution-status"):
@@ -60,8 +60,20 @@ def run():
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.route("http://filing.test/**", route)
         page.goto("http://filing.test/")
-        page.wait_for_function("typeof render === 'function' && typeof ApexCausePicker !== 'undefined'")
-        page.evaluate("task => { job=task; folderPath=task.folder_path; render(); }", task)
+        page.locator("#caseName").wait_for()
+        page.wait_for_function("Boolean(apiStatusCheckedAt) && !apiStatusFetching")
+        for width in (1440, 1190, 1024, 900, 775):
+            page.set_viewport_size({"width": width, "height": 768})
+            for dark in (False, True):
+                page.evaluate("dark => document.documentElement.classList.toggle('dark-mode', dark)", dark)
+                assert page.locator("#apiExecutionPanel").is_visible(), width
+                assert page.locator("#chooseFolderBtn").is_visible(), width
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+                assert page.locator("#review").evaluate("el => el.scrollHeight > el.clientHeight && el.clientHeight > 100"), width
+        page.set_viewport_size({"width": 1440, "height": 900})
+        page.locator('[data-material="0"]').uncheck()
+        assert page.locator('#review').evaluate('el => el.scrollTop > 0')
+        page.locator('[data-material="0"]').check()
         assert page.locator("#serviceMobile").input_value() == ""
         assert page.locator("#serviceAddress").input_value() == ""
         assert page.locator('[data-party-key="legal_representative.mobile"]').first.input_value() == ""
@@ -93,6 +105,23 @@ def run():
         page.locator("#scanBtn").click()
         page.wait_for_function("!aiRunning", timeout=5000)
         assert page.locator("#caseName").input_value() == "扫描失败前的编辑"
+        page.evaluate("refreshApiExecutionStatus(true)")
+        assert page.locator("#caseName").input_value() == "扫描失败前的编辑"
+        page.evaluate("""() => {
+            const original = window.fetch.bind(window);
+            window.fetch = (url, options) => String(url).includes('/jobs/1/execution-status')
+                ? new Promise(resolve => { window.__releaseStatus = data => resolve(new Response(JSON.stringify(data))); })
+                : original(url, options);
+            window.__oldStatus = refreshApiExecutionStatus(true);
+        }""")
+        page.wait_for_function("typeof window.__releaseStatus === 'function'")
+        page.locator("#newTaskBtn").click()
+        page.evaluate("""async () => {
+            window.__releaseStatus({job_id:1,phase:'not_ready',steps:[]});
+            await window.__oldStatus;
+        }""")
+        assert page.locator("#caseName").count() == 0
+        page.evaluate("task => { job=task; folderPath=task.folder_path; render(); }", task)
         page.evaluate("""() => {
             job.status='api_service_address_generated'; job.facts.api_draft_id='draft';
             apiExecutionSnapshot={job_id:1,phase:'complete',completed_count:7,total_count:7,steps:[],
@@ -105,7 +134,7 @@ def run():
         assert "请先处理标红项目" in page.locator("#checkModalBody").inner_text()
         assert not errors, errors
         browser.close()
-    print("PASS: anonymous recognition preserves edits, protects confirmation, reports partial results and shows court field warnings")
+    print("PASS: filing recognition preserves edits and task selection, with reachable review and execution panels in desktop layouts")
 
 
 if __name__ == "__main__":

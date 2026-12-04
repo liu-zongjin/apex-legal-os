@@ -775,18 +775,6 @@ body.dark-mode .ask-history-advanced-panel button.primary { color: var(--ask-pap
   cursor: default;
 }
 
-.ask-panel .ask-history-item.active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: var(--apex-space-2);
-  bottom: var(--apex-space-2);
-  width: 3px;
-  border-radius: 999px;
-  background: var(--ask-accent);
-  pointer-events: none;
-}
-
 .ask-panel .ask-history-entry,
 .ask-panel .ask-history-file,
 .ask-panel .ask-history-delete {
@@ -974,10 +962,6 @@ body.dark-mode .ask-panel .ask-history-item.active {
   border-color: rgba(224, 139, 139, .12);
   background: linear-gradient(135deg, rgba(224, 139, 139, .12), rgba(224, 139, 139, .07));
   box-shadow: 0 4px 14px -7px rgba(0, 0, 0, .5);
-}
-
-body.dark-mode .ask-panel .ask-history-item.active::before {
-  background: linear-gradient(180deg, #e08b8b, #c96a6a);
 }
 
 /* AI增强标签页：空白新对话品牌与收起历史栏后的自适应布局。 */

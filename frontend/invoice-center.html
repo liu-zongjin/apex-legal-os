@@ -1198,6 +1198,15 @@
         loadHistory(false);
         loadAutomation(false);
       });
+      window.addEventListener('message', function (event) {
+        if (window.parent === window || event.source !== window.parent || event.origin !== location.origin ||
+            event.data?.type !== 'apex:invoice-account' || event.data.version !== 1) return;
+        var select = $('account-select');
+        var account = event.data.account;
+        if (select.value === account || !Array.from(select.options).some(function (option) { return option.value === account; })) return;
+        select.value = account;
+        select.dispatchEvent(new Event('change', {bubbles: true}));
+      });
       $('open-folder-btn').addEventListener('click', openFolder);
       $('ext-group').querySelectorAll('.ext-chip').forEach(function (chip) {
         chip.addEventListener('click', function () {

@@ -12,7 +12,8 @@ const spans = [
   ['function closeEditor(', '\nfunction clearContractWorkspaceChrome('],
   ['async function saveEditor(', '\nasync function deleteItem('],
   ['let contactOrgTimer', '\nasync function syncContactToICloud('],
-  ['function groupSeriesCalendarEvents(', '\nfunction openDayAgenda('],
+  ['function offlineEvents(', '\nfunction offlineApi('],
+  ['function calendarGridStart(', '\nfunction renderCalendar('],
   ['function isEventOverdue(', '\nfunction setHideOverdue('],
 ];
 const code = spans.map(([start, end]) => {
@@ -33,7 +34,7 @@ function setup(tab = 'todos') {
   const noop = () => {};
   const state = {editing: {tab, item: {id: 1, title: '匿名案件'}, mode: 'detail'}, items: {cases: []}};
   const context = vm.createContext({
-    state, console, URLSearchParams, activeTab: tab, tabMeta: {todos: {endpoint: '/api/case-manager/todos'}},
+    state, console, URL, URLSearchParams, location: {origin: 'http://localhost'}, activeTab: tab, tabMeta: {todos: {endpoint: '/api/case-manager/todos'}},
     api: (url, options) => { const call = {url, options, ...deferred()}; requests.push(call); return call.promise; },
     $: id => {
       if (!nodes.has(id)) nodes.set(id, {innerHTML: '', classList: {add: noop, remove: noop, toggle: noop}});
@@ -49,7 +50,8 @@ function setup(tab = 'todos') {
     notifyCaseManagerContext: noop, currentCaseManagerPageLabel: () => '案件管理',
     dateOnly: value => String(value || '').slice(0, 10),
     fmt: value => String(value || ''), esc: value => String(value || ''),
-    parseDateLoose: value => value ? new Date(`${value}T00:00:00`) : null,
+    parseDateLoose: value => value ? new Date(value.length === 10 ? `${value}T00:00:00` : value) : null,
+    formatDateInput: value => `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`,
     messageSourceBadge: () => '',
     toast: text => messages.push(text),
     collectForm: () => ({todo_title: '匿名待办', remind_at: '2026-11-20T09:00'}),
@@ -239,6 +241,38 @@ const tests = {
     assert.doesNotMatch(pendingMobile, /class="[^"]*due-soon/);
     assert.match(context.eventPill(confirmed), /class="[^"]*urgent/);
     assert.equal(context.isEventOverdue(pending), false);
+  },
+  async 'calendar queries the displayed 42 days and ignores obsolete responses'() {
+    const {context, state, requests, messages} = setup('caseCalendar');
+    state.caseCalendarDate = new Date(2026, 1, 1);
+    state.caseCalendarTypes = {todo: true};
+    context.renderCaseCalendar = () => {};
+    const february = context.loadCaseCalendar();
+    assert.match(requests[0].url, /start=2026-02-01&end=2026-03-14/);
+    state.caseCalendarDate = new Date(2026, 2, 1);
+    const march = context.loadCaseCalendar();
+    requests[1].resolve({items: [{id: 2}]});
+    await march;
+    requests[0].resolve({items: [{id: 1}]});
+    await february;
+    assert.deepEqual(Array.from(state.caseCalendarEvents, event => event.id), [2]);
+
+    const departed = context.loadCaseCalendar();
+    context.activeTab = 'todos';
+    requests[2].reject(new Error('过时请求失败'));
+    await departed;
+    assert.deepEqual(messages, []);
+    assert.deepEqual(Array.from(state.caseCalendarEvents, event => event.id), [2]);
+  },
+  'offline calendar includes the final day and respects an empty selection'() {
+    const {context, state} = setup('caseCalendar');
+    state.offlineSnapshot = {events: [
+      {id: 1, item_type: 'todo', due_at: '2026-02-02T18:30'},
+      {id: 2, item_type: 'todo', due_at: '2026-02-03T00:00'},
+    ]};
+    const url = '/api/case-manager/events?start=2026-02-01&end=2026-02-02';
+    assert.deepEqual(Array.from(context.offlineEvents(url).items, event => event.id), [1]);
+    assert.equal(context.offlineEvents(`${url}&types=`).items.length, 0);
   },
 };
 

@@ -1,5 +1,5 @@
 /* Full generator pages against anonymous local API fixtures, never the live database. */
-const {chromium}=require('playwright');const fs=require('fs'),path=require('path'),http=require('http'),assert=require('node:assert/strict');
+const {chromium}=require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');const fs=require('fs'),path=require('path'),http=require('http'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),out=path.join(root,'.tmp/document-branding-ui');fs.mkdirSync(out,{recursive:true});
 const defaults={user_name:'新用户',firm_name:'',firm_logo:'',firm_code:'',firm_address:'',firm_phone:''};let profile={...defaults};
 const pages=['suohan-generator','document-bundle-generator','business-approval-generator','power-attorney-generator'];
@@ -7,7 +7,7 @@ const server=http.createServer((req,res)=>{
  const url=new URL(req.url,'http://fixture');
  if(url.pathname==='/api/appearance'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify(profile));return;}
  if(url.pathname.startsWith('/api/')){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({court:[],client:[],lawyer:[],party:[],caseType:[],stage:[],items:[],templates:{},types:[],history:[]}));return;}
- let file=pages.includes(url.pathname.slice(1))?url.pathname.slice(1)+'.html':url.pathname.replace(/^\/static\//,'');
+ let file=[...pages,'rep-identity-cert-generator'].includes(url.pathname.slice(1))?url.pathname.slice(1)+'.html':url.pathname.replace(/^\/static\//,'');
  if(file.includes('..')){res.writeHead(404);res.end();return;}
  const absolute=path.join(root,'frontend',file);
  if(fs.existsSync(absolute)&&fs.statSync(absolute).isFile()){
@@ -16,7 +16,7 @@ const server=http.createServer((req,res)=>{
 });
 (async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='http://127.0.0.1:'+server.address().port;
- const browser=await chromium.launch({headless:true,channel:'chrome'});
+ const browser=await chromium.launch({headless:true});
  try{
   for(const name of pages){
    profile={...defaults};const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];
@@ -45,6 +45,31 @@ const server=http.createServer((req,res)=>{
    if(name==='suohan-generator'){await page.setViewportSize({width:1440,height:900});const box=await page.locator('.page-wrapper').boundingBox();assert.ok(box.width>1300,'configuration guidance must not become a sidebar or shrink the document workspace');}
    assert.deepEqual(errors,[],name+' must render without script errors');await page.close();
   }
-  console.log('DOCUMENT_BRANDING_UI_OK: all four actual generator pages, blank/custom firm, suohan live editing and safe text, light/dark 1440/1024');
+  for(const name of ['document-bundle-generator','power-attorney-generator','rep-identity-cert-generator']){
+   const page=await browser.newPage();
+   let releasePrevious;
+   const previousLookup=new Promise(resolve=>{releasePrevious=resolve;});
+   await page.route('**/api/document-generators/client-profile?*',async route=>{
+    const client=new URL(route.request().url()).searchParams.get('name');
+    const profile=client==='示例甲'
+      ? {name:client,client_type:'企业',identity_code:'示例代码甲',legal_representative:'代表甲',address:'示例地址甲'}
+      : {name:client,client_type:'企业',legal_representative:'代表乙'};
+    if(client==='示例甲')await new Promise(resolve=>releasePrevious(resolve));
+    await route.fulfill({json:profile});
+   });
+   await page.goto(origin+'/'+name);
+   await page.evaluate(()=>{
+    if(document.getElementById('creditCode'))document.getElementById('creditCode').value='上一个委托人代码';
+    window.previousClient=selectClient('示例甲');
+   });
+   const release=await previousLookup;
+   await page.evaluate(()=>selectClient('示例乙'));
+   release();await page.evaluate(()=>window.previousClient);
+   assert.equal(await page.locator('#clientInput').inputValue(),'示例乙');
+   assert.equal(await page.locator(name==='rep-identity-cert-generator'?'#repInput':'#legalRepresentative').inputValue(),'代表乙');
+   if(name!=='rep-identity-cert-generator')assert.equal(await page.locator('#creditCode').inputValue(),'');
+   await page.close();
+  }
+  console.log('DOCUMENT_BRANDING_UI_OK: generator branding, light/dark desktop layouts and isolation of delayed client profiles');
  }finally{await browser.close();server.close();}
 })().catch(error=>{console.error(error);server.close();process.exitCode=1;});

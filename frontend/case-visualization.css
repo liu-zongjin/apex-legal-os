@@ -61,7 +61,7 @@
 }
 #caseVisualization .cv-notice.cv-error {
   color: var(--apex-text);
-  border-inline-start: 3px solid var(--apex-danger);
+  background: color-mix(in srgb, var(--apex-danger) 8%, var(--cv-muted));
 }
 #caseVisualization .cv-batch-warning { padding: var(--apex-space-2) var(--apex-space-4); }
 
@@ -285,7 +285,7 @@
   padding: var(--apex-space-2) var(--apex-space-3);
   background: var(--cv-muted);
 }
-#caseVisualization .cv-warnings { border-inline-start: 2px solid var(--apex-danger); }
+#caseVisualization .cv-warnings { background: color-mix(in srgb, var(--apex-danger) 8%, var(--cv-muted)); }
 #caseVisualization .cv-warnings ul {
   padding-inline-start: var(--apex-space-5);
   padding-inline-end: var(--apex-space-3);
@@ -541,8 +541,7 @@
 #caseVisualization .cv-preview-body { margin-top: var(--apex-space-2); }
 #caseVisualization .cv-dialog .cv-source-changed {
   padding: var(--apex-space-2);
-  border-inline-start: 2px solid var(--apex-danger);
-  background: var(--cv-muted);
+  background: color-mix(in srgb, var(--apex-danger) 8%, var(--cv-muted));
   font-size: 12px;
 }
 #caseVisualization .cv-preview-body iframe { display: block; width: 100%; height: 60vh; border: 0; }

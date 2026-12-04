@@ -525,13 +525,12 @@
       border: 1px solid #e6eaf0;
       border-radius: 9px;
       background: #fff;
-      border-left: 3px solid #98a2b3;
     }
-    .contact-card.judicial { border-left-color: #365f91; background: #f9fbfe; }
-    .contact-card.enforcement { border-left-color: #b54708; background: #fffcf5; }
-    .contact-card.investigation { border-left-color: #177267; background: #f7fcfa; }
-    .contact-card.party { border-left-color: #7c3aed; background: #fbfaff; }
-    .contact-card.memo { border-left-color: #667085; grid-column: 1 / -1; }
+    .contact-card.judicial { background: #f9fbfe; }
+    .contact-card.enforcement { background: #fffcf5; }
+    .contact-card.investigation { background: #f7fcfa; }
+    .contact-card.party { background: #fbfaff; }
+    .contact-card.memo { grid-column: 1 / -1; }
     .contact-card-title { margin-bottom: 7px; color: #475467; font-size: 12px; font-weight: 760; }
     .contact-card-content { color: #1d2939; font-size: 13px; font-weight: 540; line-height: 1.72; white-space: pre-wrap; word-break: break-word; }
     .contact-card-content a { color: inherit; font-weight: 700; }

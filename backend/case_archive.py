@@ -290,7 +290,10 @@ def _convert_word(source: Path, output_dir: Path) -> Path:
         app = Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")
         soffice = str(app) if app.is_file() else ""
     if not soffice:
-        raise RuntimeError(f"未安装 LibreOffice，无法转换：{source.name}")
+        raise HTTPException(
+            status_code=503,
+            detail="未找到 LibreOffice，无法将 Word 转为 PDF。请安装 LibreOffice 后重试。",
+        )
     with tempfile.TemporaryDirectory(prefix="apex-archive-lo-") as profile:
         environment = os.environ.copy()
         if sys.platform == "darwin":
@@ -299,9 +302,15 @@ def _convert_word(source: Path, output_dir: Path) -> Path:
                                    '<fontconfig><dir>/System/Library/Fonts</dir><dir>/Library/Fonts</dir>'
                                    f'<cachedir>{profile}/font-cache</cachedir></fontconfig>', encoding="utf-8")
             environment["FONTCONFIG_FILE"] = str(font_config)
-        result = subprocess.run([soffice, f"-env:UserInstallation={Path(profile).resolve().as_uri()}", "--headless",
-                                 "--convert-to", "pdf", "--outdir", str(output_dir), str(source)],
-                                capture_output=True, text=True, timeout=120, check=False, env=environment)
+        try:
+            result = subprocess.run([soffice, f"-env:UserInstallation={Path(profile).resolve().as_uri()}", "--headless",
+                                     "--convert-to", "pdf", "--outdir", str(output_dir), str(source)],
+                                    capture_output=True, text=True, timeout=120, check=False, env=environment)
+        except OSError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="无法启动 LibreOffice。请检查安装及 LEGAL_KB_SOFFICE 配置后重试。",
+            ) from exc
     converted = output_dir / (source.stem + ".pdf")
     if result.returncode or not converted.is_file():
         raise RuntimeError(f"Word 转换失败：{source.name}；{(result.stderr or result.stdout)[-180:]}")
@@ -446,6 +455,8 @@ def _compile(root: Path, case: dict[str, Any], category: str, checklist: list[di
                     document = fitz.open(str(converted))
                 else:
                     document = fitz.open(str(source))
+            except HTTPException:
+                raise
             except Exception as exc:
                 raise HTTPException(status_code=409, detail=f"无法读取或转换材料：{material['name']}；{str(exc)[:150]}") from exc
             try:

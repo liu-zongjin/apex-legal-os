@@ -273,7 +273,7 @@ async function openDetail(id) {
       .filter(t => t.startsWith('作者:'))
       .map(t => {
         const author = t.replace('作者:', '');
-        return `<span class="meta-tag author" onclick="openEditAuthorModal('${escapeHtml(author)}')">${ARTICLE_META_PERSON_ICON}<span>${escapeHtml(author)}</span></span>`;
+        return `<button type="button" class="meta-tag author" data-author="${escapeHtml(author)}" onclick="openEditAuthorModal(this.dataset.author)">${ARTICLE_META_PERSON_ICON}<span>${escapeHtml(author)}</span></button>`;
       })
       .join('');
 
@@ -286,14 +286,7 @@ async function openDetail(id) {
     // 编辑标签按钮
     const editTagsBtn = `<button class="btn-secondary article-meta-edit-btn" title="编辑标签" aria-label="编辑标签" onclick="openEditTagsModal()">${ARTICLE_META_EDIT_ICON}<span>编辑标签</span></button>`;
 
-    const sourceLink = a.source_url
-      ? `<a class="meta-link" href="${escapeHtml(a.source_url)}" target="_blank" rel="noopener">${escapeHtml(truncate(a.source_url, 60))}</a>`
-      : a.source_localpath
-        ? `<span class="meta-localpath" title="点击在原路径打开文件" onclick="openLocalPath('${escapeHtml(a.source_localpath)}')">
-             <svg width="13" height="13" viewBox="0 0 13 13" style="margin-right:4px;vertical-align:-2px"><path d="M1.5 3H5l1 1.5h5.5a.5.5 0 01.5.5v5a.5.5 0 01-.5.5h-10a.5.5 0 01-.5-.5V3.5a.5.5 0 01.5-.5z" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>${escapeHtml(a.source_localpath)}</span>`
-        : (a.source_filename
-          ? `<span class="meta-tag date" style="cursor:pointer" onclick="openLocalFile('${escapeHtml(a.source_filename)}')">${ARTICLE_META_FILE_ICON}<span>${escapeHtml(a.source_filename.replace(/^[0-9a-f]{32}--(?=.*\.xlsx?$)/i, ''))}</span></span>`
-          : '');
+    const sourceLink = renderArticleReaderSource(a);
 
     $('detail-meta').innerHTML = renderArticleReaderMeta(domains + customTags, sourceTag + authorTag + dateTag + sourceLink + editTagsBtn);
     setupArticleTagRows($('detail-meta'));

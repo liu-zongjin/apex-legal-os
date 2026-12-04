@@ -20,14 +20,11 @@
   cursor: pointer;
   white-space: nowrap;
   margin-top: 4px;
-  border-left: 3px solid transparent;
 }
 
 .nav-item-ai:hover {
   background: rgba(255,255,255,.08);
   color: #fff;
-  transform: translateX(2px);
-  border-left-color: var(--gold);
 }
 
 .nav-item-ai svg {

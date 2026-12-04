@@ -456,23 +456,20 @@ async function addContractLawyer() {
   finally { button.disabled = false; }
 }
 
-function openCaseAuthorizationTool(tool) {
-  const caseId = Number(state.contractWorkspace?.caseId || 0);
-  if (!caseId) return;
+function openCaseAuthorizationTool(tool, caseId = state.contractWorkspace?.caseId) {
+  const id = Number(caseId || 0);
+  if (!id) return toast('请先保存案件后再打开文书工具');
+  if (!['power-attorney', 'suohan', 'rep-identity-cert', 'document-bundle'].includes(tool)) return;
   if (window.parent && window.parent !== window) {
-    window.parent.postMessage({type:'openCaseAuthorizationTool',tool,caseId}, location.origin);
+    window.parent.postMessage({type:'openCaseAuthorizationTool',tool,caseId:id}, location.origin);
+    return;
   }
+  location.href = `/${tool}-generator?case_id=${id}`;
 }
 
 // 在主窗口新标签页打开文书合集生成工具，并携带案件 id 自动关联已录入案号。
 function openCaseDocumentBundleTool(caseId) {
-  const id = Number(caseId || 0);
-  if (!id) return toast('请先保存案件后再打开文书合集');
-  if (window.parent && window.parent !== window) {
-    window.parent.postMessage({type:'openCaseAuthorizationTool',tool:'document-bundle',caseId:id}, location.origin);
-    return;
-  }
-  location.href = `/document-bundle-generator?v=2026090402&case_id=${id}`;
+  openCaseAuthorizationTool('document-bundle', caseId);
 }
 
 function contractEntrustTypeChanged() {

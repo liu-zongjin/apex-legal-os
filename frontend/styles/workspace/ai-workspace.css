@@ -331,21 +331,7 @@
 }
 
 .ask-cited-card.verified {
-  position: relative;
-  background: rgba(47, 158, 103, .05);
-  border-color: var(--ask-line);
-}
-
-.ask-cited-card.verified::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 14px;
-  bottom: 14px;
-  width: 3px;
-  border-radius: 0;
-  background: #2f9e67;
-  z-index: 1;
+  background: color-mix(in srgb, #2f9e67 7%, var(--ask-paper));
 }
 
 .ask-cited-card.verified:hover { border-color: rgba(47, 158, 103, .35); }
@@ -733,6 +719,10 @@ body.dark-mode .ask-cited-card {
 body.dark-mode .ask-cited-card:hover {
   border-color: rgba(224, 139, 139, .4);
   background: var(--ask-paper);
+}
+
+body.dark-mode .ask-cited-card.verified {
+  background: color-mix(in srgb, #2f9e67 12%, var(--ask-paper));
 }
 
 body.dark-mode .ask-cited-card-title { color: #cdd6e2; }

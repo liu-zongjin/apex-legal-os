@@ -1224,6 +1224,7 @@
     
     // 当前选择
     let selectedClient = null;
+    let clientProfileRequest = 0;
     let selectedLawyers = [];
     let selectedParties = [];
     let selectedCaseType = '';
@@ -1983,8 +1984,10 @@
     }
 
     async function selectClient(name) {
+      const request = ++clientProfileRequest;
+      const input = document.getElementById('clientInput');
       selectedClient = name;
-      document.getElementById('clientInput').value = name;
+      input.value = name;
       window.apexClientPicker?.setValue(name);
       window.apexClientPicker?.close();
       
@@ -2003,14 +2006,13 @@
           clientDetails[name] = details;
         }
       } catch (e) { console.warn('读取委托人管理资料失败', e); }
+      if (request !== clientProfileRequest || input.value.trim() !== name) return;
       if (details) {
-        if (details.creditCode) document.getElementById('creditCode').value = details.creditCode;
-        if (details.address) {
-          document.getElementById('legalAddress').value = details.address;
-          document.getElementById('naturalAddress').value = details.address;
-        }
-        if (details.legalRepresentative) document.getElementById('legalRepresentative').value = details.legalRepresentative;
-        if (details.idCard) document.getElementById('idCard').value = details.idCard;
+        document.getElementById('creditCode').value = details.type === 'natural' ? '' : details.creditCode || '';
+        document.getElementById('legalAddress').value = details.address || '';
+        document.getElementById('naturalAddress').value = details.address || '';
+        document.getElementById('legalRepresentative').value = details.legalRepresentative || '';
+        document.getElementById('idCard').value = details.idCard || '';
         
         // 设置委托人类型
         if (details.type) {
@@ -2065,23 +2067,26 @@
     }
 
     async function fillClientFromFinchina() {
-      const name = document.getElementById('clientInput').value.trim();
+      const input = document.getElementById('clientInput');
+      const name = input.value.trim();
       if (!name) return alert('请先输入企业名称');
+      const request = ++clientProfileRequest;
       try {
         const response = await fetch('/api/document-generators/finchina-profile', {
           method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({name})
         });
         const profile = await response.json();
+        if (request !== clientProfileRequest || input.value.trim() !== name) return;
         if (!response.ok) throw new Error(profile.detail || '查询失败');
         selectedClient = profile.name || name;
-        document.getElementById('clientInput').value = selectedClient;
+        input.value = selectedClient;
         document.getElementById('creditCode').value = profile.identity_code || '';
         document.getElementById('legalAddress').value = profile.address || '';
         document.getElementById('legalRepresentative').value = profile.legal_representative || '';
         document.querySelector('input[name="clientType"][value="legal"]').checked = true;
         onClientTypeChange();
         updatePreview();
-      } catch (e) { alert(e.message || '万得财汇查询失败'); }
+      } catch (e) { if (request === clientProfileRequest && input.value.trim() === name) alert(e.message || '万得财汇查询失败'); }
     }
     
     // 选择律师 - 自动带出联系方式

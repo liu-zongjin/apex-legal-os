@@ -30,7 +30,7 @@ function switchView(view, el) {
   state.sortMode = loadSortModePreference();
 
   // 更新标题
-  const titles = { all: '全部知识', url: '网页来源', file: '本地文档' };
+  const titles = { all: '全部知识', url: '网页来源', file: '本地文档', notes: '我的笔记' };
   $('page-title').textContent = titles[view] || '全部知识';
 
   loadArticles();
@@ -189,15 +189,7 @@ function onSearchInput() {
   clearTimeout(state.searchTimer);
   state.searchTimer = setTimeout(() => {
     state.page = 1;
-    if (state.view === 'notes') {
-      if (val) {
-        searchNotes();
-      } else {
-        loadAllNotes();
-      }
-    } else {
-      loadArticles();
-    }
+    loadArticles();
   }, state.fuzzy && val.length >= 3 ? 700 : 400);
   scheduleKnowledgeNodeSuggestions(val);
 }
@@ -225,17 +217,15 @@ function initSmartSearchTooltip() {
 }
 
 function clearSearch() {
+  clearTimeout(state.searchTimer);
+  clearTimeout(_knowledgeNodeSuggestTimer);
   clearActiveSavedView();
   $('search-input').value = '';
   state.q = '';
   $('search-clear').style.display = 'none';
   hideSearchSuggestions();
   state.page = 1;
-  if (state.view === 'notes') {
-    loadAllNotes();
-  } else {
-    loadArticles();
-  }
+  loadArticles();
 }
 
 /* ── 搜索历史建议 ── */
@@ -385,30 +375,6 @@ $('search-input').addEventListener('focusout', function() {
   if (q) saveSearchQuery(q);
 });
 
-async function searchNotes() {
-  const version = articleListRequestVersion;
-  const query = state.q;
-  const grid = $('article-grid');
-
-  // 显示骨架屏
-  grid.innerHTML = `
-    <div class="loading-grid" style="display:contents">
-      ${Array(4).fill('<div class="article-card skeleton"></div>').join('')}
-    </div>`;
-
-  requestAnimationFrame(async () => {
-    try {
-      const data = await apiFetch(`/api/notes/search?q=${encodeURIComponent(query)}`);
-      if (version !== articleListRequestVersion || state.view !== 'notes') return;
-      renderNoteSearchResults(data.notes, query);
-    } catch (e) {
-      if (version !== articleListRequestVersion || state.view !== 'notes') return;
-      console.error('搜索笔记失败:', e);
-      renderNoteSearchResults([], query);
-    }
-  });
-}
-
 function highlightText(text, keyword, fuzzyOnly = false) {
   if (fuzzyOnly && !state.fuzzy) return escapeHtml(text || '');
   if (!keyword || !text) return escapeHtml(text || '');
@@ -461,11 +427,7 @@ function renderNoteSearchResults(notes, keyword) {
 }
 
 function openArticleAndHighlightNote(articleId, noteId) {
-  // 保存笔记ID以便在文章打开时定位
-  state.pendingNoteId = noteId;
-  // “我的笔记”统一复用文章标签页，保留顶部导航及当前工作区。
-  // 若文章已打开，openArticleInTab 会直接切回原标签并定位笔记。
-  openArticleInTab(articleId, '文章详情');
+  openArticleInTab(articleId, '文章详情', { noteId });
 }
 
 function openDetailAtOffset(articleId, charOffset, citationQuote = '', title = '', searchTerm = '') {

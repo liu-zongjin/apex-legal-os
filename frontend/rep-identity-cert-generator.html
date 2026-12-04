@@ -618,6 +618,7 @@
     
     // 当前选择
     let selectedClient = '';
+    let clientProfileRequest = 0;
     let selectedRep = '';
 
     // 用户是否已手动编辑预览（编辑后不再自动刷新预览内容）
@@ -958,26 +959,27 @@
     
     // 选择委托人
     async function selectClient(name) {
+      const request = ++clientProfileRequest;
+      const input = document.getElementById('clientInput');
       selectedClient = name;
-      document.getElementById('clientInput').value = name;
+      input.value = name;
       window.apexClientPicker?.setValue(name);
       window.apexClientPicker?.close();
       
+      let profile;
       try {
         const response = await fetch(`/api/document-generators/client-profile?name=${encodeURIComponent(name)}`);
-        if (response.ok) applyClientProfile(await response.json());
+        if (response.ok) profile = await response.json();
       } catch (e) { console.warn('读取委托人管理资料失败', e); }
+      if (request !== clientProfileRequest || input.value.trim() !== name) return;
+      if (profile) {
+        applyClientProfile(profile);
+        updatePreview();
+        return;
+      }
       // 检查是否有该委托人的法定代表人信息
       const repName = Object.keys(repDetails).find(rname => repDetails[rname].clientName === name);
-      if (repName) {
-        selectedRep = repName;
-        document.getElementById('repInput').value = repName;
-        const repData = repDetails[repName];
-        if (repData && repData.title) {
-          document.getElementById('repTitle').value = repData.title;
-        }
-      }
-      
+      applyClientProfile({name, legal_representative:repName, legal_representative_title:repDetails[repName]?.title});
       updatePreview();
     }
 
@@ -995,11 +997,14 @@
     }
 
     async function fillClientFromFinchina() {
-      const name = document.getElementById('clientInput').value.trim();
+      const input = document.getElementById('clientInput');
+      const name = input.value.trim();
       if (!name) return alert('请先输入企业名称');
+      const request = ++clientProfileRequest;
       try {
         const response = await fetch('/api/document-generators/finchina-profile', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});
         const profile = await response.json();
+        if (request !== clientProfileRequest || input.value.trim() !== name) return;
         if (!response.ok) throw new Error(profile.detail || '查询失败');
         // 文书中的委托人和法定代表人优先以“委托人管理”档案为准；
         // 财汇仅补充与同一法定代表人相匹配的高管职务。
@@ -1009,6 +1014,7 @@
           const archiveResponse = await fetch(`/api/document-generators/client-profile?name=${encodeURIComponent(archivedName)}`);
           if (archiveResponse.ok) archivedProfile = await archiveResponse.json();
         }
+        if (request !== clientProfileRequest || input.value.trim() !== name) return;
         const archivedRepresentative = archivedProfile?.legal_representative || '';
         const sameRepresentative = !archivedRepresentative || archivedRepresentative === profile.legal_representative;
         applyClientProfile({
@@ -1018,7 +1024,7 @@
           legal_representative_title: sameRepresentative ? profile.legal_representative_title : (archivedProfile?.legal_representative_title || '')
         });
         updatePreview();
-      } catch (e) { alert(e.message || '万得财汇查询失败'); }
+      } catch (e) { if (request === clientProfileRequest && input.value.trim() === name) alert(e.message || '万得财汇查询失败'); }
     }
     
     // 选择法定代表人

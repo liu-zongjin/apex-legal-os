@@ -463,6 +463,11 @@ function normalizeCaseManagerTabs() {
     });
 }
 
+const CASE_DOCUMENT_TAB_TYPES = new Set([
+  TAB_TYPES.SUOHAN, TAB_TYPES.POWER_ATTORNEY, TAB_TYPES.REP_IDENTITY_CERT,
+  TAB_TYPES.DOCUMENT_BUNDLE, TAB_TYPES.BUSINESS_APPROVAL,
+]);
+
 /**
  * 打开一个标签页
  * @param {string} type - 标签类型
@@ -480,10 +485,7 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
        (type === TAB_TYPES.LEGAL_KNOWLEDGE && Number(t.data?.claimId || 0) === Number(data.claimId || 0)) ||
        (type === TAB_TYPES.FADA_WANG) ||
        (type === TAB_TYPES.INTEREST_CALC) ||
-       (type === TAB_TYPES.SUOHAN) ||
-       (type === TAB_TYPES.POWER_ATTORNEY) ||
-       (type === TAB_TYPES.REP_IDENTITY_CERT) ||
-       (type === TAB_TYPES.DOCUMENT_BUNDLE) ||
+       (CASE_DOCUMENT_TAB_TYPES.has(type) && Number(t.data?.caseId || 0) === Number(data.caseId || 0)) ||
        (type === TAB_TYPES.QUICK_APPROVAL) ||
        (type === TAB_TYPES.KB_STATS) ||
        (type === TAB_TYPES.CASE_STATS) ||
@@ -519,20 +521,16 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
         const src = calculatorFrameSrc(existingTab);
         if (frame) frame.src = src;
       }
-      if (
-        data.caseId &&
-        [TAB_TYPES.SUOHAN, TAB_TYPES.POWER_ATTORNEY, TAB_TYPES.REP_IDENTITY_CERT, TAB_TYPES.DOCUMENT_BUNDLE].includes(type)
-      ) {
-        existingTab.data = {...(existingTab.data || {}), caseId:Number(data.caseId)};
+      if (type === TAB_TYPES.INVOICE_CENTER && data.account) {
+        existingTab.data = {...existingTab.data, account: data.account};
         const frame = document.getElementById(existingTab.id)?.querySelector('iframe');
-        const paths = {
-          [TAB_TYPES.SUOHAN]:'/suohan-generator',
-          [TAB_TYPES.POWER_ATTORNEY]:'/power-attorney-generator',
-          [TAB_TYPES.REP_IDENTITY_CERT]:'/rep-identity-cert-generator',
-          [TAB_TYPES.DOCUMENT_BUNDLE]:'/document-bundle-generator',
-          [TAB_TYPES.BUSINESS_APPROVAL]:'/business-approval-generator'
-        };
-        if (frame) frame.src = `${paths[type]}?v=2026090402&case_id=${encodeURIComponent(data.caseId)}`;
+        const frameDocument = frame?.contentDocument;
+        if (frameDocument?.readyState === 'complete' && frameDocument.URL === frame.src &&
+            frameDocument.getElementById('account-select')) {
+          frame.contentWindow?.postMessage({type: 'apex:invoice-account', version: 1, account: data.account}, location.origin);
+        } else if (frame && new URL(frame.src).searchParams.get('account') !== data.account) {
+          frame.src = `/invoice-center?account=${encodeURIComponent(data.account)}`;
+        }
       }
       if (type === TAB_TYPES.COURT_DOWNLOADS && data.jobId) {
         existingTab.data = {...(existingTab.data || {}), jobId: String(data.jobId)};
@@ -852,7 +850,7 @@ async function loadArticleInTab(tabId, articleId, searchMatch = null) {
   flushArticleReadPositionForTab(tabId);
   // 引用/笔记/关键词等明确跳转优先于上次阅读位置；渲染前先记录，渲染过程中这些标记会被消费
   const hasPendingNavigation = Boolean(
-    searchMatch || state.pendingNoteId ||
+    searchMatch ||
     (state.pendingScrollOffset !== null && state.pendingScrollOffset !== undefined) ||
     state.pendingHighlight
   );
@@ -884,7 +882,11 @@ async function loadArticleInTab(tabId, articleId, searchMatch = null) {
     // 渲染完整文章详情
     await renderArticleDetailInTab(tabId, a);
     if (!isCurrentLoad()) return;
-    if (searchMatch) scrollTabBodyToOffset(tabId, searchMatch.offset, searchMatch.quote, searchMatch.term);
+    if (searchMatch?.noteId) {
+      await jumpToNoteInTab(tabId, searchMatch.noteId);
+    } else if (searchMatch) {
+      scrollTabBodyToOffset(tabId, searchMatch.offset, searchMatch.quote, searchMatch.term);
+    }
     
     // 恢复上次阅读位置（强制刷新 / 关闭标签 / 服务器重启后再次打开时自动定位）
     if (!hasPendingNavigation) restoreArticleReadPositionInTab(tabId, a.id);
@@ -1072,6 +1074,21 @@ function openArticleListSource(event, articleId) {
   else if (article?.source_filename) openLocalFile(article.source_filename);
 }
 
+function renderArticleReaderSource(article) {
+  if (article.source_url) {
+    return `<a class="meta-link" href="${escapeHtml(article.source_url)}" target="_blank" rel="noopener">${escapeHtml(truncate(article.source_url, 60))}</a>`;
+  }
+  if (article.source_localpath) {
+    const path = escapeHtml(article.source_localpath);
+    return `<button type="button" class="meta-localpath" title="${path}" data-path="${path}" onclick="openLocalPath(this.dataset.path)">${ARTICLE_META_FILE_ICON}<span>${path}</span></button>`;
+  }
+  if (article.source_filename) {
+    const label = article.source_filename.replace(/^[0-9a-f]{32}--(?=.*\.xlsx?$)/i, '');
+    return `<button type="button" class="meta-link" title="${escapeHtml(label)}" data-filename="${escapeHtml(article.source_filename)}" onclick="openLocalFile(this.dataset.filename)">${escapeHtml(label)}</button>`;
+  }
+  return '';
+}
+
 async function renderArticleDetailInTab(tabId, a) {
   if (document.getElementById(tabId)?.querySelector('iframe.article-workbook-frame')?.contentWindow?.ApexWorkbook?.hasChanges()) return;
   const pageEl = $(tabId);
@@ -1090,7 +1107,7 @@ async function renderArticleDetailInTab(tabId, a) {
     .filter(t => t.startsWith('作者:'))
     .map(t => {
       const author = t.replace('作者:', '');
-      return `<span class="meta-tag author" onclick="openEditAuthorModal('${escapeHtml(author)}')">${ARTICLE_META_PERSON_ICON}<span>${escapeHtml(author)}</span></span>`;
+      return `<button type="button" class="meta-tag author" data-author="${escapeHtml(author)}" onclick="openEditAuthorModal(this.dataset.author)">${ARTICLE_META_PERSON_ICON}<span>${escapeHtml(author)}</span></button>`;
     })
     .join('');
 
@@ -1103,14 +1120,7 @@ async function renderArticleDetailInTab(tabId, a) {
   // 编辑标签按钮
   const editTagsBtn = `<button class="btn-secondary article-meta-edit-btn" title="编辑标签" aria-label="编辑标签" onclick="openEditTagsModal()">${ARTICLE_META_EDIT_ICON}<span>编辑标签</span></button>`;
 
-  const sourceLink = a.source_url
-    ? `<a class="meta-link" href="${escapeHtml(a.source_url)}" target="_blank" rel="noopener">${escapeHtml(truncate(a.source_url, 60))}</a>`
-    : a.source_localpath
-      ? `<span class="meta-localpath" title="点击在原路径打开文件" onclick="openLocalPath('${escapeHtml(a.source_localpath)}')">
-           <svg width="13" height="13" viewBox="0 0 13 13" style="margin-right:4px;vertical-align:-2px"><path d="M1.5 3H5l1 1.5h5.5a.5.5 0 01.5.5v5a.5.5 0 01-.5.5h-10a.5.5 0 01-.5-.5V3.5a.5.5 0 01.5-.5z" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>${escapeHtml(a.source_localpath)}</span>`
-      : (a.source_filename
-        ? `<span class="meta-tag date" style="cursor:pointer" onclick="openLocalFile('${escapeHtml(a.source_filename)}')">${ARTICLE_META_FILE_ICON}<span>${escapeHtml(a.source_filename.replace(/^[0-9a-f]{32}--(?=.*\.xlsx?$)/i, ''))}</span></span>`
-        : '');
+  const sourceLink = renderArticleReaderSource(a);
 
   const isWorkbook = /\.xlsx?$/i.test(a.source_filename || a.source_localpath || '');
   // 正文与智能目录一起渲染：系统生成的目录不再插入正文，改由左侧侧栏展示
@@ -2221,15 +2231,9 @@ async function refreshCurrentArticleView(articleId) {
 }
 
 function handlePendingTabArticleNavigation(tabId) {
-  const pendingNoteId = state.pendingNoteId;
   const pendingOffset = state.pendingScrollOffset;
   const pendingCitationQuote = state.pendingCitationQuote;
   const pendingHighlight = state.pendingHighlight;
-
-  if (pendingNoteId) {
-    state.pendingNoteId = null;
-    setTimeout(() => jumpToNoteInTab(tabId, pendingNoteId), 180);
-  }
 
   if (pendingOffset !== null && pendingOffset !== undefined) {
     state.pendingScrollOffset = null;
@@ -4071,41 +4075,39 @@ function scrollToBodyNoteAnchorInTab(tabId, noteId) {
   anchor.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
-function jumpToNoteInTab(tabId, noteId) {
-  const articleId = state.currentArticle ? state.currentArticle.id : currentArticleId;
+async function jumpToNoteInTab(tabId, noteId) {
+  const page = $(tabId);
+  const articleId = Number(page?.dataset.articleId);
   if (!articleId) {
     showToast('无法定位笔记，文章未加载', 'error');
     return;
   }
   
-  apiFetch(`/api/notes/${articleId}`)
-    .then(async notes => {
-      const note = findNoteById(notes, noteId);
-      if (!note) {
-        showToast('笔记不存在', 'error');
-        return;
+  const loadId = page.articleLoadId;
+  const isCurrent = () => page.isConnected && page.articleLoadId === loadId;
+  try {
+    const notes = await apiFetch(`/api/notes/${articleId}`);
+    if (!isCurrent()) return;
+    const note = findNoteById(notes, noteId);
+    if (!note) {
+      if (tabState.activeTabId === tabId) showToast('笔记不存在', 'error');
+      return;
+    }
+    scrollToNoteCardInTab(tabId, noteId);
+    const pdfPage = pdfPageFromNote(note);
+    if (pdfPage > 0) {
+      const bodyEl = $(`tab-detail-body-${tabId}`);
+      if (!scrollToPdfPageFigure(bodyEl, pdfPage) && tabState.activeTabId === tabId) {
+        showToast('未定位到对应 PDF 页面', 'warning');
       }
-      const pdfPage = pdfPageFromNote(note);
-      if (pdfPage > 0) {
-        scrollToNoteCardInTab(tabId, noteId);
-        const bodyEl = $(`tab-detail-body-${tabId}`);
-        if (!scrollToPdfPageFigure(bodyEl, pdfPage)) {
-          showToast('未定位到对应 PDF 页面', 'warning');
-        }
-        return;
-      }
-      if (!note.selected_text || !note.selected_text.trim()) {
-        showToast('该笔记未记录选中文本，无法跳转', 'error');
-        return;
-      }
-
+    } else if (note.selected_text?.trim()) {
       await renderArticleNoteAnchorsInTab(tabId, notes, noteId);
-      scrollToBodyNoteAnchorInTab(tabId, noteId);
-    })
-    .catch(e => {
-      console.error('Failed to load note:', e);
-      showToast('加载笔记失败', 'error');
-    });
+      if (isCurrent() && tabState.activeTabId === tabId) scrollToBodyNoteAnchorInTab(tabId, noteId);
+    }
+  } catch (e) {
+    console.error('Failed to load note:', e);
+    if (isCurrent() && tabState.activeTabId === tabId) showToast('加载笔记失败', 'error');
+  }
 }
 
 /**
@@ -5605,6 +5607,7 @@ function initOpenPagesOverview() {
   // 并持续观察后续新开的页面，避免每个工具页面分别维护一套逻辑。
   const installFrameBridge = iframe => {
     if (iframe?.tagName !== 'IFRAME') return;
+    if (iframe.hasAttribute('sandbox') && !iframe.sandbox.contains('allow-same-origin')) return;
     const attach = () => {
       try {
         const frameWindow = iframe.contentWindow;
@@ -12522,7 +12525,7 @@ function renderAuthors(authors) {
     container.innerHTML = sortedAuthors.map(a => `
       <div class="domain-item ${state.author === a.author ? 'active' : ''}"
            data-author="${escapeHtml(a.author)}"
-           onclick='selectAuthor(${JSON.stringify(a.author)})'>
+           onclick="selectAuthor(this.dataset.author)">
         <span style="flex:1;overflow:hidden;text-overflow:ellipsis">${SIDEBAR_ICONS.user} ${escapeHtml(a.author)}</span>
         <span class="domain-count">${a.count}</span>
         <button class="domain-ask-btn" title="AI增强（${escapeHtml(a.author)}）"
@@ -14036,9 +14039,9 @@ function openSectionAskPanel(sectionType) {
 /* ─────────────────────────────────────────────
    笔记列表加载
 ───────────────────────────────────────────── */
-async function loadAllNotes() {
-  const version = articleListRequestVersion;
+function loadNotesList(query, requestVersion) {
   const grid = $('article-grid');
+  const isCurrent = () => requestVersion === articleListRequestVersion && state.view === 'notes' && state.q === query;
 
   // 显示骨架屏
   grid.innerHTML = `
@@ -14048,15 +14051,21 @@ async function loadAllNotes() {
 
   // 使用 requestAnimationFrame 优化渲染
   requestAnimationFrame(async () => {
+    if (!isCurrent()) return;
     try {
-      const data = await apiFetch('/api/notes/all');
-      if (version !== articleListRequestVersion || state.view !== 'notes') return;
+      const data = await apiFetch(query ? `/api/notes/search?q=${encodeURIComponent(query)}` : '/api/notes/all');
+      if (!isCurrent()) return;
       state.total = data.notes.length;
-      renderNotesList(data.notes);
-      refreshNavCounts();
+      if (query) {
+        renderNoteSearchResults(data.notes, query);
+      } else {
+        renderNotesList(data.notes);
+        refreshNavCounts();
+      }
     } catch (e) {
-      if (version !== articleListRequestVersion || state.view !== 'notes') return;
-      grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:60px;color:#dc2626">加载失败：${escapeHtml(e.message)}</div>`;
+      if (!isCurrent()) return;
+      const label = query ? '搜索笔记失败' : '加载笔记失败';
+      grid.innerHTML = `<div role="alert" style="grid-column:1/-1;text-align:center;padding:60px;color:var(--danger)">${label}：${escapeHtml(e.message)}</div>`;
     }
   });
 }
@@ -14135,11 +14144,8 @@ async function loadArticles() {
   const pinScope = generateArticleListPinScope();
   // 如果是笔记视图
   if (filter.view === 'notes') {
-    if (filter.q) {
-      searchNotes();
-    } else {
-      loadAllNotes();
-    }
+    renderPagination(0, 1, filter.pageSize);
+    loadNotesList(filter.q, requestVersion);
     return;
   }
 
@@ -17842,7 +17848,7 @@ function switchView(view, el) {
   state.sortMode = loadSortModePreference();
 
   // 更新标题
-  const titles = { all: '全部知识', url: '网页来源', file: '本地文档' };
+  const titles = { all: '全部知识', url: '网页来源', file: '本地文档', notes: '我的笔记' };
   $('page-title').textContent = titles[view] || '全部知识';
 
   loadArticles();
@@ -18001,15 +18007,7 @@ function onSearchInput() {
   clearTimeout(state.searchTimer);
   state.searchTimer = setTimeout(() => {
     state.page = 1;
-    if (state.view === 'notes') {
-      if (val) {
-        searchNotes();
-      } else {
-        loadAllNotes();
-      }
-    } else {
-      loadArticles();
-    }
+    loadArticles();
   }, state.fuzzy && val.length >= 3 ? 700 : 400);
   scheduleKnowledgeNodeSuggestions(val);
 }
@@ -18037,17 +18035,15 @@ function initSmartSearchTooltip() {
 }
 
 function clearSearch() {
+  clearTimeout(state.searchTimer);
+  clearTimeout(_knowledgeNodeSuggestTimer);
   clearActiveSavedView();
   $('search-input').value = '';
   state.q = '';
   $('search-clear').style.display = 'none';
   hideSearchSuggestions();
   state.page = 1;
-  if (state.view === 'notes') {
-    loadAllNotes();
-  } else {
-    loadArticles();
-  }
+  loadArticles();
 }
 
 /* ── 搜索历史建议 ── */
@@ -18197,30 +18193,6 @@ $('search-input').addEventListener('focusout', function() {
   if (q) saveSearchQuery(q);
 });
 
-async function searchNotes() {
-  const version = articleListRequestVersion;
-  const query = state.q;
-  const grid = $('article-grid');
-
-  // 显示骨架屏
-  grid.innerHTML = `
-    <div class="loading-grid" style="display:contents">
-      ${Array(4).fill('<div class="article-card skeleton"></div>').join('')}
-    </div>`;
-
-  requestAnimationFrame(async () => {
-    try {
-      const data = await apiFetch(`/api/notes/search?q=${encodeURIComponent(query)}`);
-      if (version !== articleListRequestVersion || state.view !== 'notes') return;
-      renderNoteSearchResults(data.notes, query);
-    } catch (e) {
-      if (version !== articleListRequestVersion || state.view !== 'notes') return;
-      console.error('搜索笔记失败:', e);
-      renderNoteSearchResults([], query);
-    }
-  });
-}
-
 function highlightText(text, keyword, fuzzyOnly = false) {
   if (fuzzyOnly && !state.fuzzy) return escapeHtml(text || '');
   if (!keyword || !text) return escapeHtml(text || '');
@@ -18273,11 +18245,7 @@ function renderNoteSearchResults(notes, keyword) {
 }
 
 function openArticleAndHighlightNote(articleId, noteId) {
-  // 保存笔记ID以便在文章打开时定位
-  state.pendingNoteId = noteId;
-  // “我的笔记”统一复用文章标签页，保留顶部导航及当前工作区。
-  // 若文章已打开，openArticleInTab 会直接切回原标签并定位笔记。
-  openArticleInTab(articleId, '文章详情');
+  openArticleInTab(articleId, '文章详情', { noteId });
 }
 
 function openDetailAtOffset(articleId, charOffset, citationQuote = '', title = '', searchTerm = '') {
@@ -19618,7 +19586,7 @@ async function openDetail(id) {
       .filter(t => t.startsWith('作者:'))
       .map(t => {
         const author = t.replace('作者:', '');
-        return `<span class="meta-tag author" onclick="openEditAuthorModal('${escapeHtml(author)}')">${ARTICLE_META_PERSON_ICON}<span>${escapeHtml(author)}</span></span>`;
+        return `<button type="button" class="meta-tag author" data-author="${escapeHtml(author)}" onclick="openEditAuthorModal(this.dataset.author)">${ARTICLE_META_PERSON_ICON}<span>${escapeHtml(author)}</span></button>`;
       })
       .join('');
 
@@ -19631,14 +19599,7 @@ async function openDetail(id) {
     // 编辑标签按钮
     const editTagsBtn = `<button class="btn-secondary article-meta-edit-btn" title="编辑标签" aria-label="编辑标签" onclick="openEditTagsModal()">${ARTICLE_META_EDIT_ICON}<span>编辑标签</span></button>`;
 
-    const sourceLink = a.source_url
-      ? `<a class="meta-link" href="${escapeHtml(a.source_url)}" target="_blank" rel="noopener">${escapeHtml(truncate(a.source_url, 60))}</a>`
-      : a.source_localpath
-        ? `<span class="meta-localpath" title="点击在原路径打开文件" onclick="openLocalPath('${escapeHtml(a.source_localpath)}')">
-             <svg width="13" height="13" viewBox="0 0 13 13" style="margin-right:4px;vertical-align:-2px"><path d="M1.5 3H5l1 1.5h5.5a.5.5 0 01.5.5v5a.5.5 0 01-.5.5h-10a.5.5 0 01-.5-.5V3.5a.5.5 0 01.5-.5z" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>${escapeHtml(a.source_localpath)}</span>`
-        : (a.source_filename
-          ? `<span class="meta-tag date" style="cursor:pointer" onclick="openLocalFile('${escapeHtml(a.source_filename)}')">${ARTICLE_META_FILE_ICON}<span>${escapeHtml(a.source_filename.replace(/^[0-9a-f]{32}--(?=.*\.xlsx?$)/i, ''))}</span></span>`
-          : '');
+    const sourceLink = renderArticleReaderSource(a);
 
     $('detail-meta').innerHTML = renderArticleReaderMeta(domains + customTags, sourceTag + authorTag + dateTag + sourceLink + editTagsBtn);
     setupArticleTagRows($('detail-meta'));
@@ -20586,21 +20547,6 @@ async function loadNotes(articleId) {
     const notes = await apiFetch(`/api/notes/${articleId}`);
     const displayNotes = (await renderArticleNoteAnchors(notes)) || notes || [];
     renderNotes(displayNotes);
-    
-    // 如果有待定位的笔记，高亮显示
-    if (state.pendingNoteId) {
-      setTimeout(() => {
-        const noteEl = getNoteElementById($('notes-list'), state.pendingNoteId);
-        if (noteEl) {
-          noteEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          noteEl.classList.add('active');
-          setTimeout(() => {
-            noteEl.classList.remove('active');
-          }, 3000);
-        }
-        state.pendingNoteId = null;
-      }, 100);
-    }
   } catch (e) {
     console.error('加载笔记失败:', e);
     renderNotes([]);
@@ -20843,10 +20789,10 @@ async function openEditAuthorModal(currentAuthor) {
   const top5 = (_allAuthors || []).slice(0, 5);
   if (top5.length > 0) {
     list.innerHTML = top5.map(a =>
-      `<span class="author-suggest-chip" onclick="selectAuthorSuggestion('${escapeAttr(a.author)}')">
+      `<button type="button" class="author-suggest-chip" data-name="${escapeHtml(a.author)}" onclick="selectAuthorSuggestion(this.dataset.name)">
         <svg width="12" height="12" viewBox="0 0 16 16"><path d="M8 2.5l1.5 3 3.5.5-2.5 2.5.5 3.5-3-1.5-3 1.5.5-3.5-2.5-2.5 3.5-.5z" fill="currentColor"/></svg>
         ${escapeHtml(a.author)}<span class="chip-count">${a.count}</span>
-      </span>`
+      </button>`
     ).join('');
     bar.style.display = 'block';
   } else {
@@ -20884,7 +20830,7 @@ function filterAuthorSuggestions(q) {
   if (matched.length === 0) { hideAuthorDropdown(); return; }
   _authorSuggestHighlight = -1;
   dd.innerHTML = matched.map((a, i) =>
-    `<div class="author-dropdown-item" data-idx="${i}" data-name="${escapeAttr(a.author)}" onmousedown="selectAuthorSuggestion('${escapeAttr(a.author)}')">${escapeHtml(a.author)}<span style="float:right;color:#aaa;font-size:12px;">${a.count}篇</span></div>`
+    `<div class="author-dropdown-item" data-idx="${i}" data-name="${escapeHtml(a.author)}" onmousedown="selectAuthorSuggestion(this.dataset.name)">${escapeHtml(a.author)}<span style="float:right;color:#aaa;font-size:12px;">${a.count}篇</span></div>`
   ).join('');
   dd.style.display = 'block';
 }
@@ -26415,7 +26361,8 @@ async function initApp() {
     } else if (e.origin === location.origin && e.data?.type === 'apex:return-home') {
       switchTab('main');
     } else if (e.origin === location.origin && e.data?.type === 'apex:open-case-manager') {
-      openCaseManagerTab();
+      const caseId = Number(e.data.caseId);
+      openCaseManagerTab(Number.isSafeInteger(caseId) && caseId > 0 ? {caseId} : {});
     } else if (e.origin === location.origin && e.data?.type === 'apex:case-archive-case-selected') {
       const tab = tabState.tabs.find(item => item.type === TAB_TYPES.CASE_ARCHIVE &&
         document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === e.source);
@@ -32610,34 +32557,24 @@ async function exportAskAnswer(messageId, format, buttonEl, layout = 'legal_stan
 
 // ── 文章内问答模式 ──────────────────────────────
 
-/**
- * 从文章详情弹窗触发，进入"仅针对该文章"的问答模式
- * 支持普通模式和全屏模式
- */
-function openArticleAskPanel() {
-  // 优先用 state.currentArticle，若为空则尝试用 currentArticleId + DOM标题兜底
-  let articleId = null;
-  let articleTitle = '';
-
-  if (state.currentArticle) {
-    articleId = state.currentArticle.id;
-    articleTitle = state.currentArticle.title;
-  } else if (currentArticleId) {
-    articleId = currentArticleId;
-    // 从 DOM 读取标题作为兜底
-    const titleEl = document.getElementById('detail-title');
-    articleTitle = titleEl ? titleEl.textContent : '当前文章';
-  }
-
+function openArticleAskPanel(articleId = currentArticleId) {
+  articleId = Number(articleId);
   if (!articleId) {
-    console.warn('[openArticleAskPanel] 无法获取文章信息，currentArticleId=', currentArticleId, 'state.currentArticle=', state.currentArticle);
     showToast('无法获取文章信息，请重试', 'error');
     return;
   }
 
-  askContext = { type: 'article', id: articleId, title: articleTitle };
+  const articleTab = tabState.tabs.find(tab => tab.type === TAB_TYPES.ARTICLE && Number(tab.data?.articleId) === articleId);
+  const article = Number(state.currentArticle?.id) === articleId ? state.currentArticle : articleTab?.data?.article;
+  const detail = $('detail-modal');
+  const fromDetail = detail?.classList.contains('open') && Number(currentArticleId) === articleId;
+  const title = article?.title || articleTab?.title || (fromDetail && $('detail-title')?.textContent) || '当前文章';
+  if (fromDetail) {
+    closeDetailModal();
+    if (detail.classList.contains('open')) return;
+  }
 
-  // 打开面板（会自动更新提示条和历史记录）
+  askContext = { type: 'article', id: articleId, title };
   openAskPanel();
 }
 

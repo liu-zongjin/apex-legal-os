@@ -67,7 +67,7 @@
 .nav-item.active {
   background: rgba(255,255,255,0.15);
   color: #fff;
-  box-shadow: inset 3px 0 0 var(--gold), 0 6px 18px rgba(0,0,0,0.08);
+  box-shadow: 0 6px 18px rgba(0,0,0,0.08);
 }
 
 .nav-count {
@@ -647,7 +647,6 @@ body.dark-mode .home-recommend-reason {
 
 .nav-item.active {
   background: rgba(255,255,255,0.17);
-  box-shadow: inset 3px 0 0 #e5c44f;
 }
 
 .topbar {
