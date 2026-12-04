@@ -132,6 +132,7 @@
     "case-manager/case-folders.js",
     "case-manager/contracts.js",
     "case-manager/case-detail-fields.js",
+    "case-manager/contacts.js",
     "case-manager/records.js",
     "case-manager/preservation-editor.js",
     "case-manager/calendar.js",

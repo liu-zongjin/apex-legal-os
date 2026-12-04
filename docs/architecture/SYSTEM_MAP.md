@@ -653,6 +653,10 @@ a negative legal finding. This adds no provider, database migration or UI entry 
 
 ## Contact sheet row extraction (2026-11-02)
 
+The shared contact sheet source is `frontend/case-manager/contacts.js`. The
+organization lookup uses the current case, input and search text when applying
+a response, so a delayed lookup cannot reopen or replace another field's choices.
+
 The existing `POST /api/case-manager/contacts/ai-split` adds a `contacts` array;
 `contact` remains the first row for compatibility. Each extracted row has at most
 one telephone including area code and extension. Person boundaries, procedure

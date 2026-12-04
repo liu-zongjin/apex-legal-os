@@ -570,7 +570,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=468', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=469', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -7784,478 +7784,6 @@ function formatContactGroups(groups = []) {
     group.notes && `备注：${group.notes}`,
   ].filter(Boolean).join('\n')).filter(Boolean).join('\n\n');
 }
-function auditActionLabel(action) {
-  return ({
-    created: '创建',
-    updated: '修改',
-    deleted: '删除',
-    archived: '结案',
-    restored: '恢复',
-    imported: '导入',
-    synced: '同步'
-  })[action] || '变更';
-}
-function formatAuditValue(value) {
-  const text = String(value || '').trim();
-  if (!text) return '';
-  if (!(text.startsWith('[') || text.startsWith('{'))) return text;
-  try {
-    const parsed = JSON.parse(text);
-    if (!Array.isArray(parsed)) return text;
-    return parsed.map(item => {
-      if (!item || typeof item !== 'object') return String(item || '');
-      if ('party_group' in item) {
-        const group = item.party_group === 'client' ? '委托人' : '其他当事人';
-        return [group, item.role, item.name, item.credit_code].filter(Boolean).join(' · ');
-      }
-      if ('case_no' in item) {
-        const dates = [
-          item.first_filing_at && `一审立案 ${item.first_filing_at}`,
-          item.first_judgment_served_at && `一审送达 ${item.first_judgment_served_at}`,
-          item.second_filing_at && `二审立案 ${item.second_filing_at}`,
-          item.second_judgment_effective_at && `二审生效/送达 ${item.second_judgment_effective_at}`
-        ].filter(Boolean).join('；');
-        return [[item.number_type, item.case_no, item.court].filter(Boolean).join(' · '), dates].filter(Boolean).join('；');
-      }
-      return Object.values(item).filter(Boolean).join(' · ');
-    }).filter(Boolean).join('\n');
-  } catch (_) {
-    return text;
-  }
-}
-function auditDiffHtml(before, after) {
-  if (!before && !after) return '';
-  if (!before) {
-    return `<div class="audit-value after"><div class="audit-diff-label">新值 · 新增</div><span class="audit-inline-added">${esc(after)}</span></div>`;
-  }
-  if (!after) {
-    return `<div class="audit-value after"><div class="audit-diff-label">新值 · 已删除</div><span class="audit-inline-removed">${esc(before)}</span><span class="audit-delete-note">已删除</span></div>`;
-  }
-  const parts = auditTextDiff(before, after);
-  const content = parts.map(part => {
-    if (part.type === 'removed') return `<span class="audit-inline-removed">${esc(part.text)}</span>`;
-    if (part.type === 'added') return `<span class="audit-inline-added">${esc(part.text)}</span>`;
-    return esc(part.text);
-  }).join('');
-  return `<div class="audit-value diff"><div class="audit-diff-label">修改后 · 仅高亮差异</div>${content}</div>`;
-}
-function auditTextDiff(before, after) {
-  const oldChars = Array.from(before);
-  const newChars = Array.from(after);
-  let prefix = 0;
-  const limit = Math.min(oldChars.length, newChars.length);
-  while (prefix < limit && oldChars[prefix] === newChars[prefix]) prefix += 1;
-  let suffix = 0;
-  while (
-    suffix < oldChars.length - prefix &&
-    suffix < newChars.length - prefix &&
-    oldChars[oldChars.length - 1 - suffix] === newChars[newChars.length - 1 - suffix]
-  ) suffix += 1;
-  const oldMiddle = oldChars.slice(prefix, oldChars.length - suffix);
-  const newMiddle = newChars.slice(prefix, newChars.length - suffix);
-  const parts = [];
-  const append = (type, chars) => {
-    if (!chars.length) return;
-    const text = Array.isArray(chars) ? chars.join('') : chars;
-    const previous = parts[parts.length - 1];
-    if (previous && previous.type === type) previous.text += text;
-    else parts.push({ type, text });
-  };
-  append('same', oldChars.slice(0, prefix));
-
-  // A character-level LCS keeps unchanged text visible when a user inserts or
-  // removes a small fragment in the middle of a multi-line value.
-  if (oldMiddle.length * newMiddle.length <= 2000000) {
-    const rows = Array.from({ length: oldMiddle.length + 1 }, () => new Uint32Array(newMiddle.length + 1));
-    for (let i = oldMiddle.length - 1; i >= 0; i -= 1) {
-      for (let j = newMiddle.length - 1; j >= 0; j -= 1) {
-        rows[i][j] = oldMiddle[i] === newMiddle[j]
-          ? rows[i + 1][j + 1] + 1
-          : Math.max(rows[i + 1][j], rows[i][j + 1]);
-      }
-    }
-    let i = 0;
-    let j = 0;
-    while (i < oldMiddle.length && j < newMiddle.length) {
-      if (oldMiddle[i] === newMiddle[j]) {
-        append('same', oldMiddle[i]);
-        i += 1;
-        j += 1;
-      } else if (rows[i + 1][j] >= rows[i][j + 1]) {
-        append('removed', oldMiddle[i]);
-        i += 1;
-      } else {
-        append('added', newMiddle[j]);
-        j += 1;
-      }
-    }
-    append('removed', oldMiddle.slice(i));
-    append('added', newMiddle.slice(j));
-  } else {
-    // Avoid excessive memory use for exceptionally large, completely changed values.
-    append('removed', oldMiddle);
-    append('added', newMiddle);
-  }
-  if (suffix) append('same', oldChars.slice(oldChars.length - suffix));
-  return parts;
-}
-function auditLogPanel(logs) {
-  const cards = logs.map(log => {
-    const changes = (log.changes || []).map(change => {
-      const before = formatAuditValue(change.before);
-      const after = formatAuditValue(change.after);
-      return `<div class="audit-change">
-        <div class="audit-field">${esc(change.label || change.field || '字段')}</div>
-        ${auditDiffHtml(before, after)}
-      </div>`;
-    }).join('');
-    return `<article class="audit-card">
-      <div class="audit-meta"><span class="audit-actor">${esc(log.actor || '本机用户')}</span><span class="audit-time">${esc(fmt(log.created_at))}</span></div>
-      <div class="audit-title"><div class="audit-summary">${esc(log.summary || `${log.entity_name || '记录'}发生变更`)}</div><span class="audit-action ${esc(log.action || 'updated')}">${esc(auditActionLabel(log.action))}</span></div>
-      ${changes}
-    </article>`;
-  }).join('');
-  return `<aside class="audit-panel">
-    <div class="audit-panel-head"><h3>数据日志</h3><span>${logs.length} 条记录</span></div>
-    <div class="audit-list">${cards || '<div class="audit-empty">暂无数据日志</div>'}</div>
-  </aside>`;
-}
-function customerRows(item) {
-  const profiles = item.client_profiles || [];
-  const clients = profiles.length
-    ? profiles.map(profile => [profile.name, profile.identity_code || ''])
-    : (item.parties || []).filter(p => p.party_group === 'client' && p.name).map(p => [p.name, p.credit_code || '']);
-  return clients.length ? clients : [];
-}
-function caseNoCourtRows(caseNo, court) {
-  const caseNos = String(caseNo || '').split('\n').map(x => x.trim()).filter(Boolean);
-  const courts = String(court || '').split('\n').map(x => x.trim()).filter(Boolean);
-  const count = Math.max(caseNos.length, courts.length);
-  return Array.from({ length: count }, (_, i) => [caseNos[i] || '', courts[i] || '']);
-}
-function formatCaseNoCourt(caseNo, court) {
-  const rows = caseNoCourtRows(caseNo, court);
-  return rows.map(([no, org]) => [no, org].filter(Boolean).join('　')).join('\n');
-}
-function miniTable(title, headers, rows) {
-  if (!rows.length) return `<section class="detail-section"><h3>${esc(title)}</h3><div class="empty">暂无数据</div></section>`;
-  const tableClass = title === '案号' ? 'mini-table case-number-mini' : 'mini-table';
-  return `<section class="detail-section"><h3>${esc(title)}</h3><div class="detail-table-wrap"><table class="${tableClass}"><thead><tr>${headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c || '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
-}
-function recordList(title, records, heading, fields) {
-  const toggle = `<button class="record-section-toggle" type="button" aria-expanded="false" onclick="toggleDetailRecordSection(this)"><span>${esc(title)}<span class="record-section-count">${records.length}</span></span></button>`;
-  if (!records.length) return `<section class="detail-section record-section collapsed">${toggle}<div class="empty compact">暂无数据</div></section>`;
-  return `<section class="detail-section record-section collapsed">${toggle}<div class="record-list">${records.map((record, index) => {
-    const head = heading(record) || `${title} ${index + 1}`;
-    const matterTab = {'待办事项':'todos','开庭提醒':'hearings','财产保全':'preservations','上诉/异议期':'appeals'}[title];
-    const localAction = matterTab ? `<button class="btn" type="button" onclick="openMatterLocalFiles('${matterTab}',${Number(record.id)},'${encodeMobileRecord(record)}',this)">本地文件</button>` : '';
-    return `<article class="record-card">
-      <div class="record-card-head"><span>${index + 1}. ${esc(head)}</span>${localAction}</div>
-      <dl class="record-fields">${fields.map(([label, getter, full]) => {
-        const value = typeof getter === 'function' ? getter(record) : record[getter];
-        const isFull = full || String(value || '').length > 90 || String(value || '').includes('\n');
-        return `<dt class="${isFull ? 'full-label' : ''}">${esc(label)}</dt><dd class="${isFull ? 'full-value' : ''}">${esc(value || '')}</dd>`;
-      }).join('')}</dl>
-    </article>`;
-  }).join('')}</div></section>`;
-}
-function toggleDetailRecordSection(button) {
-  const section = button.closest('.record-section');
-  if (!section) return;
-  const collapsed = section.classList.toggle('collapsed');
-  button.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-}
-
-async function openEditor(tab, item = null) {
-  caseDetailLoadSequence += 1;
-  // 案件不再存在整页编辑模式：所有入口统一回到详情页的分区就地编辑。
-  if (tab === 'cases') {
-    if (item?.id) return openDetail('cases', item.id);
-    return openNewCaseDetail();
-  }
-  if (isOfflineReadonly() && tab !== 'cases') {
-    requireOnlineAction();
-    return;
-  }
-  if (tab === 'appeals' && item?.reminder_status) return;
-  const editor = state.editing = { tab, item, returnToDetail: false };
-  $('drawerTitle').textContent = `${item ? '编辑' : '新增'}${tabMeta[tab]?.label || ''}`;
-  $('drawerFoot').innerHTML = `
-    <button class="btn" onclick="closeEditor()">取消</button>
-    <button class="btn primary" onclick="saveEditor()">保存</button>
-  `;
-  if (tab === 'todos') {
-  } else if (tab === 'hearings') {
-    await loadCourts();
-  } else if (tab === 'preservations') {
-    const [, materials] = await Promise.all([
-      loadPreservationTypes(),
-      loadPreservationRenewalMaterials(item?.id),
-    ]);
-    const original = Object.fromEntries(materials.links.map(link => [link.reference_role, {
-      value: link.path, name: link.name, exists: link.exists,
-    }]));
-    editor.renewalMaterials = { ...materials, original, selected: { ...original }, caseId: Number(item?.case_id || 0) };
-  } else if (tab === 'appeals') {
-    await loadCourts();
-  }
-  if (state.editing !== editor) return;
-  $('drawerBody').innerHTML = editorHtml(tab, item || {});
-  attachRelatedCasePicker();
-  $('drawerMask').classList.add('show');
-  $('drawer').classList.add('show');
-  $('drawer').classList.remove('detail-mode');
-  $('drawer').classList.add('edit-wide');
-  notifyCaseManagerContext(
-    item?.title || `${item ? '编辑' : '新增'}${tabMeta[tab]?.label || '记录'}`,
-    currentCaseManagerPageLabel()
-  );
-  return editor;
-}
-function showIntakeClosePrompt() {
-  if ($('intakeClosePrompt')) return;
-  const overlay = document.createElement('div');
-  overlay.id = 'intakeClosePrompt';
-  overlay.className = 'intake-close-overlay';
-  overlay.innerHTML = `<div class="intake-close-dialog" role="alertdialog" aria-modal="true" aria-labelledby="intakeCloseTitle" aria-describedby="intakeCloseText"><div class="intake-close-icon" aria-hidden="true">!</div><h3 id="intakeCloseTitle">案件尚未创建</h3><p id="intakeCloseText">关闭后，本次识别结果和未保存的案件信息将丢失。继续填写并保存基础信息，即可创建案件。</p><div class="intake-close-actions"><button class="btn" type="button" data-discard>放弃并关闭</button><button class="btn primary" type="button" data-continue>继续填写</button></div></div>`;
-  $('drawer').appendChild(overlay);
-  const dismiss = () => { overlay.remove(); $('drawerCloseButton')?.focus(); };
-  overlay.querySelector('[data-continue]').onclick = dismiss;
-  overlay.querySelector('[data-discard]').onclick = () => { overlay.remove(); closeEditor(true); };
-  overlay.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); dismiss(); } if (event.key === 'Tab') { const buttons = [...overlay.querySelectorAll('button')]; if (event.shiftKey && document.activeElement === buttons[0]) { event.preventDefault(); buttons[1].focus(); } else if (!event.shiftKey && document.activeElement === buttons[1]) { event.preventDefault(); buttons[0].focus(); } } });
-  overlay.querySelector('[data-continue]').focus();
-}
-function closeEditor(discardIntake = false) {
-  if (globalThis.judicialConfirmBusy) return toast('正在处理短信，请等待完成');
-  const intake = state.editing?.isNew && state.editing?.intake;
-  if (!discardIntake && intake && (intake.result || intake.applied || intake.busy)) {
-    if (intake.busy) return toast('正在处理识别信息，请等待完成后再关闭');
-    showIntakeClosePrompt();
-    return;
-  }
-  caseDetailLoadSequence += 1;
-  hideCaseFolderMenu(false, true);
-  state.editing?.renewalMaterials?.folderDialog?.close();
-  if (state.editing?.renewalPoll) clearInterval(state.editing.renewalPoll);
-  ApexCasePicker.closeAll();
-  if (state.contractWorkspace?.caseId) {
-    return returnToContractCase();
-  }
-  closeSeriesSide();
-  closeOptionManager();
-  $('drawerMask').classList.remove('show');
-  $('drawer').classList.remove('show');
-  $('drawer').classList.remove('detail-mode');
-  $('drawer').classList.remove('edit-wide');
-  $('drawer').classList.remove('case-research-active');
-  setSeriesChildDetailOverlay(false);
-  clearContractWorkspaceChrome();
-  if (state.editing?.mode === 'detail' && state.editing?.tab === 'cases') forgetOpenCaseDetail();
-  state.editing = null;
-  resetCaseResearchWorkspace();
-  renderCaseResearchFloatHost();
-  $('drawerFoot').innerHTML = `
-    <button class="btn" onclick="closeEditor()">取消</button>
-    <button class="btn primary" onclick="saveEditor()">保存</button>
-  `;
-  notifyCaseManagerContext(currentCaseManagerPageLabel());
-}
-
-function clearContractWorkspaceChrome() {
-  clearTimeout(state.contractWorkspace?.previewTimer);
-  state.contractWorkspace = null;
-  $('drawer')?.classList.remove('contract-workspace-mode');
-  if ($('drawerHeadActions')) $('drawerHeadActions').innerHTML = '';
-}
-
-async function returnToContractCase() {
-  const caseId = Number(state.contractWorkspace?.caseId || 0);
-  if (!caseId) return closeEditor();
-  clearContractWorkspaceChrome();
-  await openDetail('cases', caseId);
-}
-const MANAGED_OPTION_META = {
-  case_type: { label: '案件类型', unit: '个案件' },
-  current_stage: { label: '当前阶段', unit: '个案件' },
-  opponent: { label: '对方当事人名称', unit: '个案件' },
-};
-async function openOptionManager(kind) {
-  if (isOfflineReadonly()) {
-    requireOnlineAction();
-    return;
-  }
-  const meta = MANAGED_OPTION_META[kind];
-  if (!meta) return;
-  hideLookupResults();
-  state.managedOptionKind = kind;
-  state.managedOptionQuery = '';
-  $('optionManagerTitle').textContent = `管理${meta.label}`;
-  $('optionManagerSubtitle').textContent = kind === 'opponent'
-    ? '改名会同步更新相关案件；删除会移除相关案件中的该对方当事人记录'
-    : '改名会同步更新相关案件；删除会清空相关案件中的该字段';
-  $('optionManagerSearch').value = '';
-  $('optionManagerSearch').placeholder = `搜索${meta.label}`;
-  $('optionManagerList').innerHTML = '<div class="empty">加载中...</div>';
-  $('optionManager').classList.add('show');
-  $('optionManager').setAttribute('aria-hidden', 'false');
-  try {
-    const data = await api(`/api/case-manager/managed-options/${kind}`);
-    state.managedOptions = data.items || [];
-    renderManagedOptions();
-    setTimeout(() => $('optionManagerSearch')?.focus(), 0);
-  } catch (e) {
-    closeOptionManager();
-    toast(e.message);
-  }
-}
-function closeOptionManager() {
-  const manager = $('optionManager');
-  if (!manager) return;
-  manager.classList.remove('show');
-  manager.setAttribute('aria-hidden', 'true');
-  state.managedOptionKind = '';
-  state.managedOptions = [];
-  state.managedOptionQuery = '';
-}
-function filterManagedOptions(value) {
-  state.managedOptionQuery = String(value || '').trim();
-  renderManagedOptions();
-}
-function renderManagedOptions() {
-  const q = state.managedOptionQuery;
-  const items = (state.managedOptions || []).filter(item => !q || fuzzyIncludes(item.value, q));
-  if (!items.length) {
-    $('optionManagerList').innerHTML = `<div class="empty">${q ? '没有匹配结果' : '暂无可管理的数据'}</div>`;
-    return;
-  }
-  $('optionManagerList').innerHTML = items.map((item, index) => `
-    <div class="option-manager-row">
-      <input class="input" id="managedOptionValue${index}" value="${esc(item.value)}" aria-label="名称" ${item.fixed ? 'readonly' : ''}>
-      <span class="option-use-count">${item.fixed ? '固定阶段' : (item.use_count ? `已用于 ${esc(item.use_count)} 个案件` : '尚未使用')}</span>
-      <div class="option-row-actions">
-        ${item.fixed ? '' : `<button class="btn" type="button" onclick="saveManagedOption(${index})">保存修改</button>
-        <button class="btn danger" type="button" onclick="deleteManagedOption(${index})">删除</button>`}
-      </div>
-    </div>`).join('');
-  $('optionManagerList')._visibleItems = items;
-}
-function updateOpenFormManagedValue(kind, oldValue, newValue) {
-  if (!$('drawer')?.classList.contains('show')) return;
-  if (kind === 'case_type' || kind === 'current_stage') {
-    const input = $('drawerBody')?.querySelector(`[name="${kind}"]`);
-    if (input && input.value.trim() === oldValue) {
-      input.value = newValue;
-      const label = input.querySelector?.('[data-stage-value]');
-      if (label) label.textContent = newValue || '选择或创建阶段';
-    }
-  } else {
-    document.querySelectorAll('[data-inline-party-row]').forEach(row => {
-      if (row.querySelector('[data-party-group]')?.value === 'client') return;
-      const input = row.querySelector('[data-party-name]');
-      if (input && input.value.trim() === oldValue) input.value = newValue;
-    });
-  }
-}
-async function reloadManagedOptionSources() {
-  state.caseStages = [];
-  await loadCaseStages();
-}
-async function saveManagedOption(index) {
-  const item = $('optionManagerList')._visibleItems?.[index];
-  const input = $(`managedOptionValue${index}`);
-  const nextValue = input?.value.trim() || '';
-  if (!item || !nextValue) {
-    toast('名称不能为空');
-    return;
-  }
-  if (nextValue === item.value) {
-    toast('名称未发生变化');
-    return;
-  }
-  const kind = state.managedOptionKind;
-  const result = await api(`/api/case-manager/managed-options/${kind}`, {
-    method: 'PUT', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ old_value: item.value, new_value: nextValue }),
-  });
-  updateOpenFormManagedValue(kind, item.value, nextValue);
-  await reloadManagedOptionSources();
-  toast(`已修改${result.updated ? `，同步更新 ${result.updated} 条记录` : ''}`);
-  await openOptionManager(kind);
-}
-async function deleteManagedOption(index) {
-  const item = $('optionManagerList')._visibleItems?.[index];
-  if (!item) return;
-  const kind = state.managedOptionKind;
-  const label = MANAGED_OPTION_META[kind]?.label || '名称';
-  const impact = item.use_count
-    ? (kind === 'opponent'
-      ? `这会从 ${item.use_count} 个案件中移除该对方当事人记录。`
-      : `这会清空 ${item.use_count} 个案件中的“${label}”字段。`)
-    : '这会将该名称从可选列表中移除。';
-  if (!confirm(`确定删除“${item.value}”？\n${impact}\n此操作无法撤销。`)) return;
-  const result = await api(`/api/case-manager/managed-options/${kind}`, {
-    method: 'DELETE', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ value: item.value }),
-  });
-  updateOpenFormManagedValue(kind, item.value, '');
-  await reloadManagedOptionSources();
-  toast(`已删除${result.deleted ? `，更新 ${result.deleted} 条记录` : ''}`);
-  await openOptionManager(kind);
-}
-function editorHtml(tab, item) {
-  if (tab === 'todos') return `
-    ${reminderNoticeRecognizerHtml('todos')}
-    ${formSection('关联案件（可选）', '留空可保存为普通待办事项', `<div class="form-grid">${casePickerField(item)}</div>`)}
-    ${formSection('待办事项', '可选择循环频率；提醒会按设定时间显示在案件日历并同步到 iCloud 日历', `<div class="form-grid">
-      ${field('todo_title','待办事项', item.todo_title || '', 'full')}
-      ${field('remind_at','首次提醒时间', toInputDateTime(item.remind_at), '', 'datetime-local')}
-      <div class="field"><label>重复提醒</label><select class="input" name="recurrence">
-        ${[['','不重复'],['weekly','每星期'],['semimonthly','每半个月'],['monthly','每月'],['bimonthly','每两个月'],['quarterly','每三个月'],['semiannual','每半年']].map(([value,label]) => `<option value="${value}" ${String(item.recurrence || '') === value ? 'selected' : ''}>${label}</option>`).join('')}
-      </select></div>
-      ${area('notes','备注', item.notes, 'full tall', 'tall')}
-    </div>`)}
-  `;
-  if (tab === 'hearings') return `
-    ${hearingNoticeRecognizerHtml()}
-    ${formSection('关联案件', '可搜索并带入既有案件信息', `<div class="form-grid">${casePickerField(item)}</div>`)}
-    ${formSection('开庭信息', '时间、地点与案号', `<div class="form-grid">
-      ${hearingTypeField(item.reminder_type || '一审开庭')}
-      ${field('hearing_at','开庭时间', toInputDateTime(item.hearing_at), '', 'datetime-local')}
-      ${field('location','开庭地点', item.location, 'full')}
-      ${field('case_no','案号', item.case_no)}
-      ${courtField('court','受理机构', item.court)}
-      <datalist id="hearingTypeList">${hearingTypeOptions()}</datalist>
-      <datalist id="courtList">${courtOptionsHtml()}</datalist>
-    </div>`)}
-    ${formSection('联系方式', '裁判机关与当事人联系信息', `<div class="form-grid">
-      ${area('court_contact','裁判机关经办人联系方式', item.court_contact, 'full tall', 'xlarge')}
-      ${area('party_contact','委托方及对方联系方式', item.party_contact, 'full tall', 'tall')}
-    </div>`)}
-  `;
-  if (tab === 'preservations') return `
-    ${formSection('关联案件', '可搜索并带入既有案件信息', `<div class="form-grid">${casePickerField(item)}</div>`)}
-    ${preservationRenewalEditorHtml(item, state.editing.renewalMaterials)}
-    ${preservationNoticeRecognizerHtml()}
-    ${preservationEditorGroupsHtml(item)}
-  `;
-  return `
-    ${reminderNoticeRecognizerHtml('appeals')}
-    ${formSection('关联案件', '可搜索并带入既有案件信息', `<div class="form-grid">${casePickerField(item)}</div>`)}
-    ${formSection('期限信息', '上诉、异议、再审等期限', `<div class="form-grid">
-      ${field('appeal_type','类型', item.appeal_type)}
-      ${field('start_at','起算时间', dateOnly(item.start_at), '', 'date', `onchange="syncAppealDates('start_at')" oninput="syncAppealDates('start_at')"`) }
-      ${field('period_days','期限（天）', item.period_days ?? '', '', 'number', `step="1" min="0" oninput="syncAppealDates('period_days')"`) }
-      ${field('deadline_at','截止时间', dateOnly(item.deadline_at), '', 'date', `onchange="syncAppealDates('deadline_at')" oninput="syncAppealDates('deadline_at')"`) }
-      ${field('case_no','案号', item.case_no)}
-      ${courtField('court','受理机构', item.court)}
-      <datalist id="courtList">${courtOptionsHtml()}</datalist>
-    </div>`)}
-    ${formSection('联系方式', '裁判机关与当事人联系信息', `<div class="form-grid">
-      ${area('court_contact','裁判机关经办人联系方式', item.court_contact, 'full tall', 'xlarge')}
-      ${area('party_contact','委托方及对方联系方式', item.party_contact, 'full tall', 'tall')}
-    </div>`)}
-  `;
-}
 
 function contactEditorHtml(item, options = {}) {
   const groups = parseContactGroups(item);
@@ -8849,27 +8377,34 @@ function handleContactSmartKey(event) {
   aiAddContactRow(event.currentTarget);
 }
 let contactOrgTimer = null;
-async function loadContactOrganizations(query = '', caseId = 0) {
-  const cacheKey = `${caseId}|${query}`;
-  if (state.contactOrgQuery === cacheKey && Array.isArray(state.contactOrganizations)) return;
-  const data = await api(`/api/case-manager/court-options?q=${encodeURIComponent(query)}&limit=220&include_contacts=1${caseId ? `&case_id=${caseId}` : ''}`);
-  state.contactOrganizations = data.items || [];
-  state.contactOrgQuery = cacheKey;
-}
+let contactOrgLookupSequence = 0;
+let contactOrgCache = null;
 function lookupContactOrganizations(input) {
   if (!input) return;
   hideLookupResults();
   clearTimeout(contactOrgTimer);
-  const query = String(input.value || '').trim();
+  const sequence = ++contactOrgLookupSequence;
+  const readQuery = () => String(input.value || '').trim();
+  const readCaseId = () => Number(input.closest('[data-contact-case-id]')?.dataset.contactCaseId
+    || contactCaseId(state.editing?.item || {})) || 0;
+  const query = readQuery();
+  const caseId = readCaseId();
   const box = input.closest('.lookup-field')?.querySelector('.court-lookup-results');
-  const caseId = Number(input.closest('[data-contact-case-id]')?.dataset.contactCaseId || contactCaseId(state.editing?.item || {}));
+  const isCurrent = () => sequence === contactOrgLookupSequence && input.isConnected
+    && document.activeElement === input && readQuery() === query && readCaseId() === caseId;
   contactOrgTimer = setTimeout(async () => {
-    if (!input.isConnected || !box) return;
+    if (!box || !isCurrent()) return;
     try {
-      await loadContactOrganizations(query, caseId);
-      renderSimpleLookup(box, state.contactOrganizations || [], input, query, '使用当前单位并新建');
+      const key = `${caseId}|${query}`;
+      if (contactOrgCache?.key !== key) {
+        const url = `/api/case-manager/court-options?q=${encodeURIComponent(query)}&limit=220&include_contacts=1`;
+        const data = await api(url + (caseId ? `&case_id=${caseId}` : ''));
+        if (!isCurrent()) return;
+        contactOrgCache = {key, items: data.items || []};
+      }
+      renderSimpleLookup(box, contactOrgCache.items, input, query, '使用当前单位并新建');
     } catch (e) {
-      toast(e.message);
+      if (isCurrent()) toast(e.message);
     }
   }, 160);
 }
@@ -8911,6 +8446,537 @@ async function syncContactToICloud(button, encodedGroup = '') {
     button.innerHTML = oldHtml;
   }
 }
+
+function collectContactGroups(root = document) {
+  const result = {};
+  root.querySelectorAll('[data-contact-row]').forEach((row, index) => {
+    const categoryKey = row.querySelector('[name=contact_category]')?.value || row.dataset.contactCategory || 'litigation';
+    const key = CONTACT_CATEGORIES.some(category => category.key === categoryKey) ? categoryKey : 'litigation';
+    const value = name => row.querySelector(`[name=${name}]`)?.value.trim() || '';
+    const group = {
+      groupId: row.dataset.contactGroupId || value('contact_group_id') || newContactGroupId(),
+      roleType: row.querySelector('[name=contact_role_type]')?.value === '承办人' ? '承办人' : '联系人',
+      name: value('contact_name'),
+      department: value('contact_department'),
+      organization: value('contact_organization'),
+      phone: value('contact_phone'),
+      email: value('contact_email'),
+      notes: value('contact_notes'),
+      pinned: row.dataset.pinned === 'true',
+      order: index,
+    };
+    if (!contactGroupHasData(group)) return;
+    (result[key] ||= []).push(group);
+  });
+  return result;
+}
+function readContactDisplaySelections() {
+  const result = {};
+  seriesDetailContactDisplayColumns().forEach(column => { result[column.key] = []; });
+  if (seriesDetailMappings().some(mapping => mapping.target_key === 'memo')) result.__memo__ = ['initialized'];
+  document.querySelectorAll('[data-contact-display-column]:checked').forEach(input => {
+    const columnKey = input.dataset.contactDisplayColumn || '';
+    const groupId = input.dataset.contactGroupId || '';
+    if (!columnKey || !groupId) return;
+    if (!result[columnKey]) result[columnKey] = [];
+    if (!result[columnKey].includes(groupId)) result[columnKey].push(groupId);
+  });
+  return result;
+}
+function serializeContactGroups(groups, target) {
+  return CONTACT_CATEGORIES.filter(category => category.target === target).map(category => {
+    const items = groups[category.key] || [];
+    if (!items.length) return '';
+    const content = items.map(item => {
+      const lines = [
+        '【联系人组】',
+        `组ID：${item.groupId || newContactGroupId()}`,
+        `身份：${item.roleType || '联系人'}`,
+        `姓名：${item.name || ''}`,
+      ];
+      if (String(item.department || '').trim()) lines.push(`部门职务：${String(item.department).trim()}`);
+      if (String(item.organization || '').trim()) lines.push(`单位：${String(item.organization).trim()}`);
+      lines.push(`电话：${item.phone || ''}`, `邮箱：${item.email || ''}`, `备注：${item.notes || ''}`);
+      if (item.pinned) lines.push('置顶：是');
+      if (Number.isFinite(Number(item.order))) lines.push(`排序：${Number(item.order)}`);
+      return lines.join('\n');
+    }).join('\n\n');
+    return `【${category.label}】\n${content}`;
+  }).filter(Boolean).join('\n\n');
+}
+function auditActionLabel(action) {
+  return ({
+    created: '创建',
+    updated: '修改',
+    deleted: '删除',
+    archived: '结案',
+    restored: '恢复',
+    imported: '导入',
+    synced: '同步'
+  })[action] || '变更';
+}
+function formatAuditValue(value) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  if (!(text.startsWith('[') || text.startsWith('{'))) return text;
+  try {
+    const parsed = JSON.parse(text);
+    if (!Array.isArray(parsed)) return text;
+    return parsed.map(item => {
+      if (!item || typeof item !== 'object') return String(item || '');
+      if ('party_group' in item) {
+        const group = item.party_group === 'client' ? '委托人' : '其他当事人';
+        return [group, item.role, item.name, item.credit_code].filter(Boolean).join(' · ');
+      }
+      if ('case_no' in item) {
+        const dates = [
+          item.first_filing_at && `一审立案 ${item.first_filing_at}`,
+          item.first_judgment_served_at && `一审送达 ${item.first_judgment_served_at}`,
+          item.second_filing_at && `二审立案 ${item.second_filing_at}`,
+          item.second_judgment_effective_at && `二审生效/送达 ${item.second_judgment_effective_at}`
+        ].filter(Boolean).join('；');
+        return [[item.number_type, item.case_no, item.court].filter(Boolean).join(' · '), dates].filter(Boolean).join('；');
+      }
+      return Object.values(item).filter(Boolean).join(' · ');
+    }).filter(Boolean).join('\n');
+  } catch (_) {
+    return text;
+  }
+}
+function auditDiffHtml(before, after) {
+  if (!before && !after) return '';
+  if (!before) {
+    return `<div class="audit-value after"><div class="audit-diff-label">新值 · 新增</div><span class="audit-inline-added">${esc(after)}</span></div>`;
+  }
+  if (!after) {
+    return `<div class="audit-value after"><div class="audit-diff-label">新值 · 已删除</div><span class="audit-inline-removed">${esc(before)}</span><span class="audit-delete-note">已删除</span></div>`;
+  }
+  const parts = auditTextDiff(before, after);
+  const content = parts.map(part => {
+    if (part.type === 'removed') return `<span class="audit-inline-removed">${esc(part.text)}</span>`;
+    if (part.type === 'added') return `<span class="audit-inline-added">${esc(part.text)}</span>`;
+    return esc(part.text);
+  }).join('');
+  return `<div class="audit-value diff"><div class="audit-diff-label">修改后 · 仅高亮差异</div>${content}</div>`;
+}
+function auditTextDiff(before, after) {
+  const oldChars = Array.from(before);
+  const newChars = Array.from(after);
+  let prefix = 0;
+  const limit = Math.min(oldChars.length, newChars.length);
+  while (prefix < limit && oldChars[prefix] === newChars[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < oldChars.length - prefix &&
+    suffix < newChars.length - prefix &&
+    oldChars[oldChars.length - 1 - suffix] === newChars[newChars.length - 1 - suffix]
+  ) suffix += 1;
+  const oldMiddle = oldChars.slice(prefix, oldChars.length - suffix);
+  const newMiddle = newChars.slice(prefix, newChars.length - suffix);
+  const parts = [];
+  const append = (type, chars) => {
+    if (!chars.length) return;
+    const text = Array.isArray(chars) ? chars.join('') : chars;
+    const previous = parts[parts.length - 1];
+    if (previous && previous.type === type) previous.text += text;
+    else parts.push({ type, text });
+  };
+  append('same', oldChars.slice(0, prefix));
+
+  // A character-level LCS keeps unchanged text visible when a user inserts or
+  // removes a small fragment in the middle of a multi-line value.
+  if (oldMiddle.length * newMiddle.length <= 2000000) {
+    const rows = Array.from({ length: oldMiddle.length + 1 }, () => new Uint32Array(newMiddle.length + 1));
+    for (let i = oldMiddle.length - 1; i >= 0; i -= 1) {
+      for (let j = newMiddle.length - 1; j >= 0; j -= 1) {
+        rows[i][j] = oldMiddle[i] === newMiddle[j]
+          ? rows[i + 1][j + 1] + 1
+          : Math.max(rows[i + 1][j], rows[i][j + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < oldMiddle.length && j < newMiddle.length) {
+      if (oldMiddle[i] === newMiddle[j]) {
+        append('same', oldMiddle[i]);
+        i += 1;
+        j += 1;
+      } else if (rows[i + 1][j] >= rows[i][j + 1]) {
+        append('removed', oldMiddle[i]);
+        i += 1;
+      } else {
+        append('added', newMiddle[j]);
+        j += 1;
+      }
+    }
+    append('removed', oldMiddle.slice(i));
+    append('added', newMiddle.slice(j));
+  } else {
+    // Avoid excessive memory use for exceptionally large, completely changed values.
+    append('removed', oldMiddle);
+    append('added', newMiddle);
+  }
+  if (suffix) append('same', oldChars.slice(oldChars.length - suffix));
+  return parts;
+}
+function auditLogPanel(logs) {
+  const cards = logs.map(log => {
+    const changes = (log.changes || []).map(change => {
+      const before = formatAuditValue(change.before);
+      const after = formatAuditValue(change.after);
+      return `<div class="audit-change">
+        <div class="audit-field">${esc(change.label || change.field || '字段')}</div>
+        ${auditDiffHtml(before, after)}
+      </div>`;
+    }).join('');
+    return `<article class="audit-card">
+      <div class="audit-meta"><span class="audit-actor">${esc(log.actor || '本机用户')}</span><span class="audit-time">${esc(fmt(log.created_at))}</span></div>
+      <div class="audit-title"><div class="audit-summary">${esc(log.summary || `${log.entity_name || '记录'}发生变更`)}</div><span class="audit-action ${esc(log.action || 'updated')}">${esc(auditActionLabel(log.action))}</span></div>
+      ${changes}
+    </article>`;
+  }).join('');
+  return `<aside class="audit-panel">
+    <div class="audit-panel-head"><h3>数据日志</h3><span>${logs.length} 条记录</span></div>
+    <div class="audit-list">${cards || '<div class="audit-empty">暂无数据日志</div>'}</div>
+  </aside>`;
+}
+function customerRows(item) {
+  const profiles = item.client_profiles || [];
+  const clients = profiles.length
+    ? profiles.map(profile => [profile.name, profile.identity_code || ''])
+    : (item.parties || []).filter(p => p.party_group === 'client' && p.name).map(p => [p.name, p.credit_code || '']);
+  return clients.length ? clients : [];
+}
+function caseNoCourtRows(caseNo, court) {
+  const caseNos = String(caseNo || '').split('\n').map(x => x.trim()).filter(Boolean);
+  const courts = String(court || '').split('\n').map(x => x.trim()).filter(Boolean);
+  const count = Math.max(caseNos.length, courts.length);
+  return Array.from({ length: count }, (_, i) => [caseNos[i] || '', courts[i] || '']);
+}
+function formatCaseNoCourt(caseNo, court) {
+  const rows = caseNoCourtRows(caseNo, court);
+  return rows.map(([no, org]) => [no, org].filter(Boolean).join('　')).join('\n');
+}
+function miniTable(title, headers, rows) {
+  if (!rows.length) return `<section class="detail-section"><h3>${esc(title)}</h3><div class="empty">暂无数据</div></section>`;
+  const tableClass = title === '案号' ? 'mini-table case-number-mini' : 'mini-table';
+  return `<section class="detail-section"><h3>${esc(title)}</h3><div class="detail-table-wrap"><table class="${tableClass}"><thead><tr>${headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c || '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
+}
+function recordList(title, records, heading, fields) {
+  const toggle = `<button class="record-section-toggle" type="button" aria-expanded="false" onclick="toggleDetailRecordSection(this)"><span>${esc(title)}<span class="record-section-count">${records.length}</span></span></button>`;
+  if (!records.length) return `<section class="detail-section record-section collapsed">${toggle}<div class="empty compact">暂无数据</div></section>`;
+  return `<section class="detail-section record-section collapsed">${toggle}<div class="record-list">${records.map((record, index) => {
+    const head = heading(record) || `${title} ${index + 1}`;
+    const matterTab = {'待办事项':'todos','开庭提醒':'hearings','财产保全':'preservations','上诉/异议期':'appeals'}[title];
+    const localAction = matterTab ? `<button class="btn" type="button" onclick="openMatterLocalFiles('${matterTab}',${Number(record.id)},'${encodeMobileRecord(record)}',this)">本地文件</button>` : '';
+    return `<article class="record-card">
+      <div class="record-card-head"><span>${index + 1}. ${esc(head)}</span>${localAction}</div>
+      <dl class="record-fields">${fields.map(([label, getter, full]) => {
+        const value = typeof getter === 'function' ? getter(record) : record[getter];
+        const isFull = full || String(value || '').length > 90 || String(value || '').includes('\n');
+        return `<dt class="${isFull ? 'full-label' : ''}">${esc(label)}</dt><dd class="${isFull ? 'full-value' : ''}">${esc(value || '')}</dd>`;
+      }).join('')}</dl>
+    </article>`;
+  }).join('')}</div></section>`;
+}
+function toggleDetailRecordSection(button) {
+  const section = button.closest('.record-section');
+  if (!section) return;
+  const collapsed = section.classList.toggle('collapsed');
+  button.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+}
+
+async function openEditor(tab, item = null) {
+  caseDetailLoadSequence += 1;
+  // 案件不再存在整页编辑模式：所有入口统一回到详情页的分区就地编辑。
+  if (tab === 'cases') {
+    if (item?.id) return openDetail('cases', item.id);
+    return openNewCaseDetail();
+  }
+  if (isOfflineReadonly() && tab !== 'cases') {
+    requireOnlineAction();
+    return;
+  }
+  if (tab === 'appeals' && item?.reminder_status) return;
+  const editor = state.editing = { tab, item, returnToDetail: false };
+  $('drawerTitle').textContent = `${item ? '编辑' : '新增'}${tabMeta[tab]?.label || ''}`;
+  $('drawerFoot').innerHTML = `
+    <button class="btn" onclick="closeEditor()">取消</button>
+    <button class="btn primary" onclick="saveEditor()">保存</button>
+  `;
+  if (tab === 'todos') {
+  } else if (tab === 'hearings') {
+    await loadCourts();
+  } else if (tab === 'preservations') {
+    const [, materials] = await Promise.all([
+      loadPreservationTypes(),
+      loadPreservationRenewalMaterials(item?.id),
+    ]);
+    const original = Object.fromEntries(materials.links.map(link => [link.reference_role, {
+      value: link.path, name: link.name, exists: link.exists,
+    }]));
+    editor.renewalMaterials = { ...materials, original, selected: { ...original }, caseId: Number(item?.case_id || 0) };
+  } else if (tab === 'appeals') {
+    await loadCourts();
+  }
+  if (state.editing !== editor) return;
+  $('drawerBody').innerHTML = editorHtml(tab, item || {});
+  attachRelatedCasePicker();
+  $('drawerMask').classList.add('show');
+  $('drawer').classList.add('show');
+  $('drawer').classList.remove('detail-mode');
+  $('drawer').classList.add('edit-wide');
+  notifyCaseManagerContext(
+    item?.title || `${item ? '编辑' : '新增'}${tabMeta[tab]?.label || '记录'}`,
+    currentCaseManagerPageLabel()
+  );
+  return editor;
+}
+function showIntakeClosePrompt() {
+  if ($('intakeClosePrompt')) return;
+  const overlay = document.createElement('div');
+  overlay.id = 'intakeClosePrompt';
+  overlay.className = 'intake-close-overlay';
+  overlay.innerHTML = `<div class="intake-close-dialog" role="alertdialog" aria-modal="true" aria-labelledby="intakeCloseTitle" aria-describedby="intakeCloseText"><div class="intake-close-icon" aria-hidden="true">!</div><h3 id="intakeCloseTitle">案件尚未创建</h3><p id="intakeCloseText">关闭后，本次识别结果和未保存的案件信息将丢失。继续填写并保存基础信息，即可创建案件。</p><div class="intake-close-actions"><button class="btn" type="button" data-discard>放弃并关闭</button><button class="btn primary" type="button" data-continue>继续填写</button></div></div>`;
+  $('drawer').appendChild(overlay);
+  const dismiss = () => { overlay.remove(); $('drawerCloseButton')?.focus(); };
+  overlay.querySelector('[data-continue]').onclick = dismiss;
+  overlay.querySelector('[data-discard]').onclick = () => { overlay.remove(); closeEditor(true); };
+  overlay.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); dismiss(); } if (event.key === 'Tab') { const buttons = [...overlay.querySelectorAll('button')]; if (event.shiftKey && document.activeElement === buttons[0]) { event.preventDefault(); buttons[1].focus(); } else if (!event.shiftKey && document.activeElement === buttons[1]) { event.preventDefault(); buttons[0].focus(); } } });
+  overlay.querySelector('[data-continue]').focus();
+}
+function closeEditor(discardIntake = false) {
+  if (globalThis.judicialConfirmBusy) return toast('正在处理短信，请等待完成');
+  const intake = state.editing?.isNew && state.editing?.intake;
+  if (!discardIntake && intake && (intake.result || intake.applied || intake.busy)) {
+    if (intake.busy) return toast('正在处理识别信息，请等待完成后再关闭');
+    showIntakeClosePrompt();
+    return;
+  }
+  caseDetailLoadSequence += 1;
+  hideCaseFolderMenu(false, true);
+  state.editing?.renewalMaterials?.folderDialog?.close();
+  if (state.editing?.renewalPoll) clearInterval(state.editing.renewalPoll);
+  ApexCasePicker.closeAll();
+  if (state.contractWorkspace?.caseId) {
+    return returnToContractCase();
+  }
+  closeSeriesSide();
+  closeOptionManager();
+  $('drawerMask').classList.remove('show');
+  $('drawer').classList.remove('show');
+  $('drawer').classList.remove('detail-mode');
+  $('drawer').classList.remove('edit-wide');
+  $('drawer').classList.remove('case-research-active');
+  setSeriesChildDetailOverlay(false);
+  clearContractWorkspaceChrome();
+  if (state.editing?.mode === 'detail' && state.editing?.tab === 'cases') forgetOpenCaseDetail();
+  state.editing = null;
+  resetCaseResearchWorkspace();
+  renderCaseResearchFloatHost();
+  $('drawerFoot').innerHTML = `
+    <button class="btn" onclick="closeEditor()">取消</button>
+    <button class="btn primary" onclick="saveEditor()">保存</button>
+  `;
+  notifyCaseManagerContext(currentCaseManagerPageLabel());
+}
+
+function clearContractWorkspaceChrome() {
+  clearTimeout(state.contractWorkspace?.previewTimer);
+  state.contractWorkspace = null;
+  $('drawer')?.classList.remove('contract-workspace-mode');
+  if ($('drawerHeadActions')) $('drawerHeadActions').innerHTML = '';
+}
+
+async function returnToContractCase() {
+  const caseId = Number(state.contractWorkspace?.caseId || 0);
+  if (!caseId) return closeEditor();
+  clearContractWorkspaceChrome();
+  await openDetail('cases', caseId);
+}
+const MANAGED_OPTION_META = {
+  case_type: { label: '案件类型', unit: '个案件' },
+  current_stage: { label: '当前阶段', unit: '个案件' },
+  opponent: { label: '对方当事人名称', unit: '个案件' },
+};
+async function openOptionManager(kind) {
+  if (isOfflineReadonly()) {
+    requireOnlineAction();
+    return;
+  }
+  const meta = MANAGED_OPTION_META[kind];
+  if (!meta) return;
+  hideLookupResults();
+  state.managedOptionKind = kind;
+  state.managedOptionQuery = '';
+  $('optionManagerTitle').textContent = `管理${meta.label}`;
+  $('optionManagerSubtitle').textContent = kind === 'opponent'
+    ? '改名会同步更新相关案件；删除会移除相关案件中的该对方当事人记录'
+    : '改名会同步更新相关案件；删除会清空相关案件中的该字段';
+  $('optionManagerSearch').value = '';
+  $('optionManagerSearch').placeholder = `搜索${meta.label}`;
+  $('optionManagerList').innerHTML = '<div class="empty">加载中...</div>';
+  $('optionManager').classList.add('show');
+  $('optionManager').setAttribute('aria-hidden', 'false');
+  try {
+    const data = await api(`/api/case-manager/managed-options/${kind}`);
+    state.managedOptions = data.items || [];
+    renderManagedOptions();
+    setTimeout(() => $('optionManagerSearch')?.focus(), 0);
+  } catch (e) {
+    closeOptionManager();
+    toast(e.message);
+  }
+}
+function closeOptionManager() {
+  const manager = $('optionManager');
+  if (!manager) return;
+  manager.classList.remove('show');
+  manager.setAttribute('aria-hidden', 'true');
+  state.managedOptionKind = '';
+  state.managedOptions = [];
+  state.managedOptionQuery = '';
+}
+function filterManagedOptions(value) {
+  state.managedOptionQuery = String(value || '').trim();
+  renderManagedOptions();
+}
+function renderManagedOptions() {
+  const q = state.managedOptionQuery;
+  const items = (state.managedOptions || []).filter(item => !q || fuzzyIncludes(item.value, q));
+  if (!items.length) {
+    $('optionManagerList').innerHTML = `<div class="empty">${q ? '没有匹配结果' : '暂无可管理的数据'}</div>`;
+    return;
+  }
+  $('optionManagerList').innerHTML = items.map((item, index) => `
+    <div class="option-manager-row">
+      <input class="input" id="managedOptionValue${index}" value="${esc(item.value)}" aria-label="名称" ${item.fixed ? 'readonly' : ''}>
+      <span class="option-use-count">${item.fixed ? '固定阶段' : (item.use_count ? `已用于 ${esc(item.use_count)} 个案件` : '尚未使用')}</span>
+      <div class="option-row-actions">
+        ${item.fixed ? '' : `<button class="btn" type="button" onclick="saveManagedOption(${index})">保存修改</button>
+        <button class="btn danger" type="button" onclick="deleteManagedOption(${index})">删除</button>`}
+      </div>
+    </div>`).join('');
+  $('optionManagerList')._visibleItems = items;
+}
+function updateOpenFormManagedValue(kind, oldValue, newValue) {
+  if (!$('drawer')?.classList.contains('show')) return;
+  if (kind === 'case_type' || kind === 'current_stage') {
+    const input = $('drawerBody')?.querySelector(`[name="${kind}"]`);
+    if (input && input.value.trim() === oldValue) {
+      input.value = newValue;
+      const label = input.querySelector?.('[data-stage-value]');
+      if (label) label.textContent = newValue || '选择或创建阶段';
+    }
+  } else {
+    document.querySelectorAll('[data-inline-party-row]').forEach(row => {
+      if (row.querySelector('[data-party-group]')?.value === 'client') return;
+      const input = row.querySelector('[data-party-name]');
+      if (input && input.value.trim() === oldValue) input.value = newValue;
+    });
+  }
+}
+async function reloadManagedOptionSources() {
+  state.caseStages = [];
+  await loadCaseStages();
+}
+async function saveManagedOption(index) {
+  const item = $('optionManagerList')._visibleItems?.[index];
+  const input = $(`managedOptionValue${index}`);
+  const nextValue = input?.value.trim() || '';
+  if (!item || !nextValue) {
+    toast('名称不能为空');
+    return;
+  }
+  if (nextValue === item.value) {
+    toast('名称未发生变化');
+    return;
+  }
+  const kind = state.managedOptionKind;
+  const result = await api(`/api/case-manager/managed-options/${kind}`, {
+    method: 'PUT', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ old_value: item.value, new_value: nextValue }),
+  });
+  updateOpenFormManagedValue(kind, item.value, nextValue);
+  await reloadManagedOptionSources();
+  toast(`已修改${result.updated ? `，同步更新 ${result.updated} 条记录` : ''}`);
+  await openOptionManager(kind);
+}
+async function deleteManagedOption(index) {
+  const item = $('optionManagerList')._visibleItems?.[index];
+  if (!item) return;
+  const kind = state.managedOptionKind;
+  const label = MANAGED_OPTION_META[kind]?.label || '名称';
+  const impact = item.use_count
+    ? (kind === 'opponent'
+      ? `这会从 ${item.use_count} 个案件中移除该对方当事人记录。`
+      : `这会清空 ${item.use_count} 个案件中的“${label}”字段。`)
+    : '这会将该名称从可选列表中移除。';
+  if (!confirm(`确定删除“${item.value}”？\n${impact}\n此操作无法撤销。`)) return;
+  const result = await api(`/api/case-manager/managed-options/${kind}`, {
+    method: 'DELETE', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ value: item.value }),
+  });
+  updateOpenFormManagedValue(kind, item.value, '');
+  await reloadManagedOptionSources();
+  toast(`已删除${result.deleted ? `，更新 ${result.deleted} 条记录` : ''}`);
+  await openOptionManager(kind);
+}
+function editorHtml(tab, item) {
+  if (tab === 'todos') return `
+    ${reminderNoticeRecognizerHtml('todos')}
+    ${formSection('关联案件（可选）', '留空可保存为普通待办事项', `<div class="form-grid">${casePickerField(item)}</div>`)}
+    ${formSection('待办事项', '可选择循环频率；提醒会按设定时间显示在案件日历并同步到 iCloud 日历', `<div class="form-grid">
+      ${field('todo_title','待办事项', item.todo_title || '', 'full')}
+      ${field('remind_at','首次提醒时间', toInputDateTime(item.remind_at), '', 'datetime-local')}
+      <div class="field"><label>重复提醒</label><select class="input" name="recurrence">
+        ${[['','不重复'],['weekly','每星期'],['semimonthly','每半个月'],['monthly','每月'],['bimonthly','每两个月'],['quarterly','每三个月'],['semiannual','每半年']].map(([value,label]) => `<option value="${value}" ${String(item.recurrence || '') === value ? 'selected' : ''}>${label}</option>`).join('')}
+      </select></div>
+      ${area('notes','备注', item.notes, 'full tall', 'tall')}
+    </div>`)}
+  `;
+  if (tab === 'hearings') return `
+    ${hearingNoticeRecognizerHtml()}
+    ${formSection('关联案件', '可搜索并带入既有案件信息', `<div class="form-grid">${casePickerField(item)}</div>`)}
+    ${formSection('开庭信息', '时间、地点与案号', `<div class="form-grid">
+      ${hearingTypeField(item.reminder_type || '一审开庭')}
+      ${field('hearing_at','开庭时间', toInputDateTime(item.hearing_at), '', 'datetime-local')}
+      ${field('location','开庭地点', item.location, 'full')}
+      ${field('case_no','案号', item.case_no)}
+      ${courtField('court','受理机构', item.court)}
+      <datalist id="hearingTypeList">${hearingTypeOptions()}</datalist>
+      <datalist id="courtList">${courtOptionsHtml()}</datalist>
+    </div>`)}
+    ${formSection('联系方式', '裁判机关与当事人联系信息', `<div class="form-grid">
+      ${area('court_contact','裁判机关经办人联系方式', item.court_contact, 'full tall', 'xlarge')}
+      ${area('party_contact','委托方及对方联系方式', item.party_contact, 'full tall', 'tall')}
+    </div>`)}
+  `;
+  if (tab === 'preservations') return `
+    ${formSection('关联案件', '可搜索并带入既有案件信息', `<div class="form-grid">${casePickerField(item)}</div>`)}
+    ${preservationRenewalEditorHtml(item, state.editing.renewalMaterials)}
+    ${preservationNoticeRecognizerHtml()}
+    ${preservationEditorGroupsHtml(item)}
+  `;
+  return `
+    ${reminderNoticeRecognizerHtml('appeals')}
+    ${formSection('关联案件', '可搜索并带入既有案件信息', `<div class="form-grid">${casePickerField(item)}</div>`)}
+    ${formSection('期限信息', '上诉、异议、再审等期限', `<div class="form-grid">
+      ${field('appeal_type','类型', item.appeal_type)}
+      ${field('start_at','起算时间', dateOnly(item.start_at), '', 'date', `onchange="syncAppealDates('start_at')" oninput="syncAppealDates('start_at')"`) }
+      ${field('period_days','期限（天）', item.period_days ?? '', '', 'number', `step="1" min="0" oninput="syncAppealDates('period_days')"`) }
+      ${field('deadline_at','截止时间', dateOnly(item.deadline_at), '', 'date', `onchange="syncAppealDates('deadline_at')" oninput="syncAppealDates('deadline_at')"`) }
+      ${field('case_no','案号', item.case_no)}
+      ${courtField('court','受理机构', item.court)}
+      <datalist id="courtList">${courtOptionsHtml()}</datalist>
+    </div>`)}
+    ${formSection('联系方式', '裁判机关与当事人联系信息', `<div class="form-grid">
+      ${area('court_contact','裁判机关经办人联系方式', item.court_contact, 'full tall', 'xlarge')}
+      ${area('party_contact','委托方及对方联系方式', item.party_contact, 'full tall', 'tall')}
+    </div>`)}
+  `;
+}
+
 function formSection(title, subtitle, body) {
   return `<section class="form-section">
     <div class="form-section-head"><h3>${esc(title)}</h3>${subtitle ? `<span>${esc(subtitle)}</span>` : ''}</div>
@@ -9736,63 +9802,6 @@ function collectForm() {
     if (!el.closest('.subrow, .contact-group, .contact-row')) body[el.name] = el.value;
   });
   return body;
-}
-function collectContactGroups(root = document) {
-  const result = {};
-  root.querySelectorAll('[data-contact-row]').forEach((row, index) => {
-    const categoryKey = row.querySelector('[name=contact_category]')?.value || row.dataset.contactCategory || 'litigation';
-    const key = CONTACT_CATEGORIES.some(category => category.key === categoryKey) ? categoryKey : 'litigation';
-    const value = name => row.querySelector(`[name=${name}]`)?.value.trim() || '';
-    const group = {
-      groupId: row.dataset.contactGroupId || value('contact_group_id') || newContactGroupId(),
-      roleType: row.querySelector('[name=contact_role_type]')?.value === '承办人' ? '承办人' : '联系人',
-      name: value('contact_name'),
-      department: value('contact_department'),
-      organization: value('contact_organization'),
-      phone: value('contact_phone'),
-      email: value('contact_email'),
-      notes: value('contact_notes'),
-      pinned: row.dataset.pinned === 'true',
-      order: index,
-    };
-    if (!contactGroupHasData(group)) return;
-    (result[key] ||= []).push(group);
-  });
-  return result;
-}
-function readContactDisplaySelections() {
-  const result = {};
-  seriesDetailContactDisplayColumns().forEach(column => { result[column.key] = []; });
-  if (seriesDetailMappings().some(mapping => mapping.target_key === 'memo')) result.__memo__ = ['initialized'];
-  document.querySelectorAll('[data-contact-display-column]:checked').forEach(input => {
-    const columnKey = input.dataset.contactDisplayColumn || '';
-    const groupId = input.dataset.contactGroupId || '';
-    if (!columnKey || !groupId) return;
-    if (!result[columnKey]) result[columnKey] = [];
-    if (!result[columnKey].includes(groupId)) result[columnKey].push(groupId);
-  });
-  return result;
-}
-function serializeContactGroups(groups, target) {
-  return CONTACT_CATEGORIES.filter(category => category.target === target).map(category => {
-    const items = groups[category.key] || [];
-    if (!items.length) return '';
-    const content = items.map(item => {
-      const lines = [
-        '【联系人组】',
-        `组ID：${item.groupId || newContactGroupId()}`,
-        `身份：${item.roleType || '联系人'}`,
-        `姓名：${item.name || ''}`,
-      ];
-      if (String(item.department || '').trim()) lines.push(`部门职务：${String(item.department).trim()}`);
-      if (String(item.organization || '').trim()) lines.push(`单位：${String(item.organization).trim()}`);
-      lines.push(`电话：${item.phone || ''}`, `邮箱：${item.email || ''}`, `备注：${item.notes || ''}`);
-      if (item.pinned) lines.push('置顶：是');
-      if (Number.isFinite(Number(item.order))) lines.push(`排序：${Number(item.order)}`);
-      return lines.join('\n');
-    }).join('\n\n');
-    return `【${category.label}】\n${content}`;
-  }).filter(Boolean).join('\n\n');
 }
 async function saveEditor() {
   const editor = state.editing;

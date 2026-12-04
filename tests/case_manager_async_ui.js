@@ -11,6 +11,7 @@ const spans = [
   ['async function saveCaseSection(', '\n// 所有案件详情视图'],
   ['function closeEditor(', '\nfunction clearContractWorkspaceChrome('],
   ['async function saveEditor(', '\nasync function deleteItem('],
+  ['let contactOrgTimer', '\nasync function syncContactToICloud('],
   ['function groupSeriesCalendarEvents(', '\nfunction openDayAgenda('],
   ['function isEventOverdue(', '\nfunction setHideOverdue('],
 ];
@@ -184,6 +185,43 @@ const tests = {
       preparation.resolve(); await pending;
       assert(!editor.inlineSection);
     }
+  },
+  async 'organization lookup ignores a delayed response after changing case'() {
+    const fx = setup('cases'), rendered = [];
+    const box = {};
+    const input = caseId => ({
+      value: '同名单位', isConnected: true,
+      closest: selector => selector === '[data-contact-case-id]'
+        ? {dataset: {contactCaseId: caseId}}
+        : {querySelector: () => box},
+    });
+    const oldInput = input(10), newInput = input(11);
+    let timer;
+    Object.assign(fx.context, {
+      document: {activeElement: oldInput},
+      hideLookupResults: () => {},
+      setTimeout: callback => { timer = callback; },
+      clearTimeout: () => { timer = null; },
+      renderSimpleLookup: (_box, items, field) => rendered.push({items, field}),
+    });
+
+    fx.context.lookupContactOrganizations(oldInput);
+    const first = timer();
+    fx.context.document.activeElement = newInput;
+    fx.context.lookupContactOrganizations(newInput);
+    const second = timer();
+    assert.match(fx.requests[0].url, /case_id=10$/);
+    assert.match(fx.requests[1].url, /case_id=11$/);
+    fx.requests[1].resolve({items: ['案十一的单位']});
+    await second;
+    fx.requests[0].resolve({items: ['旧案件的单位']});
+    await first;
+    assert.deepEqual(rendered, [{items: ['案十一的单位'], field: newInput}]);
+
+    fx.context.lookupContactOrganizations(newInput);
+    await timer();
+    assert.equal(fx.requests.length, 2);
+    assert.equal(rendered.length, 2);
   },
   'pending judgment service shows a calendar reminder without deadline urgency'() {
     const {context, state} = setup('caseCalendar');

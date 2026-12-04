@@ -2124,6 +2124,7 @@
       "kind": "component",
       "source": [
         "frontend/case-manager.js",
+        "frontend/case-manager/contacts.js",
         "frontend/case-manager.css",
         "backend/case_manager.py",
         "backend/case_contacts.py"
@@ -2134,6 +2135,7 @@
       "tests": [
         "tests/test_contact_smart_split.py",
         "tests/test_contact_reorder.py",
+        "tests/test_case_manager_async_ui.py",
         "tests/contact_sheet_ui.js",
         "tests/series_contact_editor_ui.js",
         "tests/test_offline_app_shell.py"
