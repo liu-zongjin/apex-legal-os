@@ -4,7 +4,8 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import httpx
 from fastapi import FastAPI, HTTPException
@@ -214,14 +215,20 @@ class AsyncHealthTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stream_errors_retain_status_and_cause(self):
         async def answer(**values):
+            if values['question'] == '取消问题':
+                raise HTTPException(499, '任务已取消')
             raise HTTPException(413, '所选 Skill 超过输入预算')
         app=FastAPI();register_ask_stream(app,answer)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://fixture') as client:
             response=await client.post('/api/ask-stream',data={'question':'问题','source_mode':'direct_ai'})
+            cancelled=await client.post('/api/ask-stream',data={'question':'取消问题','source_mode':'direct_ai'})
             empty=await client.post('/api/ask-stream',data={'source_mode':'direct_ai'})
         self.assertIn('event: error',response.text)
         self.assertIn('所选 Skill 超过输入预算',response.text)
         self.assertIn('"status": 413',response.text)
+        self.assertIn('event: error',cancelled.text)
+        self.assertIn('任务已取消',cancelled.text)
+        self.assertIn('"status": 499',cancelled.text)
         self.assertEqual(empty.status_code,422)
 
     async def test_provider_truncated_stream_is_not_a_success(self):
@@ -260,6 +267,40 @@ class AsyncHealthTests(unittest.IsolatedAsyncioTestCase):
                  'query_string':b'','headers':[(b'content-type',b'application/x-www-form-urlencoded')],
                  'client':('127.0.0.1',1),'server':('fixture',80)}
         await asyncio.wait_for(app(scope, receive, send), 2)
+        self.assertTrue(cancelled.is_set())
+
+    async def test_closing_saturated_stream_does_not_wait_to_deliver_cancel_error(self):
+        app = FastAPI()
+        saturated = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def answer(**values):
+            try:
+                for index in range(40):
+                    if index == 33:
+                        saturated.set()
+                    await DELTA.get()('delta', '匿名片段')
+            except asyncio.CancelledError:
+                # Match the cancellable ask handler's terminal exception.
+                cancelled.set()
+                raise HTTPException(499, '任务已取消') from None
+
+        register_ask_stream(app, answer)
+        route = next(route for route in app.routes if route.path == '/api/ask-stream')
+        request = SimpleNamespace(form=AsyncMock(return_value={'question': '问题', 'source_mode': 'direct_ai'}))
+        response = await route.endpoint(request)
+        stream = response.body_iterator
+        self.assertIn('event: delta', await asyncio.wait_for(anext(stream), 1))
+        await asyncio.wait_for(saturated.wait(), 1)
+        shutdown = asyncio.create_task(stream.aclose())
+        try:
+            completed, _ = await asyncio.wait({shutdown}, timeout=1)
+            self.assertIn(shutdown, completed, 'stream shutdown is waiting on the full queue')
+            await shutdown
+        finally:
+            if not shutdown.done():
+                shutdown.cancel()
+                await asyncio.gather(shutdown, return_exceptions=True)
         self.assertTrue(cancelled.is_set())
 
     async def test_direct_answer_enables_only_final_provider_stream(self):

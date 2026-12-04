@@ -25,6 +25,7 @@ def register_ask_stream(app, answer):
         else:
             values['focus_case_id'] = None
         queue = asyncio.Queue(maxsize=32)
+        consumer_closed = False
         async def emit(event, text):
             await queue.put((event, {'text':text}))
         async def produce():
@@ -37,11 +38,15 @@ def register_ask_stream(app, answer):
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                # A disconnected consumer cannot drain the terminal error.
+                if consumer_closed:
+                    return
                 detail = exc.detail if isinstance(exc, HTTPException) else '生成中断，可检查原任务状态后重试'
                 await queue.put(('error', {'message':detail, 'status':exc.status_code if isinstance(exc, HTTPException) else 500}))
             finally:
                 DELTA.reset(token)
         async def events():
+            nonlocal consumer_closed
             task = asyncio.create_task(produce())
             try:
                 while True:
@@ -53,6 +58,7 @@ def register_ask_stream(app, answer):
                     yield 'event: ' + event + '\ndata: ' + json.dumps(payload,ensure_ascii=False) + '\n\n'
                     if event in {'result','error'}: break
             finally:
+                consumer_closed = True
                 if not task.done(): task.cancel()
                 try: await task
                 except asyncio.CancelledError: pass
