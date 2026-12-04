@@ -10,7 +10,8 @@ class WorkbenchAssetVersionsTests(unittest.TestCase):
         frontend = Path(__file__).resolve().parents[1] / 'frontend'
         html = (frontend / 'case-workflows.html').read_text(encoding='utf-8')
         for name in (
-            'case-workflows.css', 'case-workflows.js', 'case-workflow-evidence.js', 'agent-tasks.js',
+            'case-workflows.css', 'case-workflows.js', 'case-workflow-evidence.js',
+            'case-workflow-timeline-delivery.js', 'agent-tasks.js',
             'case-research-workbench.js', 'case-knowledge.js', 'case-workspace.css',
             'case-workspace-analysis.css', 'case-workspace-evidence.css',
             'case-visualization.css', 'case-visualization-renderer.js', 'case-visualization.js',

@@ -4,7 +4,7 @@
   const icon = name => `<svg class="workflow-icon" aria-hidden="true"><use href="#wf-${name}"/></svg>`;
   const scrollBehavior = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const state = {caseId: Number(new URLSearchParams(location.search).get('case_id') || 0), kind: 'timeline', caseTitle:'', sources: [], draftPath: '', tasks: [], job: null, busy: false, sequence: 0, timelineSequence:0, timer: null, drafts: new Map(), reviewDirty: false, factReference:null, exportPreviewOpen:true};
+  const state = {caseId: Number(new URLSearchParams(location.search).get('case_id') || 0), kind: 'timeline', caseTitle:'', sources: [], draftPath: '', tasks: [], job: null, busy: false, sequence: 0, timelineSequence:0, timer: null, drafts: new Map(), reviewDirty: false, factReference:null};
   const displayTime=value=>{const date=new Date(value);return Number.isNaN(date.getTime())?String(value||''):date.toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});};
   const statusNames = {queued:'排队中',running:'办理中',completed:'已交付',failed:'失败',cancelled:'已停止',interrupted:'已中断'};
   const resultNames = {supported:'AI初核支持',contradicted:'AI初核矛盾',not_found:'未找到出处',inference:'推断／待核'};
@@ -1169,12 +1169,7 @@
   }
   $('topTimelineExport').onclick = () => {
     closeTimelinePopovers();
-    const panel = $('timelineDelivery');
-    if (!panel) return;
-    panel.open = true;
-    loadExportPreview();
-    panel.querySelector('summary').focus({preventScroll:true});
-    panel.scrollIntoView({behavior:scrollBehavior(),block:'start'});
+    timelineDelivery.open();
   };
   $('topTimelineAdd').onclick = () => {
     closeTimelinePopovers();
@@ -1245,7 +1240,7 @@
       refresh();
     } else { clearTimeout(state.timer); stopTimelineGlow(); }
   });
-  addEventListener('beforeunload',()=>{clearTimeout(state.timer);stopTimelineGlow();if(state.timelinePreviewUrl)URL.revokeObjectURL(state.timelinePreviewUrl);});
+  addEventListener('beforeunload',()=>{clearTimeout(state.timer);stopTimelineGlow();timelineDelivery.releasePreview();});
   function jobName(row){return {fact_check:'文书事实核对',evidence_plan:'证据编排草案',evidence_book:'证据册',timeline:'案件事实时间轴',knowledge_match:'案件关联知识'}[row.kind]||row.kind;}
   function renderTasks() {
     const taskMarkup = (row, attribute, active) => {
@@ -1306,77 +1301,6 @@
   function sourceLocation(ref){if(/^第\s*\d+\s*段$/.test(ref.locator))return '未取得原件页码或段落位置，请按引句查找';if(/\.docx?$/i.test(ref.path)&&/^第\s*\d+\s*页$/.test(ref.locator))return '页码依据尚未确认，请按引句查找';return ref.locator;}
   function timelineSourceLocation(ref, eventId) {
     return state.timelineLocations?.[eventId] || sourceLocation(ref);
-  }
-  const timelineExportStyles = {
-    axis: ['纵向时间轴', '按日期顺序阅读'],
-    table: ['精简对照表', '逐项比较和打印'],
-    cards: ['纪事卡片', '逐条呈现事件'],
-    dual: ['双侧时间轴', '我方与其他来源分侧 · 仅 PDF']
-  };
-  function renderTimelineExport(job, visibleCount) {
-    const settings = state.timelineExportDraft || job.export_options || {style:'axis',include_evidence:true};
-    const preview = `${base()}/${job.id}/timeline-preview?revision=${job.revision}&style=${settings.style}&include_evidence=${settings.include_evidence}&orientation=${state.timelineOrientation || 'landscape'}&page=${state.timelinePreviewPage || 1}&filter=${encodeURIComponent(timelineFilter)}&party=${encodeURIComponent(timelineParty)}&category=${encodeURIComponent(timelineCategory)}`;
-    const record = state.timelineExportRecord;
-    const delivered = record?.jobId === job.id ? `<div class="timeline-export-done" role="status">${icon('check')}<span>已导出：${esc(record.name)}</span>${record.id ? '<button id="timelineExportFolder" class="button small" type="button">查看所在文件夹</button><button id="timelineDownloadCenter" class="button small" type="button">下载中心</button>' : ''}</div>` : '';
-    const formats = state.timelineFormats || ['pdf','svg','docx','xlsx','md'];
-    const dual = settings.style === 'dual';
-    const sketch = style => `<span class="style-sketch sketch-${style}" aria-hidden="true"><span class="sketch-paper"><i></i><i></i><i></i></span></span>`;
-    return `
-      ${delivered}
-      <section class="timeline-export">
-        <div class="timeline-export-settings">
-          <h3>选择文件样式</h3>
-          <div class="export-styles" role="group" aria-label="时间轴导出样式">
-            ${Object.entries(timelineExportStyles).map(([key,[label,description]])=>`
-              <button class="export-style" type="button" data-export-style="${key}" aria-pressed="${settings.style===key}">
-                ${sketch(key)}<span class="export-style-label"><strong>${label}</strong><span class="export-style-check">${icon('check')}</span></span><small>${description}</small>
-              </button>`).join('')}
-          </div>
-          ${dual ? `<div class="timeline-format-controls" role="group" aria-label="页面方向"><strong>页面方向</strong>${[['landscape','横版'],['portrait','竖版']].map(([value,label])=>`<button type="button" class="button small" data-timeline-orientation="${value}" aria-pressed="${(state.timelineOrientation||'landscape')===value}">${label}</button>`).join('')}</div><p class="note">双侧时间轴提供 PDF 格式。</p>` : `<div class="timeline-format-controls" role="group" aria-label="选择文件格式"><strong>选择文件格式</strong><button type="button" class="button small" id="timelineSelectAllFormats">全选格式</button>${[['pdf','PDF'],['svg','SVG'],['docx','Word'],['xlsx','Excel'],['md','Markdown']].map(([value,label])=>`<label><input type="checkbox" data-timeline-format="${value}" ${formats.includes(value)?'checked':''}> ${label}</label>`).join('')}</div>`}
-          <label class="timeline-export-option"><input id="timelineEvidence" type="checkbox" ${settings.include_evidence?'checked':''}><span><strong>附上原文依据</strong><small>随文件保留出处与引句，Word 使用尾注。</small></span></label>
-          <div class="timeline-export-submit"><p class="note">生成文件自动保存到办案成果文件夹内的“时间轴成果”。<br>${dual ? `按当前筛选导出 ${visibleCount} 项已保存事件。` : '涵盖已保存且纳入时间轴的全部事件。'}</p><button id="saveTimeline" class="button primary" type="button">生成文件</button></div>
-        </div>
-        <details class="export-preview" ${state.exportPreviewOpen?'open':''}>
-          <summary><span>${icon('document')}实际预览</span><span class="note">${dual ? 'PDF 分页预览' : '最多 8 项'} ${icon('chevron')}</span></summary>
-          <div class="export-paper" tabindex="0" aria-label="滚动查看样式预览"><img data-preview-src="${esc(preview)}" data-dual="${dual}" alt="已保存事件的导出排版预览" hidden><p class="note preview-loading">正在加载预览…</p><p class="note preview-error" hidden>当前预览不可用，请确认材料和版本后重试。</p></div>${dual?`<div class="timeline-preview-pages"><button type="button" class="button small" id="timelinePreviewPrevious" disabled>上一页</button><span class="note" id="timelinePreviewPage">加载页数…</span><button type="button" class="button small" id="timelinePreviewNext" disabled>下一页</button></div>`:''}
-        </details>
-      </section>`;
-  }
-  function loadExportPreview() {
-    const panel = $('timelineDelivery');
-    const preview = panel?.querySelector('.export-preview');
-    if (!panel?.open || !preview?.open) return;
-    const image = preview.querySelector('img');
-    if (image.hasAttribute('src')) return;
-    image.addEventListener('load', () => { image.hidden = false; preview.querySelector('.preview-loading').hidden = true; }, {once:true});
-    image.addEventListener('error', () => { image.hidden = true; preview.querySelector('.preview-loading').hidden = true; preview.querySelector('.preview-error').hidden = false; }, {once:true});
-    if (image.dataset.dual !== 'true') { if(state.timelinePreviewUrl){URL.revokeObjectURL(state.timelinePreviewUrl);state.timelinePreviewUrl=null;} image.src = image.dataset.previewSrc; return; }
-    fetch(image.dataset.previewSrc, {cache:'no-store'}).then(response => {
-      if (!response.ok) throw Error('预览不可用');
-      const pages = Number(response.headers.get('X-Timeline-Pages')) || 1;
-      return response.blob().then(blob => ({blob,pages}));
-    }).then(({blob,pages}) => {
-      if (!image.isConnected) return;
-      if (state.timelinePreviewUrl) URL.revokeObjectURL(state.timelinePreviewUrl);
-      state.timelinePreviewUrl = URL.createObjectURL(blob); image.src = state.timelinePreviewUrl;
-      const page = state.timelinePreviewPage || 1;
-      $('timelinePreviewPage').textContent = `第 ${page} / ${pages} 页`;
-      $('timelinePreviewPrevious').disabled = page <= 1; $('timelinePreviewNext').disabled = page >= pages;
-    }).catch(() => { if (image.isConnected) {image.hidden=true;preview.querySelector('.preview-loading').hidden=true;preview.querySelector('.preview-error').hidden=false;} });
-  }
-  function renderTimelineDelivery(job, visibleCount) {
-    const links = (items, revision) => items.map((row,index)=>({row,index})).filter(({row})=>!row.name.endsWith('.json')).map(({row,index})=>`
-      <a href="${base()}/${job.id}/artifacts/${index}?revision=${revision}" download="${esc(row.name)}" title="${esc(row.name)}" data-save-work-product>
-        <span class="file-format" data-format="${esc(row.name.split('.').pop().toUpperCase())}" aria-hidden="true"></span><span>${esc(row.name)}</span>${icon('download')}
-      </a>`).join('');
-    const history = (job.versions || []).filter(version => version.revision !== job.revision);
-    return `<details id="timelineDelivery" class="timeline-delivery" ${state.timelineDeliveryOpen?'open':''}>
-      <summary>${icon('download')}<span>导出时间轴</span>${icon('chevron')}</summary>
-      ${renderTimelineExport(job, visibleCount)}
-      <div class="timeline-delivery-heading"><h3>时间轴历史成果</h3><span class="note">当前成果版本：${job.revision} · ${timelineExportStyles[job.export_options?.style || 'axis'][0]}</span></div>
-      <div class="downloads">${links(job.artifacts,job.revision)}</div>
-      ${history.length?`<details class="timeline-versions" ${state.timelineVersionsOpen?'open':''}><summary>${icon('chevron')}历史成果版本</summary>${history.map(version=>`<p class="note">第 ${version.revision} 版</p><div class="downloads">${links(version.artifacts,version.revision)}</div>`).join('')}</details>`: ''}
-    </details>`;
   }
   function stopTimelineGlow() {
     timelineGlowGeneration++;
@@ -1484,7 +1408,6 @@
     downloads.hidden = !downloadHtml;
   }
   function renderDetail(){
-    const previousDelivery = $('timelineDelivery');
     const job = state.job;
     if (!job) return;
     const existingReview = $('detail').querySelector('.timeline-editor:not([hidden])');
@@ -1503,27 +1426,19 @@
       });
       return;
     }
-    if (completed && timelineJob !== job.id) {
-      state.timelineDeliveryOpen = false;
-      state.exportPreviewOpen = true;
-      state.timelineVersionsOpen = false;
-      state.timelineExportDraft = null;
-      closeTimelinePopovers();
-    } else if (previousDelivery) {
-      state.timelineDeliveryOpen = previousDelivery.open;
-      state.exportPreviewOpen = previousDelivery.querySelector('.export-preview').open;
-      state.timelineVersionsOpen = previousDelivery.querySelector('.timeline-versions')?.open;
-    }
+    const newTimeline = completed && timelineJob !== job.id;
+    timelineDelivery.beforeRender(newTimeline);
+    if (newTimeline) closeTimelinePopovers();
     $('detailPanel').hidden=false;$('detailPanel').classList.toggle('is-delivered',job.status==='completed');document.body.classList.toggle('reviewing-result',job.status==='completed');document.body.classList.toggle('timeline-progress-active',job.kind==='timeline'&&!completed&&state.kind==='timeline');if(job.status==='completed'&&$('detailPanel').dataset.deliveredJob!==job.id){$('inputStage').open=false;$('detailPanel').dataset.deliveredJob=job.id;}
     if (completed) {
       stopTimelineGlow();
       const visible = visibleTimelineEvents(job.timeline_events || []);
       const cards = timelineDisplayEvents(job, visible);
-      $('detail').innerHTML = renderTimeline(job, visible, cards) + renderTimelineDelivery(job, timelineFilter === 'excluded' ? 0 : cards.length);
+      $('detail').innerHTML = renderTimeline(job, visible, cards) + timelineDelivery.render(job, timelineFilter === 'excluded' ? 0 : cards.length);
       if (visible.length && window.ApexLifecycle?.active !== false) timelineAnimationPending = false;
       const editor = $('detail').querySelector('.timeline-editor:not([hidden])');
       if (editor && editor.dataset.reviewId === existingReview?.dataset.reviewId) editor.querySelector('.timeline-review-body').scrollTop = previousReviewScroll;
-      loadExportPreview();
+      timelineDelivery.loadPreview();
       syncTimelinePosition();
       requestAnimationFrame(() => window.dispatchEvent(new Event('scroll')));
     } else if (job.kind === 'timeline') renderTimelineProgress(job);
@@ -1776,14 +1691,13 @@
   function renderTimeline(job, visible, cards = timelineDisplayEvents(job, visible)) {
     if (timelineJob !== job.id) {
       timelineJob = job.id;
-      state.timelinePreviewPage = 1;
+      timelineDelivery.resetDraft();
       timelineReviewOpen = false;
       timelineSelection = '';
       timelineFilter = 'all';
       timelineParty = '';
       timelineCategory = '';
       timelineSelected.clear();
-      state.timelineExportDraft = null;
     }
     if (job.status !== 'completed') return `<p class="note">已保留${(job.timeline_events||[]).length}项事件检查点；提取完成后可复核和导出。</p>`;
     const events = job.timeline_events || [];
@@ -2036,11 +1950,13 @@
   function openTimelinePurge(ids){pendingTimelinePurge={caseId:state.caseId,jobId:state.job.id,revision:state.job.revision,ids};$('timelinePurgeMessage').textContent=`确定彻底删除所选 ${ids.length} 项事件吗？`;$('timelinePurgeDialog').showModal();}
   $('timelinePurgeCancel').onclick=()=>{$('timelinePurgeDialog').close();pendingTimelinePurge=null;};
   $('timelinePurgeDialog').addEventListener('close',()=>{pendingTimelinePurge=null;});
-  $('timelinePurgeConfirm').onclick=async()=>{const pending=pendingTimelinePurge;if(!pending||state.busy)return;const button=$('timelinePurgeConfirm');button.disabled=true;busy(true);try{const updated=await send(`${base(pending.caseId)}/${pending.jobId}/timeline-purge`,'POST',{revision:pending.revision,event_ids:pending.ids});if(state.caseId!==pending.caseId||state.job?.id!==pending.jobId)return;state.job=updated;state.timelineExportRecord=null;state.reviewDirty=false;timelineSelected.clear();$('timelinePurgeDialog').close();renderDetail();await refresh();toast('已彻底删除所选事件');}catch(error){toast(error.message);}finally{button.disabled=false;busy(false);}};
+  $('timelinePurgeConfirm').onclick=async()=>{const pending=pendingTimelinePurge;if(!pending||state.busy)return;const button=$('timelinePurgeConfirm');button.disabled=true;busy(true);try{const updated=await send(`${base(pending.caseId)}/${pending.jobId}/timeline-purge`,'POST',{revision:pending.revision,event_ids:pending.ids});if(state.caseId!==pending.caseId||state.job?.id!==pending.jobId)return;state.job=updated;timelineDelivery.clearExportRecord();state.reviewDirty=false;timelineSelected.clear();$('timelinePurgeDialog').close();renderDetail();await refresh();toast('已彻底删除所选事件');}catch(error){toast(error.message);}finally{button.disabled=false;busy(false);}};
   async function handleTimeline(event){
     if(state.job?.kind!=='timeline'||state.busy)return false;
     if(event.target.matches('[data-time-select]')){if(event.target.checked)timelineSelected.add(event.target.dataset.timeSelect);else timelineSelected.delete(event.target.dataset.timeSelect);syncTimelineSelection();return true;}
-    const button = event.target.closest('[data-duplicate-event],[data-group-review],[data-mini-target],[data-time-event],[data-time-filter],[data-time-party],[data-time-category],[data-time-status],[data-time-source],[data-delete-event],[data-restore-event],[data-purge-event],#timelineExportFolder,#timelineDownloadCenter,#closeTimelineReview,#emptyTimelineAction,#resetTimelineFilters,#removeTimelineSelected,#clearTimelineSelection,#restoreTimelineSelected,#purgeTimelineSelected,#saveTimeline,#saveTimelineReview,#restoreTimeline,[data-export-style],[data-timeline-orientation],#timelineSelectAllFormats,#timelinePreviewPrevious,#timelinePreviewNext');
+    const deliveryAction = timelineDelivery.findAction(event.target);
+    if (deliveryAction) return timelineDelivery.handleClick(deliveryAction);
+    const button = event.target.closest('[data-duplicate-event],[data-group-review],[data-mini-target],[data-time-event],[data-time-filter],[data-time-party],[data-time-category],[data-time-status],[data-time-source],[data-delete-event],[data-restore-event],[data-purge-event],#closeTimelineReview,#emptyTimelineAction,#resetTimelineFilters,#removeTimelineSelected,#clearTimelineSelection,#restoreTimelineSelected,#purgeTimelineSelected,#saveTimelineReview,#restoreTimeline');
     if (!button) return false;
     if (button.dataset.duplicateEvent) {
       captureTimeline();
@@ -2068,8 +1984,6 @@
       $('closeTimelineReview')?.focus({preventScroll:true});
       return true;
     }
-    if(button.id==='timelineDownloadCenter'){window.ApexDownloads?.openCenter();return true;}
-    if(button.id==='timelineExportFolder'){const record=state.timelineExportRecord;if(record)try{await send(`/api/download-center/records/${encodeURIComponent(record.id)}/open`,'POST',{});}catch(error){toast(error.message);}return true;}
     if (button.id === 'closeTimelineReview') { dismissTimelineReview(true); return true; }
     if (button.id === 'emptyTimelineAction' && timelineFilter === 'all' && !timelineParty && !timelineCategory) {
       $('topTimelineManual').click();
@@ -2078,7 +1992,7 @@
     const filter = ['timeFilter','timeParty','timeCategory'].find(key => button.dataset[key]);
     if (filter || ['resetTimelineFilters','emptyTimelineAction'].includes(button.id)) {
       captureTimeline();
-      state.timelinePreviewPage = 1;
+      timelineDelivery.resetPage();
       timelineSelected.clear();
       if (!filter) { timelineFilter = 'all'; timelineParty = timelineCategory = ''; }
       if (filter === 'timeFilter') timelineFilter = button.dataset.timeFilter;
@@ -2090,25 +2004,6 @@
         const replacement = [...$('timelineTopFilters').querySelectorAll('button')].find(node => filter && node.dataset[filter] === button.dataset[filter]);
         (replacement || $('refresh')).focus({preventScroll:true});
       }
-      return true;
-    }
-    if (button.id === 'timelinePreviewPrevious' || button.id === 'timelinePreviewNext') {
-      state.timelinePreviewPage = (state.timelinePreviewPage || 1) + (button.id === 'timelinePreviewNext' ? 1 : -1);
-      renderDetail(); return true;
-    }
-    if (button.id === 'timelineSelectAllFormats') {
-      state.timelineFormats = ['pdf','svg','docx','xlsx','md'];
-      renderDetail(); $('timelineSelectAllFormats')?.focus({preventScroll:true}); return true;
-    }
-    if (button.dataset.timelineOrientation) {
-      state.timelineOrientation = button.dataset.timelineOrientation; state.timelinePreviewPage = 1;
-      renderDetail(); $('detail').querySelector(`[data-timeline-orientation="${button.dataset.timelineOrientation}"]`)?.focus({preventScroll:true}); return true;
-    }
-    if (button.dataset.exportStyle) {
-      state.timelinePreviewPage = 1;
-      state.timelineExportDraft = {...(state.timelineExportDraft || state.job.export_options || {include_evidence:true}), style:button.dataset.exportStyle};
-      renderDetail();
-      $('detail').querySelector(`[data-export-style="${button.dataset.exportStyle}"]`)?.focus({preventScroll:true});
       return true;
     }
     if (button.dataset.timeEvent) {
@@ -2166,30 +2061,8 @@
           return {...update, status, note:row.before_delete_note || (status === 'amended' ? '恢复已修改事件' : '')};
         });
         state.job=await send(`${base()}/${state.job.id}/timeline`,'PUT',{revision:state.job.revision,events:updates,export_options:state.job.export_options});
-        timelineSelected.clear();state.timelineExportRecord=null;state.reviewDirty=false;renderDetail();await refresh();toast(restoring?'已恢复所选事件':'已移至“已删除”，可恢复或彻底删除');
+        timelineSelected.clear();timelineDelivery.clearExportRecord();state.reviewDirty=false;renderDetail();await refresh();toast(restoring?'已恢复所选事件':'已移至“已删除”，可恢复或彻底删除');
       }catch(error){toast(error.message);}finally{busy(false);}
-      return true;
-    }
-    const generating = button.id === 'saveTimeline';
-    if (generating && state.reviewDirty) {
-      toast('请先保存或撤销事件修改，再生成文件');
-      return true;
-    }
-    if (generating) {
-      const job = state.job;
-      const settings = state.timelineExportDraft || job.export_options || {style:'axis',include_evidence:true};
-      const formats = settings.style === 'dual' ? ['pdf'] : (state.timelineFormats || ['pdf','svg','docx','xlsx','md']);
-      if (!formats.length) { toast('请至少选择一种文件格式'); return true; }
-      busy(true);
-      try {
-        const result = await send(`${base()}/${job.id}/timeline-export-files`, 'POST', {revision:job.revision,style:settings.style,include_evidence:settings.include_evidence,orientation:state.timelineOrientation||'landscape',formats,filter:timelineFilter,party:timelineParty,category:timelineCategory});
-        if (state.job?.id !== job.id) return true;
-        const records = result.records || [];
-        const folder = records[0]?.path?.split('/').slice(0,-1).join('/') || '时间轴成果';
-        state.timelineExportRecord = {jobId:job.id,id:records.find(row=>row.id)?.id,name:records.map(row=>row.name).join('、')};
-        renderDetail();
-        toast(`已保存 ${records.length} 个文件到 ${folder}${records.some(row=>row.warning) ? '。部分下载中心记录暂未登记' : ''}`);
-      } catch(error) { toast(error.message); } finally { busy(false); }
       return true;
     }
     busy(true);
@@ -2201,7 +2074,7 @@
         toast('已撤销未保存的修改');
       } else {
         state.job = await send(`${base()}/${state.job.id}/timeline`, 'PUT', {revision:state.job.revision,events:timelineUpdates(true),export_options:state.job.export_options});
-        state.timelineExportRecord = null;
+        timelineDelivery.clearExportRecord();
         state.reviewDirty = false;
         renderDetail();
         toast('时间轴已保存，导出文件已更新');
@@ -2231,18 +2104,7 @@
 
   function captureReviews(){if(!state.job)return;document.querySelectorAll('[data-result]').forEach(el=>{const row=state.job.results.find(item=>item.id===el.dataset.result);if(row)row.review_note=el.querySelector('[data-note]').value;});}
   $('detail').addEventListener('input', event => {
-    if (event.target.matches('[data-timeline-format]')) {
-      const selected = new Set(state.timelineFormats || ['pdf','svg','docx','xlsx','md']);
-      if (event.target.checked) selected.add(event.target.dataset.timelineFormat); else selected.delete(event.target.dataset.timelineFormat);
-      state.timelineFormats = [...selected]; return;
-    }
-    if (event.target.id === 'timelineEvidence') {
-      state.timelinePreviewPage = 1;
-      state.timelineExportDraft = {...(state.timelineExportDraft || state.job.export_options || {style:'axis'}), include_evidence:event.target.checked};
-      renderDetail();
-      $('timelineEvidence')?.focus({preventScroll:true});
-      return;
-    }
+    if (timelineDelivery.handleInput(event)) return;
     if (event.target.matches('[data-time-field]')) {
       const row = state.job.timeline_events.find(row => row.id === timelineSelection);
       if (event.target.dataset.timeField === 'date_text') row._savedDateText ??= row.date_text;
@@ -2291,7 +2153,7 @@
       }};
   }
   $('detail').addEventListener('toggle', event => {
-    if (event.target.matches('.timeline-delivery,.export-preview')) loadExportPreview();
+    if (event.target.matches('.timeline-delivery,.export-preview')) timelineDelivery.loadPreview();
     if (event.target.matches('[data-knowledge-details]') && state.job?.kind === 'knowledge_match') {
       window.StellaCaseKnowledge.showContext(event.target, knowledgeContext());
     }
@@ -2398,6 +2260,13 @@
       action.disabled = false;
     }
   };
+  const timelineDelivery = window.StellaTimelineDelivery.create({
+    $, esc, icon, base, send, toast, busy, renderDetail, scrollBehavior,
+    getJob: () => state.job,
+    getFilters: () => ({filter:timelineFilter, party:timelineParty, category:timelineCategory}),
+    isReviewDirty: () => state.reviewDirty,
+  });
+
   const evidencePlan = window.StellaWorkflowEvidence.create({
     $, icon, esc, api, send, base, toast, busy, sourceLocation, resultNames, reviewNames,
     openWorkspaceJob, refresh, schedule,

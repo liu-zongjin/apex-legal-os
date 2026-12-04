@@ -1537,7 +1537,10 @@ in unpublished staging, never register a downloadable artifact. Task/artifact
 identity is independent of display filenames. Previous export revisions remain
 downloadable. The workbench reuses the registered case picker and file browser.
 Timeline export offers explicit file-format selection and writes named files into
-`stella办案工作成果/时间轴成果`, with download-center records. Visualization exports
+`stella办案工作成果/时间轴成果`, with download-center records.
+`frontend/case-workflow-timeline-delivery.js` owns export settings, previews and
+historical output links. Each paginated preview image has at most one request
+in flight. Visualization exports
 save SVG and PNG under `诉讼可视化`. Regeneration uses the saved generation settings
 or the materials cited by legacy diagrams and saves a separate diagram in the same
 case. The editor keeps a bounded per-diagram undo history in the open workbench;

@@ -416,7 +416,34 @@ def run(output):
                 page.locator('#timelineSelectAllFormats').click()
                 assert page.locator('[data-timeline-format]:checked').count()==5
                 page.locator('[data-export-style="dual"]').click()
-                page.locator('[data-timeline-orientation="portrait"]').click()
+                page.evaluate("""() => {
+                    const fetchOriginal = window.fetch;
+                    let resume;
+                    const paused = new Promise(resolve => { resume = resolve; });
+                    window.timelinePortraitRequests = 0;
+                    window.finishTimelinePreviewFixture = () => {
+                        window.fetch = fetchOriginal;
+                        resume();
+                    };
+                    window.fetch = (input, options) => {
+                        const url = String(input);
+                        if (!url.includes('/timeline-preview?') || !url.includes('orientation=portrait')) {
+                            return fetchOriginal(input, options);
+                        }
+                        window.timelinePortraitRequests++;
+                        return paused.then(() => fetchOriginal(input, options));
+                    };
+                }""")
+                try:
+                    page.locator('[data-timeline-orientation="portrait"]').click()
+                    page.evaluate("""() => {
+                        const preview = document.querySelector('.timeline-delivery .export-preview');
+                        preview.dispatchEvent(new Event('toggle'));
+                        preview.dispatchEvent(new Event('toggle'));
+                    }""")
+                    assert page.evaluate('window.timelinePortraitRequests') == 1, 'one preview should make only one request'
+                finally:
+                    page.evaluate('window.finishTimelinePreviewFixture()')
                 page.wait_for_function("document.querySelector('.export-paper img')?.getAttribute('src')?.startsWith('blob:')")
                 page.wait_for_function("""() => {
                     const image = document.querySelector('.export-paper img');
