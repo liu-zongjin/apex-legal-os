@@ -27,6 +27,7 @@ from typing import Optional, List, Dict, Any
 import asyncio
 import importlib
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import closing
 
 import requests
 from bs4 import BeautifulSoup
@@ -89,6 +90,18 @@ from .ask_export_rendering import (
 from .ask_context import DEFER_COMPLETION as _ASK_DEFER_COMPLETION
 from .ask_context import normalise_conversation_context as _normalise_ask_conversation_context
 from . import ask_intent, ask_single_source
+from .ask_prompt import MCP_SOURCE_LABELS, build_research_prompt
+from .ask_routing import (
+    AUTO_MCP_SOURCE_CATALOG as _AUTO_MCP_SOURCE_CATALOG,
+    ENTERPRISE_HISTORY_MARKERS as _AUTO_ENTERPRISE_HISTORY_MARKERS,
+    ENTERPRISE_PEOPLE_MARKERS as _AUTO_ENTERPRISE_PEOPLE_MARKERS,
+    ENTERPRISE_RISK_MARKERS as _AUTO_ENTERPRISE_RISK_MARKERS,
+    auto_mcp_allowed as _auto_mcp_allowed,
+    explicit_external_lookup as _explicit_external_lookup,
+    mandatory_auto_mcp_sources as _mandatory_auto_mcp_sources,
+    plan_auto_mcp_sources,
+    route_ask_sources,
+)
 from .ask_intent import explicit_subquestions as _explicit_ask_subquestions
 from .ask_intent import needs_intent_plan as _ask_needs_intent_plan
 from .database import connect_database
@@ -6224,68 +6237,6 @@ async def _plan_enterprise_mcp_query(question: str) -> Dict[str, str]:
     return {"company_name": company_name, "person_name": person_name, "intent": intent}
 
 
-_AUTO_MCP_SOURCE_CATALOG = {
-    "aluris": "法随权威案例库：指导案例、公报案例、典型案例及法答网案例",
-    "national_law": "国家法律法规数据库：现行或待生效法规原文、效力状态",
-    "yuandian_case": "元典案例库：普通裁判文书、权威案例、案例详情",
-    "yuandian_law": "元典法律法规：法规、法条的语义/关键词检索及详情",
-    "pkulaw_case": "北大法宝案例库：案例语义检索、关键词检索、裁判内容",
-    "pkulaw_law": "北大法宝法律法规：法规与指定条文的精确查询",
-    "qcc_company": "企查查企业信息：工商、开票/发票资料、税号、开户行、联系方式、股东、实控人、年报、财务、分支机构等",
-    "qcc_history": "企查查历史信息：历史工商变更、历史风险记录、历史任职与投资",
-    "qcc_executive": "企查查董监高画像：现任/历史任职、对外任职、持股与个人关联信息",
-    "qcc_risk": "企查查司法风险：涉诉、失信、被执行、限高、处罚、欠税、抵押质押、破产等企业风险",
-    "qcc_case": "企查查司法案例：普通及权威裁判案例、案例溯源",
-    "qcc_law": "企查查法律法规：法规法条检索及引用溯源",
-    "finchina": "万得财汇企业数据：企业画像、财务、股权、司法、处罚、信用评级、担保及经营情报",
-    "qq_mail": "QQ邮箱：查收邮件、读取邮件内容、收集发票账单等邮件附件",
-    "qq_exmail": "腾讯企业邮箱：查收企业邮件、读取邮件内容、收集发票账单等邮件附件",
-    "netease_exmail": "网易企业邮箱：查收企业邮件、读取邮件内容、收集发票账单等邮件附件",
-}
-
-_AUTO_ENTERPRISE_INFO_MARKERS = (
-    "发票", "开票", "税号", "纳税人识别号", "开户行", "工商信息",
-    "工商登记", "登记信息", "注册资本", "法定代表人", "股东", "实控人", "联系方式", "企业年报",
-)
-_AUTO_ENTERPRISE_HISTORY_MARKERS = (
-    "历史工商", "历史登记", "历史信息", "历史变更", "变更记录", "工商沿革",
-    "历史沿革", "曾用名", "更名前", "变更情况",
-)
-_AUTO_ENTERPRISE_PEOPLE_MARKERS = (
-    "交叉任职", "交叉任用", "共同任职", "共同人员", "重合人员", "主要人员",
-    "董监高", "高管", "董事", "监事", "经理", "历史任职", "任职情况",
-)
-_AUTO_ENTERPRISE_RISK_MARKERS = (
-    "失信", "被执行", "限高", "欠税", "司法风险", "经营异常",
-)
-
-
-def _mandatory_auto_mcp_sources(question: str, mandatory: Optional[dict] = None) -> List[str]:
-    """对具有唯一数据归属的高确定性问题提供不可漏掉的路由护栏。"""
-    text = str(question or "")
-    result = []
-    policy = mandatory or {"company_info": ["qcc_company"], "company_risk": ["qcc_risk"]}
-    if any(marker in text for marker in _AUTO_ENTERPRISE_INFO_MARKERS):
-        result.extend(policy.get("company_info") or [])
-    if any(marker in text for marker in _AUTO_ENTERPRISE_HISTORY_MARKERS):
-        result.extend(policy.get("company_history") or [])
-    if any(marker in text for marker in _AUTO_ENTERPRISE_PEOPLE_MARKERS):
-        result.extend(policy.get("company_people") or [])
-    if any(marker in text for marker in _AUTO_ENTERPRISE_RISK_MARKERS):
-        result.extend(policy.get("company_risk") or [])
-    return result
-
-
-def _auto_mcp_allowed(source_mode: str, mcp_only: bool) -> bool:
-    """用户显式限定数据源时不得自动补检 MCP。
-
-    「仅本地知识库」与「仅用公开互联网案例」都是对数据来源的承诺：
-    前者不得补检 MCP，后者不得补检任何案例 MCP，否则界面承诺与实际
-    检索范围不一致。
-    """
-    return not mcp_only and source_mode not in ("local_only", "public_web_cases")
-
-
 async def _plan_auto_mcp_sources(
     question: str,
     allowed_sources: Optional[set] = None,
@@ -6293,76 +6244,11 @@ async def _plan_auto_mcp_sources(
     mandatory: Optional[dict] = None,
     model: Optional[str] = None,
 ) -> set:
-    """按用户诉求从允许范围内选择实际需要调用的 MCP。"""
-    allowed = _AUTO_MCP_SOURCE_CATALOG.keys() if allowed_sources is None else allowed_sources
-    catalog = {
-        source: description for source, description in _AUTO_MCP_SOURCE_CATALOG.items()
-        if source in allowed
-    }
-    if not catalog:
-        return set()
-    schema = {"task": "research", "sources": [], "reason": ""}
-    messages = [
-        {
-            "role": "system",
-            "content": (
-                "你是法律操作系统的MCP来源路由器。必须先判断用户问题是否需要结构化外部数据。"
-                "只选择能直接提供所需事实或原文的来源，最多3个；不要因来源可用就全部选择。"
-                "企业的发票/开票资料、税号、开户行、工商、联系方式等问题必须选择qcc_company；"
-                "企业历史工商、历史登记、历史变更或沿革问题必须选择qcc_history；"
-                "企业主要人员、董监高、任职或交叉任职问题必须选择qcc_executive；"
-                "企业司法信用风险优先qcc_risk；纯本地文章总结或闲聊返回空数组。"
-                "同时按当前任务目的而非个别关键词判断task："
-                "answer=普通交流、创作、改写、翻译、解释概念或只需处理用户已给文本；"
-                "research=需要本地资料、真实案例、准确法条或企业事实；"
-                "web=需要当前公开网络信息且上述专用数据源不适用。"
-                "题材涉及法律不等于必须检索，例如创作或润色法律主题文本仍可为answer。"
-                "最新价格/天气/新闻不能按已有知识回答。不要因历史曾检索就忽略当前已换任务。"
-                "只输出合法JSON，不要解释。"
-            ),
-        },
-        {
-            "role": "user",
-            "content": (
-                f"用户原话：{question}\n"
-                f"用户允许使用的来源：{json.dumps(catalog, ensure_ascii=False)}\n"
-                f"按此结构返回：{json.dumps(schema, ensure_ascii=False)}"
-            ),
-        },
-    ]
-    try:
-        raw_result, _ = await asyncio.wait_for(
-            _call_ai_with_fallback(
-                model or DEFAULT_AI_MODEL, messages, temperature=0.0, max_tokens=300
-            ),
-            timeout=10.0,
-        )
-        raw_answer, _reasoning, _finish_reason = _extract_ai_choice(raw_result)
-        plan = parse_model_json(raw_answer)
-        from . import ai_input
-        if isinstance(plan, dict) and ai_input.SCOPE.get() is not None:
-            ai_input.SCOPE.get()['task'] = plan.get('task') if plan.get('task') in {'answer', 'research', 'web'} else 'research'
-        proposed = plan.get("sources") if isinstance(plan, dict) else []
-        if isinstance(plan, dict) and plan.get('task') == 'answer' and proposed == []:
-            return set()
-        if isinstance(proposed, list):
-            selected = [
-                str(source).strip() for source in proposed
-                if str(source).strip() in catalog
-            ]
-            prioritized = [
-                source for source in _mandatory_auto_mcp_sources(question, mandatory)
-                if source in catalog
-            ] + selected
-            return set(list(dict.fromkeys(prioritized))[:max(1, min(int(max_sources), 5))])
-    except Exception:
-        pass
-
-    # AI 路由暂不可用时，对高确定性的企业专项问题保底；这不是主路由。
-    return {
-        source for source in _mandatory_auto_mcp_sources(question, mandatory)
-        if source in catalog
-    }
+    return await plan_auto_mcp_sources(
+        question, allowed_sources, max_sources, mandatory, model,
+        default_model=DEFAULT_AI_MODEL, call_ai=_call_ai_with_fallback,
+        extract_choice=_extract_ai_choice, parse_json=parse_model_json,
+    )
 
 
 def _enterprise_mcp_query_text(question: str, plan: Dict[str, str]) -> str:
@@ -6380,16 +6266,6 @@ def _enterprise_mcp_query_text(question: str, plan: Dict[str, str]) -> str:
     # AI 解析出的企业名称会让所有专项查询错误降级为通用工商查询。
     parts.append(f"用户原始查询：{question}")
     return "；".join(parts)
-
-
-def _explicit_external_lookup(question: str) -> bool:
-    """Protect clear lookup requests from an erroneous direct-answer route."""
-    text = (question or '').strip()
-    if re.search(r'润色|改写|翻译|写一段|写个|起草', text):
-        return False
-    return bool(re.search(r'(?:查询|查找|检索|核查|核实|调查|搜索|查一下|查一查).{0,60}(?:公司|企业|工商|股东|任职|司法|风险|案例|法条|法规|法律数据库)', text))
-
-
 
 
 async def _plan_ask_intent(question: str, history: list, model: str, allowed_sources: set) -> dict:
@@ -6621,120 +6497,48 @@ async def ask_question(
     strategy_config = strategy["config"]
     strategy_version_id = strategy["id"]
     _ask_progress_event(request_id, "received", "已接收问题，开始识别任务类型与检索范围")
-    legacy_source_modes = {
-        "aluris_only": {"aluris"},
-        "national_law_only": {"national_law"},
-        "mcp_both": {"aluris", "national_law"},
-    }
-    allowed_mcp_sources = set(strategy_config["routing"]["allowed_sources"])
-    if not platform_enabled("quark"):
-        allowed_mcp_sources.discard("quark_drive")
-    if source_mode in ("hybrid", "local_only", "public_web_cases"):
-        selected_mcp_sources = set()
-    elif source_mode in legacy_source_modes or source_mode.startswith("mcp:"):
-        # MCP-only 是一个数据隔离承诺，不能因为前端传参异常就静默降级为
-        # hybrid（否则会意外把本地知识库混入用户明确选定的来源中）。
-        requested_mcp_sources = legacy_source_modes.get(source_mode)
-        if requested_mcp_sources is None:
-            requested_mcp_sources = {value.strip() for value in source_mode[4:].split(",") if value.strip()}
-        invalid_mcp_sources = requested_mcp_sources - allowed_mcp_sources
-        if not requested_mcp_sources or invalid_mcp_sources:
-            invalid_text = "、".join(sorted(invalid_mcp_sources)) or "空选择"
-            raise HTTPException(status_code=400, detail=f"MCP 来源参数无效：{invalid_text}")
-        selected_mcp_sources = requested_mcp_sources
-    else:
-        source_mode = "hybrid"
-        selected_mcp_sources = set()
+    route = await route_ask_sources(
+        original_question,
+        source_mode=source_mode,
+        model=model,
+        history=follow_up_context,
+        has_article_scope=bool(article_ids),
+        case_search=case_search,
+        routing=strategy_config["routing"],
+        quark_enabled=platform_enabled("quark"),
+        default_case_sources=lambda: CASE_SEARCH_SOURCE_SOURCES[_case_search_source_preference()],
+        needs_intent_plan=_ask_needs_intent_plan,
+        plan_intent=_plan_ask_intent,
+        resolve_follow_up=_resolve_follow_up_question,
+        plan_auto_mcp=_plan_auto_mcp_sources,
+        progress=lambda phase, message, **kwargs: _ask_progress_event(request_id, phase, message, **kwargs),
+    )
+    source_mode = route.source_mode
+    intent_plan = route.intent_plan
+    if task_kind := route.direct_task_kind:
+        result = await _ask_direct_ai(
+            original_question, model, conversation_context, skill_id, request_id,
+            'direct_ai_web' if task_kind == 'web' else 'direct_ai', intent_plan=intent_plan,
+        )
+        result['task_understanding'] = intent_plan
+        if intent_plan['status'] == 'ready':
+            result['research_trace'] = ['任务分析提取的原话要点：' + '；'.join(intent_plan['tasks']) + '。最终回答仍以用户原话为准。']
+        if intent_plan['status'] == 'unavailable':
+            result['warnings'] = list(result.get('warnings') or []) + ['前置任务分析未完成，已保留原话继续处理；复杂要求请核对是否全部覆盖']
+        result['source_mode'] = source_mode
+        result['task_route'] = task_kind
+        return result
+
+    question = route.question  # Retrieval aid only; the original remains authoritative.
+    allowed_mcp_sources = route.allowed_mcp_sources
+    selected_mcp_sources = route.selected_mcp_sources
+    auto_mcp_sources = route.auto_mcp_sources
+    automatic_case_sources = route.automatic_case_sources
+    mcp_auto_allowed = route.mcp_auto_allowed
+    effective_mcp_sources = auto_mcp_sources | selected_mcp_sources
     local_only = source_mode == "local_only"
     public_web_case_mode = source_mode == "public_web_cases"
     mcp_only = bool(selected_mcp_sources)
-    # 公开互联网案例模式与「仅本地知识库」一样，是用户明确的数据源承诺：
-    # 该模式下不得自动补检任何 MCP，否则界面上写「仅用公开互联网」而实际夹带 MCP 数据。
-    mcp_auto_allowed = _auto_mcp_allowed(source_mode, mcp_only)
-    automatic_case_sources = CASE_SEARCH_SOURCE_SOURCES[_case_search_source_preference()] if mcp_auto_allowed else []
-    allowed_auto_mcp_sources = allowed_mcp_sources & _AUTO_MCP_SOURCE_CATALOG.keys()
-    if mcp_auto_allowed and "aluris" not in automatic_case_sources:
-        allowed_auto_mcp_sources -= {"aluris", "yuandian_case", "pkulaw_case", "qcc_case"}
-    permitted_for_plan = (selected_mcp_sources if mcp_only else set() if local_only or public_web_case_mode or article_ids else allowed_auto_mcp_sources)
-    if _ask_needs_intent_plan(original_question):
-        _ask_progress_event(request_id, 'intent_start', '正在分析用户原话和当前任务范围')
-    intent_plan = await _plan_ask_intent(original_question, follow_up_context, model, permitted_for_plan)
-    if intent_plan['status'] != 'skipped':
-        _ask_progress_event(request_id, 'intent_plan',
-            '已提取原话中的任务要点，继续核对资料范围' if intent_plan['status'] == 'ready' else '任务分析暂不可用，将保留原话继续处理', data={'tasks': intent_plan.get('tasks', []), 'uncertainties': intent_plan.get('uncertainties', [])})
-    resolved_question = await _resolve_follow_up_question(original_question, follow_up_context)
-    if resolved_question != original_question:
-        _ask_progress_event(request_id, "follow_up_context", "已结合本对话上文补全本次续问的检索对象")
-    question = resolved_question  # Retrieval aid only; the original remains authoritative.
-    auto_mcp_sources = set()
-    routed_selected_mcp_sources = set()
-    if source_mode == "hybrid" and not article_ids:
-        from . import ai_input
-        if intent_plan.get('task_kind') in {'answer', 'research', 'web'}:
-            task_kind = intent_plan['task_kind']
-            if task_kind == 'answer' and _explicit_external_lookup(original_question):
-                task_kind = 'research'
-            proposed = [source for source in intent_plan.get('sources', []) if source in allowed_auto_mcp_sources]
-            mandatory = [] if task_kind == 'answer' and not proposed else [
-                source for source in _mandatory_auto_mcp_sources(question, strategy_config['routing']['mandatory'])
-                if source in allowed_auto_mcp_sources]
-            maximum = max(1, min(int(strategy_config['routing']['max_auto_sources']), 5))
-            auto_mcp_sources = set(list(dict.fromkeys(mandatory + proposed))[:maximum])
-            if ai_input.SCOPE.get() is not None:
-                ai_input.SCOPE.get()['task'] = task_kind
-        else:
-            auto_mcp_sources = await _plan_auto_mcp_sources(
-                question,
-                allowed_sources=allowed_auto_mcp_sources,
-                max_sources=strategy_config["routing"]["max_auto_sources"],
-                mandatory=strategy_config["routing"]["mandatory"],
-                model=model,
-            )
-            task_kind = (ai_input.SCOPE.get() or {}).get('task')
-        if task_kind == 'answer' and _explicit_external_lookup(original_question):
-            task_kind = 'research'
-            auto_mcp_sources.update(source for source in _mandatory_auto_mcp_sources(
-                original_question, strategy_config['routing']['mandatory']) if source in allowed_auto_mcp_sources)
-        if not auto_mcp_sources and not case_search and not article_ids and task_kind in {'answer', 'web'} and not re.search(r'知识库|本地资料|本地文章', original_question):
-            _ask_progress_event(request_id, 'task_route', '已按当前任务选择直接回答' if task_kind == 'answer' else '已按当前任务选择公开网页检索')
-            result = await _ask_direct_ai(original_question, model, conversation_context, skill_id, request_id,
-                                          'direct_ai_web' if task_kind == 'web' else 'direct_ai', intent_plan=intent_plan)
-            result['task_understanding'] = intent_plan
-            if intent_plan['status'] == 'ready':
-                result['research_trace'] = ['任务分析提取的原话要点：' + '；'.join(intent_plan['tasks']) + '。最终回答仍以用户原话为准。']
-            if intent_plan['status'] == 'unavailable':
-                result['warnings'] = list(result.get('warnings') or []) + ['前置任务分析未完成，已保留用户原话继续处理；复杂要求请核对是否全部覆盖']
-            result['source_mode'] = source_mode
-            result['task_route'] = task_kind
-            return result
-    elif mcp_only:
-        # MCP-only 中的勾选是用户明确的数据源指令。此前多选时还会先调用
-        # 模型做二次筛选；一旦该路由请求超时，就会把三个已选来源全部筛成
-        # 空集合，并误报“均未返回数据”。这里直接调用用户勾选的来源，既符合
-        # “仅依据所选 MCP”的界面语义，也消除了模型路由这一单点故障。
-        routed_selected_mcp_sources = set(selected_mcp_sources)
-    effective_mcp_sources = auto_mcp_sources | routed_selected_mcp_sources
-    if auto_mcp_sources:
-        auto_labels = [
-            _AUTO_MCP_SOURCE_CATALOG[source].split("：", 1)[0]
-            for source in sorted(auto_mcp_sources)
-        ]
-        _ask_progress_event(
-            request_id,
-            "auto_mcp_route",
-            "AI 已识别问题所需的 MCP 来源：" + "、".join(auto_labels),
-            data={"auto_selected_sources": sorted(auto_mcp_sources)},
-        )
-    elif mcp_only and len(selected_mcp_sources) > 1:
-        _ask_progress_event(
-            request_id,
-            "selected_mcp_route",
-            "将按用户勾选范围调用全部 MCP 来源",
-            data={
-                "allowed_sources": sorted(selected_mcp_sources),
-                "routed_sources": sorted(routed_selected_mcp_sources),
-            },
-        )
     use_aluris_mcp = "aluris" in effective_mcp_sources
     use_national_law_mcp = "national_law" in effective_mcp_sources
     use_yuandian_case_mcp = "yuandian_case" in effective_mcp_sources
@@ -6754,36 +6558,16 @@ async def ask_question(
     use_netease_exmail_mcp = "netease_exmail" in effective_mcp_sources
     aluris_only = mcp_only and effective_mcp_sources == {"aluris"}
     national_law_only = mcp_only and effective_mcp_sources == {"national_law"}
-    mcp_both = mcp_only and effective_mcp_sources == {"aluris", "national_law"}
-    conn = get_db()
     scoped_ids = []
     if article_ids:
         try:
             scoped_ids = list(dict.fromkeys(int(value) for value in article_ids.split(',') if value.strip()))
         except ValueError:
-            conn.close()
             raise HTTPException(status_code=400, detail="文章范围参数无效")
         if not scoped_ids:
-            conn.close()
             raise HTTPException(status_code=400, detail="文章范围不能为空")
 
-    # ── 1. 获取知识库元信息（每次都获取，开销极小）──────────────
-    kb_meta = _get_kb_meta(conn)
-    kb_titles = kb_meta["titles"]
-    if scoped_ids:
-        scoped_set = set(scoped_ids)
-        kb_titles = [item for item in kb_titles if item["id"] in scoped_set]
-    kb_total = len(kb_titles) if scoped_ids else kb_meta["total"]
-
-    # 构建知识库概览文本（限制显示前50篇，防止 token 超限）
-    kb_overview_lines = [f"【知识库概览】本知识库共收录 {kb_total} 篇文章，以下为目录预览："]
-    for t in kb_titles[:50]:
-        kb_overview_lines.append(f"  · [{t['id']}] {t['title']}")
-    if len(kb_titles) > 50:
-        kb_overview_lines.append(f"  …（还有 {len(kb_titles) - 50} 篇文章未列出）")
-    kb_overview_text = "\n".join(kb_overview_lines)
-
-    # ── 2. 判断问题类型，决定检索策略 ──────────────────────────
+    # 判断问题类型，决定检索策略。
     is_meta = _is_kb_meta_question(question)
     is_casual = _is_casual_chat(question)
     forced_case_search = bool(case_search) and not is_meta and not is_casual
@@ -6819,7 +6603,6 @@ async def ask_question(
     # 夸克官方网盘助手已经完成“文件检索 → 文件理解 → 回答”的完整链路。
     # 单源模式直接交付其原始回答，避免再次交给通用模型改写或混入本地知识。
     if platform_enabled("quark") and selected_mcp_sources == {"quark_drive"}:
-        conn.close()
         return await ask_single_source.answer_drive(
             question, request_id, source_mode, strategy, strategy_version_id, classification, _ask_progress_event
         )
@@ -6827,67 +6610,81 @@ async def ask_question(
     # 邮箱单源模式：查收邮件、读取正文、收集发票附件都由邮箱适配器
     # 完成，直接交付其结果，不再混入本地知识或其它 MCP 来源。
     if selected_mcp_sources in ({"qq_mail"}, {"qq_exmail"}, {"netease_exmail"}):
-        conn.close()
         return await ask_single_source.answer_mail(
             question, request_id, next(iter(selected_mcp_sources)), source_mode, strategy,
             strategy_version_id, classification, _ask_progress_event,
         )
 
-    # “某法第N条原文”属于可确定定位的查询：直接从本地原文切出完整条文，
-    # 不再让通用语义检索或模型决定该条文是否存在。
-    if (
-        strategy_config["classification"]["exact_provision_enabled"]
-        and not forced_case_search and not mcp_only and not effective_mcp_sources
-        and not is_meta and not is_casual
-    ):
-        # Short-circuit only when the user's own request is a complete provision
-        # lookup; a rewritten follow-up must not erase additional requirements.
-        exact_match = _find_exact_provisions(
-            original_question, conn, article_ids=scoped_ids or None
-        )
-        if exact_match:
-            conn.close()
-            _ask_progress_event(
-                request_id, "exact_provision", "已从本地法规原文精确定位目标条文",
-                data={"law_title": exact_match.get("title") or "", "article_id": exact_match.get("id")},
-            )
-            response_payload = _exact_provision_response(exact_match, model, source_mode)
-            response_payload.update({
-                "strategy_version_id": strategy_version_id,
-                "strategy_version": strategy["version_label"],
-                "strategy_decision": classification,
-            })
-            _ask_progress_event(request_id, "complete", "问答完成", status="complete")
-            return response_payload
-
-    # 整合型问题（整理/汇总/列举所有相关内容）需要传更多内容给AI
     is_integrate = classification["is_integrate"]
-
+    kb_titles = []
+    kb_overview_text = ""
     relevant_articles = []
     sources = []
     subquestion_counts = []
+    if not mcp_only:
+        with closing(get_db()) as conn:
+            kb_meta = _get_kb_meta(conn)
+            kb_titles = kb_meta["titles"]
+            if scoped_ids:
+                scoped_set = set(scoped_ids)
+                kb_titles = [item for item in kb_titles if item["id"] in scoped_set]
+            kb_total = len(kb_titles) if scoped_ids else kb_meta["total"]
 
-    if not mcp_only and not is_meta and not is_casual:
-        # 检索所有相关文章（不再截断 top_k），让 AI 看到更完整的范围
-        _ask_progress_event(request_id, 'local_search_start', '正在指定范围内检索本地资料')
-        relevant_articles, subquestion_counts = _search_ask_articles(
-            question, conn,
-            top_k=(strategy_config["retrieval"]["case_top_k"] if case_intent else strategy_config["retrieval"]["ordinary_top_k"]),
-            article_ids=scoped_ids or None,
-            original_question=original_question,
-            plan_tasks=intent_plan.get('tasks'),
-        )
-        if subquestion_counts:
-            _ask_progress_event(request_id, "subquestion_retrieval",
-                f"已对原话中的 {len(subquestion_counts)} 个要点分别补充本地检索；命中不代表证据充分",
-                data={"candidate_counts": subquestion_counts})
-        _ask_progress_event(
-            request_id, "local_retrieval",
-            f"本地知识库检索完成，召回 {len(relevant_articles)} 篇相关文章",
-            data={"article_count": len(relevant_articles)},
-        )
+            # 构建知识库概览文本（限制显示前50篇，防止 token 超限）
+            kb_overview_lines = [f"【知识库概览】本知识库共收录 {kb_total} 篇文章，以下为目录预览："]
+            for t in kb_titles[:50]:
+                kb_overview_lines.append(f"  · [{t['id']}] {t['title']}")
+            if len(kb_titles) > 50:
+                kb_overview_lines.append(f"  …（还有 {len(kb_titles) - 50} 篇文章未列出）")
+            kb_overview_text = "\n".join(kb_overview_lines)
 
-    # ── 3. 构建文章正文上下文 ────────────────────────────────
+            # “某法第N条原文”属于可确定定位的查询：直接从本地原文切出完整条文，
+            # 不再让通用语义检索或模型决定该条文是否存在。
+            if (
+                strategy_config["classification"]["exact_provision_enabled"]
+                and not forced_case_search and not effective_mcp_sources
+                and not is_meta and not is_casual
+            ):
+                # Short-circuit only when the user's own request is a complete provision
+                # lookup; a rewritten follow-up must not erase additional requirements.
+                exact_match = _find_exact_provisions(
+                    original_question, conn, article_ids=scoped_ids or None
+                )
+                if exact_match:
+                    _ask_progress_event(
+                        request_id, "exact_provision", "已从本地法规原文精确定位目标条文",
+                        data={"law_title": exact_match.get("title") or "", "article_id": exact_match.get("id")},
+                    )
+                    response_payload = _exact_provision_response(exact_match, model, source_mode)
+                    response_payload.update({
+                        "strategy_version_id": strategy_version_id,
+                        "strategy_version": strategy["version_label"],
+                        "strategy_decision": classification,
+                    })
+                    _ask_progress_event(request_id, "complete", "问答完成", status="complete")
+                    return response_payload
+
+            if not is_meta and not is_casual:
+                # 检索所有相关文章（不再截断 top_k），让 AI 看到更完整的范围
+                _ask_progress_event(request_id, 'local_search_start', '正在指定范围内检索本地资料')
+                relevant_articles, subquestion_counts = _search_ask_articles(
+                    question, conn,
+                    top_k=(strategy_config["retrieval"]["case_top_k"] if case_intent else strategy_config["retrieval"]["ordinary_top_k"]),
+                    article_ids=scoped_ids or None,
+                    original_question=original_question,
+                    plan_tasks=intent_plan.get('tasks'),
+                )
+                if subquestion_counts:
+                    _ask_progress_event(request_id, "subquestion_retrieval",
+                        f"已对原话中的 {len(subquestion_counts)} 个要点分别补充本地检索；命中不代表证据充分",
+                        data={"candidate_counts": subquestion_counts})
+                _ask_progress_event(
+                    request_id, "local_retrieval",
+                    f"本地知识库检索完成，召回 {len(relevant_articles)} 篇相关文章",
+                    data={"article_count": len(relevant_articles)},
+                )
+
+    # 构建文章正文上下文。
     article_context_text = ""
     if relevant_articles:
         # 类案检索以已核验裁判详情为主，压缩本地文章背景，避免旁支观点挤占
@@ -7144,7 +6941,6 @@ async def ask_question(
             )
         except AlurisMCPError as exc:
             if aluris_only:
-                conn.close()
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             # 混合模式下远端案例库不可用时仍允许本地知识库正常回答。
             case_library_error = str(exc)
@@ -7180,7 +6976,6 @@ async def ask_question(
             )
         except NationalLawError as exc:
             if national_law_only:
-                conn.close()
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             # 混合模式或双 MCP 模式下，单个远端来源失败不阻断其他来源。
             national_law_error = str(exc)
@@ -7217,7 +7012,6 @@ async def ask_question(
             )
         except YuandianMCPError as exc:
             if selected_mcp_sources == {"yuandian_case"}:
-                conn.close()
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             yuandian_case_error = str(exc)
 
@@ -7251,7 +7045,6 @@ async def ask_question(
             )
         except PkuLawMCPError as exc:
             if selected_mcp_sources == {"pkulaw_case"}:
-                conn.close()
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             pkulaw_case_error = str(exc)
 
@@ -7280,7 +7073,6 @@ async def ask_question(
             _ask_progress_event(request_id, "yuandian_law", "元典法律法规检索完成")
         except YuandianMCPError as exc:
             if selected_mcp_sources == {"yuandian_law"}:
-                conn.close()
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             yuandian_law_error = str(exc)
 
@@ -7313,7 +7105,6 @@ async def ask_question(
             )
         except PkuLawMCPError as exc:
             if selected_mcp_sources == {"pkulaw_law"}:
-                conn.close()
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             pkulaw_law_error = str(exc)
 
@@ -7367,7 +7158,6 @@ async def ask_question(
             _ask_progress_event(request_id, "qcc_company", "企查查企业信息核验完成")
         except QccMCPError as exc:
             if selected_mcp_sources == {"qcc_company"}:
-                conn.close()
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             qcc_company_error = str(exc)
 
@@ -7479,7 +7269,6 @@ async def ask_question(
             _ask_progress_event(request_id, "qcc_risk", "企查查司法风险扫描完成")
         except QccMCPError as exc:
             if selected_mcp_sources == {"qcc_risk"}:
-                conn.close()
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             qcc_risk_error = str(exc)
 
@@ -7502,7 +7291,6 @@ async def ask_question(
             _ask_progress_event(request_id, "qcc_cases", "企查查司法案例检索完成")
         except QccMCPError as exc:
             if selected_mcp_sources == {"qcc_case"}:
-                conn.close()
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             qcc_case_error = str(exc)
 
@@ -7525,7 +7313,6 @@ async def ask_question(
             _ask_progress_event(request_id, "qcc_law", "企查查法律法规检索完成")
         except QccMCPError as exc:
             if selected_mcp_sources == {"qcc_law"}:
-                conn.close()
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             qcc_law_error = str(exc)
 
@@ -7549,7 +7336,6 @@ async def ask_question(
             _ask_progress_event(request_id, "finchina", "财汇企业画像与风险扫描完成")
         except FinChinaError as exc:
             if selected_mcp_sources == {"finchina"}:
-                conn.close()
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             finchina_error = str(exc)
 
@@ -7595,28 +7381,14 @@ async def ask_question(
     }
     routed_mcp_sources = effective_mcp_sources or selected_mcp_sources
     if mcp_only and not any(selected_mcp_contexts[source] for source in routed_mcp_sources):
-        source_labels = {
-            "aluris": "法随·案例库 MCP", "national_law": "国家法规库 MCP",
-            "yuandian_case": "元典·案例库 MCP", "yuandian_law": "元典·法律法规 MCP",
-            "pkulaw_case": "北大法宝·案例库 MCP", "pkulaw_law": "北大法宝·法律法规 MCP",
-            "qcc_company": "企查查·企业信息 MCP", "qcc_risk": "企查查·司法风险 MCP",
-            "qcc_history": "企查查·历史信息 MCP", "qcc_executive": "企查查·董监高画像 MCP",
-            "qcc_case": "企查查·司法案例 MCP", "qcc_law": "企查查·法律法规 MCP",
-            "finchina": "万得财汇 MCP",
-            "quark_drive": "夸克网盘 MCP",
-            "qq_mail": "QQ邮箱 MCP",
-            "qq_exmail": "腾讯企业邮箱 MCP",
-            "netease_exmail": "网易企业邮箱 MCP",
-        }
-        selected_names = "、".join(source_labels[source] for source in sorted(routed_mcp_sources))
+        selected_names = "、".join(MCP_SOURCE_LABELS[source] for source in sorted(routed_mcp_sources))
         failed_names = "；".join(
-            f"{source_labels[source]}：{selected_mcp_errors[source]}"
+            f"{MCP_SOURCE_LABELS[source]}：{selected_mcp_errors[source]}"
             for source in sorted(routed_mcp_sources) if selected_mcp_errors[source]
         )
         answer = f"所选 MCP（{selected_names}）当前未返回可用于回答的数据。请核对企业名称、案号或检索词后重试。"
         if failed_names:
             answer += f"\n\n调用情况：{failed_names}"
-        conn.close()
         _ask_progress_event(request_id, "complete", "所选 MCP 未返回可用数据，未使用本地知识库", status="complete")
         return {
             "answer": answer,
@@ -7641,9 +7413,10 @@ async def ask_question(
     knowledge_context_text = ""
     knowledge_context_citations = []
     if not mcp_only and not is_meta and not is_casual:
-        knowledge_context_text, knowledge_context_citations = approved_knowledge_context(
-            conn, question, article_ids=scoped_ids or None, limit=3 if case_intent else 6
-        )
+        with closing(get_db()) as conn:
+            knowledge_context_text, knowledge_context_citations = approved_knowledge_context(
+                conn, question, article_ids=scoped_ids or None, limit=3 if case_intent else 6
+            )
         existing_source_ids = {int(item.get("id") or 0) for item in sources}
         for citation in knowledge_context_citations:
             if citation["article_id"] not in existing_source_ids:
@@ -7673,203 +7446,26 @@ async def ask_question(
         except Exception:
             mcp_extra_context = ""
 
-    # ── 4. 构建最终 Prompt ───────────────────────────────────
-    skill_instruction = _ask_skill_instruction(skill_id, question) + "\n\n" + AI_ARTIFACT_INSTRUCTION
-    case_authority_instruction = (
-        "用户未指定排序方式时，列举裁判案例可按以下效力与参考层级排列："
-        "指导案例＞参考案例＞普通最高人民法院案例＞广东省高级人民法院案例＞"
-        "其他高级人民法院案例＞其他法院案例。"
-        "用户指定排序或数量时优先遵循；同层级可按争点相关性排列。"
+    system_prompt, user_message = build_research_prompt(
+        question,
+        source_mode=source_mode,
+        mcp_only=mcp_only,
+        allowed_mcp_sources=allowed_mcp_sources,
+        routed_mcp_sources=routed_mcp_sources,
+        mcp_contexts=selected_mcp_contexts,
+        workbuddy_context=mcp_extra_context,
+        kb_overview_text=kb_overview_text,
+        article_context_text=article_context_text,
+        knowledge_context_text=knowledge_context_text,
+        is_meta=is_meta,
+        is_casual=is_casual,
+        is_integrate=is_integrate,
+        skill_instruction=_ask_skill_instruction(skill_id, question) + "\n\n" + AI_ARTIFACT_INSTRUCTION,
+        case_report_instruction=_case_search_report_instruction(forced_case_search),
+        additional_instruction=strategy_config["generation"].get("additional_instruction", ""),
     )
-    legal_research_quality_instruction = """
 
-【法律研究质量规则】
-1. 先把用户命题改写为有适用条件的精确命题。不得把“通常不能直接判令履行尚未成立的本约”写成“预约合同本身一律不能履行”，也不得把个案趋势写成“司法实践完全一致”。
-2. 案例分为“直接支持”“限制/反向”“仅类比”三类。只有案件事实、诉讼请求和裁判理由均命中核心争点的，才可列为直接支持；相邻法理案件不得混入直接案例。
-3. 每案至少写明案号、法院、裁判日期、程序/是否终审、与待答问题相同的关键事实、法院实际处理结果、可支持的命题和不能支持的边界。不得只凭案名或摘要作结论。
-4. 元典结果标为“已调用详情接口核验”且证据类型为“裁判文书分析过程字段”或“普通案例全文片段”时，才可称为详情原文片段并使用引号。权威案例详情/裁判摘要、检索命中摘要均必须按其真实类型标注，禁止冒充裁判文书逐字原文。
-5. 不得补写检索材料中没有的案号、日期、法院、事实、裁判理由、链接或生效状态。字段缺失即写“检索结果未提供”；无法确认生效状态即写“生效状态未核”。
-6. 咨询型问题应按“责任规则—关键事实—举证责任—证据清单—可能责任分配”分析。事实不足时给条件化结论，不根据单一事实跳结论。例如，某区域只有一户能够进入，只能证明事实控制/使用条件，不能单独证明其属于产权上的专有部分。
-7. 按用户要求提供最直接、已核验的案例；用户未指定数量时可参考 4—8 件，宁缺毋滥。不得为凑数加入与争点无关的高层级案件。末尾列明检索局限、时际法和个案差异。
-8. 答案中不得出现工作草稿、提示词、续写指令、模型自述、[REF] 规划过程或“我需要/让我”等内部过程。回答必须在完整句子和完整案例处结束。
-9. 只回答用户提出的核心命题及其必要边界。不得顺带创设“解除权是否受诉讼时效限制”等用户未问、且证据包未直接要求分析的附带法律结论。每项概括性法律结论都必须能回指本次提供的法条或已核验案例字段。
-"""
-    legal_research_quality_instruction += _case_search_report_instruction(forced_case_search)
-    additional_instruction = strategy_config["generation"].get("additional_instruction", "")
-    if additional_instruction:
-        legal_research_quality_instruction += "\n【用户配置的回答要求】\n" + additional_instruction + "\n"
-    if mcp_only and not (aluris_only or national_law_only or mcp_both):
-        selected_source_labels = {
-            "aluris": "法随·案例库 MCP",
-            "national_law": "国家法规库 MCP",
-            "yuandian_case": "元典·案例库 MCP",
-            "yuandian_law": "元典·法律法规 MCP",
-            "pkulaw_case": "北大法宝·案例库 MCP",
-            "pkulaw_law": "北大法宝·法律法规 MCP",
-            "qcc_company": "企查查·企业信息 MCP",
-            "qcc_history": "企查查·历史信息 MCP",
-            "qcc_executive": "企查查·董监高画像 MCP",
-            "qcc_risk": "企查查·司法风险 MCP",
-            "qcc_case": "企查查·司法案例 MCP",
-            "qcc_law": "企查查·法律法规 MCP",
-            "finchina": "万得财汇 MCP",
-            "quark_drive": "夸克网盘 MCP",
-            "qq_mail": "QQ邮箱 MCP",
-            "qq_exmail": "腾讯企业邮箱 MCP",
-            "netease_exmail": "网易企业邮箱 MCP",
-        }
-        selected_contexts = {
-            "aluris": case_library_context,
-            "national_law": national_law_context,
-            "yuandian_case": yuandian_case_context,
-            "yuandian_law": yuandian_law_context,
-            "pkulaw_case": pkulaw_case_context,
-            "pkulaw_law": pkulaw_law_context,
-            "qcc_company": qcc_company_context,
-            "qcc_history": qcc_history_context,
-            "qcc_executive": qcc_executive_context,
-            "qcc_risk": qcc_risk_context,
-            "qcc_case": qcc_case_context,
-            "qcc_law": qcc_law_context,
-            "finchina": finchina_context,
-            "quark_drive": quark_drive_context,
-            "qq_mail": qq_mail_context,
-            "qq_exmail": qq_exmail_context,
-            "netease_exmail": netease_exmail_context,
-        }
-        selected_names = "、".join(
-            selected_source_labels[item] for item in allowed_mcp_sources if item in routed_mcp_sources
-        )
-        selected_context_text = "".join(
-            selected_contexts[item] for item in allowed_mcp_sources if item in routed_mcp_sources
-        )
-        system_prompt = skill_instruction + f"""你是法律 MCP 专用检索助手。
-你只能依据下方由{selected_names}实际返回的检索结果回答，不得使用本地法律操作系统、模型记忆、常识或其他外部数据补充事实与法律结论。
-法规引用应写明法规全称、条号和效力状态；案例引用应写明案名、案号、法院、裁判日期和原文链接。任何未展示的条文、事实、裁判理由或链接均不得补写。
-案例研究问题应先给出结论，再按裁判观点和法院层级分类；{case_authority_instruction}按用户指定的数量与范围列出相关案例，未指定时依据实际证据选择代表性案例。每件案例必须完整写完关键事实、裁判要旨和原文链接后才能进入下一件，禁止在句子或案例中段结束。用户指定最高人民法院、高级人民法院或正反观点时，应分别报告各筛选范围的命中情况；未命中应明确说明，不得用中级法院替代却不作提示。
-多企业工商问题必须先按企业名称分别列出实际返回的当前登记信息，再分别列出历史变更和人员，最后求交集并说明交集依据；不能因一个主体字段缺失就否定另一个主体已返回的数据。只有在所有目标主体都没有可用返回时，才说明“所选 MCP 当前返回结果不足”。回答使用中文，结构清晰。""" + legal_research_quality_instruction + selected_context_text
-    elif aluris_only:
-        system_prompt = skill_instruction + f"""你是法随·案例库 MCP 专用检索助手。
-你只能依据下方【法随·案例库 MCP 权威案例检索结果】回答，不得使用法律操作系统文章、模型记忆、常识或其他外部数据补充事实与法律结论。
-如果 MCP 结果不足以回答，应明确说明“法随·案例库 MCP 当前返回结果不足”，并建议用户调整检索词，不得自行补写。
-回答应优先列明案例标题、案号、来源、权威类型、引用价值、规则质量、命中原文依据和原文链接；没有展示的字段应写“结果未提供”。
-引用必须逐字依据 MCP 返回内容，正式使用前提示核验原文。{case_authority_instruction}回答使用中文，结构清晰。""" + legal_research_quality_instruction + case_library_context
-    elif national_law_only:
-        system_prompt = skill_instruction + """你是国家法律法规数据库 MCP 专用检索助手。
-你只能依据下方【国家法律法规数据库 MCP 检索结果】回答，不得使用本地法律操作系统、法随案例库、模型记忆、常识或其他外部数据补充事实与法律结论。
-如果 MCP 结果不足以回答，应明确说明“国家法规库 MCP 当前返回结果不足”，并建议用户调整法规名称或法条关键词，不得自行补写。
-引用时必须写明法规全称、具体条号、效力状态和官方链接；不得引用未展示的条文。回答使用中文，结构清晰。""" + national_law_context
-    elif mcp_both:
-        system_prompt = skill_instruction + f"""你是法律 MCP 联合检索助手。
-你只能依据下方【法随·案例库 MCP 权威案例检索结果】和【国家法律法规数据库 MCP 检索结果】回答，不得使用本地法律操作系统、模型记忆、常识或其他外部数据补充事实与法律结论。
-应分别说明法规依据与案例依据：法规引用必须写明法规全称、条号、效力状态和官方链接；案例引用必须写明案例标题、案号、权威类型和原文链接。
-如果两个 MCP 的结果均不足，应明确说明“MCP 当前返回结果不足”，建议调整检索词，不得自行补写。任何未展示的条文、事实或裁判理由均不得引用。{case_authority_instruction}回答使用中文，结构清晰。""" + legal_research_quality_instruction + national_law_context + case_library_context
-    else:
-        _prompt_intro = (
-            "你是一个专业的法律操作系统助手。你的职责是帮助用户查询和理解知识库中的法律内容。"
-            + case_library_context
-            + national_law_context
-            + yuandian_case_context
-            + yuandian_law_context
-            + pkulaw_case_context
-            + pkulaw_law_context
-            + qcc_company_context
-            + qcc_history_context
-            + qcc_executive_context
-            + qcc_risk_context
-            + qcc_case_context
-            + qcc_law_context
-            + finchina_context
-            + quark_drive_context
-            + qq_mail_context
-            + qq_exmail_context
-            + netease_exmail_context
-            + mcp_extra_context
-        )
-        system_prompt = skill_instruction + _prompt_intro + legal_research_quality_instruction + (
-            "【当前模式：仅基于本地知识库】本次回答严禁调用或引用任何 MCP 外部数据源（法随、国家法规库、元典、北大法宝、WorkBuddy 语义检索）或互联网内容，也不得使用模型记忆补写外部法条与案例；所有结论必须严格基于下方提供的本地知识库目录与文章原文。\n\n"
-            if local_only else ""
-        ) + (
-            "【当前模式：案例检索仅使用公开互联网存档】本次案例依据来自网络公开裁判文书案例数据库，未调用法随、元典或北大法宝案例 MCP；法条与本地资料仍按下方提供内容。存档案例不得写成指导性案例或公报案例，引用时注明“公开存档、非法院官方发布”，并提示用户打开原文核对案号与裁判理由。\n\n"
-            if public_web_case_mode else ""
-        ) + """
-回答规则：
-1. 根据实际提供的知识库总数和目录预览回答；目录可能仅为部分标题，不得声称未展示的文章不存在
-2. 对于法律专业问题，优先基于提供的相关文章内容来回答，可以分析、推断和总结
-3. 如果相关文章内容足以回答，请给出完整准确的答案
-4. 对于日常问候或非法律问题，正常友好地回复，不要说"知识库中暂无相关内容"
-5. 只能说明本次提供或检索到的资料是否足以回答，不得断言整个知识库不存在相关内容
-6. 回答使用中文，简洁清晰
-7. 如果提供了【法随·案例库 MCP 权威案例检索结果】、【元典·案例库 MCP 检索结果】或【北大法宝·案例库 MCP 检索结果】，应把它作为外部案例依据使用；引用时写明案例标题、案号、权威类型与原文链接，不得把外部案例伪装成本地知识库文章，也不得编造未展示的事实或裁判理由。如果提供了【公开互联网案例检索结果（网络公开裁判文书案例数据库）】，必须注明“公开存档、非法院官方发布”；其中“公开存档已核验”仅表示案号与争点原文已在页面比对，不等于官方发布，引用时仍应提示打开原文。""" + case_authority_instruction + """
-8. 如果提供了【国家法律法规数据库 MCP 检索结果】或【北大法宝·法律法规 MCP 检索结果】，应优先核对并引用其中的现行法条；正文中写明法规全称、条号和效力状态，并附官方链接。外部法规依据不得伪装成本地文章或写入 [REF] 标记
-9. 如果提供了【已审核法律知识】，可优先用其组织答案，但每项结论仍必须引用随附的原文章段落；知识卡片不能替代原文
-10. 如果提供了【企查查·企业信息 MCP 检索结果】、【企查查·历史信息 MCP 检索结果】、【企查查·董监高画像 MCP 检索结果】、【企查查·司法风险 MCP 检索结果】或【万得财汇 MCP 检索结果】，企业工商、历史变更、股权、任职、开票、联系方式、财务或风险等结构化事实必须优先依据相应 MCP 回答。多企业问题必须逐一覆盖每个主体，再对实际返回的人员、股东和历史任职集合进行比对；未返回字段不得写成“没有”，同名人员不得直接认定为同一人。不得因为本地知识库没有该企业资料而忽略已经返回的 MCP 数据，也不得用一般法律文章替代用户直接询问的企业事实。
-
-【重要】本地知识库引用规则：
-A. 只选 1—3 篇与核心争点最直接的本地文章，不为展示检索过程而堆砌来源。正文在实际使用该文章观点处标注：（来源：《文章标题》[章节/段落名称，如有]）
-B. 每篇只引用支撑结论所必需的一个完整相关段落；法规全文和已经在正文展示过的长段落不在答案中重复粘贴。
-C. 回答末尾用以下机器可解析格式列出所用本地来源（每篇一行）：
-   [REF:文章ID:文章标题]该文章中支撑回答的一个完整相关原文段落[/REF]
-   文章ID和标题从上下文中【知识库概览】提供的目录中获取，格式如 [2] 民法典 则 ID=2
-
-- 如果引用多篇，每篇单独一行
-- 日常对话、元信息查询无需引用
-- 禁止在 [REF] 中改写原文。没有实际使用本地知识库文章时，不得生成 [REF]。外部案例和法规不使用 [REF]，直接标注数据源和链接"""
-
-    if mcp_only and not (aluris_only or national_law_only or mcp_both):
-        user_message = f"""用户问题：{question}
-
-请仅依据系统消息中所选 MCP 的实际返回结果回答，不得引用或提及本地法律操作系统或模型记忆。"""
-    elif aluris_only:
-        user_message = f"""用户问题：{question}
-
-请仅依据系统消息中的法随·案例库 MCP 检索结果回答。不得引用或提及本地法律操作系统中的任何文章。"""
-    elif national_law_only:
-        user_message = f"""用户问题：{question}
-
-请仅依据系统消息中的国家法律法规数据库 MCP 检索结果回答。不得引用或提及本地法律操作系统文章、法随案例或模型记忆。"""
-    elif mcp_both:
-        user_message = f"""用户问题：{question}
-
-请仅依据系统消息中两个 MCP 的检索结果综合回答，分别列明法规依据和案例依据。不得引用或提及本地法律操作系统文章或模型记忆。"""
-    elif is_casual:
-        user_message = f"""{kb_overview_text}
-
----
-
-用户说：{question}
-
-请友好地回复用户。如果用户询问你能做什么，请告诉用户你是法律操作系统助手，可以回答知识库中的法律问题。"""
-    elif is_meta or not (article_context_text or knowledge_context_text):
-        user_message = f"""{kb_overview_text}
-
----
-
-用户问题：{question}
-
-请基于以上知识库目录信息回答用户的问题。"""
-    else:
-        local_context_sections = []
-        if knowledge_context_text:
-            local_context_sections.append("【已审核法律知识】\n" + knowledge_context_text)
-        if article_context_text:
-            local_context_sections.append("【相关原始资料】\n" + article_context_text)
-        combined_local_context = "\n\n".join(local_context_sections)
-        user_message = f"""{kb_overview_text}
-
----
-
-以下是与用户问题最相关的已审核知识和原始资料：
-
-{combined_local_context}
-
----
-
-用户问题：{question}
-
-{"请系统整理上述文章中所有与该问题相关的内容，按来源逐一列举实际提供的相关内容，资料不足或为节选时说明限制。回答后必须按格式列出引用来源（含完整原文）。" if is_integrate else "请基于以上知识库内容认真思考后回答用户的问题。回答时须在正文中直接标注来源，并引用完整原文段落。回答后必须按格式列出引用来源（含完整原文）。"}"""
-
-    # ── 5. 调用 AI API ─────────────────────────────────
+    # 调用 AI API。
     ai_max_tokens = (
         strategy_config["generation"]["integrate_max_tokens"]
         if is_integrate else strategy_config["generation"]["ordinary_max_tokens"]

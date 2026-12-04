@@ -8,10 +8,11 @@ from backend import ai_context, main, qq_mail_mcp, quark_drive_mcp
 
 class SingleSourceAskTests(unittest.IsolatedAsyncioTestCase):
     async def ask(self, source, request_id):
-        return await main.ask_question(
-            question='查找材料', model='deepseek-flash', source_mode='mcp:' + source,
-            request_id=request_id, memory_enabled=False,
-        )
+        with patch.object(main, '_get_kb_meta', side_effect=AssertionError('local article catalog accessed')):
+            return await main.ask_question(
+                question='查找材料', model='deepseek-flash', source_mode='mcp:' + source,
+                request_id=request_id, memory_enabled=False,
+            )
 
     async def test_drive_result_preserves_scope_and_completion(self):
         provider = AsyncMock(return_value={

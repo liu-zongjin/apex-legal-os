@@ -2,7 +2,11 @@
 
 import asyncio
 import json
+import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 from backend import ai_context, ask_context, ask_intent
 from backend.ai_transport import DELTA, FINAL
@@ -38,6 +42,42 @@ class AskContextTests(unittest.TestCase):
 
 
 class AskConcurrencyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_local_evidence_connections_close_before_model_request(self):
+        from backend import main
+
+        connections = []
+        read_catalog = main._get_kb_meta
+        read_approved = main.approved_knowledge_context
+
+        def catalog(connection):
+            connections.append(connection)
+            return read_catalog(connection)
+
+        def approved(connection, *args, **kwargs):
+            connections.append(connection)
+            return read_approved(connection, *args, **kwargs)
+
+        async def generate(model, messages, **kwargs):
+            self.assertEqual(len(connections), 2)
+            for connection in connections:
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    connection.execute('SELECT 1')
+            return '现有材料不足。', None, model
+
+        with tempfile.TemporaryDirectory(prefix='stella-ask-reads-') as directory, \
+             patch.object(main, 'DB_PATH', Path(directory) / 'anonymous.db'), \
+             patch.object(ai_context, 'CALL_AI', None), \
+             patch.object(main, '_get_kb_meta', side_effect=catalog), \
+             patch.object(main, 'approved_knowledge_context', side_effect=approved), \
+             patch.object(main, '_plan_ask_intent', new=AsyncMock(return_value={'status': 'skipped'})), \
+             patch.object(main, '_call_ai_answer_with_continuation', side_effect=generate):
+            main.init_db()
+            result = await main.ask_question(
+                question='根据本地资料说明合同交付有哪些约定', model='deepseek-flash',
+                source_mode='local_only', memory_enabled=False,
+            )
+        self.assertEqual(result['answer'], '现有材料不足。')
+
     async def test_concurrent_requests_keep_completion_and_history_isolated(self):
         started = [asyncio.Event(), asyncio.Event()]
 
