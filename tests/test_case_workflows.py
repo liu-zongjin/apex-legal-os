@@ -491,12 +491,35 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(job['status'],'completed')
         locators={ref['locator'] for event in job['timeline_events'] for ref in event['evidence']}
         self.assertEqual(locators,{'转换后PDF 第 1 页','转换后PDF 第 2 页'})
-        with patch('backend.case_workflows._convert_word',side_effect=RuntimeError('unavailable')):
-            fallback=self.done(self.create({'kind':'timeline','paths':['legacy.doc']}).json())
-        self.assertEqual(fallback['status'],'completed')
-        self.assertIn('未取得原件页码',fallback['timeline_events'][0]['evidence'][0]['locator'])
+        for error in (RuntimeError('unavailable'), HTTPException(503, '未找到 LibreOffice')):
+            with patch('backend.case_workflows._convert_word',side_effect=error):
+                fallback=self.done(self.create({'kind':'timeline','paths':['legacy.doc']}).json())
+            self.assertEqual(fallback['status'],'completed')
+            self.assertIn('未取得原件页码',fallback['timeline_events'][0]['evidence'][0]['locator'])
         from backend.case_timeline_document import display_locator
         self.assertIn('未取得原件页码',display_locator('legacy.doc','第 1 段'))
+
+    def test_missing_converter_resume_real_word_and_preserve_preview_conflicts(self):
+        source = self.root / '起诉状.docx'
+        document = Document()
+        document.add_paragraph('2026年1月1日甲公司付款。')
+        document.save(source)
+        self.service.parse_file = lambda path, consent: {'content': '\n'.join(p.text for p in Document(path).paragraphs)}
+        with patch('backend.case_workflows._convert_word', side_effect=HTTPException(409, '材料已变化')):
+            failed = self.done(self.create({'kind': 'timeline', 'paths': [source.name]}).json())
+        self.assertEqual(failed['status'], 'failed')
+        self.assertIn('材料已变化', failed['error'])
+
+        mac_converter = Path('/Applications/LibreOffice.app/Contents/MacOS/soffice')
+        is_file = Path.is_file
+        with patch.dict('os.environ', {'LEGAL_KB_SOFFICE': ''}), \
+             patch('backend.case_archive.shutil.which', return_value=None), \
+             patch.object(Path, 'is_file', lambda path: path != mac_converter and is_file(path)):
+            response = self.client.post(f'/api/case-workflows/cases/1/tasks/{failed["id"]}/resume')
+            self.assertEqual(response.status_code, 200, response.text)
+            resumed = self.done(response.json())
+        self.assertEqual(resumed['status'], 'completed', resumed)
+        self.assertIn('未取得原件页码', resumed['timeline_events'][0]['evidence'][0]['locator'])
 
     def test_fishbone_pdf_matches_sides_and_retains_long_source(self):
         from backend.timeline_presentation import fishbone_pdf

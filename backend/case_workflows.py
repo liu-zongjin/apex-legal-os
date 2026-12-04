@@ -953,7 +953,9 @@ class CaseWorkflowService:
                         converted, _ = await _run_in_thread(self.material_pdf, *evidence_preview, path)
                     else:
                         converted = await _run_in_thread(_convert_word, path, Path(temporary))
-                except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                except (OSError, RuntimeError, subprocess.TimeoutExpired, HTTPException) as error:
+                    if isinstance(error, HTTPException) and error.status_code != 503:
+                        raise
                     parsed=await invoke(path)
                     return {**parsed,'location_basis':'unlocated_text'}
                 parsed=await self.parse(converted,consent,model)
@@ -2293,7 +2295,9 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 return word_response()
         try:
             _,count=service.material_pdf(root,job_id,item,original)
-        except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+        except (RuntimeError, OSError, subprocess.TimeoutExpired, HTTPException) as error:
+            if isinstance(error, HTTPException) and error.status_code != 503:
+                raise
             if is_word:
                 return word_response()
             raise HTTPException(422, str(error))
