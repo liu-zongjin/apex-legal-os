@@ -7,8 +7,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import anyio
 import httpx
 from fastapi import FastAPI, HTTPException
+from starlette.requests import ClientDisconnect
 
 from backend.runtime_version import SourceMonitor, source_fingerprint, watched_source_files
 from backend.health_maintenance import ensure_health_schema, preserve_orphans, restore_record, install_relation_revisions
@@ -302,6 +304,76 @@ class AsyncHealthTests(unittest.IsolatedAsyncioTestCase):
                 shutdown.cancel()
                 await asyncio.gather(shutdown, return_exceptions=True)
         self.assertTrue(cancelled.is_set())
+
+    async def test_stalled_stream_send_releases_producer_when_request_ends(self):
+        for termination in ('disconnect', 'send_error', 'cancel_scope'):
+            with self.subTest(termination=termination):
+                app = FastAPI()
+                saturated = asyncio.Event()
+                send_started = asyncio.Event()
+                producer = None
+                first = True
+
+                async def answer(**values):
+                    nonlocal producer
+                    producer = asyncio.current_task()
+                    try:
+                        for index in range(40):
+                            # One delta is being sent and 32 more fill the queue.
+                            if index == 33:
+                                saturated.set()
+                            await DELTA.get()('delta', '匿名片段')
+                    except asyncio.CancelledError:
+                        raise HTTPException(499, '任务已取消') from None
+
+                async def receive():
+                    nonlocal first
+                    if first:
+                        first = False
+                        return {
+                            'type': 'http.request', 'more_body': False,
+                            'body': b'question=fixture&source_mode=direct_ai',
+                        }
+                    await send_started.wait()
+                    await saturated.wait()
+                    return {'type': 'http.disconnect'}
+
+                async def send(message):
+                    if message['type'] == 'http.response.body':
+                        send_started.set()
+                        await saturated.wait()
+                        if termination == 'send_error':
+                            raise OSError('fixture connection closed')
+                        await asyncio.Future()
+
+                scope = {
+                    'type': 'http', 'http_version': '1.1',
+                    'asgi': {'version': '3.0', 'spec_version': '2.3' if termination == 'disconnect' else '2.4'},
+                    'method': 'POST', 'scheme': 'http', 'path': '/api/ask-stream', 'raw_path': b'/api/ask-stream',
+                    'query_string': b'', 'headers': [(b'content-type', b'application/x-www-form-urlencoded')],
+                    'client': ('127.0.0.1', 1), 'server': ('fixture', 80),
+                }
+                register_ask_stream(app, answer)
+                try:
+                    if termination == 'cancel_scope':
+                        async with anyio.create_task_group() as tasks:
+                            tasks.start_soon(app, scope, receive, send)
+                            await asyncio.wait_for(send_started.wait(), 1)
+                            await asyncio.wait_for(saturated.wait(), 1)
+                            tasks.cancel_scope.cancel()
+                    elif termination == 'send_error':
+                        with self.assertRaises(ClientDisconnect):
+                            await asyncio.wait_for(app(scope, receive, send), 1)
+                    else:
+                        await asyncio.wait_for(app(scope, receive, send), 1)
+                    self.assertIsNotNone(producer)
+                    self.assertTrue(producer.done(), 'ASGI request ended without joining the producer')
+                finally:
+                    if producer and not producer.done():
+                        producer.cancel()
+                        await asyncio.sleep(0)
+                        producer.cancel()
+                        await asyncio.gather(producer, return_exceptions=True)
 
     async def test_direct_answer_enables_only_final_provider_stream(self):
         from backend import main

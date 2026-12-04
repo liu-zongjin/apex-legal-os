@@ -1,9 +1,20 @@
 """Additive direct-answer transport; final result remains authoritative."""
 import asyncio
 import json
+from anyio import CancelScope
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 from .ai_transport import DELTA
+
+
+class _AskStreamingResponse(StreamingResponse):
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # A failed send can leave the generator suspended at a yielded event.
+            with CancelScope(shield=True):
+                await self.body_iterator.aclose()
 
 
 def register_ask_stream(app, answer):
@@ -62,5 +73,5 @@ def register_ask_stream(app, answer):
                 if not task.done(): task.cancel()
                 try: await task
                 except asyncio.CancelledError: pass
-        return StreamingResponse(events(), media_type='text/event-stream',
+        return _AskStreamingResponse(events(), media_type='text/event-stream',
             headers={'Cache-Control':'no-store','X-Accel-Buffering':'no','Content-Encoding':'identity'})

@@ -17,6 +17,7 @@ from fastapi import File, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter, range_boundaries
+from starlette.concurrency import run_in_threadpool
 from .hearing_case_numbers import sync_hearing_case_numbers
 from .judicial_messages import judgment_reminder_status
 from .series_table_editing import remap_text_format, remap_format_edits, sanitize_table_metadata, validate_table_value
@@ -2319,7 +2320,7 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
             audit(conn, series_id, "updated", f"对子案执行批量操作：{operation}（{len(ids)}案）", batch_id=batch_id)
             conn.commit()
         if operation in {"archive", "restore", "delete"}:
-            sync_lifecycle_calendar(ids, operation)
+            await run_in_threadpool(sync_lifecycle_calendar, ids, operation)
         return {"ok": True, "batch_id": batch_id, "count": len(ids)}
 
     @app.post("/api/case-manager/series/{series_id}/archive")
@@ -2342,7 +2343,7 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
             conn.execute("UPDATE case_manager_cases SET source_status='archived',archived_at=?,deleted_at='',pinned=0,updated_at=? WHERE id=?", (stamp, stamp, series_id))
             audit(conn, series_id, "archived", "强制全部结案并归档" if force else "归档系列案件", batch_id=batch_id)
             conn.commit()
-        sync_lifecycle_calendar(calendar_ids, "archive")
+        await run_in_threadpool(sync_lifecycle_calendar, calendar_ids, "archive")
         return {"ok": True, "batch_id": batch_id}
 
     @app.post("/api/case-manager/series/{series_id}/restore")

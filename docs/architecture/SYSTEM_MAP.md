@@ -1360,7 +1360,9 @@ a shell and validates existence and saved kind. Only metadata is removed on unbi
 
 The editor saves all groups through `POST /api/case-manager/preservations/batch`.
 The existing record ID, if provided, applies to the first group. Record writes,
-reference links and audit entries commit together. Calendar sync runs after commit.
+reference links and audit entries commit together. For groups that merge into one
+record, the audit compares its original and final state. Calendar sync runs after
+commit. Preservation saves run off the request event loop.
 The single-record routes retain their existing contracts.
 
 `preservation_renewals.py` scans open cases at startup and every ten minutes while

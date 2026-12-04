@@ -7,7 +7,9 @@ import json
 import os
 import subprocess
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
+from threading import RLock
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
@@ -321,6 +323,10 @@ def calendar_item_label(item_type: str, item: Dict[str, Any]) -> str:
 class CaseCalendar:
     def __init__(self, get_db):
         self.get_db = get_db
+        self.preservation_sync_lock = RLock()
+
+    def _sync_lock(self, item_type: str):
+        return self.preservation_sync_lock if item_type == "preservation" else nullcontext()
 
     def calendar_settings(self) -> Dict[str, Any]:
         with self.get_db() as conn:
@@ -429,6 +435,10 @@ class CaseCalendar:
         return {"title": title[:220], "start": start, "end": end, "description": description, "days": days, "alarms": alarms, "all_day": all_day, "recurrence": recurrence}
 
     def sync_calendar_item(self, item_type: str, item_id: int, calendar_name: Optional[str] = None) -> Dict[str, Any]:
+        with self._sync_lock(item_type):
+            return self._sync_calendar_item(item_type, item_id, calendar_name)
+
+    def _sync_calendar_item(self, item_type: str, item_id: int, calendar_name: Optional[str]) -> Dict[str, Any]:
         from .platform_capabilities import enabled
         if not enabled('icloud_calendar'):
             return {'ok': False, 'skipped': True, 'reason': 'platform_unsupported'}
@@ -517,7 +527,7 @@ class CaseCalendar:
         }
 
     def delete_calendar_sync_record(self, item_type: str, item_id: int) -> None:
-        with self.get_db() as conn:
+        with self._sync_lock(item_type), self.get_db() as conn:
             row = conn.execute("SELECT * FROM case_manager_calendar_sync WHERE item_type=? AND item_id=?", (item_type, item_id)).fetchone()
             settings = self.calendar_settings()
             if row and row["calendar_uid"]:
@@ -529,21 +539,22 @@ class CaseCalendar:
             conn.commit()
 
     def auto_sync_if_enabled(self, item_type: str, item_id: int, force: bool = False) -> None:
-        settings = self.calendar_settings()
-        if not force and int(settings.get("enabled") or 0) != 1:
-            return
-        try:
-            self.sync_calendar_item(item_type, item_id, settings.get("calendar_name") or DEFAULT_CALENDAR_NAME)
-        except Exception as exc:
-            stamp = now_iso()
-            with self.get_db() as conn:
-                conn.execute(
-                    """INSERT INTO case_manager_calendar_sync (item_type,item_id,status,last_error,updated_at)
-                       VALUES (?,?,?,?,?)
-                       ON CONFLICT(item_type,item_id) DO UPDATE SET status=excluded.status,last_error=excluded.last_error,updated_at=excluded.updated_at""",
-                    (item_type, item_id, "failed", str(exc)[:500], stamp),
-                )
-                conn.commit()
+        with self._sync_lock(item_type):
+            settings = self.calendar_settings()
+            if not force and int(settings.get("enabled") or 0) != 1:
+                return
+            try:
+                self.sync_calendar_item(item_type, item_id, settings.get("calendar_name") or DEFAULT_CALENDAR_NAME)
+            except Exception as exc:
+                stamp = now_iso()
+                with self.get_db() as conn:
+                    conn.execute(
+                        """INSERT INTO case_manager_calendar_sync (item_type,item_id,status,last_error,updated_at)
+                           VALUES (?,?,?,?,?)
+                           ON CONFLICT(item_type,item_id) DO UPDATE SET status=excluded.status,last_error=excluded.last_error,updated_at=excluded.updated_at""",
+                        (item_type, item_id, "failed", str(exc)[:500], stamp),
+                    )
+                    conn.commit()
 
     def case_reminder_ids(self, case_id: int) -> List[Tuple[str, int]]:
         with self.get_db() as conn:

@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from fastapi import File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 from .ai_client import call_ai_with_fallback
 from .ai_config import DEFAULT_AI_MODEL, effective_purpose_model
@@ -3034,15 +3035,11 @@ def register_case_manager_routes(
                 ids = list(dict.fromkeys(expanded))
         stamp = now_iso()
         if status == "deleted":
-            for case_id in ids:
-                calendar.clear_case_calendar_items(case_id)
             sql = """UPDATE case_manager_cases
                      SET pre_delete_status=CASE WHEN source_status='deleted' THEN pre_delete_status ELSE COALESCE(NULLIF(source_status,''),'active') END,
                          source_status='deleted', pinned=0, deleted_at=?, archived_at='', updated_at=? WHERE id=?"""
             params = [(stamp, stamp, case_id) for case_id in ids]
         elif status == "archived":
-            for case_id in ids:
-                calendar.clear_case_calendar_items(case_id)
             sql = "UPDATE case_manager_cases SET source_status='archived', pinned=0, archived_at=?, deleted_at='', updated_at=? WHERE id=?"
             params = [(stamp, stamp, case_id) for case_id in ids]
         else:
@@ -3057,20 +3054,24 @@ def register_case_manager_routes(
             "archived": ("archived", "确认已结案"),
             "active": ("restored", "恢复到在办案件"),
         }
-        with get_db() as conn:
-            for case_id, param in zip(ids, params):
-                before_state = case_audit_state(conn, case_id)
-                conn.execute(sql, param)
-                after_state = case_audit_state(conn, case_id)
-                action, summary = action_map.get(status, ("updated", "更新案件状态"))
-                add_audit_log(
-                    conn, case_id, "case", case_id, action, summary,
-                    before_state, after_state, CASE_AUDIT_LABELS,
-                )
-            conn.commit()
-        if status == "active":
-            for case_id in ids:
-                calendar.sync_case_calendar_items_if_enabled(case_id)
+        with calendar.preservation_sync_lock:
+            if status in {"deleted", "archived"}:
+                for case_id in ids:
+                    calendar.clear_case_calendar_items(case_id)
+            with get_db() as conn:
+                for case_id, param in zip(ids, params):
+                    before_state = case_audit_state(conn, case_id)
+                    conn.execute(sql, param)
+                    after_state = case_audit_state(conn, case_id)
+                    action, summary = action_map.get(status, ("updated", "更新案件状态"))
+                    add_audit_log(
+                        conn, case_id, "case", case_id, action, summary,
+                        before_state, after_state, CASE_AUDIT_LABELS,
+                    )
+                conn.commit()
+            if status == "active":
+                for case_id in ids:
+                    calendar.sync_case_calendar_items_if_enabled(case_id)
         return {"ok": True, "count": len(ids)}
 
     @app.delete("/api/case-manager/cases/{case_id}")
@@ -3080,7 +3081,7 @@ def register_case_manager_routes(
     @app.post("/api/case-manager/cases/bulk-delete")
     async def bulk_delete_cases(request: Request):
         body = await request.json()
-        return case_status_update(body.get("ids") or [], "deleted")
+        return await run_in_threadpool(case_status_update, body.get("ids") or [], "deleted")
 
     @app.post("/api/case-manager/cases/{case_id}/archive")
     def archive_case(case_id: int):
@@ -3089,7 +3090,7 @@ def register_case_manager_routes(
     @app.post("/api/case-manager/cases/bulk-archive")
     async def bulk_archive_cases(request: Request):
         body = await request.json()
-        return case_status_update(body.get("ids") or [], "archived")
+        return await run_in_threadpool(case_status_update, body.get("ids") or [], "archived")
 
     @app.post("/api/case-manager/cases/{case_id}/restore")
     def restore_case(case_id: int):
@@ -3097,18 +3098,19 @@ def register_case_manager_routes(
 
     @app.post("/api/case-manager/cases/{case_id}/purge")
     def purge_case(case_id: int):
-        with get_db() as conn:
-            child_ids = [int(r[0]) for r in conn.execute(
-                "SELECT id FROM case_manager_cases WHERE parent_series_id=? AND case_kind='series_child'", (case_id,)
-            ).fetchall()]
-        for child_id in child_ids:
-            calendar.clear_case_calendar_items(child_id)
-        calendar.clear_case_calendar_items(case_id)
-        with get_db() as conn:
+        with calendar.preservation_sync_lock:
+            with get_db() as conn:
+                child_ids = [int(r[0]) for r in conn.execute(
+                    "SELECT id FROM case_manager_cases WHERE parent_series_id=? AND case_kind='series_child'", (case_id,)
+                ).fetchall()]
             for child_id in child_ids:
-                conn.execute("DELETE FROM case_manager_cases WHERE id=?", (child_id,))
-            conn.execute("DELETE FROM case_manager_cases WHERE id=?", (case_id,))
-            conn.commit()
+                calendar.clear_case_calendar_items(child_id)
+            calendar.clear_case_calendar_items(case_id)
+            with get_db() as conn:
+                for child_id in child_ids:
+                    conn.execute("DELETE FROM case_manager_cases WHERE id=?", (child_id,))
+                conn.execute("DELETE FROM case_manager_cases WHERE id=?", (case_id,))
+                conn.commit()
         return {"ok": True}
 
     @app.post("/api/case-manager/cases/cleanup-trash")
@@ -3127,7 +3129,9 @@ def register_case_manager_routes(
             )
         return renewal_paths
 
-    def write_reminder_record(conn, table: str, item_type: str, body: dict, renewal_paths: dict, item_id: int) -> int:
+    def write_reminder_record(
+        conn, table: str, item_type: str, body: dict, renewal_paths: dict, item_id: int,
+    ) -> tuple[int, dict, dict]:
         title = norm(body.get("title"))
         if not title and item_type != "todo":
             raise HTTPException(status_code=400, detail="案件名称不能为空")
@@ -3233,7 +3237,11 @@ def register_case_manager_routes(
                 WHERE preservation_id=? AND status='failed' """, (new_id,))
         if item_type == "hearing":
             sync_hearing_to_case_ledger(conn, new_id)
-        after = audit_row(conn, table, new_id)
+        return new_id, before, audit_row(conn, table, new_id)
+
+    def add_reminder_write_audit(conn, item_type: str, item_id: int, before: dict, after: dict) -> None:
+        old_case_id = int(before.get("case_id") or 0)
+        case_id = int(after.get("case_id") or 0)
         entity_name = ENTITY_AUDIT_NAMES[item_type]
         labels = ENTITY_AUDIT_FIELDS[item_type]
         if old_case_id and old_case_id != case_id:
@@ -3242,17 +3250,16 @@ def register_case_manager_routes(
                 f"移出{entity_name}", before, {}, labels,
             )
             add_audit_log(
-                conn, case_id, item_type, new_id, "created",
+                conn, case_id, item_type, item_id, "created",
                 f"新增{entity_name}", {}, after, labels,
             )
         else:
             add_audit_log(
-                conn, case_id, item_type, new_id,
+                conn, case_id, item_type, item_id,
                 "updated" if before else "created",
                 f"编辑{entity_name}" if before else f"新增{entity_name}",
                 before, after, labels,
             )
-        return new_id
 
     def save_reminder_records(request: Request, table: str, item_type: str, records: list, *, batch: bool = False) -> list[int]:
         prepared = []
@@ -3268,24 +3275,41 @@ def register_case_manager_routes(
             if item_type == "preservation":
                 conn.execute("BEGIN IMMEDIATE")
             ids = []
+            audit_changes: dict[int, tuple[dict, dict]] = {}
             for index, (item_id, body, renewal_paths) in enumerate(prepared, 1):
                 try:
-                    ids.append(write_reminder_record(conn, table, item_type, body, renewal_paths, item_id))
+                    saved_id, before, after = write_reminder_record(conn, table, item_type, body, renewal_paths, item_id)
                 except HTTPException as exc:
                     if not batch:
                         raise
                     raise HTTPException(exc.status_code, f"第{index}组：{exc.detail}", headers=exc.headers) from exc
+                ids.append(saved_id)
+                # A natural-key merge can write the same row again within the batch.
+                if saved_id in audit_changes:
+                    before = audit_changes[saved_id][0]
+                audit_changes[saved_id] = before, after
+            for saved_id, (before, after) in audit_changes.items():
+                add_reminder_write_audit(conn, item_type, saved_id, before, after)
             conn.commit()
 
         for saved_id in dict.fromkeys(ids):
             calendar.auto_sync_if_enabled(item_type, saved_id, force=item_type == "todo")
         return ids
 
+    def save_preservation_records(request: Request, records: list, *, batch: bool = False) -> list[int]:
+        # Keep the record write and its post-commit calendar work ordered with
+        # other preservation writes, manual calendar sync, and deletion.
+        with calendar.preservation_sync_lock:
+            return save_reminder_records(request, "case_manager_preservations", "preservation", records, batch=batch)
+
     async def save_reminder(table: str, item_type: str, request: Request, item_id: int = 0):
         body = await request.json()
         if not isinstance(body, dict):
             raise HTTPException(400, "提醒内容无效")
-        new_id, = save_reminder_records(request, table, item_type, [(item_id, body)])
+        if item_type == "preservation":
+            new_id, = await run_in_threadpool(save_preservation_records, request, [(item_id, body)])
+        else:
+            new_id, = save_reminder_records(request, table, item_type, [(item_id, body)])
         return {"ok": True, "id": new_id}
 
     @app.get("/api/case-manager/todos")
@@ -3660,7 +3684,7 @@ def register_case_manager_routes(
         if type(item_id) is not int or item_id < 0:
             raise HTTPException(400, "保全记录编号无效")
         records = [(item_id if index == 0 else 0, item) for index, item in enumerate(items)]
-        ids = save_reminder_records(request, "case_manager_preservations", "preservation", records, batch=True)
+        ids = await run_in_threadpool(save_preservation_records, request, records, batch=True)
         return {"ok": True, "ids": ids}
 
     @app.put("/api/case-manager/preservations/{item_id}")
@@ -3669,16 +3693,17 @@ def register_case_manager_routes(
 
     @app.delete("/api/case-manager/preservations/{item_id}")
     def delete_preservation(item_id: int):
-        calendar.delete_calendar_sync_record("preservation", item_id)
-        with get_db() as conn:
-            before = audit_row(conn, "case_manager_preservations", item_id)
-            if before:
-                add_audit_log(
-                    conn, int(before["case_id"]), "preservation", item_id, "deleted",
-                    "删除财产保全", before, {}, ENTITY_AUDIT_FIELDS["preservation"],
-                )
-            conn.execute("DELETE FROM case_manager_preservations WHERE id=?", (item_id,))
-            conn.commit()
+        with calendar.preservation_sync_lock:
+            calendar.delete_calendar_sync_record("preservation", item_id)
+            with get_db() as conn:
+                before = audit_row(conn, "case_manager_preservations", item_id)
+                if before:
+                    add_audit_log(
+                        conn, int(before["case_id"]), "preservation", item_id, "deleted",
+                        "删除财产保全", before, {}, ENTITY_AUDIT_FIELDS["preservation"],
+                    )
+                conn.execute("DELETE FROM case_manager_preservations WHERE id=?", (item_id,))
+                conn.commit()
         return {"ok": True}
 
     @app.get("/api/case-manager/appeals")

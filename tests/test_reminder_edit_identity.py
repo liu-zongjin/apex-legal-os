@@ -1,9 +1,15 @@
 """Exercise reminder saves against anonymous SQLite records through real routes."""
+import asyncio
+import datetime as dt
 import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
+
+import httpx
 
 from backend import case_calendar
 from backend.case_manager_values import norm
@@ -108,6 +114,102 @@ class ReminderEditIdentityTests(unittest.TestCase):
             self.assertEqual(replay.json()['ids'], [kept, created])
             self.assertEqual(len(self.rows('preservation')), 2)
             self.assertEqual(audit_count(), original_audit_count + 2)
+
+    def test_preservation_batch_audits_final_merged_record_once(self):
+        first = self.body('preservation')
+        item_id = self.create('preservation', first)
+        moved = {**first, 'case_id': 2, 'title': '另一匿名案件'}
+        request = {'item_id': item_id, 'items': [
+            {**moved, 'notes': '第一组备注'}, {**moved, 'notes': '第二组备注'},
+        ]}
+        path = '/api/case-manager/preservations/batch'
+
+        def audit():
+            with self.get_db() as db:
+                return [dict(row) for row in db.execute("""SELECT case_id,action,changes_json
+                    FROM case_manager_audit_logs WHERE entity_type='preservation' AND entity_id=? ORDER BY id""", (item_id,))]
+
+        with patch.object(case_calendar.CaseCalendar, 'auto_sync_if_enabled'):
+            response = self.client.post(path, json=request)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()['ids'], [item_id, item_id])
+            row, = self.rows('preservation')
+            self.assertEqual(row['notes'], '第一组备注\n第二组备注')
+
+            saved_audit = audit()
+            self.assertEqual([(entry['case_id'], entry['action']) for entry in saved_audit], [
+                (1, 'created'), (1, 'deleted'), (2, 'created'),
+            ])
+            changes = json.loads(saved_audit[-1]['changes_json'])
+            notes = next(change for change in changes if change['field'] == 'notes')
+            self.assertEqual(notes['after'], row['notes'])
+
+            replay = self.client.post(path, json=request)
+            self.assertEqual(replay.status_code, 200, replay.text)
+            self.assertEqual(replay.json()['ids'], [item_id, item_id])
+            self.assertEqual(self.rows('preservation')[0]['notes'], row['notes'])
+            self.assertEqual(audit(), saved_audit)
+
+    def test_preservation_batch_leaves_other_requests_responsive_and_orders_calendar_syncs(self):
+        deadline = (dt.date.today() + dt.timedelta(days=60)).isoformat()
+        original = {**self.body('preservation'), 'deadline_at': deadline}
+        item_id = self.create('preservation', original)
+        with self.get_db() as db:
+            db.execute('UPDATE case_manager_calendar_settings SET enabled=1 WHERE id=1')
+
+        async def request_during_calendar_sync():
+            loop = asyncio.get_running_loop()
+            first_bridge = asyncio.Event()
+            second_bridge = asyncio.Event()
+            manual_sync_started = asyncio.Event()
+            release_bridge = Event()
+            previous_identifiers = []
+            calendar_sync = case_calendar.CaseCalendar.sync_calendar_item
+
+            def observe_calendar_sync(calendar, item_type, current_id, calendar_name=None):
+                if first_bridge.is_set():
+                    loop.call_soon_threadsafe(manual_sync_started.set)
+                return calendar_sync(calendar, item_type, current_id, calendar_name)
+
+            def mock_bridge(command, *, payload):
+                previous_identifiers.append(payload['existingIdentifier'])
+                number = len(previous_identifiers)
+                if number == 1:
+                    loop.call_soon_threadsafe(first_bridge.set)
+                    release_bridge.wait(timeout=5)
+                else:
+                    loop.call_soon_threadsafe(second_bridge.set)
+                return {'identifier': f'anonymous-calendar-{number}'}
+
+            transport = httpx.ASGITransport(app=self.client.app)
+            async with httpx.AsyncClient(transport=transport, base_url='http://localhost') as client:
+                with patch('backend.platform_capabilities.enabled', return_value=True), \
+                        patch.object(case_calendar, 'run_calendar_bridge', side_effect=mock_bridge), \
+                        patch.object(case_calendar, 'delete_calendar_event'), \
+                        patch.object(case_calendar.CaseCalendar, 'sync_calendar_item', observe_calendar_sync):
+                    batch = asyncio.create_task(client.post('/api/case-manager/preservations/batch', json={
+                        'item_id': item_id, 'items': [{**original, 'notes': '已提交的备注'}],
+                    }))
+                    manual = None
+                    try:
+                        await asyncio.wait_for(first_bridge.wait(), timeout=3)
+                        listed = await asyncio.wait_for(client.get('/api/case-manager/preservations'), timeout=3)
+                        self.assertEqual(listed.json()['items'][0]['notes'], '已提交的备注')
+                        self.assertFalse(batch.done())
+                        manual = asyncio.create_task(client.post('/api/case-manager/calendar/sync'))
+                        await asyncio.wait_for(manual_sync_started.wait(), timeout=3)
+                        with self.assertRaises(asyncio.TimeoutError):
+                            await asyncio.wait_for(second_bridge.wait(), timeout=.2)
+                    finally:
+                        release_bridge.set()
+                        batch_response = await asyncio.wait_for(batch, timeout=5)
+                        if manual is not None:
+                            manual_response = await asyncio.wait_for(manual, timeout=5)
+                    self.assertEqual(batch_response.json(), {'ok': True, 'ids': [item_id]})
+                    self.assertEqual(manual_response.json()['synced'], 1)
+                    self.assertEqual(previous_identifiers, [None, 'anonymous-calendar-1'])
+
+        asyncio.run(request_during_calendar_sync())
 
     def test_manual_judgment_service_date_rolls_deadline_and_syncs_calendar_view(self):
         number = {'case_no': '（2026）测试民初101号', 'first_judgment_served_at': '2026-02-02'}
