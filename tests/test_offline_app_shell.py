@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import re
+from html import unescape
 from html.parser import HTMLParser
 import subprocess
 import unittest
@@ -59,7 +60,11 @@ class OfflineAppShellTests(unittest.TestCase):
         index = (ROOT / 'frontend/index.html').read_text()
         loader = (ROOT / 'frontend/apex-feature-loader.js').read_text()
         for name, source in [('app-bootstrap', index), ('apex-feature-loader', index), ('app-ai-lazy', loader)]:
-            asset = re.search(r'/static/' + name + r'\.js\?v=\d+', source)
+            asset = re.search(r'/static/' + name + r'\.js\?v=[\w-]+', source)
+            self.assertIsNotNone(asset)
+            self.assertIn(asset[0], self.worker)
+        for name, source in [('style.min.css', index), ('case-manager.css', self.page), ('case-manager.js', self.page)]:
+            asset = re.search(r'/static/' + re.escape(name) + r'\?v=[\w-]+(?:&rev=[\w-]+)?', unescape(source))
             self.assertIsNotNone(asset)
             self.assertIn(asset[0], self.worker)
         for file in ('work-sidebar.css', 'work-sidebar.js', 'vendor/gsap-3.12.7.min.js'):

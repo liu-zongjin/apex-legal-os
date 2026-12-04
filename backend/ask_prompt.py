@@ -1,5 +1,7 @@
 """Prompts for the knowledge-base and explicit MCP answer modes."""
 
+from __future__ import annotations
+
 MCP_SOURCE_LABELS = {
     "aluris": "法随·案例库 MCP",
     "national_law": "国家法规库 MCP",

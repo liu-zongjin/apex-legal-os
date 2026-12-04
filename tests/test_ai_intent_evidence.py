@@ -280,6 +280,24 @@ def test_completion_is_deferred_until_checked_result_is_stored():
         main._AI_ASK_PROGRESS.pop(request_id, None)
 
 
+def test_page_progress_does_not_evict_earlier_stages():
+    request_id = 'ask_progress_pages_fixture'
+    main._AI_ASK_PROGRESS.pop(request_id, None)
+    try:
+        main._ask_progress_event(request_id, 'received', '已接收问题')
+        for page in range(1, 121):
+            main._ask_progress_event(request_id, 'reading', f'正在用所选模型阅读原页 {page}/120')
+        state = main.get_ask_progress(request_id)
+        assert [event['message'] for event in state['events']] == ['已接收问题', '正在用所选模型阅读原页 120/120']
+        assert [event['sequence'] for event in state['events']] == [1, 2]
+        main._ask_progress_event(request_id, 'search', '正在检索')
+        main._ask_progress_event(request_id, 'reading', '正在用所选模型阅读原页 1/2')
+        main._ask_progress_event(request_id, 'error', '读取失败', status='error')
+        assert [event['message'] for event in state['events']][-3:] == ['正在检索', '正在用所选模型阅读原页 1/2', '读取失败']
+    finally:
+        main._AI_ASK_PROGRESS.pop(request_id, None)
+
+
 def test_explicit_lookup_guard_does_not_force_text_rewrite():
     assert main._explicit_external_lookup('请查询甲公司的股东和工商信息')
     assert not main._explicit_external_lookup('请润色“查询甲公司的股东信息”这句话')

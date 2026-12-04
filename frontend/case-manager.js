@@ -570,7 +570,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=470', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=474', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -14574,6 +14574,186 @@ window.addEventListener('hashchange', () => {
   if (state.seriesWorkspace?.id === target.id) return;
   openSeriesWorkspace(target.id, target.tab);
 });
+// Shared court login float. Host pages provide API, notifications and status refresh.
+window.StellaCourtLogin = {
+  create({ api, toast, escapeHtml: esc, getStatus, onSuccess }) {
+    const CO_API = '/api/case-manager/court-online';
+    const $ = id => document.getElementById(id);
+// ---- 法院官网登录浮窗：页内小浮窗实时展示自动登录过程 ----
+let courtLoginFrameSeq = 0, courtLoginFrameTimer = null, courtLoginStatusTimer = null;
+let courtLoginFloatSuppressed = false, courtLoginFloatClosing = false, courtLoginStarting = false;
+function courtOpenLoginFloat() {
+  let float = $('courtLoginFloat');
+  if (!float) {
+    document.body.insertAdjacentHTML('beforeend', `
+      <div class="court-login-float" id="courtLoginFloat" role="dialog" aria-label="法院官网自动登录浮窗">
+        <div class="court-login-float-head">
+          <span class="court-status-dot pending" id="courtLoginFloatDot"></span>
+          <strong>人民法院在线服务网 · 自动登录</strong>
+          <button class="court-float-close" type="button" title="收起浮窗（登录会在后台继续）" onclick="courtCloseLoginFloat(true)">&times;</button>
+        </div>
+        <div class="court-login-float-stage" id="courtLoginFloatStage">正在启动自动登录…</div>
+        <div class="court-login-float-body">
+          <img id="courtLoginFrame" alt="人民法院在线服务网实时画面" hidden>
+          <div class="court-login-float-empty" id="courtLoginFloatEmpty">正在启动受控浏览器…<br>登录全程在本机后台自动完成，不会弹出其他窗口。</div>
+        </div>
+        <div class="court-login-float-foot">
+          <button class="btn" type="button" onclick="courtRevealLoginWindow()">打开原生窗口</button>
+          <button class="btn" type="button" id="courtLoginRetryBtn" onclick="courtLoginRetry()" hidden>重试</button>
+          <span class="court-float-note" id="courtLoginFloatNote">自动登录中</span>
+        </div>
+      </div>`);
+  } else {
+    courtResetLoginFloat('正在启动自动登录…');
+  }
+  courtLoginFloatSuppressed = false;
+  courtLoginFloatClosing = false;
+  if (!courtLoginFrameTimer) courtLoginFrameTimer = (window.ApexLifecycle?.interval || window.setInterval)(courtRefreshLoginFrame, 700);
+  if (!courtLoginStatusTimer) courtLoginStatusTimer = (window.ApexLifecycle?.interval || window.setInterval)(courtPollLoginFloat, 1500);
+  courtRefreshLoginFrame();
+  courtPollLoginFloat();
+}
+function courtResetLoginFloat(stageText) {
+  courtLoginFloatClosing = false;
+  const dot = $('courtLoginFloatDot'); if (dot) dot.className = 'court-status-dot pending';
+  const stage = $('courtLoginFloatStage'); if (stage) stage.textContent = stageText || '自动登录中…';
+  const note = $('courtLoginFloatNote'); if (note) note.textContent = '自动登录中';
+  const retry = $('courtLoginRetryBtn'); if (retry) retry.hidden = true;
+  const empty = $('courtLoginFloatEmpty'); if (empty) empty.hidden = false;
+  const img = $('courtLoginFrame'); if (img) img.hidden = true;
+}
+function courtStopLoginFloatTimers() {
+  if (courtLoginFrameTimer) { clearInterval(courtLoginFrameTimer); courtLoginFrameTimer = null; }
+  if (courtLoginStatusTimer) { clearInterval(courtLoginStatusTimer); courtLoginStatusTimer = null; }
+}
+function courtCloseLoginFloat(manual = false) {
+  if (manual) courtLoginFloatSuppressed = true;
+  courtStopLoginFloatTimers();
+  $('courtLoginFloat')?.remove();
+}
+function courtRefreshLoginFrame() {
+  const img = $('courtLoginFrame'); if (!img) return;
+  const probe = new Image();
+  probe.onload = () => {
+    if (!$('courtLoginFrame')) return;
+    img.src = probe.src; img.hidden = false;
+    const empty = $('courtLoginFloatEmpty'); if (empty) empty.hidden = true;
+  };
+  probe.onerror = () => {
+    if (!$('courtLoginFrame')) return;
+    img.hidden = true;
+    const empty = $('courtLoginFloatEmpty');
+    if (empty) { empty.hidden = false; empty.innerHTML = '受控浏览器正在启动或未打开…<br>点击“重试”可再次发起自动登录。'; }
+  };
+  // clip=root：只截取官网页面主内容区，去掉四周空白
+  probe.src = `${CO_API}/browser/frame?frame=${++courtLoginFrameSeq}&clip=root`;
+}
+function courtLogFresh(created_at) {
+  const ts = new Date(String(created_at || '').replace(' ', 'T')).getTime();
+  return Number.isFinite(ts) && Date.now() - ts < 120000;
+}
+async function courtPollLoginFloat() {
+  if (courtLoginFloatClosing || courtLoginStarting) return;
+  const float = $('courtLoginFloat');
+  if (!float) { courtStopLoginFloatTimers(); return; }
+  let status;
+  try { status = await api(`${CO_API}/status`); } catch (e) { return; }
+  if (!$('courtLoginFloat') || courtLoginFloatClosing) return;
+  const dot = $('courtLoginFloatDot'), stage = $('courtLoginFloatStage'), note = $('courtLoginFloatNote');
+  if (status.session_active && !status.login_in_progress) {
+    courtLoginFloatClosing = true;
+    courtStopLoginFloatTimers();
+    if (dot) dot.className = 'court-status-dot active';
+    if (stage) stage.textContent = '登录成功，正在刷新一张网登录状态…';
+    if (note) note.textContent = '完成';
+    onSuccess();
+    // 状态文字更新后停留约 1 秒，再淡出关闭（纯 CSS 过渡，无额外资源）。
+    setTimeout(() => {
+      const floatEl = $('courtLoginFloat');
+      if (!floatEl) { toast('法院官网登录成功，一张网登录状态已刷新'); return; }
+      floatEl.classList.add('closing');
+      setTimeout(() => { courtCloseLoginFloat(); toast('法院官网登录成功，一张网登录状态已刷新'); }, 300);
+    }, 1500);
+    return;
+  }
+  if (status.login_in_progress) {
+    if (dot) dot.className = 'court-status-dot pending';
+    if (note) note.textContent = '自动登录中';
+    let stageText = '';
+    try {
+      const logs = await api(`${CO_API}/logs`);
+      const item = (logs.items || []).find(it => /登录|验证码|浏览器|会话/.test(it.message || '') && courtLogFresh(it.created_at));
+      if (item) stageText = item.message;
+    } catch (e) { }
+    if (stage && stageText) stage.textContent = stageText;
+    return;
+  }
+  // 登录任务已结束但没有有效会话：展示错误并允许重试。
+  courtLoginFloatClosing = true;
+  courtStopLoginFloatTimers();
+  const message = status.last_error || '登录未完成';
+  if (dot) dot.className = 'court-status-dot error';
+  if (stage) stage.textContent = message;
+  if (note) note.textContent = '待处理';
+  const retry = $('courtLoginRetryBtn'); if (retry) retry.hidden = false;
+  const empty = $('courtLoginFloatEmpty');
+  if (empty) { empty.hidden = false; empty.innerHTML = `自动登录未完成：<br>${esc(message)}`; }
+}
+function courtLoginRetry() {
+  const retry = $('courtLoginRetryBtn'); if (retry) retry.hidden = true;
+  courtResetLoginFloat('正在重新发起自动登录…');
+  courtLoginFloatClosing = false;
+  courtLoginFloatSuppressed = false;
+  if (!courtLoginFrameTimer) courtLoginFrameTimer = (window.ApexLifecycle?.interval || window.setInterval)(courtRefreshLoginFrame, 700);
+  if (!courtLoginStatusTimer) courtLoginStatusTimer = (window.ApexLifecycle?.interval || window.setInterval)(courtPollLoginFloat, 1500);
+  courtLogin().catch(() => { });
+}
+async function courtRevealLoginWindow() {
+  try {
+    const r = await api(`${CO_API}/browser/reveal`, { method: 'POST' });
+    if (r?.ok) toast('已在原生 Chrome 窗口打开官网，完成登录后浮窗会自动收起');
+    else toast('无法唤出原生窗口，请在浮窗中重试');
+  } catch (e) { toast(e.message || '无法唤出原生窗口'); }
+}
+async function courtLogin() {
+  try {
+    if (getStatus()?.session_active) {
+      courtCloseLoginFloat(true);
+      try {
+        const opened = await api(`${CO_API}/browser/reveal`, { method: 'POST' });
+        if (opened?.ok) return;
+        throw new Error('一张网窗口已恢复，但未能切到前台，请检查 Chrome 窗口');
+      } catch (e) {
+        if (e?.status !== 409) throw e;
+      }
+    }
+    courtLoginStarting = true;
+    courtOpenLoginFloat();
+    const r = await api(`${CO_API}/login`, { method: 'POST' });
+    courtLoginStarting = false;
+    courtPollLoginFloat();
+    toast(r.message || '正在浮窗中自动登录官网');
+  } catch (e) {
+    courtLoginStarting = false;
+    if (!$('courtLoginFloat')) { toast(e.message || '无法打开法院官网'); return; }
+    courtLoginFloatClosing = true;
+    courtStopLoginFloatTimers();
+    const dot = $('courtLoginFloatDot'), stage = $('courtLoginFloatStage'), note = $('courtLoginFloatNote');
+    if (dot) dot.className = 'court-status-dot error';
+    if (stage) stage.textContent = e.message || '无法启动登录';
+    if (note) note.textContent = '待处理';
+    const retry = $('courtLoginRetryBtn'); if (retry) retry.hidden = false;
+    toast(e.message || '无法启动登录');
+  }
+}
+    return {
+      login: courtLogin, open: courtOpenLoginFloat, close: courtCloseLoginFloat,
+      reveal: courtRevealLoginWindow, retry: courtLoginRetry,
+      get suppressed() { return courtLoginFloatSuppressed; },
+      set suppressed(value) { courtLoginFloatSuppressed = value; }
+    };
+  }
+};
 
 // ── 智能立案（仅本地准备与官网辅助填写） ───────────────────────────────
 const FILING_API = '/api/case-manager/filing-drafts';
@@ -15692,9 +15872,9 @@ function courtUpdateStatusButton() {
   }
   // 显示用户已发起的登录过程。手动收起后，本轮登录期间保持收起。
   if (status.login_in_progress) {
-    if (!$('courtLoginFloat') && !courtLoginFloatSuppressed) courtOpenLoginFloat();
+    if (!$('courtLoginFloat') && !courtLoginController.suppressed) courtOpenLoginFloat();
   } else {
-    courtLoginFloatSuppressed = false;
+    courtLoginController.suppressed = false;
   }
 }
 function courtToggleStatusMenu(event) {
@@ -15869,135 +16049,16 @@ async function courtSync() {
     toast(message);
   }
 }
-// ---- 法院官网登录浮窗：页内小浮窗实时展示自动登录过程 ----
-let courtLoginFrameSeq = 0, courtLoginFrameTimer = null, courtLoginStatusTimer = null;
-let courtLoginFloatSuppressed = false, courtLoginFloatClosing = false;
-function courtOpenLoginFloat() {
-  let float = $('courtLoginFloat');
-  if (!float) {
-    document.body.insertAdjacentHTML('beforeend', `
-      <div class="court-login-float" id="courtLoginFloat" role="dialog" aria-label="法院官网自动登录浮窗">
-        <div class="court-login-float-head">
-          <span class="court-status-dot pending" id="courtLoginFloatDot"></span>
-          <strong>人民法院在线服务网 · 自动登录</strong>
-          <button class="court-float-close" type="button" title="收起浮窗（登录会在后台继续）" onclick="courtCloseLoginFloat(true)">&times;</button>
-        </div>
-        <div class="court-login-float-stage" id="courtLoginFloatStage">正在启动自动登录…</div>
-        <div class="court-login-float-body">
-          <img id="courtLoginFrame" alt="人民法院在线服务网实时画面" hidden>
-          <div class="court-login-float-empty" id="courtLoginFloatEmpty">正在启动受控浏览器…<br>登录全程在本机后台自动完成，不会弹出其他窗口。</div>
-        </div>
-        <div class="court-login-float-foot">
-          <button class="btn" type="button" onclick="courtRevealLoginWindow()">打开原生窗口</button>
-          <button class="btn" type="button" id="courtLoginRetryBtn" onclick="courtLoginRetry()" hidden>重试</button>
-          <span class="court-float-note" id="courtLoginFloatNote">自动登录中</span>
-        </div>
-      </div>`);
-  } else {
-    courtResetLoginFloat('正在启动自动登录…');
-  }
-  courtLoginFloatSuppressed = false;
-  courtLoginFloatClosing = false;
-  if (!courtLoginFrameTimer) courtLoginFrameTimer = (window.ApexLifecycle?.interval || window.setInterval)(courtRefreshLoginFrame, 700);
-  if (!courtLoginStatusTimer) courtLoginStatusTimer = (window.ApexLifecycle?.interval || window.setInterval)(courtPollLoginFloat, 1500);
-  courtRefreshLoginFrame();
-  courtPollLoginFloat();
-}
-function courtResetLoginFloat(stageText) {
-  courtLoginFloatClosing = false;
-  const dot = $('courtLoginFloatDot'); if (dot) dot.className = 'court-status-dot pending';
-  const stage = $('courtLoginFloatStage'); if (stage) stage.textContent = stageText || '自动登录中…';
-  const note = $('courtLoginFloatNote'); if (note) note.textContent = '自动登录中';
-  const retry = $('courtLoginRetryBtn'); if (retry) retry.hidden = true;
-  const empty = $('courtLoginFloatEmpty'); if (empty) empty.hidden = false;
-  const img = $('courtLoginFrame'); if (img) img.hidden = true;
-}
-function courtStopLoginFloatTimers() {
-  if (courtLoginFrameTimer) { clearInterval(courtLoginFrameTimer); courtLoginFrameTimer = null; }
-  if (courtLoginStatusTimer) { clearInterval(courtLoginStatusTimer); courtLoginStatusTimer = null; }
-}
-function courtCloseLoginFloat(manual = false) {
-  if (manual) courtLoginFloatSuppressed = true;
-  courtStopLoginFloatTimers();
-  $('courtLoginFloat')?.remove();
-}
-function courtRefreshLoginFrame() {
-  const img = $('courtLoginFrame'); if (!img) return;
-  const probe = new Image();
-  probe.onload = () => {
-    if (!$('courtLoginFrame')) return;
-    img.src = probe.src; img.hidden = false;
-    const empty = $('courtLoginFloatEmpty'); if (empty) empty.hidden = true;
-  };
-  probe.onerror = () => {
-    if (!$('courtLoginFrame')) return;
-    img.hidden = true;
-    const empty = $('courtLoginFloatEmpty');
-    if (empty) { empty.hidden = false; empty.innerHTML = '受控浏览器正在启动或未打开…<br>点击“重试”可再次发起自动登录。'; }
-  };
-  // clip=root：只截取官网页面主内容区，去掉四周空白
-  probe.src = `${CO_API}/browser/frame?frame=${++courtLoginFrameSeq}&clip=root`;
-}
-function courtLogFresh(created_at) {
-  const ts = new Date(String(created_at || '').replace(' ', 'T')).getTime();
-  return Number.isFinite(ts) && Date.now() - ts < 120000;
-}
-async function courtPollLoginFloat() {
-  if (courtLoginFloatClosing) return;
-  const float = $('courtLoginFloat');
-  if (!float) { courtStopLoginFloatTimers(); return; }
-  let status;
-  try { status = await api(`${CO_API}/status`); } catch (e) { return; }
-  if (!$('courtLoginFloat') || courtLoginFloatClosing) return;
-  const dot = $('courtLoginFloatDot'), stage = $('courtLoginFloatStage'), note = $('courtLoginFloatNote');
-  if (status.session_active && !status.login_in_progress) {
-    courtLoginFloatClosing = true;
-    courtStopLoginFloatTimers();
-    if (dot) dot.className = 'court-status-dot active';
-    if (stage) stage.textContent = '登录成功，正在刷新一张网登录状态…';
-    if (note) note.textContent = '完成';
-    loadCourtOnline();
-    // 状态文字更新后停留约 1 秒，再淡出关闭（纯 CSS 过渡，无额外资源）。
-    setTimeout(() => {
-      const floatEl = $('courtLoginFloat');
-      if (!floatEl) { toast('法院官网登录成功，一张网登录状态已刷新'); return; }
-      floatEl.classList.add('closing');
-      setTimeout(() => { courtCloseLoginFloat(); toast('法院官网登录成功，一张网登录状态已刷新'); }, 300);
-    }, 1500);
-    return;
-  }
-  if (status.login_in_progress) {
-    if (dot) dot.className = 'court-status-dot pending';
-    if (note) note.textContent = '自动登录中';
-    let stageText = '';
-    try {
-      const logs = await api(`${CO_API}/logs`);
-      const item = (logs.items || []).find(it => /登录|验证码|浏览器|会话/.test(it.message || '') && courtLogFresh(it.created_at));
-      if (item) stageText = item.message;
-    } catch (e) { }
-    if (stage && stageText) stage.textContent = stageText;
-    return;
-  }
-  // 登录任务已结束但没有有效会话：展示错误并允许重试。
-  courtLoginFloatClosing = true;
-  courtStopLoginFloatTimers();
-  const message = status.last_error || '登录未完成';
-  if (dot) dot.className = 'court-status-dot error';
-  if (stage) stage.textContent = message;
-  if (note) note.textContent = '待处理';
-  const retry = $('courtLoginRetryBtn'); if (retry) retry.hidden = false;
-  const empty = $('courtLoginFloatEmpty');
-  if (empty) { empty.hidden = false; empty.innerHTML = `自动登录未完成：<br>${esc(message)}`; }
-}
-function courtLoginRetry() {
-  const retry = $('courtLoginRetryBtn'); if (retry) retry.hidden = true;
-  courtResetLoginFloat('正在重新发起自动登录…');
-  courtLoginFloatClosing = false;
-  courtLoginFloatSuppressed = false;
-  if (!courtLoginFrameTimer) courtLoginFrameTimer = (window.ApexLifecycle?.interval || window.setInterval)(courtRefreshLoginFrame, 700);
-  if (!courtLoginStatusTimer) courtLoginStatusTimer = (window.ApexLifecycle?.interval || window.setInterval)(courtPollLoginFloat, 1500);
-  courtLogin().catch(() => { });
-}
+// The shared login component is also used by automated filing.
+const courtLoginController = window.StellaCourtLogin.create({
+  api, toast, escapeHtml: esc, getStatus: () => state.courtOnline.status,
+  onSuccess: () => loadCourtOnline()
+});
+function courtOpenLoginFloat() { return courtLoginController.open(); }
+function courtCloseLoginFloat(manual) { return courtLoginController.close(manual); }
+function courtRevealLoginWindow() { return courtLoginController.reveal(); }
+function courtLoginRetry() { return courtLoginController.retry(); }
+function courtLogin() { return courtLoginController.login(); }
 async function courtLogout() {
   if (!confirm('确定退出法院官网登录吗？\n已保存的账号密码会保留，仅结束当前登录会话；需要时重新登录即可。')) return;
   try {
@@ -16005,40 +16066,6 @@ async function courtLogout() {
     toast('已退出法院官网登录');
   } catch (e) { toast(e.message || '退出登录失败'); }
   await loadCourtOnline();
-}
-async function courtRevealLoginWindow() {
-  try {
-    const r = await api(`${CO_API}/browser/reveal`, { method: 'POST' });
-    if (r?.ok) toast('已在原生 Chrome 窗口打开官网，完成登录后浮窗会自动收起');
-    else toast('无法唤出原生窗口，请在浮窗中重试');
-  } catch (e) { toast(e.message || '无法唤出原生窗口'); }
-}
-async function courtLogin() {
-  try {
-    if (state.courtOnline.status?.session_active) {
-      courtCloseLoginFloat(true);
-      try {
-        const opened = await api(`${CO_API}/browser/reveal`, { method: 'POST' });
-        if (opened?.ok) return;
-        throw new Error('一张网窗口已恢复，但未能切到前台，请检查 Chrome 窗口');
-      } catch (e) {
-        if (e?.status !== 409) throw e;
-      }
-    }
-    courtOpenLoginFloat();
-    const r = await api(`${CO_API}/login`, { method: 'POST' });
-    toast(r.message || '正在浮窗中自动登录官网');
-  } catch (e) {
-    if (!$('courtLoginFloat')) { toast(e.message || '无法打开法院官网'); return; }
-    courtLoginFloatClosing = true;
-    courtStopLoginFloatTimers();
-    const dot = $('courtLoginFloatDot'), stage = $('courtLoginFloatStage'), note = $('courtLoginFloatNote');
-    if (dot) dot.className = 'court-status-dot error';
-    if (stage) stage.textContent = e.message || '无法启动登录';
-    if (note) note.textContent = '待处理';
-    const retry = $('courtLoginRetryBtn'); if (retry) retry.hidden = false;
-    toast(e.message || '无法启动登录');
-  }
 }
 async function courtMarkRead(id) { try { await api(`${CO_API}/records/${id}/read`, {method:'POST'}); await loadCourtOnline(); } catch(e) { toast(e.message || '操作失败'); } }
 async function courtSaveSettings() {
@@ -16277,7 +16304,7 @@ function renderCourtReadings(co, status) {
     <div class="court-card-meta"><span>${esc(item.court_name)}</span>${item.linked_case_id ? `<button class="court-meta-link" data-reading-action="open">已关联：${esc(item.linked_case_title || '案件')}</button>`:''}</div>
     <p class="court-card-body">阅卷有效期：${esc(item.valid_from || '尚未开放')} ${item.valid_until ? '至 '+esc(item.valid_until):''}</p>
     <div class="court-card-actions"><button class="court-action" data-reading-action="detail">申请详情</button><button class="court-action" data-reading-action="link">${item.linked_case_id?'重新关联':'关联案件'}</button>
-    ${item.can_download ? '<button class="court-action" data-reading-action="directory">查看卷宗目录</button><button class="court-action primary" data-reading-action="download">一键打包开放卷宗</button>' : '<span class="court-foot-hint">目前没有有效开放的卷宗</span>'}</div></article>`).join('');
+    ${item.can_download ? '<span class="court-foot-hint">官网转换的 PDF 含水印</span><button class="court-action" data-reading-action="directory">查看卷宗目录</button><button class="court-action primary" data-reading-action="download">一键打包开放卷宗</button>' : '<span class="court-foot-hint">目前没有有效开放的卷宗</span>'}</div></article>`).join('');
   const content = $('content');
   content.innerHTML = `<div class="toolbar court-filter-toolbar"><div class="court-kind-tabs">${tabs}</div><div class="court-search-controls"><input class="input search" id="courtSearch" value="${esc(co.q)}" placeholder="搜索案号或法院" oninput="courtSearchInput(this)"><span class="court-result-count">共 ${esc(co.total)} 条</span></div></div>
     <div class="toolbar court-service-toolbar"><div class="filters">${filters}</div><div class="filters"><button class="btn" onclick="courtLogin()">登录官网</button><button class="btn" onclick="courtReadingOfficial()">前往官网申请阅卷</button><button class="btn" onclick="courtDownloadProgress()">下载进度</button><button class="btn" onclick="state.courtOnline.readingRefresh=true;loadCourtOnline()">刷新记录</button></div></div>
@@ -16311,26 +16338,46 @@ function courtReadingModal(title, body) {
 function closeCourtReadingModal() { $('courtReadingModal')?.remove(); }
 async function courtReadingDetail(id) {
   courtReadingModal('阅卷申请详情', '正在加载…');
+  const body = $('courtReadingModalBody');
   try {
     const data = await api(`${CO_API}/readings/${id}/detail`);
-    const body = $('courtReadingModalBody');
-    if (!body) return;
+    if (!body || $('courtReadingModalBody') !== body) return;
     body.innerHTML = `<h3>${esc(data.item.case_number)}</h3><p>${esc(data.item.court_name)}</p><p>申请目的：${esc(data.purpose || '—')}</p><p>申请查阅内容：${esc(data.requested_content || '—')}</p><p>审核意见：${esc(data.review_comment || '—')}</p><h4>申请材料</h4><p>以下文件为申请时提交的材料。</p>${data.materials.map(f=>`<p>PDF · ${esc(f.name)}</p>`).join('')}${data.materials.length ? '<button class="btn" data-reading-material-download>申请材料打包测试</button>':''}`;
     body.querySelector('[data-reading-material-download]')?.addEventListener('click', () => courtReadingDownload(id, 'application-test'));
-  } catch(e) { if ($('courtReadingModalBody')) $('courtReadingModalBody').textContent=e.message; }
+  } catch(e) { if (body && $('courtReadingModalBody') === body) body.textContent=e.message; }
 }
 let courtReadingFiles = [];
 let courtReadingFilePage = 0;
+let courtReadingCategoryPage = 0;
+let courtReadingCategories = [];
 let courtReadingDirectoryId = 0;
 async function courtReadingDirectory(id) {
   courtReadingModal('开放卷宗目录', '正在读取开放目录…');
+  const body = $('courtReadingModalBody');
   try {
     const data = await api(`${CO_API}/readings/${id}/directory`);
-    courtReadingFiles=data.files || []; courtReadingFilePage=0; courtReadingDirectoryId=id;
-    if (!$('courtReadingModalBody')) return;
-    $('courtReadingModalBody').innerHTML=`<p>${esc(data.notice || '仅列出已开放下载的卷宗文件')} · ${courtReadingFiles.length} 个文件</p><div id="courtReadingFiles"></div>`;
+    if (!body || $('courtReadingModalBody') !== body) return;
+    courtReadingFiles=data.files || []; courtReadingFilePage=0; courtReadingCategoryPage=0; courtReadingDirectoryId=id;
+    const groups = new Map();
+    courtReadingFiles.forEach(file => {
+      if (!file.category_path) return;
+      if (!groups.has(file.category_path)) groups.set(file.category_path, []);
+      groups.get(file.category_path).push(file.remote_id);
+    });
+    courtReadingCategories = Array.from(groups, ([path, fileIds]) => ({path, fileIds}));
+    body.innerHTML=`<p>${esc(data.notice || '仅列出已开放下载的卷宗文件')} · ${courtReadingFiles.length} 个文件</p><p>官网转换的 PDF 含水印。同一类别的单页 PDF 将按目录顺序合并；不符合合并条件的文件保留原件。</p><div id="courtReadingCategories"></div><div id="courtReadingFiles"></div>`;
+    courtReadingRenderCategories();
     courtReadingRenderFiles();
-  } catch(e) { if ($('courtReadingModalBody')) $('courtReadingModalBody').textContent=e.message; }
+  } catch(e) { if (body && $('courtReadingModalBody') === body) body.textContent=e.message; }
+}
+function courtReadingRenderCategories() {
+  const el=$('courtReadingCategories'); if (!el) return;
+  const start=courtReadingCategoryPage*50;
+  el.innerHTML=courtReadingCategories.length ? `<h4>按卷宗类别下载</h4>` + courtReadingCategories.slice(start,start+50).map((group,i)=>`<div class="court-card-actions"><span style="flex:1">${esc(group.path)} · ${group.fileIds.length} 个文件</span><button class="btn" onclick="courtReadingDownloadCategory(${start+i})">合并下载</button></div>`).join('') + `<div class="court-card-actions"><button class="btn" ${start===0?'disabled':''} onclick="courtReadingCategoryPage--;courtReadingRenderCategories()">上一页</button><span>第 ${courtReadingCategoryPage+1} 页</span><button class="btn" ${start+50>=courtReadingCategories.length?'disabled':''} onclick="courtReadingCategoryPage++;courtReadingRenderCategories()">下一页</button></div><h4>全部文件</h4>` : '';
+}
+function courtReadingDownloadCategory(index) {
+  const group=courtReadingCategories[index];
+  if (group) courtReadingDownload(courtReadingDirectoryId, 'dossier', null, group.path);
 }
 function courtReadingRenderFiles() {
   const el=$('courtReadingFiles'); if (!el) return;
@@ -16339,9 +16386,9 @@ function courtReadingRenderFiles() {
   el.querySelector('[data-reading-download-all]')?.addEventListener('click', () => courtReadingDownload(courtReadingDirectoryId));
 }
 function courtReadingDownloadFile(index) { courtReadingDownload(courtReadingDirectoryId,'dossier',[courtReadingFiles[index].remote_id]); }
-async function courtReadingDownload(id, source='dossier', fileIds=null) {
+async function courtReadingDownload(id, source='dossier', fileIds=null, categoryPath=null) {
   try {
-    const body={source}; if(fileIds) body.file_ids=fileIds;
+    const body={source}; if(fileIds) body.file_ids=fileIds; if(categoryPath) body.category_path=categoryPath;
     const data=await api(`${CO_API}/readings/${id}/downloads`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     toast('下载任务已创建'); courtDownloadProgress(data.id);
   } catch(e) { toast(e.message || '无法创建下载任务'); }

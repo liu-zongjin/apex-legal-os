@@ -647,6 +647,7 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
   const tabIndex = tabState.tabs.findIndex(t => t.id === tabId);
   if (tabIndex === -1) return;
   const closingTab = tabState.tabs[tabIndex];
+  const wasActiveForCitationReturn = tabState.activeTabId === tabId;
   if (closingTab.type === TAB_TYPES.ARTICLE && tabState.activeTabId === tabId
       && $('edit-body-modal')?.classList.contains('open')) _persistActiveBodyEditorSession();
   const editorSession = closingTab.type === TAB_TYPES.ARTICLE
@@ -734,7 +735,7 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
     });
   }
 
-  if (askReturnState) restoreAskCitationReturn(askReturnState);
+  if (askReturnState && wasActiveForCitationReturn) restoreAskCitationReturn(askReturnState);
 }
 
 let closeAllTabsConfirmEventsBound = false;

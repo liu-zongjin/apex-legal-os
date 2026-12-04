@@ -136,15 +136,17 @@ const CASE_HUB_QUESTION_GROUPS = {views: '观点梳理', cases: '类案检索', 
 const CASE_HUB_SIDE_PATTERN = /(?:支持|不利于)(原告|被告)观点/;
 let askCaseHubVisionCheck = null;
 
-function openCaseHubKnowledge(caseId, caseTitle, scope) {
+function openCaseHubKnowledge(caseId, caseTitle, scope, timelinePaths) {
   const returnTabId = tabState.activeTabId;
   if (scope === 'case_articles') {
     askLocalSourceMemory = null;
     askContext = {type: 'combined', kinds: ['knowledge'], kb: {type: 'case_articles', caseId}};
   } else {
+    const paths = Array.isArray(timelinePaths) ? [...new Set(timelinePaths.filter(path => typeof path === 'string' && path && path !== '__CASE_ROOT__'))] : null;
     askContext = {type:'combined', kinds:['knowledge','files'], caseHub:true, mcpSources:[],
       kb:null, fada:{ids:null,title:'全部答问'},
-      files:{type:'case_files',caseId,caseTitle,wholeCase:true,paths:['__CASE_ROOT__'],files:[]}};
+      files:{type:'case_files',caseId,caseTitle,wholeCase:!paths,paths:paths || ['__CASE_ROOT__'],
+        files:paths ? paths.map(path => ({path,name:path.split(/[\\/]/).pop()})) : []}};
   }
   askSourceMode = 'local_only';
   openAskPanel();

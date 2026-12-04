@@ -22,6 +22,234 @@ from backend.case_workflows import register_case_workflow_routes
 
 
 class CaseVisualizationTests(unittest.TestCase):
+    def test_reported_relation_requires_literal_direction_and_context(self):
+        from backend.case_visualization import _ai_document
+
+        source = '甲公司向乙公司支付100元。'
+        chunk = {'id':'p', 'path':'匿名材料.pdf', 'locator':'第 1 页', 'text':source}
+        base = {'title':'匿名', 'layout':'network', 'nodes':[{'id':'a','label':'甲公司'}, {'id':'b','label':'乙公司'}],
+                'sources':[{'id':'s','chunk_id':'p','quote':source}]}
+        for status in ('claimed', 'disputed'):
+            for origin, destination, label, expected in (
+                ('a','b','支付100元',status),
+                ('b','a','支付100元','uncertain'),
+                ('a','b','拒绝付款100元','uncertain'),
+                ('a','b','支付200元','uncertain'),
+            ):
+                with self.subTest(status=status, origin=origin, label=label):
+                    raw = {**base,'edges':[{'id':'e','from':origin,'to':destination,'label':label,
+                                             'status':status,'source_ids':['s']}]}
+                    result = _ai_document(raw, 'network', [chunk], {})
+                    self.assertEqual(result['edges'][0]['status'], expected)
+                    self.assertEqual(result['edges'][0]['source_ids'], ['s'])
+                    if expected == 'uncertain':
+                        self.assertTrue(any('原标' in warning and '已标待核' in warning for warning in result['warnings']))
+
+    def test_qualified_or_ocr_quote_cannot_merge_contract_structure(self):
+        from backend.case_visualization import _ai_document
+
+        quote = '甲公司与乙公司签订《买卖合同》'
+        raw = {'title':'匿名', 'layout':'network', 'nodes':[
+            {'id':'a','type':'subject','label':'甲公司'}, {'id':'b','type':'subject','label':'乙公司'},
+            {'id':'contract','type':'contract','label':'《买卖合同》','status':'claimed','source_ids':['s']}],
+            'edges':[{'id':'ea','from':'a','to':'contract','label':'签订合同','status':'claimed','source_ids':['s']},
+                     {'id':'eb','from':'b','to':'contract','label':'签订合同','status':'claimed','source_ids':['s']}],
+            'sources':[{'id':'s','chunk_id':'p','quote':quote}]}
+        for text, flag in (('被告否认' + quote + '。','qualified'), (quote + '。','ocr')):
+            with self.subTest(flag=flag):
+                chunk = {'id':'p','path':'匿名材料.pdf','locator':'第 1 页','text':text}
+                if flag == 'ocr': chunk['ocr'] = True
+                result = _ai_document(copy.deepcopy(raw), 'network', [chunk], {}, template_id='party-relationships')
+                self.assertTrue(result['sources'][0][flag])
+                self.assertEqual([node['id'] for node in result['nodes']], ['a','b','contract'])
+                self.assertEqual([edge['id'] for edge in result['edges']], ['ea','eb'])
+
+    def test_network_short_labels_keep_amount_date_denial_and_attribution(self):
+        from backend.case_visualization import _ai_document
+
+        examples = [
+            ('签订买卖合同', 'supported', '甲公司与乙公司签订买卖合同。'),
+            ('主张未支付2025年9月1日应付的100万元', 'claimed', '甲公司主张乙公司未支付2025年9月1日应付的100万元。'),
+            ('否认欠付100万元', 'disputed', '乙公司否认欠付100万元。'),
+            ('交付后应支付100万元', 'claimed', '甲公司主张交付后乙公司应支付100万元。'),
+        ]
+        chunks = [{'id': f'p{i}', 'path': '匿名材料.pdf', 'locator': '第 1 页', 'text': quote}
+                  for i, (_, _, quote) in enumerate(examples)]
+        raw = {'title':'匿名关系', 'layout':'network',
+               'nodes':[{'id':'a','type':'subject','label':'甲公司'}, {'id':'b','type':'subject','label':'乙公司'}],
+               'edges':[{'id':f'e{i}','from':'a' if i != 2 else 'b','to':'b' if i != 2 else 'a',
+                         'label':label,'status':status,'source_ids':[f's{i}']}
+                        for i,(label,status,_) in enumerate(examples)],
+               'sources':[{'id':f's{i}','chunk_id':chunk['id'],'quote':chunk['text']}
+                          for i,chunk in enumerate(chunks)]}
+        result = _ai_document(raw, 'network', chunks, {}, template_id='party-relationships')
+        self.assertEqual([(edge['label'], edge['status'], edge['source_ids']) for edge in result['edges']],
+                         [(label, status if i < 2 else 'uncertain', [f's{i}']) for i,(label,status,_) in enumerate(examples)])
+        self.assertTrue(any('原标存在争议' in warning for warning in result['warnings']))
+        self.assertEqual((result['edges'][2]['from'],result['edges'][2]['to']), ('b','a'))
+
+    def test_contract_structure_conversion_and_duplicate_cards_preserve_facts(self):
+        from backend.case_visualization import _layout_document, _organize_party_network, _remove_repeated_source_cards
+
+        refs = [{'id': 's1', 'quote': '甲公司与乙公司签订《买卖合同》。'},
+                {'id': 's2', 'quote': '乙公司认为签约日期为2025年9月1日。'}]
+        raw = {'title': '合同关系', 'layout': 'network', 'nodes': [
+            {'id': 'a', 'type': 'subject', 'label': '甲公司'},
+            {'id': 'b', 'type': 'subject', 'label': '乙公司'},
+            {'id': 'contract', 'type': 'contract', 'label': '《买卖合同》', 'date': '2025年9月1日',
+             'detail': '含交付条件', 'status': 'claimed', 'source_ids': ['s1', 's2']},
+        ], 'edges': [
+            {'id': 'a-contract', 'from': 'a', 'to': 'contract', 'label': '签订合同', 'status': 'supported', 'source_ids': ['s1', 's2']},
+            {'id': 'b-contract', 'from': 'b', 'to': 'contract', 'label': '主张签订合同', 'status': 'claimed', 'source_ids': ['s1', 's2']},
+        ]}
+        graph = _layout_document(raw, 'network', refs)
+        _organize_party_network(graph)
+        self.assertEqual([node['id'] for node in graph['nodes']], ['a', 'b'])
+        edge, = graph['edges']
+        self.assertEqual((edge['from'], edge['to'], edge['direction'], edge['status']), ('a', 'b', 'none', 'claimed'))
+        for fact in ('《买卖合同》', '2025年9月1日', '含交付条件', '甲公司', '乙公司', '一方主张'):
+            self.assertIn(fact, edge['label'])
+        self.assertEqual(edge['source_ids'], ['s1', 's2'])
+
+        relationship = copy.deepcopy(raw)
+        relationship['nodes'][0]['detail'] = '出卖人'
+        relationship['nodes'][1]['detail'] = '买受人'
+        relationship['nodes'][2].update(label='商品房买卖合同关系', date='', detail='')
+        relationship['edges'][0]['label'] = '出卖人'
+        relationship['edges'][1]['label'] = '买受人'
+        relation_refs = [{**refs[0], 'quote': '甲公司与乙公司存在商品房买卖合同关系。'}, refs[1]]
+        relation_graph = _layout_document(relationship, 'network', relation_refs)
+        _organize_party_network(relation_graph)
+        self.assertEqual(len(relation_graph['nodes']), 2)
+        self.assertEqual((relation_graph['edges'][0]['from'], relation_graph['edges'][0]['to'],
+                          relation_graph['edges'][0]['direction']), ('a', 'b', 'none'))
+        self.assertIn('商品房买卖合同关系', relation_graph['edges'][0]['label'])
+        for statement in ('甲公司与乙公司不存在商品房买卖合同关系。',
+                          '甲公司与乙公司存在争议，但没有商品房买卖合同关系。',
+                          '如果甲公司与乙公司存在商品房买卖合同关系，应当核实。'):
+            with self.subTest(relation_statement=statement):
+                guarded = _layout_document(relationship, 'network', [{**refs[0], 'quote': statement}, refs[1]])
+                _organize_party_network(guarded)
+                self.assertEqual(len(guarded['nodes']), 3)
+
+        unproved = _layout_document(raw, 'network', [{**refs[0], 'quote': '甲公司签订《买卖合同》。乙公司对此提出异议。'}, refs[1]])
+        _organize_party_network(unproved)
+        self.assertEqual(len(unproved['nodes']), 3)
+        self.assertEqual(len(unproved['edges']), 2)
+        for statement in (
+            '甲公司与乙公司并未签订《买卖合同》。',
+            '甲公司与乙公司拟签订《买卖合同》。',
+            '如果甲公司与乙公司签订《买卖合同》，应另行确认。',
+            '甲公司与乙公司将签订《买卖合同》。',
+            '甲公司与乙公司签订《买卖合同》。乙公司否认该事实。',
+            '甲公司与乙公司存在争议，但不存在买卖合同关系。',
+        ):
+            with self.subTest(statement=statement):
+                guarded = _layout_document(raw, 'network', [{**refs[0], 'quote': statement}, refs[1]])
+                _organize_party_network(guarded)
+                self.assertEqual([node['id'] for node in guarded['nodes']], ['a', 'b', 'contract'])
+                self.assertEqual(len(guarded['edges']), 2)
+        distinct_refs = copy.deepcopy(raw)
+        distinct_refs['edges'][1]['source_ids'] = ['s2']
+        distinct_refs = _layout_document(distinct_refs, 'network', refs)
+        _organize_party_network(distinct_refs)
+        self.assertEqual(len(distinct_refs['nodes']), 3)
+        self.assertEqual(distinct_refs['edges'][1]['source_ids'], ['s2'])
+        distinct_position = copy.deepcopy(raw)
+        distinct_position['edges'][1].update(status='uncertain', reported_status='disputed')
+        distinct_position = _layout_document(distinct_position, 'network', refs)
+        _organize_party_network(distinct_position)
+        self.assertEqual(len(distinct_position['nodes']), 3)
+        self.assertEqual(distinct_position['edges'][1]['reported_status'], 'disputed')
+        extra = copy.deepcopy(raw)
+        extra['nodes'].append({'id': 'c', 'type': 'subject', 'label': '丙公司'})
+        extra['edges'].append({'id': 'c-contract', 'from': 'c', 'to': 'contract', 'label': '主张合同无效'})
+        extra = _layout_document(extra, 'network', refs)
+        _organize_party_network(extra)
+        self.assertEqual(len(extra['nodes']), 4)
+        self.assertEqual(len(extra['edges']), 3)
+
+        standalone = copy.deepcopy(raw)
+        standalone['nodes'][2].update(status='supported', detail='', source_ids=['s1'])
+        standalone['edges'] = [{'id': 'ab', 'from': 'a', 'to': 'b', 'label': '签订《买卖合同》',
+                                 'status': 'supported', 'source_ids': ['s1']}]
+        incomplete = _layout_document(standalone, 'network', refs)
+        _remove_repeated_source_cards(incomplete)
+        self.assertEqual(len(incomplete['nodes']), 3)  # Date was not represented on the edge.
+        standalone['edges'][0]['label'] += '2025年9月1日'
+        duplicate = _layout_document(standalone, 'network', refs)
+        _remove_repeated_source_cards(duplicate)
+        self.assertEqual(len(duplicate['nodes']), 2)
+
+    def test_claim_fold_requires_matching_status_and_sources(self):
+        from backend.case_visualization import _layout_document, _organize_party_network
+
+        refs = [{'id':'s1','quote':'原文一'}, {'id':'s2','quote':'原文二'}]
+        raw = {'title':'匿名','layout':'network','nodes':[
+            {'id':'a','type':'subject','label':'甲','status':'claimed','source_ids':['s1']},
+            {'id':'issue','type':'issue','label':'请求交付','status':'claimed','source_ids':['s1']}],
+            'edges':[{'id':'e','from':'a','to':'issue','label':'诉讼请求','status':'claimed','source_ids':['s1']}]}
+        compatible = _layout_document(copy.deepcopy(raw), 'network', refs)
+        _organize_party_network(compatible)
+        self.assertEqual([node['id'] for node in compatible['nodes']], ['a'])
+        self.assertIn('请求交付', compatible['nodes'][0]['detail'])
+        for change in ({'source_ids':['s2']}, {'status':'disputed'},
+                       {'status':'uncertain','reported_status':'claimed'}):
+            candidate = copy.deepcopy(raw)
+            candidate['edges'][0].update(change)
+            candidate = _layout_document(candidate, 'network', refs)
+            _organize_party_network(candidate)
+            self.assertEqual([node['id'] for node in candidate['nodes']], ['a','issue'])
+            self.assertEqual([edge['id'] for edge in candidate['edges']], ['e'])
+
+    def test_network_structure_review_preserves_ambiguous_facts_and_warns(self):
+        from backend.case_visualization import _review_network_draft
+
+        draft = {'nodes': [
+            {'id':'contract','type':'contract','label':'协议','date':'2025-01-01','status':'claimed','source_ids':['s1']},
+            {'id':'a','type':'subject','label':'甲公司','status':'claimed','source_ids':['s1']},
+            {'id':'b','type':'subject','label':'乙公司','status':'disputed','source_ids':['s2']},
+        ], 'edges':[{'id':'e1','from':'a','to':'b','label':'签订协议','status':'claimed','source_ids':['s1'], 'direction':'forward'}],
+            'warnings':[], 'sources':[{'id':'s1'}, {'id':'s2'}]}
+        before = copy.deepcopy(draft)
+        result = _review_network_draft(copy.deepcopy(draft))
+        self.assertEqual(result['nodes'], before['nodes'])
+        self.assertEqual(result['edges'], before['edges'])
+        self.assertEqual(result['sources'], before['sources'])
+        self.assertTrue(any('未连接的合同节点' in warning for warning in result['warnings']))
+
+        connected = copy.deepcopy(before)
+        connected['edges'] = [
+            {'id':'e1','from':'a','to':'contract','label':'签订协议','status':'claimed','source_ids':['s1'], 'direction':'forward'},
+            {'id':'e2','from':'b','to':'contract','label':'否认签订','status':'disputed','source_ids':['s2'], 'direction':'forward'},
+        ]
+        original = copy.deepcopy(connected)
+        result = _review_network_draft(connected)
+        self.assertEqual(result['nodes'], original['nodes'])
+        self.assertEqual(result['edges'], original['edges'])
+        self.assertTrue(any('合同节点连接多项关系' in warning for warning in result['warnings']))
+
+    def test_generated_payment_installments_preserve_each_assertion_and_source(self):
+        from backend.case_visualization import _ai_document
+
+        chunks = [
+            {'id': 'first', 'path': '第一期凭证.pdf', 'locator': '第 1 页', 'text': '甲公司向乙公司支付购房款100元。'},
+            {'id': 'second', 'path': '第二期凭证.pdf', 'locator': '第 1 页', 'text': '甲公司向乙公司支付购房款200元。'},
+            {'id': 'denial', 'path': '答辩状.pdf', 'locator': '第 1 页', 'text': '乙公司否认甲公司支付购房款200元。'},
+        ]
+        raw = {'title':'付款关系', 'layout':'network', 'nodes':[{'id':'a','label':'甲公司'}, {'id':'b','label':'乙公司'}],
+               'edges':[
+                   {'id':'first','from':'a','to':'b','label':'支付购房款100元','direction':'forward','status':'supported','source_ids':['s1']},
+                   {'id':'second','from':'a','to':'b','label':'支付购房款200元','direction':'forward','status':'supported','source_ids':['s2']},
+                   {'id':'denial','from':'b','to':'a','label':'否认支付购房款200元','direction':'forward','status':'claimed','source_ids':['s3']},
+               ], 'sources':[{'id':f's{i}', 'chunk_id':chunk['id'], 'quote':chunk['text']} for i,chunk in enumerate(chunks,1)]}
+        output = _ai_document(raw, 'network', chunks, {}, template_id='party-relationships')
+        self.assertEqual([(item['id'],item['label'],item['source_ids']) for item in output['edges']], [
+            ('first','支付购房款100元',['s1']), ('second','支付购房款200元',['s2']),
+            ('denial','否认支付购房款200元',['s3']),
+        ])
+        self.assertEqual(output['edges'][2]['status'], 'claimed')
+
     def test_network_keeps_the_transfer_readable_and_preserves_distinct_sources(self):
         from backend.case_visualization import _ai_document, _manual_document
 
@@ -48,24 +276,23 @@ class CaseVisualizationTests(unittest.TestCase):
         ]}
 
         result = _ai_document(copy.deepcopy(raw), 'network', chunks, {}, template_id='debt-assignment')
-        self.assertEqual([node['id'] for node in result['nodes']], ['a', 'b', 'c', 'unverified'])
+        self.assertEqual([node['id'] for node in result['nodes']], ['a', 'b', 'c', 'agreement', 'unverified'])
         self.assertEqual([(edge['label'], edge['status'], edge['source_ids']) for edge in result['edges']], [
-            ('转让债权', 'supported', ['s1']), ('寄出通知；拒收退回', 'claimed', ['s2']),
+            ('转让债权', 'supported', ['s1']), ('寄出通知；拒收退回', 'uncertain', ['s2']),
         ])
         self.assertEqual([source['quote'] for source in result['sources']], [transfer, notice])
 
         edited = copy.deepcopy(result)
-        edited['nodes'].append(raw['nodes'][3])
         saved = _manual_document(edited, result)
-        self.assertEqual(saved['nodes'][-1]['label'], '《债权转让协议》')
-        self.assertEqual(saved['nodes'][-1]['status'], 'manual')
+        self.assertEqual(saved['nodes'][-2]['label'], '《债权转让协议》')
+        self.assertEqual(saved['nodes'][-2]['status'], 'supported')
 
     def test_party_network_places_contract_between_parties_and_requests_with_speakers(self):
         from backend.case_visualization import _ai_document
 
         chunks = [
             {'id': 'p1', 'path': '起诉状.pdf', 'locator': '第 1 页',
-             'text': '甲公司作为出卖人签订商品房买卖合同。甲公司请求继续查封涉案房屋。'},
+             'text': '甲公司与乙某签订商品房买卖合同。甲公司作为出卖人签订商品房买卖合同。甲公司请求继续查封涉案房屋。'},
             {'id': 'p2', 'path': '答辩状.pdf', 'locator': '第 1 页',
              'text': '乙某主张作为买受人签订商品房买卖合同。乙某请求驳回原告诉讼请求。'},
         ]
@@ -80,8 +307,8 @@ class CaseVisualizationTests(unittest.TestCase):
              'source_ids': ['s2']},
             {'id': 'issue', 'type': 'issue', 'label': '是否足以排除执行'},
         ], 'edges': [
-            {'id': 'a-sale', 'from': 'a', 'to': 'sale', 'label': '作为出卖人签约', 'status': 'claimed', 'source_ids': ['s1']},
-            {'id': 'b-sale', 'from': 'b', 'to': 'sale', 'label': '主张作为买受人签约', 'status': 'claimed', 'source_ids': ['s2']},
+            {'id': 'a-sale', 'from': 'a', 'to': 'sale', 'label': '作为出卖人签约', 'status': 'claimed', 'source_ids': ['s1', 's2']},
+            {'id': 'b-sale', 'from': 'b', 'to': 'sale', 'label': '主张作为买受人签约', 'status': 'claimed', 'source_ids': ['s1', 's2']},
             {'id': 'a-request', 'from': 'a', 'to': 'claim', 'label': '起诉请求', 'source_ids': ['s1']},
             {'id': 'b-request', 'from': 'b', 'to': 'defense', 'label': '答辩请求', 'source_ids': ['s2']},
         ], 'sources': [{'id': f's{index}', 'chunk_id': chunk['id'], 'quote': chunk['text']}
@@ -90,16 +317,11 @@ class CaseVisualizationTests(unittest.TestCase):
         for template in ('party-relationships', 'case-overview'):
             with self.subTest(template=template):
                 result = _ai_document(copy.deepcopy(document), 'network', chunks, {}, template_id=template)
-                a, b, issue = result['nodes']
-                self.assertEqual([a['id'], b['id'], issue['id']], ['a', 'b', 'issue'])
-                self.assertIn('诉讼请求 · 请求继续查封涉案房屋', a['detail'])
-                self.assertIn('答辩意见 · 请求驳回原告诉讼请求', b['detail'])
-                self.assertEqual((a['source_ids'], a['emphasis_style'], b['source_ids']), (['s1'], 'fill', ['s2']))
-                relation, = result['edges']
-                self.assertEqual((relation['from'], relation['to'], relation['direction']), ('a', 'b', 'none'))
-                self.assertEqual((relation['status'], relation['source_ids']), ('disputed', ['s1', 's2']))
-                self.assertTrue(relation['label'].startswith('商品房买卖合同关系'))
-                self.assertIn('乙某 · 主张作为买受人签约', relation['label'])
+                self.assertEqual([n['id'] for n in result['nodes']], ['a', 'b', 'sale', 'claim', 'defense', 'issue'])
+                self.assertEqual([n['source_ids'] for n in result['nodes'][3:5]], [['s1'], ['s2']])
+                self.assertEqual([e['id'] for e in result['edges']], ['a-sale', 'b-sale', 'a-request', 'b-request'])
+                self.assertEqual(result['nodes'][2]['reported_status'], 'disputed')
+                self.assertEqual([edge['reported_status'] for edge in result['edges'][:2]], ['claimed', 'claimed'])
         self.assertEqual(len(_ai_document(copy.deepcopy(document), 'network', chunks, {},
                                           template_id='contract-chain')['nodes']), 6)
 
@@ -382,6 +604,109 @@ class CaseVisualizationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()['diagrams']
 
+    def test_party_relationship_generation_sends_evidence_bound_structure_guidance(self):
+        prompts = []
+
+        async def capture(model, messages):
+            prompts.append(messages[0]['content'])
+            return await self.ai(model, messages)
+
+        self.workflow.call_ai = capture
+        self.generate(template_ids=['party-relationships'], instruction='整理双方关系')
+        self.assertEqual(len(prompts), 1)
+        self.assertIn('主体甲→主体乙（直接合同或交易）', prompts[0])
+        self.assertIn('主体→标的（直接权利主张或请求）', prompts[0])
+        self.assertIn('对理解关系确有必要的裁定或结果保留为节点', prompts[0])
+        self.assertIn('不能假定具体当事人', prompts[0])
+        self.assertIn('争议和不确定事项必须保留原有立场', prompts[0])
+        self.assertIn('日期、金额、币种、否定、条件、履行阶段', prompts[0])
+        self.assertIn('字数只是建议，不得为了字数牺牲事实', prompts[0])
+
+    def test_generation_warns_when_reported_relation_reverses_the_source(self):
+        async def model(_model, messages):
+            payload = json.loads(messages[-1]['content'])
+            excerpt = payload['excerpts'][0]
+            return json.dumps({'document': {'title':'匿名关系','layout':'network',
+                'nodes':[{'id':'a','label':'甲公司'}, {'id':'b','label':'乙公司'}],
+                'edges':[{'id':f'reverse{i}','from':'b','to':'a','label':'不持有60%股权',
+                          'status':'claimed' if i % 2 == 0 else 'disputed','source_ids':['s']} for i in range(7)],
+                'sources':[{'id':'s','chunk_id':excerpt['id'],'quote':'甲公司持有乙公司60%股权。'}]}}), '', 'fixture'
+
+        self.workflow.call_ai = model
+        diagram, = self.generate(template_ids=['party-relationships'])
+        document = diagram['document']
+        self.assertTrue(all(edge['status'] == 'uncertain' and edge['source_ids'] == ['s'] for edge in document['edges']))
+        self.assertEqual([edge['reported_status'] for edge in document['edges']],
+                         ['claimed','disputed','claimed','disputed','claimed','disputed','claimed'])
+        self.assertTrue(any('原标一方主张' in warning for warning in document['warnings']))
+        reloaded = self.client.get(self.base).json()['diagrams'][0]['document']
+        self.assertEqual(reloaded, document)
+        binding = self.client.get(self.base).json()['binding_id']
+        url = self.base + '/' + diagram['id']
+        review = self.client.post(url + '/review', json={'revision':1,'binding_id':binding})
+        self.assertEqual(review.status_code, 200, review.text)
+        items = {item['target'].get('id'):item for item in review.json()['items'] if item['target']['kind'] == 'edge'}
+        self.assertEqual(items['reverse6']['reported_status'], 'claimed')
+        self.assertTrue(any('原标一方主张' in warning for warning in items['reverse6']['warnings']))
+        from backend.case_visualization import _apply_revision
+        revised = _apply_revision(document, {'operations':[{'op':'update','kind':'edge','id':'reverse6',
+                    'fields':{'color':'blue'}}]}, ('edge','reverse6'), {}, [], '改颜色', {})
+        self.assertEqual(revised['edges'][6]['reported_status'], 'claimed')
+        edited = copy.deepcopy(document)
+        edited['edges'][0]['status'] = 'claimed'
+        edited['edges'][1]['label'] = '人工修订关系'
+        saved = self.client.put(url, json={'revision':1,'document':edited})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        after = saved.json()['diagram']['document']
+        self.assertNotIn('reported_status', after['edges'][0])
+        self.assertEqual(after['edges'][1]['status'], 'manual')
+        self.assertNotIn('reported_status', after['edges'][1])
+        self.assertEqual(after['edges'][6]['reported_status'], 'claimed')
+
+    def test_unconnected_relation_suggestion_is_explicit_and_never_changes_graph(self):
+        (self.root / '交易材料.txt').write_text('甲公司向乙公司支付50元。甲公司向丙公司支付100元。', encoding='utf-8')
+        calls = []
+        fail_suggestions = False
+
+        async def model(_model, messages):
+            request = json.loads(messages[-1]['content'])
+            calls.append(request)
+            if 'template' in request:
+                chunk = request['excerpts'][0]
+                return json.dumps({'document': {'title':'付款关系','layout':'network',
+                    'nodes':[{'id':'a','label':'甲公司','type':'subject'},
+                             {'id':'b','label':'乙公司','type':'subject'},
+                             {'id':'c','label':'丙公司','type':'subject','status':'claimed','source_ids':['s2']}],
+                    'edges':[{'id':'ab','from':'a','to':'b','label':'支付50元','status':'claimed','source_ids':['s1']}],
+                    'sources':[{'id':'s1','chunk_id':chunk['id'],'quote':'甲公司向乙公司支付50元。'},
+                               {'id':'s2','chunk_id':chunk['id'],'quote':'甲公司向丙公司支付100元。'}]}}), '', 'fixture'
+            if fail_suggestions:
+                raise RuntimeError('unavailable')
+            return json.dumps({'suggestions':[
+                {'from':'a','to':'c','label':'支付100元','source_id':'s2'},
+                {'from':'c','to':'a','label':'支付100元','source_id':'s2'},
+                {'from':'a','to':'c','label':'支付200元','source_id':'s2'},
+            ]}), '', 'fixture'
+
+        self.workflow.call_ai = model
+        diagram, = self.generate(template_ids=['party-relationships'])
+        document = diagram['document']
+        self.assertEqual([edge['id'] for edge in document['edges']], ['ab'])
+        suggestions = [warning for warning in document['warnings'] if warning.startswith('待核实建议：')]
+        self.assertEqual(len(suggestions), 1)
+        self.assertIn('甲公司 → 丙公司：支付100元', suggestions[0])
+        self.assertIn('交易材料.txt', suggestions[0])
+        self.assertIn('决定是否添加连线', suggestions[0])
+        self.assertEqual(len(calls), 2)
+        saved = self.enter_client().get(self.base).json()['diagrams'][0]['document']
+        self.assertEqual(saved, document)
+
+        fail_suggestions = True
+        retry, = self.generate(template_ids=['party-relationships'])
+        self.assertEqual([edge['id'] for edge in retry['document']['edges']], ['ab'])
+        self.assertEqual(retry['document']['nodes'], document['nodes'])
+        self.assertTrue(any('建议暂不可用' in warning for warning in retry['document']['warnings']))
+
     def test_bound_material_recommendations_instruction_batch_and_case_scoped_storage(self):
         catalog = self.client.get(self.base).json()
         self.assertTrue(catalog['has_folder'])
@@ -508,6 +833,8 @@ class CaseVisualizationTests(unittest.TestCase):
         self.assertEqual(document['edges'][0]['status'], 'uncertain')
 
         document['nodes'][1]['type'] = 'subject'
+        document['nodes'][0].update(shape='pill', color='blue', text_align='right', emphasis=True, emphasis_style='both', emphasis_override=True)
+        document['edges'][0]['color'] = 'green'
         document['edges'][0]['direction'] = 'forward'
         saved = self.client.put(url, json={'revision': 1, 'document': document})
         self.assertEqual(saved.status_code, 200, saved.text)
@@ -516,11 +843,20 @@ class CaseVisualizationTests(unittest.TestCase):
         self.assertEqual(document['nodes'][1]['status'], 'supported')
         self.assertEqual(document['edges'][0]['status'], 'manual')
         self.assertEqual(document['edges'][0]['source_ids'], ['r'])
+        self.assertEqual((document['nodes'][0]['shape'], document['nodes'][0]['color'],
+                          document['nodes'][0]['emphasis_style'], document['edges'][0]['color']),
+                         ('pill', 'blue', 'both', 'green'))
         revised = self.client.post(url + '/revise', json={'revision': 2, 'document': document,
             'instruction': '将选中节点显示为其他类型', 'target': {'kind': 'node', 'id': 'a'}})
         self.assertEqual(revised.status_code, 200, revised.text)
         node = self.client.get(self.base).json()['diagrams'][0]['document']['nodes'][0]
         self.assertEqual((node['type'], node['status'], node['source_ids']), ('generic', 'supported', ['r']))
+        self.assertEqual((node['shape'], node['color'], node['emphasis_style']), ('pill', 'blue', 'both'))
+        self.assertEqual((node['text_align'], node['emphasis_override']), ('right', True))
+        self.assertEqual(self.client.get(self.base).json()['diagrams'][0]['document']['edges'][0]['color'], 'green')
+        invalid = copy.deepcopy(revised.json()['diagram']['document'])
+        invalid['nodes'][0]['color'] = 'url(https://example.invalid)'
+        self.assertEqual(self.client.put(url, json={'revision': 3, 'document': invalid}).status_code, 422)
 
     def test_overview_accepts_ai_type_aliases_and_refinement_can_highlight_three_parties(self):
         async def model(model, messages):

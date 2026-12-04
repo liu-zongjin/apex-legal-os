@@ -101,6 +101,11 @@ async function sendAskQuestion() {
     const questionSave = askHistorySaveQueues.get(requestHistoryKey);
     if (questionSave) await questionSave;
     task.questionId=questionRecord.id;
+    if (getAskContextCaseLink(requestContext) && getAskHistoryKey(askContext) === requestHistoryKey) {
+      askHistorySelections[getAskHistoryWorkspace()] = 'cases';
+      syncAskContextToActiveTab();
+      renderAskHistoryIndex();
+    }
     if (task.cancelled) return;
     savePendingAskTask({
       requestId: progressRequestId,

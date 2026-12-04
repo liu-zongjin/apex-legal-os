@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import datetime as dt
 import json
+import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -61,8 +64,15 @@ def is_open(row):
         return False
     now = dt.datetime.now(dt.timezone(dt.timedelta(hours=8)))
     try:
-        start = dt.datetime.fromisoformat(str(row['valid_from'])).replace(tzinfo=now.tzinfo)
-        end = dt.datetime.fromisoformat(str(row['valid_until'])).replace(tzinfo=now.tzinfo)
+        # Python 3.8 accepts only three or six fractional digits, while the
+        # court returns timestamps such as "2026-12-04 00:00:00.0".
+        def parse(value):
+            value = re.sub(r'(\.\d{1,6})(?=$|[+-]\d\d:\d\d$)',
+                           lambda match: match.group(1).ljust(7, '0'), str(value))
+            parsed = dt.datetime.fromisoformat(value)
+            return parsed.replace(tzinfo=now.tzinfo) if parsed.tzinfo is None else parsed.astimezone(now.tzinfo)
+        start = parse(row['valid_from'])
+        end = parse(row['valid_until'])
         return start <= now <= end
     except (ValueError, TypeError):
         return False
@@ -82,11 +92,14 @@ def flatten_directory(tree):
             visit(children, parents + [name])
             return
         url = node.get('url') or node.get('downloadUrl')
+        pdf = node.get('pdf') if node.get('type') == 'material' else None
         denied = any(node.get(k) in (False, 0, '0', 'false') for k in ('canDownload', 'downloadable', 'allowDownload') if k in node)
-        if not url or denied: return
+        if (not url and not pdf) or denied: return
+        if pdf and Path(name).suffix.lower() != '.pdf':
+            name = (Path(name).stem if Path(name).suffix else name) + '.pdf'
         identity = str(node.get('id') or node.get('clbh') or node.get('path') or '/'.join(parents + [name]))
         result.append({'remote_id': identity, 'name': name, 'relative_path': '/'.join(parents + [name]),
-                       'size_bytes': positive_size(node.get('size') or node.get('sizeBytes') or node.get('wjdx')), 'url': str(url)})
+                       'size_bytes': positive_size(node.get('size') or node.get('sizeBytes') or node.get('wjdx')), 'url': str(url) if url else '', 'pdf_path': str(pdf) if pdf else ''})
     visit(tree, [])
     return result
 
@@ -112,26 +125,217 @@ def unique_paths(files):
     return files
 
 
-def build_zip(directory, files, title, source, stop):
+def dossier_category(path):
+    """The first directory below a numbered volume is the merging unit."""
+    parts = Path(path).parts
+    for index, part in enumerate(parts[:-2]):
+        if re.fullmatch(r'(?:正卷|副卷)[一二三四五六七八九十百零〇\d]+', part):
+            return tuple(parts[:index + 2])
+    return None
+
+
+def file_hash(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.digest()
+
+
+def validate_pdf(path):
+    """Reject truncated or unreadable PDF files before marking a transfer complete."""
+    from PyPDF2 import PdfReader
+    try:
+        with open(path, 'rb') as stream:
+            if not PdfReader(stream).pages:
+                raise ValueError('PDF 没有页面')
+    except Exception as exc:
+        raise ValueError('PDF 文件不完整或无法读取') from exc
+
+
+def dossier_document(path):
+    """A nested official directory is one document; direct category files stay separate."""
+    parts = Path(path).parts
+    category = dossier_category(path)
+    if not category:
+        return None
+    if len(parts) == len(category) + 1:
+        return tuple(parts)
+    return tuple(parts[:-1])
+
+
+def document_output_parts(document, members):
+    direct = len(members) == 1 and tuple(Path(members[0]['relative_path']).parts) == document
+    return document if direct else document[:-1] + (document[-1] + '.pdf',)
+
+
+def publish_document(directory, members, stop):
+    """Publish only a complete document, using an atomic no-overwrite operation."""
+    if not members or any(f['state'] != 'completed' for f in members):
+        return None
+    document = dossier_document(members[0]['relative_path'])
+    if not document:
+        return None
+    output_parts = document_output_parts(document, members)
+    direct = output_parts == document
+    output = Path(directory) / '整理后文件' / '按文书' / Path(*output_parts)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if direct:
+        if Path(members[0]['relative_path']).suffix.lower() == '.pdf':
+            validate_pdf(Path(directory) / '原始文件' / members[0]['relative_path'])
+        fd, temporary = tempfile.mkstemp(prefix='.stella-document-', dir=output.parent)
+        try:
+            with os.fdopen(fd, 'wb') as dst, (Path(directory) / '原始文件' / members[0]['relative_path']).open('rb') as src:
+                while chunk := src.read(1024 * 1024):
+                    if stop.is_set(): raise InterruptedError()
+                    dst.write(chunk)
+            if stop.is_set(): raise InterruptedError()
+            try:
+                os.link(temporary, output)
+            except FileExistsError:
+                if file_hash(output) != file_hash(temporary):
+                    raise FileExistsError('已有同名文书与本次结果不同，未覆盖')
+            return str(output)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+    if any(Path(f['relative_path']).suffix.lower() != '.pdf' for f in members):
+        raise ValueError('包含非 PDF 材料，未合并文书')
+    import fitz
+    result = fitz.open()
+    temporary = None
+    try:
+        for member in members:
+            if stop.is_set(): raise InterruptedError()
+            with fitz.open(Path(directory) / '原始文件' / member['relative_path']) as doc:
+                result.insert_pdf(doc)
+        fd, temporary = tempfile.mkstemp(prefix='.stella-document-', suffix='.pdf', dir=output.parent)
+        os.close(fd)
+        result.save(temporary, no_new_id=True)
+        if stop.is_set(): raise InterruptedError()
+        try:
+            os.link(temporary, output)
+        except FileExistsError:
+            if file_hash(output) != file_hash(temporary):
+                raise FileExistsError('已有同名文书 PDF 与本次结果不同，未覆盖')
+        return str(output)
+    finally:
+        result.close()
+        if temporary: Path(temporary).unlink(missing_ok=True)
+
+
+class ArchiveResult(str):
+    def __new__(cls, path, notes):
+        result = super().__new__(cls, path)
+        result.notes = notes
+        return result
+
+
+def build_zip(directory, files, title, source, stop, document_errors=None):
     directory = Path(directory)
     target = directory / (safe_name(title) + '.zip')
     temporary = target.with_suffix('.zip.part')
     manifest = [{'文件名称': f['name'], '目录': f['relative_path'], '大小': f['size_bytes'],
                  '状态': f['state'], '原因': f['error']} for f in files]
+    groups = {}
+    if source in ('dossier', 'dossier-category'):
+        for file in files:
+            category = dossier_category(file['relative_path'])
+            if category:
+                groups.setdefault(category, []).append(file)
+    group_notes = []
+    paths = {f['relative_path'].casefold() for f in files}
+    def merge_category(category, members):
+        output_path = '/'.join(category[:-1] + (category[-1] + '.pdf',))
+        reason = ''
+        merged_path = None
+        if output_path.casefold() in paths:
+            reason = '合并文件名与现有文件冲突'
+        elif any(f['state'] != 'completed' for f in members):
+            reason = '存在未完成的文件'
+        elif any(Path(f['relative_path']).suffix.lower() != '.pdf' for f in members):
+            reason = '存在非 PDF 文件'
+        else:
+            import fitz
+            result = fitz.open()
+            try:
+                for file in members:
+                    if stop.is_set(): raise InterruptedError()
+                    with fitz.open(directory / '原始文件' / file['relative_path']) as doc:
+                        if doc.page_count != 1:
+                            reason = '存在非单页 PDF'
+                            break
+                        result.insert_pdf(doc)
+                if not reason:
+                    fd, merged_path = tempfile.mkstemp(prefix='court-merge-', suffix='.pdf', dir=directory)
+                    os.close(fd)
+                    result.save(merged_path, no_new_id=True)
+            except (RuntimeError, ValueError, OSError) as exc:
+                if merged_path:
+                    Path(merged_path).unlink(missing_ok=True)
+                    merged_path = None
+                reason = 'PDF 读取或合并失败：' + str(exc)[:150]
+            finally:
+                result.close()
+        group_notes.append({'类别': '/'.join(category), '结果': '已合并' if not reason else '保留原文件',
+                            '合并文件': output_path if not reason else '', '原因': reason})
+        return (output_path, merged_path) if merged_path is not None else None
     try:
         with zipfile.ZipFile(temporary, 'w', compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
+            processed = set()
+            merged = set()
             for file in files:
                 if stop.is_set(): raise InterruptedError()
-                if file['state'] != 'completed': continue
+                category = dossier_category(file['relative_path']) if source in ('dossier', 'dossier-category') else None
+                if category and category not in processed:
+                    processed.add(category)
+                    result = merge_category(category, groups[category])
+                    if result:
+                        path, merged_path = result
+                        conflict = False
+                        try:
+                            output = directory / '整理后文件' / '按类别' / path
+                            output.parent.mkdir(parents=True, exist_ok=True)
+                            try:
+                                os.link(merged_path, output)
+                            except FileExistsError:
+                                if file_hash(output) != file_hash(merged_path):
+                                    group_notes[-1] = {'类别': '/'.join(category), '结果': '保留原文件', '合并文件': '', '原因': '合并文件名与现有文件冲突'}
+                                    conflict = True
+                            if not conflict:
+                                with open(merged_path, 'rb') as src, archive.open('原始文件/' + path, 'w', force_zip64=True) as dst:
+                                    while chunk := src.read(1024 * 1024):
+                                        if stop.is_set(): raise InterruptedError()
+                                        dst.write(chunk)
+                        finally:
+                            Path(merged_path).unlink(missing_ok=True)
+                        if not conflict: merged.add(category)
+                if file['state'] != 'completed' or category in merged:
+                    continue
                 with (directory / '原始文件' / file['relative_path']).open('rb') as src:
                     with archive.open('原始文件/' + file['relative_path'], 'w', force_zip64=True) as dst:
                         while chunk := src.read(1024 * 1024):
                             if stop.is_set(): raise InterruptedError()
                             dst.write(chunk)
-            archive.writestr('文件清单.json', json.dumps({'来源': '申请材料打包测试' if source == 'application-test' else '法院开放卷宗', '文件': manifest}, ensure_ascii=False, indent=2))
+            if source in ('dossier', 'dossier-category'):
+                documents = {}
+                for file in files:
+                    document = dossier_document(file['relative_path'])
+                    if document:
+                        documents.setdefault(document, []).append(file)
+                for document, members in documents.items():
+                    if document in (document_errors or {}) or any(f['state'] != 'completed' for f in members):
+                        continue
+                    output_parts = document_output_parts(document, members)
+                    saved = directory / '整理后文件' / '按文书' / Path(*output_parts)
+                    if saved.is_file():
+                        with saved.open('rb') as src, archive.open('按文书/' + '/'.join(output_parts), 'w', force_zip64=True) as dst:
+                            while chunk := src.read(1024 * 1024):
+                                if stop.is_set(): raise InterruptedError()
+                                dst.write(chunk)
+            archive.writestr('文件清单.json', json.dumps({'来源': '申请材料打包测试' if source == 'application-test' else '法院开放卷宗', '文件': manifest, '类别处理': group_notes}, ensure_ascii=False, indent=2))
         if stop.is_set(): raise InterruptedError()
         temporary.replace(target)
-        return str(target)
+        return ArchiveResult(str(target), group_notes)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -207,8 +411,18 @@ def register_dossier_routes(app, get_db, *, account_id, session_headers, downloa
         current = {**row, 'status': data.get('zt'), 'online': int(str(data.get('yjfs')) == '1'),
                    'valid_from': data.get('yjyxqKssj'), 'valid_until': data.get('yjyxqJssj')}
         if not is_open(current): raise HTTPException(403, '卷宗尚未开放或阅卷有效期已结束')
-        directory = await remote(REMOTE + '/aj/jzml', {'ajbh': row['case_remote_id'], 'id': row['remote_id'], 'ajcx': row['case_type']})
-        return unique_paths(flatten_directory(directory))
+        cases = await remote(REMOTE + '/aj/' + row['remote_id']) or []
+        files = []
+        for index, case in enumerate(cases, 1):
+            case_id = case.get('entityId')
+            if not case_id: continue
+            directory = await remote(REMOTE + '/aj/jzml', {'ajbh': case_id, 'id': row['remote_id'], 'ajcx': 'sp'})
+            for file in flatten_directory(directory):
+                file['remote_id'] = str(case_id) + ':' + file['remote_id']
+                if len(cases) > 1:
+                    file['relative_path'] = f'关联案件{index}/' + file['relative_path']
+                files.append(file)
+        return unique_paths(files)
 
     def snapshot(identity, owner=None):
         if owner is None:
@@ -241,7 +455,7 @@ def register_dossier_routes(app, get_db, *, account_id, session_headers, downloa
     def update_file(identity, **values):
         write('UPDATE court_download_files SET ' + ','.join(k + '=?' for k in values) + ' WHERE id=?', (*values.values(), identity))
 
-    async def transfer(item, file, resolve, stop):
+    async def transfer(item, file, resolve, stop, row):
         destination = Path(item['directory']) / '原始文件' / file['relative_path']
         destination.parent.mkdir(parents=True, exist_ok=True)
         partial = destination.with_name(destination.name + '.part')
@@ -257,7 +471,11 @@ def register_dossier_routes(app, get_db, *, account_id, session_headers, downloa
             available = await resolve(force=attempt > 0)
             descriptor = available.get(file['remote_id'])
             if not descriptor: raise HTTPException(403, '文件已不在开放下载清单中')
-            url = validate_url(descriptor['url'])
+            url = descriptor.get('url')
+            if descriptor.get('pdf_path'):
+                url = await remote('/yzw-zxfw-sxfw/api/v1/file2Pdf', {
+                    'path': descriptor['pdf_path'], 'ywlx': 'wsyj', 'ywbh': row['remote_id'], 'waterMark': 'true'})
+            url = validate_url(url)
             offset = partial.stat().st_size if partial.exists() and file['validator'] else 0
             headers = await session_headers() if urlsplit(url).hostname == urlsplit(court_origin).hostname else {}
             if offset: headers.update({'Range': f'bytes={offset}-', 'If-Range': file['validator']})
@@ -297,6 +515,8 @@ def register_dossier_routes(app, get_db, *, account_id, session_headers, downloa
                     if destination.suffix.lower() == '.pdf':
                         with partial.open('rb') as stream:
                             if b'%PDF-' not in stream.read(1024): raise ValueError('返回内容不是有效PDF')
+                        await asyncio.get_running_loop().run_in_executor(None, validate_pdf, partial)
+                        check()
                     partial.replace(destination)
                     update_file(file['id'], state='completed', downloaded_bytes=count, size_bytes=count, error='')
                     return
@@ -318,41 +538,86 @@ def register_dossier_routes(app, get_db, *, account_id, session_headers, downloa
                         update_file(file['id'], state='queued', downloaded_bytes=0, validator='')
                 write("UPDATE court_download_jobs SET state='downloading',error='',updated_at=? WHERE id=?", (stamp(), identity))
                 rates[identity] = (time.monotonic(), sum(f['downloaded_bytes'] for f in files))
-                limiter = asyncio.Semaphore(3)
                 resolve_lock = asyncio.Lock()
                 cache = {'time': float('-inf'), 'files': {}}
                 async def resolve(force=False):
                     async with resolve_lock:
                         # Short-lived URLs are never persisted. Refresh again on retry.
-                        if item['source'] == 'dossier' and not is_open(row): raise HTTPException(403, '阅卷有效期已结束')
+                        if item['source'] != 'application-test' and not is_open(row): raise HTTPException(403, '阅卷有效期已结束')
                         if force or time.monotonic() - cache['time'] > 60:
                             cache['files'] = {f['remote_id']: f for f in await source_files(row, item['source'])}
                             cache['time'] = time.monotonic()
                         return cache['files']
+                document_groups = {}
+                if item['source'] in ('dossier', 'dossier-category'):
+                    for file in files:
+                        document = dossier_document(file['relative_path'])
+                        if document:
+                            document_groups.setdefault(document, []).append(file)
+                document_errors = {}
+                document_queue = asyncio.Queue()
+                scheduled_documents = set()
+                def schedule_document(document):
+                    members = document_groups.get(document, [])
+                    if document not in scheduled_documents and members and all(f['state'] == 'completed' for f in members):
+                        scheduled_documents.add(document)
+                        document_queue.put_nowait(document)
+                async def document_worker():
+                    while True:
+                        document = await document_queue.get()
+                        if document is None:
+                            document_queue.task_done()
+                            return
+                        try:
+                            await asyncio.get_running_loop().run_in_executor(None, partial(publish_document, item['directory'], document_groups[document], stop))
+                        except Exception as exc:
+                            document_errors[document] = str(exc)[:150]
+                        finally:
+                            document_queue.task_done()
+                document_task = asyncio.create_task(document_worker())
+                for document in document_groups:
+                    schedule_document(document)
                 async def one(file):
                     if file['state'] == 'completed': return
-                    async with limiter:
-                        try: await transfer(item, file, resolve, stop)
-                        except HTTPException:
-                            stop.set()
-                            raise
-                        except asyncio.CancelledError: raise
-                        except Exception as exc:
-                            update_file(file['id'], state='failed', error=re.sub(r'https?://[^\s]+', '[下载地址]', str(exc))[:250])
-                children = [asyncio.create_task(one(f)) for f in files]
-                try: await asyncio.gather(*children)
+                    try:
+                        await transfer(item, file, resolve, stop, row)
+                        file['state'] = 'completed'
+                        schedule_document(dossier_document(file['relative_path']))
+                    except HTTPException:
+                        stop.set()
+                        raise
+                    except asyncio.CancelledError: raise
+                    except Exception as exc:
+                        update_file(file['id'], state='failed', error=re.sub(r'https?://[^\s]+', '[下载地址]', str(exc))[:250])
+                pending = iter(files)
+                async def worker():
+                    for file in pending:
+                        if stop.is_set(): raise asyncio.CancelledError()
+                        await one(file)
+                children = [asyncio.create_task(worker()) for _ in range(min(3, len(files)))]
+                try:
+                    await asyncio.gather(*children)
+                    await document_queue.join()
                 finally:
                     for child in children:
                         if not child.done(): child.cancel()
                     await asyncio.gather(*children, return_exceptions=True)
+                    document_queue.put_nowait(None)
+                    await document_task
                 files = query('SELECT * FROM court_download_files WHERE job_id=? ORDER BY id', (identity,))
                 if not any(f['state'] == 'completed' for f in files):
                     write("UPDATE court_download_jobs SET state='failed',error='全部文件下载失败',updated_at=? WHERE id=?", (stamp(), identity)); return
                 write("UPDATE court_download_jobs SET state='packing',updated_at=? WHERE id=?", (stamp(), identity))
-                archive = await asyncio.get_running_loop().run_in_executor(None, partial(build_zip, item['directory'], files, item['title'], item['source'], stop))
+                archive = await asyncio.get_running_loop().run_in_executor(None, partial(build_zip, item['directory'], files, item['title'], item['source'], stop, document_errors))
                 if stop.is_set(): return
-                state = 'completed' if all(f['state'] == 'completed' for f in files) else 'partial'
-                write('UPDATE court_download_jobs SET state=?,zip_path=?,updated_at=? WHERE id=?', (state, archive, stamp(), identity))
+                failures = [n for n in getattr(archive, 'notes', []) if n['结果'] == '保留原文件']
+                merge_failed = any(n['原因'].startswith(('PDF 读取或合并失败', '合并文件名与现有文件冲突')) for n in failures)
+                state = 'completed' if all(f['state'] == 'completed' for f in files) and not merge_failed and not document_errors else 'partial'
+                message = f'{len(failures)} 个类别未合并，已保留成功下载的原文件，原因见 ZIP 文件清单' if failures else ''
+                if document_errors:
+                    message += f' {len(document_errors)} 份文书整理失败，原文件已保留'
+
+                write('UPDATE court_download_jobs SET state=?,zip_path=?,error=?,updated_at=? WHERE id=?', (state, str(archive), message, stamp(), identity))
         except HTTPException as exc:
             write("UPDATE court_download_jobs SET state='paused',error=?,updated_at=? WHERE id=? AND state NOT IN ('cancelled','completed')", (str(exc.detail), stamp(), identity))
         except (asyncio.CancelledError, InterruptedError):
@@ -415,7 +680,8 @@ def register_dossier_routes(app, get_db, *, account_id, session_headers, downloa
     async def directory(reading_id: int):
         row = reading(reading_id)
         files = await source_files(row, 'dossier')
-        return {'files': [{k: v for k, v in f.items() if k != 'url'} for f in files],
+        return {'files': [{**{k: v for k, v in f.items() if k not in ('url', 'pdf_path')},
+                           'category_path': '/'.join(dossier_category(f['relative_path']) or ())} for f in files],
                 'notice': '' if files else '官网目录未返回可下载文件。如使用独立阅卷服务，请在官网查看；该路径待有效卷宗样本进一步验证。'}
 
     @app.post('/api/case-manager/court-online/readings/{reading_id}/case')
@@ -434,12 +700,21 @@ def register_dossier_routes(app, get_db, *, account_id, session_headers, downloa
         if source not in ('dossier', 'application-test'): raise HTTPException(422, '未知文件来源')
         files = await source_files(row, source)
         selected = body.get('file_ids')
+        category = body.get('category_path')
+        if category is not None:
+            if source != 'dossier' or not isinstance(category, str) or not category:
+                raise HTTPException(422, '卷宗类别无效')
+            files = [f for f in files if '/'.join(dossier_category(f['relative_path']) or ()) == category]
+            source = 'dossier-category'
         if selected is not None:
+            if category is not None: raise HTTPException(422, '请选择类别或文件')
             if not isinstance(selected, list) or not all(isinstance(x, str) for x in selected): raise HTTPException(422, '文件选择无效')
             files = [f for f in files if f['remote_id'] in selected]
+            if source == 'dossier': source = 'dossier-single'
         if not files: raise HTTPException(409, '暂无开放下载的文件')
         if account_id() != owner: raise HTTPException(409, '账号已切换，请重试')
-        for file in files: validate_url(file['url'])
+        for file in files:
+            if file.get('url'): validate_url(file['url'])
         # Repeated clicks reuse an active batch instead of downloading twice.
         active = query("SELECT id FROM court_download_jobs WHERE account_id=? AND reading_id=? AND source=? AND state IN ('queued','downloading','packing')", (owner, reading_id, source))
         wanted = sorted(f['remote_id'] for f in files)

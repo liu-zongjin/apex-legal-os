@@ -24879,8 +24879,15 @@ body.dark-mode #tab-page-main .article-grid.list-view {
 .ask-msg-actions button { padding:4px 7px; border:0; border-radius:5px; background:transparent; color:#7b8798; font-size:11px; cursor:pointer; }
 .ask-msg-actions button:hover { background:#f1f3f6; color:#344054; }
 .ask-cited-label { cursor:pointer; user-select:none; }
+.ask-cited-sources div.ask-cited-label { cursor:default; }
 .ask-cited-label span { margin-left:auto; color:#667085; font-weight:600; text-transform:none; }
-.ask-cited-sources.collapsed .ask-cited-card { display:none; }
+.ask-cited-sources button.ask-cited-label { width:100%; padding:0; border:0; background:transparent; font-family:inherit; text-align:left; }
+.ask-cited-more { overflow:hidden; }
+.ask-cited-sources.collapsed .ask-cited-more {
+  height:36px;
+  -webkit-mask-image:linear-gradient(to bottom, #000 0%, transparent 100%);
+  mask-image:linear-gradient(to bottom, #000 0%, transparent 100%);
+}
 .ask-suggestion-grid { width:100%; max-width:520px; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-top:14px; }
 .ask-suggestion-grid button { min-height:52px; padding:8px 10px; border:1px solid #e3e7ed; border-radius:9px; background:#fff; color:#536174; font-size:12px; line-height:1.4; cursor:pointer; }
 .ask-suggestion-grid button:hover { border-color:rgba(139,31,31,.25); background:rgba(139,31,31,.035); color:var(--theme-primary,#8b1f1f); }

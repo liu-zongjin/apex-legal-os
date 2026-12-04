@@ -75,7 +75,8 @@ def run(output):
                 hub_frame=parent.frame_locator('#hub-frame')
                 hub_frame.locator('#caseTitleSwitch').wait_for()
                 hub_frame.locator('#knowledgePlus').click()
-                parent.wait_for_function("window.hubMessages.some(x => x.type === 'apex:case-hub-knowledge' && x.caseId === 1)")
+                hub_frame.get_by_text('请先生成时间轴，再使用其材料提问').wait_for()
+                assert not parent.evaluate("window.hubMessages.some(x => x.type === 'apex:case-hub-knowledge')")
                 parent.close()
                 # The default screen shows the two inputs, then opens a picker scoped to the chosen role.
                 for width,height in [(1440,900),(1024,768)]:
@@ -337,6 +338,18 @@ def run(output):
                 page.locator('.timeline-source-choice').nth(1).wait_for()
                 page.locator('#submit').click()
                 page.locator('#saveTimeline').wait_for(state='attached',timeout=20000)
+                parent = browser.new_page(viewport={'width':1440,'height':900})
+                parent.route(base+'/workbench-test-parent',lambda route:route.fulfill(content_type='text/html',body=
+                             '<script>window.hubMessages=[];window.addEventListener("message",e=>window.hubMessages.push(e.data));</script>'
+                             '<iframe id="hub-frame" style="width:100%;height:800px" src="/case-workflows?case_id=1"></iframe>'))
+                parent.goto(base+'/workbench-test-parent')
+                hub_frame=parent.frame_locator('#hub-frame')
+                hub_frame.locator('#saveTimeline').wait_for(state='attached',timeout=20000)
+                hub_frame.locator('#knowledgePlus').click()
+                parent.wait_for_function("window.hubMessages.some(x => x.type === 'apex:case-hub-knowledge')")
+                message=parent.evaluate("window.hubMessages.find(x => x.type === 'apex:case-hub-knowledge')")
+                assert set(message['timelinePaths'])=={'01_合同.pdf','02_付款凭证.pdf'}
+                parent.close()
                 page.locator('.timeline-delivery > summary').click()
                 assert page.locator('[data-time-event]').count()==2
                 assert page.locator('.timeline-fact.has-conflict').count()==2

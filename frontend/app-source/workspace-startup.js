@@ -292,7 +292,7 @@ async function initApp() {
       const tab = tabState.tabs.find(item => item.type === TAB_TYPES.CASE_WORKFLOWS && document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === e.source);
       const caseId = Number(e.data.caseId);
       if (!tab || !Number.isSafeInteger(caseId) || caseId <= 0 || Number(tab.data?.caseId) !== caseId) return;
-      if (e.data.type === 'apex:case-hub-knowledge') openCaseHubKnowledge(caseId, String(e.data.caseTitle || '当前案件'), e.data.scope);
+      if (e.data.type === 'apex:case-hub-knowledge') openCaseHubKnowledge(caseId, String(e.data.caseTitle || '当前案件'), e.data.scope, e.data.timelinePaths);
     } else if (e.origin === location.origin && e.data?.type === 'apex:workflow-open-article' && e.data.version === 1) {
       const tab = tabState.tabs.find(item => item.type === TAB_TYPES.CASE_WORKFLOWS && document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === e.source);
       const articleId = Number(e.data.articleId);

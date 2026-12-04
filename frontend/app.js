@@ -4758,6 +4758,7 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
   const tabIndex = tabState.tabs.findIndex(t => t.id === tabId);
   if (tabIndex === -1) return;
   const closingTab = tabState.tabs[tabIndex];
+  const wasActiveForCitationReturn = tabState.activeTabId === tabId;
   if (closingTab.type === TAB_TYPES.ARTICLE && tabState.activeTabId === tabId
       && $('edit-body-modal')?.classList.contains('open')) _persistActiveBodyEditorSession();
   const editorSession = closingTab.type === TAB_TYPES.ARTICLE
@@ -4845,7 +4846,7 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
     });
   }
 
-  if (askReturnState) restoreAskCitationReturn(askReturnState);
+  if (askReturnState && wasActiveForCitationReturn) restoreAskCitationReturn(askReturnState);
 }
 
 let closeAllTabsConfirmEventsBound = false;
@@ -26340,7 +26341,7 @@ async function initApp() {
       const tab = tabState.tabs.find(item => item.type === TAB_TYPES.CASE_WORKFLOWS && document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === e.source);
       const caseId = Number(e.data.caseId);
       if (!tab || !Number.isSafeInteger(caseId) || caseId <= 0 || Number(tab.data?.caseId) !== caseId) return;
-      if (e.data.type === 'apex:case-hub-knowledge') openCaseHubKnowledge(caseId, String(e.data.caseTitle || '当前案件'), e.data.scope);
+      if (e.data.type === 'apex:case-hub-knowledge') openCaseHubKnowledge(caseId, String(e.data.caseTitle || '当前案件'), e.data.scope, e.data.timelinePaths);
     } else if (e.origin === location.origin && e.data?.type === 'apex:workflow-open-article' && e.data.version === 1) {
       const tab = tabState.tabs.find(item => item.type === TAB_TYPES.CASE_WORKFLOWS && document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === e.source);
       const articleId = Number(e.data.articleId);
@@ -29482,6 +29483,13 @@ async function ensureAskHistoryLoaded() {
   return askHistoryLoadPromise;
 }
 
+function getAskContextCaseLink(context) {
+  const scope = context?.type === 'combined' && (context.kinds || []).includes('files')
+    ? context.files : context;
+  if (!['case_files', 'case_database'].includes(scope?.type) || !(Number(scope.caseId) > 0)) return null;
+  return { caseId: Number(scope.caseId), caseTitle: scope.caseTitle || '当前案件' };
+}
+
 function getAskHistoryIndexes(filterText = '') {
   const result = [];
   const filter = String(filterText || '').trim().toLowerCase();
@@ -29500,9 +29508,9 @@ function getAskHistoryIndexes(filterText = '') {
       if (filedCase && !caseLinks.some(link => Number(link.caseId) === Number(filedCase.caseId))) {
         caseLinks.push(filedCase);
       }
-      if (['case_files', 'case_database'].includes(context?.type) && Number(context.caseId) > 0
-          && !caseLinks.some(link => Number(link.caseId) === Number(context.caseId))) {
-        caseLinks.push({ caseId: Number(context.caseId), caseTitle: context.caseTitle || '当前案件' });
+      const contextCase = getAskContextCaseLink(context);
+      if (contextCase && !caseLinks.some(link => Number(link.caseId) === contextCase.caseId)) {
+        caseLinks.push(contextCase);
       }
       if (filter) {
         const linkedCases = caseLinks.map(link => [link.caseTitle, link.caseNo, link.caseNumber].filter(Boolean).join(' '));
@@ -29972,7 +29980,7 @@ function startFreshAskConversation() {
 
 async function createNewAskConversation() {
   await ensureAskHistoryLoaded();
-  askHistorySelections[getAskHistoryWorkspace()] = Number(askContext?.caseId) > 0 ? 'cases' : 'temporary';
+  askHistorySelections[getAskHistoryWorkspace()] = getAskContextCaseLink(askContext) ? 'cases' : 'temporary';
   startFreshAskConversation();
   const input = document.getElementById('ask-input');
   input?.focus({ preventScroll: true });
@@ -30897,6 +30905,25 @@ function getAskArtifactPresentation(content, artifacts) {
   return {artifacts: valid, display: display.trim() || (valid.length ? '已生成可下载文件。' : '未收到有效回答或可下载文件，请重新生成。')};
 }
 
+function setAskCitationsExpanded(citedEl, expanded) {
+  const more = citedEl?.querySelector('.ask-cited-more');
+  const toggle = citedEl?.querySelector('.ask-cited-label');
+  if (!more || !toggle) return Promise.resolve();
+  const startHeight = more.getBoundingClientRect().height;
+  more.getAnimations().forEach(animation => animation.cancel());
+  citedEl.classList.toggle('collapsed', !expanded);
+  toggle.setAttribute('aria-expanded', String(expanded));
+  toggle.querySelector('span').textContent = expanded ? '收起' : '展开';
+  more.inert = !expanded;
+  more.setAttribute('aria-hidden', String(!expanded));
+  const endHeight = more.getBoundingClientRect().height;
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || startHeight === endHeight) return Promise.resolve();
+  const animation = more.animate([{height: `${startHeight}px`}, {height: `${endHeight}px`}], {
+    duration: 260, easing: 'cubic-bezier(.2, .8, .2, 1)',
+  });
+  return animation.finished.catch(() => {});
+}
+
 /** 渲染单条消息（含删除按钮） */
 function _renderOneMessage(chatArea, record) {
   const { id, role, content, sources, citedSources, askContext: ctx, reasoning, isReasoningModel } = record;
@@ -30982,18 +31009,21 @@ function _renderOneMessage(chatArea, record) {
   const cited = citedSources || [];
   if (role === 'ai' && cited.length > 0) {
     const citedEl = document.createElement('div');
-    citedEl.className = 'ask-cited-sources';
-    const label = document.createElement('div');
+    citedEl.className = `ask-cited-sources${cited.length > 1 ? ' collapsed' : ''}`;
+    const label = document.createElement(cited.length > 1 ? 'button' : 'div');
     label.className = 'ask-cited-label';
     const verifiedCount = cited.filter(item => item.verified).length;
-    label.innerHTML = `回答依据（${cited.length} 条${verifiedCount ? '已核验原文' : '来源'}）<span>收起</span>`;
-    label.onclick = () => {
-      citedEl.classList.toggle('collapsed');
-      const state = citedEl.classList.contains('collapsed') ? '展开' : '收起';
-      const stateEl = label.querySelector('span');
-      if (stateEl) stateEl.textContent = state;
-    };
+    label.innerHTML = `回答依据（${cited.length} 条${verifiedCount ? '已核验原文' : '来源'}）${cited.length > 1 ? '<span>展开</span>' : ''}`;
+    if (cited.length > 1) {
+      label.type = 'button';
+      label.setAttribute('aria-expanded', 'false');
+      label.onclick = () => setAskCitationsExpanded(citedEl, citedEl.classList.contains('collapsed'));
+    }
     citedEl.appendChild(label);
+    const more = document.createElement('div');
+    more.className = 'ask-cited-more';
+    more.inert = true;
+    more.setAttribute('aria-hidden', 'true');
     cited.forEach((source, citedIdx) => {
       const cs = normaliseCaseDatabaseCitation(source);
       const card = document.createElement('div');
@@ -31063,8 +31093,9 @@ function _renderOneMessage(chatArea, record) {
       card.title = cs.url ? '点击打开原网页' : cs.source_type === 'case_database' ? '查看案件或一张网资料' : cs.char_start !== null && cs.char_start !== undefined
         ? '点击精确跳转到文章对应段落'
         : '点击打开文章并定位原文';
-      citedEl.appendChild(card);
+      (citedIdx === 0 ? citedEl : more).appendChild(card);
     });
+    if (cited.length > 1) citedEl.appendChild(more);
     contentContainer.appendChild(citedEl);
   }
   const additionalSources = cited.length ? (sources || []).filter(source => source.url && !cited.some(item => item.url === source.url)) : (sources || []);
@@ -31097,9 +31128,11 @@ function _renderOneMessage(chatArea, record) {
   msgEl.appendChild(contentContainer);
 
   // 引用标记 [文件 n] / [网页 n]：点击定位到对应的引用来源卡片
-  bubble.addEventListener('click', event => {
+  let citationJumpSequence = 0;
+  bubble.addEventListener('click', async event => {
     const ref = event.target.closest('.ask-file-ref');
     if (!ref) return;
+    const jumpSequence = ++citationJumpSequence;
     const kind = ref.dataset.fileKind;
     const n = Number(ref.dataset.fileN);
     let target = null;
@@ -31110,9 +31143,23 @@ function _renderOneMessage(chatArea, record) {
       target = contentContainer.querySelector(`.ask-cited-card[data-cite-index="${n - 1}"]`);
     }
     if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const group = target.closest('.ask-cited-sources');
+      if (target.closest('.ask-cited-more') && group?.classList.contains('collapsed')) {
+        await setAskCitationsExpanded(group, true);
+      } else if (target.closest('.ask-cited-more')) {
+        await Promise.all(target.closest('.ask-cited-more').getAnimations().map(animation => animation.finished.catch(() => {})));
+      }
+      if (jumpSequence !== citationJumpSequence || !target.isConnected || (group?.classList.contains('collapsed') && target.closest('.ask-cited-more'))) return;
+      target.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
       target.classList.add('ask-cited-flash');
       setTimeout(() => target.classList.remove('ask-cited-flash'), 1800);
+    }
+  });
+  bubble.addEventListener('keydown', event => {
+    const ref = event.target.closest('.ask-file-ref');
+    if (ref && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      ref.click();
     }
   });
 
@@ -31248,16 +31295,22 @@ function openAskCitationSource(citation) {
   }
 
   const askPanel = document.getElementById('ask-panel');
+  const sourceTab = currentAskWorkspaceTab();
+  if (sourceTab) syncAskContextToActiveTab();
   const returnState = {
+    tabId: sourceTab?.id || null,
     context: askContext ? JSON.parse(JSON.stringify(askContext)) : null,
     historyOpen: !!askPanel?.classList.contains('history-open'),
     fullscreen: !!askPanel?.classList.contains('fullscreen'),
     tabbed: !!askPanel?.classList.contains('ask-tabbed'),
     chatScrollTop: document.getElementById('ask-chat-area')?.scrollTop || 0,
     historyScrollTop: document.getElementById('ask-history-list')?.scrollTop || 0,
+    expandedCitations: Array.from(document.querySelectorAll('#ask-chat-area .ask-msg')).filter(message =>
+      message.querySelector('.ask-cited-label[aria-expanded="true"]')
+    ).map(message => message.dataset.msgId),
   };
 
-  closeAskPanel();
+  if (!sourceTab) closeAskPanel();
   openArticleInTab(articleId, citation?.title || '文章详情');
   const articleTab = tabState.tabs.find(tab =>
     tab.type === TAB_TYPES.ARTICLE && Number(tab.data?.articleId) === articleId
@@ -31314,10 +31367,13 @@ function restoreAskCitationReturn(returnState) {
   askContext = returnState?.context || null;
   const panel = document.getElementById('ask-panel');
   const wasTabbed = !!returnState?.tabbed;
+  let restoredTabId = null;
 
   if (wasTabbed) {
-    // 恢复为全屏（标签页）模式
-    openAskPanel({ noFresh: true });
+    const sourceTab = tabState.tabs.find(tab => tab.id === returnState.tabId && isAskWorkspaceTab(tab));
+    if (sourceTab) switchTab(sourceTab.id);
+    else openAskPanel({ noFresh: true });
+    restoredTabId = currentAskWorkspaceTab()?.id || null;
   } else {
     // 恢复到浮动面板（非标签页）状态
     const existingAskTab = tabState.tabs.find(tab => tab.type === TAB_TYPES.AI_ASK);
@@ -31341,12 +31397,18 @@ function restoreAskCitationReturn(returnState) {
     fsBtn.title = wasTabbed ? '退出标签页全屏' : '全屏显示';
   }
 
-  setTimeout(() => {
+  ensureAskHistoryLoaded().then(() => requestAnimationFrame(() => {
+    if (restoredTabId && tabState.activeTabId !== restoredTabId) return;
     const chatArea = document.getElementById('ask-chat-area');
     const historyList = document.getElementById('ask-history-list');
+    chatArea?.querySelectorAll('.ask-msg').forEach(message => {
+      if (returnState?.expandedCitations?.includes(message.dataset.msgId)) {
+        setAskCitationsExpanded(message.querySelector('.ask-cited-sources'), true);
+      }
+    });
     if (chatArea) chatArea.scrollTop = Number(returnState?.chatScrollTop || 0);
     if (historyList) historyList.scrollTop = Number(returnState?.historyScrollTop || 0);
-  }, 80);
+  })).catch(error => console.warn('恢复回答依据位置失败', error));
 }
 
 /**
@@ -31686,15 +31748,17 @@ const CASE_HUB_QUESTION_GROUPS = {views: '观点梳理', cases: '类案检索', 
 const CASE_HUB_SIDE_PATTERN = /(?:支持|不利于)(原告|被告)观点/;
 let askCaseHubVisionCheck = null;
 
-function openCaseHubKnowledge(caseId, caseTitle, scope) {
+function openCaseHubKnowledge(caseId, caseTitle, scope, timelinePaths) {
   const returnTabId = tabState.activeTabId;
   if (scope === 'case_articles') {
     askLocalSourceMemory = null;
     askContext = {type: 'combined', kinds: ['knowledge'], kb: {type: 'case_articles', caseId}};
   } else {
+    const paths = Array.isArray(timelinePaths) ? [...new Set(timelinePaths.filter(path => typeof path === 'string' && path && path !== '__CASE_ROOT__'))] : null;
     askContext = {type:'combined', kinds:['knowledge','files'], caseHub:true, mcpSources:[],
       kb:null, fada:{ids:null,title:'全部答问'},
-      files:{type:'case_files',caseId,caseTitle,wholeCase:true,paths:['__CASE_ROOT__'],files:[]}};
+      files:{type:'case_files',caseId,caseTitle,wholeCase:!paths,paths:paths || ['__CASE_ROOT__'],
+        files:paths ? paths.map(path => ({path,name:path.split(/[\\/]/).pop()})) : []}};
   }
   askSourceMode = 'local_only';
   openAskPanel();
@@ -32974,8 +33038,18 @@ function renderAskProgressEvents(events) {
   const current = document.getElementById('ask-loading-msg');
   const container = current?.querySelector('.ask-research-steps');
   if (!container || !Array.isArray(events) || !events.length) return;
-  container.innerHTML = events.map((event, index) => {
-    const isLast = index === events.length - 1;
+  const visibleEvents = [];
+  for (const event of events) {
+    const isPageReading = event.status === 'running' && /^正在用所选模型阅读原页 \d+\/\d+$/.test(event.message || '');
+    const previous = visibleEvents[visibleEvents.length - 1];
+    if (isPageReading && previous?.status === 'running' && /^正在用所选模型阅读原页 \d+\/\d+$/.test(previous.message || '')) {
+      visibleEvents[visibleEvents.length - 1] = event;
+    } else {
+      visibleEvents.push(event);
+    }
+  }
+  container.innerHTML = visibleEvents.map((event, index) => {
+    const isLast = index === visibleEvents.length - 1;
     const activeStage = /^(正在|已接收|回答已生成)/.test(event.message || '');
     const stateClass = event.status === 'error' || event.status === 'cancelled' ? 'problem' : (isLast && event.status !== 'complete' && activeStage ? 'active' : 'done');
     const formattedData = formatAskProgressData(event.stage, event.data);
@@ -33896,6 +33970,11 @@ async function sendAskQuestion() {
     const questionSave = askHistorySaveQueues.get(requestHistoryKey);
     if (questionSave) await questionSave;
     task.questionId=questionRecord.id;
+    if (getAskContextCaseLink(requestContext) && getAskHistoryKey(askContext) === requestHistoryKey) {
+      askHistorySelections[getAskHistoryWorkspace()] = 'cases';
+      syncAskContextToActiveTab();
+      renderAskHistoryIndex();
+    }
     if (task.cancelled) return;
     savePendingAskTask({
       requestId: progressRequestId,

@@ -52,7 +52,10 @@
     if (busy) { reloadRequested = true; return; }
     busy = true;
     try {
-      const data = await request(API + '?page=' + page); items = data.items;
+      const requestedPage = page;
+      const data = await request(API + '?page=' + requestedPage);
+      if (requestedPage !== page) { reloadRequested = true; return; }
+      items = data.items;
       if (!selected && items.length) selected = items[0].id;
       const requestedId = selected;
       const current = requestedId ? await request(API + '/' + encodeURIComponent(requestedId)) : null;
@@ -104,6 +107,7 @@
     $('detail').innerHTML = `<div class="task-summary ${done ? 'is-complete' : ''}">
       <div class="task-top"><div class="task-identity"><h2 class="task-title" title="${esc(d.title)}">${esc(info.title)}</h2><div class="task-meta"><span>${esc(info.source)}</span>${info.time ? `<time>创建于 ${esc(info.time)}</time>` : ''}</div></div><span class="badge" data-state="${esc(d.state)}">${badgeIcon}${esc(labels[d.state] || d.state)}</span></div>
       ${d.source === 'application-test' ? `<div class="test-note">${icon('info')}<span><strong>申请材料打包测试</strong>介绍信、执业证等申请材料，用于验证下载与打包。</span></div>` : ''}
+      ${['dossier', 'dossier-category'].includes(d.source) ? `<div class="test-note">${icon('info')}<span><strong>文件整理</strong>${done || d.state === 'partial' ? '如已生成整理结果，可在保存位置的“整理后文件”中查看按文书和按类别的 PDF。' : '符合条件的完整文书下载后会出现在“整理后文件/按文书”；任务打包时生成“整理后文件/按类别”。'}“原始文件”保留用于续传。</span></div>` : ''}
       <div class="metrics"><div class="metric"><b>${size(d.total_bytes)}</b><span>文件总大小</span></div><div class="metric"><b>${d.completed_count}<small> / ${d.file_count}</small></b><span>已完成文件${d.failed_count ? ' · 失败 ' + d.failed_count : ''}</span></div><div class="metric"><b>${speed}</b><span>${speedLabel}</span></div><div class="metric"><b>${remaining}</b><span>${remainingLabel}</span></div></div>
       <div class="progress-caption"><span>${progressTitle}</span><strong>${percent === null ? '大小待确认' : percent.toFixed(1) + '%'}</strong></div><div class="progress" role="progressbar" aria-label="文件下载" ${percent !== null ? `aria-valuenow="${percent.toFixed(1)}" aria-valuemin="0" aria-valuemax="100"` : ''}><span style="width:${percent === null ? d.file_percent : percent}%"></span></div>
       <div class="progress-meta"><span>已下载 ${size(d.downloaded_bytes)}${d.total_bytes !== null ? ' / ' + size(d.total_bytes) : ' · 总大小待确认'}</span><span>${d.completed_count} / ${d.file_count} 个文件</span></div>
@@ -136,8 +140,13 @@
     finally { pending = false; render(); }
   });
   $('refresh').onclick = load;
-  $('previous').onclick = () => { page--; load(); };
-  $('next').onclick = () => { page++; load(); };
+  function changePage(delta) {
+    page += delta; selected = ''; filePage = 0;
+    history.replaceState(null, '', location.pathname);
+    load();
+  }
+  $('previous').onclick = () => changePage(-1);
+  $('next').onclick = () => changePage(1);
   document.addEventListener('visibilitychange', () => {
     if (window.parent === window) window.postMessage({ type: 'apex:page-visibility', version: 1, active: document.visibilityState === 'visible' }, location.origin);
   });

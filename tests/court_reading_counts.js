@@ -68,12 +68,14 @@ function badge(expected) {
   renderedCards = [valid, invalid].map((button, index) => ({
     dataset: {readingIndex: String(index)}, querySelectorAll: () => [button],
   }));
-  ctx.renderCourtReadings({items:[{id:'12', case_number:'匿名“案号”<&'}, {id:'异常编号 "<&'}], total:2, page:1, pageSize:50}, status);
+  ctx.renderCourtReadings({items:[{id:'12', case_number:'匿名“案号”<&', can_download:true}, {id:'异常编号 "<&'}], total:2, page:1, pageSize:50}, status);
   assert.equal(valid.disabled, false);
   valid.click();
   assert.deepEqual(opened, [12]);
   assert.equal(invalid.disabled, true);
   assert(content.innerHTML.includes('匿名“案号”&lt;&amp;'));
+  assert.match(content.innerHTML, /官网转换的 PDF 含水印/);
+  assert.match(content.innerHTML, /data-reading-action="download"/);
   assert(!content.innerHTML.includes('异常编号'));
   console.log('Court reading counts: initial entry, filtering, request reuse, failures and stale responses passed');
 })().catch(error => {console.error(error); process.exitCode=1;});

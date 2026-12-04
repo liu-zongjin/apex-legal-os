@@ -1128,16 +1128,28 @@ headers are sent only to the court origin, not to OSS file hosts.
 One job executes at a time with up to three streaming transfers. Partial files
 use validated Range/If-Range or restart when unsupported. Startup recovery pauses
 interrupted jobs; account switching pauses jobs before replacing the session.
-ZIP64 creation runs off the event loop, preserves original files and order, and
-includes a manifest. Partial success is visibly distinct from complete success.
+ZIP64 creation runs off the event loop and includes a manifest. Full-dossier
+and category downloads merge each numbered volume's direct category into a PDF
+when all its files completed and each is a single-page PDF, in directory order.
+Other categories retain downloaded originals and include the reason in the
+manifest and task feedback. Individual downloads retain their names. Partial
+success is visibly distinct from complete success.
 The independent `/court-online-downloads` page uses the shared lifecycle and only
 polls while active. Application-material test tasks use the same executor but a
 separate labeled source, with no application documents in dossier downloads.
 
-The current account has no effective open dossiers. Directory-tree parsing has
-fixture coverage; independent viewer integrations remain pending a permitted
-sample. If the normal directory contains no downloadable files, show a clear
-notice and direct the user to the official viewer rather than claiming success.
+Downloaded dossier pages remain in the original-files directory for recovery.
+Once every member of an official document folder has downloaded, its PDF is
+published atomically in `整理后文件/按文书` in directory order. Finished category
+PDFs are also available in `整理后文件/按类别`; existing conflicting outputs are
+not overwritten. The ZIP contains both category results and organized documents.
+
+For an approved online reading, resolve its associated cases before requesting
+the official directory. Material paths are exchanged on demand for the court's
+watermarked PDF URLs, which remain in memory. An actual open dossier and a
+single-file download have been verified; full large-dossier downloads have not.
+If no downloadable files are returned, show a clear notice rather than claiming
+success.
 
 ## Change flow
 
@@ -1544,7 +1556,20 @@ in flight. Visualization exports
 save SVG and PNG under `诉讼可视化`. Regeneration uses the saved generation settings
 or the materials cited by legacy diagrams and saves a separate diagram in the same
 case. The editor keeps a bounded per-diagram undo history in the open workbench;
-undoing a saved change creates an editable draft. Explicit delivery of existing workflow artifacts
+undoing a saved change creates an editable draft. Relationship graph nodes may
+store an optional preset shape, color and text alignment; edges may store an optional preset color.
+Absent appearance fields retain the default appearance, and the same renderer
+applies them to the canvas and exports. Compatible same-direction relationship
+edges may share a displayed line; each underlying edge retains its own status,
+source references and editing entry. Generated party graphs only convert contract
+intermediaries when direct party relationships are supported by matching source
+quotes without risky surrounding context; otherwise the original structure is retained
+with a review warning. Evidence-insufficient claims retain their prior reported status
+alongside the pending verification status for review, editing and export.
+Truly unconnected nodes without manual positions remain editable in a separate
+review area. An optional, bounded model pass proposes source-linked relationships
+for review only; it never inserts the suggested connections automatically.
+Explicit delivery of existing workflow artifacts
 copies the verified revision to the corresponding product category, and the
 historical artifact retrieval API stays available. Batch diagram review records
 eligible confirmations in one revision after checking the displayed source-version

@@ -58,7 +58,7 @@ function renderCourtReadings(co, status) {
     <div class="court-card-meta"><span>${esc(item.court_name)}</span>${item.linked_case_id ? `<button class="court-meta-link" data-reading-action="open">已关联：${esc(item.linked_case_title || '案件')}</button>`:''}</div>
     <p class="court-card-body">阅卷有效期：${esc(item.valid_from || '尚未开放')} ${item.valid_until ? '至 '+esc(item.valid_until):''}</p>
     <div class="court-card-actions"><button class="court-action" data-reading-action="detail">申请详情</button><button class="court-action" data-reading-action="link">${item.linked_case_id?'重新关联':'关联案件'}</button>
-    ${item.can_download ? '<button class="court-action" data-reading-action="directory">查看卷宗目录</button><button class="court-action primary" data-reading-action="download">一键打包开放卷宗</button>' : '<span class="court-foot-hint">目前没有有效开放的卷宗</span>'}</div></article>`).join('');
+    ${item.can_download ? '<span class="court-foot-hint">官网转换的 PDF 含水印</span><button class="court-action" data-reading-action="directory">查看卷宗目录</button><button class="court-action primary" data-reading-action="download">一键打包开放卷宗</button>' : '<span class="court-foot-hint">目前没有有效开放的卷宗</span>'}</div></article>`).join('');
   const content = $('content');
   content.innerHTML = `<div class="toolbar court-filter-toolbar"><div class="court-kind-tabs">${tabs}</div><div class="court-search-controls"><input class="input search" id="courtSearch" value="${esc(co.q)}" placeholder="搜索案号或法院" oninput="courtSearchInput(this)"><span class="court-result-count">共 ${esc(co.total)} 条</span></div></div>
     <div class="toolbar court-service-toolbar"><div class="filters">${filters}</div><div class="filters"><button class="btn" onclick="courtLogin()">登录官网</button><button class="btn" onclick="courtReadingOfficial()">前往官网申请阅卷</button><button class="btn" onclick="courtDownloadProgress()">下载进度</button><button class="btn" onclick="state.courtOnline.readingRefresh=true;loadCourtOnline()">刷新记录</button></div></div>
@@ -92,26 +92,46 @@ function courtReadingModal(title, body) {
 function closeCourtReadingModal() { $('courtReadingModal')?.remove(); }
 async function courtReadingDetail(id) {
   courtReadingModal('阅卷申请详情', '正在加载…');
+  const body = $('courtReadingModalBody');
   try {
     const data = await api(`${CO_API}/readings/${id}/detail`);
-    const body = $('courtReadingModalBody');
-    if (!body) return;
+    if (!body || $('courtReadingModalBody') !== body) return;
     body.innerHTML = `<h3>${esc(data.item.case_number)}</h3><p>${esc(data.item.court_name)}</p><p>申请目的：${esc(data.purpose || '—')}</p><p>申请查阅内容：${esc(data.requested_content || '—')}</p><p>审核意见：${esc(data.review_comment || '—')}</p><h4>申请材料</h4><p>以下文件为申请时提交的材料。</p>${data.materials.map(f=>`<p>PDF · ${esc(f.name)}</p>`).join('')}${data.materials.length ? '<button class="btn" data-reading-material-download>申请材料打包测试</button>':''}`;
     body.querySelector('[data-reading-material-download]')?.addEventListener('click', () => courtReadingDownload(id, 'application-test'));
-  } catch(e) { if ($('courtReadingModalBody')) $('courtReadingModalBody').textContent=e.message; }
+  } catch(e) { if (body && $('courtReadingModalBody') === body) body.textContent=e.message; }
 }
 let courtReadingFiles = [];
 let courtReadingFilePage = 0;
+let courtReadingCategoryPage = 0;
+let courtReadingCategories = [];
 let courtReadingDirectoryId = 0;
 async function courtReadingDirectory(id) {
   courtReadingModal('开放卷宗目录', '正在读取开放目录…');
+  const body = $('courtReadingModalBody');
   try {
     const data = await api(`${CO_API}/readings/${id}/directory`);
-    courtReadingFiles=data.files || []; courtReadingFilePage=0; courtReadingDirectoryId=id;
-    if (!$('courtReadingModalBody')) return;
-    $('courtReadingModalBody').innerHTML=`<p>${esc(data.notice || '仅列出已开放下载的卷宗文件')} · ${courtReadingFiles.length} 个文件</p><div id="courtReadingFiles"></div>`;
+    if (!body || $('courtReadingModalBody') !== body) return;
+    courtReadingFiles=data.files || []; courtReadingFilePage=0; courtReadingCategoryPage=0; courtReadingDirectoryId=id;
+    const groups = new Map();
+    courtReadingFiles.forEach(file => {
+      if (!file.category_path) return;
+      if (!groups.has(file.category_path)) groups.set(file.category_path, []);
+      groups.get(file.category_path).push(file.remote_id);
+    });
+    courtReadingCategories = Array.from(groups, ([path, fileIds]) => ({path, fileIds}));
+    body.innerHTML=`<p>${esc(data.notice || '仅列出已开放下载的卷宗文件')} · ${courtReadingFiles.length} 个文件</p><p>官网转换的 PDF 含水印。同一类别的单页 PDF 将按目录顺序合并；不符合合并条件的文件保留原件。</p><div id="courtReadingCategories"></div><div id="courtReadingFiles"></div>`;
+    courtReadingRenderCategories();
     courtReadingRenderFiles();
-  } catch(e) { if ($('courtReadingModalBody')) $('courtReadingModalBody').textContent=e.message; }
+  } catch(e) { if (body && $('courtReadingModalBody') === body) body.textContent=e.message; }
+}
+function courtReadingRenderCategories() {
+  const el=$('courtReadingCategories'); if (!el) return;
+  const start=courtReadingCategoryPage*50;
+  el.innerHTML=courtReadingCategories.length ? `<h4>按卷宗类别下载</h4>` + courtReadingCategories.slice(start,start+50).map((group,i)=>`<div class="court-card-actions"><span style="flex:1">${esc(group.path)} · ${group.fileIds.length} 个文件</span><button class="btn" onclick="courtReadingDownloadCategory(${start+i})">合并下载</button></div>`).join('') + `<div class="court-card-actions"><button class="btn" ${start===0?'disabled':''} onclick="courtReadingCategoryPage--;courtReadingRenderCategories()">上一页</button><span>第 ${courtReadingCategoryPage+1} 页</span><button class="btn" ${start+50>=courtReadingCategories.length?'disabled':''} onclick="courtReadingCategoryPage++;courtReadingRenderCategories()">下一页</button></div><h4>全部文件</h4>` : '';
+}
+function courtReadingDownloadCategory(index) {
+  const group=courtReadingCategories[index];
+  if (group) courtReadingDownload(courtReadingDirectoryId, 'dossier', null, group.path);
 }
 function courtReadingRenderFiles() {
   const el=$('courtReadingFiles'); if (!el) return;
@@ -120,9 +140,9 @@ function courtReadingRenderFiles() {
   el.querySelector('[data-reading-download-all]')?.addEventListener('click', () => courtReadingDownload(courtReadingDirectoryId));
 }
 function courtReadingDownloadFile(index) { courtReadingDownload(courtReadingDirectoryId,'dossier',[courtReadingFiles[index].remote_id]); }
-async function courtReadingDownload(id, source='dossier', fileIds=null) {
+async function courtReadingDownload(id, source='dossier', fileIds=null, categoryPath=null) {
   try {
-    const body={source}; if(fileIds) body.file_ids=fileIds;
+    const body={source}; if(fileIds) body.file_ids=fileIds; if(categoryPath) body.category_path=categoryPath;
     const data=await api(`${CO_API}/readings/${id}/downloads`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     toast('下载任务已创建'); courtDownloadProgress(data.id);
   } catch(e) { toast(e.message || '无法创建下载任务'); }

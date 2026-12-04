@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from urllib.request import urlopen
 
 from PIL import Image
@@ -209,7 +210,22 @@ def check(output=None, executable=None):
                 expect(page.locator('#visualizationActions')).to_be_hidden()
                 page.locator('#visualizationMode').click()
                 expect(create).to_be_visible()
+                expect(action('uncertain')).to_have_text('显示待核实')
+                expect(action('uncertain')).to_have_attribute('aria-pressed', 'false')
+                action('uncertain').click()
+                expect(action('uncertain')).to_have_text('隐藏待核实')
+                expect(action('uncertain')).to_have_attribute('aria-pressed', 'true')
+                action('uncertain').click()
+                expect(action('uncertain')).to_have_attribute('aria-pressed', 'false')
                 check_canvas_zoom(view)
+                warning = view.locator('[data-v-part="diagram-warnings"]')
+                if warning.count() and '未获引句直接支持' in warning.inner_text():
+                    expect(warning).to_have_attribute('open', '')
+                    warning.locator('summary').click()
+                    node('payer').click()
+                    assert not warning.evaluate('element => element.open')
+                    action('select-document').click()
+                    assert not warning.evaluate('element => element.open')
                 undo = view.get_by_role('button', name='撤销', exact=True)
                 expect(undo).to_be_disabled()
                 title = view.locator('[data-v-field="title"]')
@@ -227,7 +243,155 @@ def check(output=None, executable=None):
                 expect(action('save')).to_be_disabled()
                 expect(undo).to_be_disabled()
 
+                # Unconnected nodes live in the notes area but must remain selectable by either marquee gesture.
+                view.get_by_role('button', name='添加节点').click()
+                unconnected = canvas.locator('[data-diagram-kind="node"][data-diagram-note]').last
+                expect(unconnected).to_contain_text('新节点')
+                unconnected.click()
+                expect(view.locator('[data-v-field="label"]')).to_have_value('新节点')
+                action('zoom').click()
+                svg_box = canvas.locator('svg').bounding_box()
+                page.mouse.move(svg_box['x'] + 3, svg_box['y'] + 3)
+                page.mouse.down(button='right')
+                page.mouse.move(svg_box['x'] + svg_box['width'] - 3, svg_box['y'] + svg_box['height'] - 3, steps=5)
+                page.mouse.up(button='right')
+                expect(view.get_by_text('批量编辑 · 4 项')).to_be_visible()
+                expect(view.get_by_text('已选 3 个节点、1 条连线', exact=False)).to_be_visible()
+                view.locator('summary[aria-label="颜色"]').click()
+                view.locator('[data-v-key="batch-color"][data-v-value="blue"]').click()
+                undo.click()
+                action('clear-selection').click()
+                action('zoom').click()
+                unconnected.scroll_into_view_if_needed()
+                note_box = unconnected.evaluate('''element => {
+                  const boxes = [...element.querySelectorAll('text')].map(text => text.getBoundingClientRect()).filter(box => box.width && box.height);
+                  const left = Math.min(...boxes.map(box => box.left)), top = Math.min(...boxes.map(box => box.top));
+                  return {x:left,y:top,width:Math.max(...boxes.map(box => box.right))-left,
+                    height:Math.max(...boxes.map(box => box.bottom))-top};
+                }''')
+                assert note_box['width'] < unconnected.bounding_box()['width']
+                action('box-mode').click()
+                page.mouse.move(note_box['x'] - 2, note_box['y'] - 2)
+                page.mouse.down()
+                page.mouse.move(note_box['x'] + note_box['width'] + 2, note_box['y'] + note_box['height'] + 2, steps=5)
+                page.mouse.up()
+                expect(view.get_by_text('批量编辑 · 1 项')).to_be_visible()
+                expect(unconnected).to_have_attribute('aria-pressed', 'true')
+                action('box-mode').click()
+                action('clear-selection').click()
+                undo.click()
+                expect(chart_nodes).to_have_count(node_count)
+
+                # Category selection applies one reversible edit to every matching node.
+                category = view.locator('summary[aria-label="按类别全选"]')
+                original_viewport = page.viewport_size
+                page.set_viewport_size({'width': 390, 'height': 900})
+                category.click()
+                menu = view.locator('[aria-label="选择元素类别"]')
+                bounds = menu.bounding_box()
+                assert bounds['x'] >= 0 and bounds['x'] + bounds['width'] <= 390 and bounds['y'] + bounds['height'] <= 900
+                last_option = menu.locator('button').last
+                last_option.scroll_into_view_if_needed()
+                last_bounds = last_option.bounding_box()
+                assert last_bounds['y'] >= bounds['y'] and last_bounds['y'] + last_bounds['height'] <= bounds['y'] + bounds['height']
+                category.click()
+                page.set_viewport_size(original_viewport)
+                toolbar = view.locator('.cv-stage-toolbar')
+                toolbar_height = toolbar.bounding_box()['height']
+                category.focus()
+                category.press('Enter')
+                assert abs(toolbar.bounding_box()['height'] - toolbar_height) < 1
+                menu = view.locator('[aria-label="选择元素类别"]')
+                assert menu.evaluate("el => getComputedStyle(el).position") == 'absolute'
+                action('select-type').filter(has_text='事件').press('Enter')
+                expect(notice).to_contain_text('该类别没有元素')
+                category.press('Enter')
+                action('select-type').filter(has_text='主体').press('Enter')
+                expect(view.get_by_text('批量编辑 · 2 项')).to_be_visible()
+                action('draft').nth(1).click()
+                expect(view.get_by_text('批量编辑 · 2 项')).to_have_count(0)
+                action('draft').first.click()
+                expect(view.get_by_text('批量编辑 · 2 项')).to_be_visible()
+                view.locator('summary[aria-label="颜色"]').click()
+                view.locator('[data-v-key="batch-color"][data-v-value="blue"]').click()
+                view.locator('summary[aria-label="节点形状"]').click()
+                view.locator('[data-v-key="batch-shape"][data-v-value="pill"]').click()
+                view.locator('summary[aria-label="节点文字对齐"]').click()
+                view.locator('[data-v-key="batch-text_align"][data-v-value="right"]').click()
+                action('save').click()
+                notice.get_by_text('图稿已保存').wait_for()
+                styled = page.request.get(base + '/api/case-workflows/cases/1/visualizations').json()['diagrams'][0]['document']
+                assert all(item.get('color') == 'blue' and item.get('shape') == 'pill' and item.get('text_align') == 'right' for item in styled['nodes'])
+                undo.click()
+                undo.click()
+                undo.click()
+                action('save').click()
+                notice.get_by_text('图稿已保存').wait_for()
+                action('clear-selection').click()
+
+                # Both the explicit trackpad mode and right-button drag select contained nodes and edges.
+                action('zoom').click()
+                def frame_all(button):
+                    box = canvas.locator('svg').bounding_box()
+                    page.mouse.move(box['x'] + 3, box['y'] + 3)
+                    page.mouse.down(button=button)
+                    page.mouse.move(box['x'] + box['width'] - 3, box['y'] + box['height'] - 3, steps=5)
+                    page.mouse.up(button=button)
+                    expect(view.get_by_text('批量编辑 · 3 项')).to_be_visible()
+                action('box-mode').click()
+                frame_all('left')
+                action('clear-selection').click()
+                action('box-mode').click()
+                frame_all('right')
+                view.locator('summary[aria-label="颜色"]').click()
+                view.locator('[data-v-key="batch-color"][data-v-value="red"]').click()
+                action('save').click()
+                notice.get_by_text('图稿已保存').wait_for()
+                styled = page.request.get(base + '/api/case-workflows/cases/1/visualizations').json()['diagrams'][0]['document']
+                assert all(item.get('color') == 'red' for item in styled['nodes'] + styled['edges'])
+                page.reload()
+                page.locator('#visualizationMode').click()
+                action('draft').first.click()
+                expect(node('payer').locator('rect[stroke="#a02c28"]')).to_be_visible()
+                expect(canvas.locator('[data-diagram-kind="edge"][data-diagram-id="payment"] path[stroke="#a02c28"]').first).to_be_attached()
+                action('zoom').click()
+                frame_all('right')
+                view.locator('summary[aria-label="颜色"]').click()
+                view.locator('[data-v-key="batch-color"][data-v-value=""]').click()
+                action('save').click()
+                notice.get_by_text('图稿已保存').wait_for()
+                action('clear-selection').click()
+                action('zoom').click()
+
+                # A grouped connector keeps each relationship editable and its own citations accessible.
+                canvas.locator('[data-diagram-kind="edge"][data-diagram-id="payment"]').press('Enter')
+                view.locator('[data-v-field="label"]').fill('支付购房款100元')
+                view.get_by_role('button', name='添加连线').click()
+                view.locator('[data-v-field="label"]').fill('支付购房款200元')
+                group = canvas.locator('[data-diagram-edge-group]')
+                expect(group).to_have_count(1)
+                group.press('Enter')
+                expect(view.get_by_text('合并显示的关系 · 2 条')).to_be_visible()
+                group_items = action('group-edge')
+                expect(group_items).to_have_count(2)
+                group_items.filter(has_text='100元').press('Enter')
+                expect(view.locator('[data-v-field="label"]')).to_have_value('支付购房款100元')
+                expect(view.get_by_text('所选元素出处', exact=False)).to_be_visible()
+                group.press('Enter')
+                action('group-edge').filter(has_text='200元').press('Enter')
+                view.locator('[data-v-field="label"]').fill('支付购房款300元')
+                undo.click()
+                expect(view.locator('[data-v-field="label"]')).to_have_value('支付购房款200元')
+                undo.click()
+                undo.click()
+                undo.click()
+                expect(group).to_have_count(0)
+
                 node('payer').click()
+                view.locator('summary[aria-label="文字对齐"]').click()
+                view.locator('[data-v-key="text_align"][data-v-value="left"]').click()
+                expect(view.locator('summary[aria-label="文字对齐"]')).to_contain_text('左对齐')
+                undo.click()
                 # Scrolling the editor must not move the diagram or the outer page.
                 inspector = view.locator('[data-v-part="inspector"]')
                 inspector.evaluate('(el) => { el.scrollTop = 0; }')
@@ -474,12 +638,22 @@ def check(output=None, executable=None):
                         page.screenshot(path=str(output / f'editor-{width}.png'))
 
                 page.set_viewport_size({'width': 1440, 'height': 900})
+                payment_group = canvas.locator('[data-diagram-kind="edge"][data-diagram-id="payment"]').first
+                payment_group.press('Enter')
+                overlay = payment_group.locator('[data-diagram-outline]')
+                expect(overlay).to_have_attribute('visibility', 'visible')
+                selected_path = payment_group.locator('path[fill="none"][stroke]:not([stroke="transparent"]):not([data-diagram-outline])').first.get_attribute('d')
+                assert overlay.get_attribute('d') == selected_path
                 for format in ['svg', 'png']:
                     artifact = exported_diagram(action(format))
                     assert artifact.suffix == '.' + format
                     data = artifact.read_bytes()
                     if format == 'svg':
                         assert b'<svg' in data and '乙公司（收款方）'.encode() in data
+                        output_svg = ET.fromstring(data)
+                        paths = [element for element in output_svg.iter() if element.tag.endswith('path')]
+                        assert any(element.get('d') == selected_path for element in paths)
+                        assert not any('data-diagram-outline' in element.attrib or element.get('stroke-dasharray') == '4 4' for element in paths)
                     else:
                         assert data.startswith(b'\x89PNG\r\n\x1a\n')
                 page.reload()

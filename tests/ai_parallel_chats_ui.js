@@ -7,7 +7,7 @@ function extract(name){
   const end=next.exec(rest),decl=/\n(?:const|let|var|class) \w/.exec(rest);const stop=Math.min(end?end.index:rest.length,decl?decl.index:rest.length);return rest.slice(0,stop);
 }
 (async()=>{
- const browser=await chromium.launch({headless:true,channel:process.env.STELLA_UI_BROWSER||'chrome'});
+ const browser=await chromium.launch({headless:true,...(process.env.STELLA_UI_BROWSER ? {channel:process.env.STELLA_UI_BROWSER} : {})});
  const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
  let rejectCancel=false, saveFault='', releaseSave;
  const pending=new Map(),cancelled=[],saved=new Map(),progress=new Map(),versions=new Map();
@@ -36,6 +36,7 @@ function extract(name){
  function _renderOneMessage(host,record){const p=document.createElement('p');p.textContent=record.content;p.dataset.msgId=record.id;host.append(p);}
  function renderAskHistory(){document.getElementById('ask-chat-area').replaceChildren();for(const r of loadAskHistory())_renderOneMessage(document.getElementById('ask-chat-area'),r);syncAskConversationView();}
  `;
+ names.push('getAskContextCaseLink');
  await page.addScriptTag({content:bootstrap+names.map(extract).join('\n')});
  // The current composer follows scope changes and survives refresh byte-for-byte.
  const draft='  未完成的匿名问题\n第二行  ';

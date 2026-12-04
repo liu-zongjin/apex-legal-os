@@ -74,8 +74,18 @@ function renderAskProgressEvents(events) {
   const current = document.getElementById('ask-loading-msg');
   const container = current?.querySelector('.ask-research-steps');
   if (!container || !Array.isArray(events) || !events.length) return;
-  container.innerHTML = events.map((event, index) => {
-    const isLast = index === events.length - 1;
+  const visibleEvents = [];
+  for (const event of events) {
+    const isPageReading = event.status === 'running' && /^正在用所选模型阅读原页 \d+\/\d+$/.test(event.message || '');
+    const previous = visibleEvents[visibleEvents.length - 1];
+    if (isPageReading && previous?.status === 'running' && /^正在用所选模型阅读原页 \d+\/\d+$/.test(previous.message || '')) {
+      visibleEvents[visibleEvents.length - 1] = event;
+    } else {
+      visibleEvents.push(event);
+    }
+  }
+  container.innerHTML = visibleEvents.map((event, index) => {
+    const isLast = index === visibleEvents.length - 1;
     const activeStage = /^(正在|已接收|回答已生成)/.test(event.message || '');
     const stateClass = event.status === 'error' || event.status === 'cancelled' ? 'problem' : (isLast && event.status !== 'complete' && activeStage ? 'active' : 'done');
     const formattedData = formatAskProgressData(event.stage, event.data);

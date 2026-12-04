@@ -1523,7 +1523,7 @@
       ],
       "consumers": ["backend/case_workflows.py", "frontend/case-workflows.html", "frontend/case-workflows.js", "frontend/case-files.html"],
       "tests": ["tests/test_case_visualization.py", "tests/test_case_citation_localization.py", "tests/test_citation_preview_cache.py", "tests/test_citation_prewarm.py", "tests/case_visualization_browser.py", "tests/case_visualization_renderer_browser.py", "tests/test_workbench_asset_versions.py"],
-      "compatibility": "The visualization mode reuses the case-files workflow picker with an additive AI-supported-files filter. It shares case binding, vision-first material reading and downloads with the workbench. The model returns evidence-linked elements and bounded revision operations. Dense relation rows and editable connected views use the same saved document and export their current presentation. Optional graph node types, edge directions, and emphasis styles survive edits and export. Omitted fields retain display inference and layout defaults. Manual and AI edits are revision-checked and stored per case without a database migration. Table citations resolve stored row associations without interpreting excerpt IDs as pages. Source previews share bounded text and local OCR PDF localization with the timeline; partial and OCR matches require review."
+      "compatibility": "The visualization mode reuses the case-files workflow picker with an additive AI-supported-files filter. It shares case binding, vision-first material reading and downloads with the workbench. The model returns evidence-linked elements and bounded revision operations. Dense relation rows and editable connected views use the same saved document and export their current presentation. Optional graph node types, edge directions, emphasis styles, and pending claims with their reported status survive edits and export. Omitted fields retain display inference and layout defaults. Manual and AI edits are revision-checked and stored per case without a database migration. Table citations resolve stored row associations without interpreting excerpt IDs as pages. Source previews share bounded text and local OCR PDF localization with the timeline; partial and OCR matches require review."
     },
     {
       "id": "case-entry-resources",
@@ -1842,7 +1842,9 @@
       "source": [
         "backend/court_online_service.py",
         "backend/automated_filing.py",
-        "frontend/automation-filing.html"
+        "frontend/automation-filing.html",
+        "frontend/court-login.js",
+        "frontend/case-manager/court.js"
       ],
       "data_source": [
         "GET /api/automated-filing/jobs/{job_id}/execution-status",
@@ -1857,6 +1859,7 @@
         "tests/test_automated_filing.py",
         "tests/test_automated_filing_recognition.py",
         "tests/filing_recognition_browser.py",
+        "tests/filing_court_login_browser.py",
         "tests/test_court_online_service.py"
       ],
       "compatibility": "Existing Token API routes and seven execution stages are retained. Initial civil draft creation reads the official court, available types, cause tree and current account profile without synced cases. Only read methods are accepted for the metadata routes. New job facts checkpoint the account and verified draft metadata. Uncertain creates pause for official review instead of guessing a draft ID or issuing another write. Older locally saved jobs can resume. Recognition retains current edits and rejects stale concurrent writes, reports incomplete source/OCR coverage, and reads only authorized or explicitly selected stored lawyer certificates. Court read-back exposes field warnings; a uniquely matched saved service address is used, an opaque sole address requires review, and ambiguous addresses pause. A single saved account signature can generate a service confirmation. Final filing remains a lawyer action."

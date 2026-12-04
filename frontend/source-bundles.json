@@ -139,6 +139,7 @@
     "case-manager/series.js",
     "case-manager/judicial.js",
     "case-manager/lifecycle.js",
+    "court-login.js",
     "case-manager/court.js",
     "case-manager/startup.js"
   ]

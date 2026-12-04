@@ -36,6 +36,9 @@
   const undoLimit = 30;
   const emphasisStyles = {off:'无', fill:'底色', outline:'加粗边框', both:'底色和加粗边框'};
   const edgeEmphasisStyles = {off:'无', fill:'底色', outline:'加粗连线', both:'底色和加粗连线'};
+  const diagramColors = {'':'默认', red:'红色', blue:'蓝色', green:'绿色', gold:'金色', gray:'灰色'};
+  const diagramShapes = {'':'默认', rounded:'圆角矩形', rectangle:'矩形', pill:'胶囊形'};
+  const textAlignments = {'':'默认（居中）', left:'左对齐', center:'居中', right:'右对齐'};
   // Keep 14-unit diagram text at a rendered size of at least 12 CSS pixels.
   const readingScale = 12 / 14;
   const zoomLabel = zoom => zoom === 'overview' ? '恢复阅读尺寸' : '缩放至整图';
@@ -135,7 +138,7 @@
       marked:new Set(), paths:new Set(), recommendations:[], sourceWarnings:[], sources:[],
       catalogWarnings:[], batchWarnings:[], ocr:false, instruction:'', zoom:'reading', dirty:new Set(), undo:new Map(),
       targets:new Map(), presentations:new Map(), revisionInstructions:new Map(), conflicts:new Set(), draftBindings:new Map(),
-      unbacked:false, busy:'', notice:'', error:false,
+      unbacked:false, busy:'', notice:'', error:false, showUncertain:false, multi:new Map(), groups:new Map(), warningViews:new Map(), boxMode:false,
     };
   }
 
@@ -144,6 +147,8 @@
     let current;
     let view;
     let drag;
+    let marquee;
+    let suppressClick = false;
     let fieldEdit;
     let trackpadPinch;
     let touchDistance = 0;
@@ -153,8 +158,10 @@
     const base = state => `/api/case-workflows/cases/${state.caseId}/visualizations`;
     const active = state => state.diagrams.find(item => item.id === state.active);
     const target = state => state.targets.get(state.active) || diagramTarget;
+    const selection = state => state.multi.get(state.active) || [];
     const canvasTarget = choice => choice.kind === 'document' ? null : choice;
-    const presentation = state => state.presentations.get(state.active) || 'auto';
+    const presentation = state => state.presentations.get(state.active) ||
+      (active(state)?.document.layout === 'network' ? 'connections' : 'auto');
     const currentElement = state => {
       const document = active(state)?.document;
       const choice = target(state);
@@ -712,7 +719,10 @@
             <div class="cv-actions cv-stage-actions">
               ${button('regenerate','重新生成','data-v-lock data-v-part="regenerate" title="重新生成一份图稿，保留当前图稿"')}
               ${button('undo','撤销','data-v-lock data-v-part="undo" title="撤销当前图稿的上一步编辑"')}
+              ${document.layout === 'network' ? `<details class="cv-dropdown"><summary class="button small" aria-label="按类别全选">按类别全选${icon('chevron')}</summary><div class="cv-dropdown-options" role="group" aria-label="选择元素类别">${Object.entries(window.StellaCaseVisualizationRenderer.nodeTypes).map(([value,label]) => button('select-type',esc(label),`data-v-value="${esc(value)}" data-v-lock`,'small cv-option')).join('')}</div></details>
+                ${button('box-mode',state.boxMode ? '退出框选' : '框选模式',`data-v-part="box-mode" aria-pressed="${state.boxMode}" title="开启后可用鼠标左键或触控板拖动框选；也可直接按住鼠标右键拖动"`)}` : ''}
               ${button('presentation','逐条查看关系','data-v-part="presentation" hidden')}
+              ${document.layout === 'network' ? button('uncertain', state.showUncertain ? '隐藏待核实' : '显示待核实', `data-v-part="uncertain" aria-pressed="${state.showUncertain}"`) : ''}
               ${button('fullscreen', root.classList.contains('cv-fullscreen') ? '退出展开' : '展开编辑区', 'data-v-part="fullscreen" title="让编辑区铺满窗口，仍可编辑图稿" aria-pressed="' + root.classList.contains('cv-fullscreen') + '"')}
               ${button('review','图稿复核','data-v-lock')}
               ${button('svg', 'SVG', 'data-v-lock aria-label="导出 SVG"')}
@@ -747,20 +757,29 @@
         return;
       }
       const next = renderer.render(diagram.document, {
-        selected:canvasTarget(target(current)),presentation:presentation(current),
+        selected:current.groups.get(current.active)?.length ? {kind:'edge',id:current.groups.get(current.active)[0]} : canvasTarget(target(current)),
+        presentation:presentation(current),showUncertain:current.showUncertain,
       });
       next.svg.classList.toggle('cv-movable',next.movable);
       canvas.style.setProperty('--cv-reading-width', `${Math.ceil(next.svg.viewBox.baseVal.width * readingScale)}px`);
       applyCanvasZoom(canvas,next.svg);
       canvas.replaceChildren(next.svg);
+      markSelection(next.svg,selection(current));
+      canvas.classList.toggle('cv-box-mode',current.boxMode);
       const toggle = get('presentation');
+      const uncertain = get('uncertain');
+      if (uncertain) {
+        uncertain.textContent = current.showUncertain ? '隐藏待核实' : '显示待核实';
+        uncertain.setAttribute('aria-pressed', String(current.showUncertain));
+      }
       toggle.hidden = !next.supportsRelations;
       toggle.textContent = next.presentation === 'relations' ? '切换为连线图' :
         diagram.document.layout === 'network' ? '按主体查看关系' : '逐条查看关系';
-      get('stage-help').textContent = next.presentation === 'relations' ?
+      get('stage-help').textContent = current.boxMode ? '框选模式：拖动画框选择节点和连线；再次点击按钮退出。' : next.presentation === 'relations' ?
         '单击名称或关系可编辑。切换为连线图可查看原摆放并拖动节点。' :
         next.hasAdditionalRelations ? '可拖动节点调整位置。其余关系在图下，也可按主体查看全部关系。' :
         next.movable ? '单击元素编辑，拖动节点可调整位置。' : '单击元素即可编辑。';
+      if (next.hasUnconnectedNodes) get('stage-help').textContent += ' 未连接节点在图下，可点选核对出处。';
       view = next;
     }
 
@@ -875,7 +894,7 @@
       const choices = Object.entries(values);
       return `<div class="cv-form-choice"><span>${esc(label)}</span>
         <details class="cv-dropdown">
-          <summary class="button" aria-label="${esc(label)}">${esc(values[currentValue] || choices[0]?.[1] || '')}${icon('chevron')}</summary>
+          <summary class="button" aria-label="${esc(label)}">${esc(currentValue === '__mixed' ? '不一致' : values[currentValue] || choices[0]?.[1] || '')}${icon('chevron')}</summary>
           <div class="cv-dropdown-options" role="group" aria-label="${esc(label)}">
           ${choices.map(([value,text]) => button('field-choice', esc(text), `data-v-lock data-v-key="${key}" data-v-value="${esc(value)}" aria-pressed="${currentValue === value}"`, 'small cv-option')).join('')}
           </div>
@@ -888,10 +907,47 @@
       if (!host) return;
       fieldEdit = null;
       const state = current;
+      const previousWarning = host.querySelector('[data-v-part="diagram-warnings"]');
+      if (previousWarning) state.warningViews.set(previousWarning.dataset.diagramId,
+        {fingerprint:previousWarning.dataset.warningFingerprint,open:previousWarning.open});
       const diagram = active(state);
       const document = diagram.document;
+      const warningFingerprint = JSON.stringify(document.warnings || []);
+      const warningView = state.warningViews.get(diagram.id);
+      const warningOpen = warningView?.fingerprint === warningFingerprint ? warningView.open :
+        document.warnings?.some(warning => /未连接节点|待核实建议|未获引句直接支持/.test(warning));
       const choice = target(state);
       const item = currentElement(state);
+      const grouped = state.groups.get(state.active);
+      if (grouped?.length) {
+        const edges = grouped.map(id => document.edges.find(edge => edge.id === id)).filter(Boolean);
+        host.innerHTML = `<div class="cv-inspector-heading"><h3>合并显示的关系 · ${edges.length} 条</h3>${button('clear-group','整张图','data-v-lock','small cv-text-action')}</div>
+          <p class="cv-meta">选择一条关系，可单独编辑并查看其出处。</p>
+          <div class="cv-group-relations">${edges.map(edge => button('group-edge',
+            `${esc(edge.label || '未命名关系')}<small> · ${esc(statuses[edge.status] || '未标注')} · ${edge.source_ids?.length || 0} 条出处</small>`,
+            `data-v-lock data-v-value="${esc(edge.id)}"`, 'small cv-option')).join('')}</div>
+          <div class="cv-inspector-footer">${button('save','保存修改','data-v-lock','small primary')}</div>`;
+        refreshControls();
+        return;
+      }
+      const selected = selection(state);
+      if (selected.length) {
+        const nodes = selected.filter(entry => entry.kind === 'node').length;
+        const edges = selected.length - nodes;
+        const common = (key,kind) => {
+          const values = selected.filter(entry => !kind || entry.kind === kind)
+            .map(entry => document[fields[entry.kind]]?.find(item => item.id === entry.id)?.[key] || '');
+          return values.every(value => value === values[0]) ? values[0] : '__mixed';
+        };
+        host.innerHTML = `<div class="cv-inspector-heading"><h3>批量编辑 · ${selected.length} 项</h3>${button('clear-selection','取消选择','data-v-lock','small cv-text-action')}</div>
+          <p class="cv-meta">已选 ${nodes} 个节点、${edges} 条连线。颜色适用于节点和连线，形状仅适用于节点。</p>
+          ${dropdown('颜色','batch-color',common('color'),diagramColors)}
+          ${nodes ? dropdown('节点形状','batch-shape',common('shape','node'),diagramShapes) : ''}
+          ${nodes ? dropdown('节点文字对齐','batch-text_align',common('text_align','node'),textAlignments) : ''}
+          <div class="cv-inspector-footer">${button('save','保存修改','data-v-lock','small primary')}</div>`;
+        refreshControls();
+        return;
+      }
       const documentSelected = choice.kind === 'document' || !item;
       const isTable = ['table','comparison'].includes(document.layout);
       const isDates = ['timeline','periods'].includes(document.layout);
@@ -939,9 +995,19 @@
         }
       }
       if (!documentSelected && choice.kind !== 'column') {
+        if (item.status === 'uncertain' && ['claimed','disputed'].includes(item.reported_status)) {
+          selectionFields += `<p class="cv-meta">待核实；原标${item.reported_status === 'claimed' ? '一方主张' : '存在争议'}，引句不足以核验，请核对出处。</p>`;
+        }
         selectionFields += dropdown('事实标注','status',item.status || '',statuses);
-        selectionFields += dropdown('突出显示','emphasis_style',item.emphasis ? item.emphasis_style || 'both' : 'off',
-          choice.kind === 'edge' ? edgeEmphasisStyles : emphasisStyles);
+        const defaultEmphasis = document.layout === 'network' && choice.kind === 'node';
+        selectionFields += dropdown('突出显示','emphasis_style',item.emphasis ? item.emphasis_style || 'both' :
+          defaultEmphasis && !item.emphasis_override ? 'default' : 'off',
+          defaultEmphasis ? {default:'默认',...emphasisStyles} : choice.kind === 'edge' ? edgeEmphasisStyles : emphasisStyles);
+      }
+      if (document.layout === 'network' && !documentSelected && ['node','edge'].includes(choice.kind)) {
+        selectionFields += dropdown('颜色','color',item.color || '',diagramColors);
+        if (choice.kind === 'node') selectionFields += dropdown('形状','shape',item.shape || '',diagramShapes) +
+          dropdown('文字对齐','text_align',item.text_align || '',textAlignments);
       }
       const picker = documentSelected ? '' : button('select-document','整张图','data-v-lock','small cv-text-action');
       const rows = choice.kind === 'row' || choice.kind === 'column' || choice.kind === 'node' && isDates;
@@ -985,7 +1051,8 @@
           </div>
         </section>
         ${renderReferences(document,item,documentSelected)}
-        ${warningMarkup(document.warnings)}
+        ${warningMarkup(document.warnings,'图稿提示',warningOpen).replace('<details ',
+          `<details data-v-part="diagram-warnings" data-diagram-id="${esc(diagram.id)}" data-warning-fingerprint="${esc(warningFingerprint)}" `)}
         ${!state.hasFolder ? `<p class="cv-meta">绑定案卷暂不可读取。可先导出草稿，或刷新以重新检查案卷。</p>
           ${button('refresh','重新检查案卷','data-v-lock','small cv-text-action')}` : ''}
         ${state.conflicts.has(diagram.id) ? `<p class="cv-meta">当前草稿与案卷中的版本有差异。可先导出草稿，再重新读取已保存版本。</p>
@@ -1132,7 +1199,9 @@
         return;
       }
       const cell = key.startsWith('cell-') ? Number(key.slice(5)) : null;
-      const currentValue = key === 'emphasis_style' ? (item.emphasis ? item.emphasis_style || 'both' : 'off')
+      const defaultEmphasis = layout === 'network' && choice.kind === 'node';
+      const currentValue = key === 'emphasis_style' ? (item.emphasis ? item.emphasis_style || 'both' :
+        defaultEmphasis && !item.emphasis_override ? 'default' : 'off')
         : cell === null ? item[key] ?? '' : item.cells[cell];
       if (currentValue === value) return;
       if (choice.kind === 'edge' && (key === 'from' && value === item.to || key === 'to' && value === item.from)) {
@@ -1143,25 +1212,65 @@
         (item.direction || 'forward') === (value || 'forward');
       recordUndo('edit',input);
       if (key === 'emphasis_style') {
-        item.emphasis = value !== 'off';
+        item.emphasis = value !== 'off' && value !== 'default';
+        if (defaultEmphasis && value !== 'default') item.emphasis_override = true;
+        else if (defaultEmphasis) delete item.emphasis_override;
         if (item.emphasis) item.emphasis_style = value;
         else delete item.emphasis_style;
       } else if (cell !== null) item.cells[cell] = value;
       else item[key] = value;
-      if (!sameArrow && ['row','node','edge'].includes(choice.kind) && !['emphasis_style','status','kind','type'].includes(key)) {
+      if (!sameArrow && ['row','node','edge'].includes(choice.kind) && !['emphasis_style','status','kind','type','color','shape','text_align'].includes(key)) {
         item.status = 'manual';
+        delete item.reported_status;
         const status = get('inspector').querySelector('[aria-label="事实标注"]');
         if (status) status.firstChild.textContent = statuses.manual;
       }
+      if (key === 'status') delete item.reported_status;
       updateNotice(current,'');
       edited(key === 'title');
     }
 
     function chooseTarget(choice,focus = false) {
+      current.multi.delete(current.active);
+      current.groups.delete(current.active);
       current.targets.set(current.active,choice);
       if (view) window.StellaCaseVisualizationRenderer.setSelected?.(view.svg,canvasTarget(choice));
       renderInspector();
       if (focus) get('inspector').querySelector('input,textarea')?.focus();
+    }
+
+    function markSelection(svg, entries) {
+      if (!entries.length) return;
+      const keys = new Set(entries.map(item => `${item.kind}:${item.id}`));
+      svg.querySelectorAll('[data-diagram-kind]').forEach(item => {
+        const group = item.dataset.diagramEdgeGroup ? JSON.parse(item.dataset.diagramEdgeGroup) : [];
+        const match = keys.has(`${item.dataset.diagramKind}:${item.dataset.diagramId}`) || group.some(id => keys.has(`edge:${id}`));
+        item.setAttribute('aria-pressed',String(match));
+        item.querySelector('[data-diagram-outline]')?.setAttribute('visibility',match ? 'visible' : 'hidden');
+      });
+    }
+
+    function selectMany(entries) {
+      current.groups.delete(current.active);
+      current.multi.set(current.active,entries);
+      current.targets.delete(current.active);
+      window.StellaCaseVisualizationRenderer.setSelected(view.svg,null);
+      markSelection(view.svg,entries);
+      renderInspector();
+    }
+
+    function chooseGroup(element, focus = false) {
+      let ids;
+      try { ids = JSON.parse(element.dataset.diagramEdgeGroup); } catch (_) { return false; }
+      const edges = active(current).document.edges || [];
+      if (!Array.isArray(ids) || ids.length < 2 || ids.some(id => !edges.some(edge => edge.id === id))) return false;
+      current.multi.delete(current.active);
+      current.groups.set(current.active,ids);
+      current.targets.delete(current.active);
+      window.StellaCaseVisualizationRenderer.setSelected(view.svg,{kind:'edge',id:ids[0]});
+      renderInspector();
+      if (focus) get('inspector').querySelector('[data-v-action="group-edge"]')?.focus();
+      return true;
     }
 
     function addElement(kind) {
@@ -1875,7 +1984,7 @@
       const diagram = active(state);
       if (!diagram || !view) return;
       if (state.dirty.has(diagram.id)) return updateNotice(state,'请先保存当前修改，再导出图稿。',true);
-      const renderOptions = {presentation:view.presentation || presentation(state)};
+      const renderOptions = {presentation:view.presentation || presentation(state),showUncertain:state.showUncertain};
       await run(state, `正在导出 ${format.toUpperCase()}…`, async () => {
         const file = await downloadDiagram(state,diagram,format,renderOptions);
         updateNotice(state,exportNotice(file));
@@ -1894,7 +2003,7 @@
         return;
       }
       if (get('citation-export')) return;
-      const renderOptions = {presentation:view.presentation || presentation(state)};
+      const renderOptions = {presentation:view.presentation || presentation(state),showUncertain:state.showUncertain};
       const bindingId = state.bindingId;
       const controller = new AbortController();
       const endpoint = base(state) + '/' + encodeURIComponent(diagram.id) + '/review';
@@ -2108,6 +2217,7 @@
 
     function onClick(event) {
       if (event.defaultPrevented) return;
+      if (suppressClick) { suppressClick = false; return; }
       const citation = event.target.closest('[data-diagram-source]');
       if (citation && citation.closest('[data-v-part="canvas"]') && !current.busy) {
         if (!current.hasFolder || current.conflicts.has(current.active)) return updateNotice(current,'当前案卷无法核对，请先检查文件夹或重新读取图稿。',true);
@@ -2117,13 +2227,15 @@
       const selector = event.target.closest('[data-diagram-kind]');
       if (selector && !current.busy) {
         if (selector.closest('[data-v-part="canvas"]')) {
-          chooseTarget({kind:selector.dataset.diagramKind,id:selector.dataset.diagramId});
+          if (!selector.hasAttribute('data-diagram-edge-group') || !chooseGroup(selector)) {
+            chooseTarget({kind:selector.dataset.diagramKind,id:selector.dataset.diagramId});
+          }
         }
         return;
       }
       const control = event.target.closest('[data-v-action]');
       const action = control?.dataset.vAction;
-      if (!control || control.disabled || (current.busy && !['fullscreen','zoom','presentation'].includes(action))) return;
+      if (!control || control.disabled || (current.busy && !['fullscreen','zoom','presentation','uncertain'].includes(action))) return;
       const id = control.dataset.vValue;
       const state = current;
       const item = currentElement(state);
@@ -2149,6 +2261,29 @@
           options.actions.querySelector('[data-v-action="setup"]')?.focus({preventScroll:true});
           break;
         case 'draft': draft(id); break;
+        case 'select-type': {
+          const document = active(state).document;
+          const entries = document.nodes.filter(node => window.StellaCaseVisualizationRenderer.nodeType(node,'network') === id)
+            .map(node => ({kind:'node',id:node.id}));
+          control.closest('details').open = false;
+          selectMany(entries);
+          if (!entries.length) updateNotice(state,'该类别没有元素。');
+          break;
+        }
+        case 'clear-selection': selectMany([]); break;
+        case 'clear-group': chooseTarget(diagramTarget,true); break;
+        case 'group-edge': chooseTarget({kind:'edge',id},true); break;
+        case 'box-mode':
+          state.boxMode = !state.boxMode;
+          if (state.boxMode && view?.presentation === 'relations') {
+            state.presentations.set(state.active,'connections');
+            renderCanvas();
+          }
+          control.textContent = state.boxMode ? '退出框选' : '框选模式';
+          control.setAttribute('aria-pressed',String(state.boxMode));
+          get('canvas').classList.toggle('cv-box-mode',state.boxMode);
+          get('stage-help').textContent = state.boxMode ? '框选模式：拖动画框选择节点和连线；再次点击按钮退出。' : '可拖动节点调整位置，也可按住鼠标右键拖动框选。';
+          break;
         case 'category':
           state.category = id;
           root.querySelectorAll('[data-v-action="category"]').forEach(button =>
@@ -2181,6 +2316,10 @@
             renderCanvas();
           }
           break;
+        case 'uncertain':
+          state.showUncertain = !state.showUncertain;
+          renderCanvas();
+          break;
         case 'zoom':
           state.zoom = state.zoom === 'overview' ? 'reading' : 'overview';
           if (view) {
@@ -2200,7 +2339,17 @@
         case 'remove-element': removeElement(); break;
         case 'field-choice': {
           const label = control.closest('.cv-dropdown').querySelector('summary').getAttribute('aria-label');
-          updateField(control.dataset.vKey,id);
+          const key = control.dataset.vKey;
+          if (key.startsWith('batch-')) {
+            const field = key.slice(6);
+            const items = selection(state).map(entry => active(state).document[fields[entry.kind]]?.find(item => item.id === entry.id))
+              .filter((item,index) => item && (!['shape','text_align'].includes(field) || selection(state)[index].kind === 'node'));
+            if (items.some(item => (item[field] || '') !== id)) {
+              recordUndo('edit');
+              items.forEach(item => { if (id) item[field] = id; else delete item[field]; });
+              edited();
+            }
+          } else updateField(key,id);
           renderInspector();
           [...get('inspector').querySelectorAll('.cv-dropdown summary')].find(el => el.getAttribute('aria-label') === label)?.focus({preventScroll:true});
           break;
@@ -2323,10 +2472,27 @@
       const selector = event.target.closest('[data-diagram-kind]');
       if (!selector || !selector.closest('[data-v-part="canvas"]')) return;
       event.preventDefault();
-      chooseTarget({kind:selector.dataset.diagramKind,id:selector.dataset.diagramId},true);
+      if (!selector.hasAttribute('data-diagram-edge-group') || !chooseGroup(selector,true)) {
+        chooseTarget({kind:selector.dataset.diagramKind,id:selector.dataset.diagramId},true);
+      }
     }
 
     function pointerDown(event) {
+      const canvas = get('canvas');
+      if (!current.busy && view?.presentation === 'connections' && active(current)?.document.layout === 'network' &&
+          view.svg.contains(event.target) && (event.button === 2 || current.boxMode && event.button === 0)) {
+        const matrix = view.svg.getScreenCTM();
+        if (!matrix) return;
+        event.preventDefault();
+        const inverse = matrix.inverse();
+        const start = new DOMPoint(event.clientX,event.clientY).matrixTransform(inverse);
+        const rect = document.createElementNS('http://www.w3.org/2000/svg','rect');
+        rect.setAttribute('class','cv-marquee');
+        view.svg.append(rect);
+        marquee = {pointer:event.pointerId,svg:view.svg,inverse,start,rect,x:event.clientX,y:event.clientY,moved:false};
+        view.svg.setPointerCapture(event.pointerId);
+        return;
+      }
       if (touchDistance || current.busy || event.button !== 0 || !event.isPrimary || !view?.movable) return;
       const node = event.target.closest('[data-diagram-kind="node"]');
       if (!node || node.hasAttribute('data-diagram-note') || !view.svg.contains(node)) return;
@@ -2341,6 +2507,16 @@
     }
 
     function pointerMove(event) {
+      if (marquee && marquee.pointer === event.pointerId) {
+        const m = marquee;
+        const point = new DOMPoint(event.clientX,event.clientY).matrixTransform(m.inverse);
+        m.moved ||= Math.hypot(event.clientX - m.x,event.clientY - m.y) >= 5;
+        m.rect.setAttribute('x',Math.min(m.start.x,point.x));
+        m.rect.setAttribute('y',Math.min(m.start.y,point.y));
+        m.rect.setAttribute('width',Math.abs(point.x-m.start.x));
+        m.rect.setAttribute('height',Math.abs(point.y-m.start.y));
+        return;
+      }
       if (!drag || drag.pointer !== event.pointerId) return;
       if (!drag.moved && Math.hypot(event.clientX - drag.x,event.clientY - drag.y) < 5) return;
       if (!drag.moved) {
@@ -2355,6 +2531,33 @@
     }
 
     function pointerEnd(event) {
+      if (marquee && marquee.pointer === event.pointerId) {
+        const m = marquee;
+        marquee = null;
+        if (m.svg.hasPointerCapture(m.pointer)) m.svg.releasePointerCapture(m.pointer);
+        const box = m.rect.getBoundingClientRect();
+        m.rect.remove();
+        if (m.moved && event.type !== 'pointercancel') {
+          const seen = new Set();
+          const entries = [...m.svg.querySelectorAll('[data-diagram-kind="node"],[data-diagram-kind="edge"]')]
+            .filter(element => {
+              // Node notes have a full-column transparent hit target; use only
+              // their visible text to decide whether the node is inside a box.
+              const textBounds = element.hasAttribute('data-diagram-note') ?
+                [...element.querySelectorAll('text')].map(text => text.getBoundingClientRect()).filter(b => b.width && b.height) : [];
+              const b = textBounds.length ? {left:Math.min(...textBounds.map(b => b.left)),
+                right:Math.max(...textBounds.map(b => b.right)), top:Math.min(...textBounds.map(b => b.top)),
+                bottom:Math.max(...textBounds.map(b => b.bottom)),width:1,height:1} : element.getBoundingClientRect();
+              return b.width && b.height && b.left >= box.left && b.right <= box.right && b.top >= box.top && b.bottom <= box.bottom;
+            }).flatMap(element => (element.dataset.diagramEdgeGroup ? JSON.parse(element.dataset.diagramEdgeGroup) : [element.dataset.diagramId])
+              .map(id => ({kind:element.dataset.diagramKind,id})))
+            .filter(entry => { const key = `${entry.kind}:${entry.id}`; if (seen.has(key)) return false; seen.add(key); return true; });
+          selectMany(entries);
+          suppressClick = true;
+          setTimeout(() => { suppressClick = false; },0);
+        }
+        return;
+      }
       if (!drag || drag.pointer !== event.pointerId) return;
       const motion = drag;
       drag = null;
@@ -2375,7 +2578,10 @@
       edited();
     }
 
-    const listeners = {click:onClick,input:onInput,change:onChange,focusout:onFocusOut,keydown:onKey,
+    function onContextMenu(event) {
+      if (event.target.closest('[data-v-part="canvas"]') && active(current)?.document.layout === 'network' && view?.presentation === 'connections') event.preventDefault();
+    }
+    const listeners = {click:onClick,input:onInput,change:onChange,focusout:onFocusOut,keydown:onKey,contextmenu:onContextMenu,
       pointerdown:pointerDown,pointermove:pointerMove,pointerup:pointerEnd,pointercancel:pointerEnd};
     const zoomListeners = {wheel:wheelZoom,gesturestart:gestureZoom,gesturechange:gestureZoom,gestureend:gestureZoom,
       touchstart:touchZoom,touchmove:touchZoom,touchend:touchZoom,touchcancel:touchZoom};

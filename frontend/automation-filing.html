@@ -203,6 +203,78 @@
     html.dark-mode .court-canvas-body, body.dark-mode .court-canvas-body { background: #0f1724; }
     html.dark-mode .court-canvas-empty, body.dark-mode .court-canvas-empty { color: #aab6c8; }
   </style>
+<style>
+    .court-status-dot {
+      flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%;
+      background: #94a3b8; box-shadow: 0 0 0 3px rgba(100,116,139,.12);
+    }
+    .court-status-dot.active { background: #10b981; box-shadow: 0 0 0 3px rgba(16,185,129,.14); }
+    .court-status-dot.pending { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245,158,11,.14); }
+    .court-status-dot.error { background: #d92d20; box-shadow: 0 0 0 3px rgba(217,45,32,.13); }
+    .court-login-float {
+      position: fixed; right: 24px; bottom: 24px; z-index: 9999;
+      display: flex; flex-direction: column; width: min(430px, calc(100vw - 48px));
+      border: 1px solid rgba(203,213,225,.8); border-radius: 14px;
+      background: #fff; overflow: hidden;
+      box-shadow: 0 26px 70px rgba(15,23,42,.3);
+    }
+    .court-login-float.closing { opacity: 0; transition: opacity .28s ease; }
+    .court-login-float-head {
+      display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px;
+    }
+    .court-login-float-head strong { flex: 1 1 auto; min-width: 0; font-size: 13px; line-height: 1.4; }
+    .court-float-close {
+      flex: 0 0 auto; width: 24px; height: 24px; border: none; border-radius: 7px;
+      background: rgba(148,163,184,.12); color: #64748b; font-size: 15px; line-height: 1;
+      cursor: pointer;
+    }
+    .court-float-close:hover { background: rgba(148,163,184,.22); color: #334155; }
+    .court-login-float-stage {
+      padding: 0 12px 8px; color: #64748b; font-size: 11.5px; line-height: 1.45;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .court-login-float-body {
+      position: relative; width: 100%; min-height: 120px;
+      background: linear-gradient(180deg, #f8fafc, #f1f5f9);
+    }
+    .court-login-float-body img { width: 100%; height: auto; display: block; }
+    .court-login-float-body img[hidden] { display: none; }
+    .court-login-float-empty {
+      position: absolute; inset: 0; display: grid; place-content: center; gap: 4px;
+      padding: 18px; color: #64748b; font-size: 12px; line-height: 1.6; text-align: center;
+    }
+    .court-login-float-empty[hidden] { display: none; }
+    .court-login-float-foot {
+      display: flex; align-items: center; gap: 8px; padding: 9px 12px;
+      border-top: 1px solid rgba(226,232,240,.9);
+    }
+    .court-login-float-foot .btn { flex: 0 0 auto; padding: 5px 10px; font-size: 12px; }
+    .court-float-note { margin-left: auto; color: #94a3b8; font-size: 11px; }
+    html.dark-mode .court-login-float, body.dark-mode .court-login-float {
+      background: #151c27;
+      border-color: rgba(148,163,184,.24);
+      box-shadow: 0 26px 70px rgba(0,0,0,.5);
+      color: #e5e7eb;
+    }
+    html.dark-mode .court-login-float-body, body.dark-mode .court-login-float-body {
+      background: linear-gradient(180deg, #111827, #0f1724);
+    }
+    html.dark-mode .court-login-float-stage, html.dark-mode .court-login-float-empty,
+    body.dark-mode .court-login-float-stage, body.dark-mode .court-login-float-empty { color: #aab6c8; }
+    html.dark-mode .court-login-float-foot, body.dark-mode .court-login-float-foot {
+      border-top-color: rgba(148,163,184,.2);
+      background: #111827;
+    }
+    html.dark-mode .court-float-close, body.dark-mode .court-float-close { color: #aab6c8; background: rgba(148,163,184,.12); }
+    html.dark-mode .court-float-close:hover, body.dark-mode .court-float-close:hover { color: #eef2f7; background: rgba(148,163,184,.22); }
+    html.dark-mode .court-login-float-foot .btn, body.dark-mode .court-login-float-foot .btn {
+      background: #1b2432;
+      border-color: #3b4a60;
+      color: #dbe4f0;
+    }
+
+</style>
+<script src="/static/court-login.js?v=20261204"></script>
 <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
 <script src="/static/apex-downloads.js?v=2026101903"></script>
   <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026102505">
@@ -216,7 +288,7 @@
     <header class="head"><div><h1>自动化立案</h1><p>绑定“网上立案”文件夹，集中确认后执行到官网最终提交前。</p></div><span class="tag" id="jobStatus">未开始</span></header>
     <div class="steps"><span class="step active" id="step1"><i>1</i>扫描材料</span><span class="step" id="step2"><i>2</i>核对信息</span><span class="step" id="step3"><i>3</i>官网执行</span><span class="step" id="step4"><i>4</i>提交前确认</span></div>
     <div class="workspace">
-      <aside class="card side"><h2>立案来源</h2><details class="source-card"><summary><span><strong id="folderName">尚未绑定文件夹</strong><small id="folderSummary">选择“网上立案”文件夹</small></span></summary><div class="folder" id="folderPath">尚未绑定文件夹</div><p class="hint">将民事起诉状或申请书、证据目录、证据册、主体及代理材料放入名为“网上立案”的文件夹。</p></details><div class="actions"><button type="button" id="newTaskBtn" onclick="newTask()">新建立案任务</button><button type="button" id="chooseFolderBtn" onclick="chooseFolder()">绑定本地文件夹</button><button class="primary" type="button" id="scanBtn" onclick="scanAndEnhance()" disabled>Stella AI 增强识别</button></div><div class="status-box"><h2>当前任务</h2><div class="status-line"><span>材料</span><strong id="materialCount">—</strong></div><div class="status-line"><span>识别状态</span><strong class="status" id="recognitionStatus">等待扫描</strong></div><div class="status-line"><span>官网会话</span><strong id="courtStatus">检测中</strong></div></div><div class="status-box"><div class="job-status-head"><h2>立案任务</h2><input id="jobSearch" class="job-search" type="search" placeholder="搜索关键词" oninput="onJobSearch(this.value)" autocomplete="off"></div><div id="jobList" class="hint">尚无任务</div></div></aside>
+      <aside class="card side"><h2>立案来源</h2><details class="source-card"><summary><span><strong id="folderName">尚未绑定文件夹</strong><small id="folderSummary">选择“网上立案”文件夹</small></span></summary><div class="folder" id="folderPath">尚未绑定文件夹</div><p class="hint">将民事起诉状或申请书、证据目录、证据册、主体及代理材料放入名为“网上立案”的文件夹。</p></details><div class="actions"><button type="button" id="newTaskBtn" onclick="newTask()">新建立案任务</button><button type="button" id="chooseFolderBtn" onclick="chooseFolder()">绑定本地文件夹</button><button class="primary" type="button" id="scanBtn" onclick="scanAndEnhance()" disabled>Stella AI 增强识别</button></div><div class="status-box"><h2>当前任务</h2><div class="status-line"><span>材料</span><strong id="materialCount">—</strong></div><div class="status-line"><span>识别状态</span><strong class="status" id="recognitionStatus">等待扫描</strong></div></div><div class="status-box"><h2>一张网</h2><div class="status-line"><span>登录状态</span><strong id="courtStatus" role="status">检测中</strong></div><button type="button" id="courtLoginBtn" onclick="openFilingCourtLogin()" style="width:100%">打开法院诉讼服务网</button></div><div class="status-box"><div class="job-status-head"><h2>立案任务</h2><input id="jobSearch" class="job-search" type="search" placeholder="搜索关键词" oninput="onJobSearch(this.value)" autocomplete="off"></div><div id="jobList" class="hint">尚无任务</div></div></aside>
       <section class="card main"><div class="main-head"><div><h2>提交前确认</h2><p>确认字段、上传位置和官网在线生成材料；最终“提交立案申请”仍由律师点击。</p></div><div class="main-actions"><button id="reclassifyBtn" type="button" onclick="reclassifyMaterials()" disabled>刷新材料分类</button><button id="syncAgentBtn" type="button" onclick="syncAgentMaterials()" hidden>补同步代理资料</button><button class="primary" id="confirmBtn" type="button" onclick="confirmJob()" disabled>确认立案信息</button><button id="goSubmitBtn" type="button" onclick="openCourtSubmit()" hidden>去提交</button></div></div><div class="ai-progress" id="aiProgress" hidden><div class="ai-progress-head"><span id="aiProgressStage">等待识别</span><span id="aiProgressPercent">0%</span></div><div class="ai-progress-track"><span id="aiProgressBar" style="width:0%"></span></div><div class="ai-progress-field" id="aiProgressField">将逐项读取并填入立案表单</div></div><div class="review" id="review"><div class="empty-stage"><div><strong>先绑定“网上立案”文件夹</strong>扫描后会自动识别材料用途，并从起诉状提取可填写的立案信息。</div></div></div></section>
       <aside class="card right" id="apiExecutionPanel"><h2>一张网 API 执行</h2><div class="preview"><div class="screen" id="screen">等待 API 校准<br><small>此处显示 Token 接口的阶段结果，不再打开或点击官网页面。</small></div></div><div class="confirmation">API 只创建并填写官网草稿；最终“提交立案申请”、验证码、身份核验和电子签名仍由律师完成。</div><ul class="timeline" id="timeline"><li><strong>等待任务</strong>绑定并扫描材料后生成 API 执行计划。</li></ul></aside>
     </div>
@@ -450,8 +522,20 @@
     async function pollAiCompletion(){if(!aiPollJobId)return;const jobId=aiPollJobId,before=aiPollBefore,runId=aiRunId;try{const latest=await call(`/jobs/${jobId}`);if(runId===aiRunId&&aiRunning&&latest.ai?.updated_at&&latest.ai.updated_at!==before)await finishAiResult(latest,runId)}catch(_){/* 当前请求仍在进行，下一轮继续检查 */}}
     async function enhanceWithAi(runId){if(!job)return;const jobId=job.id,before=job.ai?.updated_at||'';stopAiPolling();clearAiProgress();aiPollJobId=jobId;aiPollBefore=before;setAiProgress(8,'正在准备材料','正在定位起诉状、授权委托书和主体资料');aiStageTimers=[setTimeout(()=>setAiProgress(24,'正在读取文本','逐份提取可读文字；扫描件会使用本机 OCR'),500),setTimeout(()=>setAiProgress(47,'正在交叉识别','AI 正在核对当事人、代理人和立案字段'),1400),setTimeout(()=>setAiProgress(64,'正在提取结构化信息','正在生成可核对的案件、当事人与代理人资料'),2500),setTimeout(startAiProgressPulse,3600)];aiPollTimer=window.ApexLifecycle.interval(pollAiCompletion,1800);try{const result=await call(`/jobs/${jobId}/ai-extract`,{method:'POST'});await finishAiResult(result,runId)}catch(e){if(runId!==aiRunId)return;try{const latest=await call(`/jobs/${jobId}`);if(e.status===409){job=latest;folderPath=job.folder_path||folderPath}else if(latest.ai?.updated_at&&(latest.ai.updated_at!==before)){await finishAiResult(latest,runId);return}}catch(_){}stopAiPolling();clearAiProgress();toast(`AI 识别未完成：${e.message}`)}}
     async function startTokenApiExecution(){if(!job||apiStartRequested)return;apiStartRequested=true;apiExecutionSnapshot={...localApiSnapshot(),phase:'running',is_running:true,summary:'正在启动 Token API 分项执行；创建官网草稿后将依次写入全部信息和材料。'};render();try{const result=await call(`/jobs/${job.id}/api-execute`,{method:'POST'});toast(result.message||'Token API 已启动');await new Promise(resolve=>setTimeout(resolve,350));await refreshApiExecutionStatus(true)}catch(e){apiExecutionSnapshot=null;toast(`Token API 未能启动：${e.message}`)}finally{apiStartRequested=false;render()}}
-    async function checkCourt(){try{const r=await fetch('/api/case-manager/court-online/status');const d=await r.json();$('courtStatus').textContent=d.session_active?'已登录':'未检测到有效会话'}catch(_){$('courtStatus').textContent='状态未知'}}
-    (async()=>{const sequence=taskViewSequence;try{await loadReferenceData(false);const r=await call('/jobs/latest');if(sequence===taskViewSequence){job=r.job;if(job)folderPath=job.folder_path;render();if(job)refreshApiExecutionStatus(true)}refreshJobs()}catch(_){if(sequence===taskViewSequence)render()}checkCourt()})();
+    const state={courtOnline:{status:null}};
+    const CO_API='/api/case-manager/court-online';
+    async function api(url,options={}){const response=await fetch(url,{cache:'no-store',...options});const data=await response.json().catch(()=>({}));if(!response.ok){const error=new Error(data.detail||'请求失败');error.status=response.status;throw error}return data}
+    const courtLoginController=window.StellaCourtLogin.create({api,toast,escapeHtml:esc,getStatus:()=>state.courtOnline.status,onSuccess:()=>checkCourt()});
+    const courtLogin=()=>courtLoginController.login(),courtCloseLoginFloat=(manual)=>courtLoginController.close(manual),courtRevealLoginWindow=()=>courtLoginController.reveal(),courtLoginRetry=()=>courtLoginController.retry();
+    let courtStatusSequence=0;
+    async function checkCourt(){const sequence=++courtStatusSequence;try{const status=await api(`${CO_API}/status`);if(sequence!==courtStatusSequence)return;state.courtOnline.status=status;$('courtStatus').textContent=status.login_in_progress?'登录中':status.session_active?'已登录':'未登录'}catch(_){if(sequence!==courtStatusSequence)return;state.courtOnline.status=null;$('courtStatus').textContent='状态未知'}}
+    async function loadCourtOnline(){await checkCourt()}
+    async function openFilingCourtLogin(){const button=$('courtLoginBtn');button.disabled=true;try{await checkCourt();await courtLogin();await checkCourt()}finally{button.disabled=false}}
+    window.ApexLifecycle.onChange(active=>{if(active)checkCourt()});
+    window.addEventListener('focus',()=>{if(window.ApexLifecycle.active)checkCourt()});
+    window.ApexLifecycle.interval(checkCourt,15000);
+    checkCourt();
+    (async()=>{const sequence=taskViewSequence;try{await loadReferenceData(false);const r=await call('/jobs/latest');if(sequence===taskViewSequence){job=r.job;if(job)folderPath=job.folder_path;render();if(job)refreshApiExecutionStatus(true)}refreshJobs()}catch(_){if(sequence===taskViewSequence)render()}})();
   </script>
 <script src="/static/search-shortcut.js?v=2"></script>
 </body></html>

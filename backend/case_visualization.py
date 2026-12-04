@@ -63,6 +63,9 @@ AI_NODE_TYPE_ALIASES = {
 }
 EDGE_DIRECTIONS = ('forward', 'both', 'none')
 EMPHASIS_STYLES = ('fill', 'outline', 'both')
+NODE_SHAPES = ('rounded', 'rectangle', 'pill')
+NODE_COLORS = ('red', 'blue', 'green', 'gold', 'gray')
+NODE_TEXT_ALIGNMENTS = ('left', 'center', 'right')
 AI_EMPHASIS_ALIASES = {
     '底色': 'fill', '背景色': 'fill', '加粗边框': 'outline', '加粗连线': 'outline',
     '底色和加粗边框': 'both', '底色和加粗连线': 'both',
@@ -75,8 +78,8 @@ COLLECTIONS = {'node': 'nodes', 'edge': 'edges', 'column': 'columns', 'row': 'ro
 LIMITS = {'node': 36, 'edge': 64, 'column': 8, 'row': 80}
 FIELDS = {
     'document': {'title', 'subtitle'},
-    'node': {'label', 'detail', 'date', 'end_date', 'kind', 'type', 'status', 'emphasis', 'emphasis_style', 'source_ids'},
-    'edge': {'from', 'to', 'label', 'direction', 'status', 'emphasis', 'emphasis_style', 'source_ids'},
+    'node': {'label', 'detail', 'date', 'end_date', 'kind', 'type', 'status', 'emphasis', 'emphasis_style', 'emphasis_override', 'shape', 'color', 'text_align', 'source_ids'},
+    'edge': {'from', 'to', 'label', 'direction', 'status', 'emphasis', 'emphasis_style', 'color', 'source_ids'},
     'column': {'label'},
     'row': {'cells', 'status', 'emphasis', 'emphasis_style', 'source_ids'},
 }
@@ -170,18 +173,31 @@ EDGE_GUIDANCE = (
 NETWORK_LABEL_GUIDANCE = (
     '读者应能直接从两端主体和线上的短语读出完整关系。label 只写动作或关系及必要限定，通常一行约 8–14 个汉字，'
     '关键金额、时间、否定、条件、争议归属会改变含义时保留，必要时可用两句短语。'
+    '优先删去两端节点已经显示的主体全称、重复叙述和不改变含义的套话，保留主谓动作、对象及必要的法律关系。'
+    '例如双方节点之间可将“双方签订了买卖合同”简写为“签订买卖合同”；'
+    '“主张未支付2025年9月1日应付的100万元”不得简写成“支付100万元”。'
+    '日期、金额、币种、否定、条件、履行阶段、各方立场及相互矛盾的事实不得因缩短省略；'
+    '不计算总额，不把一方主张写成共同事实，不用含糊词替代法律关系。'
+    '无法在短标签中保全这些信息时，宁可保留较长原文、分为不同关系或保留在可编辑节点说明中；'
+    '每项保留各自状态和关联出处。字数只是建议，不得为了字数牺牲事实。'
     '主体名称已在节点中，线签无需重复；不要用编号、文书名或“相关”“见说明”代替关系。'
     '线签放不下且与理解这条关系无关的条款、文书名称和完整原句，通过关联引句供核查。'
     '简写只压缩表达，不改变谁向谁做了什么，不把请求履行改成已经履行，也不把寄出通知改成已送达。'
 )
 LAYOUT_GUIDANCE = {
     'network': '先确定这一张图要回答的关系问题，从关系起点经关键中间方读到请求或争议指向的对象。'
-               '把主线所需主体和直接关系按阅读顺序放在 nodes、edges 前部，简单案件通常 3–6 条关系即可。'
+               '把主线所需主体和直接关系按阅读顺序放在 nodes、edges 前部。'
+               '在已选材料支持范围内保留理解本图问题必需的主要关系，不为了控制图元数量省略关键交易、付款、请求或争议。'
                '主体节点的 detail 首行写具体角色，例如原债权人、受让人、债务人。'
                '合同、通知、凭证或程序用于说明关系时，作为相应连线的出处，只有本身构成待解释的关系端点时才入图。'
-               '同一主体对之间必须区分的动作分别标明，同义描述只写一次。'
+               '同一主体对、同一方向且属于同一交易或同一付款义务的多份协议或分期付款，'
+               '每份协议或每期款仍分别输出关系及其出处，系统可在画面上合并同类连线；'
+               '各项名称、金额、日期和各自的引句不得丢失。'
+               '不得把协议签订、实际付款、请求付款或不同方向混为一事；不同事实状态、争议立场、'
+               '责任、前提或付款结果无法在一条线准确表达时分别画线。确实逐笔列示是本图目的时不要合并。'
+               '相同含义的重复描述只写一次，不增加只为转述已有关系的中转节点。'
                '多名当事人仅在材料明确其角色相同、图上相连的每项关系均同样适用时才可共用一个节点，且 label 须列出姓名；'
-               '不同金额、责任、通知结果或立场分别绘制。共用节点不代表材料未记载的连带或共同责任。'
+               '不同金额、责任、通知结果或立场必须清楚区分。共用节点不代表材料未记载的连带或共同责任。'
                '复杂案件的概览只画决定读者理解的主体和关系。其他链条按交易、担保、资金或争点各自使用专题图模板，'
                '同一案件批量选中多种模板时各图只回答各自的问题。' + NETWORK_LABEL_GUIDANCE,
     'tree': '先定根节点和真实层级，同层内容按同一维度展开。请求、依据、要件和待证事实逐层组织；'
@@ -210,6 +226,14 @@ TEMPLATE_GUIDANCE = {
                            '用关系线上的“请求”“主张”“否认”等词保留事实归属；无对应连线的必要立场可写在该方 detail 并关联原文。'
                            '只保留描述关系所需的意见。使用具体对象间的直接关系，如出卖人与买受人间的商品房买卖合同关系、'
                            '登记权利人与房屋间的登记关系。不要把诉请和答辩各做成节点，也不要为两方关系单设中转卡片。'
+                           '先画案件主体和标的之间的主要交易、权利主张及诉讼关系；'
+                           '“是否符合条件”等问题通常留给争点图，除非它是理解主体关系不可缺少的端点。'
+                           '同一主体的请求、立场直接指向具体主体或标的时，优先用带主张归属的直接关系表达，'
+                           '不要把相同请求再拆成请求节点、指向被告线和诉讼请求线。'
+                           '有材料支持时，优先采用主体甲→主体乙（直接合同或交易）、主体→标的（直接权利主张或请求）的结构；'
+                           '对理解关系确有必要的裁定或结果保留为节点，并按原文明确其与主体或标的的关系。'
+                           '上述只是结构示意，不能假定具体当事人、合同、裁定、箭头方向或请求存在；'
+                           '争议和不确定事项必须保留原有立场、限定和相应出处，不能把主张画成已确认事实。'
                            '仅保留帮助读者理解这条关系的程序事实。'
                            '债权转让类案件应呈现原债权、转让、通知及受让人提出的清偿请求，区分约定金额变化和再次交付。',
     'liability-allocation': '从待分配的责任或争议事项开始，逐层写清责任主体、责任范围与承担方式。'
@@ -338,11 +362,27 @@ def _layout_document(raw, layout, sources, *, cell_pilot=False):
                     if node_type not in NODE_TYPES:
                         raise HTTPException(422, '节点类型无效')
                     entry['type'] = node_type
+                for field, allowed in [('shape', NODE_SHAPES), ('color', NODE_COLORS), ('text_align', NODE_TEXT_ALIGNMENTS)]:
+                    value = current.get(field)
+                    if value not in (None, ''):
+                        if not isinstance(value, str) or value not in allowed:
+                            raise HTTPException(422, '节点外观无效')
+                        entry[field] = value
+                if 'emphasis_override' in current:
+                    if type(current['emphasis_override']) is not bool:
+                        raise HTTPException(422, '节点突出显示设置无效')
+                    if current['emphasis_override']:
+                        entry['emphasis_override'] = True
                 if current.get('x') is not None or current.get('y') is not None:
                     entry.update(x=_position(current.get('x')), y=_position(current.get('y')))
             if kind == 'edge':
                 entry.update({'from': _id(current.get('from')), 'to': _id(current.get('to')),
                               'label': _text(current.get('label') or '', 120)})
+                edge_color = current.get('color')
+                if edge_color not in (None, ''):
+                    if not isinstance(edge_color, str) or edge_color not in NODE_COLORS:
+                        raise HTTPException(422, '连线颜色无效')
+                    entry['color'] = edge_color
                 direction = current.get('direction')
                 if direction not in (None, ''):
                     if direction not in EDGE_DIRECTIONS:
@@ -362,6 +402,11 @@ def _layout_document(raw, layout, sources, *, cell_pilot=False):
                 emphasis = current.get('emphasis', False)
                 if not isinstance(status, str) or status not in STATUS or type(emphasis) is not bool:
                     raise HTTPException(422, '图元状态或重点标记无效')
+                reported_status = current.get('reported_status')
+                if reported_status not in (None, '', 'claimed', 'disputed'):
+                    raise HTTPException(422, '图元原始立场无效')
+                if status == 'uncertain' and reported_status:
+                    entry['reported_status'] = reported_status
                 style = current.get('emphasis_style')
                 if style not in (None, '') and style not in EMPHASIS_STYLES:
                     raise HTTPException(422, '突出显示样式无效')
@@ -603,6 +648,7 @@ def _ground(raw, refs, touched=None, previous=None, instruction='', *, cell_pilo
         active = {column['id'] for column in reviewable_columns({**raw, 'columns': columns})}
         cell_columns = {column['id']: index for index, column in enumerate(columns) if column['id'] in active}
     missing = False
+    original_positions = []
     used_ocr = False
     used_vision = False
     for kind in SEMANTIC:
@@ -650,7 +696,8 @@ def _ground(raw, refs, touched=None, previous=None, instruction='', *, cell_pilo
                     element['status'] = 'uncertain'
                 continue
             numeric_match = bool(accepted) and numeric_claims_supported(' '.join(claims), '\n'.join(quotes))
-            if status in ('claimed', 'disputed') and numeric_match:
+            if (status in ('claimed', 'disputed') and numeric_match and
+                    _literal_support(kind, claims, [source['quote'] for source in digital], direction)):
                 continue
             if status == 'supported' and numeric_match and _literal_support(kind, claims, neutral_quotes, direction):
                 continue
@@ -658,14 +705,33 @@ def _ground(raw, refs, touched=None, previous=None, instruction='', *, cell_pilo
                     kind, claims, [source['quote'] for source in digital], direction):
                 element['status'] = 'claimed'
             else:
+                if status in ('claimed', 'disputed'):
+                    element['reported_status'] = status
+                if kind == 'edge' and status in ('claimed', 'disputed') and len(original_positions) < 5:
+                    position = '一方主张' if status == 'claimed' else '存在争议'
+                    original_positions.append(f'关系“{element.get("label", "")}”原标{position}，引句不足以核验，已标待核。')
                 element['status'] = 'uncertain'
                 missing |= status in ('supported', 'claimed', 'disputed', 'manual') or not accepted
-    return ([GROUNDING_WARNING] if missing else []) + ([OCR_WARNING] if used_ocr else []) + ([VISION_WARNING] if used_vision else [])
+    return ([GROUNDING_WARNING] if missing else []) + original_positions + ([OCR_WARNING] if used_ocr else []) + ([VISION_WARNING] if used_vision else [])
 
 
 def _add_warnings(raw, warnings):
     current = _array(raw.get('warnings', []), 24, '待核说明过多')
     raw['warnings'] = list(dict.fromkeys([*warnings, *(_text(item, 240) for item in current)]))[:24]
+
+
+def _sync_reported_warnings(document):
+    # Rebuild these notices after edits so they never describe an old status or label.
+    document['warnings'] = [warning for warning in document['warnings']
+                            if not re.match(r'^关系“.*”原标(?:一方主张|存在争议)，引句不足以核验，已标待核。$', warning, re.S)]
+    notices = []
+    for edge in document['edges']:
+        reported = edge.get('reported_status') if edge['status'] == 'uncertain' else None
+        if reported in ('claimed', 'disputed'):
+            position = '一方主张' if reported == 'claimed' else '存在争议'
+            notices.append(f'关系“{edge["label"]}”原标{position}，引句不足以核验，已标待核。')
+    if notices:
+        _add_warnings(document, [GROUNDING_WARNING, *notices[:5]])
 
 
 def _normalize_ai_display(fields, kind):
@@ -694,8 +760,9 @@ def _combined_graph_metadata(*elements):
     statuses = {element['status'] for element in elements}
     styles = {element.get('emphasis_style', 'both') for element in elements if element['emphasis']}
     # A composite statement should not claim stronger support than its parts.
-    result = {'source_ids': sources, 'emphasis': bool(styles), 'status': next(
-        (status for status in ('disputed', 'uncertain', 'claimed') if status in statuses), 'uncertain')}
+    status = next(iter(statuses)) if len(statuses) == 1 else next(
+        (status for status in ('disputed', 'uncertain', 'claimed') if status in statuses), 'uncertain')
+    result = {'source_ids': sources, 'emphasis': bool(styles), 'status': status}
     if styles:
         result['emphasis_style'] = next(iter(styles)) if len(styles) == 1 else 'both'
     return result
@@ -712,6 +779,39 @@ NETWORK_QUALIFICATIONS = {'claimed': '一方主张', 'disputed': '存在争议',
 def _network_note(label, entry):
     qualification = NETWORK_QUALIFICATIONS.get(entry['status'])
     return f'{label}（{qualification}）' if qualification else label
+
+
+def _contract_signing_parties_verified(node, edges, parties, sources):
+    # A common contract title or two arrows alone does not establish that the
+    # two named people contracted with each other.
+    def compact(value):
+        return re.sub(r'[\s《》]', '', unicodedata.normalize('NFKC', value))
+
+    title = compact(re.sub(r'关系$', '', node['label']))
+    names = [compact(party['label']) for party in parties]
+    if not title or any(not name for name in names):
+        return False
+    refs = {ref for element in (node, *edges) for ref in element['source_ids']}
+    if any(any(source.get(flag) for flag in SOURCE_CAUTION_FLAGS)
+           for source in sources if source['id'] in refs):
+        return False
+    pairs = [re.escape(names[0]) + r'(?:与|和|同)' + re.escape(names[1]),
+             re.escape(names[1]) + r'(?:与|和|同)' + re.escape(names[0])]
+    pair = r'(?:' + '|'.join(pairs) + r')'
+    signing = re.compile(pair + r'(?:双方)?(?:共同)?(?:签订|签署|签约)(?:了|的)?' + re.escape(title))
+    relation = re.compile(pair + r'(?:之间)?(?:存在|形成|具有|成立)' + re.escape(title) + r'关系')
+    signing_edges = all(re.search(r'签订|签署|签约', edge['label']) for edge in edges)
+    role_edges = (re.search(r'出卖人|卖方', edges[0]['label'] + parties[0]['detail']) and
+                  re.search(r'买受人|买方', edges[1]['label'] + parties[1]['detail']) or
+                  re.search(r'买受人|买方', edges[0]['label'] + parties[0]['detail']) and
+                  re.search(r'出卖人|卖方', edges[1]['label'] + parties[1]['detail']))
+    # A name match inside a denial, hypothetical, future plan or contested
+    # statement is not affirmative proof of a contract between the parties.
+    qualifying = re.compile(r'未|不|否认|否定|拒绝|拟|计划|打算|将|可能|如果|假如|倘若|若|除非|假设|前提|条件|待|争议|质疑|存疑|尚')
+    return any((signing_edges and signing.search(sentence)) or (role_edges and relation.search(sentence))
+               for source in sources if source['id'] in refs
+               for quote in [compact(source.get('quote', ''))] if not qualifying.search(quote)
+               for sentence in re.split(r'[。；;！？!?\n]', quote))
 
 
 def _organize_party_network(document):
@@ -735,6 +835,12 @@ def _organize_party_network(document):
             note_label = NETWORK_CLAIM_LABELS.get(edge['label'])
             if subject.get('type') != 'subject' or edge['to'] != node_id or edge.get('direction') == 'both' or not note_label:
                 continue
+            if (not node['source_ids'] or set(subject['source_ids']) != set(node['source_ids']) or
+                    set(edge['source_ids']) != set(node['source_ids']) or
+                    len({subject['status'], node['status'], edge['status']}) != 1 or
+                    node['status'] == 'uncertain' or
+                    any(element.get('reported_status') for element in (subject, node, edge))):
+                continue
             metadata = _combined_graph_metadata(subject, node, edge)
             note = f'{note_label} · ' + '；'.join([_network_note(label, node), *qualifiers])
             detail = '\n'.join(value for value in (subject['detail'], note) if value)
@@ -743,25 +849,31 @@ def _organize_party_network(document):
             subject.update(detail=detail, **metadata)
             absorbed_nodes.add(node_id)
             replaced_edges[edge['id']] = None
-        elif node_type == 'contract' and len(incident) == 2 and re.search(r'(?:合同|协议)关系$', label):
+        elif node_type == 'contract' and len(incident) == 2:
             parties = [nodes[edge['from']] for edge in incident]
             if (not all(edge['to'] == node_id and edge.get('direction') != 'both' for edge in incident)
                     or parties[0] is parties[1]):
                 continue
             if any(party.get('type') != 'subject' for party in parties):
                 continue
+            if not _contract_signing_parties_verified(node, incident, parties, document['sources']):
+                continue
+            if any(set(edge['source_ids']) != set(node['source_ids']) for edge in incident):
+                continue
+            if any(element.get('reported_status') for element in (node, *incident)):
+                continue
+            if any(element.get('color') or element.get('shape') or element.get('text_align') for element in (node, *incident)):
+                continue
             descriptions = [edge['label'] + ' ' + party['detail'] for party, edge in zip(parties, incident)]
             sellers = [index for index, detail in enumerate(descriptions) if re.search(r'出卖人|卖方', detail)]
             buyers = [index for index, detail in enumerate(descriptions) if re.search(r'买受人|买方', detail)]
-            if len(sellers) != 1 or len(buyers) != 1 or sellers == buyers:
-                continue
-            seller, buyer = sellers[0], buyers[0]
+            seller, buyer = (sellers[0], buyers[0]) if len(sellers) == len(buyers) == 1 and sellers != buyers else (0, 1)
             metadata = _combined_graph_metadata(node, *incident)
             # Keep each side's qualifications when moving the relationship
             # name onto a single, non-directional contract link.
             captions = [f'{parties[index]["label"]} · {_network_note(incident[index]["label"], incident[index])}'
                         for index in (seller, buyer) if incident[index]['label']]
-            caption = '\n'.join([label, *qualifiers, *captions])
+            caption = '\n'.join([_network_note(label, node), *qualifiers, *captions])
             if metadata is None or len(caption) > 120:
                 continue
             first, second = incident
@@ -778,18 +890,98 @@ def _organize_party_network(document):
 
 def _remove_repeated_source_cards(document):
     endpoints = {edge[key] for edge in document['edges'] for key in ('from', 'to')}
-    edge_refs = {ref for edge in document['edges'] for ref in edge['source_ids']}
     nodes = []
     for node in document['nodes']:
         cited = node['source_ids']
-        # A standalone card is redundant only if every one of its facts is
-        # already literally grounded in excerpts available from the connectors.
+        # A shared citation alone does not show that the edge preserves the
+        # card's name, date, detail and qualification.
+        facts = [node['label'], node['date'], node['end_date'], node['detail']]
+        redundant = any(edge['status'] == node['status'] and
+                        all(not fact or fact in edge['label'] for fact in facts) and
+                        all(ref in edge['source_ids'] for ref in cited)
+                        for edge in document['edges'])
         if (node['id'] not in endpoints and node.get('type') in ('document', 'evidence', 'contract')
                 and not node['emphasis'] and node['status'] == 'supported' and cited
-                and all(ref in edge_refs for ref in cited)):
+                and redundant):
             continue
         nodes.append(node)
     document['nodes'] = nodes
+
+
+def _network_structure_findings(document):
+    nodes = document['nodes']
+    findings = []
+    for node in nodes:
+        if node.get('type') != 'contract':
+            continue
+        incident = [edge for edge in document['edges'] if node['id'] in (edge['from'], edge['to'])]
+        if not incident:
+            findings.append('存在未连接的合同节点')
+        elif len(incident) >= 2:
+            findings.append('合同节点连接多项关系，需核对能否直接表达主体关系')
+    return list(dict.fromkeys(findings))
+
+
+def _review_network_draft(document):
+    """Warn about ambiguous structures that cannot safely be rewritten automatically."""
+    findings = _network_structure_findings(document)
+    if findings:
+        _add_warnings(document, ['关系图结构需要人工核对：' + '；'.join(findings) + '。'])
+    return document
+
+
+async def _suggest_unconnected_relationships(ask, model, document, instruction):
+    """Offer, but never insert, strictly source-backed links for genuinely unconnected nodes."""
+    connected = {edge[key] for edge in document['edges'] for key in ('from', 'to')}
+    nodes = {node['id']: node for node in document['nodes']}
+    isolated = {node['id'] for node in document['nodes']
+                if node['id'] not in connected and node.get('source_ids')}
+    sources = {source['id']: source for source in document['sources']}
+    if not isolated:
+        return document
+    try:
+        result = await ask(model,
+            '检查未连接节点是否有原文明确记载的直接关系。仅返回 '
+            '{suggestions:[{from:已有节点id,to:已有节点id,label:原文中的动作短语,source_id:已有引句id}]}。'
+            '只可引用未连接节点自身已关联的引句，单条引句须按起点、终点顺序明确写出双方和动作。'
+            '不得猜测关系、顺序或缺失的主体；没有直接依据时返回空数组。结果仅供人工核对。',
+            {'instruction': instruction, 'nodes': document['nodes'], 'edges': document['edges'],
+             'sources': document['sources'], 'unconnected_node_ids': sorted(isolated)})
+        proposals = _array(result.get('suggestions', []), 12, '关系建议数量过多')
+        warnings = []
+        seen = set()
+        for proposal in proposals:
+            try:
+                proposal = _parse_object(proposal)
+                start, end, source_id = (_id(proposal.get(key)) for key in ('from', 'to', 'source_id'))
+                label = _text(proposal.get('label'), 80, True)
+                source, target, reference = nodes.get(start), nodes.get(end), sources.get(source_id)
+                if not source or not target or not reference or start == end:
+                    continue
+                if not any(node_id in isolated and source_id in nodes[node_id].get('source_ids', []) for node_id in (start, end)):
+                    continue
+                quote = reference['quote']
+                claims = [_compact(source['label']), _compact(target['label']), _compact(label)]
+                if not numeric_claims_supported(' '.join(claims), quote) or not _literal_support('edge', claims, [quote], 'forward'):
+                    continue
+                key = (start, end, label, source_id)
+                if key in seen:
+                    continue
+                seen.add(key)
+                location = ' · '.join(part for part in (Path(reference['path']).name, reference.get('locator', '')) if part)
+                warnings.append(f'待核实建议：{source["label"]} → {target["label"]}：{label}。请核对节点出处（{location}），再决定是否添加连线。'[:240])
+                if len(warnings) >= 5:
+                    break
+            except HTTPException:
+                continue
+        if warnings:
+            _add_warnings(document, warnings)
+        else:
+            _add_warnings(document, ['未连接节点尚无可直接核对的关系建议；已保留原图，请结合节点出处检查。'])
+    except (HTTPException, AttributeError, TypeError) as error:
+        logger.info('Litigation visualization relationship suggestion failed (%s)', type(error).__name__)
+        _add_warnings(document, ['未连接节点的关系建议暂不可用；已保留原图，请结合节点出处检查。'])
+    return document
 
 
 def _ai_document(raw, layout, chunks, versions, *, cell_pilot=False, template_id=None):
@@ -802,6 +994,7 @@ def _ai_document(raw, layout, chunks, versions, *, cell_pilot=False, template_id
     for kind in SEMANTIC:
         for item in _array(raw.get(COLLECTIONS[kind], []), LIMITS[kind], '图元数量超出当前版式容量'):
             element = _parse_object(item)
+            element.pop('reported_status', None)
             if kind == 'node':
                 element.pop('x', None)
                 element.pop('y', None)
@@ -882,6 +1075,7 @@ def _manual_document(raw, current, *, cell_pilot=False):
                                             for field in fields)
             if changed:
                 element['status'] = 'manual'
+                element.pop('reported_status', None)
             elif (kind == 'row' and cell_pilot and element['status'] == 'supported'
                   and element.get('cell_source_ids', {}) != before.get('cell_source_ids', {})):
                 recheck.add((kind, element['id']))
@@ -893,6 +1087,7 @@ def _manual_document(raw, current, *, cell_pilot=False):
         refs = {source['id']: source for source in output['sources']}
         _add_warnings(output, _ground(output, refs, recheck, cell_pilot=cell_pilot))
     _recheck_dependents(current, output)
+    _sync_reported_warnings(output)
     return output
 
 
@@ -967,6 +1162,7 @@ def _apply_revision(current, proposed, target, positions, chunks, instruction, v
     _add_warnings(result, warnings)
     normalized = _layout_document(result, result['layout'], list(refs.values()), cell_pilot=cell_pilot)
     _recheck_dependents(current, normalized, touched)
+    _sync_reported_warnings(normalized)
     return normalized
 
 
@@ -1229,6 +1425,13 @@ def _review_items(diagram, *, assess_cells=False):
                 'signature': _review_digest([facts, [sources[ref] for ref in refs]]),
                 'warnings': list(warnings), 'editable_sources': target['kind'] in ('title', 'cell'), **extra}
 
+    def reported(element):
+        value = element.get('reported_status') if element.get('status') == 'uncertain' else None
+        if value not in ('claimed', 'disputed'):
+            return [], {}
+        position = '一方主张' if value == 'claimed' else '存在争议'
+        return [f'原标{position}；引句不足以核验，请核对出处。'], {'reported_status': value}
+
     heading_type = review.get('heading_type', '')
     heading_refs = review.get('heading_source_ids', [])
     heading_text = '\n'.join(filter(None, [doc['title'], doc.get('subtitle')]))
@@ -1241,16 +1444,20 @@ def _review_items(diagram, *, assess_cells=False):
                heading_warnings, heading_type=heading_type)
     for node in doc['nodes']:
         values = [node.get(field, '') for field in ('label', 'detail', 'date', 'end_date', 'kind', 'type', 'status')]
+        warnings, prior = reported(node)
+        if prior: values.append(prior['reported_status'])
         yield item({'kind': 'node', 'id': node['id']}, f"节点 · {node['label']}",
-                   '\n'.join(filter(None, values[:4])), node['source_ids'], values, fact_status=node['status'])
+                   '\n'.join(filter(None, values[:4])), node['source_ids'], values, warnings, fact_status=node['status'], **prior)
     for edge in doc['edges']:
         start, end = (nodes[edge[key]]['label'] for key in ('from', 'to'))
         direction = edge.get('direction') or ('default' if doc['layout'] == 'tree' else 'forward')
         arrow = {'forward': ' → ', 'both': ' ↔ ', 'none': ' — ', 'default': ' — '}[direction]
         content = list(filter(None, [f'{start}{arrow}{end}', edge.get('label')]))
+        warnings, prior = reported(edge)
+        facts = [edge['from'], edge['to'], start, end, direction, edge.get('label', ''), edge['status']]
+        if prior: facts.append(prior['reported_status'])
         yield item({'kind': 'edge', 'id': edge['id']}, '连线 · ' + ' · '.join(content), '\n'.join(content),
-                   edge['source_ids'], [edge['from'], edge['to'], start, end, direction, edge.get('label', ''), edge['status']],
-                   fact_status=edge['status'])
+                   edge['source_ids'], facts, warnings, fact_status=edge['status'], **prior)
     for index, row in enumerate(doc['rows'], 1):
         mapping = row.get('cell_source_ids', {})
         row_values = {column['id']: [column['label'], value] for column, value in zip(columns, row['cells'])}
@@ -1259,9 +1466,11 @@ def _review_items(diagram, *, assess_cells=False):
         row_refs = row['source_ids'] + [ref for refs in mapping.values() for ref in refs]
         row_text = '\n'.join(f"{column['label']}：{value}" for column, value in zip(columns, row['cells']) if value
                              and (not pilot_cells or column['id'] in cells or column['id'] == descriptor_id))
+        warnings, prior = reported(row)
+        facts = [descriptor_id, row_values, row['status'], {field: sorted(refs) for field, refs in mapping.items()}]
+        if prior: facts.append(prior['reported_status'])
         yield item({'kind': 'row', 'id': row['id']}, f'第 {index} 行' + (f' · {descriptor}' if descriptor else ''),
-                   row_text, row_refs, [descriptor_id, row_values, row['status'], {field: sorted(refs) for field, refs in mapping.items()}],
-                   fact_status=row['status'])
+                   row_text, row_refs, facts, warnings, fact_status=row['status'], **prior)
         for column, value in zip(columns, row['cells']):
             field = column['id']
             if field not in cells or not value.strip():
@@ -2068,7 +2277,7 @@ def register_case_visualization_routes(app, workflow, require_action):
                 if cell_pilot:
                     guidance += CELL_GUIDANCE
                 if regenerate_from is not None:
-                    guidance += '本轮尝试新的表述和图元组织，遵循原有绘图指令，保留材料上的限定与出处。'
+                    guidance += '重新生成仍遵循同一绘图问题和图元组织原则，不为产生差异而变更事实层次或另作无依据的解释；保留材料上的限定与出处。'
                 if layout in LAYOUT_TABLES:
                     fields, schema = 'columns,rows', TABLE_SCHEMA
                 else:
@@ -2100,6 +2309,9 @@ def register_case_visualization_routes(app, workflow, require_action):
                         raise HTTPException(422, '材料不足以建立该类型图稿。')
                     document = _ai_document(result.get('document'), layout, chunks, versions, cell_pilot=cell_pilot,
                                             template_id=template_id)
+                    if template_id in ('party-relationships', 'case-overview'):
+                        document = _review_network_draft(document)
+                        document = await _suggest_unconnected_relationships(service.ask, model, document, instruction)
                 except HTTPException as error:
                     failures.append((error.status_code, template['name'] + '未能生成。' + str(error.detail)))
                     continue

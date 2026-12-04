@@ -9,7 +9,14 @@
   };
   const bodyFont = '"PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
   const titleFont = '"Songti SC", "SimSun", "Noto Serif CJK SC", serif';
-  const labels = { claimed: '一方主张', disputed: '存在争议', uncertain: '待核实', manual: '人工提供' };
+  const graphColors = {
+    red: {stroke:'#a02c28', fill:'#f9e8e6', emphasis:'#f2cecb'}, blue: {stroke:'#315f91', fill:'#eaf1f8', emphasis:'#cddff1'},
+    green: {stroke:'#367255', fill:'#eaf4ee', emphasis:'#cfe8d8'}, gold: {stroke:'#886820', fill:'#f8f2df', emphasis:'#eee2b9'},
+    gray: {stroke:'#5f6268', fill:'#f0f1f2', emphasis:'#d9dce0'}
+  };
+  const labels = { claimed: '一方主张', disputed: '存在争议', uncertain: '待核实', manual: '人工提供',
+    reported_claimed: '原标一方主张 · 待核实', reported_disputed: '原标存在争议 · 待核实',
+    reported_claimed_hidden: '原标一方主张', reported_disputed_hidden: '原标存在争议' };
   const graphLayouts = new Set(['network', 'tree', 'flow']);
   const nodeTypes = Object.freeze({
     subject: '主体', event: '事件', project: '项目', object: '标的／财产',
@@ -196,6 +203,16 @@
     };
   }
 
+  function nodeEmphasisFor(node, type, layout) {
+    if (layout === 'network' && type === 'subject' && !node.emphasis && !node.emphasis_override)
+      return {fill:true, border:true};
+    return emphasisFor(node);
+  }
+
+  function nodeTextAnchor(node) {
+    return node.text_align === 'left' ? 'start' : node.text_align === 'right' ? 'end' : 'middle';
+  }
+
   function emphasisBox(g, style, x, y, width, height, radius = 4) {
     if (!style.fill && !style.border) return;
     g.append(rectangle(x, y, width, height, {
@@ -302,7 +319,7 @@
       const type = nodeType(node, layout);
       const compact = layout === 'network';
       const open = layout !== 'flow' && type === 'event';
-      const leftPad = open ? 33 : 17;
+      const leftPad = 17;
       const pad = layout === 'flow' && node.kind === 'decision' ? 27 : 17;
       const measure = open ? width - leftPad - 17 : width - pad * 2;
       const secondary = { fill: color.secondary };
@@ -327,7 +344,7 @@
     });
   }
 
-  function nodeShape(g, type, x, y, width, height, layout, kind, style) {
+  function nodeShape(g, type, x, y, width, height, layout, kind, style, node = {}) {
     const fill = base => style.fill ? color.focusPaper : base;
     const stroke = base => style.border ? color.focus : base;
     const attrs = {
@@ -337,7 +354,14 @@
     };
     const detailStroke = color.line;
     const right = x + width, bottom = y + height;
-    if (layout === 'flow' && kind === 'decision') {
+    if (layout === 'network') {
+      const palette = graphColors[node.color];
+      const radius = node.shape === 'rectangle' ? 0 : node.shape === 'pill' ? Math.min(height / 2, 40) : 8;
+      g.append(rectangle(x, y, width, height, {
+        rx: radius, ...attrs,
+        fill: palette ? (style.fill ? palette.emphasis : palette.fill) : attrs.fill, stroke: palette?.stroke || attrs.stroke
+      }));
+    } else if (layout === 'flow' && kind === 'decision') {
       const inset = 19;
       g.append(element('path', {
         d: `M ${x + inset + 2} ${y} H ${x + width - inset - 2}
@@ -357,9 +381,6 @@
     } else if (type === 'event') {
       g.append(rectangle(x, y, width, height, { fill: 'transparent' }));
       emphasisBox(g, style, x, y, width, height);
-      const middle = y + height / 2;
-      g.append(line(x, middle, x + 17, middle, { stroke: detailStroke }));
-      g.append(element('circle', { cx: x + 17, cy: middle, r: 4, fill: detailStroke }));
     } else if (type === 'project' || type === 'object') {
       g.append(rectangle(x, y, width, height, { fill: color.paper }));
       emphasisBox(g, style, x, y, width, height, 1);
@@ -400,14 +421,13 @@
       dateLabel(node), node.detail, hint, node.emphasis ? '重点' : ''];
     const g = target(scene, parent, 'node', node.id, accessibility.filter(Boolean).join('，'));
     g.setAttribute('data-node-type', type);
-    nodeShape(g, type, x, y, width, height, layout, node.kind, emphasisFor(node));
+    nodeShape(g, type, x, y, width, height, layout, node.kind, nodeEmphasisFor(node, type, layout), node);
     outline(scene, g, x - 4, y - 4, width + 8, height + 8, 13);
     let baseline = y + (height - card.contentHeight) / 2;
-    const leftAligned = open || layout === 'network';
+    const anchor = layout === 'network' ? nodeTextAnchor(node) : open ? 'start' : 'middle';
+    const textX = anchor === 'start' ? x + leftPad : anchor === 'end' ? x + width - leftPad : x + width / 2;
     for (const part of card.parts) {
-      baseline = textBlock(g, part, leftAligned ? x + leftPad : x + width / 2, baseline, {
-        anchor: leftAligned ? 'start' : 'middle'
-      }) + 3;
+      baseline = textBlock(g, part, textX, baseline, { anchor }) + 3;
     }
     return g;
   }
@@ -536,9 +556,10 @@
         }
       }
     }
-    const columns = Math.min(3, cards.length);
-    const gap = 90;
+    const columns = cards.length === 4 && cards.every(isPartyCard) ? 2 : Math.min(3, cards.length);
+    const gap = 180;
     const cardWidth = cards[0].width;
+    width = Math.max(width, columns * cardWidth + (columns - 1) * gap + margin * 2);
     const x0 = (width - columns * cardWidth - (columns - 1) * gap) / 2;
     let y = top;
     for (let start = 0; start < ordered.length; start += columns) {
@@ -559,21 +580,39 @@
   function relationshipSpine(cards, edges, neighbors) {
     const subjects = new Map(cards.filter(isPartyCard).map(card => [card.node.id, card]));
     const pairs = new Map();
-    for (const { from, to } of edges) {
+    for (const edge of edges) {
+      const { from, to } = edge;
       if (from === to || !subjects.has(from) || !subjects.has(to)) continue;
       const key = JSON.stringify([from, to].sort());
       if (!pairs.has(key)) {
         pairs.set(key, { cards: [subjects.get(from), subjects.get(to)], links: 0,
           degree: neighbors.get(from).size + neighbors.get(to).size });
       }
-      pairs.get(key).links++;
+      pairs.get(key).links += edge._groupIds?.length || 1;
     }
-    return [...pairs.values()].sort((a, b) => b.links - a.links || b.degree - a.degree)[0]?.cards;
+    const keyFor = pair => pair.cards.map(card => card.node.label).sort().join('\u0000');
+    const strongest = [...pairs.values()].sort((a, b) => b.links - a.links || b.degree - a.degree ||
+      keyFor(a).localeCompare(keyFor(b)))[0]?.cards;
+    if (strongest) {
+      const ordered = [...strongest].sort((a, b) => a.node.label.localeCompare(b.node.label));
+      const [left, right] = ordered.map(card => card.node.id);
+      const net = edges.reduce((sum, edge) => {
+        if (edge.direction === 'none' || edge.direction === 'both') return sum;
+        const weight = edge._groupIds?.length || 1;
+        if (edge.from === left && edge.to === right) return sum + weight;
+        if (edge.from === right && edge.to === left) return sum - weight;
+        return sum;
+      }, 0);
+      return net < 0 ? ordered.reverse() : ordered;
+    }
+    const parties = [...subjects.values()].sort((a, b) => neighbors.get(b.node.id).size - neighbors.get(a.node.id).size ||
+      a.node.label.localeCompare(b.node.label));
+    return parties.length >= 2 ? parties.slice(0, 2) : null;
   }
 
   function placeRelationshipRows(rows, columns, width, top) {
     const cardWidth = rows[0].find(Boolean).width;
-    const columnGap = columns === 2 ? 164 : 92;
+    const columnGap = columns === 2 ? 280 : 160;
     const span = columns * cardWidth + (columns - 1) * columnGap;
     width = Math.max(width, span + margin * 2);
     let y = top;
@@ -593,6 +632,7 @@
     const placement = new Map(spine.map((card, index) => [card.node.id, { x: index * 2, y: 0 }]));
     const rows = new Map([[0, [spine[0], null, spine[1]]]]);
     const bounds = ({ x, y }) => ({ left: x - .38, right: x + .38, top: y - .34, bottom: y + .34 });
+    const regularParties = cards.filter(isPartyCard).length <= 4;
     let pending = cards.filter(card => !placement.has(card.node.id));
     while (pending.length) {
       const candidates = pending.map(card => {
@@ -600,22 +640,38 @@
         return { card, attached: [...links].map(id => placement.get(id)).filter(Boolean), degree: links.size };
       });
       // Prioritize shared endpoints and other parties so branch nodes can be placed around them.
-      const { card, attached } = candidates.sort((a, b) => b.attached.length - a.attached.length ||
-        Number(isPartyCard(b.card)) - Number(isPartyCard(a.card)) || b.degree - a.degree)[0];
-      const shared = attached.filter(point => point.y === 0).length === 2;
+      const { card, attached } = candidates.sort((a, b) => Number(isPartyCard(b.card)) - Number(isPartyCard(a.card)) ||
+        Number(['object', 'project'].includes(b.card.type) && b.attached.length > 0) -
+          Number(['object', 'project'].includes(a.card.type) && a.attached.length > 0) ||
+        b.attached.length - a.attached.length || b.degree - a.degree || a.card.node.label.localeCompare(b.card.node.label))[0];
       const occupied = [...placement.values()];
       const connections = [...placement].flatMap(([id, point]) => [...neighbors.get(id)]
         .filter(other => other > id && placement.has(other)).map(other => [point, placement.get(other)]));
-      const first = shared || attached.some(point => point.y < 0) ? Math.min(...rows.keys()) - 1 : 1;
-      const last = Math.max(...rows.keys()) + 1;
+      const otherPartyRow = regularParties && isPartyCard(card) ?
+        [...placement].find(([id, point]) => point.y !== 0 && isPartyCard(cards.find(item => item.node.id === id)))?.[1].y : undefined;
+      const first = Math.min(1, otherPartyRow ?? 1);
+      const last = Math.max(Math.max(...rows.keys()) + 1, otherPartyRow ?? 1);
       let best;
       for (let y = first; y <= last; y++) {
         if (y === 0) continue; // Keep the direct relationship between the two main parties clear.
         for (let x = 0; x < 3; x++) {
           if (rows.get(y)?.[x]) continue;
+          if (regularParties && isPartyCard(card)) {
+            // Align the third party under a corner; the fourth completes that row.
+            if (x === 1) continue;
+            if (otherPartyRow !== undefined && y !== otherPartyRow) continue;
+          }
           const point = { x, y };
           let cost = Math.abs(y) * .3;
-          if (shared && (y < 0) === (card.type === 'event')) cost += .8;
+          if (['object', 'project'].includes(card.type) && x !== 1) cost += 2;
+          // Supporting requests, outcomes and documents read after the facts
+          // they concern, not above the main parties or across their row.
+          if (['issue', 'document', 'outcome'].includes(card.type) && attached.some(other => y <= other.y)) cost += 2;
+          if (['document', 'outcome'].includes(card.type)) {
+            const relatedParty = [...neighbors.get(card.node.id)].map(id => cards.find(item => item.node.id === id))
+              .find(item => item && isPartyCard(item) && placement.has(item.node.id));
+            if (relatedParty && x !== placement.get(relatedParty.node.id).x) cost += .75;
+          }
           for (const neighbor of attached) {
             cost += Math.hypot((x - neighbor.x) * 1.35, y - neighbor.y);
             cost += occupied.filter(other => other !== neighbor && !segmentClearsBox(point, neighbor, bounds(other))).length * 3;
@@ -655,7 +711,7 @@
       rank = cards.filter(card => incoming.get(card.node.id)?.size === 0);
     }
     if (incoming.size || levels.length !== 3 || levels[1].length !== 1) return null;
-    const columnGap = 176;
+    const columnGap = 320;
     const rowGap = 72;
     const span = 3 * cards[0].width + 2 * columnGap;
     width = Math.max(width, span + margin * 2);
@@ -708,7 +764,12 @@
       const links = edges.filter(edge => members.has(edge.from) && members.has(edge.to));
       const leaves = component.filter(id => neighbors.get(id).size === 1);
       const chain = leaves.length === 2 && component.every(id => neighbors.get(id).size <= 2);
-      let groupWidth = placeDirectedPartyChain(connected, links, width, y);
+      const spine = relationshipSpine(connected, links, neighbors);
+      // Put the main relationship on the clear center row before placing its
+      // surrounding facts, including triangles with a direct bypass edge.
+      let groupWidth = spine && (!chain || connected.some(card => !isPartyCard(card)))
+        ? placeRelationshipSpine(connected, spine, neighbors, width, y) : null;
+      groupWidth ||= placeDirectedPartyChain(connected, links, width, y);
       if (!groupWidth && chain) {
         const ordered = [];
         let previous;
@@ -731,7 +792,6 @@
         }
         groupWidth = placeRelationshipRows(rows, columns, width, y);
       } else if (!groupWidth) {
-        const spine = relationshipSpine(connected, links, neighbors);
         groupWidth = spine ? placeRelationshipSpine(connected, spine, neighbors, width, y) : network(connected, links, width, y);
       }
       groups.push({ cards: connected, width: groupWidth });
@@ -790,7 +850,7 @@
       { x: b.x + shiftX - dx * finish, y: b.y + shiftY - dy * finish }];
   }
 
-  function edgeRoute(from, to, cards, layout, offset, top, available = () => true) {
+  function edgeRoute(from, to, cards, layout, offset, top, available = () => true, routed = []) {
     const a = cardCenter(from), b = cardCenter(to);
     if (from === to) {
       const rise = Math.max(24, 32 + offset);
@@ -807,6 +867,45 @@
     const goesClear = points => available(points) && blockers.every(card =>
       points.slice(1).every((point, index) => clearSegment(points[index], point, card))
     );
+    if (layout === 'network') {
+      const straight = [];
+      for (const sideToSide of directions) {
+        const axis = sideToSide ? 'x' : 'y', across = sideToSide ? 'y' : 'x';
+        const size = sideToSide ? 'height' : 'width', alongSize = sideToSide ? 'width' : 'height';
+        const sign = Math.sign(b[axis] - a[axis]);
+        const low = Math.max(from[across], to[across]) + 12;
+        const high = Math.min(from[across] + from[size], to[across] + to[size]) - 12;
+        if (!sign || low > high) continue;
+        const common = Math.max(low, Math.min(high, (low + high) / 2 + offset));
+        const start = {...a, [axis]: a[axis] + sign * from[alongSize] / 2, [across]: common};
+        const end = {...b, [axis]: b[axis] - sign * (to[alongSize] / 2 + 4), [across]: common};
+        if ((end[axis] - start[axis]) * sign > 8 && goesClear([start, end])) straight.push([start, end]);
+      }
+      if (straight.length) return straight[0];
+    }
+    // A single elbow is simpler than routing between matching sides with two bends.
+    // Only use facing sides and verify that neither leg cuts through an endpoint.
+    if (layout === 'network' && dx && dy) {
+      const sx = Math.sign(dx), sy = Math.sign(dy);
+      const xOffset = Math.max(-Math.min(from.width, to.width) / 2 + 17,
+        Math.min(Math.min(from.width, to.width) / 2 - 17, offset));
+      const yOffset = Math.max(-Math.min(from.height, to.height) / 2 + 12,
+        Math.min(Math.min(from.height, to.height) / 2 - 12, offset));
+      const oneBend = [
+        [{x: a.x + sx * from.width / 2, y: a.y + yOffset},
+          {x: b.x + xOffset, y: a.y + yOffset}, {x: b.x + xOffset, y: b.y - sy * (to.height / 2 + 4)}],
+        [{x: a.x + xOffset, y: a.y + sy * from.height / 2},
+          {x: a.x + xOffset, y: b.y + yOffset}, {x: b.x - sx * (to.width / 2 + 4), y: b.y + yOffset}],
+      ];
+      const inside = card => ({left: card.x + 1, right: card.x + card.width - 1,
+        top: card.y + 1, bottom: card.y + card.height - 1});
+      const simple = oneBend.filter(points => points.slice(1).every((point, index) =>
+        Math.hypot(point.x - points[index].x, point.y - points[index].y) >= 22) && goesClear(points) && [from, to].every(card =>
+        points.slice(1).every((point, index) => segmentClearsBox(points[index], point, inside(card)))))
+        .sort((p, q) => p.slice(1).reduce((sum, point, i) => sum + Math.hypot(point.x - p[i].x, point.y - p[i].y), 0) -
+          q.slice(1).reduce((sum, point, i) => sum + Math.hypot(point.x - q[i].x, point.y - q[i].y), 0));
+      if (simple.length) return simple[0];
+    }
     const ports = [];
     let preferred;
     for (const sideToSide of directions) {
@@ -816,8 +915,17 @@
       const across = sideToSide ? 'y' : 'x';
       const limit = sideToSide ? Math.min(from.height, to.height) / 3 : from.width / 2 - 17;
       const clamped = Math.max(-limit, Math.min(limit, offset));
-      start[across] += clamped;
-      end[across] += clamped;
+      const sizeAcross = sideToSide ? 'height' : 'width';
+      const overlapStart = Math.max(from[across], to[across]) + 12;
+      const overlapEnd = Math.min(from[across] + from[sizeAcross], to[across] + to[sizeAcross]) - 12;
+      if (overlapStart <= overlapEnd) {
+        const shared = Math.max(overlapStart, Math.min(overlapEnd, (overlapStart + overlapEnd) / 2 + clamped));
+        start[across] = shared;
+        end[across] = shared;
+      } else {
+        start[across] += clamped;
+        end[across] += clamped;
+      }
       if (sideToSide) {
         start.x += sign * from.width / 2;
         end.x -= sign * (to.width / 2 + 4);
@@ -830,46 +938,109 @@
       const middle = (start[axis] + end[axis]) / 2;
       const minimum = Math.min(start[axis], end[axis]);
       const maximum = Math.max(start[axis], end[axis]);
-      const trials = [middle, (minimum + middle) / 2, (maximum + middle) / 2];
+      const trials = [middle, (minimum + middle) / 2, (maximum + middle) / 2,
+        ...routed.flatMap(({a, b}) => [a[axis] - 24, a[axis] + 24, b[axis] - 24, b[axis] + 24])
+          .filter(value => value > minimum + 8 && value < maximum - 8)];
       for (const stop of trials) {
         const points = [start, { ...start, [axis]: stop }, { ...end, [axis]: stop }, end];
         preferred ||= points;
+        if (layout === 'network' && Math.abs(end[across] - start[across]) > 0 &&
+            Math.abs(end[across] - start[across]) < 22) continue;
         if (goesClear(points)) return points;
       }
     }
 
     for (const { start, end, axis, sign } of ports) {
       const across = axis === 'x' ? 'y' : 'x';
-      const exit = layout === 'network' ? Math.min(19, Math.abs(end[axis] - start[axis]) / 3) : 19;
+      const exit = layout === 'network' ? Math.min(26, Math.abs(end[axis] - start[axis]) / 3) : 19;
+      if (layout === 'network' && exit < 22) continue;
       const first = { ...start, [axis]: start[axis] + sign * exit };
       const last = { ...end, [axis]: end[axis] - sign * exit };
       const midpoint = (start[across] + end[across]) / 2;
       const size = across === 'y' ? 'height' : 'width';
       const limit = across === 'y' ? top - 6 : 13;
-      const lanes = [...new Set(blockers.flatMap(card => [card[across] - 22, card[across] + card[size] + 22]))]
+      const lanes = [...new Set([
+        ...blockers.flatMap(card => [card[across] - 22, card[across] + card[size] + 22]),
+        ...routed.flatMap(({a, b}) => [a[across] - 24, a[across] + 24, b[across] - 24, b[across] + 24]),
+        Math.min(...cards.map(card => card[across])) - 30,
+        Math.max(...cards.map(card => card[across] + card[size])) + 30,
+      ])]
         .filter(value => value >= limit)
         .sort((a, b) => Math.abs(a - midpoint) - Math.abs(b - midpoint));
       for (const stop of lanes) {
         const route = [start, first, { ...first, [across]: stop }, { ...last, [across]: stop }, last, end];
+        if (layout === 'network' && route.slice(1).some((point, index) => {
+          const length = Math.hypot(point.x - route[index].x, point.y - route[index].y);
+          return length > 0 && length < 22;
+        })) continue;
         if (goesClear(route)) return route;
+      }
+    }
+    if (layout === 'network') {
+      // If all facing ports are busy, reserve a separate outer lane instead of
+      // squeezing another path alongside them or dropping the relationship.
+      for (const vertical of [true, false]) for (const sign of [-1, 1]) {
+        const axis = vertical ? 'y' : 'x', across = vertical ? 'x' : 'y';
+        const alongSize = vertical ? 'height' : 'width', acrossSize = vertical ? 'width' : 'height';
+        const maxOffset = Math.min(from[acrossSize], to[acrossSize]) / 2 - 17;
+        const shift = Math.max(-maxOffset, Math.min(maxOffset, offset));
+        const start = {...a, [axis]: a[axis] + sign * from[alongSize] / 2, [across]: a[across] + shift};
+        const end = {...b, [axis]: b[axis] + sign * (to[alongSize] / 2 + 4), [across]: b[across] + shift};
+        for (const clearance of [36, 60, 84]) {
+          const lane = sign < 0 ? Math.min(from[axis], to[axis]) - clearance :
+            Math.max(from[axis] + from[alongSize], to[axis] + to[alongSize]) + clearance;
+          if (lane < (vertical ? top - 6 : 13)) continue;
+          const route = [start, {...start, [axis]: lane}, {...end, [axis]: lane}, end];
+          if (route.slice(1).every((point, i) => Math.hypot(point.x-route[i].x, point.y-route[i].y) >= 22) &&
+              goesClear(route)) return route;
+        }
       }
     }
     return layout === 'network' ? null : preferred;
   }
 
-  function sharesConnector(points, routed) {
-    // Crossing at one point is readable. Sharing a segment can look like a new junction.
+  function sharesConnector(points, routed, from, to, lookup) {
+    // Avoid both crossings and shared segments: either can imply a false junction.
     return points.slice(1).some((end, index) => {
       const start = points[index];
       const length = Math.hypot(end.x - start.x, end.y - start.y);
-      if (length < 8) return false;
+      if (length < 1e-7) return false;
       const dx = (end.x - start.x) / length, dy = (end.y - start.y) / length;
       const perpendicular = point => (point.x - start.x) * dy - (point.y - start.y) * dx;
       const along = point => (point.x - start.x) * dx + (point.y - start.y) * dy;
-      return routed.some(({ a, b }) => {
-        if (Math.abs(perpendicular(a)) > 1.5 || Math.abs(perpendicular(b)) > 1.5) return false;
+      return routed.some(({ a, b, endpoints }) => {
+        const ex = b.x - a.x, ey = b.y - a.y;
+        if (Math.hypot(ex, ey) < 1e-7) return false;
+        const denominator = (end.x - start.x) * ey - (end.y - start.y) * ex;
+        if (Math.abs(denominator) > 1e-7) {
+          const ax = a.x - start.x, ay = a.y - start.y;
+          const t = (ax * ey - ay * ex) / denominator;
+          const u = (ax * (end.y - start.y) - ay * (end.x - start.x)) / denominator;
+          // Include touches at a bend or endpoint: they otherwise look like
+          // a junction even when the two facts are unrelated.
+          return t >= -1e-7 && t <= 1 + 1e-7 && u >= -1e-7 && u <= 1 + 1e-7;
+        }
+        // Keep long parallel runs visibly distinct, including near-coincident lanes.
+        if (Math.abs(perpendicular(a)) >= 18 || Math.abs(perpendicular(b)) >= 18) return false;
         const first = along(a), last = along(b);
-        return Math.min(length, Math.max(first, last)) - Math.max(0, Math.min(first, last)) > 8;
+        const low = Math.max(0, Math.min(first, last)), high = Math.min(length, Math.max(first, last));
+        if (high < low - 1e-7) return false;
+        // Collinear contact, even a short overlap or a shared endpoint, must
+        // not be mistaken for a connected relationship.
+        if (Math.abs(perpendicular(a)) < 1e-7 && Math.abs(perpendicular(b)) < 1e-7) return true;
+        if (high - low <= 8) return false;
+        // Short port approaches at a common node may be close, but never merge.
+        if (Math.abs(perpendicular(a)) >= 1.5 && endpoints) {
+          const common = [from.node.id, to.node.id].filter(id => endpoints.includes(id));
+          if (common.some(id => {
+            const card = lookup.get(id), pad = 26;
+            const inside = point => point.x >= card.x - pad && point.x <= card.x + card.width + pad &&
+              point.y >= card.y - pad && point.y <= card.y + card.height + pad;
+            return inside({x:start.x + dx * low, y:start.y + dy * low}) &&
+              inside({x:start.x + dx * high, y:start.y + dy * high});
+          })) return false;
+        }
+        return true;
       });
     });
   }
@@ -900,11 +1071,28 @@
       top: card.y - 5, bottom: card.y + card.height + 5
     })).concat(occupied);
     const preferredFraction = index < 0 ? .35 : index > 0 ? .65 : .5;
-    const fractions = [...new Set([preferredFraction, .5, .28, .72, .12, .88])];
+    const fractions = [...new Set([preferredFraction, .5, .28, .72, .12, .88,
+      ...(direct ? Array.from({length: 19}, (_, i) => (i + 1) / 20) : [])])];
     let best;
     for (const { a, b, length } of segments) {
       const dx = b.x - a.x, dy = b.y - a.y;
       const vertical = Math.abs(dx) < Math.abs(dy) * .45;
+      if (direct) {
+        // Center each caption on its own straight segment. Avoid other captions,
+        // cards, and other connectors; the connector underneath is intentional.
+        if (length < (vertical ? item.height : textWidth) + 12) continue;
+        for (const fraction of fractions) {
+          const cx = a.x + dx * fraction, cy = a.y + dy * fraction;
+          const box = { left: cx - textWidth / 2 - 4, right: cx + textWidth / 2 + 4,
+            top: cy - item.height / 2, bottom: cy + item.height / 2 };
+          const crosses = blockers.filter(obstacle => conflicts(box, obstacle)).length +
+            otherLines.filter(line => !(line.a === a && line.b === b) && !segmentClearsBox(line.a, line.b, box)).length;
+          const outside = box.left < 8 || box.right > width - 8 || box.top < scene.top - 6;
+          const score = crosses * 1000 + (outside ? 500 : 0) - Math.min(length, 85) + Math.abs(fraction - preferredFraction) * 27;
+          if (!best || score < best.score) best = { x: cx, y: box.top, anchor: 'middle', box, score, fits: !crosses && !outside };
+        }
+        continue;
+      }
       const gap = vertical ? Math.min(24, Math.abs(dx / dy) * item.height / 2) :
         Math.min(36, Math.abs(dy / dx) * textWidth / 2);
       for (const fraction of fractions) {
@@ -946,10 +1134,66 @@
     return `${from}${direction === 'none' ? ' 与 ' : ' 至 '}${to}`;
   }
 
+  // Group only presentation-equivalent facts; each saved edge remains separate.
+  function networkEdgeCategory(edge) {
+    const label = edge.label || '';
+    if (!label || /[\n\r]|未|不|尚|应|将|请求|主张|争议|否认|拒绝|约定|承诺|如果|待|拟|可能|合计|总计|剩余|返还|退款|逾期|条件|但|除非/.test(label)) return '';
+    if (/^(?:签订|签署)(?:《[^》]+》|[\u4e00-\u9fff\d]*(?:合同|协议|认购书))[\u4e00-\u9fff\d]*$/.test(label)) return 'contract';
+    if (/^(?:已)?支付(?:购房款|价款|款项|工程款|货款|租金|首付款|尾款|第[一二三四五六七八九十\d]+期款)[\u4e00-\u9fff\d.,，元万元￥¥]*$/.test(label)) return 'payment';
+    return '';
+  }
+
+  function groupNetworkEdges(edges, lookup) {
+    const output = [], groups = new Map();
+    for (const edge of edges) {
+      const category = networkEdgeCategory(edge);
+      const from = lookup.get(edge.from), to = lookup.get(edge.to);
+      if (!category || !from || !to || from.type !== 'subject' || to.type !== 'subject' ||
+          edge.from === edge.to || (edge.direction && edge.direction !== 'forward')) {
+        output.push(edge); continue;
+      }
+      const key = JSON.stringify([edge.from, edge.to, category, edge._originalStatus || edge.status, edge.reported_status || '',
+        edge.color || '', Boolean(edge.emphasis), edge.emphasis_style || '']);
+      const previous = groups.get(key);
+      if (previous && previous._groupIds.length < 3 && previous.label.length + edge.label.length + 1 <= 55) {
+        previous.label += '\n' + edge.label;
+        previous._groupLabels.push(edge.label);
+        previous._groupIds.push(edge.id);
+      } else {
+        const display = {...edge, _groupIds:[edge.id], _groupLabels:[edge.label]};
+        output.push(display); groups.set(key, display);
+      }
+    }
+    for (const edge of output) if (edge._groupIds?.length > 1) {
+      const status = labels[edge.status];
+      edge.label = edge._groupLabels.map(label => [label, status].filter(Boolean).join(' · ')).join('\n');
+    }
+    return output;
+  }
+
+  function markEdgeGroup(scene, element, edge) {
+    if (scene.interactive && edge._groupIds?.length > 1)
+      element.setAttribute('data-diagram-edge-group', JSON.stringify(edge._groupIds));
+  }
+
+  function compactEdgeCaption(edge, from, to, direction) {
+    // Only replace a literal repetition of the two endpoint names. The arrow
+    // and the visible endpoint cards retain the same speaker and recipient.
+    if (direction !== 'forward' || edge._groupIds?.length > 1 || !from || !to || from === to ||
+        /[\r\n]/.test(edge.label || '')) return '';
+    for (const [joiner, short] of [['向', '向对方'], ['与', '与对方']]) {
+      const prefix = from + joiner + to;
+      if (edge.label.startsWith(prefix) && edge.label.length > prefix.length) {
+        return short + edge.label.slice(prefix.length);
+      }
+    }
+    return '';
+  }
+
   function drawEdge(scene, parent, connection, cards, occupied, width, notes, lineSegments, direct) {
     const { edge, points, direction, index, from, to, reason } = connection;
     const style = emphasisFor(edge);
-    const status = labels[edge.status];
+    const status = edge._groupIds?.length > 1 ? '' : labels[edge.status];
     const label = [edge.label, status].filter(Boolean);
     const endpoints = edgeDirection(from.node.label, to.node.label, direction);
     const description = [endpoints, ...label, edge.emphasis ? '重点' : ''].filter(Boolean).join('，');
@@ -969,7 +1213,7 @@
       const otherLines = lineSegments || [];
       // Try different wraps before considering a separate, fully labeled relationship.
       const measures = direct
-        ? (segments.some(({a,b}) => a.y === b.y && Math.abs(a.x - b.x) > 310) ? [286, 176, 152, 118] : [176, 152, 118, 208])
+        ? (segments.some(({a,b}) => a.y === b.y && Math.abs(a.x - b.x) > 310) ? [286, 176, 152, 118, 90, 70] : [176, 152, 118, 208, 90, 70])
         : [166];
       for (const measure of measures) {
         item = block(label.join(direct ? ' · ' : '\n'), measure, 14);
@@ -980,21 +1224,46 @@
         slot = labelPlacement(item, segments, cards, occupied, index, scene, width, otherLines, direct);
         if (slot?.fits) break;
       }
+      if (!slot?.fits && direct) {
+        const compact = compactEdgeCaption(edge, from.node.label, to.node.label, direction);
+        if (compact) {
+          for (const measure of measures) {
+            item = block([compact,status].filter(Boolean).join(' · '), measure, 14);
+            if (item.lines.length > 3) continue;
+            slot = labelPlacement(item, segments, cards, occupied, index, scene, width, otherLines, true);
+            if (slot?.fits) {
+              notes.push({edge, description, direction:endpoints, caption:label.join(' · '), shortened:true});
+              break;
+            }
+          }
+        }
+      }
       if (!slot?.fits) {
         if (direct) {
-          notes.push({ edge, description, direction: endpoints, caption: label.join(' · '), unrouted: true });
-          return;
+          // Keep the actual relationship visible even if its full caption cannot
+          // fit on the line. A short reference links it to the complete caption.
+          const number = notes.filter(note => !note.shortened).length + 1;
+          item = block(`[${number}]`, 60, 14, { fill: color.secondary });
+          slot = labelPlacement(item, segments, cards, occupied, index, scene, width, otherLines, true);
+          if (!slot?.fits) {
+            notes.push({ edge, description, direction: endpoints, caption: label.join(' · '), unrouted: true });
+            return;
+          }
+          notes.push({ edge, description, direction: `${slot?.fits ? `[${number}]  ` : ''}${endpoints}`,
+            caption: label.join(' · '), unrouted: false });
+        } else {
+          const number = notes.length + 1;
+          item = block(`[${number}]`, 60, 14, { fill: color.secondary });
+          slot = labelPlacement(item, segments, cards, occupied, index, scene, width, otherLines);
+          const prefix = slot?.fits ? `[${number}]  ` : '';
+          notes.push({ edge, description, direction: prefix + endpoints, caption: label.join(' · ') });
         }
-        const number = notes.length + 1;
-        item = block(`[${number}]`, 60, 14, { fill: color.secondary });
-        slot = labelPlacement(item, segments, cards, occupied, index, scene, width, otherLines);
-        const prefix = slot?.fits ? `[${number}]  ` : '';
-        notes.push({ edge, description, direction: prefix + endpoints, caption: label.join(' · ') });
       }
     }
-    const stroke = style.border ? color.focus : direct ? color.muted : color.line;
+    const stroke = (direct && graphColors[edge.color]?.stroke) || (style.border ? color.focus : direct ? color.muted : color.line);
     const g = target(scene, parent, 'edge', edge.id, description);
-    if (style.fill) g.append(element('path', { d: data, fill: 'none', stroke: color.focusPaper, 'stroke-width': 8 }));
+    markEdgeGroup(scene, g, edge);
+    if (style.fill) g.append(element('path', { d: data, fill: 'none', stroke: (direct && graphColors[edge.color]?.emphasis) || color.focusPaper, 'stroke-width': 8 }));
     g.append(element('path', { d: data, fill: 'none', stroke, 'stroke-width': style.border ? 3 : direct ? 1.8 : 1.65 }));
     if (direction !== 'none' && before) g.append(arrowHead(end, before, stroke));
     if (direction === 'both' && route[1]) {
@@ -1012,24 +1281,29 @@
     );
     if (slot?.fits) {
       occupied.push(slot.box);
-      if (style.fill) {
+      if (style.fill || direct) {
         const {left, right, top, bottom} = slot.box;
-        g.append(rectangle(left, top, right - left, bottom - top, { rx: 3, fill: color.focusPaper }));
+        g.append(rectangle(left, top, right - left, bottom - top, {
+          rx: 3, fill: style.fill ? color.focusPaper : color.paper,
+          'fill-opacity': direct ? 0.85 : undefined,
+          'data-edge-label-background': direct ? '' : undefined
+        }));
       }
-      textBlock(g, item, slot.x, slot.y, { halo: !style.fill, anchor: slot.anchor });
+      textBlock(g, item, slot.x, slot.y, { halo: !style.fill && !direct, anchor: slot.anchor });
     }
   }
 
-  function drawEdgeNotes(scene, notes, width, y, direct) {
+  function drawEdgeNotes(scene, notes, width, y, direct, heading) {
     if (!notes.length) return y;
     const list = element('g');
     scene.svg.append(list);
     const measure = Math.min(width - margin * 2, 980);
     const x = (width - measure) / 2;
     list.append(line(x, y, x + measure, y, { stroke: color.border, 'stroke-width': 1 }));
-    y = textBlock(list, block(direct ? '其余关系' : '连线说明', measure, 16, { weight: '700' }), x, y + 11) + 8;
+    y = textBlock(list, block(heading || (direct ? '其余关系' : '连线说明'), measure, 16, { weight: '700' }), x, y + 11) + 8;
     for (const { edge, description, direction, caption, unrouted } of notes) {
       const g = target(scene, list, 'edge', edge.id, description);
+      markEdgeGroup(scene, g, edge);
       if (scene.interactive && !unrouted) g.setAttribute('tabindex', '-1');
       const parts = [
         block(direction, measure - 20, 14, { weight: '650' }),
@@ -1071,13 +1345,39 @@
   }
 
   function drawGraph(scene, diagram, width, fallbackToRelationRows) {
-    const documentNodes = diagram.nodes || [];
-    if (!documentNodes.length) return { width, height: scene.top + 170 };
-    const ids = new Set(documentNodes.map(node => node.id));
-    const edges = (diagram.edges || []).filter(edge => ids.has(edge.from) && ids.has(edge.to));
+    const allNodes = diagram.nodes || [];
+    if (!allNodes.length) return { width, height: scene.top + 170 };
+    const ids = new Set(allNodes.map(node => node.id));
+    let edges = (diagram.edges || []).filter(edge => ids.has(edge.from) && ids.has(edge.to));
+    const endpoints = new Set(edges.flatMap(edge => [edge.from, edge.to]));
+    const unconnected = diagram.layout === 'network' ? allNodes.filter(node =>
+      !endpoints.has(node.id) && !Number.isFinite(node.x) && !Number.isFinite(node.y)) : [];
+    const unconnectedIds = new Set(unconnected.map(node => node.id));
+    const documentNodes = allNodes.filter(node => !unconnectedIds.has(node.id));
+    if (!documentNodes.length) return { width, height: drawNodeNotes(scene, unconnected, width, scene.top + 16,
+      diagram.layout, new Set(), new Set(), '未连接的节点（请核对）') + margin, hasUnconnectedNodes:true };
     const flowAnnotations = diagram.layout === 'flow' ? describeFlow(documentNodes, edges) : undefined;
     const nodes = cards(documentNodes, 223, diagram.layout, flowAnnotations);
     const lookup = new Map(nodes.map(card => [card.node.id, card]));
+    if (diagram.layout === 'network' && !nodes.some(({node}) => Number.isFinite(node.x) || Number.isFinite(node.y))) {
+      nodes.sort((a, b) => a.node.label.localeCompare(b.node.label) || a.node.id.localeCompare(b.node.id));
+      edges.sort((a, b) => lookup.get(a.from).node.label.localeCompare(lookup.get(b.from).node.label) ||
+        lookup.get(a.to).node.label.localeCompare(lookup.get(b.to).node.label) ||
+        (a.label || '').localeCompare(b.label || '') || a.id.localeCompare(b.id));
+    }
+    if (diagram.layout === 'network') edges = groupNetworkEdges(edges, lookup);
+    if (diagram.layout === 'network') {
+      const counts = new Map();
+      for (const {from, to} of edges) {
+        if (from === to) continue;
+        const key = JSON.stringify([from, to].sort());
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+      for (const [key, count] of counts) {
+        const height = 24 + (Math.min(count, 8) - 1) * 24;
+        for (const id of JSON.parse(key)) lookup.get(id).height = Math.max(lookup.get(id).height, height);
+      }
+    }
     let tree = false;
     if (diagram.layout === 'network') {
       width = relationshipNetwork(nodes, edges, width, scene.top + 16);
@@ -1110,22 +1410,63 @@
     const parties = element('g');
     width = Math.max(width, ...nodes.map(card => card.x + card.width + margin));
     let height = Math.max(...nodes.map(card => card.y + card.height)) + margin;
-    const routes = [];
-    const routed = [];
     const directConnections = diagram.layout === 'network';
     const manualLayout = nodes.some(({node}) => Number.isFinite(node.x) || Number.isFinite(node.y));
-    const available = points => !sharesConnector(points, routed);
-    for (const group of pairs.values()) {
+    const orderedPairs = [...pairs.values()];
+    if (directConnections && !manualLayout) {
+      // Reserve the straight central corridor for the most significant pair of parties.
+      const neighbors = new Map(nodes.map(card => [card.node.id, new Set()]));
+      for (const {from, to} of edges) {
+        if (from !== to) { neighbors.get(from).add(to); neighbors.get(to).add(from); }
+      }
+      orderedPairs.sort((a, b) => {
+        const partyPair = group => Number(isPartyCard(lookup.get(group[0].from)) && isPartyCard(lookup.get(group[0].to)));
+        const degree = group => neighbors.get(group[0].from).size + neighbors.get(group[0].to).size;
+        const weight = group => group.reduce((total, edge) => total + (edge._groupIds?.length || 1), 0);
+        const pairName = group => [lookup.get(group[0].from).node.label, lookup.get(group[0].to).node.label].sort().join('\u0000');
+        return partyPair(b) - partyPair(a) || weight(b) - weight(a) || degree(b) - degree(a) || pairName(a).localeCompare(pairName(b));
+      });
+      orderedPairs.forEach(group => group.sort((a, b) => (a.label || '').localeCompare(b.label || '') ||
+        a.id.localeCompare(b.id)));
+    }
+    function routeInOrder(groups) {
+      const routes = [], routed = [], arrowBoxes = [];
+      const arrowBounds = (points, direction) => {
+        const route = points.filter((point, i) => !i || point.x !== points[i - 1].x || point.y !== points[i - 1].y);
+        if (route.length < 2 || direction === 'none') return [];
+        const triangle = (tip, before) => {
+          const length = Math.hypot(tip.x - before.x, tip.y - before.y);
+          const dx = (tip.x - before.x) / length, dy = (tip.y - before.y) / length;
+          const base = {x:tip.x - dx * 9, y:tip.y - dy * 9};
+          const vertices = [tip, {x:base.x - dy * 4, y:base.y + dx * 4},
+            {x:base.x + dy * 4, y:base.y - dx * 4}];
+          // Include the visible stroke and selection outline around a line.
+          return {left:Math.min(...vertices.map(p => p.x)) - 2, right:Math.max(...vertices.map(p => p.x)) + 2,
+            top:Math.min(...vertices.map(p => p.y)) - 2, bottom:Math.max(...vertices.map(p => p.y)) + 2};
+        };
+        const boxes = [triangle(route.at(-1), route.at(-2))];
+        if (direction === 'both') {
+          const start = route[0], after = route[1];
+          const gap = Math.min(.5, 4 / Math.hypot(start.x - after.x, start.y - after.y));
+          boxes.push(triangle({x:start.x + (after.x - start.x) * gap, y:start.y + (after.y - start.y) * gap}, after));
+        }
+        return boxes;
+      };
+      for (const group of groups) {
       const first = lookup.get(group[0].from), last = lookup.get(group[0].to);
       const radius = Math.max(0, Math.min(first.width, first.height, last.width, last.height) / 2 - 12);
-      const capacity = directConnections && first !== last ? Math.min(group.length, 1 + Math.floor(2 * radius / 7)) : group.length;
-      const spacing = Math.min(18, 2 * radius / Math.max(1, capacity - 1));
+      const capacity = directConnections && first !== last ? Math.min(group.length, 1 + Math.floor(2 * radius / 22)) : group.length;
+      const spacing = Math.min(32, 2 * radius / Math.max(1, capacity - 1));
       const clear = points => points && nodes.every(card => card === first || card === last ||
         points.slice(1).every((point, index) => clearSegment(points[index], point, card)));
       group.forEach((edge, index) => {
         const offsetIndex = index - (capacity - 1) / 2;
         const offset = Math.max(-57, Math.min(57, offsetIndex * 22));
         const from = lookup.get(edge.from), to = lookup.get(edge.to);
+        const direction = edge.direction || (!tree || to.y < from.y + from.height ? 'forward' : 'none');
+        const available = points => !sharesConnector(points, routed, from, to, lookup) &&
+          points.slice(1).every((point, i) => arrowBoxes.every(box => segmentClearsBox(points[i], point, box))) &&
+          arrowBounds(points, direction).every(box => routed.every(({a, b}) => segmentClearsBox(a, b, box)));
         let points = null;
         if (!directConnections) {
           points = edgeRoute(from, to, nodes, diagram.layout, offset, scene.top);
@@ -1143,52 +1484,192 @@
             for (const straightOffset of group.length === 1 && alternative ? [0, -alternative, alternative] : [lane]) {
               if (points) break;
               const direct = straightLink(from, to, straightOffset);
-              if (clear(direct) && available(direct)) { points = direct; break; }
+              if (direct && (Math.abs(direct[0].x - direct[1].x) < 0.01 || Math.abs(direct[0].y - direct[1].y) < 0.01) &&
+                  clear(direct) && available(direct)) { points = direct; break; }
             }
           }
           if (!points) {
             const preferred = from === to ? offset : spacing * offsetIndex;
-            for (const lane of [preferred, preferred - 12, preferred + 12]) {
-              const detour = edgeRoute(from, to, nodes, diagram.layout, lane, scene.top, available);
+            for (const lane of [preferred, preferred - 12, preferred + 12, preferred - 24, preferred + 24,
+              preferred - 36, preferred + 36, preferred - 48, preferred + 48]) {
+              const detour = edgeRoute(from, to, nodes, diagram.layout, lane, scene.top, available, routed);
               if (clear(detour) && available(detour)) { points = detour; break; }
             }
           }
         }
         if (points) {
-          width = Math.max(width, ...points.map(point => point.x + margin));
-          height = Math.max(height, ...points.map(point => point.y + margin));
-          if (directConnections) points.slice(1).forEach((b, index) => routed.push({ a: points[index], b }));
+          points = points.filter((point, i) => !i || point.x !== points[i - 1].x || point.y !== points[i - 1].y);
+          points = points.filter((point, i) => !i || i === points.length - 1 ||
+            !((points[i - 1].x === point.x && point.x === points[i + 1].x &&
+                (point.y - points[i - 1].y) * (points[i + 1].y - point.y) >= 0) ||
+              (points[i - 1].y === point.y && point.y === points[i + 1].y &&
+                (point.x - points[i - 1].x) * (points[i + 1].x - point.x) >= 0)));
+          if (points.length < 2 || (directConnections && (!clear(points) || !available(points)))) points = null;
+          if (directConnections && points) points.slice(1).forEach((b, index) => routed.push({
+            a: points[index], b, endpoints: [from.node.id, to.node.id]
+          }));
+          if (directConnections && points) arrowBoxes.push(...arrowBounds(points, direction));
         }
-        const direction = edge.direction || (!tree || to.y < from.y + from.height ? 'forward' : 'none');
         const reason = index >= capacity ? '同一对节点的其余关系' : '';
         routes.push({ edge, points, index: offsetIndex, from, to, direction, reason });
       });
+      }
+      return routes;
+    }
+    // Compare a bounded set of routing orders. Missing paths cost more than
+    // bends, and bends cost more than length; each candidate obeys clearance.
+    const candidates = [orderedPairs];
+    if (directConnections && orderedPairs.length > 1) {
+      candidates.push([...orderedPairs].reverse());
+      const incidence = new Map(nodes.map(card => [card.node.id, 0]));
+      for (const group of orderedPairs) for (const id of new Set([group[0].from, group[0].to]))
+        incidence.set(id, incidence.get(id) + 1);
+      // Reserve paths for leaves first in one candidate, so an unlucky routing
+      // order does not leave a genuinely connected node visually isolated.
+      candidates.push([...orderedPairs].sort((a, b) =>
+        Math.min(incidence.get(a[0].from), incidence.get(a[0].to)) -
+          Math.min(incidence.get(b[0].from), incidence.get(b[0].to))));
+      const distance = group => {
+        const a = cardCenter(lookup.get(group[0].from)), b = cardCenter(lookup.get(group[0].to));
+        return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+      };
+      candidates.push([...orderedPairs].sort((a, b) => distance(a) - distance(b)));
+      candidates.push([...orderedPairs].sort((a, b) => distance(b) - distance(a)));
+    }
+    const scoreRoutes = (routes, inspectLabels = true) => {
+      let missing = 0, bends = 0, length = 0;
+      const hasRelation = new Set(), hasLine = new Set();
+      for (const {points} of routes) {
+        if (!points) { missing++; continue; }
+        bends += Math.max(0, points.length - 2);
+        length += points.slice(1).reduce((sum, point, index) => sum +
+          Math.abs(point.x - points[index].x) + Math.abs(point.y - points[index].y), 0);
+      }
+      for (const {edge, points} of routes) {
+        hasRelation.add(edge.from); hasRelation.add(edge.to);
+        if (points) { hasLine.add(edge.from); hasLine.add(edge.to); }
+      }
+      // Measure actual caption placement, including collisions with other
+      // connectors, before choosing among otherwise valid routes.
+      let displaced = missing;
+      if (directConnections && inspectLabels) {
+        const lines = routes.flatMap(({points}) => points ? points.slice(1).map((b, i) => ({a:points[i], b})) : []);
+        const occupied = [], notes = [], group = element('g');
+        const dryScene = {...scene, interactive:false};
+        const routeWidth = Math.max(width, ...routes.flatMap(({points}) => points ? points.map(point => point.x + margin) : []));
+        routes.forEach(connection => drawEdge(dryScene, group, connection, nodes, occupied, routeWidth, notes, lines, true));
+        displaced = notes.length;
+        const hidden = new Set(notes.filter(note => note.unrouted).map(note => note.edge.id));
+        hasLine.clear();
+        for (const {edge, points} of routes) if (points && !hidden.has(edge.id)) {
+          hasLine.add(edge.from); hasLine.add(edge.to);
+        }
+      }
+      const isolated = [...hasRelation].filter(id => !hasLine.has(id)).length;
+      return [isolated, displaced, missing, bends, length];
+    };
+    const better = (score, best) => score.some((value, index) => value < best[index] &&
+      score.slice(0, index).every((v, i) => v === best[i]));
+    const initial = nodes.map(card => ({x:card.x, y:card.y}));
+    const layouts = [initial];
+    if (directConnections && !manualLayout && nodes.length >= 5 && nodes.length <= 9 && edges.length <= 14) {
+      const xs = [...new Set(nodes.map(card => card.x + card.width / 2))];
+      const ys = [...new Set(nodes.map(card => card.y + card.height / 2))];
+      const proposed = [];
+      const firstPartyRow = Math.min(...nodes.filter(isPartyCard).map(card => card.y + card.height / 2));
+      for (const [index, card] of nodes.entries()) {
+        if (isPartyCard(card) || ['object', 'project'].includes(card.type)) continue;
+        const linkedParties = new Set(edges.flatMap(edge => edge.from === card.node.id ? [edge.to] :
+          edge.to === card.node.id ? [edge.from] : []).filter(id => isPartyCard(lookup.get(id))));
+        // Keep a shared fact between the parties it connects.
+        if (linkedParties.size > 1) continue;
+        for (const x of xs) for (const y of ys) {
+          const left = x - card.width / 2, top = y - card.height / 2;
+          if (left < margin || top < scene.top + 16 || (left === card.x && top === card.y)) continue;
+          if (y <= firstPartyRow) continue;
+          if (['issue', 'document', 'outcome'].includes(card.type)) {
+            const related = edges.flatMap(edge => edge.from === card.node.id ? [edge.to] :
+              edge.to === card.node.id ? [edge.from] : []).map(id => lookup.get(id));
+            if (related.some(other => y <= other.y + other.height / 2)) continue;
+          }
+          if (nodes.some((other, i) => i !== index && left < other.x + other.width + 20 &&
+            left + card.width + 20 > other.x && top < other.y + other.height + 20 && top + card.height + 20 > other.y)) continue;
+          const variant = initial.map(point => ({...point}));
+          variant[index] = {x:left, y:top};
+          const estimate = edges.reduce((sum, edge) => {
+            const ai = nodes.indexOf(lookup.get(edge.from)), bi = nodes.indexOf(lookup.get(edge.to));
+            const a = variant[ai], b = variant[bi], ac = nodes[ai], bc = nodes[bi];
+            const dx = Math.abs(a.x + ac.width/2 - b.x - bc.width/2);
+            const dy = Math.abs(a.y + ac.height/2 - b.y - bc.height/2);
+            return sum + dx + dy + (dx > 1 && dy > 1 ? 100 : 0);
+          }, 0);
+          proposed.push({variant, estimate, name:card.node.label, x, y});
+        }
+      }
+      proposed.sort((a, b) => a.estimate - b.estimate || a.name.localeCompare(b.name) || a.x - b.x || a.y - b.y);
+      layouts.push(...proposed.slice(0, 6).map(item => item.variant));
+    }
+    let routes, bestScore, bestLayout;
+    for (const layout of layouts) {
+      nodes.forEach((card, i) => {card.x = layout[i].x; card.y = layout[i].y;});
+      const small = edges.length <= 14 && nodes.length <= 9;
+      const trialBudget = directConnections && !small && edges.length <= 24 && nodes.length <= 16;
+      const choices = candidates.map(candidate => {
+        const next = routeInOrder(candidate);
+        return {routes:next, score:scoreRoutes(next, small)};
+      });
+      if (trialBudget) {
+        // Preview labels for the two most promising large-graph routes, rather
+        // than multiplying expensive text placement by every routing order.
+        choices.sort((a, b) => better(a.score, b.score) ? -1 : better(b.score, a.score) ? 1 : 0);
+        choices.splice(2);
+        choices.forEach(choice => { choice.score = scoreRoutes(choice.routes, true); });
+      }
+      for (const {routes:next, score} of choices) {
+        if (!bestScore || better(score, bestScore)) { routes = next; bestScore = score; bestLayout = layout; }
+      }
+    }
+    nodes.forEach((card, i) => {
+      card.x = bestLayout[i].x; card.y = bestLayout[i].y;
+      if (!manualLayout) positions.set(card.node.id, {x:card.x - shiftX, y:card.y - shiftY, height:card.height, width:card.width});
+    });
+    for (const {points} of routes) if (points) {
+      width = Math.max(width, ...points.map(point => point.x + margin));
+      height = Math.max(height, ...points.map(point => point.y + margin));
     }
     const lineSegments = diagram.layout !== 'flow' ? routes.flatMap(({ points }) =>
-      points ? points.slice(1).map((b, index) => ({ a: points[index], b })) : []) : null;
+      points ? points.slice(1).map((b, index) => ({ a: points[index], b }))
+        .filter(({a, b}) => a.x !== b.x || a.y !== b.y) : []) : null;
     const occupied = [];
     const notes = [];
     for (const connection of routes) {
       drawEdge(scene, connections, connection, nodes, occupied, width, notes, lineSegments, directConnections);
     }
-    if (fallbackToRelationRows && notes.length >= (directConnections ? 1 : 2)) {
+    const otherNotes = notes.filter(note => !note.shortened);
+    const fullNotes = notes.filter(note => note.shortened);
+    if (fallbackToRelationRows && otherNotes.length >= (directConnections ? 1 : 2)) {
       scene.positions.clear();
       return null;
     }
     scene.svg.append(connections, parties);
     for (const card of nodes) drawCard(scene, parties, card, diagram.layout);
     height = Math.max(height, ...occupied.map(box => box.bottom + margin));
-    height = drawEdgeNotes(scene, notes, width, height, directConnections);
+    height = drawEdgeNotes(scene, otherNotes, width, height, directConnections);
+    height = drawEdgeNotes(scene, fullNotes, width, height, directConnections, '连线完整说明');
     const nodeNotes = nodes.filter(card => card.noteDetail).map(card => ({ ...card.node, detail: card.noteDetail }));
     if (nodeNotes.length) {
       const shown = new Set(nodeNotes.map(node => node.id));
       height = drawNodeNotes(scene, nodeNotes, width, height, diagram.layout, shown, shown) + margin;
     }
-    return { width, height, hasAdditionalRelations: directConnections && notes.length > 0 };
+    if (unconnected.length) height = drawNodeNotes(scene, unconnected, width, height, diagram.layout,
+      new Set(), new Set(), '未连接的节点（请核对）') + margin;
+    return { width, height, hasAdditionalRelations: directConnections && otherNotes.length > 0,
+      hasUnconnectedNodes: unconnected.length > 0 };
   }
 
   function graphPresentation(diagram, edges, requested) {
     if (requested === 'relations' || requested === 'connections') return requested;
+    if (diagram.layout === 'network') return 'connections';
     if (diagram.layout === 'tree' && diagram.nodes.some(node => Number.isFinite(node.x) || Number.isFinite(node.y))) {
       return 'connections';
     }
@@ -1257,11 +1738,17 @@
       group.setAttribute('data-node-type', type);
       if (scene.interactive && named.has(node.id)) group.setAttribute('tabindex', '-1');
       named.add(node.id);
-      if (scene.interactive) group.append(rectangle(x, top + 2, actorWidth, height - 4, { fill: 'transparent' }));
-      if (emphasis) emphasisBox(group, emphasisFor(node), x, top + 2, actorWidth, height - 4);
+      if (diagram.layout === 'network') nodeShape(group, type, x, top + 2, actorWidth, height - 4,
+        diagram.layout, node.kind, nodeEmphasisFor(node, type, diagram.layout), node);
+      else {
+        if (scene.interactive) group.append(rectangle(x, top + 2, actorWidth, height - 4, { fill: 'transparent' }));
+        if (emphasis) emphasisBox(group, emphasisFor(node), x, top + 2, actorWidth, height - 4);
+      }
       outline(scene, group, x, top + 2, actorWidth, height - 4, 6);
       let baseline = top + (height - item.height) / 2;
-      for (const part of parts) baseline = textBlock(group, part, x + 10, baseline);
+      const anchor = diagram.layout === 'network' ? nodeTextAnchor(node) : 'start';
+      const textX = anchor === 'start' ? x + 10 : anchor === 'end' ? x + actorWidth - 10 : x + actorWidth / 2;
+      for (const part of parts) baseline = textBlock(group, part, textX, baseline, {anchor});
     }
 
     const pairs = [];
@@ -1298,7 +1785,7 @@
         const relation = target(scene, row, 'edge', edge.id, description.filter(Boolean).join('，'));
         if (scene.interactive) relation.append(rectangle(lineStart, y + 2, lineEnd - lineStart, height - 4, { fill: 'transparent' }));
         emphasisBox(relation, {fill: style.fill}, lineStart, y + 4, lineEnd - lineStart, height - 8);
-        const stroke = style.border ? color.focus : color.line;
+        const stroke = (diagram.layout === 'network' && graphColors[edge.color]?.stroke) || (style.border ? color.focus : color.line);
         const lineStyle = { stroke, 'stroke-width': style.border ? 3 : 1 };
         relation.append(line(lineStart, middle, contentHeight ? relationX - 6 : lineEnd, middle, lineStyle));
         if (contentHeight) relation.append(line(relationX + relationWidth + 6, middle, lineEnd, middle, lineStyle));
@@ -1321,13 +1808,13 @@
     return { width, height: drawNodeNotes(scene, details, width, y + 16, diagram.layout, named, highlighted) + margin };
   }
 
-  function drawNodeNotes(scene, nodes, width, y, layout, named, highlighted) {
+  function drawNodeNotes(scene, nodes, width, y, layout, named, highlighted, heading = '节点说明') {
     if (!nodes.length) return y;
     const g = element('g');
     scene.svg.append(g);
     const full = width - margin * 2;
     const columnWidth = (full - 32) / 2;
-    y = textBlock(g, block('节点说明', full, 16, { weight: '700' }), margin, y) + 10;
+    y = textBlock(g, block(heading, full, 16, { weight: '700' }), margin, y) + 10;
     for (let index = 0; index < nodes.length; index += 2) {
       let bottom = y;
       for (const [column, node] of nodes.slice(index, index + 2).entries()) {
@@ -1619,7 +2106,9 @@
   function setSelected(svg, selected) {
     for (const item of svg.querySelectorAll('[data-diagram-kind]')) {
       const match = item.getAttribute('data-diagram-kind') === selected?.kind &&
-        (item.getAttribute('data-diagram-id') || '') === (selected?.id || '');
+        ((item.getAttribute('data-diagram-id') || '') === (selected?.id || '') ||
+          selected?.kind === 'edge' && item.hasAttribute('data-diagram-edge-group') &&
+          JSON.parse(item.getAttribute('data-diagram-edge-group')).includes(selected.id));
       item.setAttribute('aria-pressed', String(match));
       item.querySelector('[data-diagram-outline]')?.setAttribute('visibility', match ? 'visible' : 'hidden');
     }
@@ -1649,7 +2138,17 @@
     return y + margin;
   }
 
-  function render(diagram, { selected, interactive = true, presentation = 'auto', citationIndex = null } = {}) {
+  function render(diagram, { selected, interactive = true, presentation = 'auto', citationIndex = null, showUncertain = false } = {}) {
+    // This is a display preference only; never alter the saved facts.
+    if (diagram.layout === 'network') {
+      const display = item => {
+        if (item.status !== 'uncertain') return item;
+        const reported = ['claimed','disputed'].includes(item.reported_status) ? item.reported_status : '';
+        const status = reported ? `reported_${reported}${showUncertain ? '' : '_hidden'}` : showUncertain ? 'uncertain' : '';
+        return {...item, status, _originalStatus:'uncertain'};
+      };
+      diagram = { ...diagram, nodes: (diagram.nodes || []).map(display), edges: (diagram.edges || []).map(display) };
+    }
     const svg = element('svg', {
       role: interactive ? 'group' : 'img',
       'aria-label': diagram.title || '诉讼图稿', 'font-family': bodyFont
@@ -1676,7 +2175,7 @@
     else if (graph) {
       const hasManualPositions = (diagram.nodes || []).some(node => Number.isFinite(node.x) || Number.isFinite(node.y));
       const fallbackToRelationRows = supportsRelations && presentation === 'auto' &&
-        (diagram.layout === 'network' || !hasManualPositions);
+        diagram.layout !== 'network' && !hasManualPositions;
       bounds = drawGraph(scene, diagram, minimumWidth, fallbackToRelationRows);
       if (!bounds) {
         effectivePresentation = 'relations';
@@ -1697,11 +2196,12 @@
     svg.setAttribute('height', height);
     if (interactive) setSelected(svg, selected);
     return { svg, positions: scene.positions, movable: graph && effectivePresentation !== 'relations',
-      presentation: effectivePresentation, supportsRelations, hasAdditionalRelations: Boolean(bounds.hasAdditionalRelations) };
+      presentation: effectivePresentation, supportsRelations, hasAdditionalRelations: Boolean(bounds.hasAdditionalRelations),
+      hasUnconnectedNodes: Boolean(bounds.hasUnconnectedNodes) };
   }
 
-  function serialize(diagram, { presentation = 'auto', citationIndex = null } = {}) {
-    return new XMLSerializer().serializeToString(render(diagram, { interactive: false, presentation, citationIndex }).svg);
+  function serialize(diagram, { presentation = 'auto', citationIndex = null, showUncertain = false } = {}) {
+    return new XMLSerializer().serializeToString(render(diagram, { interactive: false, presentation, citationIndex, showUncertain }).svg);
   }
 
   window.StellaCaseVisualizationRenderer = { render, serialize, setSelected, isSourceColumn, sourceCellText, nodeType, nodeTypes };

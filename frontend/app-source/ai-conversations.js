@@ -203,6 +203,13 @@ async function ensureAskHistoryLoaded() {
   return askHistoryLoadPromise;
 }
 
+function getAskContextCaseLink(context) {
+  const scope = context?.type === 'combined' && (context.kinds || []).includes('files')
+    ? context.files : context;
+  if (!['case_files', 'case_database'].includes(scope?.type) || !(Number(scope.caseId) > 0)) return null;
+  return { caseId: Number(scope.caseId), caseTitle: scope.caseTitle || '当前案件' };
+}
+
 function getAskHistoryIndexes(filterText = '') {
   const result = [];
   const filter = String(filterText || '').trim().toLowerCase();
@@ -221,9 +228,9 @@ function getAskHistoryIndexes(filterText = '') {
       if (filedCase && !caseLinks.some(link => Number(link.caseId) === Number(filedCase.caseId))) {
         caseLinks.push(filedCase);
       }
-      if (['case_files', 'case_database'].includes(context?.type) && Number(context.caseId) > 0
-          && !caseLinks.some(link => Number(link.caseId) === Number(context.caseId))) {
-        caseLinks.push({ caseId: Number(context.caseId), caseTitle: context.caseTitle || '当前案件' });
+      const contextCase = getAskContextCaseLink(context);
+      if (contextCase && !caseLinks.some(link => Number(link.caseId) === contextCase.caseId)) {
+        caseLinks.push(contextCase);
       }
       if (filter) {
         const linkedCases = caseLinks.map(link => [link.caseTitle, link.caseNo, link.caseNumber].filter(Boolean).join(' '));
@@ -693,7 +700,7 @@ function startFreshAskConversation() {
 
 async function createNewAskConversation() {
   await ensureAskHistoryLoaded();
-  askHistorySelections[getAskHistoryWorkspace()] = Number(askContext?.caseId) > 0 ? 'cases' : 'temporary';
+  askHistorySelections[getAskHistoryWorkspace()] = getAskContextCaseLink(askContext) ? 'cases' : 'temporary';
   startFreshAskConversation();
   const input = document.getElementById('ask-input');
   input?.focus({ preventScroll: true });

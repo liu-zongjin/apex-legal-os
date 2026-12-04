@@ -5923,7 +5923,15 @@ def _ask_progress_event(
     if data:
         # 仅允许可审计元数据；API 密钥、Authorization、隐藏系统提示词永不写入。
         event["data"] = data
-    state["events"].append(event)
+    previous = state["events"][-1] if state["events"] else None
+    page_progress = r"正在用所选模型阅读原页 \d+/\d+"
+    if (previous and status == "running" and previous["status"] == "running"
+            and previous["stage"] == stage and re.fullmatch(page_progress, event["message"])
+            and re.fullmatch(page_progress, previous["message"])):
+        event["sequence"] = previous["sequence"]
+        state["events"][-1] = event
+    else:
+        state["events"].append(event)
     state["status"] = status if status in {"complete", "error", "cancelled"} else "running"
     state["updated_at"] = event["at"]
     # 单次问答事件应保持简短，防止异常重试无限增长。

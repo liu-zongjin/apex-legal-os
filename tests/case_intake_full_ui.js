@@ -171,8 +171,11 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
  await page.getByRole('button',{name:'继续填写'}).click();
  assert.equal(await page.getByRole('alertdialog').count(),0);
  await page.evaluate(()=>{openNewCaseDetail();state.editing.intake={folderPath:'/匿名目录/案例材料',files:[],selected:[],result:{},parties:[{name:'甲公司',role:'原告',type:'单位',group:'client'},{name:'乙公司',role:'被告',type:'单位',group:'other'}],caseNumbers:[{case_no:'（2026）测试1号',accepted:true}],questions:[{field:'case_type',value:'合同纠纷',accepted:true},{field:'current_stage',value:'一审',accepted:true}]};renderOpenCaseDetail();});
+ await page.locator('.case-intake-result-footer button').scrollIntoViewIfNeeded();
+ assert(await page.locator('#drawerBody').evaluate(el=>el.scrollTop)>0);
  await page.getByRole('button',{name:'填入并继续创建案件'}).click();
  await page.waitForFunction(()=>!state.editing.isNew);
+ assert.equal(await page.locator('#drawerBody').evaluate(el=>el.scrollTop),0);
  assert.equal(casePosts.length,1);
  assert.equal(casePosts[0].title,'甲公司、乙公司合同纠纷');
  assert.equal(casePosts[0].current_stage,'一审');
@@ -187,6 +190,7 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
  failSave=false;
  await page.locator('[data-case-inline-section="basic"] .case-section-tools').getByRole('button',{name:'保存'}).click();
  await page.waitForFunction(()=>!state.editing.isNew);
+ assert.equal(await page.locator('#drawerBody').evaluate(el=>el.scrollTop),0);
  assert.equal(casePosts.length,3);
  await page.evaluate(()=>openNewCaseDetail());
  await page.getByRole('button',{name:'识别并填写案件信息',exact:true}).click();

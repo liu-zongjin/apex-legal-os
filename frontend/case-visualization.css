@@ -357,6 +357,8 @@
   background: var(--cv-muted);
 }
 #caseVisualization .cv-stage-toolbar {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -402,6 +404,9 @@
 #caseVisualization .cv-canvas svg.cv-movable [data-diagram-kind="node"]:not([data-diagram-note]) { touch-action: none; }
 #caseVisualization .cv-canvas svg.cv-dragging { user-select: none; }
 #caseVisualization .cv-canvas svg.cv-dragging [data-diagram-kind="node"]:not([data-diagram-note]) { cursor: grabbing; }
+#caseVisualization .cv-canvas.cv-box-mode svg,
+#caseVisualization .cv-canvas.cv-box-mode svg [data-diagram-kind] { cursor: crosshair; }
+#caseVisualization .cv-marquee { fill: var(--apex-accent); fill-opacity: .12; stroke: var(--apex-accent); stroke-width: 2; stroke-dasharray: 5 3; pointer-events: none; }
 #caseVisualization .cv-stage-footer {
   display: flex;
   align-items: center;
@@ -457,6 +462,15 @@
   border: 1px solid var(--cv-line);
   border-radius: var(--apex-radius-md);
 }
+#caseVisualization .cv-stage-toolbar .cv-dropdown-options {
+  position: absolute;
+  z-index: 3;
+  top: 100%;
+  right: 0;
+  width: min(220px, 80vw);
+  max-height: min(210px, 45vh);
+  box-shadow: var(--apex-shadow-md);
+}
 #caseVisualization .cv-option {
   white-space: normal;
   text-align: left;
@@ -464,6 +478,8 @@
   overflow-wrap: anywhere;
 }
 #caseVisualization .cv-option[aria-pressed="true"] { background: var(--cv-muted); color: var(--cv-ink); border-color: var(--cv-line); }
+#caseVisualization .cv-group-relations { display: grid; gap: var(--apex-space-2); }
+#caseVisualization .cv-group-relations .button { display: block; width: 100%; text-align: left; white-space: normal; }
 #caseVisualization .cv-structure { margin-top: var(--apex-space-1); }
 #caseVisualization .cv-ai-edit {
   display: grid;

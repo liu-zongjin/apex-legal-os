@@ -94,6 +94,25 @@ function getAskArtifactPresentation(content, artifacts) {
   return {artifacts: valid, display: display.trim() || (valid.length ? '已生成可下载文件。' : '未收到有效回答或可下载文件，请重新生成。')};
 }
 
+function setAskCitationsExpanded(citedEl, expanded) {
+  const more = citedEl?.querySelector('.ask-cited-more');
+  const toggle = citedEl?.querySelector('.ask-cited-label');
+  if (!more || !toggle) return Promise.resolve();
+  const startHeight = more.getBoundingClientRect().height;
+  more.getAnimations().forEach(animation => animation.cancel());
+  citedEl.classList.toggle('collapsed', !expanded);
+  toggle.setAttribute('aria-expanded', String(expanded));
+  toggle.querySelector('span').textContent = expanded ? '收起' : '展开';
+  more.inert = !expanded;
+  more.setAttribute('aria-hidden', String(!expanded));
+  const endHeight = more.getBoundingClientRect().height;
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || startHeight === endHeight) return Promise.resolve();
+  const animation = more.animate([{height: `${startHeight}px`}, {height: `${endHeight}px`}], {
+    duration: 260, easing: 'cubic-bezier(.2, .8, .2, 1)',
+  });
+  return animation.finished.catch(() => {});
+}
+
 /** 渲染单条消息（含删除按钮） */
 function _renderOneMessage(chatArea, record) {
   const { id, role, content, sources, citedSources, askContext: ctx, reasoning, isReasoningModel } = record;
@@ -179,18 +198,21 @@ function _renderOneMessage(chatArea, record) {
   const cited = citedSources || [];
   if (role === 'ai' && cited.length > 0) {
     const citedEl = document.createElement('div');
-    citedEl.className = 'ask-cited-sources';
-    const label = document.createElement('div');
+    citedEl.className = `ask-cited-sources${cited.length > 1 ? ' collapsed' : ''}`;
+    const label = document.createElement(cited.length > 1 ? 'button' : 'div');
     label.className = 'ask-cited-label';
     const verifiedCount = cited.filter(item => item.verified).length;
-    label.innerHTML = `回答依据（${cited.length} 条${verifiedCount ? '已核验原文' : '来源'}）<span>收起</span>`;
-    label.onclick = () => {
-      citedEl.classList.toggle('collapsed');
-      const state = citedEl.classList.contains('collapsed') ? '展开' : '收起';
-      const stateEl = label.querySelector('span');
-      if (stateEl) stateEl.textContent = state;
-    };
+    label.innerHTML = `回答依据（${cited.length} 条${verifiedCount ? '已核验原文' : '来源'}）${cited.length > 1 ? '<span>展开</span>' : ''}`;
+    if (cited.length > 1) {
+      label.type = 'button';
+      label.setAttribute('aria-expanded', 'false');
+      label.onclick = () => setAskCitationsExpanded(citedEl, citedEl.classList.contains('collapsed'));
+    }
     citedEl.appendChild(label);
+    const more = document.createElement('div');
+    more.className = 'ask-cited-more';
+    more.inert = true;
+    more.setAttribute('aria-hidden', 'true');
     cited.forEach((source, citedIdx) => {
       const cs = normaliseCaseDatabaseCitation(source);
       const card = document.createElement('div');
@@ -260,8 +282,9 @@ function _renderOneMessage(chatArea, record) {
       card.title = cs.url ? '点击打开原网页' : cs.source_type === 'case_database' ? '查看案件或一张网资料' : cs.char_start !== null && cs.char_start !== undefined
         ? '点击精确跳转到文章对应段落'
         : '点击打开文章并定位原文';
-      citedEl.appendChild(card);
+      (citedIdx === 0 ? citedEl : more).appendChild(card);
     });
+    if (cited.length > 1) citedEl.appendChild(more);
     contentContainer.appendChild(citedEl);
   }
   const additionalSources = cited.length ? (sources || []).filter(source => source.url && !cited.some(item => item.url === source.url)) : (sources || []);
@@ -294,9 +317,11 @@ function _renderOneMessage(chatArea, record) {
   msgEl.appendChild(contentContainer);
 
   // 引用标记 [文件 n] / [网页 n]：点击定位到对应的引用来源卡片
-  bubble.addEventListener('click', event => {
+  let citationJumpSequence = 0;
+  bubble.addEventListener('click', async event => {
     const ref = event.target.closest('.ask-file-ref');
     if (!ref) return;
+    const jumpSequence = ++citationJumpSequence;
     const kind = ref.dataset.fileKind;
     const n = Number(ref.dataset.fileN);
     let target = null;
@@ -307,9 +332,23 @@ function _renderOneMessage(chatArea, record) {
       target = contentContainer.querySelector(`.ask-cited-card[data-cite-index="${n - 1}"]`);
     }
     if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const group = target.closest('.ask-cited-sources');
+      if (target.closest('.ask-cited-more') && group?.classList.contains('collapsed')) {
+        await setAskCitationsExpanded(group, true);
+      } else if (target.closest('.ask-cited-more')) {
+        await Promise.all(target.closest('.ask-cited-more').getAnimations().map(animation => animation.finished.catch(() => {})));
+      }
+      if (jumpSequence !== citationJumpSequence || !target.isConnected || (group?.classList.contains('collapsed') && target.closest('.ask-cited-more'))) return;
+      target.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
       target.classList.add('ask-cited-flash');
       setTimeout(() => target.classList.remove('ask-cited-flash'), 1800);
+    }
+  });
+  bubble.addEventListener('keydown', event => {
+    const ref = event.target.closest('.ask-file-ref');
+    if (ref && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      ref.click();
     }
   });
 
@@ -445,16 +484,22 @@ function openAskCitationSource(citation) {
   }
 
   const askPanel = document.getElementById('ask-panel');
+  const sourceTab = currentAskWorkspaceTab();
+  if (sourceTab) syncAskContextToActiveTab();
   const returnState = {
+    tabId: sourceTab?.id || null,
     context: askContext ? JSON.parse(JSON.stringify(askContext)) : null,
     historyOpen: !!askPanel?.classList.contains('history-open'),
     fullscreen: !!askPanel?.classList.contains('fullscreen'),
     tabbed: !!askPanel?.classList.contains('ask-tabbed'),
     chatScrollTop: document.getElementById('ask-chat-area')?.scrollTop || 0,
     historyScrollTop: document.getElementById('ask-history-list')?.scrollTop || 0,
+    expandedCitations: Array.from(document.querySelectorAll('#ask-chat-area .ask-msg')).filter(message =>
+      message.querySelector('.ask-cited-label[aria-expanded="true"]')
+    ).map(message => message.dataset.msgId),
   };
 
-  closeAskPanel();
+  if (!sourceTab) closeAskPanel();
   openArticleInTab(articleId, citation?.title || '文章详情');
   const articleTab = tabState.tabs.find(tab =>
     tab.type === TAB_TYPES.ARTICLE && Number(tab.data?.articleId) === articleId
@@ -511,10 +556,13 @@ function restoreAskCitationReturn(returnState) {
   askContext = returnState?.context || null;
   const panel = document.getElementById('ask-panel');
   const wasTabbed = !!returnState?.tabbed;
+  let restoredTabId = null;
 
   if (wasTabbed) {
-    // 恢复为全屏（标签页）模式
-    openAskPanel({ noFresh: true });
+    const sourceTab = tabState.tabs.find(tab => tab.id === returnState.tabId && isAskWorkspaceTab(tab));
+    if (sourceTab) switchTab(sourceTab.id);
+    else openAskPanel({ noFresh: true });
+    restoredTabId = currentAskWorkspaceTab()?.id || null;
   } else {
     // 恢复到浮动面板（非标签页）状态
     const existingAskTab = tabState.tabs.find(tab => tab.type === TAB_TYPES.AI_ASK);
@@ -538,12 +586,18 @@ function restoreAskCitationReturn(returnState) {
     fsBtn.title = wasTabbed ? '退出标签页全屏' : '全屏显示';
   }
 
-  setTimeout(() => {
+  ensureAskHistoryLoaded().then(() => requestAnimationFrame(() => {
+    if (restoredTabId && tabState.activeTabId !== restoredTabId) return;
     const chatArea = document.getElementById('ask-chat-area');
     const historyList = document.getElementById('ask-history-list');
+    chatArea?.querySelectorAll('.ask-msg').forEach(message => {
+      if (returnState?.expandedCitations?.includes(message.dataset.msgId)) {
+        setAskCitationsExpanded(message.querySelector('.ask-cited-sources'), true);
+      }
+    });
     if (chatArea) chatArea.scrollTop = Number(returnState?.chatScrollTop || 0);
     if (historyList) historyList.scrollTop = Number(returnState?.historyScrollTop || 0);
-  }, 80);
+  })).catch(error => console.warn('恢复回答依据位置失败', error));
 }
 
 /**
