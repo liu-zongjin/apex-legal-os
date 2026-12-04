@@ -51,11 +51,11 @@ function detailHtml(tab, item) {
         ['备注', p => p.notes, true],
         ['更新时间', p => fmt(p.updated_at)]
       ])}
-      ${recordList('上诉/异议期', item.appeals || [], a => `${dateOnly(a.deadline_at)} ${a.appeal_type || ''}`, [
+      ${recordList('上诉/异议期', item.appeals || [], a => a.reminder_status || `${dateOnly(a.deadline_at)} ${a.appeal_type || ''}`, [
         ['类型', a => a.appeal_type],
-        ['起算时间', a => dateOnly(a.start_at)],
-        ['期限（天）', a => a.period_days || ''],
-        ['截止时间', a => dateOnly(a.deadline_at)],
+        ['起算时间', a => a.reminder_status === '待核送达日' ? '' : dateOnly(a.start_at)],
+        ['期限（天）', a => a.reminder_status ? '' : a.period_days || ''],
+        ['截止时间', a => a.reminder_status ? '' : dateOnly(a.deadline_at)],
         ['案号及受理机构', a => formatCaseNoCourt(a.case_no, a.court), true],
         ['更新时间', a => fmt(a.updated_at)],
         ['裁判机关经办人联系方式', a => a.court_contact, true],
@@ -109,13 +109,20 @@ function detailHtml(tab, item) {
       ['更新时间', fmt(item.updated_at)]
     ]);
   }
+  const appealDates = item.reminder_status ? [
+    ['状态', item.reminder_status],
+    [item.reminder_status === '待核送达日' ? '短信接收日期' : '判决送达日期', dateOnly(item.start_at)],
+    ['核对说明', item.notes, true],
+  ] : [
+    ['起算时间', dateOnly(item.start_at)],
+    ['期限（天）', item.period_days ?? ''],
+    ['截止时间', dateOnly(item.deadline_at)],
+  ];
   return `
     ${detailSection('上诉/异议期', [
       ['案件名称', item.title],
       ['类型', item.appeal_type],
-      ['起算时间', dateOnly(item.start_at)],
-      ['期限（天）', item.period_days ?? ''],
-      ['截止时间', dateOnly(item.deadline_at)],
+      ...appealDates,
       ['更新时间', fmt(item.updated_at)]
     ])}
     ${miniTable('案号及受理机构', ['案号','受理机构'], caseNoCourtRows(item.case_no, item.court))}
@@ -479,7 +486,7 @@ function caseNumberViewTableHtml(item, rows) {
   const hasSelection = selection.length > 0 && selection.length < rows.length;
   const showAll = !hasSelection || expanded;
   const visibleRows = showAll ? rows : rows.filter(n => selectedSet.has(caseNumberDisplayKey(n)));
-  const table = `<div class="detail-table-wrap"><table class="mini-table case-number-mini"><thead><tr><th>性质</th><th>案号</th><th>受理机构</th><th>一审立案时间</th><th>一审判决送达时间</th><th>二审立案时间</th><th>二审判决生效时间</th></tr></thead><tbody>${visibleRows.map(n => {
+  const table = `<div class="detail-table-wrap"><table class="mini-table case-number-mini"><thead><tr><th>性质</th><th>案号</th><th>受理机构</th><th>一审立案时间</th><th>一审判决送达日期</th><th>二审立案时间</th><th>二审判决送达日期</th></tr></thead><tbody>${visibleRows.map(n => {
     const cells = [n.number_type, n.case_no, n.court, dateOnly(n.first_filing_at), dateOnly(n.first_judgment_served_at), dateOnly(n.second_filing_at), dateOnly(n.second_judgment_effective_at)];
     return `<tr>${cells.map(c => `<td>${esc(c || '')}</td>`).join('')}</tr>`;
   }).join('')}</tbody></table></div>`;

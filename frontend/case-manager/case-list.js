@@ -382,8 +382,10 @@ function mobileRecordCard(tab, item, archived = false) {
     meta = `<span class="${dueClass(item.deadline_at) ? 'deadline-danger' : ''}">截止 <strong>${esc(compactRecordDate(item.deadline_at))}</strong></span>`;
     subline = item.asset_content || '';
   } else {
-    tag = `<span class="tag">${esc(item.appeal_type || '上诉/异议')}</span>`;
-    meta = `<span class="${dueClass(item.deadline_at) ? 'deadline-danger' : ''}">截止 <strong>${esc(compactRecordDate(item.deadline_at))}</strong></span>${item.period_days != null ? `<span>期限 ${esc(item.period_days)} 天</span>` : ''}`;
+    tag = `<span class="tag">${esc(item.reminder_status || item.appeal_type || '上诉/异议')}</span>${messageSourceBadge(item)}`;
+    if (!item.reminder_status) {
+      meta = `<span class="${dueClass(item.deadline_at) ? 'deadline-danger' : ''}">截止 <strong>${esc(compactRecordDate(item.deadline_at))}</strong></span>${item.period_days != null ? `<span>期限 ${esc(item.period_days)} 天</span>` : ''}`;
+    }
     subline = [item.case_no, item.court].filter(Boolean).join(' · ');
   }
 
@@ -433,7 +435,7 @@ function openMobileRecordActions(event, tab, encodedItem) {
     tab === 'cases' ? `<button class="btn primary" type="button" onclick="runMobileRecordAction('files')">案件文件</button>` : `<button class="btn" type="button" onclick="runMobileRecordAction('view')">查看详情</button>`,
     tab === 'cases' ? `<button class="btn" type="button" onclick="runMobileRecordAction('view')">查看详情</button>` : '',
     tab !== 'cases' && canEdit ? `<button class="btn" type="button" onclick="runMobileRecordAction('local-files')">本地文件</button>` : '',
-    canEdit ? `<button class="btn" type="button" onclick="runMobileRecordAction('edit')">编辑</button>` : '',
+    canEdit && !(tab === 'appeals' && item.reminder_status) ? `<button class="btn" type="button" onclick="runMobileRecordAction('edit')">编辑</button>` : '',
     tab === 'cases' && canEdit ? `<button class="btn" type="button" onclick="runMobileRecordAction('pin')">${item.pinned ? '取消置顶' : '置顶案件'}</button>` : '',
     tab === 'todos' && !isOfflineReadonly() ? `<button class="btn complete" type="button" onclick="runMobileRecordAction('complete')">完成待办</button>` : '',
     tab !== 'cases' && canEdit ? `<button class="btn danger" type="button" onclick="runMobileRecordAction('delete')">删除</button>` : '',
@@ -591,7 +593,7 @@ function actionButtons(tab, item, itemJson) {
   return `<div class="actions matter-row-actions">
     <button class="btn matter-local-trigger" type="button" onclick="event.stopPropagation(); openMatterLocalFiles('${tab}', ${Number(item.id)}, '${encodeMobileRecord(item)}', this)">本地文件</button>
     <button class="btn" onclick="event.stopPropagation(); openDetail('${tab}', ${item.id}, '${encodeURIComponent(itemJson)}')">查看</button>
-    <button class="btn" onclick='event.stopPropagation(); openEditor("${tab}", ${itemJson})'>编辑</button>
+    ${tab === 'appeals' && item.reminder_status ? '' : `<button class="btn" onclick='event.stopPropagation(); openEditor("${tab}", ${itemJson})'>编辑</button>`}
     ${tab === 'todos' ? `<button class="btn complete" onclick='event.stopPropagation(); openCompleteTodoDialog(${itemJson})'>完成</button>` : ''}
     <button class="btn danger" onclick="event.stopPropagation(); deleteItem('${tab}', ${item.id})">删除</button>
   </div>`;
@@ -703,12 +705,12 @@ function rowHtml(item, archived = false) {
     </tr>`;
   }
   return `<tr${rowCls} onclick="openDetail('appeals', ${item.id}, '${encodeURIComponent(itemJson)}')">
-    <td class="title-cell"><div class="row-title" title="${esc(item.title)}">${esc(item.title)}</div>${seriesReminderSummary(item)}</td>
-    <td><span class="tag">${esc(item.appeal_type)}</span></td>
-    <td>${dateBlock(item.start_at)}</td>
-    <td><strong>${esc(item.period_days ?? '')}</strong></td>
-    <td>${dueTag(item.deadline_at)}</td>
-    <td>${remainingDaysHtml(item.deadline_at)}</td>
+    <td class="title-cell"><div class="row-title" title="${esc(item.title)}">${esc(item.title)}${messageSourceBadge(item)}</div>${seriesReminderSummary(item)}</td>
+    <td><span class="tag">${esc(item.reminder_status || item.appeal_type)}</span></td>
+    <td>${item.reminder_status === '待核送达日' ? '' : dateBlock(item.start_at)}</td>
+    <td><strong>${esc(item.reminder_status ? '' : item.period_days ?? '')}</strong></td>
+    <td>${item.reminder_status ? '' : dueTag(item.deadline_at)}</td>
+    <td>${item.reminder_status ? '' : remainingDaysHtml(item.deadline_at)}</td>
     <td class="action-cell">${actions}</td>
   </tr>`;
 }
@@ -727,6 +729,7 @@ function isItemOverdue(item, tab = activeTab) {
   return days !== null && days < 0;
 }
 function isEventOverdue(event) {
+  if (event.reminder_status) return false;
   const due = parseDateLoose(event.due_at);
   if (!due) return false;
   const today = new Date(); today.setHours(0,0,0,0);

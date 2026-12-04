@@ -854,6 +854,8 @@
         "backend/judicial_automation.py",
         "backend/court_online_service.py",
         "backend/judicial_messages.py",
+        "backend/legal_deadlines.py",
+        "backend/case_calendar.py",
         "frontend/app-source/home-reminders.js"
       ],
       "data_source": [
@@ -869,9 +871,11 @@
         "tests/test_judicial_automation.py",
         "tests/test_judicial_messages.py",
         "tests/test_court_online_service.py",
+        "tests/test_legal_deadlines.py",
+        "tests/test_reminder_edit_identity.py",
         "tests/test_database_migrations.py"
       ],
-      "compatibility": "Additive switches and reminder groups. Background SMS download is opt-in and may send an electronic receipt. Disabling automation preserves suggestions and explicit write actions. Homepage notices report actual saved hearings and archived files. Folder actions use the current managed delivery subdirectory and require a direct loopback request."
+      "compatibility": "Additive switches and reminder groups. Background SMS download is opt-in and may send an electronic receipt. Disabling automation preserves suggestions and explicit write actions. Homepage notices report actual saved hearings and archived files. Folder actions use the current managed delivery subdirectory and require a direct loopback request. Judgment reminders share the official holiday schedule. Unverified service and unavailable holiday schedules have an empty deadline and additive reminder_status. Migration 33 corrects only identifiable generated records, preserving external calendar mappings and SMS links."
     },
     {
       "id": "notifications",

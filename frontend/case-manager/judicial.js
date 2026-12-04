@@ -378,7 +378,12 @@ async function openJudicialMessage(messageId) {
     const categories = state.judicialMessages.categories?.length ? state.judicialMessages.categories : [item.category].filter(Boolean);
     const categoryOptions = categories.map(value=>`<option value="${esc(value)}" ${value===item.category?'selected':''}>${esc(value)}</option>`).join('');
     const destinationHtml = Object.entries(JM_DEST_LABELS).map(([value,label])=>`<label><input type="checkbox" name="jmDestination" value="${value}" ${selectedDestinations.has(value)?'checked':''} onchange="updateJudicialConfirmLabel()"> ${label}</label>`).join('');
-    const links = (item.links || []).map(link=>`<span class="tag">${esc(JM_DEST_LABELS[link.target_type] || (link.target_type === 'appeal' ? '上诉/异议期' : link.target_type))} #${Number(link.target_id)}</span>`).join(' ');
+    const links = (item.links || []).map(link => {
+      const label = link.reminder_status || JM_DEST_LABELS[link.target_type] || (link.target_type === 'appeal' ? '上诉/异议期' : link.target_type);
+      return `<span class="tag">${esc(label)} #${Number(link.target_id)}</span>`;
+    }).join(' ');
+    const pendingService = (item.links || []).find(link => link.reminder_status === '待核送达日');
+    const pendingServiceCaseId = Number(pendingService?.case_id || item.matched_case_id || 0);
     const documentStatus = {discovered:'待下载',downloading:'下载中',needs_login:'需要页面操作',waiting_confirmation:'文件已下载 · 待确认案件',downloaded:'文件已下载',verified:'文件已下载 · 已校验',archived:'文件已下载 · 已归档',failed:'下载失败',cancelled:'已取消'};
     const documentBatchActions = [];
     const documentRows = (item.documents || []).map(doc => {
@@ -423,6 +428,7 @@ async function openJudicialMessage(messageId) {
       <section class="detail-section jm-detail-section"><div class="jm-document-heading"><h3>送达文书</h3><div class="jm-document-heading-actions">${documentBatchActions.join('')}</div></div><div class="jm-section-content">
         <div id="jmDownloadProgress" hidden></div>
         ${documentRows?`<div class="jm-document-glow-host"><div class="jm-document-glow-content"><div class="mini-table-wrap jm-document-table"><table class="mini-table"><thead><tr><th>文件/来源</th><th>状态</th><th>提示/归档位置</th><th>操作</th></tr></thead><tbody>${documentRows}</tbody></table></div></div></div>`:'<p class="muted">这条短信中暂未发现文书链接或附件。</p>'}
+        ${pendingService ? `<p class="jm-help">核对一张网的送达记录后，在案件的「案号」中填写相应判决的送达日期。</p>${pendingServiceCaseId ? `<button type="button" class="btn" onclick="closeEditor();switchTab('cases');openDetail('cases', ${pendingServiceCaseId})">打开关联案件</button>` : ''}` : ''}
         <p class="jm-help">获取人民法院在线服务的文书时，可能向法院反馈签收回执并影响签收时间。文件状态和回执状态分别显示。需要验证的送达页可在此继续处理。未绑定本地文件夹时，文书保存在暂存区，绑定后可归档。</p>
       </div></section>
       <section class="detail-section jm-detail-section"><h3>${autoLinked ? '自动关联结果' : '确认分类与关联'}</h3><div class="jm-confirm-grid jm-section-content">
@@ -758,7 +764,7 @@ async function confirmJudicialMessage(messageId, archiveOnly = false) {
   const selected = state.judicialMessages.selected;
   const destinations = archiveOnly ? [] : [...document.querySelectorAll('input[name="jmDestination"]:checked')].map(input=>input.value);
   const payload = {
-    case_id:Number((archiveOnly ? selected?.matched_case_id : $('jmCaseId')?.value) || 0), category:$('jmCategory')?.value || '', destinations,
+    case_id:Number((archiveOnly ? selected?.matched_case_id : $('jmCaseId')?.value) || 0), category:(archiveOnly ? selected?.category : $('jmCategory')?.value) || '', destinations,
     fields:{ case_no:$('jmCaseNo')?.value || '', event_type:$('jmEventType')?.value || '', event_at:$('jmEventAt')?.value || '', location:$('jmLocation')?.value || '', summary:$('jmSummary')?.value || '' }
   };
   if (!payload.case_id || (!archiveOnly && (!payload.category || !destinations.length))) return toast('请选择案件、类别和至少一个写入目标');
@@ -778,7 +784,8 @@ async function confirmJudicialMessage(messageId, archiveOnly = false) {
   let completion = null;
   try {
     const response = await fetch(`${JM_API}/${messageId}/confirm?stream=1`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
-    if (!response.ok || !response.body) throw new Error('无法启动处理，请重试');
+    if (!response.ok) await parseApiResponse(response);
+    if (!response.body) throw new Error('无法启动处理，请重试');
     const reader = response.body.getReader(), decoder = new TextDecoder();
     let buffer = '';
     while (true) {

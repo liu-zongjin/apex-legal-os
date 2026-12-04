@@ -570,7 +570,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=465', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=466', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -3309,8 +3309,10 @@ function mobileRecordCard(tab, item, archived = false) {
     meta = `<span class="${dueClass(item.deadline_at) ? 'deadline-danger' : ''}">截止 <strong>${esc(compactRecordDate(item.deadline_at))}</strong></span>`;
     subline = item.asset_content || '';
   } else {
-    tag = `<span class="tag">${esc(item.appeal_type || '上诉/异议')}</span>`;
-    meta = `<span class="${dueClass(item.deadline_at) ? 'deadline-danger' : ''}">截止 <strong>${esc(compactRecordDate(item.deadline_at))}</strong></span>${item.period_days != null ? `<span>期限 ${esc(item.period_days)} 天</span>` : ''}`;
+    tag = `<span class="tag">${esc(item.reminder_status || item.appeal_type || '上诉/异议')}</span>${messageSourceBadge(item)}`;
+    if (!item.reminder_status) {
+      meta = `<span class="${dueClass(item.deadline_at) ? 'deadline-danger' : ''}">截止 <strong>${esc(compactRecordDate(item.deadline_at))}</strong></span>${item.period_days != null ? `<span>期限 ${esc(item.period_days)} 天</span>` : ''}`;
+    }
     subline = [item.case_no, item.court].filter(Boolean).join(' · ');
   }
 
@@ -3360,7 +3362,7 @@ function openMobileRecordActions(event, tab, encodedItem) {
     tab === 'cases' ? `<button class="btn primary" type="button" onclick="runMobileRecordAction('files')">案件文件</button>` : `<button class="btn" type="button" onclick="runMobileRecordAction('view')">查看详情</button>`,
     tab === 'cases' ? `<button class="btn" type="button" onclick="runMobileRecordAction('view')">查看详情</button>` : '',
     tab !== 'cases' && canEdit ? `<button class="btn" type="button" onclick="runMobileRecordAction('local-files')">本地文件</button>` : '',
-    canEdit ? `<button class="btn" type="button" onclick="runMobileRecordAction('edit')">编辑</button>` : '',
+    canEdit && !(tab === 'appeals' && item.reminder_status) ? `<button class="btn" type="button" onclick="runMobileRecordAction('edit')">编辑</button>` : '',
     tab === 'cases' && canEdit ? `<button class="btn" type="button" onclick="runMobileRecordAction('pin')">${item.pinned ? '取消置顶' : '置顶案件'}</button>` : '',
     tab === 'todos' && !isOfflineReadonly() ? `<button class="btn complete" type="button" onclick="runMobileRecordAction('complete')">完成待办</button>` : '',
     tab !== 'cases' && canEdit ? `<button class="btn danger" type="button" onclick="runMobileRecordAction('delete')">删除</button>` : '',
@@ -3518,7 +3520,7 @@ function actionButtons(tab, item, itemJson) {
   return `<div class="actions matter-row-actions">
     <button class="btn matter-local-trigger" type="button" onclick="event.stopPropagation(); openMatterLocalFiles('${tab}', ${Number(item.id)}, '${encodeMobileRecord(item)}', this)">本地文件</button>
     <button class="btn" onclick="event.stopPropagation(); openDetail('${tab}', ${item.id}, '${encodeURIComponent(itemJson)}')">查看</button>
-    <button class="btn" onclick='event.stopPropagation(); openEditor("${tab}", ${itemJson})'>编辑</button>
+    ${tab === 'appeals' && item.reminder_status ? '' : `<button class="btn" onclick='event.stopPropagation(); openEditor("${tab}", ${itemJson})'>编辑</button>`}
     ${tab === 'todos' ? `<button class="btn complete" onclick='event.stopPropagation(); openCompleteTodoDialog(${itemJson})'>完成</button>` : ''}
     <button class="btn danger" onclick="event.stopPropagation(); deleteItem('${tab}', ${item.id})">删除</button>
   </div>`;
@@ -3630,12 +3632,12 @@ function rowHtml(item, archived = false) {
     </tr>`;
   }
   return `<tr${rowCls} onclick="openDetail('appeals', ${item.id}, '${encodeURIComponent(itemJson)}')">
-    <td class="title-cell"><div class="row-title" title="${esc(item.title)}">${esc(item.title)}</div>${seriesReminderSummary(item)}</td>
-    <td><span class="tag">${esc(item.appeal_type)}</span></td>
-    <td>${dateBlock(item.start_at)}</td>
-    <td><strong>${esc(item.period_days ?? '')}</strong></td>
-    <td>${dueTag(item.deadline_at)}</td>
-    <td>${remainingDaysHtml(item.deadline_at)}</td>
+    <td class="title-cell"><div class="row-title" title="${esc(item.title)}">${esc(item.title)}${messageSourceBadge(item)}</div>${seriesReminderSummary(item)}</td>
+    <td><span class="tag">${esc(item.reminder_status || item.appeal_type)}</span></td>
+    <td>${item.reminder_status === '待核送达日' ? '' : dateBlock(item.start_at)}</td>
+    <td><strong>${esc(item.reminder_status ? '' : item.period_days ?? '')}</strong></td>
+    <td>${item.reminder_status ? '' : dueTag(item.deadline_at)}</td>
+    <td>${item.reminder_status ? '' : remainingDaysHtml(item.deadline_at)}</td>
     <td class="action-cell">${actions}</td>
   </tr>`;
 }
@@ -3654,6 +3656,7 @@ function isItemOverdue(item, tab = activeTab) {
   return days !== null && days < 0;
 }
 function isEventOverdue(event) {
+  if (event.reminder_status) return false;
   const due = parseDateLoose(event.due_at);
   if (!due) return false;
   const today = new Date(); today.setHours(0,0,0,0);
@@ -3748,7 +3751,7 @@ async function openDetail(tab, id, encodedItem = '') {
     </div>` : ''}
     <button class="btn" onclick="closeEditor()">关闭</button>
     ${tab === 'appeals' && Number(item.case_id || 0) ? `<button class="btn" onclick="closeEditor();switchTab('cases');openDetail('cases', ${Number(item.case_id)})">查看案件信息</button>` : ''}
-    ${tab === 'cases' ? '' : `<button class="btn primary" onclick="openEditor('${tab}', state.editing.item)">编辑</button>`}
+    ${tab === 'cases' || (tab === 'appeals' && item.reminder_status) ? '' : `<button class="btn primary" onclick="openEditor('${tab}', state.editing.item)">编辑</button>`}
   `;
   $('drawerMask').classList.add('show');
   $('drawer').classList.add('show');
@@ -6445,11 +6448,11 @@ function detailHtml(tab, item) {
         ['备注', p => p.notes, true],
         ['更新时间', p => fmt(p.updated_at)]
       ])}
-      ${recordList('上诉/异议期', item.appeals || [], a => `${dateOnly(a.deadline_at)} ${a.appeal_type || ''}`, [
+      ${recordList('上诉/异议期', item.appeals || [], a => a.reminder_status || `${dateOnly(a.deadline_at)} ${a.appeal_type || ''}`, [
         ['类型', a => a.appeal_type],
-        ['起算时间', a => dateOnly(a.start_at)],
-        ['期限（天）', a => a.period_days || ''],
-        ['截止时间', a => dateOnly(a.deadline_at)],
+        ['起算时间', a => a.reminder_status === '待核送达日' ? '' : dateOnly(a.start_at)],
+        ['期限（天）', a => a.reminder_status ? '' : a.period_days || ''],
+        ['截止时间', a => a.reminder_status ? '' : dateOnly(a.deadline_at)],
         ['案号及受理机构', a => formatCaseNoCourt(a.case_no, a.court), true],
         ['更新时间', a => fmt(a.updated_at)],
         ['裁判机关经办人联系方式', a => a.court_contact, true],
@@ -6503,13 +6506,20 @@ function detailHtml(tab, item) {
       ['更新时间', fmt(item.updated_at)]
     ]);
   }
+  const appealDates = item.reminder_status ? [
+    ['状态', item.reminder_status],
+    [item.reminder_status === '待核送达日' ? '短信接收日期' : '判决送达日期', dateOnly(item.start_at)],
+    ['核对说明', item.notes, true],
+  ] : [
+    ['起算时间', dateOnly(item.start_at)],
+    ['期限（天）', item.period_days ?? ''],
+    ['截止时间', dateOnly(item.deadline_at)],
+  ];
   return `
     ${detailSection('上诉/异议期', [
       ['案件名称', item.title],
       ['类型', item.appeal_type],
-      ['起算时间', dateOnly(item.start_at)],
-      ['期限（天）', item.period_days ?? ''],
-      ['截止时间', dateOnly(item.deadline_at)],
+      ...appealDates,
       ['更新时间', fmt(item.updated_at)]
     ])}
     ${miniTable('案号及受理机构', ['案号','受理机构'], caseNoCourtRows(item.case_no, item.court))}
@@ -6873,7 +6883,7 @@ function caseNumberViewTableHtml(item, rows) {
   const hasSelection = selection.length > 0 && selection.length < rows.length;
   const showAll = !hasSelection || expanded;
   const visibleRows = showAll ? rows : rows.filter(n => selectedSet.has(caseNumberDisplayKey(n)));
-  const table = `<div class="detail-table-wrap"><table class="mini-table case-number-mini"><thead><tr><th>性质</th><th>案号</th><th>受理机构</th><th>一审立案时间</th><th>一审判决送达时间</th><th>二审立案时间</th><th>二审判决生效时间</th></tr></thead><tbody>${visibleRows.map(n => {
+  const table = `<div class="detail-table-wrap"><table class="mini-table case-number-mini"><thead><tr><th>性质</th><th>案号</th><th>受理机构</th><th>一审立案时间</th><th>一审判决送达日期</th><th>二审立案时间</th><th>二审判决送达日期</th></tr></thead><tbody>${visibleRows.map(n => {
     const cells = [n.number_type, n.case_no, n.court, dateOnly(n.first_filing_at), dateOnly(n.first_judgment_served_at), dateOnly(n.second_filing_at), dateOnly(n.second_judgment_effective_at)];
     return `<tr>${cells.map(c => `<td>${esc(c || '')}</td>`).join('')}</tr>`;
   }).join('')}</tbody></table></div>`;
@@ -7801,7 +7811,7 @@ function formatAuditValue(value) {
           item.first_filing_at && `一审立案 ${item.first_filing_at}`,
           item.first_judgment_served_at && `一审送达 ${item.first_judgment_served_at}`,
           item.second_filing_at && `二审立案 ${item.second_filing_at}`,
-          item.second_judgment_effective_at && `二审生效 ${item.second_judgment_effective_at}`
+          item.second_judgment_effective_at && `二审生效/送达 ${item.second_judgment_effective_at}`
         ].filter(Boolean).join('；');
         return [[item.number_type, item.case_no, item.court].filter(Boolean).join(' · '), dates].filter(Boolean).join('；');
       }
@@ -7965,6 +7975,7 @@ async function openEditor(tab, item = null) {
     requireOnlineAction();
     return;
   }
+  if (tab === 'appeals' && item?.reminder_status) return;
   const editor = state.editing = { tab, item, returnToDetail: false };
   $('drawerTitle').textContent = `${item ? '编辑' : '新增'}${tabMeta[tab]?.label || ''}`;
   $('drawerFoot').innerHTML = `
@@ -9791,7 +9802,8 @@ function lookupPartyRoles(input) {
 function caseNumberEditorHtml(item) {
   const rows = item.case_numbers?.length ? item.case_numbers : [{}];
   const selection = new Set(readCaseNumbersSelection(item.id || 'new', rows.map(caseNumberDisplayKey)));
-  return `<div class="detail-table-wrap"><table class="mini-table case-number-mini detail-edit-table"><thead><tr><th class="case-no-drag-head" title="按住拖动可调整案号顺序"></th><th class="case-no-col-show" title="勾选后该案号在详情页常驻展示，未勾选的默认折叠（可在详情页点击“展开全部”临时查看）">展示</th><th>性质</th><th>案号</th><th>受理机构</th><th>一审立案时间</th><th>一审判决送达时间</th><th>二审立案时间</th><th>二审判决生效时间</th><th></th></tr></thead><tbody id="caseNoRows">${rows.map(c => caseNoRow(c, selection)).join('')}</tbody></table></div>
+  return `<p class="case-edit-note" id="judgmentServiceDateHelp">请核对一张网显示的送达时间和司法短信接收时间，再填写对应的判决送达日期。</p>
+  <div class="detail-table-wrap"><table class="mini-table case-number-mini detail-edit-table"><thead><tr><th class="case-no-drag-head" title="按住拖动可调整案号顺序"></th><th class="case-no-col-show" title="勾选后该案号在详情页常驻展示，未勾选的默认折叠（可在详情页点击“展开全部”临时查看）">展示</th><th>性质</th><th>案号</th><th>受理机构</th><th>一审立案时间</th><th>一审判决送达日期</th><th>二审立案时间</th><th>二审判决送达日期</th><th></th></tr></thead><tbody id="caseNoRows">${rows.map(c => caseNoRow(c, selection)).join('')}</tbody></table></div>
   <button class="btn case-inline-add" onclick="addCaseNoRow()" type="button">添加案号</button>`;
 }
 function caseNoRow(c = {}, selection = new Set()) {
@@ -9803,9 +9815,9 @@ function caseNoRow(c = {}, selection = new Set()) {
     <td><input class="input" name="case_no" placeholder="案号" value="${esc(c.case_no || '')}"></td>
     <td><input class="input" name="court" placeholder="受理机构" value="${esc(c.court || '')}" data-apex-tribunal autocomplete="off"></td>
     <td><input class="input" name="first_filing_at" type="date" value="${esc(dateOnly(c.first_filing_at))}"></td>
-    <td><input class="input" name="first_judgment_served_at" type="date" value="${esc(dateOnly(c.first_judgment_served_at))}"></td>
+    <td><input class="input" name="first_judgment_served_at" type="date" aria-label="一审判决送达日期" aria-describedby="judgmentServiceDateHelp" value="${esc(dateOnly(c.first_judgment_served_at))}"></td>
     <td><input class="input" name="second_filing_at" type="date" value="${esc(dateOnly(c.second_filing_at))}"></td>
-    <td><input class="input" name="second_judgment_effective_at" type="date" value="${esc(dateOnly(c.second_judgment_effective_at))}"></td>
+    <td><input class="input" name="second_judgment_effective_at" type="date" aria-label="二审判决送达日期" aria-describedby="judgmentServiceDateHelp" value="${esc(dateOnly(c.second_judgment_effective_at))}"></td>
     <td class="detail-edit-remove"><button class="btn" onclick="this.closest('tr').remove()" type="button">×</button></td>
   </tr>`;
 }
@@ -10209,8 +10221,21 @@ async function loadCaseCalendar() {
   renderCaseCalendar();
 }
 function groupSeriesCalendarEvents(items) {
-  const ordinary=[]; const groups=new Map();
-  items.forEach(item=>{if(!item.series_id){ordinary.push(item);return;}const key=`${item.series_id}|${dateOnly(item.due_at)}|${item.item_type}`;if(!groups.has(key))groups.set(key,{...item,id:`series-calendar-${key}`,title:item.series_title,series_group:true,group_items:[],group_date:dateOnly(item.due_at)});groups.get(key).group_items.push(item);});
+  const ordinary = [];
+  const groups = new Map();
+  items.forEach(item => {
+    if (!item.series_id) {
+      ordinary.push(item);
+      return;
+    }
+    const date = dateOnly(item.due_at);
+    const status = item.reminder_status ? `|${item.reminder_status}` : '';
+    const key = `${item.series_id}|${date}|${item.item_type}${status}`;
+    if (!groups.has(key)) {
+      groups.set(key, { ...item, id: `series-calendar-${key}`, title: item.series_title, series_group: true, group_items: [], group_date: date });
+    }
+    groups.get(key).group_items.push(item);
+  });
   return [...ordinary,...groups.values()].map(item=>item.series_group?{...item,group_count:item.group_items.length,detail:item.group_items.map(x=>`${x.series_code||''} ${x.child_display_name||''}：${x.event_type||''}`).join('\n')}:item);
 }
 function renderCaseCalendar() {
@@ -10315,11 +10340,11 @@ function calendarMonthGrid() {
   return `<div class="calendar-grid">${weekdays}${cells.join('')}</div>`;
 }
 function eventPill(event) {
-  const urgency = event.days_left !== null && event.days_left !== undefined && event.days_left <= 3 ? ' urgent' : '';
+  const urgency = calendarEventAttention(event) ? ' urgent' : '';
   return `<button class="cal-event ${event.item_type}${urgency}" title="${esc(event.title)}" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>${esc(eventShortLabel(event))}</button>`;
 }
 function eventShortLabel(event) {
-  const prefix = { todo: '待办', hearing: '开庭', preservation: '保全', appeal: '期限' }[event.item_type] || '事项';
+  const prefix = event.reminder_status || { todo: '待办', hearing: '开庭', preservation: '保全', appeal: '期限' }[event.item_type] || '事项';
   return `${prefix}${event.message_created_mode === 'auto' ? ' · 短信自动' : event.source_message_id ? ' · 短信' : ''}${event.series_group ? ` · ${event.group_count}项` : ''} ${event.title || ''}`;
 }
 function daysLeftText(days) {
@@ -10341,12 +10366,16 @@ function agendaRemainingDaysHtml(days) {
   const urgencyClass = value <= 3 ? ' remaining-days-urgent' : value <= 14 ? ' remaining-days-soon' : '';
   return `<span class="remaining-days${urgencyClass}" title="还有 ${value} 天">还有 <span class="remaining-days-number">${value}</span> 天</span>`;
 }
+function calendarEventAttention(event) {
+  if (event.reminder_status || event.days_left == null) return '';
+  if (event.days_left < 0) return 'overdue';
+  return event.days_left <= 3 ? 'due-soon' : '';
+}
 function agendaListHtml() {
   const events = [...(state.caseCalendarEvents || [])].sort((a, b) => String(a.due_at).localeCompare(String(b.due_at)));
   if (!events.length) return '<div class="empty">当前筛选下暂无日历事项</div>';
   const tagClass = event => event.item_type === 'todo' ? 'success' : event.item_type === 'preservation' ? 'success' : event.item_type === 'appeal' ? '' : 'danger';
-  const attentionClass = event => event.days_left < 0 ? 'overdue' : event.days_left <= 3 ? 'due-soon' : event.item_type === 'todo' ? 'todo' : '';
-  return events.map(event => `<button class="agenda-item ${event.item_type || ''} ${attentionClass(event)}" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>
+  return events.map(event => `<button class="agenda-item ${event.item_type || ''} ${calendarEventAttention(event)}" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>
     <div class="agenda-item-title"><span class="tag ${tagClass(event)}">${esc(event.label)}</span>${messageSourceBadge(event)} ${esc(event.title || (event.item_type === 'todo' ? '普通待办' : ''))}</div>
     <div class="agenda-meta"><span>${esc(fmt(event.due_at))}</span><span class="days-left">${agendaRemainingDaysHtml(event.days_left)}</span></div>
   </button>`).join('');
@@ -10374,10 +10403,10 @@ function mobileCalendarListHtml() {
     return `<section class="mobile-calendar-day">
       <div class="mobile-calendar-day-head"><strong>${esc(dayText)}</strong><span>${items.length} 项</span></div>
       <div class="mobile-calendar-events">${items.map(event => {
-        const attention = event.days_left < 0 ? ' overdue' : event.days_left <= 3 ? ' due-soon' : '';
+        const attention = calendarEventAttention(event);
         const detail = String(event.detail || '').trim();
-        return `<button class="mobile-calendar-event ${esc(event.item_type || '')}${attention}" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>
-          <div class="mobile-calendar-event-head"><span class="tag">${esc(typeLabels[event.item_type] || event.label || '事项')}</span>${messageSourceBadge(event)}<span class="mobile-calendar-event-time">${esc(fmt(event.due_at).slice(11) || '全天')}</span></div>
+        return `<button class="mobile-calendar-event ${esc(event.item_type || '')} ${attention}" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>
+          <div class="mobile-calendar-event-head"><span class="tag">${esc(event.reminder_status || typeLabels[event.item_type] || event.label || '事项')}</span>${messageSourceBadge(event)}<span class="mobile-calendar-event-time">${esc(fmt(event.due_at).slice(11) || '全天')}</span></div>
           <strong>${esc(event.title || '未命名案件')}</strong>
           ${detail ? `<span class="mobile-calendar-event-detail">${esc(detail)}</span>` : ''}
           <span class="mobile-calendar-event-due">${agendaRemainingDaysHtml(event.days_left)}</span>
@@ -10417,9 +10446,9 @@ function openCalendarEvent(event) {
     ${detailSection('重要信息', [
       ['案件名称', event.title],
       ['案件类型', event.case_type],
-      ['事项类型', `${event.label}${event.event_type ? `：${event.event_type}` : ''}`],
-      ['时间', fmt(event.due_at)],
-      ['剩余时间', daysLeftText(event.days_left)],
+      ['事项类型', event.reminder_status || `${event.label}${event.event_type ? `：${event.event_type}` : ''}`],
+      [event.reminder_status === '待核送达日' ? '短信接收日期' : event.reminder_status ? '判决送达日期' : '时间', fmt(event.due_at)],
+      ...(!event.reminder_status ? [['剩余时间', daysLeftText(event.days_left)]] : []),
       ['事项内容', event.detail, true],
       ['来源', event.source_message_id ? (event.message_created_mode === 'auto' ? '司法短信自动创建' : '司法短信人工确认') : '人工录入'],
     ])}
@@ -13686,7 +13715,12 @@ async function openJudicialMessage(messageId) {
     const categories = state.judicialMessages.categories?.length ? state.judicialMessages.categories : [item.category].filter(Boolean);
     const categoryOptions = categories.map(value=>`<option value="${esc(value)}" ${value===item.category?'selected':''}>${esc(value)}</option>`).join('');
     const destinationHtml = Object.entries(JM_DEST_LABELS).map(([value,label])=>`<label><input type="checkbox" name="jmDestination" value="${value}" ${selectedDestinations.has(value)?'checked':''} onchange="updateJudicialConfirmLabel()"> ${label}</label>`).join('');
-    const links = (item.links || []).map(link=>`<span class="tag">${esc(JM_DEST_LABELS[link.target_type] || (link.target_type === 'appeal' ? '上诉/异议期' : link.target_type))} #${Number(link.target_id)}</span>`).join(' ');
+    const links = (item.links || []).map(link => {
+      const label = link.reminder_status || JM_DEST_LABELS[link.target_type] || (link.target_type === 'appeal' ? '上诉/异议期' : link.target_type);
+      return `<span class="tag">${esc(label)} #${Number(link.target_id)}</span>`;
+    }).join(' ');
+    const pendingService = (item.links || []).find(link => link.reminder_status === '待核送达日');
+    const pendingServiceCaseId = Number(pendingService?.case_id || item.matched_case_id || 0);
     const documentStatus = {discovered:'待下载',downloading:'下载中',needs_login:'需要页面操作',waiting_confirmation:'文件已下载 · 待确认案件',downloaded:'文件已下载',verified:'文件已下载 · 已校验',archived:'文件已下载 · 已归档',failed:'下载失败',cancelled:'已取消'};
     const documentBatchActions = [];
     const documentRows = (item.documents || []).map(doc => {
@@ -13731,6 +13765,7 @@ async function openJudicialMessage(messageId) {
       <section class="detail-section jm-detail-section"><div class="jm-document-heading"><h3>送达文书</h3><div class="jm-document-heading-actions">${documentBatchActions.join('')}</div></div><div class="jm-section-content">
         <div id="jmDownloadProgress" hidden></div>
         ${documentRows?`<div class="jm-document-glow-host"><div class="jm-document-glow-content"><div class="mini-table-wrap jm-document-table"><table class="mini-table"><thead><tr><th>文件/来源</th><th>状态</th><th>提示/归档位置</th><th>操作</th></tr></thead><tbody>${documentRows}</tbody></table></div></div></div>`:'<p class="muted">这条短信中暂未发现文书链接或附件。</p>'}
+        ${pendingService ? `<p class="jm-help">核对一张网的送达记录后，在案件的「案号」中填写相应判决的送达日期。</p>${pendingServiceCaseId ? `<button type="button" class="btn" onclick="closeEditor();switchTab('cases');openDetail('cases', ${pendingServiceCaseId})">打开关联案件</button>` : ''}` : ''}
         <p class="jm-help">获取人民法院在线服务的文书时，可能向法院反馈签收回执并影响签收时间。文件状态和回执状态分别显示。需要验证的送达页可在此继续处理。未绑定本地文件夹时，文书保存在暂存区，绑定后可归档。</p>
       </div></section>
       <section class="detail-section jm-detail-section"><h3>${autoLinked ? '自动关联结果' : '确认分类与关联'}</h3><div class="jm-confirm-grid jm-section-content">
@@ -14066,7 +14101,7 @@ async function confirmJudicialMessage(messageId, archiveOnly = false) {
   const selected = state.judicialMessages.selected;
   const destinations = archiveOnly ? [] : [...document.querySelectorAll('input[name="jmDestination"]:checked')].map(input=>input.value);
   const payload = {
-    case_id:Number((archiveOnly ? selected?.matched_case_id : $('jmCaseId')?.value) || 0), category:$('jmCategory')?.value || '', destinations,
+    case_id:Number((archiveOnly ? selected?.matched_case_id : $('jmCaseId')?.value) || 0), category:(archiveOnly ? selected?.category : $('jmCategory')?.value) || '', destinations,
     fields:{ case_no:$('jmCaseNo')?.value || '', event_type:$('jmEventType')?.value || '', event_at:$('jmEventAt')?.value || '', location:$('jmLocation')?.value || '', summary:$('jmSummary')?.value || '' }
   };
   if (!payload.case_id || (!archiveOnly && (!payload.category || !destinations.length))) return toast('请选择案件、类别和至少一个写入目标');
@@ -14086,7 +14121,8 @@ async function confirmJudicialMessage(messageId, archiveOnly = false) {
   let completion = null;
   try {
     const response = await fetch(`${JM_API}/${messageId}/confirm?stream=1`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
-    if (!response.ok || !response.body) throw new Error('无法启动处理，请重试');
+    if (!response.ok) await parseApiResponse(response);
+    if (!response.body) throw new Error('无法启动处理，请重试');
     const reader = response.body.getReader(), decoder = new TextDecoder();
     let buffer = '';
     while (true) {

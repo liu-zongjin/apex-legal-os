@@ -56,7 +56,7 @@ async function openDetail(tab, id, encodedItem = '') {
     </div>` : ''}
     <button class="btn" onclick="closeEditor()">关闭</button>
     ${tab === 'appeals' && Number(item.case_id || 0) ? `<button class="btn" onclick="closeEditor();switchTab('cases');openDetail('cases', ${Number(item.case_id)})">查看案件信息</button>` : ''}
-    ${tab === 'cases' ? '' : `<button class="btn primary" onclick="openEditor('${tab}', state.editing.item)">编辑</button>`}
+    ${tab === 'cases' || (tab === 'appeals' && item.reminder_status) ? '' : `<button class="btn primary" onclick="openEditor('${tab}', state.editing.item)">编辑</button>`}
   `;
   $('drawerMask').classList.add('show');
   $('drawer').classList.add('show');

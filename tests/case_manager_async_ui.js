@@ -10,6 +10,8 @@ const spans = [
   ['async function saveCaseSection(', '\n// 所有案件详情视图'],
   ['function closeEditor(', '\nfunction clearContractWorkspaceChrome('],
   ['async function saveEditor(', '\nasync function deleteItem('],
+  ['function groupSeriesCalendarEvents(', '\nfunction openDayAgenda('],
+  ['function isEventOverdue(', '\nfunction setHideOverdue('],
 ];
 const code = spans.map(([start, end]) => {
   const a = source.indexOf(start), b = source.indexOf(end, a);
@@ -40,6 +42,10 @@ function setup(tab = 'todos') {
     resetCaseResearchWorkspace: noop, renderCaseResearchFloatHost: noop,
     forgetOpenCaseDetail: noop, rememberOpenCaseDetail: noop, renderOpenCaseDetail: noop,
     notifyCaseManagerContext: noop, currentCaseManagerPageLabel: () => '案件管理',
+    dateOnly: value => String(value || '').slice(0, 10),
+    fmt: value => String(value || ''), esc: value => String(value || ''),
+    parseDateLoose: value => value ? new Date(`${value}T00:00:00`) : null,
+    messageSourceBadge: () => '',
     toast: text => messages.push(text),
     collectForm: () => ({todo_title: '匿名待办', remind_at: '2026-11-20T09:00'}),
     refreshAll: async () => {}, requireOnlineAction: () => true,
@@ -146,6 +152,23 @@ const tests = {
       preparation.resolve(); await pending;
       assert(!editor.inlineSection);
     }
+  },
+  'pending judgment service shows a calendar reminder without deadline urgency'() {
+    const {context, state} = setup('caseCalendar');
+    state.caseCalendarDate = new Date(2026, 1, 1);
+    const pending = {id: 1, item_type: 'appeal', label: '待核送达日', reminder_status: '待核送达日',
+      due_at: '2026-02-02', days_left: null, series_id: 1, series_title: '匿名系列案件'};
+    const confirmed = {...pending, id: 2, label: '上诉/异议', reminder_status: '', days_left: 2};
+    state.caseCalendarEvents = context.groupSeriesCalendarEvents([pending, confirmed]);
+    assert.equal(state.caseCalendarEvents.length, 2);
+    assert.match(context.eventPill(pending), /待核送达日/);
+    assert.doesNotMatch(context.eventPill(pending), /class="[^"]*urgent/);
+    const pendingMobile = context.mobileCalendarListHtml().split('</button>')
+      .find(html => html.includes('<span class="tag">待核送达日</span>'));
+    assert(pendingMobile);
+    assert.doesNotMatch(pendingMobile, /class="[^"]*due-soon/);
+    assert.match(context.eventPill(confirmed), /class="[^"]*urgent/);
+    assert.equal(context.isEventOverdue(pending), false);
   },
 };
 

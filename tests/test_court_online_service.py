@@ -2,6 +2,7 @@ import asyncio
 import builtins
 import datetime as dt
 import httpx
+import json
 import sqlite3
 import tempfile
 import types
@@ -1066,6 +1067,70 @@ class CourtOnlineServiceTests(unittest.TestCase):
         self.assertEqual(cases, 1)
         self.assertEqual(layy, 1)
         self.assertEqual(stage, "已经结案")
+
+    def test_judgment_sync_uses_signed_delivery_time_and_updates_appeal(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from backend.case_manager import register_case_manager_routes
+        from backend.database import connect_database
+        from backend.database_bootstrap import init_db
+        from backend.series_manager import register_series_manager_routes
+
+        fixture_path = self.db_path.with_name('judgment.sqlite')
+
+        def get_db():
+            return connect_database(fixture_path, close_on_exit=True)
+
+        init_db(fixture_path, get_db)
+        app = FastAPI()
+        services = register_case_manager_routes(app, get_db, Path(__file__).resolve().parents[1] / 'frontend')
+        register_series_manager_routes(app, get_db, calendar_hooks=services)
+        court.register_court_online_service_routes(app, get_db, case_services=services)
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        number = '（2026）粤01民初101号'
+        created = client.post('/api/case-manager/cases', json={'title': '匿名案件', 'case_numbers': [{
+            'case_no': number, 'first_filing_at': '2026-01-12', 'second_filing_at': '2026-06-01',
+        }]})
+        self.assertEqual(created.status_code, 200, created.text)
+        case_id = created.json()['id']
+        with get_db() as conn:
+            row_id = conn.execute(
+                """INSERT INTO case_manager_court_online_cases(remote_id,case_number,judgment_date,raw_json,
+                   first_seen,updated_at,account_id) VALUES('anonymous-court-case',?,'2026-01-31',?,'old','old','legacy')""",
+                (number, json.dumps({'cah': number, 'dsxrq': '2026-02-10'})),
+            ).lastrowid
+            for remote, status, raw, account in (
+                ('unsigned', '1', {'sdsj': '2026-02-01'}, 'legacy'),
+                ('generic-date', '2', {'createTime': '2026-02-01'}, 'legacy'),
+                ('other-account', '2', {'sdsj': '2026-02-03'}, 'another-account'),
+            ):
+                conn.execute(
+                    """INSERT INTO case_manager_court_online_records(remote_id,kind,title,published_at,delivery_status,
+                       case_number,raw_json,stored_at,updated_at,account_id)
+                       VALUES (?,'delivery','民事判决书','2026-01-31',?,?,?,'old','old',?)""",
+                    (remote, status, number, json.dumps(raw), account),
+                )
+            conn.commit()
+        path = f'/api/case-manager/court-online/cases/{row_id}'
+        plan = client.get(f'{path}/sync-plan', params={'case_id': case_id})
+        self.assertEqual(plan.status_code, 200, plan.text)
+        self.assertFalse(any(field['key'] == 'judgment_at' for field in plan.json()['fields']))
+        with get_db() as conn:
+            conn.execute("UPDATE case_manager_court_online_records SET raw_json=? WHERE remote_id='generic-date'",
+                         (json.dumps({'sdsj': '2026-02-01T16:05:00Z'}),))
+            conn.commit()
+        synced = client.post(f'{path}/sync', json={'case_id': case_id, 'fields': ['judgment_at']})
+        self.assertEqual(synced.status_code, 200, synced.text)
+        self.assertEqual(synced.json()['synced'], ['judgment_at'])
+        detail = client.get('/api/case-manager/cases', params={'case_id': case_id})
+        self.assertEqual(detail.status_code, 200, detail.text)
+        case = detail.json()
+        case_number, = case['case_numbers']
+        self.assertEqual((case_number['first_filing_at'], case_number['first_judgment_served_at'], case_number['second_filing_at']),
+                         ('2026-01-12', '2026-02-02', '2026-06-01'))
+        appeal, = case['appeals']
+        self.assertEqual(appeal['deadline_at'], '2026-02-24')
 
     def test_court_online_links_matches_by_link_and_normalized_case_number(self):
         from backend.case_manager import court_online_links

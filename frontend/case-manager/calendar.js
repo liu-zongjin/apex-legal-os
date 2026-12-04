@@ -19,8 +19,21 @@ async function loadCaseCalendar() {
   renderCaseCalendar();
 }
 function groupSeriesCalendarEvents(items) {
-  const ordinary=[]; const groups=new Map();
-  items.forEach(item=>{if(!item.series_id){ordinary.push(item);return;}const key=`${item.series_id}|${dateOnly(item.due_at)}|${item.item_type}`;if(!groups.has(key))groups.set(key,{...item,id:`series-calendar-${key}`,title:item.series_title,series_group:true,group_items:[],group_date:dateOnly(item.due_at)});groups.get(key).group_items.push(item);});
+  const ordinary = [];
+  const groups = new Map();
+  items.forEach(item => {
+    if (!item.series_id) {
+      ordinary.push(item);
+      return;
+    }
+    const date = dateOnly(item.due_at);
+    const status = item.reminder_status ? `|${item.reminder_status}` : '';
+    const key = `${item.series_id}|${date}|${item.item_type}${status}`;
+    if (!groups.has(key)) {
+      groups.set(key, { ...item, id: `series-calendar-${key}`, title: item.series_title, series_group: true, group_items: [], group_date: date });
+    }
+    groups.get(key).group_items.push(item);
+  });
   return [...ordinary,...groups.values()].map(item=>item.series_group?{...item,group_count:item.group_items.length,detail:item.group_items.map(x=>`${x.series_code||''} ${x.child_display_name||''}：${x.event_type||''}`).join('\n')}:item);
 }
 function renderCaseCalendar() {
@@ -125,11 +138,11 @@ function calendarMonthGrid() {
   return `<div class="calendar-grid">${weekdays}${cells.join('')}</div>`;
 }
 function eventPill(event) {
-  const urgency = event.days_left !== null && event.days_left !== undefined && event.days_left <= 3 ? ' urgent' : '';
+  const urgency = calendarEventAttention(event) ? ' urgent' : '';
   return `<button class="cal-event ${event.item_type}${urgency}" title="${esc(event.title)}" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>${esc(eventShortLabel(event))}</button>`;
 }
 function eventShortLabel(event) {
-  const prefix = { todo: '待办', hearing: '开庭', preservation: '保全', appeal: '期限' }[event.item_type] || '事项';
+  const prefix = event.reminder_status || { todo: '待办', hearing: '开庭', preservation: '保全', appeal: '期限' }[event.item_type] || '事项';
   return `${prefix}${event.message_created_mode === 'auto' ? ' · 短信自动' : event.source_message_id ? ' · 短信' : ''}${event.series_group ? ` · ${event.group_count}项` : ''} ${event.title || ''}`;
 }
 function daysLeftText(days) {
@@ -151,12 +164,16 @@ function agendaRemainingDaysHtml(days) {
   const urgencyClass = value <= 3 ? ' remaining-days-urgent' : value <= 14 ? ' remaining-days-soon' : '';
   return `<span class="remaining-days${urgencyClass}" title="还有 ${value} 天">还有 <span class="remaining-days-number">${value}</span> 天</span>`;
 }
+function calendarEventAttention(event) {
+  if (event.reminder_status || event.days_left == null) return '';
+  if (event.days_left < 0) return 'overdue';
+  return event.days_left <= 3 ? 'due-soon' : '';
+}
 function agendaListHtml() {
   const events = [...(state.caseCalendarEvents || [])].sort((a, b) => String(a.due_at).localeCompare(String(b.due_at)));
   if (!events.length) return '<div class="empty">当前筛选下暂无日历事项</div>';
   const tagClass = event => event.item_type === 'todo' ? 'success' : event.item_type === 'preservation' ? 'success' : event.item_type === 'appeal' ? '' : 'danger';
-  const attentionClass = event => event.days_left < 0 ? 'overdue' : event.days_left <= 3 ? 'due-soon' : event.item_type === 'todo' ? 'todo' : '';
-  return events.map(event => `<button class="agenda-item ${event.item_type || ''} ${attentionClass(event)}" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>
+  return events.map(event => `<button class="agenda-item ${event.item_type || ''} ${calendarEventAttention(event)}" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>
     <div class="agenda-item-title"><span class="tag ${tagClass(event)}">${esc(event.label)}</span>${messageSourceBadge(event)} ${esc(event.title || (event.item_type === 'todo' ? '普通待办' : ''))}</div>
     <div class="agenda-meta"><span>${esc(fmt(event.due_at))}</span><span class="days-left">${agendaRemainingDaysHtml(event.days_left)}</span></div>
   </button>`).join('');
@@ -184,10 +201,10 @@ function mobileCalendarListHtml() {
     return `<section class="mobile-calendar-day">
       <div class="mobile-calendar-day-head"><strong>${esc(dayText)}</strong><span>${items.length} 项</span></div>
       <div class="mobile-calendar-events">${items.map(event => {
-        const attention = event.days_left < 0 ? ' overdue' : event.days_left <= 3 ? ' due-soon' : '';
+        const attention = calendarEventAttention(event);
         const detail = String(event.detail || '').trim();
-        return `<button class="mobile-calendar-event ${esc(event.item_type || '')}${attention}" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>
-          <div class="mobile-calendar-event-head"><span class="tag">${esc(typeLabels[event.item_type] || event.label || '事项')}</span>${messageSourceBadge(event)}<span class="mobile-calendar-event-time">${esc(fmt(event.due_at).slice(11) || '全天')}</span></div>
+        return `<button class="mobile-calendar-event ${esc(event.item_type || '')} ${attention}" onclick='openCalendarEvent(${JSON.stringify(event).replace(/'/g, '&#39;')})'>
+          <div class="mobile-calendar-event-head"><span class="tag">${esc(event.reminder_status || typeLabels[event.item_type] || event.label || '事项')}</span>${messageSourceBadge(event)}<span class="mobile-calendar-event-time">${esc(fmt(event.due_at).slice(11) || '全天')}</span></div>
           <strong>${esc(event.title || '未命名案件')}</strong>
           ${detail ? `<span class="mobile-calendar-event-detail">${esc(detail)}</span>` : ''}
           <span class="mobile-calendar-event-due">${agendaRemainingDaysHtml(event.days_left)}</span>
@@ -227,9 +244,9 @@ function openCalendarEvent(event) {
     ${detailSection('重要信息', [
       ['案件名称', event.title],
       ['案件类型', event.case_type],
-      ['事项类型', `${event.label}${event.event_type ? `：${event.event_type}` : ''}`],
-      ['时间', fmt(event.due_at)],
-      ['剩余时间', daysLeftText(event.days_left)],
+      ['事项类型', event.reminder_status || `${event.label}${event.event_type ? `：${event.event_type}` : ''}`],
+      [event.reminder_status === '待核送达日' ? '短信接收日期' : event.reminder_status ? '判决送达日期' : '时间', fmt(event.due_at)],
+      ...(!event.reminder_status ? [['剩余时间', daysLeftText(event.days_left)]] : []),
       ['事项内容', event.detail, true],
       ['来源', event.source_message_id ? (event.message_created_mode === 'auto' ? '司法短信自动创建' : '司法短信人工确认') : '人工录入'],
     ])}

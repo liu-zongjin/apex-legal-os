@@ -28,9 +28,11 @@ from .qcc_mcp import (
     resolve_company_candidates as qcc_search_company_candidates,
 )
 from .judicial_messages import (
-    annotate_message_sources, judgment_deadline_date, judgment_deadline_key, judgment_deadline_note,
+    AUTO_FIRST_JUDGMENT_APPEAL_NOTE, AUTO_FIRST_JUDGMENT_HOLIDAY_NOTE, annotate_message_sources,
+    is_generated_judgment_reminder, judgment_deadline_fields, judgment_deadline_key, judgment_reminder_status,
     register_judicial_message_routes,
 )
+from .legal_deadlines import civil_judgment_appeal_deadline
 from .download_center import create_judicial_tracker, update_judicial_tracker
 from .prepaid_expenses import prepaid_expense_offline_snapshot, register_prepaid_expense_routes
 from .pwa import PWA_SHELL_VERSION
@@ -109,7 +111,6 @@ def case_record_plain_text(content: str) -> str:
     return ''.join(parser.parts).strip('\n')
 
 
-AUTO_FIRST_JUDGMENT_APPEAL_NOTE = "由一审判决送达时间自动生成"
 COMMON_CIVIL_CASE_CAUSES = [
     "人格权纠纷",
     "生命权、身体权、健康权纠纷",
@@ -1491,7 +1492,9 @@ def register_case_manager_routes(
             case["preservations"] = annotate_preservations(conn, [row_dict(r) for r in conn.execute(
                 "SELECT * FROM case_manager_preservations WHERE case_id=? ORDER BY date(deadline_at) DESC,id DESC",
                 (case_id,)).fetchall()])
-            case["appeals"] = [row_dict(r) for r in conn.execute("SELECT * FROM case_manager_appeals WHERE case_id=? ORDER BY date(deadline_at) DESC,id DESC", (case_id,)).fetchall()]
+            case["appeals"] = [annotate_appeal_status(dict(r)) for r in conn.execute(
+                "SELECT * FROM case_manager_appeals WHERE case_id=? ORDER BY date(deadline_at) DESC,id DESC", (case_id,),
+            )]
             case["claims"] = [row_dict(r) for r in conn.execute("SELECT * FROM case_manager_claims WHERE case_id=? ORDER BY sort_order,id", (case_id,)).fetchall()]
             case["milestones"] = [row_dict(r) for r in conn.execute("SELECT * FROM case_manager_milestones WHERE case_id=? ORDER BY datetime(happened_at),sort_order,id", (case_id,)).fetchall()]
             audit_logs = [
@@ -1548,6 +1551,19 @@ def register_case_manager_routes(
             return False
         return due >= dt.date.today() - dt.timedelta(days=overdue_days)
 
+    def annotate_appeal_status(item: Dict[str, Any]) -> Dict[str, Any]:
+        if status := judgment_reminder_status(item):
+            return {**item, "deadline_at": "", "period_days": None, "reminder_status": status}
+        return item
+
+    def appeal_event(row) -> Dict[str, Any]:
+        item = annotate_appeal_status(dict(row))
+        status = item.get("reminder_status")
+        return {**item, "item_type": "appeal", "label": status or "上诉/异议",
+                "event_type": status or item["appeal_type"], "reminder_type": status or item["appeal_type"],
+                "due_at": item["start_at"] if status else item["deadline_at"],
+                "detail": item["notes"] if status else item["case_no"]}
+
     def dashboard_data() -> Dict[str, Any]:
         cleanup_deleted_cases()
         today = dt.date.today()
@@ -1565,9 +1581,9 @@ def register_case_manager_routes(
             preservations = [row_dict(r) for r in conn.execute("""SELECT p.id,p.case_id,p.title,p.preservation_type AS reminder_type,p.deadline_at AS due_at,p.asset_content AS detail,'preservation' AS item_type
                 FROM case_manager_preservations p JOIN case_manager_cases c ON c.id=p.case_id
                 WHERE p.deadline_at<>'' AND COALESCE(c.source_status, 'active')='active'""").fetchall()]
-            appeals = [row_dict(r) for r in conn.execute("""SELECT a.id,a.case_id,a.title,a.appeal_type AS reminder_type,a.deadline_at AS due_at,a.case_no AS detail,'appeal' AS item_type
+            appeals = [appeal_event(r) for r in conn.execute("""SELECT a.*
                 FROM case_manager_appeals a JOIN case_manager_cases c ON c.id=a.case_id
-                WHERE a.deadline_at<>'' AND COALESCE(c.source_status, 'active')='active'""").fetchall()]
+                WHERE (a.deadline_at<>'' OR a.start_at<>'') AND COALESCE(c.source_status, 'active')='active'""").fetchall()]
             settings = row_dict(conn.execute("SELECT * FROM case_manager_calendar_settings WHERE id=1").fetchone())
             try:
                 judicial_pending = conn.execute(
@@ -1576,9 +1592,10 @@ def register_case_manager_routes(
             except Exception:
                 judicial_pending = 0
         todos = todo_occurrences_between(todo_rows, today - dt.timedelta(days=15), today + dt.timedelta(days=30), 1000)
+        appeals = [item for item in appeals if item["due_at"]]
         items = todos + hearings + preservations + appeals
         for item in items:
-            item["bucket"] = reminder_bucket(item.get("due_at") or "")
+            item["bucket"] = "pending" if item.get("reminder_status") else reminder_bucket(item.get("due_at") or "")
         counts = {
             "cases": cases_count,
             "todos": sum(1 for item in todos if is_current_reminder(item.get("due_at") or "")),
@@ -1593,76 +1610,118 @@ def register_case_manager_routes(
             "judicial_messages_pending": judicial_pending,
         }
         upcoming = sorted(
-            [i for i in items if i["bucket"] in {"overdue", "today", "week", "month"}],
+            [i for i in items if i["bucket"] in {"overdue", "today", "week", "month"}
+             or (i["bucket"] == "pending" and is_current_reminder(i["due_at"]))],
             key=lambda x: (parse_date(x.get("due_at")) or dt.date.max, x.get("id") or 0),
         )[:80]
         return {"counts": counts, "upcoming": upcoming, "calendar": settings or {"enabled": 0, "calendar_name": DEFAULT_CALENDAR_NAME}}
 
 
-    def sync_judgment_appeals(case_id: int, case_title: str, case_numbers: List[Dict[str, Any]]) -> None:
-        with get_db() as conn:
-            old_ids = [
-                int(r[0])
-                for r in conn.execute(
-                    "SELECT id FROM case_manager_appeals WHERE case_id=? AND notes=?",
-                    (case_id, AUTO_FIRST_JUDGMENT_APPEAL_NOTE),
-                ).fetchall()
-            ]
-        for item_id in old_ids:
-            calendar.delete_calendar_sync_record("appeal", item_id)
-        new_ids: List[int] = []
-        with get_db() as conn:
-            if old_ids:
-                conn.executemany("DELETE FROM case_manager_appeals WHERE id=?", [(item_id,) for item_id in old_ids])
-            for case_no in case_numbers:
-                number = norm(case_no.get("case_no"))
-                sms_reminders = {}
-                for stage, field in (("first", "first_judgment_served_at"), ("second", "second_judgment_effective_at")):
-                    start = parse_date(case_no.get(field))
-                    if not start or not number:
-                        continue
-                    reminder = conn.execute(
-                        "SELECT * FROM case_manager_appeals WHERE case_id=? AND source_key=?",
-                        (case_id, judgment_deadline_key(case_id, stage, number)),
-                    ).fetchone()
-                    if not reminder:
-                        continue
-                    sms_reminders[stage] = reminder
-                    if reminder["notes"] != judgment_deadline_note(stage, False) or reminder["updated_at"] != reminder["created_at"]:
-                        continue
-                    deadline = judgment_deadline_date(start, stage)
-                    conn.execute(
-                        "UPDATE case_manager_appeals SET start_at=?,period_days=?,deadline_at=?,notes=?,updated_at=? WHERE id=?",
-                        (start.isoformat(), (deadline - start).days, deadline.isoformat(), judgment_deadline_note(stage, True),
-                         now_iso(), reminder["id"]),
-                    )
-                    new_ids.append(int(reminder["id"]))
-                served = parse_date(case_no.get("first_judgment_served_at"))
-                if not served or "first" in sms_reminders:
+    def save_judgment_appeals(conn, case_id: int, case_title: str) -> Tuple[List[int], List[int]]:
+        case_numbers = [dict(row) for row in conn.execute(
+            "SELECT * FROM case_manager_case_numbers WHERE case_id=? ORDER BY sort_order,id", (case_id,),
+        )]
+        existing = [dict(row) for row in conn.execute(
+            """SELECT a.*, EXISTS(SELECT 1 FROM case_manager_audit_logs l
+                   WHERE l.entity_type='appeal' AND l.entity_id=a.id AND l.action='updated') AS manually_edited
+               FROM case_manager_appeals a WHERE a.case_id=?""", (case_id,),
+        )]
+        existing_by_key = {row["source_key"]: row for row in existing}
+        manual_notes = {AUTO_FIRST_JUDGMENT_APPEAL_NOTE, AUTO_FIRST_JUDGMENT_HOLIDAY_NOTE}
+        auto_manual = {row["id"] for row in existing if row["notes"] in manual_notes and not row["manually_edited"]
+                       and row["source_key"] == source_key("first_judgment_appeal", case_id, row["case_no"], row["court"])}
+        removed_ids = set(auto_manual)
+        generated_sms = set()
+        changed_ids = []
+        for stage, field, types in (
+            ("first", "first_judgment_served_at", {"上诉", "上诉期"}),
+            ("second", "second_judgment_effective_at", {"再审审查", "申请再审", "再审申请"}),
+        ):
+            dates_by_number = {}
+            for number_row in case_numbers:
+                number = normalize_case_no(number_row["case_no"])
+                served = parse_date(number_row[field])
+                if number and served:
+                    dates_by_number.setdefault(number, set()).add(served)
+            for reminder in existing:
+                number = normalize_case_no(reminder["case_no"])
+                if (not number or reminder["appeal_type"] not in types
+                        or reminder["source_key"] != judgment_deadline_key(case_id, stage, number)):
                     continue
-                deadline = served + dt.timedelta(days=15)
-                appeal_item = {
-                    "case_id": case_id,
-                    "title": case_title,
-                    "appeal_type": "上诉",
-                    "start_at": served.isoformat(),
-                    "period_days": 15,
-                    "deadline_at": deadline.isoformat(),
-                    "case_no": norm(case_no.get("case_no")),
-                    "court": norm(case_no.get("court")),
-                    "court_contact": "",
-                    "party_contact": "",
-                    "notes": AUTO_FIRST_JUDGMENT_APPEAL_NOTE,
-                    "source_key": source_key(
-                        "first_judgment_appeal",
-                        case_id,
-                        case_no.get("case_no"),
-                        case_no.get("court"),
-                    ),
-                }
-                new_ids.append(upsert_appeal(conn, appeal_item))
-            conn.commit()
-        for item_id in new_ids:
+                generated_sms.add((stage, number))
+                if reminder["manually_edited"] or not is_generated_judgment_reminder(reminder, stage):
+                    continue
+                dates = dates_by_number.get(number, set())
+                recorded_start = next(iter(dates)) if len(dates) == 1 else None
+                received_at = None
+                if recorded_start is None:
+                    source = conn.execute(
+                        """SELECT m.received_at FROM case_manager_message_links l
+                           JOIN case_manager_judicial_messages m ON m.id=l.message_id
+                           WHERE l.target_type='appeal' AND l.target_id=? AND l.case_id=? ORDER BY l.id LIMIT 1""",
+                        (reminder["id"], case_id),
+                    ).fetchone()
+                    if source:
+                        received_at = source["received_at"]
+                    elif judgment_reminder_status(reminder) == "待核送达日":
+                        received_at = reminder["start_at"]
+                fields = judgment_deadline_fields(stage, recorded_start=recorded_start, received_at=received_at)
+                if any(reminder[key] != value for key, value in fields.items()):
+                    conn.execute(
+                        """UPDATE case_manager_appeals SET start_at=:start_at,period_days=:period_days,
+                           deadline_at=:deadline_at,notes=:notes,updated_at=:updated_at WHERE id=:id""",
+                        {**fields, "updated_at": now_iso(), "id": reminder["id"]},
+                    )
+                    changed_ids.append(reminder["id"])
+
+        for number_row in case_numbers:
+            served = parse_date(number_row["first_judgment_served_at"])
+            number = normalize_case_no(number_row["case_no"])
+            if not served or ("first", number) in generated_sms:
+                continue
+            if number and any(
+                row["id"] not in auto_manual
+                and row["appeal_type"] in {"上诉", "上诉期"} and normalize_case_no(row["case_no"]) == number
+                for row in existing
+            ):
+                continue
+            deadline = civil_judgment_appeal_deadline(served)
+            key = source_key("first_judgment_appeal", case_id, number_row["case_no"], number_row["court"])
+            row = existing_by_key.get(key)
+            fields = {
+                "title": case_title, "start_at": served.isoformat(),
+                "period_days": 15 if deadline else None, "deadline_at": deadline.isoformat() if deadline else "",
+                "notes": AUTO_FIRST_JUDGMENT_APPEAL_NOTE if deadline else AUTO_FIRST_JUDGMENT_HOLIDAY_NOTE,
+            }
+            if row:
+                if row["id"] not in auto_manual:
+                    continue
+                removed_ids.discard(row["id"])
+                if any(row[field] != value for field, value in fields.items()):
+                    conn.execute(
+                        """UPDATE case_manager_appeals SET title=:title,start_at=:start_at,period_days=:period_days,
+                           deadline_at=:deadline_at,notes=:notes,updated_at=:updated_at WHERE id=:id""",
+                        {**fields, "updated_at": now_iso(), "id": row["id"]},
+                    )
+                    changed_ids.append(row["id"])
+            else:
+                stamp = now_iso()
+                inserted = conn.execute(
+                    """INSERT INTO case_manager_appeals
+                       (case_id,title,appeal_type,start_at,period_days,deadline_at,case_no,court,notes,created_at,updated_at,source_key)
+                       VALUES (?,?,'上诉',?,?,?,?,?,?,?,?,?) ON CONFLICT(source_key) DO NOTHING""",
+                    (case_id, case_title, fields["start_at"], fields["period_days"], fields["deadline_at"],
+                     number_row["case_no"], number_row["court"], fields["notes"], stamp, stamp, key),
+                )
+                if inserted.rowcount:
+                    changed_ids.append(int(inserted.lastrowid))
+        conn.executemany("DELETE FROM case_manager_appeals WHERE id=?", [(item_id,) for item_id in removed_ids])
+        return changed_ids, sorted(removed_ids)
+
+    def sync_judgment_calendar(changed_ids: List[int], removed_ids: List[int]) -> None:
+        for item_id in removed_ids:
+            calendar.delete_calendar_sync_record("appeal", item_id)
+        for item_id in changed_ids:
             calendar.auto_sync_if_enabled("appeal", item_id)
 
     @app.get("/case-manager")
@@ -2666,17 +2725,21 @@ def register_case_manager_routes(
                 items.extend([{**row_dict(r), "item_type": "preservation", "label": "财产保全"} for r in rows])
             if "appeal" in selected:
                 rows = conn.execute(
-                    """SELECT a.id,a.case_id,a.title,a.appeal_type AS event_type,a.deadline_at AS due_at,a.case_no AS detail,
-                              a.case_no,a.court,a.court_contact,a.party_contact,c.case_type
+                    """SELECT a.*,c.case_type
                        FROM case_manager_appeals a JOIN case_manager_cases c ON c.id=a.case_id
-                       WHERE a.deadline_at<>'' AND COALESCE(c.source_status, 'active')='active'
-                         AND date(a.deadline_at) BETWEEN date(?) AND date(?)""",
-                    (start_date.isoformat(), end_date.isoformat()),
+                       WHERE COALESCE(c.source_status, 'active')='active'
+                         AND (date(a.deadline_at) BETWEEN date(?) AND date(?)
+                              OR (a.deadline_at='' AND date(a.start_at) BETWEEN date(?) AND date(?)))""",
+                    (start_date.isoformat(), end_date.isoformat()) * 2,
                 ).fetchall()
-                items.extend([{**row_dict(r), "item_type": "appeal", "label": "上诉/异议"} for r in rows])
+                for row in rows:
+                    item = appeal_event(row)
+                    event_date = parse_date(item["due_at"])
+                    if event_date and start_date <= event_date <= end_date:
+                        items.append(item)
         for item in items:
             due = parse_date(item.get("due_at"))
-            item["days_left"] = (due - today).days if due else None
+            item["days_left"] = (due - today).days if due and not item.get("reminder_status") else None
             item["date"] = due.isoformat() if due else ""
         items = annotate_series_reminders(sorted(items, key=lambda x: (parse_datetime(x.get("due_at")) or dt.datetime.max, x.get("id") or 0))[:max_items])
         annotate_message_sources(get_db, items)
@@ -2769,7 +2832,7 @@ def register_case_manager_routes(
             "todos": list_table(get_db, "todos", limit=1000),
             "hearings": list_table(get_db, "hearings", limit=1000),
             "preservations": list_table(get_db, "preservations", limit=1000),
-            "appeals": list_table(get_db, "appeals", limit=1000),
+            "appeals": [annotate_appeal_status(item) for item in list_table(get_db, "appeals", limit=1000)],
             "prepaid_expenses": prepaid_expense_offline_snapshot(get_db),
             "events": all_events,
             "options": {
@@ -2786,7 +2849,6 @@ def register_case_manager_routes(
     @app.post("/api/case-manager/cases")
     async def create_case(request: Request):
         body = await request.json()
-        saved_case_numbers: List[Dict[str, Any]] = []
         requested_stage = norm(body.get("current_stage"))
         if not requested_stage and body.get("stage_selection_explicit") is not True:
             requested_stage = next(
@@ -2828,7 +2890,6 @@ def register_case_manager_routes(
                     saved["second_filing_at"],
                     saved["second_judgment_effective_at"],
                 )
-                saved_case_numbers.append(saved)
             activate_case_managed_options(
                 conn,
                 norm(body.get("case_type")),
@@ -2847,15 +2908,15 @@ def register_case_manager_routes(
                 after_state,
                 CASE_AUDIT_LABELS,
             )
+            calendar_changes = save_judgment_appeals(conn, case_id, norm(body.get("title")))
             conn.commit()
-        sync_judgment_appeals(case_id, norm(body.get("title")), saved_case_numbers)
+        sync_judgment_calendar(*calendar_changes)
         return get_case_detail(case_id)
 
     @app.put("/api/case-manager/cases/{case_id}")
     async def update_case(case_id: int, request: Request):
         body = await request.json()
         stamp = now_iso()
-        saved_case_numbers: List[Dict[str, Any]] = []
         requested_stage = norm(body.get("current_stage")) or next(
             (norm(item.get("number_type")) for item in reversed(body.get("case_numbers") or []) if norm(item.get("number_type"))),
             "",
@@ -2907,7 +2968,6 @@ def register_case_manager_routes(
                     saved["second_filing_at"],
                     saved["second_judgment_effective_at"],
                 )
-                saved_case_numbers.append(saved)
             activate_case_managed_options(
                 conn,
                 norm(body.get("case_type")),
@@ -2926,8 +2986,9 @@ def register_case_manager_routes(
                 after_state,
                 CASE_AUDIT_LABELS,
             )
+            calendar_changes = save_judgment_appeals(conn, case_id, norm(body.get("title")))
             conn.commit()
-        sync_judgment_appeals(case_id, norm(body.get("title")), saved_case_numbers)
+        sync_judgment_calendar(*calendar_changes)
         return get_case_detail(case_id)
 
     @app.put("/api/case-manager/cases/{case_id}/pinned")
@@ -3574,7 +3635,10 @@ def register_case_manager_routes(
 
     @app.get("/api/case-manager/appeals")
     def get_appeals(q: str = "", search_field: str = "all", due: str = "", limit: int = 300):
-        return {"items": annotate_series_reminders(list_table(get_db, "appeals", q=q, search_field=search_field, due=due, limit=limit))}
+        items = [annotate_appeal_status(item) for item in list_table(get_db, "appeals", q=q, search_field=search_field, due=due, limit=limit)]
+        if due:
+            items = [item for item in items if not item.get("reminder_status")]
+        return {"items": annotate_series_reminders(items)}
 
     @app.post("/api/case-manager/appeals")
     async def create_appeal(request: Request):
@@ -3717,8 +3781,12 @@ def register_case_manager_routes(
                     WHERE h.hearing_at<>'' AND COALESCE(c.source_status, 'active')='active'""").fetchall()]
                 + [("preservation", r["id"]) for r in conn.execute("""SELECT p.id FROM case_manager_preservations p JOIN case_manager_cases c ON c.id=p.case_id
                     WHERE p.deadline_at<>'' AND COALESCE(c.source_status, 'active')='active'""").fetchall()]
-                + [("appeal", r["id"]) for r in conn.execute("""SELECT a.id FROM case_manager_appeals a JOIN case_manager_cases c ON c.id=a.case_id
-                    WHERE a.deadline_at<>'' AND COALESCE(c.source_status, 'active')='active'""").fetchall()]
+                + [("appeal", r["id"]) for r in conn.execute("""SELECT a.id,a.deadline_at,a.start_at,a.notes,s.item_id AS synced_id
+                    FROM case_manager_appeals a JOIN case_manager_cases c ON c.id=a.case_id
+                    LEFT JOIN case_manager_calendar_sync s ON s.item_type='appeal' AND s.item_id=a.id
+                    WHERE COALESCE(c.source_status, 'active')='active'
+                      AND (a.deadline_at<>'' OR s.item_id IS NOT NULL OR date(a.start_at)>=date('now','localtime'))""").fetchall()
+                   if r["deadline_at"] or r["synced_id"] or judgment_reminder_status(dict(r))]
             )
         for item_type, item_id in items:
             item = calendar.calendar_item(item_type, int(item_id)) or {"id": item_id, "title": ""}
@@ -3726,7 +3794,9 @@ def register_case_manager_routes(
                 "item_type": item_type,
                 "item_id": int(item_id),
                 "title": calendar_item_label(item_type, item),
-                "due_at": item.get("remind_at") if item_type == "todo" else item.get("hearing_at") if item_type == "hearing" else item.get("deadline_at"),
+                "due_at": (item.get("start_at") if item_type == "appeal" and judgment_reminder_status(item)
+                           else item.get("remind_at") if item_type == "todo"
+                           else item.get("hearing_at") if item_type == "hearing" else item.get("deadline_at")),
                 "status": "pending",
                 "message": "",
             }
@@ -3799,5 +3869,7 @@ def register_case_manager_routes(
         "clear_case_calendar_items": calendar.clear_case_calendar_items,
         "sync_case_calendar_items_if_enabled": calendar.sync_case_calendar_items_if_enabled,
         "save_hearing": save_imported_hearing,
+        "save_judgment_appeals": save_judgment_appeals,
+        "sync_judgment_calendar": sync_judgment_calendar,
         "sync_hearing_calendar": lambda hearing_id: calendar.auto_sync_if_enabled("hearing", hearing_id),
     }

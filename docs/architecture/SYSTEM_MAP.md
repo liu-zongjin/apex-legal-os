@@ -1230,6 +1230,15 @@ Background SMS downloads are separately opt-in because the provider can submit
 an electronic receipt. The case ledger resolves current and historical SMS
 references through the existing case-manager SMS deep link.
 
+Judgment reminders share the State Council holiday calendar in
+`backend/legal_deadlines.py`. Case-number saves and confirmed Court Online
+syncs reconcile generated reminders in the same database transaction. Portal
+sync accepts an explicit electronic service time for a signed judgment with a
+matching case number. SMS-only reminders have an empty deadline and appear on
+the receive day with `reminder_status` set to `待核送达日`. Missing official
+holiday data produces `待核休假安排`. Migration 33 corrects identifiable
+generated legacy rows while preserving manual edits, record IDs and sync links.
+
 ## Judicial SMS document download progress
 
 The existing download POST remains synchronous and adds a `progress` result.

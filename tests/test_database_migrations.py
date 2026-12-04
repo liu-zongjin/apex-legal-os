@@ -23,7 +23,7 @@ class DatabaseMigrationTests(unittest.TestCase):
                 """)
                 connection.executemany("INSERT INTO schema_migrations VALUES (?,'old','2026-12-02')",
                                        [(i,) for i in range(1, 31)])
-            self.assertEqual(migrate_database(database, root / "backups"), [31, 32])
+            self.assertEqual(migrate_database(database, root / "backups"), [31, 32, 33])
             with sqlite3.connect(database) as connection:
                 self.assertEqual(connection.execute("SELECT * FROM case_manager_preservations").fetchone(),
                                  (7, "匿名财产", ""))
@@ -31,7 +31,7 @@ class DatabaseMigrationTests(unittest.TestCase):
                                  (7, "/anonymous/notice.docx", ""))
                 self.assertEqual(connection.execute("SELECT COUNT(*) FROM case_manager_preservation_renewals").fetchone(), (0,))
                 self.assertEqual(connection.execute("SELECT COUNT(*) FROM case_manager_judicial_automation_notices").fetchone(), (0,))
-            with sqlite3.connect(next((root / "backups").glob("*-before-v32-*.db"))) as backup:
+            with sqlite3.connect(next((root / "backups").glob("*-before-v33-*.db"))) as backup:
                 self.assertEqual(backup.execute("SELECT * FROM case_manager_preservations").fetchone(), (7, "匿名财产"))
 
     def test_migrations_are_repeat_safe_and_back_up_existing_database(self):
@@ -45,11 +45,11 @@ class DatabaseMigrationTests(unittest.TestCase):
                     connection.execute("CREATE TABLE existing_record (id INTEGER PRIMARY KEY)")
                     connection.execute("INSERT INTO existing_record VALUES (1)")
                 backup_root = root / "backups"
-                self.assertEqual(migrate_database(database, backup_root), list(range(1, 33)))
+                self.assertEqual(migrate_database(database, backup_root), list(range(1, 34)))
                 self.assertEqual(migrate_database(database, backup_root), [])
                 with sqlite3.connect(database) as connection:
                     self.assertEqual(connection.execute("SELECT count(*) FROM existing_record").fetchone()[0], 1)
-                    self.assertEqual(connection.execute("SELECT version FROM schema_migrations").fetchall(), [(i,) for i in range(1, 33)])
+                    self.assertEqual(connection.execute("SELECT version FROM schema_migrations").fetchall(), [(i,) for i in range(1, 34)])
                     self.assertIsNotNone(connection.execute(
                         "SELECT name FROM sqlite_master WHERE type='table' AND name='case_archive_saves'"
                     ).fetchone())
@@ -72,7 +72,7 @@ class DatabaseMigrationTests(unittest.TestCase):
                 """)
                 connection.executemany("INSERT INTO schema_migrations VALUES (?,'old','2026-11-20')",
                                        [(i,) for i in range(1, 28)])
-            self.assertEqual(migrate_database(database, backups), [28, 29, 30, 31, 32])
+            self.assertEqual(migrate_database(database, backups), [28, 29, 30, 31, 32, 33])
             with sqlite3.connect(database) as connection:
                 self.assertEqual(connection.execute(
                     "SELECT history_key,context_json,filed_case_id FROM ai_ask_conversations"
@@ -80,7 +80,7 @@ class DatabaseMigrationTests(unittest.TestCase):
                 self.assertEqual(connection.execute(
                     "SELECT content,version,status FROM memory_versions WHERE memory_id=2"
                 ).fetchone(), ("匿名历史内容", 3, ""))
-            with sqlite3.connect(next(backups.glob("*-before-v32-*.db"))) as connection:
+            with sqlite3.connect(next(backups.glob("*-before-v33-*.db"))) as connection:
                 self.assertEqual(connection.execute("SELECT * FROM ai_ask_conversations").fetchone(),
                                  (1, "ask_history_fixture", "null"))
 
@@ -93,7 +93,7 @@ class DatabaseMigrationTests(unittest.TestCase):
             with sqlite3.connect(database) as connection:
                 connection.execute("CREATE TABLE existing_record (id INTEGER PRIMARY KEY)")
 
-            self.assertEqual(migrate_database(database), list(range(1, 33)))
+            self.assertEqual(migrate_database(database), list(range(1, 34)))
 
             with sqlite3.connect(database) as connection:
                 indexes = {row[0] for row in connection.execute(
@@ -123,7 +123,7 @@ class DatabaseMigrationTests(unittest.TestCase):
                     INSERT INTO user_memories VALUES(1,'匿名偏好','manual','2026-10-12','2026-10-12');
                 """)
                 connection.executemany("INSERT INTO schema_migrations VALUES (?,'old','2026-10-12')",[(i,) for i in range(1,19)])
-            self.assertEqual(migrate_database(database,root / 'backups'),[19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32])
+            self.assertEqual(migrate_database(database,root / 'backups'),[19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33])
             self.assertEqual(migrate_database(database,root / 'backups'),[])
             state = snapshot(lambda:sqlite3.connect(database))
             self.assertFalse(state['enabled'])
@@ -154,7 +154,7 @@ class DatabaseMigrationTests(unittest.TestCase):
                 """)
                 connection.executemany("INSERT INTO schema_migrations VALUES (?,'old','2026-01-01')",
                                        [(i,) for i in range(1, 14)])
-            self.assertEqual(migrate_database(database, Path(directory) / "backups"), [14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32])
+            self.assertEqual(migrate_database(database, Path(directory) / "backups"), [14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33])
             with sqlite3.connect(database) as connection:
                 row = connection.execute("""SELECT s.name,COUNT(e.article_id) FROM domain_suggestions s
                     JOIN domain_suggestion_articles e ON e.suggestion_id=s.id
@@ -178,7 +178,7 @@ class DatabaseMigrationTests(unittest.TestCase):
             with self.subTest(partial=partial), TemporaryDirectory() as directory:
                 root = Path(directory)
                 database = root / "legal_kb.db"
-                self.assertEqual(migrate_database(database), list(range(1, 33)))
+                self.assertEqual(migrate_database(database), list(range(1, 34)))
 
                 def connect():
                     return sqlite3.connect(database)

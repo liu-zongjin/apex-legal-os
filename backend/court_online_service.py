@@ -49,6 +49,7 @@ from .case_automation import (
     store_case_file,
 )
 from .platform_capabilities import source_chromium_install_hint
+from .judicial_delivery_parsing import judgment_stage
 from .judicial_sms_parsing import extract_case_numbers, normalize_case_no
 from .judicial_automation import automation_enabled, record_delivery_notice, record_hearing_notice
 
@@ -2317,7 +2318,10 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
                     case_number = human_case_number(raw)
                     linked = None if kind == "delivery" else _auto_match_case(conn, case_number, pick(raw, "ajmc", "caseName"))
                     previous = conn.execute("SELECT id FROM case_manager_court_online_records WHERE kind=? AND remote_id=? AND account_id=?", (kind, remote_id, account_id)).fetchone()
-                    values = (title, content, pick(raw, "createTime", "fbsj", "fbsjS", "sendTime", "sdsj", "fssj"), pick(raw, "_delivery_status", "status", "sdzt"), case_number, pick(raw, "ajmc", "caseName"), pick(raw, "fyMc", "fymc", "fsfy", "fsfymc", "courtName"), pick(raw, "caseSpaceUrl", "ajkjUrl"), _json(raw.get("chatContext") or {}), _json(raw), linked if linked else None, _now())
+                    published_at = (pick(raw, "sdsj") if kind == "delivery" else "") or pick(
+                        raw, "createTime", "fbsj", "fbsjS", "sendTime", "sdsj", "fssj",
+                    )
+                    values = (title, content, published_at, pick(raw, "_delivery_status", "status", "sdzt"), case_number, pick(raw, "ajmc", "caseName"), pick(raw, "fyMc", "fymc", "fsfy", "fsfymc", "courtName"), pick(raw, "caseSpaceUrl", "ajkjUrl"), _json(raw.get("chatContext") or {}), _json(raw), linked if linked else None, _now())
                     if previous:
                         conn.execute("""UPDATE case_manager_court_online_records SET title=?,content=?,published_at=?,delivery_status=?,case_number=?,case_name=?,court_name=?,case_space_url=?,chat_context_json=?,raw_json=?,linked_case_id=COALESCE(linked_case_id,?),updated_at=? WHERE id=?""", (*values, previous[0]))
                         record_id = int(previous[0])
@@ -3229,7 +3233,7 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
             text = str(value).strip()
             return "" if text in ("None", "null", "0") and value not in (0, 0.0) else text
 
-        case_number = plain(raw.get("cah"))
+        case_number = plain(raw.get("cah") or item.get("case_number"))
         court_current = plain(raw.get("cfydmTranslateText"))
         court_from = plain(raw.get("cysfyTranslateText"))
         case_identifier = plain(raw.get("cajbh"))
@@ -3292,7 +3296,7 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
             "current_court": court_current,
             "transfer_court": court_from if court_from != court_current else "",
             "hearing_at": hearing_at,
-            "served_date": local_date(raw.get("dsxrq")),
+            "served_date": _judgment_service_date(conn, item.get("account_id") or "", case_number),
             "amount": amount,
             "account": plain(raw.get("cusername")),
             "record_time": local_date(raw.get("dcjsj")),
@@ -3311,6 +3315,32 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
 
     def _compact_case_no(value: Any) -> str:
         return re.sub(r"[\s（）()《》〈〉·.]", "", str(value or ""))
+
+    def _judgment_service_date(conn: Any, account_id: str, case_number: str) -> str:
+        number = normalize_case_no(case_number)
+        if not number:
+            return ""
+        records = conn.execute(
+            """SELECT r.title,json_extract(r.raw_json,'$.sdsj') AS served_at,a.filename
+               FROM case_manager_court_online_records r
+               LEFT JOIN case_manager_court_online_attachments a ON a.record_id=r.id
+               WHERE r.kind='delivery' AND r.account_id=? AND r.delivery_status='2'
+                 AND r.case_number IN (?,?)""",
+            (account_id, number, number.translate(str.maketrans("（）", "()"))),
+        )
+        dates = set()
+        for record in records:
+            if not any(judgment_stage("", name, [number])[1] == number
+                       for name in (record["title"], record["filename"]) if name):
+                continue
+            try:
+                served = dt.datetime.fromisoformat(str(record["served_at"] or "").replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if served.tzinfo is not None:
+                served = served.astimezone(dt.timezone(dt.timedelta(hours=8)))
+            dates.add(served.date().isoformat())
+        return next(iter(dates)) if len(dates) == 1 else ""
 
     def _infer_instance(procedure: str, case_number: str) -> str:
         """按官网审理程序与案号判断本案属于一审还是二审。
@@ -3384,7 +3414,6 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
 
         filing_key = "second_filing_at" if instance == "second" else "first_filing_at"
         judgment_key = "second_judgment_effective_at" if instance == "second" else "first_judgment_served_at"
-        judgment_label = "生效" if instance == "second" else "送达"
         procedure_text = payload.get("procedure") or "未标注"
         add_field(
             "filing_at", f"{_instance_label(instance)}立案时间", "立案日期",
@@ -3392,13 +3421,12 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
             (target or {}).get(filing_key),
             f"官网审理程序“{procedure_text}”判定为{_instance_label(instance)}案件",
         )
-        judgment_source = payload.get("judgment_date") or payload.get("served_date")
         add_field(
-            "judgment_at", f"{_instance_label(instance)}判决{judgment_label}时间",
-            "结案日期" if payload.get("judgment_date") else "送达日期",
-            judgment_source, f"案号记录·{_instance_label(instance)}判决{judgment_label}时间",
+            "judgment_at", f"{_instance_label(instance)}判决送达时间", "电子送达时间",
+            payload.get("served_date") if matched or not target else "",
+            f"案号记录·{_instance_label(instance)}判决送达时间",
             (target or {}).get(judgment_key),
-            f"官网记录的案件结案/送达日期，对应{_instance_label(instance)}判决{judgment_label}时间",
+            "一张网已签收、案号一致的判决书送达记录",
         )
         add_field(
             "court", "承办法院", "承办法院",
@@ -3477,6 +3505,7 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
         if case_id <= 0:
             raise HTTPException(status_code=400, detail="缺少本地案件参数")
         stamp = _now()
+        calendar_changes = None
         with get_db() as conn:
             row = conn.execute("SELECT * FROM case_manager_court_online_cases WHERE id=?", (case_row_id,)).fetchone()
             if not row:
@@ -3521,7 +3550,7 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
                     "after": source_value,
                 })
                 synced.append(field["key"])
-            if number_updates.get("number_row_id"):
+            if number_updates.get("number_row_id") and any(key != "number_row_id" for key in number_updates):
                 row_id = number_updates["number_row_id"]
                 current = conn.execute("SELECT * FROM case_manager_case_numbers WHERE id=?", (row_id,)).fetchone()
                 if not current:
@@ -3535,11 +3564,11 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
                            updated_at=?
                        WHERE id=?""",
                     (
-                        number_updates.get("court", ""),
-                        number_updates.get("first_filing_at", ""),
-                        number_updates.get("first_judgment_served_at", ""),
-                        number_updates.get("second_filing_at", ""),
-                        number_updates.get("second_judgment_effective_at", ""),
+                        number_updates.get("court"),
+                        number_updates.get("first_filing_at"),
+                        number_updates.get("first_judgment_served_at"),
+                        number_updates.get("second_filing_at"),
+                        number_updates.get("second_judgment_effective_at"),
                         stamp, row_id,
                     ),
                 )
@@ -3594,13 +3623,17 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
                     "INSERT INTO case_manager_court_online_logs(created_at,level,message) VALUES(?,?,?)",
                     (stamp, "info", f"案件 {case_id} 从官网案件 {case_row_id} 同步字段：{','.join(synced)}"),
                 )
+                if "judgment_at" in synced and case_services and "save_judgment_appeals" in case_services:
+                    calendar_changes = case_services["save_judgment_appeals"](conn, case_id, local["title"])
                 conn.commit()
-            return {
-                "ok": True,
-                "synced": synced,
-                "changes": changes,
-                "target": {"number_row_id": number_updates.get("number_row_id") or 0},
-            }
+        if calendar_changes is not None:
+            case_services["sync_judgment_calendar"](*calendar_changes)
+        return {
+            "ok": True,
+            "synced": synced,
+            "changes": changes,
+            "target": {"number_row_id": number_updates.get("number_row_id") or 0},
+        }
 
     @app.get("/api/case-manager/court-online/layy")
     def list_layy(q: str = "", case_no: str = "", court: str = "", party: str = "", ajlb: str = "", page: int = 1, page_size: int = 50):

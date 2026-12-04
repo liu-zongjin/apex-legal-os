@@ -141,6 +141,35 @@ class SeriesManagerTests(unittest.TestCase):
         self.assertEqual(row["case_kind"], "ordinary")
         self.assertIsNone(row["parent_series_id"])
 
+    def test_child_case_number_saves_recalculate_generated_appeal(self):
+        from tests.case_manager_fixture import case_manager_client
+
+        client, _ = case_manager_client(Path(self.temp_dir.name) / "judgment.db")
+        with client:
+            series = client.post("/api/case-manager/series", json={"title": "示例系列案"})
+            self.assertEqual(series.status_code, 200, series.text)
+            children = f"/api/case-manager/series/{series.json()['id']}/children"
+            number = {"case_no": "（2026）粤0101民初101号", "first_judgment_served_at": "2026-02-02"}
+            created = client.post(children, json={"display_name": "示例子案", "case_numbers": [number]})
+            self.assertEqual(created.status_code, 200, created.text)
+            detail = created.json()
+            appeal, = detail["appeals"]
+            self.assertEqual(appeal["deadline_at"], "2026-02-24")
+            self.assertEqual(appeal["title"], detail["title"])
+
+            child = f"{children}/{detail['id']}"
+            number["first_judgment_served_at"] = "2099-02-02"
+            updated = client.put(child, json={"case_numbers": [number]})
+            self.assertEqual(updated.status_code, 200, updated.text)
+            pending, = updated.json()["appeals"]
+            self.assertEqual(pending["id"], appeal["id"])
+            self.assertEqual(pending["deadline_at"], "")
+            self.assertEqual(pending["reminder_status"], "待核休假安排")
+
+            cleared = client.put(child, json={"case_numbers": []})
+            self.assertEqual(cleared.status_code, 200, cleared.text)
+            self.assertEqual(cleared.json()["appeals"], [])
+
     def test_series_name_conflict_ignores_deleted_records_but_blocks_active_records(self):
         series = self.create_series()
         duplicate = self.client.post("/api/case-manager/series", json={"title": series["title"]})

@@ -154,3 +154,15 @@ class CalendarReminderTests(unittest.TestCase):
         self.assertEqual(json.loads(saved['todo_reminder_days']), [3])
         self.sync()
         self.assertEqual(self.bridge_payloads[0]['alarms'], [(self.start - dt.timedelta(days=3)).isoformat()])
+
+    def test_pending_judgment_calendar_event_has_only_same_day_alarm(self):
+        from backend.judicial_messages import judgment_deadline_fields
+
+        with self.get_db() as db:
+            db.execute("INSERT INTO case_manager_cases(id,title,created_at,updated_at) VALUES(1,'匿名案件','old','old')")
+        fields = judgment_deadline_fields('first', recorded_start=None, received_at=self.start.date())
+        self.create('appeals', case_id=1, title='匿名案件', appeal_type='上诉', **fields)
+        self.sync()
+        pending = next(row for row in self.bridge_payloads if row['title'] == '待核送达日：匿名案件')
+        review_at = self.start.replace(hour=11, minute=0).isoformat()
+        self.assertEqual((pending['start'], pending['alarms']), (review_at, [review_at]))

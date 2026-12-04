@@ -14,6 +14,7 @@ from urllib.parse import parse_qs
 from backend import judicial_messages as jm
 from backend.judicial_automation import add_schema as add_automation_schema
 from backend.case_automation import COURT_DOCUMENT_SUBDIR, bind_case_folder
+from backend.migrations import migrate_database
 from tests.case_manager_fixture import case_manager_client
 from backend.judicial_messages import (
     _attributed_text,
@@ -1216,7 +1217,7 @@ class JudicialAutomationWorkflowTests(unittest.TestCase):
         self.assertEqual([row[0] for row in hearings], [f"{tomorrow} 09:30", f"{tomorrow} 15:30"])
         self.assertEqual([row[0] for row in notices], ["judicial_sms"])
 
-    def test_archived_judgments_generate_deduplicated_calendar_deadlines(self):
+    def test_archived_judgments_wait_for_service_date_then_generate_deduplicated_deadlines(self):
         from io import BytesIO
         from PIL import Image
 
@@ -1229,9 +1230,11 @@ class JudicialAutomationWorkflowTests(unittest.TestCase):
             ("2026-09-03", "（2026）粤01民终102号", "民事判决书.png"),
             ("2026-09-04", "（2026）粤01民终103号", "对民事判决书的质证意见.png"),
         )
+        message_ids = []
         for received_at, number, filename in attachments:
             body = f"【示例人民法院】请查收{number}文书 https://example.test/delivery"
             message_id = self.insert_sms(body, received_at, number)
+            message_ids.append(message_id)
             detail = self.client.get(f"{self.sms_path}/{message_id}").json()
             document_id = detail["documents"][0]["id"]
             stem = f"{self.sms_path}/{message_id}/documents/{document_id}"
@@ -1241,11 +1244,20 @@ class JudicialAutomationWorkflowTests(unittest.TestCase):
                 self.assertEqual(saved.status_code, 200, saved.text)
                 self.assertEqual(self.client.post(f"{stem}/archive", json={"case_id": 1}).status_code, 200)
         with self.db() as conn:
-            rows = conn.execute("SELECT appeal_type,start_at,deadline_at,notes FROM case_manager_appeals ORDER BY id").fetchall()
-        self.assertEqual([tuple(row)[:3] for row in rows], [
-            ("上诉", "2026-01-31", "2026-02-15"), ("再审审查", "2026-08-31", "2027-02-28"),
+            rows = conn.execute("SELECT id,appeal_type,start_at,period_days,deadline_at,notes FROM case_manager_appeals ORDER BY id").fetchall()
+        appeal_ids = [row["id"] for row in rows]
+        self.assertEqual([tuple(row)[1:5] for row in rows], [
+            ("上诉", "2026-01-31", None, ""), ("再审审查", "2026-08-31", None, ""),
         ])
-        self.assertTrue(all("按短信收到日暂估" in row["notes"] for row in rows))
+        for message_id, appeal_id in zip(message_ids, appeal_ids):
+            detail = self.client.get(f"{self.sms_path}/{message_id}").json()
+            link = next(link for link in detail["links"] if link["target_type"] == "appeal")
+            self.assertEqual((link["target_id"], link["reminder_status"]), (appeal_id, "待核送达日"))
+        calendar_url = "/api/case-manager/events?types=appeal&start=2026-01-31&end=2027-03-02"
+        events = self.client.get(calendar_url).json()["items"]
+        self.assertEqual([(item["date"], item["label"], item["days_left"]) for item in events], [
+            ("2026-01-31", "待核送达日", None), ("2026-08-31", "待核送达日", None),
+        ])
         self.assertTrue((self.case_dir / COURT_DOCUMENT_SUBDIR).is_dir())
         case_dates = {"title": "示例案件", "case_numbers": [
             {"case_no": "（2026）粤0101民初101号", "first_judgment_served_at": "2026-02-02"},
@@ -1254,10 +1266,75 @@ class JudicialAutomationWorkflowTests(unittest.TestCase):
         revised = self.client.put("/api/case-manager/cases/1", json=case_dates)
         self.assertEqual(revised.status_code, 200, revised.text)
         with self.db() as conn:
-            rows = conn.execute("SELECT appeal_type,start_at,deadline_at FROM case_manager_appeals ORDER BY id").fetchall()
+            rows = conn.execute("SELECT id,appeal_type,start_at,deadline_at FROM case_manager_appeals ORDER BY id").fetchall()
         self.assertEqual([tuple(row) for row in rows], [
-            ("上诉", "2026-02-02", "2026-02-17"), ("再审审查", "2026-09-02", "2027-03-02"),
+            (appeal_ids[0], "上诉", "2026-02-02", "2026-02-24"),
+            (appeal_ids[1], "再审审查", "2026-09-02", "2027-03-02"),
         ])
+        events = self.client.get(calendar_url).json()["items"]
+        self.assertEqual([(item["date"], item["event_type"]) for item in events], [
+            ("2026-02-24", "上诉"), ("2027-03-02", "再审审查"),
+        ])
+        case_dates["case_numbers"][0]["first_judgment_served_at"] = ""
+        cleared = self.client.put("/api/case-manager/cases/1", json=case_dates)
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        with self.db() as conn:
+            row = conn.execute("SELECT start_at,period_days,deadline_at FROM case_manager_appeals WHERE id=?", (appeal_ids[0],)).fetchone()
+        self.assertEqual(tuple(row), ("2026-01-31", None, ""))
+
+    def test_judgment_reminder_migration_preserves_linked_and_edited_records(self):
+        pending_first = "来源：司法短信。按短信收到日暂估一审上诉期限（15天），请核实实际送达日期。"
+        pending_second = "来源：司法短信。按短信收到日暂估再审申请期限（6个月），请核实二审判决生效日期。"
+        recorded_first = "来源：司法短信。按案件已登记的一审判决送达日期计算上诉期限（15天）。"
+        recorded_manual = "由一审判决送达时间自动生成"
+        first = "（2026）粤0101民初101号"
+        second = "（2026）粤01民终102号"
+        confirmed = "（2026）粤0101民初103号"
+        entered = "（2026）粤0101民初104号"
+        edited = "（2026）粤0101民初105号"
+        entered_key = hashlib.sha256(f"first_judgment_appeal|1|{entered}|".encode()).hexdigest()
+        message_id = self.insert_sms("示例判决文书送达", "2026-02-02", first)
+        legacy_rows = [
+            (1, "上诉", first, "2026-02-02", 15, "2026-02-17", pending_first, jm.judgment_deadline_key(1, "first", first)),
+            (2, "再审审查", second, "2026-08-31", 181, "2027-02-28", pending_second, jm.judgment_deadline_key(1, "second", second)),
+            (3, "上诉", confirmed, "2026-02-02", 15, "2026-02-17", recorded_first, jm.judgment_deadline_key(1, "first", confirmed)),
+            (4, "上诉", entered, "2026-02-02", 15, "2026-02-17", recorded_manual, entered_key),
+            (5, "上诉", edited, "2026-02-02", 15, "2026-02-17", pending_first, jm.judgment_deadline_key(1, "first", edited)),
+            (6, "上诉", first, "2026-02-02", 15, "2026-02-17", recorded_manual, "manual:appeal:sample"),
+        ]
+        with self.db() as conn:
+            conn.execute("DELETE FROM schema_migrations WHERE version=33")
+            conn.executemany(
+                """INSERT INTO case_manager_appeals
+                   (id,appeal_type,case_no,start_at,period_days,deadline_at,notes,source_key,case_id,title,created_at,updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,1,'示例案件','2026-02-02','2026-02-02')""",
+                legacy_rows,
+            )
+            conn.execute(
+                """INSERT INTO case_manager_message_links
+                   (message_id,case_id,target_type,target_id,creation_mode,target_created_at,created_at)
+                   VALUES (?,1,'appeal',1,'auto','2026-02-02','2026-02-02')""",
+                (message_id,),
+            )
+            conn.execute("""INSERT INTO case_manager_calendar_sync
+                (item_type,item_id,calendar_uid,updated_at) VALUES ('appeal',1,'anonymous-calendar-id','old')""")
+            conn.execute("""INSERT INTO case_manager_audit_logs
+                (case_id,entity_type,entity_id,action,created_at) VALUES (1,'appeal',5,'updated','2026-02-02')""")
+
+        database = self.root / "case-manager.db"
+        backups = self.root / "backups"
+        self.assertEqual(migrate_database(database, backups), [33])
+        self.assertEqual(migrate_database(database, backups), [])
+        with self.db() as conn:
+            rows = [dict(row) for row in conn.execute("SELECT * FROM case_manager_appeals ORDER BY id")]
+            self.assertEqual([row["source_key"] for row in rows], [row[-1] for row in legacy_rows])
+            self.assertEqual([row["deadline_at"] for row in rows], ["", "", "2026-02-24", "2026-02-24", "2026-02-17", "2026-02-17"])
+            self.assertEqual([row["period_days"] for row in rows], [None, None, 15, 15, 15, 15])
+            self.assertTrue(all("待核送达日" in row["notes"] for row in rows[:2]))
+            self.assertEqual(conn.execute("SELECT target_id FROM case_manager_message_links WHERE message_id=?", (message_id,)).fetchone()[0], 1)
+            self.assertEqual(conn.execute("SELECT calendar_uid FROM case_manager_calendar_sync WHERE item_type='appeal' AND item_id=1").fetchone()[0], "anonymous-calendar-id")
+        with sqlite3.connect(next(backups.glob("*-before-v33-*.db"))) as original:
+            self.assertEqual(original.execute("SELECT deadline_at FROM case_manager_appeals WHERE id=1").fetchone()[0], "2026-02-17")
 
     def test_sms_download_opt_in_archives_pending_attachments_and_groups_notice(self):
         no = "（2026）粤0101民初66号"

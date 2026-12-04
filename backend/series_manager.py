@@ -18,6 +18,7 @@ from fastapi.responses import StreamingResponse
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter, range_boundaries
 from .hearing_case_numbers import sync_hearing_case_numbers
+from .judicial_messages import judgment_reminder_status
 from .series_table_editing import remap_text_format, remap_format_edits, sanitize_table_metadata, validate_table_value
 
 
@@ -434,6 +435,8 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
     ensure_series_schema(get_db)
     import_previews: Dict[str, Dict[str, Any]] = {}
     SERIES_HISTORY_LIMIT = 10
+    save_judgment_appeals = (calendar_hooks or {}).get("save_judgment_appeals")
+    sync_judgment_calendar = (calendar_hooks or {}).get("sync_judgment_calendar")
 
     def sync_lifecycle_calendar(case_ids: Iterable[int], operation: str) -> None:
         key = "sync_case_calendar_items_if_enabled" if operation == "restore" else "clear_case_calendar_items"
@@ -447,6 +450,14 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
         if not item or (kind and item.get("case_kind") != kind):
             raise HTTPException(status_code=404, detail="系列案件或子案件不存在")
         return item
+
+    def persist_child_judgment_appeals(
+        conn: Any, child_id: int, body: Dict[str, Any],
+    ) -> Optional[Tuple[List[int], List[int]]]:
+        if save_judgment_appeals and "case_numbers" in body:
+            title = require_case(conn, child_id, "series_child")["title"]
+            return save_judgment_appeals(conn, child_id, title)
+        return None
 
     def rows_for_case(conn: Any, table: str, case_ids: Iterable[int]) -> List[Dict[str, Any]]:
         ids = [int(value) for value in case_ids]
@@ -1013,6 +1024,9 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
         child["milestones"] = [_row(r) for r in conn.execute("SELECT * FROM case_manager_milestones WHERE case_id=? ORDER BY datetime(happened_at),sort_order,id", (child_id,)).fetchall()]
         for table, key in (("case_manager_todos", "todos"), ("case_manager_hearings", "hearings"), ("case_manager_preservations", "preservations"), ("case_manager_appeals", "appeals")):
             child[key] = [_row(r) for r in conn.execute(f"SELECT * FROM {table} WHERE case_id=? ORDER BY id DESC", (child_id,)).fetchall()]
+        for appeal in child["appeals"]:
+            if status := judgment_reminder_status(appeal):
+                appeal["reminder_status"] = status
         child["effective_facts"] = merged_text(_text(profile.get("common_facts")), _text(child.get("facts_mode")) or "inherit", _text(child.get("facts_difference")))
         child["effective_contract_terms"] = merged_text(_text(profile.get("common_contract_terms")), _text(child.get("contract_mode")) or "inherit", _text(child.get("contract_difference")))
         child["audit_logs"] = series_audit_logs(conn, child_id, profile)
@@ -1613,8 +1627,12 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
             requested_order = body.get("series_order")
             child_id = create_child_record(conn, series, body, int(requested_order) if requested_order is not None else None)
             audit(conn, series_id, "updated", f"新增子案 {_text(body.get('display_name'))}")
+            calendar_changes = persist_child_judgment_appeals(conn, child_id, body)
             conn.commit()
-            return child_detail(conn, child_id)
+            detail = child_detail(conn, child_id)
+        if sync_judgment_calendar and calendar_changes:
+            sync_judgment_calendar(*calendar_changes)
+        return detail
 
     @app.post("/api/case-manager/series/{series_id}/children/insert")
     async def insert_children(series_id: int, request: Request):
@@ -1694,8 +1712,12 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
             if int(child.get("parent_series_id") or 0) != series_id:
                 raise HTTPException(status_code=404, detail="子案件不属于该系列")
             update_child_record(conn, child_id, body)
+            calendar_changes = persist_child_judgment_appeals(conn, child_id, body)
             conn.commit()
-            return child_detail(conn, child_id)
+            detail = child_detail(conn, child_id)
+        if sync_judgment_calendar and calendar_changes:
+            sync_judgment_calendar(*calendar_changes)
+        return detail
 
     @app.post("/api/case-manager/series/{series_id}/table/insert-copy")
     async def insert_table_copy(series_id: int, request: Request):

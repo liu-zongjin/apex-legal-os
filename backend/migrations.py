@@ -508,6 +508,11 @@ def _add_judicial_automation(connection):
     add_schema(connection)
 
 
+def _repair_judgment_reminders(connection):
+    from .judicial_messages import repair_legacy_judgment_reminders
+    repair_legacy_judgment_reminders(connection)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     (1, "baseline_pre_numbered_schema", _baseline),
     (2, "series_detail_field_mappings", _add_series_detail_field_mappings),
@@ -541,6 +546,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     (30, "document_history_representative_details", _add_document_history_representative_details),
     (31, "preservation_renewals", _add_preservation_renewals),
     (32, "judicial_automation", _add_judicial_automation),
+    (33, "repair_judgment_reminders", _repair_judgment_reminders),
 )
 
 

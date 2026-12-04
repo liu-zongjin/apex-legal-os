@@ -71,6 +71,26 @@ class ReminderEditIdentityTests(unittest.TestCase):
                     self.assertEqual(row['court_contact'], '')
                     self.assertEqual(row['party_contact'], '')
 
+    def test_manual_judgment_service_date_rolls_deadline_and_syncs_calendar_view(self):
+        number = {'case_no': '（2026）测试民初101号', 'first_judgment_served_at': '2026-02-02'}
+        path = '/api/case-manager/cases/1'
+        payload = {'title': '匿名案件', 'case_numbers': [number]}
+        response = self.client.put(path, json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        appeal, = response.json()['appeals']
+        self.assertEqual((appeal['period_days'], appeal['deadline_at']), (15, '2026-02-24'))
+        days = self.client.get('/api/case-manager/events', params={'start': '2026-02-17', 'end': '2026-02-24'}).json()['items']
+        self.assertEqual([(item['id'], item['date']) for item in days], [(appeal['id'], '2026-02-24')])
+
+        number['first_judgment_served_at'] = '2027-12-31'
+        response = self.client.put(path, json=payload)
+        pending, = response.json()['appeals']
+        self.assertEqual((pending['id'], pending['deadline_at'], pending['reminder_status']),
+                         (appeal['id'], '', '待核休假安排'))
+        events = self.client.get('/api/case-manager/events', params={'start': '2027-12-31', 'end': '2027-12-31'}).json()['items']
+        self.assertEqual([(item['date'], item['days_left'], item['event_type']) for item in events],
+                         [('2027-12-31', None, '待核休假安排')])
+
     def test_recreating_pre_edit_values_cannot_overwrite_the_edited_record(self):
         for kind, (plural, _, date_field) in KINDS.items():
             with self.subTest(kind=kind):

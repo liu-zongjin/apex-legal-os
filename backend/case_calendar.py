@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import HTTPException
 
 from .case_manager_values import norm, now_iso, parse_date, parse_datetime, row_dict
+from .judicial_messages import judgment_reminder_status
 from .native_helpers import macos_helper
 
 
@@ -279,7 +280,8 @@ def calendar_item_is_pending(item_type: str, item: Dict[str, Any]) -> bool:
     if item_type == "hearing":
         start = parse_datetime(item.get("hearing_at"))
         return bool(start and start >= dt.datetime.now())
-    due = parse_date(item.get("deadline_at"))
+    status = judgment_reminder_status(item) if item_type == "appeal" else ""
+    due = parse_date(item.get("start_at") if status else item.get("deadline_at"))
     return bool(due and due >= dt.date.today())
 
 
@@ -310,6 +312,8 @@ end tell
 
 def calendar_item_label(item_type: str, item: Dict[str, Any]) -> str:
     label = {"todo": "待办", "hearing": "开庭", "preservation": "财产保全", "appeal": "上诉/异议"}.get(item_type, item_type)
+    if item_type == "appeal":
+        label = judgment_reminder_status(item) or label
     title = norm(item.get("title")) or f"记录 {item.get('id')}"
     return f"{label}：{title}"
 
@@ -402,14 +406,16 @@ class CaseCalendar:
             days = rule["days"]
             all_day = False
         else:
-            due = parse_date(item.get("deadline_at"))
+            status = judgment_reminder_status(item)
+            due = parse_date(item.get("start_at") if status else item.get("deadline_at"))
             if not due:
                 return None
             start = dt.datetime.combine(due, alarm_time)
             end = start + dt.timedelta(hours=1)
-            title = f"{item.get('appeal_type') or '上诉/异议期'}到期：{item.get('title') or ''}"
-            details = [item.get("case_no") or "", item.get("court") or ""]
-            days = rule["days"]
+            label = status or f"{item.get('appeal_type') or '上诉/异议期'}到期"
+            title = f"{label}：{item.get('title') or ''}"
+            details = [item.get("case_no") or "", item.get("court") or "", item.get("notes") if status else ""]
+            days = [0] if status else rule["days"]
             all_day = False
         description = "\n".join([f"案件管理记录：{item_type}:{item.get('id')}", *[d for d in details if d]])
         alarms: List[dt.datetime] = []

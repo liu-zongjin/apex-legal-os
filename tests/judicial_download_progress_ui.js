@@ -2,7 +2,7 @@ const fs = require('fs');
 const assert = require('assert');
 const { chromium } = require('playwright');
 (async () => {
-  const browser = await chromium.launch({headless:true, channel:process.env.STELLA_UI_BROWSER || 'chrome'});
+  const browser = await chromium.launch({headless:true, ...(process.env.STELLA_UI_BROWSER ? {channel:process.env.STELLA_UI_BROWSER} : {}), ...(process.env.STELLA_UI_EXECUTABLE ? {executablePath:process.env.STELLA_UI_EXECUTABLE} : {})});
   const page = await browser.newPage({viewport:{width:1440,height:900}});
   const errors = []; page.on('pageerror', e=>errors.push(e.message));
   const html = fs.readFileSync('frontend/case-manager.html','utf8');
@@ -11,6 +11,7 @@ const { chromium } = require('playwright');
   await page.addScriptTag({content:fs.readFileSync('frontend/judicial-document-glow.js','utf8')});
   const source = fs.readFileSync('frontend/case-manager.js','utf8');
   const feature = source.slice(source.indexOf('let judicialDocumentGlow = null;'), source.indexOf('async function browserJudicialDocument'));
+  const confirmFeature = source.slice(source.indexOf('async function confirmJudicialMessage('), source.indexOf('async function reanalyzeJudicialMessage('));
   const timeoutPolicy = source.slice(source.indexOf('function caseManagerApiTimeout('),source.indexOf('async function parseApiResponse('));
   await page.addScriptTag({content:`
     const $ = id=>document.getElementById(id);
@@ -21,8 +22,17 @@ const { chromium } = require('playwright');
     const state={judicialMessages:{categories:[], selected:null}};
     const ApexCasePicker={load:async()=>[], flatten:()=>[], attach:()=>{}};
     window.ApexLifecycle={active:true};
-    window.posts=0; window.polls=0; window.mode='known'; window.resolveDownload=null; window.receiptFixture=false; window.gzacFixture=false;
+    window.posts=0; window.polls=0; window.mode='known'; window.resolveDownload=null; window.receiptFixture=false; window.gzacFixture=false; window.autoFixture=false; window.archivedFixture=false; window.confirmPayload=null;
     const toast = value=>{window.lastToast=value;};
+    const loadJudicialMessages=async()=>{}, loadDashboard=async()=>{};
+    window.fetch=async (url, options)=>{
+      if (!url.endsWith('/8/confirm?stream=1')) throw new Error('Unexpected request: '+url);
+      window.confirmPayload=JSON.parse(options.body);
+      window.archivedFixture=true;
+      const message={documents:[{status:'archived'}]};
+      const data=new TextEncoder().encode(JSON.stringify({stage:'done',message})+'\\n');
+      return new Response(new ReadableStream({start(controller){controller.enqueue(data);controller.close();}}));
+    };
     const closeEditor=()=>{$('drawer').classList.remove('show'); resumeJudicialDownloadProgress();};
     async function api(path,options={}) {
       if (path.endsWith('/download-progress')) {
@@ -38,11 +48,12 @@ const { chromium } = require('playwright');
           reject(new Error('法院连接中断，请重试')):
           resolve({document:{status:'waiting_confirmation'},progress:{status:'completed',total_files:2,completed_files:2,failed_files:0,filename:'测试证据材料.pdf'}});});
       }
-      return {id:8,status_label:'已归类/关联', workflow_status:'confirmed',raw_body:'【测试法院】请查收送达材料。',sender:'12368',received_at:'2026-10-13 09:00',institution:'测试法院',case_numbers:['（2026）测试民终1号'],
-        documents:[{id:1,status:window.receiptFixture?'archived':'discovered',court_receipt_status:window.receiptFixture?'confirmed':'not_submitted',source_kind:window.gzacFixture?'gzac_delivery':'url',source_url:window.gzacFixture?'https://example.test/':'https://zxfw.court.gov.cn/zxfw/#/pagesAjkj/app/wssd/index',original_filename:'测试证据材料.pdf'}]};
+      return {id:8,status_label:'已归类/关联', workflow_status:window.autoFixture?'auto_written':'confirmed',matched_case_id:1,category:'材料或电子送达',raw_body:'【测试法院】请查收送达材料。',sender:'12368',received_at:'2026-10-13 09:00',institution:'测试法院',case_numbers:['（2026）测试民终1号'],
+        documents:[{id:1,status:window.receiptFixture||window.archivedFixture?'archived':'discovered',court_receipt_status:window.receiptFixture?'confirmed':'not_submitted',source_kind:window.gzacFixture?'gzac_delivery':'url',source_url:window.gzacFixture?'https://example.test/':'https://zxfw.court.gov.cn/zxfw/#/pagesAjkj/app/wssd/index',original_filename:'测试证据材料.pdf'}]};
     }
     ${timeoutPolicy}
     ${feature}
+    ${confirmFeature}
     window.renderFixture=progress=>{judicialDownloads.get('8:1').progress=progress;renderJudicialDownloadProgress();};
   `});
   assert.equal(await page.evaluate(()=>caseManagerApiTimeout('POST',false,'/api/case-manager/judicial-messages/8/documents/1/download')),0);
@@ -115,6 +126,15 @@ const { chromium } = require('playwright');
   await page.evaluate(()=>resolveDownload());
   await page.waitForFunction(()=>document.querySelector('#jmDownloadProgress').textContent.includes('文书获取失败'));
   assert((await page.textContent('#jmDownloadProgress')).includes('法院连接中断'));
+  // The auto-linked drawer has no category select; saving must use the message category.
+  await page.evaluate(()=>{autoFixture=true; mode='known'; return openJudicialMessage(8);});
+  assert.equal(await page.locator('#drawerFoot .btn.primary').textContent(),'保存送达文书');
+  await page.click('#drawerFoot .btn.primary');
+  await page.waitForFunction(()=>window.lastToast==='送达文书已归档');
+  assert.equal(await page.evaluate(()=>confirmPayload.case_id),1);
+  assert.equal(await page.evaluate(()=>confirmPayload.category),'材料或电子送达');
+  assert((await page.locator('.jm-document-status').textContent()).includes('已归档'));
+  assert.equal(await page.locator('#drawerFoot .btn.primary').count(),0);
   assert.equal(errors.length,0,errors.join('\n'));
   await browser.close();
   console.log('Judicial download UI: real counters, unknown size, duplicate clicks, partial/failure states, polling lifecycle, escaping and light/dark responsive layouts passed');

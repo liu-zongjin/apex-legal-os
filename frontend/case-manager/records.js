@@ -376,7 +376,7 @@ function formatAuditValue(value) {
           item.first_filing_at && `一审立案 ${item.first_filing_at}`,
           item.first_judgment_served_at && `一审送达 ${item.first_judgment_served_at}`,
           item.second_filing_at && `二审立案 ${item.second_filing_at}`,
-          item.second_judgment_effective_at && `二审生效 ${item.second_judgment_effective_at}`
+          item.second_judgment_effective_at && `二审生效/送达 ${item.second_judgment_effective_at}`
         ].filter(Boolean).join('；');
         return [[item.number_type, item.case_no, item.court].filter(Boolean).join(' · '), dates].filter(Boolean).join('；');
       }
@@ -540,6 +540,7 @@ async function openEditor(tab, item = null) {
     requireOnlineAction();
     return;
   }
+  if (tab === 'appeals' && item?.reminder_status) return;
   const editor = state.editing = { tab, item, returnToDetail: false };
   $('drawerTitle').textContent = `${item ? '编辑' : '新增'}${tabMeta[tab]?.label || ''}`;
   $('drawerFoot').innerHTML = `
@@ -2366,7 +2367,8 @@ function lookupPartyRoles(input) {
 function caseNumberEditorHtml(item) {
   const rows = item.case_numbers?.length ? item.case_numbers : [{}];
   const selection = new Set(readCaseNumbersSelection(item.id || 'new', rows.map(caseNumberDisplayKey)));
-  return `<div class="detail-table-wrap"><table class="mini-table case-number-mini detail-edit-table"><thead><tr><th class="case-no-drag-head" title="按住拖动可调整案号顺序"></th><th class="case-no-col-show" title="勾选后该案号在详情页常驻展示，未勾选的默认折叠（可在详情页点击“展开全部”临时查看）">展示</th><th>性质</th><th>案号</th><th>受理机构</th><th>一审立案时间</th><th>一审判决送达时间</th><th>二审立案时间</th><th>二审判决生效时间</th><th></th></tr></thead><tbody id="caseNoRows">${rows.map(c => caseNoRow(c, selection)).join('')}</tbody></table></div>
+  return `<p class="case-edit-note" id="judgmentServiceDateHelp">请核对一张网显示的送达时间和司法短信接收时间，再填写对应的判决送达日期。</p>
+  <div class="detail-table-wrap"><table class="mini-table case-number-mini detail-edit-table"><thead><tr><th class="case-no-drag-head" title="按住拖动可调整案号顺序"></th><th class="case-no-col-show" title="勾选后该案号在详情页常驻展示，未勾选的默认折叠（可在详情页点击“展开全部”临时查看）">展示</th><th>性质</th><th>案号</th><th>受理机构</th><th>一审立案时间</th><th>一审判决送达日期</th><th>二审立案时间</th><th>二审判决送达日期</th><th></th></tr></thead><tbody id="caseNoRows">${rows.map(c => caseNoRow(c, selection)).join('')}</tbody></table></div>
   <button class="btn case-inline-add" onclick="addCaseNoRow()" type="button">添加案号</button>`;
 }
 function caseNoRow(c = {}, selection = new Set()) {
@@ -2378,9 +2380,9 @@ function caseNoRow(c = {}, selection = new Set()) {
     <td><input class="input" name="case_no" placeholder="案号" value="${esc(c.case_no || '')}"></td>
     <td><input class="input" name="court" placeholder="受理机构" value="${esc(c.court || '')}" data-apex-tribunal autocomplete="off"></td>
     <td><input class="input" name="first_filing_at" type="date" value="${esc(dateOnly(c.first_filing_at))}"></td>
-    <td><input class="input" name="first_judgment_served_at" type="date" value="${esc(dateOnly(c.first_judgment_served_at))}"></td>
+    <td><input class="input" name="first_judgment_served_at" type="date" aria-label="一审判决送达日期" aria-describedby="judgmentServiceDateHelp" value="${esc(dateOnly(c.first_judgment_served_at))}"></td>
     <td><input class="input" name="second_filing_at" type="date" value="${esc(dateOnly(c.second_filing_at))}"></td>
-    <td><input class="input" name="second_judgment_effective_at" type="date" value="${esc(dateOnly(c.second_judgment_effective_at))}"></td>
+    <td><input class="input" name="second_judgment_effective_at" type="date" aria-label="二审判决送达日期" aria-describedby="judgmentServiceDateHelp" value="${esc(dateOnly(c.second_judgment_effective_at))}"></td>
     <td class="detail-edit-remove"><button class="btn" onclick="this.closest('tr').remove()" type="button">×</button></td>
   </tr>`;
 }
