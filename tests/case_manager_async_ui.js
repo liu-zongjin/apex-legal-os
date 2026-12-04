@@ -4,6 +4,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(process.argv[2] || 'frontend/case-manager.js', 'utf8');
 const spans = [
+  ['function caseManagerApiTimeout(', '\nasync function parseApiResponse('],
   ['async function openDetail(', '\nfunction openCaseDetailDrawer('],
   ['function openNewCaseDetail(', '\nfunction resetCaseResearchWorkspace('],
   ['async function editCaseSection(', '\nfunction readInlineParties('],
@@ -123,6 +124,7 @@ const tests = {
     fx.context.collectPreservationGroups = () => [
       { asset_content: '匿名资产甲' }, { asset_content: '匿名资产乙' },
     ];
+    assert.equal(fx.context.caseManagerApiTimeout('POST', false, '/api/case-manager/preservations/batch'), 0);
     const failed = fx.context.saveEditor();
     assert.equal(fx.requests.length, 1);
     assert.equal(fx.requests[0].url, '/api/case-manager/preservations/batch');
@@ -136,9 +138,9 @@ const tests = {
     const retry = fx.context.saveEditor();
     assert.equal(fx.requests.length, 2);
     assert.deepEqual(JSON.parse(fx.requests[1].options.body), payload);
-    fx.requests[1].resolve({ ids: [3, 4] });
+    fx.requests[1].resolve({ ids: [3, 3] });
     await retry;
-    assert(fx.messages.includes('已保存 2 组财产保全信息'));
+    assert(fx.messages.includes('已保存 1 组财产保全信息，相同记录已合并'));
   },
   async 'case section submits once and preserves a newer case'() {
     const fx = setup('cases');

@@ -570,7 +570,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=467', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=468', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -970,6 +970,8 @@ function caseManagerApiTimeout(method, isCaseManagerRead, url = '') {
   if (/\/matters\/[^/]+\/\d+\/local-links\/select/.test(path) || path.includes('/preservations/renewal-materials/select')) return 125000;
   if (path.includes('/api/case-manager/calendar/sync')) return 10 * 60 * 1000;
   if (path.includes('/api/case-manager/calendar/')) return 120000;
+  // The batch commits before the optional calendar bridge finishes syncing all groups.
+  if (method === 'POST' && path === '/api/case-manager/preservations/batch') return 0;
   if (/\/api\/case-manager\/(hearings|preservations|todos|appeals)\/recognize/.test(path)) return 3 * 60 * 1000;
   if (path.includes('/api/case-manager/opponents/recognize')) return 3 * 60 * 1000;
   if (path.includes('/documents/') && path.includes('/browser-download')) return 6 * 60 * 1000;
@@ -10195,7 +10197,9 @@ async function savePreservationEditor(editor, endpoint, body) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ item_id: itemId, items }),
   });
-  toast(items.length > 1 ? `已保存 ${items.length} 组财产保全信息` : '已保存');
+  const savedCount = new Set(ids).size;
+  if (savedCount < items.length) toast(`已保存 ${savedCount} 组财产保全信息，相同记录已合并`);
+  else toast(savedCount > 1 ? `已保存 ${savedCount} 组财产保全信息` : '已保存');
   await refreshAll();
   if (state.editing === editor) {
     const firstWithMaterials = items.findIndex(item => Object.values(item.renewal_materials || {}).some(Boolean));
