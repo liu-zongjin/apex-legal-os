@@ -18,6 +18,9 @@ const code = spans.map(([start, end]) => {
   assert(a >= 0 && b > a, `Missing function span: ${start}`);
   return source.slice(a, b);
 }).join('\n');
+const preservationStart = source.indexOf('async function savePreservationEditor(');
+assert(preservationStart >= 0);
+const preservationSave = source.slice(preservationStart, source.indexOf('\n}\n', preservationStart) + 2);
 function deferred() {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -56,7 +59,7 @@ function setup(tab = 'todos') {
     prepareCaseSection: async () => {}, bindIntakeFolder: async () => {},
     scheduleCaseOfflineSnapshot: noop,
   });
-  vm.runInContext(`let caseDetailLoadSequence = 0;\n${code}`, context);
+  vm.runInContext(`let caseDetailLoadSequence = 0;\n${code}\n${preservationSave}`, context);
   return {context, state, requests, opened, messages, menuClosures};
 }
 
@@ -109,6 +112,33 @@ const tests = {
     const retry = fx.context.saveEditor();
     assert.equal(fx.requests.length, 2);
     fx.requests[1].resolve({id: 1}); await retry;
+  },
+  async 'multiple preservation groups submit once and keep the editor on failure'() {
+    const fx = setup('preservations');
+    const editor = fx.state.editing;
+    editor.item = null;
+    editor.renewalMaterials = { selected: {}, original: {} };
+    fx.context.tabMeta.preservations = { endpoint: '/api/case-manager/preservations' };
+    fx.context.collectForm = () => ({ case_id: 1, title: '匿名案件' });
+    fx.context.collectPreservationGroups = () => [
+      { asset_content: '匿名资产甲' }, { asset_content: '匿名资产乙' },
+    ];
+    const failed = fx.context.saveEditor();
+    assert.equal(fx.requests.length, 1);
+    assert.equal(fx.requests[0].url, '/api/case-manager/preservations/batch');
+    const payload = JSON.parse(fx.requests[0].options.body);
+    assert.equal(payload.items.length, 2);
+    fx.requests[0].reject(new Error('第2组：模拟错误'));
+    await failed;
+    assert.equal(fx.state.editing, editor);
+    assert(fx.messages.includes('第2组：模拟错误'));
+
+    const retry = fx.context.saveEditor();
+    assert.equal(fx.requests.length, 2);
+    assert.deepEqual(JSON.parse(fx.requests[1].options.body), payload);
+    fx.requests[1].resolve({ ids: [3, 4] });
+    await retry;
+    assert(fx.messages.includes('已保存 2 组财产保全信息'));
   },
   async 'case section submits once and preserves a newer case'() {
     const fx = setup('cases');

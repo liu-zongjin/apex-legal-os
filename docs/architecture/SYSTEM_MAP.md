@@ -1358,6 +1358,11 @@ a shell and validates existence and saved kind. Only metadata is removed on unbi
 
 ## Preservation renewals
 
+The editor saves all groups through `POST /api/case-manager/preservations/batch`.
+The existing record ID, if provided, applies to the first group. Record writes,
+reference links and audit entries commit together. Calendar sync runs after commit.
+The single-record routes retain their existing contracts.
+
 `preservation_renewals.py` scans open cases at startup and every ten minutes while
 Stella runs. It catches up within the 45 calendar days before expiry and on the
 deadline day. Migration 31 adds the original court, two optional reference roles

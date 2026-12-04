@@ -297,7 +297,7 @@
       "consumers": [
         "backend/case_manager.py",
         "backend/main.py",
-        "frontend/case-manager/records.js",
+        "frontend/case-manager/preservation-editor.js",
         "frontend/app-source/home-reminders.js"
       ],
       "tests": [

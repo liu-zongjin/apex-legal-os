@@ -1299,7 +1299,7 @@ def register_case_manager_routes(
         row = cur.fetchone()
         return int(row[0])
 
-    def upsert_preservation(conn, item: Dict[str, Any]) -> int:
+    def upsert_preservation(conn, item: Dict[str, Any]) -> tuple[int, dict]:
         stamp = now_iso()
         existing = conn.execute(
             """SELECT * FROM case_manager_preservations
@@ -1329,7 +1329,7 @@ def register_case_manager_routes(
                     current["id"],
                 ),
             )
-            return int(current["id"])
+            return int(current["id"]), current
         key = item.get("source_key") or source_key("preservation", item.get("case_id"), item.get("title"), item.get("preservation_type"), item.get("asset_content"), item.get("start_at"), item.get("deadline_at"), item.get("period_years"))
         cur = conn.execute(
             """INSERT INTO case_manager_preservations
@@ -1347,7 +1347,7 @@ def register_case_manager_routes(
             ),
         )
         row = cur.fetchone()
-        return int(row[0])
+        return int(row[0]), {}
 
     def upsert_appeal(conn, item: Dict[str, Any]) -> int:
         stamp = now_iso()
@@ -3115,8 +3115,7 @@ def register_case_manager_routes(
     def cleanup_trash():
         return {"ok": True, "count": cleanup_deleted_cases()}
 
-    async def save_reminder(table: str, item_type: str, request: Request, item_id: int = 0):
-        body = await request.json()
+    def prepare_reminder_materials(request: Request, item_type: str, body: dict) -> dict:
         renewal_paths = {}
         if item_type == "preservation" and "renewal_materials" in body:
             try:
@@ -3126,133 +3125,167 @@ def register_case_manager_routes(
             renewal_paths = renewal_material_paths(
                 request, body["renewal_materials"], get_db=get_db, case_id=material_case_id,
             )
+        return renewal_paths
+
+    def write_reminder_record(conn, table: str, item_type: str, body: dict, renewal_paths: dict, item_id: int) -> int:
         title = norm(body.get("title"))
         if not title and item_type != "todo":
             raise HTTPException(status_code=400, detail="案件名称不能为空")
         if item_type == "todo" and not norm(body.get("todo_title")):
             raise HTTPException(status_code=400, detail="待办事项不能为空")
-        with get_db() as conn:
-            case_materials = {role: value["case_relative_path"] for role, value in
-                              (body.get("renewal_materials") or {}).items()
-                              if isinstance(value, dict) and "case_relative_path" in value} if item_type == "preservation" else {}
-            if case_materials:
-                # Fence a folder rebind between selection validation and the record write.
-                conn.execute("BEGIN IMMEDIATE")
-                binding = conn.execute("SELECT real_path FROM case_manager_folder_bindings WHERE case_id=?",
-                                       (material_case_id,)).fetchone()
-                if not binding:
-                    raise HTTPException(409, "案件文件夹绑定已变化，请重新选择材料")
-                from .case_files import _resolve_inside
-                try:
-                    root = Path(binding["real_path"]).resolve(strict=True)
-                    paths_changed = any(_resolve_inside(root, value, allow_root=False) != renewal_paths[role]
-                                        for role, value in case_materials.items())
-                except (OSError, RuntimeError):
-                    raise HTTPException(409, "案件文件夹当前不可用，请重新选择材料") from None
-                except HTTPException:
-                    raise HTTPException(409, "案件文件夹绑定或所选材料已变化，请重新选择材料") from None
-                if paths_changed:
-                    raise HTTPException(409, "案件文件夹绑定已变化，请重新选择材料")
-            before = audit_row(conn, table, item_id)
-            if item_id and not before:
-                raise HTTPException(status_code=404, detail="提醒记录不存在，请刷新列表后重试")
-            old_case_id = int(before.get("case_id") or 0)
+        case_materials = {role: value["case_relative_path"] for role, value in
+                          (body.get("renewal_materials") or {}).items()
+                          if isinstance(value, dict) and "case_relative_path" in value} if item_type == "preservation" else {}
+        if case_materials:
+            # Recheck the binding under the caller's write transaction.
+            material_case_id = int(body["case_id"])
+            binding = conn.execute("SELECT real_path FROM case_manager_folder_bindings WHERE case_id=?",
+                                   (material_case_id,)).fetchone()
+            if not binding:
+                raise HTTPException(409, "案件文件夹绑定已变化，请重新选择材料")
+            from .case_files import _resolve_inside
             try:
-                case_id = int(body.get("case_id") or 0) or None
-            except (TypeError, ValueError):
-                raise HTTPException(status_code=400, detail="关联案件无效")
-            case = conn.execute("SELECT title FROM case_manager_cases WHERE id=?", (case_id,)).fetchone() if case_id else None
-            if case_id and not case:
-                raise HTTPException(status_code=400, detail="关联案件不存在，请重新选择")
-            if item_type == "todo":
-                title = case["title"] if case else ""
-            elif case:
-                title = case["title"]
-            else:
-                case_id = ensure_case(conn, title)
-            body["case_id"] = case_id
-            body["title"] = title
-            if not item_id and not body.get("source_key"):
-                # A manual record's identity must not depend on editable fields.
-                # Natural-key duplicate detection remains in the upsert helpers.
-                body["source_key"] = f"manual:{item_type}:{uuid.uuid4().hex}"
-            if item_type == "hearing":
-                body["hearing_at"] = to_iso(body.get("hearing_at"))
-                body["reminder_type"] = body.get("reminder_type") or "开庭"
-            elif item_type == "todo":
-                body["remind_at"] = to_iso(body.get("remind_at"))
-                body["recurrence"] = normalize_todo_recurrence(body.get("recurrence"))
-                body["status"] = body.get("status") or before.get("status") or "pending"
-            elif item_type == "preservation":
-                body["start_at"] = to_iso(body.get("start_at"))
-                body["deadline_at"] = to_iso(body.get("deadline_at"))
-                if body.get("period_years") in ("", None):
-                    body["period_years"] = None
-            else:
-                body["start_at"] = to_iso(body.get("start_at"))
-                body["deadline_at"] = to_iso(body.get("deadline_at"))
-                if body.get("period_days") in ("", None):
-                    body["period_days"] = None
+                root = Path(binding["real_path"]).resolve(strict=True)
+                paths_changed = any(_resolve_inside(root, value, allow_root=False) != renewal_paths[role]
+                                    for role, value in case_materials.items())
+            except (OSError, RuntimeError):
+                raise HTTPException(409, "案件文件夹当前不可用，请重新选择材料") from None
+            except HTTPException:
+                raise HTTPException(409, "案件文件夹绑定或所选材料已变化，请重新选择材料") from None
+            if paths_changed:
+                raise HTTPException(409, "案件文件夹绑定已变化，请重新选择材料")
+        before = audit_row(conn, table, item_id)
+        if item_id and not before:
+            raise HTTPException(status_code=404, detail="提醒记录不存在，请刷新列表后重试")
+        old_case_id = int(before.get("case_id") or 0)
+        try:
+            case_id = int(body.get("case_id") or 0) or None
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="关联案件无效")
+        case = conn.execute("SELECT title FROM case_manager_cases WHERE id=?", (case_id,)).fetchone() if case_id else None
+        if case_id and not case:
+            raise HTTPException(status_code=400, detail="关联案件不存在，请重新选择")
+        if item_type == "todo":
+            title = case["title"] if case else ""
+        elif case:
+            title = case["title"]
+        else:
+            case_id = ensure_case(conn, title)
+        body["case_id"] = case_id
+        body["title"] = title
+        if not item_id and not body.get("source_key"):
+            # A manual record's identity must not depend on editable fields.
+            # Natural-key duplicate detection remains in the upsert helpers.
+            body["source_key"] = f"manual:{item_type}:{uuid.uuid4().hex}"
+        if item_type == "hearing":
+            body["hearing_at"] = to_iso(body.get("hearing_at"))
+            body["reminder_type"] = body.get("reminder_type") or "开庭"
+        elif item_type == "todo":
+            body["remind_at"] = to_iso(body.get("remind_at"))
+            body["recurrence"] = normalize_todo_recurrence(body.get("recurrence"))
+            body["status"] = body.get("status") or before.get("status") or "pending"
+        elif item_type == "preservation":
+            body["start_at"] = to_iso(body.get("start_at"))
+            body["deadline_at"] = to_iso(body.get("deadline_at"))
+            if body.get("period_years") in ("", None):
+                body["period_years"] = None
+        else:
+            body["start_at"] = to_iso(body.get("start_at"))
+            body["deadline_at"] = to_iso(body.get("deadline_at"))
+            if body.get("period_days") in ("", None):
+                body["period_days"] = None
 
-            if item_id:
-                # Manual edits address a stable record. Content-based upserts are
-                # reserved for creation/import, where merging duplicates is useful.
-                fields = ["case_id", "title", "notes"] + {
-                    "todo": ["todo_title", "remind_at", "recurrence", "status"],
-                    "hearing": ["reminder_type", "hearing_at", "location", "case_no", "court", "court_contact", "party_contact"],
-                    "preservation": ["preservation_type", "asset_content", "start_at", "deadline_at", "period_years"],
-                    "appeal": ["appeal_type", "start_at", "period_days", "deadline_at", "case_no", "court", "court_contact", "party_contact"],
-                }[item_type]
-                conn.execute(
-                    f"UPDATE {table} SET " + ",".join(f"{field}=?" for field in fields) + ",updated_at=? WHERE id=?",
-                    [body.get(field, "") for field in fields] + [now_iso(), item_id],
-                )
-                new_id = item_id
-            elif item_type == "todo":
-                new_id = upsert_todo(conn, body)
-            elif item_type == "hearing":
-                new_id = upsert_hearing(conn, body)
-            elif item_type == "preservation":
-                new_id = upsert_preservation(conn, body)
-            else:
-                new_id = upsert_appeal(conn, body)
-            if item_type == "preservation":
-                if old_case_id and old_case_id != case_id:
-                    conn.execute("""DELETE FROM case_manager_matter_local_links
-                        WHERE preservation_id=? AND reference_role<>''""", (new_id,))
-                    if "renewal_court" not in body:
-                        body["renewal_court"] = ""
-                if "renewal_court" in body:
-                    court = norm(body["renewal_court"])
-                    if len(court) > 120 or len(court.splitlines()) > 1:
-                        raise HTTPException(400, "请填写原保全法院全称")
-                    conn.execute("UPDATE case_manager_preservations SET renewal_court=? WHERE id=?", (court, new_id))
-                save_renewal_materials(conn, new_id, renewal_paths)
-                conn.execute("""UPDATE case_manager_preservation_renewals SET retry_at=''
-                    WHERE preservation_id=? AND status='failed' """, (new_id,))
-            if item_type == "hearing":
-                sync_hearing_to_case_ledger(conn, new_id)
-            after = audit_row(conn, table, new_id)
-            entity_name = ENTITY_AUDIT_NAMES[item_type]
-            labels = ENTITY_AUDIT_FIELDS[item_type]
+        if item_id:
+            # Manual edits address a stable record. Content-based upserts are
+            # reserved for creation/import, where merging duplicates is useful.
+            fields = ["case_id", "title", "notes"] + {
+                "todo": ["todo_title", "remind_at", "recurrence", "status"],
+                "hearing": ["reminder_type", "hearing_at", "location", "case_no", "court", "court_contact", "party_contact"],
+                "preservation": ["preservation_type", "asset_content", "start_at", "deadline_at", "period_years"],
+                "appeal": ["appeal_type", "start_at", "period_days", "deadline_at", "case_no", "court", "court_contact", "party_contact"],
+            }[item_type]
+            conn.execute(
+                f"UPDATE {table} SET " + ",".join(f"{field}=?" for field in fields) + ",updated_at=? WHERE id=?",
+                [body.get(field, "") for field in fields] + [now_iso(), item_id],
+            )
+            new_id = item_id
+        elif item_type == "todo":
+            new_id = upsert_todo(conn, body)
+        elif item_type == "hearing":
+            new_id = upsert_hearing(conn, body)
+        elif item_type == "preservation":
+            new_id, before = upsert_preservation(conn, body)
+        else:
+            new_id = upsert_appeal(conn, body)
+        if item_type == "preservation":
             if old_case_id and old_case_id != case_id:
-                add_audit_log(
-                    conn, old_case_id, item_type, item_id, "deleted",
-                    f"移出{entity_name}", before, {}, labels,
-                )
-                add_audit_log(
-                    conn, case_id, item_type, new_id, "created",
-                    f"新增{entity_name}", {}, after, labels,
-                )
-            else:
-                add_audit_log(
-                    conn, case_id, item_type, new_id,
-                    "updated" if before else "created",
-                    f"编辑{entity_name}" if before else f"新增{entity_name}",
-                    before, after, labels,
-                )
+                conn.execute("""DELETE FROM case_manager_matter_local_links
+                    WHERE preservation_id=? AND reference_role<>''""", (new_id,))
+                if "renewal_court" not in body:
+                    body["renewal_court"] = ""
+            if "renewal_court" in body:
+                court = norm(body["renewal_court"])
+                if len(court) > 120 or len(court.splitlines()) > 1:
+                    raise HTTPException(400, "请填写原保全法院全称")
+                conn.execute("UPDATE case_manager_preservations SET renewal_court=? WHERE id=?", (court, new_id))
+            save_renewal_materials(conn, new_id, renewal_paths)
+            conn.execute("""UPDATE case_manager_preservation_renewals SET retry_at=''
+                WHERE preservation_id=? AND status='failed' """, (new_id,))
+        if item_type == "hearing":
+            sync_hearing_to_case_ledger(conn, new_id)
+        after = audit_row(conn, table, new_id)
+        entity_name = ENTITY_AUDIT_NAMES[item_type]
+        labels = ENTITY_AUDIT_FIELDS[item_type]
+        if old_case_id and old_case_id != case_id:
+            add_audit_log(
+                conn, old_case_id, item_type, item_id, "deleted",
+                f"移出{entity_name}", before, {}, labels,
+            )
+            add_audit_log(
+                conn, case_id, item_type, new_id, "created",
+                f"新增{entity_name}", {}, after, labels,
+            )
+        else:
+            add_audit_log(
+                conn, case_id, item_type, new_id,
+                "updated" if before else "created",
+                f"编辑{entity_name}" if before else f"新增{entity_name}",
+                before, after, labels,
+            )
+        return new_id
+
+    def save_reminder_records(request: Request, table: str, item_type: str, records: list, *, batch: bool = False) -> list[int]:
+        prepared = []
+        for index, (item_id, body) in enumerate(records, 1):
+            try:
+                prepared.append((item_id, body, prepare_reminder_materials(request, item_type, body)))
+            except HTTPException as exc:
+                if not batch:
+                    raise
+                raise HTTPException(exc.status_code, f"第{index}组：{exc.detail}", headers=exc.headers) from exc
+
+        with get_db() as conn:
+            if item_type == "preservation":
+                conn.execute("BEGIN IMMEDIATE")
+            ids = []
+            for index, (item_id, body, renewal_paths) in enumerate(prepared, 1):
+                try:
+                    ids.append(write_reminder_record(conn, table, item_type, body, renewal_paths, item_id))
+                except HTTPException as exc:
+                    if not batch:
+                        raise
+                    raise HTTPException(exc.status_code, f"第{index}组：{exc.detail}", headers=exc.headers) from exc
             conn.commit()
-        calendar.auto_sync_if_enabled(item_type, new_id, force=item_type == "todo")
+
+        for saved_id in dict.fromkeys(ids):
+            calendar.auto_sync_if_enabled(item_type, saved_id, force=item_type == "todo")
+        return ids
+
+    async def save_reminder(table: str, item_type: str, request: Request, item_id: int = 0):
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(400, "提醒内容无效")
+        new_id, = save_reminder_records(request, table, item_type, [(item_id, body)])
         return {"ok": True, "id": new_id}
 
     @app.get("/api/case-manager/todos")
@@ -3614,6 +3647,21 @@ def register_case_manager_routes(
     @app.post("/api/case-manager/preservations")
     async def create_preservation(request: Request):
         return await save_reminder("case_manager_preservations", "preservation", request)
+
+    @app.post("/api/case-manager/preservations/batch")
+    async def save_preservation_batch(request: Request):
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(400, "保全内容无效")
+        items = body.get("items")
+        item_id = body.get("item_id", 0)
+        if not isinstance(items, list) or not items or any(not isinstance(item, dict) for item in items):
+            raise HTTPException(400, "请填写有效的财产保全信息")
+        if type(item_id) is not int or item_id < 0:
+            raise HTTPException(400, "保全记录编号无效")
+        records = [(item_id if index == 0 else 0, item) for index, item in enumerate(items)]
+        ids = save_reminder_records(request, "case_manager_preservations", "preservation", records, batch=True)
+        return {"ok": True, "ids": ids}
 
     @app.put("/api/case-manager/preservations/{item_id}")
     async def update_preservation(item_id: int, request: Request):

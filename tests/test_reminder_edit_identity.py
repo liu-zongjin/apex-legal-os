@@ -71,6 +71,44 @@ class ReminderEditIdentityTests(unittest.TestCase):
                     self.assertEqual(row['court_contact'], '')
                     self.assertEqual(row['party_contact'], '')
 
+    def test_preservation_batch_rolls_back_records_and_audit_then_retries(self):
+        first = self.body('preservation')
+        item_id = self.create('preservation', first)
+        original_rows = self.rows('preservation')
+
+        def audit_count():
+            with self.get_db() as db:
+                return db.execute("SELECT count(*) FROM case_manager_audit_logs WHERE entity_type='preservation'").fetchone()[0]
+
+        original_audit_count = audit_count()
+        edited = {**first, 'notes': '修改现有保全'}
+        added = {**first, 'asset_content': '另一匿名资产'}
+        path = '/api/case-manager/preservations/batch'
+        with patch.object(case_calendar.CaseCalendar, 'auto_sync_if_enabled') as sync:
+            response = self.client.post(path, json={'item_id': item_id, 'items': [
+                edited, {**added, 'renewal_court': '法院\n分行'},
+            ]})
+            self.assertEqual(response.status_code, 400, response.text)
+            self.assertIn('第2组', response.json()['detail'])
+            self.assertEqual(self.rows('preservation'), original_rows)
+            self.assertEqual(audit_count(), original_audit_count)
+            sync.assert_not_called()
+
+            request = {'item_id': item_id, 'items': [edited, added]}
+            response = self.client.post(path, json=request)
+            self.assertEqual(response.status_code, 200, response.text)
+            kept, created = response.json()['ids']
+            self.assertEqual(kept, item_id)
+            self.assertNotEqual(created, item_id)
+            self.assertEqual(self.rows('preservation')[0]['notes'], edited['notes'])
+            self.assertEqual(audit_count(), original_audit_count + 2)
+            self.assertEqual([call.args[1] for call in sync.call_args_list], [kept, created])
+
+            replay = self.client.post(path, json=request)
+            self.assertEqual(replay.json()['ids'], [kept, created])
+            self.assertEqual(len(self.rows('preservation')), 2)
+            self.assertEqual(audit_count(), original_audit_count + 2)
+
     def test_manual_judgment_service_date_rolls_deadline_and_syncs_calendar_view(self):
         number = {'case_no': '（2026）测试民初101号', 'first_judgment_served_at': '2026-02-02'}
         path = '/api/case-manager/cases/1'
