@@ -86,6 +86,36 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
                          (json.dumps(facts, ensure_ascii=False), json.dumps(ai or {}), job_id))
             conn.commit()
 
+    def test_representative_phone_defaults_are_explicit_and_preserved(self):
+        save = self.app.routes[("POST", "/api/automated-filing/reference-data/legal-rep-phones")]
+        read = self.app.routes[("GET", "/api/automated-filing/reference-data")]
+        asyncio.run(save(Request({"mobile": "13800000001"})))
+        self.assertEqual(read()["default_legal_rep_phone"], "")
+        asyncio.run(save(Request({"mobile": "13800000002", "note": "默认"})))
+        asyncio.run(save(Request({"mobile": "13800000002"})))
+        self.assertEqual(read()["default_legal_rep_phone"], "13800000002")
+        asyncio.run(save(Request({"mobile": "13800000001", "note": "默认"})))
+        result = read()
+        self.assertEqual(result["default_legal_rep_phone"], "13800000001")
+        self.assertEqual(set(result["legal_rep_phones"]), {"13800000001", "13800000002"})
+
+    def test_historical_inapplicable_basic_warnings_are_not_repeated(self):
+        job = asyncio.run(self.scan())
+        with self.get_db() as conn:
+            filing._event(conn, job["id"], "api_basic_info", "已回读", {"field_warnings": [
+                "官网诉讼请求未回读一致", "事实与理由未单独写入官网，请在官网核对", "官网案件名称未回读一致"]})
+            conn.commit()
+        result = self.app.routes[("GET", "/api/automated-filing/jobs/{job_id}/execution-status")](job["id"])
+        self.assertEqual(result["field_warnings"], ["官网案件名称未回读一致"])
+
+    def test_reviewed_representative_phone_is_written_for_both_roles(self):
+        for role in ("defendants", "third_parties"):
+            party = {"name": "示例单位", "identity_type": "legal_entity", "document_number": "919999000000000002",
+                     "legal_representative": {"name": "示例负责人", "mobile": "13800000001"}}
+            payload = filing._party_payload(party, role, {"id": "draft", "fyid": "court"})
+            self.assertEqual(payload["ssdw"], filing.PARTY_ROLE_CODES[role])
+            self.assertEqual(payload["fddbrsjhm"], "13800000001")
+
     def test_rescan_preserves_saved_and_current_edits_and_selection(self):
         docx(self.root / "民事起诉状.docx", "示例起诉状")
         async def run():
@@ -382,7 +412,8 @@ assert call.await_args.kwargs["max_tokens"] == 4000
         basic = filing._filing_basic_warnings(facts, {"ajmc": "", "ssqq": "", "sqbdje": "0"})
         parties = filing._filing_party_warnings(facts, [{"id": "1", "ssdw": filing.PARTY_ROLE_CODES["plaintiffs"],
                                                          "dsrlx": filing.LEGAL_ENTITY_CODE, "dwmc": "示例公司"}])
-        self.assertEqual(len(basic), 3)
+        self.assertEqual(len(basic), 2)
+        self.assertFalse(any("诉讼请求" in item or "事实与理由" in item for item in basic))
         self.assertTrue(any("证件号码" in item for item in parties))
         self.assertTrue(any("住所地" in item for item in parties))
         records = [{"bh": "one", "address": "甲地"}, {"bh": "two", "address": "乙地"}]
@@ -443,7 +474,7 @@ assert call.await_args.kwargs["max_tokens"] == 4000
             return self.app.routes[("GET", "/api/automated-filing/jobs/{job_id}/execution-status")](job["id"])
         status = asyncio.run(run())
         self.assertTrue(any("案件名称" in warning for warning in status["field_warnings"]))
-        self.assertTrue(any("诉讼请求" in warning for warning in status["field_warnings"]))
+        self.assertFalse(any("诉讼请求" in warning for warning in status["field_warnings"]))
 
 
 if __name__ == "__main__":

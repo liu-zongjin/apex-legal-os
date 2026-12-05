@@ -11,7 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def run():
     task = {"id": 1, "status": "review_ready", "folder_path": "/anonymous/网上立案", "folder_name": "网上立案",
-            "facts": {"case_name": "原案件名", "service_contact": {"email": "example@example.invalid"}}, "materials": [{"name": "民事起诉状.docx", "path": "/anonymous/诉状.docx",
+            "facts": {"case_name": "原案件名", "service_contact": {"email": "example@example.invalid"}, "party_details": {
+                "defendants": [{"name": "示例被告", "identity_type": "legal_entity"}, {"name": "已有号码", "identity_type": "legal_entity", "legal_representative": {"mobile": "13800000002"}}],
+                "third_parties": [{"name": "示例第三人", "identity_type": "legal_entity"}]}}, "materials": [{"name": "民事起诉状.docx", "path": "/anonymous/诉状.docx",
             "category": "complaint", "label": "民事起诉状", "destination": "立案信息", "readable": True, "selected": True}],
             "events": [], "warnings": [], "ai": {}}
     state = {"fail_scan": False, "scan_body": None}
@@ -20,7 +22,7 @@ def run():
         path = urlparse(request.request.url).path
         if path.startswith("/api/"):
             if path.endswith("/reference-data"):
-                data = {"clients": [], "opponents": [], "agents": [], "service_contacts": [], "legalRepPhones": []}
+                data = {"clients": [], "opponents": [], "agents": [], "service_contacts": [], "legal_rep_phones": ["13800000001"], "default_legal_rep_phone": "13800000001"}
             elif path.endswith("/scan"):
                 state["scan_body"] = request.request.post_data_json
                 if state["fail_scan"]:
@@ -77,6 +79,15 @@ def run():
         assert page.locator("#serviceMobile").input_value() == ""
         assert page.locator("#serviceAddress").input_value() == ""
         assert page.locator('[data-party-key="legal_representative.mobile"]').first.input_value() == ""
+        defendants = page.locator('[data-party-role="defendants"]')
+        third = page.locator('[data-party-role="third_parties"]')
+        assert defendants.nth(0).locator('[data-party-key="legal_representative.mobile"]').input_value() == "13800000001"
+        assert defendants.nth(1).locator('[data-party-key="legal_representative.mobile"]').input_value() == "13800000002"
+        assert third.locator('[data-party-key="legal_representative.mobile"]').input_value() == "13800000001"
+        assert third.locator('[data-part-legal-rep-phone] option').count() == 2
+        facts = page.evaluate('editedFacts()')
+        assert facts['party_details']['defendants'][0]['legal_representative']['mobile'] == '13800000001'
+        assert facts['party_details']['third_parties'][0]['legal_representative']['mobile'] == '13800000001'
         page.locator("#caseName").fill("用户正在编辑的案名")
         page.evaluate("""() => {
             const original = window.fetch.bind(window);

@@ -125,8 +125,13 @@ certificates are read only when selected or matched to the authorization. Mixed
 PDF pages use local OCR with partial-source warnings. A retry keeps current edits.
 Court read-back exposes field mismatches without claiming that stage counts prove
 field completeness. Rerecognition fills empty fields and retains prior values.
-Facts/reasons, hearing procedure and related cases are flagged for court review
-because the existing basic-info API does not write them separately. A service
+The court does not require separate request or facts/reasons text fields; the
+review asks the lawyer to check the uploaded pleading, without treating those
+fields as read-back failures. Hearing procedure and related cases remain flagged
+for court review because the existing basic-info API does not write them separately.
+An explicitly saved default representative phone fills otherwise empty legal-entity
+defendant and third-party cards for review; existing phone values take precedence.
+A service
 confirmation chooses a uniquely matched saved court address; an opaque sole address
 is flagged for review and ambiguous addresses pause.
 

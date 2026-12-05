@@ -1660,13 +1660,13 @@ def _filing_basic_warnings(facts: dict[str, Any], layy: dict[str, Any]) -> list[
     warnings = []
     if _norm(facts.get("api_cause_code")) and _norm(facts.get("api_cause_code")) != _norm(layy.get("laayMz")):
         warnings.append("官网案由代码未回读一致")
-    for local, official, label in (("case_name", "ajmc", "案件名称"), ("lawsuit_request", "ssqq", "诉讼请求")):
+    for local, official, label in (("case_name", "ajmc", "案件名称"),):
         if _norm(facts.get(local)) and re.sub(r"\s+", "", _norm(facts.get(local))) != re.sub(r"\s+", "", _norm(layy.get(official))):
             warnings.append(f"官网{label}未回读一致")
     expected_amount = _official_claim_amount(facts.get("claim_amount"))
     if expected_amount and _official_claim_amount(layy.get("sqbdje")) != expected_amount:
         warnings.append("官网标的额未回读一致")
-    for key, label in (("facts_reason", "事实与理由"), ("hearing_procedure", "程序/审判请求"), ("prior_case", "既往关联案件")):
+    for key, label in (("hearing_procedure", "程序/审判请求"), ("prior_case", "既往关联案件")):
         if _norm(facts.get(key)):
             warnings.append(f"{label}未单独写入官网，请在官网核对")
     return warnings
@@ -2074,12 +2074,15 @@ def register_automated_filing_routes(
             deliveries = [{"mobile": _norm(row["mobile"]), "address": _norm(row["address"])} for row in conn.execute(
                 "SELECT mobile,address FROM automated_filing_service_contacts ORDER BY datetime(updated_at) DESC,mobile LIMIT 50"
             ).fetchall()]
-            legal_rep_phones = [_norm(row["mobile"]) for row in conn.execute(
-                "SELECT mobile FROM automated_filing_legal_rep_phones "
+            legal_rep_phone_rows = conn.execute(
+                "SELECT mobile,note FROM automated_filing_legal_rep_phones "
                 "ORDER BY CASE WHEN note='默认' THEN 0 ELSE 1 END, datetime(updated_at) DESC, mobile LIMIT 50"
-            ).fetchall()]
+            ).fetchall()
+            legal_rep_phones = [_norm(row["mobile"]) for row in legal_rep_phone_rows]
+            default_legal_rep_phone = next((_norm(row["mobile"]) for row in legal_rep_phone_rows if row["note"] == "默认"), "")
         return {"clients": clients, "opponents": opponents, "agents": agents,
-                "service_contacts": deliveries, "legal_rep_phones": legal_rep_phones}
+                "service_contacts": deliveries, "legal_rep_phones": legal_rep_phones,
+                "default_legal_rep_phone": default_legal_rep_phone}
 
     @app.post("/api/automated-filing/reference-data/parties/{library}")
     async def save_party_to_library(library: str, request: Request):
@@ -2132,6 +2135,11 @@ def register_automated_filing_routes(
         if not mobile:
             raise HTTPException(status_code=422, detail="请填写联系电话后再保存")
         with get_db() as conn:
+            existing = conn.execute("SELECT note FROM automated_filing_legal_rep_phones WHERE mobile=?", (mobile,)).fetchone()
+            if note == "默认":
+                conn.execute("UPDATE automated_filing_legal_rep_phones SET note='' WHERE note='默认'")
+            elif not note and existing:
+                note = _norm(existing["note"])
             conn.execute("INSERT OR REPLACE INTO automated_filing_legal_rep_phones(mobile,note,updated_at) VALUES(?,?,?)",
                          (mobile, note or "", _now()))
             conn.commit()
@@ -3621,7 +3629,7 @@ def register_automated_filing_routes(
             job = _job_dict(conn, conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone())
         step_definitions = [
             ("api_create_draft", "创建官网草稿", "创建可编辑草稿并取得官网草稿编号"),
-            ("api_basic_info", "写入基本信息", "写入受诉法院、案由、案件名称、诉讼请求等字段"),
+            ("api_basic_info", "写入基本信息", "写入受诉法院、案由、案件名称等字段"),
             ("api_materials", "上传材料", "先上传原始起诉状及已勾选材料，等待官网识别"),
             ("api_ocr", "识别起诉状", "自动识别；完整、部分或无结果均继续处理"),
             ("api_parties", "核对并补全当事人", "按证件号、同角色姓名合并；仅为缺失当事人创建卡片"),
@@ -3638,12 +3646,16 @@ def register_automated_filing_routes(
         steps = []
         for stage, title, description in step_definitions:
             event = event_by_stage.get(stage)
+            detail = dict(event.get("detail") or {}) if event else {}
+            if stage == "api_basic_info" and isinstance(detail.get("field_warnings"), list):
+                obsolete = {"官网诉讼请求未回读一致", "事实与理由未单独写入官网，请在官网核对"}
+                detail["field_warnings"] = [warning for warning in detail["field_warnings"] if warning not in obsolete]
             steps.append({
                 "id": stage, "title": title, "description": description,
                 "state": str(event.get("status")) if event and event.get("status") in {"done", "running", "failed"} else "pending",
                 "message": event.get("message", "") if event else "",
                 "updated_at": event.get("created_at", "") if event else "",
-                "detail": event.get("detail", {}) if event else {},
+                "detail": detail,
             })
         completed = sum(item["state"] == "done" for item in steps)
         field_warnings = list(dict.fromkeys(
