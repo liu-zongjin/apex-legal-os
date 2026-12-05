@@ -1,0 +1,19 @@
+/* The animation is decorative; each consumer supplies its own accessible status. */
+.stella-dot-grid {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  margin: 0 auto;
+  -webkit-mask-image: radial-gradient(ellipse, #000 35%, transparent 72%);
+  mask-image: radial-gradient(ellipse, #000 35%, transparent 72%);
+}
+body.dark-mode .stella-dot-grid { filter: invert(.75); }
+
+.stella-loader-enter { animation: stella-loader-in 280ms ease both; }
+.stella-loader-enter.stella-loader-exit { animation: stella-loader-out 220ms ease both; }
+@keyframes stella-loader-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes stella-loader-out { from { opacity: var(--stella-loader-opacity, 1); } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .stella-loader-enter, .stella-loader-enter.stella-loader-exit { animation: none; }
+}

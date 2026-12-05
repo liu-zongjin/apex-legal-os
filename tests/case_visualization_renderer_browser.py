@@ -333,6 +333,13 @@ def check(engine, executable):
                 +styledNode.getAttribute('rx') > 8 && styledNodeExport.getAttribute('fill') === styledNode.getAttribute('fill') &&
                 styled.querySelector('[data-diagram-id="t"] rect').getAttribute('rx') === '0' &&
                 edgeGroup(styled,'e').querySelector('path[stroke="#886820"]') && styledMarkup.includes('#886820');
+              const blackGraph = {...styledGraph, nodes:styledGraph.nodes.map(node => ({...node,color:'black',emphasis:false})),
+                edges:styledGraph.edges.map(edge => ({...edge,color:'black'}))};
+              const blackLive = show(blackGraph,{presentation:'connections'}).svg;
+              const blackExport = renderer.serialize(blackGraph,{presentation:'connections'});
+              const blackStyleExports = blackLive.querySelector('[data-diagram-id="s"] rect[stroke="#000000"][fill="#ffffff"]') &&
+                edgeGroup(blackLive,'e').querySelector('path[stroke="#000000"]') && blackExport.includes('stroke="#000000"') &&
+                await exportAsImage(blackGraph,{presentation:'connections'});
               const alignmentGraph = {title:'主体与文字',layout:'network',nodes:[
                 {id:'a',type:'subject',label:'主体甲',x:70,y:170},
                 {id:'b',type:'subject',label:'主体乙',color:'blue',emphasis_override:true,text_align:'right',x:600,y:170},
@@ -1006,7 +1013,7 @@ def check(engine, executable):
                 timelineEndRetained:timeline.textContent.includes('2024-02-28'),
                 markerSelectable:!!marker?.closest('[data-diagram-kind="node"]'),
                 partialDateRetained, invalidDateOmitted, leapDayScaled, datedEventIsPoint,
-                typesVisible, distinctShapes, graphStylesPersistInExport, alignmentMatches, leftAligned, eventTextPreserved, directionsVisible, rowsKeepTypesAndDirections,
+                typesVisible, distinctShapes, graphStylesPersistInExport, blackStyleExports, alignmentMatches, leftAligned, eventTextPreserved, directionsVisible, rowsKeepTypesAndDirections,
                 exportedShapesMatch, separateStartPorts, displacedEdgesStayStraight, flowKeepsStructure,
                 projectStructureReadable, executionBranchesStayReadable, parallelArrowsSeparate, sameGeometryInExport, captionsOnSeparateLines, blockedEdgeGetsSafeDetour,
                 blockedRelationRemainsEditable, independentDetours, longParallelRunsHaveSpacing, selfLoopRetainsDirection, diagonalLabelHasRoom, crossingAvoided, routingOrderStable, mainSubjectsAligned, singleElbowPreferred, regularSubjectLayouts, asymmetricRectangle, separatedStraightLines, stableCaseReadable, targetStructure, sparseAnchorReadable, arrowsAvoidOtherLines,

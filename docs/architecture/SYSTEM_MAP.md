@@ -130,6 +130,17 @@ because the existing basic-info API does not write them separately. A service
 confirmation chooses a uniquely matched saved court address; an opaque sole address
 is flagged for review and ambiguous addresses pause.
 
+The case detail menu opens a case-specific filing tab via the same-origin
+`apex:open-automated-filing` message and its case ID. The filing page reads the
+existing case-folder binding and offers its subfolders as recognition sources.
+`POST /api/automated-filing/folders` lists the available subfolders; an optional
+`selected_folders` array on the scan request restricts the task to those folders.
+The selected scope persists with the task and is reused when refreshing material
+classification. Requests without that field retain the original whole-folder flow.
+Folder selection reuses the case-files workflow picker with `foldersOnly` and
+`selectedPaths` in the existing status message; paths sent by the picker are
+case-relative and are resolved under the binding before the scan validates them.
+
 
 ## Automatic case chronology and visual files (2026-11-28)
 

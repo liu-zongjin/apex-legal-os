@@ -22,6 +22,37 @@ from backend.case_workflows import register_case_workflow_routes
 
 
 class CaseVisualizationTests(unittest.TestCase):
+    def test_non_network_revision_rejects_unrendered_styles(self):
+        from fastapi import HTTPException
+        from backend.case_visualization import _apply_revision, _layout_document
+        document = _layout_document({'title': '匿名', 'layout': 'tree',
+                                     'nodes': [{'id': 'a', 'label': '甲'}, {'id': 'b', 'label': '乙'}],
+                                     'edges': [{'id': 'ab', 'from': 'a', 'to': 'b'}]}, 'tree', [])
+        original = copy.deepcopy(document)
+        for kind, identity, field, value in [('node', 'a', 'color', 'black'),
+                                               ('edge', 'ab', 'color', 'black'),
+                                               ('node', 'a', 'shape', 'pill'),
+                                               ('node', 'a', 'text_align', 'left')]:
+            with self.subTest(kind=kind, field=field), self.assertRaises(HTTPException) as error:
+                _apply_revision(document, {'operations': [
+                    {'op': 'update', 'kind': 'node', 'id': 'b', 'fields': {'label': '修改'}},
+                    {'op': 'update', 'kind': kind, 'id': identity, 'fields': {field: value}},
+                ]}, None, {}, [], '调整样式', {})
+            self.assertEqual(error.exception.status_code, 422)
+            self.assertEqual(document, original)
+
+    def test_full_graph_style_revision_accepts_more_than_36_operations(self):
+        from backend.case_visualization import _apply_revision, _layout_document
+        nodes = [{'id': f'n{i}', 'label': f'主体{i}'} for i in range(36)]
+        edges = [{'id': f'e{i}', 'from': 'n0', 'to': f'n{1 + i % 35}', 'label': f'关系{i}'} for i in range(40)]
+        document = _layout_document({'title': '匿名关系', 'layout': 'network', 'nodes': nodes, 'edges': edges}, 'network', [])
+        operations = [{'op': 'update', 'kind': kind, 'id': item['id'], 'fields': {'color': 'black'}}
+                      for kind, collection in (('node', 'nodes'), ('edge', 'edges'))
+                      for item in document[collection]]
+        revised = _apply_revision(document, {'operations': operations}, None, {}, [], '全部改为黑色', {})
+        self.assertEqual(len(operations), 76)
+        self.assertTrue(all(item['color'] == 'black' for item in revised['nodes'] + revised['edges']))
+
     def test_reported_relation_requires_literal_direction_and_context(self):
         from backend.case_visualization import _ai_document
 
@@ -857,6 +888,61 @@ class CaseVisualizationTests(unittest.TestCase):
         invalid = copy.deepcopy(revised.json()['diagram']['document'])
         invalid['nodes'][0]['color'] = 'url(https://example.invalid)'
         self.assertEqual(self.client.put(url, json={'revision': 3, 'document': invalid}).status_code, 422)
+
+    def test_ai_refinement_can_color_all_network_elements_black(self):
+        async def model(model, messages):
+            payload = json.loads(messages[-1]['content'])
+            if 'template' not in payload:
+                self.assertIn('black', messages[0]['content'])
+                document = payload['document']
+                return json.dumps({'operations': [
+                    {'op': 'update', 'kind': kind, 'id': element['id'], 'fields': {'color': '黑色'}}
+                    for kind, collection in (('node', 'nodes'), ('edge', 'edges'))
+                    for element in document[collection]
+                ]}), '', 'fixture'
+            chunk = payload['excerpts'][0]
+            return json.dumps({'document': {
+                'title': '匿名关系', 'layout': 'network',
+                'nodes': [{'id': 'a', 'label': '甲公司', 'status': 'supported', 'source_ids': ['r']},
+                          {'id': 'b', 'label': '乙公司', 'status': 'supported', 'source_ids': ['r']}],
+                'edges': [{'id': 'ab', 'from': 'a', 'to': 'b', 'label': '持有60%股权',
+                           'status': 'supported', 'source_ids': ['r']}],
+                'sources': [{'id': 'r', 'chunk_id': chunk['id'], 'quote': '甲公司持有乙公司60%股权。'}],
+            }}), '', 'fixture'
+
+        self.workflow.call_ai = model
+        diagram, = self.generate(template_ids=['case-overview'])
+        original = diagram['document']
+        response = self.client.post(self.base + '/' + diagram['id'] + '/revise', json={
+            'revision': diagram['revision'], 'document': original, 'instruction': '将所有元素颜色调整为黑色。',
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        updated = response.json()['diagram']['document']
+        for collection in ('nodes', 'edges'):
+            for before, after in zip(original[collection], updated[collection]):
+                self.assertEqual(after['color'], 'black')
+                self.assertEqual((after['status'], after['source_ids']), (before['status'], before['source_ids']))
+        self.assertEqual(updated['sources'], original['sources'])
+
+    def test_invalid_ai_color_rejects_entire_revision(self):
+        diagram, = self.generate(template_ids=['case-overview'])
+        original = diagram['document']
+
+        async def invalid_colors(model, messages):
+            nodes = json.loads(messages[-1]['content'])['document']['nodes']
+            return json.dumps({'operations': [
+                {'op': 'update', 'kind': 'node', 'id': nodes[0]['id'], 'fields': {'color': 'black'}},
+                {'op': 'update', 'kind': 'node', 'id': nodes[1]['id'], 'fields': {'color': '黑'}},
+            ]}), '', 'fixture'
+
+        self.workflow.call_ai = invalid_colors
+        response = self.client.post(self.base + '/' + diagram['id'] + '/revise', json={
+            'revision': diagram['revision'], 'document': original, 'instruction': '全部改为黑色',
+        })
+        self.assertEqual(response.status_code, 422, response.text)
+        saved = self.client.get(self.base).json()['diagrams'][0]
+        self.assertEqual(saved['revision'], diagram['revision'])
+        self.assertEqual(saved['document'], original)
 
     def test_overview_accepts_ai_type_aliases_and_refinement_can_highlight_three_parties(self):
         async def model(model, messages):

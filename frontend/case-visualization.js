@@ -36,7 +36,7 @@
   const undoLimit = 30;
   const emphasisStyles = {off:'无', fill:'底色', outline:'加粗边框', both:'底色和加粗边框'};
   const edgeEmphasisStyles = {off:'无', fill:'底色', outline:'加粗连线', both:'底色和加粗连线'};
-  const diagramColors = {'':'默认', red:'红色', blue:'蓝色', green:'绿色', gold:'金色', gray:'灰色'};
+  const diagramColors = {'':'默认', red:'红色', blue:'蓝色', green:'绿色', gold:'金色', gray:'灰色', black:'黑色'};
   const diagramShapes = {'':'默认', rounded:'圆角矩形', rectangle:'矩形', pill:'胶囊形'};
   const textAlignments = {'':'默认（居中）', left:'左对齐', center:'居中', right:'右对齐'};
   // Keep 14-unit diagram text at a rendered size of at least 12 CSS pixels.
@@ -138,7 +138,7 @@
       marked:new Set(), paths:new Set(), recommendations:[], sourceWarnings:[], sources:[],
       catalogWarnings:[], batchWarnings:[], ocr:false, instruction:'', zoom:'reading', dirty:new Set(), undo:new Map(),
       targets:new Map(), presentations:new Map(), revisionInstructions:new Map(), conflicts:new Set(), draftBindings:new Map(),
-      unbacked:false, busy:'', notice:'', error:false, showUncertain:false, multi:new Map(), groups:new Map(), warningViews:new Map(), boxMode:false,
+      unbacked:false, busy:'', generating:false, notice:'', error:false, showUncertain:false, multi:new Map(), groups:new Map(), warningViews:new Map(), boxMode:false,
     };
   }
 
@@ -154,6 +154,7 @@
     let touchDistance = 0;
     let frame = 0;
     let disposed = false;
+    let loadingAnimation;
     const get = name => root.querySelector(`[data-v-part="${name}"]`);
     const base = state => `/api/case-workflows/cases/${state.caseId}/visualizations`;
     const active = state => state.diagrams.find(item => item.id === state.active);
@@ -326,19 +327,31 @@
       notice.classList.toggle('cv-error', error);
     }
 
-    async function run(state, message, work, revisionTarget) {
+    async function run(state, message, work, revisionTarget, generating = false) {
       if (state.busy) return;
       state.busy = message;
+      state.generating = generating;
       updateNotice(state, message);
-      if (visible(state)) refreshControls();
+      if (visible(state)) {
+        if (generating) {
+          render();
+          get('generation-status')?.focus({preventScroll:true});
+        } else refreshControls();
+      }
       try {
         await work();
       } catch (error) {
         if (revisionTarget && error.revisionConflict) state.conflicts.add(revisionTarget);
         updateNotice(state, error.message, true);
       } finally {
+        if (generating && visible(state)) await window.StellaDotGridLoader?.fadeOut(get('generation-status'));
+        const restoreFocus = generating && visible(state) && get('generation-status')?.contains(document.activeElement);
         state.busy = '';
-        if (visible(state)) render();
+        state.generating = false;
+        if (visible(state)) {
+          render();
+          if (restoreFocus && !root.hidden) (state.setup ? root.querySelector('[data-v-action=generate]') : get('canvas'))?.focus({preventScroll:true});
+        }
       }
     }
 
@@ -461,7 +474,7 @@
         state.marked.clear();
         state.instruction = '';
         updateNotice(state, `已生成 ${diagrams.length} 份可编辑图稿`);
-      });
+      }, undefined, true);
     }
 
     async function regenerate() {
@@ -479,7 +492,7 @@
         state.zoom = 'reading';
         state.batchWarnings = (result.warnings || []).filter(warning => !diagram.document.warnings?.includes(warning));
         updateNotice(state, '已生成新图稿，原图稿已保留。');
-      },original.id);
+      },original.id, true);
       if (visible(state)) {
         if (state.active !== original.id) get('drafts')?.querySelector('[aria-current]')?.focus({preventScroll:true});
         else (get('regenerate')?.disabled ? get('canvas') : get('regenerate'))?.focus({preventScroll:true});
@@ -563,6 +576,8 @@
     }
 
     function render() {
+      loadingAnimation?.destroy();
+      loadingAnimation = null;
       get('review')?.close();
       get('citation-export')?.close();
       cancelAnimationFrame(frame);
@@ -582,9 +597,18 @@
         ${!state.loaded && state.error ? button('refresh', '重试') : ''}
         ${!state.setup && state.batchWarnings.length ? `<div class="cv-batch-warning">${warningMarkup(state.batchWarnings,'本次生成提示',true)}</div>` : ''}
         ${state.loaded ? state.setup ? setupMarkup(state) : editorMarkup(state) : ''}
+        ${state.generating ? `<div class="cv-generation-overlay stella-loader-enter" data-v-part="generation-status" tabindex="-1" role="status" aria-live="polite">
+          <div class="cv-generation-card"><div class="cv-generation-dots" data-v-part="generation-dots" aria-hidden="true"></div>
+          <h3>正在生成图稿</h3><p>已提交请求，正在读取案卷并生成图稿，请稍候。</p>
+          <progress aria-label="图稿生成中，进度尚不可确定"></progress>
+          <p class="cv-meta">生成时间取决于材料和 AI 响应速度</p></div></div>` : ''}
       </section>
       <dialog class="cv-dialog" data-v-part="dialog" aria-label="图稿操作"></dialog>`;
       updateNotice(state, state.notice, state.error);
+      if (state.generating) {
+        root.querySelector('.cv-setup, .cv-editor')?.setAttribute('inert', '');
+        loadingAnimation = window.StellaDotGridLoader?.mount(get('generation-dots'), {visibilityRoot:root});
+      }
       if (state.loaded && state.setup) {
         renderLibrary();
       }
@@ -2611,6 +2635,8 @@
       destroy() {
         exitFullscreen(false);
         disposed = true;
+        loadingAnimation?.destroy();
+        loadingAnimation = null;
         get('review')?.close();
         get('citation-export')?.close();
         cancelAnimationFrame(frame);

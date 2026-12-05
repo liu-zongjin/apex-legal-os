@@ -64,7 +64,8 @@ AI_NODE_TYPE_ALIASES = {
 EDGE_DIRECTIONS = ('forward', 'both', 'none')
 EMPHASIS_STYLES = ('fill', 'outline', 'both')
 NODE_SHAPES = ('rounded', 'rectangle', 'pill')
-NODE_COLORS = ('red', 'blue', 'green', 'gold', 'gray')
+NODE_COLORS = ('red', 'blue', 'green', 'gold', 'gray', 'black')
+AI_COLOR_ALIASES = {'红色': 'red', '蓝色': 'blue', '绿色': 'green', '金色': 'gold', '灰色': 'gray', '黑色': 'black'}
 NODE_TEXT_ALIGNMENTS = ('left', 'center', 'right')
 AI_EMPHASIS_ALIASES = {
     '底色': 'fill', '背景色': 'fill', '加粗边框': 'outline', '加粗连线': 'outline',
@@ -736,6 +737,8 @@ def _sync_reported_warnings(document):
 
 def _normalize_ai_display(fields, kind):
     enums = [('emphasis_style', EMPHASIS_STYLES, AI_EMPHASIS_ALIASES)]
+    if kind in ('node', 'edge'):
+        enums.append(('color', NODE_COLORS, AI_COLOR_ALIASES))
     if kind == 'node':
         enums.append(('type', NODE_TYPES, AI_NODE_TYPE_ALIASES))
     for name, values, aliases in enums:
@@ -1094,7 +1097,7 @@ def _manual_document(raw, current, *, cell_pilot=False):
 def _apply_revision(current, proposed, target, positions, chunks, instruction, versions, *, cell_pilot=False):
     proposed = _parse_object(proposed)
     refs, rejected = _quote_refs(proposed.get('sources', []), chunks, current['sources'], versions)
-    edits = _array(proposed.get('operations'), 36, 'AI 返回的修改项目过多或格式不正确')
+    edits = _array(proposed.get('operations'), sum(LIMITS.values()) + 1, 'AI 返回的修改项目过多或格式不正确')
     result = copy.deepcopy(current)
     previous = {(kind, item['id']): item for kind, collection in COLLECTIONS.items()
                 for item in current[collection]}
@@ -1109,7 +1112,13 @@ def _apply_revision(current, proposed, target, positions, chunks, instruction, v
             raise HTTPException(422, 'AI 返回了选定元素范围之外的修改，当前图稿未改动')
         fields = _parse_object(edit.get('fields', {}))
         if kind in SEMANTIC and op in ('update', 'add'):
+            if kind in ('node', 'edge') and current['layout'] != 'network' and (
+                    {'color', 'shape', 'text_align'} & fields.keys()):
+                raise HTTPException(422, '当前图稿版式不支持该颜色、形状或文字对齐调整，当前图稿未改动')
+            requested_color = fields.get('color')
             _normalize_ai_display(fields, kind)
+            if requested_color not in (None, '') and 'color' not in fields:
+                raise HTTPException(422, 'AI 返回了不支持的颜色，当前图稿未改动，请重试')
         collection = result[COLLECTIONS[kind]] if kind != 'document' else []
         item = result if kind == 'document' else next((entry for entry in collection if entry['id'] == item_id), None)
         allowed_fields = FIELDS[kind] | {'cell_source_ids'} if cell_pilot and kind == 'row' else FIELDS[kind]
@@ -2397,7 +2406,12 @@ def register_case_visualization_routes(app, workflow, require_action):
                 'op 可用 update/add/remove/reorder/move；kind 可用 document/node/edge/column/row。'
                 '有 target 时，只能更新、移除或移动指定对象，禁止修改其他对象，禁止增加和重排。'
                 '未要求改动的所有字段都不要返回。修改事实文字时写清 status 和 source_ids，需要时仍可引用已保存的出处 ID。'
-                '仅要求调整图形样式或区分节点时，只改 type、kind、emphasis 或 emphasis_style，保留事实文字、连接方向、核验状态和出处。'
+                '仅要求调整图形样式或区分节点时，只改样式字段，保留事实文字、连接方向、核验状态和出处。'
+                '关系图中节点和连线可用 color 修改颜色，只能填写 red、blue、green、gold、gray、black；'
+                '对于全部元素的颜色要求，分别更新所有相关节点和连线，每项使用其真实 id。黑色使用 black，节点保持浅色底以保证文字可读。'
+                '仅关系图的节点可用 shape（rounded、rectangle、pill）和 text_align（left、center、right）；其他版式不要返回 color、shape 或 text_align。'
+                '节点可用 type、kind、emphasis、emphasis_style 调整样式。'
+                '不要使用 fill、background_color、stroke 等未支持的字段。'
                 '要求突出多方关系时，先定位指定主体或其直接连线，对相关现有图元分别设置 emphasis:true；'
                 '根据用户所指的对象和样式选择图元，不为突出显示增加节点或编造关系。'
                 '如要求精简文字，用已关联的引句核对原意，保留动作主体、对象、法律含义及影响含义的限定。'

@@ -769,6 +769,16 @@ function openCaseWorkflows(caseId, caseTitle) {
   } else location.href = `/case-workflows?case_id=${id}`;
 }
 
+function openCaseAutomatedFiling(caseId) {
+  const id = Number(caseId || 0);
+  if (!id) return toast('请先保存案件');
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({type: 'apex:open-automated-filing', version: 1, caseId: id}, location.origin);
+  } else {
+    location.href = `/automation-filing?case_id=${encodeURIComponent(id)}`;
+  }
+}
+
 function openCaseArchive(caseId, caseTitle) {
   const id = Number(caseId || 0);
   if (!id) return toast('请先保存案件再整理案卷');

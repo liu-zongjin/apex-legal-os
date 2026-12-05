@@ -234,8 +234,9 @@ function openCourtOnlineService(recordId = 0, options = {}) {
   openTab(TAB_TYPES.COURT_ONLINE, '一张网', { recordId: targetRecordId, courtKind: kind, courtQuery: query });
 }
 
-function openAutomatedFilingTab() {
-  openTab(TAB_TYPES.AUTOMATED_FILING, '自动化立案');
+function openAutomatedFilingTab(caseId = 0) {
+  const id = Number(caseId) || 0;
+  openTab(TAB_TYPES.AUTOMATED_FILING, '自动化立案', {caseId: id});
 }
 
 function openCaseWorkflowsTab(caseId = 0, caseTitle = '', mode = '') {

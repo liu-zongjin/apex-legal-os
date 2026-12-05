@@ -509,7 +509,7 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
        (type === TAB_TYPES.TEAM_EXPENSES) ||
        (type === TAB_TYPES.COURT_DIRECTORY) ||
        (type === TAB_TYPES.COURT_ONLINE) ||
-       (type === TAB_TYPES.AUTOMATED_FILING) ||
+       (type === TAB_TYPES.AUTOMATED_FILING && Number(t.data?.caseId || 0) === Number(data.caseId || 0)) ||
         (type === TAB_TYPES.USER_MANUAL) ||
         (type === TAB_TYPES.PERSONAL_CENTER) ||
        ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI].includes(type)))
@@ -706,7 +706,7 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
       break;
 
     case TAB_TYPES.AUTOMATED_FILING:
-      pageEl.innerHTML = '<iframe src="/automation-filing" class="tab-iframe" frameborder="0" title="自动化立案"></iframe>';
+      pageEl.innerHTML = `<iframe src="/automation-filing?case_id=${encodeURIComponent(tab.data?.caseId || '')}" class="tab-iframe" frameborder="0" title="自动化立案"></iframe>`;
       break;
 
     case TAB_TYPES.CASE_FILES:
@@ -6053,8 +6053,9 @@ function openCourtOnlineService(recordId = 0, options = {}) {
   openTab(TAB_TYPES.COURT_ONLINE, '一张网', { recordId: targetRecordId, courtKind: kind, courtQuery: query });
 }
 
-function openAutomatedFilingTab() {
-  openTab(TAB_TYPES.AUTOMATED_FILING, '自动化立案');
+function openAutomatedFilingTab(caseId = 0) {
+  const id = Number(caseId) || 0;
+  openTab(TAB_TYPES.AUTOMATED_FILING, '自动化立案', {caseId: id});
 }
 
 function openCaseWorkflowsTab(caseId = 0, caseTitle = '', mode = '') {
@@ -26357,6 +26358,9 @@ async function initApp() {
         tab.data = {...(tab.data || {}), activeMode:mode};
         saveTabsState();
       }
+    } else if (e.origin === location.origin && e.data?.type === 'apex:open-automated-filing') {
+      const caseId = Number(e.data.caseId);
+      if (Number.isSafeInteger(caseId) && caseId > 0) openAutomatedFilingTab(caseId);
     } else if (e.origin === location.origin && e.data?.type === 'apex:open-case-archive') {
       openCaseArchiveTab(e.data.caseId, e.data.caseTitle || '');
     } else if (e.origin === location.origin && e.data?.type === 'apex:return-home') {

@@ -1045,11 +1045,27 @@ def _merge_party(ai_party: dict[str, Any], library_party: dict[str, Any] | None)
     return result
 
 
-def _scan_folder(folder_path: str) -> tuple[Path, list[dict[str, Any]], dict[str, Any], list[str]]:
+def _scan_folder(folder_path: str, selected_folders: Any = None) -> tuple[Path, list[dict[str, Any]], dict[str, Any], list[str]]:
     root = Path(folder_path).expanduser().resolve()
     if not root.is_dir():
         raise HTTPException(status_code=422, detail="请选择可读取的“网上立案”文件夹")
-    files = [path for path in root.rglob("*") if path.is_file() and not path.name.startswith(".")]
+    folders = [root]
+    if selected_folders is not None:
+        if not isinstance(selected_folders, list) or not selected_folders or not all(isinstance(p, str) and p for p in selected_folders):
+            raise HTTPException(status_code=422, detail="请选择至少一个案件子文件夹")
+        folders = []
+        for value in selected_folders:
+            candidate = Path(value).expanduser().resolve()
+            if root not in candidate.parents or not candidate.is_dir():
+                raise HTTPException(status_code=422, detail="所选文件夹必须是案件文件夹内可读取的子文件夹")
+            if candidate not in folders:
+                folders.append(candidate)
+    files = set()
+    for folder in folders:
+        for path in folder.rglob("*"):
+            resolved = path.resolve()
+            if path.is_file() and not path.name.startswith(".") and folder in resolved.parents:
+                files.add(resolved)
     if len(files) > MAX_FILES:
         raise HTTPException(status_code=422, detail=f"文件夹文件超过 {MAX_FILES} 份，请先整理后扫描")
     materials: list[dict[str, Any]] = []
@@ -2135,6 +2151,21 @@ def register_automated_filing_routes(
         return {"ok": True, "folder_path": str(path), "folder_name": path.name,
                 "name_matches": path.name == "网上立案"}
 
+    @app.post("/api/automated-filing/folders")
+    async def list_folders(request: Request):
+        body = await request.json()
+        root = Path(_norm(body.get("folder_path"))).expanduser().resolve()
+        if not root.is_dir():
+            raise HTTPException(status_code=422, detail="案件文件夹不可读取")
+        items = []
+        for path in root.rglob("*"):
+            if not any(part.startswith(".") for part in path.relative_to(root).parts) and path.is_dir() and root in path.resolve().parents:
+                items.append({"path": str(path.resolve()), "name": str(path.relative_to(root))})
+                if len(items) > 2000:
+                    raise HTTPException(status_code=422, detail="子文件夹超过 2000 个，请先整理案件文件夹后重试")
+        items.sort(key=lambda item: item["name"].lower())
+        return {"items": items}
+
     @app.get("/api/automated-filing/lawyer-certificates")
     def list_lawyer_certificates():
         with get_db() as conn:
@@ -2214,7 +2245,10 @@ def register_automated_filing_routes(
     async def scan(request: Request):
         nonlocal cause_dict_refreshing
         body = await request.json()
-        root, materials, _local_facts, warnings = _scan_folder(_norm(body.get("folder_path")))
+        selected_folders = body.get("selected_folders")
+        root, materials, _local_facts, warnings = _scan_folder(_norm(body.get("folder_path")), selected_folders)
+        scope_paths = sorted(set(str(Path(p).expanduser().resolve()) for p in selected_folders)) if selected_folders is not None else None
+        task_key = str(root) if scope_paths is None else "scoped:" + _json([str(root), scope_paths])
         # Folder scanning is only an inventory step. Preserve previously
         # reviewed facts for the same task; a retry must not erase them.
         facts: dict[str, Any] = {}
@@ -2229,7 +2263,7 @@ def register_automated_filing_routes(
                 materials.append({"name": certificate["file_name"], "path": str(path), "relative_path": "默认律师执业证库", "category": "lawyer_certificate", "label": "律师执业证", "destination": MATERIAL_DESTINATIONS["lawyer_certificate"][1], "size_bytes": path.stat().st_size, "readable": True, "selected": False, "agent_name": certificate["agent_name"], "persistent": True})
         stamp = _now()
         with get_db() as conn:
-            existing = conn.execute("SELECT * FROM automated_filing_jobs WHERE real_path=?", (str(root),)).fetchone()
+            existing = conn.execute("SELECT * FROM automated_filing_jobs WHERE real_path=?", (task_key,)).fetchone()
             if existing:
                 existing_facts = _loads(existing["facts_json"], {})
                 if int(existing["id"]) in running_api_jobs or _norm(existing["status"]) in interrupted_api_stages:
@@ -2246,6 +2280,10 @@ def register_automated_filing_routes(
                 if body.get("job_id") == job_id and isinstance(body.get("facts"), dict):
                     facts.update({key: value for key, value in body["facts"].items()
                                   if isinstance(key, str) and not key.startswith("api_")})
+                if selected_folders is None:
+                    facts.pop("filing_selected_folders", None)
+                else:
+                    facts["filing_selected_folders"] = scope_paths
                 old_materials = _loads(existing["materials_json"], [])
                 selections = {str(item.get("path")): bool(item.get("selected")) for item in old_materials if isinstance(item, dict)}
                 if body.get("job_id") == job_id and isinstance(body.get("materials"), list):
@@ -2259,8 +2297,10 @@ def register_automated_filing_routes(
                 if updated.rowcount != 1:
                     raise HTTPException(status_code=409, detail="扫描期间任务已更改，已保留现有资料；请重新操作")
             else:
+                if selected_folders is not None:
+                    facts["filing_selected_folders"] = scope_paths
                 cursor = conn.execute("INSERT INTO automated_filing_jobs(folder_path,real_path,folder_name,status,facts_json,materials_json,warnings_json,created_at,updated_at) VALUES(?,?,?,'review_ready',?,?,?,?,?)",
-                                      (str(root), str(root), root.name, _json(facts), _json(materials), _json(warnings), stamp, stamp))
+                                      (str(root), task_key, root.name, _json(facts), _json(materials), _json(warnings), stamp, stamp))
                 job_id = int(cursor.lastrowid)
             _event(conn, job_id, "scan", "已扫描立案文件夹并生成材料映射", {"file_count": len(materials), "warning_count": len(warnings)})
             conn.commit()
@@ -2287,7 +2327,7 @@ def register_automated_filing_routes(
         """Refresh only local material classification; never changes the official draft."""
         with get_db() as conn:
             job = _job_dict(conn, conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone())
-        root, fresh_materials, _, warnings = _scan_folder(job["folder_path"])
+        root, fresh_materials, _, warnings = _scan_folder(job["folder_path"], job["facts"].get("filing_selected_folders"))
         old_by_path = {str(item.get("path")): item for item in job["materials"] if isinstance(item, dict)}
         for item in fresh_materials:
             old = old_by_path.get(str(item.get("path")))
@@ -2311,8 +2351,10 @@ def register_automated_filing_routes(
             if job["facts"].get("api_draft_id") or job["status"] == "confirmed" or str(job["status"]).startswith("api_"):
                 raise HTTPException(status_code=409, detail="任务已确认或已进入官网执行，不能覆盖已确认信息")
             baseline = (row["facts_json"], row["materials_json"], row["ai_json"], row["status"])
-        source_materials = _ai_source_materials(job["materials"])
-        eligible = [item for item in job["materials"] if item.get("category") in {
+        scoped = job["facts"].get("filing_selected_folders") is not None
+        recognition_materials = [item for item in job["materials"] if not (scoped and item.get("persistent"))]
+        source_materials = _ai_source_materials(recognition_materials)
+        eligible = [item for item in recognition_materials if item.get("category") in {
             "complaint", "authority", "identity", "agent_identity", "lawyer_certificate", "law_firm_letter"
         } and item.get("path") and item.get("readable") and (not item.get("persistent") or item.get("selected"))]
         selected_paths = {str(item.get("path")) for item in source_materials}
@@ -2398,7 +2440,7 @@ def register_automated_filing_routes(
         # identifies that lawyer (or the user has explicitly selected it).
         authorized = {re.sub(r"\s+", "", name) for document in documents if document.get("category") == "authority"
                       for name in _authority_agent_names(document.get("native_text") or document.get("text") or "")}
-        matching_certificates = [item for item in job["materials"] if item.get("persistent") and item.get("readable")
+        matching_certificates = [item for item in job["materials"] if not scoped and item.get("persistent") and item.get("readable")
                                  and item.get("category") == "lawyer_certificate" and item.get("path")
                                  and str(item.get("path")) not in selected_paths
                                  and re.sub(r"\s+", "", _norm(item.get("agent_name"))) in authorized]
@@ -2670,7 +2712,7 @@ def register_automated_filing_routes(
             if not row:
                 raise HTTPException(status_code=404, detail="自动化立案任务不存在")
             merged_facts = _loads(row["facts_json"], {})
-            merged_facts.update({key: value for key, value in facts.items() if isinstance(key, str) and not key.startswith("api_")})
+            merged_facts.update({key: value for key, value in facts.items() if isinstance(key, str) and not key.startswith("api_") and key != "filing_selected_folders"})
             merged_facts["cause"] = _normalise_cause(merged_facts.get("cause"))
             merged_facts["agents"] = _dedupe_agents(merged_facts.get("agents"))
             party_details = merged_facts.get("party_details") if isinstance(merged_facts.get("party_details"), dict) else {}

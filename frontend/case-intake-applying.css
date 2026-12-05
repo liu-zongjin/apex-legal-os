@@ -1,0 +1,14 @@
+.intake-applying-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 110;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(247, 248, 250, .96);
+}
+.intake-applying-card { width: min(100%, 540px); text-align: center; color: var(--text, #172033); }
+.intake-applying-grid { width: min(100%, 440px, 48vh); margin: 0 auto 12px; }
+.intake-applying-card strong { font-size: 17px; }
+.intake-applying-card p { color: var(--muted, #667085); font-size: 13px; line-height: 1.6; }
+body.dark-mode .intake-applying-overlay { background: rgba(24, 27, 34, .97); }

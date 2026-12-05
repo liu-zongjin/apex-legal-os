@@ -508,7 +508,7 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
        (type === TAB_TYPES.TEAM_EXPENSES) ||
        (type === TAB_TYPES.COURT_DIRECTORY) ||
        (type === TAB_TYPES.COURT_ONLINE) ||
-       (type === TAB_TYPES.AUTOMATED_FILING) ||
+       (type === TAB_TYPES.AUTOMATED_FILING && Number(t.data?.caseId || 0) === Number(data.caseId || 0)) ||
         (type === TAB_TYPES.USER_MANUAL) ||
         (type === TAB_TYPES.PERSONAL_CENTER) ||
        ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI].includes(type)))
@@ -705,7 +705,7 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
       break;
 
     case TAB_TYPES.AUTOMATED_FILING:
-      pageEl.innerHTML = '<iframe src="/automation-filing" class="tab-iframe" frameborder="0" title="自动化立案"></iframe>';
+      pageEl.innerHTML = `<iframe src="/automation-filing?case_id=${encodeURIComponent(tab.data?.caseId || '')}" class="tab-iframe" frameborder="0" title="自动化立案"></iframe>`;
       break;
 
     case TAB_TYPES.CASE_FILES:

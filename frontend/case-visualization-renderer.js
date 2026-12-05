@@ -12,7 +12,8 @@
   const graphColors = {
     red: {stroke:'#a02c28', fill:'#f9e8e6', emphasis:'#f2cecb'}, blue: {stroke:'#315f91', fill:'#eaf1f8', emphasis:'#cddff1'},
     green: {stroke:'#367255', fill:'#eaf4ee', emphasis:'#cfe8d8'}, gold: {stroke:'#886820', fill:'#f8f2df', emphasis:'#eee2b9'},
-    gray: {stroke:'#5f6268', fill:'#f0f1f2', emphasis:'#d9dce0'}
+    gray: {stroke:'#5f6268', fill:'#f0f1f2', emphasis:'#d9dce0'},
+    black: {stroke:'#000000', fill:'#ffffff', emphasis:'#ededed'}
   };
   const labels = { claimed: '一方主张', disputed: '存在争议', uncertain: '待核实', manual: '人工提供',
     reported_claimed: '原标一方主张 · 待核实', reported_disputed: '原标存在争议 · 待核实',

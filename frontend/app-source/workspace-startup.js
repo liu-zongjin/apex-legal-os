@@ -308,6 +308,9 @@ async function initApp() {
         tab.data = {...(tab.data || {}), activeMode:mode};
         saveTabsState();
       }
+    } else if (e.origin === location.origin && e.data?.type === 'apex:open-automated-filing') {
+      const caseId = Number(e.data.caseId);
+      if (Number.isSafeInteger(caseId) && caseId > 0) openAutomatedFilingTab(caseId);
     } else if (e.origin === location.origin && e.data?.type === 'apex:open-case-archive') {
       openCaseArchiveTab(e.data.caseId, e.data.caseTitle || '');
     } else if (e.origin === location.origin && e.data?.type === 'apex:return-home') {

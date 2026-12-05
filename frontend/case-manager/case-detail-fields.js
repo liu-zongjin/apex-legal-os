@@ -963,6 +963,7 @@ async function saveCaseSection(section) {
     state.editing.inlineSection = '';
     if (saved.id) rememberOpenCaseDetail(state.editing.item, seriesId);
     renderOpenCaseDetail();
+    if (!original.id) $('drawerBody').scrollTop = 0;
     if (seriesId) await reloadSeriesWorkspace(); else await refreshAll(false);
   } catch (e) { if (state.editing === editor) toast(e.message || '保存失败'); }
   finally {

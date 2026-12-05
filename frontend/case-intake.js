@@ -178,6 +178,35 @@ async function selectIntakeCompany(index, candidate) {
   } catch(e){if(state.editing?.intake === d) toast(e.message || '工商信息获取失败');}
   finally { d.busy=false; if(state.editing?.intake === d) refreshIntake(); }
 }
+function showIntakeApplying() {
+  const drawer = $('drawer');
+  const overlay = document.createElement('div');
+  overlay.className = 'intake-applying-overlay stella-loader-enter';
+  overlay.setAttribute('role', 'status');
+  overlay.setAttribute('aria-live', 'polite');
+  overlay.tabIndex = -1;
+  overlay.innerHTML = '<div class="intake-applying-card"><div class="intake-applying-grid" aria-hidden="true"></div><strong>正在整理案件信息</strong><p>正在保存已确认的信息，请稍候。</p></div>';
+  const previousFocus = document.activeElement;
+  const siblings = Array.from(drawer.children).map(element => [element, element.inert]);
+  siblings.forEach(([element]) => { element.inert = true; });
+  drawer.appendChild(overlay);
+  overlay.addEventListener('keydown', event => {
+    if (event.key === 'Tab') event.preventDefault();
+  });
+  overlay.focus({preventScroll:true});
+  const animation = window.StellaDotGridLoader.mount(overlay.querySelector('.intake-applying-grid'));
+  return async () => {
+    await window.StellaDotGridLoader.fadeOut(overlay);
+    const restoreFocus = document.activeElement === overlay;
+    animation.destroy();
+    overlay.remove();
+    siblings.forEach(([element, inert]) => { element.inert = inert; });
+    if (restoreFocus && drawer.classList.contains('show')) {
+      const focusTarget = previousFocus?.isConnected && !previousFocus.closest('[inert]') ? previousFocus : $('drawerCloseButton');
+      focusTarget?.focus({preventScroll:true});
+    }
+  };
+}
 async function applyIntake() {
   const d=intakeState(), item=state.editing?.item; if(!d || !item || d.busy) return;
   if (state.editing.inlineSection) return toast('请先保存或取消正在编辑的内容，再应用识别结果');
@@ -187,6 +216,7 @@ async function applyIntake() {
   if ((d.caseNumbers || []).some(n=>n.accepted && !String(n.case_no || '').trim())) return toast('已确认的案号不能为空，请修改后确认或选择暂不填入');
   selected.forEach(p=>{p.name=String(p.name || '').trim(); p.role=String(p.role || '').trim();});
   d.busy=true; refreshIntake();
+  const hideApplying = showIntakeApplying();
   try {
     const profiles=[]; const parties=[];
     for (const p of selected) {
@@ -257,7 +287,7 @@ async function applyIntake() {
     }
     else { requestAnimationFrame(() => $('drawerBody')?.querySelector('[data-case-inline-section=clients]')?.scrollIntoView({block:'start', behavior:'smooth'})); toast(`识别信息已填入${numberNote}；请先添加委托客户，再填写基础信息并保存创建案件`); }
   } catch(e){if(state.editing?.intake === d) toast((e.message || '应用失败') + '；已创建的当事人档案会保留，可重试');}
-  finally { d.busy=false; if(state.editing?.intake === d) refreshIntake(); }
+  finally { await hideApplying(); d.busy=false; if(state.editing?.intake === d) { refreshIntake(); if(d.applied && !state.editing.isNew) $('drawerBody').scrollTop=0; } }
 }
 async function bindIntakeFolder(caseId, path = state.editing?.intake?.folderPath) {
   if(!path) return;

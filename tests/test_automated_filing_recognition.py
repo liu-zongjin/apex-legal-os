@@ -98,6 +98,53 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
         self.assertEqual(result["ai"], {})
         self.assertFalse(next(item for item in result["materials"] if item["category"] == "complaint")["selected"])
 
+    def test_selected_subfolders_limit_scan_and_reclassification(self):
+        first = self.root / "材料一"
+        nested = first / "子目录"
+        other = self.root / "材料二"
+        nested.mkdir(parents=True)
+        other.mkdir()
+        docx(nested / "民事起诉状.docx", "示例起诉状")
+        docx(other / "不应读取.docx", "无关文件")
+        docx(self.root / "根目录.docx", "无关文件")
+        async def run():
+            job = await self.scan(selected_folders=[str(first), str(nested), str(first)])
+            refreshed = await self.app.routes[("POST", "/api/automated-filing/jobs/{job_id}/reclassify-materials")](job["id"])
+            return job, refreshed
+        job, refreshed = asyncio.run(run())
+        self.assertEqual(set(job["facts"]["filing_selected_folders"]), {str(first.resolve()), str(nested.resolve())})
+        for result in (job, refreshed):
+            paths = [item["path"] for item in result["materials"] if item.get("path")]
+            self.assertEqual(paths, [str((nested / "民事起诉状.docx").resolve())])
+        with self.assertRaises(HTTPException):
+            asyncio.run(self.scan(selected_folders=[str(self.root.parent)]))
+        with self.assertRaises(HTTPException):
+            asyncio.run(self.scan(selected_folders=[]))
+
+    def test_confirm_preserves_subfolder_scope_and_distinct_tasks(self):
+        first, second = self.root / "甲", self.root / "乙"
+        first.mkdir(); second.mkdir()
+        docx(first / "民事起诉状.docx", "示例")
+        (first / "证据材料.pdf").write_bytes(b"example")
+        (first / "原告营业执照.pdf").write_bytes(b"example")
+        docx(second / "民事起诉状.docx", "其他")
+        party = lambda name, number: {"name": name, "identity_type": "legal_entity", "document_number": number,
+                                      "nationality": "中国", "address": "示例地址"}
+        facts = {"court_name": "示例法院", "case_name": "示例案", "cause": "示例纠纷", "lawsuit_request": "示例请求",
+                 "representation_mode": "self", "party_details": {"plaintiffs": [party("甲", "A")],
+                 "defendants": [party("乙", "B")], "third_parties": []},
+                 "service_contact": {"mobile": "13800000000", "address": "示例地址"}, "filing_selected_folders": [str(second)]}
+        async def run():
+            one = await self.scan(selected_folders=[str(first)])
+            two = await self.scan(selected_folders=[str(second)])
+            confirmed = await self.app.routes[("POST", "/api/automated-filing/jobs/{job_id}/confirm")](one["id"], Request({"facts": facts, "materials": one["materials"]}))
+            refreshed = await self.app.routes[("POST", "/api/automated-filing/jobs/{job_id}/reclassify-materials")](one["id"])
+            return one, two, confirmed, refreshed
+        one, two, confirmed, refreshed = asyncio.run(run())
+        self.assertNotEqual(one["id"], two["id"])
+        self.assertEqual(confirmed["facts"]["filing_selected_folders"], [str(first.resolve())])
+        self.assertTrue(all(str(first.resolve()) in item["path"] for item in refreshed["materials"] if item.get("path")))
+
     def test_confirm_during_recognition_cannot_be_overwritten(self):
         docx(self.root / "民事起诉状.docx", "示例起诉状")
         (self.root / "证据材料.pdf").write_bytes(b"example")

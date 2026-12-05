@@ -562,6 +562,11 @@
       "source": "backend/automated_filing.py"
     },
     {
+      "method": "POST",
+      "path": "/api/automated-filing/folders",
+      "source": "backend/automated_filing.py"
+    },
+    {
       "method": "GET",
       "path": "/api/automated-filing/jobs",
       "source": "backend/automated_filing.py"

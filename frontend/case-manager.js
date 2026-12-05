@@ -570,7 +570,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=474', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=475', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -4467,6 +4467,16 @@ function openCaseWorkflows(caseId, caseTitle) {
   } else location.href = `/case-workflows?case_id=${id}`;
 }
 
+function openCaseAutomatedFiling(caseId) {
+  const id = Number(caseId || 0);
+  if (!id) return toast('请先保存案件');
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({type: 'apex:open-automated-filing', version: 1, caseId: id}, location.origin);
+  } else {
+    location.href = `/automation-filing?case_id=${encodeURIComponent(id)}`;
+  }
+}
+
 function openCaseArchive(caseId, caseTitle) {
   const id = Number(caseId || 0);
   if (!id) return toast('请先保存案件再整理案卷');
@@ -4892,6 +4902,7 @@ function showCaseFolderMenu(button, caseId, bound, lastItem = false) {
       <button role="menuitem" tabindex="-1" type="button" onclick="hideCaseFolderMenu(true);openContractWorkspace(${caseId})"><strong>合同</strong><small>生成合同与授权文书</small></button>
       <button role="menuitem" tabindex="-1" type="button" onclick="hideCaseFolderMenu(true);openCaseDocumentBundleTool(${caseId})"><strong>文书合集</strong><small>整理常用文书</small></button>
       <button role="menuitem" tabindex="-1" type="button" onclick="hideCaseFolderMenu(true);openCaseArchive(${caseId})"><strong>案卷归档</strong><small>查看与整理案卷</small></button>
+      <button role="menuitem" tabindex="-1" type="button" onclick="hideCaseFolderMenu(true);openCaseAutomatedFiling(${caseId})"><strong>一张网自动化立案</strong><small>选择案件材料并识别</small></button>
     </div>
     ${bound ? `<div role="group" aria-labelledby="caseFolderBindingTools">
       <div class="case-folder-menu-label" id="caseFolderBindingTools">文件夹</div>
@@ -7364,6 +7375,7 @@ async function saveCaseSection(section) {
     state.editing.inlineSection = '';
     if (saved.id) rememberOpenCaseDetail(state.editing.item, seriesId);
     renderOpenCaseDetail();
+    if (!original.id) $('drawerBody').scrollTop = 0;
     if (seriesId) await reloadSeriesWorkspace(); else await refreshAll(false);
   } catch (e) { if (state.editing === editor) toast(e.message || '保存失败'); }
   finally {

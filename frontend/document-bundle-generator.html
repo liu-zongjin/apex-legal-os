@@ -891,9 +891,10 @@
             <div class="form-section">
               <label class="form-label">法院 / 仲裁机构 <span class="required">*</span></label>
               <div class="input-wrapper">
-                <input type="text" class="form-input" id="courtInput" data-apex-tribunal placeholder="输入或选择法院 / 仲裁机构" autocomplete="off">
+                <input type="text" class="form-input" id="courtInput" data-apex-tribunal aria-describedby="courtOrderHint" placeholder="输入或选择法院 / 仲裁机构" autocomplete="off">
                 <div class="suggestions-dropdown" id="courtSuggestions"></div>
               </div>
+              <p id="courtOrderHint" class="form-hint" style="margin:6px 0 0;white-space:normal" role="status" hidden>无法确认这些机构的录入先后，请核对后修改。</p>
             </div>
 
             <!-- 委托类别（自定义下拉） -->
@@ -1071,6 +1072,12 @@
     let selectedParties = [];
     let selectedStages = [];
     let caseNumberCandidates = [];  // 本案已录入的案号（来自案件档案），供待选列表切换
+    let courtEdited = false;
+    const courtInput = document.getElementById('courtInput');
+    const courtOrderHint = document.getElementById('courtOrderHint');
+    function markCourtEdited() { courtEdited = true; courtOrderHint.hidden = true; }
+    courtInput.addEventListener('input', markCourtEdited);
+    courtInput.addEventListener('change', markCourtEdited);
     let authorityTemplates = {};  // 用户保存的各类别默认授权内容
     let clientProfileTimer = null;
     let clientProfileRequest = 0;
@@ -1224,6 +1231,49 @@
       window.addEventListener('resize', updatePreviewNav);
     });
 
+    function latestRecordedCourt(caseNumbers, auditLogs) {
+      const courtOf = item => String(item?.court || '').trim();
+      const available = new Set(caseNumbers.map(courtOf).filter(Boolean));
+      if (available.size < 2) return {court: available.values().next().value || '', uncertain: false};
+
+      let incompleteHistory = false;
+      for (const log of auditLogs || []) {
+        for (const change of log.changes || []) {
+          if (change.field === 'court' && log.entity_type === 'case' && log.action === 'synced') {
+            const court = String(change.after || '').trim();
+            if (court && court !== String(change.before || '').trim() && available.has(court)) return {court, uncertain: incompleteHistory};
+          }
+          if (change.field !== 'case_numbers') continue;
+          let before, after;
+          try {
+            before = change.before ? JSON.parse(change.before) : [];
+            after = change.after ? JSON.parse(change.after) : [];
+          } catch (error) {
+            console.warn('无法读取案号变更记录', error);
+            incompleteHistory = true;
+            continue;
+          }
+          if (!Array.isArray(before) || !Array.isArray(after)) { incompleteHistory = true; continue; }
+          const counts = new Map();
+          before.map(courtOf).filter(Boolean).forEach(court => counts.set(court, (counts.get(court) || 0) + 1));
+          const added = [];
+          after.forEach((item, index) => {
+            const court = courtOf(item);
+            if (!court) return;
+            const count = counts.get(court) || 0;
+            if (count) counts.set(court, count - 1);
+            else if (available.has(court)) added.push({court, index});
+          });
+          if (!added.length) continue;
+          // 案件编辑器将新增行插在顶部；开庭提醒和材料识别也可能追加到末尾。
+          const prepended = added[0].index === 0 && (before.length > 0 || log.summary === '编辑案件信息');
+          return {court: (prepended ? added[0] : added[added.length - 1]).court,
+            uncertain: incompleteHistory || new Set(added.map(item => item.court)).size > 1};
+        }
+      }
+      return {court: [...caseNumbers].reverse().map(courtOf).find(Boolean) || '', uncertain: true};
+    }
+
     async function applyCurrentCaseContext() {
       const caseId = Number(new URLSearchParams(location.search).get('case_id') || 0);
       if (!caseId) return;
@@ -1246,7 +1296,22 @@
         // 案号自动关联：默认带入与当前代理阶段匹配的案号；本案已录入多个案号时以待选列表呈现，可点击切换，也可手动输入其他案号。
         caseNumberCandidates = (context.case_numbers || []).filter(item => item && item.case_no);
         document.getElementById('caseNumber').value = context.case?.number || '';
-        document.getElementById('courtInput').value = context.case?.court || '';
+        let caseNumbers = context.case_numbers || [];
+        let auditLogs = [];
+        if (new Set(caseNumbers.map(item => String(item?.court || '').trim()).filter(Boolean)).size > 1) {
+          try {
+            const detailResponse = await fetch(`/api/case-manager/cases?case_id=${caseId}`);
+            if (!detailResponse.ok) throw new Error(`HTTP ${detailResponse.status}`);
+            const detail = await detailResponse.json();
+            caseNumbers = detail.case_numbers || caseNumbers;
+            auditLogs = detail.audit_logs || [];
+          } catch (error) { console.warn('无法读取机构录入记录', error); }
+        }
+        if (!courtEdited && !courtInput.value.trim()) {
+          const selected = latestRecordedCourt(caseNumbers, auditLogs);
+          courtInput.value = selected.court;
+          courtOrderHint.hidden = !selected.uncertain;
+        }
         renderCaseNumberCandidates();
         selectedStages = [context.case?.stage].filter(Boolean);
         renderSelectedTags();
@@ -1642,7 +1707,7 @@
       if (!caseNo) return;
       document.getElementById('caseNumber').value = caseNo;
       const court = (button.dataset.court || '').trim();
-      if (court) document.getElementById('courtInput').value = court;
+      if (court) { courtInput.value = court; markCourtEdited(); }
       renderCaseNumberCandidates();
       updatePreview();
     }

@@ -857,3 +857,35 @@
   #caseVisualization .cv-inspector { max-height: 55vh; }
   #caseVisualization .cv-template-grid { grid-template-columns: repeat(auto-fill,minmax(min(100%,136px),1fr)); }
 }
+
+#caseVisualization .cv-workbench { position: relative; }
+#caseVisualization .cv-workbench:has(.cv-generation-overlay) {
+  min-height: calc(min(72vh, 760px) + 2px);
+}
+#caseVisualization .cv-generation-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  background: var(--apex-surface, var(--cv-muted));
+  border-radius: inherit;
+}
+#caseVisualization .cv-generation-card {
+  position: sticky;
+  top: var(--apex-space-4);
+  width: min(100%, 560px);
+  min-height: min(72vh, 760px);
+  padding: var(--apex-space-6);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--apex-space-3);
+  text-align: center;
+  color: var(--cv-ink);
+}
+#caseVisualization .cv-generation-dots { width: min(100%, 440px, 45vh); aspect-ratio: 1; }
+#caseVisualization .cv-generation-card > p { color: var(--apex-text-secondary); line-height: 1.6; }
+#caseVisualization .cv-generation-card progress { width: min(100%, 250px); height: 6px; accent-color: var(--cv-accent); }

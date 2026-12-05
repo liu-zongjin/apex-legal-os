@@ -2,10 +2,10 @@ const fs = require('fs'), path = require('path'), assert = require('assert');
 const { chromium } = require('playwright');
 const root = path.resolve(__dirname, '..');
 (async () => {
- const browser = await chromium.launch({headless:true, executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
+ const browser = await chromium.launch({headless:true,...(process.env.STELLA_TEST_BROWSER_PATH?{executablePath:process.env.STELLA_TEST_BROWSER_PATH}:{})});
  const page = await browser.newPage({viewport:{width:1000,height:800}});
  const errors=[]; page.on('pageerror', error => errors.push(error.message));
- await page.setContent(`<style>${fs.readFileSync(path.join(root,'frontend/case-manager.css'),'utf8')}</style><div class="drawer show" style="position:static;transform:none;width:100%;height:auto;overflow:visible"><div class="drawer-body"><main class="case-detail-main" id="mount"></main></div></div>`);
+ await page.setContent(`<style>${fs.readFileSync(path.join(root,'frontend/case-manager.css'),'utf8')}</style><div id="drawer" class="drawer show" style="position:static;transform:none;width:100%;height:auto;overflow:visible"><div class="drawer-body"><main class="case-detail-main" id="mount"></main></div></div>`);
  await page.addScriptTag({content:`
  const state={editing:{isNew:true,item:{parties:[],case_numbers:[],client_profiles:[],case_type:'之前的案由',current_stage:''},inlineSection:''}};
  let notices=[], requests=[], created=[], existingMode=false, updated=null, slowRecognize=false, resolveRecognize=null;
@@ -30,8 +30,18 @@ const root = path.resolve(__dirname, '..');
   throw Error(url);
  }`});
  await page.addScriptTag({path:path.join(root,'frontend/apex-case-stage-picker.js')});
+ await page.addScriptTag({path:path.join(root,'frontend/dot-grid-loader.js')});
  await page.addScriptTag({path:path.join(root,'frontend/case-intake.js')});
  await page.evaluate(()=>renderOpenCaseDetail());
+ await page.locator('#caseIntakeStartBtn').focus();
+ await page.evaluate(()=>{window.finishApplying=showIntakeApplying();});
+ assert.equal(await page.locator('.intake-applying-overlay').evaluate(el=>document.activeElement===el),true);
+ await page.keyboard.press('Tab');
+ assert.equal(await page.locator('.intake-applying-overlay').evaluate(el=>document.activeElement===el),true);
+ await page.keyboard.press('Shift+Tab');
+ assert.equal(await page.locator('.intake-applying-overlay').evaluate(el=>document.activeElement===el),true);
+ await page.evaluate(()=>window.finishApplying());
+ assert.equal(await page.locator('#caseIntakeStartBtn').evaluate(el=>document.activeElement===el),true);
  for (const [width,height] of [[1000,800],[600,850]]) {
    await page.setViewportSize({width,height});
    for (const dark of [false,true]) {

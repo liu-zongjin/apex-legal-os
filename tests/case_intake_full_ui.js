@@ -4,7 +4,7 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
 (async()=>{
  const browser=await engine.launch({headless:true,...(process.env.STELLA_TEST_BROWSER_PATH?{executablePath:process.env.STELLA_TEST_BROWSER_PATH}:{})});
  const context=await browser.newContext({viewport:{width:1440,height:900},userAgent:'LegalKB-NativeShell Fixture',serviceWorkers:'block',reducedMotion:'reduce'});
- let recognitionMode='normal', releaseRecognition=null, recognitionRequests=[], casePosts=[], folderBindings=[], failSave=false;
+ let recognitionMode='normal', releaseRecognition=null, recognitionRequests=[], casePosts=[], folderBindings=[], failSave=false, holdSave=false, releaseSave=null;
  await context.route('**/*',async route=>{
   const url=new URL(route.request().url()), pathname=url.pathname;
   if(pathname==='/case-manager')return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:fs.readFileSync(path.join(root,'frontend/case-manager.html'))});
@@ -13,7 +13,7 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
   if(pathname==='/api/case-manager/intake/folder')return route.fulfill({json:{session:'fixture',folder_path:'/匿名目录/案例材料',files:['合同.pdf','材料/通知书.pdf','材料/证据/附件.pdf','材料/另一份.pdf','材料-其他/文件.pdf']}});
   if(pathname==='/api/case-manager/clients' && route.request().method()==='POST')return route.fulfill({json:{...route.request().postDataJSON(),id:12}});
   if(pathname==='/api/case-manager/opponents' && route.request().method()==='POST')return route.fulfill({json:{...route.request().postDataJSON(),id:13}});
-  if(pathname==='/api/case-manager/cases' && route.request().method()==='POST') { const payload=route.request().postDataJSON();casePosts.push(payload);return failSave?route.fulfill({status:500,json:{detail:'模拟保存失败'}}):route.fulfill({json:{...payload,id:99}}); }
+  if(pathname==='/api/case-manager/cases' && route.request().method()==='POST') { const payload=route.request().postDataJSON();casePosts.push(payload);if(holdSave) await new Promise(resolve=>{releaseSave=resolve});return failSave?route.fulfill({status:500,json:{detail:'模拟保存失败'}}):route.fulfill({json:{...payload,id:99}}); }
   if(pathname==='/api/case-manager/cases/99/folder-binding') {folderBindings.push(route.request().postDataJSON());return route.fulfill({json:{bound:true}});}
   if(pathname==='/api/case-manager/intake/recognize'){
    const mode=recognitionMode; recognitionRequests.push(route.request().postDataJSON());
@@ -173,8 +173,17 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
  await page.evaluate(()=>{openNewCaseDetail();state.editing.intake={folderPath:'/匿名目录/案例材料',files:[],selected:[],result:{},parties:[{name:'甲公司',role:'原告',type:'单位',group:'client'},{name:'乙公司',role:'被告',type:'单位',group:'other'}],caseNumbers:[{case_no:'（2026）测试1号',accepted:true}],questions:[{field:'case_type',value:'合同纠纷',accepted:true},{field:'current_stage',value:'一审',accepted:true}]};renderOpenCaseDetail();});
  await page.locator('.case-intake-result-footer button').scrollIntoViewIfNeeded();
  assert(await page.locator('#drawerBody').evaluate(el=>el.scrollTop)>0);
+ holdSave=true;
  await page.getByRole('button',{name:'填入并继续创建案件'}).click();
+ await page.locator('.intake-applying-overlay canvas').waitFor();
+ assert.equal(await page.locator('.intake-applying-overlay').innerText().then(t=>t.includes('正在整理案件信息')),true);
+ assert.equal(await page.locator('#drawerBody').evaluate(el=>el.inert),true);
+ for(let i=0;!releaseSave && i<500;i++) await new Promise(resolve=>setTimeout(resolve,10));
+ assert(releaseSave, 'case save did not start');
+ holdSave=false; releaseSave();
  await page.waitForFunction(()=>!state.editing.isNew);
+ await page.waitForFunction(()=>!document.querySelector('.intake-applying-overlay'));
+ assert.equal(await page.locator('#drawerBody').evaluate(el=>el.inert),false);
  assert.equal(await page.locator('#drawerBody').evaluate(el=>el.scrollTop),0);
  assert.equal(casePosts.length,1);
  assert.equal(casePosts[0].title,'甲公司、乙公司合同纠纷');
@@ -185,6 +194,8 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
  await page.evaluate(()=>{openNewCaseDetail();state.editing.intake={folderPath:'/匿名目录/案例材料',files:[],selected:[],result:{},parties:[{name:'甲公司',type:'单位',group:'client'}],caseNumbers:[],questions:[{field:'case_type',value:'合同纠纷',accepted:true}]};renderOpenCaseDetail();});
  await page.getByRole('button',{name:'填入并继续创建案件'}).click();
  await page.waitForFunction(()=>!state.editing.intake.busy);
+ assert.equal(await page.locator('.intake-applying-overlay').count(),0);
+ assert.equal(await page.locator('#drawerBody').evaluate(el=>el.inert),false);
  assert.equal(await page.evaluate(()=>state.editing.isNew),true);
  assert.equal(await page.locator('[data-case-inline-section="basic"] [name="title"]').inputValue(),'甲公司合同纠纷');
  failSave=false;
@@ -200,15 +211,15 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
  await page.evaluate(()=>{state.editing={tab:'cases',mode:'detail',isNew:false,item:{id:42,title:'匿名案件',parties:[],case_numbers:[],todos:[],hearings:[],preservations:[],appeals:[],audit_logs:[]}};renderOpenCaseDetail();});
  await page.locator('#caseAutomationPanel').getByText('案件文件夹与文书').waitFor();
  assert.equal(await page.locator('#caseIntakeStartBtn').count(),0);
- const menuButton=page.locator('#caseAutomationPanel').getByRole('button',{name:'案件中台'});
+ const menuButton=page.locator('#caseAutomationPanel').getByRole('button',{name:'文书与文件夹工具'});
  await menuButton.scrollIntoViewIfNeeded();
  await page.waitForTimeout(600);
  await page.mouse.move(0,0);
- await menuButton.hover();
- const menu=page.getByRole('menu',{name:'文书与文件夹管理'});
+ await menuButton.click();
+ const menu=page.getByRole('menu',{name:'文书与文件夹工具'});
 
  await menu.waitFor({state:'visible',timeout:2000});
- for(const name of ['合同','文书合集','案卷归档','重新绑定文件夹','解绑文件夹']) assert.equal(await menu.getByRole('menuitem',{name,exact:false}).count(),1,name);
+ for(const name of ['合同','文书合集','案卷归档','一张网自动化立案','重新绑定文件夹','解绑文件夹']) assert.equal(await menu.getByRole('menuitem',{name,exact:false}).count(),1,name);
  assert.equal(await menuButton.getAttribute('aria-expanded'),'true');
  await page.keyboard.press('Escape');
  assert.equal(await menuButton.getAttribute('aria-expanded'),'false');
@@ -217,7 +228,7 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
  assert.equal(await menuButton.getAttribute('aria-expanded'),'true');
  await page.keyboard.press('Escape');
  await page.evaluate(()=>{window.openCaseWorkflows=(id)=>{window.testOpenedCase=id;};});
- await menuButton.click();
+ await page.locator('#caseAutomationPanel').getByRole('button',{name:'案件中台'}).click();
  assert.equal(await page.evaluate(()=>window.testOpenedCase),42);
  assert.deepEqual(errors,[]);
  await browser.close();console.log('full case intake drawer browser review passed');

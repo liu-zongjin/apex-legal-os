@@ -224,6 +224,7 @@ function showCaseFolderMenu(button, caseId, bound, lastItem = false) {
       <button role="menuitem" tabindex="-1" type="button" onclick="hideCaseFolderMenu(true);openContractWorkspace(${caseId})"><strong>合同</strong><small>生成合同与授权文书</small></button>
       <button role="menuitem" tabindex="-1" type="button" onclick="hideCaseFolderMenu(true);openCaseDocumentBundleTool(${caseId})"><strong>文书合集</strong><small>整理常用文书</small></button>
       <button role="menuitem" tabindex="-1" type="button" onclick="hideCaseFolderMenu(true);openCaseArchive(${caseId})"><strong>案卷归档</strong><small>查看与整理案卷</small></button>
+      <button role="menuitem" tabindex="-1" type="button" onclick="hideCaseFolderMenu(true);openCaseAutomatedFiling(${caseId})"><strong>一张网自动化立案</strong><small>选择案件材料并识别</small></button>
     </div>
     ${bound ? `<div role="group" aria-labelledby="caseFolderBindingTools">
       <div class="case-folder-menu-label" id="caseFolderBindingTools">文件夹</div>
