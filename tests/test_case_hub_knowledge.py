@@ -1,5 +1,7 @@
+import json
 import tempfile
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -23,6 +25,57 @@ class CaseFolderScopeTests(unittest.TestCase):
 
 
 class CombinedCaseHubTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_grounded_issue_terms_reach_existing_case_search(self):
+        facts = '材料载明债权人实际占有标的物，双方争议是否成立留置权。'
+        file_item = {'kind': 'files', 'title': '匿名附件', 'block': facts, 'excerpt': facts, 'case_id': 1}
+        document = {'title': '匿名裁判', 'source_url': 'https://example.com/judgment', 'holding': '留置权以占有为条件。'}
+        outline = AsyncMock(return_value=(json.dumps({
+            'query': '合同履行',
+            'issues': [
+                {'quote': facts, 'terms': ['实际占有', '留置权', '不存在的词']},
+                {'quote': '未出现的运输途中风险', 'terms': ['运输途中', '风险']},
+            ],
+        }, ensure_ascii=False), '', 'model'))
+        search = AsyncMock(return_value={'cases': [document], 'errors': []})
+        answer = AsyncMock(return_value=('结论【依据2】', '', 'model'))
+        with patch.object(ask_combined, 'file_evidence', AsyncMock(return_value=([file_item], []))), \
+             patch('backend.case_research.search_cases_structured', search), \
+             patch.object(ask_combined, 'case_evidence', wraps=ask_combined.case_evidence) as pack:
+            await ask_combined.answer_combined(
+                '检索本案类案', 'model', {'files', 'publicweb'}, get_db=lambda: None, call_ai=answer,
+                parse_file=None, search_articles=None, load_fada_items=None, national_law_context=None,
+                case_hub=True, file_scope={'case_id': 1, 'paths': ['匿名附件.txt']}, prepare_research=outline,
+            )
+        search.assert_awaited_once()
+        self.assertEqual(search.call_args.args[0], '合同履行')
+        self.assertEqual(search.call_args.kwargs['rank_issue_groups'], [('实际占有', '留置权')])
+        self.assertEqual(pack.call_args.kwargs['issue_terms'], ['实际占有', '留置权'])
+        outline.assert_awaited_once()
+        answer.assert_awaited_once()
+
+    async def test_issue_shortlist_does_not_change_public_fetch_plan(self):
+        from backend import case_research
+
+        def judgment(index, title, holding):
+            return {'title': title, 'case_number': f'（2025）粤民终{index}号', 'court': '匿名法院',
+                    'holding': holding, 'body_fetched': True, 'source_kind': 'public_web',
+                    'source_url': f'https://example.com/case/{index}', 'remote_score': .8 - index / 10}
+
+        candidates = [judgment(1, '合同履行', '合同履行争议。'),
+                      judgment(2, '合同履行争议', '另一合同履行争议。'),
+                      judgment(3, '留置权争议', '留置权以实际占有为必要条件。')]
+        async def fetch(plan, *, limit):
+            return {'cases': deepcopy(candidates), 'retrieval_runs': [], 'errors': []}
+
+        with patch('backend.public_case_web.search_public_cases', AsyncMock(side_effect=fetch)) as public_fetch, \
+             patch('backend.case_hybrid.hybrid_rank', side_effect=lambda query, eligible, **_: (eligible, {'vector_available': False})):
+            common = {'top_k': 2, 'sources': case_research.CASE_SOURCE_PUBLIC, 'verify_sources': False}
+            baseline = await case_research.search_cases_structured('合同履行', **common)
+            revised = await case_research.search_cases_structured('合同履行', **common, rank_issue_groups=[('留置权', '实际占有')])
+        self.assertEqual(public_fetch.await_args_list[0], public_fetch.await_args_list[1])
+        self.assertEqual([row['case_number'] for row in baseline['cases']], ['（2025）粤民终1号', '（2025）粤民终2号'])
+        self.assertEqual([row['case_number'] for row in revised['cases']], ['（2025）粤民终1号', '（2025）粤民终3号'])
+
     async def test_case_material_drives_all_retrieval_and_citations(self):
         file_item = {'kind':'files','title':'材料','source':'a.txt','case_id':1,'locator':'第1段','block':'案件材料','excerpt':'案件材料'}
         article = {'kind':'knowledge','article_id':7,'title':'文章','block':'文章正文','excerpt':'正文'}
@@ -81,7 +134,6 @@ class CombinedCaseHubTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('补全的检索对象', prompt)
 
     async def test_case_outline_preserves_original_tasks_for_combined_retrieval_and_answer(self):
-        import json
         from backend import main
 
         original = '比较甲的法律依据，并且核对乙的例外。'
@@ -154,6 +206,23 @@ class CombinedCaseHubTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['combined_sources'], ['files'])
         self.assertIn('跳过已勾选来源', result['warnings'][0])
         never.assert_not_awaited()
+
+    async def test_unstructured_case_provider_stays_a_lead_under_explicit_scope(self):
+        file_item = {'kind': 'files', 'title': '匿名附件', 'block': '文件原文', 'excerpt': '原文', 'case_id': 1}
+        answer = AsyncMock(return_value=('本案材料【依据1】', '', 'model'))
+        prep = AsyncMock(return_value=('留置权候选', '', 'model'))
+        search = AsyncMock(return_value='提供方列出的匿名裁判')
+        with patch.object(ask_combined, 'file_evidence', AsyncMock(return_value=([file_item], []))), \
+             patch.object(qcc_mcp, 'search_cases', search):
+            result = await ask_combined.answer_combined(
+                '检索类案，裁判日期为2025-05-03。', 'model', {'files'}, get_db=lambda: None, call_ai=answer,
+                parse_file=None, search_articles=None, load_fada_items=None, national_law_context=None,
+                file_scope={'case_id': 1, 'paths': ['匿名附件.txt']}, case_hub=True,
+                case_mcp_sources={'qcc_case'}, prepare_research=prep,
+            )
+        search.assert_awaited_once()
+        self.assertTrue(any('未逐案核实' in warning for warning in result['warnings']))
+        self.assertIn('只能作为检索线索', answer.await_args.args[1][1]['content'])
 
     def test_fada_retrieval_balances_task_candidates_without_more_term_checks(self):
         from backend import fada_catalog

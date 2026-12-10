@@ -21,7 +21,7 @@ import os
 import re
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List
 from urllib.parse import quote
@@ -277,11 +277,34 @@ def _link_targets(wikitext: str) -> List[str]:
 
 
 def _category_date(wikitext: str) -> str:
-    match = _DATE_CATEGORY_RE.search(str(wikitext or ""))
-    if not match:
-        return ""
-    year, month, day = match.groups()
-    return f"{int(year):04d}-{int(month):02d}-{int(day):02d}"
+    dates = set()
+    for match in _DATE_CATEGORY_RE.finditer(str(wikitext or "")):
+        try:
+            dates.add(date(*(int(part) for part in match.groups())).isoformat())
+        except ValueError:
+            continue
+    return dates.pop() if len(dates) == 1 else ""
+
+
+def _judgment_date_fields(wikitext: str, params: Dict[str, str]) -> Dict[str, str]:
+    """Keep a full decision date separate from year- or month-only metadata."""
+    year, month, day = (str(params.get(key) or "").strip() for key in ("year", "month", "day"))
+    year = year if re.fullmatch(r"[0-9]{4}", year) and int(year) else ""
+    month = month.zfill(2) if re.fullmatch(r"[0-9]{1,2}", month) and 1 <= int(month) <= 12 else ""
+    day = day.zfill(2) if re.fullmatch(r"[0-9]{1,2}", day) and 1 <= int(day) <= 31 else ""
+    exact = ""
+    if year and month and day:
+        try:
+            exact = date(int(year), int(month), int(day)).isoformat()
+        except ValueError:
+            pass
+    # A full category date may supply a missing header component when the
+    # available header fields agree with it.
+    category = _category_date(wikitext)
+    if category and all(not known or known == value for known, value in zip((year, month, day), category.split("-"))):
+        exact = category
+    precision = "day" if exact else "month" if year and month else "year" if year else ""
+    return {"judgment_date": exact, "year": exact[:4] or year, "judgment_date_precision": precision}
 
 
 def _infer_court(title: str, params: Dict[str, str], body: str) -> str:
@@ -412,10 +435,44 @@ def _cache_load(cache_key: str):
     if created.tzinfo is None:
         created = created.replace(tzinfo=timezone.utc)
     age = (datetime.now(timezone.utc) - created).total_seconds()
+    legacy_date_cases = []
     for case in cases:
         if isinstance(case, dict) and case.get("source_kind") == "wikisource":
             case["source"] = SOURCE_LABEL
+            if case.get("body_fetched") and case.get("judgment_date") and "judgment_date_precision" not in case:
+                legacy_date_cases.append(case)
+    if legacy_date_cases and age <= _CACHE_STALE_SECONDS:
+        _restore_legacy_date_precision(legacy_date_cases)
     return cases, runs, age, created
+
+
+def _restore_legacy_date_precision(cases: List[Dict[str, Any]]) -> None:
+    """Correct ambiguous old cache fields using the saved page, without fetching."""
+    from .public_case_discovery import _docket_key
+
+    ambiguous = []
+    for case in cases:
+        try:
+            previous = date.fromisoformat(case["judgment_date"])
+        except (TypeError, ValueError):
+            case.update(judgment_date="", judgment_date_precision="")
+            continue
+        if previous.month == 1 or previous.day == 1:
+            ambiguous.append(case)
+            # Older code filled either missing component with 01. The source
+            # year remained genuine, but a complete date cannot be assumed.
+            case.update(judgment_date="", judgment_date_precision="year")
+        else:
+            case["judgment_date_precision"] = "day"
+    pages = _page_cache_load(list(dict.fromkeys(case["title"] for case in ambiguous if case.get("title"))))
+    for case in ambiguous:
+        wikitext = pages.get(case.get("title", ""))
+        if not wikitext:
+            continue
+        params = _header_params(wikitext)
+        docket = params.get("案号") or ""
+        if docket and _docket_key(docket) == _docket_key(str(case.get("case_number") or "")):
+            case.update(_judgment_date_fields(wikitext, params))
 
 
 def _cache_store(cache_key: str, plan: Dict[str, Any], cases: List[Dict[str, Any]], runs: List[Dict[str, Any]]) -> None:
@@ -588,21 +645,13 @@ def parse_judgment_page(
         _CASE_NUMBER_RE.search(title + "\n" + body[:2500]).group(0) if _CASE_NUMBER_RE.search(title + "\n" + body[:2500]) else ""
     )
     court = _infer_court(title, params, body)
-    judgment_date = ""
-    if params.get("year"):
-        year = params["year"]
-        month = str(params.get("month") or "01").zfill(2)
-        day = str(params.get("day") or "01").zfill(2)
-        judgment_date = f"{int(year):04d}-{month}-{day}"
-    judgment_date = judgment_date or _category_date(wikitext)
     trial_type = params.get("type") or ("民事判决书" if "民事判决书" in title else ("民事裁定书" if "裁定书" in title else ""))
     excerpt = evidence_excerpt(body, list(required_terms), max_bytes=1200)
     return {
         "title": title,
         "case_number": case_number,
         "court": court,
-        "judgment_date": judgment_date,
-        "year": judgment_date[:4],
+        **_judgment_date_fields(wikitext, params),
         "source": SOURCE_LABEL,
         "authority_type": _authority_type(court),
         "citation_value": "",

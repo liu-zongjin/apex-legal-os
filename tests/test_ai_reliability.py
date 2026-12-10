@@ -102,6 +102,72 @@ class ReliabilityTests(unittest.IsolatedAsyncioTestCase):
                 _, used = await main._call_ai_with_fallback('deepseek-flash', [{'role': 'user', 'content': '问题'}])
                 self.assertEqual(used, 'deepseek-v4-pro')
 
+    async def test_combined_resource_usage_keeps_provider_reports_and_unknown_attempts(self):
+        def handler(payload):
+            if payload['model'] == 'deepseek-flash':
+                return httpx.Response(503)
+            if payload['model'] == 'fixture-invalid':
+                return httpx.Response(200, json={**response(''), 'usage': {
+                    'prompt_tokens': 8, 'completion_tokens': 0,
+                }})
+            return httpx.Response(200, json={**response('完整回答。【依据1】'), 'usage': {
+                'prompt_tokens': 400, 'completion_tokens': 16, 'prompt_cache_hit_tokens': 100,
+                'prompt_tokens_details': {'cached_tokens': 100},
+            }})
+
+        self.mock_http(handler)
+        article = {'id': 1, 'title': '匿名文章', 'content': '匿名知识库原文。'}
+        request_id = 'ask_combined_resource_fixture_1'
+        with patch.object(main, '_ai_fallback_models', return_value=['fixture-invalid', 'deepseek-v4-pro']), \
+             patch.object(main, '_search_ask_articles', return_value=([article], [])):
+            result = await main.ask_combined_sources(question='违约金如何计算？', model='deepseek-flash',
+                                                    sources='knowledge', memory_enabled=False, request_id=request_id)
+            other = await main.ask_question(question='你好', model='deepseek-flash', source_mode='direct_ai',
+                                            memory_enabled=False)
+
+        usage = result['request_usage']
+        self.assertEqual(usage['model_requests'], 3)
+        self.assertEqual(usage['timed_model_attempts'], 3)
+        self.assertGreaterEqual(usage['elapsed_ms'], usage['model_wait_ms'])
+        self.assertEqual(usage['usage_reported_attempts'], 2)
+        self.assertEqual(usage['usage_missing_attempts'], 1)
+        self.assertEqual(usage['prompt_tokens'], 408)
+        self.assertEqual(usage['completion_tokens'], 16)
+        self.assertEqual(usage['cache_reported_attempts'], 1)
+        self.assertEqual(usage['cached_prompt_tokens'], 100)
+        trace = result['research_trace'][-1]
+        self.assertIn('1 次缺少完整用量回报', trace)
+        self.assertIn('输入 408 token、输出 16 token', trace)
+        self.assertNotIn('fixture-', trace)
+        self.assertEqual(main.get_ask_progress(request_id)['result']['request_usage'], usage)
+        export = main._safe_research_trace_text(f'（第 3 步）{trace}')
+        self.assertIn(trace, export)
+        self.assertEqual(set(other['request_usage']), {'model_requests', 'limit'})
+
+    def test_resource_values_distinguish_explicit_zero_from_missing_or_invalid(self):
+        token = ai_input.SCOPE.set(ai_input.new_scope('匿名问题', track_resources=True))
+        try:
+            ai_input.before_request()
+            ai_input.record_reported_usage({'prompt_tokens': 7, 'completion_tokens': True})
+            missing = ai_input.request_usage()
+            self.assertEqual(missing['usage_missing_attempts'], 1)
+            self.assertNotIn('prompt_tokens', missing)
+
+            ai_input.before_request()
+            ai_input.record_reported_usage({'prompt_tokens': 0, 'completion_tokens': 0,
+                                           'prompt_tokens_details': {'cached_tokens': 0}})
+            ai_input.before_request()
+            ai_input.record_reported_usage({'prompt_tokens': 10, 'completion_tokens': 3,
+                                           'prompt_tokens_details': {'cached_tokens': 4},
+                                           'prompt_cache_hit_tokens': 5})
+            mixed = ai_input.request_usage()
+            self.assertEqual(mixed['usage_reported_attempts'], 2)
+            self.assertEqual(mixed['usage_missing_attempts'], 1)
+            self.assertEqual(mixed['cache_reported_attempts'], 1)
+            self.assertEqual(mixed['cached_prompt_tokens'], 0)
+        finally:
+            ai_input.SCOPE.reset(token)
+
     async def test_semantic_task_switch_does_not_retrieve_legal_materials(self):
         for question in ('给我讲一个法律相关的冷笑话', '把“合同已经履行”翻译成英文', '润色这句话：感谢配合'):
             with self.subTest(question=question):

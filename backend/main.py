@@ -3420,8 +3420,9 @@ async def _call_ai_with_fallback(
         if m.startswith("cc2api:"):
             agent_policy.before_request(m)
             ai_input.before_request()
-            return await ai_client_module.call_cc2api(
-                api_url, api_key, real_model, request_messages, max_tokens, timeout)
+            with ai_input.measure_model_attempt():
+                return await ai_client_module.call_cc2api(
+                    api_url, api_key, real_model, request_messages, max_tokens, timeout)
         # OpenCode Go 等聚合网关偶尔会在请求刚建立、但尚未返回响应时主动断开。
         # 对此立即切换模型会丢掉一次本可成功的请求；在同一模型上轻量重试一次，
         # 再走既有降级链，既缩小故障窗口也避免无限等待。
@@ -3442,13 +3443,13 @@ async def _call_ai_with_fallback(
                     agent_policy.before_request(m)
                     ai_input.before_request()
                     callback = DELTA.get() if FINAL.get() else None
-                    if ai_config_module.uses_responses(m):
-                        return await ai_client_module.call_responses(
-                            client, api_url, real_model, request_messages, max_tokens, headers, callback)
-                    if callback is not None:
-                        return await streamed_response(client, api_url, payload, headers, callback)
-                    response = await client.post(api_url, json=payload, headers=headers)
-                    return response
+                    with ai_input.measure_model_attempt():
+                        if ai_config_module.uses_responses(m):
+                            return await ai_client_module.call_responses(
+                                client, api_url, real_model, request_messages, max_tokens, headers, callback)
+                        if callback is not None:
+                            return await streamed_response(client, api_url, payload, headers, callback)
+                        return await client.post(api_url, json=payload, headers=headers)
             except _httpx.RemoteProtocolError as exc:
                 last_error = exc
                 # 只有刚建立连接便被断开的情况才原地重试。若已等待较久，
@@ -3510,6 +3511,8 @@ async def _call_ai_with_fallback(
         if resp.status_code == 200:
             try:
                 data = resp.json()
+                if isinstance(data, dict) and not candidate.startswith('cc2api:'):
+                    ai_input.record_reported_usage(data.get('usage'))
                 choices = data.get('choices') if isinstance(data, dict) else None
                 if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict) or not isinstance(choices[0].get('message'), dict):
                     raise ValueError('invalid choices')
@@ -5392,7 +5395,8 @@ def _cancellable_ask_endpoint(func):
         strategy_token = _AI_STRATEGY_REQUEST_SNAPSHOT.set(pinned_strategy)
         memory_token = user_memory.CURRENT.set(None)
         context_token = ai_context.CURRENT.set(None)
-        input_token = ai_input.SCOPE.set(ai_input.new_scope(kwargs.get('question', '')))
+        combined = func.__name__ == 'ask_combined_sources'
+        input_token = ai_input.SCOPE.set(ai_input.new_scope(kwargs.get('question', ''), track_resources=combined))
         ai_input.SCOPE.get()['reasoning_effort'] = reasoning_effort
         completion_token = _ASK_DEFER_COMPLETION.set(True)
         try:
@@ -5422,7 +5426,6 @@ def _cancellable_ask_endpoint(func):
                 # validating source mode. Other ask routes share the same bounded
                 # advisory analysis, without granting additional data sources.
                 source_mode = kwargs.get('source_mode', '')
-                combined = func.__name__ == 'ask_combined_sources'
                 combined_material_plan = (combined and kwargs.get('case_hub')
                                           and (bool(set((kwargs.get('sources') or '').split(',')) - {'files', ''})
                                                or bool(kwargs.get('case_mcp_sources'))))
@@ -5472,7 +5475,11 @@ def _cancellable_ask_endpoint(func):
                             missed = [item['task'] for item in review['items'] if item['status'] != 'addressed']
                             if missed:
                                 result['warnings'] = list(result.get('warnings') or []) + ['AI 逐项检查提示以下原话要点可能未充分回应：' + '；'.join(missed) + '；该检查不核验事实正确性']
-                result['request_usage'] = dict(ai_input.SCOPE.get().get('usage', {}))
+                result['request_usage'] = ai_input.request_usage()
+                if combined:
+                    resource_note = ai_input.resource_trace(result['request_usage'])
+                    if resource_note:
+                        result['research_trace'] = [*(result.get('research_trace') or []), resource_note]
                 audit = ai_input.SCOPE.get().get('audit', [])
                 if audit:
                     result['input_coverage'] = audit

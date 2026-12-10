@@ -219,6 +219,62 @@ class StructuredSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([case["case_number"] for case in result["cases"]], ["（2025）粤民终124号"])
         self.assertEqual(result["coverage"]["outside_requested_scope_count"], 2)
 
+    async def test_original_judgment_date_range_keeps_only_known_in_range_decisions(self):
+        content = "\n".join((
+            card("甲合同纠纷判决书", "（2024）最高法民终123号").replace(
+                "综合分：", "裁判日期：2025年5月3日 | 综合分："
+            ),
+            card("裁判日早于范围的判决书", "（2025）最高法民终124号").replace(
+                "综合分：", "裁判日期：2025-05-02 | 综合分："
+            ),
+            card("来源缺少裁判日期的判决书", "（2025）最高法民终125号"),
+        ))
+        search = AsyncMock(return_value=content)
+        with patch.object(case_research, "search_authoritative_cases", search):
+            result = await case_research.search_cases_structured(
+                "工程款争议", verify_sources=False,
+                constraint_question="仅限最高人民法院，裁判日期从2025年5月3日至2025-06-01。",
+            )
+        self.assertEqual(search.await_count, 3)
+        self.assertEqual([case["case_number"] for case in result["cases"]], ["（2024）最高法民终123号"])
+        self.assertEqual(result["cases"][0]["judgment_date"], "2025-05-03")
+        self.assertEqual(result["query_plan"]["search_constraints"]["judgment_date"], {
+            "from": "2025-05-03", "through": "2025-06-01",
+        })
+        self.assertEqual(result["coverage"]["outside_requested_scope_count"], 1)
+        self.assertEqual(result["coverage"]["unverified_judgment_date_count"], 1)
+        self.assertEqual({lead["reason"] for lead in result["leads"]}, {
+            "outside_requested_scope", "unverified_judgment_date",
+        })
+
+    async def test_factual_and_conflicting_dates_do_not_silently_narrow_search(self):
+        search = AsyncMock(return_value=card())
+        with patch.object(case_research, "search_authoritative_cases", search):
+            for question, warning in (
+                ("材料在2025年5月3日签订，请检索合同纠纷案例。", False),
+                ("本案判决日期为2025年5月3日，请检索合同纠纷案例。", False),
+                ("裁判日期范围：2025-05-03至2025-05-04，或2025-07-01至2025-08-01。", True),
+                ("裁判日期仅限2025-05-03或2025-07-01。", True),
+                ("裁判日期从2025-07-01至2025-05-03。", True),
+                ("裁判日期仅限2025-02-30。", True),
+            ):
+                with self.subTest(question=question):
+                    result = await case_research.search_cases_structured(
+                        "检索合同争议", verify_sources=False, constraint_question=question,
+                    )
+                    self.assertTrue(result["cases"])
+                    self.assertFalse(result["coverage"]["judgment_date_scope"])
+                    self.assertEqual(bool(result["scope_warnings"]), warning)
+
+    def test_explicit_exact_and_one_sided_judgment_date_scopes(self):
+        for question, expected in (
+            ("仅限2025年5月3日作出的裁判文书", {"from": "2025-05-03", "through": "2025-05-03"}),
+            ("裁判日期不早于2025-05-03", {"from": "2025-05-03"}),
+            ("裁判日期截至2025年5月3日", {"through": "2025-05-03"}),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(case_research._judgment_date_scope(question), (expected, False))
+
     async def test_original_exact_docket_overrides_rewritten_retrieval(self):
         content = "\n".join((
             card("目标判决书", "（2025）粤民终1号"),

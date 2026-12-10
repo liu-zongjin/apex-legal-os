@@ -48,6 +48,15 @@ class ResponsesTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(httpx.RemoteProtocolError):
                 ai_responses.normalize_response(bad)
 
+    def test_usage_omissions_are_not_normalized_to_zero(self):
+        body = result()
+        del body['usage']
+        self.assertEqual(ai_responses.normalize_response(body).json()['usage'], {})
+        body['usage'] = {'input_tokens': 12}
+        self.assertEqual(ai_responses.normalize_response(body).json()['usage'], {'prompt_tokens': 12})
+        body['usage'] = {'input_tokens': 12, 'output_tokens': 0}
+        self.assertEqual(ai_responses.normalize_response(body).json()['usage']['completion_tokens'], 0)
+
     async def test_nonstream_payload_and_shared_gateways(self):
         requests = []
         def handle(request):

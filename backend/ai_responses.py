@@ -31,12 +31,17 @@ def normalize_response(data, streamed_text=''):
             elif block.get('type') == 'refusal':
                 parts.append(block.get('refusal') or '')
     content = ''.join(parts) or streamed_text
-    usage = data.get('usage') or {}
+    usage = data.get('usage')
+    usage = usage if isinstance(usage, dict) else {}
+    # Missing fields must stay absent. A synthetic zero looks like an actual
+    # provider accounting report and hides gateway gaps.
     normalized_usage = {
-        'prompt_tokens': usage.get('input_tokens', 0),
-        'completion_tokens': usage.get('output_tokens', 0),
-        'total_tokens': usage.get('total_tokens', usage.get('input_tokens', 0)+usage.get('output_tokens', 0)),
+        target: usage[field] for field, target in (
+            ('input_tokens', 'prompt_tokens'), ('output_tokens', 'completion_tokens'), ('total_tokens', 'total_tokens')
+        ) if field in usage
     }
+    if 'total_tokens' not in normalized_usage and all(type(usage.get(field)) is int for field in ('input_tokens', 'output_tokens')):
+        normalized_usage['total_tokens'] = usage['input_tokens'] + usage['output_tokens']
     if usage.get('input_tokens_details'):
         normalized_usage['prompt_tokens_details'] = usage['input_tokens_details']
     return httpx.Response(200, json={

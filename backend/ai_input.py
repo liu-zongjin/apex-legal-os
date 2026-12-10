@@ -4,6 +4,8 @@ from __future__ import annotations
 import contextvars
 import re
 import os
+import time
+from contextlib import contextmanager
 from fastapi import HTTPException
 
 SCOPE = contextvars.ContextVar('stella_ai_input', default=None)
@@ -11,15 +13,25 @@ PARTIAL = ('【资料覆盖限制】以下仅为本次来源的部分原文；�
            '不得声称已穷尽全部资料，引用只限实际展示的完整字段或段落。\n')
 
 
-def new_scope(question):
+def new_scope(question, *, track_resources=False):
     parent = SCOPE.get()
     try:
         limit = max(4, min(64, int(os.environ.get('STELLA_AI_MAX_FOREGROUND_REQUESTS', '24'))))
     except ValueError:
         limit = 24
     usage = parent.get('usage') if parent else None
-    return {'question': question, 'sections': [], 'audit': [],
-            'usage': usage if usage is not None else {'model_requests': 0, 'limit': limit}}
+    scope = {'question': question, 'sections': [], 'audit': [],
+             'usage': usage if usage is not None else {'model_requests': 0, 'limit': limit}}
+    if track_resources:
+        scope['resources'] = {
+            'started': time.monotonic(), 'initial_attempts': scope['usage']['model_requests'],
+            'model_wait': 0.0, 'timed_model_attempts': 0, 'usage_reported_attempts': 0,
+            'prompt_tokens': 0, 'completion_tokens': 0, 'cache_reported_attempts': 0,
+            'cached_prompt_tokens': 0,
+        }
+    elif parent and 'resources' in parent:
+        scope['resources'] = parent['resources']
+    return scope
 
 
 def before_request():
@@ -34,6 +46,89 @@ def before_request():
     if usage['model_requests'] >= ceiling:
         raise HTTPException(429, f"本次已达到自动模型请求预算（{usage['model_requests']} 次），已停止追加调用。请分步处理剩余任务。")
     usage['model_requests'] += 1
+
+
+@contextmanager
+def measure_model_attempt():
+    """Time the provider await, including a cancelled or failed attempt."""
+    resources = (SCOPE.get() or {}).get('resources')
+    if resources is None:
+        yield
+        return
+    started = time.monotonic()
+    resources['timed_model_attempts'] += 1
+    try:
+        yield
+    finally:
+        resources['model_wait'] += time.monotonic() - started
+
+
+def record_reported_usage(usage):
+    """Aggregate a standardized report only when both token counters are present."""
+    resources = (SCOPE.get() or {}).get('resources')
+    if resources is None or not isinstance(usage, dict):
+        return
+
+    def token_count(value):
+        return type(value) is int and 0 <= value <= 2**53 - 1
+
+    prompt = usage.get('prompt_tokens')
+    completion = usage.get('completion_tokens')
+    if not token_count(prompt) or not token_count(completion):
+        return
+    resources['usage_reported_attempts'] += 1
+    resources['prompt_tokens'] += prompt
+    resources['completion_tokens'] += completion
+    details = usage.get('prompt_tokens_details')
+    cache = [value for value in (
+        details.get('cached_tokens') if isinstance(details, dict) else None,
+        usage.get('prompt_cache_hit_tokens'),
+    ) if value is not None]
+    if cache and all(token_count(value) and value <= prompt and value == cache[0] for value in cache):
+        resources['cache_reported_attempts'] += 1
+        resources['cached_prompt_tokens'] += cache[0]
+
+
+def request_usage():
+    """Return the request budget and any verified route-local usage totals."""
+    scope = SCOPE.get() or {}
+    result = dict(scope.get('usage', {}))
+    resources = scope.get('resources')
+    if resources is None:
+        return result
+    attempts = result['model_requests'] - resources['initial_attempts']
+    reported = resources['usage_reported_attempts']
+    result.update(
+        elapsed_ms=round((time.monotonic() - resources['started']) * 1000),
+        model_wait_ms=round(resources['model_wait'] * 1000),
+        timed_model_attempts=resources['timed_model_attempts'],
+        usage_reported_attempts=reported,
+        usage_missing_attempts=attempts - reported,
+        cache_reported_attempts=resources['cache_reported_attempts'],
+    )
+    if reported:
+        result.update(prompt_tokens=resources['prompt_tokens'], completion_tokens=resources['completion_tokens'])
+    if resources['cache_reported_attempts']:
+        result['cached_prompt_tokens'] = resources['cached_prompt_tokens']
+    return result
+
+
+def resource_trace(usage):
+    reported = usage['usage_reported_attempts']
+    missing = usage['usage_missing_attempts']
+    if not (reported or missing):
+        return ''
+    parts = [f'本轮尝试调用模型 {reported + missing} 次']
+    if reported:
+        parts.append(f'其中 {reported} 次回报输入 {usage["prompt_tokens"]} token、输出 {usage["completion_tokens"]} token')
+    if missing:
+        parts.append(f'{missing} 次缺少完整用量回报')
+    if usage['cache_reported_attempts']:
+        parts.append(f'{usage["cache_reported_attempts"]} 次回报缓存命中输入 {usage["cached_prompt_tokens"]} token')
+    parts.append(f'服务端处理 {usage["elapsed_ms"] / 1000:.2f} 秒')
+    if usage['timed_model_attempts']:
+        parts.append(f'其中已计时的 {usage["timed_model_attempts"]} 次模型调用累计等待 {usage["model_wait_ms"] / 1000:.2f} 秒')
+    return '，'.join(parts) + '。'
 
 
 def register(question, sections):

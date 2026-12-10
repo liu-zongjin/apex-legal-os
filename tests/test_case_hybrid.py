@@ -82,6 +82,19 @@ class HybridTests(unittest.TestCase):
     def test_shortlist_preserves_lexical_and_semantic_winners(self):
         cases=[{'id':'semantic','retrieval_scores':{'bm25':0,'cosine':.9}}, {'id':'lexical','retrieval_scores':{'bm25':8,'cosine':.2}}]
         self.assertEqual({c['id'] for c in hybrid_shortlist(cases,2)},{'lexical','semantic'})
+
+    def test_issue_balance_preserves_cutoff_and_ignores_party_summary(self):
+        general = {'title': '合同履行', 'holding': '法院讨论合同的履行。'}
+        duplicate_topic = {'title': '合同履行争议', 'holding': '法院讨论履行条件。'}
+        unsupported = {'title': '合同争议', 'factual_summary': '原告称留置权需要实际占有。'}
+        second_issue = {'title': '留置权争议', 'adjudicated_facts': '债权人实际占有标的物。'}
+        baseline = [general, duplicate_topic]
+        available = [*baseline, unsupported, second_issue]
+        groups = [('留置权', '实际占有')]
+
+        result = case_hybrid.balance_case_issues(available, baseline, 2, groups)
+        self.assertEqual(result, [general, second_issue])
+        self.assertEqual(case_hybrid.balance_case_issues(available[:-1], baseline, 2, groups), baseline)
     def test_zero_cosine_outranks_negative_cosine_in_dense_channel(self):
         cases=[{'id':'lexical','retrieval_scores':{'bm25':9,'cosine':-.9}},
                {'id':'zero','retrieval_scores':{'bm25':0,'cosine':0}},

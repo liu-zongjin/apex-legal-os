@@ -202,3 +202,38 @@ def hybrid_shortlist(cases,limit):
                 seen.add(order[rank]);selected.append(cases[order[rank]])
                 if len(selected)>=limit:return selected
     return selected
+
+
+def balance_case_issues(cases, shortlist, limit, issue_groups):
+    """Reserve bounded shortlist places using source text already in memory."""
+    groups = [tuple(dict.fromkeys(term for term in group if isinstance(term, str) and term))[:3]
+              for group in issue_groups[:3]]
+    groups = [group for group in groups if len(group) >= 2 or (group and len(group[0]) >= 4)]
+    if not groups or limit < 2 or len(shortlist) >= len(cases):
+        return shortlist
+    protected = max(1, limit - len(groups))
+    selected = shortlist[:protected]
+    selected_ids = {id(case) for case in selected}
+
+    def matches(case, group):
+        # Allegations and results-page snippets do not earn a shortlist place.
+        facts = str(case.get('adjudicated_facts') or '')
+        holding = str(case.get('holding') or '')
+        title = str(case.get('title') or '')
+        body_hits = {term for term in group if term in facts or term in holding}
+        return bool(body_hits) and len(body_hits.union(term for term in group if term in title)) >= min(2, len(group))
+
+    for group in groups:
+        if any(matches(case, group) for case in selected):
+            continue
+        for pool in (shortlist, cases):
+            candidate = next((case for case in pool if id(case) not in selected_ids and matches(case, group)), None)
+            if candidate is not None:
+                candidate['issue_shortlist_slot'] = True
+                selected.append(candidate)
+                selected_ids.add(id(candidate))
+                break
+        if len(selected) >= limit:
+            return selected
+    selected.extend(case for case in shortlist if id(case) not in selected_ids)
+    return selected[:limit]

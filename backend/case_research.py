@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from datetime import date
 from typing import Any, Dict, Iterable, List, Sequence
 from urllib.parse import urlsplit
 
@@ -46,6 +47,11 @@ _SCOPE_LIMIT = re.compile(
     r"([^，。；！？,;!?\n]+)"
 )
 _PROCEDURE_BY_DOCKET = {"初": "一审", "终": "二审", "再": "再审"}
+_DATE_TEXT = r"(?:[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}|[0-9]{4}年[0-9]{1,2}月[0-9]{1,2}日)"
+_DECISION_DATE_FIELD = r"(?:裁判|判决|裁定)(?:日期|时间)"
+_DATE_SCOPE_LIMIT = r"(?:仅限(?:于)?|限于|仅(?:看|检索|查找|保留)|只(?:看|要|检索|查找|限))"
+_DECISION_DOCUMENT = r"(?:案件|案例|裁判(?:文书)?|判决(?:书)?|裁定(?:书)?)"
+_DECISION_DATE_TARGET = rf"(?:作出(?:的)?|的){_DECISION_DOCUMENT}"
 
 
 def _normalize_case_sources(sources: Iterable[str] | None) -> tuple[str, ...]:
@@ -104,6 +110,61 @@ def _explicit_scope_constraints(question: str) -> Dict[str, Any]:
     if any(constraints[key] for key in ("court_levels", "strict_regions", "procedures")):
         return constraints
     return {}
+
+
+def _calendar_date(value: str) -> str:
+    if not re.fullmatch(_DATE_TEXT, value):
+        return ""
+    try:
+        return date(*(int(part) for part in re.findall(r"[0-9]+", value))).isoformat()
+    except ValueError:
+        return ""
+
+
+def _judgment_date_scope(question: str) -> tuple[Dict[str, str], bool]:
+    """Interpret explicit, day-precision decision-date constraints only."""
+    explicit_field = re.compile(
+        rf"(?:{_DATE_SCOPE_LIMIT}(?:查)?{_DECISION_DATE_FIELD}(?:范围)?(?:在|为|是|[:：])?|"
+        rf"{_DECISION_DATE_FIELD}(?:范围(?:[:：]|为|在)?|{_DATE_SCOPE_LIMIT}|[:：]|为|在|(?=自|从|截至|不早于|不晚于)))"
+    )
+    bounds: Dict[str, str] = {}
+    alternative_date = False
+    for raw_clause in re.split(r"[，。；！？,;!?\n]", question):
+        clause = _compact(raw_clause)
+        prefix = explicit_field.match(clause)
+        target = re.fullmatch(rf"{_DATE_SCOPE_LIMIT}(.+?)(?:期间)?作出(?:的)?{_DECISION_DOCUMENT}", clause)
+        if prefix:
+            expression = re.sub(rf"(?:期间)?{_DECISION_DATE_TARGET}$", "", clause[prefix.end():])
+        elif target:
+            expression = target.group(1)
+        else:
+            alternative_date |= bool(re.match(rf"(?:或(?:者)?|另行?)(?:查找|检索)?(?:自|从)?{_DATE_TEXT}", clause))
+            continue
+        if expression.endswith("期间"):
+            expression = expression[:-2]
+        closed = re.fullmatch(rf"(?:自|从|在)?({_DATE_TEXT})(?:至|到|—|～|~)({_DATE_TEXT})(?:止)?", expression)
+        start = re.fullmatch(rf"(?:自|从|不早于)({_DATE_TEXT})(?:起)?|({_DATE_TEXT})(?:起|及以后|及之后)", expression)
+        end = re.fullmatch(rf"(?:截至|截止(?:到)?|不晚于)({_DATE_TEXT})(?:止)?|({_DATE_TEXT})(?:止|及以前|及之前)", expression)
+        if closed:
+            proposed = dict(zip(("from", "through"), closed.groups()))
+        elif start:
+            proposed = {"from": next(value for value in start.groups() if value)}
+        elif end:
+            proposed = {"through": next(value for value in end.groups() if value)}
+        elif re.fullmatch(_DATE_TEXT, expression):
+            proposed = {"from": expression, "through": expression}
+        else:
+            return {}, True
+        for key, value in proposed.items():
+            normalized = _calendar_date(value)
+            if not normalized or (key in bounds and bounds[key] != normalized):
+                return {}, True
+            bounds[key] = normalized
+    if bounds and (alternative_date or (
+        bounds.get("from") and bounds.get("through") and bounds["from"] > bounds["through"]
+    )):
+        return {}, True
+    return bounds, False
 
 
 def _docket_lookup(question: str, docket_pattern, *, allow_request_words=False):
@@ -281,7 +342,7 @@ def parse_case_search_markdown(markdown: str, query_id: str = "neutral") -> List
             "title": title,
             "case_number": case_number,
             "court": _infer_court(detail, meta.get("权威类型", "")),
-            "judgment_date": "",
+            "judgment_date": _calendar_date(meta.get("裁判日期") or meta.get("判决日期") or meta.get("裁定日期") or ""),
             "year": meta.get("年份", ""),
             "source": meta.get("来源", ""),
             "authority_type": meta.get("权威类型", ""),
@@ -528,6 +589,8 @@ def format_structured_case_markdown(cases: List[Dict[str, Any]], coverage: Dict[
         ])
         if constraint_label:
             lines.append(constraint_label)
+        if case.get("judgment_date"):
+            lines.append(f"裁判日期：{case['judgment_date']}")
         lines.extend([
             "", "命中原文依据：", case.get("matched_excerpt") or "结果未提供", "",
             "裁判规则：", case.get("holding") or "结果未提供", "",
@@ -547,12 +610,14 @@ async def search_cases_structured(
     sources: Sequence[str] = CASE_SOURCE_MCP,
     query_plan: Dict[str, Any] | None = None,
     constraint_question: str | None = None,
+    rank_issue_groups: Sequence[Sequence[str]] | None = None,
 ) -> Dict[str, Any]:
     """执行多路召回，返回兼容 Markdown 和结构化案例。
 
     ``sources`` 决定召回层：``aluris``（法随 MCP）、``wikisource``（网络公开裁判文书案例数据库公开存档）、
     ``yuandian``（元典，需显式配置）。用户可以只选公开互联网，此时不触碰任何 MCP。
     ``constraint_question`` 可提供改写前的用户问题，保留明确的排他性范围和案号查询。
+    ``rank_issue_groups`` 只分配已取得的公开正文位置，保持外部查询、向量批次和候选上限。
     """
     from .public_case_web import _CASE_NUMBER_RE
     from .public_case_discovery import _docket_key, supplied_document_urls
@@ -573,6 +638,11 @@ async def search_cases_structured(
     else:
         plan=build_case_query_plan(query)
     explicit_constraints = _explicit_scope_constraints(scope_question)
+    date_scope, unresolved_date_scope = _judgment_date_scope(scope_question)
+    scope_warnings = (
+        ["裁判日期条件存在歧义、冲突或缺少完整日期，本次未据此筛选。"]
+        if unresolved_date_scope else []
+    )
     unchanged_query = constraint_question is None or scope_question == str(query).strip()
     constraints = dict(plan.get("search_constraints") or {}) if unchanged_query and not docket else {}
     # The original scope clause has priority over mentions in the rest of the question
@@ -581,6 +651,8 @@ async def search_cases_structured(
         constraints = explicit_constraints
     else:
         constraints.pop("procedures", None)
+    if date_scope:
+        constraints["judgment_date"] = date_scope
     plan = dict(plan, search_constraints=constraints)
     hard_scope = bool(explicit_constraints or (
         unchanged_query and plan.get("semantic_review") and "wikisource" in normalized
@@ -648,13 +720,30 @@ async def search_cases_structured(
         ranked.sort(key=lambda c: ({"direct": 0, "related": 1, "weak": 2}.get(c.get("issue_match"), 3), -c.get("final_score", 0)))
     scoped = ranked
     scoped_out = []
-    if hard_scope:
+    unresolved_date_count = 0
+    if hard_scope or date_scope:
         scoped = []
         for case in ranked:
-            if case.get("constraint_hit"):
-                scoped.append(case)
-            else:
+            if hard_scope and not case.get("constraint_hit"):
                 scoped_out.append(dict(case, lead_reason="outside_requested_scope"))
+                continue
+            if date_scope:
+                judgment_date = _calendar_date(str(case.get("judgment_date") or ""))
+                if not judgment_date:
+                    unresolved_date_count += 1
+                    scoped_out.append(dict(
+                        case, lead_reason="unverified_judgment_date",
+                        constraint_notes=["来源未提供可核对的完整裁判日期"],
+                    ))
+                    continue
+                if judgment_date < date_scope.get("from", judgment_date) or judgment_date > date_scope.get("through", judgment_date):
+                    scoped_out.append(dict(
+                        case, lead_reason="outside_requested_scope", constraint_notes=["裁判日期不在指定范围内"],
+                    ))
+                    continue
+                case["constraint_hit"] = True
+                case["constraint_match"] = "met"
+            scoped.append(case)
     if docket:
         docket_number = _docket_key(docket.group(0))
         scoped = [case for case in scoped if _docket_key(str(case.get("case_number") or "")) == docket_number]
@@ -680,6 +769,10 @@ async def search_cases_structured(
         if not hard_scope and (constraints.get("court_levels") or constraints.get("strict_regions")):
             eligible.sort(key=lambda case: not case.get("constraint_hit"))
         selected = eligible[:limit]
+    if rank_issue_groups and not docket and "wikisource" in normalized and selected:
+        from .case_hybrid import balance_case_issues
+
+        selected = balance_case_issues(eligible, selected, limit, rank_issue_groups)
     related_fallback = False
     if not selected and "wikisource" in normalized and not plan.get("strict_issue_match") and not docket:
         # 公开存档按标题命中，召回面窄于权威库；严格争点筛选若全军覆没，
@@ -720,9 +813,11 @@ async def search_cases_structured(
         "missing_viewpoints": [label for key, label in (("support", "支持"), ("oppose", "反对")) if counts.get(key, 0) == 0],
         "candidate_count": len(ranked),
         "selected_count": len(selected),
-        "constraint_eligible": any(constraints.get(key) for key in ("court_levels", "strict_regions", "procedures")),
+        "constraint_eligible": bool(date_scope) or any(constraints.get(key) for key in ("court_levels", "strict_regions", "procedures")),
         "constraint_hit_count": sum(bool(case.get("constraint_hit")) for case in selected),
-        "outside_requested_scope_count": len(scoped_out),
+        "outside_requested_scope_count": len(scoped_out) - unresolved_date_count,
+        "judgment_date_scope": bool(date_scope),
+        "unverified_judgment_date_count": unresolved_date_count,
         "related_fallback": related_fallback,
     }
     metrics = {
@@ -762,6 +857,8 @@ async def search_cases_structured(
             + "；".join(str(item.get("message") or "") for item in errors[:3])
             + "）。这不代表相关案例不存在。请稍后重试或提供候选原文链接。"
         )
+    if scope_warnings:
+        result += "\n\n" + "；".join(scope_warnings)
     return {
         "candidate_audit": [{"case_number":c.get("case_number",""),"title":c.get("title",""),"selected":any(c is item for item in selected),"path_scores":c.get("retrieval_scores",{}).get("paths",{})} for c in ranked[:64]] if plan.get("semantic_review") else [],
         "hybrid_retrieval": hybrid_diagnostics,
@@ -773,6 +870,7 @@ async def search_cases_structured(
         "query_plan": plan,
         "cases": selected,
         "coverage": coverage,
+        "scope_warnings": scope_warnings,
         "metrics": metrics,
         "errors": errors,
         "result": result,

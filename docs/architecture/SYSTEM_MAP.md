@@ -408,6 +408,17 @@ document associated with a single docket retains that docket after query rewriti
 Citation diagnostics compare explicit fields in a singly cited statement with
 the corresponding text or structured case metadata and flag differences for review.
 
+Case-material planning can return bounded issue terms tied to verbatim excerpts.
+Those terms reserve shortlist slots from already fetched judgments and select
+passages within the existing token budget. Case passages keep connected
+qualifications and distinguish findings, reasoning, dispositions, and allegations.
+Explicit full-day judgment-date bounds use source dates. Candidates whose dates
+cannot be verified stay in the search leads. The archive preserves partial date
+precision and continues to use existing cached results.
+Combined ask adds request-local model attempts, reported token totals, missing
+report counts, and timing to `request_usage`. The existing research trace shows
+aggregate numbers in history and export without a separate metrics store.
+
 The composer separates regular sources and MCP into two views. Ordinary manual
 MCP uses the exact selected providers allowed by the current strategy and
 platform. Switching to a regular source restores the previous local scope.

@@ -194,8 +194,8 @@ class CitationTests(unittest.TestCase):
         self.assertIn('法院：' + case['court'], item['block'])
         self.assertIn('裁判日期：' + case['judgment_date'], item['block'])
         self.assertIn('裁判理由节选：\n本院认为，合同有效。', item['block'])
-        self.assertIn('裁判认定事实节选：\n法院认定', item['block'])
-        self.assertIn('来源事实摘要：\n来源概括', item['block'])
+        self.assertIn('裁判查明段节选：\n法院认定', item['block'])
+        self.assertIn('来源摘要（可能含当事人陈述）：\n来源概括', item['block'])
         self.assertIn('公开存档，非法院官方发布', item['block'])
         card = ask_combined.citation_payload(item, 1)
         self.assertEqual(card['case_number'], case['case_number'])
@@ -203,6 +203,58 @@ class CitationTests(unittest.TestCase):
         self.assertEqual(card['judgment_date'], case['judgment_date'])
         self.assertEqual(card['verification_status'], 'archived')
         self.assertNotIn('verified', card)
+
+    def test_case_evidence_keeps_relevant_rule_and_exception_with_disposition(self):
+        rule = '交付后可以依约抵扣工程款。'
+        exception = '但是，只有抵债房屋已实际交付时才发生上述抵扣。'
+        case = {
+            'title': '匿名裁判',
+            'case_number': '（2025）甲民终12号',
+            'source_url': 'https://zh.wikisource.org/wiki/' + '%E5%90%8D' * 70,
+            'holding': '来源整理称可以抵扣。',
+            'holding_original': ''.join(f'对此项程序费用法院另计{index}元。' for index in range(85)) + rule + exception,
+            'adjudicated_facts': '本院查明：原告诉称另一笔工程款已清偿。被告辩称未清偿。本院另查明案涉房屋未实际交付。',
+            'disposition': '一、驳回上诉；二、维持原判。\n如不服本判决，另行办理手续。\n审判长匿名。',
+        }
+        item = ask_combined.case_evidence(case, 'publicweb', 500, issue_terms=('实际交付|交房', '抵扣工程款'))
+        block = item['block']
+        self.assertLessEqual(ask_combined._tokens(block), 500)
+        self.assertIn(rule + exception, block)
+        self.assertIn('裁判结果节选：\n一、驳回上诉', block)
+        self.assertNotIn('如不服本判决', block)
+        self.assertNotIn('来源整理称可以抵扣', block)
+        self.assertIn('裁判查明段节选：\n本院另查明案涉房屋未实际交付。', block)
+        self.assertIn('当事人陈述节选：\n本院查明：原告诉称', block)
+        self.assertIn('原文链接见引用卡片', block)
+        self.assertNotIn(case['source_url'], block)
+        self.assertEqual(item['url'], case['source_url'])
+        self.assertIn(rule + exception, item['excerpt'])
+
+    def test_oversized_qualified_rule_is_never_returned_without_its_limitation(self):
+        rule = '交付后可以依约抵扣工程款。'
+        long_exception = '但是，' + '这些情况须依原文分别处理，' * 90 + '本案并未实际交付。'
+        case = {
+            'title': '匿名裁判',
+            'source_url': 'https://example.invalid/case',
+            'holding_original': rule + long_exception,
+            'disposition': '驳回上诉，维持原判。',
+        }
+        item = ask_combined.case_evidence(case, 'publicweb', 500, issue_terms=('抵扣工程款',))
+        self.assertIn('裁判结果节选：\n驳回上诉，维持原判。', item['block'])
+        self.assertNotIn(rule, item['block'])
+        self.assertNotIn(rule, item['excerpt'])
+
+    def test_case_evidence_marks_omitted_fragments_without_merging_two_quotations(self):
+        first = '本案讨论工程结算。'
+        last = '法院另行讨论优先受偿。'
+        case = {
+            'title': '匿名裁判',
+            'source_url': 'https://example.invalid/case',
+            'holding_original': first + '无关背景' * 250 + '。' + last,
+        }
+        item = ask_combined.case_evidence(case, 'publicweb', 500, issue_terms=('工程结算', '优先受偿'))
+        self.assertIn(f'{first}{ask_combined._CASE_OMISSION}{last}', item['block'])
+        self.assertEqual(item['excerpt'], first)
 
     def test_payload_keeps_the_shape_each_source_already_renders(self):
         knowledge = ask_combined.citation_payload(self.items[0], 1)

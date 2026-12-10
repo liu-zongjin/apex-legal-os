@@ -112,6 +112,23 @@ class JudgmentParseTests(unittest.TestCase):
         self.assertNotIn("{{", case["holding"])
         self.assertTrue(case["source_url"].startswith("https://zh.wikisource.org/wiki/"))
 
+    def test_incomplete_header_does_not_fill_missing_month_or_day(self):
+        month_only = JUDGMENT_WIKITEXT.replace("|day=20\n", "").replace("[[Category:2021年12月20日]]", "")
+        year_only = month_only.replace("|month=12\n", "")
+        for text, precision in ((month_only, "month"), (year_only, "year")):
+            with self.subTest(precision=precision):
+                case = public_case_web.parse_judgment_page("匿名判决书", text)
+                self.assertEqual(case["judgment_date"], "")
+                self.assertEqual(case["year"], "2021")
+                self.assertEqual(case["judgment_date_precision"], precision)
+
+    def test_complete_matching_date_category_can_supply_missing_day(self):
+        case = public_case_web.parse_judgment_page(
+            "匿名判决书", JUDGMENT_WIKITEXT.replace("|day=20\n", ""),
+        )
+        self.assertEqual(case["judgment_date"], "2021-12-20")
+        self.assertEqual(case["judgment_date_precision"], "day")
+
     def test_disambiguation_page_is_detected(self):
         self.assertTrue(public_case_web.is_disambiguation(DISAMBIG_WIKITEXT, "（2021）最高法民终958号民事判决书"))
         self.assertFalse(public_case_web.is_disambiguation(JUDGMENT_WIKITEXT, "某建设工程施工合同纠纷案"))
@@ -238,6 +255,33 @@ class PublicCaseResilienceTests(unittest.IsolatedAsyncioTestCase):
         network.assert_not_awaited()
         self.assertEqual(len(result["cases"]), 1)
         self.assertEqual(result["retrieval_runs"][0]["cache"], "fresh")
+
+    async def test_legacy_cache_preserves_hits_without_treating_imputed_first_day_as_exact(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            public_case_web, "_cache_path", return_value=Path(folder) / "cache.db",
+        ):
+            old_bodies = []
+            for title, number in (
+                ("有原始日字段的文书", "958号"), ("只有年月字段的文书", "959号"), ("没有原始页面的文书", "960号")
+            ):
+                body = public_case_web.parse_judgment_page(title, JUDGMENT_WIKITEXT.replace("958号", number))
+                body["judgment_date"] = "2021-12-01"
+                body.pop("judgment_date_precision")
+                old_bodies.append(body)
+            public_case_web._cache_store(public_case_web._cache_key(PLAN, 6), PLAN, old_bodies, [])
+            public_case_web._page_cache_store({
+                "有原始日字段的文书": JUDGMENT_WIKITEXT.replace("|day=20", "|day=1").replace("12月20日", "12月1日"),
+                "只有年月字段的文书": JUDGMENT_WIKITEXT.replace("958号", "959号").replace("|day=20\n", "").replace("[[Category:2021年12月20日]]", ""),
+            })
+            network = AsyncMock()
+            with patch.object(public_case_web, "_search_titles", network), patch.object(public_case_web, "_fetch_pages", network):
+                result = await public_case_web._search_wikisource_cases(PLAN)
+            network.assert_not_awaited()
+        self.assertEqual([case["judgment_date"] for case in result["cases"]], ["2021-12-01", "", ""])
+        self.assertEqual([case["judgment_date_precision"] for case in result["cases"]], ["day", "month", "year"])
 
     async def test_fresh_snippet_keeps_same_docket_cached_body_after_rate_limit(self):
         title = "某建设工程合同纠纷（2021）最高法民终958号判决书"
