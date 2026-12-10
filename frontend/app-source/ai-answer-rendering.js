@@ -291,7 +291,18 @@ function _renderOneMessage(chatArea, record) {
         if (cs.source_type === 'case_database' && cs.case_links?.length > 1) { card.querySelector('.ask-case-citation-links button')?.focus(); return; }
         openAskCitationSource(cs);
       };
-      card.title = cs.url ? '点击打开原网页' : cs.source_type === 'case_database' ? '查看案件或一张网资料' : cs.char_start !== null && cs.char_start !== undefined
+      const wikiSource = getWikiCaseSource(cs.url || (cs.source_type === 'public_web' ? cs.source : ''));
+      if (wikiSource) {
+        card.tabIndex = 0;
+        card.setAttribute('role', 'button');
+        card.onkeydown = event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            openAskCitationSource(cs);
+          }
+        };
+      }
+      card.title = wikiSource ? '在 Stella 查看文书' : cs.url ? '点击打开原网页' : cs.source_type === 'case_database' ? '查看案件或一张网资料' : cs.char_start !== null && cs.char_start !== undefined
         ? '点击精确跳转到文章对应段落'
         : '点击打开文章并定位原文';
       (citedIdx === 0 ? citedEl : more).appendChild(card);
@@ -433,7 +444,20 @@ function cleanCaseAiContent(value) {
   return text;
 }
 
-function openAskWebSource(rawUrl) {
+function getWikiCaseSource(rawUrl) {
+  if (!rawUrl) return null;
+  try {
+    const url = new URL(rawUrl);
+    if (url.protocol !== 'https:' || url.host !== 'zh.wikisource.org' || url.username || url.password
+        || url.search || !url.pathname.startsWith('/wiki/')) return null;
+    const title = decodeURIComponent(url.pathname.slice('/wiki/'.length)).replace(/_/g, ' ');
+    return title.trim() && title.length <= 512 && !/[\u0000-\u001f\u007f]/.test(title) ? {title, url: url.href} : null;
+  } catch (_) { return null; }
+}
+
+function openAskWebSource(rawUrl, excerpt = '') {
+  const wiki = getWikiCaseSource(rawUrl);
+  if (wiki) return openWikiCasePreview(wiki, excerpt);
   let url;
   try { url = new URL(rawUrl); }
   catch (_) { return; }
@@ -454,7 +478,7 @@ function openAskCitationSource(citation) {
     return;
   }
   if (citation?.url || (citation?.source_type === 'public_web' && citation?.source)) {
-    openAskWebSource(citation.url || citation.source);
+    openAskWebSource(citation.url || citation.source, citation.quote || citation.excerpt || '');
     return;
   }
   if (citation?.source_type === 'local_file') {
@@ -612,11 +636,7 @@ function restoreAskCitationReturn(returnState) {
   })).catch(error => console.warn('恢复回答依据位置失败', error));
 }
 
-/**
- * 安全渲染 AI 回答中的常用 Markdown。
- * 原始 HTML 一律转义，仅生成这里明确允许的结构，适合原生壳离线使用。
- */
-async function openWikiCasePreview(button) {
+async function openWikiCasePreview(source, excerpt = '') {
   const previousFocus = document.activeElement;
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay open';
@@ -629,18 +649,19 @@ async function openWikiCasePreview(button) {
   const header = document.createElement('div');
   header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px';
   const heading = document.createElement('strong');
-  heading.textContent = '案例来源文本';
+  heading.style.overflowWrap = 'anywhere';
+  heading.textContent = source.title;
   const close = document.createElement('button');
   close.className = 'btn-secondary';
   close.type = 'button';
   close.textContent = '关闭';
   const body = document.createElement('div');
   body.style.cssText = 'overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;margin-top:14px';
-  body.textContent = '正在读取本机缓存…';
   const note = document.createElement('p');
-  note.textContent = '这是检索时保存的来源文本，可能包含维基标记或网页提取文本；请以原站为准。';
+  note.setAttribute('role', 'status');
+  note.textContent = '正在读取本机缓存…';
   const link = document.createElement('a');
-  link.href = button.dataset.wikiUrl;
+  link.href = source.url;
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   link.textContent = '打开维基文库原站';
@@ -651,14 +672,23 @@ async function openWikiCasePreview(button) {
   document.addEventListener('keydown', onKey);
   header.append(heading, close); panel.append(header, note, link, body); overlay.append(panel); document.body.append(overlay); close.focus();
   try {
-    const response = await fetch('/api/public-case/cached-source?title=' + encodeURIComponent(button.dataset.wikiTitle), {credentials:'same-origin'});
-    if (!response.ok) throw new Error(response.status === 404 ? '本机没有保存这篇文书的来源文本，请尝试打开原站。' : '来源文本读取失败，请稍后重试。');
+    const response = await fetch('/api/public-case/cached-source?title=' + encodeURIComponent(source.title), {credentials:'same-origin'});
+    if (!response.ok) throw new Error(response.status === 404 ? '本机没有缓存这篇文书的全文。' : '暂时无法读取本机缓存。');
     const data = await response.json();
-    note.textContent += ' 缓存时间：' + (data.cached_at || '未知') + '。';
+    if (!overlay.isConnected) return;
+    note.textContent = '这是检索时保存的公开存档文本，可能包含维基标记。缓存时间：' + (data.cached_at || '未知') + '。';
     body.textContent = data.source_text;
-  } catch (error) { body.textContent = error.message || '来源文本读取失败，请稍后重试。'; }
+  } catch (error) {
+    if (!overlay.isConnected) return;
+    note.textContent = error.message || '暂时无法读取本机缓存。';
+    body.textContent = excerpt ? '回答保存的引用片段\n\n' + excerpt : '';
+  }
 }
 
+/**
+ * 安全渲染 AI 回答中的常用 Markdown。
+ * 原始 HTML 一律转义，仅生成这里明确允许的结构，适合原生壳离线使用。
+ */
 function renderAskMarkdown(text) {
   const source = String(text || '').replace(/\r\n?/g, '\n').trim();
   if (!source) return '';
@@ -675,12 +705,8 @@ function renderAskMarkdown(text) {
     value = value.replace(/`([^`\n]+)`/g, (_, code) => protect(`<code>${escapeHtml(code)}</code>`));
     value = value.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/gi, (_, label, url) => {
       const safeUrl = escapeHtml(url);
-      const wiki = label === '查看原文' && url.match(/^https:\/\/zh\.wikisource\.org\/wiki\/([^?#]+)$/i);
-      if (wiki) {
-        try {
-          const title = decodeURIComponent(wiki[1]).replace(/_/g, ' ');
-          return protect(`<button type="button" class="btn-secondary" data-wiki-title="${escapeHtml(title)}" data-wiki-url="${safeUrl}" onclick="openWikiCasePreview(this)">查看原文</button> <a href="${safeUrl}" target="_blank" rel="noopener noreferrer">维基文库原站</a>`);
-        } catch (_) { /* Keep the original link when the URL is malformed. */ }
+      if (label === '查看原文' && getWikiCaseSource(url)) {
+        return protect(`<button type="button" class="btn-secondary" data-wiki-url="${safeUrl}" onclick="openAskWebSource(this.dataset.wikiUrl)">查看原文</button> <a href="${safeUrl}" target="_blank" rel="noopener noreferrer">维基文库原站</a>`);
       }
       return protect(`<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`);
     });

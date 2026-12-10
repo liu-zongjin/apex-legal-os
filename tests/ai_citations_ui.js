@@ -2,7 +2,8 @@ const fs = require('fs'), assert = require('assert'), acorn = require('acorn');
 const {chromium} = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
 const source = fs.readFileSync('frontend/app.js', 'utf8');
 const tree = acorn.parse(source, {ecmaVersion:'latest'});
-const declarations = ['setAskCitationsExpanded', '_renderOneMessage'].map(name => {
+const declarations = ['setAskCitationsExpanded', '_renderOneMessage', 'getWikiCaseSource',
+  'openAskWebSource', 'openAskCitationSource', 'openWikiCasePreview'].map(name => {
   const node = tree.body.find(item => item.type === 'FunctionDeclaration' && item.id.name === name);
   assert(node, name);
   return source.slice(node.start, node.end);
@@ -17,7 +18,7 @@ const declarations = ['setAskCitationsExpanded', '_renderOneMessage'].map(name =
     function getAskArtifactPresentation(content) { return {display:content, artifacts:[]}; }
     function renderAskMarkdown() { return '<span class="ask-file-ref" role="button" tabindex="0" data-file-kind="DB" data-file-n="2">依据 2</span><span class="ask-file-ref" role="button" tabindex="0" data-file-kind="DB" data-file-n="3">依据 3</span>'; }
     function renderAskArtifacts() {} function normaliseCaseDatabaseCitation(s) {return s;}
-    function openAskCitationSource() {} function escapeHtml(s) {return String(s);}
+    function escapeHtml(s) {return String(s);}
   ` + declarations});
   await page.evaluate(() => _renderOneMessage(document.querySelector('#chat'), {
     id:'fixture', role:'ai', content:'问题', citedSources:[{title:'首条'}, {title:'第二条'}, {title:'第三条'}]
@@ -70,6 +71,45 @@ const declarations = ['setAskCitationsExpanded', '_renderOneMessage'].map(name =
   assert.equal(await candidate.locator('.ask-cited-label').textContent(), '检索所得材料（1 条）');
   assert((await candidate.locator('.ask-cited-card').textContent()).includes('（2025）甲民终12号'));
   assert((await candidate.locator('.ask-cited-card').textContent()).includes('公开存档'));
+  const title = '匿名法院 判决书';
+  const wiki = 'https://zh.wikisource.org/wiki/' + encodeURIComponent(title.replace(/ /g, '_'));
+  await page.evaluate(url => {
+    window.openedSources = [];
+    window.cacheRequests = [];
+    window.open = href => window.openedSources.push(href);
+    window.fetch = async (href, options) => {
+      window.cacheRequests.push({href, credentials: options.credentials});
+      return window.missingSource ? {ok:false, status:404} : {
+        ok:true, json:async () => ({source_text:'匿名裁判全文。<b>原标记</b>', cached_at:'2026-12-10T10:00:00Z'})
+      };
+    };
+    _renderOneMessage(document.querySelector('#chat'), {
+      id:'historical-wiki', role:'ai', content:'旧对话',
+      citedSources:[{title:'旧引用标题', source_type:'public_web', url, quote:'已保存的节选。'}],
+    });
+  }, wiki);
+  const wikiCard = page.locator('[data-msg-id="historical-wiki"] .ask-cited-card');
+  await wikiCard.click();
+  const preview = page.getByRole('dialog', {name:'案例来源文本'});
+  await preview.getByText('匿名裁判全文。<b>原标记</b>', {exact:true}).waitFor();
+  assert.equal(await preview.locator('b').count(), 0);
+  assert.equal(await preview.getByRole('link', {name:'打开维基文库原站'}).getAttribute('href'), wiki);
+  assert.deepEqual(await page.evaluate(() => window.cacheRequests), [{
+    href:'/api/public-case/cached-source?title=' + encodeURIComponent(title), credentials:'same-origin',
+  }]);
+  assert.deepEqual(await page.evaluate(() => window.openedSources), []);
+  await page.keyboard.press('Escape');
+  await preview.waitFor({state:'detached'});
+  await page.evaluate(() => { window.missingSource = true; });
+  await wikiCard.press('Enter');
+  await preview.getByText('本机没有缓存这篇文书的全文。', {exact:true}).waitFor();
+  assert((await preview.textContent()).includes('已保存的节选。'));
+  assert.deepEqual(await page.evaluate(() => window.openedSources), []);
+  await preview.getByRole('button', {name:'关闭'}).click();
+  const ordinary = 'https://example.org/wiki/ordinary';
+  await page.evaluate(url => openAskCitationSource({source_type:'public_web', url}), ordinary);
+  assert.deepEqual(await page.evaluate(() => window.openedSources), [ordinary]);
+  assert.equal(await page.evaluate(() => getWikiCaseSource('https://zh.wikisource.org.example.org/wiki/test')), null);
   await browser.close();
   console.log('Citation preview, keyboard toggle and reference navigation passed.');
 })().catch(error => {console.error(error);process.exit(1);});

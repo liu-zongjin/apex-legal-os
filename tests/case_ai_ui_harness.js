@@ -7,7 +7,7 @@ function extract(name) {
   assert(start >= 0);
   return source.slice(start, source.indexOf('\nfunction ', start+1));
 }
-const context = vm.createContext({URLSearchParams});
+const context = vm.createContext({URL, URLSearchParams});
 vm.runInContext(extract('normaliseCaseDatabaseCitation')+extract('cleanCaseAiContent'), context);
 const sourceData = {source_type:'case_database', record_count:5, excerpt:'[{"id":1460,"title":"开庭","case_id":54,"case_title":"匿名甲案件"},{"id":222,"case_id":16,"case_title":"匿名乙案件","notes":"被截断'};
 const result = context.normaliseCaseDatabaseCitation(sourceData);
@@ -24,7 +24,7 @@ assert.equal(context.cleanCaseAiContent(JSON.stringify({answer:formatted})),form
 assert.equal(context.cleanCaseAiContent('```json\n'+JSON.stringify({answer:formatted})+'\n```'),formatted);
 assert.equal(context.cleanCaseAiContent(JSON.stringify({answer:JSON.stringify({answer:formatted})})),formatted);
 assert.equal(context.cleanCaseAiContent(formatted),formatted);
-vm.runInContext(extract('escapeHtml')+extract('renderAskMarkdown'), context);
+vm.runInContext(extract('escapeHtml')+extract('getWikiCaseSource')+extract('renderAskMarkdown'), context);
 const rendered = context.renderAskMarkdown(context.cleanCaseAiContent(JSON.stringify({answer:formatted})));
 assert(rendered.includes('<h3>内部分析</h3>'));
 assert(rendered.includes('<ul><li>'));
@@ -33,20 +33,28 @@ assert(context.renderAskMarkdown('2. 第二项\n\n- 子项\n\n3. 第三项').inc
 assert(context.renderAskMarkdown('<script>alert(1)</script>').includes('&lt;script&gt;'));
 const wikiUrl = 'https://zh.wikisource.org/wiki/%E6%9F%90%E5%88%A4%E5%86%B3%E4%B9%A6';
 const wikiMarkup = context.renderAskMarkdown('[查看原文]('+wikiUrl+')');
-assert(wikiMarkup.includes('data-wiki-title="某判决书"'));
-assert(wikiMarkup.includes('openWikiCasePreview(this)'));
+assert(wikiMarkup.includes('data-wiki-url="'+wikiUrl+'"'));
+assert(wikiMarkup.includes('openAskWebSource(this.dataset.wikiUrl)'));
 assert(wikiMarkup.includes('href="'+wikiUrl+'"'));
-assert(!context.renderAskMarkdown('[查看原文](https://zh.wikisource.org.evil.test/wiki/x)').includes('openWikiCasePreview'));
-assert(!context.renderAskMarkdown('[查看原文](https://zh.wikisource.org/wiki/%ZZ)').includes('openWikiCasePreview'));
+assert(wikiMarkup.includes('维基文库原站'));
+assert(!context.renderAskMarkdown('[查看原文](https://zh.wikisource.org.evil.test/wiki/x)').includes('data-wiki-url'));
+assert(!context.renderAskMarkdown('[查看原文](https://zh.wikisource.org/wiki/%ZZ)').includes('data-wiki-url'));
 
 const openedWebSources = [];
-context.URL = URL;
+const openedWikiSources = [];
 context.window = {open: (...args) => openedWebSources.push(args)};
+context.openWikiCasePreview = (entry, excerpt) => openedWikiSources.push([entry.title, entry.url, excerpt]);
 vm.runInContext(extract('openAskWebSource') + extract('openAskCitationSource'), context);
 context.openAskCitationSource({url:'https://example.test/source'});
+context.openAskCitationSource({source_type:'public_web', source:wikiUrl, quote:'旧卡片原文节选。'});
+context.openAskCitationSource({url:wikiUrl, excerpt:'历史引用摘要。'});
 context.openAskCitationSource({source_type:'public_web', source:'data:text/plain,fixture'});
 context.openAskCitationSource({url:'invalid URL'});
 assert.deepEqual(openedWebSources, [['https://example.test/source', '_blank', 'noopener,noreferrer']]);
+assert.deepEqual(openedWikiSources, [
+  ['某判决书', wikiUrl, '旧卡片原文节选。'],
+  ['某判决书', wikiUrl, '历史引用摘要。'],
+]);
 
 function fakeElement(tag) {
   return {tag, dataset:{}, children:[], handlers:{}, appendChild(child){this.children.push(child);},

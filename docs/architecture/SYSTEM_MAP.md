@@ -390,6 +390,10 @@ Per-source breakdown, research trace and a warning list are returned alongside
 the answer; a turn that yields no material fails with 422 instead of answering
 from model priors.
 
+Wikisource citation cards, including saved answers that carry only the source
+URL, use the existing cached-source preview. The original site remains available
+from the preview, and a cache miss retains the saved citation excerpt.
+
 Case hub sends applicable preset and stance metadata with the current user text.
 File-only review skips retrieval planning. The case-material outline reuses the
 planning turn for bounded verbatim task extraction when other sources are selected.
