@@ -3,7 +3,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from backend.execution_filing import ai_prompt, classify_material, extract_facts, preview_folder
+from backend.execution_filing import (ai_prompt, classify_material, execution_is_payment_account_source,
+                                      extract_facts, normalize_execution_payment_account, preview_folder)
 
 
 class ExecutionFilingTest(unittest.TestCase):
@@ -13,6 +14,9 @@ class ExecutionFilingTest(unittest.TestCase):
             ("生效证明.pdf", "effectiveness_proof"),
             ("民事判决书.pdf", "enforcement_basis"),
             ("被执行人财产线索.pdf", "property_clues"),
+            ("续封裁定及清单_20260101.pdf", "property_clues"),
+            ("扫描_001.pdf", "other"),
+            ("通知函.pdf", "other"),
             ("授权委托书.pdf", "authority"),
             ("撤回执行申请书.pdf", "other"),
             ("恢复执行申请书.pdf", "other"),
@@ -20,6 +24,35 @@ class ExecutionFilingTest(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 self.assertEqual(classify_material(name), expected)
+
+    def test_property_clues_are_determined_from_the_ruling_and_not_background_facts(self):
+        ruling = "示例人民法院\n民 事 裁 定 书\n本院审查后认为申请符合条件。\n裁定如下：\n一、继续查封附件所列财产。"
+        previous = "示例人民法院\n民事判决书\n当事人此前申请继续查封，裁定如下：继续查封附件财产。\n判决如下：支付款项。"
+        notice = "通知函\n后续将依法处理已查封的财产。\n请在指定时间提交财产线索。"
+        self.assertEqual(classify_material("附件一.pdf", ruling), "property_clues")
+        self.assertEqual(classify_material("民事裁定书.pdf", ruling), "property_clues")
+        self.assertEqual(classify_material("民事判决书.pdf", previous), "enforcement_basis")
+        self.assertEqual(classify_material("扫描_001.pdf", notice), "other")
+
+    def test_payment_material_distinguishes_account_source_and_ready_confirmation(self):
+        account_lines = "户 名：示例公司\n银行账户号码：０００１ ０００２ ０００３\n开户银行：示例银行示例支行"
+        self.assertEqual(classify_material("附件.png", account_lines), "payment_account_source")
+        self.assertEqual(classify_material("收款账户资料.png"), "payment_account_source")
+        self.assertEqual(classify_material("收款账户确认书待签.pdf"), "payment_account_source")
+        self.assertEqual(classify_material("收款账户确认书.pdf", account_lines), "payment_account_confirmation")
+        self.assertEqual(classify_material("财产线索.pdf", account_lines), "property_clues")
+        self.assertTrue(execution_is_payment_account_source({"category": "other", "payment_account_source": True}))
+        self.assertTrue(execution_is_payment_account_source({"category": "payment_account_confirmation"}))
+
+    def test_payment_account_normalization_keeps_leading_zero_and_rejects_masked_confirmation(self):
+        fields = {"holder": "示例公司", "account_number": "０００１-０００２-０００３", "bank_name": "示例支行",
+                  "contact_phone": "１３８００００００００", "confirmed": True, "source_name": "/private/accounts/example.png"}
+        normalized = normalize_execution_payment_account(fields)
+        self.assertTrue(normalized["confirmed"])
+        self.assertEqual(normalized["account_number"], "000100020003")
+        self.assertEqual(normalized["source_name"], "example.png")
+        self.assertFalse(normalize_execution_payment_account(dict(fields, account_number="****1234"))["confirmed"])
+        self.assertFalse(normalize_execution_payment_account(dict(fields, confirmed="true"))["confirmed"])
 
     def test_explicit_application_fields_and_sources(self):
         document = {"name": "执行申请书.docx", "category": "execution_application", "text": (

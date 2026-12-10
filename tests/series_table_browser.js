@@ -1,16 +1,18 @@
 /* Anonymous production-render checks; no live case data or backend writes. */
 const fs=require('fs'),path=require('path'),assert=require('assert'),acorn=require('acorn');
 const {chromium,webkit}=require(process.env.STELLA_PLAYWRIGHT_MODULE||'playwright');
-const root=path.resolve(__dirname,'..'),source=fs.readFileSync(path.join(root,'frontend/case-manager.js'),'utf8');
+const root=path.resolve(__dirname,'..'),source=fs.readFileSync(path.join(root,'frontend/case-manager/series.js'),'utf8');
 const tree=acorn.parse(source,{ecmaVersion:'latest'});
-const names=['seriesTableViewport','captureSeriesTablePosition','restoreSeriesTablePosition','toggleSeriesTableEditMode','cancelSeriesTableClipboard','renderSeriesChildTable','seriesStickyColumnStyle','seriesFrozenRowStyle','prepareSeriesCellLayout','seriesAutoGrowCell','seriesCellHtml','seriesCellVerticalAlignStyle','seriesCellBackgroundClass','seriesRichTextHtml','seriesRichFormatSegments','seriesPlainTextFromFragment','seriesRichEditorValue','saveSeriesRichCell','persistSeriesRichCell','handleSeriesEditorKeydown','flushSeriesTableEditors','closeSeriesWorkspace'];
+const names=['seriesTableViewport','captureSeriesTablePosition','restoreSeriesTablePosition','toggleSeriesTableEditMode','cancelSeriesTableClipboard','renderSeriesChildTable','mountSeriesBrowseRows','toggleSeriesCompleteBrowse','seriesStickyColumnStyle','seriesFrozenRowStyle','prepareSeriesCellLayout','seriesAutoGrowCell','seriesCellHtml','seriesCellVerticalAlignStyle','seriesCellBackgroundClass','seriesRichTextHtml','seriesRichFormatSegments','seriesPlainTextFromFragment','seriesRichEditorValue','saveSeriesRichCell','persistSeriesRichCell','handleSeriesEditorKeydown','flushSeriesTableEditors','closeSeriesWorkspace'];
 const funcs=names.map(name=>{const n=tree.body.find(n=>n.type==='FunctionDeclaration'&&n.id.name===name);assert(n,name);return source.slice(n.start,n.end)}).join('\n');
 (async()=>{
  for(const engine of [chromium,webkit]){
- const browser=await engine.launch(engine===chromium?{headless:true,executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'}:{headless:true});
+ const executablePath = engine === webkit ? process.env.STELLA_WEBKIT_EXECUTABLE : undefined;
+ const browser=await engine.launch({headless:true,executablePath});
  const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.setContent('<div id="seriesWorkspace"><div id="seriesWorkspaceBody" style="height:780px;overflow:auto"></div></div>');
- await page.addStyleTag({content:fs.readFileSync(path.join(root,'frontend/case-manager.css'),'utf8')});
+ const cssSources=require('../frontend/source-bundles.json')['case-manager.css'];
+ await page.addStyleTag({content:cssSources.map(file=>fs.readFileSync(path.join(root,'frontend',file),'utf8')).join('')});
  await page.addScriptTag({content:`
  const $=id=>document.getElementById(id),seriesPendingCellSaves=new Set();
  const state={seriesWorkspace:{id:1,children:Array.from({length:60},(_,i)=>({id:i+1,case_no:'（2026）示例初字'+i+'号\\n（2026）示例终字'+i+'号',memo:'匿名长文字材料。'.repeat(i%4+1),source_status:'active'}))},seriesTableEditMode:false,seriesColumnFilters:{},seriesSelectedChildIds:new Set(),seriesCellMultiSelection:new Set()};
@@ -22,6 +24,7 @@ const funcs=names.map(name=>{const n=tree.body.find(n=>n.type==='FunctionDeclara
  function seriesCellValue(item,key){return item[key]??item.memo} function seriesCellEditable(){return true} function seriesDetailDisplayColumn(){return false}
  function isOfflineReadonly(){return false} function activateSeriesLookups(){} function applySeriesCellSelectionStyles(){} function updateSeriesSelectionSummary(){} function selectSeriesCellFromEditor(){} function beginSeriesEditorSelection(){} function startSeriesCellSelection(){} function extendSeriesCellSelection(){}
  function syncSeriesTableStickyOffset(){document.querySelector('.series-table-wrap')?.style.setProperty('--series-table-sticky-top','0px')} function toast(){} function pushSeriesHistory(){} function scheduleSeriesViewStateSync(){}
+ async function canLeaveSeriesPublicEditor(){return true} function discardSeriesPublicEditor(){}
  function closeSeriesFilterPopover(){}function closeSeriesSide(){}function closeSeriesDeleteDialog(){}function clearSeriesHash(){}function notifyCaseManagerContext(){}function currentCaseManagerPageLabel(){return ''}function loadList(){}
  function esc(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
  async function api(url,options){calls.push(JSON.parse(options.body));await new Promise(r=>setTimeout(r,saveDelay));if(failSave)throw Error('匿名保存失败');const id=Number(url.split('/').at(-2)),item=state.seriesWorkspace.children.find(x=>x.id===id);return {...item,[calls.at(-1).field]:calls.at(-1).value,cell_formats:{}}}
@@ -105,11 +108,44 @@ const funcs=names.map(name=>{const n=tree.body.find(n=>n.type==='FunctionDeclara
  });
  assert.equal(await page.evaluate(()=>state.seriesTableEditMode),false);
  assert.equal(await page.locator('.series-cell-display').first().innerText(),'新页面当前值');
+ // Desktop browsing skips offscreen DOM and retains the same rows for edits.
+ await page.evaluate(()=>{
+   freeze=2;
+   state.seriesWorkspace.children=Array.from({length:1000},(_,i)=>({
+     id:i+1,case_no:'匿名案号 '+(i+1),memo:('匿名长文本内容。\n').repeat(1+i%6),source_status:'active'
+   }));
+   renderSeriesWorkspace();
+ });
+ const wrap=page.locator('.series-table-wrap');
+ const virtualRows=wrap.locator('tr[data-series-child-id]');
+ assert(await virtualRows.count()>6&&await virtualRows.count()<65);
+ assert.equal(await wrap.locator('table').getAttribute('aria-rowcount'),'1001');
+ assert.equal(await wrap.locator('tr[data-series-child-id="1"]').count(),1);
+ await wrap.evaluate(el=>{el.scrollTop=28000;el.scrollLeft=500;});
+ await page.waitForFunction(()=>!document.querySelector('tr[data-series-child-id="3"]'));
+ assert.equal(await wrap.locator('tr[data-series-child-id="1"]').count(),1);
+ assert.equal(await wrap.locator('tr[data-series-child-id="2"]').count(),1);
+ assert(await virtualRows.count()<65);
+ const scrolled=await page.evaluate(()=>captureSeriesTablePosition());
+ assert(Number(scrolled.rowId)>100);
+ await page.getByRole('button',{name:'显示完整主表'}).click();
+ assert.equal(await virtualRows.count(),1000);
+ assert.equal((await page.evaluate(()=>captureSeriesTablePosition())).rowId,scrolled.rowId);
+ await page.getByRole('button',{name:'返回快速浏览'}).click();
+ assert(await virtualRows.count()<65);
+ assert.equal((await page.evaluate(()=>captureSeriesTablePosition())).rowId,scrolled.rowId);
+ await wrap.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+ await wrap.locator('tr[data-series-child-id="1000"]').waitFor();
+ const endAnchor=await page.evaluate(()=>captureSeriesTablePosition());
+ await page.evaluate(()=>toggleSeriesTableEditMode());
+ assert.equal(await virtualRows.count(),1000);
+ assert.equal((await page.evaluate(()=>captureSeriesTablePosition())).rowId,endAnchor.rowId);
+ // Continue the editable test using the last visible anchor.
+ await page.evaluate(()=>{const table=document.querySelector('.series-table-wrap');table.scrollTop=0;});
  // Closing waits for its focused editor and does not clear state prematurely.
- await page.evaluate(()=>toggleSeriesTableEditMode());await page.waitForTimeout(80);
  await page.locator('.series-cell-rich-input').first().fill('关闭前必须保存');
  await page.evaluate(()=>closeSeriesWorkspace());assert.equal(await page.evaluate(()=>state.seriesWorkspace),null);assert.equal(await page.evaluate(()=>calls.at(-1).value),'关闭前必须保存');
  assert.deepEqual(errors,[]);await browser.close();
- console.log(engine.name()+': production table toggles, frozen rows/columns, multiline blur save and failure retention passed');
+ console.log(engine.name()+': 1,000-row browsing, full-table anchor, frozen rows/columns, multiline blur save and failure retention passed');
  }
 })().catch(e=>{console.error(e);process.exit(1)});

@@ -33,3 +33,29 @@
 .series-ribbon .btn {white-space:nowrap;min-height:28px;padding:3px 5px;font-size:12px}
 .series-ribbon .input {height:30px;min-height:30px;padding:3px 7px;font-size:12px}
 .series-ribbon #seriesSelectionSummary {display:none}
+.series-tab-panel.children #seriesChildTableHost.series-browse-table {
+  flex-direction:column;
+}
+.series-browse-controls {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:var(--apex-space-2);
+  padding-block:var(--apex-space-1) var(--apex-space-2);
+  color:var(--muted);
+  font-size:12px;
+}
+.series-tab-panel.children .series-table-wrap[data-series-windowed] {
+  flex:none;
+  height:max(240px,calc(100dvh - 245px));
+  overflow-anchor:none;
+}
+.series-table tr[data-series-spacer] > td {
+  padding:0;
+  border:0;
+  pointer-events:none;
+}
+.series-table tr[data-series-spacer][hidden] {
+  display:none;
+}

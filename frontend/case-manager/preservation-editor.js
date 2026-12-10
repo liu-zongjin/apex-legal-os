@@ -273,7 +273,7 @@ async function savePreservationEditor(editor, endpoint, body) {
   const savedCount = new Set(ids).size;
   if (savedCount < items.length) toast(`已保存 ${savedCount} 组财产保全信息，相同记录已合并`);
   else toast(savedCount > 1 ? `已保存 ${savedCount} 组财产保全信息` : '已保存');
-  await refreshAll();
+  await Promise.all([refreshAll(), refreshSeriesOverview()]);
   if (state.editing === editor) {
     const firstWithMaterials = items.findIndex(item => Object.values(item.renewal_materials || {}).some(Boolean));
     closeEditor();

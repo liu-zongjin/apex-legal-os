@@ -643,6 +643,11 @@
     },
     {
       "method": "GET",
+      "path": "/api/automated-filing/jobs/{job_id}/execution-official-check",
+      "source": "backend/automated_filing.py"
+    },
+    {
+      "method": "GET",
       "path": "/api/automated-filing/jobs/{job_id}/execution-plan",
       "source": "backend/automated_filing.py"
     },
@@ -2042,6 +2047,11 @@
       "source": "backend/series_manager.py"
     },
     {
+      "method": "GET",
+      "path": "/api/case-manager/series/{series_id}/attention/{item_type}/{item_id}",
+      "source": "backend/series_manager.py"
+    },
+    {
       "method": "POST",
       "path": "/api/case-manager/series/{series_id}/cells/batch",
       "source": "backend/series_manager.py"
@@ -2059,6 +2069,11 @@
     {
       "method": "POST",
       "path": "/api/case-manager/series/{series_id}/children/bulk",
+      "source": "backend/series_manager.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/series/{series_id}/children/bulk-preview",
       "source": "backend/series_manager.py"
     },
     {
@@ -2134,6 +2149,16 @@
     {
       "method": "POST",
       "path": "/api/case-manager/series/{series_id}/import-preview",
+      "source": "backend/series_manager.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/case-manager/series/{series_id}/overview",
+      "source": "backend/series_manager.py"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/case-manager/series/{series_id}/public",
       "source": "backend/series_manager.py"
     },
     {

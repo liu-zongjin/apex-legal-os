@@ -1,4 +1,4 @@
-const SHELL_VERSION = '485';
+const SHELL_VERSION = '487';
 const CACHE_PREFIX = 'legal-kb-app-shell-v';
 const CACHE_NAME = `${CACHE_PREFIX}${SHELL_VERSION}`;
 const STAGING_CACHE = `legal-kb-app-shell-staging-v${SHELL_VERSION}`;
@@ -25,9 +25,9 @@ const SHELL_URLS = [
   '/static/dot-grid-loader.css?v=2',
   '/static/dot-grid-loader.js?v=3',
   '/static/case-intake-applying.css?v=2',
-  '/static/case-manager.css?v=485&rev=20261204audit',
+  '/static/case-manager.css?v=487&rev=20261211glass',
   '/static/series-table-advanced.js?v=403',
-  '/static/case-manager.js?v=485&rev=20261208workspaceperf',
+  '/static/case-manager.js?v=487',
   '/static/case-intake.js?v=15',
   '/static/apex-downloads.js?v=20261128word',
   '/static/apex-downloads.js?v=2026101903',
@@ -84,7 +84,7 @@ const HOME_RESOURCES = [
   '/static/apex-design-tokens.css?v=2026102505',
   '/static/apex-feature-loader.js?v=20261210citationreader',
   '/static/ask-reasoning-slider.js?v=2026111410',
-  '/static/app-bootstrap.js?v=20261210citationreader',
+  '/static/app-bootstrap.js?v=20261211series',
   '/static/search-shortcut.js?v=2',
   '/static/work-sidebar.css?v=2026120201',
   '/static/work-sidebar.js?v=20261128rail',

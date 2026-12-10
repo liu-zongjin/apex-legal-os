@@ -332,8 +332,40 @@ window.addEventListener('keyup', event => {
 }, true);
 window.addEventListener('blur', () => forwardOpenPagesCommandKey('blur'));
 
+function seriesPreferredTabKey(seriesId) {
+  const id = Number(seriesId);
+  return Number.isSafeInteger(id) && id > 0 ? `case-manager-series-opening-tab:${id}` : '';
+}
+
+function isSeriesWorkspaceTab(tab) {
+  return tab === 'overview' || tab === 'children' || tab === 'public';
+}
+
+function seriesPreferredTab(seriesId) {
+  const key = seriesPreferredTabKey(seriesId);
+  if (!key) return 'overview';
+  try {
+    const tab = localStorage.getItem(key);
+    return isSeriesWorkspaceTab(tab) ? tab : 'overview';
+  } catch {
+    return 'overview';
+  }
+}
+
+function setSeriesPreferredTab(seriesId, tab) {
+  const key = seriesPreferredTabKey(seriesId);
+  if (!key || !isSeriesWorkspaceTab(tab)) return false;
+  try {
+    localStorage.setItem(key, tab);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function currentSeriesWorkspaceDetailLabel() {
   if (state.seriesWorkspace?.creating) return '新增系列案件';
+  if (state.seriesWorkspaceTab === 'overview') return '系列案中台';
   return state.seriesWorkspaceTab === 'public' ? '系列案公共信息' : '系列案子案主表';
 }
 
@@ -570,7 +602,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=485', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=487', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }

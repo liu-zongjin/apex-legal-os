@@ -494,6 +494,13 @@ _FILING_COURT_DETAILS_PATH = re.compile(
 _FILING_EXECUTION_CASES = "/yzw-zxfw-ajfw/api/v1/ysajlist"
 _FILING_EXECUTION_CASE_DETAIL = re.compile(r"/yzw-zxfw-ajfw/api/v1/ajxx/（[0-9]{4}）[\u4e00-\u9fa50-9—-]+号")
 _FILING_EXECUTION_BASIS = "/yzw-zxfw-lafw/api/v3/zxyj"
+_FILING_EXECUTION_PAYMENT = {
+    "/yzw-zxfw-yhfw/api/v1/grxx/skzh/list": "POST",
+    "/yzw-zxfw-yhfw/api/v1/grxx/skzh/detail": "GET",
+    "/yzw-zxfw-yhfw/api/v1/grxx/skzh/khhList": "GET",
+    "/yzw-zxfw-yhfw/api/v1/grxx/skzh/add": "POST",
+    "/yzw-zxfw-lafw/api/v3/layy/skzhxx": "POST",
+}
 _FILING_ACCOUNT: ContextVar[str] = ContextVar("filing_court_account", default="")
 
 
@@ -549,9 +556,12 @@ async def automated_filing_api_call(method: str, path: str, payload: dict[str, A
             raise CourtOnlineError("仅允许按官网民商申请执行条件读取原审案件", 422)
     if clean_path == _FILING_EXECUTION_BASIS and verb != "PATCH":
         raise CourtOnlineError("执行依据仅支持保存", 422)
+    payment_account = clean_path in _FILING_EXECUTION_PAYMENT
+    if payment_account and _FILING_EXECUTION_PAYMENT[clean_path] != verb:
+        raise CourtOnlineError("收款确认书请求方法不受支持", 422)
     allowed_upload_signature = clean_path == "/yzw-zxfw-ajfw/api/v1/file/upload/signature"
     if (not clean_path.startswith("/yzw-zxfw-lafw/api/v3/layy") and clean_path not in approved_auxiliary_paths
-            and clean_path not in {_FILING_EXECUTION_CASES, _FILING_EXECUTION_BASIS} and not metadata_read):
+            and clean_path not in {_FILING_EXECUTION_CASES, _FILING_EXECUTION_BASIS} and not metadata_read and not payment_account):
         raise CourtOnlineError("不允许调用该一张网接口", 422)
     # 最终提交及所有认证相关接口永远不进入自动化白名单。
     if not allowed_upload_signature and any(token in clean_path.lower() for token in ("submit", "commit", "captcha", "sign", "verify", "auth")):
@@ -608,6 +618,8 @@ async def automated_filing_api_call(method: str, path: str, payload: dict[str, A
     try:
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
+        if payment_account:
+            raise CourtOnlineError(f"官网收款确认书接口请求失败（HTTP {response.status_code}），请到官网核对", 502) from None
         # The filing workbench needs an actionable error without retaining or
         # exposing a complete court response (which may contain personal data).
         message = ""
@@ -625,12 +637,16 @@ async def automated_filing_api_call(method: str, path: str, payload: dict[str, A
     except ValueError as exc:
         raise CourtOnlineError(f"一张网接口响应异常（HTTP {response.status_code}，未返回 JSON 数据）") from exc
     if isinstance(data, dict) and data.get("success") is False:
+        if payment_account:
+            raise CourtOnlineError("官网未接受收款确认书请求，请到官网核对账户或附件", 422)
         raise CourtOnlineError(str(data.get("message") or "一张网接口拒绝了本次写入"), 422)
-    if (metadata_read or draft_create or clean_path in {_FILING_EXECUTION_CASES, _FILING_EXECUTION_BASIS}) and isinstance(data, dict):
+    if (metadata_read or draft_create or payment_account or clean_path in {_FILING_EXECUTION_CASES, _FILING_EXECUTION_BASIS}) and isinstance(data, dict):
         code = str(data.get("code") or "")
         if code in {"401", "403"}:
             raise CourtOnlineError("一张网登录已失效或无权读取立案信息，请核对账号后重新登录", int(code))
         if code and code != "200":
+            if payment_account:
+                raise CourtOnlineError("官网未确认收款确认书操作，请到官网核对账户或附件")
             message = "一张网未确认创建草稿，请核对官网草稿列表" if draft_create else "一张网暂时未能返回立案信息，请稍后重试"
             raise CourtOnlineError(message)
     return data.get("data", data) if isinstance(data, dict) else data

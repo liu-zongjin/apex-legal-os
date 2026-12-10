@@ -996,6 +996,28 @@ def _execution_revision(row: Any) -> str:
     return hashlib.sha256(_json([row['facts_json'], row['materials_json'], row['ai_json'], row['status']]).encode()).hexdigest()
 
 
+def _execution_default_service_contact(conn: Any) -> dict[str, str] | None:
+    """A uniquely saved complete pair can default an empty execution contact."""
+    pairs = set()
+    for row in conn.execute("SELECT mobile,address FROM automated_filing_service_contacts"):
+        mobile, address = _norm(row["mobile"]), _norm(row["address"])
+        if mobile and address:
+            pairs.add((mobile, address))
+            if len(pairs) > 1:
+                return None
+    if not pairs:
+        return None
+    mobile, address = pairs.pop()
+    return {"mobile": mobile, "address": address}
+
+
+def _filing_phone_presets(conn: Any):
+    return conn.execute(
+        "SELECT mobile,note FROM automated_filing_legal_rep_phones "
+        "ORDER BY CASE WHEN note='默认' THEN 0 ELSE 1 END, datetime(updated_at) DESC, mobile LIMIT 50"
+    ).fetchall()
+
+
 def _job_dict(conn: Any, row: Any) -> dict[str, Any]:
     if not row:
         raise HTTPException(status_code=404, detail="自动化立案任务不存在")
@@ -1008,7 +1030,11 @@ def _job_dict(conn: Any, row: Any) -> dict[str, Any]:
         value["facts"]["cause"] = _normalise_cause(value["facts"].get("cause"))
         value["facts"]["case_kind"] = _case_terms(value["facts"].get("cause"))["case_kind"]
         value["facts"]["case_terms"] = _case_terms(value["facts"].get("cause"))
-        if value["facts"]["filing_kind"] != "execution":
+        if value["facts"]["filing_kind"] == "execution":
+            from .execution_court import execution_case_name
+
+            value["suggested_case_name"] = execution_case_name(value["facts"])
+        else:
             agents = _dedupe_agents(value["facts"].get("agents"))
             if agents:
                 value["facts"]["agents"] = agents
@@ -1792,6 +1818,36 @@ def _service_address_choice(addresses: Any, service: Any) -> tuple[str, str]:
     raise HTTPException(status_code=422, detail="无法唯一匹配确认页送达地址，请在官网选择地址并生成确认书后继续")
 
 
+async def _service_address_inputs(api, service: Any) -> tuple[str, str, dict[str, Any]]:
+    def records(page: Any) -> list[dict[str, Any]]:
+        data = page.get("data", page.get("records")) if isinstance(page, dict) else page
+        if isinstance(data, dict):
+            data = data.get("records") or data.get("data")
+        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+
+    paging = {"pageNum": 1, "pageSize": 1000}
+    addresses = records(await api("POST", "/yzw-zxfw-yhfw/api/v1/grxx/yjsd/list", paging))
+    signatures = records(await api("POST", "/yzw-zxfw-ajfw/api/v1/dzqm/dzqmList", paging))
+    address_id, address_warning = _service_address_choice(addresses, service)
+    signatures = [item for item in signatures if _norm(item.get("osspath"))]
+    if not signatures:
+        raise HTTPException(status_code=422, detail="当前一张网账号没有已保存的电子签名，请先在官网完成签名后继续")
+    signature = _service_address_signature(signatures)
+    if not signature:
+        raise HTTPException(status_code=422, detail="当前一张网账号有多份已保存的电子签名，请在官网草稿中选择签名并生成送达地址确认书，再回到 Stella 继续")
+    return address_id, address_warning, signature
+
+
+def _service_address_payload(slot: dict[str, Any], draft: dict[str, Any], service: Any,
+                             address_id: str, signature: dict[str, Any]) -> dict[str, Any]:
+    service = service if isinstance(service, dict) else {}
+    return {
+        **slot, "qmPath": _norm(signature.get("osspath")), "sddzxxId": address_id,
+        "sjhm": _norm(service.get("mobile")), "email": "", "layyid": _norm(draft.get("id")),
+        "fyId": _norm(draft.get("fyid") or draft.get("fyId")), "ssclid": _norm(slot.get("ssclid") or slot.get("id")),
+    }
+
+
 FILING_API_PATH = "/yzw-zxfw-lafw/api/v3"
 CIVIL_CAUSE_TREE_GROUP = "0300"
 CIVIL_CASE_CATEGORY = "sp"
@@ -2091,14 +2147,13 @@ def register_automated_filing_routes(
             deliveries = [{"mobile": _norm(row["mobile"]), "address": _norm(row["address"])} for row in conn.execute(
                 "SELECT mobile,address FROM automated_filing_service_contacts ORDER BY datetime(updated_at) DESC,mobile LIMIT 50"
             ).fetchall()]
-            legal_rep_phone_rows = conn.execute(
-                "SELECT mobile,note FROM automated_filing_legal_rep_phones "
-                "ORDER BY CASE WHEN note='默认' THEN 0 ELSE 1 END, datetime(updated_at) DESC, mobile LIMIT 50"
-            ).fetchall()
+            execution_default_service_contact = _execution_default_service_contact(conn)
+            legal_rep_phone_rows = _filing_phone_presets(conn)
             legal_rep_phones = [_norm(row["mobile"]) for row in legal_rep_phone_rows]
             default_legal_rep_phone = next((_norm(row["mobile"]) for row in legal_rep_phone_rows if row["note"] == "默认"), "")
         return {"clients": clients, "opponents": opponents, "agents": agents,
                 "service_contacts": deliveries, "legal_rep_phones": legal_rep_phones,
+                "execution_default_service_contact": execution_default_service_contact,
                 "default_legal_rep_phone": default_legal_rep_phone}
 
     @app.post("/api/automated-filing/reference-data/parties/{library}")
@@ -2281,7 +2336,7 @@ def register_automated_filing_routes(
         body = await request.json()
         if body.get("filing_kind") == "execution":
             from .execution_filing import scan_execution
-            return scan_execution(get_db, body)
+            return await asyncio.get_running_loop().run_in_executor(None, scan_execution, get_db, body)
         if body.get("filing_kind") not in (None, "", "civil"):
             raise HTTPException(status_code=422, detail="未知立案类型")
         selected_folders = body.get("selected_folders")
@@ -2362,12 +2417,18 @@ def register_automated_filing_routes(
         return result
 
     @app.post("/api/automated-filing/jobs/{job_id}/reclassify-materials")
-    async def reclassify_materials(job_id: int):
+    async def reclassify_materials(job_id: int, request: Request = None):
         """Refresh only local material classification; never changes the official draft."""
         with get_db() as conn:
             job = _job_dict(conn, conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone())
         if job["facts"].get("filing_kind") == "execution":
-            raise HTTPException(status_code=409, detail="申请执行材料请重新扫描")
+            from .execution_filing import scan_execution
+            body = await request.json() if request is not None else {}
+            scan_body = {
+                "folder_path": job["folder_path"], "selected_folders": job["facts"].get("filing_selected_folders"),
+                "job_id": job_id, "expected_revision": body.get("expected_revision", job["revision"]),
+            }
+            return await asyncio.get_running_loop().run_in_executor(None, scan_execution, get_db, scan_body)
         root, fresh_materials, _, warnings = _scan_folder(job["folder_path"], job["facts"].get("filing_selected_folders"))
         old_by_path = {str(item.get("path")): item for item in job["materials"] if isinstance(item, dict)}
         for item in fresh_materials:
@@ -2813,7 +2874,9 @@ def register_automated_filing_routes(
 
     @app.post("/api/automated-filing/jobs/{job_id}/execution-save")
     async def execution_save(job_id: int, request: Request):
-        from .execution_filing import EXECUTION_SCALAR_FIELDS
+        from .execution_filing import (
+            EXECUTION_SCALAR_FIELDS, apply_execution_material_choices, normalize_execution_payment_account,
+        )
         body = await request.json()
         with get_db() as conn:
             row = conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone()
@@ -2827,17 +2890,17 @@ def register_automated_filing_routes(
                 raise HTTPException(409, '任务已在其他窗口发生更改，请刷新后重试')
             facts = _loads(row["facts_json"], {})
             incoming = body.get("facts") if isinstance(body.get("facts"), dict) else {}
-            for key in (*EXECUTION_SCALAR_FIELDS, "applicants", "respondents", "agents", "service_contact"):
+            for key in (*EXECUTION_SCALAR_FIELDS, "case_name", "applicants", "respondents", "agents", "service_contact"):
                 if key in incoming:
                     facts[key] = incoming[key]
+            if "payment_account" in incoming:
+                facts["payment_account"] = normalize_execution_payment_account(incoming["payment_account"])
             materials = _with_library_certificates(conn, _loads(row["materials_json"], []))
-            chosen = {str(item.get("path")): bool(item.get("selected")) for item in (body.get("materials") or []) if isinstance(item, dict)}
-            slot_choices = {str(item.get("path")): str(item.get("official_slot") or "").strip() for item in (body.get("materials") or []) if isinstance(item, dict) and "official_slot" in item}
+            choices = {str(item.get("path")): item for item in (body.get("materials") or []) if isinstance(item, dict)}
             for item in materials:
-                if str(item.get("path")) in chosen:
-                    item["selected"] = chosen[str(item.get("path"))]
-                if str(item.get("path")) in slot_choices:
-                    item["official_slot"] = slot_choices[str(item.get("path"))][:100]
+                choice = choices.get(str(item.get("path")))
+                if choice is not None:
+                    apply_execution_material_choices(item, choice)
             updated = conn.execute("UPDATE automated_filing_jobs SET facts_json=?,materials_json=?,updated_at=? WHERE id=? AND facts_json IS ? AND materials_json IS ? AND ai_json IS ? AND status IS ?", (_json(facts), _json(materials), _now(), job_id, row['facts_json'], row['materials_json'], row['ai_json'], row['status']))
             if updated.rowcount != 1:
                 raise HTTPException(409, '任务已在其他窗口发生更改，请刷新后重试')
@@ -2845,7 +2908,7 @@ def register_automated_filing_routes(
             return _job_dict(conn, conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone())
 
     @app.get("/api/automated-filing/jobs/{job_id}/execution-run")
-    def execution_run_status(job_id: int):
+    async def execution_run_status(job_id: int):
         with get_db() as conn:
             row = conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone()
             if not row or not str(row["real_path"]).startswith("execution:"):
@@ -2853,10 +2916,15 @@ def register_automated_filing_routes(
             facts = _loads(row["facts_json"], {})
             state = facts.get("execution_run") if isinstance(facts.get("execution_run"), dict) else {}
             if state.get("phase") == "running" and job_id not in running_api_jobs:
-                state.update({"phase": "failed", "message": "本机服务重启，写入已暂停；请继续并核对官网草稿"})
+                state.update({"phase": "failed", "message": "本机服务重启，已暂停写入。继续时将核对原草稿并接续未完成步骤"})
                 facts["execution_run"] = state
-                conn.execute("UPDATE automated_filing_jobs SET facts_json=?,status='execution_failed',updated_at=? WHERE id=?", (_json(facts), _now(), job_id))
-                _event(conn, job_id, "execution_api", state["message"], status="failed")
+                updated = conn.execute(
+                    "UPDATE automated_filing_jobs SET facts_json=?,status='execution_failed',updated_at=? "
+                    "WHERE id=? AND facts_json IS ? AND status IS ?",
+                    (_json(facts), _now(), job_id, row["facts_json"], row["status"]),
+                )
+                if updated.rowcount == 1:
+                    _event(conn, job_id, "execution_api", state["message"], status="failed")
                 conn.commit()
                 row = conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone()
             return _job_dict(conn, row)
@@ -2878,6 +2946,11 @@ def register_automated_filing_routes(
             state = facts.get("execution_run") if isinstance(facts.get("execution_run"), dict) else {}
             if state.get("account_id") and state["account_id"] != account_id:
                 raise HTTPException(409, "请切回开始本次立案的一张网账号")
+            service = facts.get("service_contact") if isinstance(facts.get("service_contact"), dict) else {}
+            if not (_norm(service.get("mobile")) or _norm(service.get("address"))):
+                default_service = _execution_default_service_contact(conn)
+                if default_service:
+                    facts["service_contact"] = {**service, **default_service}
             state = {**state, "account_id": account_id, "phase": "running", "message": "正在准备官网写入"}
             facts["execution_run"] = state
             saved = conn.execute("UPDATE automated_filing_jobs SET facts_json=?,status='execution_running',updated_at=? WHERE id=? AND facts_json IS ? AND materials_json IS ? AND ai_json IS ? AND status IS ?", (_json(facts), _now(), job_id, row["facts_json"], row["materials_json"], row["ai_json"], row["status"]))
@@ -2886,6 +2959,8 @@ def register_automated_filing_routes(
             _event(conn, job_id, "execution_api", state["message"], status="running")
             conn.commit()
             materials = _job_dict(conn, row)["materials"]
+            phone_presets = _filing_phone_presets(conn)
+            run_facts = {**facts, "_execution_company_phone_preset": _norm(phone_presets[0]["mobile"]) if phone_presets else ""}
         running_api_jobs.add(job_id)
 
         async def checkpoint(value):
@@ -2905,7 +2980,7 @@ def register_automated_filing_routes(
         async def run():
             try:
                 with filing_account_scope(account_id):
-                    await run_execution_draft(facts, materials, state, automated_filing_api_call, automated_filing_upload_file, checkpoint)
+                    await run_execution_draft(run_facts, materials, state, automated_filing_api_call, automated_filing_upload_file, checkpoint)
             except Exception as exc:
                 detail = str(exc.detail if isinstance(exc, HTTPException) else exc) or type(exc).__name__
                 logger.exception("申请执行草稿写入未完成（job=%s）", job_id)
@@ -3553,21 +3628,9 @@ def register_automated_filing_routes(
         signature, address_id = None, ""
         address_warning = "官网已有送达地址确认书，无法自动核对其内容，请在官网确认" if already_attached and not replace else ""
         if not already_attached or replace:
-            addresses_page = await automated_filing_api_call("POST", "/yzw-zxfw-yhfw/api/v1/grxx/yjsd/list", {"pageNum": 1, "pageSize": 1000})
-            signatures_page = await automated_filing_api_call("POST", "/yzw-zxfw-ajfw/api/v1/dzqm/dzqmList", {"pageNum": 1, "pageSize": 1000})
-            addresses = addresses_page.get("data", addresses_page.get("records")) if isinstance(addresses_page, dict) else addresses_page
-            signatures = signatures_page.get("data", signatures_page.get("records")) if isinstance(signatures_page, dict) else signatures_page
-            if isinstance(addresses, dict):
-                addresses = addresses.get("records") or addresses.get("data") or []
-            if isinstance(signatures, dict):
-                signatures = signatures.get("records") or signatures.get("data") or []
-            address_id, address_warning = _service_address_choice(addresses, facts.get("service_contact"))
-            signatures = [item for item in signatures or [] if isinstance(item, dict) and _norm(item.get("osspath"))]
-            if not signatures:
-                raise HTTPException(status_code=422, detail="当前一张网账号没有已保存的电子签名，请先在官网完成签名后继续")
-            signature = _service_address_signature(signatures)
-            if not signature:
-                raise HTTPException(status_code=422, detail="当前一张网账号有多份已保存的电子签名，请在官网草稿中选择签名并生成送达地址确认书，再回到 Stella 继续")
+            address_id, address_warning, signature = await _service_address_inputs(
+                automated_filing_api_call, facts.get("service_contact"),
+            )
         if already_attached and replace:
             # The user has selected a specific saved electronic signature.  To
             # avoid retaining a confirmation generated with another signature,
@@ -3594,13 +3657,7 @@ def register_automated_filing_routes(
             # The material page does not use the case-space ``isMake`` flag.
             # It posts the configured upload slot to this endpoint, which both
             # creates the PDF and attaches it to the draft's required slot.
-            payload = dict(service_slot)
-            service = facts.get("service_contact") if isinstance(facts.get("service_contact"), dict) else {}
-            payload.update({
-                "qmPath": _norm(signature.get("osspath")), "sddzxxId": address_id,
-                "sjhm": _norm(service.get("mobile")), "email": "", "layyid": _norm(layy.get("id")),
-                "fyId": _norm(layy.get("fyid") or layy.get("fyId")), "ssclid": _norm(service_slot.get("ssclid") or service_slot.get("id")),
-            })
+            payload = _service_address_payload(service_slot, layy, facts.get("service_contact"), address_id, signature)
             await automated_filing_api_call("POST", "/yzw-zxfw-lafw/api/v3/layy/ssclfj/upload", payload)
             verified = await automated_filing_api_call("GET", f"/yzw-zxfw-lafw/api/v3/layy/layyxq/{draft_id}/0")
             _verified_layy, _verified_parties, _verified_agents, verified_slots = _filing_detail_sections(verified)
@@ -3688,6 +3745,30 @@ def register_automated_filing_routes(
         running_api_jobs.add(job_id)
         asyncio.create_task(run_token_api_execution(job_id, account_id))
         return {"ok": True, "started": True, "message": "已启动 Token API 分项执行；将在正式提交前自动停止"}
+
+    @app.get("/api/automated-filing/jobs/{job_id}/execution-official-check")
+    async def execution_check(job_id: int):
+        from .execution_court import _detail, _property_files, _property_rows, execution_official_check
+
+        with get_db() as conn:
+            row = conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone()
+            if not row or not str(row["real_path"]).startswith("execution:"):
+                raise HTTPException(404, "申请执行任务不存在")
+            job = _job_dict(conn, row)
+        facts = job["facts"]
+        state = facts.get("execution_run") or {}
+        draft_id = _norm(state.get("draft_id"))
+        if state.get("phase") != "complete" or not re.fullmatch(r"[A-Za-z0-9_-]+", draft_id):
+            raise HTTPException(409, "请先完成官网草稿写入")
+        account_id = _active_account_id()
+        if state.get("account_id") != account_id:
+            raise HTTPException(409, "请切回开始本次立案的一张网账号")
+        with filing_account_scope(account_id):
+            detail = _detail(await automated_filing_api_call("GET", f"/yzw-zxfw-lafw/api/v3/layy/layyxq/{draft_id}/0"))
+            for clue in _property_rows(detail):
+                clue["wjs"] = await _property_files(automated_filing_api_call, draft_id, clue)
+        return {"checked_at": _now(), "revision": job["revision"],
+                **execution_official_check(facts, job["materials"], state, detail)}
 
     @app.get("/api/automated-filing/jobs/{job_id}/official-check")
     @require_filing_account

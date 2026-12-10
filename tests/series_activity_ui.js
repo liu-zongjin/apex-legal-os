@@ -12,6 +12,8 @@ const funcs=acorn.parse(source,{ecmaVersion:'latest'}).body.filter(n=>n.type==='
  const $=()=>({classList:{remove(){}},setAttribute(){}});
  function closeSeriesFilterPopover(){}function closeSeriesSide(){}function closeSeriesDeleteDialog(){}function clearSeriesHash(){}function notifyCaseManagerContext(){}function currentCaseManagerPageLabel(){}function toast(message){throw Error(message)}
  function cancelSeriesTableClipboard(){}
+ async function canLeaveSeriesPublicEditor(){return true}
+ function discardSeriesPublicEditor(){}
  async function flushSeriesTableEditors(){await pending;seriesPendingCellSaves.delete(pending)}
  async function loadList(){loads++}
  ${funcs}

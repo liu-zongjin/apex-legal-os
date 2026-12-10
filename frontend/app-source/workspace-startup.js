@@ -378,9 +378,9 @@ async function initApp() {
       const seriesId = Number(e.data.seriesId || 0);
       caseTab.data = {
         ...(caseTab.data || {}),
-        viewState: seriesId > 0 ? {
+        viewState: Number.isSafeInteger(seriesId) && seriesId > 0 ? {
           seriesId,
-          seriesTab: e.data.seriesTab === 'public' ? 'public' : 'children',
+          seriesTab: ['overview', 'public'].includes(e.data.seriesTab) ? e.data.seriesTab : 'children',
           bodyScrollTop: Math.max(0, Number(e.data.bodyScrollTop || 0)),
           tableScrollTop: Math.max(0, Number(e.data.tableScrollTop || 0)),
           tableScrollLeft: Math.max(0, Number(e.data.tableScrollLeft || 0)),

@@ -104,14 +104,134 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
             with patch.object(filing, '_active_account_id', return_value='anonymous'), patch.object(execution_court, 'run_execution_draft', writer):
                 await run(job['id'], Request({'expected_revision': job['revision']}))
                 await started.wait()
-                current = status(job['id'])
+                current = await status(job['id'])
                 self.assertEqual(current['facts']['execution_run']['stage'], 'basis')
                 with self.assertRaises(HTTPException):
                     await save(job['id'], Request({'expected_revision': current['revision'], 'facts': {}}))
                 release.set()
                 await asyncio.sleep(0)
-                self.assertEqual(status(job['id'])['facts']['execution_run']['phase'], 'complete')
+                self.assertEqual((await status(job['id']))['facts']['execution_run']['phase'], 'complete')
         asyncio.run(scenario())
+
+    def test_execution_case_name_suggestion_does_not_become_an_explicit_edit(self):
+        docx(self.root / "执行申请书.docx", "申请执行人：示例甲", "被执行人：示例乙")
+        job = asyncio.run(self.scan(filing_kind="execution"))
+        save = self.app.routes[("POST", "/api/automated-filing/jobs/{job_id}/execution-save")]
+        job = asyncio.run(save(job["id"], Request({
+            "expected_revision": job["revision"],
+            "facts": {"applicants": [{"name": "示例甲"}], "respondents": [{"name": "示例乙"}]},
+        })))
+        self.assertEqual(job["suggested_case_name"], "示例甲与示例乙首次执行一案")
+        self.assertNotIn("case_name", job["facts"])
+        custom = "律师核对的示例名称"
+        job = asyncio.run(save(job["id"], Request({"expected_revision": job["revision"], "facts": {"case_name": custom}})))
+        rescanned = asyncio.run(self.scan(filing_kind="execution", job_id=job["id"], expected_revision=job["revision"]))
+        self.assertEqual(rescanned["facts"]["case_name"], custom)
+        self.assertEqual(rescanned["suggested_case_name"], "示例甲与示例乙首次执行一案")
+
+    def test_execution_defaults_only_empty_contacts_from_one_saved_pair(self):
+        from backend import execution_court
+
+        docx(self.root / "执行申请书.docx", "申请执行人：示例公司")
+        pair = {"mobile": "13800000000", "address": "示例送达地址"}
+        base = "/api/automated-filing"
+        references = self.app.routes[("GET", f"{base}/reference-data")]
+        save_contact = self.app.routes[("POST", f"{base}/reference-data/service-contacts")]
+        save = self.app.routes[("POST", f"{base}/jobs/{{job_id}}/execution-save")]
+        run = self.app.routes[("POST", f"{base}/jobs/{{job_id}}/execution-run")]
+        detail = self.app.routes[("GET", f"{base}/jobs/{{job_id}}")]
+
+        async def scenario():
+            applicant = {"name": "示例公司", "mobile": ""}
+            empty = {"mobile": "", "address": ""}
+            partial = {"mobile": "13800000001", "address": ""}
+            job = await self.scan(filing_kind="execution")
+            self.save_facts(job["id"], {
+                "applicants": [applicant], "service_contact": empty,
+                "execution_run": {"draft_id": "example-draft", "phase": "complete"},
+            })
+            await save_contact(Request(pair))
+            self.assertEqual(references()["execution_default_service_contact"], pair)
+            self.assertEqual(detail(job["id"])["facts"]["service_contact"], empty)
+
+            async def verify_after_run(expected):
+                completed = asyncio.Event()
+
+                async def writer(facts, materials, state, api, upload, checkpoint):
+                    self.assertEqual(facts["service_contact"], expected)
+                    self.assertEqual(facts["applicants"], [applicant])
+                    self.assertEqual(state["draft_id"], "example-draft")
+                    await checkpoint({**state, "phase": "complete"})
+                    completed.set()
+
+                current = detail(job["id"])
+                with patch.object(filing, "_active_account_id", return_value="anonymous"), \
+                     patch.object(execution_court, "run_execution_draft", writer):
+                    await run(job["id"], Request({"expected_revision": current["revision"]}))
+                    await asyncio.wait_for(completed.wait(), timeout=2)
+                return detail(job["id"])
+
+            current = await verify_after_run(pair)
+            self.assertEqual(current["facts"]["service_contact"], pair)
+            await save(job["id"], Request({"expected_revision": current["revision"],
+                                          "facts": {"service_contact": partial}}))
+            current = await verify_after_run(partial)
+            await save_contact(Request({"mobile": pair["mobile"], "address": "另一处送达地址"}))
+            self.assertIsNone(references()["execution_default_service_contact"])
+            await save(job["id"], Request({"expected_revision": current["revision"],
+                                          "facts": {"service_contact": empty}}))
+            await verify_after_run(empty)
+
+        asyncio.run(scenario())
+
+    def test_execution_checkpoint_survives_service_restart(self):
+        from backend import execution_court
+
+        docx(self.root / "执行申请书.docx", "申请执行人：示例公司")
+        checkpoint_keys = {
+            "draft_id": "example-draft",
+            "stage": "materials",
+            "uploaded": [{"slot": "执行申请书", "name": "example.pdf", "size": 128, "mtime_ns": 500}],
+        }
+
+        async def first_process():
+            job = await self.scan(filing_kind="execution")
+            saved = asyncio.Event()
+
+            async def writer(facts, materials, state, api, upload, checkpoint):
+                await checkpoint({**state, **checkpoint_keys})
+                saved.set()
+                await asyncio.Future()
+
+            run = self.app.routes[("POST", "/api/automated-filing/jobs/{job_id}/execution-run")]
+            with patch.object(filing, "_active_account_id", return_value="anonymous"), patch.object(execution_court, "run_execution_draft", writer):
+                await run(job["id"], Request({"expected_revision": job["revision"]}))
+                await saved.wait()
+                return job["id"]
+
+        job_id = asyncio.run(first_process())
+        self.app = App()
+        filing.register_automated_filing_routes(self.app, self.get_db, parse_file=self.parser, call_ai=self.ai)
+
+        async def second_process():
+            complete = asyncio.Event()
+
+            async def writer(facts, materials, state, api, upload, checkpoint):
+                self.assertEqual({key: state[key] for key in checkpoint_keys}, checkpoint_keys)
+                await checkpoint({**state, "phase": "complete"})
+                complete.set()
+
+            status = self.app.routes[("GET", "/api/automated-filing/jobs/{job_id}/execution-run")]
+            run = self.app.routes[("POST", "/api/automated-filing/jobs/{job_id}/execution-run")]
+            current = await status(job_id)
+            self.assertEqual(current["status"], "execution_failed")
+            self.assertEqual({key: current["facts"]["execution_run"][key] for key in checkpoint_keys}, checkpoint_keys)
+            with patch.object(filing, "_active_account_id", return_value="anonymous"), patch.object(execution_court, "run_execution_draft", writer):
+                await run(job_id, Request({"expected_revision": current["revision"]}))
+                await asyncio.wait_for(complete.wait(), 1)
+            self.assertEqual((await status(job_id))["status"], "execution_complete")
+
+        asyncio.run(second_process())
 
     def test_execution_preview_does_not_modify_civil_job_or_access_court(self):
         docx(self.root / "民事起诉状.docx", "原告：示例企业")
@@ -190,6 +310,104 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
             with self.assertRaises(HTTPException):
                 asyncio.run(self.extract(job['id']))
 
+    def test_execution_classifies_scanned_property_clues_and_preserves_review_choices(self):
+        from PIL import Image
+        docx(self.root / '执行申请书.docx', '申请执行人：示例甲')
+        scan = self.root / '扫描_001.png'
+        Image.new('RGB', (30, 30), 'white').save(scan)
+        docx(self.root / '通知函.docx', '通知函', '请按时递交材料。')
+        job = asyncio.run(self.scan(filing_kind='execution'))
+        self.assertEqual(next(m for m in job['materials'] if m['name'] == scan.name)['category'], 'other')
+        with patch('backend.ai_capabilities.resolve_image_input', new=AsyncMock(return_value=True)), \
+             patch('backend.file_vision.read_visual_pages', new=AsyncMock(return_value=[{
+                 'chunk_text': '示例人民法院\n民事裁定书\n裁定如下：继续查封附件所列不动产。'}])):
+            job = asyncio.run(self.extract(job['id']))
+        materials = {m['name']: m for m in job['materials']}
+        self.assertEqual(materials[scan.name]['category'], 'property_clues')
+        self.assertEqual(materials['通知函.docx']['label'], '其他材料')
+        self.assertNotIn(scan.name, self.messages[1]['content'])
+        save = self.app.routes[('POST', '/api/automated-filing/jobs/{job_id}/execution-save')]
+        saved = asyncio.run(save(job['id'], Request({'expected_revision': job['revision'], 'materials': [
+            {'path': materials[scan.name]['path'], 'selected': False, 'official_slot': '其他材料'},
+        ]})))
+        refresh = self.app.routes[('POST', '/api/automated-filing/jobs/{job_id}/reclassify-materials')]
+        with patch.object(filing, 'automated_filing_api_call', side_effect=AssertionError('unexpected court call')):
+            with self.assertRaises(HTTPException) as stale:
+                asyncio.run(refresh(job['id'], Request({'expected_revision': job['revision']})))
+            self.assertEqual(stale.exception.status_code, 409)
+            job = asyncio.run(refresh(job['id'], Request({'expected_revision': saved['revision']})))
+        material = next(m for m in job['materials'] if m['name'] == scan.name)
+        self.assertEqual(material['category'], 'property_clues')
+        self.assertEqual(material['official_slot'], '其他材料')
+        self.assertFalse(material['selected'])
+
+    def test_execution_payment_uses_native_text_without_sending_bank_details_to_main_prompt(self):
+        docx(self.root / "执行申请书.docx", "申请执行人：示例甲公司")
+        docx(self.root / "附件一.docx", "户 名：示例甲公司", "银行账号：０００１ ０００２ ０００３",
+             "开户网点：示例银行示例支行", "收款人手机号：13800000000")
+        job = asyncio.run(self.scan(filing_kind="execution"))
+        item = next(item for item in job["materials"] if item["name"] == "附件一.docx")
+        self.assertEqual(item["category"], "payment_account_source")
+        job = asyncio.run(self.extract(job["id"]))
+        self.assertEqual(job["facts"]["payment_account"], {
+            "holder": "示例甲公司", "account_number": "000100020003", "bank_name": "示例银行示例支行",
+            "contact_phone": "13800000000", "confirmed": False, "source_name": "附件一.docx",
+        })
+        self.assertNotIn("附件一.docx", self.messages[1]["content"])
+        self.assertNotIn("０００１", self.messages[1]["content"])
+
+    def test_execution_payment_marks_arbitrary_screenshot_and_uses_configured_vision(self):
+        from PIL import Image
+        path = self.root / "截图001.png"
+        Image.new("RGB", (24, 24), "white").save(path)
+        job = asyncio.run(self.scan(filing_kind="execution"))
+        save = self.app.routes[("POST", "/api/automated-filing/jobs/{job_id}/execution-save")]
+        saved = asyncio.run(save(job["id"], Request({"expected_revision": job["revision"], "materials": [
+            {"path": str(path.resolve()), "selected": True, "payment_account_source": True},
+        ]})))
+        self.assertTrue(next(item for item in saved["materials"] if item["name"] == path.name)["payment_account_source"])
+        reading = AsyncMock(return_value=[{"chunk_text":
+                                          "户名\n示例甲公司\n银行卡号\n0001-0002-0003\n开户银行\n示例银行支行"}])
+        with patch("backend.ai_capabilities.resolve_image_input", new=AsyncMock(return_value=True)), \
+             patch("backend.file_vision.read_visual_pages", new=reading):
+            job = asyncio.run(self.extract(job["id"]))
+        self.assertEqual(job["facts"]["payment_account"]["account_number"], "000100020003")
+        self.assertFalse(job["facts"]["payment_account"]["confirmed"])
+        self.assertEqual(job["facts"]["payment_account"]["source_name"], path.name)
+        self.assertEqual(reading.await_args.args[0][0]["path"], path.resolve())
+
+    def test_execution_payment_preserves_confirmed_existing_account_when_sources_conflict(self):
+        docx(self.root / "执行申请书.docx", "申请执行人：示例甲公司")
+        for index in (1, 2):
+            docx(self.root / f"收款账户资料{index}.docx", "户名：示例甲公司",
+                 f"账号：00000000000{index}", "开户行：示例银行")
+        original = {"holder": "示例甲公司", "account_number": "000123000456", "bank_name": "原示例支行", "confirmed": True}
+        job = asyncio.run(self.scan(filing_kind="execution"))
+        self.save_facts(job["id"], {**job["facts"], "payment_account": original})
+        job = asyncio.run(self.extract(job["id"]))
+        self.assertEqual(job["facts"]["payment_account"], original)
+        self.assertTrue(any("多组收款账户" in note for note in job["ai"]["review_notes"]))
+
+    def test_execution_payment_rejects_a_model_candidate_from_a_masked_ocr_token(self):
+        from PIL import Image
+        path = self.root / "银行卡截图.png"
+        Image.new("RGB", (24, 24), "white").save(path)
+        job = asyncio.run(self.scan(filing_kind="execution"))
+        self.answer = {"holder": "示例甲公司", "account_number": "123456789012", "bank_name": "示例银行"}
+        reading = AsyncMock(return_value=[{"chunk_text": "示例甲公司\n***-123456789012\n示例银行"}])
+        with patch("backend.ai_capabilities.resolve_image_input", new=AsyncMock(return_value=True)), \
+             patch("backend.file_vision.read_visual_pages", new=reading):
+            job = asyncio.run(self.extract(job["id"]))
+        self.assertNotIn("payment_account", job["facts"])
+        self.assertTrue(any("未能识别唯一完整" in note for note in job["ai"]["review_notes"]))
+        self.assertIsNotNone(self.messages)
+        reading.return_value = [{"chunk_text": "示例甲公司\n1234 5678 9012\n示例银行"}]
+        with patch("backend.ai_capabilities.resolve_image_input", new=AsyncMock(return_value=True)), \
+             patch("backend.file_vision.read_visual_pages", new=reading):
+            job = asyncio.run(self.extract(job["id"]))
+        self.assertEqual(job["facts"]["payment_account"]["account_number"], "123456789012")
+        self.assertFalse(job["facts"]["payment_account"]["confirmed"])
+
     def test_execution_mixed_pdf_keeps_native_pages_and_rejects_invalid_model_result(self):
         from PIL import Image
         img = self.root / 'temp.png'
@@ -250,6 +468,32 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
         self.assertEqual(party['identity_type'], 'legal_entity')
         self.assertFalse(party.get('address'))
         self.assertTrue(any('不一致' in note for note in result['ai']['review_notes']))
+
+    def test_execution_keeps_applicant_company_phone_separate_from_representative_and_agent(self):
+        docx(self.root / '执行申请书.docx', '申请执行人：示例甲', '申请执行人：示例乙')
+        with self.get_db() as conn:
+            conn.execute('CREATE TABLE case_manager_clients (name TEXT, client_type TEXT, identity_code TEXT, phone TEXT)')
+            conn.execute('INSERT INTO case_manager_clients VALUES (?, ?, ?, ?)', ('示例甲', '单位', 'ID1', '010-12345678'))
+            conn.commit()
+        job = asyncio.run(self.scan(filing_kind='execution'))
+        self.answer = {
+            'applicants': [
+                {'name': '示例甲', 'identity_type': 'legal_entity', 'document_number': 'ID1', 'mobile': '138 0000 0001',
+                 'legal_representative': {'name': '示例法定代表人', 'mobile': '13800000001'}},
+                {'name': '示例乙', 'identity_type': 'legal_entity', 'mobile': '13800000002'},
+            ],
+            'agents': [{'name': '示例律师', 'mobile': '13800000002'}],
+            'field_sources': {'applicants[1].mobile': '示例代理材料'},
+        }
+        with patch('backend.ai_capabilities.resolve_image_input', new=AsyncMock(return_value=False)):
+            result = asyncio.run(self.extract(job['id']))
+        parties = {party['name']: party for party in result['facts']['applicants']}
+        self.assertEqual(parties['示例甲']['mobile'], '010-12345678')
+        self.assertEqual(parties['示例甲']['legal_representative']['mobile'], '13800000001')
+        self.assertFalse(parties['示例乙'].get('mobile'))
+        self.assertEqual(result['facts']['agents'][0]['mobile'], '13800000002')
+        self.assertNotIn('applicants[1].mobile', result['ai']['field_sources'])
+        self.assertTrue(any('示例乙' in note and '单位联系电话' in note for note in result['ai']['review_notes']))
 
     def test_execution_distinguishes_lawyer_certificate_from_identity(self):
         docx(self.root / '执行申请书.docx', '执行申请书')

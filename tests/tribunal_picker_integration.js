@@ -36,7 +36,7 @@ assert.match(origin||'',/^http:\/\/127\.0\.0\.1:\d+$/);
   const contract=page.locator('#contractCourt');await contract.waitFor();await contract.click();
   await popup.getByRole('searchbox').fill('佛山仲裁');await popup.locator('.apex-cause-option').filter({hasText:'佛山仲裁委员会'}).first().click();
   assert.equal(await contract.inputValue(),'佛山仲裁委员会');
-  await page.evaluate(async()=>{closeEditor();await openSeriesWorkspace(1);await openSeriesChildEditor();});
+  await page.evaluate(async()=>{closeEditor();await openSeriesWorkspace(1,'children');await openSeriesChildEditor();});
   const seriesCourt=page.locator('#childNumbers [data-series-lookup="courts"]').first();await seriesCourt.waitFor();
   await seriesCourt.click();await popup.getByRole('searchbox').fill('南京仲裁委员会');
   await popup.locator('.apex-cause-option').filter({hasText:'南京仲裁委员会'}).first().click();

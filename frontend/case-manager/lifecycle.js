@@ -77,11 +77,8 @@ async function refreshRestoredCaseDetail(snapshot) {
     if (latest.case_kind === 'series_child' && seriesId) {
       const target = seriesResumeTargetFromHash();
       await openSeriesWorkspace(seriesId, target?.id === seriesId ? target.tab : 'children');
-      const child = isOfflineReadonly()
-        ? (state.seriesWorkspace?.children || []).find(item => Number(item.id) === caseId)
-        : await api(`/api/case-manager/series/${seriesId}/children/${caseId}`);
-      if (Number(state.editing?.item?.id || 0) === caseId && child) {
-        openCaseDetailDrawer(applySeriesDetailMappings(child, state.seriesWorkspace), seriesId);
+      if (Number(state.editing?.item?.id || 0) === caseId && Number(state.seriesWorkspace?.id) === seriesId) {
+        await openSeriesChildDetail(caseId);
       }
       return;
     }
@@ -281,6 +278,6 @@ async function resumeSeriesFromHash() {
 window.addEventListener('hashchange', () => {
   const target = seriesResumeTargetFromHash();
   if (!target) return;
-  if (state.seriesWorkspace?.id === target.id) return;
+  if (state.seriesWorkspace?.id === target.id && state.seriesWorkspaceTab === target.tab) return;
   openSeriesWorkspace(target.id, target.tab);
 });

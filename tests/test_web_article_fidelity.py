@@ -48,6 +48,50 @@ def test_wechat_import_preserves_structure_and_visual_styles():
     assert root.select_one("p br")
 
 
+def test_wechat_import_expands_vertical_rich_text_boxes():
+    article = import_fixture(html="""
+    <div id="activity-name">匿名案例汇编</div>
+    <div id="js_content">
+      <section>
+        <h2>案例一</h2>
+        <section><section><div style="height:380px;max-height:420px;overflow-y:auto;
+          width:100%;padding:15px;background-color:#ebf5ff">
+          <h3>案情简介</h3>
+          <p>投资方与目标公司约定了股权回购的条件、价格和履行期限。</p>
+          <h3>裁判结果</h3>
+          <p>法院结合约定和履行情况认定回购条件成就，具体内容见<a href="/s/reference">参考案例</a>。</p>
+          <h3>典型意义</h3>
+          <p>当事人应保留上市筹备、股权交割以及履行催告等证据。</p>
+        </div></section></section>
+        <section><p><span>上下滑动</span><span> 查看更多</span></p><svg></svg></section>
+      </section>
+      <h2>案例二</h2>
+      <section style="overflow:hidden scroll;max-height:22rem">
+        <h3>裁判结果</h3><p>法院审查了股东签署的交易文件和投资款的支付凭证。</p>
+      </section>
+      <p style="height:30px;overflow-y:auto">向下滑动阅读更多</p>
+      <div style="height:130px;overflow:auto hidden">
+        <p>横向图文区域保留原有高度。</p>
+      </div>
+      <div style="height:90px;overflow-y:hidden!important;overflow:auto">
+        <p>显式关闭了纵向滚动的其他内容。</p>
+      </div>
+      <p>上下滑动查看更多</p>
+    </div>
+    """)
+    root = BeautifulSoup(article["content"], "html.parser").select_one(".body-web-import")
+    first, second = root.select(".body-web-expanded-scroll")
+    assert first["style"] == "width:100%;padding:15px;background-color:#ebf5ff"
+    assert "style" not in second.attrs
+    assert [heading.get_text() for heading in first.find_all("h3")] == ["案情简介", "裁判结果", "典型意义"]
+    assert first.a["href"] == "https://mp.weixin.qq.com/s/reference"
+    text = html_to_processing_text(article["content"])
+    assert text.index("保留上市筹备") < text.index("案例二") < text.index("法院审查了股东")
+    assert text.count("上下滑动查看更多") == 1 and "向下滑动阅读更多" not in text
+    assert root.select_one('[style="height:130px"]').get_text(strip=True) == "横向图文区域保留原有高度。"
+    assert root.select_one('[style="height:90px"]').get_text(strip=True) == "显式关闭了纵向滚动的其他内容。"
+
+
 def test_general_web_uses_same_safe_html_and_preserves_repeated_content():
     article = import_fixture("https://example.com/news/article", """
     <title>参考手册</title>

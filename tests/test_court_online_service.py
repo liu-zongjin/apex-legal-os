@@ -49,6 +49,32 @@ class CourtOnlineServiceTests(unittest.TestCase):
         self.assertEqual([request.method for request in requests], ["GET", "GET"])
         self.assertEqual([request.url.raw_path.decode() for request in requests], ["/yzw" + path for path in paths])
 
+    def test_execution_payment_profile_rejects_other_writes_and_redacts_official_error(self):
+        base = "/yzw-zxfw-yhfw/api/v1/grxx/skzh"
+        requests = []
+        response_text = "被拒绝的示例账号 000100020003"
+
+        def respond(request):
+            requests.append(request)
+            return httpx.Response(200, json={"success": False, "message": response_text})
+
+        async_client = httpx.AsyncClient
+
+        async def run():
+            with self.assertRaisesRegex(court.CourtOnlineError, "不允许调用"):
+                await court.automated_filing_api_call("POST", base + "/del")
+            with self.assertRaisesRegex(court.CourtOnlineError, "请求方法不受支持"):
+                await court.automated_filing_api_call("PATCH", base + "/add")
+            with self.assertRaises(court.CourtOnlineError) as rejected:
+                await court.automated_filing_api_call("POST", base + "/add", {"skrzh": "000100020003"})
+            self.assertNotIn("000100020003", rejected.exception.detail)
+
+        with patch.object(court, "_read_secret", return_value={"session_token": "fixture-token"}), \
+                patch.object(court.httpx, "AsyncClient", side_effect=lambda **kwargs: async_client(
+                    transport=httpx.MockTransport(respond), **kwargs)):
+            asyncio.run(run())
+        self.assertEqual([(request.method, request.url.path) for request in requests], [("POST", "/yzw" + base + "/add")])
+
     def test_background_authentication_failure_waits_for_explicit_login(self):
         class FakeApp(LifecycleAppStub):
             def __init__(self):

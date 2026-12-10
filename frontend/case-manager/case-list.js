@@ -432,6 +432,7 @@ function openMobileRecordActions(event, tab, encodedItem) {
   $('mobileRecordActionTitle').textContent = item.title || tabMeta[tab]?.label || '记录操作';
   const canEdit = !isOfflineReadonly() || (tab === 'cases' && canOfflineEditCase());
   const buttons = [
+    tab === 'cases' && item.case_kind === 'series' ? '<button class="btn" type="button" onclick="runMobileRecordAction(\'series-overview\')">系列案中台</button>' : '',
     tab === 'cases' ? `<button class="btn primary" type="button" onclick="runMobileRecordAction('files')">案件文件</button>` : `<button class="btn" type="button" onclick="runMobileRecordAction('view')">查看详情</button>`,
     tab === 'cases' ? `<button class="btn" type="button" onclick="runMobileRecordAction('view')">查看详情</button>` : '',
     tab !== 'cases' && canEdit ? `<button class="btn" type="button" onclick="runMobileRecordAction('local-files')">本地文件</button>` : '',
@@ -468,6 +469,7 @@ function runMobileRecordAction(action) {
   closeMobileRecordActions();
   if (action === 'local-files') return openMatterLocalFiles(tab, item.id, encodeMobileRecord(item));
   if (action === 'files') return openCaseFiles(item.id, item.title || '案件');
+  if (action === 'series-overview') return openSeriesWorkspace(item.id,'overview');
   if (action === 'view') return openDetail(tab, item.id, tab === 'cases' ? '' : encodeMobileRecord(item));
   if (action === 'edit') return openEditor(tab, item);
   if (action === 'pin') return toggleCasePinned(item.id, !item.pinned);
@@ -581,8 +583,11 @@ function remainingDaysHtml(value) {
 }
 function actionButtons(tab, item, encoded) {
   if (tab === 'cases') {
+    const action = item.case_kind === 'series'
+      ? `openSeriesWorkspace(${Number(item.id)}, 'overview')`
+      : `openCaseWorkflows(${Number(item.id)}, ${esc(JSON.stringify(item.title || '案件'))})`;
     return `<div class="actions">
-      <button class="btn case-workflows-action" type="button" onclick="event.stopPropagation(); openCaseWorkflows(${Number(item.id)}, ${esc(JSON.stringify(item.title || '案件'))})">案件中台 <span aria-hidden="true">↗</span></button>
+      <button class="btn case-workflows-action" type="button" onclick="event.stopPropagation(); ${action}">${item.case_kind === 'series' ? '系列案中台' : '案件中台'} <span aria-hidden="true">↗</span></button>
     </div>`;
   }
   if (isOfflineReadonly()) {
@@ -631,7 +636,7 @@ async function confirmCompleteTodo() {
     });
     closeCompleteTodoDialog();
     toast(item.case_id ? '待办已完成，并已录入案件台账' : '待办已完成');
-    await refreshAll();
+    await Promise.all([refreshAll(), refreshSeriesOverview()]);
   } catch (e) {
     toast(e.message || '完成操作失败');
   } finally {

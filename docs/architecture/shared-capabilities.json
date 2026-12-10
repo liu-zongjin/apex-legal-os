@@ -1853,6 +1853,7 @@
         "POST /api/automated-filing/jobs/{job_id}/api-execute",
         "GET /api/automated-filing/jobs/{job_id}/execution-run",
         "POST /api/automated-filing/jobs/{job_id}/execution-run",
+        "GET /api/automated-filing/jobs/{job_id}/execution-official-check",
         "automated_filing_jobs",
         "automated_filing_events"
       ],
@@ -1868,7 +1869,7 @@
         "tests/filing_court_login_browser.py",
         "tests/test_court_online_service.py"
       ],
-      "compatibility": "Existing Token API routes and seven execution stages are retained. Initial civil draft creation reads the official court, available types, cause tree and current account profile without synced cases. Only read methods are accepted for the metadata routes. New job facts checkpoint the account and verified draft metadata. Uncertain creates pause for official review instead of guessing a draft ID or issuing another write. Older locally saved jobs can resume. Recognition retains current edits and rejects stale concurrent writes, reports incomplete source/OCR coverage, and reads only authorized or explicitly selected stored lawyer certificates. Court read-back exposes field warnings; a uniquely matched saved service address is used, an opaque sole address requires review, and ambiguous addresses pause. A single saved account signature can generate a service confirmation. Final filing remains a lawyer action. Application-for-enforcement tasks use a separate folder namespace and recognition path, support direct visual reading of scanned pages with a capable configured model, and cannot call civil court-writing routes. Their dedicated writer supports a single applicant, lawyer representation and a civil/commercial basis. It matches the effective document number to a unique portal case or follows the portal manual-entry path for a distinct document absent from its list. It verifies official read-back and checkpoints uncertain creates. The lawyer reviews service materials and final submission on the court website."
+      "compatibility": "Existing Token API routes and seven execution stages are retained. Initial civil draft creation reads the official court, available types, cause tree and current account profile without synced cases. Only read methods are accepted for the metadata routes. New job facts checkpoint the account and verified draft metadata. Uncertain creates pause for official review instead of guessing a draft ID or issuing another write. Older locally saved jobs can resume. Recognition retains current edits and rejects stale concurrent writes, reports incomplete source/OCR coverage, and reads only authorized or explicitly selected stored lawyer certificates. Court read-back exposes field warnings; a uniquely matched saved service address is used, an opaque sole address requires review, and ambiguous addresses pause. A single saved account signature can generate a service confirmation. Final filing remains a lawyer action. Application-for-enforcement tasks use a separate folder namespace and recognition path, support direct visual reading of scanned pages with a capable configured model, and cannot call civil court-writing routes. Their dedicated writer supports a single applicant, lawyer representation and a civil/commercial basis. It matches the effective document number to a unique portal case or follows the portal manual-entry path for a distinct document absent from its list. It retains verified metadata and material checkpoints in existing job facts. Restart recovery reads the original draft and skips matching records and verified files. It matches actual portal material slots, generates a service-address confirmation from verified account inputs, and provides a read-only official-draft review. Final submission remains a lawyer action."
     },
     {
       "id": "local-business-profile",
@@ -2025,6 +2026,9 @@
       ],
       "data_source": [
         "case_manager_case_numbers",
+        "GET /api/case-manager/series/{series_id}/overview",
+        "POST /api/case-manager/series/{series_id}/children/bulk-preview",
+        "PATCH /api/case-manager/series/{series_id}/public",
         "PATCH /api/case-manager/series/{series_id}/children/{child_id}/cell",
         "POST /api/case-manager/series/{series_id}/table/paste",
         "POST /api/case-manager/series/{series_id}/table/paste-replay",
@@ -2038,6 +2042,10 @@
       ],
       "tests": [
         "tests/test_series_manager.py",
+        "tests/test_series_overview.py",
+        "tests/test_series_bulk_preview.py",
+        "tests/test_series_public_editing.py",
+        "tests/series_workbench_ui.js",
         "tests/test_series_audit.py",
         "tests/series_editor_reliability_ui.js",
         "tests/test_series_activity_order.py",

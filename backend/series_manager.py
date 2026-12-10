@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import hmac
 import io
 import json
 import re
+import secrets
 import uuid
 import time
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import quote
@@ -18,7 +20,9 @@ from fastapi.responses import StreamingResponse
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter, range_boundaries
 from starlette.concurrency import run_in_threadpool
-from .hearing_case_numbers import sync_hearing_case_numbers
+from .case_calendar import TODO_RECURRENCE_OPTIONS
+from .case_manager_values import parse_date, parse_datetime
+from .hearing_case_numbers import hearing_case_number_updates, sync_hearing_case_numbers
 from .judicial_messages import judgment_reminder_status
 from .series_table_editing import remap_text_format, remap_format_edits, sanitize_table_metadata, validate_table_value
 
@@ -73,6 +77,52 @@ AMOUNT_HEADER_TOKENS = (
     "合同价款", "欠款金额", "本金金额", "赔偿金额", "总金额", "合计金额", "金额", "价款",
 )
 DEFAULT_TABLE_SETTINGS = {"freeze_columns": 2, "freeze_rows": 0}
+SERIES_ATTENTION_BUCKETS = ("overdue", "upcoming", "needs_review", "history")
+SERIES_REMINDER_TABLES = {
+    "todo": ("case_manager_todos", "remind_at", "todo_title", "notes"),
+    "hearing": ("case_manager_hearings", "hearing_at", "reminder_type", "location"),
+    "preservation": ("case_manager_preservations", "deadline_at", "preservation_type", "asset_content"),
+    "appeal": ("case_manager_appeals", "deadline_at", "appeal_type", "case_no"),
+}
+SERIES_REMINDER_SCOPE = """COALESCE(c.source_status,'active')<>'deleted'
+    AND (c.id=? OR (c.parent_series_id=? AND c.case_kind='series_child'))"""
+BULK_CASE_FIELDS = {
+    "current_stage": "当前阶段", "court_contact": "审理机构联系", "party_contact": "当事人联系",
+    "memo": "备忘", "facts_mode": "案情适用方式", "facts_difference": "案情差异",
+    "contract_mode": "合同适用方式", "contract_difference": "合同差异",
+    "other_differences": "其他差异", "case_focus": "侧重点",
+}
+BULK_COLLECTIONS = {
+    "parties": ("case_manager_parties", "party_operation", "当事人", {
+        "party_group": "分组", "role": "身份", "name": "姓名或名称", "credit_code": "信用代码/证件号码",
+    }, ("party_group", "role", "name")),
+    "case_numbers": ("case_manager_case_numbers", "number_operation", "案号", {
+        "number_type": "程序", "case_no": "案号", "court": "受理机构", "handler_contact": "承办人联系",
+        "first_filing_at": "一审立案", "first_judgment_served_at": "一审裁判送达",
+        "second_filing_at": "二审立案", "second_judgment_effective_at": "二审裁判生效",
+    }, ("number_type", "case_no", "court")),
+    "claims": ("case_manager_claims", "claim_operation", "本案请求", {
+        "claim_mode": "适用方式", "parent_claim_id": "关联共同请求 ID", "claim_code": "编号", "claim_text": "请求",
+        "amount_text": "金额", "currency": "币种", "calculation_basis": "计算依据", "legal_basis": "法律依据", "notes": "备注",
+    }, ("claim_code", "claim_text")),
+}
+BULK_LIFECYCLE_STATUS = {"archive": "archived", "restore": "active", "delete": "deleted"}
+BULK_DISPLAY_VALUES = {
+    "active": "在办", "archived": "已归档", "deleted": "垃圾站", "client": "委托方", "other": "对方及其他",
+    "inherit": "沿用", "replace": "替换", "supplement": "补充", "exclude": "不适用", "add": "新增",
+    "not_applicable": "不适用", "completed": "已完成", "planned": "计划中", "cancelled": "已取消",
+}
+BULK_REMINDER_FIELDS = {
+    "add_todo": ("待办", {"todo_title": "名称", "remind_at": "提醒时间", "notes": "备注"}),
+    "add_hearing": ("开庭提醒", {
+        "reminder_type": "类型", "hearing_at": "时间", "location": "地点", "case_no": "案号", "court": "受理机构",
+        "court_contact": "审理机构联系", "party_contact": "当事人联系", "notes": "备注",
+    }),
+}
+BULK_MILESTONE_FIELDS = {
+    "milestone_type": "类型", "title": "标题", "milestone_status": "状态", "happened_at": "时间", "notes": "备注",
+}
+BULK_PREVIEW_OPERATIONS = set(BULK_LIFECYCLE_STATUS) | set(BULK_REMINDER_FIELDS) | {"set_fields", "add_milestone", "hide", "unhide"}
 
 
 def _text(value: Any) -> str:
@@ -435,9 +485,11 @@ def ensure_series_schema(get_db: Callable[[], Any]) -> None:
 def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calendar_hooks: Optional[Dict[str, Callable[..., Any]]] = None) -> None:
     ensure_series_schema(get_db)
     import_previews: Dict[str, Dict[str, Any]] = {}
+    bulk_preview_secret = secrets.token_bytes(32)
     SERIES_HISTORY_LIMIT = 10
     save_judgment_appeals = (calendar_hooks or {}).get("save_judgment_appeals")
     sync_judgment_calendar = (calendar_hooks or {}).get("sync_judgment_calendar")
+    todo_occurrences_between = (calendar_hooks or {}).get("todo_occurrences_between")
 
     def sync_lifecycle_calendar(case_ids: Iterable[int], operation: str) -> None:
         key = "sync_case_calendar_items_if_enabled" if operation == "restore" else "clear_case_calendar_items"
@@ -700,11 +752,14 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
         return result
 
     def cell_formats(conn: Any, child_id: int) -> Dict[str, Dict[str, Any]]:
-        result: Dict[str, Dict[str, Any]] = {}
-        for row in conn.execute(
+        return normalize_cell_formats(conn.execute(
             "SELECT column_key,format_json FROM case_manager_series_cell_formats WHERE child_case_id=?",
             (child_id,),
-        ).fetchall():
+        ))
+
+    def normalize_cell_formats(rows: Iterable[Any]) -> Dict[str, Dict[str, Any]]:
+        result: Dict[str, Dict[str, Any]] = {}
+        for row in rows:
             try:
                 value = json.loads(row["format_json"] or "{}")
             except (TypeError, ValueError, json.JSONDecodeError):
@@ -748,6 +803,44 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
                 (series_id, child_id, column_key, _text(value), stamp, stamp),
             )
 
+    def series_public_parties(conn: Any, series_id: int) -> List[Dict[str, Any]]:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(case_manager_clients)")}
+
+        def client_field(column: str, alias: str) -> str:
+            return f"c.{column} AS {alias}" if column in columns else f"'' AS {alias}"
+
+        return [_row(row) for row in conn.execute(
+            f"""SELECT p.*,c.client_type,c.contact_person AS client_contact_person,c.phone AS client_phone,
+                       c.identity_code AS client_identity_code,c.address AS client_address,
+                       {client_field('legal_representative', 'client_legal_representative')},
+                       {client_field('registered_capital', 'client_registered_capital')},
+                       {client_field('registration_status', 'client_registration_status')}
+                FROM case_manager_parties p LEFT JOIN case_manager_clients c
+                  ON p.party_group='client' AND (c.id=p.client_id OR (p.client_id IS NULL AND c.name=p.name))
+                WHERE p.case_id=? ORDER BY p.sort_order,p.id""", (series_id,)
+        )]
+
+    def party_directory_ids(conn: Any, group: str, name: str, credit_code: str, stamp: str) -> Tuple[Optional[int], Optional[int]]:
+        if not name:
+            return None, None
+        if group == "client":
+            conn.execute(
+                """INSERT OR IGNORE INTO case_manager_clients
+                   (client_type,name,identity_code,address,contact_person,phone,invoice_info,created_at,updated_at)
+                   VALUES ('单位',?,?, '', '', '', '', ?,?)""",
+                (name, credit_code, stamp, stamp),
+            )
+            row = conn.execute("SELECT id FROM case_manager_clients WHERE name=?", (name,)).fetchone()
+            return row[0] if row else None, None
+        conn.execute(
+            """INSERT OR IGNORE INTO case_manager_opponents
+               (opponent_type,name,identity_code,address,contact_person,phone,notes,created_at,updated_at)
+               VALUES ('单位',?,?, '', '', '', '', ?,?)""",
+            (name, credit_code, stamp, stamp),
+        )
+        row = conn.execute("SELECT id FROM case_manager_opponents WHERE name=?", (name,)).fetchone()
+        return None, row[0] if row else None
+
     def replace_parties(conn: Any, case_id: int, parties: Iterable[Dict[str, Any]]) -> None:
         stamp = _now()
         conn.execute("DELETE FROM case_manager_parties WHERE case_id=?", (case_id,))
@@ -758,26 +851,7 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
             credit_code = _text(party.get("credit_code"))
             if not (name or role):
                 continue
-            client_id = None
-            opponent_id = None
-            if name and group == "client":
-                conn.execute(
-                    """INSERT OR IGNORE INTO case_manager_clients
-                       (client_type,name,identity_code,address,contact_person,phone,invoice_info,created_at,updated_at)
-                       VALUES ('单位',?,?, '', '', '', '', ?,?)""",
-                    (name, credit_code, stamp, stamp),
-                )
-                row = conn.execute("SELECT id FROM case_manager_clients WHERE name=?", (name,)).fetchone()
-                client_id = row[0] if row else None
-            elif name:
-                conn.execute(
-                    """INSERT OR IGNORE INTO case_manager_opponents
-                       (opponent_type,name,identity_code,address,contact_person,phone,notes,created_at,updated_at)
-                       VALUES ('单位',?,?, '', '', '', '', ?,?)""",
-                    (name, credit_code, stamp, stamp),
-                )
-                row = conn.execute("SELECT id FROM case_manager_opponents WHERE name=?", (name,)).fetchone()
-                opponent_id = row[0] if row else None
+            client_id, opponent_id = party_directory_ids(conn, group, name, credit_code, stamp)
             conn.execute(
                 """INSERT INTO case_manager_parties
                    (case_id,party_group,role,name,credit_code,client_id,opponent_id,sort_order,created_at,updated_at)
@@ -811,7 +885,9 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
                  values["second_judgment_effective_at"], stamp, stamp),
             )
 
-    def replace_claims(conn: Any, case_id: int, claims: Iterable[Dict[str, Any]], parent_kind: bool = False) -> None:
+    def replace_claims(
+        conn: Any, case_id: int, claims: Iterable[Dict[str, Any]], parent_kind: bool = False, *, stable_ids: bool = False,
+    ) -> None:
         stamp = _now()
         claims = list(claims or [])
         if parent_kind:
@@ -821,17 +897,23 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
                 "SELECT * FROM case_manager_claims WHERE case_id=? ORDER BY sort_order,id", (case_id,)
             ).fetchall()]
             by_code = {_text(item.get("claim_code")): item for item in existing if _text(item.get("claim_code"))}
+            by_id = {item["id"]: item for item in existing}
             retained: set[int] = set()
             for index, claim in enumerate(claims):
-                code = _text(claim.get("claim_code")) or f"R{index + 1:03d}"
-                current = by_code.get(code)
+                code = _text(claim.get("claim_code"))
+                if not stable_ids and not code:
+                    code = f"R{index + 1:03d}"
+                current = by_id.get(claim.get("id")) if stable_ids else by_code.get(code)
+                if current:
+                    retained.add(int(current["id"]))
+                    if stable_ids and public_claim_value(current) == claim and current["sort_order"] == index:
+                        continue
                 values = (
                     code, _text(claim.get("claim_text")), _text(claim.get("amount_text")),
                     _text(claim.get("currency")) or "CNY", _text(claim.get("calculation_basis")),
                     _text(claim.get("legal_basis")), _text(claim.get("notes")), index, stamp,
                 )
                 if current:
-                    retained.add(int(current["id"]))
                     conn.execute(
                         """UPDATE case_manager_claims SET claim_mode='common',claim_code=?,claim_text=?,amount_text=?,currency=?,
                            calculation_basis=?,legal_basis=?,notes=?,sort_order=?,updated_at=? WHERE id=?""",
@@ -892,6 +974,9 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
         own = [_row(r) for r in conn.execute(
             "SELECT * FROM case_manager_claims WHERE case_id=? ORDER BY sort_order,id", (child_id,)
         ).fetchall()]
+        return merge_claims(common, own)
+
+    def merge_claims(common: List[Dict[str, Any]], own: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         overrides = {int(c["parent_claim_id"]): c for c in own if c.get("parent_claim_id")}
         result: List[Dict[str, Any]] = []
         for base in common:
@@ -954,15 +1039,24 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
             return currency, None
         return currency, -amount if negative and amount > 0 else amount
 
-    def table_amount_totals(conn: Any, children: Iterable[Dict[str, Any]], columns: Iterable[Dict[str, Any]]) -> Tuple[Dict[str, str], int, List[str]]:
-        amount_columns = [item for item in columns if item.get("semantic_type") == "amount"]
+    def table_amount_totals(conn: Any, series_id: int, children: Iterable[Dict[str, Any]], columns: Iterable[Dict[str, Any]]) -> Tuple[Dict[str, str], int, List[str]]:
+        amount_columns = [column for column in columns if column.get("semantic_type") == "amount"]
+        if not amount_columns:
+            return {}, 0, []
+        keys = [column["key"] for column in amount_columns]
+        values: Dict[int, Dict[str, str]] = defaultdict(dict)
+        for row in conn.execute(
+            """SELECT child_case_id,column_key,value_text FROM case_manager_series_cell_values
+               WHERE series_case_id=? AND column_key IN (SELECT value FROM json_each(?))""", (series_id, _json(keys))
+        ):
+            values[row["child_case_id"]][row["column_key"]] = row["value_text"]
         totals: Dict[str, Decimal] = {}
         parsed_count = 0
         for child in children:
-            values = custom_values(conn, int(child["id"]))
+            child_values = values.get(int(child["id"]), {})
             for column in amount_columns:
                 key = _text(column.get("key"))
-                raw = child.get(key) if key in child else values.get(key, "")
+                raw = child.get(key) if key in child else child_values.get(key, "")
                 currency, amount = parse_table_amount(raw, _text(column.get("currency")) or "CNY")
                 if amount is None:
                     continue
@@ -970,6 +1064,40 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
                 totals[currency] = totals.get(currency, Decimal("0")) + amount
         return ({key: format(value, "f") for key, value in totals.items()}, parsed_count,
                 [_text(item.get("label")) for item in amount_columns])
+
+    def series_core_stats(conn: Any, series_id: int, children: List[Dict[str, Any]], columns: List[Dict[str, Any]],
+                          common_claims: List[Dict[str, Any]]) -> Dict[str, Any]:
+        visible_children = [child for child in children if child.get("source_status") != "deleted"]
+        claims: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
+        for row in conn.execute(
+            """SELECT cl.* FROM case_manager_claims cl WHERE cl.case_id IN (
+                   SELECT id FROM case_manager_cases WHERE parent_series_id=? AND case_kind='series_child'
+                     AND COALESCE(source_status,'active')<>'deleted'
+               ) ORDER BY cl.case_id,cl.sort_order,cl.id""", (series_id,)
+        ):
+            claims[row["case_id"]].append(_row(row))
+        stages: Dict[str, int] = {}
+        totals: Dict[str, Decimal] = {}
+        for child in visible_children:
+            stage = _text(child.get("current_stage")) or "待补充"
+            stages[stage] = stages.get(stage, 0) + 1
+            for currency, amount in amount_totals(merge_claims(common_claims, claims.get(child["id"], []))).items():
+                totals[currency] = totals.get(currency, Decimal("0")) + Decimal(amount)
+        custom_totals, custom_amount_count, amount_column_labels = table_amount_totals(conn, series_id, visible_children, columns)
+        structured_totals = {key: format(value, "f") for key, value in totals.items()}
+        return {
+            "total": len(visible_children),
+            "active": sum(item.get("source_status") == "active" for item in visible_children),
+            "archived": sum(item.get("source_status") == "archived" for item in visible_children),
+            "deleted": len(children) - len(visible_children),
+            "stage_distribution": stages,
+            "claim_totals": custom_totals if custom_amount_count else structured_totals,
+            "structured_claim_totals": structured_totals,
+            "table_amount_totals": custom_totals,
+            "amount_source": "table_columns" if custom_amount_count else "structured_claims",
+            "amount_columns": amount_column_labels,
+            "amount_cells_count": custom_amount_count,
+        }
 
     def merged_text(common: str, mode: str, difference: str) -> str:
         if mode == "not_applicable":
@@ -984,20 +1112,34 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
         if not case_ids:
             return {"overdue": 0, "next_7_days": 0, "reminder_total": 0}
         marks = ",".join("?" for _ in case_ids)
-        today = dt.date.today()
+        rows = conn.execute(reminder_date_union(marks), case_ids * len(SERIES_REMINDER_TABLES))
+        return dated_reminder_stats((row["due_at"] for row in rows), dt.date.today())
+
+    def reminder_date_union(scope: str) -> str:
+        queries = []
+        for kind, (table, date_field, _, _) in SERIES_REMINDER_TABLES.items():
+            status = " AND COALESCE(status,'pending')<>'completed'" if kind == "todo" else ""
+            queries.append(f"SELECT case_id,{date_field} AS due_at FROM {table} WHERE case_id IN ({scope}){status}")
+        return " UNION ALL ".join(queries)
+
+    def series_reminder_dates(conn: Any, series_id: int) -> Dict[int, List[Any]]:
+        scoped = """WITH scoped AS (SELECT id FROM case_manager_cases
+                    WHERE id=? OR (parent_series_id=? AND case_kind='series_child')) """
+        rows = conn.execute(scoped + reminder_date_union("SELECT id FROM scoped"), (series_id, series_id))
+        dates = defaultdict(list)
+        for row in rows:
+            dates[row["case_id"]].append(row["due_at"])
+        return dates
+
+    def dated_reminder_stats(values: Iterable[Any], today: dt.date) -> Dict[str, int]:
         end = today + dt.timedelta(days=7)
-        union = f"""
-            SELECT remind_at AS due_at FROM case_manager_todos WHERE case_id IN ({marks}) AND COALESCE(status,'pending')<>'completed'
-            UNION ALL SELECT hearing_at FROM case_manager_hearings WHERE case_id IN ({marks})
-            UNION ALL SELECT deadline_at FROM case_manager_preservations WHERE case_id IN ({marks})
-            UNION ALL SELECT deadline_at FROM case_manager_appeals WHERE case_id IN ({marks})
-        """
-        args = case_ids * 4
-        rows = [r[0] for r in conn.execute(union, args).fetchall() if _text(r[0])]
         dates = []
-        for value in rows:
+        for value in values:
+            day = _text(value)[:10]
+            if not day:
+                continue
             try:
-                dates.append(dt.date.fromisoformat(_text(value)[:10]))
+                dates.append(dt.date.fromisoformat(day))
             except ValueError:
                 pass
         return {
@@ -1005,6 +1147,133 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
             "next_7_days": sum(1 for value in dates if today <= value <= end),
             "reminder_total": len(dates),
         }
+
+    def series_reminder_rows(conn: Any, series_id: int) -> List[Dict[str, Any]]:
+        items = []
+        for kind, (table, date_field, label_field, detail_field) in SERIES_REMINDER_TABLES.items():
+            rows = conn.execute(
+                f"""SELECT r.*, c.series_code, c.series_display_name, c.source_status, c.title AS case_title
+                    FROM {table} r JOIN case_manager_cases c ON c.id=r.case_id
+                    WHERE {SERIES_REMINDER_SCOPE}""", (series_id, series_id)
+            )
+            for row in rows:
+                source = _row(row)
+                status = judgment_reminder_status(source) if kind == "appeal" else ""
+                source_date = _text(source.get(date_field))
+                if not (source_date or status):
+                    continue
+                items.append({
+                    "item_type": kind, "id": source["id"], "case_id": source["case_id"],
+                    "label": status or source.get(label_field) or "", "due_at": source_date,
+                    "case_no": _text(source.get("case_no")),
+                    "detail": source.get("notes" if status else detail_field) or "",
+                    "series_code": source.get("series_code") or "",
+                    "series_display_name": "系列事项" if source["case_id"] == series_id else (
+                        source.get("series_display_name") or source["case_title"]
+                    ),
+                    "source_status": source["source_status"], "reminder_status": status,
+                    "completed": kind == "todo" and source.get("status") == "completed",
+                    "recurrence": source.get("recurrence") if kind == "todo" else "",
+                })
+        return items
+
+    def attach_attention_case_identity(conn: Any, series_id: int, columns: List[Dict[str, Any]],
+                                       attention: Dict[str, Any]) -> None:
+        items = [item for group in attention.values() for item in group["items"] if item["case_id"] != series_id]
+        if not items:
+            return
+        roles = {role: rank for rank, role in enumerate((
+            "申请人", "原告", "上诉人", "申请执行人", "被申请人", "被告", "被上诉人", "被执行人", "第三人",
+        ))}
+        party_columns = {column["key"]: column["label"] for column in columns
+                         if column["key"].startswith("custom_") and column.get("label") in roles}
+        rows = conn.execute(
+            """WITH selected AS (SELECT value AS id FROM json_each(?))
+               SELECT n.case_id,'number' AS kind,'' AS role,n.case_no AS value,n.sort_order,n.id
+               FROM case_manager_case_numbers n WHERE n.case_id IN (SELECT id FROM selected)
+               UNION ALL
+               SELECT p.case_id,p.party_group,p.role,p.name,p.sort_order,p.id
+               FROM case_manager_parties p WHERE p.case_id IN (SELECT id FROM selected)
+               UNION ALL
+               SELECT v.child_case_id,'column',v.column_key,v.value_text,0,v.id
+               FROM case_manager_series_cell_values v WHERE v.series_case_id=?
+                 AND v.child_case_id IN (SELECT id FROM selected)
+                 AND v.column_key IN (SELECT value FROM json_each(?))
+               ORDER BY sort_order,id""",
+            (_json(sorted({item["case_id"] for item in items})), series_id, _json(list(party_columns))),
+        )
+        numbers = defaultdict(dict)
+        parties = defaultdict(list)
+        for row in rows:
+            case_id, kind, role, value = row["case_id"], row["kind"], _text(row["role"]), _text(row["value"])
+            if not value:
+                continue
+            if kind == "number":
+                numbers[case_id][value] = None
+            elif kind == "column":
+                role = party_columns[role]
+                parties[case_id].append((10 + roles[role], role, value))
+            else:
+                rank = roles.get(role, 20 if kind != "client" else 21)
+                parties[case_id].append((rank, role or "当事人", value))
+        for item in items:
+            case_id = item["case_id"]
+            case_numbers = list(numbers[case_id])
+            if not item["case_no"] and len(case_numbers) == 1:
+                item["case_no"] = case_numbers[0]
+            if parties[case_id]:
+                rank, role, _ = min(parties[case_id], key=lambda party: party[0])
+                names = list(dict.fromkeys(name for priority, label, name in parties[case_id]
+                                           if (priority, label) == (rank, role)))
+                item["case_participant"] = ("、".join(names[:2]) + ("等" if len(names) > 2 else ""))
+                item["case_participant_role"] = role
+
+    def series_attention(items: List[Dict[str, Any]], today: dt.date, selected_bucket: str,
+                         selected_page: int) -> Dict[str, Any]:
+        end = today + dt.timedelta(days=7)
+        buckets: Dict[str, List[Tuple[dt.date, Dict[str, Any]]]] = {key: [] for key in SERIES_ATTENTION_BUCKETS}
+        for item in items:
+            due = parse_date(item["due_at"])
+            recurrence = _text(item.get("recurrence")).lower()
+            if item["completed"] or item["source_status"] == "archived":
+                bucket = "history"
+            elif item["reminder_status"] or not due:
+                bucket = "needs_review"
+            elif recurrence and recurrence in TODO_RECURRENCE_OPTIONS and todo_occurrences_between:
+                anchor = parse_datetime(item["due_at"])
+                if anchor:
+                    inputs = [{**item, "remind_at": anchor.replace(tzinfo=None).isoformat(), "recurrence": recurrence}]
+                    for occurrence in todo_occurrences_between(inputs, today, end, 2):
+                        occurrence_date = parse_date(occurrence["due_at"])
+                        if occurrence_date:
+                            buckets["upcoming"].append((occurrence_date, {
+                                **item, "due_at": occurrence["due_at"], "occurrence_at": occurrence["due_at"],
+                            }))
+                    continue
+                bucket = "needs_review"
+            elif due < today:
+                kind = item["item_type"]
+                if kind in {"preservation", "appeal"}:
+                    reason = "已过保全节点，待核处理状态" if kind == "preservation" else "已过上诉或异议期限，待核处理状态"
+                    item = {**item, "reminder_status": reason}
+                    bucket = "needs_review"
+                else:
+                    bucket = "overdue" if kind == "todo" else "history"
+            elif due <= end:
+                bucket = "upcoming"
+            else:
+                continue
+            buckets[bucket].append((due or dt.date.min, item))
+        result = {}
+        for bucket, rows in buckets.items():
+            rows.sort(key=lambda pair: (pair[0], pair[1]["due_at"], pair[1]["item_type"], pair[1]["id"]),
+                      reverse=bucket in {"overdue", "history"})
+            page, size = (selected_page, 50) if bucket == selected_bucket else (1, 8)
+            offset = (page - 1) * size
+            result[bucket] = {"page": page, "page_size": size, "total": len(rows), "items": [
+                {**item, "detail": item["detail"][:240]} for _, item in rows[offset:offset + size]
+            ]}
+        return result
 
     def child_detail(conn: Any, child_id: int) -> Dict[str, Any]:
         child = require_case(conn, child_id, "series_child")
@@ -1041,10 +1310,12 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
         parties = [_row(r) for r in conn.execute("SELECT party_group,role,name FROM case_manager_parties WHERE case_id=? ORDER BY sort_order,id", (cid,)).fetchall()]
         numbers = [_row(r) for r in conn.execute("SELECT case_no,court FROM case_manager_case_numbers WHERE case_id=? ORDER BY sort_order,id", (cid,)).fetchall()]
         milestones = [_row(r) for r in conn.execute("SELECT * FROM case_manager_milestones WHERE case_id=? ORDER BY datetime(happened_at),id", (cid,)).fetchall()]
-        complete = [m for m in milestones if m.get("milestone_status") == "completed"]
-        planned = [m for m in milestones if m.get("milestone_status") == "planned"]
-        claims = effective_claims(conn, cid, int(child["parent_series_id"]))
-        stats = reminder_stats(conn, [cid])
+        return child_summary_projection(child, parties, numbers, milestones, effective_claims(conn, cid, int(child["parent_series_id"])),
+                                        reminder_stats(conn, [cid]), custom_values(conn, cid), cell_formats(conn, cid))
+
+    def child_summary_projection(child, parties, numbers, milestones, claims, stats, values, formats) -> Dict[str, Any]:
+        latest = next((item for item in reversed(milestones) if item.get("milestone_status") == "completed"), None)
+        upcoming = next((item for item in milestones if item.get("milestone_status") == "planned"), None)
         return {
             **child,
             "display_name": child.get("series_display_name") or child.get("title"),
@@ -1052,15 +1323,47 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
             "opponents": "、".join(p["name"] for p in parties if p.get("party_group") != "client" and p.get("name")),
             "case_no": "\n".join(n["case_no"] for n in numbers if n.get("case_no")),
             "court": "\n".join(n["court"] for n in numbers if n.get("court")),
-            "latest_milestone": complete[-1] if complete else None,
-            "next_milestone": planned[0] if planned else None,
+            "latest_milestone": latest,
+            "next_milestone": upcoming,
             "claim_totals": amount_totals(claims),
             "risk": "overdue" if stats["overdue"] else "",
             "reminder_stats": stats,
-            "custom_values": custom_values(conn, cid),
-            "cell_formats": cell_formats(conn, cid),
+            "custom_values": values,
+            "cell_formats": formats,
             "detail_contact_selection": _detail_contact_selection(child.get("detail_contact_selection_json") or child.get("detail_contact_selection")),
         }
+
+    def series_child_summaries(conn, series_id, children, common_claims, dates, today) -> List[Dict[str, Any]]:
+        if not children:
+            return []
+
+        def group(table: str, columns: str, order: str, owner: str = "case_id"):
+            rows = conn.execute(
+                f"""SELECT {columns} FROM {table} WHERE {owner} IN (
+                       SELECT id FROM case_manager_cases WHERE parent_series_id=? AND case_kind='series_child'
+                   ) ORDER BY {owner},{order}""", (series_id,)
+            )
+            result = defaultdict(list)
+            for row in rows:
+                result[row[owner]].append(_row(row))
+            return result
+
+        parties = group("case_manager_parties", "case_id,party_group,role,name", "sort_order,id")
+        numbers = group("case_manager_case_numbers", "case_id,case_no,court", "sort_order,id")
+        milestones = group("case_manager_milestones", "*", "datetime(happened_at),id")
+        claims = group("case_manager_claims", "*", "sort_order,id")
+        values = group("case_manager_series_cell_values", "child_case_id,column_key,value_text", "column_key", "child_case_id")
+        formats = group("case_manager_series_cell_formats", "child_case_id,column_key,format_json", "column_key", "child_case_id")
+        summaries = []
+        for child in children:
+            cid = child["id"]
+            summaries.append(child_summary_projection(
+                child, parties[cid], numbers[cid], milestones[cid], merge_claims(common_claims, claims[cid]),
+                dated_reminder_stats(dates.get(cid, []), today),
+                {_text(row["column_key"]): _text(row["value_text"]) for row in values[cid]},
+                normalize_cell_formats(formats[cid]),
+            ))
+        return summaries
 
     def split_party_names(value: Any) -> List[str]:
         names: List[str] = []
@@ -1133,7 +1436,7 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
                 conn.execute(f"UPDATE {table} SET title=?,updated_at=? WHERE case_id=?", (title, changed_at, child_id))
         return title
 
-    def series_detail(conn: Any, series_id: int, include_children: bool = True) -> Dict[str, Any]:
+    def series_detail(conn: Any, series_id: int, include_children: bool = True, *, public_view: bool = False) -> Dict[str, Any]:
         series = require_case(conn, series_id, "series")
         profile = _row(conn.execute("SELECT * FROM case_manager_series_profiles WHERE series_case_id=?", (series_id,)).fetchone())
         profile["table_columns"] = _profile_columns(profile)
@@ -1143,51 +1446,36 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
         profile["public_field_settings"] = _profile_public_field_settings(profile)
         profile["detail_field_mappings"] = _profile_detail_field_mappings(profile)
         series["profile"] = profile
-        client_columns = {row[1] for row in conn.execute("PRAGMA table_info(case_manager_clients)").fetchall()}
-        client_field = lambda column, alias: f"c.{column} AS {alias}" if column in client_columns else f"'' AS {alias}"
-        series["parties"] = [_row(r) for r in conn.execute(
-            f"""SELECT p.*,c.client_type,c.contact_person AS client_contact_person,c.phone AS client_phone,
-                      c.identity_code AS client_identity_code,c.address AS client_address,
-                      {client_field('legal_representative', 'client_legal_representative')},
-                      {client_field('registered_capital', 'client_registered_capital')},
-                      {client_field('registration_status', 'client_registration_status')}
-               FROM case_manager_parties p LEFT JOIN case_manager_clients c
-                 ON c.id=p.client_id OR (p.party_group='client' AND c.name=p.name)
-               WHERE p.case_id=? ORDER BY p.sort_order,p.id""", (series_id,)
-        ).fetchall()]
+        series["parties"] = series_public_parties(conn, series_id)
         series["common_claims"] = [_row(r) for r in conn.execute("SELECT * FROM case_manager_claims WHERE case_id=? ORDER BY sort_order,id", (series_id,)).fetchall()]
         children = [_row(r) for r in conn.execute(
             "SELECT * FROM case_manager_cases WHERE parent_series_id=? AND case_kind='series_child' ORDER BY series_order,id", (series_id,)
         ).fetchall()]
-        visible_children = [child for child in children if child.get("source_status") != "deleted"]
-        stages: Dict[str, int] = {}
-        totals: Dict[str, Decimal] = {}
-        for child in visible_children:
-            stage = _text(child.get("current_stage")) or "待补充"
-            stages[stage] = stages.get(stage, 0) + 1
-            for currency, amount in amount_totals(effective_claims(conn, int(child["id"]), series_id)).items():
-                totals[currency] = totals.get(currency, Decimal("0")) + Decimal(amount)
-        child_ids = [int(item["id"]) for item in visible_children]
-        custom_totals, custom_amount_count, amount_column_labels = table_amount_totals(
-            conn, [item for item in children if item.get("source_status") != "deleted"], profile["table_columns"]
-        )
-        structured_totals = {key: format(value, "f") for key, value in totals.items()}
+        visible_ids = {series_id, *(child["id"] for child in children if child.get("source_status") != "deleted")}
+        reminder_dates = series_reminder_dates(conn, series_id)
+        today = dt.date.today()
         series["stats"] = {
-            "total": len(visible_children),
-            "active": sum(1 for item in visible_children if item.get("source_status") == "active"),
-            "archived": sum(1 for item in visible_children if item.get("source_status") == "archived"),
-            "deleted": sum(1 for item in children if item.get("source_status") == "deleted"),
-            "stage_distribution": stages,
-            "claim_totals": custom_totals if custom_amount_count else structured_totals,
-            "structured_claim_totals": structured_totals,
-            "table_amount_totals": custom_totals,
-            "amount_source": "table_columns" if custom_amount_count else "structured_claims",
-            "amount_columns": amount_column_labels,
-            "amount_cells_count": custom_amount_count,
-            **reminder_stats(conn, child_ids + [series_id]),
+            **series_core_stats(conn, series_id, children, profile["table_columns"], series["common_claims"]),
+            **dated_reminder_stats((date for cid in visible_ids for date in reminder_dates.get(cid, [])), today),
         }
+        if public_view:
+            series["child_party_rollup"] = []
+            if not series["parties"]:
+                parties = conn.execute(
+                    """SELECT p.party_group,p.name FROM case_manager_parties p
+                       JOIN case_manager_cases c ON c.id=p.case_id
+                       WHERE c.parent_series_id=? AND c.case_kind='series_child' AND COALESCE(c.source_status,'active')<>'deleted'
+                       ORDER BY c.series_order,c.id,p.party_group,p.sort_order,p.id""", (series_id,)
+                )
+                roles = {"client": "委托人", "other": "对方当事人"}
+                series["child_party_rollup"] = [
+                    {"party_group": group, "role": roles[group], "name": name}
+                    for group, name in dict.fromkeys(("client" if row["party_group"] == "client" else "other", _text(row["name"]))
+                                                     for row in parties) if name
+                ]
+            return series
         if include_children:
-            series["children"] = [child_summary(conn, child) for child in children]
+            series["children"] = series_child_summaries(conn, series_id, children, series["common_claims"], reminder_dates, today)
         series["audit_logs"] = series_audit_logs(conn, series_id, profile)
         return series
 
@@ -1516,9 +1804,68 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
             return series_detail(conn, series_id)
 
     @app.get("/api/case-manager/series/{series_id}")
-    def get_series(series_id: int):
+    def get_series(series_id: int, view: str = ""):
         with get_db() as conn:
-            return series_detail(conn, series_id)
+            conn.execute("BEGIN")
+            return series_detail(conn, series_id, public_view=view == "public")
+
+    @app.get("/api/case-manager/series/{series_id}/overview")
+    def get_series_overview(series_id: int, attention_bucket: str = "", attention_page: int = 1):
+        if attention_bucket and attention_bucket not in SERIES_ATTENTION_BUCKETS:
+            raise HTTPException(status_code=422, detail="无效的事项分类")
+        with get_db() as conn:
+            conn.execute("BEGIN")
+            series = require_case(conn, series_id, "series")
+            profile = _row(conn.execute(
+                "SELECT table_columns_json FROM case_manager_series_profiles WHERE series_case_id=?", (series_id,)
+            ).fetchone())
+            common_claims = [_row(row) for row in conn.execute(
+                "SELECT * FROM case_manager_claims WHERE case_id=? ORDER BY sort_order,id", (series_id,)
+            )]
+            children = [_row(row) for row in conn.execute(
+                """SELECT * FROM case_manager_cases WHERE parent_series_id=? AND case_kind='series_child'
+                   ORDER BY series_order,id""", (series_id,)
+            )]
+            columns = _profile_columns(profile)
+            stats = series_core_stats(conn, series_id, children, columns, common_claims)
+            active_children = [child for child in children if child.get("source_status") == "active"]
+            numbered_ids = {row["case_id"] for row in conn.execute(
+                """SELECT n.case_id,n.case_no FROM case_manager_case_numbers n
+                   WHERE n.case_id IN (SELECT id FROM case_manager_cases
+                                      WHERE parent_series_id=? AND case_kind='series_child' AND source_status='active')""",
+                (series_id,),
+            ) if _text(row["case_no"])}
+            reminders = series_reminder_rows(conn, series_id)
+            today = dt.date.today()
+            attention = series_attention(reminders, today, attention_bucket, max(1, attention_page))
+            attach_attention_case_identity(conn, series_id, columns, attention)
+        stats.update(overdue=attention["overdue"]["total"], next_7_days=attention["upcoming"]["total"],
+                     reminder_total=len(reminders))
+        return {
+            **{key: series[key] for key in ("id", "title", "case_type", "current_stage", "source_status")},
+            "today": today.isoformat(), "stats": stats, "attention": attention,
+            "data_gaps": {
+                "missing_stage": sum(_text(child.get("current_stage")) in {"", "待补充"} for child in active_children),
+                "missing_case_no": sum(child["id"] not in numbered_ids for child in active_children),
+            },
+        }
+
+    @app.get("/api/case-manager/series/{series_id}/attention/{item_type}/{item_id}")
+    def get_series_attention_item(series_id: int, item_type: str, item_id: int):
+        if item_type not in SERIES_REMINDER_TABLES:
+            raise HTTPException(status_code=404, detail="系列案件事项不存在")
+        table = SERIES_REMINDER_TABLES[item_type][0]
+        with get_db() as conn:
+            require_case(conn, series_id, "series")
+            item = _row(conn.execute(
+                f"""SELECT r.* FROM {table} r JOIN case_manager_cases c ON c.id=r.case_id
+                    WHERE r.id=? AND {SERIES_REMINDER_SCOPE}""", (item_id, series_id, series_id)
+            ).fetchone())
+        if not item:
+            raise HTTPException(status_code=404, detail="系列案件事项不存在")
+        if item_type == "appeal" and (status := judgment_reminder_status(item)):
+            item.update(deadline_at="", period_days=None, reminder_status=status)
+        return item
 
     @app.put("/api/case-manager/series/{series_id}")
     async def update_series(series_id: int, request: Request):
@@ -1575,6 +1922,234 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
             audit(conn, series_id, "updated", "修改系列共性信息")
             conn.commit()
             return series_detail(conn, series_id)
+
+    public_case_fields = {"title", "case_type", "current_stage", "court_contact", "party_contact"}
+    public_text_fields = {"common_facts", "common_contract_terms"}
+    public_setting_fields = {
+        "public_field_order": ("public_field_order_json", _profile_public_field_order),
+        "public_field_settings": ("public_field_settings_json", _profile_public_field_settings),
+    }
+    public_claim_fields = ("claim_code", "claim_text", "amount_text", "currency", "calculation_basis", "legal_basis", "notes")
+
+    def public_claim_value(row: Dict[str, Any]) -> Dict[str, Any]:
+        return {"id": row["id"], **{key: _text(row.get(key)) for key in public_claim_fields}}
+
+    def public_party_value(row: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "id": row["id"], "party_group": "client" if row.get("party_group") == "client" else "other",
+            **{key: _text(row.get(key)) for key in ("role", "name", "credit_code")},
+        }
+
+    def public_editor_rows(raw: Any, current: List[Dict[str, Any]], field: str) -> List[Dict[str, Any]]:
+        fields = public_claim_fields if field == "common_claims" else ("party_group", "role", "name", "credit_code")
+        if not isinstance(raw, list):
+            raise HTTPException(400, "请提交完整的公共记录行")
+        allowed_ids = {row["id"] for row in current}
+        used_ids = set()
+        result = []
+        for row in raw:
+            if not isinstance(row, dict) or any(not isinstance(row.get(key, ""), str) for key in fields):
+                raise HTTPException(400, "公共记录行包含无效字段")
+            record_id = row.get("id")
+            if record_id is not None and (
+                type(record_id) is not int or record_id not in allowed_ids or record_id in used_ids
+            ):
+                raise HTTPException(409, "公共记录行已变化，请重新打开该系列核对")
+            if record_id is not None:
+                used_ids.add(record_id)
+            values = {key: _text(row.get(key)) for key in fields}
+            if field == "parties":
+                if values["party_group"] not in {"client", "other"} or not (values["name"] or values["role"] or record_id):
+                    raise HTTPException(400, "请填写公共当事人的名称或诉讼地位")
+            elif not (record_id or values["claim_text"] or values["amount_text"]):
+                raise HTTPException(400, "请填写共同请求的内容或金额")
+            result.append({"id": record_id, **values})
+        if field == "common_claims":
+            codes = {row["claim_code"] for row in result if row["claim_code"]}
+            sequence = 1
+            for row in result:
+                if row["id"] is None and not row["claim_code"]:
+                    while f"R{sequence:03d}" in codes:
+                        sequence += 1
+                    row["claim_code"] = f"R{sequence:03d}"
+                    codes.add(row["claim_code"])
+        return result
+
+    def save_public_parties(conn: Any, series_id: int, rows, before, stamp: str) -> None:
+        existing = {row["id"]: row for row in before}
+        retained = set()
+        for index, row in enumerate(rows):
+            record_id = row["id"]
+            group, role, name, credit = (row[key] for key in ("party_group", "role", "name", "credit_code"))
+            old = existing.get(record_id)
+            if old:
+                retained.add(record_id)
+                old_values = public_party_value(old)
+                if old_values == row and old["sort_order"] == index:
+                    continue
+                if old_values["party_group"] == group and old_values["name"] == name:
+                    group = old["party_group"]
+                    client_id, opponent_id = old["client_id"], old["opponent_id"]
+                else:
+                    client_id, opponent_id = party_directory_ids(conn, group, name, credit, stamp)
+                conn.execute(
+                    """UPDATE case_manager_parties
+                       SET party_group=?,role=?,name=?,credit_code=?,client_id=?,opponent_id=?,sort_order=?,updated_at=?
+                       WHERE id=?""",
+                    (group, role, name, credit, client_id, opponent_id, index, stamp, record_id),
+                )
+            else:
+                client_id, opponent_id = party_directory_ids(conn, group, name, credit, stamp)
+                conn.execute(
+                    """INSERT INTO case_manager_parties
+                       (case_id,party_group,role,name,credit_code,client_id,opponent_id,sort_order,created_at,updated_at)
+                       VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                    (series_id, group, role, name, credit, client_id, opponent_id, index, stamp, stamp),
+                )
+        conn.executemany("DELETE FROM case_manager_parties WHERE id=?",
+                         [(record_id,) for record_id in existing.keys() - retained])
+
+    def public_claim_removal_impact(conn: Any, before, after) -> List[Dict[str, Any]]:
+        ids = sorted({row["id"] for row in before} - {row["id"] for row in after})
+        if not ids:
+            return []
+        marks = ",".join("?" for _ in ids)
+        return [_row(row) for row in conn.execute(
+            f"""SELECT o.parent_claim_id AS claim_id,o.id AS override_id,c.id AS case_id,
+                       c.series_code,c.series_display_name AS display_name
+                FROM case_manager_claims o JOIN case_manager_cases c ON c.id=o.case_id
+                WHERE o.parent_claim_id IN ({marks}) ORDER BY o.parent_claim_id,c.series_order,c.id,o.id""", ids
+        )]
+
+    @app.patch("/api/case-manager/series/{series_id}/public")
+    async def update_series_public(series_id: int, request: Request):
+        body = await request.json()
+        changes = body.get("changes") if isinstance(body, dict) else None
+        if not isinstance(changes, dict) or not changes:
+            raise HTTPException(400, "请选择要保存的公共信息字段")
+        preview = body.get("preview_claim_removals") is True
+        with get_db() as conn:
+            conn.execute("BEGIN" if preview else "BEGIN IMMEDIATE")
+            series = require_case(conn, series_id, "series")
+            if series.get("source_status") == "deleted":
+                raise HTTPException(409, "该系列已移入垃圾站，请恢复后编辑")
+            profile = _row(conn.execute(
+                "SELECT * FROM case_manager_series_profiles WHERE series_case_id=?", (series_id,)
+            ).fetchone())
+            case_updates, profile_updates, saved = {}, {}, {}
+            party_rows = claim_rows = party_next = claim_next = None
+            custom_fields = _profile_custom_fields(profile)
+            custom_changed = False
+            for field, change in changes.items():
+                if not isinstance(change, dict) or not {"expected", "value"} <= change.keys():
+                    raise HTTPException(400, "公共字段缺少编辑前后的值")
+                value = change["value"]
+                if field in public_case_fields | public_text_fields | {"series_memo"}:
+                    if not isinstance(value, str):
+                        raise HTTPException(400, "公共文本字段格式无效")
+                    value = _text(value)
+                    if field == "title" and not value:
+                        raise HTTPException(400, "请填写系列案件名称")
+                    if field in public_case_fields:
+                        current = _text(series.get(field))
+                        if current != value:
+                            case_updates[field] = value
+                    elif field in public_text_fields:
+                        current = _text(profile.get(field))
+                        if current != value:
+                            profile_updates[field] = value
+                    else:
+                        current = _text(series.get("memo")) or _text(profile.get("series_memo"))
+                        if current != value:
+                            case_updates["memo"] = profile_updates["series_memo"] = value
+                elif field in public_setting_fields:
+                    column, normalize = public_setting_fields[field]
+                    if not isinstance(value, list):
+                        raise HTTPException(400, "公共字段设置格式无效")
+                    current = normalize(profile)
+                    value = normalize({column: _json(value)})
+                    if current != value:
+                        profile_updates[column] = _json(value)
+                elif field == "parties":
+                    party_rows = series_public_parties(conn, series_id)
+                    current = [public_party_value(row) for row in party_rows]
+                    value = public_editor_rows(value, current, field)
+                    if current != value:
+                        party_next = value
+                elif field == "common_claims":
+                    claim_rows = [_row(row) for row in conn.execute(
+                        "SELECT * FROM case_manager_claims WHERE case_id=? ORDER BY sort_order,id", (series_id,)
+                    )]
+                    current = [public_claim_value(row) for row in claim_rows]
+                    value = public_editor_rows(value, current, field)
+                    if current != value:
+                        claim_next = value
+                elif field.startswith("custom:") and (key := field.removeprefix("custom:")):
+                    current = next((item for item in custom_fields if item["key"] == key), None)
+                    if value is not None:
+                        if not isinstance(value, dict) or not all(isinstance(value.get(name), str) for name in ("label", "value")) or not _text(value["label"]):
+                            raise HTTPException(400, "请填写自定义字段名称")
+                        value = {"key": key, "label": _text(value["label"]), "value": _text(value["value"])}
+                    if current != value:
+                        index = custom_fields.index(current) if current is not None else len(custom_fields)
+                        custom_fields[index:index + 1] = [value] if value is not None else []
+                        custom_changed = True
+                else:
+                    raise HTTPException(400, "包含无法编辑的公共字段")
+                if current != change["expected"] and current != value:
+                    raise HTTPException(409, "该公共字段已有更新，本次输入已保留。请重新打开系列核对后再保存。")
+                saved[field] = value
+
+            impact = public_claim_removal_impact(conn, claim_rows, claim_next) if claim_next is not None else []
+            if preview:
+                return {"claim_removals": impact}
+            if impact and body.get("acknowledged_override_ids") != [item["override_id"] for item in impact]:
+                raise HTTPException(409, "待删除的共同请求仍有子案关联。请重新核对影响范围并确认。")
+            if custom_changed:
+                profile_updates["custom_fields_json"] = _json(custom_fields)
+            title = case_updates.get("title")
+            if title and conn.execute(
+                "SELECT 1 FROM case_manager_cases WHERE title=? AND id<>? AND source_status<>'deleted' LIMIT 1",
+                (title, series_id),
+            ).fetchone():
+                raise HTTPException(409, "在办或归档案件中已有同名案件，请更换系列案件名称")
+            if case_updates or profile_updates or party_next is not None or claim_next is not None:
+                stamp = _now()
+                if case_updates:
+                    columns = ",".join(f"{key}=?" for key in case_updates)
+                    conn.execute(f"UPDATE case_manager_cases SET {columns},updated_at=? WHERE id=?",
+                                 (*case_updates.values(), stamp, series_id))
+                if title:
+                    for table in ("case_manager_todos", "case_manager_hearings", "case_manager_preservations", "case_manager_appeals"):
+                        conn.execute(f"UPDATE {table} SET title=?,updated_at=? WHERE case_id=?", (title, stamp, series_id))
+                    renamed = {**series, "title": title}
+                    for child in conn.execute(
+                        "SELECT id,series_code,series_display_name FROM case_manager_cases WHERE parent_series_id=? AND case_kind='series_child'",
+                        (series_id,),
+                    ).fetchall():
+                        sync_child_title(conn, renamed, child["id"], _text(child["series_display_name"]), _text(child["series_code"]), stamp)
+                if profile_updates:
+                    columns = ",".join(f"{key}=?" for key in profile_updates)
+                    conn.execute(f"UPDATE case_manager_series_profiles SET {columns},updated_at=? WHERE series_case_id=?",
+                                 (*profile_updates.values(), stamp, series_id))
+                if party_next is not None:
+                    save_public_parties(conn, series_id, party_next, party_rows, stamp)
+                if claim_next is not None:
+                    replace_claims(conn, series_id, claim_next, parent_kind=True, stable_ids=True)
+                audit(conn, series_id, "updated", "修改系列共性信息")
+            if "parties" in changes:
+                saved["parties"] = series_public_parties(conn, series_id) if party_next is not None else party_rows
+            stats = None
+            if "common_claims" in changes:
+                saved["common_claims"] = [_row(row) for row in conn.execute(
+                    "SELECT * FROM case_manager_claims WHERE case_id=? ORDER BY sort_order,id", (series_id,)
+                )] if claim_next is not None else claim_rows
+                children = [_row(row) for row in conn.execute(
+                    "SELECT * FROM case_manager_cases WHERE parent_series_id=? AND case_kind='series_child'", (series_id,)
+                )]
+                stats = series_core_stats(conn, series_id, children, _profile_columns(profile), saved["common_claims"])
+            conn.commit()
+            return {"values": saved, **({"stats": stats} if stats is not None else {})}
 
     @app.get("/api/case-manager/series/{series_id}/children")
     def list_children(series_id: int, q: str = "", stage: str = "", status: str = "all", risk: str = "", sort: str = "series_order", direction: str = "asc", page: int = 1, page_size: int = 100):
@@ -2232,54 +2807,315 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
             raise HTTPException(status_code=400, detail="请选择系列子案")
         return valid
 
-    @app.post("/api/case-manager/series/{series_id}/children/bulk")
-    async def bulk_children(series_id: int, request: Request):
-        body = await request.json()
+    def read_bulk_preview_request(body: Any) -> Tuple[List[int], str, Dict[str, Any]]:
+        if not isinstance(body, dict) or body.get("scope") == "filter":
+            raise HTTPException(status_code=400, detail="请明确选择要预览的子案")
+        ids = body.get("child_ids")
+        if not isinstance(ids, list) or not ids or any(type(value) is not int or not 0 < value < 2**63 for value in ids):
+            raise HTTPException(status_code=400, detail="请选择有效的系列子案")
+        operation = _text(body.get("operation"))
+        if operation not in BULK_PREVIEW_OPERATIONS:
+            raise HTTPException(status_code=400, detail="无效的批量操作")
+        payload = body.get("payload", {})
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="批量参数格式无效")
+        if operation == "set_fields":
+            for field in BULK_CASE_FIELDS:
+                if field in payload and not isinstance(payload[field], str):
+                    raise HTTPException(status_code=400, detail=f"{BULK_CASE_FIELDS[field]}必须是文本")
+            for field, (_, mode_field, label, fields, _) in BULK_COLLECTIONS.items():
+                if field not in payload:
+                    continue
+                items = payload[field]
+                if (not isinstance(items, list) or payload.get(mode_field, "replace") not in {"append", "replace", "remove"}
+                        or any(not isinstance(item, dict) for item in items)):
+                    raise HTTPException(status_code=400, detail=f"{label}的批量参数格式无效")
+                for item in items:
+                    for key in fields:
+                        value = item.get(key)
+                        if key == "parent_claim_id":
+                            if value in (None, "", 0) and not isinstance(value, bool):
+                                continue
+                            try:
+                                if type(value) in {int, str} and 0 < int(value) < 2**63:
+                                    continue
+                            except ValueError:
+                                pass
+                        elif value is None or isinstance(value, str):
+                            continue
+                        raise HTTPException(status_code=400, detail=f"{label}的{fields[key]}格式无效")
+        if operation == "add_milestone" and not isinstance(payload.get("milestone", {}), dict):
+            raise HTTPException(status_code=400, detail="关键节点参数格式无效")
+        return list(dict.fromkeys(ids)), operation, payload
+
+    def bulk_collection_items(
+        field: str, existing: List[Dict[str, Any]], payload: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        _, mode_field, _, _, identity = BULK_COLLECTIONS[field]
+        mode = _text(payload.get(mode_field)) or "replace"
+        incoming = payload.get(field) or []
+        if mode == "replace":
+            return list(incoming)
+        if mode == "remove":
+            def key(item: Dict[str, Any]) -> Tuple[str, ...]:
+                return tuple(_text(item.get(value)) for value in identity)
+
+            removed = {key(item) for item in incoming}
+            return [item for item in existing if key(item) not in removed]
+        return [*existing, *incoming]
+
+    def bulk_collection_values(field: str, rows: List[Dict[str, Any]], *, incoming: bool = False) -> List[Dict[str, str]]:
+        fields = BULK_COLLECTIONS[field][3]
+        parts = []
+        for item in rows:
+            values = {key: _text(item.get(key)) for key in fields}
+            if incoming and field == "parties":
+                if not (values["name"] or values["role"]):
+                    continue
+                values["party_group"] = "client" if values["party_group"] == "client" else "other"
+            elif incoming and field == "case_numbers":
+                if not any(values.values()):
+                    continue
+                for key in ("first_filing_at", "first_judgment_served_at", "second_filing_at", "second_judgment_effective_at"):
+                    values[key] = values[key][:10]
+            elif incoming and field == "claims":
+                if values["claim_mode"] not in CLAIM_MODES - {"common"}:
+                    values["claim_mode"] = "add"
+                if values["parent_claim_id"]:
+                    values["parent_claim_id"] = str(int(values["parent_claim_id"]))
+                values["currency"] = values["currency"] or "CNY"
+            parts.append(values)
+        return parts
+
+    def bulk_collection_change(field: str, label: str, before: List[Dict[str, str]], after: List[Dict[str, str]]) -> Dict[str, str]:
+        fields = BULK_COLLECTIONS[field][3]
+        return bulk_preview_change(field, label, "\n".join(bulk_preview_text(row, fields) for row in before),
+                                   "\n".join(bulk_preview_text(row, fields) for row in after))
+
+    def bulk_preview_text(values: Dict[str, Any], fields: Dict[str, str]) -> str:
+        parts = []
+        for key, label in fields.items():
+            value = _text(values.get(key))
+            if value:
+                shown = BULK_DISPLAY_VALUES.get(value, value) if key in {"party_group", "claim_mode", "milestone_status"} else value
+                parts.append(f"{label}：{shown}")
+        return " · ".join(parts)
+
+    def bulk_preview_change(field: str, label: str, before: Any, after: Any) -> Dict[str, str]:
+        before_text = "" if before is None else str(before)
+        after_text = "" if after is None else str(after)
+        if field in {"source_status", "facts_mode", "contract_mode"}:
+            before_text = BULK_DISPLAY_VALUES.get(before_text, before_text)
+            after_text = BULK_DISPLAY_VALUES.get(after_text, after_text)
+        return {"field": field, "label": label, "before": before_text, "after": after_text}
+
+    def bulk_digest(value: Any) -> str:
+        return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    def read_bulk_preview_state(
+        conn: Any, series_id: int, ids: List[int], operation: str, payload: Dict[str, Any],
+    ) -> Tuple[Dict[str, Any], List[Dict[str, Any]], Dict[str, Dict[int, List[Dict[str, Any]]]]]:
+        series = require_case(conn, series_id, "series")
+        encoded_ids = _json(ids)
+        children = {row["id"]: _row(row) for row in conn.execute(
+            """SELECT * FROM case_manager_cases WHERE parent_series_id=? AND case_kind='series_child'
+               AND id IN (SELECT value FROM json_each(?))""", (series_id, encoded_ids),
+        )}
+        if len(children) != len(ids):
+            raise HTTPException(status_code=400, detail="所选子案中有记录不存在或不属于此系列，请重新选择")
+        if operation not in {"restore", "delete"} and any(row.get("source_status") == "deleted" for row in children.values()):
+            raise HTTPException(status_code=400, detail="所选子案中有记录已移入垃圾站，请重新选择")
+        scoped_tables = {field: spec[0] for field, spec in BULK_COLLECTIONS.items()
+                         if operation == "set_fields" and field in payload}
+        if operation == "add_milestone":
+            scoped_tables["milestones"] = "case_manager_milestones"
+        if operation == "add_hearing" and _text(payload.get("case_no")):
+            scoped_tables["case_numbers"] = "case_manager_case_numbers"
+        collections: Dict[str, Dict[int, List[Dict[str, Any]]]] = {
+            field: {child_id: [] for child_id in ids} for field in scoped_tables
+        }
+        for field, table in scoped_tables.items():
+            for row in conn.execute(
+                f"""SELECT * FROM {table} WHERE case_id IN (SELECT value FROM json_each(?))
+                    ORDER BY case_id,sort_order,id""", (encoded_ids,),
+            ):
+                collections[field][row["case_id"]].append(_row(row))
+        if "claims" in scoped_tables:
+            common_claims = {r["id"]: _row(r) for r in conn.execute(
+                "SELECT * FROM case_manager_claims WHERE case_id=? ORDER BY sort_order,id", (series_id,),
+            )}
+            collections["common_claims"] = {series_id: list(common_claims.values())}
+            for child_id in ids:
+                linked = set()
+                for claim in bulk_collection_items("claims", collections["claims"][child_id], payload):
+                    raw_parent = claim.get("parent_claim_id")
+                    try:
+                        parent_id = int(raw_parent or 0)
+                    except (TypeError, ValueError):
+                        parent_id = -1
+                    if parent_id and (parent_id not in common_claims or parent_id in linked):
+                        raise HTTPException(status_code=400, detail="共同请求不存在或同一子案存在重复关联")
+                    if parent_id:
+                        linked.add(parent_id)
+        return series, [children[child_id] for child_id in ids], collections
+
+    def project_bulk_preview(
+        series: Dict[str, Any], children: List[Dict[str, Any]],
+        collections: Dict[str, Dict[int, List[Dict[str, Any]]]], operation: str, payload: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        rows = []
+        for child in children:
+            child_id = child["id"]
+            changes = []
+            if operation == "set_fields":
+                for field, label in BULK_CASE_FIELDS.items():
+                    if field in payload and child.get(field) != payload[field]:
+                        changes.append(bulk_preview_change(field, label, child.get(field), payload[field]))
+                for field, (_, _, label, _, _) in BULK_COLLECTIONS.items():
+                    if field in collections:
+                        before = collections[field][child_id]
+                        after = bulk_collection_items(field, before, payload)
+                        before_values = bulk_collection_values(field, before)
+                        after_values = bulk_collection_values(field, after, incoming=True)
+                        if before_values != after_values:
+                            changes.append(bulk_collection_change(field, label, before_values, after_values))
+            elif operation in {"hide", "unhide"}:
+                before = bool(int(child.get("series_row_hidden") or 0))
+                after = operation == "hide"
+                if before != after:
+                    changes.append(bulk_preview_change("series_row_hidden", "主表行", "隐藏" if before else "显示", "隐藏" if after else "显示"))
+            elif operation == "add_milestone":
+                item = payload.get("milestone") or {}
+                kind = _text(item.get("milestone_type")) or "自定义"
+                status = _text(item.get("milestone_status"))
+                value = {**item, "milestone_type": kind, "title": _text(item.get("title")) or kind,
+                         "milestone_status": status if status in MILESTONE_STATUSES else "completed"}
+                changes.append(bulk_preview_change("milestone", "新增关键节点", "", bulk_preview_text(value, BULK_MILESTONE_FIELDS)))
+                stage = _text(payload.get("current_stage"))
+                if payload.get("sync_stage") and stage and child.get("current_stage") != stage:
+                    changes.append(bulk_preview_change("current_stage", "当前阶段", child.get("current_stage"), stage))
+            elif operation in BULK_REMINDER_FIELDS:
+                label, fields = BULK_REMINDER_FIELDS[operation]
+                value = {**payload, "reminder_type": _text(payload.get("reminder_type")) or "开庭"}
+                changes.append(bulk_preview_change(operation, "新增" + label, "", bulk_preview_text(value, fields)))
+                if operation == "add_hearing" and "case_numbers" in collections:
+                    before = collections["case_numbers"][child_id]
+                    after = [dict(row) for row in before]
+                    if list(hearing_case_number_updates(after, payload)):
+                        changes.append(bulk_collection_change(
+                            "case_numbers", "同步案号及受理机构", bulk_collection_values("case_numbers", before),
+                            bulk_collection_values("case_numbers", after),
+                        ))
+            else:
+                previous = _text(child.get("source_status")) or "active"
+                following = BULK_LIFECYCLE_STATUS[operation]
+                if previous != following:
+                    changes.append(bulk_preview_change("source_status", "案件状态", previous, following))
+                if operation != "restore" and child.get("pinned"):
+                    changes.append(bulk_preview_change("pinned", "置顶", "已置顶", "取消置顶"))
+            rows.append({
+                "id": child_id, "series_code": _text(child.get("series_code")),
+                "display_name": _text(child.get("series_display_name")) or child["title"], "changes": changes,
+            })
+        series_changes = []
+        if operation == "restore" and series.get("source_status") != "active":
+            series_changes.append(bulk_preview_change("source_status", "系列案状态", series.get("source_status"), "active"))
+        return {
+            "operation": operation, "count": len(rows),
+            "changed_count": sum(bool(row["changes"]) for row in rows), "rows": rows,
+            "series_changes": series_changes,
+        }
+
+    def bulk_preview_signature(value: str) -> str:
+        return hmac.new(bulk_preview_secret, value.encode(), hashlib.sha256).hexdigest()
+
+    def preview_bulk_children(series_id: int, body: Dict[str, Any]) -> Dict[str, Any]:
+        ids, operation, payload = read_bulk_preview_request(body)
+        with get_db() as conn:
+            conn.execute("BEGIN")
+            series, children, collections = read_bulk_preview_state(conn, series_id, ids, operation, payload)
+        fingerprint = bulk_digest([ids, operation, payload, series, children, collections])
+        challenge = f"{uuid.uuid4().hex}.{int(time.time()) + 900}.{fingerprint}"
+        return {
+            **project_bulk_preview(series, children, collections, operation, payload),
+            "preview_token": f"{challenge}.{bulk_preview_signature(challenge)}",
+        }
+
+    @app.post("/api/case-manager/series/{series_id}/children/bulk-preview")
+    async def get_bulk_children_preview(series_id: int, request: Request):
+        return await run_in_threadpool(preview_bulk_children, series_id, await request.json())
+
+    def guard_bulk_confirmation(
+        conn: Any, series_id: int, body: Dict[str, Any],
+    ) -> Tuple[str, List[int], Dict[str, str], Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        token = body.get("preview_token")
+        if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{32}\.[0-9]{1,12}\.[0-9a-f]{64}\.[0-9a-f]{64}", token):
+            raise HTTPException(status_code=409, detail="批量预览无效，请重新核对")
+        batch_id, expires, fingerprint, signature = token.split(".")
+        ids, operation, payload = read_bulk_preview_request(body)
+        receipt = {"request": bulk_digest([series_id, ids, operation, payload]), "token": bulk_digest(token)}
+        existing = conn.execute(
+            "SELECT series_case_id,operation,summary_json FROM case_manager_series_batches WHERE batch_id=?", (batch_id,),
+        ).fetchone()
+        if existing:
+            saved = json.loads(existing["summary_json"])
+            if (existing["series_case_id"] == series_id and existing["operation"] == operation
+                    and saved.get("preview_receipt") == receipt):
+                return batch_id, ids, receipt, None, {
+                    "ok": True, "batch_id": batch_id, "count": saved["count"], "changed_count": saved["changed_count"],
+                }
+            raise HTTPException(status_code=409, detail="这次预览与已保存的批量操作不一致，请重新核对")
+        challenge = token.rsplit(".", 1)[0]
+        if not hmac.compare_digest(bulk_preview_signature(challenge), signature) or int(expires) <= time.time():
+            raise HTTPException(status_code=409, detail="批量预览已失效，请重新核对")
+        try:
+            series, children, collections = read_bulk_preview_state(conn, series_id, ids, operation, payload)
+        except HTTPException as exc:
+            if exc.status_code not in {400, 404}:
+                raise
+            raise HTTPException(status_code=409, detail="预览后子案范围或内容已变化，请重新核对") from exc
+        current = bulk_digest([ids, operation, payload, series, children, collections])
+        if not hmac.compare_digest(current, fingerprint):
+            raise HTTPException(status_code=409, detail="预览后子案范围或内容已变化，请重新核对")
+        return batch_id, ids, receipt, project_bulk_preview(series, children, collections, operation, payload), None
+
+    def apply_bulk_children(series_id: int, body: Dict[str, Any]) -> Tuple[Dict[str, Any], List[int]]:
         operation = _text(body.get("operation"))
         payload = body.get("payload") or {}
         batch_id = uuid.uuid4().hex
-        stamp = _now()
         with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             require_case(conn, series_id, "series")
-            ids = selected_child_ids(conn, series_id, body)
-            for child_id in ids:
+            preview = receipt = None
+            if "preview_token" in body:
+                batch_id, ids, receipt, preview, replay = guard_bulk_confirmation(conn, series_id, body)
+                if replay:
+                    return replay, []
+            else:
+                ids = selected_child_ids(conn, series_id, body)
+            stamp = _now()
+            scoped_fields = {
+                row["id"]: {change["field"] for change in row["changes"]} for row in preview["rows"] if row["changes"]
+            } if preview else None
+            affected_ids = list(scoped_fields) if scoped_fields is not None else ids
+            for child_id in affected_ids:
                 before = require_case(conn, child_id, "series_child")
                 if operation == "set_fields":
-                    allowed = {"current_stage", "court_contact", "party_contact", "memo", "facts_mode", "facts_difference", "contract_mode", "contract_difference", "other_differences", "case_focus"}
+                    allowed = set(BULK_CASE_FIELDS)
+                    if scoped_fields is not None:
+                        allowed &= scoped_fields[child_id]
                     values = {key: payload.get(key) for key in allowed if key in payload}
                     if values:
                         assignments = ",".join(f"{key}=?" for key in values)
                         conn.execute(f"UPDATE case_manager_cases SET {assignments},updated_at=? WHERE id=?", [*values.values(), stamp, child_id])
-                    if "parties" in payload:
-                        mode = _text(payload.get("party_operation")) or "replace"
-                        existing = [_row(r) for r in conn.execute("SELECT party_group,role,name,credit_code FROM case_manager_parties WHERE case_id=? ORDER BY sort_order,id", (child_id,)).fetchall()]
-                        incoming = payload.get("parties") or []
-                        if mode == "remove":
-                            keys = {(_text(x.get("party_group")), _text(x.get("role")), _text(x.get("name"))) for x in incoming}
-                            next_items = [x for x in existing if (_text(x.get("party_group")), _text(x.get("role")), _text(x.get("name"))) not in keys]
-                        else:
-                            next_items = incoming if mode == "replace" else [*existing, *incoming]
-                        replace_parties(conn, child_id, next_items)
-                    if "case_numbers" in payload:
-                        mode = _text(payload.get("number_operation")) or "replace"
-                        existing = [_row(r) for r in conn.execute("SELECT * FROM case_manager_case_numbers WHERE case_id=? ORDER BY sort_order,id", (child_id,)).fetchall()]
-                        incoming = payload.get("case_numbers") or []
-                        if mode == "remove":
-                            keys = {(_text(x.get("number_type")), _text(x.get("case_no")), _text(x.get("court"))) for x in incoming}
-                            next_items = [x for x in existing if (_text(x.get("number_type")), _text(x.get("case_no")), _text(x.get("court"))) not in keys]
-                        else:
-                            next_items = incoming if mode == "replace" else [*existing, *incoming]
-                        replace_case_numbers(conn, child_id, next_items)
-                    if "claims" in payload:
-                        mode = _text(payload.get("claim_operation")) or "replace"
-                        existing = [_row(r) for r in conn.execute("SELECT * FROM case_manager_claims WHERE case_id=? ORDER BY sort_order,id", (child_id,)).fetchall()]
-                        incoming = payload.get("claims") or []
-                        if mode == "remove":
-                            keys = {(_text(x.get("claim_code")), _text(x.get("claim_text"))) for x in incoming}
-                            next_items = [x for x in existing if (_text(x.get("claim_code")), _text(x.get("claim_text"))) not in keys]
-                        else:
-                            next_items = incoming if mode == "replace" else [*existing, *incoming]
-                        replace_claims(conn, child_id, next_items)
+                    for field, replace in (("parties", replace_parties), ("case_numbers", replace_case_numbers), ("claims", replace_claims)):
+                        if field not in payload or (scoped_fields is not None and field not in scoped_fields[child_id]):
+                            continue
+                        table = BULK_COLLECTIONS[field][0]
+                        existing = [_row(r) for r in conn.execute(
+                            f"SELECT * FROM {table} WHERE case_id=? ORDER BY sort_order,id", (child_id,),
+                        )]
+                        replace(conn, child_id, bulk_collection_items(field, existing, payload))
                 elif operation in {"hide", "unhide"}:
                     next_hidden = 1 if operation == "hide" else 0
                     if int(before.get("series_row_hidden") or 0) != next_hidden:
@@ -2302,26 +3138,39 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
                         conn.execute("""INSERT INTO case_manager_hearings(case_id,title,reminder_type,hearing_at,location,case_no,court,court_contact,party_contact,notes,created_at,updated_at,source_key)
                             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", (child_id, child["title"], _text(payload.get("reminder_type")) or "开庭", _text(payload.get("hearing_at")), _text(payload.get("location")), _text(payload.get("case_no")), _text(payload.get("court")), _text(payload.get("court_contact")), _text(payload.get("party_contact")), _text(payload.get("notes")), stamp, stamp, uuid.uuid4().hex))
                         sync_hearing_case_numbers(conn, {**payload, "case_id": child_id})
-                elif operation in {"archive", "restore", "delete"}:
-                    next_status = {"archive": "archived", "restore": "active", "delete": "deleted"}[operation]
+                elif operation in BULK_LIFECYCLE_STATUS:
+                    next_status = BULK_LIFECYCLE_STATUS[operation]
                     pre = _text(before.get("source_status")) or "active"
                     if pre != next_status:
                         deleted_at = stamp if next_status == "deleted" else ""
                         archived_at = stamp if next_status == "archived" else ""
                         conn.execute("UPDATE case_manager_cases SET source_status=?,pre_delete_status=?,deleted_at=?,archived_at=?,updated_at=? WHERE id=?", (next_status, pre if next_status == "deleted" else _text(before.get("pre_delete_status")), deleted_at, archived_at, stamp, child_id))
-                    if operation == "restore":
-                        conn.execute("UPDATE case_manager_cases SET source_status='active',archived_at='',deleted_at='',updated_at=? WHERE id=? AND case_kind='series'", (stamp, series_id))
-                    else:
+                    if operation != "restore":
                         conn.execute("UPDATE case_manager_cases SET pinned=0 WHERE id=?", (child_id,))
                 else:
                     raise HTTPException(status_code=400, detail="无效的批量操作")
                 audit(conn, child_id, "updated", f"批量操作：{operation}", batch_id=batch_id)
-            conn.execute("INSERT INTO case_manager_series_batches(batch_id,series_case_id,operation,summary_json,created_at) VALUES (?,?,?,?,?)", (batch_id, series_id, operation, _json({"count": len(ids), "payload": payload}), stamp))
-            audit(conn, series_id, "updated", f"对子案执行批量操作：{operation}（{len(ids)}案）", batch_id=batch_id)
+            if operation == "restore" and (affected_ids or (preview and preview["series_changes"])):
+                conn.execute("UPDATE case_manager_cases SET source_status='active',archived_at='',deleted_at='',updated_at=? WHERE id=? AND case_kind='series'", (stamp, series_id))
+            summary: Dict[str, Any] = {"count": len(ids), "payload": payload}
+            result: Dict[str, Any] = {"ok": True, "batch_id": batch_id, "count": len(ids)}
+            if receipt is not None:
+                summary.update(preview_receipt=receipt, changed_count=len(affected_ids))
+                result["changed_count"] = len(affected_ids)
+            conn.execute("INSERT INTO case_manager_series_batches(batch_id,series_case_id,operation,summary_json,created_at) VALUES (?,?,?,?,?)", (batch_id, series_id, operation, _json(summary), stamp))
+            if affected_ids or (preview and preview["series_changes"]):
+                audit(conn, series_id, "updated", f"对子案执行批量操作：{operation}（{len(affected_ids)}案）", batch_id=batch_id)
             conn.commit()
-        if operation in {"archive", "restore", "delete"}:
-            await run_in_threadpool(sync_lifecycle_calendar, ids, operation)
-        return {"ok": True, "batch_id": batch_id, "count": len(ids)}
+        return result, affected_ids
+
+    @app.post("/api/case-manager/series/{series_id}/children/bulk")
+    async def bulk_children(series_id: int, request: Request):
+        body = await request.json()
+        result, affected_ids = await run_in_threadpool(apply_bulk_children, series_id, body)
+        operation = _text(body.get("operation"))
+        if affected_ids and operation in BULK_LIFECYCLE_STATUS:
+            await run_in_threadpool(sync_lifecycle_calendar, affected_ids, operation)
+        return result
 
     @app.post("/api/case-manager/series/{series_id}/archive")
     async def archive_series(series_id: int, request: Request):
@@ -2373,26 +3222,16 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
     def daily_reminders(series_id: int, date: str = "", item_type: str = ""):
         with get_db() as conn:
             require_case(conn, series_id, "series")
-            rows = conn.execute(
-                """SELECT 'todo' item_type,t.id,t.case_id,t.todo_title label,t.remind_at due_at,t.notes detail,c.series_code,CASE WHEN c.case_kind='series' THEN '系列事项' ELSE c.series_display_name END series_display_name
-                   FROM case_manager_todos t JOIN case_manager_cases c ON c.id=t.case_id WHERE (c.parent_series_id=? OR c.id=?) AND COALESCE(t.status,'pending')<>'completed'
-                   UNION ALL SELECT 'hearing',h.id,h.case_id,h.reminder_type,h.hearing_at,h.location,c.series_code,CASE WHEN c.case_kind='series' THEN '系列事项' ELSE c.series_display_name END
-                   FROM case_manager_hearings h JOIN case_manager_cases c ON c.id=h.case_id WHERE (c.parent_series_id=? OR c.id=?)
-                   UNION ALL SELECT 'preservation',p.id,p.case_id,p.preservation_type,p.deadline_at,p.asset_content,c.series_code,CASE WHEN c.case_kind='series' THEN '系列事项' ELSE c.series_display_name END
-                   FROM case_manager_preservations p JOIN case_manager_cases c ON c.id=p.case_id WHERE (c.parent_series_id=? OR c.id=?)
-                   UNION ALL SELECT 'appeal',a.id,a.case_id,a.appeal_type,a.deadline_at,a.case_no,c.series_code,CASE WHEN c.case_kind='series' THEN '系列事项' ELSE c.series_display_name END
-                   FROM case_manager_appeals a JOIN case_manager_cases c ON c.id=a.case_id WHERE (c.parent_series_id=? OR c.id=?)""",
-                (series_id, series_id, series_id, series_id, series_id, series_id, series_id, series_id),
-            ).fetchall()
-            items = [_row(r) for r in rows if _text(r["due_at"])]
-            if date:
-                items = [item for item in items if _text(item.get("due_at"))[:10] == date[:10]]
-            if item_type:
-                items = [item for item in items if item.get("item_type") == item_type]
-            groups: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
-            for item in items:
-                groups.setdefault((_text(item["due_at"])[:10], item["item_type"]), []).append(item)
-            return {"groups": [{"date": key[0], "item_type": key[1], "count": len(values), "items": values} for key, values in sorted(groups.items())]}
+            items = series_reminder_rows(conn, series_id)
+        groups: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+        fields = ("item_type", "id", "case_id", "label", "due_at", "detail", "series_code", "series_display_name")
+        for item in items:
+            day = item["due_at"][:10]
+            kind = item["item_type"]
+            if not day or item["completed"] or (date and day != date[:10]) or (item_type and kind != item_type):
+                continue
+            groups.setdefault((day, kind), []).append({field: item[field] for field in fields})
+        return {"groups": [{"date": key[0], "item_type": key[1], "count": len(values), "items": values} for key, values in sorted(groups.items())]}
 
     def workbook_payload(workbook: Any) -> Dict[str, Any]:
         result: Dict[str, Any] = {"series": {}, "children": [], "parties": [], "case_numbers": [], "claims": [], "milestones": []}

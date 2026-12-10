@@ -19,7 +19,7 @@ ORIGIN = "http://127.0.0.1:17882"
 
 
 async def verify_dynamic_wechat_import(launch):
-    from backend import main
+    from backend import article_web_import
 
     async def launch_fixture(chromium):
         browser = await chromium.launch(**launch)
@@ -42,8 +42,8 @@ async def verify_dynamic_wechat_import(launch):
         browser.new_context = local_context
         return browser
 
-    with patch.object(main, "_launch_weixin_browser", new=launch_fixture):
-        result = await main.fetch_weixin_article_async(URL)
+    with patch.object(article_web_import, "_launch_weixin_browser", new=launch_fixture):
+        result = await article_web_import.fetch_weixin_article_async(URL)
     assert result["title"] == "匿名公司回购实务笔记"
     assert result["directory_rows"] == [["材料", "交易合同"]]
     assert result["content"].count("body-web-toc-entry") == 6
@@ -93,6 +93,48 @@ def verify_case_collection(page, article):
       + '<p>介绍正文。</p><h3>方法</h3><p>方法正文。</p><h2>来源：示例公众号</h2></div>'
     ).toc""")
     assert [(item["text"], item["level"]) for item in regular] == [("引言", 1), ("方法", 2)]
+
+
+def verify_legacy_scroll_cards(page, article):
+    def card(number, title_tag):
+        prose = "该段为匿名案例的完整正文。" * 35
+        content = ''.join(f'<h3 style="{style}">{label}</h3><p>{prose}第{number}例{label}末尾。</p>'
+                          for label, style in (("案情简介", "color:white"),
+                                               ("裁判结果", "color:white;background:#234678"),
+                                               ("典型意义", "")))
+        return f'''<div class="body-web-block">
+          <h2>0{number}</h2><{title_tag}><strong>【案例{number}】回购条件的审查</strong></{title_tag}>
+          <div class="body-web-block"><div class="body-web-block">
+            <div class="body-web-block" style="height:380px;width:100%;padding:0 16px">{content}</div>
+          </div></div>
+          <div class="body-web-block"><div class="body-web-block"><p>上下滑动查看更多</p></div></div>
+        </div>'''
+
+    article.update(title="匿名滚动案例汇编", content=(
+        '<div class="body-web-import">'
+        + card(1, "p") + card(2, "h2")
+        + '<div class="body-web-block" style="height:120px"><p>独立排版块。</p></div></div>'
+    ))
+    page.reload()
+    page.evaluate("openArticleInTab(1, '匿名滚动案例汇编')")
+    web = page.locator(".tab-article-body-text .body-web-import").first
+    first_end = web.get_by_text("第1例典型意义末尾。", exact=False)
+    second_title = web.get_by_text("【案例2】回购条件的审查", exact=True)
+    first_end.wait_for()
+    assert page.locator(".sidebar-toc-link").all_text_contents() == [
+        "【案例1】回购条件的审查", "【案例2】回购条件的审查",
+    ]
+    color = "el => getComputedStyle(el).color"
+    assert web.get_by_role("heading", name="案情简介").first.evaluate(color) != "rgb(255, 255, 255)"
+    assert web.get_by_role("heading", name="裁判结果").first.evaluate(color) == "rgb(255, 255, 255)"
+    for width in (1440, 430):
+        page.set_viewport_size({"width": width, "height": 900})
+        assert first_end.evaluate("el => el.getBoundingClientRect().height") > 0
+        assert second_title.bounding_box()["y"] >= first_end.evaluate("el => el.getBoundingClientRect().bottom")
+        assert web.get_by_text("第2例典型意义末尾。", exact=False).is_visible()
+        assert "上下滑动查看更多" not in web.inner_text()
+        assert web.get_by_text("独立排版块。").evaluate("el => el.parentElement.style.height") == "120px"
+    page.set_viewport_size({"width": 1440, "height": 900})
 
 
 def verify_search_result_opening(page, article):
@@ -279,6 +321,7 @@ def run(browser, screenshots, baseline, baseline_frontend):
     assert "忽略" not in cleaned and "onerror" not in cleaned and "onclick" not in cleaned
     assert "color:blue" in cleaned and "后续内容" in cleaned
     verify_case_collection(page, article)
+    verify_legacy_scroll_cards(page, article)
     verify_search_result_opening(page, article)
     if baseline and screenshots:
         article["content"] = baseline.read_text()

@@ -134,7 +134,6 @@ class OfflineAppShellTests(unittest.TestCase):
         self.assertIn('function seriesPublicContactData', self.script)
         self.assertIn('function collectSeriesPublicContactFields', self.script)
         self.assertIn('contactEditorHtml(contactData,{includeDisplayColumns:false,publicEditor:true})', self.script)
-        self.assertIn('body.profile.series_memo=contacts.memo', self.script)
 
     def test_install_is_staged_and_previous_version_is_retained(self):
         self.assertIn('STAGING_CACHE', self.worker)

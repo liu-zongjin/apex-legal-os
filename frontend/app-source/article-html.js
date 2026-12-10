@@ -305,7 +305,8 @@ function sanitizeBodyHtml(html) {
   const inert = document.createElement('template');
   inert.innerHTML = html;
   const tmp = inert.content;
-  tmp.querySelectorAll('.body-web-reader-column').forEach(node => node.classList.remove('body-web-reader-column'));
+  const readerClasses = ['body-web-reader-column', 'body-web-legacy-scroll', 'body-web-legacy-scroll-cue', 'body-web-scroll-heading-color'];
+  tmp.querySelectorAll(readerClasses.map(name => `.${name}`).join(',')).forEach(node => node.classList.remove(...readerClasses));
 
   // 阅读页的笔记高亮、序号角标和连线都只是运行时 UI，绝不能随正文保存。
   // 过去这里将不在白名单中的 <sup> 仅“脱标签”处理，导致角标数字留在

@@ -1,10 +1,10 @@
 
 let caseDetailLoadSequence = 0;
-async function openDetail(tab, id, encodedItem = '') {
+async function openDetail(tab, id, encodedItem = '', inSeriesWorkspace = false) {
   hideCaseFolderMenu(false, true);
   const requestSequence = ++caseDetailLoadSequence;
   clearContractWorkspaceChrome();
-  setSeriesChildDetailOverlay(false);
+  setSeriesChildDetailOverlay(inSeriesWorkspace);
   let item = null;
   if (tab === 'cases') {
     const listed = (state.items.cases || []).find(x => Number(x.id) === Number(id)) || offlineCaseById(id);
@@ -13,7 +13,7 @@ async function openDetail(tab, id, encodedItem = '') {
     if (requestSequence !== caseDetailLoadSequence) return;
     if (item?.case_kind === 'series') return openSeriesWorkspace(id);
   } else if (encodedItem) {
-    if (tab === 'preservations') item = (state.items[tab] || []).find(record => Number(record.id) === Number(id));
+    if (tab === 'preservations' && !inSeriesWorkspace) item = (state.items[tab] || []).find(record => Number(record.id) === Number(id));
     item ||= JSON.parse(decodeURIComponent(encodedItem));
   } else {
     item = (state.items[tab] || []).find(x => x.id === id);

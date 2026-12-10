@@ -3963,4 +3963,5 @@ def register_case_manager_routes(
         "save_judgment_appeals": save_judgment_appeals,
         "sync_judgment_calendar": sync_judgment_calendar,
         "sync_hearing_calendar": lambda hearing_id: calendar.auto_sync_if_enabled("hearing", hearing_id),
+        "todo_occurrences_between": todo_occurrences_between,
     }

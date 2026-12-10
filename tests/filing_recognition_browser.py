@@ -23,6 +23,7 @@ def run():
         if path.startswith("/api/"):
             if path.endswith("/reference-data"):
                 data = {"clients": [], "opponents": [], "agents": [{"name": "示例律师", "document_type": "居民身份证", "document_number": "990000199001010050", "practice_number": "LAW001"}], "service_contacts": [], "legal_rep_phones": ["13800000001"], "default_legal_rep_phone": "13800000001"}
+                data["execution_default_service_contact"] = {"mobile": "13800000009", "address": "示例默认送达地址"}
             elif path.endswith("/folder/select"):
                 data = {"folder_path": "/anonymous/执行材料"}
             elif path.endswith("/execution-preview"):
@@ -42,8 +43,28 @@ def run():
                     data = {"id": 2, "status": "execution_complete", "folder_path": "/anonymous/执行", "folder_name": "执行",
                             "facts": {**saved['facts'], 'execution_run': {'phase': 'complete', 'draft_id': 'draft-test', 'message': '草稿已写入'}},
                             "materials": saved['materials'], "warnings": [], "events": [], "ai": {}, "revision": "rev3"}
+            elif path.endswith("/execution-official-check"):
+                assert request.request.method == "GET"
+                data = {"checked_at": "2026-12-10T22:18:00", "court_name": "示例执行法院", "basis_type": "民商",
+                        "basis_document_number": "（2026）示民终2号", "basis_issuer": "示例中院",
+                        "case_name": "示例申请人与示例被执行人首次执行一案",
+                        "payment_account_available": True, "payment_account_generated": False,
+                        "party_count": 2, "expected_party_count": 2, "agent_count": 1, "expected_agent_count": 1,
+                        "material_count": 1, "expected_material_count": 4, "service_address_generated": False,
+                        "pending_material_count": 2, "manual_material_count": 1, "revision": "rev3",
+                        "execution_request": "示例执行请求各项\n" * 80, "execution_reason": "示例执行理由及其明细\n" * 100,
+                        "field_warnings": ["申请执行人 1 缺少联系电话"],
+                        "review_issues": [
+                            {"kind": "applicant_phone", "index": 0, "message": "申请执行人 1 缺少联系电话"},
+                            {"kind": "service_contact", "message": "请补充送达资料"},
+                            {"kind": "property_clue", "index": 0, "message": "请选择被执行人"},
+                            {"kind": "payment_account", "message": "请核对收款账户资料"},
+                        ]}
             elif path.endswith("/scan"):
                 state["scan_body"] = request.request.post_data_json
+                if state["fail_scan"] == 500:
+                    request.fulfill(status=500, content_type="text/plain", body="Internal Server Error")
+                    return
                 if state["fail_scan"]:
                     request.fulfill(status=422, content_type="application/json", body=json.dumps({"detail": "示例扫描失败"}))
                     return
@@ -104,9 +125,15 @@ def run():
         page.locator('#filingExecution').click()
         page.evaluate("""() => { job={id:2,status:'review_ready',folder_path:'/anonymous/执行',folder_name:'执行',revision:'rev1',facts:{filing_kind:'execution', applicants:[{name:'申请人甲',document_number:'A1',address:'甲地址',extra:'应保留'}],respondents:[{name:'被执行人乙',document_number:'B1'}],agents:[{name:'代理人丙',document_number:'C1',practice_number:'P1',extra:'应保留'}]},materials:[],warnings:[],events:[],ai:{}}; render() }""")
         assert page.locator('#execRepresentationMode').input_value() == 'lawyer_agent'
+        assert page.locator('#execCaseName').input_value() == ''
+        assert page.locator('#execCaseName').get_attribute('placeholder') == '留空时按当事人生成'
+        assert page.locator('#serviceMobile').input_value() == '13800000009'
+        assert page.locator('#serviceAddress').input_value() == '示例默认送达地址'
+        assert page.locator('[data-party-role="plaintiffs"] [data-party-key="mobile"]').input_value() == ''
         restored = page.evaluate("executionAgentFromLibrary({name:'示例律师',document_type:'律师执业证',document_number:'LAW001',practice_number:'LAW001'})")
         assert restored['document_type'] == '居民身份证' and restored['document_number'] == '990000199001010050'
         page.locator('[data-party-role="plaintiffs"] [data-party-key="identity_type"]').select_option('legal_entity')
+        assert page.locator('[data-party-role="plaintiffs"] [data-party-country-label]').inner_text() == '注册登记地国别或地区'
         assert page.locator('[data-party-role="plaintiffs"] [data-party-key="legal_representative.mobile"]').input_value() == '13800000001'
         assert page.locator('[data-party-role="plaintiffs"] [data-part-legal-rep-phone]').input_value() == '13800000001'
         assert page.locator('[data-party-role="plaintiffs"] [data-party-key="document_number"]').input_value() == 'A1'
@@ -126,7 +153,16 @@ def run():
         page.locator('#execRepresentationMode').select_option('lawyer_agent')
         page.locator('#serviceMobile').fill('13800000000')
         page.locator('#serviceAddress').fill('示例送达地址')
+        page.locator('#execPaymentHolder').fill('申请人甲')
+        page.locator('#execPaymentNumber').fill('000000123456')
+        page.locator('#execPaymentBank').fill('示例银行示例支行')
+        page.locator('#execPaymentConfirmed').check()
+        page.locator('#execPaymentBank').fill('示例银行测试支行')
+        assert not page.locator('#execPaymentConfirmed').is_checked()
+        page.locator('#execPaymentConfirmed').check()
         fields = page.evaluate('executionFacts()')
+        assert fields['payment_account']['account_number'] == '000000123456'
+        assert fields['payment_account']['confirmed'] is True
         assert fields['applicants'][0]['document_number'] == 'A1'
         assert fields['applicants'][0]['address'] == '新地址'
         assert fields['applicants'][0]['extra'] == '应保留'
@@ -165,14 +201,70 @@ def run():
         page.wait_for_function("document.querySelector('#toast').textContent.includes('示例扫描失败')")
         assert state['scan_body']['expected_revision'] == 'rev2'
         assert state['scan_body']['filing_kind'] == 'execution'
+        state['fail_scan'] = 500
+        page.locator('#scanBtn').click()
+        page.wait_for_function("document.querySelector('#toast').textContent.includes('扫描材料失败：本机服务异常（HTTP 500）')")
         state['fail_scan'] = False
-        page.evaluate("""() => { job.materials=[{name:'示例证明.pdf',path:'/anonymous/证明.pdf',category:'other',readable:true,selected:true}];render(); }""")
+        page.evaluate("""() => { job.facts.respondents.push({name:'被执行人丙',document_number:'B2'});job.materials=[{name:'示例证明.pdf',path:'/anonymous/证明.pdf',category:'other',readable:true,selected:true}];render(); }""")
+        assert page.locator('[data-execution-slot="0"] option[value="被申请人财产线索"]').count() == 1
+        account_source = page.locator('[data-payment-account-source="0"]')
+        account_source.check()
+        assert page.locator('[data-execution-slot="0"]').is_hidden()
+        assert page.evaluate('currentMaterials()[0].payment_account_source') is True
+        account_source.uncheck()
+        page.locator('[data-execution-slot="0"]').select_option('被申请人财产线索')
+        owner = page.locator('[data-property-owner="0"]')
+        assert owner.is_visible()
+        owner.locator('input[value="B1"]').check()
+        owner.locator('input[value="B2"]').check()
+        assert page.evaluate('currentMaterials()[0].property_respondents') == ['B1', 'B2']
         page.locator('[data-execution-slot="0"]').select_option('执行依据文书')
+        assert not owner.is_visible()
+        page.evaluate("""() => {
+          window.__originalFetch = window.fetch;
+          window.fetch = (url, options) => String(url).endsWith('/execution-run') && options?.method !== 'POST'
+            ? new Promise((resolve, reject) => window.__releaseRun = () => window.__originalFetch(url, options).then(resolve, reject))
+            : window.__originalFetch(url, options);
+        }""")
         page.locator('#executionStartBtn').click()
+        page.wait_for_function("typeof window.__releaseRun === 'function'")
+        assert page.locator('#apiExecutionPanel.api-running').count() == 1
+        assert page.locator('#apiExecutionPanel').evaluate("el => getComputedStyle(el, '::after').animationName") == "filing-beam"
+        page.evaluate('window.fetch = window.__originalFetch; window.__releaseRun()')
         page.wait_for_function("document.querySelector('#screen').textContent.includes('草稿已写入')")
+        assert page.locator('#apiExecutionPanel.api-running').count() == 0
         assert state['execution_start']['expected_revision'] == 'rev2'
         assert state['execution_save']['materials'][0]['official_slot'] == '执行依据文书'
         assert page.locator('#goSubmitBtn').is_visible()
+        page.locator('#executionCheckBtn').click()
+        page.locator('#checkModal').get_by_text('申请执行人 1 缺少联系电话').wait_for()
+        assert page.locator('#checkModal').get_by_text('（2026）示民终2号').is_visible()
+        assert page.locator('#checkModal').get_by_text('示例申请人与示例被执行人首次执行一案').is_visible()
+        assert page.locator('#checkModal').get_by_text('官网尚未关联申请执行人').is_visible()
+        assert page.locator('#checkModal').get_by_text('官网尚未登记').is_visible()
+        assert page.locator('#checkModal').get_by_text('2 份待补写 · 1 份待人工处理', exact=False).is_visible()
+        long_cards = page.locator('#checkModal .check-long')
+        assert long_cards.count() == 2
+        assert long_cards.evaluate_all("(cards)=>cards.every(c=>c.offsetHeight===148 && c.querySelector('strong').scrollHeight>c.querySelector('strong').clientHeight)")
+        text_region=page.get_by_role('region', name='执行理由')
+        text_region.focus()
+        text_region.press('End')
+        page.wait_for_function("document.querySelector('[aria-label=执行理由]').scrollTop>0")
+        page.get_by_role('button', name='填写联系电话').click()
+        assert page.locator('#checkModal').is_hidden()
+        assert page.locator('[data-party-role="plaintiffs"] [data-party-key="mobile"]').evaluate("el=>el===document.activeElement")
+        page.locator('#executionCheckBtn').click()
+        page.get_by_role('button', name='补齐送达信息').click()
+        assert page.locator('#serviceAddress').evaluate("el=>el===document.activeElement")
+        page.locator('[data-execution-slot="0"]').select_option('被申请人财产线索')
+        page.locator('#executionCheckBtn').click()
+        page.get_by_role('button', name='核对财产线索').click()
+        assert owner.locator('input').first.evaluate("el=>el===document.activeElement")
+        page.locator('#executionCheckBtn').click()
+        page.get_by_role('button', name='核对收款账户').click()
+        assert page.locator('#execPaymentPhone').evaluate("el=>el===document.activeElement")
+        page.locator('#executionCheckBtn').click()
+        page.locator('#checkModal').get_by_role('button', name='关闭').click()
         page.locator('#filingSwitchTrigger').hover()
         page.locator('#filingCivil').click()
         assert page.locator('#caseName').input_value() == '原案件名'

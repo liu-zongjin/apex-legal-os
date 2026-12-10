@@ -46,6 +46,12 @@ TOC_NUMBER = re.compile(r"^(?:[一二三四五六七八九十]+\s*[、.．]?|\d{
 DECORATION = re.compile(r"^[·•.・…\-—\s]+$")
 ANCHOR_HINT = re.compile(r"(?:^|[\s_-])(?:toc|table-of-contents|article-contents)(?:$|[\s_-])", re.I)
 RASTER_DATA = re.compile(r"data:image/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=]+", re.I)
+OVERFLOW_VALUE = r"visible|hidden|clip|auto|scroll|overlay"
+VERTICAL_OVERFLOW = re.compile(
+    rf"\s*(overflow(?:-y)?)\s*:\s*({OVERFLOW_VALUE})(?:\s+({OVERFLOW_VALUE}))?\s*(!\s*important)?\s*",
+    re.I,
+)
+SCROLL_CUE = re.compile(r"(?:上下|向上|向下)滑动(?:查看|阅读)更多[。！!…]*")
 
 ARTICLE_BODY = (
     "article, [itemprop~='articleBody'], [class*='rich_media_content'], "
@@ -216,6 +222,43 @@ def _style(raw):
             declarations.pop(name, None)
             declarations[name] = value
     return declarations
+
+
+def _is_vertical_scroll_box(node, style, raw_style):
+    if node.name not in {"article", "main", "section", "div", "p"}:
+        return False
+    if not any(style.get(name, "auto") != "auto" for name in ("height", "max-height")):
+        return False
+    overflow_y, important = "", False
+    for declaration in raw_style.lower().split(";"):
+        match = VERTICAL_OVERFLOW.fullmatch(declaration)
+        if match:
+            name, first, second, priority = match.groups()
+            if (name == "overflow-y" and second) or (important and not priority):
+                continue
+            overflow_y, important = second or first, bool(priority)
+    return overflow_y in {"auto", "scroll", "overlay"} and bool(node.get_text(strip=True))
+
+
+def _remove_scroll_cue(box, root):
+    # The editor may nest the viewport in layout wrappers before placing the
+    # cue beside it. Stop at the first substantive sibling in document order.
+    region = box
+    while region is not root:
+        for sibling in region.next_siblings:
+            if not isinstance(sibling, Tag):
+                if not isinstance(sibling, Comment) and sibling.strip():
+                    return
+                continue
+            if (sibling.name in {"a", "img", "table", "hr"} or sibling.has_attr("data-web-anchor")
+                    or sibling.select_one("[data-web-anchor], a, img, table, hr")):
+                return
+            text = re.sub(r"\s+", "", sibling.get_text())
+            if text:
+                if SCROLL_CUE.fullmatch(text):
+                    sibling.decompose()
+                return
+        region = region.parent
 
 
 def _url(value, page_url, image=False):
@@ -419,6 +462,7 @@ def extract_web_article_html(element, page_url, *, split_br_paragraphs=False):
         root.append(child.extract())
 
     anchors = {}
+    expanded_scroll_boxes = []
     has_palette = any(key in root_style for key in ("color", "background", "background-color"))
     for node in list(root.find_all(True)):
         if node.attrs is None:
@@ -447,6 +491,13 @@ def extract_web_article_html(element, page_url, *, split_br_paragraphs=False):
         if tag in {"ol", "ul"}:
             attrs["class"] = ["body-web-native-list"]
         style = _style(raw_style)
+        if _is_vertical_scroll_box(node, style, raw_style):
+            # Overflow is intentionally excluded from stored styles. Remove its
+            # paired height limits so the complete text flows before the next block.
+            style.pop("height", None)
+            style.pop("max-height", None)
+            attrs.setdefault("class", []).append("body-web-expanded-scroll")
+            expanded_scroll_boxes.append(node)
         if tag in CONTAINERS:
             node.name = "span" if tag == "font" else "div"
             if tag == "font" and _safe_css_value("color", node.get("color", "").lower()):
@@ -485,6 +536,9 @@ def extract_web_article_html(element, page_url, *, split_br_paragraphs=False):
             attrs["type"] = node["type"]
         node.attrs = attrs
 
+    for box in expanded_scroll_boxes:
+        if box.parent is not None:
+            _remove_scroll_cue(box, root)
     for comment in root.find_all(string=lambda text: isinstance(text, Comment)):
         comment.extract()
     for node in reversed(root.find_all("div")):

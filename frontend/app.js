@@ -605,8 +605,8 @@ function caseManagerFrameSrc(tab) {
     if (Number.isFinite(number) && number > 0) params.set(key, String(Math.round(number)));
   });
   const seriesId = Number(view.seriesId || 0);
-  const seriesTab = view.seriesTab === 'public' ? '/public' : '';
-  const hash = seriesId > 0 ? `#series/${seriesId}${seriesTab}` : '';
+  const seriesTab = ['overview', 'public'].includes(view.seriesTab) ? `/${view.seriesTab}` : '';
+  const hash = Number.isSafeInteger(seriesId) && seriesId > 0 ? `#series/${seriesId}${seriesTab}` : '';
   return `/case-manager?${params.toString()}${hash}`;
 }
 
@@ -9187,14 +9187,79 @@ function fitWebArticleReaderColumn(article) {
   }
 }
 
+function restoreLegacyWebScrollPanels(article) {
+  const cueText = /^(?:上下|向上|向下)滑动(?:查看|阅读)更多[。！!…]*$/;
+  const compactText = node => node.textContent.replace(/[\s\u200b-\u200d\ufeff]/g, '');
+  const contentMarker = 'a,img,table,figure,pre,[data-web-anchor]';
+  const wrapper = 'div.body-web-block:not(.body-web-table,.body-web-toc),p';
+  const fixedSize = /^(?:\d+(?:\.\d+)?)(?:px|em|rem|ch|pt|%)$/;
+
+  // Older imports lost overflow-y in sanitization, but kept the panel's
+  // height. A standalone cue after the panel identifies the legacy layout.
+  for (const paragraph of article.querySelectorAll('p,h1,h2,h3,h4,h5,h6')) {
+    const text = compactText(paragraph);
+    if (!cueText.test(text)) continue;
+    for (let cue = paragraph; cue !== article && compactText(cue) === text; cue = cue.parentElement) {
+      if (cue.matches(contentMarker) || cue.querySelector(contentMarker)) break;
+      const preceding = cue.previousElementSibling;
+      if (!preceding?.matches(wrapper) || compactText(preceding).length < 40) continue;
+
+      const constrained = [];
+      for (let panel = preceding; panel?.matches(wrapper);) {
+        if ([panel.style.height, panel.style.maxHeight].some(size => fixedSize.test(size) && parseFloat(size) > 0)) {
+          constrained.push(panel);
+        }
+        const content = [...panel.children].filter(child => compactText(child)
+          || child.matches(contentMarker) || child.querySelector(contentMarker));
+        // Follow layout-only wrappers. A fixed size on an independent child
+        // such as a nearby table, image or badge belongs to that child.
+        panel = content.length === 1 && compactText(panel) === compactText(content[0]) ? content[0] : null;
+      }
+      if (!constrained.length) continue;
+      constrained.forEach(panel => panel.classList.add('body-web-legacy-scroll'));
+      // Retain historical characters for saved notes and citation offsets.
+      cue.classList.add('body-web-legacy-scroll-cue');
+      break;
+    }
+  }
+}
+
+function restoreWebScrollHeadingColors(article) {
+  const hasBackground = node => Boolean(node.style.backgroundImage && node.style.backgroundImage !== 'none')
+    || Boolean(node.style.backgroundColor && !/^(?:transparent|rgba\(\d+, \d+, \d+, 0\))$/.test(node.style.backgroundColor));
+  for (const panel of article.querySelectorAll('.body-web-expanded-scroll,.body-web-legacy-scroll')) {
+    for (const heading of panel.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
+      const inline = [heading, ...heading.querySelectorAll('[style]')];
+      const ancestors = [];
+      for (let node = heading.parentElement; node; node = node.parentElement) {
+        ancestors.push(node);
+        if (node === article) break;
+      }
+      if ([...inline, ...ancestors].some(hasBackground)) continue;
+      // Some imported badges lost their decorative background. Recover the
+      // foreground only on the heading and its own wrappers.
+      const text = heading.textContent.trim();
+      for (const node of [...inline, ...ancestors.filter(node => node.textContent.trim() === text)]) {
+        if (/^(?:white|rgb\(255, 255, 255\))$/.test(node.style.color)) node.classList.add('body-web-scroll-heading-color');
+      }
+    }
+  }
+}
+
 function webCaseTocEntries(blocks) {
+  const bracketedCaseTitle = /^【案例[一二三四五六七八九十百零〇两\d]{1,6}】\s*\S/;
   const numbered = /^(?:案例[一二三四五六七八九十百零〇两\d]{1,6}[、：:]|[一二三四五六七八九十百零〇两]{1,6}[、．.]|\d{1,3}[、．.](?!\d))/;
   const caseEnd = /(?:案|案例|纠纷|争议)$/;
   const caseSection = /^[【\[（(]?(?:基本案情|案情简介|裁判要旨|裁判结果|裁判理由|典型意义)[】\]）)]?[：:]?$/;
   const rows = blocks.map(node => ({node, text: articleTocText(node).replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\s+/g, ' ').trim()}));
   const candidates = [];
   rows.forEach(({node, text}, index) => {
-    if (!numbered.test(text) || text.length > 180 || /[。；！？]/.test(text)) return;
+    if (text.length > 180 || /[。；！？]/.test(text)) return;
+    if (bracketedCaseTitle.test(text)) {
+      candidates.push({node, text, index, end: index, level: 1});
+      return;
+    }
+    if (!numbered.test(text)) return;
     if (node.tagName === 'P' && node.style.textAlign !== 'center'
         && !node.querySelector('strong,b') && !(parseFloat(node.style.fontSize) >= 18)) return;
     let end = index;
@@ -9222,9 +9287,11 @@ function renderWebArticleToc(root, imports) {
   const targetsByText = new Map();
   for (const [articleIndex, article] of imports.entries()) {
     fitWebArticleReaderColumn(article);
+    restoreLegacyWebScrollPanels(article);
+    restoreWebScrollHeadingColors(article);
     const prefix = `web-import-${articleIndex}-`;
     const blocks = [...article.querySelectorAll('h1,h2,h3,h4,h5,h6,p')].filter(node =>
-      !node.closest('.body-web-toc,.body-web-toc-entry,.body-web-toc-label,blockquote,figure,table,li')
+      !node.closest('.body-web-toc,.body-web-toc-entry,.body-web-toc-label,.body-web-legacy-scroll-cue,blockquote,figure,table,li')
       && node.textContent.trim());
     const headings = blocks.filter(node => node.tagName !== 'P'
       && !/^(?:点击.{0,20}关注(?:我们|公众号)?$|(?:长按|扫码|扫描二维码).{0,20}关注|(?:来源|文章来源|稿源|转自|转载自|源)[:：]|[【\[]?(?:[一二终初]审|再审|执行|原审)?案号[】\]：:])/
@@ -10475,7 +10542,8 @@ function sanitizeBodyHtml(html) {
   const inert = document.createElement('template');
   inert.innerHTML = html;
   const tmp = inert.content;
-  tmp.querySelectorAll('.body-web-reader-column').forEach(node => node.classList.remove('body-web-reader-column'));
+  const readerClasses = ['body-web-reader-column', 'body-web-legacy-scroll', 'body-web-legacy-scroll-cue', 'body-web-scroll-heading-color'];
+  tmp.querySelectorAll(readerClasses.map(name => `.${name}`).join(',')).forEach(node => node.classList.remove(...readerClasses));
 
   // 阅读页的笔记高亮、序号角标和连线都只是运行时 UI，绝不能随正文保存。
   // 过去这里将不在白名单中的 <sup> 仅“脱标签”处理，导致角标数字留在
@@ -26542,9 +26610,9 @@ async function initApp() {
       const seriesId = Number(e.data.seriesId || 0);
       caseTab.data = {
         ...(caseTab.data || {}),
-        viewState: seriesId > 0 ? {
+        viewState: Number.isSafeInteger(seriesId) && seriesId > 0 ? {
           seriesId,
-          seriesTab: e.data.seriesTab === 'public' ? 'public' : 'children',
+          seriesTab: ['overview', 'public'].includes(e.data.seriesTab) ? e.data.seriesTab : 'children',
           bodyScrollTop: Math.max(0, Number(e.data.bodyScrollTop || 0)),
           tableScrollTop: Math.max(0, Number(e.data.tableScrollTop || 0)),
           tableScrollLeft: Math.max(0, Number(e.data.tableScrollLeft || 0)),

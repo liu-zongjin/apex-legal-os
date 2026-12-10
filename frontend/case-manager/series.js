@@ -87,7 +87,7 @@ function renderSeriesLookup(input,items,query,kind) {
 }
 function seriesPartyRowHtml(party={},prefix='seriesForm') {
   const rowId=`${prefix}Party${++seriesEditorRowSeed}`; const group=party.party_group==='client'?'client':'other';
-  return `<div class="series-party-row" data-series-party-row>
+  return `<div class="series-party-row" data-series-party-row data-public-party-id="${Number(party.id)||''}">
     <select class="input" data-party-group onchange="syncSeriesPartyLookup(this)"><option value="client" ${group==='client'?'selected':''}>委托人</option><option value="other" ${group==='other'?'selected':''}>其他当事人</option></select>
     ${seriesLookupInput(`${rowId}Role`,party.role||'', 'party_roles','诉讼地位')}
     ${seriesLookupInput(`${rowId}Name`,party.name||'', group==='client'?'clients':'opponents','点击选择或搜索名称')}
@@ -95,14 +95,23 @@ function seriesPartyRowHtml(party={},prefix='seriesForm') {
     <button class="btn danger" type="button" onclick="this.closest('[data-series-party-row]').remove()">删除</button>
   </div>`;
 }
-function seriesPartyEditorHtml(items=[],id='seriesFormParties') {
-  const rows=(items.length?items:[{party_group:'client',role:'委托人'}]).map(item=>seriesPartyRowHtml(item,id)).join('');
+function seriesPartyEditorHtml(items=[],id='seriesFormParties', includeBlank=true) {
+  const rows=(items.length||!includeBlank?items:[{party_group:'client',role:'委托人'}]).map(item=>seriesPartyRowHtml(item,id)).join('');
   return `<div class="series-party-editor" id="${id}">${rows}</div><button class="btn" type="button" style="margin-top:8px" onclick="addSeriesPartyRow('${id}')">＋ 添加当事人</button><span class="series-lookup-note">名称、诉讼地位均直接引用案件管理数据库；输入时可搜索，也可录入新名称。</span>`;
 }
 function addSeriesPartyRow(id,item={}) { const host=$(id);if(!host)return;host.insertAdjacentHTML('beforeend',seriesPartyRowHtml(item,id));activateSeriesLookups(host); }
 function syncSeriesPartyLookup(select) { const row=select.closest('[data-series-party-row]');const input=row?.querySelector('[data-series-lookup="clients"],[data-series-lookup="opponents"]');if(!input)return;input.dataset.seriesLookup=select.value==='client'?'clients':'opponents';input.removeAttribute('data-series-lookup-ready');activateSeriesLookups(row); }
-function collectSeriesPartyEditor(id) { return [...($(id)?.querySelectorAll('[data-series-party-row]')||[])].map(row=>({party_group:row.querySelector('[data-party-group]').value,role:row.querySelector('[data-series-lookup="party_roles"]')?.value.trim()||'',name:row.querySelector('[data-series-lookup="clients"],[data-series-lookup="opponents"]')?.value.trim()||'',credit_code:row.querySelector('[data-party-code]')?.value.trim()||''})).filter(item=>item.name||item.role); }
+function collectSeriesPartyEditor(id, keepIdentity=false) {
+  return [...($(id)?.querySelectorAll('[data-series-party-row]')||[])].map(row=>({
+    ...(keepIdentity?{id:Number(row.dataset.publicPartyId)||null}:{}),
+    party_group:row.querySelector('[data-party-group]').value,
+    role:row.querySelector('[data-series-lookup="party_roles"]')?.value.trim()||'',
+    name:row.querySelector('[data-series-lookup="clients"],[data-series-lookup="opponents"]')?.value.trim()||'',
+    credit_code:row.querySelector('[data-party-code]')?.value.trim()||'',
+  })).filter(item=>item.id||item.name||item.role);
+}
 const SERIES_HASH_PREFIX = '#series/';
+const SERIES_WORKSPACE_TAB_LABELS = {overview:'系列案中台', children:'子案信息主表', public:'系列案公共信息'};
 const initialSeriesViewState = (() => {
   const params = new URLSearchParams(location.search);
   const number = key => Math.max(0, Number(params.get(key) || 0));
@@ -117,7 +126,7 @@ let seriesViewStateTimer = null;
 function seriesHashForState() {
   const id = state.seriesWorkspace?.id;
   if (!id) return '';
-  return `${SERIES_HASH_PREFIX}${Number(id)}${state.seriesWorkspaceTab === 'public' ? '/public' : ''}`;
+  return `${SERIES_HASH_PREFIX}${Number(id)}${state.seriesWorkspaceTab === 'children' ? '' : '/' + state.seriesWorkspaceTab}`;
 }
 function notifyCaseManagerViewState() {
   if (!window.parent || window.parent === window) return;
@@ -125,7 +134,7 @@ function notifyCaseManagerViewState() {
   window.parent.postMessage({
     type: 'caseManagerViewState',
     seriesId: Number(state.seriesWorkspace?.id || 0),
-    seriesTab: state.seriesWorkspaceTab === 'public' ? 'public' : 'children',
+    seriesTab: state.seriesWorkspaceTab,
     bodyScrollTop: Number($('seriesWorkspaceBody')?.scrollTop || 0),
     tableScrollTop: Number(table?.scrollTop || 0),
     tableScrollLeft: Number(table?.scrollLeft || 0)
@@ -175,7 +184,7 @@ function clearSeriesHash() {
   notifyCaseManagerViewState();
 }
 function seriesResumeTargetFromHash() {
-  const match = location.hash.match(new RegExp(`^${SERIES_HASH_PREFIX.replace('#', '\\#')}(\\d+)(?:/(children|public))?$`));
+  const match = location.hash.match(new RegExp(`^${SERIES_HASH_PREFIX.replace('#', '\\#')}(\\d+)(?:/(overview|children|public))?$`));
   if (!match) return null;
   return { id: Number(match[1]), tab: match[2] || 'children' };
 }
@@ -190,9 +199,11 @@ async function closeSeriesWorkspace() {
   const workspace=state.seriesWorkspace,ticket=state.seriesWorkspaceLoadCounter;
   state.seriesClosing=true;
   try{await flushSeriesTableEditors();}catch(e){toast(e.message);state.seriesClosing=false;return;}
+  if (!await canLeaveSeriesPublicEditor()) { state.seriesClosing = false; return; }
   state.seriesClosing=false;
   if(ticket!==state.seriesWorkspaceLoadCounter||(state.seriesWorkspace!==workspace&&state.seriesWorkspace?.id!==workspace?.id))return;
   state.seriesWorkspaceLoadCounter=(state.seriesWorkspaceLoadCounter||0)+1;
+  discardSeriesPublicEditor();
   closeSeriesFilterPopover();
   closeSeriesSide();
   cancelSeriesTableClipboard();
@@ -201,6 +212,12 @@ async function closeSeriesWorkspace() {
   $('seriesWorkspace').setAttribute('aria-hidden', 'true');
   document.body.style.overflow = '';
   state.seriesWorkspace = null;
+  state.seriesOverview = null;
+  state.seriesWorkspaceNeedsReload = false;
+  state.seriesWorkspacePositions = null;
+  state.seriesGapFilter = '';
+  state.seriesGapPreviousFilters = null;
+  state.seriesStageFilter = '';
   state.seriesMobileCardLayout = null;
   state.seriesSelectedChildIds.clear();
   state.seriesCreateImportPreview = null;
@@ -233,6 +250,7 @@ function openNewSeries() {
   state.seriesCreateImportPreview = null;
   showSeriesWorkspace();
   $('seriesWorkspaceRibbonTabs').innerHTML = '';
+  $('seriesWorkspaceNav').hidden = true;
   $('seriesWorkspaceTitle').textContent = '新增系列案件';
   $('seriesWorkspaceSubtitle').textContent = '先设置共同当事人，也可直接上传电子表格生成首批子案';
   $('seriesWorkspaceActions').innerHTML = `<button class="btn series-close-btn" onclick="closeSeriesWorkspace()">取消</button><button class="btn primary" id="seriesCreateButton" onclick="createSeriesFromForm()">创建系列</button>`;
@@ -242,22 +260,21 @@ function openNewSeries() {
 }
 function seriesParentFormHtml(data = {}, creating = false) {
   const profile = data.profile || {};
-  const claimLines = (data.common_claims || []).map(c => [c.claim_code || '', c.claim_text || '', c.amount_text || '', c.currency || 'CNY', c.calculation_basis || '', c.legal_basis || '', c.notes || ''].join('\t')).join('\n');
-  const parentParties = (data.parties||[]).length ? data.parties : seriesAssociatedParties(data);
   const contactData = seriesPublicContactData(data);
   return `<div class="series-form-notice" id="seriesFormNotice" role="alert" aria-live="assertive"></div><section class="series-detail-block"><div class="series-form-grid">
-    <div class="full"><label>共同当事人</label>${seriesPartyEditorHtml(parentParties,'seriesFormParties')}<div class="series-paste-help">已自动带出系列关联的委托人/对方当事人；输入时可继续搜索案件管理数据库。</div></div>
+    <div class="full"><label>共同当事人</label>${seriesPartyEditorHtml(data.parties||[],'seriesFormParties',creating)}</div>
     <div class="full"><label>系列案件名称 *</label><input class="input" id="seriesFormTitle" value="${esc(data.title || '')}" placeholder="例如：某公司商品房预售合同系列纠纷"></div>
     <div><label>案件类型（案由）</label>${seriesLookupInput('seriesFormCaseType',data.case_type||'','case_types','点击选择或搜索案由')}</div>
     <div><label>当前阶段（系列层）</label>${seriesLookupInput('seriesFormStage',data.current_stage||'','stages','可留空，由子案进度汇总')}</div>
     <div class="full"><label>共同基本案情</label><textarea class="input" id="seriesFormFacts">${esc(profile.common_facts || '')}</textarea></div>
     <div class="full"><label>共同合同条款</label><textarea class="input" id="seriesFormContract">${esc(profile.common_contract_terms || '')}</textarea></div>
-    <div class="full"><label>共同诉讼/仲裁请求</label><textarea class="input" id="seriesFormClaims" placeholder="每行：请求编号 [Tab] 请求内容 [Tab] 金额 [Tab] 币种 [Tab] 计算口径 [Tab] 依据 [Tab] 备注">${esc(claimLines)}</textarea></div>
+    <div class="full"><label>共同诉讼/仲裁请求</label>${creating?'<textarea class="input" id="seriesFormClaims" placeholder="每行：请求编号 [Tab] 请求内容 [Tab] 金额 [Tab] 币种 [Tab] 计算口径 [Tab] 依据 [Tab] 备注"></textarea>':seriesPublicClaimEditorHtml(data.common_claims||[])}</div>
     <div class="full"><label>共同联系与备忘</label><div class="series-paste-help" style="margin:4px 0 9px">与普通案件使用相同的联系人分类、字段和通讯录同步能力；这里记录的是整个系列共同适用的信息。</div>${contactEditorHtml(contactData,{includeDisplayColumns:false,publicEditor:true})}</div>
     ${creating ? `<div class="full"><label>首批子案</label><div class="series-import-create"><div class="series-import-create-head"><div><strong>上传电子表格智能识别</strong><div class="series-paste-help">自动识别表头、当事人、案号、阶段、标的金额和本系列自定义列。</div></div><button class="btn primary" type="button" onclick="$('seriesInitialImportFile').click()">选择 Excel 文件</button></div><input type="file" id="seriesInitialImportFile" accept=".xlsx" hidden onchange="previewInitialSeriesImport(this.files?.[0])"><div id="seriesInitialImportPreview"></div></div><details style="margin-top:10px"><summary class="series-paste-help" style="cursor:pointer">也可以直接从表格复制后粘贴</summary><textarea class="input" id="seriesFormChildren" style="min-height:130px;margin-top:8px" placeholder="每行：子案编号 [Tab] 子案名称 [Tab] 当前阶段 [Tab] 委托人 [Tab] 对方 [Tab] 案号 [Tab] 受理机构 [Tab] 侧重点 [Tab] 备忘"></textarea><div class="series-paste-help">多名当事人可用“、”分隔。</div></details></div>` : ''}
   </div></section>`;
 }
 function seriesAssociatedParties(data={}) {
+  if (Array.isArray(data.child_party_rollup)) return data.child_party_rollup;
   const rows=[...(data.parties||[])];
   const seen=new Set(rows.map(item=>`${item.party_group||'other'}\u0000${item.name||''}`));
   for(const child of data.children||[]){
@@ -278,6 +295,52 @@ function parseSeriesParties(value) {
 }
 function parseSeriesCommonClaims(value) {
   return tabLines(value).map(cols => ({ claim_code:cols[0]||'', claim_text:cols[1]||'', amount_text:cols[2]||'', currency:cols[3]||'CNY', calculation_basis:cols[4]||'', legal_basis:cols[5]||'', notes:cols[6]||'' })).filter(c => c.claim_text || c.amount_text);
+}
+const SERIES_PUBLIC_CLAIM_FIELDS = {
+  claim_code:'请求编号', claim_text:'请求内容', amount_text:'金额', currency:'币种',
+  calculation_basis:'计算口径', legal_basis:'依据', notes:'备注',
+};
+function seriesPublicClaimRowHtml(item={}) {
+  const fields = Object.entries(SERIES_PUBLIC_CLAIM_FIELDS).map(([key,label]) => {
+    const attrs = `class="input" data-public-claim-field="${key}" aria-label="${label}" placeholder="${label}"`;
+    if (key === 'claim_text' || key === 'notes') return `<textarea ${attrs}>${esc(item[key]||'')}</textarea>`;
+    return `<input ${attrs} value="${esc(item[key] ?? (key==='currency'?'CNY':''))}">`;
+  });
+  return `<article class="series-subrecord" data-public-claim-id="${Number(item.id)||''}">
+    <div class="series-subrecord-toolbar">
+      <button class="btn" type="button" onclick="moveSeriesPublicClaim(this,-1)">上移</button>
+      <button class="btn" type="button" onclick="moveSeriesPublicClaim(this,1)">下移</button>
+      <button class="btn danger" type="button" onclick="this.closest('[data-public-claim-id]').remove()">删除</button>
+    </div><div class="series-subrecord-grid">${fields.join('')}</div></article>`;
+}
+function seriesPublicClaimEditorHtml(items) {
+  return `<div class="series-subrecord-list" id="seriesPublicClaimRows">${items.map(seriesPublicClaimRowHtml).join('')}</div>
+    <button class="btn" type="button" onclick="addSeriesPublicClaim()">＋ 添加共同请求</button>
+    <details><summary>从表格粘贴新请求</summary>
+      <textarea class="input" id="seriesPublicClaimPaste" aria-label="粘贴新请求" placeholder="每行：请求编号 [Tab] 请求内容 [Tab] 金额 [Tab] 币种 [Tab] 计算口径 [Tab] 依据 [Tab] 备注"></textarea>
+      <button class="btn" type="button" onclick="appendSeriesPublicClaims()">添加粘贴的请求</button>
+    </details>`;
+}
+function addSeriesPublicClaim(item={}) {
+  $('seriesPublicClaimRows')?.insertAdjacentHTML('beforeend',seriesPublicClaimRowHtml(item));
+}
+function appendSeriesPublicClaims() {
+  const input = $('seriesPublicClaimPaste'), items = parseSeriesCommonClaims(input?.value);
+  if (!items.length) return toast('请粘贴含请求内容或金额的数据行');
+  items.forEach(addSeriesPublicClaim);
+  input.value = '';
+}
+function moveSeriesPublicClaim(button,direction) {
+  const row=button.closest('[data-public-claim-id]');
+  const neighbor=direction<0?row?.previousElementSibling:row?.nextElementSibling;
+  if (neighbor) direction<0?neighbor.before(row):neighbor.after(row);
+  button.focus();
+}
+function collectSeriesPublicClaims() {
+  return [...($('seriesPublicClaimRows')?.children||[])].map(row=>({
+    id:Number(row.dataset.publicClaimId)||null,
+    ...Object.fromEntries([...row.querySelectorAll('[data-public-claim-field]')].map(input=>[input.dataset.publicClaimField,input.value.trim()])),
+  })).filter(item=>item.id||item.claim_text||item.amount_text||item.claim_code||item.notes||item.calculation_basis||item.legal_basis);
 }
 function seriesPublicContactData(data = {}) {
   const profile = data?.profile || {};
@@ -368,37 +431,84 @@ function offlineSeriesData(id) {
   return {...item, profile, common_claims:item.common_claims||[], children, stats:{total:visibleChildren.length,active:visibleChildren.filter(c=>c.source_status==='active').length,archived:visibleChildren.filter(c=>c.source_status==='archived').length,deleted:children.filter(c=>c.source_status==='deleted').length,overdue:0,next_7_days:0,total_reminders:0,stage_distribution:stages,claim_totals:tableTotals,amount_source:amountCount?'table_columns':'structured_claims',amount_columns:amountColumns.map(column=>column.label)}};
 }
 async function openSeriesWorkspace(id, tab) {
+  id = Number(id);
+  tab = isSeriesWorkspaceTab(tab) ? tab : seriesPreferredTab(id);
+  if (Number(state.seriesWorkspace?.id) === id) return switchSeriesWorkspaceTab(tab);
   caseDetailLoadSequence += 1;
   const ticket=state.seriesWorkspaceLoadCounter=(state.seriesWorkspaceLoadCounter||0)+1;
   try{await flushSeriesTableEditors();}catch(e){return toast(e.message);}
   if(ticket!==state.seriesWorkspaceLoadCounter)return;
+  if (!await canLeaveSeriesPublicEditor() || ticket !== state.seriesWorkspaceLoadCounter) return;
+  discardSeriesPublicEditor();
+  closeSeriesSide();
   cancelSeriesTableClipboard();
   showSeriesWorkspace();
+  state.seriesWorkspace = null;
+  state.seriesOverview = null;
+  state.seriesWorkspaceNeedsReload = false;
+  state.seriesWorkspacePositions = {};
+  state.seriesGapFilter = '';
+  state.seriesGapPreviousFilters = null;
+  state.seriesStageFilter = '';
+  state.seriesChildQuery = '';
+  state.seriesColumnFilters = {};
+  state.seriesSortKey = '';
+  state.seriesSortRules = [];
   state.seriesTableEditMode = false;
   state.seriesShowHiddenRows = false;
   state.seriesTableFocusMode = false;
-  state.seriesWorkspaceTab = tab === 'public' ? 'public' : 'children';
+  state.seriesWorkspaceTab = tab;
   state.seriesMobileCardLayout = null;
   state.seriesPublicEditMode = false;
+  state.seriesPublicInlineEditKey = '';
   state.seriesCellSelection = null;
   state.seriesCellMultiSelection.clear();
   state.seriesUndoStack = [];
   state.seriesRedoStack = [];
   state.seriesHistoryBusy = false;
   $('seriesWorkspace').classList.remove('table-focus');
+  $('seriesWorkspaceTitle').textContent = '系列案件';
+  $('seriesWorkspaceSubtitle').textContent = '';
   $('seriesWorkspaceRibbonTabs').innerHTML = '';
+  $('seriesWorkspaceNav').hidden = true;
+  $('seriesWorkspaceActions').innerHTML = '<button class="series-back-link" type="button" onclick="closeSeriesWorkspace()">返回案件列表</button>';
   $('seriesWorkspaceBody').innerHTML = '<div class="empty">正在加载系列案件...</div>';
   try {
-    const data = isOfflineReadonly() ? offlineSeriesData(id) : await api(`/api/case-manager/series/${id}`);
+    const data = await readSeriesWorkspaceTab(id, tab);
     if(ticket!==state.seriesWorkspaceLoadCounter)return;
     if (!data) throw new Error('离线缓存中未找到系列案件');
-    state.seriesWorkspace = decorateSeriesWorkspaceChildren(data);
+    if (tab === 'overview') state.seriesOverview = data;
+    state.seriesWorkspace = isOfflineReadonly() || tab !== 'overview' ? decorateSeriesWorkspaceChildren(data) : data;
     state.seriesSelectedChildIds.clear();
     renderSeriesWorkspace();
     restoreInitialSeriesViewPosition();
     persistSeriesHash();
     notifySeriesWorkspaceContext();
   } catch (e) { if(ticket===state.seriesWorkspaceLoadCounter){toast(e.message);await closeSeriesWorkspace();} }
+}
+function readSeriesWorkspaceTab(id, tab) {
+  if (isOfflineReadonly()) return offlineSeriesData(id);
+  const suffix = {overview:'/overview', public:'?view=public', children:''}[tab];
+  return api(`/api/case-manager/series/${id}${suffix}`);
+}
+function invalidateSeriesOverview() {
+  state.seriesOverview = null;
+}
+async function refreshSeriesOverview() {
+  const workspace = state.seriesWorkspace;
+  if (!workspace?.id || state.seriesWorkspaceTab !== 'overview' || isOfflineReadonly()) return false;
+  state.seriesWorkspaceNeedsReload = true;
+  const revision = state.seriesOverviewRefresh = (state.seriesOverviewRefresh || 0) + 1;
+  try {
+    const data = await readSeriesWorkspaceTab(workspace.id,'overview');
+    if (state.seriesWorkspace !== workspace || state.seriesWorkspaceTab !== 'overview' || state.seriesOverviewRefresh !== revision) return false;
+    state.seriesOverview = data;
+    renderSeriesWorkspace();
+    return true;
+  } catch (error) {
+    if (state.seriesWorkspace === workspace && state.seriesOverviewRefresh === revision) toast(error.message || '事项已保存，中台刷新失败');
+    return false;
+  }
 }
 function seriesMoney(totals = {}) {
   const parts = Object.entries(totals).map(([currency,value]) => `${currency} ${Number(value || 0).toLocaleString('zh-CN',{maximumFractionDigits:2})}`);
@@ -432,6 +542,7 @@ function restoreSeriesTablePosition(position) {
   const body=$('seriesWorkspaceBody'),table=document.querySelector('#seriesChildTableHost .series-table-wrap');
   if(!body||!table)return;
   body.scrollTop=position.bodyTop;table.scrollTop=position.tableTop;table.scrollLeft=position.left;
+  table.seriesRows?.reveal(position);
   syncSeriesTableStickyOffset();
   const row=[...table.querySelectorAll('tbody tr[data-series-child-id]')].find(row=>row.dataset.seriesChildId===position.rowId);
   const column=[...table.querySelectorAll('thead th[data-series-column-key]')].find(cell=>cell.dataset.seriesColumnKey===position.columnKey);
@@ -459,11 +570,10 @@ async function toggleSeriesTableEditMode(){
       if(results.includes(false))return;
     }
     if(state.seriesWorkspace!==workspace||$('seriesChildTableHost')!==host)return;
-    const position=captureSeriesTablePosition(),stage=$('seriesStageFilter')?.value||'';
+    const position=captureSeriesTablePosition();
     state.seriesTableEditMode=!state.seriesTableEditMode;
     if(!state.seriesTableEditMode){cancelSeriesTableClipboard();state.seriesSelectedChildIds.clear();state.seriesCellSelection=null;state.seriesCellMultiSelection.clear();state.seriesShowHiddenRows=false;}
     renderSeriesWorkspace();
-    if($('seriesStageFilter')){$('seriesStageFilter').value=stage;if(stage)renderSeriesChildTable();}
     restoreSeriesTablePosition(position);
     const renderedHost=$('seriesChildTableHost');
     requestAnimationFrame(()=>{if($('seriesChildTableHost')===renderedHost)restoreSeriesTablePosition(position);});
@@ -473,22 +583,47 @@ async function toggleSeriesTableEditMode(){
   }
 }
 async function switchSeriesWorkspaceTab(tab) {
-  if(!['children','public'].includes(tab))return;
+  if (!isSeriesWorkspaceTab(tab) || !state.seriesWorkspace?.id) return false;
   const ticket=state.seriesTabTicket=(state.seriesTabTicket||0)+1,loadTicket=state.seriesWorkspaceLoadCounter;
-  if(state.seriesWorkspaceTab===tab)return;
+  const currentTab = state.seriesWorkspaceTab;
+  if (currentTab === tab) return true;
   if(state.seriesWorkspaceTab==='children'){try{await flushSeriesTableEditors();}catch(e){return toast(e.message);}}
   if(ticket!==state.seriesTabTicket||loadTicket!==state.seriesWorkspaceLoadCounter)return;
-  if(state.seriesPublicEditMode&&!confirm('尚未保存公共信息修改，确认放弃并切换页面？'))return;
+  const workspace = state.seriesWorkspace;
+  let data;
+  try {
+    if (tab === 'overview' || state.seriesWorkspaceNeedsReload || (tab === 'children' && !Array.isArray(workspace.children)) ||
+        (tab === 'public' && !workspace.profile)) {
+      data = await readSeriesWorkspaceTab(workspace.id, tab);
+    }
+  } catch (error) {
+    if (ticket === state.seriesTabTicket && loadTicket === state.seriesWorkspaceLoadCounter) toast(error.message || '系列案件加载失败');
+    return false;
+  }
+  if (ticket !== state.seriesTabTicket || loadTicket !== state.seriesWorkspaceLoadCounter || state.seriesWorkspace !== workspace) return false;
+  if (!await canLeaveSeriesPublicEditor()) return false;
+  if (ticket !== state.seriesTabTicket || loadTicket !== state.seriesWorkspaceLoadCounter || state.seriesWorkspace !== workspace) return false;
+  const body = $('seriesWorkspaceBody');
+  state.seriesWorkspacePositions ||= {};
+  state.seriesWorkspacePositions[currentTab] = {body:body.scrollTop, table:currentTab === 'children' ? captureSeriesTablePosition() : null};
   closeSeriesFilterPopover();
-  state.seriesPublicEditMode = false;
+  closeSeriesSide();
   state.seriesWorkspaceTab = tab;
-  state.seriesCellSelection = null;
-  state.seriesCellMultiSelection.clear();
-  const restoreTabFocus = document.activeElement?.matches('.series-title-toggle');
+  discardSeriesPublicEditor();
+  if (tab === 'overview') state.seriesOverview = data;
+  else if (data) {
+    state.seriesWorkspace = decorateSeriesWorkspaceChildren(data);
+    state.seriesWorkspaceNeedsReload = false;
+  }
+  const restoreTabFocus = document.activeElement?.matches('[data-series-workspace-tab]');
   renderSeriesWorkspace();
-  if (restoreTabFocus) $('seriesWorkspaceTitle').querySelector('button')?.focus({preventScroll:true});
+  const position = state.seriesWorkspacePositions[tab];
+  body.scrollTop = position?.body || 0;
+  if (position?.table) restoreSeriesTablePosition(position.table);
+  if (restoreTabFocus) document.querySelector(`[data-series-workspace-tab="${tab}"]`)?.focus({preventScroll:true});
   persistSeriesHash();
   notifySeriesWorkspaceContext();
+  return true;
 }
 async function flushSeriesTableEditors(){
   document.querySelector('#seriesChildTableHost .series-cell-rich-input:focus')?.blur();
@@ -616,13 +751,16 @@ function seriesWorkspaceMainToolsHtml(stats={}) {
   const editing=!isOfflineReadonly()&&state.seriesTableEditMode;
   if(!editing&&['insert','view'].includes(state.seriesRibbonTab))state.seriesRibbonTab='start';
   const active=state.seriesRibbonTab||'start';
-  return `<div class="series-ribbon" aria-label="主表工具栏">
+  const gapLabel = state.seriesGapFilter && SERIES_DATA_GAP_LABELS[state.seriesGapFilter];
+  const gapBanner = gapLabel ? `<div class="series-gap-banner"><strong>${gapLabel}</strong><button type="button" class="btn" id="seriesGapClear" onclick="clearSeriesDataGap()">恢复原筛选</button></div>` : '';
+  return `${gapBanner}<div class="series-ribbon" aria-label="主表工具栏">
     <button class="btn" id="seriesCancelClipboard" type="button" onclick="cancelSeriesTableClipboard()" hidden>取消复制</button>
     <div class="series-ribbon-group" data-ribbon-panel="start" ${active==='start'?'':'hidden'}><div>${editing?`<button class="btn" id="seriesUndoButton" onclick="undoSeriesEdit()" ${state.seriesUndoStack.length?'':'disabled'}>↶ 撤销</button><button class="btn" id="seriesRedoButton" onclick="redoSeriesEdit()" ${state.seriesRedoStack.length?'':'disabled'}>↷ 重做</button><button class="btn" onclick="seriesClipboardMenuAction('copy')">复制</button><button class="btn" onclick="seriesClipboardMenuAction('cut')">剪切</button><button class="btn" onclick="seriesClipboardMenuAction('paste')">粘贴</button>${seriesSheetBarHtml()}`:'<span class="series-ribbon-label">浏览模式</span>'}</div></div>
     ${editing?`<div class="series-ribbon-group" data-ribbon-panel="insert" ${active==='insert'?'':'hidden'}><span class="series-ribbon-label">行和列</span><div><button class="btn" onclick="openSeriesInsertRowsPanel()">插入行</button><button class="btn" onclick="openSeriesInsertColumnsPanel()">插入列</button><button class="btn" onclick="openSeriesColumnManager()">管理列</button><button class="btn danger" id="seriesDeleteSelectedRows" onclick="deleteSelectedSeriesRows()" ${state.seriesSelectedChildIds.size?'':'disabled'}>删除所选行</button></div></div>`:''}
-    <div class="series-ribbon-group" data-ribbon-panel="data" ${active==='data'?'':'hidden'}><span class="series-ribbon-label">查找与筛选</span><div><input class="input series-main-search" placeholder="搜索表格内容" value="${esc(state.seriesChildQuery)}" oninput="state.seriesChildQuery=this.value;renderSeriesChildTable()"><select class="input" id="seriesStageFilter" onchange="renderSeriesChildTable()"><option value="">全部阶段</option>${Object.keys(stats.stage_distribution||{}).map(x=>`<option>${esc(x)}</option>`).join('')}</select><button class="btn" onclick="clearSeriesTableFilters()">清除筛选/排序</button>${editing?'<button class="btn" onclick="openSeriesToolsPanel()">查找与填充</button>':''}</div></div>
+    <div class="series-ribbon-group" data-ribbon-panel="data" ${active==='data'?'':'hidden'}><span class="series-ribbon-label">查找与筛选</span><div><input class="input series-main-search" placeholder="搜索表格内容" value="${esc(state.seriesChildQuery)}" oninput="state.seriesChildQuery=this.value;renderSeriesChildTable()"><select class="input" id="seriesStageFilter" onchange="state.seriesStageFilter=this.value;renderSeriesChildTable()"><option value="">全部阶段</option>${Object.keys(stats.stage_distribution||{}).map(x=>`<option ${state.seriesStageFilter === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><button class="btn" onclick="clearSeriesTableFilters()">清除筛选/排序</button>${editing?'<button class="btn" onclick="openSeriesToolsPanel()">查找与填充</button>':''}</div></div>
     ${editing?`<div class="series-ribbon-group" data-ribbon-panel="view" ${active==='view'?'':'hidden'}><span class="series-ribbon-label">视图</span><div><button class="btn" onclick="openSeriesAdvancedPanel()">视图与列设置</button><button class="btn" id="seriesHiddenRowsToggle" onclick="toggleSeriesHiddenRowsView()">${state.seriesShowHiddenRows?'收起隐藏行':'显示隐藏行'}${hiddenCount?`（${hiddenCount}）`:''}</button><button class="btn" id="seriesHideSelectedRows" onclick="setSelectedSeriesRowsHidden(${state.seriesShowHiddenRows?'false':'true'})" ${state.seriesSelectedChildIds.size?'':'disabled'}>${state.seriesShowHiddenRows?'恢复所选行':'隐藏所选行'}</button></div></div>`:''}
     <span id="seriesSelectionSummary" class="series-paste-help"></span>
+    ${editing?`<button class="btn series-selection-batch" id="seriesSelectionBatch" type="button" onclick="openSeriesBatchPanel()"${state.seriesSelectedChildIds.size?'':' hidden'}>批量操作</button>`:''}
   </div>`;
 }
 function seriesWorkspaceRibbonTabsHtml() {
@@ -645,8 +783,10 @@ function seriesPublicInfoHtml(data) {
     ${seriesParentFormHtml(data,false)}
   </div>`;
   const stats=data.stats||{}, profile=data.profile||{}, contactData=seriesPublicContactData(data);
-  const parties=(data.parties||[]).length?data.parties:seriesAssociatedParties(data);
-  const partyHtml=parties.filter(item=>item.party_group==='client').map(item=>`<div class="series-public-party"><strong>${esc(item.name||'未填写名称')} <span class="tag">${esc(item.client_type||'委托人')}</span></strong><span class="series-public-party-meta">联系人：${esc(item.client_contact_person||'未录入')} · 电话：${esc(item.client_phone||'未录入')}${item.client_legal_representative?` · 法定代表人：${esc(item.client_legal_representative)}`:''}</span><span class="series-public-party-meta">${esc([item.client_identity_code?`统一社会信用代码：${item.client_identity_code}`:'',item.client_registration_status,item.client_registered_capital,item.client_address].filter(Boolean).join(' · '))}</span></div>`).join('')||'<span class="contact-empty">暂无共同委托人</span>';
+  const offline=isOfflineReadonly();
+  const parties=data.parties||[];
+  const relatedParties=parties.length?[]:(data.child_party_rollup||seriesAssociatedParties(data));
+  const partyHtml=parties.map(item=>`<div class="series-public-party"><strong>${esc(item.name||'未填写名称')} <span class="tag">${esc(item.role||item.client_type||(item.party_group==='client'?'委托人':'其他当事人'))}</span></strong>${item.party_group==='client'?`<span class="series-public-party-meta">联系人：${esc(item.client_contact_person||'未录入')} · 电话：${esc(item.client_phone||'未录入')}${item.client_legal_representative?` · 法定代表人：${esc(item.client_legal_representative)}`:''}</span>`:''}<span class="series-public-party-meta">${esc([item.credit_code||item.client_identity_code,item.client_registration_status,item.client_registered_capital,item.client_address].filter(Boolean).join(' · '))}</span></div>`).join('')||'<span class="contact-empty">暂无共同当事人</span>';
   const claims=(data.common_claims||[]).map(item=>`<li><strong>${esc(item.claim_text||item.claim_code||'请求项')}</strong>${item.amount_text?` · ${esc(item.currency||'CNY')} ${esc(item.amount_text)}`:''}${item.legal_basis?`<br><span class="series-paste-help">${esc(item.legal_basis)}</span>`:''}</li>`).join('')||'<li>暂无共同请求</li>';
   const inline=state.seriesPublicInlineEditKey;
   const fieldAttrs=key=>`data-series-public-field-key="${esc(key)}"`;
@@ -660,74 +800,314 @@ function seriesPublicInfoHtml(data) {
   }).join('');
   const newCustomField=inline==='custom:new'?`<section class="series-public-section series-public-inline-edit"><h3>新增自定义字段</h3><input class="input" id="seriesCustomFieldLabel" placeholder="字段名称，例如：共同争议焦点"><textarea class="input series-public-inline-value" id="seriesCustomFieldValue" oninput="resizeSeriesPublicInlineEditor(this)" placeholder="字段内容"></textarea><p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesCustomField()">保存</button></p></section>`:`<section class="series-public-section"><h3>自定义字段</h3><p><button class="btn" type="button" onclick="openSeriesCustomFieldEditor()">＋ 新增自定义字段</button></p></section>`;
   return `<div class="series-tab-panel public">
-    <div class="series-stats">${seriesStat('子案总数',stats.total||0)}${seriesStat('在办',stats.active||0)}${seriesStat('已结案',stats.archived||0)}${seriesStat('逾期事项',stats.overdue||0,'series-risk')}${seriesStat('未来7日',stats.next_7_days||0)}${seriesStat('请求金额',seriesMoney(stats.claim_totals),'',stats.amount_source==='table_columns'?`汇总：${(stats.amount_columns||[]).join('、')}`:'汇总结构化请求项')}</div>
+    <div class="series-stats">${seriesStat('子案总数',stats.total||0)}${seriesStat('在办',stats.active||0)}${seriesStat('已结案',stats.archived||0)}${seriesStat('过去日期记录',offline?'—':stats.overdue||0,'',offline?'离线时不可用':'含历史日程')}${seriesStat('未来7日日期记录',offline?'—':stats.next_7_days||0,'',offline?'离线时不可用':'')}${seriesStat('请求金额',seriesMoney(stats.claim_totals),'',stats.amount_source==='table_columns'?`汇总：${(stats.amount_columns||[]).join('、')}`:'汇总结构化请求项')}</div>
     <div class="series-public-grid">
-      ${inline==='parties'?`<section class="series-public-section series-public-inline-edit full" ${fieldAttrs('parties')}><h3>${esc(seriesPublicFieldLabel('parties','共同当事人'))}</h3>${seriesLookupInput('seriesPublicClientNames',parties.filter(item=>item.party_group==='client').map(item=>item.name).filter(Boolean).join('、'),'clients','搜索委托人管理库，可用“、”分隔多个委托人').replace('autocomplete="off"','autocomplete="off" oninput="previewSeriesPublicClients(this.value)"')}<div class="series-public-parties" id="seriesPublicClientPreview"></div><p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesPublicField('parties')">保存</button></p></section>`:`<section class="series-public-section full" ${fieldAttrs('parties')}><h3>${esc(seriesPublicFieldLabel('parties','共同当事人'))} <button class="btn" type="button" onclick="openSeriesPublicFieldEditor('parties')">编辑</button></h3><div class="series-public-parties">${partyHtml}</div></section>`}
+      ${seriesPublicFieldHidden('parties')?'':inline==='parties'?`<section class="series-public-section series-public-inline-edit full" ${fieldAttrs('parties')}><h3>${esc(seriesPublicFieldLabel('parties','共同当事人'))}</h3>${seriesPartyEditorHtml(parties,'seriesPublicParties',false)}<p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesPublicField('parties')">保存</button></p></section>`:`<section class="series-public-section full" ${fieldAttrs('parties')}><h3>${esc(seriesPublicFieldLabel('parties','共同当事人'))} <button class="btn" type="button" onclick="openSeriesPublicFieldEditor('parties')">编辑</button></h3><div class="series-public-parties">${partyHtml}</div>${relatedParties.length?`<p class="series-paste-help">子案涉及：${esc(relatedParties.map(item=>item.name).filter(Boolean).join('、'))}</p>`:''}</section>`}
       ${textSection('title','系列案件名称',data.title||'')}
       ${inline==='case_type'?`<section class="series-public-section series-public-inline-edit" ${fieldAttrs('case_type')}><h3>${esc(seriesPublicFieldLabel('case_type','案件类型（案由）'))}</h3>${seriesLookupInput('seriesPublicCaseType',data.case_type||'','case_types','搜索或选择案件类型')}<p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesPublicField('case_type')">保存</button></p></section>`:textSection('case_type','案件类型（案由）',data.case_type||'')}
       ${seriesPublicFieldHidden('current_stage')?'':inline==='current_stage'?`<section class="series-public-section series-public-inline-edit" ${fieldAttrs('current_stage')}><h3>${esc(seriesPublicFieldLabel('current_stage','当前阶段（系列层）'))}</h3>${seriesLookupInput('seriesPublicInlineValue',data.current_stage||'','stages','选择当前阶段')}<p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesPublicField('current_stage')">保存</button></p></section>`:textSection('current_stage','当前阶段（系列层）',data.current_stage||'')}
       ${textSection('common_facts','共同基本案情',profile.common_facts||'')}
       ${textSection('common_contract_terms','共同合同条款',profile.common_contract_terms||'')}
-      ${textSection('common_claims','共同诉讼／仲裁请求',seriesCommonClaimsText(data.common_claims||[]),`<ol class="series-public-list">${claims}</ol>`)}
+      ${inline==='common_claims'?`<section class="series-public-section series-public-inline-edit full" ${fieldAttrs('common_claims')}>
+        <h3>${esc(seriesPublicFieldLabel('common_claims','共同诉讼／仲裁请求'))}</h3>${seriesPublicClaimEditorHtml(data.common_claims||[])}
+        <p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesPublicField('common_claims')">保存</button></p></section>`
+        :textSection('common_claims','共同诉讼／仲裁请求','',`<ol class="series-public-list">${claims}</ol>`)}
       <section class="series-public-section" ${fieldAttrs('stage_distribution')}><h3>子案阶段分布</h3><p>${esc(seriesStageText(stats.stage_distribution))}</p></section>
       ${customFields}${newCustomField}
       ${inline==='series_memo'?`<section class="series-public-section series-public-inline-edit full series-public-contact" ${fieldAttrs('series_memo')}><h3>共同联系与备忘</h3><div class="series-paste-help series-public-contact-help">可添加多组联系人和案件备忘；保存后，非编辑模式将按相同分类显示。</div><div class="series-form-grid series-public-inline-contact-form"><div class="full">${contactEditorHtml(contactData,{includeDisplayColumns:false,publicEditor:true})}</div></div><p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesPublicField('series_memo')">保存</button></p></section>`:`<section class="series-public-section full series-public-contact" ${fieldAttrs('series_memo')}><h3>共同联系与备忘 <button class="btn" type="button" onclick="openSeriesPublicFieldEditor('series_memo')">编辑联系与备忘</button></h3>${caseContactHub(contactData, false, { includeMemo: true })}</section>`}
     </div>
   </div>`;
 }
-function seriesCommonClaimsText(items=[]){return items.map(item=>[item.claim_code||'',item.claim_text||'',item.amount_text||'',item.currency||'CNY',item.calculation_basis||'',item.legal_basis||'',item.notes||''].join('\t')).join('\n');}
 function resizeSeriesPublicInlineEditor(input){if(input?.tagName!=='TEXTAREA')return;input.style.height='auto';input.style.height=`${input.scrollHeight}px`;}
-async function previewSeriesPublicClients(value){const host=$('seriesPublicClientPreview'),names=String(value||'').split(/[、,，]/).map(item=>item.trim()).filter(Boolean);if(!host)return;if(!names.length){host.innerHTML='';return;}try{const data=await api(`/api/case-manager/clients?q=${encodeURIComponent(names.join(' '))}`),items=(data.items||[]).filter(item=>names.includes(item.name));host.innerHTML=items.map(item=>`<div class="series-public-party"><strong>${esc(item.name)} <span class="tag">${esc(item.client_type||'委托人')}</span></strong><span class="series-public-party-meta">联系人：${esc(item.contact_person||'未录入')} · 电话：${esc(item.phone||'未录入')}${item.legal_representative?` · 法定代表人：${esc(item.legal_representative)}`:''}</span><span class="series-public-party-meta">${esc([item.identity_code?`统一社会信用代码：${item.identity_code}`:'',item.registration_status,item.address].filter(Boolean).join(' · '))}</span></div>`).join('')||'<span class="series-paste-help">未在委托人管理库中匹配到该名称。</span>';}catch(e){host.innerHTML='';}}
 function seriesPublicFieldSettings(){return state.seriesWorkspace?.profile?.public_field_settings||[];}
 function seriesPublicFieldSetting(key){return seriesPublicFieldSettings().find(item=>item.key===key)||{};}
 function seriesPublicFieldLabel(key,fallback){return seriesPublicFieldSetting(key).label||fallback;}
 function seriesPublicFieldHidden(key){return seriesPublicFieldSetting(key).hidden===true;}
-function seriesPublicUpdateBody(){const data=seriesPublicContactData(state.seriesWorkspace||{}),profile=data.profile||{};return {title:data.title||'',case_type:data.case_type||'',current_stage:data.current_stage||'',court_contact:data.court_contact||'',party_contact:data.party_contact||'',memo:data.memo||'',profile:{common_facts:profile.common_facts||'',common_contract_terms:profile.common_contract_terms||'',series_memo:data.memo||'',custom_fields:(profile.custom_fields||[]).map(field=>({...field})),public_field_order:[...(profile.public_field_order||[])],public_field_settings:(profile.public_field_settings||[]).map(field=>({...field}))},parties:data.parties||[],common_claims:data.common_claims||[]};}
+function seriesPublicValue(data,field) {
+  const profile=data.profile||{};
+  const text=value=>String(value??'').trim();
+  if (field==='parties') return (data.parties||[]).map(row=>({
+    id:Number(row.id), party_group:row.party_group==='client'?'client':'other',
+    role:text(row.role), name:text(row.name), credit_code:text(row.credit_code),
+  }));
+  if (field==='common_claims') return (data.common_claims||[]).map(row=>({
+    id:Number(row.id),
+    ...Object.fromEntries(Object.keys(SERIES_PUBLIC_CLAIM_FIELDS).map(key=>[key,text(row[key])])),
+  }));
+  if (field.startsWith('custom:')) {
+    const row=(profile.custom_fields||[]).find(item=>item.key===field.slice(7));
+    return row?{...row}:null;
+  }
+  if (field==='public_field_settings') return (profile[field]||[]).map(item=>({...item}));
+  if (field==='public_field_order') return [...(profile[field]||[])];
+  if (field==='series_memo') return seriesPublicContactData(data).memo;
+  if (field==='common_facts'||field==='common_contract_terms') return text(profile[field]);
+  return text(data[field]);
+}
+function seriesPublicChanges(workspace,next,initial,expectedValues) {
+  return Object.fromEntries(Object.entries(next).flatMap(([field,value])=>{
+    const expected=expectedValues?expectedValues[field]:seriesPublicValue(workspace,field);
+    return JSON.stringify(value)===JSON.stringify(initial?initial[field]:expected)
+      ? [] : [[field,{expected,value}]];
+  }));
+}
 function prepareSeriesPublicFieldOrder(){const grid=document.querySelector('#seriesWorkspace .series-public-grid');if(!grid)return;const order=state.seriesWorkspace?.profile?.public_field_order||[],rank=new Map(order.map((key,index)=>[key,index]));const cards=[...grid.children];cards.sort((a,b)=>{const ar=rank.has(a.dataset.seriesPublicFieldKey)?rank.get(a.dataset.seriesPublicFieldKey):Number.MAX_SAFE_INTEGER,br=rank.has(b.dataset.seriesPublicFieldKey)?rank.get(b.dataset.seriesPublicFieldKey):Number.MAX_SAFE_INTEGER;return ar-br;}).forEach(card=>grid.appendChild(card));}
 function seriesPublicFieldDefinitions(){const custom=(state.seriesWorkspace?.profile?.custom_fields||[]).map(field=>({key:`custom:${field.key}`,label:seriesPublicFieldLabel(`custom:${field.key}`,field.label||'未命名自定义字段'),custom:true}));return [{key:'parties',label:'共同当事人'},{key:'title',label:'系列案件名称'},{key:'case_type',label:'案件类型（案由）'},{key:'current_stage',label:'当前阶段（系列层）'},{key:'common_facts',label:'共同基本案情'},{key:'common_contract_terms',label:'共同合同条款'},{key:'common_claims',label:'共同诉讼／仲裁请求'},{key:'stage_distribution',label:'子案阶段分布'},...custom,{key:'series_memo',label:'共同联系与备忘'}].map(field=>({...field,label:seriesPublicFieldLabel(field.key,field.label)}));}
 function currentSeriesPublicFieldOrder(){const fields=seriesPublicFieldDefinitions(),valid=new Set(fields.map(field=>field.key)),saved=state.seriesWorkspace?.profile?.public_field_order||[];return [...saved.filter(key=>valid.has(key)),...fields.map(field=>field.key).filter(key=>!saved.includes(key))];}
-function renderSeriesPublicFieldOrderPanel(){const host=$('seriesPublicFieldOrderList');if(!host)return;const definitions=new Map(seriesPublicFieldDefinitions().map(field=>[field.key,field]));host.innerHTML=(state.seriesPublicFieldOrderDraft||[]).map((key,index)=>{const field=definitions.get(key)||{label:key},hidden=seriesPublicFieldHidden(key),custom=key.startsWith('custom:');return `<div class="series-column-item ${hidden?'is-hidden':''}" data-series-public-field-key="${esc(key)}" draggable="true" ondragstart="startSeriesPublicFieldOrderDrag(event,'${esc(key)}')" ondragover="dragOverSeriesPublicFieldOrder(event)" ondragleave="event.currentTarget.classList.remove('drag-over')" ondrop="dropSeriesPublicFieldOrder(event,'${esc(key)}')" ondragend="finishSeriesPublicFieldOrderDrag()"><span>${index+1}</span><strong>⋮⋮</strong><input class="input" value="${esc(field.label)}" oninput="updateSeriesPublicFieldLabel('${esc(key)}',this.value)"><button class="btn" type="button" onclick="toggleSeriesPublicFieldHidden('${esc(key)}')">${hidden?'恢复':'删除'}</button>${custom?`<button class="btn danger" type="button" onclick="deleteSeriesCustomFieldFromManager('${esc(key)}')">彻底删除</button>`:''}</div>`;}).join('');}
-function openSeriesPublicFieldOrderPanel(){if(!requireOnlineAction())return;state.seriesPublicFieldOrderDraft=currentSeriesPublicFieldOrder();showSeriesSide('编辑字段','拖动字段目录调整顺序；可改名或删除字段。自定义字段仅在此处提供彻底删除。',`<div class="series-column-list" id="seriesPublicFieldOrderList"></div>`,`<button class="btn" onclick="closeSeriesSide()">取消</button><button class="btn" onclick="resetSeriesPublicFieldOrder()">恢复默认</button><button class="btn primary" onclick="saveSeriesPublicFieldOrder()">保存字段设置</button>`);renderSeriesPublicFieldOrderPanel();}
-function updateSeriesPublicFieldLabel(key,label){const body=seriesPublicUpdateBody(),settings=body.profile.public_field_settings,entry=settings.find(item=>item.key===key);if(entry)entry.label=label.trim();else settings.push({key,label:label.trim(),hidden:false});state.seriesWorkspace.profile.public_field_settings=settings;}
-function toggleSeriesPublicFieldHidden(key){const settings=state.seriesWorkspace.profile.public_field_settings||[],entry=settings.find(item=>item.key===key);if(entry)entry.hidden=!entry.hidden;else settings.push({key,label:'',hidden:true});state.seriesWorkspace.profile.public_field_settings=settings;renderSeriesPublicFieldOrderPanel();}
-function deleteSeriesCustomFieldFromManager(key){const raw=key.replace(/^custom:/,'');if(!confirm('确定彻底删除这个自定义字段？'))return;state.seriesWorkspace.profile.custom_fields=(state.seriesWorkspace.profile.custom_fields||[]).filter(field=>field.key!==raw);state.seriesWorkspace.profile.public_field_settings=(state.seriesWorkspace.profile.public_field_settings||[]).filter(field=>field.key!==key);state.seriesPublicFieldOrderDraft=(state.seriesPublicFieldOrderDraft||[]).filter(item=>item!==key);renderSeriesPublicFieldOrderPanel();}
+function renderSeriesPublicFieldOrderPanel() {
+  const host=$('seriesPublicFieldOrderList'), draft=state.seriesSideSession?.publicFields;
+  if (!host||!draft) return;
+  const definitions=new Map(seriesPublicFieldDefinitions().map(field=>[field.key,field]));
+  host.innerHTML=draft.order.map((key,index)=>{
+    const field=definitions.get(key), setting=draft.settings.find(item=>item.key===key);
+    const hidden=setting?.hidden===true, label=setting?.label||field?.label||key, custom=key.startsWith('custom:');
+    return `<div class="series-column-item ${hidden?'is-hidden':''}" data-series-public-field-key="${esc(key)}" draggable="true"
+      ondragstart="startSeriesPublicFieldOrderDrag(event,'${esc(key)}')" ondragover="dragOverSeriesPublicFieldOrder(event)" ondragleave="event.currentTarget.classList.remove('drag-over')"
+      ondrop="dropSeriesPublicFieldOrder(event,'${esc(key)}')" ondragend="finishSeriesPublicFieldOrderDrag()">
+      <span>${index+1}</span><strong>⋮⋮</strong><input class="input" aria-label="字段名称" value="${esc(label)}" oninput="updateSeriesPublicFieldLabel('${esc(key)}',this.value)">
+      <button class="btn" type="button" onclick="toggleSeriesPublicFieldHidden('${esc(key)}')">${hidden?'显示':'隐藏'}</button>
+      ${custom?`<button class="btn danger" type="button" onclick="deleteSeriesCustomFieldFromManager('${esc(key)}')">删除字段</button>`:''}</div>`;
+  }).join('');
+}
+async function openSeriesPublicFieldOrderPanel() {
+  if (!requireOnlineAction() || !await canLeaveSeriesPublicEditor()) return;
+  discardSeriesPublicEditor();
+  showSeriesSide('排列字段','可调整字段顺序、名称和显示状态。',
+    '<div class="series-column-list" id="seriesPublicFieldOrderList"></div>',
+    '<button class="btn" onclick="closeSeriesSide()">取消</button><button class="btn" onclick="resetSeriesPublicFieldOrder()">恢复默认顺序</button><button class="btn primary" onclick="saveSeriesPublicFieldOrder()">保存字段设置</button>');
+  const workspace=state.seriesWorkspace;
+  const order=currentSeriesPublicFieldOrder();
+  state.seriesSideSession.publicFields={
+    initialOrder:[...order], order, settings:seriesPublicValue(workspace,'public_field_settings'), removed:new Set(),
+  };
+  renderSeriesWorkspace();
+  renderSeriesPublicFieldOrderPanel();
+}
+function updateSeriesPublicFieldLabel(key,label) {
+  const draft=state.seriesSideSession?.publicFields;
+  if (!draft) return;
+  const entry=draft.settings.find(item=>item.key===key);
+  if (entry) entry.label=label.trim();
+  else draft.settings.push({key,label:label.trim(),hidden:false});
+}
+function toggleSeriesPublicFieldHidden(key) {
+  const draft=state.seriesSideSession?.publicFields;
+  if (!draft) return;
+  const entry=draft.settings.find(item=>item.key===key);
+  if (entry) entry.hidden=!entry.hidden;
+  else draft.settings.push({key,label:'',hidden:true});
+  renderSeriesPublicFieldOrderPanel();
+}
+async function deleteSeriesCustomFieldFromManager(key) {
+  const draft=state.seriesSideSession?.publicFields;
+  if (!draft || !await ApexDownloads.confirmAction('删除自定义字段','保存字段设置后会删除此字段及其内容。','确认删除')) return;
+  if (state.seriesSideSession?.publicFields!==draft) return;
+  draft.removed.add(key);
+  draft.settings=draft.settings.filter(item=>item.key!==key);
+  draft.order=draft.order.filter(item=>item!==key);
+  renderSeriesPublicFieldOrderPanel();
+}
 function startSeriesPublicFieldOrderDrag(event,key){event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',key);event.currentTarget.classList.add('dragging');}
 function dragOverSeriesPublicFieldOrder(event){event.preventDefault();event.dataTransfer.dropEffect='move';event.currentTarget.classList.add('drag-over');}
 function finishSeriesPublicFieldOrderDrag(){document.querySelectorAll('#seriesPublicFieldOrderList .dragging,#seriesPublicFieldOrderList .drag-over').forEach(item=>item.classList.remove('dragging','drag-over'));}
-function syncSeriesPublicFieldOrderNumbers(host){host?.querySelectorAll(':scope > .series-column-item').forEach((item,index)=>{const number=item.querySelector(':scope > span');if(number)number.textContent=String(index+1);});}
-function dropSeriesPublicFieldOrder(event,targetKey){event.preventDefault();const sourceKey=event.dataTransfer.getData('text/plain');const host=$('seriesPublicFieldOrderList'),sourceEl=host?.querySelector(`[data-series-public-field-key="${CSS.escape(sourceKey)}"]`),targetEl=event.currentTarget;finishSeriesPublicFieldOrderDrag();const order=[...(state.seriesPublicFieldOrderDraft||[])],from=order.indexOf(sourceKey),to=order.indexOf(targetKey);if(from<0||to<0||from===to)return;order.splice(from,1);order.splice(to,0,sourceKey);state.seriesPublicFieldOrderDraft=order;if(sourceEl&&targetEl&&host){const beforeRects=captureApexReorderRects(host,':scope > .series-column-item'),reference=from<to?targetEl.nextElementSibling:targetEl;if(reference!==sourceEl&&sourceEl.nextElementSibling!==reference){host.insertBefore(sourceEl,reference);animateApexReorder(host,beforeRects,{skip:sourceEl});markApexReorderCommitted(sourceEl);syncSeriesPublicFieldOrderNumbers(host);}}}
-function resetSeriesPublicFieldOrder(){state.seriesPublicFieldOrderDraft=seriesPublicFieldDefinitions().map(field=>field.key);renderSeriesPublicFieldOrderPanel();}
-async function saveSeriesPublicFieldOrder(){const body=seriesPublicUpdateBody();body.profile.public_field_order=[...(state.seriesPublicFieldOrderDraft||[])];await persistSeriesPublicUpdate(body,'公共字段顺序已保存');}
+function dropSeriesPublicFieldOrder(event,targetKey) {
+  event.preventDefault();
+  const sourceKey=event.dataTransfer.getData('text/plain'), draft=state.seriesSideSession?.publicFields;
+  finishSeriesPublicFieldOrderDrag();
+  if (!draft || sourceKey===targetKey) return;
+  const from=draft.order.indexOf(sourceKey), to=draft.order.indexOf(targetKey);
+  if (from<0||to<0) return;
+  draft.order.splice(to,0,draft.order.splice(from,1)[0]);
+  renderSeriesPublicFieldOrderPanel();
+}
+function resetSeriesPublicFieldOrder() {
+  const draft=state.seriesSideSession?.publicFields;
+  if (!draft) return;
+  draft.order=seriesPublicFieldDefinitions().map(field=>field.key).filter(key=>!draft.removed.has(key));
+  renderSeriesPublicFieldOrderPanel();
+}
+function seriesFieldOrderValues(draft) {
+  const values=Object.fromEntries([...draft.removed].map(key=>[key,null]));
+  if (JSON.stringify(draft.order)!==JSON.stringify(draft.initialOrder)) values.public_field_order=draft.order;
+  values.public_field_settings=draft.settings;
+  return values;
+}
+async function saveSeriesPublicFieldOrder() {
+  const session=state.seriesSideSession, draft=session?.publicFields;
+  if (!draft || session.workspace!==state.seriesWorkspace) return;
+  const changes=seriesPublicChanges(session.workspace,seriesFieldOrderValues(draft));
+  if (await persistSeriesPublicUpdate(changes,'公共字段设置已保存') && state.seriesSideSession===session) closeSeriesSide();
+}
 function startSeriesPublicFieldDrag(event,key){if(state.seriesPublicInlineEditKey)return;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',key);event.currentTarget.classList.add('public-field-dragging');}
 function dragOverSeriesPublicField(event){if(state.seriesPublicInlineEditKey)return;event.preventDefault();event.dataTransfer.dropEffect='move';event.currentTarget.classList.add('public-field-drop-target');}
 function finishSeriesPublicFieldDrag(){document.querySelectorAll('.public-field-dragging,.public-field-drop-target').forEach(item=>item.classList.remove('public-field-dragging','public-field-drop-target'));}
-async function dropSeriesPublicField(event,targetKey){event.preventDefault();const sourceKey=event.dataTransfer.getData('text/plain');finishSeriesPublicFieldDrag();if(!sourceKey||sourceKey===targetKey)return;const grid=document.querySelector('#seriesWorkspace .series-public-grid'),order=[...(grid?.querySelectorAll(':scope > [data-series-public-field-key]')||[])].map(item=>item.dataset.seriesPublicFieldKey),from=order.indexOf(sourceKey),to=order.indexOf(targetKey);if(from<0||to<0)return;order.splice(from,1);order.splice(to,0,sourceKey);const body=seriesPublicUpdateBody();body.profile.public_field_order=order;await persistSeriesPublicUpdate(body,'公共字段顺序已保存');}
-async function persistSeriesPublicUpdate(body,successMessage){
-  const workspace = state.seriesWorkspace, editorKey = state.seriesPublicInlineEditKey;
-  if (!workspace?.id) return false;
-  let saved = false;
-  try {
-    const data = await api(`/api/case-manager/series/${workspace.id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    saved = true;
-    if (state.seriesWorkspace !== workspace || state.seriesPublicInlineEditKey !== editorKey) return false;
-    state.seriesWorkspace = decorateSeriesWorkspaceChildren(data);
-    state.seriesPublicInlineEditKey = '';
-    renderSeriesWorkspace();await refreshAll();toast(successMessage);
+async function dropSeriesPublicField(event,targetKey) {
+  event.preventDefault();
+  const sourceKey=event.dataTransfer.getData('text/plain');
+  finishSeriesPublicFieldDrag();
+  if (!sourceKey||sourceKey===targetKey||state.seriesPublicInlineEditKey) return;
+  const order=currentSeriesPublicFieldOrder(), from=order.indexOf(sourceKey), to=order.indexOf(targetKey);
+  if (from<0||to<0) return;
+  order.splice(to,0,order.splice(from,1)[0]);
+  await persistSeriesPublicUpdate(seriesPublicChanges(state.seriesWorkspace,{public_field_order:order}),'公共字段顺序已保存');
+}
+function collectSeriesPublicEditor(field,customKey) {
+  const val=id=>$(id)?.value.trim()||'';
+  if (field==='all'||field==='series_memo') {
+    const contacts=collectSeriesPublicContactFields($('seriesWorkspaceBody')||document);
+    const values={court_contact:contacts.court_contact,party_contact:contacts.party_contact,series_memo:contacts.memo};
+    if (field==='series_memo') return values;
+    return {...values,title:val('seriesFormTitle'),case_type:val('seriesFormCaseType'),current_stage:val('seriesFormStage'),
+      common_facts:val('seriesFormFacts'), common_contract_terms:val('seriesFormContract'),
+      parties:collectSeriesPartyEditor('seriesFormParties',true), common_claims:collectSeriesPublicClaims()};
+  }
+  if (field==='parties') return {parties:collectSeriesPartyEditor('seriesPublicParties',true)};
+  if (field==='common_claims') return {common_claims:collectSeriesPublicClaims()};
+  if (field.startsWith('custom:')) return {[`custom:${customKey}`]:{key:customKey,label:val('seriesCustomFieldLabel'),value:val('seriesCustomFieldValue')}};
+  return {[field]:val(field==='case_type'?'seriesPublicCaseType':'seriesPublicInlineValue')};
+}
+function currentSeriesPublicEditor() {
+  const editor=state.seriesPublicEditor;
+  return editor && editor.workspace===state.seriesWorkspace && state.seriesWorkspaceTab==='public'
+    && (state.seriesPublicEditMode||state.seriesPublicInlineEditKey===editor.field) ? editor : null;
+}
+function discardSeriesPublicEditor() {
+  state.seriesPublicEditor=null;
+  state.seriesPublicInlineEditKey='';
+  state.seriesPublicEditMode=false;
+}
+async function canLeaveSeriesPublicEditor() {
+  if (state.seriesPublicSaving===state.seriesWorkspace && state.seriesPublicSaving) {
+    toast('公共信息正在保存，请稍候');
+    return false;
+  }
+  const editor=currentSeriesPublicEditor(), side=state.seriesSideSession;
+  const draft=side?.workspace===state.seriesWorkspace?side.publicFields:null;
+  const changed=editor&&Object.keys(seriesPublicChanges(editor.workspace,
+    collectSeriesPublicEditor(editor.field,editor.customKey),editor.initial)).length;
+  const changedSettings=draft&&Object.keys(seriesPublicChanges(side.workspace,seriesFieldOrderValues(draft))).length;
+  if (!changed && !changedSettings && !$('seriesPublicClaimPaste')?.value.trim()) return true;
+  return ApexDownloads.confirmAction('放弃公共信息修改？','离开后将丢弃当前尚未保存的输入。','放弃修改');
+}
+function applySavedSeriesPublicValues(workspace,values) {
+  for (const [field,value] of Object.entries(values)) {
+    if (field.startsWith('custom:')) {
+      const previous=workspace.profile.custom_fields||[];
+      const index=previous.findIndex(item=>item.key===field.slice(7));
+      if (index<0 && value) workspace.profile.custom_fields=[...previous,value];
+      else if (index>=0) workspace.profile.custom_fields=previous.flatMap((item,i)=>i===index?(value?[value]:[]):[item]);
+    } else if (field==='series_memo') {
+      workspace.memo=value;
+      workspace.profile.series_memo=value;
+    } else if (['common_facts','common_contract_terms','public_field_order','public_field_settings'].includes(field)) {
+      workspace.profile[field]=value;
+    } else {
+      workspace[field]=value;
+    }
+  }
+  if ('title' in values || 'common_claims' in values) delete workspace.children;
+}
+async function persistSeriesPublicUpdate(changes,successMessage) {
+  const workspace=state.seriesWorkspace;
+  if (!workspace?.id||state.seriesPublicSaving) return false;
+  if (!Object.keys(changes).length) {
+    discardSeriesPublicEditor();
+    renderSeriesWorkspace();
     return true;
-  } catch(e) { if (state.seriesWorkspace === workspace) toast(e.message); return false; }
-  finally { if (saved) scheduleCaseOfflineSnapshot(true,3000); }
+  }
+  state.seriesPublicSaving=workspace;
+  const controls=[$('seriesWorkspaceBody'),state.seriesSideSession?.publicFields?$('seriesSide'):null]
+    .filter(control=>control&&!control.inert);
+  const focused=document.activeElement;
+  controls.forEach(control=>{control.inert=true;});
+  let saved=false;
+  const update=body=>api(`/api/case-manager/series/${workspace.id}/public`,{
+    method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({changes,...body}),
+  });
+  try {
+    const claims=changes.common_claims;
+    let acknowledged_override_ids;
+    if (claims?.expected.some(item=>!claims.value.some(row=>row.id===item.id))) {
+      const preview=await update({preview_claim_removals:true});
+      if (state.seriesWorkspace!==workspace) return false;
+      const impact=preview.claim_removals||[];
+      if (impact.length) {
+        const cases=[...new Set(impact.map(item=>[item.series_code,item.display_name].filter(Boolean).join(' ')||'未命名子案'))];
+        const names=cases.slice(0,12).join('、')+(cases.length>12?`等 ${cases.length} 个子案`:'');
+        if (!await ApexDownloads.confirmAction('删除共同请求及子案例外？',
+          `将同时删除 ${impact.length} 项子案请求关联。涉及 ${names}。`,'确认删除')) return false;
+        acknowledged_override_ids=impact.map(item=>item.override_id);
+      }
+    }
+    if (state.seriesWorkspace!==workspace) return false;
+    const data=await update({acknowledged_override_ids});
+    saved=true;
+    if (state.seriesWorkspace!==workspace) return false;
+    applySavedSeriesPublicValues(workspace,data.values);
+    if (data.stats) workspace.stats={...workspace.stats,...data.stats};
+    invalidateSeriesOverview();
+    discardSeriesPublicEditor();
+    renderSeriesWorkspace();
+    toast(successMessage);
+    return true;
+  } catch(error) {
+    if (state.seriesWorkspace===workspace) toast(error.message);
+    return false;
+  } finally {
+    state.seriesPublicSaving=null;
+    controls.forEach(control=>{control.inert=false;});
+    if (!saved && focused?.isConnected) focused.focus({preventScroll:true});
+    if (saved) scheduleCaseOfflineSnapshot(true,3000);
+  }
 }
-function cancelSeriesPublicInlineEdit(){state.seriesPublicInlineEditKey='';renderSeriesWorkspace();}
-function openSeriesPublicFieldEditor(field){if(!requireOnlineAction())return;state.seriesPublicInlineEditKey=field;renderSeriesWorkspace();}
-async function saveSeriesPublicField(field){const body=seriesPublicUpdateBody(),value=field==='case_type'?($('seriesPublicCaseType')?.value||''):field==='parties'?($('seriesPublicClientNames')?.value||''):($('seriesPublicInlineValue')?.value||'');if(field==='common_claims')body.common_claims=parseSeriesCommonClaims(value);else if(field==='parties'){const names=value.split(/[、,，]/).map(item=>item.trim()).filter(Boolean);body.parties=names.map(name=>({party_group:'client',role:'委托人',name}));}else if(['title','case_type','current_stage'].includes(field))body[field]=value.trim();else if(field==='series_memo'){const contacts=collectSeriesPublicContactFields($('seriesWorkspaceBody')||document);body.court_contact=contacts.court_contact;body.party_contact=contacts.party_contact;body.memo=contacts.memo;body.profile.series_memo=contacts.memo;}else body.profile[field]=value.trim();if(!body.title)return toast('请填写系列案件名称');await persistSeriesPublicUpdate(body,'公共信息已保存');}
-function openSeriesCustomFieldEditor(key=''){if(!requireOnlineAction())return;state.seriesPublicInlineEditKey=key?`custom:${key}`:'custom:new';renderSeriesWorkspace();}
-async function saveSeriesCustomField(key=''){
-  const label=$('seriesCustomFieldLabel')?.value.trim()||'',value=$('seriesCustomFieldValue')?.value.trim()||'';if(!label)return toast('请填写字段名称');
-  const body=seriesPublicUpdateBody(),fields=body.profile.custom_fields;const index=fields.findIndex(item=>item.key===key);const next={key:key||`custom_${Date.now().toString(36)}`,label,value};if(index>=0)fields[index]=next;else fields.push(next);await persistSeriesPublicUpdate(body,'自定义字段已保存');
+function cancelSeriesPublicInlineEdit() {
+  if (state.seriesPublicSaving) return;
+  discardSeriesPublicEditor();
+  renderSeriesWorkspace();
 }
-async function deleteSeriesCustomField(key){if(!requireOnlineAction()||!confirm('确定删除该自定义字段？'))return;const body=seriesPublicUpdateBody();body.profile.custom_fields=body.profile.custom_fields.filter(field=>field.key!==key);await persistSeriesPublicUpdate(body,'自定义字段已删除');}
+async function openSeriesPublicFieldEditor(field) {
+  const workspace=state.seriesWorkspace;
+  if (!requireOnlineAction()||!await canLeaveSeriesPublicEditor()||state.seriesWorkspace!==workspace) return;
+  closeSeriesSide();
+  state.seriesPublicEditMode=field==='all';
+  state.seriesPublicInlineEditKey=field==='all'?'':field;
+  const customKey=field==='custom:new'?`custom_${Date.now().toString(36)}_${++seriesEditorRowSeed}`:field.slice(7);
+  renderSeriesWorkspace();
+  const initial=collectSeriesPublicEditor(field,customKey);
+  const expected=Object.fromEntries(Object.keys(initial).map(key=>[key,seriesPublicValue(workspace,key)]));
+  state.seriesPublicEditor={field,customKey,workspace,initial,expected};
+}
+async function saveSeriesPublicField(field) {
+  const editor=currentSeriesPublicEditor();
+  if (editor?.field!==field) return;
+  if ($('seriesPublicClaimPaste')?.value.trim()) return toast('请先添加已粘贴的共同请求，或清空粘贴框');
+  const values=collectSeriesPublicEditor(field,editor.customKey);
+  if ('title' in values&&!values.title) return toast('请填写系列案件名称');
+  if (field.startsWith('custom:')&&!values[`custom:${editor.customKey}`].label) return toast('请填写字段名称');
+  await persistSeriesPublicUpdate(seriesPublicChanges(editor.workspace,values,editor.initial,editor.expected),'公共信息已保存');
+}
+function openSeriesCustomFieldEditor(key='') { return openSeriesPublicFieldEditor(`custom:${key||'new'}`); }
+function saveSeriesCustomField(key='') { return saveSeriesPublicField(`custom:${key||'new'}`); }
 function closeSeriesActionsMenu(){const menu=$('seriesActionsMenu'),toggle=$('seriesActionsToggle');if(menu)menu.hidden=true;if(toggle)toggle.setAttribute('aria-expanded','false');}
 function toggleSeriesActionsMenu(){const menu=$('seriesActionsMenu'),toggle=$('seriesActionsToggle');if(!menu||!toggle)return;menu.hidden=!menu.hidden;toggle.setAttribute('aria-expanded',String(!menu.hidden));if(!menu.hidden)menu.querySelector('button')?.focus();}
+function handleSeriesActionsKeydown(event) {
+  const items = [...event.currentTarget.querySelectorAll('button:not(:disabled)')];
+  const index = items.indexOf(event.target);
+  if (!items.length || !['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return;
+  event.preventDefault();
+  if (event.key === 'Home') items[0].focus();
+  else if (event.key === 'End') items.at(-1).focus();
+  else items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+}
+function chooseSeriesPreferredTab(tab) {
+  if (!setSeriesPreferredTab(state.seriesWorkspace?.id, tab)) return toast('无法保存默认打开页面，请检查本地存储设置');
+  $('seriesActionsMenu')?.querySelectorAll('[data-series-preferred-tab]').forEach(button => {
+    button.setAttribute('aria-checked', String(button.dataset.seriesPreferredTab === tab));
+  });
+  closeSeriesActionsMenu();
+  $('seriesActionsToggle')?.focus();
+  toast(`下次从案件列表打开时进入${SERIES_WORKSPACE_TAB_LABELS[tab]}`);
+}
 document.addEventListener('pointerdown',event=>{if(!event.target.closest?.('.series-actions-wrap'))closeSeriesActionsMenu();},true);
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('seriesActionsMenu')?.hidden){closeSeriesActionsMenu();$('seriesActionsToggle')?.focus();}});
 function renderSeriesWorkspace() {
@@ -740,27 +1120,201 @@ function renderSeriesWorkspace() {
   }
   const data = state.seriesWorkspace;
   if (!data || data.creating) return;
-  const stats = data.stats || {};
-  const children = state.seriesWorkspaceTab === 'children';
-  const view = children ? '子案信息主表' : '系列案公共信息';
-  const nextView = children ? '系列案公共信息' : '子案信息主表';
-  $('seriesWorkspaceTitle').innerHTML = `<button class="series-title-toggle" type="button"
-    title="切换到${nextView}" aria-label="${esc(data.title || '系列案件')} · ${view}，切换到${nextView}"
-    onclick="switchSeriesWorkspaceTab('${children?'public':'children'}')">
-    <span class="series-title-text">${esc(data.title || '系列案件')}</span>
-    <span class="series-title-view">${view} <span aria-hidden="true">⇄</span></span>
-  </button>`;
-  $('seriesWorkspaceSubtitle').textContent = `${data.case_type || '待补充案由'} · ${stats.total || 0} 个子案 · ${seriesStageText(stats.stage_distribution)}`;
-  const childActions=state.seriesWorkspaceTab==='children'
+  const tab = state.seriesWorkspaceTab;
+  const overview = tab === 'overview';
+  const stats = (overview ? state.seriesOverview?.stats : data.stats) || {};
+  const children = tab === 'children';
+  const current = overview && state.seriesOverview ? state.seriesOverview : data;
+  $('seriesWorkspaceTitle').textContent = current.title || '系列案件';
+  $('seriesWorkspaceTitle').title = current.title || '系列案件';
+  $('seriesWorkspaceSubtitle').textContent = `${current.case_type || '待补充案由'} · ${stats.total || 0} 个子案 · ${seriesStageText(stats.stage_distribution)}`;
+  $('seriesWorkspace').classList.toggle('table-focus', children && state.seriesTableFocusMode);
+  const nav = $('seriesWorkspaceNav');
+  nav.hidden = false;
+  nav.innerHTML = `<div class="series-view-segments">${Object.entries(SERIES_WORKSPACE_TAB_LABELS).map(([key,label]) =>
+    `<button type="button" class="series-view-tab" data-series-workspace-tab="${key}" ${key === tab ? 'aria-current="page"' : ''} onclick="switchSeriesWorkspaceTab('${key}')">${label}</button>`).join('')}</div>`;
+  const preferredTab = seriesPreferredTab(data.id);
+  const preferenceActions = `<div class="series-actions-separator"></div><div role="group" aria-label="默认打开页面"><span class="series-actions-label">默认打开页面</span>${Object.entries(SERIES_WORKSPACE_TAB_LABELS).map(([key,label]) =>
+    `<button role="menuitemradio" data-series-preferred-tab="${key}" aria-checked="${key === preferredTab}" onclick="chooseSeriesPreferredTab('${key}')"><span>${label}</span><span class="series-preference-check" aria-hidden="true">✓</span></button>`).join('')}</div>`;
+  const readonly = isOfflineReadonly();
+  const childActions=overview || readonly ? '' : children
     ? `<button role="menuitem" onclick="closeSeriesActionsMenu();$('seriesImportFile').click()"><span>导入 Excel</span><small>将表格导入系列案件</small></button><button role="menuitem" onclick="closeSeriesActionsMenu();exportSeriesWorkbook()"><span>导出 Excel</span><small>下载当前系列工作簿</small></button><button role="menuitem" onclick="closeSeriesActionsMenu();openSeriesImportHistory()"><span>导入历史</span><small>查看及恢复历史版本</small></button>${state.seriesTableEditMode?'<button role="menuitem" onclick="closeSeriesActionsMenu();openSeriesBatchPanel()"><span>批量操作</span><small>批量处理所选子案</small></button>':''}`
     : (state.seriesPublicEditMode?'<button role="menuitem" onclick="closeSeriesActionsMenu();cancelSeriesPublicEdit()"><span>取消编辑</span></button><button role="menuitem" onclick="closeSeriesActionsMenu();saveSeriesTemplate()"><span>保存公共信息</span></button>':'<button role="menuitem" onclick="closeSeriesActionsMenu();openSeriesPublicFieldOrderPanel()"><span>排列字段</span></button><button role="menuitem" onclick="closeSeriesActionsMenu();editSeriesTemplate()"><span>编辑公共信息</span></button>');
-  const lifecycleActions=state.seriesPublicEditMode?'':`<div class="series-actions-separator"></div><button role="menuitem" onclick="closeSeriesActionsMenu();archiveSeries()"><span>结案归档</span><small>归档当前系列案件</small></button><button role="menuitem" class="danger" onclick="closeSeriesActionsMenu();deleteSeries(${Number(data.id)})"><span>删除系列案件</span><small>移入垃圾站</small></button>`;
+  const hasPublicDraft = state.seriesPublicEditMode || state.seriesPublicInlineEditKey || state.seriesSideSession?.publicFields;
+  const lifecycleActions=readonly||hasPublicDraft?'':`<div class="series-actions-separator"></div><button role="menuitem" onclick="closeSeriesActionsMenu();archiveSeries()"><span>结案归档</span><small>归档当前系列案件</small></button><button role="menuitem" class="danger" onclick="closeSeriesActionsMenu();deleteSeries(${Number(data.id)})"><span>删除系列案件</span><small>移入垃圾站</small></button>`;
   const editToggle = children && !isOfflineReadonly() ? `<button class="series-workspace-edit-toggle ${state.seriesTableEditMode?'active':''}" type="button" onclick="toggleSeriesTableEditMode()">${state.seriesTableEditMode?'完成编辑':'编辑主表'}</button>` : '';
-  $('seriesWorkspaceActions').innerHTML = `${editToggle}<button class="series-back-link" type="button" onclick="closeSeriesWorkspace()" aria-label="返回案件列表"><span aria-hidden="true">‹</span> 案件列表</button>${isOfflineReadonly()?'<span class="tag">离线只读</span>':`<div class="series-actions-wrap"><button class="series-actions-toggle" id="seriesActionsToggle" type="button" aria-haspopup="menu" aria-expanded="false" onclick="toggleSeriesActionsMenu()">系列操作 <span aria-hidden="true">⌄</span></button><div class="series-actions-menu" id="seriesActionsMenu" role="menu" aria-label="系列操作" hidden>${childActions}${lifecycleActions}</div></div>`}`;
-  $('seriesWorkspaceBody').innerHTML = `${seriesWorkspaceMainToolsHtml(stats)}${state.seriesWorkspaceTab==='public'?seriesPublicInfoHtml(data):`<div class="series-tab-panel children"><div id="seriesChildTableHost"></div></div>`}`;
+  $('seriesWorkspaceActions').innerHTML = `${editToggle}<button class="series-back-link" type="button" onclick="closeSeriesWorkspace()" aria-label="返回案件列表"><span aria-hidden="true">‹</span> 案件列表</button>${readonly?'<span class="tag">离线只读</span>':''}<div class="series-actions-wrap"><button class="series-actions-toggle" id="seriesActionsToggle" type="button" aria-haspopup="menu" aria-expanded="false" onclick="toggleSeriesActionsMenu()">系列操作 <span aria-hidden="true">⌄</span></button><div class="series-actions-menu" id="seriesActionsMenu" role="menu" aria-label="系列操作" onkeydown="handleSeriesActionsKeydown(event)" hidden>${childActions}${preferenceActions}${lifecycleActions}</div></div>`;
+  $('seriesWorkspaceBody').innerHTML = overview ? seriesOverviewHtml(state.seriesOverview) : `${seriesWorkspaceMainToolsHtml(stats)}${state.seriesWorkspaceTab==='public'?seriesPublicInfoHtml(data):`<div class="series-tab-panel children"><div id="seriesChildTableHost"></div></div>`}`;
   $('seriesWorkspaceRibbonTabs').innerHTML = seriesWorkspaceRibbonTabsHtml();
   if(state.seriesWorkspaceTab==='children'){renderSeriesChildTable();scheduleSeriesMobileLayoutSync();}
-  else {prepareSeriesPublicFieldOrder();activateSeriesLookups($('seriesWorkspaceBody'));requestAnimationFrame(()=>{document.querySelectorAll('#seriesWorkspace textarea.series-public-inline-value').forEach(resizeSeriesPublicInlineEditor);const clients=$('seriesPublicClientNames');if(clients)previewSeriesPublicClients(clients.value);});}
+  else if (tab === 'public') {prepareSeriesPublicFieldOrder();activateSeriesLookups($('seriesWorkspaceBody'));requestAnimationFrame(()=>{document.querySelectorAll('#seriesWorkspace textarea.series-public-inline-value').forEach(resizeSeriesPublicInlineEditor);});}
+}
+const SERIES_ATTENTION_BUCKETS = {
+  overdue: '待处理逾期',
+  upcoming: '今天及未来 7 日',
+  needs_review: '需核查',
+  history: '历史记录',
+};
+const SERIES_ATTENTION_TYPES = {todo:['待办','todos'], hearing:['开庭','hearings'], preservation:['保全','preservations'], appeal:['上诉／异议','appeals']};
+const SERIES_DATA_GAP_LABELS = {missing_stage:'在办子案缺阶段', missing_case_no:'在办子案缺案号'};
+
+function renderSeriesAttentionRows(items, seriesId, today) {
+  return items.map(item => {
+    const type = SERIES_ATTENTION_TYPES[item.item_type]?.[0] || '事项';
+    const title = String(item.label || type).trim() || type;
+    const code = String(item.series_code || '').trim();
+    const name = String(item.series_display_name || '').trim();
+    const automaticName = !name || name === code || /^新子案\s*\d+$/.test(name)
+      || (/^\d+$/.test(name) && /^\d+$/.test(code) && name.replace(/^0+/, '') === code.replace(/^0+/, ''));
+    const caseLabel = Number(item.case_id) === Number(seriesId)
+      ? '系列事项' : [code ? `子案 ${code}` : '子案', automaticName ? '' : name].filter(Boolean).join(' · ');
+    const participant = item.case_participant
+      ? [item.case_participant_role, item.case_participant].filter(Boolean).join(' ') : '';
+    const caseNo = item.case_no || '';
+    const hearing = item.item_type === 'hearing';
+    const headline = hearing ? (participant || caseNo || caseLabel) : title;
+    const date = String(item.due_at || '');
+    const stamp = date.match(/^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?:[ T]([01]\d|2[0-3]):([0-5]\d))?/);
+    let day = fmt(date) || date || '日期待核查';
+    if (stamp) {
+      const year = stamp[1] === today?.slice(0,4) ? '' : stamp[1] + '年';
+      day = date.slice(0,10) === today ? '今天' : `${year}${Number(stamp[2])}月${Number(stamp[3])}日`;
+    }
+    const context = [...new Set([hearing ? title : type, participant, caseNo, caseLabel, item.reminder_status]
+      .filter(value => value && value !== headline))];
+    const time = stamp?.[4] ? `<small>${stamp[4]}:${stamp[5]}</small>` : '';
+    const dateLabel = stamp
+      ? `<time class="series-attention-date" datetime="${esc(date)}" title="${esc(date)}"><strong>${esc(day)}</strong>${time}</time>`
+      : `<span class="series-attention-date">${esc(day)}</span>`;
+    return `<li><button type="button" class="series-attention-item" onclick="openSeriesAttentionItem('${esc(item.item_type)}',${Number(item.id)})">
+      <span class="series-attention-item-label"><strong>${esc(headline)}</strong><span>${esc(context.join(' · '))}</span></span>
+      ${dateLabel}
+    </button></li>`;
+  }).join('');
+}
+
+function seriesOverviewAmountHtml(stats) {
+  const values = Object.entries(stats.claim_totals || {}).map(([currency, value]) => {
+    const [integer, fraction] = String(value).split('.');
+    const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return `<div><span>${esc(currency)}</span><strong>${esc(fraction === undefined ? grouped : `${grouped}.${fraction}`)}</strong></div>`;
+  }).join('') || '<strong>—</strong>';
+  const hint = stats.amount_source === 'table_columns' ? (stats.amount_columns || []).join('、') : '';
+  return `<div class="series-overview-amount"><span>${stats.amount_source === 'table_columns' ? '主表金额' : '结构化请求金额'}</span>
+    ${values}${hint ? `<small>${esc(hint)}</small>` : ''}</div>`;
+}
+
+function seriesOverviewHtml(data) {
+  if (!data) return '<div class="empty" role="status">正在更新系列案中台…</div>';
+  const stats = data.stats || {};
+  const offline = isOfflineReadonly();
+  const gaps = Object.entries(SERIES_DATA_GAP_LABELS).map(([key,label]) => {
+    const count = Number(data.data_gaps?.[key] || 0);
+    return count
+      ? `<button type="button" class="series-overview-gap" onclick="openSeriesDataGap('${key}')"><span>${label}</span><strong>${count}</strong></button>`
+      : `<span class="series-overview-gap"><span>${label}</span><strong>0</strong></span>`;
+  }).join('');
+  const groups = ['overdue','upcoming','needs_review'].map(key => {
+    const label = SERIES_ATTENTION_BUCKETS[key];
+    const group = data.attention?.[key] || {};
+    const total = Number(group.total || 0);
+    if (!total) return '';
+    const items = (group.items || []).slice(0,4);
+    return `<section class="series-attention-group" data-series-attention="${key}" aria-labelledby="series-attention-${key}">
+      <div class="series-attention-heading">
+        <h3 id="series-attention-${key}">${label} <span>${total}</span></h3>
+        ${total > items.length ? `<button type="button" class="series-overview-link" aria-label="查看全部${label}" onclick="openSeriesAttentionPage('${key}',1)">查看全部</button>` : ''}
+      </div>
+      <ul class="series-attention-list">${renderSeriesAttentionRows(items,data.id,data.today)}</ul>
+    </section>`;
+  }).join('');
+  const history = Number(data.attention?.history?.total || 0);
+  const historyRow = history
+    ? `<button class="series-overview-history" type="button" onclick="openSeriesAttentionPage('history',1)"><span id="series-attention-history">历史记录 <strong>${history}</strong></span><span class="series-overview-history-action">查看全部</span></button>`
+    : `<div class="series-overview-history" id="series-attention-history">历史记录 <strong>0</strong></div>`;
+  const agenda = offline
+    ? '<p class="series-attention-empty">离线时可查看子案主表和公共信息。联网后可查看办案事项。</p>'
+    : (groups || '<p class="series-attention-empty">目前没有逾期、近期日程或待核查事项。</p>') + historyRow;
+  return `<section class="series-tab-panel series-overview">
+    <section class="series-overview-panel series-overview-inbox" aria-labelledby="series-overview-inbox-title">
+      <header class="series-overview-panel-head"><h2 id="series-overview-inbox-title">办案事项</h2>${!offline && data.today ? `<time datetime="${esc(data.today)}">${esc(data.today)}</time>` : ''}</header>
+      ${agenda}
+    </section>
+    <section class="series-overview-panel series-overview-summary" aria-labelledby="series-overview-summary-title">
+      <header class="series-overview-panel-head"><h2 id="series-overview-summary-title">子案概况</h2>
+        <button type="button" class="series-overview-link" onclick="switchSeriesWorkspaceTab('children')">查看主表</button></header>
+      <dl class="series-overview-metrics">${[['总数',stats.total],['在办',stats.active],['已结案',stats.archived]].map(([label,value]) =>
+        `<div><dt>${label}</dt><dd>${Number(value || 0)}</dd></div>`).join('')}</dl>
+      ${seriesOverviewAmountHtml(stats)}
+      ${offline ? '' : `<div class="series-overview-gaps" aria-label="待补信息">${gaps}</div>`}
+    </section>
+  </section>`;
+}
+async function openSeriesAttentionPage(bucket, page) {
+  if (!Object.hasOwn(SERIES_ATTENTION_BUCKETS,bucket) || !requireOnlineAction()) return;
+  const request = beginSeriesSideRequest();
+  const seriesId = request.workspace?.id;
+  if (!seriesId) return;
+  try {
+    const result = await api(`/api/case-manager/series/${seriesId}/overview?attention_bucket=${bucket}&attention_page=${page}`);
+    if (!isCurrentSeriesSideRequest(request)) return;
+    const group = result.attention[bucket];
+    const label = SERIES_ATTENTION_BUCKETS[bucket];
+    const pages = Math.max(1,Math.ceil(group.total / group.page_size));
+    const pager = pages > 1 ? `<button class="btn" type="button" onclick="openSeriesAttentionPage('${bucket}',${page-1})" ${page <= 1 ? 'disabled' : ''}>上一页</button>
+      <button class="btn" type="button" onclick="openSeriesAttentionPage('${bucket}',${page+1})" ${page >= pages ? 'disabled' : ''}>下一页</button>` : '';
+    const body = group.items.length
+      ? `<ul class="series-attention-list">${renderSeriesAttentionRows(group.items,seriesId,result.today)}</ul>`
+      : '<p class="series-attention-empty">本页暂无记录</p>';
+    showSeriesSide(label,`共 ${group.total} 项${pages > 1 ? ` · 第 ${page} / ${pages} 页` : ''}`,body,
+      `<button class="btn" type="button" onclick="closeSeriesSide()">关闭</button>${pager}`);
+  } catch (error) { if (isCurrentSeriesSideRequest(request)) toast(error.message || '事项列表加载失败'); }
+}
+async function openSeriesAttentionItem(type, id) {
+  const tab = SERIES_ATTENTION_TYPES[type]?.[1];
+  if (!tab || !requireOnlineAction()) return;
+  const request = beginSeriesSideRequest();
+  const seriesId = request.workspace?.id;
+  if (!seriesId) return;
+  try {
+    const record = await api(`/api/case-manager/series/${seriesId}/attention/${type}/${id}`);
+    if (!isCurrentSeriesSideRequest(request)) return;
+    closeSeriesSide();
+    await openDetail(tab,id,encodeMobileRecord(record),true);
+    if (Number(record.case_id) !== Number(seriesId) && Number(record.case_id) > 0) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn';
+      button.textContent = '打开所属子案';
+      button.onclick = () => openSeriesChildDetail(Number(record.case_id));
+      $('drawerFoot').append(button);
+    }
+  } catch (error) {
+    if (state.seriesWorkspace === request.workspace && state.seriesWorkspaceTab === 'overview') toast(error.message || '事项详情加载失败');
+  }
+}
+async function openSeriesDataGap(key) {
+  if (!Object.hasOwn(SERIES_DATA_GAP_LABELS,key) || !await switchSeriesWorkspaceTab('children')) return;
+  state.seriesGapPreviousFilters ||= {
+    seriesChildQuery: state.seriesChildQuery,
+    seriesStageFilter: state.seriesStageFilter,
+    seriesColumnFilters: state.seriesColumnFilters,
+  };
+  state.seriesGapFilter = key;
+  state.seriesChildQuery = '';
+  state.seriesStageFilter = '';
+  state.seriesColumnFilters = {};
+  state.seriesSelectedChildIds.clear();
+  renderSeriesWorkspace();
+  $('seriesGapClear')?.focus();
+}
+function clearSeriesDataGap() {
+  if (state.seriesGapPreviousFilters) Object.assign(state,state.seriesGapPreviousFilters);
+  state.seriesGapPreviousFilters = null;
+  state.seriesGapFilter = '';
+  state.seriesSelectedChildIds.clear();
+  renderSeriesWorkspace();
+  document.querySelector('[data-series-workspace-tab="children"]')?.focus();
 }
 function seriesStat(label,value,cls='',hint='') { return `<article class="series-stat ${cls}"><span>${esc(label)}</span><strong>${esc(value)}</strong>${hint?`<small class="series-paste-help">${esc(hint)}</small>`:''}</article>`; }
 function childSearchText(item) { return [item.series_code,item.display_name,item.clients,item.opponents,item.case_no,item.court,item.current_stage,item.case_focus,item.other_differences,item.memo,...Object.values(item.custom_values||{})].join(' ').toLowerCase(); }
@@ -896,20 +1450,48 @@ function decorateSeriesWorkspaceChildren(seriesData = state.seriesWorkspace) {
   seriesData.children = seriesData.children.map(child => applySeriesDetailMappings(child, seriesData));
   return seriesData;
 }
-function seriesTextUnits(value){
-  return Math.max(0,...String(value??'').split(/\r?\n/).map(line=>[...line].reduce((sum,char)=>sum+(/[\u2e80-\u9fff\uf900-\ufaff]/.test(char)?2:1),0)));
+function seriesTextUnits(value, limit = Infinity) {
+  let longest = 0;
+  for (const line of String(value ?? '').split(/\r?\n/)) {
+    let units = 0;
+    for (const char of line) {
+      units += /[\u2e80-\u9fff\uf900-\ufaff]/.test(char) ? 2 : 1;
+      if (units >= limit) return limit;
+    }
+    longest = Math.max(longest, units);
+  }
+  return longest;
 }
 function seriesAutoColumnWidth(column,items=[]){
   if(column.manual_width)return Math.max(80,Math.min(420,Number(column.width||150)));
-  const headerWidth=Math.ceil(seriesTextUnits(column.label||'')*6.3)+76;
-  const lengths=items.map(item=>seriesTextUnits(seriesCellValue(item,column.key))).filter(Boolean).sort((a,b)=>a-b);
-  const representative=lengths.length?lengths[Math.min(lengths.length-1,Math.floor(lengths.length*.9))]:0;
-  const contentWidth=Math.ceil(representative*6.2)+30;
   let min=118,max=240;
   if(column.key==='series_code'){min=92;max=132;}
   else if(column.semantic_type==='amount'||column.field_type==='number'||column.field_type==='amount'){min=132;max=190;}
   else if(['current_stage','source_status'].includes(column.key)){min=118;max=166;}
   else if(['display_name','clients','opponents','case_type','case_no','court','other_differences','case_focus','memo'].includes(column.key)||column.field_type==='textarea'){min=158;max=280;}
+  const headerWidth = Math.ceil(seriesTextUnits(column.label || '', Math.ceil((max - 76) / 6.3)) * 6.3) + 76;
+  if (headerWidth >= max) return max;
+
+  // Lengths above the width cap have the same result, so P90 needs no sort.
+  const limit = Math.ceil((max - 30) / 6.2);
+  const counts = new Uint32Array(limit + 1);
+  let nonempty = 0;
+  for (const item of items) {
+    const units = seriesTextUnits(seriesCellValue(item, column.key), limit);
+    if (!units) continue;
+    counts[units]++;
+    nonempty++;
+  }
+  let rank = Math.floor(nonempty * .9);
+  let representative = 0;
+  for (let units = 1; units <= limit; units++) {
+    rank -= counts[units];
+    if (rank < 0) {
+      representative = units;
+      break;
+    }
+  }
+  const contentWidth = Math.ceil(representative * 6.2) + 30;
   return Math.max(min,Math.min(max,Math.max(headerWidth,contentWidth)));
 }
 function seriesColumnsWithSmartWidths(columns,items){return columns.map(column=>({...column,width:seriesAutoColumnWidth(column,items)}));}
@@ -1261,8 +1843,10 @@ async function persistSeriesCellFormatBatch(updates,{label='设置单元格格�
   await api(`/api/case-manager/series/${workspace.id}/cells/batch`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({updates:normalized.map(({childId,field,format,before})=>({childId,field,format,expectedFormat:before}))})});
   scheduleCaseOfflineSnapshot(true,3000);
   if(state.seriesWorkspace!==workspace)return;
+  const itemsById = new Map((workspace.children || []).map(item => [Number(item.id), item]));
   normalized.forEach(update=>{
-    const item=(state.seriesWorkspace.children||[]).find(child=>Number(child.id)===update.childId);if(!item)return;
+    const item = itemsById.get(update.childId);
+    if (!item) return;
     item.cell_formats={...(item.cell_formats||{})};
     if(seriesCellFormatHasContent(update.format))item.cell_formats[update.field]=update.format;else delete item.cell_formats[update.field];
   });
@@ -1280,23 +1864,31 @@ async function persistSeriesCellBatch(updates,{label='编辑单元格',recordHis
   if(!workspace?.id)return;
   const unique=new Map();
   updates.forEach(update=>unique.set(`${Number(update.childId)}::${update.field}`,{...update,childId:Number(update.childId),value:String(update.value??'')}));
-  const normalized=[...unique.values()];
-  const children=state.seriesWorkspace?.children||[];
-  const before=normalized.map(update=>{
-    const item=children.find(child=>Number(child.id)===update.childId);
-    return {...update,value:String(item?seriesCellValue(item,update.field)??'':''),format:cloneSeriesCellFormat(item?.cell_formats?.[update.field])};
-  });
-  const changed=(update,index)=>String(update.value)!==String(before[index].value)||('format' in update&&JSON.stringify(update.format)!==JSON.stringify(before[index].format));
-  const effective=normalized.filter(changed);
-  if(!effective.length)return toast('没有需要写入的变化');
-  const effectiveBefore=before.filter((_,index)=>changed(normalized[index],index));
+  const itemsById = new Map((workspace.children || []).map(item => [Number(item.id), item]));
+  const effective = [];
+  const effectiveBefore = [];
+  for (const update of unique.values()) {
+    const item = itemsById.get(update.childId);
+    const value = String(item ? seriesCellValue(item, update.field) ?? '' : '');
+    const format = cloneSeriesCellFormat(item?.cell_formats?.[update.field]);
+    if (update.value === value && (!('format' in update) || JSON.stringify(update.format) === JSON.stringify(format))) continue;
+    effectiveBefore.push({...update, value, format});
+    effective.push({...update, expectedValue: value, expectedFormat: format});
+  }
+  if (!effective.length) return toast('没有需要写入的变化');
   try{
-    await api(`/api/case-manager/series/${workspace.id}/cells/batch`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({updates:effective.map(update=>({...update,expectedValue:before.find(previous=>previous.childId===update.childId&&previous.field===update.field)?.value,expectedFormat:before.find(previous=>previous.childId===update.childId&&previous.field===update.field)?.format}))})});
+    await api(`/api/case-manager/series/${workspace.id}/cells/batch`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({updates:effective})});
     scheduleCaseOfflineSnapshot(true,3000);
     if(state.seriesWorkspace!==workspace)return;
     const refreshed=await reloadSeriesWorkspace();
     if(refreshed===false||state.seriesWorkspace?.id!==workspace.id)return;
-    if(recordHistory)pushSeriesHistory({type:'cells',label,before:effectiveBefore,after:effective.map(update=>({...update,format:cloneSeriesCellFormat((state.seriesWorkspace.children||[]).find(item=>Number(item.id)===update.childId)?.cell_formats?.[update.field])}))});
+    if (recordHistory) {
+      const savedItems = new Map((state.seriesWorkspace.children || []).map(item => [Number(item.id), item]));
+      const after = effective.map(({expectedValue, expectedFormat, ...update}) => ({
+        ...update, format: cloneSeriesCellFormat(savedItems.get(update.childId)?.cell_formats?.[update.field]),
+      }));
+      pushSeriesHistory({type:'cells',label,before:effectiveBefore,after});
+    }
     toast(`已更新 ${effective.length} 个单元格${recordHistory?'，可撤销':''}`);
   }catch(e){if(state.seriesWorkspace===workspace)toast(e.message);throw e;}
 }
@@ -2078,9 +2670,21 @@ function seriesMatchesColumnFilter(item,key,filter){
   return !query||value.toLowerCase().includes(query);
 }
 function seriesBaseItemsIgnoringColumn(ignoreKey=''){
-  const q=String(state.seriesChildQuery||'').trim().toLowerCase(),stage=$('seriesStageFilter')?.value||'';
-  let items=(state.seriesWorkspace?.children||[]).filter(item=>item.source_status!=='deleted'&&(state.seriesShowHiddenRows||Number(item.series_row_hidden||0)!==1)&&(!q||childSearchText(item).includes(q))&&(!stage||item.current_stage===stage));
+  const gap = state.seriesGapFilter;
+  const q=String(state.seriesChildQuery||'').trim().toLowerCase(),stage=state.seriesStageFilter||'';
+  const items = (state.seriesWorkspace?.children || []).filter(item => {
+    if (item.source_status === 'deleted') return false;
+    if (gap && !seriesChildMatchesGap(item,gap)) return false;
+    if (!gap && !state.seriesShowHiddenRows && Number(item.series_row_hidden || 0) === 1) return false;
+    return (!q || childSearchText(item).includes(q)) && (!stage || item.current_stage === stage);
+  });
   return items.filter(item=>Object.entries(state.seriesColumnFilters||{}).every(([key,filter])=>key===ignoreKey||seriesMatchesColumnFilter(item,key,filter)));
+}
+function seriesChildMatchesGap(item, gap) {
+  if (item.source_status !== 'active') return false;
+  if (gap === 'missing_case_no') return !String(item.case_no || '').trim();
+  const stage = String(item.current_stage || '').trim();
+  return !stage || stage === '待补充';
 }
 function seriesColumnValueOptions(key){
   const counts=new Map();
@@ -2132,7 +2736,7 @@ function confirmSeriesColumnFilter(){const draft=state.seriesFilterDraft;if(!dra
 function clearCurrentSeriesColumnFilter(){const key=state.seriesFilterDraft?.key;if(!key)return;delete state.seriesColumnFilters[key];closeSeriesFilterPopover();renderSeriesChildTable();}
 function applySeriesFilterSort(direction){const key=state.seriesFilterDraft?.key;if(!key)return;state.seriesSortRules=[];state.seriesSortKey=key;state.seriesSortDirection=direction;closeSeriesFilterPopover();renderSeriesChildTable();}
 function toggleSeriesColumnSort(key){closeSeriesFilterPopover();state.seriesSortRules=[];if(state.seriesSortKey===key)state.seriesSortDirection=state.seriesSortDirection==='asc'?'desc':'asc';else{state.seriesSortKey=key;state.seriesSortDirection='asc';}renderSeriesChildTable();}
-function clearSeriesTableFilters(){closeSeriesFilterPopover();state.seriesColumnFilters={};state.seriesSortRules=[];state.seriesSortKey='';state.seriesSortDirection='asc';state.seriesChildQuery='';renderSeriesWorkspace();}
+function clearSeriesTableFilters(){closeSeriesFilterPopover();state.seriesColumnFilters={};state.seriesSortRules=[];state.seriesSortKey='';state.seriesSortDirection='asc';state.seriesChildQuery='';state.seriesStageFilter='';renderSeriesWorkspace();}
 function seriesFilteredItems(columns){let items=seriesBaseItemsIgnoringColumn('');if(window.StellaSeriesAdvanced)return window.StellaSeriesAdvanced.sortItems(items,columns);if(state.seriesSortKey){const column=columns.find(item=>item.key===state.seriesSortKey)||{};const direction=state.seriesSortDirection==='desc'?-1:1;items=[...items].sort((a,b)=>{const av=seriesCellValue(a,state.seriesSortKey),bv=seriesCellValue(b,state.seriesSortKey);if(column.semantic_type==='amount'||column.field_type==='number'){const an=seriesParseAmount(av),bn=seriesParseAmount(bv);if(!Number.isNaN(an)||!Number.isNaN(bn))return ((Number.isNaN(an)?-Infinity:an)-(Number.isNaN(bn)?-Infinity:bn))*direction;}return String(av||'').localeCompare(String(bv||''),'zh-CN',{numeric:true})*direction;});}return items;}
 function seriesColumnDragStart(event,key){state.seriesDraggingColumnKey=key;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',key);event.currentTarget.classList.add('dragging');}
 function seriesColumnDragOver(event){event.preventDefault();event.dataTransfer.dropEffect='move';event.currentTarget.classList.add('drag-over');}
@@ -2140,7 +2744,7 @@ function seriesColumnDragLeave(event){event.currentTarget.classList.remove('drag
 function seriesColumnDragEnd(event){event.currentTarget.classList.remove('dragging');document.querySelectorAll('.series-column-head.drag-over').forEach(el=>el.classList.remove('drag-over'));state.seriesDraggingColumnKey='';}
 async function seriesColumnDrop(event,targetKey){event.preventDefault();const workspace=state.seriesWorkspace;if(!workspace?.id)return;event.currentTarget.classList.remove('drag-over');const sourceKey=event.dataTransfer.getData('text/plain')||state.seriesDraggingColumnKey;if(!sourceKey||sourceKey===targetKey)return;const before=currentSeriesColumns().map(column=>({...column})),columns=before.map(column=>({...column}));const from=columns.findIndex(item=>item.key===sourceKey),to=columns.findIndex(item=>item.key===targetKey);if(from<0||to<0)return;const [moved]=columns.splice(from,1);columns.splice(to,0,moved);const settings=currentSeriesSettings();const previousColumns=state.seriesWorkspace?.profile?.table_columns;state.seriesWorkspace.profile.table_columns=columns;renderSeriesChildTable();const committedHead=Array.from(document.querySelectorAll('.series-column-head')).find(head=>head.closest('th')?.dataset.seriesColumnKey===sourceKey);if(committedHead)markApexReorderCommitted(committedHead);const accepted=await persistSeriesColumns(columns,[],settings,{recordHistory:false,skipRender:true});if(state.seriesWorkspace!==workspace)return;if(accepted)pushSeriesHistory({type:'columns',label:'调整列顺序',before,after:columns,beforeSettings:settings,afterSettings:settings});else{state.seriesWorkspace.profile.table_columns=previousColumns;renderSeriesChildTable();}}
 function seriesRowDragStart(event,childId){
-  if(state.seriesChildQuery||state.seriesSortKey||state.seriesSortRules?.length||Object.keys(state.seriesColumnFilters||{}).length||$('seriesStageFilter')?.value){event.preventDefault();return toast('请先清除搜索、筛选和排序，再拖动排列行');}
+  if(state.seriesGapFilter||state.seriesChildQuery||state.seriesSortKey||state.seriesSortRules?.length||Object.keys(state.seriesColumnFilters||{}).length||state.seriesStageFilter){event.preventDefault();return toast('请先清除搜索、筛选和排序，再拖动排列行');}
   state.seriesDraggingRowId=Number(childId);event.currentTarget.closest('tr')?.classList.add('dragging');event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',String(childId));
 }
 function seriesRowDragOver(event){if(!state.seriesDraggingRowId)return;event.preventDefault();event.currentTarget.classList.add('series-row-drop-target');}
@@ -2173,13 +2777,136 @@ function isSeriesMobileCardMode(){
 function syncSeriesMobileLayout(){
   if(!state.seriesWorkspace||state.seriesWorkspaceTab!=='children'||!$('seriesChildTableHost'))return;
   const next=isSeriesMobileCardMode();
-  if(state.seriesMobileCardLayout===next)return;
+  if(state.seriesMobileCardLayout===next){
+    document.querySelector('#seriesChildTableHost .series-table-wrap')?.seriesRows?.update();
+    return;
+  }
   state.seriesMobileCardLayout=next;
   renderSeriesChildTable();
 }
 function scheduleSeriesMobileLayoutSync(){
   clearTimeout(seriesMobileLayoutTimer);
   seriesMobileLayoutTimer=setTimeout(()=>requestAnimationFrame(syncSeriesMobileLayout),40);
+}
+function toggleSeriesCompleteBrowse(button){
+  const id=state.seriesWorkspace?.id;
+  if(!id||state.seriesTableEditMode)return;
+  state.seriesCompleteBrowseId=state.seriesCompleteBrowseId===id?null:id;
+  renderSeriesChildTable();
+  if(button&&!button.isConnected)$('seriesCompleteBrowse')?.focus({preventScroll:true});
+}
+function mountSeriesBrowseRows(wrap, rowIds, frozenCount, renderRows) {
+  const top=wrap.querySelector('[data-series-spacer="top"]');
+  const bottom=wrap.querySelector('[data-series-spacer="bottom"]');
+  const rowCount=rowIds.length;
+  const viewportBuffer=480;
+  const ids=new Map(rowIds.map((id,index)=>[String(id),index]));
+  const heights=new Float64Array(rowCount).fill(64);
+  const offsets=new Float64Array(rowCount+1);
+  const buildOffsets=(start=0)=>{
+    for(let row=start;row<rowCount;row++)offsets[row+1]=offsets[row]+heights[row];
+  };
+  const measureRows=(rows)=>{
+    let changed=rowCount;
+    for(const row of rows){
+      const index=Number(row.dataset.seriesRowIndex);
+      const height=row.getBoundingClientRect().height;
+      if(height>0&&Math.abs(heights[index]-height)>.1){
+        heights[index]=height;
+        changed=Math.min(changed,index);
+      }
+    }
+    if(changed<rowCount)buildOffsets(changed);
+  };
+  buildOffsets();
+  measureRows(wrap.querySelectorAll('tr[data-series-row-index]'));
+  const rowAt=offset=>{
+    let start=frozenCount,end=rowCount-1;
+    while(start<end){
+      const mid=Math.floor((start+end)/2);
+      if(offsets[mid+1]<=offset)start=mid+1;
+      else end=mid;
+    }
+    return start;
+  };
+  const spacer=(row,height)=>{
+    row.hidden=height<=0;
+    row.cells[0].style.height=`${Math.max(height,0)}px`;
+  };
+  let start=frozenCount,end=frozenCount,frame=null,scrollTop=NaN;
+  const render=(requestedTop=wrap.scrollTop)=>{
+    const origin=offsets[frozenCount];
+    const visible=Math.max(0,requestedTop)+origin;
+    const first=rowAt(Math.max(origin,visible-viewportBuffer));
+    const last=rowAt(visible+wrap.clientHeight+viewportBuffer)+1;
+    if(first===start&&last===end&&requestedTop===wrap.scrollTop){
+      scrollTop=wrap.scrollTop;
+      return;
+    }
+    const anchor=rowAt(visible);
+    const previousAnchor=offsets[anchor];
+    start=first;end=last;
+    let row=top.nextElementSibling;
+    while(row!==bottom){
+      const next=row.nextElementSibling;
+      const index=Number(row.dataset.seriesRowIndex);
+      if(index<start||index>=end){
+        if(row.contains(document.activeElement))wrap.focus({preventScroll:true});
+        row.remove();
+      }
+      row=next;
+    }
+    if(top.nextElementSibling===bottom)bottom.insertAdjacentHTML('beforebegin',renderRows(start,end));
+    else{
+      const firstMounted=Number(top.nextElementSibling.dataset.seriesRowIndex);
+      const lastMounted=Number(bottom.previousElementSibling.dataset.seriesRowIndex)+1;
+      if(start<firstMounted)top.insertAdjacentHTML('afterend',renderRows(start,firstMounted));
+      if(lastMounted<end)bottom.insertAdjacentHTML('beforebegin',renderRows(lastMounted,end));
+    }
+    const mounted=[];
+    for(let row=top.nextElementSibling;row!==bottom;row=row.nextElementSibling)mounted.push(row);
+    measureRows(mounted);
+    spacer(top,offsets[start]-offsets[frozenCount]);
+    spacer(bottom,offsets[rowCount]-offsets[end]);
+    // Compensate for newly measured multiline rows above the visible anchor.
+    wrap.scrollTop=requestedTop+offsets[anchor]-previousAnchor;
+    scrollTop=wrap.scrollTop;
+    if(state.seriesCellSelection||state.seriesCellMultiSelection?.size||state.seriesTableClipboard){
+      applySeriesCellSelectionStyles();
+    }
+  };
+  wrap.addEventListener('scroll',()=>{
+    if(frame!==null||scrollTop===wrap.scrollTop)return;
+    frame=requestAnimationFrame(()=>{
+      frame=null;
+      if(wrap.isConnected)render();
+    });
+  },{passive:true});
+  // When Tab reaches the edge of the mounted rows, load the next row in order.
+  wrap.addEventListener('keydown',event=>{
+    if(event.key!=='Tab')return;
+    const row=event.target.closest('tr[data-series-row-index]');
+    if(!row)return;
+    const buttons=[...row.querySelectorAll('.series-actions-cell button:not(:disabled)')];
+    const index=Number(row.dataset.seriesRowIndex);
+    let next;
+    if(event.shiftKey&&event.target===buttons[0]&&index===start&&start>frozenCount)next=index-1;
+    else if(!event.shiftKey&&event.target===buttons.at(-1)&&index+1===end&&end<rowCount)next=index+1;
+    if(next===undefined)return;
+    render(offsets[next]-offsets[frozenCount]);
+    const actions=wrap.querySelectorAll(`tr[data-series-row-index="${next}"] .series-actions-cell button:not(:disabled)`);
+    if(!actions.length)return;
+    event.preventDefault();
+    (event.shiftKey?actions[actions.length-1]:actions[0]).focus();
+  });
+  wrap.seriesRows={
+    update:()=>render(),
+    reveal(position){
+      const index=ids.get(position.rowId);
+      render(index>=frozenCount?Math.max(0,offsets[index]-offsets[frozenCount]-(position.offset||0)):wrap.scrollTop);
+    }
+  };
+  render();
 }
 function renderSeriesChildTable() {
   if(seriesPendingCellSaves.size){
@@ -2192,7 +2919,6 @@ function renderSeriesChildTable() {
   }
   const host = $('seriesChildTableHost'); if (!host) return;
   const position=captureSeriesTablePosition();
-  const q = String(state.seriesChildQuery||'').trim().toLowerCase(); const stage=$('seriesStageFilter')?.value||'';
   const sourceColumns=currentSeriesVisibleColumns();
   const items = seriesFilteredItems(sourceColumns);
   const signature=JSON.stringify([items.map(item=>Number(item.id)),sourceColumns.map(column=>column.key)]);
@@ -2201,19 +2927,31 @@ function renderSeriesChildTable() {
   const mobileCards=isSeriesMobileCardMode();
   state.seriesMobileCardLayout=mobileCards;
   if(mobileCards&&!state.seriesTableEditMode){
+    host.classList.remove('series-browse-table');
     host.innerHTML=seriesMobileChildListHtml(items);
     updateSeriesSelectionSummary();
     return;
   }
   const widthSourceItems=(state.seriesWorkspace?.children||[]).filter(item=>item.source_status!=='deleted');
   const columns=seriesColumnsWithSmartWidths(sourceColumns,widthSourceItems);
+  const browseLarge = !state.seriesTableEditMode && items.length>=240;
+  const windowed = browseLarge && state.seriesCompleteBrowseId!==state.seriesWorkspace?.id;
+  const frozenRows = windowed?Math.min(currentSeriesSettings().freeze_rows,items.length-1):0;
+  host.classList.toggle('series-browse-table',browseLarge);
   const actionWidth=state.seriesTableEditMode?238:150;
-  const rows = items.map((item,rowIndex) => `<tr class="${Number(item.series_row_hidden||0)===1?'series-row-hidden':''}" data-series-row-index="${rowIndex}" data-series-child-id="${Number(item.id)}" ${state.seriesTableEditMode?`ondragover="seriesRowDragOver(event)" ondragleave="seriesRowDragLeave(event)" ondrop="seriesRowDrop(event,${Number(item.id)})"`:''}>
+  const renderRows = (start,end) => items.slice(start,end).map((item,index) => {
+    const rowIndex=start+index;
+    return `<tr class="${Number(item.series_row_hidden||0)===1?'series-row-hidden':''}" data-series-row-index="${rowIndex}" data-series-child-id="${Number(item.id)}" ${windowed?`aria-rowindex="${rowIndex+2}"`:''} ${state.seriesTableEditMode?`ondragover="seriesRowDragOver(event)" ondragleave="seriesRowDragLeave(event)" ondrop="seriesRowDrop(event,${Number(item.id)})"`:''}>
     <td class="series-select-cell ${state.seriesTableEditMode?'':'view-hidden'}" style="${seriesStickyColumnStyle(-1,columns)}${seriesFrozenRowStyle(rowIndex,-1)}" onclick="event.stopPropagation()" oncontextmenu="openSeriesRowContextMenu(event,${rowIndex})" ondblclick="openSeriesRowContextMenu(event,${rowIndex})"><button class="series-row-drag" type="button" draggable="true" title="拖动选择多行；按住 Option 拖动可排列行" aria-label="选择行" onmousedown="startSeriesAxisDrag(event,'row',${rowIndex})" onclick="event.stopPropagation();if(event.detail===0)selectSeriesAxis(event,'row',${rowIndex})" ondragstart="seriesRowDragStart(event,${Number(item.id)})" ondragend="seriesRowDragEnd()">⋮⋮</button><input type="checkbox" ${state.seriesSelectedChildIds.has(Number(item.id))?'checked':''} onchange="toggleSeriesChildSelection(${Number(item.id)},this.checked)"></td>
     ${columns.map((column,columnIndex)=>`<td class="${state.seriesTableEditMode&&seriesCellEditable(column)?'series-cell-editing':''}${seriesCellBackgroundClass(item,column)}" data-series-column-key="${esc(column.key)}" data-series-mobile-label="${esc(column.label)}" data-series-row-index="${rowIndex}" data-series-column-index="${columnIndex}" data-series-child-id="${Number(item.id)}" style="width:${Number(column.width||150)}px;min-width:${Number(column.width||150)}px;max-width:${Number(column.width||150)}px;${window.StellaSeriesAdvanced?.rowHeightStyle(item)||''}${seriesCellVerticalAlignStyle(item,column)}${seriesStickyColumnStyle(columnIndex,columns)}${seriesFrozenRowStyle(rowIndex,columnIndex)}" onmousedown="startSeriesCellSelection(event,${rowIndex},${columnIndex})" onmouseenter="extendSeriesCellSelection(${rowIndex},${columnIndex})" oncontextmenu="openSeriesCellContextMenu(event,${rowIndex},${columnIndex})" ondblclick="openSeriesCellContextMenu(event,${rowIndex},${columnIndex})">${seriesCellHtml(item,column)}</td>`).join('')}
-    <td class="series-actions-cell" style="${seriesFrozenRowStyle(rowIndex,'actions')}" onclick="event.stopPropagation()"><div class="series-row-actions">${Number(item.series_row_hidden||0)===1?'<span class="series-row-hidden-label">已隐藏</span>':''}<button class="btn" type="button" onclick="openSeriesChildFolder(${Number(item.id)})">文件夹</button><button class="btn" type="button" onclick="openSeriesChildDetail(${Number(item.id)})">详情</button><button class="btn" type="button" onclick="openSeriesChildLedger(${Number(item.id)})">台账</button>${!isOfflineReadonly()&&state.seriesTableEditMode?`<button class="btn" type="button" onclick="setSeriesChildStatus(${Number(item.id)},'${item.source_status==='archived'?'restore':'archive'}')">${item.source_status==='archived'?'恢复在办':'结案'}</button><button class="btn danger" type="button" onclick="deleteSeriesInlineRow(${Number(item.id)})">删除行</button>`:''}</div></td></tr>`).join('');
+    <td class="series-actions-cell" style="${seriesFrozenRowStyle(rowIndex,'actions')}" onclick="event.stopPropagation()"><div class="series-row-actions">${Number(item.series_row_hidden||0)===1?'<span class="series-row-hidden-label">已隐藏</span>':''}<button class="btn" type="button" onclick="openSeriesChildFolder(${Number(item.id)})">文件夹</button><button class="btn" type="button" onclick="openSeriesChildDetail(${Number(item.id)})">详情</button><button class="btn" type="button" onclick="openSeriesChildLedger(${Number(item.id)})">台账</button>${!isOfflineReadonly()&&state.seriesTableEditMode?`<button class="btn" type="button" onclick="setSeriesChildStatus(${Number(item.id)},'${item.source_status==='archived'?'restore':'archive'}')">${item.source_status==='archived'?'恢复在办':'结案'}</button><button class="btn danger" type="button" onclick="deleteSeriesInlineRow(${Number(item.id)})">删除行</button>`:''}</div></td></tr>`;
+  }).join('');
+  const spacer=side=>`<tr aria-hidden="true" data-series-spacer="${side}" hidden><td colspan="${columns.length+1}"></td></tr>`;
+  const rows=windowed?`${renderRows(0,frozenRows)}${spacer('top')}${spacer('bottom')}`:renderRows(0,items.length);
   const heads=columns.map((column,columnIndex)=>`<th data-series-column-index="${columnIndex}" data-series-column-key="${esc(column.key)}" class="${state.seriesTableEditMode?'series-cell-editing':''}" style="width:${Number(column.width||150)}px;min-width:${Number(column.width||150)}px;max-width:${Number(column.width||150)}px;${seriesStickyColumnStyle(columnIndex,columns,true)}" oncontextmenu="openSeriesColumnContextMenu(event,${columnIndex})" ondblclick="openSeriesColumnContextMenu(event,${columnIndex})"><div class="series-column-head" draggable="${state.seriesTableEditMode&&!isOfflineReadonly()?'true':'false'}" ${state.seriesTableEditMode?`ondragstart="seriesColumnDragStart(event,'${esc(column.key)}')" ondragover="seriesColumnDragOver(event)" ondragleave="seriesColumnDragLeave(event)" ondragend="seriesColumnDragEnd(event)" ondrop="seriesColumnDrop(event,'${esc(column.key)}')"`:''}>${state.seriesTableEditMode?`<span class="series-column-drag-handle" onmousedown="startSeriesAxisDrag(event,'column',${columnIndex})" onclick="event.stopPropagation()" title="拖动选择多列；按住 Option 拖动可排列列">⋮⋮</span><input class="series-column-title-input" value="${esc(column.label)}" aria-label="编辑列标题${esc(column.label)}" title="直接编辑列标题" onmousedown="event.stopPropagation()" onclick="event.stopPropagation()" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" onblur="saveSeriesColumnLabel('${esc(column.key)}',this.value)">`:`<span class="series-column-title">${esc(column.label)}</span>`}<button class="series-sort-btn ${state.seriesSortKey===column.key?'active':''}" type="button" aria-label="排序${esc(column.label)}" title="按本列排序" onclick="event.stopPropagation();toggleSeriesColumnSort('${esc(column.key)}')">${window.StellaSeriesAdvanced?.sortSymbol(column.key)||(state.seriesSortKey===column.key?(state.seriesSortDirection==='asc'?'↑':'↓'):'↕')}</button><button class="series-filter-btn ${state.seriesColumnFilters[column.key]?'active':''}" type="button" aria-label="筛选${esc(column.label)}" title="筛选本列" onclick="openSeriesColumnFilter(event,'${esc(column.key)}')">${state.seriesColumnFilters[column.key]?'▼':'⌄'}</button>${state.seriesTableEditMode?`<button class="series-column-remove" title="删除此列" onclick="event.stopPropagation();removeSeriesColumn('${esc(column.key)}')">×</button>`:''}</div>${state.seriesTableEditMode?`<span class="series-column-resizer" title="拖动调整列宽；双击恢复智能列宽" onpointerdown="startSeriesColumnResize(event,'${esc(column.key)}')" ondblclick="resetSeriesColumnWidth(event,'${esc(column.key)}')"></span>`:''}</th>`).join('');
-  host.innerHTML = `<div class="series-table-wrap" data-series-edit-mode="${state.seriesTableEditMode?'true':'false'}" tabindex="0" aria-label="系列案件主表" oncopy="handleSeriesTableCopy(event)" oncut="handleSeriesTableCut(event)" onpaste="handleSeriesTablePaste(event)" onscroll="scheduleSeriesViewStateSync()"><table class="series-table" style="min-width:${Math.max(900,columns.reduce((sum,c)=>sum+Number(c.width||150),0)+actionWidth+(state.seriesTableEditMode?62:0))}px"><thead><tr><th class="series-select-cell ${state.seriesTableEditMode?'':'view-hidden'}" style="${seriesStickyColumnStyle(-1,columns,true)}"><input type="checkbox" onchange="toggleAllSeriesChildren(this.checked)"></th>${heads}<th class="series-actions-cell" style="width:${actionWidth}px;min-width:${actionWidth}px;max-width:${actionWidth}px">操作</th></tr></thead><tbody>${rows||`<tr><td colspan="${columns.length+2}"><div class="empty">没有匹配的子案${state.seriesTableEditMode?'，点击“插入行”即可直接录入':''}</div></td></tr>`}</tbody></table></div>`;
+  const browseControls=browseLarge?`<div class="series-browse-controls"><span>${items.length} 个子案</span><button class="btn" id="seriesCompleteBrowse" type="button" onclick="toggleSeriesCompleteBrowse(this)">${windowed?'显示完整主表':'返回快速浏览'}</button></div>`:'';
+  host.innerHTML = `${browseControls}<div class="series-table-wrap" data-series-edit-mode="${state.seriesTableEditMode?'true':'false'}" ${windowed?'data-series-windowed':''} tabindex="0" aria-label="系列案件主表" oncopy="handleSeriesTableCopy(event)" oncut="handleSeriesTableCut(event)" onpaste="handleSeriesTablePaste(event)" onscroll="scheduleSeriesViewStateSync()"><table class="series-table" ${windowed?`aria-rowcount="${items.length+1}"`:''} style="min-width:${Math.max(900,columns.reduce((sum,c)=>sum+Number(c.width||150),0)+actionWidth+(state.seriesTableEditMode?62:0))}px"><thead><tr ${windowed?'aria-rowindex="1"':''}><th class="series-select-cell ${state.seriesTableEditMode?'':'view-hidden'}" style="${seriesStickyColumnStyle(-1,columns,true)}"><input type="checkbox" onchange="toggleAllSeriesChildren(this.checked)"></th>${heads}<th class="series-actions-cell" style="width:${actionWidth}px;min-width:${actionWidth}px;max-width:${actionWidth}px">操作</th></tr></thead><tbody>${rows||`<tr><td colspan="${columns.length+2}"><div class="empty">没有匹配的子案${state.seriesTableEditMode?'，点击“插入行”即可直接录入':''}</div></td></tr>`}</tbody></table></div>`;
+  if(windowed)mountSeriesBrowseRows(host.querySelector('.series-table-wrap'),items.map(item=>item.id),frozenRows,renderRows);
   syncSeriesTableStickyOffset();
   activateSeriesLookups(host);
   prepareSeriesCellLayout(host);
@@ -2343,7 +3081,17 @@ function toggleSeriesHiddenRowsView(){if(!state.seriesTableEditMode)return;state
 async function setSelectedSeriesRowsHidden(hidden){if(!requireOnlineAction())return;const ids=[...state.seriesSelectedChildIds].map(Number).filter(Boolean);if(!ids.length)return toast(hidden?'请先勾选需要隐藏的行':'请先勾选需要恢复显示的行');try{await api(`/api/case-manager/series/${state.seriesWorkspace.id}/children/bulk`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({child_ids:ids,operation:hidden?'hide':'unhide',payload:{}})});state.seriesSelectedChildIds.clear();await reloadSeriesWorkspace();await refreshAll();toast(hidden?`已隐藏 ${ids.length} 行，数据仍保留`:`已恢复显示 ${ids.length} 行`);}catch(e){toast(e.message);}}
 function toggleSeriesChildSelection(id,checked){ if(checked)state.seriesSelectedChildIds.add(id);else state.seriesSelectedChildIds.delete(id); updateSeriesSelectionSummary(); }
 function toggleAllSeriesChildren(checked){ const items=seriesFilteredItems(currentSeriesVisibleColumns());items.forEach(x=>checked?state.seriesSelectedChildIds.add(Number(x.id)):state.seriesSelectedChildIds.delete(Number(x.id)));renderSeriesChildTable(); }
-function updateSeriesSelectionSummary(){const size=state.seriesSelectedChildIds.size;const el=$('seriesSelectionSummary');if(el)el.textContent=size?`已选择 ${size} 个子案`:'点击子案查看完整详情';const deleteButton=$('seriesDeleteSelectedRows');if(deleteButton)deleteButton.disabled=!size;const hiddenButton=$('seriesHideSelectedRows');if(hiddenButton)hiddenButton.disabled=!size;}
+function updateSeriesSelectionSummary(){
+  const size = state.seriesSelectedChildIds.size;
+  const summary = $('seriesSelectionSummary');
+  if (summary) summary.textContent = size ? `已选择 ${size} 个子案` : '点击子案查看完整详情';
+  const deleteButton = $('seriesDeleteSelectedRows');
+  if (deleteButton) deleteButton.disabled = !size;
+  const hiddenButton = $('seriesHideSelectedRows');
+  if (hiddenButton) hiddenButton.disabled = !size;
+  const batchButton = $('seriesSelectionBatch');
+  if (batchButton) batchButton.hidden = !size;
+}
 function beginSeriesSideRequest() {
   const sequence = state.seriesSideLoadSequence = (state.seriesSideLoadSequence || 0) + 1;
   return { workspace: state.seriesWorkspace, sequence };
@@ -2447,19 +3195,23 @@ async function openSeriesChildDetail(childId){
   if (!series?.id) return;
   try {
     const sid = Number(series?.id || 0);
-    const child = isOfflineReadonly()
-      ? (series?.children || []).find(item => Number(item.id) === Number(childId))
-      : await api(`/api/case-manager/series/${sid}/children/${childId}`);
+    const [child, context] = isOfflineReadonly()
+      ? [(series.children || []).find(item => Number(item.id) === Number(childId)), series]
+      : await Promise.all([
+        api(`/api/case-manager/series/${sid}/children/${childId}`),
+        series.profile ? series : readSeriesWorkspaceTab(sid,'public'),
+      ]);
     if (!isCurrentSeriesSideRequest(request) || !child) return;
     closeSeriesSide();
-    openCaseDetailDrawer(applySeriesDetailMappings(child, series), sid);
+    if (!series.profile && context?.profile) state.seriesWorkspace = context;
+    openCaseDetailDrawer(applySeriesDetailMappings(child, context), sid);
   } catch(e) { if (isCurrentSeriesSideRequest(request)) toast(e.message); }
 }
 function seriesDetailBlock(title,text){return `<section class="series-detail-block"><h3>${esc(title)}</h3><p>${esc(text||'')}</p></section>`;}
 function seriesDetailBlockHtml(title,html){return `<section class="series-detail-block"><h3>${esc(title)}</h3><div>${html||''}</div></section>`;}
-function editSeriesTemplate(){if(!requireOnlineAction())return;closeSeriesSide();state.seriesWorkspaceTab='public';state.seriesPublicEditMode=true;renderSeriesWorkspace();}
-function cancelSeriesPublicEdit(){state.seriesPublicEditMode=false;renderSeriesWorkspace();}
-async function saveSeriesTemplate(){try{const body=collectSeriesParentForm(false);if(!body.title)return toast('请填写系列案件名称');const data=await api(`/api/case-manager/series/${state.seriesWorkspace.id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});state.seriesWorkspace=data;state.seriesPublicEditMode=false;renderSeriesWorkspace();await refreshAll();toast('系列案公共信息已保存');}catch(e){toast(e.message);}}
+function editSeriesTemplate(){return openSeriesPublicFieldEditor('all');}
+function cancelSeriesPublicEdit(){cancelSeriesPublicInlineEdit();}
+function saveSeriesTemplate(){return saveSeriesPublicField('all');}
 const CHILD_CLAIM_MODE_LABELS={inherit:'沿用共同请求',replace:'替换共同请求',supplement:'补充共同请求',exclude:'本案不提出',add:'新增本案请求'};
 const CHILD_MILESTONE_STATUS_LABELS={planned:'计划中',completed:'已完成',cancelled:'已取消'};
 function childCommonClaimOptions(selected){const claims=state.seriesWorkspace?.common_claims||[];return `<option value="">不关联共同请求</option>${claims.map((claim,index)=>{const label=[claim.claim_code||`共同请求${index+1}`,claim.claim_text].filter(Boolean).join(' · ');return `<option value="${Number(claim.id)||''}" ${Number(selected)===Number(claim.id)?'selected':''}>${esc(label)}</option>`;}).join('')}`;}
@@ -2527,68 +3279,277 @@ async function saveSeriesChild(childId){
   } catch(e) { if (state.seriesSideSession === session) toast(e.message); }
   finally { session.saving = false; if (saved) scheduleCaseOfflineSnapshot(true,3000); }
 }
-async function reloadSeriesWorkspace(){const workspace=state.seriesWorkspace;if(!workspace?.id)return false;const data=await api(`/api/case-manager/series/${workspace.id}`);if(state.seriesWorkspace!==workspace)return false;state.seriesWorkspace=decorateSeriesWorkspaceChildren(data);renderSeriesWorkspace();scheduleCaseOfflineSnapshot(true,3000);return true;}
-function openSeriesBatchPanel(){if(!state.seriesSelectedChildIds.size)return toast('请先勾选子案');showSeriesSide('批量操作',`已选择 ${state.seriesSelectedChildIds.size} 个子案`,`<div class="series-form-grid"><div class="full"><label>操作</label><select class="input" id="seriesBatchOperation" onchange="renderSeriesBatchFields()"><option value="set_fields">修改业务字段</option><option value="add_milestone">增加关键节点</option><option value="add_todo">创建待办</option><option value="add_hearing">创建开庭</option><option value="archive">结案/归档</option><option value="restore">恢复在办</option><option value="delete">移入垃圾站</option></select></div><div class="full" id="seriesBatchFields"></div></div>`,`<button class="btn" onclick="closeSeriesSide()">取消</button><button class="btn primary" onclick="runSeriesBatch()">预览并执行</button>`);renderSeriesBatchFields();}
+async function reloadSeriesWorkspace() {
+  const workspace = state.seriesWorkspace;
+  if (!workspace?.id) return false;
+  if (state.seriesWorkspaceTab === 'overview') {
+    scheduleCaseOfflineSnapshot(true,3000);
+    return refreshSeriesOverview();
+  }
+  const data = await readSeriesWorkspaceTab(workspace.id, state.seriesWorkspaceTab);
+  if (state.seriesWorkspace !== workspace) return false;
+  state.seriesWorkspace = decorateSeriesWorkspaceChildren(data);
+  state.seriesWorkspaceNeedsReload = false;
+  renderSeriesWorkspace();
+  scheduleCaseOfflineSnapshot(true,3000);
+  return true;
+}
+const SERIES_BATCH_OPERATIONS = {
+  set_fields:'修改业务字段', add_milestone:'增加关键节点', add_todo:'创建待办',
+  add_hearing:'创建开庭', archive:'结案归档', restore:'恢复在办', delete:'移入垃圾站',
+};
+const SERIES_BATCH_FIELDS = {
+  current_stage:'当前阶段', case_focus:'案件侧重点', other_differences:'其他差异', memo:'备忘',
+  court_contact:'裁判机关联系方式', party_contact:'当事人联系方式', facts_difference:'案情差异', contract_difference:'合同差异',
+  parties_append:'追加当事人', parties_replace:'替换当事人', parties_remove:'移除当事人',
+  case_numbers_append:'追加案号', case_numbers_replace:'替换案号', case_numbers_remove:'移除案号',
+  claims_append:'追加请求项', claims_replace:'替换请求项', claims_remove:'移除请求项',
+};
+const SERIES_BATCH_STATUSES = {completed:'已完成', planned:'计划中', cancelled:'已取消'};
+function seriesBatchChoiceHtml(id, label, items) {
+  const [key, name] = Object.entries(items)[0];
+  return `<div class="series-batch-control"><span id="${id}Label">${label}</span>
+    <details class="series-batch-choice" onkeydown="if(event.key==='Escape'&&this.open){event.preventDefault();event.stopPropagation();this.open=false;this.querySelector('summary').focus()}">
+      <summary class="input" aria-labelledby="${id}Label ${id}Name"><span id="${id}Name">${name}</span><span aria-hidden="true">⌄</span></summary>
+      <input id="${id}" type="hidden" value="${key}">
+      <div class="series-batch-choice-list">${Object.entries(items).map(([value, text]) =>
+        `<button type="button" class="btn" aria-pressed="${key===value}" data-batch-choice="${value}" onclick="selectSeriesBatchChoice(this)">${text}</button>`).join('')}</div>
+    </details></div>`;
+}
+function selectSeriesBatchChoice(button) {
+  const picker = button.closest('details');
+  const input = picker.querySelector('input');
+  input.value = button.dataset.batchChoice;
+  $(`${input.id}Name`).textContent = button.textContent;
+  picker.querySelectorAll('[data-batch-choice]').forEach(option => option.setAttribute('aria-pressed', String(option===button)));
+  picker.open = false;
+  picker.querySelector('summary').focus();
+  if (input.id === 'seriesBatchOperation') renderSeriesBatchFields();
+  if (input.id === 'seriesBatchField') toggleSeriesBatchStage();
+}
+function openSeriesBatchPanel() {
+  if (!requireOnlineAction()) return;
+  const ids = [...state.seriesSelectedChildIds];
+  if (!ids.length) return toast('请先勾选子案');
+  showSeriesSide('批量操作', `已选择 ${ids.length} 个子案`, `
+    <form id="seriesBatchForm" class="series-batch-form" onsubmit="event.preventDefault();runSeriesBatch()">
+      ${seriesBatchChoiceHtml('seriesBatchOperation','操作',SERIES_BATCH_OPERATIONS)}
+      <div id="seriesBatchFields"></div>
+    </form>
+    <p id="seriesBatchNotice" class="series-batch-notice" role="status" hidden></p>
+    <section id="seriesBatchPreview" class="series-batch-preview" hidden></section>`);
+  state.seriesSideSession.batch = {ids, preview:null, page:0};
+  renderSeriesBatchFields();
+  renderSeriesBatchFooter();
+  $('seriesBatchForm').querySelector('summary')?.focus();
+}
 function renderSeriesBatchFields() {
   const op = $('seriesBatchOperation')?.value;
   const host = $('seriesBatchFields');
   if (!host) return;
+  const input = (id,label,type='text') => `<label class="series-batch-control">${label}<input class="input" id="${id}" type="${type}"></label>`;
+  const notes = '<label class="series-batch-control full">备注<textarea class="input" id="seriesBatchNotes" rows="3"></textarea></label>';
   if (op === 'set_fields') {
-    host.innerHTML = `<div class="series-batch-panel"><label>字段或关联记录操作</label><select class="input" id="seriesBatchField" onchange="toggleSeriesBatchStage()">
-      <option value="current_stage">当前阶段</option><option value="case_focus">案件侧重点</option><option value="other_differences">其他差异</option><option value="memo">备忘</option>
-      <option value="court_contact">裁判机关联系方式</option><option value="party_contact">当事人联系方式</option><option value="facts_difference">案情差异</option><option value="contract_difference">合同差异</option>
-      <option value="parties_append">追加当事人</option><option value="parties_replace">替换当事人</option><option value="parties_remove">移除当事人</option>
-      <option value="case_numbers_append">追加案号</option><option value="case_numbers_replace">替换案号</option><option value="case_numbers_remove">移除案号</option>
-      <option value="claims_append">追加请求项</option><option value="claims_replace">替换请求项</option><option value="claims_remove">移除请求项</option>
-    </select><label style="margin-top:9px">新值/关联记录</label><div id="seriesBatchStageWrap">${seriesLookupInput('seriesBatchStage','','stages','选择当前阶段')}</div><textarea class="input" id="seriesBatchValue" hidden placeholder="普通字段直接填写；当事人、案号和请求项使用与子案编辑页相同的 Tab 分列格式"></textarea></div>`;
+    host.innerHTML = `<div class="series-batch-form">${seriesBatchChoiceHtml('seriesBatchField','要修改的项目',SERIES_BATCH_FIELDS)}
+      <div id="seriesBatchStageWrap" class="series-batch-control"><label for="seriesBatchStage">新阶段</label>${seriesLookupInput('seriesBatchStage','','stages','选择当前阶段')}</div>
+      <label class="series-batch-control" id="seriesBatchValueWrap" hidden>新内容<textarea class="input" id="seriesBatchValue" rows="4" aria-describedby="seriesBatchValueHint"></textarea><span id="seriesBatchValueHint" class="series-paste-help" hidden></span></label></div>`;
   } else if (op === 'add_milestone') {
-    host.innerHTML = `<div class="series-batch-panel"><input class="input" id="seriesBatchType" placeholder="节点类型"><input class="input" id="seriesBatchTitle" placeholder="节点标题"><select class="input" id="seriesBatchStatus"><option value="completed">已完成</option><option value="planned">计划中</option><option value="cancelled">已取消</option></select><input class="input" id="seriesBatchDate" type="datetime-local"><textarea class="input" id="seriesBatchNotes" placeholder="备注"></textarea><label><input type="checkbox" id="seriesBatchSyncStage" onchange="toggleSeriesBatchStage()"> 同时更新当前阶段</label><div id="seriesBatchStageWrap" hidden>${seriesLookupInput('seriesBatchStage','','stages','选择当前阶段')}</div></div>`;
+    host.innerHTML = `<div class="series-form-grid">${input('seriesBatchType','节点类型')}${input('seriesBatchTitle','节点标题')}
+      ${seriesBatchChoiceHtml('seriesBatchStatus','节点状态',SERIES_BATCH_STATUSES)}${input('seriesBatchDate','节点时间','datetime-local')}${notes}
+      <label class="full"><input type="checkbox" id="seriesBatchSyncStage" onchange="toggleSeriesBatchStage()"> 同时更新当前阶段</label>
+      <div id="seriesBatchStageWrap" class="series-batch-control full" hidden><label for="seriesBatchStage">新阶段</label>${seriesLookupInput('seriesBatchStage','','stages','选择当前阶段')}</div></div>`;
   } else if (op === 'add_todo') {
-    host.innerHTML = `<div class="series-batch-panel"><input class="input" id="seriesBatchTitle" placeholder="待办事项"><input class="input" id="seriesBatchDate" type="datetime-local"><textarea class="input" id="seriesBatchNotes" placeholder="备注"></textarea></div>`;
+    host.innerHTML = `<div class="series-form-grid">${input('seriesBatchTitle','待办事项')}${input('seriesBatchDate','提醒时间','datetime-local')}${notes}</div>`;
   } else if (op === 'add_hearing') {
-    host.innerHTML = `<div class="series-batch-panel"><input class="input" id="seriesBatchType" placeholder="开庭类型"><input class="input" id="seriesBatchDate" type="datetime-local"><input class="input" id="seriesBatchLocation" placeholder="地点"><input class="input" id="seriesBatchCourt" placeholder="受理机构"><textarea class="input" id="seriesBatchNotes" placeholder="备注"></textarea></div>`;
+    host.innerHTML = `<div class="series-form-grid">${input('seriesBatchType','开庭类型')}${input('seriesBatchDate','开庭时间','datetime-local')}
+      ${input('seriesBatchLocation','地点')}${input('seriesBatchCourt','受理机构')}${notes}</div>`;
   } else {
-    host.innerHTML = `<div class="series-batch-panel">该操作将影响已选择的 ${state.seriesSelectedChildIds.size} 个子案，提交前会再次确认。</div>`;
+    host.innerHTML = '';
   }
+  activateSeriesLookups(host);
 }
 function toggleSeriesBatchStage() {
-  const stage = $('seriesBatchStageWrap'), value = $('seriesBatchValue');
-  const show = $('seriesBatchOperation')?.value === 'set_fields'
-    ? $('seriesBatchField')?.value === 'current_stage' : Boolean($('seriesBatchSyncStage')?.checked);
+  const stage = $('seriesBatchStageWrap'), value = $('seriesBatchValueWrap');
+  const field = $('seriesBatchField')?.value || '';
+  const show = $('seriesBatchOperation')?.value === 'set_fields' ? field === 'current_stage' : $('seriesBatchSyncStage')?.checked;
   if (stage) stage.hidden = !show;
   if (value) value.hidden = show;
+  const hint = $('seriesBatchValueHint');
+  if (!hint) return;
+  const guide = {
+    parties:'每行一条，按 Tab 分隔类别、角色、姓名、证件号码。',
+    case_numbers:'每行一条，按 Tab 分隔类型、案号、受理机构、经办人。',
+    claims:'每行一条，按 Tab 分隔继承方式、共同请求 ID、编号、请求内容、金额、币种。',
+  };
+  const text = guide[field.replace(/_(append|replace|remove)$/, '')] || '';
+  hint.textContent = text;
+  hint.hidden = !text;
 }
-async function runSeriesBatch() {
-  const session = state.seriesSideSession, workspace = state.seriesWorkspace;
-  if (!session || session.workspace !== workspace || session.saving) return;
-  const ids = [...state.seriesSelectedChildIds];
+function seriesBatchDraft(ids) {
   const op = $('seriesBatchOperation').value;
   let payload = {};
   if (op === 'set_fields') {
     const field = $('seriesBatchField').value;
     const value = field === 'current_stage' ? $('seriesBatchStage').value : $('seriesBatchValue').value;
-    const [kind, operation] = field.split('_').length > 1 && /_(append|replace|remove)$/.test(field)
-      ? [field.replace(/_(append|replace|remove)$/, ''), field.match(/(append|replace|remove)$/)[1]] : ['', ''];
+    const [, kind, operation] = field.match(/^(.*)_(append|replace|remove)$/) || [];
     if (kind === 'parties') payload = { parties:parseSeriesParties(value), party_operation:operation };
     else if (kind === 'case_numbers') payload = { case_numbers:tabLines(value).map(c=>({number_type:c[0]||'',case_no:c[1]||'',court:c[2]||'',handler_contact:c[3]||''})), number_operation:operation };
     else if (kind === 'claims') payload = { claims:tabLines(value).map(c=>({claim_mode:c[0]||'add',parent_claim_id:Number(c[1])||null,claim_code:c[2]||'',claim_text:c[3]||'',amount_text:c[4]||'',currency:c[5]||'CNY'})), claim_operation:operation };
     else payload = {[field]:value};
   } else if (op === 'add_milestone') {
-    if ($('seriesBatchSyncStage').checked && !$('seriesBatchStage').value) return toast('请选择要同步的当前阶段');
+    if ($('seriesBatchSyncStage').checked && !$('seriesBatchStage').value) throw new Error('请选择要同步的当前阶段');
     payload = {milestone:{milestone_type:$('seriesBatchType').value||'自定义',title:$('seriesBatchTitle').value,milestone_status:$('seriesBatchStatus').value,happened_at:$('seriesBatchDate').value,notes:$('seriesBatchNotes').value},sync_stage:$('seriesBatchSyncStage').checked,current_stage:$('seriesBatchStage').value};
   }
   else if (op === 'add_todo') payload = {todo_title:$('seriesBatchTitle').value,remind_at:$('seriesBatchDate').value,notes:$('seriesBatchNotes').value};
   else if (op === 'add_hearing') payload = {reminder_type:$('seriesBatchType').value||'开庭',hearing_at:$('seriesBatchDate').value,location:$('seriesBatchLocation').value,court:$('seriesBatchCourt').value,notes:$('seriesBatchNotes').value};
-  if (!confirm(`确认对 ${ids.length} 个子案执行该操作？`)) return;
+  return {child_ids:ids, operation:op, payload};
+}
+function seriesBatchNotice(message='') {
+  const notice = $('seriesBatchNotice');
+  notice.textContent = message;
+  notice.hidden = !message;
+  if (message) notice.scrollIntoView({block:'nearest'});
+}
+function seriesBatchHasChanges(preview) {
+  return Boolean(preview.changed_count || preview.series_changes?.length);
+}
+function renderSeriesBatchFooter() {
+  const session = state.seriesSideSession, batch = session?.batch;
+  if (!batch) return;
+  const preview = batch.preview?.data;
+  const disabled = session.saving ? ' disabled' : '';
+  const form = $('seriesBatchForm');
+  form.inert = session.saving;
+  form.setAttribute('aria-busy', String(session.saving));
+  const foot = $('seriesSideFoot');
+  const label = preview?.operation==='delete'?'确认移入垃圾站':'确认执行';
+  const confirmLabel = session.saving?'正在提交…':batch.retry?'重试本次提交':label;
+  foot.innerHTML = preview
+    ? `<button class="btn" type="button" onclick="editSeriesBatch()"${batch.retry?' disabled':disabled}>返回修改</button>${seriesBatchHasChanges(preview)
+      ? `<button class="btn primary ${preview.operation==='delete'?'danger':''}" id="seriesBatchConfirm" type="button" onclick="confirmSeriesBatch()"${disabled}>${confirmLabel}</button>` : ''}`
+    : `<button class="btn" type="button" onclick="closeSeriesSide()">取消</button><button class="btn primary" id="seriesBatchReview" type="submit" form="seriesBatchForm"${disabled}>${session.saving?'正在生成预览…':'预览变更'}</button>`;
+}
+function renderSeriesBatchPreview() {
+  const batch = state.seriesSideSession.batch;
+  const data = batch.preview.data;
+  const pageSize = 40, first = batch.page * pageSize;
+  const rows = data.rows.slice(first,first+pageSize);
+  const changes = list => list.length ? `<dl class="series-batch-diff">${list.map(change =>
+    `<div><dt>${esc(change.label || change.field)}</dt><dd><span><small>原内容</small>${esc(change.before || '—')}</span><span><small>执行后</small>${esc(change.after || '—')}</span></dd></div>`).join('')}</dl>`
+    : '<p class="series-batch-unchanged">无变化</p>';
+  const seriesChanges = data.series_changes || [];
+  const noChanges = !seriesBatchHasChanges(data);
+  const title = SERIES_BATCH_OPERATIONS[data.operation] || '确认批量操作';
+  $('seriesBatchPreview').innerHTML = `<h3 id="seriesBatchPreviewTitle" tabindex="-1">${title}预览</h3>
+    <p class="series-batch-summary">已选择 ${Number(data.count)} 案 <span>有变化 ${Number(data.changed_count)} 案</span></p>
+    ${noChanges?'<p class="series-batch-unchanged">当前内容与拟修改内容一致。</p>':''}
+    ${seriesChanges.length?`<section class="series-batch-result"><h4>系列案</h4>${changes(seriesChanges)}</section>`:''}
+    <ul class="series-batch-result-list">${rows.map(row => `<li class="series-batch-result" data-batch-case="${Number(row.id)}"><h4>${row.series_code?`<span>${esc(row.series_code)}</span>`:''}${esc(row.display_name || '未命名子案')}</h4>${changes(row.changes)}</li>`).join('')}</ul>
+    ${data.rows.length>pageSize?`<nav class="series-batch-pages" aria-label="预览分页">
+      <button class="btn" type="button" onclick="moveSeriesBatchPage(-1)" ${first===0?'disabled':''}>上一页</button>
+      <span>第 ${first+1}–${first+rows.length} 案 · 共 ${data.rows.length} 案</span>
+      <button class="btn" type="button" onclick="moveSeriesBatchPage(1)" ${first+pageSize>=data.rows.length?'disabled':''}>下一页</button></nav>`:''}`;
+  $('seriesBatchForm').hidden = true;
+  $('seriesBatchPreview').hidden = false;
+  $('seriesSideBody').scrollTop = 0;
+  $('seriesBatchPreviewTitle').focus();
+  renderSeriesBatchFooter();
+}
+function moveSeriesBatchPage(delta) {
+  const session = state.seriesSideSession, batch = session?.batch;
+  if (!batch?.preview || session.saving) return;
+  batch.page += delta;
+  renderSeriesBatchPreview();
+}
+function editSeriesBatch() {
+  const session = state.seriesSideSession, batch = session?.batch;
+  if (!batch || session.saving || batch.retry) return;
+  batch.preview = null;
+  batch.retry = false;
+  $('seriesBatchPreview').hidden = true;
+  $('seriesBatchPreview').replaceChildren();
+  $('seriesBatchForm').hidden = false;
+  seriesBatchNotice();
+  renderSeriesBatchFooter();
+  $('seriesBatchReview').focus();
+}
+async function runSeriesBatch() {
+  const session = state.seriesSideSession, workspace = state.seriesWorkspace;
+  const batch = session?.batch;
+  if (!batch || session.workspace !== workspace || session.saving || batch.preview) return;
+  const current = () => state.seriesSideSession === session && state.seriesWorkspace === workspace;
   session.saving = true;
+  seriesBatchNotice();
+  renderSeriesBatchFooter();
+  try {
+    const body = seriesBatchDraft(batch.ids);
+    const data = await api(`/api/case-manager/series/${workspace.id}/children/bulk-preview`,{
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
+    });
+    if (!current()) return;
+    const selected = new Set(batch.ids.map(Number));
+    if (!data.preview_token || !Array.isArray(data.rows) || data.rows.length !== batch.ids.length
+      || new Set(data.rows.map(row=>Number(row.id))).size !== batch.ids.length
+      || data.rows.some(row=>!selected.has(Number(row.id))) || data.operation !== body.operation) {
+      throw new Error('预览范围与已选择的子案不一致，请重新预览');
+    }
+    batch.preview = {data,body};
+    batch.page = 0;
+  } catch (error) { if (current()) seriesBatchNotice(error.message); }
+  finally {
+    session.saving = false;
+    if (current()) {
+      if (batch.preview) renderSeriesBatchPreview();
+      else {
+        renderSeriesBatchFooter();
+        $('seriesBatchReview').focus();
+      }
+    }
+  }
+}
+async function confirmSeriesBatch() {
+  const session = state.seriesSideSession, workspace = state.seriesWorkspace;
+  const batch = session?.batch, preview = batch?.preview;
+  if (!preview || session.workspace !== workspace || session.saving || !seriesBatchHasChanges(preview.data)) return;
+  const current = () => state.seriesSideSession === session && state.seriesWorkspace === workspace;
+  session.saving = true;
+  seriesBatchNotice();
+  renderSeriesBatchFooter();
   let saved = false;
   try {
-    await api(`/api/case-manager/series/${workspace.id}/children/bulk`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({child_ids:ids,operation:op,payload})});
+    const result = await api(`/api/case-manager/series/${workspace.id}/children/bulk`,{
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({...preview.body,preview_token:preview.data.preview_token}),
+    });
+    if (result.ok !== true) throw new Error('服务器未确认提交结果');
     saved = true;
-    if (state.seriesWorkspace !== workspace || state.seriesSideSession !== session) return;
-    closeSeriesSide(); state.seriesSelectedChildIds.clear(); await reloadSeriesWorkspace(); await refreshAll(); toast('批量操作已完成');
-  } catch (e) { if (state.seriesSideSession === session) toast(e.message); }
-  finally { session.saving = false; if (saved) scheduleCaseOfflineSnapshot(true,3000); }
+    if (!current()) return;
+    closeSeriesSide();
+    batch.ids.forEach(id=>state.seriesSelectedChildIds.delete(id));
+    await reloadSeriesWorkspace();
+    await refreshAll();
+    toast('批量操作已完成');
+  } catch (error) {
+    if (saved) toast('批量操作已完成，列表未能刷新');
+    else if (current()) {
+      session.saving = false;
+      if (error.status === 409) {
+        batch.retry = false;
+        editSeriesBatch();
+        seriesBatchNotice(error.message || '子案信息已变化，请重新预览');
+      } else {
+        batch.retry = !error.status || error.status >= 500;
+        seriesBatchNotice(batch.retry ? '尚未确认提交结果。可重试同一次提交。' : error.message);
+      }
+    }
+  } finally {
+    session.saving = false;
+    if (current() && batch.preview) {
+      renderSeriesBatchFooter();
+      $('seriesBatchConfirm')?.focus();
+    }
+    if (saved) scheduleCaseOfflineSnapshot(true,3000);
+  }
 }
 function seriesImportCountsText(data){const counts=data?.counts||{};return [['Excel数据行',counts.children],['识别字段列',counts.columns]].filter(([,value])=>value!==undefined&&value!==null).map(([label,value])=>`${label} ${esc(String(Number(value)||0))}`).join(' · ');}
 function seriesImportRecognizedLabel(column={}){const labels={series_code:'子案编号',display_name:'子案名称',clients:'委托人',opponents:'对方当事人',case_type:'案由',case_no:'案号',court:'法院/仲裁委',current_stage:'当前阶段',latest_milestone:'最近节点',next_milestone:'下一节点',claim_totals:'请求金额',other_differences:'其他差异',case_focus:'侧重点',memo:'备忘'};const key=String(column.key||'').trim(),recognized=String(column.recognized_as||'').trim();return labels[recognized]||labels[key]||recognized||(/^[a-z][a-z0-9_]*$/i.test(key)?'自定义列':key)||'自定义列';}

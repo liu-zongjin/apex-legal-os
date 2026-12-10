@@ -55,7 +55,7 @@ function setup(tab = 'todos') {
     messageSourceBadge: () => '',
     toast: text => messages.push(text),
     collectForm: () => ({todo_title: '匿名待办', remind_at: '2026-11-20T09:00'}),
-    refreshAll: async () => {}, requireOnlineAction: () => true,
+    refreshAll: async () => {}, refreshSeriesOverview: async () => {}, requireOnlineAction: () => true,
     updatedCaseFromSection: () => ({...state.editing.item, memo: '修改内容'}),
     caseSavePayload: item => item, caseDetailSaveUrl: id => `/api/case-manager/cases/${id}`,
     readMasterClients: () => [{id: 1, name: '匿名客户'}],

@@ -1320,7 +1320,7 @@ async function saveEditor() {
     const url = item?.id ? `${meta.endpoint}/${item.id}` : meta.endpoint;
     await api(url, { method: item?.id ? 'PUT' : 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
     toast('已保存');
-    await refreshAll();
+    await Promise.all([refreshAll(), refreshSeriesOverview()]);
     if (state.editing === editor) closeEditor();
   } catch (error) {
     if (state.editing === editor) toast(error.message || '保存失败，请重试');
@@ -1418,7 +1418,7 @@ async function confirmCaseDelete() {
   else await api(`${tabMeta[tab].endpoint}/${ids[0]}`, { method: 'DELETE' });
   closeCaseDeleteDialog();
   toast(tab === 'cases' ? (ids.length > 1 ? `已将 ${ids.length} 个案件移入垃圾站` : '已移入垃圾站') : '已删除');
-  await refreshAll();
+  await Promise.all([refreshAll(), refreshSeriesOverview()]);
   } catch (e) {
     toast(e.message || (action === 'series_archive' ? '系列案件归档失败，请重试' : '删除失败'));
   } finally {

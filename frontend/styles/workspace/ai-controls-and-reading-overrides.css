@@ -320,6 +320,10 @@ body .ask-panel .ask-history-sidebar .ask-history-case-conversations {
 }
 .body-web-import :is(ol, ul).body-web-native-list { padding-inline-start: 1.65em; }
 .body-web-import .body-web-table { max-width: 100%; overflow-x: auto; }
+.body-web-import :is(.body-web-expanded-scroll, .body-web-legacy-scroll) { box-sizing: border-box; }
+.body-web-import .body-web-legacy-scroll { height: auto !important; max-height: none !important; }
+.body-web-import .body-web-legacy-scroll-cue { display: none !important; }
+.body-web-import .body-web-scroll-heading-color { color: inherit !important; }
 .body-web-import table { max-width: 100%; }
 .body-web-import pre { white-space: pre-wrap; }
 body.dark-mode .body-web-import.body-web-palette {

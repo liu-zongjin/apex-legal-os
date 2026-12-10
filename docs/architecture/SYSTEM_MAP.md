@@ -149,7 +149,22 @@ with the configured filing model. When that model supports images, scanned pages
 are read visually; otherwise the existing local OCR path is used. Reviewed
 execution drafts can be written through an isolated one-click workflow for a
 single applicant, lawyer representation and a civil/commercial basis.
-The service and final submission materials remain subject to lawyer review.
+The writer can generate the service-address confirmation using the account's
+saved address and signature. A read-only post-write review verifies the exact
+draft under the original account and reports discrepancies before the lawyer
+submits it.
+
+After party read-back, the execution writer fills a missing draft title from
+the applicant and respondents and verifies the stored title. A reviewed company
+phone or an existing portal company phone takes precedence over the local
+default. Reviewed payee details are stored in the existing task snapshot.
+Account source files are excluded from the draft's uploaded materials. After
+explicit account confirmation, the writer matches the exact bank branch and
+reuses an exact signed court profile, or creates a company profile using the
+account's saved signature and the reviewed payee contact. It then generates the
+confirmation for the verified applicant and checks the applicant ID and attached
+file. Profile creation and attachment are checkpointed separately so an
+interrupted write can be verified before continuing.
 
 The court's public frontend inspected on 2026-12-09 identifies the execution
 wizard by `1501_000001-1002`. Its basis editor reads an execution-basis
@@ -165,8 +180,14 @@ The execution-only writer keeps the reviewed original case number locally and
 uses the reviewed effective document number for the portal's linked case and
 basis fields. If a distinct effective document number is absent from the portal's
 list, the writer follows the portal's manual-entry path using its court choices
-and case-status check. It validates the court template, checkpoints uncertain
-writes, and resumes only after a unique read-back. It
+and case-status check. It reuses the verified court, basis match and template
+after restart while those inputs stay unchanged. It reads back the original
+draft before resuming, skips matching records and verified attachments, and
+retries an interrupted binary transfer from the start of that file. A write
+with an uncertain outcome requires a unique read-back or manual verification.
+The execution wizard's separate property-clue record attaches the file to a
+confirmed respondent. An Other material stays pending if the court template
+does not provide a matching destination. The writer
 does not call the final submission endpoint. The court's `000015` dictionary
 maps the Hong Kong/Macao travel permit to `1501_000015-4`; execution party
 mapping keeps it distinct from a resident identity card. Existing civil filing
@@ -531,8 +552,11 @@ actual body headings, and the editor starts from stored structure without
 transient navigation links. Legacy web TOC recovery runs at display time.
 Article storage, routes and image OCR fallback retain their existing contracts.
 The reader adapts full-article web wrappers to the available reading width.
-Nested content keeps its source dimensions, and editor saves retain the stored
-wrapper styles. When numbered case titles lead into repeated case sections, the
+Nested content keeps its source dimensions except when a vertical scroll box
+needs to expand into the page flow. Existing web imports with a matching scroll
+prompt and constrained prose reflow in the reader; the stored body and its text
+positions remain intact. Editor saves retain stored wrapper styles. When
+numbered case titles lead into repeated case sections, the
 reader builds a case-level outline and joins split titles in the navigation
 label. Promotional and source headings are omitted from the sidebar. Search
 snippets open the same tab reader as article titles and scroll the body to the
@@ -2421,6 +2445,28 @@ text and IME composition. Advanced formula/view/printing work remains separate.
 - `table/paste`, `table/delete`, and optional history on `table/insert-copy` use existing SQLite business adapters and scoped before/after journals. Journals are bounded to 16 entries / 12 MB / 30 minutes and reject replay after intervening related edits. They do not include case files or ledger replacement.
 - `frontend/series-table-advanced.js` extends the existing table through an optional namespace: multi-sort, precise decimal/date conditions, validation, row heights, conditional highlighting, saved views, candidate buttons and selected-area printing. Existing `table_settings_json` stores bounded optional metadata; freeze-only clients retain it.
 - Rich clipboard snapshots, literal replacement and sequence fills share batch persistence. Pending editor saves drain before navigation and table tools; unrelated case data is never used in browser fixtures.
+
+## Series case workbench (2026-12-11)
+
+The existing case workspace has three views. An implicit open uses a preference
+stored for that series ID in the local browser or Stella profile. The default is
+the overview. Explicit links and restored tabs take precedence over the preference.
+The legacy bare series fragment still opens the child table.
+
+The overview and public views have bounded read projections. Overview attention
+items keep the original record and case IDs and exclude deleted children. Opening
+the workbench reads SQLite without starting case tools or file scans. The full
+series response remains available for the main table. Public fields use scoped
+writes with expected values, and common claims keep stable IDs across edits.
+The overview shows actionable records first. Historical records open in the
+existing paged drawer. Visible reminder rows share one bounded case-identity lookup
+from stored numbers, parties and explicit party-labeled table fields.
+Bulk preview binds the exact selection and proposed changes with an expiring token.
+Confirmation rechecks the scope in the write transaction and uses the existing
+batch record to replay the receipt. Existing callers without a preview still work.
+Large desktop browse grids keep frozen rows and mount a scroll window. The full
+table remains available, and editing continues to render the full grid.
+Shell 487 refreshes the assets and retains existing offline data and tab storage.
 
 
 ## Public statistics integrity and calendar-day activity (2026-11-30)

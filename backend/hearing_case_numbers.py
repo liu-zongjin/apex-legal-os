@@ -7,7 +7,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List, Tuple
 
 
 def normalize_number(value: Any) -> str:
@@ -41,6 +41,39 @@ def number_type(number: str, reminder_type: str = "") -> str:
     return ""
 
 
+def hearing_case_number_updates(
+    rows: List[Dict[str, Any]], hearing: Dict[str, Any],
+) -> Iterator[Tuple[str, Dict[str, Any], Dict[str, Any], str]]:
+    """Apply the merge to a caller-owned copy and yield its changes in order."""
+    courts = [line.strip() for line in str(hearing.get("court") or "").splitlines() if line.strip()]
+    lines = [line.strip() for line in str(hearing.get("case_no") or "").splitlines() if line.strip()]
+    for index, line in enumerate(lines):
+        # Newline pairs match the hearing detail's case-number/court table.
+        # A sole court applies to each number; never guess when multiple courts
+        # were provided without a corresponding position.
+        court = courts[index] if index < len(courts) else (courts[0] if len(courts) == 1 else "")
+        for number in extract_numbers(line):
+            if not number or number in {"无", "暂无", "待定", "待补充", "未立案", "—", "-"}:
+                continue
+            inferred = number_type(number, str(hearing.get("reminder_type") or ""))
+            existing = next((row for row in rows if number in extract_numbers(row["case_no"])), None)
+            if existing:
+                updates = {}
+                if court and not str(existing.get("court") or "").strip():
+                    updates["court"] = court
+                if inferred and len(extract_numbers(existing["case_no"])) == 1 and not str(existing.get("number_type") or "").strip():
+                    updates["number_type"] = inferred
+                if not updates:
+                    continue
+                existing.update(updates)
+                yield "filled", existing, updates, number
+            else:
+                order = max((int(row["sort_order"] or 0) for row in rows), default=-1) + 1
+                row = {"id": None, "number_type": inferred, "case_no": number, "court": court, "sort_order": order}
+                rows.append(row)
+                yield "added", row, {}, number
+
+
 def sync_hearing_case_numbers(conn: Any, hearing: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Idempotent, additive merge, scoped strictly to the hearing's linked case."""
     case_id = int(hearing.get("case_id") or 0)
@@ -58,43 +91,22 @@ def sync_hearing_case_numbers(conn: Any, hearing: Dict[str, Any]) -> List[Dict[s
     )]
     current = [dict(row) for row in before]
     stamp = dt.datetime.now().isoformat(timespec="seconds")
-    courts = [line.strip() for line in str(hearing.get("court") or "").splitlines() if line.strip()]
-    lines = [line.strip() for line in str(hearing.get("case_no") or "").splitlines() if line.strip()]
     changes = []
-    for index, line in enumerate(lines):
-        # Newline pairs match the hearing detail's case-number/court table.
-        # A sole court applies to each number; never guess when multiple courts
-        # were provided without a corresponding position.
-        court = courts[index] if index < len(courts) else (courts[0] if len(courts) == 1 else "")
-        for number in extract_numbers(line):
-            if not number or number in {"无", "暂无", "待定", "待补充", "未立案", "—", "-"}:
-                continue
-            inferred = number_type(number, str(hearing.get("reminder_type") or ""))
-            existing = next((row for row in current if number in extract_numbers(row["case_no"])), None)
-            if existing:
-                updates = {}
-                if court and not str(existing.get("court") or "").strip():
-                    updates["court"] = court
-                if inferred and len(extract_numbers(existing["case_no"])) == 1 and not str(existing.get("number_type") or "").strip():
-                    updates["number_type"] = inferred
-                if not updates:
-                    continue
-                conn.execute(
-                    "UPDATE case_manager_case_numbers SET " + ",".join(f"{key}=?" for key in updates) + ",updated_at=? WHERE id=? AND case_id=?",
-                    (*updates.values(), stamp, existing["id"], case_id),
-                )
-                existing.update(updates)
-                changes.append({"action": "filled", "id": existing["id"], "case_no": number})
-            else:
-                order = max((int(row["sort_order"] or 0) for row in current), default=-1) + 1
-                cursor = conn.execute(
-                    """INSERT INTO case_manager_case_numbers
-                       (case_id,number_type,case_no,court,sort_order,created_at,updated_at)
-                       VALUES (?,?,?,?,?,?,?)""",
-                    (case_id, inferred, number, court, order, stamp, stamp),
-                )
-                current.append({"id": cursor.lastrowid, "number_type": inferred, "case_no": number, "court": court, "sort_order": order})
-                changes.append({"action": "added", "id": cursor.lastrowid, "case_no": number})
+    for action, row, updates, number in hearing_case_number_updates(current, hearing):
+        if action == "filled":
+            conn.execute(
+                "UPDATE case_manager_case_numbers SET " + ",".join(f"{key}=?" for key in updates) + ",updated_at=? WHERE id=? AND case_id=?",
+                (*updates.values(), stamp, row["id"], case_id),
+            )
+        else:
+            cursor = conn.execute(
+                """INSERT INTO case_manager_case_numbers
+                   (case_id,number_type,case_no,court,sort_order,created_at,updated_at)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (case_id, row["number_type"], number, row["court"], row["sort_order"], stamp, stamp),
+            )
+            row["id"] = cursor.lastrowid
+        changes.append({"action": action, "id": row["id"], "case_no": number})
     if changes:
         conn.execute("UPDATE case_manager_cases SET updated_at=? WHERE id=?", (stamp, case_id))
         audit = [{"field": "case_numbers", "label": "案号及审理节点",

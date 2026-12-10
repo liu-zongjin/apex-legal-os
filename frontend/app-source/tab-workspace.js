@@ -604,8 +604,8 @@ function caseManagerFrameSrc(tab) {
     if (Number.isFinite(number) && number > 0) params.set(key, String(Math.round(number)));
   });
   const seriesId = Number(view.seriesId || 0);
-  const seriesTab = view.seriesTab === 'public' ? '/public' : '';
-  const hash = seriesId > 0 ? `#series/${seriesId}${seriesTab}` : '';
+  const seriesTab = ['overview', 'public'].includes(view.seriesTab) ? `/${view.seriesTab}` : '';
+  const hash = Number.isSafeInteger(seriesId) && seriesId > 0 ? `#series/${seriesId}${seriesTab}` : '';
   return `/case-manager?${params.toString()}${hash}`;
 }
 
