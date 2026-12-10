@@ -14,6 +14,11 @@ RESEARCH_STAGE_TIMEOUTS = {'low': 90, 'high': 180, 'max': 300}
 RESEARCH_TOTAL_TIMEOUTS = {'low': 900, 'high': 1500, 'max': 2400}
 
 
+def output_tokens(model, requested, effort, research_stage=False):
+    budgets = RESEARCH_BUDGETS if research_stage else BUDGETS
+    return max(requested, budgets.get(effort, 0)) if model in MODELS else requested
+
+
 def validate(model, value):
     value = str(value or '').strip()
     if not value:

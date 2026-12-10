@@ -921,6 +921,8 @@ async def _fetch_pages(
 
 async def _search_wikisource_cases(plan: Dict[str, Any], *, limit: int = 6, progress=None) -> Dict[str, Any]:
     """按争点计划检索网络公开裁判文书案例数据库，返回 {"cases", "retrieval_runs", "errors"}。"""
+    from .public_case_discovery import _docket_key
+
     queries = build_wikisource_queries(plan)
     if not queries:
         return {"cases": [], "retrieval_runs": [], "errors": [{"source": "wikisource", "message": "争点为空，未生成检索式"}]}
@@ -1006,20 +1008,42 @@ async def _search_wikisource_cases(plan: Dict[str, Any], *, limit: int = 6, prog
                             seen_titles.add(title)
                             cases.append(parse_judgment_page(title, pages[title], required_terms=required_terms,
                                                              query_id=query_id, remote_score=0.55))
-    if cases:
-        if not errors and any(case.get("body_fetched") and case.get("holding") for case in cases):
-            _cache_store(cache_key, plan, cases, runs)
-        return {"cases": cases, "retrieval_runs": runs, "errors": errors}
+    def complete_docket(case):
+        if case.get("body_fetched") is True and str(case.get("holding") or "").strip():
+            return _docket_key(str(case.get("case_number") or ""))
+        return ""
+
+    full_dockets = {number for case in cases if (number := complete_docket(case))}
+    snippet_dockets = {
+        _docket_key(str(case.get("case_number") or "")) for case in cases if not case.get("body_fetched")
+    }
     if cached and cached[2] <= _CACHE_STALE_SECONDS:
         cases_cached, runs_cached, _, created_cached = cached
-        for run in runs_cached:
-            run["cache"] = "stale"
-            run["fetched_at"] = created_cached.isoformat()
-        errors.append({
-            "source": "wikisource",
-            "message": f"网络公开裁判文书案例数据库本次未能检索（限流或不可达），已回退到本机缓存（抓取于 {created_cached.strftime('%Y-%m-%d %H:%M')}）",
-        })
-        return {"cases": cases_cached, "retrieval_runs": runs_cached, "errors": errors}
+        fetched_at = created_cached.isoformat(timespec="seconds")
+        restored = {}
+        for case in cases_cached:
+            if len(full_dockets) + len(restored) >= limit:
+                break
+            number = complete_docket(case)
+            if number and number not in full_dockets and number not in restored and (
+                errors or not full_dockets or number in snippet_dockets
+            ):
+                restored[number] = dict(case, cache_status="stale", cached_at=fetched_at)
+        if restored:
+            # Keep fresh bodies, keep unmatched snippets as leads, and restore only
+            # complete documents from the same plan's previous successful search.
+            cases[:] = [
+                case for case in cases if case.get("body_fetched") is True
+                or _docket_key(str(case.get("case_number") or "")) not in restored
+            ]
+            cases.extend(restored.values())
+            runs.extend(dict(run, cache="stale", fetched_at=fetched_at) for run in runs_cached)
+            errors.insert(0, {
+                "source": "wikisource",
+                "message": f"部分公开存档正文未重新取得，已补用 {len(restored)} 件既有缓存正文（抓取于 {fetched_at}）。",
+            })
+    if not errors and full_dockets:
+        _cache_store(cache_key, plan, cases, runs)
     return {"cases": cases, "retrieval_runs": runs, "errors": errors}
 
 

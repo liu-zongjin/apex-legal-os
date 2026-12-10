@@ -133,7 +133,7 @@ const CASE_HUB_QUESTIONS = {
   },
 };
 const CASE_HUB_QUESTION_GROUPS = {views: '观点梳理', cases: '类案检索', preparation: '研究与导出'};
-const CASE_HUB_SIDE_PATTERN = /(?:支持|不利于)(原告|被告)观点/;
+const CASE_HUB_SIDE_PATTERN = /(支持|不利于)(原告|被告)观点/;
 let askCaseHubVisionCheck = null;
 
 function openCaseHubKnowledge(caseId, caseTitle, scope, timelinePaths) {
@@ -295,12 +295,25 @@ function onCaseHubPresetKeydown(event) {
   closeCaseHubPresetPicker();
 }
 
-function getActiveCaseHubQuestion(input = document.getElementById('ask-input')) {
+function getCaseHubDraftPreset(input) {
   if (!askContext?.caseHub || !input?.value.trim()) return null;
   if (input.dataset.caseHubCaseId !== String(askContext.files?.caseId)) return null;
-  const preset = CASE_HUB_QUESTIONS[input.dataset.caseHubPreset];
-  if (preset?.exportPack && !input.value.includes('导出为知识包')) return null;
-  return preset || null;
+  const id = input.dataset.caseHubPreset;
+  return Object.hasOwn(CASE_HUB_QUESTIONS, id) ? CASE_HUB_QUESTIONS[id] : null;
+}
+
+function getActiveCaseHubQuestion(input = document.getElementById('ask-input')) {
+  const preset = getCaseHubDraftPreset(input);
+  if (!preset) return null;
+  if (preset.exportPack) {
+    const negated = /(?:不要|不用|无需|不必|不再|禁止|取消)[^。！？；，,\n]{0,16}导出为知识包/.test(input.value);
+    return input.value.includes('导出为知识包') && !negated ? preset : null;
+  }
+
+  // Treat substantive changes as free text. The selected search sources stay in place.
+  const normalize = text => text.replace(/[\s，。！？、；：,.!?;:]/g, '')
+    .replace(CASE_HUB_SIDE_PATTERN, '$1原告观点');
+  return normalize(input.value) === normalize(preset.question) ? preset : null;
 }
 
 function hasCaseHubCaseMcp() {
@@ -321,7 +334,17 @@ function getCaseHubPresetSourceIssue(input) {
 }
 
 function caseHubPresetSide(input = document.getElementById('ask-input')) {
-  return getActiveCaseHubQuestion(input)?.caseSide ? input.value.match(CASE_HUB_SIDE_PATTERN)?.[1] : null;
+  if (!getCaseHubDraftPreset(input)?.caseSide) return null;
+  const matches = [...input.value.matchAll(new RegExp(CASE_HUB_SIDE_PATTERN, 'g'))];
+  return matches.length === 1 ? matches[0][2] : null;
+}
+
+function caseHubPresetStance(question) {
+  const phrase = question.match(CASE_HUB_SIDE_PATTERN);
+  if (!phrase) return '';
+  const direction = phrase[1] === '支持' ? 'support' : 'adverse';
+  const side = phrase[2] === '原告' ? 'plaintiff' : 'defendant';
+  return `${direction}_${side}`;
 }
 
 function updateCaseHubDraftControls() {
@@ -381,7 +404,7 @@ async function selectCaseHubQuestion(id) {
   const currentText = input.value;
   const currentPreset = getActiveCaseHubQuestion(input);
   const previousSide = caseHubPresetSide(input);
-  const original = previousSide === '被告'
+  const original = currentPreset && previousSide === '被告'
     ? currentPreset.question.replace(CASE_HUB_SIDE_PATTERN, phrase => phrase.replace('原告', '被告'))
     : currentPreset?.question;
   if (currentText.trim() && currentText !== original) {

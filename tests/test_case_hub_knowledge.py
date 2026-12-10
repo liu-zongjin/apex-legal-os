@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import HTTPException
 from backend import ask_combined, case_files, pkulaw_mcp, qcc_mcp
@@ -62,6 +62,56 @@ class CombinedCaseHubTests(unittest.IsolatedAsyncioTestCase):
                 )
         self.assertEqual(error.exception.status_code, 422)
         knowledge.assert_not_called()
+
+    async def test_case_files_only_skips_the_search_outline(self):
+        file_item = {'kind': 'files', 'title': '材料', 'block': '案件原文', 'excerpt': '原文', 'case_id': 1}
+        prepare = AsyncMock(side_effect=AssertionError('no retrieval uses an outline'))
+        answer = AsyncMock(return_value=('结论【依据1】', '', 'model'))
+        with patch.object(ask_combined, 'file_evidence', AsyncMock(return_value=([file_item], []))):
+            await ask_combined.answer_combined(
+                '补全的检索对象', 'model', {'files'}, get_db=lambda: None, call_ai=answer,
+                parse_file=None, search_articles=None, load_fada_items=None, national_law_context=None,
+                case_hub=True, file_scope={'case_id': 1, 'paths': ['材料.txt']},
+                original_question='本案有哪些材料？', case_preset_id='issue-evidence', prepare_research=prepare,
+            )
+        prepare.assert_not_called()
+        answer.assert_awaited_once()
+        prompt = answer.await_args.args[1][-1]['content']
+        self.assertIn('本案有哪些材料？', prompt)
+        self.assertIn('补全的检索对象', prompt)
+
+    async def test_case_outline_preserves_original_tasks_for_combined_retrieval_and_answer(self):
+        import json
+        from backend import main
+
+        original = '比较甲的法律依据，并且核对乙的例外。'
+        file_item = {'kind': 'files', 'title': '材料', 'block': '案件原文', 'excerpt': '原文', 'case_id': 1}
+        plan = {'query': '匿名检索争点', 'tasks': ['甲的法律依据', '乙的例外', '杜撰任务']}
+        def response(text):
+            return {'choices': [{'message': {'content': text}, 'finish_reason': 'stop'}]}, 'deepseek-flash'
+
+        combined = AsyncMock(side_effect=[response(json.dumps(plan, ensure_ascii=False)), response(
+            '{"items":[{"index":1,"status":"addressed"},{"index":2,"status":"addressed"}]}')])
+        answer = AsyncMock(return_value=('分项说明【依据1】', '', 'deepseek-flash'))
+        search = Mock(return_value=([{'id': 1, 'title': '匿名文章', 'content': '原文'}], []))
+        scope = {'id': None, 'version_label': ''}
+        with patch.object(main, 'ai_strategy_snapshot', return_value=scope), \
+             patch.object(main, 'get_db', return_value=Mock()), \
+             patch.object(main.user_memory, 'request_state', return_value={'enabled': False}), \
+             patch.object(main, '_plan_ask_intent', AsyncMock(side_effect=AssertionError('duplicate planner'))), \
+             patch.object(main, '_call_ai_with_fallback', combined), \
+             patch.object(main, '_call_ai_answer_with_continuation', answer), \
+             patch.object(main, '_search_ask_articles', search), \
+             patch.object(ask_combined, 'file_evidence', AsyncMock(return_value=([file_item], []))):
+            result = await main.ask_combined_sources(
+                question=original, model='deepseek-flash', sources='knowledge,files', case_hub=True,
+                focus_case_id=1, paths='["材料.txt"]', memory_enabled=False,
+            )
+        self.assertEqual(result['task_understanding']['tasks'], ['甲的法律依据', '乙的例外'])
+        self.assertEqual(result['task_coverage_review']['status'], 'reviewed')
+        self.assertEqual([call.kwargs['max_tokens'] for call in combined.await_args_list], [1200, 250])
+        self.assertEqual(search.call_args.kwargs['original_question'], original)
+        self.assertIn('乙的例外', answer.await_args.args[1][-1]['content'])
 
     async def test_legal_mcp_is_explicit_and_failure_does_not_invent_evidence(self):
         file_item = {'kind':'files','title':'材料','source':'a.txt','case_id':1,'block':'案件原文','excerpt':'原文'}

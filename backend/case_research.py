@@ -41,6 +41,11 @@ CASE_SOURCE_MCP: tuple[str, ...] = ("aluris",)
 CASE_SOURCE_PUBLIC: tuple[str, ...] = ("wikisource",)
 CASE_SOURCE_ALL: tuple[str, ...] = ("aluris", "wikisource", "yuandian")
 _WIKISOURCE_HOSTS = ("zh.wikisource.org", "wikisource.org")
+_SCOPE_LIMIT = re.compile(
+    r"(仅限(?:于|在)?|限于|限在|限定(?:在|于)?|[只仅](?:要|看|查(?:找)?|检索|保留|接受))"
+    r"([^，。；！？,;!?\n]+)"
+)
+_PROCEDURE_BY_DOCKET = {"初": "一审", "终": "二审", "再": "再审"}
 
 
 def _normalize_case_sources(sources: Iterable[str] | None) -> tuple[str, ...]:
@@ -84,6 +89,21 @@ def _essential_terms(core_issue: str) -> List[str]:
     if "建设工程" in core_issue and "建设工程价款" not in terms:
         terms.append("建设工程")
     return terms[:8]
+
+
+def _explicit_scope_constraints(question: str) -> Dict[str, Any]:
+    scope_clauses = [
+        clause for prefix, clause in _SCOPE_LIMIT.findall(question)
+        # “只要” also introduces factual conditions. Require a case/court
+        # object when treating it as a source restriction.
+        if prefix != "只要" or clause.strip().endswith(
+            ("案例", "裁判", "判例", "判决", "判决书", "裁定", "裁定书", "文书", "法院", "高院", "中院", "一审", "二审", "再审")
+        )
+    ]
+    constraints = build_search_constraints("、".join(scope_clauses))
+    if any(constraints[key] for key in ("court_levels", "strict_regions", "procedures")):
+        return constraints
+    return {}
 
 
 def build_case_query_plan(query: str) -> Dict[str, Any]:
@@ -310,6 +330,16 @@ def _issue_score(case: Dict[str, Any], plan: Dict[str, Any]) -> tuple[float, str
     return ratio * 0.5, "weak", matched
 
 
+def _case_procedure(case: Dict[str, Any]) -> str:
+    number = _compact(case.get("case_number") or "")
+    match = re.fullmatch(r"[（(]\d{4}[）)][^（）()号]{1,30}[民刑行赔]([初终再申])\d+号", number)
+    if match:
+        return _PROCEDURE_BY_DOCKET.get(match.group(1), "")
+    title = _compact(case.get("title") or "")
+    match = re.search(r"(一审|二审|再审)(?:民事|刑事|行政|国家赔偿)?(?:判决|裁定)书$", title)
+    return match.group(1) if match else ""
+
+
 def rank_cases(cases: List[Dict[str, Any]], plan: Dict[str, Any]) -> List[Dict[str, Any]]:
     constraints = plan.get("search_constraints") or {}
     for case in cases:
@@ -326,10 +356,14 @@ def rank_cases(cases: List[Dict[str, Any]], plan: Dict[str, Any]) -> List[Dict[s
         case["issue_match"] = issue_match
         case["matched_issue_terms"] = matched
         case["authority_score"] = _authority_score(case)
+        court = str(case.get("court") or "")
+        if not court:
+            heading = re.match(r"^([^（(：:]{2,35}人民法院)(?=[（(：:]|$)", str(case.get("title") or ""))
+            court = heading.group(1) if heading else ""
         constraint_result = constraint_hit(
-            str(case.get("court") or ""),
+            court,
             constraints,
-            region_extra=str(case.get("title") or ""),
+            procedure_text=_case_procedure(case) if constraints.get("procedures") else "",
         )
         case["constraint_match"] = constraint_result["constraint_match"]
         case["constraint_hit"] = constraint_result["constraint_hit"]
@@ -383,9 +417,12 @@ def _archive_verification(case: Dict[str, Any]) -> Dict[str, Any]:
     notes = ["网络公开裁判文书案例数据库公共存档页，检索时已取原文；属社区存档，非法院官方发布"]
     if case.get("body_fetched") is False:
         notes = ["网络公开裁判文书案例数据库公共存档页，本次只取到检索摘要（正文接口限流）；案号与争点命中句来自摘要，引用前请点开原文核对"]
+    stale = case.get("cache_status") == "stale"
+    if stale:
+        notes = [f"公开存档正文来自既有缓存，抓取时间 {case.get('cached_at', '')}，本次未重新取得该正文"]
     return {
         "authority_status": "public_archive",
-        "link_status": "fetched_during_search",
+        "link_status": "stale_cache" if stale else "fetched_during_search",
         "identifier_match": bool(case.get("case_number") and case.get("body_fetched")),
         "holding_match": bool(case.get("holding") and case.get("body_fetched")),
         "status": "archived" if case.get("body_fetched") and case.get("case_number") and case.get("holding") else "unverified",
@@ -465,6 +502,8 @@ def format_structured_case_markdown(cases: List[Dict[str, Any]], coverage: Dict[
         status_text = status_labels.get(verification.get("status", "unverified"), verification.get("status", "unverified"))
         if case.get("body_fetched") is False:
             status_text = "公开存档摘要（未取正文）"
+        if case.get("cache_status") == "stale":
+            status_text += f"（缓存正文，抓取于 {case.get('cached_at', '')}）"
         lines.extend([
             f"## {index}. {case['title']}", "",
             f"权威顺序：{case.get('authority_order_label') or case_authority_level(case)[1]}  |  观点：{case['viewpoint']}  |  争点匹配：{case['issue_match']}  |  核验状态：{status_text}",
@@ -491,21 +530,46 @@ async def search_cases_structured(
     verify_sources: bool = True,
     sources: Sequence[str] = CASE_SOURCE_MCP,
     query_plan: Dict[str, Any] | None = None,
+    constraint_question: str | None = None,
 ) -> Dict[str, Any]:
     """执行多路召回，返回兼容 Markdown 和结构化案例。
 
     ``sources`` 决定召回层：``aluris``（法随 MCP）、``wikisource``（网络公开裁判文书案例数据库公开存档）、
     ``yuandian``（元典，需显式配置）。用户可以只选公开互联网，此时不触碰任何 MCP。
+    ``constraint_question`` 可提供改写前的用户问题，保留明确的排他性范围和案号查询。
     """
+    from .public_case_web import _CASE_NUMBER_RE
+    from .public_case_discovery import _docket_key, supplied_document_urls
+    from .public_case_planning import generic_case_plan
+
     normalized = _normalize_case_sources(sources)
+    scope_question = str(query if constraint_question is None else constraint_question).strip()
+    docket = _CASE_NUMBER_RE.fullmatch(scope_question)
+    if docket and constraint_question is not None:
+        query = scope_question
+        query_plan = None
     if query_plan is not None:
         plan=query_plan
-    elif normalized==CASE_SOURCE_PUBLIC:
-        from .public_case_discovery import supplied_document_urls
-        from .public_case_planning import generic_case_plan
+    elif normalized == CASE_SOURCE_PUBLIC:
         plan=dict(generic_case_plan(query),semantic_review=True,document_urls=supplied_document_urls(query))
+    elif docket and constraint_question is not None:
+        plan = generic_case_plan(query)
     else:
         plan=build_case_query_plan(query)
+    explicit_constraints = _explicit_scope_constraints(scope_question)
+    unchanged_query = constraint_question is None or scope_question == str(query).strip()
+    constraints = dict(plan.get("search_constraints") or {}) if unchanged_query and not docket else {}
+    # The original scope clause has priority over mentions in the rest of the question
+    # and over free-form retrieval rewrites. Procedural references in facts are soft.
+    if explicit_constraints:
+        constraints = explicit_constraints
+    else:
+        constraints.pop("procedures", None)
+    plan = dict(plan, search_constraints=constraints)
+    hard_scope = bool(explicit_constraints or (
+        unchanged_query and plan.get("semantic_review") and "wikisource" in normalized
+        and (constraints.get("court_levels") or constraints.get("strict_regions"))
+    ))
     per_query_k = max(2, min(int(top_k or 6), 6))
     parsed: List[Dict[str, Any]] = []
     errors = []
@@ -537,9 +601,6 @@ async def search_cases_structured(
         retrieval_runs.extend(public_result["retrieval_runs"])
         errors.extend(public_result["errors"])
         for case in public_result["cases"]:
-            combined = "\n".join((
-                str(case.get("title", "")), str(case.get("factual_summary", "")), str(case.get("holding", "")),
-            ))
             case["viewpoint"] = "neutral"  # General support/deny wording cannot determine stance on the user proposition.
             parsed.append(case)
     if "yuandian" in normalized and yuandian_enabled():
@@ -569,50 +630,47 @@ async def search_cases_structured(
     ranked = rank_cases(deduplicate_cases(parsed), plan)
     if "wikisource" in normalized:
         ranked.sort(key=lambda c: ({"direct": 0, "related": 1, "weak": 2}.get(c.get("issue_match"), 3), -c.get("final_score", 0)))
+    scoped = ranked
+    scoped_out = []
+    if hard_scope:
+        scoped = []
+        for case in ranked:
+            if case.get("constraint_hit"):
+                scoped.append(case)
+            else:
+                scoped_out.append(dict(case, lead_reason="outside_requested_scope"))
+    if docket:
+        docket_number = _docket_key(docket.group(0))
+        scoped = [case for case in scoped if _docket_key(str(case.get("case_number") or "")) == docket_number]
+        leads = [case for case in leads if _docket_key(str(case.get("case_number") or "")) == docket_number]
     # 弱相关结果不进入最终卡片；若全弱则返回空数组，避免用一般案例填充争点。
     allowed_matches = {"direct"} if plan.get("strict_issue_match") else {"direct", "related"}
-    eligible = [case for case in ranked if case["issue_match"] in allowed_matches]
+    eligible = [case for case in scoped if case["issue_match"] in allowed_matches]
     if plan.get("semantic_review") and "wikisource" in normalized:
         # Lexical scores rank candidates; only grounded semantic assessment can
         # establish a match. Never discard a paraphrased judgment before review.
-        eligible = [c for c in ranked if c.get("body_fetched") and c.get("case_number") and c.get("holding")]
-        if (plan.get("search_constraints") or {}).get("court_levels") or (plan.get("search_constraints") or {}).get("strict_regions"):
-            eligible = [c for c in eligible if c.get("constraint_hit")]
+        eligible = [c for c in scoped if c.get("body_fetched") and c.get("case_number") and c.get("holding")]
     hybrid_diagnostics=None
     if plan.get("semantic_review") and eligible:
         from .case_hybrid import hybrid_rank
         from functools import partial
         path_queries=[dict(p,context=' '.join(plan.get('context_terms',[])[:1])) for p in plan.get('research_paths',[])]
         eligible,hybrid_diagnostics=await asyncio.get_running_loop().run_in_executor(None,partial(hybrid_rank,query,eligible,paths=path_queries))
-    # A docket lookup is an identity lookup, never a topic recommendation.
-    from .public_case_web import _CASE_NUMBER_RE
-    docket=_CASE_NUMBER_RE.fullmatch(str(query).strip())
-    if docket:
-        normalize=lambda n:re.sub(r"[\s（）()]", "", str(n))
-        eligible=[c for c in eligible if normalize(c.get("case_number"))==normalize(docket.group(0))]
-    constraints = plan.get("search_constraints") or {}
     limit = max(1, min(int(top_k or 6), 24 if plan.get("semantic_review") else 10))
-    if constraints.get("court_levels") or constraints.get("strict_regions"):
-        # 用户指定法院层级/地域时，命中筛选条件的案例整体优先，未命中者置后并保留标注，
-        # 保证既不错失同型案例，也不让层级不符的案例静默充当直接依据。
-        hit_cases = [case for case in eligible if case.get("constraint_hit")]
-        miss_cases = [case for case in eligible if not case.get("constraint_hit")]
-        if plan.get('semantic_review') and hybrid_diagnostics and hybrid_diagnostics.get('path_channels'):
-            from .case_hybrid import hybrid_shortlist
-            selected=hybrid_shortlist(hit_cases,limit)
-        else:selected = (hit_cases + miss_cases)[:limit]
+    if hybrid_diagnostics and (hybrid_diagnostics.get("vector_available") or hybrid_diagnostics.get("path_channels")):
+        from .case_hybrid import hybrid_shortlist
+        selected = hybrid_shortlist(eligible, limit)
     else:
-        if hybrid_diagnostics and (hybrid_diagnostics.get("vector_available") or hybrid_diagnostics.get("path_channels")):
-            from .case_hybrid import hybrid_shortlist
-            selected=hybrid_shortlist(eligible,limit)
-        else:selected = eligible[:limit]
+        if not hard_scope and (constraints.get("court_levels") or constraints.get("strict_regions")):
+            eligible.sort(key=lambda case: not case.get("constraint_hit"))
+        selected = eligible[:limit]
     related_fallback = False
     if not selected and "wikisource" in normalized and not plan.get("strict_issue_match") and not docket:
         # 公开存档按标题命中，召回面窄于权威库；严格争点筛选若全军覆没，
         # 退回“部分相关”候选并显式标注，避免用户只看到“未检得”。
         related_candidates = [
-            case for case in ranked if case.get("issue_match") in {"direct", "related"}
-        ][:2]
+            case for case in scoped if case.get("issue_match") in {"direct", "related"}
+        ][:min(2, limit)]
         if related_candidates:
             selected = related_candidates
             related_fallback = True
@@ -646,8 +704,9 @@ async def search_cases_structured(
         "missing_viewpoints": [label for key, label in (("support", "支持"), ("oppose", "反对")) if counts.get(key, 0) == 0],
         "candidate_count": len(ranked),
         "selected_count": len(selected),
-        "constraint_eligible": bool(constraints.get("court_levels") or constraints.get("strict_regions")),
+        "constraint_eligible": any(constraints.get(key) for key in ("court_levels", "strict_regions", "procedures")),
         "constraint_hit_count": sum(bool(case.get("constraint_hit")) for case in selected),
+        "outside_requested_scope_count": len(scoped_out),
         "related_fallback": related_fallback,
     }
     metrics = {
@@ -690,7 +749,11 @@ async def search_cases_structured(
     return {
         "candidate_audit": [{"case_number":c.get("case_number",""),"title":c.get("title",""),"selected":any(c is item for item in selected),"path_scores":c.get("retrieval_scores",{}).get("paths",{})} for c in ranked[:64]] if plan.get("semantic_review") else [],
         "hybrid_retrieval": hybrid_diagnostics,
-        "leads": [{k: c.get(k) for k in ("title", "source_url", "body_fetched")} for c in leads[:10]],
+        "leads": [
+            {"title": c.get("title"), "source_url": c.get("source_url"), "body_fetched": c.get("body_fetched"),
+             "reason": c.get("lead_reason", "unverified_body"), "constraint_notes": c.get("constraint_notes", [])}
+            for c in (scoped_out + leads)[:10]
+        ],
         "query_plan": plan,
         "cases": selected,
         "coverage": coverage,

@@ -115,6 +115,42 @@ class CitationTests(unittest.TestCase):
     def test_unsupported_citation_markers_are_removed_even_when_none_match(self):
         self.assertEqual(ask_combined.map_citations('结论【依据99】', self.items), ('结论', [], False))
 
+    def test_case_number_audit_accepts_user_quoted_and_supplied_numbers(self):
+        supplied = {**self.items[0], 'block': '记载（2025）甲民终12号。'}
+        warnings = ask_combined.citation_warnings(
+            '未查到（2026）甲民初9号。另有(2025)甲民终12号【依据1】。',
+            [supplied], '查询(2026)甲民初9号。',
+        )
+        self.assertEqual(warnings, [])
+
+    def test_case_evidence_distinguishes_sources_and_keeps_identifiers(self):
+        case = {
+            'title': '匿名建设工程裁判',
+            'court': '匿名高级人民法院',
+            'case_number': '（2025）甲民终12号',
+            'judgment_date': '2025-05-03',
+            'source_url': 'https://example.invalid/case',
+            'adjudicated_facts': '法院认定甲与乙订立合同。',
+            'factual_summary': '来源概括为合同纠纷。',
+            'holding_original': '本院认为，合同有效。其他文字。',
+            'holding': '本院认为，合同有效。',
+            'verification': {'status': 'archived', 'authority_status': 'public_archive'},
+        }
+        item = ask_combined.case_evidence(case, 'publicweb', 500)
+        self.assertIn('案号：' + case['case_number'], item['block'])
+        self.assertIn('法院：' + case['court'], item['block'])
+        self.assertIn('裁判日期：' + case['judgment_date'], item['block'])
+        self.assertIn('裁判理由节选：\n本院认为，合同有效。', item['block'])
+        self.assertIn('裁判认定事实节选：\n法院认定', item['block'])
+        self.assertIn('来源事实摘要：\n来源概括', item['block'])
+        self.assertIn('公开存档，非法院官方发布', item['block'])
+        card = ask_combined.citation_payload(item, 1)
+        self.assertEqual(card['case_number'], case['case_number'])
+        self.assertEqual(card['court'], case['court'])
+        self.assertEqual(card['judgment_date'], case['judgment_date'])
+        self.assertEqual(card['verification_status'], 'archived')
+        self.assertNotIn('verified', card)
+
     def test_payload_keeps_the_shape_each_source_already_renders(self):
         knowledge = ask_combined.citation_payload(self.items[0], 1)
         fada = ask_combined.citation_payload(self.items[1], 2)
@@ -221,9 +257,19 @@ class AnswerFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['answer'], '结论【依据1】与【依据2】')
 
     async def test_missing_markers_keep_every_material_and_warn(self):
-        result, _calls = await self.run_answer('没有任何引用的结论')
+        result, _calls = await self.run_answer('没有任何引用的结论【依据99】')
         self.assertEqual(len(result['cited_sources']), 2)
-        self.assertTrue(any('未标注' in warning for warning in result['warnings']))
+        self.assertTrue(all(item['citation_status'] == 'candidate' for item in result['cited_sources']))
+        self.assertEqual(result['answer'], '没有任何引用的结论')
+        self.assertTrue(any('没有可定位的引用' in warning for warning in result['warnings']))
+        self.assertFalse(any('回答引用了多个来源' in step for step in result['research_trace']))
+
+    async def test_unknown_case_number_remains_visible_with_warning(self):
+        answer = '这里只引用了不存在于材料中的（2025）甲民终123号【依据1】'
+        result, _calls = await self.run_answer(answer)
+        self.assertEqual(result['answer'], answer)
+        self.assertEqual(result['cited_sources'][0]['citation_status'], 'cited')
+        self.assertTrue(any('（2025）甲民终123号' in warning for warning in result['warnings']))
 
     async def test_file_span_markers_are_removed_from_the_shared_numbering(self):
         result, _calls = await self.run_answer('结论[FILE:3]【依据1】')
@@ -248,10 +294,12 @@ class AnswerFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['cited_sources'][0]['source_type'], 'local_file')
 
     async def test_input_budget_omissions_are_reported(self):
+        from backend.ai_input import size
         large = [{**CitationTests.items[0], 'article_id': i, 'block': '法' * 4000} for i in range(3)]
         async def ai(model, messages, **options):
+            self.assertLessEqual(size(messages) + ask_combined.ANSWER_TOKENS, 12000)
             return '结论【依据1】', '', model
-        with patch('backend.ai_context.model_budget', return_value=9000), \
+        with patch('backend.ai_context.model_budget', return_value=12000), \
              patch.object(ask_combined, 'knowledge_evidence', return_value=(large, [])):
             result = await ask_combined.answer_combined(
                 '问题', 'model', {'knowledge'}, get_db=_Connection, call_ai=ai, parse_file=None,

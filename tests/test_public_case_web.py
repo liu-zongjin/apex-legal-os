@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
 from backend import case_research, public_case_web
@@ -237,6 +238,62 @@ class PublicCaseResilienceTests(unittest.IsolatedAsyncioTestCase):
         network.assert_not_awaited()
         self.assertEqual(len(result["cases"]), 1)
         self.assertEqual(result["retrieval_runs"][0]["cache"], "fresh")
+
+    async def test_fresh_snippet_keeps_same_docket_cached_body_after_rate_limit(self):
+        title = "某建设工程合同纠纷（2021）最高法民终958号判决书"
+        body = public_case_web.parse_judgment_page(title, JUDGMENT_WIKITEXT)
+        cache_time = datetime(2026, 11, 2, 12, tzinfo=timezone.utc)
+        old_run = {"source": "wikisource", "result_count": 1}
+        cache = ([body], [old_run], public_case_web._CACHE_TTL_SECONDS + 1, cache_time)
+        titles = [{"title": title}, {"title": "另一则判决书"}]
+        fetch = AsyncMock(side_effect=public_case_web.PublicCaseError("HTTP 429"))
+        with patch.object(public_case_web, "_cache_load", return_value=cache), patch.object(
+            public_case_web, "_titles_load", return_value=titles,
+        ), patch.object(public_case_web, "_fetch_pages", fetch), patch.object(
+            public_case_web, "_cache_store",
+        ) as store:
+            result = await public_case_web._search_wikisource_cases(PLAN, limit=2)
+
+        fetch.assert_awaited_once()
+        store.assert_not_called()
+        self.assertEqual([case["title"] for case in result["cases"]], ["另一则判决书", title])
+        self.assertEqual(result["cases"][-1]["cached_at"], "2026-11-02T12:00:00+00:00")
+        self.assertTrue(result["cases"][-1]["body_fetched"])
+        self.assertIn("HTTP 429", [error["message"] for error in result["errors"]])
+        self.assertIn("补用 1 件既有缓存正文", result["errors"][0]["message"])
+        self.assertEqual(case_research._archive_verification(result["cases"][-1])["link_status"], "stale_cache")
+        self.assertEqual(result["retrieval_runs"][-1]["cache"], "stale")
+        self.assertNotIn("cache_status", body)
+        self.assertNotIn("cache", old_run)
+
+    async def test_cache_recovery_does_not_replace_a_new_body_or_refresh_its_age(self):
+        old_title = "甲合同纠纷（2021）最高法民终958号判决书"
+        second_title = "乙合同纠纷（2021）最高法民终959号判决书"
+        old = public_case_web.parse_judgment_page(old_title, JUDGMENT_WIKITEXT)
+        second = public_case_web.parse_judgment_page(second_title, JUDGMENT_WIKITEXT.replace("958号", "959号"))
+        cache_time = datetime(2026, 11, 2, 12, tzinfo=timezone.utc)
+        titles = [{"title": old_title}, {"title": second_title}]
+        fresh_body = JUDGMENT_WIKITEXT.replace("维持原判", "改判")
+        for age, expect_second in (
+            (public_case_web._CACHE_TTL_SECONDS + 1, True),
+            (public_case_web._CACHE_STALE_SECONDS + 1, False),
+        ):
+            with self.subTest(age=age), patch.object(
+                public_case_web, "_cache_load", return_value=([old, second], [], age, cache_time),
+            ), patch.object(public_case_web, "_titles_load", return_value=titles), patch.object(
+                public_case_web, "_fetch_pages", AsyncMock(return_value={old_title: fresh_body}),
+            ), patch.object(public_case_web, "_cache_store") as store:
+                result = await public_case_web._search_wikisource_cases(PLAN, limit=2)
+
+            bodies = [case for case in result["cases"] if case.get("body_fetched")]
+            self.assertEqual([case["title"] for case in bodies], [old_title, second_title] if expect_second else [old_title])
+            self.assertIn("改判", bodies[0]["disposition"])
+            self.assertNotIn("cached_at", bodies[0])
+            if expect_second:
+                store.assert_not_called()
+                self.assertEqual(bodies[-1]["cache_status"], "stale")
+            else:
+                store.assert_called_once()
 
     async def test_busy_search_falls_back_to_rest(self):
         session = AsyncMock()

@@ -31126,9 +31126,14 @@ function _renderOneMessage(chatArea, record) {
     citedEl.className = `ask-cited-sources${cited.length > 1 ? ' collapsed' : ''}`;
     const label = document.createElement(cited.length > 1 ? 'button' : 'div');
     label.className = 'ask-cited-label';
-    const verifiedCount = cited.filter(item => item.verified).length;
-    label.innerHTML = `回答依据（${cited.length} 条${verifiedCount ? '已核验原文' : '来源'}）${cited.length > 1 ? '<span>展开</span>' : ''}`;
+    const candidateOnly = cited.every(item => item.citation_status === 'candidate');
+    const groupName = candidateOnly ? '检索所得材料' : cited.some(item => item.citation_status === 'cited') ? '文中引用' : '回答依据';
+    const verified = !candidateOnly && cited.every(item => item.verified);
+    label.textContent = `${groupName}（${cited.length} 条${verified ? '已核验原文' : ''}）`;
     if (cited.length > 1) {
+      const toggleText = document.createElement('span');
+      toggleText.textContent = '展开';
+      label.appendChild(toggleText);
       label.type = 'button';
       label.setAttribute('aria-expanded', 'false');
       label.onclick = () => setAskCitationsExpanded(citedEl, citedEl.classList.contains('collapsed'));
@@ -31152,6 +31157,13 @@ function _renderOneMessage(chatArea, record) {
         : (cs.paragraph_index ? ` · 第 ${cs.paragraph_index} 段` : '');
       titleLine.textContent = `${cs.title || '知识库文章'}${location}`;
       card.appendChild(titleLine);
+      const caseDetails = [cs.case_number, cs.court, cs.judgment_date || cs.year, cs.source_note].filter(Boolean);
+      if (caseDetails.length) {
+        const detailLine = document.createElement('div');
+        detailLine.className = 'ask-cited-card-excerpt';
+        detailLine.textContent = caseDetails.join(' · ');
+        card.appendChild(detailLine);
+      }
       if (cs.search_provider) {
         const providerLine = document.createElement('div');
         providerLine.className = 'ask-cited-card-excerpt';
@@ -31859,7 +31871,7 @@ const CASE_HUB_QUESTIONS = {
   },
 };
 const CASE_HUB_QUESTION_GROUPS = {views: '观点梳理', cases: '类案检索', preparation: '研究与导出'};
-const CASE_HUB_SIDE_PATTERN = /(?:支持|不利于)(原告|被告)观点/;
+const CASE_HUB_SIDE_PATTERN = /(支持|不利于)(原告|被告)观点/;
 let askCaseHubVisionCheck = null;
 
 function openCaseHubKnowledge(caseId, caseTitle, scope, timelinePaths) {
@@ -32021,12 +32033,25 @@ function onCaseHubPresetKeydown(event) {
   closeCaseHubPresetPicker();
 }
 
-function getActiveCaseHubQuestion(input = document.getElementById('ask-input')) {
+function getCaseHubDraftPreset(input) {
   if (!askContext?.caseHub || !input?.value.trim()) return null;
   if (input.dataset.caseHubCaseId !== String(askContext.files?.caseId)) return null;
-  const preset = CASE_HUB_QUESTIONS[input.dataset.caseHubPreset];
-  if (preset?.exportPack && !input.value.includes('导出为知识包')) return null;
-  return preset || null;
+  const id = input.dataset.caseHubPreset;
+  return Object.hasOwn(CASE_HUB_QUESTIONS, id) ? CASE_HUB_QUESTIONS[id] : null;
+}
+
+function getActiveCaseHubQuestion(input = document.getElementById('ask-input')) {
+  const preset = getCaseHubDraftPreset(input);
+  if (!preset) return null;
+  if (preset.exportPack) {
+    const negated = /(?:不要|不用|无需|不必|不再|禁止|取消)[^。！？；，,\n]{0,16}导出为知识包/.test(input.value);
+    return input.value.includes('导出为知识包') && !negated ? preset : null;
+  }
+
+  // Treat substantive changes as free text. The selected search sources stay in place.
+  const normalize = text => text.replace(/[\s，。！？、；：,.!?;:]/g, '')
+    .replace(CASE_HUB_SIDE_PATTERN, '$1原告观点');
+  return normalize(input.value) === normalize(preset.question) ? preset : null;
 }
 
 function hasCaseHubCaseMcp() {
@@ -32047,7 +32072,17 @@ function getCaseHubPresetSourceIssue(input) {
 }
 
 function caseHubPresetSide(input = document.getElementById('ask-input')) {
-  return getActiveCaseHubQuestion(input)?.caseSide ? input.value.match(CASE_HUB_SIDE_PATTERN)?.[1] : null;
+  if (!getCaseHubDraftPreset(input)?.caseSide) return null;
+  const matches = [...input.value.matchAll(new RegExp(CASE_HUB_SIDE_PATTERN, 'g'))];
+  return matches.length === 1 ? matches[0][2] : null;
+}
+
+function caseHubPresetStance(question) {
+  const phrase = question.match(CASE_HUB_SIDE_PATTERN);
+  if (!phrase) return '';
+  const direction = phrase[1] === '支持' ? 'support' : 'adverse';
+  const side = phrase[2] === '原告' ? 'plaintiff' : 'defendant';
+  return `${direction}_${side}`;
 }
 
 function updateCaseHubDraftControls() {
@@ -32107,7 +32142,7 @@ async function selectCaseHubQuestion(id) {
   const currentText = input.value;
   const currentPreset = getActiveCaseHubQuestion(input);
   const previousSide = caseHubPresetSide(input);
-  const original = previousSide === '被告'
+  const original = currentPreset && previousSide === '被告'
     ? currentPreset.question.replace(CASE_HUB_SIDE_PATTERN, phrase => phrase.replace('原告', '被告'))
     : currentPreset?.question;
   if (currentText.trim() && currentText !== original) {
@@ -34019,9 +34054,12 @@ async function sendAskQuestion() {
   if (requestContext?.caseHub) requestContext.mcpSources = requestMcpSources;
   const presetIssue = getCaseHubPresetSourceIssue(input);
   if (presetIssue) return showToast(presetIssue, 'warning');
+  const requestPreset = requestContext?.caseHub ? getActiveCaseHubQuestion(input) : null;
+  const requestPresetId = requestPreset ? input.dataset.caseHubPreset : '';
+  const requestStance = requestPreset?.caseSide ? caseHubPresetStance(question) : '';
   const sameDraft = () => getAskHistoryKey(askContext) === requestHistoryKey && input.value === originalInput;
 
-  if (requestContext?.caseHub && getActiveCaseHubQuestion(input)?.exportPack) {
+  if (requestPreset?.exportPack) {
     const caseId = Number(requestContext.files.caseId);
     const button = document.getElementById('ask-send-btn');
     if (button?.disabled) return;
@@ -34139,6 +34177,8 @@ async function sendAskQuestion() {
       formData.append('sources', requestKinds.join(','));
       if (requestKinds.includes('web') && requestSearchProvider) formData.append('search_provider', requestSearchProvider);
       if (requestContext.caseHub) formData.append('case_hub', 'true');
+    if (requestPresetId) formData.append('case_preset_id', requestPresetId);
+    if (requestStance) formData.append('case_stance', requestStance);
       if (requestContext.caseHub && requestContext.mcpSources?.length) formData.append('case_mcp_sources', requestContext.mcpSources.join(','));
       if (requestKinds.includes('knowledge')) {
         formData.append('kb_scope', JSON.stringify(requestKbScope));

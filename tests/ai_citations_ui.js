@@ -10,8 +10,9 @@ const declarations = ['setAskCitationsExpanded', '_renderOneMessage'].map(name =
 (async () => {
   const browser = await chromium.launch({headless:true});
   const page = await browser.newPage({viewport:{width:390, height:844}, reducedMotion:'reduce'});
-  await page.setContent('<div class="ask-panel"><div id="chat"></div></div>');
+  await page.setContent('<div class="ask-panel open"><div id="chat"></div></div>');
   await page.addStyleTag({content:fs.readFileSync('frontend/style.css','utf8').replace(/@import[^;]+;/g,'')});
+  await page.addStyleTag({content:'.ask-panel.open{position:relative;inset:auto;width:100%;max-width:100%;transform:none}'});
   await page.addScriptTag({content:`
     function getAskArtifactPresentation(content) { return {display:content, artifacts:[]}; }
     function renderAskMarkdown() { return '<span class="ask-file-ref" role="button" tabindex="0" data-file-kind="DB" data-file-n="2">依据 2</span><span class="ask-file-ref" role="button" tabindex="0" data-file-kind="DB" data-file-n="3">依据 3</span>'; }
@@ -59,6 +60,16 @@ const declarations = ['setAskCitationsExpanded', '_renderOneMessage'].map(name =
   await page.evaluate(() => _renderOneMessage(document.querySelector('#chat'), {id:'single',role:'ai',content:'',citedSources:[{title:'唯一依据'}]}));
   assert.equal(await page.locator('[data-msg-id="single"] .ask-cited-card').count(), 1);
   assert.equal(await page.locator('[data-msg-id="single"] button.ask-cited-label').count(), 0);
+  await page.evaluate(() => _renderOneMessage(document.querySelector('#chat'), {
+    id:'candidate', role:'ai', content:'', citedSources:[{
+      title:'匿名裁判', citation_status:'candidate', case_number:'（2025）甲民终12号',
+      court:'匿名高级人民法院', judgment_date:'2025-05-03', source_note:'公开存档',
+    }]
+  }));
+  const candidate = page.locator('[data-msg-id="candidate"]');
+  assert.equal(await candidate.locator('.ask-cited-label').textContent(), '检索所得材料（1 条）');
+  assert((await candidate.locator('.ask-cited-card').textContent()).includes('（2025）甲民终12号'));
+  assert((await candidate.locator('.ask-cited-card').textContent()).includes('公开存档'));
   await browser.close();
   console.log('Citation preview, keyboard toggle and reference navigation passed.');
 })().catch(error => {console.error(error);process.exit(1);});

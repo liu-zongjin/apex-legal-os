@@ -174,6 +174,63 @@ class StructuredSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["cases"], [])
         self.assertIn("未检得符合当前争点约束", result["result"])
 
+    async def test_public_fallback_keeps_cases_outside_the_requested_court_as_leads(self):
+        from backend import public_case_web
+
+        candidate = {
+            "title": "广东某公司合同纠纷二审民事判决书",
+            "case_number": "（2025）浙民终123号",
+            "court": "浙江省高级人民法院",
+            "holding": "本院认为，协议解除的法定条件不成立。",
+            "source_url": "https://zh.wikisource.org/wiki/匿名文书",
+            "source_kind": "wikisource",
+            "body_fetched": True,
+            "retrieved_by": ["original"],
+        }
+        search = AsyncMock(return_value={"cases": [candidate], "retrieval_runs": [], "errors": []})
+        with patch.object(public_case_web, "search_public_cases", search):
+            result = await case_research.search_cases_structured(
+                "承揽合同解除的条件", sources=case_research.CASE_SOURCE_PUBLIC,
+                constraint_question="请找合同解除案例，仅限广东高级人民法院。",
+            )
+        self.assertFalse(result["cases"])
+        self.assertFalse(result["coverage"]["related_fallback"])
+        self.assertEqual(result["coverage"]["outside_requested_scope_count"], 1)
+        self.assertEqual(result["leads"][0]["reason"], "outside_requested_scope")
+        self.assertIn("法院地域不在指定范围内", result["leads"][0]["constraint_notes"])
+        with patch.object(public_case_web, "search_public_cases", search):
+            standalone = await case_research.search_cases_structured(
+                "广东高级人民法院审理的合同解除案例", sources=case_research.CASE_SOURCE_PUBLIC,
+            )
+        self.assertFalse(standalone["cases"])
+        self.assertFalse(standalone["coverage"]["related_fallback"])
+
+    async def test_professional_candidates_match_own_procedure_and_court_from_original_question(self):
+        content = "\n".join((
+            card("甲纠纷一审判决书", "（2025）粤民初123号").replace("法院 最高人民法院", "法院 广东省高级人民法院"),
+            card("乙纠纷二审判决书", "（2025）粤民终124号").replace("法院 最高人民法院", "法院 广东省高级人民法院"),
+            card("丙纠纷二审判决书", "（2025）最高法民终125号"),
+        ))
+        with patch.object(case_research, "search_authoritative_cases", AsyncMock(return_value=content)):
+            result = await case_research.search_cases_structured(
+                "工程款争议", verify_sources=False,
+                constraint_question="一审诉请涉及浙江某公司。只要广东高级人民法院的二审案例。",
+            )
+        self.assertEqual([case["case_number"] for case in result["cases"]], ["（2025）粤民终124号"])
+        self.assertEqual(result["coverage"]["outside_requested_scope_count"], 2)
+
+    async def test_original_exact_docket_overrides_rewritten_retrieval(self):
+        content = "\n".join((
+            card("目标判决书", "（2025）粤民终1号"),
+            card("另一判决书", "（2025）粤民终2号", score="0.9"),
+        ))
+        with patch.object(case_research, "search_authoritative_cases", AsyncMock(return_value=content)) as search:
+            result = await case_research.search_cases_structured(
+                "买卖合同争点", verify_sources=False, constraint_question="(2025)粤民终1号",
+            )
+        self.assertEqual([case["case_number"] for case in result["cases"]], ["（2025）粤民终1号"])
+        search.assert_awaited_once_with("(2025)粤民终1号", 6)
+
 
 if __name__ == "__main__":
     unittest.main()

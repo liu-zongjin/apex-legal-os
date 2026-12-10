@@ -3366,10 +3366,7 @@ async def _call_ai_with_fallback(
         agent_policy.check_model(m)
         is_research = ai_reasoning.RESEARCH_STAGE.get()
         effort = (baseline_input or {}).get('reasoning_effort', '') if FINAL.get() or is_research else ''
-        effective_tokens = max_tokens
-        budgets = ai_reasoning.RESEARCH_BUDGETS if is_research else ai_reasoning.BUDGETS
-        if effort in budgets and m in ai_reasoning.MODELS:
-            effective_tokens = max(max_tokens, budgets[effort])
+        effective_tokens = ai_reasoning.output_tokens(m, max_tokens, effort, is_research)
         request_messages = copy.deepcopy(base_messages)
         context_token = ai_context.CURRENT.set(copy.deepcopy(baseline_context))
         input_token = ai_input.SCOPE.set(copy.deepcopy(baseline_input))
@@ -3622,6 +3619,8 @@ async def _call_ai_answer_with_continuation(
     continuation_tokens: int = 2500,
     max_continuations: int = 2,
     recover_blank: bool = True,
+    *,
+    foreground_final: bool = True,
 ):
     """调用 AI 并在回答因长度上限中断时自动续写。"""
     result, actual_model = await _call_ai_with_fallback(
@@ -3634,7 +3633,7 @@ async def _call_ai_answer_with_continuation(
     continuation_model = actual_model
     for _ in range(max_continuations):
         from . import ai_input
-        selected_effort = (ai_input.SCOPE.get() or {}).get('reasoning_effort', '')
+        selected_effort = (ai_input.SCOPE.get() or {}).get('reasoning_effort', '') if foreground_final else ''
         if finish_reason not in {"length", "max_tokens"} or (selected_effort in ai_reasoning.BUDGETS and not ''.join(answer_parts).strip()):
             break
         continuation_messages = messages + [
@@ -3686,7 +3685,7 @@ async def _call_ai_answer_with_continuation(
             repair_messages.append({"role": "user", "content": repair_instruction.strip()})
 
         from . import ai_input
-        selected_effort = (ai_input.SCOPE.get() or {}).get('reasoning_effort', '')
+        selected_effort = (ai_input.SCOPE.get() or {}).get('reasoning_effort', '') if foreground_final else ''
         repair_budget = max(max_tokens, 6500)
         if selected_effort in ai_reasoning.BUDGETS:
             repair_budget = max(repair_budget, min(60000, ai_reasoning.BUDGETS[selected_effort] * 3 // 2))
@@ -3698,6 +3697,7 @@ async def _call_ai_answer_with_continuation(
             continuation_tokens=max(continuation_tokens, 2500),
             max_continuations=0,
             recover_blank=False,
+            foreground_final=foreground_final,
         )
         if not _looks_incomplete_ai_answer(repaired_answer):
             return repaired_answer, final_reasoning, repaired_model
@@ -5410,8 +5410,11 @@ def _cancellable_ask_endpoint(func):
                 # validating source mode. Other ask routes share the same bounded
                 # advisory analysis, without granting additional data sources.
                 source_mode = kwargs.get('source_mode', '')
-                needs_shared_plan = (func.__name__ != 'ask_question' or
-                                     source_mode in {'direct_ai', 'direct_ai_web', 'case_database'})
+                combined_material_plan = (func.__name__ == 'ask_combined_sources' and kwargs.get('case_hub')
+                                          and (bool(set((kwargs.get('sources') or '').split(',')) - {'files', ''})
+                                               or bool(kwargs.get('case_mcp_sources'))))
+                needs_shared_plan = (not combined_material_plan and (func.__name__ != 'ask_question' or
+                                     source_mode in {'direct_ai', 'direct_ai_web', 'case_database'}))
                 shared_plan = None
                 if needs_shared_plan:
                     history = _normalise_ask_conversation_context(kwargs.get('conversation_context'))
@@ -5429,6 +5432,7 @@ def _cancellable_ask_endpoint(func):
                         result['answer'] = ensure_requested_document(question, result['answer'])
                         require_deliverable_answer(result['answer'])
                         result['artifacts'] = extract_artifacts(result['answer'])
+                    shared_plan = result.get('task_understanding') or shared_plan
                     if shared_plan and shared_plan['status'] != 'skipped':
                         result['task_understanding'] = shared_plan
                         if shared_plan['status'] == 'ready':
@@ -5512,6 +5516,8 @@ async def ask_combined_sources(
     case_hub: bool = Form(False),
     case_mcp_sources: str = Form(""),
     search_provider: Optional[str] = Form(None),
+    case_preset_id: str = Form(""),
+    case_stance: str = Form(""),
 ):
     """AI 增强：将选中的本地材料、公开案例或网页组合为一份带引用的回答。
 
@@ -5531,7 +5537,8 @@ async def ask_combined_sources(
             raise HTTPException(status_code=400, detail='搜索引擎参数无效')
         if 'web' not in wanted:
             raise HTTPException(status_code=400, detail='请先选择联网搜索')
-    from .ask_combined import CASE_HUB_MCP_SOURCES, answer_combined
+    from . import ai_input
+    from .ask_combined import ANSWER_TOKENS, CASE_HUB_MCP_SOURCES, CONTINUATION_TOKENS, answer_combined
     case_mcps = {value for value in case_mcp_sources.split(',') if value}
     if case_mcps.difference(CASE_HUB_MCP_SOURCES) or (case_mcps and not case_hub):
         raise HTTPException(status_code=400, detail="不支持的案件中台 MCP 来源")
@@ -5571,15 +5578,19 @@ async def ask_combined_sources(
     skill_instruction = _ask_skill_instruction(skill_id, original_question) + "\n\n" + AI_ARTIFACT_INSTRUCTION
 
     async def combined_model_call(selected_model, messages, **_options):
-        from . import ai_input
-        scope_plan = (ai_input.SCOPE.get() or {}).get('intent_plan')
-        if scope_plan and scope_plan.get('status') == 'ready':
-            messages = [*messages, {
-                "role": "user",
-                "content": "用户原话：" + original_question + "\n任务理解仅供参考，冲突或遗漏以原话为准："
-                           + json.dumps(scope_plan, ensure_ascii=False)}]
         return await _call_ai_answer_with_continuation(
-            selected_model, messages, max_tokens=6500, continuation_tokens=3500)
+            selected_model, messages, max_tokens=ANSWER_TOKENS, continuation_tokens=CONTINUATION_TOKENS)
+
+    async def prepare_research(selected_model, messages):
+        response, actual_model = await _call_ai_with_fallback(
+            selected_model, messages, temperature=0.0, max_tokens=1200)
+        text, _, finish_reason = _extract_ai_choice(response)
+        return ('' if finish_reason in {'length', 'max_tokens'} else text), '', actual_model
+
+    async def read_visual(selected_model, messages):
+        return await _call_ai_answer_with_continuation(
+            selected_model, messages, max_tokens=ANSWER_TOKENS, continuation_tokens=CONTINUATION_TOKENS,
+            foreground_final=False)
 
     result = await answer_combined(
         resolved_question, model, wanted,
@@ -5594,6 +5605,11 @@ async def ask_combined_sources(
         case_mcp_sources=case_mcps,
         search_provider=search_provider or None,
         original_question=original_question,
+        intent_plan=(ai_input.SCOPE.get() or {}).get('intent_plan'),
+        case_preset_id=case_preset_id,
+        case_stance=case_stance,
+        prepare_research=prepare_research,
+        read_visual=read_visual,
     )
     if resolved_question != original_question:
         result["research_trace"] = list(result.get("research_trace") or []) + [

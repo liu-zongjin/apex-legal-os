@@ -390,6 +390,16 @@ Per-source breakdown, research trace and a warning list are returned alongside
 the answer; a turn that yields no material fails with 422 instead of answering
 from model priors.
 
+Case hub sends applicable preset and stance metadata with the current user text.
+File-only review skips retrieval planning. The case-material outline reuses the
+planning turn for bounded verbatim task extraction when other sources are selected.
+The final prompt includes the original user request and uses the transport's
+output reservation. Combined citations retain case identifiers and source status.
+Cards without valid inline references remain readable as candidate materials,
+including in saved chats and Markdown exports. Scope exclusions stay out of
+structured case evidence, and cached case text shows its fetch time when used
+after a failed refresh.
+
 The composer separates regular sources and MCP into two views. Ordinary manual
 MCP uses the exact selected providers allowed by the current strategy and
 platform. Switching to a regular source restores the previous local scope.

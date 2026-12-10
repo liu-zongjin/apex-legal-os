@@ -201,9 +201,14 @@ function _renderOneMessage(chatArea, record) {
     citedEl.className = `ask-cited-sources${cited.length > 1 ? ' collapsed' : ''}`;
     const label = document.createElement(cited.length > 1 ? 'button' : 'div');
     label.className = 'ask-cited-label';
-    const verifiedCount = cited.filter(item => item.verified).length;
-    label.innerHTML = `回答依据（${cited.length} 条${verifiedCount ? '已核验原文' : '来源'}）${cited.length > 1 ? '<span>展开</span>' : ''}`;
+    const candidateOnly = cited.every(item => item.citation_status === 'candidate');
+    const groupName = candidateOnly ? '检索所得材料' : cited.some(item => item.citation_status === 'cited') ? '文中引用' : '回答依据';
+    const verified = !candidateOnly && cited.every(item => item.verified);
+    label.textContent = `${groupName}（${cited.length} 条${verified ? '已核验原文' : ''}）`;
     if (cited.length > 1) {
+      const toggleText = document.createElement('span');
+      toggleText.textContent = '展开';
+      label.appendChild(toggleText);
       label.type = 'button';
       label.setAttribute('aria-expanded', 'false');
       label.onclick = () => setAskCitationsExpanded(citedEl, citedEl.classList.contains('collapsed'));
@@ -227,6 +232,13 @@ function _renderOneMessage(chatArea, record) {
         : (cs.paragraph_index ? ` · 第 ${cs.paragraph_index} 段` : '');
       titleLine.textContent = `${cs.title || '知识库文章'}${location}`;
       card.appendChild(titleLine);
+      const caseDetails = [cs.case_number, cs.court, cs.judgment_date || cs.year, cs.source_note].filter(Boolean);
+      if (caseDetails.length) {
+        const detailLine = document.createElement('div');
+        detailLine.className = 'ask-cited-card-excerpt';
+        detailLine.textContent = caseDetails.join(' · ');
+        card.appendChild(detailLine);
+      }
       if (cs.search_provider) {
         const providerLine = document.createElement('div');
         providerLine.className = 'ask-cited-card-excerpt';

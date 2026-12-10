@@ -36,9 +36,12 @@ async function sendAskQuestion() {
   if (requestContext?.caseHub) requestContext.mcpSources = requestMcpSources;
   const presetIssue = getCaseHubPresetSourceIssue(input);
   if (presetIssue) return showToast(presetIssue, 'warning');
+  const requestPreset = requestContext?.caseHub ? getActiveCaseHubQuestion(input) : null;
+  const requestPresetId = requestPreset ? input.dataset.caseHubPreset : '';
+  const requestStance = requestPreset?.caseSide ? caseHubPresetStance(question) : '';
   const sameDraft = () => getAskHistoryKey(askContext) === requestHistoryKey && input.value === originalInput;
 
-  if (requestContext?.caseHub && getActiveCaseHubQuestion(input)?.exportPack) {
+  if (requestPreset?.exportPack) {
     const caseId = Number(requestContext.files.caseId);
     const button = document.getElementById('ask-send-btn');
     if (button?.disabled) return;
@@ -156,6 +159,8 @@ async function sendAskQuestion() {
       formData.append('sources', requestKinds.join(','));
       if (requestKinds.includes('web') && requestSearchProvider) formData.append('search_provider', requestSearchProvider);
       if (requestContext.caseHub) formData.append('case_hub', 'true');
+    if (requestPresetId) formData.append('case_preset_id', requestPresetId);
+    if (requestStance) formData.append('case_stance', requestStance);
       if (requestContext.caseHub && requestContext.mcpSources?.length) formData.append('case_mcp_sources', requestContext.mcpSources.join(','));
       if (requestKinds.includes('knowledge')) {
         formData.append('kb_scope', JSON.stringify(requestKbScope));

@@ -18,7 +18,7 @@ FINAL = contextvars.ContextVar('stella_final_answer', default=False)
 def final_answer(function):
     @functools.wraps(function)
     async def wrapped(*args, **kwargs):
-        token = FINAL.set(True)
+        token = FINAL.set(kwargs.get('foreground_final', True))
         try: return await function(*args, **kwargs)
         finally: FINAL.reset(token)
     return wrapped

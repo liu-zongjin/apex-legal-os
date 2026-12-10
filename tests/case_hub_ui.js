@@ -3,13 +3,14 @@ const assert = require('node:assert/strict');
 const acorn = require('acorn');
 const { chromium } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
 
-const source = fs.readFileSync('frontend/app.js', 'utf8');
+const source = ['ai-panel-and-case-presets', 'ai-workspace-state-and-web-search', 'ai-capabilities-and-source-selection']
+  .map(name => fs.readFileSync(`frontend/app-source/${name}.js`, 'utf8')).join('\n');
 const tree = acorn.parse(source, { ecmaVersion: 'latest' });
 const names = [
   'renderCaseHubQuestions', 'toggleCaseHubPresetPicker', 'closeCaseHubPresetPicker', 'showCaseHubPresetCategory',
-  'selectCaseHubQuestion', 'getActiveCaseHubQuestion', 'updateCaseHubDraftControls', 'clearCaseHubDraftPreset',
-  'caseHubPresetSide', 'hasCaseHubCaseMcp', 'getCaseHubPresetSourceIssue',
-  'onCaseHubPresetKeydown', 'setCaseHubSide', 'setCaseHubOcrConsent',
+  'selectCaseHubQuestion', 'getCaseHubDraftPreset', 'getActiveCaseHubQuestion', 'updateCaseHubDraftControls', 'clearCaseHubDraftPreset',
+  'caseHubPresetSide', 'caseHubPresetStance', 'hasCaseHubCaseMcp', 'getCaseHubPresetSourceIssue',
+  'onCaseHubPresetKeydown', 'setCaseHubSide', 'setCaseHubOcrConsent', 'resetCaseHubVisionCheck', 'updateCaseHubOcrControl',
   'askSourcesToContext', 'askEffectiveSources', 'askChipSources', 'toggleAskPublicWebSource',
   'toggleAskCombinedSource', 'setAskCombinedSources', 'getSelectedAskMcpSources', 'setSelectedAskMcpSources',
   'sourceModeForAskContext', 'askSourceModeFromSources', 'syncAskSourceModeFromSources', 'askCombinedSummary', 'saveAskDraft',
@@ -26,7 +27,7 @@ const presetConstants = ['CASE_HUB_QUESTIONS', 'CASE_HUB_QUESTION_GROUPS', 'CASE
 }).join('\n');
 
 (async () => {
-  const browser = await chromium.launch({ headless: true, channel: 'chrome' });
+  const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
     await page.setContent(`
@@ -42,7 +43,9 @@ const presetConstants = ['CASE_HUB_QUESTIONS', 'CASE_HUB_QUESTION_GROUPS', 'CASE
         files: { type: 'case_files', caseId: 4, wholeCase: true, paths: ['__CASE_ROOT__'], files: [] },
       };
       let askSourceMode = 'local_only', askIsLoading = false, askDraftInitialized = false, askDraftStorageWarningShown = false;
+      let askCaseHubVisionCheck = null;
       const ASK_DRAFT_STORAGE_KEY = 'test-draft';
+      const DEFAULT_AI_ASK_MODEL = 'fixture', ASK_MODEL_CATALOG_TTL = 60000;
       const ASK_COMBINED_LABELS = { knowledge: '知识库', fada: '法答网', files: '文件', publicweb: '公开案例' };
       const ASK_KB_SCOPE_LABELS = {}, ASK_MCP_SOURCE_LABELS = { aluris: '法随', national_law: '国家法规库', yuandian_case: '元典', qcc_company: '企业信息' };
       function loadAskHistory() { return []; }
@@ -60,6 +63,7 @@ const presetConstants = ['CASE_HUB_QUESTIONS', 'CASE_HUB_QUESTION_GROUPS', 'CASE
       function stashAskLocalScope() {}
       function restoreAskLocalScope() {}
       function confirmArticleTrashAction() { return Promise.resolve(window.acceptReplacement !== false); }
+      async function fetch() { return {ok: true, json: async () => ({vision: false})}; }
       ${presetConstants}
       ${declarations}
     ` });
@@ -117,6 +121,14 @@ const presetConstants = ['CASE_HUB_QUESTIONS', 'CASE_HUB_QUESTION_GROUPS', 'CASE
     const sourceHint = page.locator('#ask-case-hub-provider-hint');
     await choose('cases', 'database-cases');
     assert.match(await sourceHint.innerText(), /专业案例库/);
+    const jointDraft = await input.inputValue();
+    const jointScope = await readState();
+    await input.fill('只分析本案附件，先列证据缺口，不查询专业案例库。');
+    assert.equal(await sourceHint.isVisible(), false, 'replacement text can be sent without the old preset requirement');
+    assert.equal(await page.locator('#ask-case-hub-current').isVisible(), false);
+    assert.deepEqual(await readState(), jointScope, 'editing the draft leaves the selected evidence scope intact');
+    await input.fill(`\n${jointDraft}  `);
+    assert.match(await sourceHint.innerText(), /专业案例库/, 'formatting edits retain the preset');
     await page.evaluate(() => setSelectedAskMcpSources(['national_law']));
     assert.match(await sourceHint.innerText(), /专业案例库/, 'a statute database does not satisfy joint case search');
     await page.evaluate(() => setSelectedAskMcpSources(['aluris']));
@@ -131,6 +143,8 @@ const presetConstants = ['CASE_HUB_QUESTIONS', 'CASE_HUB_QUESTION_GROUPS', 'CASE
     await defendant.click();
     assert((await input.inputValue()).includes('支持被告观点'));
     assert.equal(await defendant.getAttribute('aria-pressed'), 'true');
+    assert.equal(await input.evaluate(field => getActiveCaseHubQuestion(field)?.title), '检索支持类案');
+    assert.equal(await input.evaluate(field => caseHubPresetStance(field.value)), 'support_defendant');
     await page.evaluate(() => setSelectedAskMcpSources(['aluris']));
     assert((await page.evaluate(() => askChipSources().has('publicweb'))));
     await choose('cases', 'database-cases');
@@ -158,6 +172,8 @@ const presetConstants = ['CASE_HUB_QUESTIONS', 'CASE_HUB_QUESTION_GROUPS', 'CASE
     assert.match(await sourceHint.innerText(), /知识库或法答网/);
     await page.evaluate(() => toggleAskCombinedSource('fada'));
     assert.equal(await sourceHint.isVisible(), false);
+    await input.fill('不用把这些材料导出为知识包，直接回答即可。');
+    assert.equal((await readState()).pack, false, 'an explicit cancellation does not export a knowledge pack');
     await input.fill('我自己的问题');
     assert.equal((await readState()).pack, false, 'replacing the draft does not export a knowledge pack');
     assert.equal(await side.isVisible(), false);

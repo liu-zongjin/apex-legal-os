@@ -24,6 +24,16 @@ def needs_intent_plan(question: str) -> bool:
     return len(text) >= 100 or bool(re.search(r'(?:比较|对比|分别|逐一|多个|同时|另外|以及|并且|首先|其次|第[一二三]步)', text)) or len(explicit_subquestions(text)) >= 2
 
 
+def task_spans(question, candidates, limit=3):
+    tasks = []
+    for item in (candidates[:limit] if isinstance(candidates, list) else []):
+        if isinstance(item, str):
+            item = item.strip()
+            if 2 <= len(item) <= 300 and item in question and item not in tasks:
+                tasks.append(item)
+    return tasks
+
+
 async def plan_ask_intent(question: str, history: list, model: str, allowed_sources: set, *,
                           call_ai, source_catalog=None, extract_choice=_extract_choice,
                           parse_json=parse_model_json, needs_plan=needs_intent_plan) -> dict:
@@ -42,12 +52,7 @@ async def plan_ask_intent(question: str, history: list, model: str, allowed_sour
         parsed = parse_json(raw)
         if not isinstance(parsed, dict) or not isinstance(parsed.get('tasks'), list) or not isinstance(parsed.get('uncertainties'), list):
             raise ValueError('invalid task plan')
-        tasks = []
-        for item in parsed['tasks'][:3]:
-            if isinstance(item, str):
-                item = item.strip()
-                if 2 <= len(item) <= 300 and item in question and item not in tasks:
-                    tasks.append(item)
+        tasks = task_spans(question, parsed['tasks'])
         uncertainty_labels = {'ambiguous_subject': '主体不明确', 'missing_time': '时间范围不明确', 'scope_unclear': '范围不明确'}
         uncertainties = list(dict.fromkeys(uncertainty_labels[item] for item in parsed['uncertainties'][:3]
                                            if isinstance(item, str) and item in uncertainty_labels))

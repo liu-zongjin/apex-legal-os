@@ -39,13 +39,30 @@ def format_source_lines(items: list) -> list[str]:
         title = str(item.get("title") or item.get("name") or item.get("source") or "来源").strip()
         url = str(item.get("url") or item.get("source_url") or "").strip()
         excerpt = str(item.get("excerpt") or item.get("quote") or "").strip()
+        metadata = [str(item[key]) for key in ("case_number", "court", "judgment_date", "year", "source_note") if item.get(key)]
+        if metadata:
+            title = " · ".join([title, *metadata])
         value = f"{title}：{url}" if url else title
+        if item.get("citation_status") == "cited" and item.get("citation_index"):
+            value = f"【依据{item['citation_index']}】{value}"
         if excerpt:
             value += f" — {excerpt}"
         if value and value not in seen:
             seen.add(value)
             result.append(value)
     return result
+
+
+def export_source_groups(items):
+    cited, candidates = [], []
+    for item in items or []:
+        if isinstance(item, dict):
+            group = candidates if item.get("citation_status") == "candidate" else cited
+            group.append(item)
+    return [
+        ("回答来源", format_source_lines(cited)),
+        ("检索所得材料", format_source_lines(candidates)),
+    ]
 
 
 def build_markdown(data: dict) -> str:
@@ -66,9 +83,9 @@ def build_markdown(data: dict) -> str:
         "## 问题\n\n" + data["question"].strip(),
         "## 回答\n\n" + data["answer"].strip(),
     ]
-    source_lines = format_source_lines(data.get("sources") or [])
-    if source_lines:
-        sections.append("## 回答来源\n\n" + "\n".join(f"- {line}" for line in source_lines))
+    for heading, lines in export_source_groups(data.get("sources")):
+        if lines:
+            sections.append(f"## {heading}\n\n" + "\n".join(f"- {line}" for line in lines))
     safe_trace = safe_research_trace_text(data.get("reasoning"))
     if safe_trace:
         sections.append("## 检索与核验记录\n\n" + safe_trace)
@@ -365,14 +382,16 @@ def render_docx(
     if not answer_only and data.get("answer_heading", "回答"):
         doc.add_heading(data.get("answer_heading") or "回答", level=1)
     add_markdown_block(clean_answer_for_word(data["answer"]) if answer_only else data["answer"])
-    source_lines = [] if answer_only else format_source_lines(data.get("sources") or [])
-    if source_lines:
-        doc.add_heading("回答来源", level=1)
-        for line in source_lines:
-            p = doc.add_paragraph(style="List Bullet")
-            p.paragraph_format.left_indent = Pt(preset["body_size"] * 2)
-            p.paragraph_format.first_line_indent = Pt(-preset["body_size"])
-            _add_ai_export_inline_markdown(p, line, font_name=preset["body_font"])
+    if not answer_only:
+        for heading, lines in export_source_groups(data.get("sources")):
+            if not lines:
+                continue
+            doc.add_heading(heading, level=1)
+            for line in lines:
+                p = doc.add_paragraph(style="List Bullet")
+                p.paragraph_format.left_indent = Pt(preset["body_size"] * 2)
+                p.paragraph_format.first_line_indent = Pt(-preset["body_size"])
+                _add_ai_export_inline_markdown(p, line, font_name=preset["body_font"])
     safe_trace = '' if answer_only else safe_research_trace_text(data.get("reasoning"))
     if safe_trace:
         doc.add_heading("检索与核验记录", level=1)

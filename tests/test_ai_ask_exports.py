@@ -76,6 +76,22 @@ class AiAskExportTests(unittest.TestCase):
         self.assertIn("## 检索与核验记录", content)
         self.assertNotIn("分析草稿", content)
 
+    def test_markdown_keeps_combined_candidate_cards_distinct_from_citations(self):
+        candidate = {
+            "title": "匿名裁判", "citation_status": "candidate", "citation_index": 1,
+            "case_number": "（2025）甲民终12号", "url": "https://example.invalid/case",
+        }
+        markdown = main._build_ai_ask_export_markdown({**SAMPLE_EXPORT, "sources": [candidate]})
+        self.assertIn("## 检索所得材料", markdown)
+        self.assertIn(candidate["case_number"], markdown)
+        self.assertNotIn("## 回答来源", markdown)
+        self.assertNotIn("【依据1】", markdown)
+
+        cited = {**candidate, "citation_status": "cited"}
+        markdown = main._build_ai_ask_export_markdown({**SAMPLE_EXPORT, "sources": [cited]})
+        self.assertIn("## 回答来源", markdown)
+        self.assertIn("【依据1】匿名裁判", markdown)
+
     def test_markdown_download_bytes_are_utf8_with_bom(self):
         content = main._utf8_bom_markdown_bytes("# 中文标题\n")
         self.assertTrue(content.startswith(b"\xef\xbb\xbf"))
