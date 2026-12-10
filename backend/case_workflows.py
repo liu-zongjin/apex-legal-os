@@ -708,6 +708,23 @@ class CaseWorkflowService:
             snapshots.append(item)
         if expected_sources is not None and [(item['path'], item['sha256']) for item in snapshots] != expected_sources:
             raise HTTPException(409, '材料在任务创建后发生变化，请建立后继任务')
+        timeline_materials = body.get('timeline_materials') if kind == 'fact_check' else None
+        if timeline_materials is not None:
+            if not isinstance(timeline_materials, dict):
+                raise HTTPException(422, '时间轴材料来源无效')
+            _, timeline = self.load(case_id, timeline_materials.get('id'))
+            if (timeline.get('kind') != 'timeline' or timeline.get('status') != 'completed'
+                    or timeline.get('revision') != timeline_materials.get('revision')):
+                raise HTTPException(409, '原时间轴已变化，请重新带入本案材料')
+            selected = timeline_materials.get('paths')
+            prior = {item['path']: item['sha256'] for item in timeline['sources']}
+            current = {item['path']: item['sha256'] for item in snapshots}
+            if not isinstance(selected, list) or not selected or any(
+                not isinstance(path, str) or path not in prior or path not in current for path in selected
+            ):
+                raise HTTPException(422, '带入的材料不属于本次核对范围')
+            if any(prior[path] != current[path] for path in selected):
+                raise HTTPException(409, '带入的原文件已变化，请移除已变化的材料，再从案件文件选择当前版本')
         parent_plan = None
         if kind == 'evidence_book' and body.get('plan_id'):
             _, parent_plan = self.load(case_id, body['plan_id'])
@@ -764,6 +781,8 @@ class CaseWorkflowService:
                'model': chosen_model, 'progress': 0,
                'timeline_events':[], 'timeline_batches':[], 'timeline_rejections':0,
                'message': '等待办理', 'steps': [], 'error': ''}
+        if timeline_materials:
+            job['timeline_materials'] = {'id': timeline['id'], 'paths': selected}
         if kind in {'timeline', 'material_analysis'}:job['export_options']=export_options
         if kind == 'timeline':
             # Preserve creation ordering even if an older timeline is reviewed later.
@@ -997,7 +1016,35 @@ class CaseWorkflowService:
         bodies, exclusions = clean_pages(pages)
         # Keep physical page markers and an exclusion audit, including empty pages.
         return {'content': '\n\n'.join(f'【第 {index + 1} 页】\n{text}' for index, text in enumerate(bodies)),
-                'layout_exclusions': exclusions}
+                'layout_exclusions': exclusions, 'cacheable_native_pdf': not use_vision and not consent}
+
+    def timeline_native_sources(self, root, job, model):
+        """Read verified native PDF chunks from one completed timeline in this case."""
+        reference = job['timeline_materials']
+        try:
+            timeline = self._read_task(root, job['case_id'], reference['id'])
+            if (timeline.get('kind') != 'timeline' or timeline.get('status') != 'completed'
+                    or timeline.get('model') != model or timeline.get('allow_cloud_ocr')):
+                return {}
+            record = self.directory(root, timeline['id']) / 'parsed-sources.json'
+            if record.is_symlink():
+                return {}
+            contents = record.read_bytes()
+            if hashlib.sha256(contents).hexdigest() != timeline.get('parsed_sha256'):
+                return {}
+            saved = json.loads(contents)
+        except (HTTPException, OSError, json.JSONDecodeError):
+            return {}
+        selected = set(reference['paths'])
+        reuse = {path: {'characters': size, 'chunks': [], 'exclusions': []}
+                 for path, size in saved.get('native_pdf_v1', {}).items() if path in selected}
+        for row in saved['sources']:
+            if row['path'] in reuse:
+                reuse[row['path']]['chunks'].append(row)
+        for row in saved.get('layout_exclusions', []):
+            if row['path'] in reuse:
+                reuse[row['path']]['exclusions'].append(row)
+        return reuse
 
     async def run(self, root, job):
         inputs = job['sources'] + ([job['draft_source']] if job.get('draft_source') else [])
@@ -1108,8 +1155,27 @@ class CaseWorkflowService:
             saved = json.loads(inherited.read_text(encoding='utf-8'))
             sources = saved['sources']; total = saved['characters']; exclusions = saved.get('layout_exclusions', [])
         pending_sources = [item for item in job['sources'] if item['path'] not in inherited_paths] if cached is None else []
+        native_lengths = {}
+        reused_files = 0
+        reuse = {}
+        if pending_sources and job.get('timeline_materials') and not job['allow_cloud_ocr']:
+            from .ai_capabilities import resolve_image_input
+            if not model or not await resolve_image_input(model):
+                reuse = await _run_in_thread(self.timeline_native_sources, root, job, model)
         for index, item in enumerate(pending_sources):
             path = self.input_path(root, job, item)
+            inherited_pdf = reuse.get(item['path'])
+            if (inherited_pdf and inherited_pdf['chunks']
+                    and all(row['sha256'] == item['sha256'] for row in inherited_pdf['chunks'])):
+                total += inherited_pdf['characters']
+                if total > MAX_SOURCE_CHARS:
+                    raise HTTPException(413, '本次材料超过24万字，请分组核对，不会自动截断')
+                exclusions.extend(inherited_pdf['exclusions'])
+                for row in inherited_pdf['chunks']:
+                    sources.append({**item, 'id': str(len(sources) + 1), 'locator': row['locator'],
+                                    'chunk_index': row['chunk_index'], 'text': row['text'], 'vision': False})
+                reused_files += 1
+                continue
             self.event(root, job, f'读取材料 {index + 1}/{len(pending_sources)}：{item["path"]}', 5 + int(index / len(pending_sources) * 25))
             if job['kind'] == 'evidence_plan' and path.suffix.lower() in {'.doc', '.docx'}:
                 parsed = await self.parse(path, job['allow_cloud_ocr'], model, evidence_preview=(root, job['id'], item))
@@ -1124,6 +1190,8 @@ class CaseWorkflowService:
             pieces = _located_chunks(text)
             if not pieces:
                 raise HTTPException(422, f'材料未读到文字：{path.name}')
+            if job['kind'] == 'timeline' and parsed.get('cacheable_native_pdf'):
+                native_lengths[item['path']] = len(text)
             total += len(text)
             if total > MAX_SOURCE_CHARS:
                 raise HTTPException(413, '本次材料超过24万字，请分组核对，不会自动截断')
@@ -1151,13 +1219,18 @@ class CaseWorkflowService:
             sources, total = cached['sources'], cached['characters']
             exclusions = cached.get('layout_exclusions', [])
         else:
-            _atomic_json(cache, {'sources': sources, 'characters': total, 'layout_exclusions': exclusions})
+            parsed_record = {'sources': sources, 'characters': total, 'layout_exclusions': exclusions}
+            if native_lengths:
+                parsed_record['native_pdf_v1'] = native_lengths
+            _atomic_json(cache, parsed_record)
             job['parsed_sha256'] = digest(cache)
             self.save(root, job)
         job['coverage'] = {'files': len(job['sources']), 'characters': total, 'chunks': len(sources),
                            'layout_exclusions': len(exclusions),
                            'pasted_characters': len(job.get('draft', '')) if job.get('material_input_version') == 1 else 0,
                            'method': '逐份解析，逐条主张检索候选；未找到不代表事实不存在'}
+        if reused_files:
+            job['coverage']['reused_native_files'] = reused_files
         return sources
 
     async def fact_check(self, root, job, staging):

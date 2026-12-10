@@ -1,11 +1,30 @@
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from backend.runtime_version import source_fingerprint, source_status, watched_source_files
+from scripts.private_server import _source_change_handler
 
 
 class RuntimeVersionTests(unittest.TestCase):
+    def test_private_restart_requires_a_stable_shared_sample(self):
+        restart = threading.Event()
+        handler = _source_change_handler('current', restart)
+        with patch('scripts.private_server.time.monotonic', side_effect=[1, 1.1, 2, 3.1]), patch(
+            'scripts.private_server.os.kill'
+        ) as signal_process:
+            handler('temporary')
+            handler('temporary')
+            handler('current')
+            self.assertFalse(restart.is_set())
+            handler('updated')
+            handler('updated')
+            handler('updated')
+        self.assertTrue(restart.is_set())
+        signal_process.assert_called_once()
+
     def test_source_fingerprint_changes_for_code_but_ignores_runtime_data(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)

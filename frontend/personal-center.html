@@ -1311,7 +1311,7 @@
       if (tab !== 'income') closeIncomeViewMenu();
       if (tab !== 'deposits') closeDepositViewMenu();
       renderTopActions();
-      loadActiveTab();
+      if (state.unlocked) loadActiveTab();
     }
     window.addEventListener('message', event => {
       if (event.origin === location.origin && event.source === window.parent && event.data?.type === 'apex:personal-center-open') switchTab('vault');
@@ -1440,7 +1440,9 @@
       $('settingsButton')?.setAttribute('aria-expanded', 'false');
     }
     function loadActiveTab() {
-      if (activeTab === 'vault') loadVault(); else if (activeTab === 'deposits') loadDeposits(); else loadIncome();
+      if (activeTab === 'vault') return loadVault();
+      if (activeTab === 'deposits') return loadDeposits();
+      return loadIncome();
     }
     function shouldRememberSession() {
       return state.security.remember_session !== false;
@@ -1469,6 +1471,7 @@
       return data;
     }
     async function api(url, options = {}) {
+      const requestToken = state.token;
       const headers = Object.assign({}, options.headers || {});
       if (state.token) headers['x-pc-token'] = state.token;
       if (options.body && typeof options.body === 'object') {
@@ -1479,7 +1482,7 @@
         const res = await fetch(url, { ...options, headers });
         return await parseApiResponse(res);
       } catch (error) {
-        if (error.status === 401) {
+        if (error.status === 401 && requestToken === state.token) {
           vaultLock();
           state.token = '';
           state.unlocked = false;
@@ -1495,25 +1498,30 @@
     function isNativeShell() {
       return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.biometric);
     }
+    const biometricRequests = new Map();
+    window.__pcBiometricReply = function(replyId, payload) {
+      biometricRequests.get(replyId)?.(payload || {});
+    };
     function callBiometric(action, timeoutMs = 90000) {
       return new Promise((resolve, reject) => {
         if (!isNativeShell()) { reject(new Error('当前环境不支持指纹')); return; }
         const requestId = 'pcbio' + Date.now() + Math.floor(Math.random() * 1e6);
-        let settled = false;
-        let timer = null;
-        const finish = (callback, value) => {
-          if (settled) return;
-          settled = true;
+        const timer = setTimeout(() => {
+          biometricRequests.delete(requestId);
+          reject(new Error('指纹验证超时'));
+        }, timeoutMs);
+        biometricRequests.set(requestId, payload => {
           clearTimeout(timer);
-          if (window.__pcBiometricReply === onReply) window.__pcBiometricReply = null;
-          callback(value);
-        };
-        const onReply = function(replyId, payload) {
-          if (replyId === requestId) finish(resolve, payload || {});
-        };
-        window.__pcBiometricReply = onReply;
-        window.webkit.messageHandlers.biometric.postMessage({ action, requestId });
-        timer = setTimeout(() => finish(reject, new Error('指纹验证超时')), timeoutMs);
+          biometricRequests.delete(requestId);
+          resolve(payload);
+        });
+        try {
+          window.webkit.messageHandlers.biometric.postMessage({ action, requestId });
+        } catch (error) {
+          clearTimeout(timer);
+          biometricRequests.delete(requestId);
+          reject(error);
+        }
       });
     }
     async function probeBiometric() {
@@ -1530,27 +1538,25 @@
 
     /* ── 门禁 ───────────────────────────────── */
     async function initSecurity() {
+      let saved = '';
+      try { saved = localStorage.getItem('pc_session_token') || ''; } catch (e) {}
+      state.token = saved;
       try {
         state.security = await api('/api/personal-center/security/status');
-      } catch (e) {
-        state.security = { needs_setup: false, protected: true, password_set: false, biometric_enabled: false, remember_session: true };
+      } catch (error) {
+        state.token = '';
+        state.security = { needs_setup: false, protected: true, password_set: true, biometric_enabled: false, remember_session: true };
+        showGate();
+        gateError('无法读取访问保护状态，请刷新后重试');
+        return;
       }
-      try {
-        const saved = shouldRememberSession() ? localStorage.getItem('pc_session_token') : '';
-        if (saved) {
-          state.token = saved;
-          try {
-            const status = await api('/api/personal-center/security/status');
-            if (state.token) {
-              state.unlocked = true;
-              $('gate').hidden = true;
-              loadActiveTab();
-              return;
-            }
-          } catch (e) { /* token 失效则进入门禁 */ }
-          state.token = '';
-        }
-      } catch (e) {}
+      if (saved && shouldRememberSession() && state.security.session_valid) {
+        state.unlocked = true;
+        $('gate').hidden = true;
+        return loadActiveTab();
+      }
+      state.token = '';
+      if (saved) { try { localStorage.removeItem('pc_session_token'); } catch (e) {} }
       if (state.security.protected) {
         showGate();
       } else if (state.security.needs_setup) {
@@ -1558,7 +1564,7 @@
       } else {
         state.unlocked = true;
         $('gate').hidden = true;
-        loadActiveTab();
+        return loadActiveTab();
       }
     }
 
@@ -2744,8 +2750,15 @@
     /* ── 启动 ───────────────────────────────── */
     (async function boot() {
       renderTopActions();
-      await probeBiometric();
+      const probe = probeBiometric();
       await initSecurity();
+      await probe;
+      if (!$('gate').hidden && !state.unlocked) {
+        if (state.security.biometric_enabled && state.biometric.available) {
+          $('gateSub').textContent = '请输入密码，或使用指纹解锁';
+        }
+        scheduleBiometricAutoUnlock(state.security.needs_setup);
+      }
     })();
   </script>
 <script src="/static/search-shortcut.js?v=2"></script>

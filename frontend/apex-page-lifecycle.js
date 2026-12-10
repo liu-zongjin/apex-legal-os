@@ -3,8 +3,11 @@
   // Host selection and document visibility are independent inputs. Never feed
   // the derived state back into itself: one background event would latch false.
   let hostActive = true;
+  let localActive = true;
+  let hostVisible = document.visibilityState === 'visible';
   let active = document.visibilityState === 'visible';
   const listeners = new Set();
+  const hostListeners = new Set();
 
   // iframe 标签页被隐藏时，浏览器不会自动暂停 CSS 动画。对于包含长列表、
   // 毛玻璃和状态提示的页面，这些后台合成会直接挤占当前页面的帧时间。
@@ -16,7 +19,12 @@
   }
 
   function update() {
-    const value = hostActive && document.visibilityState === 'visible';
+    const visible = hostActive && document.visibilityState === 'visible';
+    if (visible !== hostVisible) {
+      hostVisible = visible;
+      hostListeners.forEach(listener => { try { listener(visible); } catch (_) {} });
+    }
+    const value = visible && localActive;
     if (value === active) return;
     active = value;
     syncMotionState();
@@ -41,7 +49,10 @@
 
   window.ApexLifecycle = {
     get active() { return active; },
+    get hostVisible() { return hostVisible; },
     onChange(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    onHostChange(listener) { hostListeners.add(listener); return () => hostListeners.delete(listener); },
+    setLocalActive(value) { localActive = Boolean(value); update(); },
     interval(callback, milliseconds) {
       let running = false;
       return window.setInterval(() => {

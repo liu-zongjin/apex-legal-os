@@ -314,6 +314,7 @@
       sources:[...state.sources], draftPath:state.draftPath, draft:$('draft').value,
       position:$('knowledgePosition').value, focus:$('knowledgeFocus').value,
       ocr:$('ocrConsent').checked, reference:state.factReference,
+      timelineMaterials:state.timelineMaterials,
       parties:{...state.sourceParties},
     };
   }
@@ -325,6 +326,7 @@
     state.sources = saved.sources || [];
     state.draftPath = saved.draftPath || '';
     state.factReference = saved.reference || null;
+    state.timelineMaterials = saved.timelineMaterials || null;
     state.previousEvidenceIntake = saved.previousEvidenceIntake || null;
     state.sourceParties = saved.parties || {};
     $('draft').value = saved.draft || '';
@@ -754,7 +756,12 @@
   function updateSourceCount(){
     const pasted = Boolean($('draft').value.trim());
     const textAsSource = pasted && ['material_analysis','knowledge_match'].includes(state.kind);
-    $('sourceCount').textContent = `${state.sources.length} 份${textAsSource ? ' · 已粘贴文字' : ''}`;
+    if (state.timelineMaterials) {
+      const paths = state.timelineMaterials.paths.filter(path => state.sources.includes(path));
+      state.timelineMaterials = paths.length ? { ...state.timelineMaterials, paths } : null;
+    }
+    const fromTimeline = state.timelineMaterials?.paths.length || 0;
+    $('sourceCount').textContent = `${state.sources.length} 份${textAsSource ? ' · 已粘贴文字' : ''}${fromTimeline ? ` · ${fromTimeline} 份来自时间轴` : ''}`;
     $('documentState').textContent = state.draftPath ? '已选文书' : pasted ? '已粘贴正文' : '';
     if (state.kind === 'fact_check' || state.kind === 'evidence_book') {
       $('draftOptions').querySelector('summary').textContent = pasted ? '查看或编辑文书正文' : '粘贴文书';
@@ -813,6 +820,7 @@
     const referenceId = matchesFactReview(reference) ? reference.id : '';
     const payload = {reference_task_id:referenceId,knowledge_position:$('knowledgePosition').value,knowledge_focus:$('knowledgeFocus').value,kind:state.kind==='knowledge_match'?'knowledge_match':state.kind==='timeline'?'timeline':state.kind==='fact_check'?'fact_check':'evidence_plan',paths:state.sources,draft,draft_path:state.draftPath,allow_cloud_ocr:cloudOcrAuthorized()};
     if (referenceId) payload.reference_revision = reference.revision;
+    if (state.kind === 'fact_check' && state.timelineMaterials) payload.timeline_materials = state.timelineMaterials;
     if (questionOnly) payload.knowledge_question_only = true;
     if(state.kind==='timeline'){if(timelineClassifications.size)return toast('正在检查所选材料');payload.draft='';payload.draft_path='';payload.source_parties=Object.fromEntries(state.sources.filter(path=>state.sourceParties?.[path]).map(path=>[path,state.sourceParties[path]]));if(state.timelineRegenerate&&state.job?.kind==='timeline'&&state.job.status==='completed')payload.regenerate_from_timeline_id=state.job.id;}
     if(state.kind==='timeline' && !state.timelineRegenerate && state.job?.kind==='timeline' && state.job.status==='completed') { payload.parent_timeline_id=state.job.id; payload.parent_revision=state.job.revision;payload.paths=state.sources.filter(path=>!state.job.sources.some(row=>row.path===path));payload.source_parties=Object.fromEntries(payload.paths.filter(path=>state.sourceParties?.[path]).map(path=>[path,state.sourceParties[path]])); }
@@ -1119,6 +1127,7 @@
     $('timelineCompact').disabled = state.busy;
     $('timelineCompact').setAttribute('aria-pressed', String(timelineCompact));
     $('topTimelineExport').disabled = $('timelineMore').disabled = !complete || state.busy;
+    $('topTimelineFactCheck').hidden = !complete || !state.job?.sources?.length;
     refresh.disabled = !state.caseId || state.busy;
     if (!complete) closeTimelinePopovers();
   }
@@ -1210,6 +1219,23 @@
     $('formIntro').textContent = '核对材料及来源方后重新提取；原时间轴及其人工修改保留在历史记录，新结果不会继承这些修改。';
     $('submit').textContent = '确认来源并重新生成时间轴';
     $('inputStage').scrollIntoView({block:'start',behavior:scrollBehavior()});
+  };
+  $('topTimelineFactCheck').onclick = () => {
+    const timeline = state.job;
+    if (state.busy || timeline?.kind !== 'timeline' || timeline.status !== 'completed') return;
+    if (state.reviewDirty) return toast('请先保存或撤销当前时间轴修改');
+    const original = state.drafts.get(`${state.caseId}:fact_check`)?.sources || [];
+    const paths = timeline.sources.map(row => row.path);
+    const selection = [...new Set([...original, ...paths])];
+    if (selection.length > 40) return toast('核对文书一次最多使用 40 份材料，请先减少核对草稿中的材料');
+    setMode('fact_check');
+    state.sources = selection;
+    state.timelineMaterials = { id: timeline.id, revision: timeline.revision, paths };
+    renderInputs();
+    showWorkspaceComposer();
+    $('formTitle').focus({preventScroll:true});
+    window.scrollTo(0, 0);
+    void refresh();
   };
   $('topTimelineManual').onclick = () => {
     closeTimelinePopovers();

@@ -518,18 +518,14 @@ async function initApp() {
 
   // 初始化键盘快捷键
   initKeyboardShortcuts();
+  // Local deadlines and mailbox updates do not depend on knowledge sidebar counts.
+  initHomeReminderCenter();
 
   const initialArticles = loadArticles().then(() => null, error => error);
-  const startupResults = serverReachable !== false
-    ? await Promise.allSettled([loadStats(), loadDomains(), loadAuthors(), loadCustomTags()])
-    : await Promise.allSettled([loadDomains(true), loadAuthors(true), loadTagGroups(true)]);
-  const startupOffline = startupResults.some(result => result.status === 'rejected');
-  try {
-    const articleError = await initialArticles;
-    if (articleError) throw articleError;
-  } catch (e) {
-    if (!startupOffline) console.warn('文章列表加载失败:', e);
-  }
+  const startupMetadata = serverReachable !== false
+    ? Promise.allSettled([loadStats(), loadDomains(), loadAuthors(), loadCustomTags()])
+    : Promise.allSettled([loadDomains(true), loadAuthors(true), loadTagGroups(true)]);
+  const articleError = await initialArticles;
   // 设置文本选中功能
   setupTextSelection();
   // 渲染视图切换按钮
@@ -540,8 +536,6 @@ async function initApp() {
   renderArticleDensityControl();
   // 今日推荐首页模块
   applyHomeRecommendationVisibility();
-  // 首页提醒中心：案件时限、司法短信与中文未读邮件。
-  initHomeReminderCenter();
 
   if (launchParams.get('workspace') === 'cases') {
     launchParams.delete('workspace');
@@ -554,6 +548,8 @@ async function initApp() {
   appStartupComplete = true;
   openRequestedExtensionSettings();
   window.dispatchEvent(new CustomEvent('apex:app-ready'));
+  const startupOffline = (await startupMetadata).some(result => result.status === 'rejected');
+  if (articleError && !startupOffline) console.warn('文章列表加载失败:', articleError);
   if (!restoredWorkspace && hasOfflineCases && (serverReachable === false || startupOffline) && tabState.activeTabId === 'main') {
     openCaseManagerTab();
   }

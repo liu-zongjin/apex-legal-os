@@ -400,6 +400,7 @@ function initOpenPagesOverview() {
     [TAB_TYPES.MCP_MANAGER]: ['刷新状态', '查找'],
     [TAB_TYPES.SKILL_MANAGER]: ['添加本地 Skill', '重新扫描'],
     [TAB_TYPES.RECORDING]: ['开始录音', '上传音频', '历史录音'],
+    [TAB_TYPES.EMAIL]: ['写信', '查收', '刷新'],
     [TAB_TYPES.QQ_MAIL]: ['写信', '查收', '刷新'],
     [TAB_TYPES.QQ_EXMAIL]: ['写信', '查收', '刷新'],
     [TAB_TYPES.NETEASE_EXMAIL]: ['写信', '查收', '刷新'],

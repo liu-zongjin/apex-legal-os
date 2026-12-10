@@ -38,7 +38,7 @@ const { chromium } = require('playwright');
       if (url.searchParams.get('cache_scope') !== cacheScope) return json({ detail: '邮箱文件夹已更改' }, 409);
       const identity = { uid:url.pathname.split('/').pop(), cache_scope: cacheScope, account_scope: accountScope };
       const response = url.searchParams.get('verify_cached') === 'true' ? { ...identity, cached_body_valid:true }
-        : { ...detail, ...identity, body: '匿名正文', body_render_version: 2, attachments: [] };
+        : { ...detail, ...identity, body: '匿名正文', body_render_version: 3, attachments: [] };
       if (holdDetail) await new Promise(resolve => { detailRelease = resolve; });
       return json(response);
     }

@@ -478,6 +478,7 @@ function caseBodyToOfflineItem(body, id, existing = {}) {
 }
 function applyOfflineCaseMutation(op) {
   if (!state.offlineSnapshot) return;
+  delete state.offlineSnapshot.serverEtag;
   const cases = state.offlineSnapshot.cases || (state.offlineSnapshot.cases = {});
   cases.active = cases.active || [];
   cases.trash = cases.trash || [];
@@ -569,7 +570,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=475', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=481', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -623,15 +624,27 @@ async function syncOfflineSnapshot(silent = true) {
 }
 async function syncOfflineSnapshotOnce(silent = true) {
   try {
+    const validator = state.offlineReady ? state.offlineSnapshot?.serverEtag : null;
+    const headers = { 'X-Stella-Snapshot-Validation': '1' };
+    if (validator) headers['If-None-Match'] = validator;
     const res = await fetchWithTimeout(
       '/api/case-manager/offline-snapshot',
-      { cache: 'no-store' },
+      { cache: 'no-store', headers },
       state.offlineReady ? 15000 : 30000
     );
-    if (!res.ok) throw new Error('离线快照更新失败');
-    const snapshot = await res.json();
-    await writeOfflineSnapshot(snapshot);
-    state.offlineSnapshot = snapshot;
+    if (res.status === 304) {
+      if (!validator || state.offlineSnapshot?.serverEtag !== validator) {
+        throw new Error('本机快照已变化');
+      }
+    } else {
+      if (!res.ok) throw new Error('离线快照更新失败');
+      const snapshot = await res.json();
+      snapshot.generated_at = res.headers.get('X-Stella-Snapshot-Time') || snapshot.generated_at;
+      const etag = res.headers.get('ETag');
+      if (etag && res.headers.has('X-Stella-Snapshot-Time')) snapshot.serverEtag = etag;
+      await writeOfflineSnapshot(snapshot);
+      state.offlineSnapshot = snapshot;
+    }
     state.offlineReady = true;
     state.offlineMode = false;
     localStorage.setItem(OFFLINE_SYNCED_AT_KEY, String(Date.now()));
@@ -639,7 +652,7 @@ async function syncOfflineSnapshotOnce(silent = true) {
     if (!silent) {
       toast('离线缓存已更新');
     } else if (!state.offlineReadyToastShown) {
-      toast(`案件离线缓存已更新 ${snapshotTime(snapshot)}`);
+      toast(`案件离线缓存已更新 ${snapshotTime()}`);
       state.offlineReadyToastShown = true;
     }
     return true;

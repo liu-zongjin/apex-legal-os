@@ -65,6 +65,7 @@ const SHORTCUT_TAB_ACTION_META = Object.freeze({
   [TAB_TYPES.COURT_DIRECTORY]: { id: 'court_directory', label: '法院通讯录', category: '案件工作' },
   [TAB_TYPES.COURT_ONLINE]: { id: 'court_online', label: '一张网', category: '案件工作' },
   [TAB_TYPES.AUTOMATED_FILING]: { id: 'automated_filing', label: '自动化立案', category: '案件工作' },
+  [TAB_TYPES.EMAIL]: { id: 'email', label: '电子邮箱', category: '工作工具' },
   [TAB_TYPES.QQ_MAIL]: { id: 'qq_mail', label: 'QQ 邮箱', category: '工作工具' },
   [TAB_TYPES.QQ_EXMAIL]: { id: 'qq_exmail', label: '腾讯企业邮箱', category: '工作工具' },
   [TAB_TYPES.NETEASE_EXMAIL]: { id: 'netease_exmail', label: '网易企业邮箱', category: '工作工具' },

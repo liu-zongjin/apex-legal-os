@@ -4,25 +4,27 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import io
-import ipaddress
 import json
 import os
 import re
 import shutil
-import socket
 import subprocess
+import unicodedata
+from bisect import bisect_right
 from pathlib import Path
-from typing import Any, Callable, Optional
-from urllib.parse import urljoin, urlparse
+from typing import Any, Callable, Dict, Optional
+from urllib.parse import urlencode, urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
-from fastapi import HTTPException, Request, UploadFile
+from fastapi import HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 from .ai_client import call_ai_with_fallback
 from .ai_config import effective_default_model
 from .native_helpers import macos_helper
+from .public_web_search import public_get
 
 
 PROVINCES = [
@@ -56,7 +58,7 @@ GUANGDONG_BASIC = [
     "佛山市禅城区人民法院", "佛山市南海区人民法院", "佛山市顺德区人民法院", "佛山市三水区人民法院", "佛山市高明区人民法院", "东莞市第一人民法院", "东莞市第二人民法院", "东莞市第三人民法院", "中山市第一人民法院", "中山市第二人民法院",
 ]
 DEPT_ALIASES = {"民一庭": "民事审判第一庭", "民二庭": "民事审判第二庭", "民三庭": "民事审判第三庭", "民四庭": "民事审判第四庭", "民五庭": "民事审判第五庭", "民六庭": "民事审判第六庭", "刑庭": "刑事审判庭", "刑一庭": "刑事审判第一庭", "刑二庭": "刑事审判第二庭", "行政庭": "行政审判庭", "审管办": "审判管理办公室", "法警队": "司法警察大队", "执行局": "执行局", "立案庭": "立案庭"}
-PHONE_RE = re.compile(r"(?<!\d)(?:0\d{2,3}[-— ]?)?[2-9]\d{6,7}(?!\d)|1[3-9]\d{9}(?!\d)")
+PHONE_RE = re.compile(r"(?<!\d)(?:1[3-9]\d{9}|(?:0\d{2,3}\s*[-—–－]?\s*)?[2-9]\d{6,7})(?!\d)")
 HOTLINE_RE = re.compile(r"(?<!\d)1\d{4}(?!\d)")
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 NAME_RE = re.compile(r"(?:法官|法官助理|书记员|承办人|审判员)\s*[：:]?\s*([\u4e00-\u9fff]{2,4})|([\u4e00-\u9fff]{2,4})\s*(?:法官|法官助理|书记员|审判员)")
@@ -128,20 +130,28 @@ def _vision_ocr_image(data: bytes) -> str:
             cells.append((y, x, max(height, 0.001), text))
     if not cells:
         return ""
-    # Vision 将同一表格行的三个单元格分别返回，且拍照透视会让右侧单元格的 y
-    # 坐标明显低于左侧。检测到“姓名”列时，改由第一列锚定一行并吸收下一姓名
-    # 前的号码单元格，避免姓名和上一/下一行电话串在一起。
-    anchors = [cell for cell in sorted(cells) if cell[1] < 0.42]
-    is_table = any(cell[3] == "姓名" for cell in anchors) and len(anchors) >= 4
-    if is_table:
-        lines = []
-        first_anchor_y = anchors[0][0]
-        for cell in sorted((value for value in cells if value[0] < first_anchor_y - 0.001), key=lambda value: (value[0], value[1])):
-            lines.append([cell])
-        for index, anchor in enumerate(anchors):
-            next_y = anchors[index + 1][0] if index + 1 < len(anchors) else float("inf")
-            row = [cell for cell in cells if anchor[0] - 0.001 <= cell[0] < next_y]
-            lines.append(row)
+    # 以姓名列本身定位每行。左侧同时有部门列时，部门与姓名不能各开启一行。
+    def center_y(cell: Any) -> float:
+        return cell[0] + cell[2] / 2
+
+    name_header = next((cell for cell in sorted(cells) if cell[3] in {"姓名", "人员姓名", "联系人"}), None)
+    anchors = []
+    if name_header and any(re.search(r"电[话話]|甩话|手机", cell[3])
+                           and abs(center_y(cell) - center_y(name_header)) < name_header[2] for cell in cells):
+        anchors = sorted(center_y(cell) for cell in cells
+                         if abs(cell[1] - name_header[1]) < 0.065 and center_y(cell) >= center_y(name_header))
+    if len(anchors) >= 2:
+        tolerance = min(name_header[2] * 0.55, (anchors[1] - anchors[0]) / 4)
+        boundaries = [anchor - tolerance for anchor in anchors]
+        rows = [[] for _ in anchors]
+        headings = []
+        for cell in sorted(cells):
+            index = bisect_right(boundaries, center_y(cell)) - 1
+            if index < 0:
+                headings.append([cell])
+            else:
+                rows[index].append(cell)
+        lines = headings + rows
     else:
         lines = []
         for cell in sorted(cells, key=lambda value: (value[0], value[1])):
@@ -163,17 +173,22 @@ def ocr_image_bytes(data: bytes) -> str:
     psm 6 / psm 4 双模式识别拼接收敛结果；无 OpenCV 时回退为对比度增强直识别。
     """
     vision_text = _vision_ocr_image(data)
-    if len(re.findall(PHONE_RE.pattern, vision_text)) >= 3:
+    vision_phones = len(PHONE_RE.findall(vision_text))
+    if vision_phones >= 3:
         return vision_text
     try:
         from PIL import Image, ImageOps
         import pytesseract
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"本机 OCR 依赖不可用：{exc}")
+    except ImportError as exc:
+        if vision_text.strip():
+            return vision_text
+        raise HTTPException(status_code=503, detail="本机 OCR 组件不可用，可直接粘贴正文") from exc
     if not os.path.isabs(getattr(pytesseract.pytesseract, "tesseract_cmd", "") or ""):
         detected = shutil.which("tesseract") or next((c for c in ("/usr/local/bin/tesseract", "/opt/homebrew/bin/tesseract", "/usr/bin/tesseract") if os.path.isfile(c)), "")
         if detected:
             pytesseract.pytesseract.tesseract_cmd = detected
+        elif vision_text.strip():
+            return vision_text
     try:
         img = Image.open(io.BytesIO(data))
         img = ImageOps.exif_transpose(img).convert("L")
@@ -201,7 +216,8 @@ def ocr_image_bytes(data: bytes) -> str:
             texts.append(candidate_texts[0])
         elif candidate_texts:
             texts.append("".join(candidate_texts))
-    return "\n".join(texts)
+    fallback = "\n".join(texts)
+    return fallback if len(PHONE_RE.findall(fallback)) > vision_phones or not vision_text.strip() else vision_text
 
 
 def _ocr_phone_leniency(text: str) -> str:
@@ -250,9 +266,11 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
         return DEPT_ALIASES.get(text, text)
 
     def normalized_phone(value: Any) -> str:
-        return re.sub(r"[^0-9]", "", str(value or ""))
+        return re.sub(r"[^0-9]", "", unicodedata.normalize("NFKC", str(value or "")))
 
     def valid_phone(value: Any) -> bool:
+        if not re.fullmatch(r"[0-9\s()\-—–－]+", unicodedata.normalize("NFKC", str(value or ""))):
+            return False
         digits = normalized_phone(value)
         # 全国法院诉讼服务热线。它是有效的五位号码，不应被通用座机规则过滤。
         if digits == "12368":
@@ -337,11 +355,6 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
             CREATE INDEX IF NOT EXISTS idx_court_directory_people_court_name ON court_directory_people(court_id, normalized_name);
             CREATE INDEX IF NOT EXISTS idx_court_directory_contacts_owner ON court_directory_contacts(owner_kind, owner_id);
             """)
-            # 清理早期版本因 department_id 为 NULL 而重复累积的任职记录（UNIQUE 约束对 NULL 不生效）。
-            try:
-                conn.execute("DELETE FROM court_directory_affiliations WHERE id NOT IN (SELECT MIN(id) FROM court_directory_affiliations GROUP BY person_id, COALESCE(department_id,-1), position, COALESCE(source_id,-1))")
-            except Exception:
-                pass
             # 兼容早期库：为 contacts 补充 email 列。
             try:
                 if "email" not in {r["name"] for r in conn.execute("PRAGMA table_info(court_directory_contacts)").fetchall()}:
@@ -355,13 +368,16 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
         value = norm(name)
         if not value:
             return None
-        row = conn.execute("SELECT id FROM court_directory_courts WHERE normalized_name=?", (value,)).fetchone()
+        row = conn.execute("SELECT id FROM court_directory_courts WHERE normalized_name=? AND court_level<>'分组'", (value,)).fetchone()
         if row:
             return int(row[0])
         if not create:
             # 公开资料常省略城市前缀，例如“南山区人民法院”。仅在唯一命中既有法院时归入，
             # 绝不据此新增或跨法院合并。
-            candidates = conn.execute("SELECT id FROM court_directory_courts WHERE normalized_name LIKE ?", (f"%{value}",)).fetchall()
+            if value in {"法院", "人民法院", "法庭"}:
+                return None
+            candidates = conn.execute("""SELECT id FROM court_directory_courts
+                WHERE SUBSTR(normalized_name, -LENGTH(?))=? AND court_level<>'分组' LIMIT 2""", (value, value)).fetchall()
             if len(candidates) == 1:
                 return int(candidates[0][0])
             return None
@@ -424,23 +440,39 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
             if parent_id:
                 conn.execute("UPDATE court_directory_courts SET parent_id=? WHERE id=?", (parent_id, row["id"]))
 
+    def source_fingerprint(kind: str, url: str, raw: str) -> str:
+        return hashlib.sha256(f"{kind}|{url}|{raw}".encode()).hexdigest()
+
     def source_upsert(conn: Any, kind: str, url: str, title: str, raw: str, published_at: str = "", case_id: int | None = None, case_title: str = "", case_number: str = "") -> int:
-        fingerprint = hashlib.sha256(f"{kind}|{url}|{raw}".encode()).hexdigest()
+        fingerprint = source_fingerprint(kind, url, raw)
         row = conn.execute("SELECT id FROM court_directory_sources WHERE fingerprint=?", (fingerprint,)).fetchone()
         if row:
+            if case_number:
+                conn.execute("UPDATE court_directory_sources SET case_number=? WHERE id=? AND COALESCE(case_number,'')=''",
+                             (case_number, row[0]))
             return int(row[0])
         cur = conn.execute("INSERT INTO court_directory_sources(source_kind,source_url,title,raw_text,published_at,collected_at,fingerprint,case_id,case_title,case_number) VALUES(?,?,?,?,?,?,?,?,?,?)", (kind, url, title[:300], raw[:120000], published_at, now(), fingerprint, case_id, case_title[:300], case_number[:200]))
         return int(cur.lastrowid)
 
+    def entry_problem(cid: int | None, entry: dict[str, Any]) -> str:
+        if not cid:
+            return "请填写通讯录内可识别的法院名称"
+        if not valid_phone(entry.get("phone")):
+            return "联系电话格式不正确"
+        if not (norm(entry.get("name")) or canonical_department(entry.get("department"))):
+            return "请填写姓名或部门"
+        return ""
+
     def upsert_entry(conn: Any, source_id: int, entry: dict[str, Any]) -> dict[str, Any]:
-        court_name, name = norm(entry.get("court")), norm(entry.get("name"))
+        court_name, name = norm(entry.get("court")), str(entry.get("name") or "").strip()
         dept_name, position = canonical_department(entry.get("department")), norm(entry.get("position"))
         phone, observed = norm(entry.get("phone")), norm(entry.get("observed_at"))
         email = norm(entry.get("email"))[:120]
         # 法院树是受控主数据；自由文本只能匹配既有法院，绝不据此反向创建节点。
         cid = court_id(conn, court_name, create=False)
-        if not cid or not valid_phone(phone) or not re.search(r"(人民法院|法院|中院|法庭)$", court_name):
-            return {"ok": False, "reason": "缺少可识别法院或联系电话"}
+        problem = entry_problem(cid, entry)
+        if problem:
+            return {"ok": False, "reason": problem}
         did = None
         if dept_name:
             stamp = now()
@@ -450,8 +482,8 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
         person_id = None
         if name:
             stamp = now()
-            conn.execute("INSERT OR IGNORE INTO court_directory_people(court_id,name,normalized_name,created_at,updated_at) VALUES(?,?,?,?,?)", (cid, name, name, stamp, stamp))
-            person_id = int(conn.execute("SELECT id FROM court_directory_people WHERE court_id=? AND normalized_name=?", (cid, name)).fetchone()[0])
+            conn.execute("INSERT OR IGNORE INTO court_directory_people(court_id,name,normalized_name,created_at,updated_at) VALUES(?,?,?,?,?)", (cid, name, norm(name), stamp, stamp))
+            person_id = int(conn.execute("SELECT id FROM court_directory_people WHERE court_id=? AND normalized_name=?", (cid, norm(name))).fetchone()[0])
             aff_exists = conn.execute("SELECT id FROM court_directory_affiliations WHERE person_id=? AND COALESCE(department_id,-1)=? AND position=? AND COALESCE(source_id,-1)=?", (person_id, did if did is not None else -1, position, source_id if source_id is not None else -1)).fetchone()
             if not aff_exists:
                 conn.execute("INSERT INTO court_directory_affiliations(person_id,department_id,position,status,effective_at,source_id,created_at) VALUES(?,?,?,?,?,?,?)", (person_id, did, position, "unknown", observed, source_id, stamp))
@@ -463,8 +495,8 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
         contact_id = int(conn.execute("SELECT id FROM court_directory_contacts WHERE owner_kind=? AND owner_id=? AND normalized_phone=?", (owner_kind, owner_id, clean_phone)).fetchone()[0])
         if email:
             conn.execute("UPDATE court_directory_contacts SET email=? WHERE id=? AND COALESCE(email,'')=''", (email, contact_id))
-        conn.execute("INSERT OR IGNORE INTO court_directory_contact_observations(contact_id,source_id,observed_at,evidence,created_at) VALUES(?,?,?,?,?)", (contact_id, source_id, observed, norm(entry.get("evidence"))[:800], stamp))
-        return {"ok": True, "court_id": cid, "person_id": person_id, "department_id": did, "contact_id": contact_id}
+        observation = conn.execute("INSERT OR IGNORE INTO court_directory_contact_observations(contact_id,source_id,observed_at,evidence,created_at) VALUES(?,?,?,?,?)", (contact_id, source_id, observed, str(entry.get("evidence") or "").strip()[:800], stamp))
+        return {"ok": True, "added": observation.rowcount == 1, "court_id": cid, "person_id": person_id, "department_id": did, "contact_id": contact_id}
 
     def detect_court_names(text: str) -> list[str]:
         """从正文中检测法院全称（如“北京市朝阳区人民法院”），按出现顺序去重返回。"""
@@ -480,7 +512,7 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
                     names.append(name)
         return names
 
-    def split_court_segments(conn: Any, text: str, default_court: str = "") -> list[tuple[str, list[str]]]:
+    def split_court_segments(conn: Any, text: str, default_court: str = "", *, keep_columns: bool = False) -> list[tuple[str, list[str]]]:
         """按法院名把正文切成段，每段内的行归属该法院，避免跨院串号。"""
         segments: list[tuple[str, list[str]]] = []
         if not text:
@@ -494,11 +526,11 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
         headings: list[tuple[int, str]] = []
         offset = 0
         for raw_line in text.splitlines(keepends=True):
-            line = norm(raw_line)
+            line = norm(raw_line) if not re.search(r"[\t|｜]", raw_line) else ""
             # 仅接受行首的项目符号/编号后的法院名，避免正文中提及其他法院时误切段。
             match = re.search(
                 r"^(?:[⚫●•#\-—、\d０-９一二三四五六七八九十\ufe0f]+[.．、:：]?\s*)?"
-                r"([\u4e00-\u9fff]{2,16}(?:人民法院|法院))(?=[：:\s]|$)",
+                r"([\u4e00-\u9fff]{2,16}(?:人民法院|法院))(?=[：:\s]|通讯录|联系方式|联系电话|$)",
                 line,
             )
             if match:
@@ -515,12 +547,20 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
                     court_name = aliases[0] if len(aliases) == 1 else candidate
                 headings.append((offset, court_name))
             offset += len(raw_line)
+        def segment_lines(value: str) -> list[str]:
+            return [line if keep_columns else norm(line) for line in value.splitlines() if norm(line)]
+
+        if headings and headings[0][0] and keep_columns:
+            prefix = text[:headings[0][0]]
+            if re.search(r"[\t|｜]", prefix):
+                segments.append(("", segment_lines(prefix)))
+            else:
+                headings[0] = (0, headings[0][1])
         for i, (idx, name) in enumerate(headings):
             end = headings[i + 1][0] if i + 1 < len(headings) else len(text)
-            lines = [norm(line) for line in text[idx:end].splitlines() if norm(line)]
-            segments.append((name, lines))
+            segments.append((name, segment_lines(text[idx:end])))
         if not segments:
-            segments.append((default_court, [norm(line) for line in text.splitlines() if norm(line)]))
+            segments.append((default_court, segment_lines(text)))
         return segments
 
     court_pattern = re.compile(r"[\u4e00-\u9fff]{2,6}法庭")
@@ -669,70 +709,73 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
         # 至少三行才可确信这是人员表格，避免把正文中的偶然列标题误作通讯录。
         return entries if len(entries) >= 3 else []
 
-    def html_table_directory_extract(text: str, default_court: str = "") -> list[dict[str, str]]:
-        """解析抓取器保留的公众号 HTML 表格行。
-
-        规则同时覆盖常见的合并单元格和分机写法：部门单元格纵向合并时，后续
-        ``姓名\t分机`` 行沿用本组部门；正文说明了“020-8300+以下4位号码”时，
-        自动把四位分机补为可拨打的完整号码。每名人员仍只与自己所在行的号码
-        配对，绝不从下一行借用号码。
-        """
-        # 公众号常把拨号规则写在表格前，例如“拨打方式为 020-8300 + 以下4位
-        # 号码”。该前缀只用于表格中独立的短分机，正常座机和手机号不受影响。
-        extension_prefix = ""
-        prefix_match = re.search(
-            r"((?:0\d{2,3}\s*[-—－]\s*)?\d{3,5})\s*\+\s*(?:以下\s*)?\d*\s*位(?:号码|数)?",
-            text or "",
-        )
-        if prefix_match:
-            candidate = normalized_phone(prefix_match.group(1))
-            if 4 <= len(candidate) <= 8:
-                extension_prefix = candidate
-
-        entries: list[dict[str, str]] = []
-        seen: set[tuple[str, str, str]] = set()
-        current_department = ""
-        for line in (text or "").splitlines():
-            cells = [norm(value) for value in line.split("\t")]
-            if len(cells) < 2:
-                continue
-            # 有 rowspan 的表格，首行是“部门\t姓名\t电话”，同一部门的后续行
-            # 只会保留“姓名\t电话”。
-            if len(cells) >= 3:
-                department, name, phone = cells[0], cells[1], cells[2]
-                compact_header = tuple(re.sub(r"\s+", "", value) for value in (department, name, phone))
-                if compact_header == ("部门", "人员", "电话号码") or compact_header == ("部门", "姓名", "电话"):
-                    current_department = ""
+    def delimited_directory_extract(conn: Any, text: str, default_court: str = "") -> list[dict[str, str]] | None:
+        """Use the original cell boundaries from HTML, a pasted table or local OCR."""
+        if not re.search(r"[\t|｜]", text):
+            return None
+        recognized = False
+        entries = []
+        for court, lines in split_court_segments(conn, text, default_court, keep_columns=True):
+            prefix_match = re.search(r"((?:0\d{2,3}\s*[-—－]\s*)?\d{3,5})\s*\+\s*(?:以下\s*)?([4-6])\s*位", "\n".join(lines))
+            prefix = normalized_phone(prefix_match.group(1)) if prefix_match else ""
+            extension_length = int(prefix_match.group(2)) if prefix_match else 0
+            columns = None
+            current_department = ""
+            for line in lines:
+                tabular = "\t" in line
+                cells = [value.strip() for value in (line.split("\t") if tabular else re.split(r"[|｜]", line))]
+                labels = [norm(value) for value in cells]
+                if not tabular:
+                    labels = [label.replace("甩话", "电话") for label in labels]
+                if len(cells) < 2:
+                    columns = None
+                    current_department = line_department(re.sub(r"(通讯录|联系方式|联系电话)$", "", labels[0]))
                     continue
-                if department:
-                    current_department = department
-            else:
-                if not current_department:
-                    continue
-                department, name, phone = current_department, cells[0], cells[1]
 
-            digits = normalized_phone(phone)
-            if extension_prefix and re.fullmatch(r"\d{4,6}", digits):
-                phone = extension_prefix + digits
-            if not valid_phone(phone):
-                continue
-            # 表格中的“姓名”列是原始来源字段。只要非空就原样保留，不对字数、
-            # 字符集或关键词做限制；功能名称也可能是公开通讯录中有价值的联系人标签。
-            is_person = bool(name)
-            key = (canonical_department(department), name if is_person else "", normalized_phone(phone))
-            if key in seen:
-                continue
-            seen.add(key)
-            entries.append({
-                "court": default_court,
-                "department": canonical_department(department),
-                "name": name if is_person else "",
-                "position": "",
-                "phone": phone,
-                "email": "",
-                "evidence": line,
-            })
-        return entries if len(entries) >= 2 else []
+                department_col = next((i for i, cell in enumerate(labels)
+                                       if cell in {"部门", "庭室", "科室", "机构", "单位", "部门名称"}), None)
+                name_col = next((i for i, cell in enumerate(labels)
+                                 if cell in {"姓名", "人员", "联系人", "人员姓名", "法官姓名"}), None)
+                phone_cols = [i for i, cell in enumerate(labels)
+                              if re.fullmatch(r"外线(?:电话)?|办公电话|联系电话|电话号码?|电话|手机号(?:码)?|手机|座机|值班电话", cell)]
+                if any("外线" in labels[i] for i in phone_cols):
+                    phone_cols = [i for i in phone_cols if "外线" in labels[i] or labels[i].startswith("手机")]
+                if phone_cols and (department_col is not None or name_col is not None):
+                    position_col = next((i for i, cell in enumerate(labels) if cell in {"职位", "职务", "岗位"}), None)
+                    columns = (department_col, name_col, position_col, phone_cols)
+                    recognized = True
+                    continue
+
+                if columns:
+                    department_col, name_col, position_col, phone_cols = columns
+                    if department_col == 0 and current_department and len(cells) == max(phone_cols) and valid_phone(
+                            cells[-1] if not prefix else (prefix + cells[-1] if len(cells[-1]) == extension_length else cells[-1])):
+                        cells.insert(0, "")
+                elif len(cells) == 3 and line_department(labels[0]):
+                    department_col, name_col, position_col, phone_cols = 0, 1, None, [2]
+                else:
+                    continue
+
+                department = cells[department_col] if department_col is not None and department_col < len(cells) else ""
+                name = cells[name_col] if name_col is not None and name_col < len(cells) else ""
+                if not tabular:
+                    name = re.sub(r"〔[^〕]+〕$", "", name).strip()
+                position = cells[position_col] if position_col is not None and position_col < len(cells) else ""
+                current_department = department or current_department
+                for column in phone_cols:
+                    if column >= len(cells):
+                        continue
+                    value = unicodedata.normalize("NFKC", cells[column])
+                    if not tabular:
+                        value = _ocr_phone_leniency(value)
+                    phones = phones_on_line(value)
+                    if prefix and re.fullmatch(rf"\d{{{extension_length}}}", value):
+                        phones = [prefix + value]
+                    for phone in phones:
+                        if valid_phone(phone) and (name or current_department):
+                            entries.append({"court": court, "department": canonical_department(current_department),
+                                            "name": name, "position": position, "phone": phone, "evidence": line})
+        return dedupe_entries(entries) if recognized or entries else None
 
     def structured_directory_extract(text: str, default_court: str = "") -> list[dict[str, str]]:
         """解析公众号常见的连续排版通讯录，按“职务 + 姓名 + 电话”就近配对。"""
@@ -998,43 +1041,32 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
         """
         if not default_court or not court_id(conn, default_court):
             return []
-        lines = [norm(line) for line in (text or "").splitlines() if norm(line)]
-        results: list[dict[str, str]] = []
-        seen: set[tuple[str, str, str]] = set()
-
-        def phones_near(index: int) -> list[str]:
-            scope = lines[index]
-            if not PHONE_RE.findall(scope):
-                # 仅配对紧随其后的“电话：”字段；不跨越普通备注文字乱配号码。
-                for following in lines[index + 1:index + 3]:
-                    if re.match(r"(?:联系电话|电话)[:：]", following):
-                        scope = following
-                        break
-                    if re.match(r"(?:姓名|联系人|法官助理|书记员|审判员|承办法官|法官)[:：]", following):
-                        break
-            return [phone for phone in PHONE_RE.findall(scope) if valid_phone(phone)]
-
-        def add(name: str, position: str, index: int) -> None:
-            name = norm(name)
-            if not name:
-                return
-            for phone in phones_near(index):
-                key = (name, position, normalized_phone(phone))
-                if key in seen:
-                    continue
-                seen.add(key)
-                results.append({"court": default_court, "department": "", "name": name, "position": position, "phone": phone, "evidence": lines[index]})
-
-        # “法官：示七某”“书记员示七某”“示七某法官”等明确身份格式。
-        role_first = re.compile(r"(?<![\u4e00-\u9fff])(法官助理|书记员|审判员|承办法官|法官|承办人)\s*[：:]?\s*([\u4e00-\u9fff]{2,3})")
-        name_first = re.compile(r"(?<![\u4e00-\u9fff])([\u4e00-\u9fff]{2,3})\s*(法官助理|书记员|审判员|法官)")
+        lines = [norm(line) for line in re.split(r"[\n；;]", text or "") if norm(line)]
+        results = []
+        roles = r"法官助理|书记员|审判员|承办法官|法官|承办人"
+        pattern = re.compile(
+            rf"(?<![\u4e00-\u9fff])(?:(?:一审|二审|再审|执行)?({roles})[：:]?"
+            rf"([\u4e00-\u9fff]{{2,4}}?)(?=联系电话|电话|[^\u4e00-\u9fff]|$)"
+            rf"|([\u4e00-\u9fff]{{2,4}}?)({roles})(?=联系电话|电话|[^\u4e00-\u9fff]|$))"
+        )
         for index, line in enumerate(lines):
-            for match in role_first.finditer(line):
-                role = "法官" if match.group(1) == "承办法官" else match.group(1)
-                add(match.group(2), role, index)
-            for match in name_first.finditer(line):
-                add(match.group(1), match.group(2), index)
-        return results
+            matches = list(pattern.finditer(line))
+            for i, match in enumerate(matches):
+                name = match.group(2) or match.group(3)
+                if name in NON_PERSON_NAMES or line_department(name) or name.endswith(("电话", "保安室", "接待室")):
+                    continue
+                position = match.group(1) or match.group(4)
+                end = matches[i + 1].start() if i + 1 < len(matches) else len(line)
+                numbers = phones_on_line(line[match.end():end])
+                if not numbers and i == len(matches) - 1 and index + 1 < len(lines):
+                    if re.match(r"^(?:联系电话|电话)[:：]", lines[index + 1]):
+                        numbers = phones_on_line(lines[index + 1])
+                for phone in numbers:
+                    if valid_phone(phone):
+                        results.append({"court": default_court, "department": "", "name": name,
+                                        "position": "法官" if position == "承办法官" else position,
+                                        "phone": phone, "evidence": line[match.start():end]})
+        return dedupe_entries(results)
 
     def department_directory_extract(conn: Any, text: str, default_court: str = "") -> list[dict[str, str]]:
         """识别'部门名 + 联系电话'的职能部门通讯录条目（不依赖姓名）。
@@ -1098,10 +1130,17 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
             out.append(e)
         return out
 
-    async def extract_entries(conn: Any, raw: str, default_court: str = "") -> list[dict[str, Any]]:
-        html_table_entries = html_table_directory_extract(raw, default_court)
-        if html_table_entries:
-            return html_table_entries
+    async def extract_entries(conn: Any, raw: str, default_court: str = "", *,
+                              force_court: bool = False, allow_ai: bool = True) -> list[dict[str, Any]]:
+        entries = await parse_entries(conn, raw, default_court, allow_ai)
+        if force_court:
+            entries = dedupe_entries([{**entry, "court": default_court} for entry in entries])
+        return entries
+
+    async def parse_entries(conn: Any, raw: str, default_court: str, allow_ai: bool) -> list[dict[str, Any]]:
+        delimited_entries = delimited_directory_extract(conn, raw, default_court)
+        if delimited_entries is not None:
+            return delimited_entries
         table_entries = table_directory_extract(conn, raw, default_court)
         if table_entries:
             return table_entries
@@ -1117,7 +1156,7 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
         local = [] if separated_directory else local_extract(conn, raw, default_court)
         # 邮箱/电话表格照片、公众号连续排版等混杂来源：逐行配对 + 结构化配对 + 部门条目互补。
         merged = dedupe_entries(line_based + structured + departments + local)
-        if merged:
+        if merged or not allow_ai:
             return merged
         try:
             result, _ = await call_ai_with_fallback(effective_default_model(), [{"role": "system", "content": "从中国法院公开通讯录中提取联系人。仅返回 JSON 数组，每项字段 court,department,name,position,phone,email,observed_at,evidence；没有明确字段用空字符串，禁止猜测。"}, {"role": "user", "content": raw[:24000]}], temperature=0, max_tokens=2200)
@@ -1133,135 +1172,248 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
         except Exception:
             return dedupe_entries(departments + local)
 
-    def public_url(url: str) -> None:
+    def directory_page_text(soup: BeautifulSoup) -> str:
+        body = soup.select_one("#js_content, .rich_media_content, article, main") or soup.body or soup
+        for tag in body(["script", "style", "noscript", "nav", "footer"]):
+            tag.decompose()
+        for table in body.find_all("table"):
+            if table.parent is None or table.find("table"):
+                continue
+            rows = []
+            merged_cells = {}
+            for row in table.find_all("tr"):
+                cells = []
+                column = 0
+                for cell in row.find_all(["th", "td"], recursive=False):
+                    while column in merged_cells:
+                        value, remaining = merged_cells[column]
+                        cells.append(value)
+                        if remaining == 1:
+                            del merged_cells[column]
+                        else:
+                            merged_cells[column] = (value, remaining - 1)
+                        column += 1
+                    value = " ".join(cell.stripped_strings)
+                    cells.append(value)
+                    span = str(cell.get("rowspan", "1"))
+                    if span.isascii() and span.isdecimal() and len(span) <= 3 and int(span) > 1:
+                        merged_cells[column] = (value, int(span) - 1)
+                    column += 1
+                if len(cells) >= 2:
+                    rows.append("\t".join(cells))
+            table.replace_with("\n".join(rows))
+        return body.get_text("\n", strip=True)
+
+    def article_url(url: str) -> str:
         parsed = urlparse(url)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            raise HTTPException(status_code=400, detail="仅支持公开 HTTP/HTTPS 链接")
-        if parsed.hostname.lower() in {"localhost", "0.0.0.0"}:
-            raise HTTPException(status_code=400, detail="不允许访问本机地址")
-        try:
-            for result in socket.getaddrinfo(parsed.hostname, None):
-                if ipaddress.ip_address(result[4][0]).is_private or ipaddress.ip_address(result[4][0]).is_loopback:
-                    raise HTTPException(status_code=400, detail="不允许访问内网地址")
-        except socket.gaierror:
-            raise HTTPException(status_code=400, detail="无法解析该网址")
+        if parsed.scheme == "http" and parsed.hostname == "mp.weixin.qq.com" and parsed.port is None:
+            return parsed._replace(scheme="https").geturl()
+        return url
 
     async def fetch_url(url: str) -> tuple[str, str, str]:
-        public_url(url)
-        # 与知识库的“网页链接”入口共用公众号动态读取器。该读取器以普通浏览器
-        # 打开公开文章、提取已呈现的正文；并不绕过登录、人机验证或访问限制。
-        if urlparse(url).hostname and urlparse(url).hostname.lower().endswith("mp.weixin.qq.com") and weixin_fetcher:
-            try:
-                article = await weixin_fetcher(url)
-                content = str(article.get("content") or "")
-                soup = BeautifulSoup(content, "html.parser")
-                raw = soup.get_text("\n", strip=True)
-                # 动态抓取器已从公众号 table 中逐行提取单元格。把它追加为带制表符的
-                # 结构化行，让下方解析优先使用同一 tr 内的部门、姓名和电话，避免
-                # 被上面的扁平正文重新拆散。
-                table_lines = []
-                for row in article.get("directory_rows") or []:
-                    # rowspan/colspan 会使同一部门的后续行只有“姓名、电话”两格；
-                    # 保留它们交给表格识别规则继承部门并补全分机。
-                    if not isinstance(row, (list, tuple)) or len(row) < 2:
-                        continue
-                    table_lines.append("\t".join(str(value or "").replace("\t", " ").replace("\n", " ") for value in row))
-                if table_lines:
-                    raw = f"{raw}\n\n" + "\n".join(table_lines)
-                if len(raw) >= 40:
-                    return (norm(article.get("title")) or "微信公众号文章", raw, normalize_published(article.get("publish_time")))
-            except Exception as exc:
-                # 继续使用下方普通抓取；若仍被拦截，会给出准确提示。
-                dynamic_error = str(exc)
-            else:
-                dynamic_error = ""
-        else:
-            dynamic_error = ""
-        async with httpx.AsyncClient(timeout=25, follow_redirects=True, headers={"User-Agent": "APEX-CourtDirectory/1.0"}) as client:
-            response = await client.get(url)
-            response.raise_for_status()
-        if "antispider" in str(response.url) or "wappoc_appmsgcaptcha" in str(response.url):
-            suffix = f"（知识库网页读取也未取得正文：{dynamic_error}）" if dynamic_error else ""
-            raise HTTPException(status_code=422, detail=f"该公众号链接当前未取得公开正文{suffix}。请在浏览器打开文章后，将正文粘贴到下方“文章正文”再分析。")
-        soup = BeautifulSoup(response.text, "html.parser")
-        for tag in soup(["script", "style", "noscript"]): tag.decompose()
-        title = soup.title.get_text(" ", strip=True) if soup.title else "公开法院通讯录"
-        return (title, soup.get_text("\n", strip=True), extract_publish_time(soup))
+        try:
+            async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+                response = await public_get(client, article_url(url))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(status_code=502, detail=f"来源网页返回 HTTP {exc.response.status_code}，可在浏览器打开并粘贴正文") from exc
+        except httpx.RequestError as exc:
+            raise HTTPException(status_code=502, detail="暂时无法连接来源网页，可在浏览器打开并粘贴正文") from exc
 
-    def query_results(conn: Any, q: str, court: int, department: int, position: str, include_history: bool) -> tuple[list[dict[str, Any]], int]:
-        clauses, params = ["1=1"], []
-        if court: clauses.append("p.court_id=?"); params.append(court)
-        if department: clauses.append("a.department_id=?"); params.append(department)
-        if position: clauses.append("a.position LIKE ?"); params.append(f"%{position}%")
-        if q: clauses.append("(p.name LIKE ? OR c.name LIKE ? OR d.name LIKE ? OR ct.phone LIKE ? OR d.aliases_json LIKE ?)"); params.extend([f"%{q}%"] * 5)
-        if not include_history: clauses.append("COALESCE(p.manual_status,'') NOT IN ('departed') AND COALESCE(ct.manual_status,'') NOT IN ('invalid','disabled')")
-        person_total = int(conn.execute(f"""SELECT COUNT(DISTINCT p.id)
-              FROM court_directory_people p JOIN court_directory_courts c ON c.id=p.court_id
-              LEFT JOIN court_directory_affiliations a ON a.person_id=p.id LEFT JOIN court_directory_departments d ON d.id=a.department_id
-              LEFT JOIN court_directory_contacts ct ON ct.owner_kind='person' AND ct.owner_id=p.id
-              WHERE {' AND '.join(clauses)}""", params).fetchone()[0])
-        rows = conn.execute(f"""SELECT p.id person_id,p.name,c.id court_id,c.name court_name,
-                 (SELECT a2.department_id FROM court_directory_affiliations a2 WHERE a2.person_id=p.id AND COALESCE(a2.ended_at,'')='' ORDER BY a2.effective_at DESC, a2.id DESC LIMIT 1) department_id,
-                 (SELECT d2.name FROM court_directory_affiliations a2 LEFT JOIN court_directory_departments d2 ON d2.id=a2.department_id WHERE a2.person_id=p.id AND COALESCE(a2.ended_at,'')='' ORDER BY a2.effective_at DESC, a2.id DESC LIMIT 1) department,
-                 (SELECT a3.position FROM court_directory_affiliations a3 WHERE a3.person_id=p.id AND COALESCE(a3.ended_at,'')='' ORDER BY a3.effective_at DESC, a3.id DESC LIMIT 1) position,
-                 p.manual_status person_status,
-                 GROUP_CONCAT(DISTINCT ct.phone) phones,GROUP_CONCAT(DISTINCT ct.email) emails,GROUP_CONCAT(DISTINCT ct.manual_status) contact_statuses,
-                 MAX(COALESCE(s.published_at,o.observed_at,s.collected_at)) latest_at
-              FROM court_directory_people p JOIN court_directory_courts c ON c.id=p.court_id
-              LEFT JOIN court_directory_affiliations a ON a.person_id=p.id LEFT JOIN court_directory_departments d ON d.id=a.department_id
-              LEFT JOIN court_directory_contacts ct ON ct.owner_kind='person' AND ct.owner_id=p.id LEFT JOIN court_directory_contact_observations o ON o.contact_id=ct.id LEFT JOIN court_directory_sources s ON s.id=o.source_id
-              WHERE {' AND '.join(clauses)} GROUP BY p.id ORDER BY latest_at DESC,p.name LIMIT 500""", params).fetchall()
-        results = []
+        final_url = str(response.url)
+        host = response.url.host
+        soup = BeautifulSoup(response.text, "html.parser")
+        if host == "weixin.sogou.com" and response.url.path.startswith("/link"):
+            raise HTTPException(status_code=422, detail="搜狗中转链接未返回文章正文。请在浏览器打开原文，复制公众号链接或正文。")
+        weixin = host == "mp.weixin.qq.com"
+        weixin_body = soup.select_one("#js_content, .rich_media_content") if weixin else None
+        path_requires_verification = re.search(r"antispider|captcha", response.url.path, re.I)
+        if weixin and (path_requires_verification or not weixin_body):
+            page_hint = norm(soup.get_text(" ", strip=True))[:400]
+            if path_requires_verification or re.search(r"环境异常|完成验证后|请进行安全验证", page_hint):
+                raise HTTPException(status_code=422, detail="微信要求完成访问验证后才能读取原文。")
+            if re.search(r"(?:内容|文章)已被.{0,10}删除|因违规无法查看|链接已(?:失效|过期)", page_hint):
+                raise HTTPException(status_code=422, detail="微信提示文章已下架或链接已失效。")
+            raise HTTPException(status_code=422, detail="微信页面未返回可读取的文章正文。")
+        if path_requires_verification:
+            raise HTTPException(status_code=422, detail="来源网站要求完成访问验证后才能读取原文。")
+
+        title_node = soup.select_one("#activity-name, h1, title")
+        title = title_node.get_text(" ", strip=True) if title_node else "公开法院通讯录"
+        published = extract_publish_time(soup)
+        image_only = (weixin_body and weixin_body.find("img") and not weixin_body.find("table")
+                      and len(weixin_body.get_text(strip=True)) < 180)
+        if image_only and weixin_fetcher:
+            try:
+                article = await weixin_fetcher(final_url)
+                content = BeautifulSoup(str(article.get("content") or ""), "html.parser")
+                raw = directory_page_text(content)
+                if raw:
+                    return str(article.get("title") or title).strip(), raw, normalize_published(article.get("publish_time")) or published
+            except Exception:
+                pass
+            raise HTTPException(status_code=422, detail="未读取到图片中的通讯录，可保存图片后使用本机识别")
+        return title, directory_page_text(soup), published
+
+    court_scope = """WITH RECURSIVE court_scope(id) AS (
+        SELECT id FROM court_directory_courts WHERE id=:court OR :court=0
+        UNION
+        SELECT c.id FROM court_directory_courts c JOIN court_scope s ON c.parent_id=s.id
+    )"""
+
+    observation_date = """COALESCE(NULLIF(s.published_at,''), NULLIF(o.observed_at,''),
+                                   NULLIF(s.collected_at,''), ct.created_at)"""
+
+    def query_results(conn: Any, q: str, court: int, department: int, position: str,
+                      include_history: bool, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
+        compact_q = re.sub(r"\s+", "", unicodedata.normalize("NFKC", q)).lower()
+        phone_q = normalized_phone(compact_q) if re.fullmatch(r"[0-9()\-—–]+", compact_q) else ""
+        court_q = re.sub(r"[省市区县]", "", compact_q.replace("人民法院", "法院").replace("中院", "中级法院").replace("高院", "高级法院"))
+        if court_q == "最高法":
+            court_q = "最高法院"
+        params = dict(court=court, department=department, position=position, history=include_history,
+                      q=compact_q, phone_q=phone_q, dept_q=canonical_department(compact_q),
+                      court_q=court_q, limit=limit, offset=offset)
+        order = "latest_at DESC, name, entity_kind, owner_id"
+        rows = conn.execute(f"""{court_scope},
+            affiliation_choices AS (
+                SELECT a.person_id, a.department_id, a.position, d.name department,
+                       ROW_NUMBER() OVER (PARTITION BY a.person_id ORDER BY
+                         (:q<>'' AND (INSTR(d.name,:dept_q)>0 OR INSTR(d.aliases_json,:q)>0)) DESC,
+                         (COALESCE(a.ended_at,'')='') DESC, (a.source_id IS NULL) DESC,
+                         a.department_id IS NOT NULL DESC,
+                         COALESCE(NULLIF(a.effective_at,''), NULLIF(s.published_at,''), a.created_at) DESC,
+                         a.id DESC) choice
+                FROM court_directory_affiliations a
+                JOIN court_directory_people p ON p.id=a.person_id
+                LEFT JOIN court_directory_departments d ON d.id=a.department_id
+                LEFT JOIN court_directory_sources s ON s.id=a.source_id
+                WHERE p.court_id IN court_scope AND (:history OR COALESCE(a.ended_at,'')='')
+                  AND (:department=0 OR a.department_id=:department)
+                  AND (:position='' OR a.position=:position)
+            ),
+            owners AS (
+                SELECT 'person' entity_kind, p.id owner_id, p.id person_id, p.name, p.court_id,
+                       a.department_id, a.department, a.position, p.manual_status person_status
+                FROM court_directory_people p
+                LEFT JOIN affiliation_choices a ON a.person_id=p.id AND a.choice=1
+                WHERE p.court_id IN court_scope AND (:history OR COALESCE(p.manual_status,'')<>'departed')
+                  AND ((:department=0 AND :position='') OR a.person_id IS NOT NULL)
+                UNION ALL
+                SELECT 'department', d.id, NULL, d.name, d.court_id, d.id, d.name, '', ''
+                FROM court_directory_departments d
+                WHERE d.court_id IN court_scope AND (:department=0 OR d.id=:department) AND :position=''
+            ),
+            matched_contacts AS (
+                SELECT ct.id, ct.owner_kind, ct.owner_id, ct.phone, ct.email, ct.manual_status,
+                       (INSTR(LOWER(ct.phone),:q)>0
+                        OR (:phone_q<>'' AND INSTR(ct.normalized_phone,:phone_q)>0)) phone_match,
+                       MAX({observation_date}) latest_at
+                FROM owners x JOIN court_directory_contacts ct ON ct.owner_kind=x.entity_kind AND ct.owner_id=x.owner_id
+                LEFT JOIN court_directory_contact_observations o ON o.contact_id=ct.id
+                LEFT JOIN court_directory_sources s ON s.id=o.source_id
+                WHERE (:history OR COALESCE(ct.manual_status,'') NOT IN ('invalid','disabled'))
+                  AND (COALESCE(ct.phone,'')<>'' OR COALESCE(ct.email,'')<>'')
+                GROUP BY ct.id
+            ),
+            ordered_contacts AS (
+                SELECT ct.*, ROW_NUMBER() OVER (PARTITION BY ct.owner_kind,ct.owner_id ORDER BY
+                    (:q<>'' AND ct.phone_match) DESC,
+                    COALESCE(ct.manual_status,'') NOT IN ('invalid','disabled') DESC,
+                    ct.phone<>'' DESC, ct.latest_at DESC, ct.id DESC) preferred
+                FROM matched_contacts ct
+            ),
+            results AS (
+                SELECT x.*, c.name court_name, GROUP_CONCAT(DISTINCT NULLIF(ct.phone,'')) phones,
+                       GROUP_CONCAT(DISTINCT NULLIF(ct.email,'')) emails,
+                       GROUP_CONCAT(DISTINCT ct.manual_status) contact_statuses,
+                       MAX(CASE WHEN ct.preferred=1 THEN ct.phone END) primary_phone,
+                       MAX(CASE WHEN ct.preferred=1 THEN ct.manual_status END) primary_phone_status,
+                       MAX(ct.latest_at) latest_at
+                FROM owners x JOIN court_directory_courts c ON c.id=x.court_id
+                JOIN ordered_contacts ct ON ct.owner_kind=x.entity_kind AND ct.owner_id=x.owner_id
+                LEFT JOIN court_directory_departments d ON d.id=x.department_id
+                GROUP BY x.entity_kind,x.owner_id
+                HAVING :q='' OR INSTR(LOWER(REPLACE(x.name,' ','')),:q)>0 OR INSTR(c.name,:q)>0
+                    OR (:court_q<>'' AND INSTR(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
+                        c.name,'人民法院','法院'),'省',''),'市',''),'区',''),'县',''),:court_q)>0)
+                    OR INSTR(x.department,:dept_q)>0 OR INSTR(d.aliases_json,:q)>0
+                    OR MAX(ct.phone_match) OR MAX(INSTR(LOWER(ct.email),:q))>0
+            ),
+            page AS (SELECT * FROM results ORDER BY {order} LIMIT :limit OFFSET :offset)
+            SELECT page.*, counts.total
+            FROM (SELECT COUNT(*) total FROM results) counts LEFT JOIN page ON 1=1
+            ORDER BY {order}
+            """, params).fetchall()
+        items = []
         for row in rows:
-            item = dict(row)
-            item["entity_kind"] = "person"
-            results.append(item)
-        department_total = 0
-        if not position:
-            dclauses, dparams = ["1=1"], []
-            if court: dclauses.append("d.court_id=?"); dparams.append(court)
-            if department: dclauses.append("d.id=?"); dparams.append(department)
-            if q: dclauses.append("(d.name LIKE ? OR c.name LIKE ? OR ct.phone LIKE ? OR d.aliases_json LIKE ?)"); dparams.extend([f"%{q}%"] * 4)
-            if not include_history: dclauses.append("COALESCE(ct.manual_status,'') NOT IN ('invalid','disabled')")
-            department_total = int(conn.execute(f"""SELECT COUNT(DISTINCT d.id)
-                 FROM court_directory_departments d JOIN court_directory_courts c ON c.id=d.court_id
-                 JOIN court_directory_contacts ct ON ct.owner_kind='department' AND ct.owner_id=d.id
-                 WHERE {' AND '.join(dclauses)}""", dparams).fetchone()[0])
-            dept_rows = conn.execute(f"""SELECT NULL person_id,d.name,d.id department_id,d.name department,c.id court_id,c.name court_name,
-                    '' position,'' person_status,
-                    GROUP_CONCAT(DISTINCT ct.phone) phones,GROUP_CONCAT(DISTINCT ct.email) emails,GROUP_CONCAT(DISTINCT ct.manual_status) contact_statuses,
-                    MAX(COALESCE(s.published_at,o.observed_at,s.collected_at)) latest_at
-                 FROM court_directory_departments d JOIN court_directory_courts c ON c.id=d.court_id
-                 JOIN court_directory_contacts ct ON ct.owner_kind='department' AND ct.owner_id=d.id
-                 LEFT JOIN court_directory_contact_observations o ON o.contact_id=ct.id LEFT JOIN court_directory_sources s ON s.id=o.source_id
-                 WHERE {' AND '.join(dclauses)} GROUP BY d.id ORDER BY latest_at DESC LIMIT 300""", dparams).fetchall()
-            for row in dept_rows:
+            if row["entity_kind"] is not None:
                 item = dict(row)
-                item["entity_kind"] = "department"
-                results.append(item)
-        return sorted(results, key=lambda item: item.get("latest_at") or "", reverse=True)[:500], person_total + department_total
+                del item["total"], item["owner_id"]
+                items.append(item)
+        return items, rows[0]["total"]
 
     def backfill_cases() -> dict[str, int]:
         count = {"sources": 0, "contacts": 0}
         with get_db() as conn:
-            queries = [
-                ("案件", "SELECT c.id,c.title,'' case_number,COALESCE((SELECT cn2.court FROM case_manager_case_numbers cn2 WHERE cn2.case_id=c.id AND COALESCE(cn2.court,'')<>'' LIMIT 1),'') court,c.court_contact text,c.updated_at FROM case_manager_cases c WHERE COALESCE(c.court_contact,'')<>'' AND (SELECT COUNT(DISTINCT NULLIF(cn3.court,'')) FROM case_manager_case_numbers cn3 WHERE cn3.case_id=c.id)=1"),
-                ("案件", "SELECT c.id,c.title,'' case_number,cn.court,cn.handler_contact text,c.updated_at FROM case_manager_case_numbers cn JOIN case_manager_cases c ON c.id=cn.case_id WHERE COALESCE(cn.handler_contact,'')<>''"),
-                ("开庭提醒", "SELECT c.id,c.title,h.case_no,h.court,h.court_contact text,h.updated_at FROM case_manager_hearings h JOIN case_manager_cases c ON c.id=h.case_id WHERE COALESCE(h.court_contact,'')<>''"),
-                ("上诉节点", "SELECT c.id,c.title,a.case_no,a.court,a.court_contact text,a.updated_at FROM case_manager_appeals a JOIN case_manager_cases c ON c.id=a.case_id WHERE COALESCE(a.court_contact,'')<>''"),
-            ]
-            for label, sql in queries:
-                try: rows = conn.execute(sql).fetchall()
-                except Exception: continue
-                for row in rows:
-                    values = dict(row)
-                    raw, court = str(values.get("text") or ""), str(values.get("court") or "")
-                    case_id, title = int(values.get("id") or 0), str(values.get("title") or "")
-                    sid = source_upsert(conn, "case_manager", f"case://{case_id}/{label}/{hashlib.sha1(raw.encode()).hexdigest()}", f"{label}：{title}", raw, str(values.get("updated_at") or ""), case_id, title, str(values.get("case_number") or ""))
-                    count["sources"] += 1
-                    for entry in case_extract(conn, raw, court):
-                        count["contacts"] += int(upsert_entry(conn, sid, entry).get("ok", False))
-            conn.commit()
+            conn.execute("BEGIN IMMEDIATE")
+            rows = conn.execute("""
+                SELECT '案件' label,c.id,c.title,
+                       (SELECT cn.court FROM case_manager_case_numbers cn
+                        WHERE cn.case_id=c.id AND COALESCE(cn.court,'')<>'' LIMIT 1) court,
+                       '' case_number,c.court_contact text,c.updated_at
+                FROM case_manager_cases c WHERE COALESCE(c.court_contact,'')<>'' AND COALESCE(c.deleted_at,'')=''
+                  AND (SELECT COUNT(DISTINCT NULLIF(cn.court,'')) FROM case_manager_case_numbers cn WHERE cn.case_id=c.id)=1
+                UNION ALL
+                SELECT '案件',c.id,c.title,cn.court,cn.case_no,cn.handler_contact,cn.updated_at
+                FROM case_manager_case_numbers cn JOIN case_manager_cases c ON c.id=cn.case_id
+                WHERE COALESCE(cn.handler_contact,'')<>'' AND COALESCE(c.deleted_at,'')=''
+                UNION ALL
+                SELECT '开庭提醒',c.id,c.title,h.court,h.case_no,h.court_contact,h.updated_at
+                FROM case_manager_hearings h JOIN case_manager_cases c ON c.id=h.case_id
+                WHERE COALESCE(h.court_contact,'')<>'' AND COALESCE(c.deleted_at,'')=''
+                UNION ALL
+                SELECT '上诉节点',c.id,c.title,a.court,a.case_no,a.court_contact,a.updated_at
+                FROM case_manager_appeals a JOIN case_manager_cases c ON c.id=a.case_id
+                WHERE COALESCE(a.court_contact,'')<>'' AND COALESCE(c.deleted_at,'')=''
+                """).fetchall()
+            cases = {}
+            for row in rows:
+                base_url = f"case://{row['id']}/{row['label']}/{hashlib.sha1(row['text'].encode()).hexdigest()}"
+                cases.setdefault(base_url, {})[(row["court"] or "", row["case_number"] or "")] = row
+            count["sources"] = len(rows)
+            for base_url, scopes in cases.items():
+                raw = next(iter(scopes.values()))["text"]
+                legacy = conn.execute("""SELECT s.id,s.case_number,MIN(p.court_id) court_id
+                    FROM court_directory_sources s
+                    LEFT JOIN court_directory_contact_observations o ON o.source_id=s.id
+                    LEFT JOIN court_directory_contacts ct ON ct.id=o.contact_id AND ct.owner_kind='person'
+                    LEFT JOIN court_directory_people p ON p.id=ct.owner_id
+                    WHERE s.fingerprint=?
+                    GROUP BY s.id HAVING COUNT(DISTINCT p.court_id)<=1""",
+                    (source_fingerprint("case_manager", base_url, raw),)).fetchone()
+                for (court, case_number), row in scopes.items():
+                    entries = case_extract(conn, raw, court)
+                    if not entries:
+                        continue
+                    cid = court_id(conn, court)
+                    discriminator = hashlib.sha256(f"{cid}|{case_number}".encode()).hexdigest()[:16]
+                    url = f"{base_url}/{discriminator}"
+                    if legacy and (legacy["court_id"] == cid or (legacy["court_id"] is None and len(scopes) == 1)):
+                        same_number = (legacy["case_number"] or "") == case_number
+                        legacy_without_number = not legacy["case_number"] and len(scopes) == 1
+                        if same_number or legacy_without_number:
+                            existing = conn.execute("SELECT 1 FROM court_directory_sources WHERE fingerprint=?",
+                                                    (source_fingerprint("case_manager", url, raw),)).fetchone()
+                            if not existing:
+                                url = base_url
+                    sid = source_upsert(conn, "case_manager", url, f"{row['label']}：{row['title']}", raw,
+                                        row["updated_at"] or "", row["id"], row["title"], case_number)
+                    if conn.execute("SELECT 1 FROM court_directory_contact_observations WHERE source_id=? LIMIT 1", (sid,)).fetchone():
+                        continue
+                    for entry in entries:
+                        count["contacts"] += int(upsert_entry(conn, sid, entry).get("added", False))
         return count
 
     ensure_schema()
@@ -1271,16 +1423,23 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
         return FileResponse(str(frontend_dir / "court-directory.html"), headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/court-directory/courts")
-    def courts():
+    def courts(include_history: bool = True):
         with get_db() as conn:
-            # 每个法院的联系方式计数：一个人员（或部门）无论几个号码都算一条；广东高院下四个中院排前，其余按默认顺序。
-            direct = {}
-            for r in conn.execute("""SELECT p.court_id cid, COUNT(DISTINCT p.id) n FROM court_directory_people p
-                 WHERE EXISTS(SELECT 1 FROM court_directory_contacts ct WHERE ct.owner_kind='person' AND ct.owner_id=p.id) GROUP BY p.court_id"""):
-                direct[r["cid"]] = direct.get(r["cid"], 0) + r["n"]
-            for r in conn.execute("""SELECT d.court_id cid, COUNT(DISTINCT d.id) n FROM court_directory_departments d
-                 WHERE EXISTS(SELECT 1 FROM court_directory_contacts ct WHERE ct.owner_kind='department' AND ct.owner_id=d.id) GROUP BY d.court_id"""):
-                direct[r["cid"]] = direct.get(r["cid"], 0) + r["n"]
+            direct = dict(conn.execute("""
+                WITH contact_owners AS (
+                    SELECT DISTINCT ct.owner_kind,ct.owner_id FROM court_directory_contacts ct
+                    WHERE (? OR COALESCE(ct.manual_status,'') NOT IN ('invalid','disabled'))
+                      AND (COALESCE(ct.phone,'')<>'' OR COALESCE(ct.email,'')<>'')
+                ), owner_courts AS (
+                    SELECT p.court_id FROM contact_owners ct JOIN court_directory_people p
+                    ON ct.owner_kind='person' AND ct.owner_id=p.id
+                    WHERE ? OR COALESCE(p.manual_status,'')<>'departed'
+                    UNION ALL
+                    SELECT d.court_id FROM contact_owners ct JOIN court_directory_departments d
+                    ON ct.owner_kind='department' AND ct.owner_id=d.id
+                )
+                SELECT court_id,COUNT(*) FROM owner_courts GROUP BY court_id
+                """, (include_history, include_history)).fetchall())
             totals: dict[int, int] = {}
             children: dict[int | None, list[int]] = {}
             for r in conn.execute("SELECT id,parent_id FROM court_directory_courts"):
@@ -1307,116 +1466,234 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
             return {"items": items}
 
     @app.get("/api/court-directory/filters")
-    def filters(court_id: str = ""):
+    def filters(court_id: str = "", include_history: bool = False):
         cid = int(court_id) if str(court_id or "").isdigit() else 0
         with get_db() as conn:
-            sql, args = "SELECT id,name FROM court_directory_departments", []
-            if cid: sql += " WHERE court_id=?"; args.append(cid)
-            return {"departments": [dict(r) for r in conn.execute(sql + " ORDER BY name", args).fetchall()], "positions": [r[0] for r in conn.execute("SELECT DISTINCT position FROM court_directory_affiliations WHERE position<>'' ORDER BY position").fetchall()]}
+            params = {"court": cid, "history": include_history}
+            departments = conn.execute(f"""{court_scope}
+                SELECT d.id,d.name,c.name court_name FROM court_directory_departments d
+                JOIN court_directory_courts c ON c.id=d.court_id
+                WHERE d.court_id IN court_scope ORDER BY d.name,c.name,d.id""", params)
+            positions = conn.execute(f"""{court_scope}
+                SELECT DISTINCT a.position FROM court_directory_affiliations a
+                JOIN court_directory_people p ON p.id=a.person_id
+                WHERE p.court_id IN court_scope AND a.position<>''
+                  AND (:history OR (COALESCE(a.ended_at,'')='' AND COALESCE(p.manual_status,'')<>'departed'))
+                ORDER BY a.position""", params)
+            return {"departments": [dict(r) for r in departments], "positions": [r[0] for r in positions]}
 
     @app.get("/api/court-directory/contacts")
-    def contacts(q: str = "", court_id: str = "", department_id: str = "", position: str = "", include_history: bool = False):
+    def contacts(q: str = "", court_id: str = "", department_id: str = "", position: str = "",
+                 include_history: bool = False, limit: int = Query(default=500, ge=1, le=500),
+                 offset: int = Query(default=0, ge=0)):
         cid = int(court_id) if str(court_id or "").isdigit() else 0
         did = int(department_id) if str(department_id or "").isdigit() else 0
         with get_db() as conn:
-            items, total = query_results(conn, q.strip(), cid, did, position.strip(), include_history)
+            items, total = query_results(conn, q.strip(), cid, did, position.strip(), include_history, limit, offset)
             return {"items": items, "total": total}
+
+    def contact_details(conn: Any, kind: str, owner_id: int) -> list[dict[str, Any]]:
+        return [dict(row) for row in conn.execute(f"""
+            SELECT ct.*,o.observed_at,o.evidence,s.source_kind,s.source_url,s.title,s.published_at,
+                   s.collected_at,s.case_id,s.case_title,s.case_number,{observation_date} recorded_at
+            FROM court_directory_contacts ct
+            LEFT JOIN court_directory_contact_observations o ON o.contact_id=ct.id
+            LEFT JOIN court_directory_sources s ON s.id=o.source_id
+            WHERE ct.owner_kind=? AND ct.owner_id=? ORDER BY recorded_at DESC,o.id DESC,ct.id DESC
+            """, (kind, owner_id))]
 
     @app.get("/api/court-directory/people/{person_id}")
     def person_detail(person_id: int):
         with get_db() as conn:
             person = conn.execute("SELECT p.*,c.name court_name FROM court_directory_people p JOIN court_directory_courts c ON c.id=p.court_id WHERE p.id=?", (person_id,)).fetchone()
             if not person: raise HTTPException(status_code=404, detail="未找到人员")
-            affiliations = [dict(r) for r in conn.execute("SELECT a.*,d.name department FROM court_directory_affiliations a LEFT JOIN court_directory_departments d ON d.id=a.department_id WHERE a.person_id=? ORDER BY a.effective_at DESC", (person_id,)).fetchall()]
-            contacts = [dict(r) for r in conn.execute("SELECT ct.*,o.observed_at,o.evidence,s.source_url,s.title,s.published_at,s.collected_at,s.case_id,s.case_title,s.case_number FROM court_directory_contacts ct LEFT JOIN court_directory_contact_observations o ON o.contact_id=ct.id LEFT JOIN court_directory_sources s ON s.id=o.source_id WHERE ct.owner_kind='person' AND ct.owner_id=? ORDER BY COALESCE(s.published_at,o.observed_at,s.collected_at) DESC", (person_id,)).fetchall()]
+            affiliations = [dict(r) for r in conn.execute("""SELECT a.*,d.name department,
+                COALESCE(NULLIF(a.effective_at,''),NULLIF(s.published_at,''),a.created_at) recorded_at
+                FROM court_directory_affiliations a LEFT JOIN court_directory_departments d ON d.id=a.department_id
+                LEFT JOIN court_directory_sources s ON s.id=a.source_id
+                WHERE a.person_id=? ORDER BY (COALESCE(a.ended_at,'')='') DESC, (a.source_id IS NULL) DESC,
+                (a.department_id IS NOT NULL) DESC, recorded_at DESC,a.id DESC""", (person_id,))]
             logs = [dict(r) for r in conn.execute("""SELECT target_kind,target_id,action,detail_json,created_at FROM court_directory_audit_logs
                 WHERE (target_kind='person' AND target_id=?) OR (target_kind='contact' AND target_id IN (SELECT id FROM court_directory_contacts WHERE owner_kind='person' AND owner_id=?))
                 ORDER BY created_at DESC, id DESC LIMIT 30""", (person_id, person_id)).fetchall()]
-            return {"person": dict(person), "affiliations": affiliations, "contacts": contacts, "logs": logs}
+            return {"person": dict(person), "affiliations": affiliations, "contacts": contact_details(conn, "person", person_id), "logs": logs}
 
     @app.get("/api/court-directory/departments/{department_id}")
     def department_detail(department_id: int):
         with get_db() as conn:
             department = conn.execute("SELECT d.*,c.name court_name FROM court_directory_departments d JOIN court_directory_courts c ON c.id=d.court_id WHERE d.id=?", (department_id,)).fetchone()
             if not department: raise HTTPException(status_code=404, detail="未找到部门")
-            contacts = [dict(r) for r in conn.execute("SELECT ct.*,o.observed_at,o.evidence,s.source_url,s.title,s.published_at,s.collected_at,s.case_id,s.case_title,s.case_number FROM court_directory_contacts ct LEFT JOIN court_directory_contact_observations o ON o.contact_id=ct.id LEFT JOIN court_directory_sources s ON s.id=o.source_id WHERE ct.owner_kind='department' AND ct.owner_id=? ORDER BY COALESCE(s.published_at,o.observed_at,s.collected_at) DESC", (department_id,)).fetchall()]
             logs = [dict(r) for r in conn.execute("""SELECT target_kind,target_id,action,detail_json,created_at FROM court_directory_audit_logs
                 WHERE (target_kind='department' AND target_id=?) OR (target_kind='contact' AND target_id IN (SELECT id FROM court_directory_contacts WHERE owner_kind='department' AND owner_id=?))
                 ORDER BY created_at DESC, id DESC LIMIT 30""", (department_id, department_id)).fetchall()]
-            return {"department": dict(department), "contacts": contacts, "logs": logs}
+            return {"department": dict(department), "contacts": contact_details(conn, "department", department_id), "logs": logs}
+
+    def audit(conn: Any, kind: str, target_id: int, action: str, detail: dict) -> None:
+        conn.execute("""INSERT INTO court_directory_audit_logs(target_kind,target_id,action,detail_json,created_at)
+            VALUES(?,?,?,?,?)""", (kind, target_id, action, json.dumps(detail, ensure_ascii=False), now()))
+
+    def save_contact(conn: Any, contact: Any, body: dict) -> None:
+        phone = norm(body["phone"]) if "phone" in body else contact["phone"]
+        email = norm(body["email"]) if "email" in body else (contact["email"] or "")
+        if phone == contact["phone"] and email == (contact["email"] or ""):
+            return
+        if not phone and not email:
+            raise HTTPException(status_code=400, detail="请保留至少一种联系方式")
+        if "phone" in body and phone and not valid_phone(phone):
+            raise HTTPException(status_code=400, detail="联系电话格式不正确")
+        if "email" in body and email and not EMAIL_RE.fullmatch(email):
+            raise HTTPException(status_code=400, detail="电子邮箱格式不正确")
+        digits = normalized_phone(phone) if "phone" in body else contact["normalized_phone"]
+        duplicate = conn.execute("""SELECT id FROM court_directory_contacts
+            WHERE owner_kind=? AND owner_id=? AND normalized_phone=? AND id<>?""",
+            (contact["owner_kind"], contact["owner_id"], digits, contact["id"])).fetchone()
+        if duplicate:
+            detail = "该号码已存在" if digits else "已有仅填写邮箱的联系方式"
+            raise HTTPException(status_code=400, detail=detail)
+        conn.execute("UPDATE court_directory_contacts SET phone=?,normalized_phone=?,email=?,updated_at=? WHERE id=?",
+                     (phone, digits, email, now(), contact["id"]))
+        audit(conn, "contact", contact["id"], "manual_update", {
+            "phone_before": contact["phone"], "phone_after": phone,
+            "email_before": contact["email"] or "", "email_after": email,
+        })
+
+    def save_status(conn: Any, kind: str, target_id: int, body: dict) -> None:
+        table, allowed = {
+            "person": ("court_directory_people", {"", "active", "departed"}),
+            "contact": ("court_directory_contacts", {"", "valid", "invalid", "disabled"}),
+        }[kind]
+        status = norm(body.get("status"))
+        if status not in allowed:
+            raise HTTPException(status_code=400, detail="状态无效")
+        row = conn.execute(f"SELECT manual_status FROM {table} WHERE id=?", (target_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="未找到修订对象")
+        if status == (row["manual_status"] or ""):
+            return
+        note, at = str(body.get("note") or "").strip(), norm(body.get("status_at")) or now()
+        conn.execute(f"UPDATE {table} SET manual_status=?,status_note=?,status_at=?,updated_at=? WHERE id=?",
+                     (status, note, at, now(), target_id))
+        audit(conn, kind, target_id, "manual_status", {"status": status, "note": note, "status_at": at})
+
+    def save_affiliation(conn: Any, person: Any, department: str, position: str, effective_at: str) -> int | None:
+        person_id, court = person["id"], person["court_id"]
+        stamp = now()
+        department_id = None
+        if department:
+            aliases = json.dumps([key for key, value in DEPT_ALIASES.items() if value == department], ensure_ascii=False)
+            conn.execute("""INSERT OR IGNORE INTO court_directory_departments
+                (court_id,name,normalized_name,aliases_json,created_at,updated_at) VALUES(?,?,?,?,?,?)""",
+                (court, department, department, aliases, stamp, stamp))
+            department_id = conn.execute("SELECT id FROM court_directory_departments WHERE court_id=? AND normalized_name=?",
+                                         (court, department)).fetchone()[0]
+        already_active = conn.execute("""SELECT 1 FROM court_directory_affiliations WHERE person_id=?
+            AND department_id IS ? AND position=? AND source_id IS NULL AND COALESCE(ended_at,'')=''""",
+            (person_id, department_id, position)).fetchone()
+        if not already_active:
+            conn.execute("""UPDATE court_directory_affiliations SET ended_at=?,status='transferred'
+                WHERE person_id=? AND COALESCE(ended_at,'')=''""", (effective_at, person_id))
+            conn.execute("""INSERT INTO court_directory_affiliations
+                (person_id,department_id,position,status,effective_at,created_at) VALUES(?,?,?,?,?,?)""",
+                (person_id, department_id, position, "active", effective_at, stamp))
+            audit(conn, "person", person_id, "manual_transfer", {
+                "department": department, "position": position, "effective_at": effective_at,
+            })
+        return department_id
+
+    def save_name(conn: Any, person: Any, name: str) -> None:
+        if not name:
+            raise HTTPException(status_code=400, detail="姓名不能为空")
+        if name == person["name"]:
+            return
+        duplicate = conn.execute("SELECT id FROM court_directory_people WHERE court_id=? AND normalized_name=? AND id<>?",
+                                 (person["court_id"], norm(name), person["id"])).fetchone()
+        if duplicate:
+            raise HTTPException(status_code=400, detail=f"该法院下已存在同名人员「{name}」")
+        conn.execute("UPDATE court_directory_people SET name=?,normalized_name=?,updated_at=? WHERE id=?",
+                     (name, norm(name), now(), person["id"]))
+        audit(conn, "person", person["id"], "manual_rename", {"name_before": person["name"], "name_after": name})
+
+    def save_owner_contacts(conn: Any, kind: str, owner_id: int, updates: Any) -> None:
+        if not isinstance(updates, list):
+            raise HTTPException(status_code=400, detail="联系方式无效")
+        for update in updates:
+            if not isinstance(update, dict) or type(update.get("id")) is not int:
+                raise HTTPException(status_code=400, detail="联系方式无效")
+            contact = conn.execute("SELECT * FROM court_directory_contacts WHERE owner_kind=? AND owner_id=? AND id=?",
+                                   (kind, owner_id, update["id"])).fetchone()
+            if not contact:
+                raise HTTPException(status_code=404, detail="未找到联系方式")
+            save_contact(conn, contact, update)
+            if "status" in update:
+                save_status(conn, "contact", contact["id"], update)
+
+    @app.put("/api/court-directory/people/{person_id}")
+    def edit_person(person_id: int, body: Dict[str, Any]):
+        with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            person = conn.execute("SELECT * FROM court_directory_people WHERE id=?", (person_id,)).fetchone()
+            if not person:
+                raise HTTPException(status_code=404, detail="未找到人员")
+            if "name" in body:
+                save_name(conn, person, str(body["name"] or "").strip())
+            if "department" in body and "position" in body:
+                save_affiliation(conn, person, canonical_department(body["department"]), norm(body["position"]), now())
+            if "status" in body:
+                save_status(conn, "person", person_id, body)
+            save_owner_contacts(conn, "person", person_id, body.get("contacts", []))
+        return {"ok": True}
+
+    @app.put("/api/court-directory/departments/{department_id}")
+    def edit_department(department_id: int, body: Dict[str, Any]):
+        with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute("SELECT 1 FROM court_directory_departments WHERE id=?", (department_id,)).fetchone():
+                raise HTTPException(status_code=404, detail="未找到部门")
+            save_owner_contacts(conn, "department", department_id, body.get("contacts", []))
+        return {"ok": True}
 
     @app.put("/api/court-directory/contacts/{contact_id}")
-    async def update_contact(contact_id: int, request: Request):
-        body = await request.json()
-        phone, email = norm(body.get("phone")), norm(body.get("email"))
-        if phone and not valid_phone(phone):
-            raise HTTPException(status_code=400, detail="联系电话格式不正确")
-        if email and not re.search(r"^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$", email):
-            raise HTTPException(status_code=400, detail="电子邮箱格式不正确")
+    def update_contact(contact_id: int, body: Dict[str, Any]):
         with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             contact = conn.execute("SELECT * FROM court_directory_contacts WHERE id=?", (contact_id,)).fetchone()
-            if not contact: raise HTTPException(status_code=404, detail="未找到联系方式")
-            if phone:
-                duplicate = conn.execute("SELECT id FROM court_directory_contacts WHERE owner_kind=? AND owner_id=? AND normalized_phone=? AND id<>?", (contact["owner_kind"], contact["owner_id"], normalized_phone(phone), contact_id)).fetchone()
-                if duplicate: raise HTTPException(status_code=400, detail="该号码已存在，无需重复添加")
-            stamp = now()
-            conn.execute("UPDATE court_directory_contacts SET phone=?,normalized_phone=?,email=?,updated_at=? WHERE id=?", (phone, normalized_phone(phone), email, stamp, contact_id))
-            detail = json.dumps({
-                "phone_before": contact["phone"], "phone_after": phone,
-                "email_before": contact["email"] or "", "email_after": email,
-            }, ensure_ascii=False)
-            conn.execute("INSERT INTO court_directory_audit_logs(target_kind,target_id,action,detail_json,created_at) VALUES(?,?,?,?,?)", ("contact", contact_id, "manual_update", detail, stamp))
-            conn.commit()
+            if not contact:
+                raise HTTPException(status_code=404, detail="未找到联系方式")
+            save_contact(conn, contact, body)
         return {"ok": True}
 
     @app.put("/api/court-directory/status")
-    async def update_status(request: Request):
-        body = await request.json(); kind, target_id = norm(body.get("target_kind")), int(body.get("target_id") or 0)
-        status, note, at = norm(body.get("status")), norm(body.get("note")), norm(body.get("status_at")) or now()
-        table = {"person": "court_directory_people", "contact": "court_directory_contacts"}.get(kind)
-        if not table or not target_id: raise HTTPException(status_code=400, detail="修订对象无效")
+    def update_status(body: Dict[str, Any]):
+        kind, target = norm(body.get("target_kind")), norm(body.get("target_id"))
+        if kind not in {"person", "contact"} or not target.isdecimal():
+            raise HTTPException(status_code=400, detail="修订对象无效")
         with get_db() as conn:
-            conn.execute(f"UPDATE {table} SET manual_status=?,status_note=?,status_at=?,updated_at=? WHERE id=?", (status, note, at, now(), target_id))
-            conn.execute("INSERT INTO court_directory_audit_logs(target_kind,target_id,action,detail_json,created_at) VALUES(?,?,?,?,?)", (kind,target_id,"manual_status",json.dumps(body,ensure_ascii=False),now())); conn.commit()
+            conn.execute("BEGIN IMMEDIATE")
+            save_status(conn, kind, int(target), body)
         return {"ok": True}
 
     @app.post("/api/court-directory/people/{person_id}/transfer")
-    async def manual_transfer(person_id: int, request: Request):
-        body = await request.json()
-        department, position, effective_at = canonical_department(body.get("department")), norm(body.get("position")), norm(body.get("effective_at")) or now()
-        if not department: raise HTTPException(status_code=400, detail="请填写调整后的部门")
+    def manual_transfer(person_id: int, body: Dict[str, Any]):
+        department = canonical_department(body.get("department"))
+        position, effective_at = norm(body.get("position")), norm(body.get("effective_at")) or now()
+        if not department:
+            raise HTTPException(status_code=400, detail="请填写调整后的部门")
         with get_db() as conn:
-            person = conn.execute("SELECT court_id FROM court_directory_people WHERE id=?", (person_id,)).fetchone()
-            if not person: raise HTTPException(status_code=404, detail="未找到人员")
-            stamp = now()
-            conn.execute("INSERT OR IGNORE INTO court_directory_departments(court_id,name,normalized_name,aliases_json,created_at,updated_at) VALUES(?,?,?,?,?,?)", (person["court_id"], department, department, "[]", stamp, stamp))
-            department_id = int(conn.execute("SELECT id FROM court_directory_departments WHERE court_id=? AND normalized_name=?", (person["court_id"], department)).fetchone()[0])
-            conn.execute("UPDATE court_directory_affiliations SET ended_at=?,status='transferred' WHERE person_id=? AND COALESCE(ended_at,'')=''", (effective_at, person_id))
-            transfer_exists = conn.execute("SELECT id FROM court_directory_affiliations WHERE person_id=? AND department_id=? AND position=? AND source_id IS NULL", (person_id, department_id, position)).fetchone()
-            if not transfer_exists:
-                conn.execute("INSERT INTO court_directory_affiliations(person_id,department_id,position,status,effective_at,created_at) VALUES(?,?,?,?,?,?)", (person_id, department_id, position, "active", effective_at, stamp))
-            conn.execute("INSERT INTO court_directory_audit_logs(target_kind,target_id,action,detail_json,created_at) VALUES(?,?,?,?,?)", ("person",person_id,"manual_transfer",json.dumps(body,ensure_ascii=False),stamp)); conn.commit()
+            conn.execute("BEGIN IMMEDIATE")
+            person = conn.execute("SELECT * FROM court_directory_people WHERE id=?", (person_id,)).fetchone()
+            if not person:
+                raise HTTPException(status_code=404, detail="未找到人员")
+            department_id = save_affiliation(conn, person, department, position, effective_at)
         return {"ok": True, "department_id": department_id}
 
     @app.put("/api/court-directory/people/{person_id}/name")
-    async def rename_person(person_id: int, request: Request):
-        body = await request.json()
-        name = norm(body.get("name"))
-        if not name:
-            raise HTTPException(status_code=400, detail="姓名不能为空")
+    def rename_person(person_id: int, body: Dict[str, Any]):
         with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             person = conn.execute("SELECT * FROM court_directory_people WHERE id=?", (person_id,)).fetchone()
-            if not person: raise HTTPException(status_code=404, detail="未找到人员")
-            if name == person["name"]:
-                return {"ok": True}
-            duplicate = conn.execute("SELECT id FROM court_directory_people WHERE court_id=? AND normalized_name=? AND id<>?", (person["court_id"], name, person_id)).fetchone()
-            if duplicate:
-                raise HTTPException(status_code=400, detail=f"该法院下已存在同名人员「{name}」，如需更正请先处理重复记录")
-            stamp = now()
-            conn.execute("UPDATE court_directory_people SET name=?,normalized_name=?,updated_at=? WHERE id=?", (name, name, stamp, person_id))
-            detail = json.dumps({"name_before": person["name"], "name_after": name}, ensure_ascii=False)
-            conn.execute("INSERT INTO court_directory_audit_logs(target_kind,target_id,action,detail_json,created_at) VALUES(?,?,?,?,?)", ("person",person_id,"manual_rename",detail,stamp))
-            conn.commit()
+            if not person:
+                raise HTTPException(status_code=404, detail="未找到人员")
+            save_name(conn, person, str(body.get("name") or "").strip())
         return {"ok": True}
 
     def match_court_text(conn: Any, *texts: str) -> str:
@@ -1427,10 +1704,11 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
         """
         known = conn.execute("SELECT name FROM court_directory_courts ORDER BY LENGTH(name) DESC").fetchall()
         # 先在所有文本中查找已收录的法院全称，避免“广州各法院”这类泛称抢先命中。
-        for row in known:
-            for text in texts:
-                if str(row[0]) in text:
-                    return str(row[0])
+        names = [str(row[0]) for row in known]
+        for text in texts:
+            match = next((name for name in names if name in text), "")
+            if match:
+                return match
         # 其次仅接受“X人民法院”规范名，泛称不能当作法院节点。
         for text in texts:
             for name in detect_court_names(text):
@@ -1438,21 +1716,36 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
                     return name
         return ""
 
-    def preview_match(conn: Any, entry: dict[str, Any]) -> str:
-        """为导入预览说明该行会如何归集，区分人员与部门号码。"""
-        if not court_id(conn, norm(entry.get("court"))):
-            return "新增或需补全法院"
-        if norm(entry.get("name")):
-            return "同法院同名归集"
-        if canonical_department(entry.get("department")):
-            return "同法院同部门归集"
-        return "同法院归集"
+    def preview_match(conn: Any, entry: dict[str, Any]) -> dict[str, Any]:
+        cid = court_id(conn, norm(entry.get("court")))
+        problem = entry_problem(cid, entry)
+        match = ""
+        if not problem:
+            name = norm(entry.get("name"))
+            table = "court_directory_people" if name else "court_directory_departments"
+            key = name or canonical_department(entry.get("department"))
+            exists = conn.execute(f"SELECT 1 FROM {table} WHERE court_id=? AND normalized_name=?", (cid, key)).fetchone()
+            match = ("已有" if exists else "新增") + ("人员" if name else "部门")
+        return {**entry, "match": match, "problem": problem}
 
     @app.post("/api/court-directory/import-preview")
-    async def import_preview(request: Request):
-        body = await request.json(); url, pasted = norm(body.get("url")), str(body.get("raw_text") or "").strip()
+    async def import_preview(body: Dict[str, Any]):
+        url, pasted = str(body.get("url") or "").strip(), str(body.get("raw_text") or "").strip()
+        if url:
+            try:
+                parsed = urlparse(url)
+                valid = parsed.scheme in {"http", "https"} and parsed.hostname and not parsed.username
+            except ValueError:
+                valid = False
+            if not valid:
+                raise HTTPException(status_code=400, detail="请填写公开 HTTP/HTTPS 链接")
         if pasted:
-            title, raw = norm(body.get("title")) or "人工粘贴的公开通讯录正文", pasted
+            title, raw = str(body.get("title") or "").strip() or "粘贴的通讯录正文", pasted
+            pasted_html = body.get("raw_html")
+            if isinstance(pasted_html, str) and len(pasted_html) <= 1_000_000:
+                copied = BeautifulSoup(pasted_html, "html.parser")
+                if copied.find("table"):
+                    raw = directory_page_text(copied) or pasted
             url = url or f"manual://pasted-public-text/{hashlib.sha256(raw.encode()).hexdigest()[:16]}"
             published_at = normalize_published(body.get("published_at"))
         else:
@@ -1460,25 +1753,27 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
                 raise HTTPException(status_code=400, detail="请粘贴公开链接，或粘贴文章正文")
             title, raw, published_at = await fetch_url(url)
         with get_db() as conn:
-            default_court = norm(body.get("court"))
-            if not default_court:
-                default_court = match_court_text(conn, raw, title)
-            entries = await extract_entries(conn, raw, default_court)
+            explicit_court = norm(body.get("court"))
+            default_court = explicit_court or match_court_text(conn, title, raw)
+            entries = await extract_entries(conn, raw, default_court, force_court=bool(explicit_court))
             cur = conn.execute("INSERT INTO court_directory_import_batches(url,title,raw_text,published_at,status,extraction_json,created_at) VALUES(?,?,?,?,?,?,?)", (url,title,raw[:120000],published_at,"preview",json.dumps(entries,ensure_ascii=False),now()))
             conn.commit()
-            preview = [{**x, "match": preview_match(conn, x)} for x in entries]
+            preview = [preview_match(conn, x) for x in entries]
         return {"batch_id": int(cur.lastrowid), "title": title, "entries": preview, "unrecognized": max(0, len(raw.splitlines()) - len(entries))}
 
     @app.post("/api/court-directory/import-image-preview")
     async def import_image_preview(file: UploadFile, court: str = ""):
         """上传/粘贴表格型法院通讯录照片，本机 OCR 识别后按同一规则分析、去重并预览。"""
-        data = await file.read()
+        max_size = 20 * 1024 * 1024
+        data = await file.read(max_size + 1)
         if not data:
             raise HTTPException(status_code=400, detail="空文件")
+        if len(data) > max_size:
+            raise HTTPException(status_code=413, detail="请上传 20 MB 以内的图片")
         suffix = Path(file.filename or "").suffix.lower()
         if suffix not in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"} and not (file.content_type or "").startswith("image/"):
             raise HTTPException(status_code=400, detail="仅支持 PNG/JPG/JPEG/WebP/BMP/TIFF 图片")
-        raw = ocr_image_bytes(data)
+        raw = await run_in_threadpool(ocr_image_bytes, data)
         if not raw.strip():
             raise HTTPException(status_code=422, detail="未能从图片识别出文字，请换用更清晰的照片、调整角度后再试，或直接粘贴正文")
         title = f"照片识别：{norm(file.filename) or '法院通讯录照片'}"
@@ -1486,39 +1781,54 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
         with get_db() as conn:
             if not default_court:
                 default_court = match_court_text(conn, raw, title)
-            entries = await extract_entries(conn, raw, default_court)
+            entries = await extract_entries(conn, raw, default_court, force_court=bool(norm(court)), allow_ai=False)
             cur = conn.execute("INSERT INTO court_directory_import_batches(url,title,raw_text,published_at,status,extraction_json,created_at) VALUES(?,?,?,?,?,?,?)",
                 (f"image-ocr://{hashlib.sha256(data).hexdigest()[:16]}", title, raw[:120000], "", "preview", json.dumps(entries, ensure_ascii=False), now()))
             conn.commit()
-            preview = [{**x, "match": preview_match(conn, x)} for x in entries]
+            preview = [preview_match(conn, x) for x in entries]
         return {"batch_id": int(cur.lastrowid), "title": title, "entries": preview, "unrecognized": max(0, len(raw.splitlines()) - len(entries)), "ocr_text": raw}
 
     @app.post("/api/court-directory/import-batches/{batch_id}/confirm")
-    async def confirm_import(batch_id: int, request: Request):
-        try: body = await request.json()
-        except Exception: body = {}
+    def confirm_import(batch_id: int, body: Optional[Dict[str, Any]] = None):
         with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             batch = conn.execute("SELECT * FROM court_directory_import_batches WHERE id=?", (batch_id,)).fetchone()
             if not batch: raise HTTPException(status_code=404, detail="导入批次不存在")
-            if batch["status"] == "confirmed": return {"ok": True, "imported": 0}
-            sid = source_upsert(conn, "public_url", batch["url"], batch["title"], batch["raw_text"], batch["published_at"])
+            if batch["status"] == "confirmed":
+                return {"ok": True, "imported": 0, "duplicates": 0, "already_confirmed": True}
             raw_entries = json.loads(batch["extraction_json"] or "[]")
-            edited = body.get("entries")
-            if isinstance(edited, list):
+            edited = (body or {}).get("entries")
+            if edited is not None:
+                if not isinstance(edited, list) or not edited:
+                    raise HTTPException(status_code=400, detail="请保留至少一条可导入的记录")
                 # 用户可能在预览列表里改过法院/部门/姓名/电话，逐条合并原始条目，保留未编辑字段（邮箱、依据、时间等）。
                 by_idx = {i: e for i, e in enumerate(raw_entries)}
                 cleaned = []
-                for e in edited:
-                    base = dict(by_idx.get(e.get("_i")) or {})
+                for i, e in enumerate(edited, 1):
+                    if not isinstance(e, dict):
+                        raise HTTPException(status_code=400, detail=f"第 {i} 行数据无效")
+                    index = e.get("_i")
+                    base = dict(by_idx.get(index) or {}) if type(index) is int else {}
                     for k in ("court", "department", "name", "position", "phone"):
                         if e.get(k) is not None:
                             base[k] = e.get(k)
                     cleaned.append(base)
             else:
                 cleaned = raw_entries
-            imported = sum(1 for entry in cleaned if upsert_entry(conn, sid, entry).get("ok"))
-            conn.execute("UPDATE court_directory_import_batches SET status='confirmed',confirmed_at=? WHERE id=?", (now(), batch_id)); conn.commit()
-        return {"ok": True, "imported": imported}
+            valid_entries = []
+            for i, entry in enumerate(cleaned, 1):
+                problem = entry_problem(court_id(conn, norm(entry.get("court"))), entry)
+                if problem and edited is not None:
+                    raise HTTPException(status_code=400, detail=f"第 {i} 行：{problem}，请在预览中修改后重试")
+                if not problem:
+                    valid_entries.append(entry)
+            imported = 0
+            if valid_entries:
+                sid = source_upsert(conn, "public_url", batch["url"], batch["title"], batch["raw_text"], batch["published_at"])
+                imported = sum(1 for entry in valid_entries if upsert_entry(conn, sid, entry).get("added"))
+            conn.execute("UPDATE court_directory_import_batches SET status='confirmed',confirmed_at=? WHERE id=?", (now(), batch_id))
+        return {"ok": True, "imported": imported, "duplicates": len(valid_entries) - imported,
+                "skipped": len(cleaned) - len(valid_entries)}
 
     @app.post("/api/court-directory/backfill-cases")
     def backfill_case_contacts(): return {"ok": True, **backfill_cases()}
@@ -1546,27 +1856,90 @@ def register_court_directory_routes(app: Any, get_db: Callable[[], Any], fronten
                 failed += 1
         return {"ok": True, "sources": len(rows), "updated": updated, "failed": failed}
 
+    directory_signals = r"通讯录|通信录|联系(?:方式|电话|号码)|联络(?:表|电话)|(?:办公|服务|咨询|立案|值班)电话|电话(?:一览|表)"
+    court_signal = re.compile(r"法院|法庭|中院|高院")
+    non_directory_title = re.compile(r"招聘|招考|招录|资格初审|资格审查|聘用公告|录用公示|考生名单")
+
+    def directory_candidate_priority(title: str, snippet: str, terms: list[str]) -> tuple[int, int] | None:
+        headline, description = norm(title), norm(snippet)
+        if non_directory_title.search(headline) or not court_signal.search(headline):
+            return None
+        if re.search(directory_signals, headline):
+            kind = 2
+        elif re.search(r"(?:庭室|部门|执行局|立案庭|诉讼服务中心|法院).{0,12}(?:电话|联系方式|通讯录)", description):
+            kind = 1
+        else:
+            return None
+        scope = sum(2 if term in headline else int(term in description) for term in terms)
+        return (scope, kind) if scope or not terms else None
+
     @app.post("/api/court-directory/discover")
-    async def discover_sources(request: Request):
-        body = await request.json(); query = norm(body.get("query")) or "广东省 法院 通讯录 法官 联系电话"
+    async def discover_sources(body: Dict[str, Any]):
+        query = " ".join(str(body.get("query") or "").split())[:40] or "法院 联系电话"
+        search_url = "https://weixin.sogou.com/weixin?" + urlencode({
+            "type": 2, "s_from": "input", "ie": "utf8", "query": query,
+        })
+        result = {"query": query, "search_url": search_url, "items": []}
         try:
-            # 通讯录公开来源发现只使用搜狗微信搜索，不混入通用网页或百科结果。
-            async with httpx.AsyncClient(timeout=25, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 APEX Court Directory", "Referer": "https://wx.sogou.com/pcindex/"}) as client:
-                response = await client.get("https://weixin.sogou.com/weixin", params={"type": 2, "s_from": "input", "ie": "utf8", "query": query})
-                response.raise_for_status()
-        except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"搜狗微信搜索暂时不可用：{exc}")
+            async with httpx.AsyncClient(timeout=12, follow_redirects=False) as client:
+                response = await public_get(client, search_url)
+        except httpx.HTTPStatusError as exc:
+            result["status"] = "limited" if exc.response.status_code in {403, 429} else "unavailable"
+            return result
+        except (httpx.RequestError, ValueError):
+            return {**result, "status": "unavailable"}
+
         soup = BeautifulSoup(response.text, "html.parser")
-        items = []
+        page_text = soup.get_text(" ", strip=True)
+        if (re.search(r"antispider|captcha|verify", response.url.path, re.I)
+                or soup.select_one('form[action*="antispider"], input[name="captcha"]')):
+            return {**result, "status": "limited"}
+
+        # /weixin may redirect to /iweixin, whose server-rendered cards
+        # share the article link between the title, snippet and publisher.
+        anchors = soup.select(".news-list h3 a, .news-box h3 a, .txt-box h3 a")
+        for card in soup.select("article.result-card"):
+            anchor = card.select_one("a.text-yb-h2[href]") or card.select_one("a[href]")
+            if anchor:
+                anchors.append(anchor)
+        terms = [word for word in dict.fromkeys(re.split(
+            rf"{directory_signals}|人民法院|法院|中院|高院|法庭|[省市区县\W_]+", query))
+            if len(word) > 1 and word not in {"中级", "高级", "基层", "最新", "全国", "人员",
+                                               "各级", "公开", "对外", "庭室", "部门", "电话", "号码"}]
         seen_urls = set()
-        for anchor in soup.select("h3 a, .news-box h3 a, .txt-box h3 a"):
-            # 搜狗微信结果使用 /link?... 形式的相对站内跳转地址，不能当作无效链接过滤。
-            url = urljoin("https://weixin.sogou.com", norm(anchor.get("href")))
-            parsed = urlparse(url)
-            if parsed.scheme not in {"http", "https"} or not parsed.netloc.endswith("sogou.com") or not parsed.path.startswith("/link") or url in seen_urls:
+        ranked = []
+        for anchor in anchors:
+            try:
+                url = article_url(urljoin(str(response.url), str(anchor.get("href") or "").strip()))
+                parsed = urlparse(url)
+            except ValueError:
+                continue
+            if parsed.scheme not in {"http", "https"} or parsed.username or url in seen_urls:
+                continue
+            weixin_article = parsed.hostname == "mp.weixin.qq.com" and (parsed.path == "/s" or parsed.path.startswith("/s/"))
+            sogou_link = parsed.hostname == "weixin.sogou.com" and parsed.path == "/link" and parsed.query
+            title = anchor.get_text(" ", strip=True)
+            if not title or not (weixin_article or sogou_link):
                 continue
             seen_urls.add(url)
-            node = anchor.find_parent(class_=re.compile(r"news-box|txt-box")) or anchor.find_parent("li")
-            snippet = node.get_text(" ", strip=True) if node else ""
-            items.append({"url": url, "title": anchor.get_text(" ", strip=True), "snippet": snippet[:500]})
-        return {"query": query, "items": items}
+            node = anchor.find_parent("article") or anchor.find_parent("li") or anchor.find_parent(class_="txt-box")
+            snippet_node = (node.select_one(".txt-info, .news-desc") or node) if node else None
+            snippet = snippet_node.get_text(" ", strip=True) if snippet_node else ""
+            if snippet.startswith(title):
+                snippet = snippet[len(title):].lstrip()
+            if re.search(r"</?[A-Za-z][^>]*>", snippet):
+                snippet = BeautifulSoup(snippet, "html.parser").get_text(" ", strip=True)
+            priority = directory_candidate_priority(title, snippet, terms)
+            if priority is not None:
+                ranked.append((priority, {"url": url, "title": title, "snippet": snippet[:500]}))
+        if ranked:
+            result["items"] = [item for _, item in sorted(ranked, key=lambda row: row[0], reverse=True)]
+            return {**result, "status": "ok"}
+        if seen_urls:
+            return {**result, "status": "no_directory"}
+        if re.search(r"请输入验证码|访问过于频繁|人机验证|完成安全验证", page_text[:1000]):
+            return {**result, "status": "limited"}
+        if soup.select_one(".no-result, .no-results, .noresult, #no-result") or re.search(
+                r"未找到相关|没有找到相关|没有搜到相关|抱歉.{0,15}没有找到|暂无符合条件的结果", page_text):
+            return {**result, "status": "empty"}
+        return {**result, "status": "unreadable"}

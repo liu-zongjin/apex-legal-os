@@ -187,6 +187,7 @@ const TAB_TYPES = {
   SKILL_MANAGER: 'skill_manager', // Skill 管理
   WORKBUDDY_MANAGER: 'workbuddy_manager', // WorkBuddy 连接器
   RECORDING: 'recording',     // 会议录音 · 实时转写
+  EMAIL: 'email',             // 统一电子邮箱入口
   QQ_MAIL: 'qq_mail',        // QQ 邮箱邮件管理
   QQ_EXMAIL: 'qq_exmail',    // 腾讯企业邮箱邮件管理
   NETEASE_EXMAIL: 'netease_exmail', // 网易企业邮箱邮件管理
@@ -351,6 +352,7 @@ const TOOL_TAB_TYPES = new Set([
   TAB_TYPES.AI_ASK,
   TAB_TYPES.CASE_AI,
   TAB_TYPES.RECORDING,
+  TAB_TYPES.EMAIL,
   TAB_TYPES.QQ_MAIL,
   TAB_TYPES.QQ_EXMAIL,
   TAB_TYPES.NETEASE_EXMAIL,
@@ -402,6 +404,7 @@ const TAB_ICONS = {
   [TAB_TYPES.MCP_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.6" y="3.4" width="4" height="4" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="8.4" y="3.4" width="4" height="4" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="1.6" y="8.6" width="4" height="3.6" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="8.4" y="8.6" width="4" height="3.6" rx="1" stroke="currentColor" stroke-width="1.2"/></svg>',
   [TAB_TYPES.SKILL_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M3 1.8h8v10.4H3z" stroke="currentColor" stroke-width="1.2"/><path d="M5 4.4h4M5 7h4M5 9.6h2.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.RECORDING]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="5" y="1.5" width="4" height="7.5" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M2 9.5a5 5 0 0010 0M7 13v1.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+  [TAB_TYPES.EMAIL]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="3" width="11" height="8" rx="1.4" stroke="currentColor" stroke-width="1.2"/><path d="M2 4l5 3.4L12 4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   [TAB_TYPES.QQ_MAIL]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="3" width="11" height="8" rx="1.4" stroke="currentColor" stroke-width="1.2"/><path d="M2 4l5 3.4L12 4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   [TAB_TYPES.QQ_EXMAIL]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="3" width="11" height="8" rx="1.4" stroke="currentColor" stroke-width="1.2"/><path d="M2 4l5 3.4L12 4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 11.2h6.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
   [TAB_TYPES.NETEASE_EXMAIL]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="3" width="11" height="8" rx="1.4" stroke="currentColor" stroke-width="1.2"/><path d="M2 4l5 3.4L12 4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 11.2h6.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="11.2" cy="2.2" r="1.1" fill="currentColor"/></svg>',
@@ -497,6 +500,7 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
         (type === TAB_TYPES.SKILL_MANAGER) ||
         (type === TAB_TYPES.WORKBUDDY_MANAGER) ||
         (type === TAB_TYPES.RECORDING) ||
+        (type === TAB_TYPES.EMAIL) ||
         (type === TAB_TYPES.QQ_MAIL) ||
         (type === TAB_TYPES.QQ_EXMAIL) ||
         (type === TAB_TYPES.NETEASE_EXMAIL) ||
@@ -753,8 +757,12 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
       pageEl.innerHTML = '<iframe src="/recording" class="tab-iframe recording-frame" frameborder="0" title="会议录音" allow="microphone; autoplay; fullscreen"></iframe>';
       break;
 
+    case TAB_TYPES.EMAIL:
+      pageEl.innerHTML = '<iframe src="/qq-mail" class="tab-iframe qq-mail-frame" frameborder="0" title="电子邮箱"></iframe>';
+      break;
+
     case TAB_TYPES.QQ_MAIL:
-      pageEl.innerHTML = '<iframe src="/qq-mail" class="tab-iframe qq-mail-frame" frameborder="0" title="QQ 邮箱邮件管理"></iframe>';
+      pageEl.innerHTML = '<iframe src="/qq-mail?account=qq_mail" class="tab-iframe qq-mail-frame" frameborder="0" title="QQ 邮箱邮件管理"></iframe>';
       break;
 
     case TAB_TYPES.QQ_EXMAIL:

@@ -2025,24 +2025,6 @@
             text-indent: 0;
         }
 
-        .qa-risk-panel {
-            padding: 13px 15px;
-            border: 1px solid #e7e2d7;
-            border-radius: 9px;
-            background: #fdfbf6;
-        }
-
-        .qa-risk-panel .qa-section-label {
-            color: #7a5b22;
-        }
-
-        .qa-risk-text {
-            margin-top: 5px;
-            color: #555148;
-            font-size: 13px;
-            line-height: 1.7;
-        }
-
         .qa-reference-grid {
             display: grid;
             grid-template-columns: minmax(0, 1.35fr) minmax(220px, .65fr);
@@ -2385,10 +2367,6 @@
 
         body.dark-mode .qa-original-subtitle,
         body.dark-mode .qa-reference-content,
-        body.dark-mode .qa-risk-text {
-            color: #9aa6b8;
-        }
-
         body.dark-mode .qa-original-state,
         body.dark-mode .qa-section-label,
         body.dark-mode .qa-reference-label {
@@ -2397,15 +2375,6 @@
 
         body.dark-mode .qa-answer {
             border-top-color: #303a4d;
-        }
-
-        body.dark-mode .qa-risk-panel {
-            background: rgba(154, 111, 36, .09);
-            border-color: rgba(213, 170, 91, .19);
-        }
-
-        body.dark-mode .qa-risk-panel .qa-section-label {
-            color: #ddb86f;
         }
 
         body.dark-mode .qa-reference-item {
@@ -2574,11 +2543,6 @@
         .qa-original-toggle:hover { background: rgba(15, 23, 42, .03); }
         .qa-original-mark { background: rgba(139, 0, 0, .09); color: #8B0000; border-radius: 8px; }
         .qa-answer { background: rgba(255, 255, 255, .7); border-top: 1px solid var(--fada-hairline); border-radius: 10px; }
-        .qa-risk-panel {
-            background: linear-gradient(180deg, rgba(180, 83, 9, .07), rgba(180, 83, 9, .025));
-            border: 1px solid rgba(180, 83, 9, .16);
-            border-radius: 13px;
-        }
         .qa-reference-item {
             background: rgba(255, 255, 255, .72);
             border: 1px solid var(--fada-hairline);
@@ -2666,7 +2630,6 @@
         body.dark-mode .qa-original-toggle:hover { background: rgba(255, 255, 255, .05); }
         body.dark-mode .qa-answer { background: rgba(255, 255, 255, .04); border-top-color: rgba(148, 163, 184, .16); }
         body.dark-mode .qa-conclusion { background: rgba(239, 155, 146, .09); border-color: rgba(239, 155, 146, .2); }
-        body.dark-mode .qa-risk-panel { background: rgba(245, 158, 11, .09); border-color: rgba(245, 158, 11, .22); }
         body.dark-mode .qa-reference-item { background: rgba(255, 255, 255, .04); border-color: rgba(148, 163, 184, .16); }
         body.dark-mode .qa-mini-btn, body.dark-mode .qa-word-btn { background: rgba(255, 255, 255, .05); border-color: rgba(148, 163, 184, .2); }
         body.dark-mode .fada-back-to-top { background: rgba(23, 30, 42, .92); border-color: rgba(148, 163, 184, .2); }
@@ -3543,13 +3506,6 @@
             return (hit || firstSentence(answer, 160)).slice(0, 160);
         }
 
-        function extractRisk(answer) {
-            const sentences = stripAnswerMeta(answer).split(/(?<=[。！？；])/).map(s => s.trim()).filter(Boolean);
-            const words = ['但是', '但', '如果', '除非', '不能一概而论', '需要指出', '应当注意', '不得'];
-            const hit = sentences.find(sentence => words.some(word => sentence.includes(word)));
-            return hit ? hit.slice(0, 150) : '';
-        }
-
         function extractKeywords(text, legalBasis) {
             const words = [];
             FADA_KEYWORD_POOL.forEach(word => {
@@ -3584,7 +3540,6 @@
                     topic: extractTopic(batch),
                     summary: firstSentence(answer, 130),
                     holding: extractHolding(answer),
-                    risk: extractRisk(answer),
                     legal_basis: basis,
                     keywords: extractKeywords(text, basis),
                     procedure: extractProcedure(text),
@@ -3837,10 +3792,6 @@
                                 <span class="qa-original-state">展开全文 <span class="qa-original-chevron">${FADA_ICONS.chevronDown}</span></span>
                             </button>
                             <div class="qa-answer">${highlightTokens(item.answer, tokens)}</div>
-                        </section>
-                        <section class="qa-risk-panel" aria-label="适用提示">
-                            <div class="qa-section-label">适用提示</div>
-                            <div class="qa-risk-text">${escapeHtml(item.risk || '本条未单独抽取风险提示，适用时请结合完整答疑原文与具体案情判断。')}</div>
                         </section>
                         <div class="qa-reference-grid">
                             <section class="qa-reference-item" aria-label="法律依据">

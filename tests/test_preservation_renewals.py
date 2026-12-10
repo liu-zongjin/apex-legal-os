@@ -230,13 +230,11 @@ class PreservationRenewalTests(unittest.TestCase):
 
         self.today = dt.date.today()
         item_id = self.add(self.today + dt.timedelta(days=12))
-        with patch.object(main, "get_db", self.db), patch.object(
-            main.qq_mail_mcp, "list_mail_page", return_value={"cache_scope": ""}
-        ):
+        with patch.object(main, "get_db", self.db):
             before = main._home_reminder_local_signature()
             asyncio.run(self.worker.scan())
             self.assertNotEqual(before, main._home_reminder_local_signature())
-            payload = asyncio.run(main._build_home_reminder_center())
+            payload = main._build_home_local_reminders()
         self.assertEqual(payload["counts"]["preservation_renewals"], 1)
         self.assertEqual([(item["type"], item["id"]) for item in payload["items"]],
                          [("preservationRenewals", item_id)])

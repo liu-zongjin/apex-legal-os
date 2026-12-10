@@ -28,10 +28,10 @@ import threading
 import time as _time
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener, urlopen
 from email.utils import getaddresses
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import ai_config
 from .ai_client import call_ai_with_fallback
@@ -89,6 +89,10 @@ class QQMailMCPError(RuntimeError):
 
 
 class MailboxScopeChanged(QQMailMCPError):
+    pass
+
+
+class NeteaseCloudSessionError(QQMailMCPError):
     pass
 
 
@@ -795,7 +799,6 @@ def read_mail(
             }
         message, raw = _fetch_message(client, uid, folder, account, _selected=True, _peek=True)
         body = _body_text(message)
-        body_complete = folder in {"sent", "drafts"}
         detail = {
             "uid": uid,
             "date": _message_date(message),
@@ -806,14 +809,12 @@ def read_mail(
             "folder": folder,
             "account_scope": _client_account_scope(client),
             "cache_scope": scope,
-            "body": body if body_complete else body[:6000],
+            "body": body,
             "body_html": _body_html(message),
-            # 让前端淘汰旧版纯文本/云附件正文缓存，重新读取新版云附件卡片。
-            "body_render_version": 2,
+            "body_render_version": 3,
+            "body_complete": True,
             "attachments": _attachments(message),
         }
-        if body_complete:
-            detail["body_complete"] = True
         if folder == "drafts":
             detail["bcc"] = _message_header(message, raw, "Bcc")
     finally:
@@ -1204,6 +1205,9 @@ MAX_SMTP_MESSAGE_BYTES = 25 * 1024 * 1024
 NETEASE_CLOUD_API_HOST = "https://mail.qiye.163.com"
 NETEASE_CLOUD_TOKEN_PATH = "/biz/api/biz/attachment/getUploadToken"
 NETEASE_CLOUD_FINISH_PATH = "/biz/api/biz/attachment/finishUpload"
+NETEASE_CLOUD_CONTEXT_PATH = "/biz/api/biz/attachment/modifyUploadContext"
+NETEASE_NOS_UPLOAD_HOST = "https://nosup-hz1.127.net"
+NETEASE_NOS_CHUNK_BYTES = 3 * 1024 * 1024
 NETEASE_CLOUD_UPLOAD_TIMEOUT = 15 * 60
 
 # QQ 邮箱网页端的“文件中转站/超大附件”接口。它不是 SMTP/IMAP 协议，
@@ -1222,11 +1226,12 @@ QQ_FTN_MAX_FILE_BYTES = 3 * 1024 * 1024 * 1024
 
 def _netease_web_cookie() -> str:
     """Return an optional official-web session cookie without exposing it to the UI."""
-    return str(
+    value = str(
         os.environ.get("NETEASE_EXMAIL_WEB_COOKIE")
         or getattr(ai_config, "NETEASE_EXMAIL_WEB_COOKIE", "")
         or ""
     ).strip()
+    return value[7:].strip() if value.lower().startswith("cookie:") else value
 
 
 def _qq_web_cookie() -> str:
@@ -1550,93 +1555,141 @@ def _upload_qq_large_attachments(attachments: List[Dict[str, Any]]) -> List[Dict
     return results
 
 
-def _cloud_response_data(payload: Any) -> Dict[str, Any]:
-    """Normalize the several response envelopes used by the Sirius web API."""
+def _check_netease_cloud_reply(payload: Any, operation: str) -> Dict[str, Any]:
     if not isinstance(payload, dict):
-        raise QQMailMCPError("网易云附件接口返回了无效响应")
+        raise QQMailMCPError(f"网易{operation}时返回了无效响应")
     code = payload.get("code")
+    if str(code) in {"401", "ERR.LOGIN.SMSSESSEXP"}:
+        raise NeteaseCloudSessionError("网易网页会话已失效，请重新登录网易企业邮箱并更新邮箱配置中的网页版会话 Cookie")
     if code not in (None, 0, "0", 200, "200"):
         message = payload.get("message") or payload.get("msg") or payload.get("errMsg") or str(code)
-        raise QQMailMCPError(f"网易云附件接口拒绝请求：{message}")
-    data = payload.get("data", payload)
+        raise QQMailMCPError(f"网易{operation}失败：{str(message)[:160]}")
+    return payload
+
+
+def _cloud_response_data(payload: Any, operation: str) -> Dict[str, Any]:
+    """Read metadata only from requests that return attachment information."""
+    reply = _check_netease_cloud_reply(payload, operation)
+    data = reply.get("data", reply)
     if isinstance(data, dict) and isinstance(data.get("data"), dict):
         data = data["data"]
     if not isinstance(data, dict):
-        raise QQMailMCPError("网易云附件接口返回了无效数据")
+        raise QQMailMCPError(f"网易{operation}时返回了无效的附件数据")
     return data
+
+
+class _NeteaseNoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _netease_json_request(request: Request, *, timeout: int, web_session: bool = False) -> Dict[str, Any]:
+    # Neither the mailbox Cookie nor the storage token should follow redirects.
+    try:
+        opener = build_opener(_NeteaseNoRedirect(), HTTPSHandler(context=_mail_tls_context()))
+        with opener.open(request, timeout=timeout) as response:
+            content = response.read(256 * 1024)
+    except HTTPError as exc:
+        if web_session and (exc.code == 401 or 300 <= exc.code < 400):
+            raise NeteaseCloudSessionError(
+                "网易拒绝了当前网页版会话，请重新登录网易企业邮箱并更新邮箱配置中的网页版会话 Cookie"
+            ) from exc
+        if web_session and exc.code == 403:
+            raise QQMailMCPError("网易拒绝云附件请求，请检查网页版会话及账号的云附件权限（HTTP 403）") from exc
+        raise QQMailMCPError(f"网易云附件接口失败（HTTP {exc.code}）") from exc
+    except (URLError, OSError) as exc:
+        raise QQMailMCPError("无法连接网易云附件服务，请检查网络后重试") from exc
+    try:
+        return json.loads(content.decode("utf-8-sig")) if content else {}
+    except (UnicodeError, ValueError) as exc:
+        if web_session and content.lstrip().startswith(b"<"):
+            raise NeteaseCloudSessionError(
+                "网易返回了网页登录页面，请重新登录网易企业邮箱并更新邮箱配置中的网页版会话 Cookie"
+            ) from exc
+        raise QQMailMCPError("网易云附件接口返回了无法解析的响应") from exc
 
 
 def _netease_cloud_request(
     method: str,
     path: str,
     *,
+    cookie: str,
     query: Optional[Dict[str, Any]] = None,
     body: Optional[Dict[str, Any]] = None,
-    form_body: bool = False,
-    raw: Optional[bytes] = None,
-    headers: Optional[Dict[str, str]] = None,
-    parse_json: bool = True,
-) -> Any:
-    cookie = _netease_web_cookie()
+) -> Dict[str, Any]:
     if not cookie:
-        raise QQMailMCPError(
-            "未配置网易企业邮箱网页版会话，暂不能调用云附件；"
-            "请先在官方网页端登录后配置 NETEASE_EXMAIL_WEB_COOKIE"
+        raise NeteaseCloudSessionError(
+            "请先登录网易企业邮箱网页端，并在邮箱配置中填写网页版会话 Cookie"
         )
-    url = path if path.startswith(("http://", "https://")) else NETEASE_CLOUD_API_HOST.rstrip("/") + path
+    url = NETEASE_CLOUD_API_HOST + path
     if query:
         url += "?" + urlencode(query)
-    request_headers = {
+    headers = {
         "Accept": "application/json, text/plain, */*",
         "Cookie": cookie,
-        "Origin": "https://mail.qiye.163.com",
-        "Referer": "https://mail.qiye.163.com/",
+        "Origin": NETEASE_CLOUD_API_HOST,
+        "Referer": NETEASE_CLOUD_API_HOST + "/static/sirius-web/",
         "User-Agent": "APEX-Legal-Knowledge-Base/1.0",
     }
-    if headers:
-        request_headers.update(headers)
-    payload = raw
+    data = None
     if body is not None:
-        if form_body:
-            payload = urlencode(body).encode("utf-8")
-            request_headers.setdefault("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
-        else:
-            payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
-            request_headers.setdefault("Content-Type", "application/json;charset=UTF-8")
-    request = Request(url, data=payload, headers=request_headers, method=method.upper())
+        data = urlencode(body).encode("utf-8")
+        headers["Content-Type"] = "application/x-www-form-urlencoded;charset=UTF-8"
+    return _netease_json_request(Request(url, data=data, headers=headers, method=method), timeout=30, web_session=True)
+
+
+def _netease_nos_url(host: str, bucket: str, key: str) -> str:
+    # NOS may advertise an HTTP origin. The web uploader uses HTTPS.
+    if "://" not in host:
+        host = "https://" + host
     try:
-        with urlopen(request, timeout=NETEASE_CLOUD_UPLOAD_TIMEOUT) as response:
-            content = response.read()
-    except HTTPError as exc:
-        detail = exc.read(512).decode("utf-8", errors="replace")
-        raise QQMailMCPError(f"网易云附件接口失败：HTTP {exc.code} {detail[:180]}") from exc
-    except (URLError, OSError) as exc:
-        raise QQMailMCPError(f"无法连接网易云附件接口：{exc}") from exc
-    if not content or not parse_json:
-        return {}
+        parsed = urlparse(host)
+        name = parsed.hostname or ""
+        allowed = name.startswith("nos") and name.endswith((".127.net", ".126.net", ".netease.com", ".163.com"))
+        if (not allowed or parsed.scheme not in ("https", "http") or parsed.username is not None
+                or parsed.port not in (None, 443) or parsed.query or parsed.fragment or parsed.params):
+            raise ValueError()
+    except ValueError as exc:
+        raise QQMailMCPError("网易返回了无效的云附件存储地址") from exc
+    return f"https://{name}{parsed.path.rstrip('/')}/{quote(bucket, safe='')}/{quote(key, safe='/')}"
+
+
+def _netease_nos_request(
+    url: str, token: str, query: Dict[str, Any], *, data: Optional[memoryview] = None,
+) -> Dict[str, Any]:
+    headers = {"x-nos-token": token}
+    if data is not None:
+        headers.update({"Content-Type": "application/octet-stream", "Content-Length": str(len(data))})
+    operation = "?uploadContext&" if data is None else "?"
+    request = Request(url + operation + urlencode(query), data=data, headers=headers,
+                      method="GET" if data is None else "POST")
+    response = _netease_json_request(request, timeout=NETEASE_CLOUD_UPLOAD_TIMEOUT)
+    if not isinstance(response, dict) or response.get("errCode") not in (None, 0, "0"):
+        raise QQMailMCPError("网易云存储拒绝了附件数据")
+    return response
+
+
+def _netease_nos_offset(response: Dict[str, Any]) -> int:
     try:
-        # 网易云附件完成接口偶尔以 UTF-8 BOM 开头；utf-8-sig 同时兼容
-        # 带 BOM 与不带 BOM 的 JSON 响应。
-        return json.loads(content.decode("utf-8-sig", errors="replace"))
-    except (TypeError, ValueError) as exc:
-        raise QQMailMCPError("网易云附件接口返回了无法解析的响应") from exc
+        return int(response["offset"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise QQMailMCPError("网易云存储未确认已接收的附件字节数") from exc
+
+
+def _netease_cloud_token(filename: str, content: bytes, cookie: str) -> Dict[str, Any]:
+    payload = _cloud_response_data(_netease_cloud_request(
+        "GET", NETEASE_CLOUD_TOKEN_PATH, cookie=cookie,
+        query={"fileName": filename, "fileSize": len(content), "md5": hashlib.md5(content).hexdigest()},
+    ), "签发云附件上传令牌")
+    if not all(str(payload.get(name) or "").strip() for name in ("bucketName", "nosKey", "token")):
+        raise QQMailMCPError("网易未返回有效的云附件上传令牌，请检查账号的云附件权限")
+    return payload
 
 
 def check_netease_cloud_session() -> Dict[str, Any]:
     """Validate the saved official-web session without uploading a user file."""
     started = _time.monotonic()
-    marker = b"apex-cloud-session-check"
-    token_payload = _cloud_response_data(_netease_cloud_request(
-        "GET",
-        NETEASE_CLOUD_TOKEN_PATH,
-        query={
-            "fileName": "apex-cloud-session-check.txt",
-            "fileSize": len(marker),
-            "md5": hashlib.md5(marker).hexdigest(),
-        },
-    ))
-    if not all(str(token_payload.get(name) or "").strip() for name in ("bucketName", "nosKey", "token")):
-        raise QQMailMCPError("网易云附件会话无效或已过期，请重新登录官方网页端并更新 Cookie")
+    _netease_cloud_token("apex-cloud-session-check.txt", b"apex-cloud-session-check", _netease_web_cookie())
     return {
         "ok": True,
         "message": "网易云附件网页会话有效",
@@ -1644,69 +1697,91 @@ def check_netease_cloud_session() -> Dict[str, Any]:
     }
 
 
-def _upload_netease_cloud_attachments(attachments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Upload files to 网易云附件 and return link metadata for the outgoing mail.
+def _upload_netease_cloud_attachment(
+    filename: str, content: bytes, cookie: str, report: Callable[..., None],
+) -> Dict[str, Any]:
+    """Send NOS slices and use the finished attachment's download link in SMTP."""
+    size = len(content)
+    report("cloud_prepare")
+    upload = _netease_cloud_token(filename, content, cookie)
+    file_id = upload.get("fileId")
+    if file_id is None or file_id == "":
+        raise QQMailMCPError("网易未返回云附件编号")
+    key = str(upload["nosKey"])
+    token = str(upload["token"])
+    url = _netease_nos_url(str(upload.get("uploadHost") or NETEASE_NOS_UPLOAD_HOST), str(upload["bucketName"]), key)
+    context = str(upload.get("context") or "") if upload.get("new") is False else ""
+    offset = 0
+    if context:
+        offset = _netease_nos_offset(_netease_nos_request(
+            url, token, {"context": context, "version": "1.0"},
+        ))
+        if not 0 <= offset <= size:
+            raise QQMailMCPError("网易返回的云附件续传位置无效")
+    report("cloud_upload", loaded=offset, total=size)
+    view = memoryview(content)
+    while offset < size:
+        end = min(offset + NETEASE_NOS_CHUNK_BYTES, size)
+        response = _netease_nos_request(
+            url, token,
+            {"offset": offset, "complete": "true" if end == size else "false", "context": context, "version": "1.0"},
+            data=view[offset:end],
+        )
+        if _netease_nos_offset(response) != end:
+            raise QQMailMCPError("网易云存储确认的附件字节数与已传输大小不符")
+        offset = end
+        report("cloud_upload", loaded=offset, total=size)
+        new_context = str(response.get("context") or "")
+        if offset < size and not new_context:
+            raise QQMailMCPError("网易未返回下一分片的续传凭据")
+        if offset < size and not context:
+            # This endpoint acknowledges the resume context. Its data can be a
+            # boolean and carries no attachment metadata.
+            _check_netease_cloud_reply(_netease_cloud_request(
+                "POST", NETEASE_CLOUD_CONTEXT_PATH, cookie=cookie,
+                body={"context": new_context, "fileId": file_id, "nosKey": key, "fileSize": size},
+            ), "登记云附件续传")
+        context = new_context
 
-    The official web client stores the binary outside the SMTP MIME message.  The
-    SMTP adapter cannot manufacture the proprietary native attachment envelope, so
-    the returned download URL is placed in the message body as a cloud-attachment
-    link.  This still avoids encoding the original bytes into SMTP and keeps the
-    link backed by 网易's cloud attachment service.
-    """
+    report("cloud_finalize")
+    finished = _cloud_response_data(_netease_cloud_request(
+        "POST", NETEASE_CLOUD_FINISH_PATH, cookie=cookie,
+        body={"fileId": file_id, "nosKey": key, "fileSize": size},
+    ), "确认云附件上传完成")
+    url = str(finished.get("downloadUrl") or finished.get("fileUrl") or "").strip()
+    try:
+        parsed = urlparse(urljoin(NETEASE_CLOUD_API_HOST, url)) if url else None
+        if not parsed or parsed.scheme != "https" or not parsed.hostname or parsed.username is not None:
+            raise ValueError()
+    except ValueError as exc:
+        raise QQMailMCPError("网易未返回可供收件人下载的云附件地址") from exc
+    report("cloud_ready")
+    return {
+        "filename": filename,
+        "size": size,
+        "download_url": parsed.geturl(),
+        "identity": str(finished.get("identity") or "").strip(),
+        "expire_time": finished.get("expireTime"),
+    }
+
+
+def _upload_netease_cloud_attachments(
+    attachments: List[Dict[str, Any]], report: Callable[..., None],
+) -> List[Dict[str, Any]]:
+    cookie = _netease_web_cookie()
     results: List[Dict[str, Any]] = []
-    for item in attachments[:MAX_ATTACHMENTS]:
+    for index, item in enumerate(attachments):
         filename = str(item.get("filename") or "attachment").strip() or "attachment"
-        content = item.get("content") or b""
+        content = item.get("content")
         if not content:
             continue
-        token_payload = _cloud_response_data(_netease_cloud_request(
-            "GET",
-            NETEASE_CLOUD_TOKEN_PATH,
-            query={
-                "fileName": filename,
-                "fileSize": len(content),
-                "md5": hashlib.md5(content).hexdigest(),
-            },
-        ))
-        bucket = str(token_payload.get("bucketName") or "").strip()
-        object_key = str(token_payload.get("nosKey") or "").strip()
-        upload_token = str(token_payload.get("token") or "").strip()
-        if not bucket or not object_key or not upload_token:
-            raise QQMailMCPError(f"网易云附件未返回有效上传令牌：{filename}")
-        upload_host = str(token_payload.get("uploadHost") or NETEASE_CLOUD_API_HOST).rstrip("/")
-        upload_url = f"{upload_host}/{quote(bucket, safe='')}/{quote(object_key, safe='/')}"
-        _netease_cloud_request(
-            "PUT",
-            upload_url,
-            raw=content,
-            headers={
-                "Content-Type": "application/octet-stream",
-                "Content-Length": str(len(content)),
-                "x-nos-token": upload_token,
-            },
-            parse_json=False,
-        )
-        finished = _cloud_response_data(_netease_cloud_request(
-            "POST",
-            NETEASE_CLOUD_FINISH_PATH,
-            body={
-                "fileId": token_payload.get("fileId"),
-                "nosKey": object_key,
-                "fileSize": len(content),
-            },
-            form_body=True,
-        ))
-        download_url = str(finished.get("downloadUrl") or finished.get("fileUrl") or "").strip()
-        identity = str(finished.get("identity") or "").strip()
-        if not download_url and not identity:
-            raise QQMailMCPError(f"网易云附件上传完成但未返回下载地址：{filename}")
-        results.append({
-            "filename": filename,
-            "size": len(content),
-            "download_url": download_url,
-            "identity": identity,
-            "expire_time": finished.get("expireTime"),
-        })
+        try:
+            results.append(_upload_netease_cloud_attachment(
+                filename, content, cookie, lambda phase, **fields: report(phase, index=index, **fields),
+            ))
+        except QQMailMCPError:
+            report("cloud_failed", index=index)
+            raise
     return results
 
 
@@ -1844,6 +1919,8 @@ def _send_smtp_message(
     auth_code: str,
     recipients: List[str],
     message_bytes: bytes,
+    *,
+    progress: Optional[Callable[[int, int], None]] = None,
 ) -> None:
     """提交一封 SMTP 邮件，并保留服务器直接拒收的收件人信息。"""
     import smtplib
@@ -1854,6 +1931,22 @@ def _send_smtp_message(
     try:
         client = smtplib.SMTP_SSL(host, port, timeout=30, context=_mail_tls_context())
         client.login(login_address, auth_code)
+        if progress is not None:
+            send = client.send
+
+            def send_with_progress(data):
+                if isinstance(data, str):
+                    return send(data)
+                # smtplib sends the dot-stuffed DATA payload as bytes after
+                # the server accepts DATA. Leave its SMTP commands untouched.
+                view = memoryview(data)
+                step = 1024 * 1024
+                for offset in range(0, len(view), step):
+                    end = min(offset + step, len(view))
+                    send(view[offset:end])
+                    progress(end, len(view))
+
+            client.send = send_with_progress
         refused = client.sendmail(address, recipients, message_bytes)
         if isinstance(refused, dict) and refused:
             details = []
@@ -1905,6 +1998,7 @@ def send_mail(
     use_large_attachments: bool = False,
     *,
     expected_account_scope: Optional[str] = None,
+    report_progress: Optional[Callable[..., None]] = None,
 ) -> Dict[str, Any]:
     """通过 SMTP 发送邮件；网易云附件和 QQ 超大附件分别走官方网页通道。"""
     config = _account_config(account)
@@ -1930,6 +2024,11 @@ def send_mail(
     if bcc.strip():
         all_recipients.extend(item.strip() for item in re.split(r"[,;，；]", bcc) if item.strip())
 
+    def report(phase, **fields):
+        if report_progress is not None:
+            report_progress(phase, **fields)
+
+    report("preparing")
     original_attachments = list((attachments or [])[:MAX_ATTACHMENTS])
     cloud_candidates = [item for item in original_attachments if item.get("content")]
     empty_attachments = [item for item in original_attachments if item.get("content") == b""]
@@ -1946,15 +2045,18 @@ def send_mail(
     cloud_should_attempt = bool(
         account == "netease_exmail"
         and cloud_candidates
-        and (use_cloud_attachments or len(
-            _build_smtp_message(address, label, to, subject, body, body_html, cc, original_attachments
-            ).as_bytes()
-        ) > MAX_SMTP_MESSAGE_BYTES)
+        and (
+            use_cloud_attachments
+            or sum(len(item["content"]) for item in cloud_candidates) > MAX_SMTP_MESSAGE_BYTES
+            or len(_build_smtp_message(
+                address, label, to, subject, body, body_html, cc, original_attachments,
+            ).as_bytes()) > MAX_SMTP_MESSAGE_BYTES
+        )
     )
     if cloud_should_attempt:
         cloud_attempted = True
         try:
-            cloud_items = _upload_netease_cloud_attachments(cloud_candidates)
+            cloud_items = _upload_netease_cloud_attachments(original_attachments, report)
             if len(cloud_items) != len(cloud_candidates):
                 raise QQMailMCPError("网易云附件未完成全部文件上传")
             outgoing_body, outgoing_body_html = _append_cloud_attachment_links(
@@ -1962,8 +2064,13 @@ def send_mail(
             )
             original_attachments = empty_attachments
         except QQMailMCPError as exc:
+            if use_cloud_attachments:
+                # The composer explicitly selected the cloud delivery mode.
+                # Keep the message unsent so the user can fix the failing upload.
+                raise
             cloud_fallback_reason = str(exc)
             cloud_items = []
+            report("cloud_fallback")
 
     large_should_attempt = bool(
         account == "qq_mail"
@@ -1975,6 +2082,7 @@ def send_mail(
     )
     if large_should_attempt:
         large_attempted = True
+        report("qq_upload")
         try:
             large_items = _upload_qq_large_attachments(cloud_candidates)
             if len(large_items) != len(cloud_candidates):
@@ -1983,9 +2091,11 @@ def send_mail(
                 outgoing_body, outgoing_body_html, large_items,
             )
             original_attachments = empty_attachments
+            report("qq_ready")
         except QQMailMCPError as exc:
             large_fallback_reason = str(exc)
             large_items = []
+            report("qq_fallback")
 
     message = _build_smtp_message(
         address, label, to, subject, outgoing_body, outgoing_body_html, cc, original_attachments,
@@ -2008,7 +2118,8 @@ def send_mail(
             limit_mib = MAX_SMTP_MESSAGE_BYTES / (1024 * 1024)
             raise QQMailMCPError(
                 f"邮件总大小约 {size_mib:.1f}MB，超过普通 SMTP 安全上限 {limit_mib:.0f}MB。"
-                + (f"QQ超大附件上传失败：{large_fallback_reason}" if account == "qq_mail" and large_fallback_reason else "当前仅支持自动拆分多页 PDF；请将其他大附件改用对应邮箱的超大附件或链接发送")
+                + (cloud_fallback_reason or large_fallback_reason
+                   or "当前仅支持自动拆分多页 PDF，请将其他大附件改用对应邮箱的超大附件或链接发送")
             )
         split_index = max(pdf_indexes, key=lambda index: len(original_attachments[index].get("content") or b""))
         pdf_item = original_attachments[split_index]
@@ -2040,9 +2151,18 @@ def send_mail(
                 )
             deliveries.append((part_subject, split_body, split_body_html, part_attachments, part_bytes))
 
-    for part_subject, _, _, part_attachments, part_bytes in deliveries:
+    total_deliveries = len(deliveries)
+    for part, (_, _, _, _, part_bytes) in enumerate(deliveries, start=1):
+        report("smtp_start", part=part, parts=total_deliveries)
+
+        def report_smtp(loaded, total):
+            report("smtp_upload", loaded=loaded, total=total, part=part, parts=total_deliveries)
+
         try:
-            _send_smtp_message(account, address, login_address, auth_code, all_recipients, part_bytes)
+            _send_smtp_message(
+                account, address, login_address, auth_code, all_recipients, part_bytes,
+                progress=report_smtp if report_progress is not None else None,
+            )
         except QQMailMCPError as exc:
             if not submitted_messages:
                 raise

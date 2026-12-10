@@ -558,6 +558,11 @@
     },
     {
       "method": "POST",
+      "path": "/api/automated-filing/execution-preview",
+      "source": "backend/automated_filing.py"
+    },
+    {
+      "method": "POST",
       "path": "/api/automated-filing/folder/select",
       "source": "backend/automated_filing.py"
     },
@@ -639,6 +644,21 @@
     {
       "method": "GET",
       "path": "/api/automated-filing/jobs/{job_id}/execution-plan",
+      "source": "backend/automated_filing.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/automated-filing/jobs/{job_id}/execution-run",
+      "source": "backend/automated_filing.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/automated-filing/jobs/{job_id}/execution-run",
+      "source": "backend/automated_filing.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/automated-filing/jobs/{job_id}/execution-save",
       "source": "backend/automated_filing.py"
     },
     {
@@ -2602,6 +2622,11 @@
       "source": "backend/court_directory.py"
     },
     {
+      "method": "PUT",
+      "path": "/api/court-directory/departments/{department_id}",
+      "source": "backend/court_directory.py"
+    },
+    {
       "method": "POST",
       "path": "/api/court-directory/discover",
       "source": "backend/court_directory.py"
@@ -2628,6 +2653,11 @@
     },
     {
       "method": "GET",
+      "path": "/api/court-directory/people/{person_id}",
+      "source": "backend/court_directory.py"
+    },
+    {
+      "method": "PUT",
       "path": "/api/court-directory/people/{person_id}",
       "source": "backend/court_directory.py"
     },

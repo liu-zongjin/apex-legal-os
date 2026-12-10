@@ -1,4 +1,25 @@
 
+async function* readNdjson(response) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let tail = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      tail += decoder.decode(value, { stream: !done });
+      const lines = tail.split('\n');
+      tail = done ? '' : lines.pop();
+      for (const line of lines) {
+        if (line.trim()) yield JSON.parse(line);
+      }
+      if (done) return;
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 async function apiFetch(path, options = {}) {
   const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
   console.log('apiFetch:', url, options);

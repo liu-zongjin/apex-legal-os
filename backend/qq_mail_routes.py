@@ -5,20 +5,81 @@ from __future__ import annotations
 import asyncio
 import datetime
 import functools
+import json
+import logging
 import os
+import threading
+import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, NamedTuple, Optional
 from urllib.parse import quote
 
 import aiofiles
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from . import qq_mail_mcp
 from .mail_invoices import (
     InvoiceService, _INVOICE_AUTOMATION_EXTENSIONS, _invoice_export_key, _normalize_invoice_automation_task,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def _mail_send_stream(send: Callable[..., Dict[str, Any]]) -> StreamingResponse:
+    async def events():
+        loop = asyncio.get_running_loop()
+        updates = asyncio.Queue()
+        closed = threading.Event()
+        last_tick = float("-inf")
+
+        def report(phase, **fields):
+            nonlocal last_tick
+            if closed.is_set():
+                return
+            if 0 < fields.get("loaded", 0) < fields.get("total", 0):
+                now = time.monotonic()
+                if now - last_tick < 0.1:
+                    return
+                last_tick = now
+            else:
+                last_tick = float("-inf")
+            loop.call_soon_threadsafe(updates.put_nowait, {"phase": phase, **fields})
+
+        async def run():
+            try:
+                result = await loop.run_in_executor(None, functools.partial(send, report_progress=report))
+                updates.put_nowait({"result": result})
+            except qq_mail_mcp.MailboxScopeChanged as exc:
+                updates.put_nowait({"status": 409, "error": str(exc)})
+            except qq_mail_mcp.NeteaseCloudSessionError as exc:
+                updates.put_nowait({"status": 502, "error": str(exc), "code": "netease_session_required"})
+            except qq_mail_mcp.QQMailMCPError as exc:
+                updates.put_nowait({"status": 502, "error": str(exc)})
+            except Exception:
+                # HTTP headers have been sent. Complete the stream with an error.
+                logger.exception("Mailbox send failed")
+                updates.put_nowait({"status": 500, "error": "未收到发送确认，请先核对已发送邮件"})
+
+        task = asyncio.create_task(run())
+        try:
+            while True:
+                update = await updates.get()
+                yield json.dumps(update, ensure_ascii=False) + "\n"
+                if "phase" not in update:
+                    break
+        finally:
+            closed.set()
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    return StreamingResponse(
+        events(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no", "Content-Encoding": "identity"},
+    )
 
 
 class QQMailInvoiceScanRequest(BaseModel):
@@ -107,6 +168,7 @@ def create_router(runtime_dir: Path, *, frontend_dir: Path) -> MailRoutes:
 
     @router.post("/api/qq-mail/send")
     async def qq_mail_send(
+        request: Request,
         account: str = Form("qq_mail"),
         to: str = Form(""),
         cc: str = Form(""),
@@ -131,19 +193,19 @@ def create_router(runtime_dir: Path, *, frontend_dir: Path) -> MailRoutes:
             except (OSError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=f"无法读取附件「{filename}」，请重新添加后再发送") from exc
             attachment_items.append({"filename": filename, "content": data})
+        send = functools.partial(
+            qq_mail_mcp.send_mail,
+            account=account,
+            to=to, cc=cc, bcc=bcc, subject=subject, body=body, body_html=body_html,
+            attachments=attachment_items,
+            use_cloud_attachments=str(use_cloud_attachments or "").strip().lower() in {"1", "true", "yes", "on"},
+            use_large_attachments=str(use_large_attachments or "").strip().lower() in {"1", "true", "yes", "on"},
+            expected_account_scope=account_scope,
+        )
+        if "application/x-ndjson" in request.headers.get("accept", ""):
+            return _mail_send_stream(send)
         try:
-            result = await loop.run_in_executor(
-                None,
-                functools.partial(
-                    qq_mail_mcp.send_mail,
-                    account=account,
-                    to=to, cc=cc, bcc=bcc, subject=subject, body=body, body_html=body_html,
-                    attachments=attachment_items,
-                    use_cloud_attachments=str(use_cloud_attachments or "").strip().lower() in {"1", "true", "yes", "on"},
-                    use_large_attachments=str(use_large_attachments or "").strip().lower() in {"1", "true", "yes", "on"},
-                    expected_account_scope=account_scope,
-                ),
-            )
+            result = await loop.run_in_executor(None, send)
         except qq_mail_mcp.MailboxScopeChanged as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except qq_mail_mcp.QQMailMCPError as exc:
@@ -197,7 +259,6 @@ def create_router(runtime_dir: Path, *, frontend_dir: Path) -> MailRoutes:
         """Build every selected file and its export history off the API event loop."""
         archive = await asyncio.get_running_loop().run_in_executor(None, functools.partial(invoices._prepare_invoice_export, payload))
         filename = f"邮箱发票_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
-        from fastapi.responses import StreamingResponse
         return StreamingResponse(archive, media_type="application/zip", headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
 
     @router.get("/api/qq-mail/invoices/history")

@@ -486,10 +486,14 @@ _FILING_READ_ONLY_PATHS = {
     "/yzw-zxfw-lafw/api/v3/pz/court/tree/all",
     "/yzw-zxfw-lafw/api/v1/ay/tree/batch",
     "/yzw-zxfw-sxfw/api/v1/user/info",
+    "/yzw-zxfw-lafw/api/v3/layy/listMz",
 }
 _FILING_COURT_DETAILS_PATH = re.compile(
-    r"/yzw-zxfw-lafw/api/v3/pz/(?:fyinfo/[0-9A-Za-z_-]+|fy/ajlx/[0-9A-Za-z_-]+/sp)"
+    r"/yzw-zxfw-lafw/api/v3/pz/(?:fyinfo/[0-9A-Za-z_-]+|fy/[0-9A-Za-z_-]+|fy/ajlx/[0-9A-Za-z_-]+/(?:sp|zx)|layymb/[0-9A-Za-z_-]+/1501_000001-1002)"
 )
+_FILING_EXECUTION_CASES = "/yzw-zxfw-ajfw/api/v1/ysajlist"
+_FILING_EXECUTION_CASE_DETAIL = re.compile(r"/yzw-zxfw-ajfw/api/v1/ajxx/（[0-9]{4}）[\u4e00-\u9fa50-9—-]+号")
+_FILING_EXECUTION_BASIS = "/yzw-zxfw-lafw/api/v3/zxyj"
 _FILING_ACCOUNT: ContextVar[str] = ContextVar("filing_court_account", default="")
 
 
@@ -531,12 +535,23 @@ async def automated_filing_api_call(method: str, path: str, payload: dict[str, A
         "/yzw-zxfw-ajfw/api/v1/saveSddzFile",
         "/yzw-zxfw-lafw/api/v3/ysla/ay/pz",
     }
-    metadata_read = clean_path in _FILING_READ_ONLY_PATHS or _FILING_COURT_DETAILS_PATH.fullmatch(clean_path)
+    metadata_read = (clean_path in _FILING_READ_ONLY_PATHS
+                     or _FILING_COURT_DETAILS_PATH.fullmatch(clean_path)
+                     or _FILING_EXECUTION_CASE_DETAIL.fullmatch(urllib.parse.unquote(clean_path)))
     draft_create = verb == "POST" and clean_path == "/yzw-zxfw-lafw/api/v3/layy"
     if metadata_read and verb != "GET":
         raise CourtOnlineError("法院、案由和账号查询仅支持读取", 422)
+    if clean_path == _FILING_EXECUTION_CASES:
+        query = payload if isinstance(payload, dict) else {}
+        if (verb != "POST" or set(query) != {"sfsx", "ajlb", "sfid"}
+                or query.get("sfsx") != 1 or query.get("ajlb") != "1501_000001-0300;1501_000001-1300;"
+                or not re.fullmatch(r"[0-9A-Za-z_-]+", str(query.get("sfid") or ""))):
+            raise CourtOnlineError("仅允许按官网民商申请执行条件读取原审案件", 422)
+    if clean_path == _FILING_EXECUTION_BASIS and verb != "PATCH":
+        raise CourtOnlineError("执行依据仅支持保存", 422)
     allowed_upload_signature = clean_path == "/yzw-zxfw-ajfw/api/v1/file/upload/signature"
-    if not clean_path.startswith("/yzw-zxfw-lafw/api/v3/layy") and clean_path not in approved_auxiliary_paths and not metadata_read:
+    if (not clean_path.startswith("/yzw-zxfw-lafw/api/v3/layy") and clean_path not in approved_auxiliary_paths
+            and clean_path not in {_FILING_EXECUTION_CASES, _FILING_EXECUTION_BASIS} and not metadata_read):
         raise CourtOnlineError("不允许调用该一张网接口", 422)
     # 最终提交及所有认证相关接口永远不进入自动化白名单。
     if not allowed_upload_signature and any(token in clean_path.lower() for token in ("submit", "commit", "captcha", "sign", "verify", "auth")):
@@ -559,7 +574,8 @@ async def automated_filing_api_call(method: str, path: str, payload: dict[str, A
     try:
         # OCR uses GET but appends parties. A timeout is an unknown write
         # outcome, never permission to replay it. Ordinary detail GETs retry.
-        retryable = verb in {"GET", "PATCH", "DELETE"} and clean_path != "/yzw-zxfw-lafw/api/v3/layy/ocr"
+        retryable = (verb in {"GET", "PATCH", "DELETE"}
+                     and clean_path not in {"/yzw-zxfw-lafw/api/v3/layy/ocr", _FILING_EXECUTION_BASIS})
         response = None
         for attempt in range(4):
             try:
@@ -610,7 +626,7 @@ async def automated_filing_api_call(method: str, path: str, payload: dict[str, A
         raise CourtOnlineError(f"一张网接口响应异常（HTTP {response.status_code}，未返回 JSON 数据）") from exc
     if isinstance(data, dict) and data.get("success") is False:
         raise CourtOnlineError(str(data.get("message") or "一张网接口拒绝了本次写入"), 422)
-    if (metadata_read or draft_create) and isinstance(data, dict):
+    if (metadata_read or draft_create or clean_path in {_FILING_EXECUTION_CASES, _FILING_EXECUTION_BASIS}) and isinstance(data, dict):
         code = str(data.get("code") or "")
         if code in {"401", "403"}:
             raise CourtOnlineError("一张网登录已失效或无权读取立案信息，请核对账号后重新登录", int(code))
@@ -2136,21 +2152,29 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
     def court_status():
         account_id = _active_account_id()
         with get_db() as conn:
-            pending = conn.execute("SELECT COUNT(*) FROM case_manager_court_online_records WHERE account_id=? AND (unread=1 OR (kind='delivery' AND delivery_status='1'))", (account_id,)).fetchone()[0]
-            record_counts = {
-                row["kind"]: int(row["n"])
-                for row in conn.execute("SELECT kind, COUNT(*) AS n FROM case_manager_court_online_records WHERE account_id=? GROUP BY kind", (account_id,)).fetchall()
-            }
-            case_count = int(conn.execute("SELECT COUNT(*) FROM case_manager_court_online_cases WHERE account_id=?", (account_id,)).fetchone()[0])
-            trial_count = int(conn.execute("SELECT COUNT(*) FROM case_manager_court_online_cases WHERE account_id=? AND ajlb='sp'", (account_id,)).fetchone()[0])
-            execute_count = int(conn.execute("SELECT COUNT(*) FROM case_manager_court_online_cases WHERE account_id=? AND ajlb='zx'", (account_id,)).fetchone()[0])
-            bankruptcy_count = int(conn.execute("SELECT COUNT(*) FROM case_manager_court_online_cases WHERE account_id=? AND ajlb='pc'", (account_id,)).fetchone()[0])
-            layy_count = int(conn.execute("SELECT COUNT(*) FROM case_manager_court_online_layy WHERE account_id=? AND CAST(COALESCE(json_extract(raw_json,'$.isDel'),0) AS TEXT)<>'1'", (account_id,)).fetchone()[0])
-            layy_trial = int(conn.execute("SELECT COUNT(*) FROM case_manager_court_online_layy WHERE account_id=? AND category='sp' AND CAST(COALESCE(json_extract(raw_json,'$.isDel'),0) AS TEXT)<>'1'", (account_id,)).fetchone()[0])
-            layy_execute = int(conn.execute("SELECT COUNT(*) FROM case_manager_court_online_layy WHERE account_id=? AND category='zx' AND CAST(COALESCE(json_extract(raw_json,'$.isDel'),0) AS TEXT)<>'1'", (account_id,)).fetchone()[0])
-            layy_bankruptcy = int(conn.execute("SELECT COUNT(*) FROM case_manager_court_online_layy WHERE account_id=? AND category='pc' AND CAST(COALESCE(json_extract(raw_json,'$.isDel'),0) AS TEXT)<>'1'", (account_id,)).fetchone()[0])
-            hearing_count = int(conn.execute("SELECT COUNT(*) FROM case_manager_court_online_hearings WHERE account_id=?", (account_id,)).fetchone()[0])
-        return {**settings(), "unread_count": int(pending),
+            records = conn.execute("""
+                SELECT kind, COUNT(*) AS total,
+                       COUNT(CASE WHEN unread=1 OR (kind='delivery' AND delivery_status='1') THEN 1 END) AS pending
+                FROM case_manager_court_online_records WHERE account_id=? GROUP BY kind
+            """, (account_id,)).fetchall()
+            record_counts = {row["kind"]: row["total"] for row in records}
+            cases = conn.execute("""
+                SELECT COUNT(*), COUNT(CASE WHEN ajlb='sp' THEN 1 END),
+                       COUNT(CASE WHEN ajlb='zx' THEN 1 END), COUNT(CASE WHEN ajlb='pc' THEN 1 END)
+                FROM case_manager_court_online_cases WHERE account_id=?
+            """, (account_id,)).fetchone()
+            filings = conn.execute("""
+                SELECT COUNT(*), COUNT(CASE WHEN category='sp' THEN 1 END),
+                       COUNT(CASE WHEN category='zx' THEN 1 END), COUNT(CASE WHEN category='pc' THEN 1 END)
+                FROM case_manager_court_online_layy
+                WHERE account_id=? AND CAST(COALESCE(json_extract(raw_json,'$.isDel'),0) AS TEXT)<>'1'
+            """, (account_id,)).fetchone()
+            hearing_count = conn.execute(
+                "SELECT COUNT(*) FROM case_manager_court_online_hearings WHERE account_id=?", (account_id,),
+            ).fetchone()[0]
+        case_count, trial_count, execute_count, bankruptcy_count = cases
+        layy_count, layy_trial, layy_execute, layy_bankruptcy = filings
+        return {**settings(), "unread_count": sum(row["pending"] for row in records),
                 "record_count": sum(record_counts.values()),
                 "todo_count": record_counts.get("todo", 0),
                 "message_count": record_counts.get("message", 0),

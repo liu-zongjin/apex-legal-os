@@ -271,7 +271,7 @@ from .storage_inventory import (
 from . import storage_bridge_logs
 from .pwa import PWA_SHELL_VERSION
 from .runtime_paths import resolve_runtime_directories
-from .runtime_version import source_fingerprint, SourceMonitor
+from .runtime_version import application_source_monitor
 
 # ─────────────────────────────────────────────
 # 路径配置（兼容 PyInstaller 打包环境）
@@ -290,8 +290,8 @@ ARTICLE_IMAGE_DIR = Path(
 ARTICLE_IMAGE_DIR.mkdir(parents=True, exist_ok=True)
 APP_VERSION = "2026.08.02-debug-safety1"
 DEFAULT_PORT = int(os.environ.get("PORT", "8000"))
-RUNTIME_SOURCE_VERSION = source_fingerprint(_SOURCE_DIR)
-_SOURCE_MONITOR = SourceMonitor(_SOURCE_DIR, RUNTIME_SOURCE_VERSION)
+_SOURCE_MONITOR = application_source_monitor(_SOURCE_DIR)
+RUNTIME_SOURCE_VERSION = _SOURCE_MONITOR.runtime_version
 
 def runtime_source_status(base_dir, runtime_version):
     _SOURCE_MONITOR.start()
@@ -9359,6 +9359,11 @@ app.on_event("shutdown")(_preservation_renewals.stop)
 async def _automated_filing_call_ai(model: str, messages: List[Dict[str, str]]):
     """Use the model selected for automated filing in AI API 管理."""
     requested = ai_config_module.effective_purpose_model("automated_filing")
+    # WorkBuddy's document capability resolves to its configured provider.
+    # Keep the model used to select visual input identical to the transport.
+    from .ai_capabilities import document_model, has_image_input
+    if has_image_input(messages):
+        requested = document_model(requested)
     if requested not in ALLOWED_MODELS:
         raise RuntimeError("自动化立案未配置可用的 AI API 或模型")
     result, actual = await _call_ai_with_fallback(
@@ -9760,9 +9765,9 @@ def _home_reminder_item(row: sqlite3.Row, item_type: str, due_field: str, label:
     }
 
 
-async def _build_home_reminder_center():
-    """Homepage aggregate for time-sensitive case work and unread incoming messages."""
-    today = datetime.date.today()
+def _build_home_local_reminders(today=None):
+    """Read case deadlines and judicial notices without accessing mail."""
+    today = today or datetime.date.today()
     end_date = today + datetime.timedelta(days=14)
     start_text, end_text = today.isoformat(), end_date.isoformat()
     items: List[Dict[str, Any]] = []
@@ -9830,10 +9835,22 @@ async def _build_home_reminder_center():
                 "target": {"kind": "case", "view": "judicialMessages", "item_id": int(row["id"])},
             })
 
+    return {
+        "window": {"from": start_text, "to": end_text},
+        "counts": counts,
+        "items": items,
+        "updated_at": datetime.datetime.now().isoformat(timespec="seconds"),
+    }
+
+
+async def _read_home_reminder_mail(accounts):
     # Mail is queried outside SQLite and failure of one account must not hide case deadlines.
     mail_errors: List[str] = []
+    items = []
     chinese_text = re.compile(r"[\u3400-\u9fff]")
-    for account in ("qq_mail", "qq_exmail", "netease_exmail"):
+    for account, scope in zip(qq_mail_mcp.MAILBOX_CONFIGS, accounts):
+        if qq_mail_mcp.configured_mailbox_account_scope(account) != scope:
+            continue
         try:
             mail_page = await run_in_threadpool(
                 functools.partial(qq_mail_mcp.list_mail_page, limit=50, unread_only=True, account=account, folder="inbox")
@@ -9842,7 +9859,7 @@ async def _build_home_reminder_center():
             mail_errors.append(str(exc))
             continue
         if (not mail_page["cache_scope"]
-                or mail_page["account_scope"] != qq_mail_mcp.configured_mailbox_account_scope(account)):
+                or mail_page["account_scope"] != scope):
             continue
         for mail in mail_page["mails"]:
             # The subject is available without downloading the body, so this deliberately
@@ -9850,7 +9867,6 @@ async def _build_home_reminder_center():
             subject = str(mail.get("subject") or "（无主题）")
             if not chinese_text.search(subject):
                 continue
-            counts["mails"] += 1
             items.append({
                 "id": str(mail.get("uid") or ""), "type": "mail", "label": "未读邮件",
                 "title": subject,
@@ -9866,9 +9882,12 @@ async def _build_home_reminder_center():
                 },
             })
 
-    def sort_key(item: Dict[str, Any]):
+    return {"items": items, "errors": mail_errors}
+
+
+def _order_home_reminders(items, end_date):
+    def sort_key(item):
         date = _home_reminder_date(item.get("due_at") or "")
-        # Deadline items lead by date; newly received messages then follow newest-first.
         if item["type"] == "preservationRenewals":
             return (-1, date or end_date, item["id"])
         if item["type"] in {"autoHearings", "autoDeliveries"}:
@@ -9877,29 +9896,23 @@ async def _build_home_reminder_center():
             return (0, date or end_date, 0)
         return (1, datetime.date.max, -int(item.get("id") or 0) if str(item.get("id") or "").isdigit() else 0)
 
-    return {
-        "window": {"from": start_text, "to": end_text},
-        "counts": counts,
-        "items": sorted(items, key=sort_key),
-        "mail_errors": mail_errors,
-        "updated_at": datetime.datetime.now().isoformat(timespec="seconds"),
-    }
+    return sorted(items, key=sort_key)
 
 
 _HOME_REMINDER_CACHE: Dict[str, Any] = {}
-_HOME_REMINDER_MAIL_CHECK_INTERVAL = datetime.timedelta(minutes=3)
+_HOME_REMINDER_MAIL_CHECK_SECONDS = 180
 
 
 def _home_reminder_mail_accounts():
     return tuple(qq_mail_mcp.configured_mailbox_account_scope(account) for account in qq_mail_mcp.MAILBOX_CONFIGS)
 
 
-def _home_reminder_local_signature() -> str:
+def _home_reminder_local_signature(today=None) -> str:
     """Cheaply detect changes in local reminders without rebuilding the dashboard."""
-    today = datetime.date.today()
+    today = today or datetime.date.today()
     end_date = today + datetime.timedelta(days=14)
     start_text, end_text = today.isoformat(), end_date.isoformat()
-    snapshots: List[tuple] = []
+    snapshots: List[tuple] = [(start_text, end_text)]
     queries = (
         """SELECT COUNT(*),COALESCE(MAX(t.updated_at),'') FROM case_manager_todos t
              LEFT JOIN case_manager_cases c ON c.id=t.case_id
@@ -9937,38 +9950,119 @@ def _home_reminder_local_signature() -> str:
     return hashlib.sha1(json.dumps(snapshots, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
-@app.get("/api/home/reminder-center")
-async def home_reminder_center():
-    """Return a cached reminder payload unless local state or scheduled mail checks changed it."""
-    now = datetime.datetime.now()
-    local_signature = _home_reminder_local_signature()
-    mail_accounts = _home_reminder_mail_accounts()
-    cached = _HOME_REMINDER_CACHE
-    mail_check_due = (
-        not cached or cached.get("mail_accounts") != mail_accounts or now >= cached.get("mail_check_after", now)
-    )
-    if cached and cached.get("local_signature") == local_signature and not mail_check_due:
-        return {**cached["payload"], "version": cached["version"], "changed": False}
+def _home_reminder_local():
+    today = datetime.date.today()
+    signature = _home_reminder_local_signature(today)
+    cache = _HOME_REMINDER_CACHE
+    if signature != cache.get("local_signature"):
+        cache["local"] = _build_home_local_reminders(today)
+        cache["local_signature"] = signature
+    return cache["local"]
 
-    payload = await _build_home_reminder_center()
-    if _home_reminder_mail_accounts() != mail_accounts:
-        payload["items"] = [item for item in payload["items"] if item["type"] != "mail"]
-        payload["counts"]["mails"] = 0
-        return {**payload, "changed": True}
-    version_source = {"counts": payload["counts"], "items": payload["items"]}
+
+async def _refresh_home_reminder_mail(accounts):
+    started = asyncio.get_running_loop().time()
+    mail = await _read_home_reminder_mail(accounts)
+    if accounts == _home_reminder_mail_accounts():
+        cache = _HOME_REMINDER_CACHE
+        cache["mail"] = mail
+        cache["mail_accounts"] = accounts
+        cache["mail_check_after"] = started + _HOME_REMINDER_MAIL_CHECK_SECONDS
+
+
+def _queue_home_reminder_mail(accounts):
+    cache = _HOME_REMINDER_CACHE
+    refresh = cache.get("mail_refresh")
+    if refresh is None or refresh.done():
+        refresh = cache["mail_refresh"] = asyncio.create_task(_refresh_home_reminder_mail(accounts))
+        cache["refresh_accounts"] = accounts
+    return refresh, cache["refresh_accounts"]
+
+
+def _home_reminder_response(local, mail):
+    cache = _HOME_REMINDER_CACHE
+    if local is cache.get("response_local") and mail is cache.get("response_mail"):
+        return {**cache["response"], "changed": False}
+
+    counts = {**local["counts"], "mails": len(mail["items"]) if mail else 0}
+    items = _order_home_reminders(
+        local["items"] + (mail["items"] if mail else []),
+        datetime.date.fromisoformat(local["window"]["to"]),
+    )
     version = hashlib.sha1(
-        json.dumps(version_source, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        json.dumps({"counts": counts, "items": items}, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-    changed = version != cached.get("version")
-    _HOME_REMINDER_CACHE.clear()
-    _HOME_REMINDER_CACHE.update({
-        "payload": payload,
-        "version": version,
-        "local_signature": local_signature,
-        "mail_accounts": mail_accounts,
-        "mail_check_after": now + _HOME_REMINDER_MAIL_CHECK_INTERVAL,
-    })
-    return {**payload, "version": version, "changed": changed}
+    previous = cache.get("response", {}).get("version")
+    response = {**local, "counts": counts, "items": items, "mail_errors": mail["errors"] if mail else [], "version": version}
+    cache.update(response=response, response_local=local, response_mail=mail)
+    return {**response, "changed": version != previous}
+
+
+def _home_reminder_stream(request, updates):
+    import zlib
+    from fastapi.responses import StreamingResponse
+
+    headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no", "Vary": "Accept, Accept-Encoding"}
+    compressor = None
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        compressor = zlib.compressobj(level=5, wbits=31)
+        headers["Content-Encoding"] = "gzip"
+
+    async def body():
+        async for event in updates:
+            data = (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+            # Flush the local reminders immediately even when the client accepts gzip.
+            yield compressor.compress(data) + compressor.flush(zlib.Z_SYNC_FLUSH) if compressor else data
+        if compressor:
+            yield compressor.flush()
+
+    return StreamingResponse(body(), media_type="application/x-ndjson", headers=headers)
+
+
+@app.get("/api/home/reminder-center")
+async def home_reminder_center(request: Request):
+    """The legacy JSON response waits for mail. Streaming clients receive local reminders first."""
+    cache = _HOME_REMINDER_CACHE
+    local = _home_reminder_local()
+    accounts = _home_reminder_mail_accounts()
+    mail = cache.get("mail") if cache.get("mail_accounts") == accounts else None
+    if mail is not None and asyncio.get_running_loop().time() < cache["mail_check_after"]:
+        return _home_reminder_response(local, mail)
+
+    refresh, refreshing_accounts = _queue_home_reminder_mail(accounts)
+
+    async def finish():
+        await asyncio.shield(refresh)
+        if _home_reminder_mail_accounts() != accounts:
+            return None
+        if refreshing_accounts != accounts and cache.get("mail_accounts") != accounts:
+            next_refresh, _ = _queue_home_reminder_mail(accounts)
+            await asyncio.shield(next_refresh)
+        if cache.get("mail_accounts") == accounts == _home_reminder_mail_accounts():
+            return cache["mail"]
+        return None
+
+    if "application/x-ndjson" not in request.headers.get("accept", ""):
+        return _home_reminder_response(local, await finish())
+
+    async def updates():
+        preview_mail = mail if accounts == _home_reminder_mail_accounts() else None
+        yield {"local": _home_reminder_response(local, preview_mail)}
+        fresh_mail = await finish()
+        result = _home_reminder_response(local, fresh_mail)
+        yield {"mail": [item for item in result["items"] if item["type"] == "mail"],
+               "mail_errors": result["mail_errors"], "mail_pending": fresh_mail is None,
+               "version": result["version"]}
+
+    return _home_reminder_stream(request, updates())
+
+
+@app.on_event("shutdown")
+async def _stop_home_reminder_mail():
+    refresh = _HOME_REMINDER_CACHE.pop("mail_refresh", None)
+    if refresh is not None and not refresh.done():
+        refresh.cancel()
+        await asyncio.gather(refresh, return_exceptions=True)
 
 
 class InterestParameterRecognitionRequest(BaseModel):

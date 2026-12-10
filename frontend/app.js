@@ -188,6 +188,7 @@ const TAB_TYPES = {
   SKILL_MANAGER: 'skill_manager', // Skill 管理
   WORKBUDDY_MANAGER: 'workbuddy_manager', // WorkBuddy 连接器
   RECORDING: 'recording',     // 会议录音 · 实时转写
+  EMAIL: 'email',             // 统一电子邮箱入口
   QQ_MAIL: 'qq_mail',        // QQ 邮箱邮件管理
   QQ_EXMAIL: 'qq_exmail',    // 腾讯企业邮箱邮件管理
   NETEASE_EXMAIL: 'netease_exmail', // 网易企业邮箱邮件管理
@@ -352,6 +353,7 @@ const TOOL_TAB_TYPES = new Set([
   TAB_TYPES.AI_ASK,
   TAB_TYPES.CASE_AI,
   TAB_TYPES.RECORDING,
+  TAB_TYPES.EMAIL,
   TAB_TYPES.QQ_MAIL,
   TAB_TYPES.QQ_EXMAIL,
   TAB_TYPES.NETEASE_EXMAIL,
@@ -403,6 +405,7 @@ const TAB_ICONS = {
   [TAB_TYPES.MCP_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.6" y="3.4" width="4" height="4" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="8.4" y="3.4" width="4" height="4" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="1.6" y="8.6" width="4" height="3.6" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="8.4" y="8.6" width="4" height="3.6" rx="1" stroke="currentColor" stroke-width="1.2"/></svg>',
   [TAB_TYPES.SKILL_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M3 1.8h8v10.4H3z" stroke="currentColor" stroke-width="1.2"/><path d="M5 4.4h4M5 7h4M5 9.6h2.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.RECORDING]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="5" y="1.5" width="4" height="7.5" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M2 9.5a5 5 0 0010 0M7 13v1.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+  [TAB_TYPES.EMAIL]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="3" width="11" height="8" rx="1.4" stroke="currentColor" stroke-width="1.2"/><path d="M2 4l5 3.4L12 4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   [TAB_TYPES.QQ_MAIL]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="3" width="11" height="8" rx="1.4" stroke="currentColor" stroke-width="1.2"/><path d="M2 4l5 3.4L12 4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   [TAB_TYPES.QQ_EXMAIL]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="3" width="11" height="8" rx="1.4" stroke="currentColor" stroke-width="1.2"/><path d="M2 4l5 3.4L12 4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 11.2h6.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
   [TAB_TYPES.NETEASE_EXMAIL]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="3" width="11" height="8" rx="1.4" stroke="currentColor" stroke-width="1.2"/><path d="M2 4l5 3.4L12 4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 11.2h6.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="11.2" cy="2.2" r="1.1" fill="currentColor"/></svg>',
@@ -498,6 +501,7 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
         (type === TAB_TYPES.SKILL_MANAGER) ||
         (type === TAB_TYPES.WORKBUDDY_MANAGER) ||
         (type === TAB_TYPES.RECORDING) ||
+        (type === TAB_TYPES.EMAIL) ||
         (type === TAB_TYPES.QQ_MAIL) ||
         (type === TAB_TYPES.QQ_EXMAIL) ||
         (type === TAB_TYPES.NETEASE_EXMAIL) ||
@@ -754,8 +758,12 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
       pageEl.innerHTML = '<iframe src="/recording" class="tab-iframe recording-frame" frameborder="0" title="会议录音" allow="microphone; autoplay; fullscreen"></iframe>';
       break;
 
+    case TAB_TYPES.EMAIL:
+      pageEl.innerHTML = '<iframe src="/qq-mail" class="tab-iframe qq-mail-frame" frameborder="0" title="电子邮箱"></iframe>';
+      break;
+
     case TAB_TYPES.QQ_MAIL:
-      pageEl.innerHTML = '<iframe src="/qq-mail" class="tab-iframe qq-mail-frame" frameborder="0" title="QQ 邮箱邮件管理"></iframe>';
+      pageEl.innerHTML = '<iframe src="/qq-mail?account=qq_mail" class="tab-iframe qq-mail-frame" frameborder="0" title="QQ 邮箱邮件管理"></iframe>';
       break;
 
     case TAB_TYPES.QQ_EXMAIL:
@@ -5441,6 +5449,7 @@ function initOpenPagesOverview() {
     [TAB_TYPES.MCP_MANAGER]: ['刷新状态', '查找'],
     [TAB_TYPES.SKILL_MANAGER]: ['添加本地 Skill', '重新扫描'],
     [TAB_TYPES.RECORDING]: ['开始录音', '上传音频', '历史录音'],
+    [TAB_TYPES.EMAIL]: ['写信', '查收', '刷新'],
     [TAB_TYPES.QQ_MAIL]: ['写信', '查收', '刷新'],
     [TAB_TYPES.QQ_EXMAIL]: ['写信', '查收', '刷新'],
     [TAB_TYPES.NETEASE_EXMAIL]: ['写信', '查收', '刷新'],
@@ -5872,6 +5881,10 @@ function openQuickApprovalTab() {
   openTab(TAB_TYPES.QUICK_APPROVAL, '快速报批');
 }
 
+function openEmailTab() {
+  openTab(TAB_TYPES.EMAIL, '电子邮箱');
+}
+
 /**
  * 打开 QQ 邮箱邮件管理
  */
@@ -6194,9 +6207,7 @@ const LEGAL_ASSISTANT_TOOLS = [
   { id: 'ai_ask', title: 'AI增强', desc: '全库检索', group: 'ai', icon: LEGAL_TOOL_ICONS.ai, highFrequency: true, action: () => { askContext = null; openAskPanel(); } },
   { id: 'case_ai', title: '案件 AI 管理', desc: '全部案件与一张网资料', group: 'ai', icon: LEGAL_TOOL_ICONS.ai, highFrequency: true, action: () => { openCaseAiPanel(); } },
   { id: 'interest', title: '计算工具', desc: '利息及费用计算', group: 'tool', icon: LEGAL_TOOL_ICONS.calculator, highFrequency: true, action: openInterestCalcTab },
-  { id: 'qq_mail', title: 'QQ邮箱', desc: '邮件与发票', group: 'mail', icon: LEGAL_TOOL_ICONS.mail, highFrequency: true, action: openQqMailTab },
-  { id: 'qq_exmail', title: '腾讯企业邮箱', desc: '企业邮件与发票', group: 'mail', icon: LEGAL_TOOL_ICONS.exmail, highFrequency: true, action: openQqExmailTab },
-  { id: 'netease_exmail', title: '网易企业邮箱', desc: '企业邮件与发票', group: 'mail', icon: LEGAL_TOOL_ICONS.exmail, highFrequency: true, action: openNeteaseExmailTab },
+  { id: 'qq_mail', title: '电子邮箱', desc: '查收邮件与发票', group: 'mail', icon: LEGAL_TOOL_ICONS.mail, highFrequency: true, action: openEmailTab },
   { id: 'invoice_center', title: '发票中心', desc: '发票识别与预览', group: 'mail', icon: LEGAL_TOOL_ICONS.invoice, highFrequency: true, action: openInvoiceCenterTab },
   { id: 'mingsi_meeting', title: '会议室预定', desc: '明思会议室申请', group: 'tool', icon: LEGAL_TOOL_ICONS.meeting, highFrequency: true, action: openMingsiMeetingTab },
   { id: 'scanner_inbox', title: '打印机扫描盘', desc: '局域网扫描件取件', group: 'tool', icon: LEGAL_TOOL_ICONS.scanner, highFrequency: true, action: openScannerInboxTab },
@@ -6214,6 +6225,7 @@ function normalizedLegalAssistantToolOrder(order) {
   const knownIds = new Set(LEGAL_ASSISTANT_TOOLS.map(tool => tool.id));
   const normalized = [];
   (Array.isArray(order) ? order : []).forEach(id => {
+    if (id === 'qq_exmail' || id === 'netease_exmail') id = 'qq_mail';
     if (typeof id === 'string' && knownIds.has(id) && !normalized.includes(id)) normalized.push(id);
   });
   if (!normalized.includes('case_workflows') && normalized.includes('case_archive')) normalized.splice(normalized.indexOf('case_archive'), 0, 'case_workflows');
@@ -11464,6 +11476,27 @@ function caseResearchOfflineApi(url) {
   return offlineCaseResearchCases(url);
 }
 
+async function* readNdjson(response) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let tail = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      tail += decoder.decode(value, { stream: !done });
+      const lines = tail.split('\n');
+      tail = done ? '' : lines.pop();
+      for (const line of lines) {
+        if (line.trim()) yield JSON.parse(line);
+      }
+      if (done) return;
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 async function apiFetch(path, options = {}) {
   const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
   console.log('apiFetch:', url, options);
@@ -11759,6 +11792,12 @@ let homeReminderItems = [];
 let homeReminderVersion = '';
 let homeReminderPopupOpen = false;
 let homeReminderPopupTrigger = null;
+let homeReminderScrollTimer = null;
+let homeReminderListVisible = false;
+let homeReminderPointerInside = false;
+let homeReminderMotionPreference = null;
+const homeReminderExpandedAutomation = new Set();
+const HOME_AUTOMATION_PREVIEW_LIMIT = 2;
 const HOME_PRESERVATION_RENEWALS = 'preservationRenewals';
 const HOME_AUTOMATION_TYPES = ['autoHearings', 'autoDeliveries'];
 const HOME_REMINDER_ORDER = [...HOME_AUTOMATION_TYPES, HOME_PRESERVATION_RENEWALS, 'hearings', 'todos', 'preservations', 'appeals', 'judicialMessages', 'mail'];
@@ -11774,9 +11813,7 @@ function positionHomeReminderPopup() {
   const edge = 16;
   const width = Math.min(680, window.innerWidth - edge * 2);
   const groups = new Set(homeReminderItems.map(item => item.type).filter(type => HOME_REMINDER_ORDER.includes(type)));
-  const renewalRows = groups.delete(HOME_PRESERVATION_RENEWALS) ? 1 : 0;
-  const columns = window.innerWidth <= 760 ? 1 : 2;
-  const contentHeight = 94 + Math.max(1, renewalRows + Math.ceil(groups.size / columns)) * 270;
+  const contentHeight = 94 + Math.max(1, groups.size) * 200;
   const height = Math.min(contentHeight, 620, window.innerHeight - edge * 2);
   popup.style.width = `${width}px`;
   popup.style.height = `${height}px`;
@@ -11796,6 +11833,7 @@ function closeHomeReminderPopup({ restoreFocus = false } = {}) {
     trigger?.focus({ preventScroll: true });
   }
   homeReminderPopupTrigger = null;
+  updateHomeReminderAutoScroll();
 }
 
 function toggleHomeReminderPopup(event) {
@@ -11805,7 +11843,9 @@ function toggleHomeReminderPopup(event) {
   const popup = $('reminder-popup');
   if (!popup) return;
   homeReminderPopupOpen = true;
+  updateHomeReminderAutoScroll();
   homeReminderPopupTrigger = event?.currentTarget || $('reminder-trigger');
+  $('reminder-popup-groups').scrollTop = 0;
   positionHomeReminderPopup();
   popup.classList.add('is-open');
   $('reminder-trigger')?.setAttribute('aria-expanded', 'true');
@@ -11900,9 +11940,14 @@ function renderHomeReminderPopup(counts = {}, { offline = false } = {}) {
     const label = entries[0].item.label || '提醒';
     const count = type === 'preservations' ? entries.length : Number(counts[HOME_REMINDER_COUNT_KEYS[type] || type] || entries.length);
     if (HOME_AUTOMATION_TYPES.includes(type)) {
+      const expanded = homeReminderExpandedAutomation.has(type);
+      const visible = expanded ? entries : entries.slice(0, HOME_AUTOMATION_PREVIEW_LIMIT);
       return `<section class="kb-reminder-popup-group kb-reminder-popup-automation" aria-label="${escapeHtml(label)}">
         <div class="kb-reminder-popup-group-head"><strong>${escapeHtml(label)} <span>${count}</span></strong></div>
-        ${entries.map(({ item, index }) => renderHomeAutomationNotice(item, index, { offline })).join('')}
+        <div class="kb-reminder-automation-list">
+          ${visible.map(({ item, index }) => renderHomeAutomationNotice(item, index, { offline })).join('')}
+        </div>
+        ${entries.length > HOME_AUTOMATION_PREVIEW_LIMIT ? `<button type="button" class="kb-reminder-automation-toggle" data-reminder-automation-toggle="${escapeHtml(type)}" aria-expanded="${expanded}">${expanded ? '收起' : `显示其余 ${entries.length - visible.length} 条`}</button>` : ''}
       </section>`;
     }
     if (type === HOME_PRESERVATION_RENEWALS) {
@@ -11919,6 +11964,15 @@ function renderHomeReminderPopup(counts = {}, { offline = false } = {}) {
     </section>`;
   }).join('') || '<div class="kb-reminder-popup-empty">近两周没有待办到期，也没有新的未读提醒。</div>';
   bindHomeReminderDetails(host);
+  host.querySelectorAll('[data-reminder-automation-toggle]').forEach(button => button.addEventListener('click', () => {
+    const type = button.dataset.reminderAutomationToggle;
+    const scrollTop = host.scrollTop;
+    if (homeReminderExpandedAutomation.has(type)) homeReminderExpandedAutomation.delete(type);
+    else homeReminderExpandedAutomation.add(type);
+    renderHomeReminderPopup(counts, { offline });
+    host.scrollTop = scrollTop;
+    host.querySelector(`[data-reminder-automation-toggle="${type}"]`)?.focus({ preventScroll: true });
+  }));
   host.querySelectorAll('[data-reminder-group]').forEach(button => button.addEventListener('click', () => {
     const item = grouped.get(button.dataset.reminderGroup)?.[0]?.item;
     if (!item) return;
@@ -11962,26 +12016,30 @@ function reminderCenterCountLabel(item, counts) {
   return count > 1 ? `+${count - 1}` : '';
 }
 
-function setHomeReminderStatus({ offline = false, savedAt = '' } = {}) {
+function setHomeReminderStatus({ offline = false, savedAt = '', mailStatus = '' } = {}) {
   const badge = document.querySelector('.kb-reminder-live');
   if (!badge) return;
   badge.classList.toggle('is-offline', offline);
-  const label = offline ? `离线 · ${formatOfflineCacheTime(savedAt)}` : '实时';
+  const label = offline ? `离线 · ${formatOfflineCacheTime(savedAt)}` : mailStatus || '实时';
   badge.innerHTML = `<i></i>${escapeHtml(label)}`;
-  badge.title = offline ? '显示本机保存的最后一次提醒事项' : '每 30 秒刷新一次';
+  badge.title = offline ? '显示本机保存的最后一次提醒事项' : mailStatus ? '本地提醒已更新' : '每 30 秒刷新一次';
+  const empty = document.querySelector('[data-home-reminder-empty]');
+  if (empty) empty.textContent = mailStatus ? '近两周没有到期事项。' : '近两周没有待办到期，也没有新的未读提醒。';
 }
 
-function renderHomeReminderCenter(data, { offline = false, savedAt = '' } = {}) {
+function renderHomeReminderCenter(data, { offline = false, savedAt = '', mailStatus = '' } = {}) {
   const list = $('reminder-center-list');
   if (!list) return;
+  const focused = document.activeElement;
+  const focusedItem = homeReminderItems[focused?.dataset.reminderDetail];
+  const focusHost = list.contains(focused) ? list : $('reminder-popup-groups');
   homeReminderItems = Array.isArray(data?.items) ? data.items : [];
   renderHomeReminderPopup(data?.counts, { offline });
   if (homeReminderPopupOpen) positionHomeReminderPopup();
-  setHomeReminderStatus({ offline, savedAt });
-  list.classList.remove('has-crowded-renewals');
-  list.classList.remove('has-judicial-automation');
   if (!homeReminderItems.length) {
-    list.innerHTML = '<div class="kb-reminder-empty">近两周没有待办到期，也没有新的未读提醒。</div>';
+    list.innerHTML = '<div class="kb-reminder-empty" data-home-reminder-empty></div>';
+    setHomeReminderStatus({ offline, savedAt, mailStatus });
+    updateHomeReminderAutoScroll();
     return;
   }
   const firstByType = new Map();
@@ -11989,8 +12047,6 @@ function renderHomeReminderCenter(data, { offline = false, savedAt = '' } = {}) 
     if (!firstByType.has(item.type)) firstByType.set(item.type, item);
   });
   const visibleItems = HOME_REMINDER_ORDER.map(type => firstByType.get(type)).filter(Boolean);
-  list.classList.toggle('has-crowded-renewals', firstByType.has(HOME_PRESERVATION_RENEWALS) && visibleItems.length >= 6);
-  list.classList.toggle('has-judicial-automation', HOME_AUTOMATION_TYPES.some(type => firstByType.has(type)));
   const counts = { ...data?.counts, preservations: homeReminderItems.filter(item => item.type === 'preservations').length };
   list.innerHTML = visibleItems.map(item => {
     const extra = reminderCenterCountLabel(item, counts);
@@ -12009,28 +12065,85 @@ function renderHomeReminderCenter(data, { offline = false, savedAt = '' } = {}) 
       <span class="kb-reminder-time">${escapeHtml(time)}${extra ? `<b>${extra}</b>` : ''}</span>
     </button>`;
   }).join('');
+  setHomeReminderStatus({ offline, savedAt, mailStatus });
   list.querySelectorAll('[data-reminder-popup-summary]').forEach(button => button.addEventListener('click', toggleHomeReminderPopup));
   bindHomeReminderDetails(list);
+  if (focusedItem && !focused.isConnected) {
+    const index = homeReminderItems.findIndex(item => item.type === focusedItem.type && item.id === focusedItem.id &&
+      item.target?.cache_scope === focusedItem.target?.cache_scope);
+    if (index >= 0) focusHost?.querySelector(`[data-reminder-detail="${index}"]`)?.focus({ preventScroll: true });
+  }
+  requestAnimationFrame(updateHomeReminderAutoScroll);
+}
+
+function updateHomeReminderAutoScroll() {
+  window.clearInterval(homeReminderScrollTimer);
+  homeReminderScrollTimer = null;
+  const list = $('reminder-center-list');
+  if (!list || !homeReminderListVisible || document.hidden || tabState.activeTabId !== 'main' || homeReminderPointerInside ||
+      homeReminderPopupOpen || list.closest('.kb-reminder-center')?.contains(document.activeElement) || homeReminderMotionPreference?.matches ||
+      list.scrollHeight <= list.clientHeight + 1) return;
+  homeReminderScrollTimer = window.setInterval(() => {
+    if (document.hidden || tabState.activeTabId !== 'main') {
+      window.clearInterval(homeReminderScrollTimer);
+      homeReminderScrollTimer = null;
+      return;
+    }
+    const maxScroll = list.scrollHeight - list.clientHeight;
+    if (maxScroll <= 1) return updateHomeReminderAutoScroll();
+    const rowHeight = list.querySelector('.kb-reminder-item')?.getBoundingClientRect().height || 27;
+    list.scrollTo({ top: list.scrollTop >= maxScroll - 1 ? 0 : Math.min(maxScroll, list.scrollTop + rowHeight), behavior: 'smooth' });
+  }, 5000);
+}
+
+function applyHomeReminderPayload(data, { mailStatus = '', saveSnapshot = true } = {}) {
+  if (data.version && data.version === homeReminderVersion) {
+    setHomeReminderStatus({ mailStatus });
+    return;
+  }
+  homeReminderVersion = data.version || '';
+  renderHomeReminderCenter(data, { mailStatus });
+  if (saveSnapshot) saveHomeReminderOfflineSnapshot(data);
 }
 
 async function loadHomeReminderCenter() {
   if (homeReminderLoading || !$('reminder-center-list')) return;
   homeReminderLoading = true;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), apiTimeoutFor('GET', false, false));
+  let preview;
   try {
-    const data = await apiFetch('/api/home/reminder-center');
-    // The server returns a stable version for unchanged data. Avoid replacing the
-    // whole reminder list during ordinary refreshes, which also preserves focus.
-    if (data.version && data.version === homeReminderVersion && data.changed === false) {
-      setHomeReminderStatus();
+    const response = await fetch(`${API_BASE}/api/home/reminder-center`, {
+      signal: controller.signal,
+      headers: { Accept: window.ReadableStream ? 'application/x-ndjson, application/json' : 'application/json' },
+    });
+    if (!response.ok) throw new Error('无法读取提醒');
+    noteServerSuccess();
+    if (!response.headers.get('content-type')?.includes('application/x-ndjson')) {
+      applyHomeReminderPayload(await response.json());
       return;
     }
-    homeReminderVersion = data.version || '';
-    renderHomeReminderCenter(data);
-    saveHomeReminderOfflineSnapshot(data);
+    for await (const event of readNdjson(response)) {
+      if (event.local) {
+        preview = event.local;
+        applyHomeReminderPayload(preview, { mailStatus: '邮件更新中' });
+      } else if (preview && Array.isArray(event.mail)) {
+        applyHomeReminderPayload({
+          ...preview,
+          items: preview.items.filter(item => item.type !== 'mail').concat(event.mail),
+          counts: { ...preview.counts, mails: event.mail.length },
+          version: event.version,
+        }, { mailStatus: event.mail_pending ? '邮件待更新' : '', saveSnapshot: false });
+        return;
+      }
+    }
+    throw new Error('邮件提醒更新未完成');
   } catch (e) {
     const list = $('reminder-center-list');
     const snapshot = readHomeReminderOfflineSnapshot();
-    if (list && !homeReminderItems.length && snapshot) {
+    if (preview) {
+      setHomeReminderStatus({ mailStatus: '邮件待更新' });
+    } else if (list && !homeReminderItems.length && snapshot) {
       homeReminderVersion = snapshot.version || homeReminderVersion;
       renderHomeReminderCenter(snapshot, { offline: true, savedAt: snapshot.saved_at });
     } else if (list && !homeReminderItems.length && serverConnectionOnline === false) {
@@ -12038,6 +12151,7 @@ async function loadHomeReminderCenter() {
       list.innerHTML = '<div class="kb-reminder-empty">尚无已保存的提醒记录。</div>';
     }
   } finally {
+    clearTimeout(timeout);
     homeReminderLoading = false;
   }
 }
@@ -12092,6 +12206,22 @@ async function openHomeReminderItem(item) {
 function initHomeReminderCenter() {
   // 独立浮窗避开首页卡片裁剪，层级低于设置等模态窗口。
   const popup = $('reminder-popup');
+  const list = $('reminder-center-list');
+  if (list) {
+    homeReminderMotionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    homeReminderMotionPreference.addEventListener('change', updateHomeReminderAutoScroll);
+    const center = list.closest('.kb-reminder-center');
+    center.addEventListener('mouseenter', () => { homeReminderPointerInside = true; updateHomeReminderAutoScroll(); });
+    center.addEventListener('mouseleave', () => { homeReminderPointerInside = false; updateHomeReminderAutoScroll(); });
+    center.addEventListener('focusin', updateHomeReminderAutoScroll);
+    center.addEventListener('focusout', () => requestAnimationFrame(updateHomeReminderAutoScroll));
+    new IntersectionObserver(entries => {
+      homeReminderListVisible = entries[0].isIntersecting;
+      updateHomeReminderAutoScroll();
+    }).observe(list);
+    new ResizeObserver(updateHomeReminderAutoScroll).observe(list);
+    document.addEventListener('visibilitychange', updateHomeReminderAutoScroll);
+  }
   if (popup && popup.parentElement !== document.body) document.body.appendChild(popup);
   document.addEventListener('click', event => {
     if (homeReminderPopupOpen && !$('reminder-popup')?.contains(event.target) && !homeReminderPopupTrigger?.contains(event.target) && !$('reminder-trigger')?.contains(event.target)) closeHomeReminderPopup();
@@ -18606,7 +18736,6 @@ async function requestUrlImport(url, onStage) {
   form.append('url', url);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 120000);
-  let reader;
   try {
     const response = await fetch('/api/submit/url', {
       method: 'POST', body: form, signal: controller.signal,
@@ -18617,34 +18746,18 @@ async function requestUrlImport(url, onStage) {
       if (!response.ok || !data) throw new Error(data?.detail || '无法读取收录结果');
       return data;
     }
-    reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let tail = '';
     let result;
     let failure;
-    while (true) {
-      const { done, value } = await reader.read();
-      tail += decoder.decode(value, { stream: !done });
-      const lines = tail.split('\n');
-      tail = done ? '' : lines.pop();
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        const event = JSON.parse(line);
-        if (event.phase && Object.hasOwn(URL_IMPORT_STAGES, event.phase)) onStage(URL_IMPORT_STAGES[event.phase]);
-        else if (event.result) result = event.result;
-        else if (event.error) failure = event.error;
-      }
-      if (done) break;
+    for await (const event of readNdjson(response)) {
+      if (event.phase && Object.hasOwn(URL_IMPORT_STAGES, event.phase)) onStage(URL_IMPORT_STAGES[event.phase]);
+      else if (event.result) result = event.result;
+      else if (event.error) failure = event.error;
     }
     if (failure) throw new Error(failure);
     if (!result) throw new Error('收录连接已中断，未收到最终结果');
     return result;
   } finally {
     clearTimeout(timeout);
-    if (reader) {
-      reader.cancel().catch(() => {});
-      reader.releaseLock();
-    }
   }
 }
 
@@ -20027,6 +20140,7 @@ const SHORTCUT_TAB_ACTION_META = Object.freeze({
   [TAB_TYPES.COURT_DIRECTORY]: { id: 'court_directory', label: '法院通讯录', category: '案件工作' },
   [TAB_TYPES.COURT_ONLINE]: { id: 'court_online', label: '一张网', category: '案件工作' },
   [TAB_TYPES.AUTOMATED_FILING]: { id: 'automated_filing', label: '自动化立案', category: '案件工作' },
+  [TAB_TYPES.EMAIL]: { id: 'email', label: '电子邮箱', category: '工作工具' },
   [TAB_TYPES.QQ_MAIL]: { id: 'qq_mail', label: 'QQ 邮箱', category: '工作工具' },
   [TAB_TYPES.QQ_EXMAIL]: { id: 'qq_exmail', label: '腾讯企业邮箱', category: '工作工具' },
   [TAB_TYPES.NETEASE_EXMAIL]: { id: 'netease_exmail', label: '网易企业邮箱', category: '工作工具' },
@@ -26568,18 +26682,14 @@ async function initApp() {
 
   // 初始化键盘快捷键
   initKeyboardShortcuts();
+  // Local deadlines and mailbox updates do not depend on knowledge sidebar counts.
+  initHomeReminderCenter();
 
   const initialArticles = loadArticles().then(() => null, error => error);
-  const startupResults = serverReachable !== false
-    ? await Promise.allSettled([loadStats(), loadDomains(), loadAuthors(), loadCustomTags()])
-    : await Promise.allSettled([loadDomains(true), loadAuthors(true), loadTagGroups(true)]);
-  const startupOffline = startupResults.some(result => result.status === 'rejected');
-  try {
-    const articleError = await initialArticles;
-    if (articleError) throw articleError;
-  } catch (e) {
-    if (!startupOffline) console.warn('文章列表加载失败:', e);
-  }
+  const startupMetadata = serverReachable !== false
+    ? Promise.allSettled([loadStats(), loadDomains(), loadAuthors(), loadCustomTags()])
+    : Promise.allSettled([loadDomains(true), loadAuthors(true), loadTagGroups(true)]);
+  const articleError = await initialArticles;
   // 设置文本选中功能
   setupTextSelection();
   // 渲染视图切换按钮
@@ -26590,8 +26700,6 @@ async function initApp() {
   renderArticleDensityControl();
   // 今日推荐首页模块
   applyHomeRecommendationVisibility();
-  // 首页提醒中心：案件时限、司法短信与中文未读邮件。
-  initHomeReminderCenter();
 
   if (launchParams.get('workspace') === 'cases') {
     launchParams.delete('workspace');
@@ -26604,6 +26712,8 @@ async function initApp() {
   appStartupComplete = true;
   openRequestedExtensionSettings();
   window.dispatchEvent(new CustomEvent('apex:app-ready'));
+  const startupOffline = (await startupMetadata).some(result => result.status === 'rejected');
+  if (articleError && !startupOffline) console.warn('文章列表加载失败:', articleError);
   if (!restoredWorkspace && hasOfflineCases && (serverReachable === false || startupOffline) && tabState.activeTabId === 'main') {
     openCaseManagerTab();
   }

@@ -1,5 +1,32 @@
 # APEX System Map
 
+## Workspace loading and verified reuse (2026-12-08)
+
+The homepage starts reminders without waiting for knowledge sidebar counts.
+`apex:app-ready` follows the initial article load and workspace setup, while sidebar
+counts finish independently. Reminder clients can request NDJSON on the existing
+route. The first event includes the local deadlines and any matching mailbox
+snapshot. The second event replaces only the mail rows. Mail reads coalesce
+across callers within the existing cadence and account scope. Plain JSON
+clients still receive the aggregate. Mail rows stay out of offline storage.
+
+The private launcher and backend use one source sampler. The launcher restarts
+after the same changed revision is observed for the existing settle period.
+Requests read the cached status and reject stale or unavailable revisions.
+The case browser opts into offline snapshot revalidation with
+`X-Stella-Snapshot-Validation`. The server still builds the complete snapshot
+under a read transaction and hashes its data without the generation timestamp.
+A matching ETag returns 304. The browser retains its IndexedDB record, and
+offline edits discard the validator. Ordinary API clients keep the full JSON.
+Shell 481 refreshes the relevant scripts and retains offline records.
+
+Completed timelines can preselect same-case materials in the fact-check
+composer. The new task checks the timeline revision and original file hashes.
+Only verified, native text PDF chunks from the same text-only model and OCR policy
+can be reused. Updated input or an incompatible or unavailable cache is handled
+by the existing confirmation or original-file parsing path. Increment the
+native PDF cache key when native PDF extraction, cleanup or chunking changes.
+
 ## AI and extension settings navigation (2026-12-01)
 
 The extension settings menu is a responsive two-column grid. WorkBuddy opens in
@@ -43,6 +70,15 @@ Case intake, ordinary and series cases, contract and document tools reuse the sa
 selector. Automated filing limits it to courts and still resolves official codes
 separately. Forms retain their existing text and save contracts. The shell caches
 the selector and arbitration catalog, not user-specific court-directory responses.
+
+The directory list scopes a selected court to its subtree and paginates people
+and department contacts together. The desktop page requests the default visible
+statuses and can include history. Single-field write routes remain available.
+The person and department PUT routes apply a detail dialog's changes and audit
+records in one transaction. Case sources are collected through the explicit
+sync action. Public imports validate edited preview rows before committing.
+Search discovery reports provider verification and unreadable responses separately
+from an empty result and offers the original search page.
 
 Managed macOS and Windows source clients check the explicitly promoted
 `stella-stable` Git ref at most once per 24 hours while active; users confirm
@@ -105,6 +141,36 @@ automation is installed separately. The public Windows offering is browser-based
 the retired native client is not part of routine build or acceptance checks.
 
 ## First civil filing through Court Online Service (2026-11-27)
+
+The filing workspace also has a separate application-for-enforcement review
+path. It namespaces execution tasks by filing type and source folder, retains
+legacy tasks as civil first instance, and recognizes selected execution materials
+with the configured filing model. When that model supports images, scanned pages
+are read visually; otherwise the existing local OCR path is used. Reviewed
+execution drafts can be written through an isolated one-click workflow for a
+single applicant, lawyer representation and a civil/commercial basis.
+The service and final submission materials remain subject to lawyer review.
+
+The court's public frontend inspected on 2026-12-09 identifies the execution
+wizard by `1501_000001-1002`. Its basis editor reads an execution-basis
+category and, for applicable categories, an original case number; it also
+maintains the issuing institution and basis-document number. The case-information
+page has execution reason, request, and multiple execution-target types, with
+corresponding amount, conduct, property-rights, movable and immovable fields.
+The public frontend invokes `PATCH /api/v3/layy/ysxx` and
+`PATCH /api/v3/zxyj` to save parts of that basis. A labelled, unsubmitted test
+draft was used to verify creation, basis, party and agent writes, and material
+uploads with read-back; synthetic parties and attachments were then removed.
+The execution-only writer keeps the reviewed original case number locally and
+uses the reviewed effective document number for the portal's linked case and
+basis fields. If a distinct effective document number is absent from the portal's
+list, the writer follows the portal's manual-entry path using its court choices
+and case-status check. It validates the court template, checkpoints uncertain
+writes, and resumes only after a unique read-back. It
+does not call the final submission endpoint. The court's `000015` dictionary
+maps the Hong Kong/Macao travel permit to `1501_000015-4`; execution party
+mapping keeps it distinct from a resident identity card. Existing civil filing
+continues using its separate flow.
 
 The existing Token API workflow resolves court identity and province/city from
 the official court directory, verifies that the court supports civil first
@@ -843,6 +909,13 @@ homepage reminder and WorkBuddy retain their existing mail data adapters.
 notice classification and field extraction live in `judicial_sms_parsing.py`.
 `mail_mime.py` decodes message content, `mail_imap_metadata.py` reads lightweight
 IMAP summaries, and `mail_attachment_cards.py` renders outgoing attachment links.
+The mail composer requests NDJSON updates from the existing send route. Its
+progress follows the browser upload, acknowledged NetEase NOS slices and SMTP
+DATA bytes. NetEase web session credentials stay on the mail API origin. NOS
+gets only the storage token. Explicit NetEase cloud delivery requires all
+nonempty files to return download links before SMTP starts. JSON callers retain
+the existing response shape, and oversized messages without an explicit cloud
+selection can still use the existing fallback.
 `apple_messages_store.py` reads Apple Messages records. Judicial delivery link
 and document parsing live in `judicial_delivery_parsing.py`.
 
@@ -2002,6 +2075,14 @@ UIDVALIDITY. The browser can use its stored summary and body only after verifyin
 the exact folder scope. Reopening cached mail also verifies that the UID still
 exists on that connection, without fetching the body again. The service follows
 the same scope check for its summary cache.
+
+Mail detail returns the full decoded text for reading and quoting. The MIME
+decoder selects one alternative per group, preserves separate inline body
+parts, and resolves bounded raster images from related MIME parts. The reader
+sizes its sandboxed HTML frame to the body and adapts NetEase Mail Master
+attachment tables without changing their download URLs. Body render version 3
+replaces stale rendered details when opened. Large messages stay in the
+selected view without displacing persisted summaries.
 Legacy entries lack this proof and are rebuilt from the server. UID actions from
 the mailbox and home reminders carry the expected scope, which the service checks
 on the selected connection before fetch, flag changes, or attachment collection.

@@ -13,6 +13,8 @@ from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 
 from PyPDF2 import PdfWriter
 from fastapi import FastAPI
@@ -125,41 +127,70 @@ class QQMailCacheTests(unittest.TestCase):
         client = Mock()
         client.sendmail.return_value = {}
         calls = []
+        progress = Mock()
 
-        def cloud_request(method, path, **kwargs):
-            calls.append((method, path, kwargs))
-            if method == "GET":
+        def cloud_request(request, **kwargs):
+            url = urlsplit(request.full_url)
+            calls.append(request)
+            if url.path == qq_mail_mcp.NETEASE_CLOUD_TOKEN_PATH:
+                self.assertEqual(request.get_method(), "GET")
+                self.assertEqual(parse_qs(url.query)["fileName"], ["report.pdf"])
                 return {"code": 0, "data": {
                     "bucketName": "bucket", "nosKey": "folder/report.pdf",
-                    "fileId": 17, "token": "upload-token",
+                    "fileId": 17, "token": "upload-token", "uploadHost": "http://nosup-hz1.127.net",
                 }}
-            if method == "POST":
+            if url.path == qq_mail_mcp.NETEASE_CLOUD_CONTEXT_PATH:
+                self.assertEqual(parse_qs(request.data.decode())["context"], ["nos-context"])
+                return {"code": 0, "data": True}
+            if url.path == qq_mail_mcp.NETEASE_CLOUD_FINISH_PATH:
+                self.assertEqual(parse_qs(request.data.decode())["fileId"], ["17"])
                 return {"code": 0, "data": {
                     "identity": "cloud-17",
-                    "downloadUrl": "https://maild.qiye.163.com/cloud/report.pdf",
+                    "downloadUrl": "https://mail.qiye.163.com/cloud/report.pdf",
                     "expireTime": 1790000000000,
                 }}
-            return {}
+            self.assertEqual(url.netloc, "nosup-hz1.127.net")
+            self.assertEqual(url.scheme, "https")
+            self.assertEqual(url.path, "/bucket/folder/report.pdf")
+            self.assertEqual(request.get_method(), "POST")
+            self.assertIsNone(request.get_header("Cookie"))
+            self.assertEqual(request.get_header("X-nos-token"), "upload-token")
+            params = parse_qs(url.query)
+            return {"offset": int(params["offset"][0]) + len(request.data), "context": "nos-context"}
 
         with ExitStack() as stack:
             stack.enter_context(patch.object(qq_mail_mcp, "_credentials", return_value=("sender@example.com", "auth-code")))
             stack.enter_context(patch.object(qq_mail_mcp, "_login_address", return_value="sender@example.com"))
             stack.enter_context(patch.object(qq_mail_mcp, "_netease_web_cookie", return_value="sid=web-session"))
-            stack.enter_context(patch.object(qq_mail_mcp, "_netease_cloud_request", side_effect=cloud_request))
+            stack.enter_context(patch.object(qq_mail_mcp, "_netease_json_request", side_effect=cloud_request))
+            stack.enter_context(patch.object(qq_mail_mcp, "NETEASE_NOS_CHUNK_BYTES", 3))
             stack.enter_context(patch.object(smtplib, "SMTP_SSL", return_value=client))
             stack.enter_context(patch.object(qq_mail_mcp, "_record_contacts"))
 
             result = qq_mail_mcp.send_mail(
                 "netease_exmail", "recipient@example.com", "云附件测试", "正文",
-                attachments=[{"filename": "report.pdf", "content": b"pdf-bytes"},
-                             {"filename": "empty.txt", "content": b""}],
-                use_cloud_attachments=True,
+                attachments=[{"filename": "empty.txt", "content": b""},
+                             {"filename": "report.pdf", "content": b"pdf-bytes"}],
+                use_cloud_attachments=True, report_progress=progress,
             )
 
         self.assertEqual(result["cloud_attachment_count"], 1)
         self.assertEqual(result["cloud_attachment_mode"], "netease_cloud_link")
-        self.assertEqual([item[0] for item in calls], ["GET", "PUT", "POST"])
-        self.assertTrue(calls[2][2]["form_body"])
+        storage_requests = [req for req in calls if urlsplit(req.full_url).hostname == "nosup-hz1.127.net"]
+        self.assertEqual([bytes(req.data) for req in storage_requests], [b"pdf", b"-by", b"tes"])
+        stages = [parse_qs(urlsplit(req.full_url).query, keep_blank_values=True) for req in storage_requests]
+        self.assertEqual([stage["offset"][0] for stage in stages], ["0", "3", "6"])
+        self.assertEqual([stage["complete"][0] for stage in stages], ["false", "false", "true"])
+        self.assertEqual([stage["context"][0] for stage in stages], ["", "nos-context", "nos-context"])
+        self.assertEqual(calls[-1].get_header("Cookie"), "sid=web-session")
+        self.assertEqual(calls[-1].get_header("Content-type"), "application/x-www-form-urlencoded;charset=UTF-8")
+        self.assertEqual(
+            [entry.kwargs for entry in progress.call_args_list if entry.args[0] == "cloud_upload"],
+            [{"index": 1, "loaded": size, "total": 9} for size in (0, 3, 6, 9)],
+        )
+        phases = [entry.args[0] for entry in progress.call_args_list]
+        self.assertLess(phases.index("cloud_finalize"), phases.index("cloud_ready"))
+        self.assertLess(phases.index("cloud_ready"), phases.index("smtp_start"))
         sent = client.sendmail.call_args.args[2]
         self.assertNotIn(b"pdf-bytes", sent)
         self.assertIn(b"Content-Type: text/plain", sent)
@@ -171,12 +202,67 @@ class QQMailCacheTests(unittest.TestCase):
         self.assertNotIn("网易云附件（文件已上传", plain)
         self.assertIn("0.00M", plain)
         self.assertIn("过期时间：2026-09-21 22:13:20", plain)
-        self.assertIn("https://maild.qiye.163.com/cloud/report.pdf", plain)
+        self.assertIn("https://mail.qiye.163.com/cloud/report.pdf", plain)
         html = next(part for part in parsed.walk() if part.get_content_type() == "text/html").get_content()
         self.assertIn("网易企业邮箱云附件", html)
         self.assertIn('data-cloud-expire-at="1790000000000"', html)
         self.assertIn("过期时间：2026-09-21 22:13:20", html)
         self.assertIn(">下载</a>", html)
+
+    def test_netease_single_part_proceeds_directly_to_finish(self):
+        with patch.object(qq_mail_mcp, "_netease_cloud_token", return_value={
+            "fileId": 8, "bucketName": "bucket", "nosKey": "report.pdf", "token": "test-token",
+        }), patch.object(qq_mail_mcp, "_netease_nos_request", return_value={"offset": 4, "context": "test-context"}), \
+                patch.object(qq_mail_mcp, "_netease_cloud_request", return_value={
+                    "code": 0, "data": {"downloadUrl": "https://mail.qiye.163.com/cloud/report.pdf"},
+                }) as cloud_request:
+            attachment = qq_mail_mcp._upload_netease_cloud_attachment("report.pdf", b"test", "mock-cookie", Mock())
+
+        cloud_request.assert_called_once_with(
+            "POST", qq_mail_mcp.NETEASE_CLOUD_FINISH_PATH, cookie="mock-cookie",
+            body={"fileId": 8, "nosKey": "report.pdf", "fileSize": 4},
+        )
+        self.assertEqual(attachment["download_url"], "https://mail.qiye.163.com/cloud/report.pdf")
+
+    def test_explicit_netease_cloud_failure_does_not_send_normal_attachment(self):
+        progress = Mock()
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(qq_mail_mcp, "_credentials", return_value=("sender@example.test", "auth-code")))
+            stack.enter_context(patch.object(qq_mail_mcp, "_login_address", return_value="sender@example.test"))
+            stack.enter_context(patch.object(qq_mail_mcp, "_netease_web_cookie", return_value="sid=expired"))
+            opener = stack.enter_context(patch.object(qq_mail_mcp, "build_opener"))
+            opener.return_value.open.side_effect = HTTPError(
+                qq_mail_mcp.NETEASE_CLOUD_API_HOST, 401, "Unauthorized", {}, BytesIO(),
+            )
+            smtp = stack.enter_context(patch.object(smtplib, "SMTP_SSL"))
+            with self.assertRaisesRegex(qq_mail_mcp.NeteaseCloudSessionError, "重新登录"):
+                qq_mail_mcp.send_mail(
+                    "netease_exmail", "recipient@example.test", "附件", "正文",
+                    attachments=[{"filename": "report.txt", "content": b"anonymous"}],
+                    use_cloud_attachments=True, report_progress=progress,
+                )
+        smtp.assert_not_called()
+        progress.assert_called_with("cloud_failed", index=0)
+
+    def test_smtp_progress_counts_only_bytes_written_during_data(self):
+        client = smtplib.SMTP_SSL()
+        client.ehlo_resp = b"hello"
+        client.login = Mock()
+        client.sock = Mock()
+        socket_send = client.sock.sendall
+        client.getreply = Mock(side_effect=[
+            (250, b"sender ok"), (250, b"recipient ok"), (354, b"send data"), (250, b"ok"), (221, b"bye"),
+        ])
+        body = b".line\r\n" + b"a" * (1024 * 1024)
+        progress = Mock()
+        with patch.object(smtplib, "SMTP_SSL", return_value=client):
+            qq_mail_mcp._send_smtp_message(
+                "netease_exmail", "sender@example.test", "sender@example.test",
+                "auth-code", ["recipient@example.test"], body, progress=progress,
+            )
+        chunks = [bytes(entry.args[0]) for entry in socket_send.call_args_list if isinstance(entry.args[0], memoryview)]
+        self.assertEqual(b"".join(chunks), b"." + body + b"\r\n.\r\n")
+        self.assertEqual(progress.call_args_list, [call(len(chunks[0]), len(body) + 6), call(len(body) + 6, len(body) + 6)])
 
     def test_netease_cloud_session_check_does_not_upload_a_file(self):
         calls = []
@@ -307,11 +393,98 @@ class QQMailCacheTests(unittest.TestCase):
             inbox = qq_mail_mcp.read_mail("42", account, "inbox")
         self.assertEqual(draft["bcc"], "blind@example.test")
         self.assertNotIn("bcc", sent)
-        for editable in (draft, sent):
-            self.assertTrue(editable["body_complete"])
-            self.assertEqual(editable["body"], body)
-        self.assertNotIn("body_complete", inbox)
-        self.assertEqual(inbox["body"], body[:6000])
+        for detail in (draft, sent, inbox):
+            self.assertTrue(detail["body_complete"])
+            self.assertEqual(detail["body"], body)
+
+    def test_read_mail_uses_selected_mime_body_and_related_images(self):
+        message = EmailMessage()
+        message.set_content("纯文本正文")
+        message.add_alternative("<p>旧版正文</p>", subtype="html")
+        message.add_alternative(
+            '<p>最新版正文<img src="cid:file%40example.test" onerror="alert(1)">'
+            '<img src="cid:missing" alt="缺失的示意图"></p>'
+            '<a href="https://example.test/cloud?part=1&amp;file=2">下载</a>',
+            subtype="html",
+        )
+        related = message.get_payload()[-1]
+        related.add_related(b"GIF89a", maintype="image", subtype="gif", cid="<file@example.test>")
+        root, image = related.get_payload()
+        root["Content-ID"] = "<body@example.test>"
+        related.set_param("start", "<body@example.test>")
+        related.set_payload([image, root])
+        forward = EmailMessage()
+        forward.set_content("被作为附件转发的纯文本")
+        forward.add_alternative("<p>被作为附件转发的 HTML</p>", subtype="html")
+        message.add_attachment(forward, filename="attached.eml")
+        message.add_attachment("<p>附带的 HTML 文档</p>", subtype="html", filename="report.html")
+
+        raw = message.as_bytes()
+        parsed = BytesParser().parsebytes(raw)
+        with patch.object(qq_mail_mcp, "_connect"), \
+                patch.object(qq_mail_mcp, "_select_mailbox_scope"), \
+                patch.object(qq_mail_mcp, "_fetch_message", return_value=(parsed, raw)):
+            detail = qq_mail_mcp.read_mail("42", "netease_exmail", "sent")
+
+        self.assertEqual(detail["body"].strip(), "纯文本正文")
+        self.assertEqual(detail["body_render_version"], 3)
+        html = detail["body_html"]
+        self.assertIn("最新版正文", html)
+        self.assertIn("data:image/gif;base64,R0lGODlh", html)
+        self.assertIn("缺失的示意图", html)
+        self.assertIn('href="https://example.test/cloud?part=1&amp;file=2"', html)
+        for excluded in ("旧版正文", "被作为附件转发的 HTML", "附带的 HTML 文档", "onerror", "cid:missing"):
+            self.assertNotIn(excluded, html)
+
+    def test_read_mail_recovers_mislabeled_chinese_bodies(self):
+        for content_type, charset, payload in (
+            ("text/plain", "bad-charset", "编码恢复".encode("gb18030")),
+            ("text/html", "us-ascii", '<meta charset="gb18030"><p>编码恢复&#x3002;</p>'.encode("gb18030")),
+        ):
+            with self.subTest(content_type=content_type):
+                raw = f"Content-Type: {content_type}; charset={charset}\r\n\r\n".encode("ascii") + payload
+                parsed = BytesParser().parsebytes(raw)
+                with patch.object(qq_mail_mcp, "_connect"), \
+                        patch.object(qq_mail_mcp, "_select_mailbox_scope"), \
+                        patch.object(qq_mail_mcp, "_fetch_message", return_value=(parsed, raw)):
+                    detail = qq_mail_mcp.read_mail("42", "netease_exmail", "sent")
+                self.assertIn("编码恢复", detail["body"])
+                if content_type == "text/html":
+                    self.assertEqual(detail["body"], "编码恢复。")
+                    self.assertIn("编码恢复。", detail["body_html"])
+
+    def test_read_mail_keeps_text_and_cloud_links_while_replacing_netease_icons(self):
+        message = EmailMessage()
+        message.set_content("第一段：请见 <附件>\n第二段：谢谢")
+        cloud_card = EmailMessage()
+        cloud_card.set_content(
+            '<table class="netease-cloudattach"><tr><td>'
+            '<a href="https://example.test/file"><img width="24" height="24" '
+            'src="http://mimg.127.net/hxm/dashi/client/pc/icon/icon_pdf.png"></a>'
+            '<span>测试文件.pdf</span><a href="https://example.test/file">下载</a>'
+            '<img src="https://example.test/hxm/dashi/client/pc/icon/icon_pdf.png" alt="测试预览">'
+            '</td></tr></table>',
+            subtype="html",
+        )
+        message.make_mixed()
+        message.attach(cloud_card)
+
+        raw = message.as_bytes()
+        parsed = BytesParser().parsebytes(raw)
+        with patch.object(qq_mail_mcp, "_connect"), \
+                patch.object(qq_mail_mcp, "_select_mailbox_scope"), \
+                patch.object(qq_mail_mcp, "_fetch_message", return_value=(parsed, raw)):
+            detail = qq_mail_mcp.read_mail("42", "netease_exmail", "sent")
+
+        self.assertIn("第一段：请见 <附件>", detail["body"])
+        self.assertIn("测试文件.pdf", detail["body"])
+        html = detail["body_html"]
+        self.assertIn("第一段：请见 &lt;附件&gt;\n第二段：谢谢", html)
+        self.assertIn('class="stella-mail-file-icon"', html)
+        self.assertIn('aria-label="下载云附件"', html)
+        self.assertEqual(html.count('href="https://example.test/file"'), 2)
+        self.assertIn('src="https://example.test/hxm/dashi/client/pc/icon/icon_pdf.png"', html)
+        self.assertNotIn("mimg.127.net", html)
 
     def test_send_route_rejects_unreadable_and_excess_uploads_and_preserves_empty_files(self):
         with tempfile.TemporaryDirectory() as root, patch.object(qq_mail_mcp, "send_mail", return_value={"success": True}) as send:
@@ -329,6 +502,30 @@ class QQMailCacheTests(unittest.TestCase):
                 response = client.post("/api/qq-mail/send", files=[file])
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(send.call_args.kwargs["attachments"], [{"filename": "empty.txt", "content": b""}])
+
+    def test_send_route_streams_progress_and_terminal_error_with_gzip_middleware(self):
+        from starlette.middleware.gzip import GZipMiddleware
+
+        def fail_after_progress(*, report_progress, **kwargs):
+            report_progress("cloud_upload", index=0, loaded=3, total=9)
+            raise qq_mail_mcp.NeteaseCloudSessionError("请更新网页版会话")
+
+        with tempfile.TemporaryDirectory() as root, patch.object(qq_mail_mcp, "send_mail", side_effect=fail_after_progress):
+            app = FastAPI()
+            app.add_middleware(GZipMiddleware, minimum_size=1)
+            app.include_router(create_router(Path(root), frontend_dir=Path(root)).router)
+            with TestClient(app) as client:
+                response = client.post(
+                    "/api/qq-mail/send", headers={"Accept": "application/x-ndjson"},
+                    files=[("attachments", ("file.txt", b"test", "text/plain"))],
+                )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.headers["content-type"].startswith("application/x-ndjson"))
+        self.assertEqual(response.headers["content-encoding"], "identity")
+        self.assertEqual([json.loads(line) for line in response.text.splitlines()], [
+            {"phase": "cloud_upload", "index": 0, "loaded": 3, "total": 9},
+            {"status": 502, "error": "请更新网页版会话", "code": "netease_session_required"},
+        ])
 
     def test_oversized_pdf_is_split_into_deliverable_messages(self):
         pdf = BytesIO()

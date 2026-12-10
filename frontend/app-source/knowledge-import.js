@@ -179,7 +179,6 @@ async function requestUrlImport(url, onStage) {
   form.append('url', url);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 120000);
-  let reader;
   try {
     const response = await fetch('/api/submit/url', {
       method: 'POST', body: form, signal: controller.signal,
@@ -190,34 +189,18 @@ async function requestUrlImport(url, onStage) {
       if (!response.ok || !data) throw new Error(data?.detail || '无法读取收录结果');
       return data;
     }
-    reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let tail = '';
     let result;
     let failure;
-    while (true) {
-      const { done, value } = await reader.read();
-      tail += decoder.decode(value, { stream: !done });
-      const lines = tail.split('\n');
-      tail = done ? '' : lines.pop();
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        const event = JSON.parse(line);
-        if (event.phase && Object.hasOwn(URL_IMPORT_STAGES, event.phase)) onStage(URL_IMPORT_STAGES[event.phase]);
-        else if (event.result) result = event.result;
-        else if (event.error) failure = event.error;
-      }
-      if (done) break;
+    for await (const event of readNdjson(response)) {
+      if (event.phase && Object.hasOwn(URL_IMPORT_STAGES, event.phase)) onStage(URL_IMPORT_STAGES[event.phase]);
+      else if (event.result) result = event.result;
+      else if (event.error) failure = event.error;
     }
     if (failure) throw new Error(failure);
     if (!result) throw new Error('收录连接已中断，未收到最终结果');
     return result;
   } finally {
     clearTimeout(timeout);
-    if (reader) {
-      reader.cancel().catch(() => {});
-      reader.releaseLock();
-    }
   }
 }
 

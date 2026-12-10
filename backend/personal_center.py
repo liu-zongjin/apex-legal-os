@@ -1110,8 +1110,10 @@ def register_personal_center_routes(app: Any, get_db: Callable[[], Any], fronten
         )
 
     @app.get("/api/personal-center/security/status")
-    def get_security_status():
-        return _security_status(get_db)
+    def get_security_status(request: Request):
+        status = _security_status(get_db)
+        token = _text(request.headers.get("x-pc-token"))
+        return {**status, "session_valid": bool(token and _validate_session(token))}
 
     @app.post("/api/personal-center/security/set-password")
     async def set_security_password(request: Request):

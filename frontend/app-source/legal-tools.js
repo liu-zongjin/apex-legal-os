@@ -53,6 +53,10 @@ function openQuickApprovalTab() {
   openTab(TAB_TYPES.QUICK_APPROVAL, '快速报批');
 }
 
+function openEmailTab() {
+  openTab(TAB_TYPES.EMAIL, '电子邮箱');
+}
+
 /**
  * 打开 QQ 邮箱邮件管理
  */
@@ -375,9 +379,7 @@ const LEGAL_ASSISTANT_TOOLS = [
   { id: 'ai_ask', title: 'AI增强', desc: '全库检索', group: 'ai', icon: LEGAL_TOOL_ICONS.ai, highFrequency: true, action: () => { askContext = null; openAskPanel(); } },
   { id: 'case_ai', title: '案件 AI 管理', desc: '全部案件与一张网资料', group: 'ai', icon: LEGAL_TOOL_ICONS.ai, highFrequency: true, action: () => { openCaseAiPanel(); } },
   { id: 'interest', title: '计算工具', desc: '利息及费用计算', group: 'tool', icon: LEGAL_TOOL_ICONS.calculator, highFrequency: true, action: openInterestCalcTab },
-  { id: 'qq_mail', title: 'QQ邮箱', desc: '邮件与发票', group: 'mail', icon: LEGAL_TOOL_ICONS.mail, highFrequency: true, action: openQqMailTab },
-  { id: 'qq_exmail', title: '腾讯企业邮箱', desc: '企业邮件与发票', group: 'mail', icon: LEGAL_TOOL_ICONS.exmail, highFrequency: true, action: openQqExmailTab },
-  { id: 'netease_exmail', title: '网易企业邮箱', desc: '企业邮件与发票', group: 'mail', icon: LEGAL_TOOL_ICONS.exmail, highFrequency: true, action: openNeteaseExmailTab },
+  { id: 'qq_mail', title: '电子邮箱', desc: '查收邮件与发票', group: 'mail', icon: LEGAL_TOOL_ICONS.mail, highFrequency: true, action: openEmailTab },
   { id: 'invoice_center', title: '发票中心', desc: '发票识别与预览', group: 'mail', icon: LEGAL_TOOL_ICONS.invoice, highFrequency: true, action: openInvoiceCenterTab },
   { id: 'mingsi_meeting', title: '会议室预定', desc: '明思会议室申请', group: 'tool', icon: LEGAL_TOOL_ICONS.meeting, highFrequency: true, action: openMingsiMeetingTab },
   { id: 'scanner_inbox', title: '打印机扫描盘', desc: '局域网扫描件取件', group: 'tool', icon: LEGAL_TOOL_ICONS.scanner, highFrequency: true, action: openScannerInboxTab },
@@ -395,6 +397,7 @@ function normalizedLegalAssistantToolOrder(order) {
   const knownIds = new Set(LEGAL_ASSISTANT_TOOLS.map(tool => tool.id));
   const normalized = [];
   (Array.isArray(order) ? order : []).forEach(id => {
+    if (id === 'qq_exmail' || id === 'netease_exmail') id = 'qq_mail';
     if (typeof id === 'string' && knownIds.has(id) && !normalized.includes(id)) normalized.push(id);
   });
   if (!normalized.includes('case_workflows') && normalized.includes('case_archive')) normalized.splice(normalized.indexOf('case_archive'), 0, 'case_workflows');

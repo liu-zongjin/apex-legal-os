@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 import threading
 import time
+from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -25,7 +28,6 @@ WATCHED_FILES = (
     "start.py",
     "package.json",
     "package-lock.json",
-    "requirements-private.txt",
     ".env.private",
 )
 IGNORED_PARTS = frozenset({
@@ -36,55 +38,57 @@ IGNORED_PARTS = frozenset({
 })
 
 
-def _is_watched(path: Path) -> bool:
-    if not path.is_file() or (
-        path.name != ".env.private" and path.suffix.lower() not in WATCHED_SUFFIXES
-    ):
-        return False
-    return not any(part in IGNORED_PARTS for part in path.parts)
+def _watched_source_metadata(base_dir: Path) -> dict[Path, os.stat_result]:
+    if any(part in IGNORED_PARTS for part in base_dir.parts):
+        return {}
+    files: dict[Path, os.stat_result] = {}
+    for relative_root in WATCHED_ROOTS:
+        root = base_dir / relative_root
+        for directory, children, filenames in os.walk(root, followlinks=False):
+            children[:] = [name for name in children if name not in IGNORED_PARTS
+                           and not name.startswith('.')]
+            for name in filenames:
+                if name != ".env.private" and os.path.splitext(name)[1].lower() not in WATCHED_SUFFIXES:
+                    continue
+                path = Path(directory, name)
+                try:
+                    info = path.lstat()
+                except OSError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    files[path] = info
+    for relative_path in WATCHED_FILES:
+        path = base_dir / relative_path
+        try:
+            info = path.stat()
+        except OSError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            files[path.resolve()] = info
+    return files
 
 
 def watched_source_files(base_dir: Path) -> list[Path]:
     """Return deterministic source/config files that require a reload."""
-    base_dir = Path(base_dir).resolve()
-    paths: set[Path] = set()
-    for relative_root in WATCHED_ROOTS:
-        root = base_dir / relative_root
-        if not root.is_dir():
-            continue
-        for directory, children, filenames in os.walk(root, followlinks=False):
-            children[:] = [name for name in children if name not in IGNORED_PARTS
-                           and not name.startswith('.')
-                           and not Path(directory, name).is_symlink()]
-            for name in filenames:
-                path = Path(directory, name)
-                if not path.is_symlink() and _is_watched(path):
-                    paths.add(path)
-    for relative_path in WATCHED_FILES:
-        path = base_dir / relative_path
-        if _is_watched(path):
-            paths.add(path.resolve())
-    return sorted(paths, key=lambda path: str(path))
+    return sorted(_watched_source_metadata(Path(base_dir).resolve()), key=str)
 
 
 def source_fingerprint(base_dir: Path) -> str:
     """Fingerprint source metadata without reading runtime/user data."""
     base_dir = Path(base_dir).resolve()
     digest = hashlib.sha256()
-    for path in watched_source_files(base_dir):
-        try:
-            stat = path.stat()
-        except OSError:
-            continue
+    files = _watched_source_metadata(base_dir)
+    for path in sorted(files, key=str):
+        info = files[path]
         try:
             relative = path.relative_to(base_dir).as_posix()
         except ValueError:
             relative = str(path)
         digest.update(relative.encode("utf-8", "replace"))
         digest.update(b"\0")
-        digest.update(str(stat.st_mtime_ns).encode("ascii"))
+        digest.update(str(info.st_mtime_ns).encode("ascii"))
         digest.update(b":")
-        digest.update(str(stat.st_size).encode("ascii"))
+        digest.update(str(info.st_size).encode("ascii"))
         digest.update(b"\0")
     return digest.hexdigest()[:16]
 
@@ -114,11 +118,15 @@ class SourceMonitor:
         self._disk_version = runtime_version
         self._checked = time.monotonic()
         self._lock = threading.Lock()
+        self._refresh_lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = None
+        self._on_sample: Callable[[str], None] | None = None
 
-    def start(self):
+    def start(self, *, on_sample: Callable[[str], None] | None = None):
         with self._lock:
+            if on_sample is not None:
+                self._on_sample = on_sample
             if self._thread is not None and self._thread.is_alive():
                 return
             self._stop.clear()
@@ -126,10 +134,14 @@ class SourceMonitor:
             self._thread.start()
 
     def refresh(self):
-        version = source_fingerprint(self.base_dir)
-        with self._lock:
-            self._disk_version = version
-            self._checked = time.monotonic()
+        with self._refresh_lock:
+            version = source_fingerprint(self.base_dir)
+            with self._lock:
+                self._disk_version = version
+                self._checked = time.monotonic()
+                on_sample = self._on_sample
+            if on_sample is not None:
+                on_sample(version)
 
     def _run(self):
         while not self._stop.is_set():
@@ -153,3 +165,9 @@ class SourceMonitor:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=2)
+
+
+@lru_cache(maxsize=1)
+def application_source_monitor(base_dir: Path) -> SourceMonitor:
+    """Share the source revision and samples with the private launcher."""
+    return SourceMonitor(base_dir, source_fingerprint(base_dir))

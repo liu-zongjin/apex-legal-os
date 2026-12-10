@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from fastapi import File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from .ai_client import call_ai_with_fallback
@@ -1418,6 +1419,8 @@ def register_case_manager_routes(
                     (cutoff,),
                 ).fetchall()
             ]
+        if not ids:
+            return 0
         for case_id in ids:
             calendar.clear_case_calendar_items(case_id)
         with get_db() as conn:
@@ -2787,12 +2790,27 @@ def register_case_manager_routes(
         }
 
     @app.get("/api/case-manager/offline-snapshot")
-    def case_manager_offline_snapshot():
+    def case_manager_offline_snapshot(request: Request):
         from .database import read_snapshot
         from .performance_monitor import measure_phase
         cleanup_deleted_cases()
         with measure_phase('case-snapshot'), read_snapshot(get_db):
-            return build_case_manager_offline_snapshot()
+            snapshot = build_case_manager_offline_snapshot()
+        if request.headers.get("x-stella-snapshot-validation") != "1":
+            return snapshot
+
+        # The generated time describes transport, not the data being validated.
+        headers = {
+            "Cache-Control": "private, no-store",
+            "Vary": "X-Stella-Snapshot-Validation",
+            "X-Stella-Snapshot-Time": snapshot.pop("generated_at"),
+        }
+        response = JSONResponse(jsonable_encoder(snapshot), headers=headers)
+        etag = '"' + hashlib.sha256(response.body).hexdigest() + '"'
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers={**headers, "ETag": etag})
+        response.headers["ETag"] = etag
+        return response
 
     def build_case_manager_offline_snapshot():
         from .case_snapshot import build_details

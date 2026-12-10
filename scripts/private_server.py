@@ -15,7 +15,6 @@ from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 LOG_PART_BYTES = 5 * 1024 * 1024
-SOURCE_WATCH_INTERVAL_SECONDS = 1.5
 SOURCE_CHANGE_SETTLE_SECONDS = 1.0
 
 
@@ -131,36 +130,28 @@ def load_private_environment() -> None:
     os.environ["LEGAL_KB_PRIVATE_ENV_PATH"] = str(env_path)
 
 
-def _watch_source_changes(
-    source_fingerprint,
-    baseline: str,
-    restart_requested: threading.Event,
-    stop_event: threading.Event,
-) -> None:
+def _source_change_handler(baseline: str, restart_requested: threading.Event):
     """Restart the service automatically after a stable source change."""
     candidate = ""
     candidate_since = 0.0
     logger = logging.getLogger("legal_kb.source_watch")
-    while not stop_event.wait(SOURCE_WATCH_INTERVAL_SECONDS):
-        try:
-            current = source_fingerprint(PROJECT_DIR)
-        except Exception as exc:
-            logger.warning("源码版本检查失败：%s", exc)
-            continue
+
+    def observe(current: str) -> None:
+        nonlocal candidate, candidate_since
         if current == baseline:
             candidate = ""
-            candidate_since = 0.0
-            continue
+            return
         if current != candidate:
             candidate = current
             candidate_since = time.monotonic()
-            continue
-        if time.monotonic() - candidate_since < SOURCE_CHANGE_SETTLE_SECONDS:
-            continue
+            return
+        if restart_requested.is_set() or time.monotonic() - candidate_since < SOURCE_CHANGE_SETTLE_SECONDS:
+            return
         logger.warning("检测到源码版本变化（%s -> %s），自动重启并重新加载最新代码", baseline, current)
         restart_requested.set()
         os.kill(os.getpid(), signal.SIGTERM)
-        return
+
+    return observe
 
 
 def main() -> None:
@@ -192,18 +183,11 @@ def main() -> None:
     configure_bounded_logging(runtime)
 
     import uvicorn
-    from backend.runtime_version import source_fingerprint
+    from backend.runtime_version import application_source_monitor
 
-    baseline = source_fingerprint(PROJECT_DIR)
-    stop_event = threading.Event()
+    monitor = application_source_monitor(PROJECT_DIR)
     restart_requested = threading.Event()
-    watcher = threading.Thread(
-        target=_watch_source_changes,
-        args=(source_fingerprint, baseline, restart_requested, stop_event),
-        name="legal-kb-source-watch",
-        daemon=True,
-    )
-    watcher.start()
+    monitor.start(on_sample=_source_change_handler(monitor.runtime_version, restart_requested))
 
     # Successful HTTP requests are intentionally omitted. Startup messages,
     # application warnings and errors continue to use the bounded log above.
@@ -216,7 +200,7 @@ def main() -> None:
             log_config=None,
         )
     finally:
-        stop_event.set()
+        monitor.close()
 
     # Keep the guarantee even when this entrypoint is launched manually rather
     # than by launchd.  exec replaces the interpreter, so Python cannot reuse

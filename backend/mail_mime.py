@@ -1,12 +1,16 @@
 """Decode MIME headers, bodies and attachment metadata for the mailbox."""
 from __future__ import annotations
 
+import base64
+import codecs
 import datetime as _datetime
 import email.message
+import html as _html
 import re
 from email.header import decode_header, make_header
 from email.utils import parsedate_to_datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import unquote, urlsplit
 
 
 def _decode_text(value: Optional[str]) -> str:
@@ -80,41 +84,153 @@ def _message_date(message: email.message.Message) -> str:
     return ""
 
 
-def _body_text(message: email.message.Message) -> str:
-    plain_parts: List[str] = []
-    html_parts: List[str] = []
-    for part in message.walk():
-        content_type = part.get_content_type()
-        disposition = str(part.get("Content-Disposition") or "")
-        if "attachment" in disposition:
+def _decode_body_part(part: email.message.Message) -> str:
+    payload = part.get_payload(decode=True)
+    if not payload:
+        return ""
+    for signatures, encoding in (
+        ((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE), "utf-32"),
+        ((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE), "utf-16"),
+        ((codecs.BOM_UTF8,), "utf-8-sig"),
+    ):
+        if payload.startswith(signatures):
+            return payload.decode(encoding, errors="replace")
+    declared = part.get_content_charset()
+    if declared:
+        try:
+            return payload.decode(declared)
+        except (LookupError, UnicodeError):
+            pass
+    if part.get_content_type() == "text/html":
+        from bs4.dammit import EncodingDetector
+
+        declared = EncodingDetector.find_declared_encoding(payload, is_html=True)
+        if declared:
+            try:
+                return payload.decode(declared)
+            except (LookupError, UnicodeError):
+                pass
+    for encoding in ("utf-8", "gb18030", "windows-1252"):
+        try:
+            return payload.decode(encoding)
+        except UnicodeError:
             continue
-        if content_type == "text/plain":
-            payload = part.get_payload(decode=True)
-            if payload:
-                plain_parts.append(payload.decode(part.get_content_charset() or "utf-8", errors="replace"))
-        elif content_type == "text/html":
-            payload = part.get_payload(decode=True)
-            if payload:
-                html_parts.append(payload.decode(part.get_content_charset() or "utf-8", errors="replace"))
-    if plain_parts:
-        return "\n".join(plain_parts)
-    if html_parts:
-        html = "\n".join(html_parts)
-        # 去除样式与脚本块，避免 CSS/JS 源码混入正文。
-        html = re.sub(r"<style[^>]*>.*?</style>", "", html, flags=re.IGNORECASE | re.DOTALL)
-        html = re.sub(r"<script[^>]*>.*?</script>", "", html, flags=re.IGNORECASE | re.DOTALL)
-        html = re.sub(r"<!--.*?-->", "", html, flags=re.DOTALL)
-        html = re.sub(r"<br\s*/?>", "\n", html, flags=re.IGNORECASE)
-        html = re.sub(r"</p>", "\n", html, flags=re.IGNORECASE)
-        html = re.sub(r"<div[^>]*>", "\n", html, flags=re.IGNORECASE)
-        html = re.sub(r"</tr>", "\n", html, flags=re.IGNORECASE)
-        text = re.sub(r"<[^>]+>", "", html)
-        text = text.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<") \
-            .replace("&gt;", ">").replace("&quot;", '"').replace("&#39;", "'")
-        text = re.sub(r"[ \t]+", " ", text)
-        text = re.sub(r"\n{3,}", "\n\n", text)
-        return text.strip()
-    return ""
+    return payload.decode("utf-8", errors="replace")
+
+
+def _content_id(value: Optional[str]) -> str:
+    return str(value or "").strip().strip("<>")
+
+
+_BodyPart = Tuple[str, str, Optional[email.message.Message]]
+
+
+def _body_parts(
+    message: email.message.Message, preferred_type: str,
+    resource_group: Optional[email.message.Message] = None,
+) -> List[_BodyPart]:
+    if message.get_content_disposition() == "attachment":
+        return []
+    kind = message.get_content_type()
+    if kind in {"text/plain", "text/html"}:
+        text = _decode_body_part(message)
+        return [(kind, text, resource_group)] if text.strip() else []
+    if message.get_content_maintype() != "multipart" or not message.is_multipart():
+        return []
+    children = message.get_payload()
+    if not children:
+        return []
+    if kind == "multipart/related":
+        start = _content_id(message.get_param("start"))
+        root = next(
+            (child for child in children if start and _content_id(child.get("Content-ID")) == start),
+            children[0],
+        )
+        return _body_parts(root, preferred_type, message)
+    if kind == "multipart/alternative":
+        fallback = []
+        for child in reversed(children):
+            matches = _body_parts(child, preferred_type, resource_group)
+            if any(kind == preferred_type for kind, _, _ in matches):
+                return matches
+            if not fallback:
+                fallback = matches
+        return fallback
+    return [match for child in children if not child.get_filename()
+            for match in _body_parts(child, preferred_type, resource_group or message)]
+
+
+def _html_text(html: str) -> str:
+    html = re.sub(r"<(style|script)\b[^>]*>.*?</\1>", "", html, flags=re.IGNORECASE | re.DOTALL)
+    html = re.sub(r"<!--.*?-->", "", html, flags=re.DOTALL)
+    html = re.sub(r"<br\s*/?>|</(?:p|tr)>|<div[^>]*>", "\n", html, flags=re.IGNORECASE)
+    text = _html.unescape(re.sub(r"<[^>]+>", "", html)).replace("\xa0", " ")
+    text = re.sub(r"[ \t]+", " ", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def _body_text(message: email.message.Message) -> str:
+    return "\n".join(
+        text if kind == "text/plain" else _html_text(text)
+        for kind, text, _ in _body_parts(message, "text/plain")
+    )
+
+
+_INLINE_IMAGE_TYPES = {"image/avif", "image/bmp", "image/gif", "image/jpeg", "image/png", "image/webp"}
+_INLINE_IMAGE_HTML_LIMIT = 2 * 1024 * 1024
+
+
+def _inline_image_parts(message: email.message.Message):
+    if message.get_content_maintype() == "multipart" and message.is_multipart():
+        for child in message.get_payload():
+            if child.get_content_disposition() != "attachment" or child.get_content_type() in _INLINE_IMAGE_TYPES:
+                yield from _inline_image_parts(child)
+    elif message.get_content_type() in _INLINE_IMAGE_TYPES:
+        cid = _content_id(message.get("Content-ID"))
+        if cid:
+            yield cid, message
+
+
+def _embed_inline_images(soup, resource_group, budget: int) -> int:
+    images = [img for img in soup.find_all("img", src=True) if img["src"].strip().lower().startswith("cid:")]
+    parts = dict(_inline_image_parts(resource_group)) if images and resource_group is not None else {}
+    sources = {}
+    for img in images:
+        cid = _content_id(unquote(img["src"].strip()[4:]))
+        if cid not in sources:
+            part = parts.get(cid)
+            payload = part.get_payload(decode=True) if part is not None else None
+            # Base64 grows to four characters for every three bytes of image data.
+            sources[cid] = (f"data:{part.get_content_type()};base64," + base64.b64encode(payload).decode("ascii")
+                            if payload and 4 * ((len(payload) + 2) // 3) < budget else "")
+        source = sources[cid]
+        if source and len(source) <= budget:
+            img["src"] = source
+            img.attrs.pop("srcset", None)
+            budget -= len(source)
+        else:
+            alt = img.get("alt", "").strip()
+            if alt:
+                img.replace_with(alt)
+            else:
+                img.decompose()
+    return budget
+
+
+def _replace_netease_cloud_icons(soup) -> None:
+    for image in soup.select(".netease-cloudattach img[src]"):
+        try:
+            source = urlsplit(image["src"])
+        except ValueError:
+            continue
+        if source.scheme not in {"http", "https"} or source.netloc.lower() != "mimg.127.net":
+            continue
+        if not source.path.startswith("/hxm/dashi/client/pc/icon/"):
+            continue
+        anchor = image.find_parent("a", href=True)
+        if anchor is not None and not anchor.get_text(strip=True) and not anchor.get("aria-label"):
+            anchor["aria-label"] = "下载云附件"
+        image.replace_with(soup.new_tag("span", attrs={"class": "stella-mail-file-icon", "aria-hidden": "true"}))
 
 
 def _body_html(message: email.message.Message) -> str:
@@ -124,43 +240,48 @@ def _body_html(message: email.message.Message) -> str:
     邮件可能含有脚本或伪装链接。这里保留排版所需的表格、样式和图片，同时
     清除可执行/可导航的危险内容；前端再以无脚本的 sandbox iframe 呈现。
     """
-    html_parts: List[str] = []
-    for part in message.walk():
-        if part.get_content_type() != "text/html":
-            continue
-        if "attachment" in str(part.get("Content-Disposition") or "").lower():
-            continue
-        payload = part.get_payload(decode=True)
-        if payload:
-            html_parts.append(payload.decode(part.get_content_charset() or "utf-8", errors="replace"))
-    if not html_parts:
+    parts = _body_parts(message, "text/html")
+    if not any(kind == "text/html" for kind, _, _ in parts):
         return ""
 
     from bs4 import BeautifulSoup
 
-    soup = BeautifulSoup("\n".join(html_parts), "html.parser")
-    # 邮件中的脚本、嵌入页、表单和 base 标签都不属于正文视觉呈现，且会带来
-    # 执行、跳转或相对链接劫持风险。
-    for tag in soup.find_all(["script", "iframe", "object", "embed", "form", "base"]):
-        tag.decompose()
-    for tag in soup.find_all("meta"):
-        if tag.get("http-equiv"):
+    has_html = False
+    fragments = []
+    image_budget = _INLINE_IMAGE_HTML_LIMIT
+    for kind, html, resource_group in parts:
+        if kind == "text/plain":
+            fragments.append(f'<div style="white-space:pre-wrap">{_html.escape(html)}</div>')
+            continue
+        soup = BeautifulSoup(html, "html.parser")
+        # 清除可能执行、跳转或劫持相对链接的内容，再补回 MIME 内嵌图片。
+        for tag in soup.find_all(["script", "iframe", "object", "embed", "form", "base"]):
             tag.decompose()
-    for tag in soup.find_all(True):
-        for attr, value in list(tag.attrs.items()):
-            name = str(attr).lower()
-            text = " ".join(value) if isinstance(value, list) else str(value)
-            scheme = text.strip().lower()
-            if name.startswith("on") or name in {"srcdoc", "formaction"}:
-                del tag.attrs[attr]
-            elif name in {"href", "src", "xlink:href"} and scheme.startswith(
-                ("javascript:", "vbscript:", "data:text/html")
-            ):
-                del tag.attrs[attr]
-        if tag.name == "a" and tag.get("href"):
-            tag["target"] = "_blank"
-            tag["rel"] = "noopener noreferrer"
-    return str(soup)
+        for tag in soup.find_all("meta"):
+            if tag.get("http-equiv"):
+                tag.decompose()
+        for tag in soup.find_all(True):
+            for attr, value in list(tag.attrs.items()):
+                name = str(attr).lower()
+                text = " ".join(value) if isinstance(value, list) else str(value)
+                scheme = text.strip().lower()
+                if name.startswith("on") or name in {"srcdoc", "formaction"}:
+                    del tag.attrs[attr]
+                elif name in {"href", "src", "xlink:href"} and scheme.startswith(
+                    ("javascript:", "vbscript:", "data:text/html")
+                ):
+                    del tag.attrs[attr]
+            if tag.name == "a" and tag.get("href"):
+                tag["target"] = "_blank"
+                tag["rel"] = "noopener noreferrer"
+        image_budget = _embed_inline_images(soup, resource_group, image_budget)
+        _replace_netease_cloud_icons(soup)
+        body = soup.body if soup.body is not None else soup
+        media = body.find(["img", "table", "svg", "hr"]) or body.find(class_="stella-mail-file-icon")
+        if body.get_text(strip=True) or media:
+            fragments.append(str(soup))
+            has_html = True
+    return "\n".join(fragments) if has_html else ""
 
 
 def _attachments(message: email.message.Message) -> List[Dict[str, Any]]:

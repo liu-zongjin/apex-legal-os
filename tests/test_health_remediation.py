@@ -151,6 +151,83 @@ class SearchMaintenanceTests(unittest.TestCase):
 
 
 class AsyncHealthTests(unittest.IsolatedAsyncioTestCase):
+    async def test_home_reminders_deliver_local_data_before_coalesced_mail(self):
+        from fastapi import Request
+        from backend import main
+
+        local = {
+            "window": {"from": "2026-12-08", "to": "2026-12-22"},
+            "counts": {"todos": 1, "mails": 0},
+            "items": [{"id": 1, "type": "todos", "target": {"kind": "case"}, "due_at": "2026-12-09"}],
+            "updated_at": "2026-12-08T12:00:00",
+        }
+        mail = {"items": [{"id": "7", "type": "mail"}], "errors": []}
+        gate = asyncio.Event()
+
+        async def fetch_mail(_accounts):
+            await gate.wait()
+            return mail
+
+        streaming = Request({"type": "http", "headers": [(b"accept", b"application/x-ndjson")]})
+        legacy = Request({"type": "http", "headers": []})
+        with patch.dict(main._HOME_REMINDER_CACHE, clear=True), patch.object(
+            main, "_home_reminder_local", return_value=local
+        ) as read_local, patch.object(
+            main, "_home_reminder_mail_accounts", return_value=("one", "two", "three")
+        ), patch.object(main, "_read_home_reminder_mail", side_effect=fetch_mail) as read_mail:
+            response = await main.home_reminder_center(streaming)
+            body = response.body_iterator
+            first = json.loads(await anext(body))
+            self.assertEqual(first["local"]["counts"], {"todos": 1, "mails": 0})
+            waiting = asyncio.create_task(main.home_reminder_center(legacy))
+            await asyncio.sleep(0)
+            self.assertFalse(waiting.done())
+            self.assertEqual(read_mail.await_count, 1)
+            gate.set()
+            final = json.loads(await anext(body))
+            self.assertEqual(final["mail"], mail["items"])
+            self.assertEqual((await waiting)["counts"], {"todos": 1, "mails": 1})
+            await body.aclose()
+
+            read_local.return_value = {**local, "counts": {"todos": 0, "mails": 0}, "items": []}
+            changed = await main.home_reminder_center(legacy)
+            self.assertEqual(changed["items"], mail["items"])
+            self.assertEqual(read_mail.await_count, 1)
+
+    async def test_offline_snapshot_validator_detects_changes_without_relying_on_timestamps(self):
+        from backend import main
+
+        stamp = "2026-12-08T12:00:00"
+        with main.get_db() as conn:
+            cursor = conn.execute(
+                "INSERT INTO case_manager_cases(title, created_at, updated_at) VALUES(?,?,?)",
+                ("匿名离线快照校验", stamp, stamp),
+            )
+            case_id = cursor.lastrowid
+        self.addCleanup(self._delete_snapshot_case, case_id)
+        url = '/api/case-manager/offline-snapshot'
+        headers = {"X-Stella-Snapshot-Validation": "1"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://127.0.0.1") as client:
+            old = await client.get(url)
+            first = await client.get(url, headers=headers)
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual({k: v for k, v in old.json().items() if k != 'generated_at'}, first.json())
+            headers["If-None-Match"] = first.headers["etag"]
+            same = await client.get(url, headers=headers)
+            self.assertEqual((same.status_code, same.content), (304, b""))
+            with main.get_db() as conn:
+                conn.execute("UPDATE case_manager_cases SET title=? WHERE id=?", ("匿名标题修改", case_id))
+            changed = await client.get(url, headers=headers)
+            self.assertEqual(changed.status_code, 200)
+            self.assertNotEqual(changed.headers["etag"], first.headers["etag"])
+
+    @staticmethod
+    def _delete_snapshot_case(case_id):
+        from backend import main
+
+        with main.get_db() as conn:
+            conn.execute("DELETE FROM case_manager_cases WHERE id=?", (case_id,))
+
     async def asyncTearDown(self):await close_ai_transport()
 
     async def test_clients_reuse_transport_without_cross_request_cookies(self):

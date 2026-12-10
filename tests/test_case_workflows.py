@@ -87,6 +87,28 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code,200,response.text)
         return self.done(response.json())
 
+    def test_fact_check_reuses_verified_native_timeline_material_and_detects_changes(self):
+        path = self.root / '匿名证据.pdf'
+        pdf(path)
+        with patch('backend.ai_capabilities.resolve_image_input', new_callable=AsyncMock, return_value=False):
+            response = self.create({'kind': 'timeline', 'paths': [path.name]})
+            self.assertEqual(response.status_code, 200, response.text)
+            timeline = self.done(response.json())
+            self.assertEqual(timeline['status'], 'completed', timeline)
+            request = {'kind': 'fact_check', 'paths': [path.name], 'draft': 'Anonymous evidence page 1'}
+            baseline = self.done(self.create(request).json())
+            request['timeline_materials'] = {'id': timeline['id'], 'revision': timeline['revision'], 'paths': [path.name]}
+            with patch.object(self.service, 'parse', wraps=self.service.parse) as parse:
+                result = self.done(self.create(request).json())
+                parse.assert_not_awaited()
+            self.assertEqual(result['status'], 'completed', result)
+            self.assertEqual(result['results'], baseline['results'])
+            self.assertEqual(result['coverage']['reused_native_files'], 1)
+
+            pdf(path, pages=2)
+            changed = self.create(request)
+            self.assertEqual(changed.status_code, 409, changed.text)
+
     def test_existing_workflow_artifacts_are_readable_after_output_folder_rename(self):
         job = self.fact()
         endpoint = f'/api/case-workflows/cases/1/tasks/{job["id"]}'

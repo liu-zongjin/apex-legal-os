@@ -21,6 +21,34 @@ class LifecycleAppStub:
 
 
 class CourtOnlineServiceTests(unittest.TestCase):
+    def test_execution_manual_entry_metadata_is_read_only(self):
+        paths = [
+            "/yzw-zxfw-lafw/api/v3/pz/fy/fixture-court",
+            "/yzw-zxfw-ajfw/api/v1/ajxx/%EF%BC%882026%EF%BC%89%E7%B2%A401%E6%B0%91%E7%BB%882%E5%8F%B7",
+        ]
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            return httpx.Response(200, json={"code": 200, "data": None})
+
+        async_client = httpx.AsyncClient
+
+        async def run():
+            for path in paths:
+                self.assertIsNone(await court.automated_filing_api_call("GET", path))
+                with self.assertRaisesRegex(court.CourtOnlineError, "仅支持读取"):
+                    await court.automated_filing_api_call("PATCH", path)
+            with self.assertRaisesRegex(court.CourtOnlineError, "不允许调用"):
+                await court.automated_filing_api_call("GET", paths[1] + "%2Fother")
+
+        with patch.object(court, "_read_secret", return_value={"session_token": "fixture-token"}), \
+                patch.object(court.httpx, "AsyncClient", side_effect=lambda **kwargs: async_client(
+                    transport=httpx.MockTransport(respond), **kwargs)):
+            asyncio.run(run())
+        self.assertEqual([request.method for request in requests], ["GET", "GET"])
+        self.assertEqual([request.url.raw_path.decode() for request in requests], ["/yzw" + path for path in paths])
+
     def test_background_authentication_failure_waits_for_explicit_login(self):
         class FakeApp(LifecycleAppStub):
             def __init__(self):

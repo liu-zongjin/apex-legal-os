@@ -37,7 +37,9 @@ const browser=await (useWebKit?webkit:chromium).launch(useWebKit?{headless:true,
 const desktopReview=process.env.STELLA_QA_DESKTOP_DISPLAY==='1';
 const context=await browser.newContext({viewport:desktopReview?{width:1440,height:900}:{width:390,height:phoneHeight},...(desktopReview?{userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15 LegalKB-NativeShell'}:{}),hasTouch:process.env.STELLA_QA_TOUCH==='1',reducedMotion:'reduce'});
 if(!desktopReview)await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true}));
-await context.addInitScript(()=>localStorage.setItem('stella.welcome.dismissed.v1','1'));
+await context.addInitScript(()=>{
+  if (window.top===window) localStorage.setItem('stella.welcome.dismissed.v1','1');
+});
 const page=await context.newPage();const errors=[],transportErrors=[];
 page.on('pageerror',e=>{
  // WebKit reports cancelled navigation requests and disconnected fixture API requests as transport events.
