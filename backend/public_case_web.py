@@ -22,6 +22,7 @@ import re
 import tempfile
 import time
 from datetime import date, datetime, timezone
+from html import unescape
 from pathlib import Path
 from typing import Any, Dict, Iterable, List
 from urllib.parse import quote
@@ -91,6 +92,8 @@ def _probe_ipv6() -> bool:
     return False
 
 _HEADER_RE = re.compile(r"\{\{\s*Header/裁判文书\s*\|(.*?)\}\}", re.DOTALL)
+_WIKI_TEMPLATE_RE = re.compile(r"\{\{([^{}]*)\}\}")
+_WIKI_LINK_RE = re.compile(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]")
 _DISAMBIG_MARKER = "裁判文书消歧义页"
 _CASE_NUMBER_RE = re.compile(
     r"[（(]\d{4}[）)][ \t\u3000]*(?:[^\s；;，,。]{2,35}?号|"
@@ -258,13 +261,51 @@ def _clean_wikitext(wikitext: str) -> str:
         if stripped == text:
             break
         text = stripped
-    text = re.sub(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]", r"\1", text)
+    text = _WIKI_LINK_RE.sub(r"\1", text)
     text = re.sub(r"'{2,5}", "", text)
     text = re.sub(r"<[^>]+>", "", text)
     text = re.sub(r"^=+\s*(.*?)\s*=+\s*$", r"\1", text, flags=re.MULTILINE)
     text = re.sub(r"[ \t\u3000]+", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
+
+
+def _display_wiki_template(match: re.Match) -> str:
+    name, *parts = match.group(1).split("|")
+    name = name.strip().casefold()
+    if name in {"header/裁判文书", "pd-prc-exempt"} or (name == "header" and not parts):
+        return ""
+    if name == "gap":
+        return "\u3000\u3000"
+    if name == "prc-redact":
+        count = parts[0].strip() if len(parts) == 1 else "1" if not parts else ""
+        if re.fullmatch(r"[1-9][0-9]?", count):
+            return "×" * int(count)
+    if name in {"裁判文书署名", "larger", "center", "right", "left"} and len(parts) == 1:
+        value = re.sub(r"^\s*1\s*=", "", parts[0])
+        return "\n" + value.strip() + "\n" if name == "裁判文书署名" else value
+    # Unknown templates can contain visible text; leave them for the reader.
+    return match.group(0)
+
+
+def _readable_wikitext(wikitext: str) -> str:
+    """Render known layout markers without shortening the saved judgment."""
+    text = wikitext.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    text = re.sub(r"<ref(?=\s|/)[^>]*?/\s*>", "〔注〕", text, flags=re.IGNORECASE)
+    text = re.sub(r"<ref(?=\s|>)[^>]*>(.*?)</ref\s*>", r"〔注：\1〕", text, flags=re.IGNORECASE | re.DOTALL)
+    for _ in range(6):
+        rendered = _WIKI_TEMPLATE_RE.sub(_display_wiki_template, text)
+        if rendered == text:
+            break
+        text = rendered
+    text = re.sub(r"\[\[\s*(?:Category|分类|分類)\s*:[^\]]*\]\]", "", text, flags=re.IGNORECASE)
+    text = _WIKI_LINK_RE.sub(r"\1", text)
+    text = re.sub(r"('{2,5})([^\n]*?)\1", r"\2", text)
+    text = re.sub(r"</?(?:br|p|div|center|blockquote)(?=[\s/>])[^>]*>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"</?(?:span|font|b|i|strong|em|u|s|small|sup|sub)(?=[\s/>])[^>]*>", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"^=+[ \t]*(.*?)[ \t]*=+[ \t]*$", r"\1", text, flags=re.MULTILINE)
+    return re.sub(r"\n{3,}", "\n\n", unescape(text)).strip()
 
 
 def _link_targets(wikitext: str) -> List[str]:
@@ -859,7 +900,7 @@ def _page_cache_load(titles: List[str]) -> Dict[str, str]:
 
 
 def cached_source_record(title: str):
-    """Return the saved source verbatim, including its retrieval time, even if stale."""
+    """Return a readable view beside the unchanged cached source, even if stale."""
     connection = _cache_connection()
     if connection is None:
         return None
@@ -867,9 +908,23 @@ def cached_source_record(title: str):
         row = connection.execute(
             "SELECT wikitext, created_at FROM public_page_cache WHERE title = ?", (title,)
         ).fetchone()
-        return {"source_text": row["wikitext"], "cached_at": row["created_at"]} if row else None
     finally:
         connection.close()
+    if not row:
+        return None
+    source = row["wikitext"]
+    header = _header_params(source)
+    number = _CASE_NUMBER_RE.fullmatch(header.get("案号", ""))
+    return {
+        "source_text": source,
+        "cached_at": row["created_at"],
+        "body_text": _readable_wikitext(source),
+        "title": title,
+        "court": header.get("court", ""),
+        "case_number": number.group(0) if number else "",
+        "document_type": header.get("type", ""),
+        **_judgment_date_fields(source, header),
+    }
 
 
 def _page_cache_store(pages: Dict[str, str]) -> None:

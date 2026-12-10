@@ -95,6 +95,40 @@ class CaseFilesTests(unittest.TestCase):
                                        json={'path': path.name, 'page': 1, 'quote': '双方另有付款约定'})
             self.assertEqual(response.status_code, 409)
 
+    def test_text_only_pdf_citation_returns_original_page_without_ocr_or_cross_page_search(self):
+        import fitz
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from backend import case_files
+
+        path = self.root / '匿名原件.pdf'
+        quote = 'The contract requires payment.'
+        with fitz.open() as pdf:
+            pdf.new_page().insert_text((36, 48), quote)
+            pdf.new_page()
+            pdf.save(path)
+        before = path.read_bytes()
+        app = FastAPI()
+        case_files.register_case_file_routes(app, self.get_db, self.root, parse_file=None, call_ai=None)
+        endpoint = '/api/case-manager/cases/1/local-files/citation-page'
+        request = {'path': path.name, 'quote': quote, 'text_only': True}
+        with patch.object(case_files, '_bound_root', return_value=self.root), \
+             patch('backend.case_source_preview._local_ocr_lines', side_effect=AssertionError('no OCR')), \
+             TestClient(app) as client:
+            untouched = client.post(endpoint, json={**request, 'page': 2})
+            located = client.post(endpoint, json={**request, 'page': 1})
+            preview = client.post(endpoint, json={**request, 'page': 8, 'quote': ''})
+        self.assertEqual(untouched.status_code, 200)
+        self.assertEqual(untouched.headers['X-Stella-Citation-Page'], '2')
+        self.assertEqual(untouched.headers['X-Stella-Citation-Status'], 'not_found')
+        self.assertNotIn('X-Stella-Citation-Y', untouched.headers)
+        self.assertTrue(untouched.content.startswith(b'\x89PNG'))
+        self.assertEqual(located.headers['X-Stella-Citation-Status'], 'exact_text')
+        self.assertIn('X-Stella-Citation-Y', located.headers)
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.headers['X-Stella-Citation-Page'], '1')
+        self.assertEqual(path.read_bytes(), before)
+
     def test_default_vision_model_stages_both_uploaded_and_bound_images_without_ocr(self):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient

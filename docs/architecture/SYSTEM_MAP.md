@@ -391,8 +391,14 @@ the answer; a turn that yields no material fails with 422 instead of answering
 from model priors.
 
 Wikisource citation cards, including saved answers that carry only the source
-URL, use the existing cached-source preview. The original site remains available
-from the preview, and a cache miss retains the saved citation excerpt.
+URL, use the existing cached-source preview. The route retains its verbatim
+source and adds readable paragraphs and document metadata. A card locates its
+saved excerpt when unique. Each inline reference uses its own preceding
+statement, distinguishing a literal quotation from matches on shared wording,
+dates, and amounts. Unmatched statements keep the full document available.
+The original site remains available and a cache miss retains the saved excerpt.
+The combined case-file PDF preview uses `citation-page` in same-page, native-text
+mode without OCR. It labels the actual page and preserves in-app full-PDF access.
 
 Case hub sends applicable preset and stance metadata with the current user text.
 File-only review skips retrieval planning. The case-material outline reuses the

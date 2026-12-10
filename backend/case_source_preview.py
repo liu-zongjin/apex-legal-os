@@ -452,7 +452,7 @@ def _render_citation_image(page, match, raster=None):
 
 
 @reuse_pdf_citation
-def render_pdf_citation(path, page_number, quote):
+def render_pdf_citation(path, page_number, quote, *, text_only=False):
     """Locate a citation in its recorded page or within a bounded nearby search."""
     import fitz
 
@@ -462,6 +462,10 @@ def render_pdf_citation(path, page_number, quote):
         if page_number > len(document):
             page_number = 1
         page = document[page_number - 1]
+        if text_only:
+            # AI 依据预览只核对这一页已有的文字层，同时保留未定位的原页。
+            match = _native_page_match(page, quote) if quote else _PageMatch('not_found')
+            return _render_citation_image(page, match), page_number
         initial = _native_page_match(page, quote)
         raster = None
         if len(_compact(quote)[0]) < 4:

@@ -302,7 +302,7 @@ function _renderOneMessage(chatArea, record) {
           }
         };
       }
-      card.title = wikiSource ? '在 Stella 查看文书' : cs.url ? '点击打开原网页' : cs.source_type === 'case_database' ? '查看案件或一张网资料' : cs.char_start !== null && cs.char_start !== undefined
+      card.title = wikiSource ? '在 Stella 查看文书并定位卡片节选' : cs.url ? '点击打开原网页' : cs.source_type === 'case_database' ? '查看案件或一张网资料' : cs.char_start !== null && cs.char_start !== undefined
         ? '点击精确跳转到文章对应段落'
         : '点击打开文章并定位原文';
       (citedIdx === 0 ? citedEl : more).appendChild(card);
@@ -339,7 +339,7 @@ function _renderOneMessage(chatArea, record) {
   // 将内容容器添加到消息元素
   msgEl.appendChild(contentContainer);
 
-  // 引用标记 [文件 n] / [网页 n]：点击定位到对应的引用来源卡片
+  // 公共文书的文中引用直接预览。其余引用保留原来的卡片定位。
   let citationJumpSequence = 0;
   bubble.addEventListener('click', async event => {
     const ref = event.target.closest('.ask-file-ref');
@@ -355,6 +355,11 @@ function _renderOneMessage(chatArea, record) {
       target = contentContainer.querySelector(`.ask-cited-card[data-cite-index="${n - 1}"]`);
     }
     if (target) {
+      const citation = cited[Number(target.dataset.citeIndex)];
+      if (getWikiCaseSource(citation?.url || (citation?.source_type === 'public_web' ? citation.source : ''))) {
+        openAskCitationSource(citation, getAskCitationClaim(ref));
+        return;
+      }
       const group = target.closest('.ask-cited-sources');
       if (target.closest('.ask-cited-more') && group?.classList.contains('collapsed')) {
         await setAskCitationsExpanded(group, true);
@@ -455,9 +460,9 @@ function getWikiCaseSource(rawUrl) {
   } catch (_) { return null; }
 }
 
-function openAskWebSource(rawUrl, excerpt = '') {
+function openAskWebSource(rawUrl, excerpt = '', claim = null) {
   const wiki = getWikiCaseSource(rawUrl);
-  if (wiki) return openWikiCasePreview(wiki, excerpt);
+  if (wiki) return openWikiCasePreview(wiki, excerpt, claim);
   let url;
   try { url = new URL(rawUrl); }
   catch (_) { return; }
@@ -466,7 +471,7 @@ function openAskWebSource(rawUrl, excerpt = '') {
   }
 }
 
-function openAskCitationSource(citation) {
+function openAskCitationSource(citation, claim = null) {
   if (citation?.source_type === 'fada' || /^fada-[a-f0-9]{8}$/.test(String(citation?.id || ''))) {
     if (/^fada-[a-f0-9]{8}$/.test(String(citation.id || ''))) openFadaNoteInTab(citation.id);
     return;
@@ -478,7 +483,7 @@ function openAskCitationSource(citation) {
     return;
   }
   if (citation?.url || (citation?.source_type === 'public_web' && citation?.source)) {
-    openAskWebSource(citation.url || citation.source, citation.quote || citation.excerpt || '');
+    openAskWebSource(citation.url || citation.source, citation.quote || citation.excerpt || '', claim);
     return;
   }
   if (citation?.source_type === 'local_file') {
@@ -545,30 +550,151 @@ function openAskCitationSource(citation) {
 
 async function openAskCaseCitationPreview(caseId, citation) {
   const previousFocus = document.activeElement;
+  const path = citation.source;
+  const filename = path.split(/[\\/]/).pop() || path;
+  const locator = String(citation.locator || citation.heading || '');
+  const quote = String(citation.quote || citation.excerpt || '').trim();
+  const visual = citation.vision || citation.ocr || /视觉识读|OCR/i.test(locator);
+  const pageMatch = locator.match(/(?:第\s*)?(\d+)\s*页|\bpage\s*(\d+)/i);
+  const pageNumber = Number(pageMatch?.[1] || pageMatch?.[2]);
+  const recordedPage = Number.isSafeInteger(pageNumber) && pageNumber > 0 ? pageNumber : null;
+  const endpoint = `/api/case-manager/cases/${caseId}/local-files`;
+  const originalUrl = `${endpoint}/preview-content?path=${encodeURIComponent(path)}`;
+  const controller = new AbortController();
+  let pageImageUrl = '';
+
   const dialog = document.createElement('dialog');
   dialog.className = 'ask-case-source-preview';
-  dialog.innerHTML = '<header><h2></h2><button type="button" data-close>关闭</button></header><p data-quote></p><p data-note role="status">正在读取原文…</p><div data-body></div><button type="button" data-open>用默认应用打开原件</button>';
-  dialog.querySelector('h2').textContent = `${citation.source} · ${citation.locator || citation.heading || '位置待核对'}`;
-  dialog.querySelector('[data-quote]').textContent = citation.quote || citation.excerpt || '此依据没有保存原文片段。';
+  dialog.setAttribute('aria-label', `案件材料原文 · ${filename}`);
+  dialog.innerHTML = `<header><h2></h2><button type="button" class="btn-secondary" data-close autofocus>关闭</button></header>
+    <p data-note role="status">正在读取原文…</p>
+    <div data-body tabindex="0" aria-label="原件预览"></div>
+    <footer><details data-fragment><summary></summary><p data-quote></p></details>
+      <button type="button" class="btn-secondary" data-open>用默认应用打开原件</button></footer>`;
+  const heading = dialog.querySelector('h2');
+  heading.textContent = filename;
+  heading.title = path;
+  const fragment = dialog.querySelector('[data-fragment]');
+  fragment.hidden = !quote;
+  fragment.querySelector('summary').textContent = visual ? '查看识读文字（待核对）' : '查看回答保存的片段';
+  fragment.querySelector('[data-quote]').textContent = quote;
+  const body = dialog.querySelector('[data-body]');
+  const note = dialog.querySelector('[data-note]');
   document.body.appendChild(dialog);
-  dialog.addEventListener('close', () => { dialog.remove(); previousFocus?.focus(); });
+  dialog.addEventListener('close', () => {
+    controller.abort();
+    if (pageImageUrl) URL.revokeObjectURL(pageImageUrl);
+    dialog.remove();
+    previousFocus?.focus({preventScroll:true});
+  }, {once:true});
   dialog.querySelector('[data-close]').onclick = () => dialog.close();
   dialog.querySelector('[data-open]').onclick = async () => {
     try {
-      const response = await fetch(`/api/case-manager/cases/${caseId}/local-files/open`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:citation.source})});
+      const response = await fetch(`${endpoint}/open`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})});
       if (!response.ok) throw Error((await response.json()).detail || '无法打开原件');
     } catch (error) { showToast(error.message || '无法打开原件', 'error'); }
   };
   dialog.showModal();
+
+  async function readPreview(operation, options = {}) {
+    const response = await fetch(`${endpoint}/${operation}`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, signal:controller.signal,
+      body:JSON.stringify({path, ...options}),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw Error(typeof data.detail === 'string' ? data.detail : '无法读取原文');
+    }
+    return response;
+  }
+
+  if (/\.pdf$/i.test(path)) {
+    body.dataset.paper = '';
+    const createPdfFrame = page => {
+      const frame = document.createElement('iframe');
+      frame.title = 'PDF 原件预览';
+      frame.src = originalUrl + (page ? `#page=${page}` : '');
+      return frame;
+    };
+    try {
+      const locatingQuote = quote.slice(0, 700);
+      const response = await readPreview('citation-page', {page:recordedPage || 1, quote:locatingQuote, text_only:true});
+      const actualPage = Number(response.headers.get('X-Stella-Citation-Page'));
+      if (!Number.isSafeInteger(actualPage) || actualPage < 1) throw Error('未能核验原件页码');
+      const matchStatus = response.headers.get('X-Stella-Citation-Status');
+      const position = response.headers.get('X-Stella-Citation-Y');
+      const ratio = position === null ? NaN : Number(position);
+      const located = (matchStatus === 'exact_text' || matchStatus === 'partial_text') && ratio >= 0 && ratio <= 1;
+      const pageBlob = await response.blob();
+      if (!dialog.open) return;
+      const image = document.createElement('img');
+      image.alt = `原件第 ${actualPage} 页`;
+      pageImageUrl = URL.createObjectURL(pageBlob);
+      image.src = pageImageUrl;
+      await image.decode();
+      if (!dialog.open) return;
+      body.replaceChildren(image);
+      const pageStatus = recordedPage === null ? '引用未记录页码。' : recordedPage !== actualPage ? `引用记录为第 ${recordedPage} 页。` : '';
+      note.textContent = `${pageStatus}当前显示原件第 ${actualPage} 页。`;
+      if (located) {
+        const fullMatch = matchStatus === 'exact_text' && locatingQuote === quote;
+        note.textContent += fullMatch ? '已在文字层定位引用片段。' : '文字层仅定位到片段的一部分，请对照原件核对。';
+        body.scrollTop = Math.max(0, image.offsetHeight * ratio - body.clientHeight / 2);
+      } else if (quote) {
+        note.textContent += matchStatus === 'ambiguous' ? '存在多处文字匹配，具体位置待核对。' : '未在文字层定位引用片段，请对照原页核对。';
+      }
+      const citationStatus = note.textContent;
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'btn-secondary';
+      toggle.textContent = '查看完整 PDF';
+      let fullPdf, citationScroll;
+      toggle.onclick = () => {
+        if (fullPdf && !fullPdf.hidden) {
+          fullPdf.hidden = true;
+          image.hidden = false;
+          body.scrollTop = citationScroll;
+          note.textContent = citationStatus;
+          toggle.textContent = '查看完整 PDF';
+        } else {
+          citationScroll = body.scrollTop;
+          image.hidden = true;
+          if (!fullPdf) {
+            fullPdf = createPdfFrame(actualPage);
+            body.append(fullPdf);
+          }
+          fullPdf.hidden = false;
+          note.textContent = `完整 PDF 预览。引用页为原件第 ${actualPage} 页。`;
+          toggle.textContent = '返回引用页';
+        }
+      };
+      dialog.querySelector('[data-open]').before(toggle);
+    } catch (error) {
+      if (!dialog.open) return;
+      if (pageImageUrl) { URL.revokeObjectURL(pageImageUrl); pageImageUrl = ''; }
+      body.replaceChildren(createPdfFrame(recordedPage));
+      note.textContent = '暂未能核验原件页码和引用位置，可在 PDF 原件中核对。';
+    }
+    return;
+  }
+
+  if (/\.(png|jpe?g)$/i.test(path)) {
+    body.dataset.paper = '';
+    const image = document.createElement('img');
+    image.alt = '图像原件';
+    image.addEventListener('load', () => { note.textContent = '当前显示图像原件，引用位置待核对。'; }, {once:true});
+    image.addEventListener('error', () => { note.textContent = '无法读取图像，可用默认应用打开原件。'; }, {once:true});
+    image.src = originalUrl;
+    body.append(image);
+    return;
+  }
+
   try {
-    const response = await fetch(`/api/case-manager/cases/${caseId}/local-files/citation-preview`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:citation.source})});
-    const data = await response.json();
-    if (!response.ok) throw Error(data.detail || '无法读取原文');
-    if (!dialog.isConnected) return;
-    const body = dialog.querySelector('[data-body]'), note = dialog.querySelector('[data-note]');
+    const data = await (await readPreview('citation-preview')).json();
+    if (!dialog.open) return;
     if (data.kind === 'docx') {
       const compact = value => String(value || '').replace(/\s+/g, '');
-      const needle = compact(citation.quote || citation.excerpt).slice(0, 40);
+      const needle = compact(quote).slice(0, 40);
       let first = null;
       for (const paragraph of data.paragraphs) {
         const p = document.createElement('p'), label = document.createElement('small');
@@ -578,14 +704,8 @@ async function openAskCaseCitationPreview(caseId, citation) {
       }
       note.textContent = first ? (citation.citation_span_version ? '已在提取的 Word 段落中匹配到依据片段，请核对上下文。' : '已匹配旧回答保存的来源片段开头，但该位置未必对应当前观点，请核对上下文或重新生成。') : '未能精确匹配依据片段，请在原文中查找并核对；旧回答可能只保存了较长片段的开头。';
       first?.scrollIntoView({block:'center'});
-    } else if (/\.(pdf|png|jpe?g)$/i.test(citation.source)) {
-      const page = String(citation.locator || citation.heading || '').match(/第\s*(\d+)\s*页/);
-      const frame = document.createElement('iframe'); frame.title = '案件材料原文';
-      frame.src = `/api/case-manager/cases/${caseId}/local-files/preview-content?path=${encodeURIComponent(citation.source)}` + (page ? `#page=${page[1]}` : '');
-      body.appendChild(frame);
-      note.textContent = page ? `已打开第 ${page[1]} 页，请在原页核对依据片段。` : '未取得原件页码，请在原件中核对依据片段。';
     } else note.textContent = '此格式暂不支持段落预览，请使用默认应用打开原件核对。';
-  } catch (error) { if (dialog.isConnected) dialog.querySelector('[data-note]').textContent = error.message || '无法读取原文'; }
+  } catch (error) { if (dialog.open) note.textContent = error.message || '无法读取原文'; }
 }
 
 function restoreAskCitationReturn(returnState) {
@@ -636,52 +756,217 @@ function restoreAskCitationReturn(returnState) {
   })).catch(error => console.warn('恢复回答依据位置失败', error));
 }
 
-async function openWikiCasePreview(source, excerpt = '') {
+function getAskCitationClaim(ref) {
+  const block = ref.closest('p, li, td, th, blockquote, h1, h2, h3, h4, h5, h6') || ref.parentElement;
+  const range = document.createRange();
+  range.selectNodeContents(block);
+  range.setEndBefore(ref);
+  const preceding = range.cloneContents();
+  preceding.querySelectorAll('.ask-file-ref').forEach(marker => marker.replaceWith('\n'));
+  const sentences = preceding.textContent.split('\n').reverse();
+  return (sentences.find(line => /[\p{L}\p{N}]/u.test(line)) || '').trim().slice(-420);
+}
+
+function findWikiCasePassages(paragraphs, excerpt, claim) {
+  const compact = value => value.replace(/\s+/g, '');
+  const lines = paragraphs.map(compact);
+  const starts = new Map();
+  let offset = 0;
+  lines.forEach((line, index) => { starts.set(offset, index); offset += line.length + 1; });
+  const documentText = lines.join('\n');
+  const unique = (text, minLength) => {
+    const needle = compact(text);
+    if (needle.length < minLength) return null;
+    const at = documentText.indexOf(needle);
+    if (at < 0 || documentText.indexOf(needle, at + 1) >= 0) return null;
+    const lineStart = documentText.lastIndexOf('\n', at) + 1;
+    return {index: starts.get(lineStart), start: at - lineStart, length: needle.length};
+  };
+  if (claim === null) {
+    const exact = unique(excerpt, 6);
+    return {kind: 'excerpt', matches: exact ? [exact] : []};
+  }
+  const exactQuotes = [...claim.matchAll(/“([^”]+)”|"([^"]+)"/g)]
+    .map(quote => unique(quote[1] || quote[2], 8)).filter(Boolean);
+  if (exactQuotes.length) return {kind: 'quoted', matches: exactQuotes.filter((hit, i) =>
+    exactQuotes.findIndex(other => other.index === hit.index) === i)};
+
+  // Preserve the original numbers in the displayed passage. Compare the date
+  // and amount in the same paragraph, allowing grouping and trailing zeroes.
+  const factsIn = text => Array.from(text.matchAll(/\d{4}年\d{1,2}月\d{1,2}日|\d[\d,，]*(?:\.\d+)?元/g), match => {
+    const value = match[0];
+    const key = value.includes('年') ? value.replace(/([年月])0(?=\d)/g, '$1')
+      : value.replace(/[,，元]/g, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+    return {key, start: match.index, length: value.length, date: value.includes('年')};
+  });
+  const facts = new Set(factsIn(compact(claim).normalize('NFKC')).map(fact => fact.key));
+  if ([...facts].some(key => key.includes('年')) && [...facts].some(key => !key.includes('年'))) {
+    const matches = [];
+    lines.forEach((line, index) => {
+      const values = factsIn(line.replace(/[０-９．，]/g, char => char.normalize('NFKC')))
+        .filter(fact => facts.has(fact.key));
+      const date = values.find(fact => fact.date);
+      const amount = values.find(fact => !fact.date);
+      if (date && amount && Math.abs(date.start - amount.start) < 140) {
+        const start = Math.min(date.start, amount.start);
+        const end = Math.max(date.start + date.length, amount.start + amount.length);
+        matches.push({index, start, length: end - start});
+      }
+    });
+    if (matches.length && matches.length <= 4) {
+      if (/判令|判项|判决结果/.test(claim)) {
+        const decision = paragraphs.findIndex(line => /判决如下|裁定如下/.test(line));
+        if (decision >= 0) matches.sort((a, b) => Number(b.index >= decision) - Number(a.index >= decision));
+      }
+      return {kind: 'facts', matches};
+    }
+  }
+
+  let bestLength = 0;
+  let best = new Map();
+  for (const phrase of compact(claim).split(/[，。；！？、：“”"（）(),;!?]+/)) {
+    const width = 12;
+    for (let start = 0; start + width <= phrase.length; start += 2) {
+      const sample = phrase.slice(start, start + width);
+      if (!/\p{L}{5}/u.test(sample)) continue;
+      const hit = unique(sample, width);
+      if (!hit) continue;
+      const line = lines[hit.index];
+      let length = width;
+      while (phrase[start + length] && phrase[start + length] === line[hit.start + length]) length++;
+      if (length < bestLength) continue;
+      if (length > bestLength) { best = new Map(); bestLength = length; }
+      if (!best.has(hit.index)) best.set(hit.index, {...hit, length});
+    }
+  }
+  return {kind: 'wording', matches: best.size <= 3 ? [...best.values()] : []};
+}
+
+async function openWikiCasePreview(source, excerpt = '', claim = null) {
   const previousFocus = document.activeElement;
   const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay open';
-  overlay.style.zIndex = '10050';
+  overlay.className = 'modal-overlay open ask-wiki-preview-overlay';
   const panel = document.createElement('div');
+  panel.className = 'ask-wiki-preview';
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-modal', 'true');
   panel.setAttribute('aria-label', '案例来源文本');
-  panel.style.cssText = 'background:var(--bg-card);color:var(--text);border-radius:12px;width:min(880px,94vw);max-height:88vh;display:flex;flex-direction:column;padding:20px;box-shadow:0 16px 50px #0003';
-  const header = document.createElement('div');
-  header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px';
-  const heading = document.createElement('strong');
-  heading.style.overflowWrap = 'anywhere';
+  const header = document.createElement('header');
+  header.className = 'ask-wiki-preview-header';
+  const heading = document.createElement('h2');
   heading.textContent = source.title;
+  heading.title = source.title;
   const close = document.createElement('button');
   close.className = 'btn-secondary';
   close.type = 'button';
   close.textContent = '关闭';
   const body = document.createElement('div');
-  body.style.cssText = 'overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;margin-top:14px';
+  body.className = 'ask-wiki-preview-body';
+  body.tabIndex = 0;
+  body.setAttribute('aria-label', '文书正文');
   const note = document.createElement('p');
   note.setAttribute('role', 'status');
   note.textContent = '正在读取本机缓存…';
+  const meta = document.createElement('span');
+  meta.className = 'ask-wiki-preview-meta';
   const link = document.createElement('a');
   link.href = source.url;
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   link.textContent = '打开维基文库原站';
+  const next = document.createElement('button');
+  next.className = 'btn-secondary';
+  next.type = 'button';
+  next.hidden = true;
+  next.textContent = '下一处';
+  const previewStatus = document.createElement('div');
+  previewStatus.className = 'ask-wiki-preview-toolbar';
+  const actions = document.createElement('div');
+  actions.className = 'ask-wiki-preview-actions';
+  actions.append(next, link);
+  previewStatus.append(note, actions);
+  const savedExcerpt = document.createElement('details');
+  savedExcerpt.className = 'ask-wiki-preview-excerpt';
+  const excerptLabel = document.createElement('summary');
+  excerptLabel.textContent = '回答保存的引用片段';
+  const excerptBody = document.createElement('p');
+  excerptBody.textContent = excerpt;
+  savedExcerpt.append(excerptLabel, excerptBody);
+  savedExcerpt.hidden = !excerpt;
   const dismiss = () => { document.removeEventListener('keydown', onKey); overlay.remove(); previousFocus?.focus(); };
   const onKey = event => { if (event.key === 'Escape') dismiss(); };
   close.addEventListener('click', dismiss);
   overlay.addEventListener('click', event => { if (event.target === overlay) dismiss(); });
   document.addEventListener('keydown', onKey);
-  header.append(heading, close); panel.append(header, note, link, body); overlay.append(panel); document.body.append(overlay); close.focus();
+  header.append(heading, close, meta);
+  panel.append(header, previewStatus, body);
+  overlay.append(panel); document.body.append(overlay); close.focus();
   try {
     const response = await fetch('/api/public-case/cached-source?title=' + encodeURIComponent(source.title), {credentials:'same-origin'});
     if (!response.ok) throw new Error(response.status === 404 ? '本机没有缓存这篇文书的全文。' : '暂时无法读取本机缓存。');
     const data = await response.json();
     if (!overlay.isConnected) return;
-    note.textContent = '这是检索时保存的公开存档文本，可能包含维基标记。缓存时间：' + (data.cached_at || '未知') + '。';
-    body.textContent = data.source_text;
+    meta.textContent = [data.case_number, data.court, data.judgment_date || data.year, '公开存档'].filter(Boolean).join(' · ');
+    if (data.cached_at) meta.title = '本机缓存时间 ' + new Date(data.cached_at).toLocaleString();
+    const paragraphs = String(data.body_text || data.source_text || '').split(/\r?\n/).map(text => text.trim()).filter(Boolean);
+    const {kind, matches} = findWikiCasePassages(paragraphs, excerpt, claim);
+    const byIndex = new Map(matches.map(match => [match.index, match]));
+    const marks = new Map();
+    paragraphs.forEach((text, index) => {
+      const paragraph = document.createElement('p');
+      const label = text.replace(/[ \t\u3000]+/g, '');
+      if (/^(?:[^，。！？]{2,30}人民法院|(?:民事|刑事|行政|执行|国家赔偿)?(?:判决书|裁定书|决定书))$/.test(label)) {
+        paragraph.className = 'ask-wiki-preview-caption';
+      } else if (/^[（(]\d{4}[）)][^，。！？]{2,36}号$/.test(label)) {
+        paragraph.className = 'ask-wiki-preview-docket';
+      } else if (/^(?:本院认为|本院查明|经审理查明|判决如下|裁定如下)[：:]?$/.test(label)) {
+        paragraph.className = 'ask-wiki-preview-section';
+      } else if (label.length <= 20 && /^(?:审判长|审判员|人民陪审员|书记员)[^，。！？]*$/.test(label)) {
+        paragraph.className = 'ask-wiki-preview-signature';
+      }
+      const match = byIndex.get(index);
+      if (match) {
+        const positions = Array.from(text.matchAll(/\S/g), char => char.index);
+        const start = positions[match.start];
+        const end = positions[match.start + match.length - 1] + 1;
+        const mark = document.createElement('mark');
+        mark.className = 'ask-wiki-preview-match';
+        mark.textContent = text.slice(start, end);
+        marks.set(index, mark);
+        paragraph.append(text.slice(0, start), mark, text.slice(end));
+      } else paragraph.textContent = text;
+      body.appendChild(paragraph);
+    });
+    if (!matches.length) {
+      note.textContent = claim !== null ? '本处论述未能定位到明确段落，可查阅文书全文。'
+        : excerpt ? '卡片节选未能唯一匹配，可查阅文书全文。' : '本机缓存全文';
+      if (excerpt) body.prepend(savedExcerpt);
+      return;
+    }
+    if (claim !== null && excerpt) body.prepend(savedExcerpt);
+    const status = {
+      excerpt: '已定位卡片所列的原文片段',
+      quoted: '已定位本处引号内的原文',
+      facts: '按本处论述相同的日期和金额定位，请核对上下文',
+      wording: '按本处论述相同的文字定位，请核对上下文',
+    }[kind];
+    let current = 0;
+    const jump = () => {
+      const mark = marks.get(matches[current].index);
+      const rect = mark.getClientRects()[0];
+      if (rect) body.scrollTop += rect.top - body.getBoundingClientRect().top - 24;
+      note.textContent = matches.length > 1 ? status + '（' + (current + 1) + '/' + matches.length + '）' : status;
+    };
+    next.hidden = matches.length < 2;
+    next.onclick = () => { current = (current + 1) % matches.length; jump(); };
+    jump();
   } catch (error) {
     if (!overlay.isConnected) return;
     note.textContent = error.message || '暂时无法读取本机缓存。';
-    body.textContent = excerpt ? '回答保存的引用片段\n\n' + excerpt : '';
+    if (excerpt) {
+      savedExcerpt.open = true;
+      body.replaceChildren(savedExcerpt);
+    }
   }
 }
 

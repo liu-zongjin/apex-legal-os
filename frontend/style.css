@@ -28917,6 +28917,176 @@ body.dark-mode .ask-markdown hr { background: #303946; }
 body.dark-mode .ask-file-ref { color: #d7b98a; border-color: rgba(215, 185, 138, .35); background: rgba(215, 185, 138, .08); }
 body.dark-mode .ask-file-ref:hover, body.dark-mode .ask-file-ref:focus-visible { background: rgba(215, 185, 138, .16); border-color: rgba(215, 185, 138, .6); }
 
+.modal-overlay.ask-wiki-preview-overlay {
+  z-index: 10050;
+  padding: var(--apex-space-3);
+}
+
+.ask-wiki-preview {
+  display: flex;
+  flex-direction: column;
+  width: min(55rem, 100%);
+  height: min(52rem, 90vh);
+  height: min(52rem, 90dvh);
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--apex-border-subtle);
+  border-radius: var(--apex-radius-xl);
+  background: var(--apex-surface-solid);
+  color: var(--apex-text);
+  box-shadow: var(--apex-shadow-float);
+}
+
+.ask-wiki-preview-header {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--apex-space-2) var(--apex-space-4);
+  padding: var(--apex-space-5) clamp(var(--apex-space-3), 3vw, var(--apex-space-6));
+}
+
+.ask-wiki-preview-header h2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin: 0;
+  font: 650 clamp(1.15rem, 2vw, 1.5rem)/1.4 "Songti SC", "STSong", "SimSun", serif;
+}
+
+.ask-wiki-preview-meta {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  color: var(--apex-text-secondary);
+  font-size: .8125rem;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.ask-wiki-preview-meta:empty,
+.ask-wiki-preview-actions [hidden] {
+  display: none;
+}
+
+.ask-wiki-preview-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--apex-space-2) var(--apex-space-3);
+  padding: var(--apex-space-2) clamp(var(--apex-space-3), 3vw, var(--apex-space-6));
+  border-block: 1px solid var(--apex-border-subtle);
+  background: var(--apex-surface-muted);
+  font-size: .8125rem;
+  line-height: 1.5;
+}
+
+.ask-wiki-preview-toolbar p {
+  flex: 1 1 14rem;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--apex-text-secondary);
+}
+
+.ask-wiki-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--apex-space-2) var(--apex-space-3);
+  max-width: 100%;
+}
+
+.ask-wiki-preview-actions a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--apex-text-secondary);
+  text-underline-offset: .2em;
+}
+
+.ask-wiki-preview-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: clamp(var(--apex-space-4), 4vw, 2.25rem) clamp(var(--apex-space-3), 5vw, 2.75rem);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font: 1rem/1.9 "Songti SC", "STSong", "SimSun", serif;
+}
+
+.ask-wiki-preview-body:focus-visible,
+.ask-wiki-preview-actions a:focus-visible,
+.ask-wiki-preview-excerpt summary:focus-visible,
+.ask-wiki-preview button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--apex-accent) 62%, var(--apex-text));
+  outline-offset: 2px;
+}
+
+.ask-wiki-preview-body:focus-visible { outline-offset: -2px; }
+
+.ask-wiki-preview-body > p {
+  max-width: 43rem;
+  margin: 0 auto .85em;
+  text-indent: 2em;
+}
+
+.ask-wiki-preview-body .ask-wiki-preview-caption,
+.ask-wiki-preview-body .ask-wiki-preview-docket {
+  text-align: center;
+  text-indent: 0;
+}
+
+.ask-wiki-preview-body .ask-wiki-preview-caption {
+  margin-bottom: .35em;
+  font-size: 1.12em;
+  font-weight: 650;
+}
+
+.ask-wiki-preview-body .ask-wiki-preview-docket {
+  margin-bottom: 1.25em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ask-wiki-preview-body .ask-wiki-preview-section { margin-top: 1.25em; font-weight: 650; }
+.ask-wiki-preview-body .ask-wiki-preview-signature { text-align: right; text-indent: 0; }
+.ask-wiki-preview-body > p:last-child { margin-bottom: 0; }
+
+.ask-wiki-preview-match {
+  background: color-mix(in srgb, var(--apex-accent) 20%, var(--apex-surface-solid));
+  color: inherit;
+  border-radius: 2px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  box-shadow: inset 0 -1px color-mix(in srgb, var(--apex-accent) 65%, var(--apex-text));
+}
+
+.ask-wiki-preview-excerpt {
+  max-width: 43rem;
+  margin: 0 auto var(--apex-space-5);
+  padding: var(--apex-space-2) var(--apex-space-3);
+  border: 1px solid var(--apex-border-subtle);
+  border-radius: var(--apex-radius-sm);
+  background: var(--apex-surface-muted);
+  color: var(--apex-text-secondary);
+}
+
+.ask-wiki-preview-excerpt summary {
+  cursor: pointer;
+  font: .8125rem/1.5 var(--apex-font-sans);
+}
+
+.ask-wiki-preview-excerpt p { margin: var(--apex-space-2) 0 0; }
+
+@media (max-width: 560px) {
+  .ask-wiki-preview-header { padding-block: var(--apex-space-3); }
+  .ask-wiki-preview-toolbar p { flex-basis: 100%; }
+  .ask-wiki-preview-body { font-size: .9375rem; }
+}
+
 /* 设置中心 · 快捷键：以键盘为主视图，直接点选键位完成绑定。 */
 .settings-modal .settings-shortcuts-section {
   max-width: none;
@@ -37796,8 +37966,52 @@ body.dark-mode .body-web-import.body-web-palette {
   .national-law-library-item small { grid-column: 2; }
 }
 
-/* Case hub prompts stay in the composer and wrap as whole actions. */
-.ask-case-source-preview{width:min(1000px,90vw);max-width:none;max-height:90vh;border:1px solid var(--border);border-radius:var(--apex-radius-lg);background:var(--bg-card);color:var(--text);padding:22px;box-sizing:border-box}.ask-case-source-preview::backdrop{background:rgba(0,0,0,.4)}.ask-case-source-preview header{display:flex;justify-content:space-between;gap:16px;align-items:start}.ask-case-source-preview h2{font-size:18px;overflow-wrap:anywhere;margin:0}.ask-case-source-preview button{border:1px solid var(--border);border-radius:var(--apex-radius-md);background:var(--bg-secondary);color:var(--text);padding:8px 12px;cursor:pointer}.ask-case-source-preview [data-note]{color:var(--text-secondary)}.ask-case-source-preview [data-body]{height:min(55vh,650px);overflow:auto;border:1px solid var(--border);padding:16px;box-sizing:border-box}.ask-case-source-preview [data-body] p{white-space:pre-wrap;line-height:1.8}.ask-case-source-preview [data-body] small{color:var(--text-secondary)}.ask-case-source-preview [data-body] .match{background:#fff1bc;color:#211b13}.ask-case-source-preview iframe{width:100%;height:100%;border:0}.ask-case-source-preview [data-open]{margin-top:12px}
+/* The original page takes the available room, with the saved fragment on demand. */
+.ask-case-source-preview {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(1000px, calc(100vw - 32px));
+  height: min(860px, calc(100vh - 32px));
+  height: min(860px, calc(100dvh - 32px));
+  max-width: none;
+  max-height: none;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--apex-radius-lg);
+  background: var(--bg-card);
+  color: var(--text);
+  box-shadow: var(--apex-shadow-float);
+  padding: var(--apex-space-4);
+}
+.ask-case-source-preview[open] { display: flex; flex-direction: column; gap: var(--apex-space-3); }
+.ask-case-source-preview::backdrop { background: rgba(0, 0, 0, .4); }
+.ask-case-source-preview header,
+.ask-case-source-preview footer { display: flex; align-items: start; justify-content: space-between; gap: var(--apex-space-3); }
+.ask-case-source-preview h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; margin: 0; }
+.ask-case-source-preview button { flex: none; white-space: nowrap; }
+.ask-case-source-preview [data-note] { margin: 0; color: var(--text-secondary); font-size: 13px; overflow-wrap: anywhere; }
+.ask-case-source-preview [data-body] {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--apex-radius-md);
+  padding: var(--apex-space-4);
+}
+.ask-case-source-preview [data-body] p { white-space: pre-wrap; line-height: 1.8; }
+.ask-case-source-preview [data-body] small { color: var(--text-secondary); }
+.ask-case-source-preview [data-body] .match { background: #fff1bc; color: #211b13; }
+.ask-case-source-preview [data-paper] { padding: 0; background: var(--bg-secondary); }
+.ask-case-source-preview [data-paper] img { display: block; max-width: 100%; height: auto; margin-inline: auto; }
+.ask-case-source-preview iframe { display: block; width: 100%; height: 100%; border: 0; }
+.ask-case-source-preview [data-paper] > [hidden] { display: none; }
+.ask-case-source-preview footer { justify-content: flex-end; flex-wrap: wrap; }
+.ask-case-source-preview [data-fragment] { flex: 1 1 9rem; min-width: 0; }
+.ask-case-source-preview [data-fragment][hidden] { display: none; }
+.ask-case-source-preview summary { cursor: pointer; color: var(--text-secondary); }
+.ask-case-source-preview [data-quote] { max-height: min(20vh, 150px); overflow: auto; margin: var(--apex-space-2) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Search selection uses the same anchored menu as the other composer controls. */
 .ask-panel .ask-search-menu { width:min(350px,calc(100vw - 32px)); max-height:440px; }

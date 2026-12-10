@@ -1940,7 +1940,12 @@ def register_case_file_routes(
         from fastapi.responses import Response
         from .case_source_preview import render_pdf_citation
         body = await request.json()
-        if not isinstance(body, dict) or not isinstance(body.get('quote'), str) or not 4 <= len(body['quote']) <= 700:
+        if not isinstance(body, dict) or not isinstance(body.get('quote'), str):
+            raise HTTPException(422, '引句长度无效')
+        text_only = body.get('text_only', False)
+        if type(text_only) is not bool:
+            raise HTTPException(422, '原件定位选项无效')
+        if not (0 if text_only else 4) <= len(body['quote']) <= 700:
             raise HTTPException(422, '引句长度无效')
         page = body.get('page', 1)
         if type(page) is not int or page < 1:
@@ -1957,7 +1962,8 @@ def register_case_file_routes(
             raise HTTPException(413, '文件过大，请拆分后核对')
         identity = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
         try:
-            (image, status, focus), actual_page = await _run_in_thread(render_pdf_citation, target, page, body['quote'])
+            (image, status, focus), actual_page = await _run_in_thread(
+                render_pdf_citation, target, page, body['quote'], text_only=text_only)
             current = _resolve_inside(_bound_root(get_db, case_id), body['path'], allow_root=False)
             after = current.stat()
             if current != target or (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) != identity:

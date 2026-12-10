@@ -22,16 +22,16 @@ def reuse_pdf_citation(render):
     total_bytes = 0
 
     @wraps(render)
-    def cached(path, page_number, quote):
+    def cached(path, page_number, quote, *, text_only=False):
         nonlocal total_bytes
         version = _file_version(path)
-        key = (os.fspath(path), version, page_number, quote)
+        key = (os.fspath(path), version, page_number, quote, text_only)
         with lock:
             if key in results:
                 results.move_to_end(key)
                 return results[key]
 
-        result = render(path, page_number, quote)
+        result = render(path, page_number, quote, text_only=True) if text_only else render(path, page_number, quote)
         (image, status, focus), _ = result
         if status not in _LOCATED or focus is None or len(image) > _MAX_BYTES:
             return result

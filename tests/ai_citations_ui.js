@@ -3,7 +3,8 @@ const {chromium} = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright')
 const source = fs.readFileSync('frontend/app.js', 'utf8');
 const tree = acorn.parse(source, {ecmaVersion:'latest'});
 const declarations = ['setAskCitationsExpanded', '_renderOneMessage', 'getWikiCaseSource',
-  'openAskWebSource', 'openAskCitationSource', 'openWikiCasePreview'].map(name => {
+  'getAskCitationClaim', 'findWikiCasePassages', 'openAskWebSource', 'openAskCitationSource',
+  'openWikiCasePreview', 'escapeHtml', 'renderAskMarkdown'].map(name => {
   const node = tree.body.find(item => item.type === 'FunctionDeclaration' && item.id.name === name);
   assert(node, name);
   return source.slice(node.start, node.end);
@@ -16,12 +17,10 @@ const declarations = ['setAskCitationsExpanded', '_renderOneMessage', 'getWikiCa
   await page.addStyleTag({content:'.ask-panel.open{position:relative;inset:auto;width:100%;max-width:100%;transform:none}'});
   await page.addScriptTag({content:`
     function getAskArtifactPresentation(content) { return {display:content, artifacts:[]}; }
-    function renderAskMarkdown() { return '<span class="ask-file-ref" role="button" tabindex="0" data-file-kind="DB" data-file-n="2">依据 2</span><span class="ask-file-ref" role="button" tabindex="0" data-file-kind="DB" data-file-n="3">依据 3</span>'; }
     function renderAskArtifacts() {} function normaliseCaseDatabaseCitation(s) {return s;}
-    function escapeHtml(s) {return String(s);}
   ` + declarations});
   await page.evaluate(() => _renderOneMessage(document.querySelector('#chat'), {
-    id:'fixture', role:'ai', content:'问题', citedSources:[{title:'首条'}, {title:'第二条'}, {title:'第三条'}]
+    id:'fixture', role:'ai', content:'【依据2】【依据3】', citedSources:[{title:'首条'}, {title:'第二条'}, {title:'第三条'}]
   }));
   const group = page.locator('.ask-cited-sources');
   const button = group.locator('button.ask-cited-label');
@@ -80,18 +79,27 @@ const declarations = ['setAskCitationsExpanded', '_renderOneMessage', 'getWikiCa
     window.fetch = async (href, options) => {
       window.cacheRequests.push({href, credentials: options.credentials});
       return window.missingSource ? {ok:false, status:404} : {
-        ok:true, json:async () => ({source_text:'匿名裁判全文。<b>原标记</b>', cached_at:'2026-12-10T10:00:00Z'})
+        ok:true, json:async () => ({
+          source_text:'{{Header/裁判文书}}',
+          body_text:['匿名裁判全文。<b>原标记</b>', '未约定保险费，由申请人自担。',
+            ...Array(40).fill('其余审理情况。'), '本院认为，以12500.00元为基数，自2022年10月24日起计息。',
+            '判决如下：', '一、支付12500.00元及自2022年10月24日起的利息。'].join('\n'),
+          case_number:'（2025）甲民初120号', cached_at:'2026-12-10T10:00:00Z',
+        })
       };
     };
     _renderOneMessage(document.querySelector('#chat'), {
-      id:'historical-wiki', role:'ai', content:'旧对话',
-      citedSources:[{title:'旧引用标题', source_type:'public_web', url, quote:'已保存的节选。'}],
+      id:'historical-wiki', role:'ai',
+      content:'判令以12,500元为基数，自2022年10月24日起支付欠款利息。【依据1】\n\n保险费方面，文书写明“未约定保险费，由申请人自担”。【依据1】\n\n本案另涉及并未记载的税务事项。【依据1】',
+      citedSources:[{title:'旧引用标题', source_type:'public_web', url, quote:'未约定保险费，由申请人自担。'}],
     });
   }, wiki);
   const wikiCard = page.locator('[data-msg-id="historical-wiki"] .ask-cited-card');
   await wikiCard.click();
   const preview = page.getByRole('dialog', {name:'案例来源文本'});
   await preview.getByText('匿名裁判全文。<b>原标记</b>', {exact:true}).waitFor();
+  assert.equal(await preview.locator('mark').textContent(), '未约定保险费，由申请人自担。');
+  assert.equal(await preview.getByText('{{Header/裁判文书}}', {exact:true}).count(), 0);
   assert.equal(await preview.locator('b').count(), 0);
   assert.equal(await preview.getByRole('link', {name:'打开维基文库原站'}).getAttribute('href'), wiki);
   assert.deepEqual(await page.evaluate(() => window.cacheRequests), [{
@@ -100,10 +108,30 @@ const declarations = ['setAskCitationsExpanded', '_renderOneMessage', 'getWikiCa
   assert.deepEqual(await page.evaluate(() => window.openedSources), []);
   await page.keyboard.press('Escape');
   await preview.waitFor({state:'detached'});
+  const wikiRefs = page.locator('[data-msg-id="historical-wiki"] .ask-file-ref');
+  await wikiRefs.nth(0).click();
+  await preview.getByText('按本处论述相同的日期和金额定位，请核对上下文（1/2）').waitFor();
+  assert.equal(await preview.locator('mark').count(), 2);
+  const firstInterest = preview.locator('p').filter({hasText:'一、支付12500.00元'});
+  assert(await firstInterest.evaluate(node => {
+    const body = node.closest('[aria-label="文书正文"]');
+    return body.scrollTop > 0 && node.getBoundingClientRect().top < body.getBoundingClientRect().bottom;
+  }));
+  await preview.getByRole('button', {name:'下一处'}).click();
+  await preview.getByText('按本处论述相同的日期和金额定位，请核对上下文（2/2）').waitFor();
+  await page.keyboard.press('Escape');
+  await wikiRefs.nth(1).press('Enter');
+  await preview.getByText('已定位本处引号内的原文').waitFor();
+  assert.equal(await preview.locator('mark').textContent(), '未约定保险费，由申请人自担');
+  await page.keyboard.press('Escape');
+  await wikiRefs.nth(2).click();
+  await preview.getByText('本处论述未能定位到明确段落，可查阅文书全文。').waitFor();
+  assert.equal(await preview.locator('mark').count(), 0);
+  await page.keyboard.press('Escape');
   await page.evaluate(() => { window.missingSource = true; });
   await wikiCard.press('Enter');
   await preview.getByText('本机没有缓存这篇文书的全文。', {exact:true}).waitFor();
-  assert((await preview.textContent()).includes('已保存的节选。'));
+  assert(await preview.getByText('未约定保险费，由申请人自担。', {exact:true}).isVisible());
   assert.deepEqual(await page.evaluate(() => window.openedSources), []);
   await preview.getByRole('button', {name:'关闭'}).click();
   const ordinary = 'https://example.org/wiki/ordinary';

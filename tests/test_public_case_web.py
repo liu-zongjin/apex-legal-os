@@ -80,10 +80,62 @@ class JudgmentParseTests(unittest.TestCase):
             def execute(self, *args): return connection.execute(*args)
             def close(self): pass
         with patch.object(public_case_web, '_cache_connection', return_value=Connection()):
-            self.assertEqual(public_case_web.cached_source_record('匿名判决书'),
-                             {'source_text':'{{header}}\n保留原始文本', 'cached_at':'2020-01-01T00:00:00+00:00'})
+            record = public_case_web.cached_source_record('匿名判决书')
+            self.assertEqual(record['source_text'], '{{header}}\n保留原始文本')
+            self.assertEqual(record['cached_at'], '2020-01-01T00:00:00+00:00')
+            self.assertEqual(record['body_text'], '保留原始文本')
+            self.assertEqual(record['title'], '匿名判决书')
+            self.assertEqual(record['case_number'], '')
             self.assertIsNone(public_case_web.cached_source_record('不存在'))
         connection.close()
+
+    def test_cached_source_preserves_redactions_signatures_numbers_and_notes(self):
+        wikitext = """{{Header/裁判文书
+|court=某市人民法院
+|type=民事判决书
+|案号=（2025）示民初98号
+|year=2025
+|month=2
+|day=10
+}}
+{{gap}}匿名{{PRC-redact|2}}公司、未知提交人。
+
+== 本院认为 ==
+<p>原款123,456.78元，余额&lt;100元。</p>
+原记录<ref name="caption"/>保有案涉数字<ref>附记：凭证条目987.65元</ref>和[[法律全文|法条名称]]。
+
+判决如下：
+{{gap}}一、给付98元。
+{{裁判文书署名|1=
+审判员{{gap}}某甲
+二〇二五年二月十日
+书记员{{gap}}某乙
+}}
+{{未展开模板|说明456元}}
+{{PD-PRC-exempt}}
+[[Category:2025年]]
+"""
+        row = {'wikitext': wikitext, 'created_at': '2026-01-01T00:00:00+00:00'}
+        connection = unittest.mock.Mock()
+        connection.execute.return_value.fetchone.return_value = row
+        with patch.object(public_case_web, '_cache_connection', return_value=connection):
+            record = public_case_web.cached_source_record('匿名合同判决书')
+
+        self.assertEqual(record['source_text'], wikitext)
+        self.assertEqual(record['court'], '某市人民法院')
+        self.assertEqual(record['case_number'], '（2025）示民初98号')
+        self.assertEqual(record['document_type'], '民事判决书')
+        self.assertEqual(record['judgment_date'], '2025-02-10')
+        body = record['body_text']
+        self.assertIn('匿名××公司、未知提交人。', body)
+        self.assertIn('本院认为\n\n原款123,456.78元，余额<100元。', body)
+        self.assertIn('原记录〔注〕保有案涉数字〔注：附记：凭证条目987.65元〕和法条名称。', body)
+        self.assertIn('判决如下：\n\u3000\u3000一、给付98元。', body)
+        self.assertIn('审判员\u3000\u3000某甲\n二〇二五年二月十日\n书记员\u3000\u3000某乙', body)
+        self.assertIn('{{未展开模板|说明456元}}', body)
+        for markup in ('Header/裁判文书', '裁判文书署名', 'PD-PRC-exempt', 'Category:', '<p>'):
+            self.assertNotIn(markup, body)
+        connection.close.assert_called_once()
 
     def test_cached_source_route_returns_record_or_404(self):
         from fastapi import HTTPException
