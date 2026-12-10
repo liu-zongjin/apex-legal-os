@@ -76,6 +76,7 @@ from .ask_local_search import (
     load_all_article_paragraphs_for_qa,
     search_articles_for_qa,
     search_paragraphs_for_qa,
+    supports_task_article_search,
 )
 from .ask_citations import finalize_qa_citations, parse_cited_sources as _parse_cited_sources
 from .ask_export_rendering import (
@@ -4057,9 +4058,20 @@ def _exact_provision_response(match: dict, model: str, source_mode: str) -> dict
 
 
 
-def _search_ask_articles(question, conn, top_k, article_ids=None, original_question=None, plan_tasks=None):
+def _search_ask_articles(question, conn, top_k, article_ids=None, original_question=None, plan_tasks=None,
+                         *, bounded_task_search=False):
     """Diversify bounded local retrieval for explicit numbered user requests."""
     original = original_question or question
+    if bounded_task_search and supports_task_article_search():
+        explicit = ask_intent.explicit_subquestions(original, limit=6)
+        parts = [part for part in explicit or ask_intent.task_spans(original, plan_tasks, limit=6) if part != question]
+        if len(parts) >= 2:
+            return search_articles_for_qa(question, conn, top_k=top_k, article_ids=article_ids,
+                                          task_queries=parts), []
+        return search_articles_for_qa(question, conn, top_k=top_k, article_ids=article_ids), []
+    if bounded_task_search:
+        # Match the previous combined search on SQLite versions without bounded task ranking.
+        plan_tasks = None
     parts = _explicit_ask_subquestions(original)
     if not parts:
         parts = list(dict.fromkeys(item for item in (plan_tasks or [])
@@ -5410,17 +5422,19 @@ def _cancellable_ask_endpoint(func):
                 # validating source mode. Other ask routes share the same bounded
                 # advisory analysis, without granting additional data sources.
                 source_mode = kwargs.get('source_mode', '')
-                combined_material_plan = (func.__name__ == 'ask_combined_sources' and kwargs.get('case_hub')
+                combined = func.__name__ == 'ask_combined_sources'
+                combined_material_plan = (combined and kwargs.get('case_hub')
                                           and (bool(set((kwargs.get('sources') or '').split(',')) - {'files', ''})
                                                or bool(kwargs.get('case_mcp_sources'))))
-                needs_shared_plan = (not combined_material_plan and (func.__name__ != 'ask_question' or
+                shared_plan = ask_intent.numbered_task_plan(question) if combined else None
+                needs_shared_plan = (not shared_plan and not combined_material_plan and (func.__name__ != 'ask_question' or
                                      source_mode in {'direct_ai', 'direct_ai_web', 'case_database'}))
-                shared_plan = None
                 if needs_shared_plan:
                     history = _normalise_ask_conversation_context(kwargs.get('conversation_context'))
                     if _ask_needs_intent_plan(question):
                         _ask_progress_event(kwargs.get('request_id'), 'intent_start', '正在分析用户原话和当前任务范围')
                     shared_plan = await _plan_ask_intent(question, history, kwargs.get('model', ''), set())
+                if shared_plan:
                     ai_input.SCOPE.get()['intent_plan'] = shared_plan
                     if shared_plan['status'] != 'skipped':
                         _ask_progress_event(kwargs.get('request_id'), 'intent_plan',
@@ -5592,10 +5606,13 @@ async def ask_combined_sources(
             selected_model, messages, max_tokens=ANSWER_TOKENS, continuation_tokens=CONTINUATION_TOKENS,
             foreground_final=False)
 
+    def search_combined_articles(query, conn, **options):
+        return _search_ask_articles(query, conn, bounded_task_search=True, **options)
+
     result = await answer_combined(
         resolved_question, model, wanted,
         get_db=get_db, call_ai=combined_model_call, parse_file=_parse_case_local_file,
-        search_articles=_search_ask_articles,
+        search_articles=search_combined_articles,
         load_fada_items=_load_fada_structured_items,
         national_law_context=_national_law_qa_context,
         kb_scope=kb_scope, fada_scope=fada_scope, file_scope=file_scope,

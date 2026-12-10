@@ -123,6 +123,59 @@ class CitationTests(unittest.TestCase):
         )
         self.assertEqual(warnings, [])
 
+    def test_citation_audit_checks_specific_case_and_skips_ambiguous_attributions(self):
+        first = '（2025）甲民终12号'
+        second = '（2025）乙民终34号'
+        items = [
+            {'block': f'案号：{first}', 'case_metadata': {'case_number': first}},
+            {'block': f'案号：{second}', 'case_metadata': {'case_number': second}},
+        ]
+        for text in (f'{first}判决确认合同有效【依据2】。', f'{first}判决确认合同有效。【依据2】'):
+            with self.subTest(text=text):
+                warnings = ask_combined.citation_warnings(text, items, '请检索合同类案')
+                self.assertEqual(len(warnings), 1)
+                self.assertIn(f'正文案号 {first}，所引材料案号 {second}', warnings[0])
+
+        accepted = (
+            (f'{first}判决确认合同有效【依据1】。', items, '请检索合同类案'),
+            (f'{first}判决确认合同有效【依据2】。', items, f'请研究{first}'),
+            (f'{first}判决与其他案例不同【依据2】。', items, '请检索合同类案'),
+            (f'{first}判决确认合同有效【依据1】【依据2】。', items, '请检索合同类案'),
+            (f'{first}判决确认合同有效【依据2】。', [items[0], {'block': '一段非结构化资料。'}], '请检索合同类案'),
+            (f'{first}判决确认合同有效【依据2】。', [items[0], {**items[1], 'block': f'案号：{second}\n裁判理由援引{first}'}], '请检索合同类案'),
+        )
+        for text, evidence, question in accepted:
+            with self.subTest(text=text, question=question):
+                self.assertEqual(ask_combined.citation_warnings(text, evidence, question), [])
+
+    def test_citation_audit_compares_only_unambiguous_literal_amount_and_date_fields(self):
+        item = {'block': '合同总价：100万元\n签订日期：2025-05-03'}
+        conflicting = (
+            ('合同载明合同总价为120万元【依据1】。', '合同总价正文写为 120万元，所引材料写为 100万元'),
+            ('材料记载签订日期为2025年5月4日。【依据1】', '签订日期正文写为 2025年5月4日，所引材料写为 2025-05-03'),
+        )
+        for text, detail in conflicting:
+            with self.subTest(text=text):
+                warnings = ask_combined.citation_warnings(text, [item], '请归纳')
+                self.assertEqual(len(warnings), 1)
+                self.assertIn(detail, warnings[0])
+
+        accepted = (
+            ('合同载明合同总价为1,000,000元【依据1】。', [item], '请归纳'),
+            ('材料记载签订日期为2025年5月3日【依据1】。', [item], '请归纳'),
+            ('合同载明合同总价为120万元【依据1】。', [item], '用户给出的金额是1,200,000元'),
+            ('结合税费计算后，合同总价为120万元【依据1】。', [item], '请归纳'),
+            ('合同载明合同总价为120万元至150万元【依据1】。', [item], '请归纳'),
+            ('合同载明合同总价为120万元【依据1】。', [{**item, 'vision': True}], '请归纳'),
+            ('合同载明合同总价为120万元【依据1】。', [{'block': '合同总价：100万元。补充合同总价：130万元。'}], '请归纳'),
+            ('合同载明合同总价为120万元【依据1】。', [{'block': '合同总价：100万元、120万元两档。'}], '请归纳'),
+            ('合同载明合同总价为120万元【依据1】。', [{'block': '逾期金额：100万元。'}], '请归纳'),
+            ('合同载明合同总价为120万元【依据1】。', [{'block': '合同总价：100美元。'}], '请归纳'),
+        )
+        for text, evidence, question in accepted:
+            with self.subTest(text=text, question=question):
+                self.assertEqual(ask_combined.citation_warnings(text, evidence, question), [])
+
     def test_case_evidence_distinguishes_sources_and_keeps_identifiers(self):
         case = {
             'title': '匿名建设工程裁判',

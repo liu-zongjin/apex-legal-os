@@ -111,7 +111,73 @@ class CombinedCaseHubTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['task_coverage_review']['status'], 'reviewed')
         self.assertEqual([call.kwargs['max_tokens'] for call in combined.await_args_list], [1200, 250])
         self.assertEqual(search.call_args.kwargs['original_question'], original)
+        self.assertEqual(search.call_args.kwargs['plan_tasks'], ['甲的法律依据', '乙的例外'])
         self.assertIn('乙的例外', answer.await_args.args[1][-1]['content'])
+
+    async def test_numbered_tasks_skip_planner_and_reach_one_knowledge_search(self):
+        from backend import main
+
+        tasks = ['核对留置权', '检索违约金', '研究抵销抗辩', '列出举证责任']
+        question = '\n'.join(f'{i}. {task}' for i, task in enumerate(tasks, 1))
+        search = Mock(return_value=[{'id': 1, 'title': '匿名文章', 'content': '原文'}])
+        answer = AsyncMock(return_value=('结论【依据1】', '', 'deepseek-flash'))
+        review = AsyncMock(return_value={'status': 'skipped', 'items': []})
+        with patch.object(main, 'ai_strategy_snapshot', return_value={'id': None, 'version_label': ''}), \
+             patch.object(main, 'get_db', return_value=Mock()), \
+             patch.object(main.user_memory, 'request_state', return_value={'enabled': False}), \
+             patch.object(main, '_plan_ask_intent', AsyncMock(side_effect=AssertionError('numbered tasks already known'))), \
+             patch.object(main, '_review_ask_task_coverage', review), \
+             patch.object(main, '_call_ai_answer_with_continuation', answer), \
+             patch.object(main, 'search_articles_for_qa', search):
+            result = await main.ask_combined_sources(
+                question=question, model='deepseek-flash', sources='knowledge', memory_enabled=False,
+            )
+        search.assert_called_once()
+        self.assertEqual(search.call_args.kwargs['task_queries'], tasks)
+        self.assertEqual(result['task_understanding']['tasks'], tasks)
+        answer.assert_awaited_once()
+
+    async def test_explicit_no_network_prevents_selected_external_sources(self):
+        file_item = {'kind': 'files', 'title': '材料', 'block': '案件原文', 'excerpt': '原文', 'case_id': 1}
+        never = AsyncMock(side_effect=AssertionError('excluded external source called'))
+        answer = AsyncMock(return_value=('结论【依据1】', '', 'model'))
+        with patch.object(ask_combined, 'file_evidence', AsyncMock(return_value=([file_item], []))), \
+             patch('backend.public_web_search.general_web_context', never), \
+             patch('backend.case_research.search_cases_structured', never), \
+             patch.object(qcc_mcp, 'search_cases', never):
+            result = await ask_combined.answer_combined(
+                '梳理附件中载明的争点，本轮不联网。', 'model', {'files', 'web', 'publicweb'},
+                get_db=lambda: None, call_ai=answer, parse_file=None, search_articles=None, load_fada_items=None,
+                national_law_context=None, case_hub=True, case_mcp_sources={'qcc_case'},
+                file_scope={'case_id': 1, 'paths': ['材料.txt']}, prepare_research=never,
+            )
+        self.assertEqual(result['combined_sources'], ['files'])
+        self.assertIn('跳过已勾选来源', result['warnings'][0])
+        never.assert_not_awaited()
+
+    def test_fada_retrieval_balances_task_candidates_without_more_term_checks(self):
+        from backend import fada_catalog
+
+        primary = ('留置', '交付', '合同', '违约', '付款', '催告', '利息', '收据')
+        article_tasks = {'留置争点': ['留置', '交付'], '抵销争点': ['抵销', '到期']}
+        items = [
+            {'id': str(i), 'idx': i, 'question': '留置问答', 'answer': '交付合同'} for i in range(14)
+        ] + [{'id': 'second', 'idx': 14, 'question': '抵销问答', 'answer': '到期'}]
+        def tokenize(query):
+            return article_tasks.get(query, list(primary))
+
+        with patch('backend.fada_catalog._fada_query_tokens', side_effect=tokenize), \
+             patch('backend.fada_catalog._fada_score_item', wraps=fada_catalog._fada_score_item) as score:
+            baseline, _ = ask_combined.fada_evidence('改写检索描述', None, 16000, load_fada_items=lambda **_: items)
+            score.reset_mock()
+            result, _ = ask_combined.fada_evidence(
+                '改写检索描述', None, 16000, load_fada_items=lambda **_: items, plan_tasks=list(article_tasks),
+            )
+        self.assertNotIn('second', [item['id'] for item in baseline])
+        self.assertIn('second', [item['id'] for item in result])
+        self.assertEqual(len(result), len(baseline))
+        self.assertEqual(score.call_count, len(items))
+        self.assertTrue(all(len(call.args[1]) == len(primary) for call in score.call_args_list))
 
     async def test_legal_mcp_is_explicit_and_failure_does_not_invent_evidence(self):
         file_item = {'kind':'files','title':'材料','source':'a.txt','case_id':1,'block':'案件原文','excerpt':'原文'}

@@ -106,6 +106,22 @@ def _explicit_scope_constraints(question: str) -> Dict[str, Any]:
     return {}
 
 
+def _docket_lookup(question: str, docket_pattern, *, allow_request_words=False):
+    exact = docket_pattern.fullmatch(question)
+    if exact or not allow_request_words:
+        return exact
+    match = docket_pattern.search(question)
+    if not match:
+        return None
+    prefix = _compact(question[:match.start()])
+    suffix = _compact(question[match.end():])
+    lookup = r'(?:请(?:帮我|给我)?|帮我)?(?:查询|查看|查找|检索|寻找|定位|打开|核对|获取|给出|提供|找)(?:一下)?[「『“"《]?'
+    document = r'[」』”"》]?(?:的)?(?:(?:裁判文书|判决书|判决|裁定书|裁定)(?:的)?)?(?:原文|全文|公开链接|原文链接|链接)?[。！？?!.]*'
+    if re.fullmatch(lookup, prefix) and re.fullmatch(document, suffix):
+        return match
+    return None
+
+
 def build_case_query_plan(query: str) -> Dict[str, Any]:
     """去掉交付格式噪声，生成中性、支持、反对三路召回计划。
 
@@ -544,9 +560,9 @@ async def search_cases_structured(
 
     normalized = _normalize_case_sources(sources)
     scope_question = str(query if constraint_question is None else constraint_question).strip()
-    docket = _CASE_NUMBER_RE.fullmatch(scope_question)
+    docket = _docket_lookup(scope_question, _CASE_NUMBER_RE, allow_request_words=constraint_question is not None)
     if docket and constraint_question is not None:
-        query = scope_question
+        query = docket.group(0)
         query_plan = None
     if query_plan is not None:
         plan=query_plan

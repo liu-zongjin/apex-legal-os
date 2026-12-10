@@ -11,12 +11,19 @@ from .ai_responses import extract_choice as _extract_choice
 from .legal_knowledge import parse_model_json
 
 
-def explicit_subquestions(question: str) -> list:
+def explicit_subquestions(question: str, *, limit=3) -> list:
     """Only split explicit numbered lines; never infer unstated user requirements."""
     lines = re.findall(r'(?m)^\s*(?:\d{1,2}[.、）)]|[（(]\d{1,2}[）)])\s*(\S[^\n]*)', question or '')
     if len(lines) < 2:
         return []
-    return [line.strip()[:500] for line in lines[:3]]
+    return list(dict.fromkeys(line.strip()[:500] for line in lines[:limit]))
+
+
+def numbered_task_plan(question: str):
+    tasks = explicit_subquestions(question, limit=6)
+    if len(tasks) >= 2:
+        return {'status': 'ready', 'tasks': tasks, 'uncertainties': []}
+    return None
 
 
 def needs_intent_plan(question: str) -> bool:

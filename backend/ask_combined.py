@@ -8,9 +8,12 @@ the model's citations back to the source that supplied them.
 """
 from __future__ import annotations
 
-from collections import Counter
 import json
 import re
+import unicodedata
+from collections import Counter
+from decimal import Decimal
+from itertools import zip_longest
 
 from fastapi import HTTPException
 
@@ -31,6 +34,8 @@ CASE_STANCES = {
     'support_plaintiff': '支持原告观点', 'support_defendant': '支持被告观点',
     'adverse_plaintiff': '不利于原告观点', 'adverse_defendant': '不利于被告观点',
 }
+_SKIP_NETWORK = re.compile(r'(?:(?:本次|本轮|全程)\s*)?(?:不(?:要|用|必|再)?|无需|禁止)\s*(?:联网(?:搜索|检索)?|(?:搜索|检索|查询|使用)(?:互联网|公开网络|公开网页))')
+_SKIP_PROFESSIONAL = re.compile(r'(?:(?:本次|本轮|全程)\s*)?(?:不(?:要|用|必|再)?|无需|禁止)\s*(?:(?:查找|查询|查|检索|搜索|使用|调用)\s*)?专业\s*(?:法律|案例|法规)?\s*(?:数据库|库)')
 MAX_KNOWLEDGE_ARTICLES = 12
 MAX_FADA_ITEMS = 12
 
@@ -129,14 +134,17 @@ def article_ids_for_scope(conn, scope):
     return None if kind == "section" else []
 
 
-def knowledge_evidence(question, conn, scope, budget, progress=None, *, search_articles, original_question=None):
+def knowledge_evidence(question, conn, scope, budget, progress=None, *, search_articles, original_question=None,
+                       plan_tasks=None):
     """Ranked local articles, trimmed to the knowledge share of the budget."""
     case_articles = isinstance(scope, dict) and scope.get("type") == "case_articles"
     ids = article_ids_for_scope(conn, scope)
     if ids is not None and not ids:
         return [], ["本案没有可用的已绑定文章。" if case_articles else "所选知识库范围中没有可用的文章，本次未提供知识库材料。"]
+    options = {'plan_tasks': plan_tasks} if plan_tasks else {}
     articles, _counts = search_articles(
-        question, conn, top_k=MAX_KNOWLEDGE_ARTICLES, article_ids=ids, original_question=original_question or question)
+        question, conn, top_k=MAX_KNOWLEDGE_ARTICLES, article_ids=ids,
+        original_question=original_question or question, **options)
     notes = []
     if not articles and case_articles:
         from .article_paragraphs import _plain_article_text
@@ -180,7 +188,7 @@ def knowledge_evidence(question, conn, scope, budget, progress=None, *, search_a
     return items, notes
 
 
-def fada_evidence(question, scope, budget, progress=None, *, load_fada_items):
+def fada_evidence(question, scope, budget, progress=None, *, load_fada_items, plan_tasks=None):
     """法答网 authoritative answers, verbatim, trimmed to its share."""
     from .fada_catalog import _fada_query_tokens, _fada_score_item
 
@@ -194,27 +202,46 @@ def fada_evidence(question, scope, budget, progress=None, *, load_fada_items):
     if ids and not scoped:
         return [], ["所选法答网答问已不存在，本次未提供法答网材料。"]
     tokens = _fada_query_tokens(question)
+    task_tokens = []
+    if plan_tasks and len(plan_tasks) >= 2 and len(tokens) >= 4:
+        groups = [_fada_query_tokens(task) for task in plan_tasks]
+        term_uses = Counter(token for group in groups for token in group)
+        groups = [[token for token in group if term_uses[token] == 1] for group in groups]
+        if sum(bool(group) for group in groups) >= 2:
+            interleaved = (token for row in zip_longest(*groups) for token in row if token is not None)
+            lead = tokens[:len(tokens) // 2]
+            tokens = list(dict.fromkeys([*lead, *interleaved, *tokens]))[:len(tokens)]
+            selected_tokens = set(tokens)
+            task_tokens = [terms for group in groups if len(terms := selected_tokens.intersection(group)) >= 2]
     scored = []
     for item in scoped:
         score, snippets = _fada_score_item(dict(item), tokens, "all")
         hit_tokens = set()
         for snippet in snippets:
             hit_tokens.update(snippet.get("tokens", []))
-        scored.append((score, len(hit_tokens), item))
-    scored.sort(key=lambda row: (-row[0], row[2].get("idx", 0)))
+        lanes = sum(1 << index for index, terms in enumerate(task_tokens) if len(terms & hit_tokens) >= 2)
+        scored.append((score, len(hit_tokens), lanes, item))
+    scored.sort(key=lambda row: (-row[0], row[3].get("idx", 0)))
     # 与法答网单独问答一致：明确勾选时放宽，否则要求真正的相关性，
     # 避免把不相关答问塞进组合回答。
     threshold = 1 if ids else 8
-    ranked = [item for score, hits, item in scored
+    ranked = [(lanes, item) for score, hits, lanes, item in scored
               if score >= threshold and (ids or len(tokens) < 3 or hits >= 2)]
     if not ranked:
         if ids:
-            ranked = [item for _score, _hits, item in scored]
+            ranked = [(lanes, item) for _score, _hits, lanes, item in scored]
         elif not tokens:
-            ranked = [item for _score, _hits, item in scored][:MAX_FADA_ITEMS]
+            ranked = [(lanes, item) for _score, _hits, lanes, item in scored[:MAX_FADA_ITEMS]]
         else:
             return [], ["本次没有检索到与问题相关的法答网答问。"]
-    ranked = ranked[:MAX_FADA_ITEMS]
+    chosen = []
+    for lane in range(len(task_tokens)):
+        bit = 1 << lane
+        best = next((index for index, (matches, _) in enumerate(ranked) if matches & bit), None)
+        if best is not None and best not in chosen:
+            chosen.append(best)
+    order = list(dict.fromkeys([*chosen, *range(min(MAX_FADA_ITEMS, len(ranked)))]))[:MAX_FADA_ITEMS]
+    ranked = [ranked[index][1] for index in order]
     if progress:
         progress(f"法答网检索完成，命中 {len(ranked)} 条答问")
     share = max(500, budget // max(1, len(ranked)))
@@ -312,6 +339,23 @@ def build_messages(question, items, skill_instruction=""):
 
 
 MARKER = re.compile(r"【依据(\d+)】")
+_CITED_SENTENCE = re.compile(r"[^。！？；\r\n]+(?:[。！？；][ \t]*(?:【依据\d+】[ \t]*)+)?")
+_CASE_COMPARISON = re.compile(r"参照|参见|援引|转引|提及|比较|对照|对比|区分|类比|区别|另案|相同|不同|未查到|未检得|未找到|假设|示例")
+_SOURCE_ATTRIBUTION = re.compile(
+    r"(?:原文|所引材料|材料|合同|协议|判决书|裁定书|裁判文书|起诉状|答辩状|付款凭证)"
+    r"(?:中)?(?:明确)?(?:载明|记载|写明)[：:,，\s]*"
+)
+_AMOUNT_LITERAL = r"(?:人民币[ \t]*|¥[ \t]*)?(?:[0-9]{1,3}(?:,[0-9]{3}){1,4}|[0-9]{1,15})(?:\.[0-9]{1,4})?[ \t]*(?:亿元|万元|千元|元)"
+_DAY_LITERAL = r"[0-9]{4}(?:[ \t]*年[ \t]*[0-9]{1,2}[ \t]*月[ \t]*[0-9]{1,2}[ \t]*[日号]|[-/][0-9]{1,2}[-/][0-9]{1,2})"
+_EXACT_VALUE = re.compile(rf"(?<![0-9.,+−-])(?:{_DAY_LITERAL}|{_AMOUNT_LITERAL})(?![0-9])")
+_EXACT_FIELD = re.compile(
+    r"(?P<field>合同总价|合同价款|合同金额|借款本金|保证金|违约金|诉讼请求金额|支付金额|"
+    r"裁判日期|判决日期|签订日期|付款日期|到期日期|交付日期)"
+    rf"[ \t]*(?:为|是|[:=])[ \t]*(?P<value>{_DAY_LITERAL}|{_AMOUNT_LITERAL})"
+    r"(?=[ \t]*(?:[。！？；，、,：:)）!?;\r\n]|$))"
+)
+_AMOUNT_PARTS = re.compile(r"(?:人民币[ \t]*|¥[ \t]*)?([0-9,.]+)[ \t]*(亿元|万元|千元|元)$")
+_YUAN_UNITS = {"元": 1, "千元": 1000, "万元": 10000, "亿元": 100000000}
 
 
 def _marker_number(match):
@@ -338,8 +382,43 @@ def map_citations(answer, items):
     return cleaned, order, True
 
 
+def _literal_key(value):
+    amount = _AMOUNT_PARTS.fullmatch(value)
+    if amount:
+        digits, unit = amount.groups()
+        return ("amount", Decimal(digits.replace(",", "")) * _YUAN_UNITS[unit])
+    from .case_timeline import date_bounds
+    bounds = date_bounds(value)
+    return ("date", bounds["sort_start"]) if bounds["date_precision"] == "day" else None
+
+
+def _directly_cited_claims(answer, items):
+    """Yield only statements with one unambiguous marker at the sentence end."""
+    fence = ""
+    for line in answer.splitlines():
+        content = line.lstrip()
+        if fence:
+            if content.startswith(fence):
+                fence = ""
+            continue
+        if content.startswith(("```", "~~~")):
+            fence = content[:3]
+            continue
+        if content.startswith("|"):
+            continue
+        for match in _CITED_SENTENCE.finditer(line):
+            sentence = match.group().strip()
+            markers = list(MARKER.finditer(sentence))
+            if len(markers) != 1 or markers[0].end() != len(sentence):
+                continue
+            number = _marker_number(markers[0])
+            if 1 <= number <= len(items):
+                claim = sentence[:markers[0].start()].strip(" *。！？；")
+                yield claim, number
+
+
 def citation_warnings(answer, items, question):
-    """Flag observable citation mismatches without judging legal conclusions."""
+    """Report conflicts in explicit source fields while keeping the answer intact."""
     from .public_case_web import _CASE_NUMBER_RE
 
     warnings = []
@@ -355,16 +434,62 @@ def citation_warnings(answer, items, question):
         return numbers
 
     claimed = case_numbers(answer)
-    if not claimed:
+    if not claimed and not _SOURCE_ATTRIBUTION.search(answer):
         return warnings
-    supplied = set(case_numbers(question))
-    for item in items:
-        supplied.update(case_numbers(item["block"]))
+    question_cases = set(case_numbers(question)) if claimed else set()
+    evidence_cases = [case_numbers(item["block"]) for item in items] if claimed else []
+    supplied = question_cases.union(*(numbers.keys() for numbers in evidence_cases))
     unchecked = [value for key, value in claimed.items() if key not in supplied]
     if unchecked:
         shown = "、".join(unchecked[:5])
         extra = f"等 {len(unchecked)} 个" if len(unchecked) > 5 else ""
         warnings.append(f"以下案号未能在用户问题或本次提供的材料中定位：{shown}{extra}。相关陈述待核对。")
+
+    conflicts = {}
+    field_matches = {}
+    question_values = None
+    for statement, number in _directly_cited_claims(answer, items):
+        item = items[number - 1]
+        if item.get("vision"):
+            continue  # The source text itself still requires visual verification.
+        dockets = case_numbers(statement) if claimed else {}
+        source_docket = (item.get("case_metadata") or {}).get("case_number")
+        if len(dockets) == 1 and source_docket and not _CASE_COMPARISON.search(statement):
+            docket, shown = next(iter(dockets.items()))
+            if docket in supplied and docket not in question_cases and docket not in evidence_cases[number - 1]:
+                conflicts[f"正文案号 {shown}，所引材料案号 {source_docket}"] = None
+
+        normalized = unicodedata.normalize("NFKC", statement)
+        attribution = _SOURCE_ATTRIBUTION.match(normalized)
+        field = _EXACT_FIELD.fullmatch(normalized[attribution.end():]) if attribution else None
+        if not field:
+            continue
+        value = _literal_key(field["value"])
+        if value is None:
+            continue
+        if question_values is None:
+            question_values = {_literal_key(match.group()) for match in
+                               _EXACT_VALUE.finditer(unicodedata.normalize("NFKC", question))}
+        if value in question_values:
+            continue
+        if number not in field_matches:
+            source_text = unicodedata.normalize("NFKC", item["block"])
+            by_field = {}
+            for match in _EXACT_FIELD.finditer(source_text):
+                by_field.setdefault(match["field"], {})[_literal_key(match["value"])] = match["value"]
+            other_values = {_literal_key(match.group()) for match in _EXACT_VALUE.finditer(source_text)} if by_field else set()
+            field_matches[number] = by_field, other_values
+        by_field, other_values = field_matches[number]
+        matching_field = by_field.get(field["field"])
+        if not matching_field or len(matching_field) != 1:
+            continue
+        source_key, source_value = next(iter(matching_field.items()))
+        if source_key and source_key[0] == value[0] and source_key != value and value not in other_values:
+            conflicts[f"{field['field']}正文写为 {field['value']}，所引材料写为 {source_value}"] = None
+    if conflicts:
+        shown = "；".join(list(conflicts)[:5])
+        extra = f"（共 {len(conflicts)} 项）" if len(conflicts) > 5 else ""
+        warnings.append(f"正文与对应材料的明示字段有出入{extra}。请核对{shown}。")
     return warnings
 
 
@@ -478,7 +603,7 @@ def citation_payload(item, index):
 
 
 async def _prepare_case_query(model, call_ai, excerpt, answer_question, original_question, question, warnings):
-    from .ask_intent import needs_intent_plan, task_spans
+    from .ask_intent import needs_intent_plan, numbered_task_plan, task_spans
     from .legal_knowledge import parse_model_json
 
     try:
@@ -502,8 +627,8 @@ async def _prepare_case_query(model, call_ai, excerpt, answer_question, original
     if not query.strip():
         warnings.append('未取得可用的案件检索描述，本次沿用用户问题检索。')
     tasks = task_spans(original_question, parsed.get('tasks'), limit=6)
-    plan = None
-    if needs_intent_plan(original_question):
+    plan = numbered_task_plan(original_question)
+    if plan is None and needs_intent_plan(original_question):
         plan = {'status': 'ready' if tasks else 'unavailable', 'tasks': tasks, 'uncertainties': []}
     return query.strip() or question, plan
 
@@ -516,6 +641,7 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
                           case_preset_id='', case_stance='', prepare_research=None, read_visual=None):
     """Collect every selected source, then answer once with unified citations."""
     from . import ai_context, ai_input, ai_reasoning
+    original_question = original_question or question
     wanted = [name for name in ("knowledge", "fada", "files", "publicweb", "web") if name in sources]
     if case_hub and ("files" not in wanted or not isinstance(file_scope, dict)
                      or not file_scope.get('case_id') or not file_scope.get('paths')):
@@ -524,7 +650,18 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
         wanted.append('case_mcp')
     if not wanted:
         raise HTTPException(status_code=400, detail="请至少选择一个数据源")
-    original_question = original_question or question
+    directives = [clause.strip() for clause in re.split(r'[，。；、！？,;!?\n]+', original_question)]
+    if any(_SKIP_NETWORK.fullmatch(clause) for clause in directives):
+        excluded = {'web', 'publicweb', 'case_mcp'}
+    elif any(_SKIP_PROFESSIONAL.fullmatch(clause) for clause in directives):
+        excluded = {'case_mcp'}
+    else:
+        excluded = set()
+    skipped = [SOURCE_LABELS[name] for name in wanted if name in excluded]
+    if skipped:
+        wanted = [name for name in wanted if name not in excluded]
+        if not wanted:
+            raise HTTPException(status_code=422, detail='用户原话已排除本次全部勾选来源，请选择可用的本地材料。')
     answer_question = original_question
     if question != original_question:
         answer_question += '\n本轮指代参考（以用户原话为准）：' + question
@@ -539,6 +676,8 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
     weight = sum(SHARES[name] for name in wanted)
     shares = {name: int(free * SHARES[name] / weight) for name in wanted}
     items, warnings = [], []
+    if skipped:
+        warnings.append('按本轮用户要求跳过已勾选来源：' + '、'.join(skipped) + '。')
     conn = None
     try:
         search_question = question
@@ -579,6 +718,7 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
             found, notes = knowledge_evidence(
                 search_question, conn, kb_scope, shares["knowledge"], progress, search_articles=search_articles,
                 original_question=original_question,
+                plan_tasks=(task_understanding or {}).get('tasks'),
             )
             conn.close()
             conn = None
@@ -589,6 +729,7 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
                 progress("正在检索法答网答问")
             found, notes = fada_evidence(
                 search_question, fada_scope, shares["fada"], progress, load_fada_items=load_fada_items,
+                plan_tasks=(task_understanding or {}).get('tasks'),
             )
             items.extend(found)
             warnings.extend(notes)
@@ -724,7 +865,7 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
                for index, item in enumerate(cited if matched else items, 1)]
     kinds = sorted({item["kind"] for item in cited})
     trace = [
-        f"本次选择{len(wanted)}个数据源：" + "、".join(SOURCE_LABELS[name] for name in wanted),
+        f"本次使用{len(wanted)}个数据源：" + "、".join(SOURCE_LABELS[name] for name in wanted),
         "材料条数：" + "、".join(f"{SOURCE_LABELS[name]} {breakdown.get(name, 0)} 条" for name in wanted),
     ]
     if len(kinds) > 1:

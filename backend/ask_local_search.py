@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import re
+import sqlite3
+from collections import Counter
+from itertools import zip_longest
 
 import jieba
 
@@ -44,19 +47,22 @@ def escape_like_pattern(pattern: str) -> str:
     return pattern.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
 
 
-def search_articles_for_qa(question: str, conn, top_k: int = 8, article_ids: list = None):
-    """根据问题检索最相关的文章片段。
+_ARTICLE_KEYWORD_LIMIT = 20
+_TASK_GENERIC_WORDS = {
+    '本案', '案件', '情况', '问题', '争议', '争议焦点', '争点', '焦点', '相关', '观点',
+    '依据', '法律依据', '证据', '证据材料', '材料', '事实', '结论', '规定', '法院',
+    '裁判', '裁判理由', '裁判结果', '分析', '归纳', '比较', '分别', '同时', '另外',
+    '说明', '检索', '查找', '列明', '报告', '用户', '要求', '范围', '是否', '能否',
+    '有无', '成立', '有效', '理由', '适用', '条文', '原文',
+}
 
-    策略：
-    1. jieba 精确分词 + n-gram 滑窗补全（捕获「取回权」「优先权」等被分词切断的法律词汇）
-    2. 精确短语（≥3字）给予更高权重（title×6，summary×4，content×2）
-    3. 普通关键词（title×3，summary×2，content×1）
-    4. top_k 扩大到 8，确保长尾相关文章不被遗漏
-    5. 对每篇文章截取与问题最相关的段落，而不是简单取正文前N字
-    6. article_ids：若提供，则只在这些文章 ID 范围内检索（用于标签模式）
-    """
-    import re
 
+def supports_task_article_search():
+    # SQLite 3.35 added AS MATERIALIZED. Older engines keep the existing SELECT.
+    return sqlite3.sqlite_version_info >= (3, 35, 0)
+
+
+def _article_query_terms(question):
     # 法律常见停用词（只过滤通用虚词，保留法律专业词）
     STOPWORDS = {
         '的', '了', '是', '在', '和', '有', '也', '与', '等', '对', '中', '为', '以',
@@ -73,12 +79,12 @@ def search_articles_for_qa(question: str, conn, top_k: int = 8, article_ids: lis
     clean_q = re.sub(r'[\s，。？！、；："【】《》\(\)（）\-—…]+', ' ', question).strip()
 
     try:
-        import jieba
         seg_list = list(jieba.cut(clean_q, cut_all=False))
         # jieba 词：长度≥2 且不在停用词中，直接保留
         jieba_words = [w for w in seg_list if len(w) >= 2 and w not in STOPWORDS]
     except Exception:
-        jieba_words = [w for w in clean_q.split() if len(w) >= 2]
+        seg_list = clean_q.split()
+        jieba_words = [w for w in seg_list if len(w) >= 2]
 
     # ── 2. 相邻词拼接，补全 jieba 切断的法律合成词 ──────────────
     # 策略：把相邻的 jieba 词（包括单字）两两或三个拼接，生成可能的法律合成词
@@ -126,33 +132,116 @@ def search_articles_for_qa(question: str, conn, top_k: int = 8, article_ids: lis
             final_keywords.append(gram)
             seen.add(gram)
 
-    # 限制总数，防止 SQL 过长
-    final_keywords = final_keywords[:20]
-
     if not final_keywords:
         final_keywords = [clean_q[:10]]
+    return provision_locators, final_keywords, jieba_words
 
-    # ── 4. 构建 WHERE 条件（OR 关系，任意命中即入选）──────────
-    def _esc(s):
-        return s.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
 
-    conditions, where_params = [], []
-    for kw in final_keywords:
-        like = f"%{_esc(kw)}%"
-        conditions.append(
-            "(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\')"
+def _allocate_task_terms(question, task_queries, locators, original_terms):
+    """Share the existing term budget among the overall query and specific tasks."""
+    queries = list(dict.fromkeys(query.strip() for query in (task_queries or ())[:6]
+                                 if isinstance(query, str) and query.strip() and query.strip() != question.strip()))
+    if not queries:
+        return locators, original_terms[:_ARTICLE_KEYWORD_LIMIT], []
+    task_terms = []
+    for query in queries:
+        task_locators, keywords, words = _article_query_terms(query)
+        locators = list(dict.fromkeys(locators + task_locators))
+        anchors = {word for word in words if not word.isdigit()} - _TASK_GENERIC_WORDS
+        task_terms.append(list(dict.fromkeys(task_locators + [
+            term for term in keywords if any(word in term for word in anchors)
+        ])))
+    origins = Counter(term for terms in task_terms for term in terms)
+    unique_terms = [[term for term in terms if origins[term] == 1] for terms in task_terms]
+    selected = dict.fromkeys(locators[:_ARTICLE_KEYWORD_LIMIT])
+    for term_group in zip_longest(original_terms, *unique_terms):
+        for term in term_group:
+            if term and len(selected) < _ARTICLE_KEYWORD_LIMIT:
+                selected[term] = None
+        if len(selected) == _ARTICLE_KEYWORD_LIMIT:
+            break
+    groups = [(query, [term for term in terms if term in selected]) for query, terms in zip(queries, unique_terms)]
+    return locators, list(selected) or original_terms[:_ARTICLE_KEYWORD_LIMIT], groups
+
+
+def _task_match_terms(terms, locators):
+    # The same provision number can occur in unrelated statutes. When there is
+    # a substantive topic, require a match on it to give the task a ranking slot.
+    return [term for term in terms if term not in locators] or terms
+
+
+def _task_article_sql(score_cases, scope_clause, keywords, locators, groups):
+    """Rank one pass over the scoped corpus, keeping only IDs in the ranking tables."""
+    aliases = {term: f'term_{index}' for index, term in enumerate(keywords)}
+    columns = ', '.join(f'{score} AS term_{index}' for index, score in enumerate(score_cases))
+    relevance = ' + '.join(f'term_{index}' for index in range(len(score_cases)))
+
+    def has_text_match(term):
+        # The existing title/summary/body weights are 3/2/1, or twice that for a longer word.
+        # A summary-only match is useful for overall ranking, but does not claim a task slot.
+        weight = 2 if len(term) >= 3 else 1
+        name = aliases[term]
+        return f'({name} >= {3 * weight} OR {name} = {weight})'
+
+    lanes, task_scores = [], []
+    for index, (_query, terms) in enumerate(groups, 1):
+        if not terms:
+            continue
+        match_terms = _task_match_terms(terms, locators)
+        long_words = [has_text_match(term) for term in match_terms if len(term) >= 3]
+        short_words = [has_text_match(term) for term in match_terms if len(term) == 2]
+        if len(short_words) >= 2:
+            long_words.append(f"({' + '.join(short_words)} >= 2)")
+        if long_words:
+            lanes.append(f"WHEN {' OR '.join(long_words)} THEN {index}")
+            task_scores.append(f"WHEN {index} THEN {' + '.join(aliases[term] for term in terms)}")
+    if not lanes:
+        return None
+    lane_expr = 'CASE ' + ' '.join(lanes) + ' ELSE 0 END'
+    task_score = 'CASE task_lane ' + ' '.join(task_scores) + ' ELSE 0 END'
+    exact = ' OR '.join(has_text_match(term) for term in locators if term in aliases) or '0'
+    return f"""
+        WITH candidates AS MATERIALIZED (
+            SELECT id, created_at, {columns}
+            FROM articles {scope_clause}
+        ), ranked AS (
+            SELECT candidates.*, ({relevance}) AS relevance_score,
+                   ({exact}) AS exact_provision, {lane_expr} AS task_lane
+            FROM candidates
+        ), rounds AS (
+            SELECT id, created_at, relevance_score, exact_provision, task_lane, ROW_NUMBER() OVER (
+                PARTITION BY task_lane ORDER BY exact_provision DESC, ({task_score}) DESC,
+                relevance_score DESC, created_at DESC, id
+            ) AS task_rank
+            FROM ranked WHERE relevance_score > 0
+        ), picked AS (
+            SELECT * FROM rounds
+            ORDER BY task_rank, exact_provision DESC, task_lane = 0, relevance_score DESC, created_at DESC, id
+            LIMIT ?
         )
-        where_params.extend([like, like, like])
+        SELECT a.id, a.title, a.summary, a.content, a.source_url, a.source_filename, a.created_at,
+               picked.task_lane
+        FROM picked JOIN articles AS a ON a.id = picked.id
+        ORDER BY picked.task_rank, picked.exact_provision DESC, picked.task_lane = 0,
+                 picked.relevance_score DESC, picked.created_at DESC, picked.id
+    """
 
-    if not conditions:
+
+def search_articles_for_qa(question: str, conn, top_k: int = 8, article_ids: list = None, *, task_queries=()):
+    """Rank article excerpts within the requested scope and one shared term/result budget."""
+    if task_queries and article_ids is not None and not article_ids:
         return []
+    if task_queries and not supports_task_article_search():
+        task_queries = ()
+    provision_locators, original_terms, _words = _article_query_terms(question)
+    provision_locators, final_keywords, task_groups = _allocate_task_terms(
+        question, task_queries, provision_locators, original_terms)
 
-    # ── 5. 构建评分表达式 ────────────────────────────────────
-    # 精确短语（≥3字）权重是普通关键词的2倍
+    # 精确短语（≥3字）权重是普通关键词的2倍。
     score_cases, score_params = [], []
     for kw in final_keywords:
-        like = f"%{_esc(kw)}%"
-        w_title   = 6 if len(kw) >= 3 else 3
+        like = f"%{escape_like_pattern(kw)}%"
+        w_title = 6 if len(kw) >= 3 else 3
         w_summary = 4 if len(kw) >= 3 else 2
         w_content = 2 if len(kw) >= 3 else 1
         score_cases.append(
@@ -162,43 +251,52 @@ def search_articles_for_qa(question: str, conn, top_k: int = 8, article_ids: lis
         )
         score_params.extend([like, like, like])
 
-    score_expr = " + ".join(score_cases)
-    where_clause = " OR ".join(conditions)
-
-    # 若指定了 article_ids，在 WHERE 中增加 id IN (...) 限制
-    id_filter = ""
+    scope_filter = ""
     id_params = []
     if article_ids:
         placeholders = ",".join("?" * len(article_ids))
-        id_filter = f" AND id IN ({placeholders})"
+        scope_filter = f"id IN ({placeholders})"
         id_params = list(article_ids)
 
-    sql = f"""
-        SELECT id, title, summary, content, source_url, source_filename, created_at,
-               ({score_expr}) AS relevance_score
-        FROM articles
-        WHERE ({where_clause}){id_filter}
-        ORDER BY relevance_score DESC, created_at DESC
-        LIMIT {top_k}
-    """
+    task_sql = _task_article_sql(
+        score_cases, f'WHERE {scope_filter}' if scope_filter else '', final_keywords, provision_locators, task_groups,
+    ) if task_groups else None
     try:
-        all_params = score_params + where_params + id_params
-        cursor = conn.execute(sql, all_params)
+        if task_sql:
+            # A score of zero already means that all three fields missed every term.
+            # Reuse that result rather than evaluating the same LIKE terms in WHERE.
+            cursor = conn.execute(task_sql, [*score_params, *id_params, top_k])
+        else:
+            score_expr = ' + '.join(score_cases)
+            condition = "(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\')"
+            where_clause = ' OR '.join([condition] * len(final_keywords))
+            sql = f"""
+                SELECT id, title, summary, content, source_url, source_filename, created_at,
+                       ({score_expr}) AS relevance_score
+                FROM articles
+                WHERE ({where_clause}){f' AND {scope_filter}' if scope_filter else ''}
+                ORDER BY relevance_score DESC, created_at DESC
+                LIMIT {top_k}
+            """
+            cursor = conn.execute(sql, score_params + score_params + id_params)
         rows = cursor.fetchall()
     except Exception as e:
         print(f"[search_articles_for_qa] SQL 执行出错: {e}")
         return []
 
-    # ── 6. 截取正文中与问题最相关的段落 ────────────────────────
-    # 对短文：直接返回全文
-    # 对长文：找命中最密集的最多两段（每段1500字），拼接返回（总共≤3500字）
-    def _extract_relevant_snippet(content: str, keywords: list, max_len: int = 6000) -> str:
+    # 短文保留全文，长文优先精确条文或最多三个命中密集的片段。
+    task_numbers = [_legal_provision_numbers(query) for query, _terms in task_groups]
+    all_numbers = list(dict.fromkeys(_legal_provision_numbers(question) + [
+        number for numbers in task_numbers for number in numbers
+    ]))
+
+    def _extract_relevant_snippet(content: str, keywords: list, numbers: list, max_len: int = 6000) -> str:
         if not content:
             return ""
 
         # 精确条号问题优先返回目标条文，而不是让通用滑窗被法规名称、年份等高频词带偏。
         exact_parts = []
-        for number in _legal_provision_numbers(question):
+        for number in numbers:
             part = _extract_provision_from_text(content, number)
             if part and part not in exact_parts:
                 exact_parts.append(part)
@@ -296,15 +394,18 @@ def search_articles_for_qa(question: str, conn, top_k: int = 8, article_ids: lis
     for row in rows:
         raw_content = row["content"] or ""
         plain_content = _plain_article_text(raw_content)
-        content_snippet = _extract_relevant_snippet(plain_content, final_keywords, max_len=6000)
+        lane = row["task_lane"] if task_sql else 0
+        lane_terms = task_groups[lane - 1][1] if lane else final_keywords
+        numbers = task_numbers[lane - 1] if lane else all_numbers
+        content_snippet = _extract_relevant_snippet(plain_content, lane_terms, numbers, max_len=6000)
         # 对于超长文章（>10000字），额外附加尾部800字，避免条文总数等关键信息被截断
         tail_snippet = ""
-        if len(plain_content) > 10000 and not provision_locators:
+        if len(plain_content) > 10000 and not numbers:
             tail_raw = plain_content[-800:].strip()
             # 只有尾部内容与关键片段不重叠时才附加
             if tail_raw and tail_raw[-150:] not in content_snippet:
                 tail_snippet = tail_raw
-        results.append({
+        result = {
             "id": row["id"],
             "title": row["title"] or "（无标题）",
             "summary": row["summary"] or "",
@@ -312,7 +413,13 @@ def search_articles_for_qa(question: str, conn, top_k: int = 8, article_ids: lis
             "tail": tail_snippet,   # 超长文章的尾部片段
             "content_len": len(plain_content),  # 纯文本全文字数
             "source": row["source_url"] or row["source_filename"] or "",
-        })
+        }
+        if lane:
+            visible_text = '\n'.join((result['title'], content_snippet)).casefold()
+            task_hits = [term for term in _task_match_terms(lane_terms, provision_locators) if term.casefold() in visible_text]
+            if any(len(term) >= 3 for term in task_hits) or len(task_hits) >= 2:
+                result["task_query"] = task_groups[lane - 1][0]
+        results.append(result)
     return results
 
 

@@ -2321,6 +2321,7 @@
       "tests": [
         "tests/test_ai_intent_evidence.py",
         "tests/test_ask_combined.py",
+        "tests/test_ask_local_article_tasks.py",
         "tests/test_case_files.py",
         "tests/test_ai_reliability.py",
         "tests/test_case_hub_knowledge.py",

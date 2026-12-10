@@ -224,12 +224,23 @@ class StructuredSearchTests(unittest.IsolatedAsyncioTestCase):
             card("目标判决书", "（2025）粤民终1号"),
             card("另一判决书", "（2025）粤民终2号", score="0.9"),
         ))
-        with patch.object(case_research, "search_authoritative_cases", AsyncMock(return_value=content)) as search:
-            result = await case_research.search_cases_structured(
-                "买卖合同争点", verify_sources=False, constraint_question="(2025)粤民终1号",
+        for question in ("(2025)粤民终1号", "请帮我查找“(2025)粤民终1号”的判决书原文。"):
+            with self.subTest(question=question), patch.object(
+                case_research, "search_authoritative_cases", AsyncMock(return_value=content),
+            ) as search:
+                result = await case_research.search_cases_structured(
+                    "买卖合同争点", verify_sources=False, constraint_question=question,
+                )
+                self.assertEqual([case["case_number"] for case in result["cases"]], ["（2025）粤民终1号"])
+                search.assert_awaited_once_with("(2025)粤民终1号", 6)
+
+    async def test_mentioning_a_docket_with_other_tasks_does_not_force_exact_lookup(self):
+        with patch.object(case_research, "search_authoritative_cases", AsyncMock(return_value="")) as search:
+            await case_research.search_cases_structured(
+                "买卖合同争点", verify_sources=False,
+                constraint_question="查找(2025)粤民终1号的判决书，并分析一审抗辩。",
             )
-        self.assertEqual([case["case_number"] for case in result["cases"]], ["（2025）粤民终1号"])
-        search.assert_awaited_once_with("(2025)粤民终1号", 6)
+        self.assertGreater(search.await_count, 1)
 
 
 if __name__ == "__main__":

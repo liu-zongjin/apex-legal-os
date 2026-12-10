@@ -4,6 +4,9 @@ import math
 import re
 from collections import Counter
 
+_WINDOW_SIZE = 220
+_WINDOW_STRIDE = 180
+
 
 def terms(text):
     import jieba
@@ -13,70 +16,166 @@ def terms(text):
     return words
 
 
-def bm25(query,documents):
-    rows=[Counter(terms(text)) for text in documents];q=set(terms(query));n=len(rows)
-    lengths=[sum(row.values()) for row in rows]
-    average=sum(lengths)/max(n,1) or 1
-    df=Counter(t for row in rows for t in row)
-    return [sum(math.log(1+(n-df[t]+.5)/(df[t]+.5))*row[t]*2.2/(row[t]+1.2*(.25+.75*length/average)) for t in q if row[t]) for row,length in zip(rows,lengths)]
+def _bm25_scores(queries, documents):
+    """Reuse corpus statistics across query term sets and release each token list."""
+    tracked_terms = set().union(*queries)
+    rows, lengths = [], []
+    frequencies = Counter()
+    for text in documents:
+        tokens = terms(text)
+        lengths.append(len(tokens))
+        row = Counter(token for token in tokens if token in tracked_terms)
+        del tokens
+        rows.append(row)
+        frequencies.update(row.keys())
+    count = len(rows)
+    average = sum(lengths) / max(count, 1) or 1
+    weights = {
+        term: math.log(1 + (count - frequency + .5) / (frequency + .5))
+        for term, frequency in frequencies.items()
+    }
+    return [
+        [
+            sum(
+                weights[term] * row[term] * 2.2 / (row[term] + 1.2 * (.25 + .75 * length / average))
+                for term in query if row[term]
+            )
+            for row, length in zip(rows, lengths)
+        ]
+        for query in queries
+    ]
 
 
-def chunks(case,query):
+def bm25(query, documents):
+    return _bm25_scores([set(terms(query))], documents)[0]
+
+
+def _case_document(case):
+    return '\n'.join(str(case.get(key) or '') for key in ('title', 'adjudicated_facts', 'holding', 'holding_conclusion'))
+
+
+def _chunk_offsets_by_query(document, queries):
     # Head/tail and term-focused windows together; no legal-topic dictionaries.
-    source='\n'.join(str(case.get(k) or '') for k in ('title','adjudicated_facts','holding','holding_conclusion'))
-    windows=[source[i:i+220] for i in range(0,len(source),180)] or ['']
-    if len(windows)<=6:return windows
-    lexical=bm25(query,windows)
-    indices={0,len(windows)-1,len(windows)//3,2*len(windows)//3}
-    indices.update(sorted(range(len(windows)),key=lambda i:-lexical[i])[:2])
-    return [windows[i] for i in sorted(indices)]
+    offsets = range(0, len(document) or 1, _WINDOW_STRIDE)
+    count = len(offsets)
+    if count <= 6:
+        return [offsets] * len(queries)
+    fixed_indices = {0, count - 1, count // 3, 2 * count // 3}
+    windows = (document[start:start + _WINDOW_SIZE] for start in offsets)
+    groups = []
+    for lexical in _bm25_scores(queries, windows):
+        focused_indices = sorted(range(count), key=lambda index: -lexical[index])[:2]
+        groups.append([offsets[index] for index in sorted(fixed_indices.union(focused_indices))])
+    return groups
 
 
-def hybrid_rank(query,cases,encoder=None,paths=None):
-    if not cases:return [],{'method':'empty','vector_available':False}
-    cases=cases[:64]
-    documents=['\n'.join(str(c.get(k) or '') for k in ('title','adjudicated_facts','holding','holding_conclusion')) for c in cases]
-    sparse=bm25(query,documents);sparse_order=sorted(range(len(cases)),key=lambda i:-sparse[i])
-    dense=None;error=''
+def chunks(case, query):
+    document = _case_document(case)
+    offsets = _chunk_offsets_by_query(document, [set(terms(query))])[0]
+    return [document[start:start + _WINDOW_SIZE] for start in offsets]
+
+
+def _dense_scores(query, documents, groups, encoder, np):
+    texts = ['为这个句子生成表示以用于检索相关文章：' + query]
+    texts.extend(document[start:start + _WINDOW_SIZE] for document, group in zip(documents, groups) for start in group)
+    vectors = encoder(texts)
+    del texts
+    vectors = np.asarray(vectors, dtype=float)
+    if vectors.ndim != 2 or vectors.shape[0] != 1 + sum(map(len, groups)) or not np.isfinite(vectors).all():
+        raise ValueError('向量维度或数值无效')
+    norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+    if np.any(norms <= 0):
+        raise ValueError('空向量')
+    vectors = vectors / norms
+    offset = 1
+    dense = []
+    for group in groups:
+        scores = vectors[offset:offset + len(group)] @ vectors[0]
+        dense.append(float(np.max(scores)))
+        offset += len(group)
+    return dense
+
+
+def _fused_ranking(sparse, dense):
+    count = len(sparse)
+    sparse_order = sorted(range(count), key=lambda index: -sparse[index])
+    fused = [0.0] * count
+    for rank, index in enumerate(sparse_order):
+        if sparse[index] > 0:
+            fused[index] += 1 / (60 + rank + 1)
+    if dense is not None:
+        for rank, index in enumerate(sorted(range(count), key=lambda index: -dense[index])):
+            fused[index] += 1 / (60 + rank + 1)
+    tie_breaker = dense if dense is not None else sparse
+    order = sorted(range(count), key=lambda index: (-fused[index], -tie_breaker[index]))
+    scores = [
+        {'bm25': round(sparse[i], 6), 'cosine': round(dense[i], 6) if dense is not None else None, 'rrf': round(fused[i], 6)}
+        for i in range(count)
+    ]
+    return order, scores
+
+
+def hybrid_rank(query, cases, encoder=None, paths=None):
+    if not cases:
+        return [], {'method': 'empty', 'vector_available': False}
+    cases = cases[:64]
+    # Each OR path competes in its own retrieval space. No legal-topic rules.
+    queries, path_ids = [query], []
+    for path in (paths or [])[:3]:
+        path_id = path.get('id')
+        parts = [path.get('context', ''), path.get('label', '')] + list(path.get('required_facts', []))
+        path_query = ' '.join(part for part in parts if isinstance(part, str) and part.strip())
+        if isinstance(path_id, str) and path_query:
+            path_ids.append(path_id)
+            queries.append(path_query)
+
+    tokens_by_query = {text: set(terms(text)) for text in dict.fromkeys(queries)}
+    query_terms = [tokens_by_query[text] for text in queries]
+    documents = [_case_document(case) for case in cases]
+    sparse_scores = _bm25_scores(query_terms, documents)
+    dense_groups, preparation_error = None, ''
     try:
         import numpy as np
         if encoder is None:
             from .case_embeddings import local_embeddings
-            encoder=local_embeddings
-        groups=[chunks(c,query) for c in cases]
-        vectors=encoder(['为这个句子生成表示以用于检索相关文章：'+query]+[p for group in groups for p in group])
-        vectors=np.asarray(vectors,dtype=float)
-        if vectors.ndim!=2 or vectors.shape[0]!=1+sum(map(len,groups)) or not np.isfinite(vectors).all():
-            raise ValueError('向量维度或数值无效')
-        norms=np.linalg.norm(vectors,axis=1,keepdims=True)
-        if np.any(norms<=0):raise ValueError('空向量')
-        vectors=vectors/norms;offset=1;dense=[]
-        for group in groups:
-            scores=vectors[offset:offset+len(group)]@vectors[0]
-            dense.append(float(np.max(scores)));offset+=len(group)
-    except Exception as exc:error=type(exc).__name__+': '+str(exc)
-    fused=[0.0]*len(cases)
-    for rank,index in enumerate(sparse_order):
-        if sparse[index]>0:fused[index]+=1/(60+rank+1)
-    if dense is not None:
-        for rank,index in enumerate(sorted(range(len(cases)),key=lambda i:-dense[i])):fused[index]+=1/(60+rank+1)
-    order=sorted(range(len(cases)),key=lambda i:(-fused[i],-(dense[i] if dense is not None else sparse[i])))
-    for i,c in enumerate(cases):
-        c['retrieval_scores']={'bm25':round(sparse[i],6),'cosine':round(dense[i],6) if dense is not None else None,'rrf':round(fused[i],6)}
-    info={'method':'bm25+dense_rrf' if dense is not None else 'bm25_only','vector_available':dense is not None,'vector_model':'bge-small-zh-v1.5-local' if dense is not None else None,'fallback_reason':error,'candidate_count':len(cases)}
-    # Each OR path competes in its own retrieval space. No legal-topic rules.
-    path_channels=[]
-    for path in (paths or [])[:3]:
-        path_id=path.get('id');parts=[path.get('context',''),path.get('label','')]+list(path.get('required_facts',[]))
-        path_query=' '.join(v for v in parts if isinstance(v,str) and v.strip())
-        if not isinstance(path_id,str) or not path_query:continue
-        copies=[dict(c) for c in cases]
-        _,path_info=hybrid_rank(path_query,copies,encoder=encoder)
-        for original,copy in zip(cases,copies):
-            original['retrieval_scores'].setdefault('paths',{})[path_id]=copy['retrieval_scores']
-        path_channels.append({'id':path_id,'method':path_info['method'],'candidate_count':len(copies)})
-    if path_channels:info['path_channels']=path_channels
-    return [cases[i] for i in order],info
+            encoder = local_embeddings
+        # Work on one document's windows at a time. Keep only the selected
+        # offsets until each channel builds its independent encoder batch.
+        groups = [[] for _ in queries]
+        for document in documents:
+            for channel, selected in zip(groups, _chunk_offsets_by_query(document, query_terms)):
+                channel.append(selected)
+        dense_groups = groups
+    except Exception as exc:
+        preparation_error = f'{type(exc).__name__}: {exc}'
+
+    path_channels = []
+    for channel_index, channel_query in enumerate(queries):
+        dense, error = None, preparation_error
+        if dense_groups is not None:
+            try:
+                dense = _dense_scores(channel_query, documents, dense_groups[channel_index], encoder, np)
+            except Exception as exc:
+                error = f'{type(exc).__name__}: {exc}'
+        method = 'bm25+dense_rrf' if dense is not None else 'bm25_only'
+        order, scores = _fused_ranking(sparse_scores[channel_index], dense)
+        if channel_index == 0:
+            root_order = order
+            for case, score in zip(cases, scores):
+                case['retrieval_scores'] = score
+            info = {
+                'method': method, 'vector_available': dense is not None,
+                'vector_model': 'bge-small-zh-v1.5-local' if dense is not None else None,
+                'fallback_reason': error, 'candidate_count': len(cases),
+            }
+        else:
+            path_id = path_ids[channel_index - 1]
+            for case, score in zip(cases, scores):
+                case['retrieval_scores'].setdefault('paths', {})[path_id] = score
+            path_channels.append({'id': path_id, 'method': method, 'candidate_count': len(cases)})
+    if path_channels:
+        info['path_channels'] = path_channels
+    return [cases[index] for index in root_order], info
 
 
 

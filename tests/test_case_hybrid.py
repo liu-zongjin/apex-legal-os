@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import numpy as np
+from backend import case_hybrid
 from backend.case_hybrid import bm25,hybrid_rank,hybrid_shortlist
 from backend.public_case_planning import generic_case_plan
 from backend.public_case_semantics import research_paths,validate_assessments
@@ -28,6 +29,56 @@ class HybridTests(unittest.TestCase):
     def test_sparse_tokenization_handles_different_chinese_word_boundaries(self):
         scores=bm25('政府信息公开',[ '政府信息应当依法公开。','员工申请认定工伤。'])
         self.assertGreater(scores[0],scores[1])
+    def test_shared_corpus_preserves_each_paths_ranking_windows_and_fallback(self):
+        cases = [
+            {'id': 'first', 'title': '匿名合同纠纷', 'holding': '争点文本。' * 225 + '附条件付款。' + '其余内容。' * 90},
+            {'id': 'second', 'title': '匿名合同纠纷', 'holding': '争点文本。' * 225 + '附条件付款。' + '其余内容。' * 90},
+            {'id': 'third', 'title': '匿名保证纠纷', 'holding': '履行义务。' * 220 + '保证期间已经届满。' + '裁判理由。' * 55},
+        ]
+        root_query = '合同付款'
+        paths = [
+            {'id': 'condition', 'context': '合同', 'label': '附条件付款', 'required_facts': ['付款条件']},
+            {'id': 'expiry', 'label': '保证期间', 'required_facts': ['期间届满']},
+        ]
+        encoder_calls = []
+
+        def encoder(texts):
+            encoder_calls.append(texts)
+            if texts[0].endswith('保证期间 期间届满'):
+                raise FileNotFoundError('fixture path encoder error')
+            return np.asarray([[1, 0]] + [[1, 0.1] if '付款' in text else [0, 1] for text in texts[1:]])
+
+        path_queries = ['合同 附条件付款 付款条件', '保证期间 期间届满']
+        separate = [hybrid_rank(query, [dict(case) for case in cases], encoder) for query in [root_query, *path_queries]]
+        expected_batches = encoder_calls[:]
+        encoder_calls.clear()
+
+        ranked, info = hybrid_rank(root_query, cases, encoder, paths=paths)
+
+        self.assertEqual(encoder_calls, expected_batches)
+        self.assertEqual([case['id'] for case in ranked], [case['id'] for case in separate[0][0]])
+        self.assertEqual(info['method'], 'bm25+dense_rrf')
+        self.assertEqual([channel['method'] for channel in info['path_channels']], ['bm25+dense_rrf', 'bm25_only'])
+        expected_scores = [
+            {case['id']: case['retrieval_scores'] for case in ranking}
+            for ranking, _ in separate
+        ]
+        for case in ranked:
+            score = dict(case['retrieval_scores'])
+            paths_by_id = score.pop('paths')
+            self.assertEqual(score, expected_scores[0][case['id']])
+            self.assertEqual(paths_by_id['condition'], expected_scores[1][case['id']])
+            self.assertEqual(paths_by_id['expiry'], expected_scores[2][case['id']])
+
+    def test_full_corpus_text_is_tokenized_once_for_multiple_fact_paths(self):
+        case = {'title': '匿名判决书', 'holding': '裁判理由。' * 380}
+        document = '\n'.join([case['title'], '', case['holding'], ''])
+        with patch.object(case_hybrid, 'terms', wraps=case_hybrid.terms) as tokenize:
+            hybrid_rank(
+                '根问题', [case], lambda texts: np.ones((len(texts), 2)),
+                paths=[{'id': 'first', 'label': '条件一'}, {'id': 'second', 'label': '条件二'}],
+            )
+        self.assertEqual(sum(entry.args == (document,) for entry in tokenize.call_args_list), 1)
     def test_shortlist_preserves_lexical_and_semantic_winners(self):
         cases=[{'id':'semantic','retrieval_scores':{'bm25':0,'cosine':.9}}, {'id':'lexical','retrieval_scores':{'bm25':8,'cosine':.2}}]
         self.assertEqual({c['id'] for c in hybrid_shortlist(cases,2)},{'lexical','semantic'})

@@ -400,6 +400,14 @@ including in saved chats and Markdown exports. Scope exclusions stay out of
 structured case evidence, and cached case text shows its fetch time when used
 after a failed refresh.
 
+Explicit numbered tasks can be read directly from the original request. Combined
+article and Fada retrieval reserve existing candidate slots for task-specific
+matches and stay within their term and result ceilings. Clear network or
+professional-source exclusions narrow the selected scope. A request for the
+document associated with a single docket retains that docket after query rewriting.
+Citation diagnostics compare explicit fields in a singly cited statement with
+the corresponding text or structured case metadata and flag differences for review.
+
 The composer separates regular sources and MCP into two views. Ordinary manual
 MCP uses the exact selected providers allowed by the current strategy and
 platform. Switching to a regular source restores the previous local scope.
