@@ -495,7 +495,8 @@
       ],
       "tests": [
         "tests/test_shared_capabilities.py",
-        "tests/test_client_picker_contract.py"
+        "tests/test_client_picker_contract.py",
+        "tests/client_picker_layout_browser.js"
       ],
       "compatibility": "Keep single and multiple selection modes, existing document-generator values, the attach/setValue/setDisabled contract, and the apex:client-change/open/error events during migration. Sorting, incremental paging, recents, grouping, and highlighting are additive presentation features; client choices still resolve through the case-management client archive."
     },
