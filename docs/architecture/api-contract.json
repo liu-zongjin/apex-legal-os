@@ -1642,6 +1642,16 @@
       "source": "backend/case_intake.py"
     },
     {
+      "method": "GET",
+      "path": "/api/case-manager/judicial-automation/delivery-archive-scope",
+      "source": "backend/judicial_automation.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/case-manager/judicial-automation/delivery-archive-scope",
+      "source": "backend/judicial_automation.py"
+    },
+    {
       "method": "POST",
       "path": "/api/case-manager/judicial-automation/notices/{notice_id}/dismiss",
       "source": "backend/judicial_automation.py"
@@ -2043,6 +2053,16 @@
     },
     {
       "method": "POST",
+      "path": "/api/case-manager/series/{series_id}/ai-review",
+      "source": "backend/series_ai.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/case-manager/series/{series_id}/ai-scope",
+      "source": "backend/series_ai.py"
+    },
+    {
+      "method": "POST",
       "path": "/api/case-manager/series/{series_id}/archive",
       "source": "backend/series_manager.py"
     },
@@ -2149,6 +2169,21 @@
     {
       "method": "POST",
       "path": "/api/case-manager/series/{series_id}/import-preview",
+      "source": "backend/series_manager.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/series/{series_id}/intake-commit",
+      "source": "backend/series_manager.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/series/{series_id}/intake-preview",
+      "source": "backend/series_manager.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/series/{series_id}/intake-upload",
       "source": "backend/series_manager.py"
     },
     {

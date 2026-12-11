@@ -249,7 +249,6 @@ function openNewSeries() {
   state.seriesWorkspace = { creating: true };
   state.seriesCreateImportPreview = null;
   showSeriesWorkspace();
-  $('seriesWorkspaceRibbonTabs').innerHTML = '';
   $('seriesWorkspaceNav').hidden = true;
   $('seriesWorkspaceTitle').textContent = '新增系列案件';
   $('seriesWorkspaceSubtitle').textContent = '先设置共同当事人，也可直接上传电子表格生成首批子案';
@@ -469,7 +468,6 @@ async function openSeriesWorkspace(id, tab) {
   $('seriesWorkspace').classList.remove('table-focus');
   $('seriesWorkspaceTitle').textContent = '系列案件';
   $('seriesWorkspaceSubtitle').textContent = '';
-  $('seriesWorkspaceRibbonTabs').innerHTML = '';
   $('seriesWorkspaceNav').hidden = true;
   $('seriesWorkspaceActions').innerHTML = '<button class="series-back-link" type="button" onclick="closeSeriesWorkspace()">返回案件列表</button>';
   $('seriesWorkspaceBody').innerHTML = '<div class="empty">正在加载系列案件...</div>';
@@ -753,7 +751,8 @@ function seriesWorkspaceMainToolsHtml(stats={}) {
   const active=state.seriesRibbonTab||'start';
   const gapLabel = state.seriesGapFilter && SERIES_DATA_GAP_LABELS[state.seriesGapFilter];
   const gapBanner = gapLabel ? `<div class="series-gap-banner"><strong>${gapLabel}</strong><button type="button" class="btn" id="seriesGapClear" onclick="clearSeriesDataGap()">恢复原筛选</button></div>` : '';
-  return `${gapBanner}<div class="series-ribbon" aria-label="主表工具栏">
+  const editToggle = isOfflineReadonly() ? '' : `<button class="series-workspace-edit-toggle ${editing?'active':''}" type="button" onclick="toggleSeriesTableEditMode()">${editing?'完成编辑':'编辑主表'}</button>`;
+  return `<div class="series-grid-tools-head">${seriesWorkspaceRibbonTabsHtml()}<div class="series-grid-tools-actions">${seriesIntakeButtonHtml()}${editToggle}</div></div>${gapBanner}<div class="series-ribbon" aria-label="主表工具栏">
     <button class="btn" id="seriesCancelClipboard" type="button" onclick="cancelSeriesTableClipboard()" hidden>取消复制</button>
     <div class="series-ribbon-group" data-ribbon-panel="start" ${active==='start'?'':'hidden'}><div>${editing?`<button class="btn" id="seriesUndoButton" onclick="undoSeriesEdit()" ${state.seriesUndoStack.length?'':'disabled'}>↶ 撤销</button><button class="btn" id="seriesRedoButton" onclick="redoSeriesEdit()" ${state.seriesRedoStack.length?'':'disabled'}>↷ 重做</button><button class="btn" onclick="seriesClipboardMenuAction('copy')">复制</button><button class="btn" onclick="seriesClipboardMenuAction('cut')">剪切</button><button class="btn" onclick="seriesClipboardMenuAction('paste')">粘贴</button>${seriesSheetBarHtml()}`:'<span class="series-ribbon-label">浏览模式</span>'}</div></div>
     ${editing?`<div class="series-ribbon-group" data-ribbon-panel="insert" ${active==='insert'?'':'hidden'}><span class="series-ribbon-label">行和列</span><div><button class="btn" onclick="openSeriesInsertRowsPanel()">插入行</button><button class="btn" onclick="openSeriesInsertColumnsPanel()">插入列</button><button class="btn" onclick="openSeriesColumnManager()">管理列</button><button class="btn danger" id="seriesDeleteSelectedRows" onclick="deleteSelectedSeriesRows()" ${state.seriesSelectedChildIds.size?'':'disabled'}>删除所选行</button></div></div>`:''}
@@ -762,6 +761,9 @@ function seriesWorkspaceMainToolsHtml(stats={}) {
     <span id="seriesSelectionSummary" class="series-paste-help"></span>
     ${editing?`<button class="btn series-selection-batch" id="seriesSelectionBatch" type="button" onclick="openSeriesBatchPanel()"${state.seriesSelectedChildIds.size?'':' hidden'}>批量操作</button>`:''}
   </div>`;
+}
+function seriesIntakeButtonHtml() {
+  return isOfflineReadonly() ? '' : '<button type="button" class="series-intake-entry" onclick="openSeriesIntake()">材料收案</button>';
 }
 function seriesWorkspaceRibbonTabsHtml() {
   if(state.seriesWorkspaceTab!=='children')return '';
@@ -1131,8 +1133,14 @@ function renderSeriesWorkspace() {
   $('seriesWorkspace').classList.toggle('table-focus', children && state.seriesTableFocusMode);
   const nav = $('seriesWorkspaceNav');
   nav.hidden = false;
-  nav.innerHTML = `<div class="series-view-segments">${Object.entries(SERIES_WORKSPACE_TAB_LABELS).map(([key,label]) =>
-    `<button type="button" class="series-view-tab" data-series-workspace-tab="${key}" ${key === tab ? 'aria-current="page"' : ''} onclick="switchSeriesWorkspaceTab('${key}')">${label}</button>`).join('')}</div>`;
+  if (!nav.firstElementChild) {
+    nav.innerHTML = `<div class="series-view-segments">${Object.entries(SERIES_WORKSPACE_TAB_LABELS).map(([key,label]) =>
+      `<button type="button" class="series-view-tab" data-series-workspace-tab="${key}" onclick="switchSeriesWorkspaceTab('${key}')">${label}</button>`).join('')}</div>`;
+  }
+  for (const button of nav.querySelectorAll('[data-series-workspace-tab]')) {
+    if (button.dataset.seriesWorkspaceTab === tab) button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+  }
   const preferredTab = seriesPreferredTab(data.id);
   const preferenceActions = `<div class="series-actions-separator"></div><div role="group" aria-label="默认打开页面"><span class="series-actions-label">默认打开页面</span>${Object.entries(SERIES_WORKSPACE_TAB_LABELS).map(([key,label]) =>
     `<button role="menuitemradio" data-series-preferred-tab="${key}" aria-checked="${key === preferredTab}" onclick="chooseSeriesPreferredTab('${key}')"><span>${label}</span><span class="series-preference-check" aria-hidden="true">✓</span></button>`).join('')}</div>`;
@@ -1142,10 +1150,8 @@ function renderSeriesWorkspace() {
     : (state.seriesPublicEditMode?'<button role="menuitem" onclick="closeSeriesActionsMenu();cancelSeriesPublicEdit()"><span>取消编辑</span></button><button role="menuitem" onclick="closeSeriesActionsMenu();saveSeriesTemplate()"><span>保存公共信息</span></button>':'<button role="menuitem" onclick="closeSeriesActionsMenu();openSeriesPublicFieldOrderPanel()"><span>排列字段</span></button><button role="menuitem" onclick="closeSeriesActionsMenu();editSeriesTemplate()"><span>编辑公共信息</span></button>');
   const hasPublicDraft = state.seriesPublicEditMode || state.seriesPublicInlineEditKey || state.seriesSideSession?.publicFields;
   const lifecycleActions=readonly||hasPublicDraft?'':`<div class="series-actions-separator"></div><button role="menuitem" onclick="closeSeriesActionsMenu();archiveSeries()"><span>结案归档</span><small>归档当前系列案件</small></button><button role="menuitem" class="danger" onclick="closeSeriesActionsMenu();deleteSeries(${Number(data.id)})"><span>删除系列案件</span><small>移入垃圾站</small></button>`;
-  const editToggle = children && !isOfflineReadonly() ? `<button class="series-workspace-edit-toggle ${state.seriesTableEditMode?'active':''}" type="button" onclick="toggleSeriesTableEditMode()">${state.seriesTableEditMode?'完成编辑':'编辑主表'}</button>` : '';
-  $('seriesWorkspaceActions').innerHTML = `${editToggle}<button class="series-back-link" type="button" onclick="closeSeriesWorkspace()" aria-label="返回案件列表"><span aria-hidden="true">‹</span> 案件列表</button>${readonly?'<span class="tag">离线只读</span>':''}<div class="series-actions-wrap"><button class="series-actions-toggle" id="seriesActionsToggle" type="button" aria-haspopup="menu" aria-expanded="false" onclick="toggleSeriesActionsMenu()">系列操作 <span aria-hidden="true">⌄</span></button><div class="series-actions-menu" id="seriesActionsMenu" role="menu" aria-label="系列操作" onkeydown="handleSeriesActionsKeydown(event)" hidden>${childActions}${preferenceActions}${lifecycleActions}</div></div>`;
+  $('seriesWorkspaceActions').innerHTML = `<button class="series-back-link" type="button" onclick="closeSeriesWorkspace()" aria-label="返回案件列表"><span aria-hidden="true">‹</span> 案件列表</button>${readonly?'<span class="tag">离线只读</span>':''}<div class="series-actions-wrap"><button class="series-actions-toggle" id="seriesActionsToggle" type="button" aria-haspopup="menu" aria-expanded="false" onclick="toggleSeriesActionsMenu()">系列操作 <span aria-hidden="true">⌄</span></button><div class="series-actions-menu" id="seriesActionsMenu" role="menu" aria-label="系列操作" onkeydown="handleSeriesActionsKeydown(event)" hidden>${childActions}${preferenceActions}${lifecycleActions}</div></div>`;
   $('seriesWorkspaceBody').innerHTML = overview ? seriesOverviewHtml(state.seriesOverview) : `${seriesWorkspaceMainToolsHtml(stats)}${state.seriesWorkspaceTab==='public'?seriesPublicInfoHtml(data):`<div class="series-tab-panel children"><div id="seriesChildTableHost"></div></div>`}`;
-  $('seriesWorkspaceRibbonTabs').innerHTML = seriesWorkspaceRibbonTabsHtml();
   if(state.seriesWorkspaceTab==='children'){renderSeriesChildTable();scheduleSeriesMobileLayoutSync();}
   else if (tab === 'public') {prepareSeriesPublicFieldOrder();activateSeriesLookups($('seriesWorkspaceBody'));requestAnimationFrame(()=>{document.querySelectorAll('#seriesWorkspace textarea.series-public-inline-value').forEach(resizeSeriesPublicInlineEditor);});}
 }
@@ -1240,14 +1246,17 @@ function seriesOverviewHtml(data) {
       <header class="series-overview-panel-head"><h2 id="series-overview-inbox-title">办案事项</h2>${!offline && data.today ? `<time datetime="${esc(data.today)}">${esc(data.today)}</time>` : ''}</header>
       ${agenda}
     </section>
-    <section class="series-overview-panel series-overview-summary" aria-labelledby="series-overview-summary-title">
+    <div class="series-overview-sidebar">
+      ${seriesAiWorkbenchHtml(data)}
+      <section class="series-overview-panel series-overview-summary" aria-labelledby="series-overview-summary-title">
       <header class="series-overview-panel-head"><h2 id="series-overview-summary-title">子案概况</h2>
-        <button type="button" class="series-overview-link" onclick="switchSeriesWorkspaceTab('children')">查看主表</button></header>
+        <div class="series-overview-panel-actions">${seriesIntakeButtonHtml()}<button type="button" class="series-overview-link" onclick="switchSeriesWorkspaceTab('children')">查看主表</button></div></header>
       <dl class="series-overview-metrics">${[['总数',stats.total],['在办',stats.active],['已结案',stats.archived]].map(([label,value]) =>
         `<div><dt>${label}</dt><dd>${Number(value || 0)}</dd></div>`).join('')}</dl>
       ${seriesOverviewAmountHtml(stats)}
       ${offline ? '' : `<div class="series-overview-gaps" aria-label="待补信息">${gaps}</div>`}
-    </section>
+      </section>
+    </div>
   </section>`;
 }
 async function openSeriesAttentionPage(bucket, page) {

@@ -94,7 +94,7 @@
             var keys = await caches.keys();
             await Promise.all(keys.filter(function (key) { return /^legal-kb-app-shell-/.test(key); }).map(function (key) { return caches.delete(key); }));
           }
-          if ('serviceWorker' in navigator) await navigator.serviceWorker.register('/case-manager-sw.js?v=489', { updateViaCache: 'none' });
+          if ('serviceWorker' in navigator) await navigator.serviceWorker.register('/case-manager-sw.js?v=491', { updateViaCache: 'none' });
           window.location.reload();
         } catch (error) {
           window.apexShowStartupState('暂时无法修复', '请连接 Tailscale 并启动桌面端服务器后重试。', true);
@@ -121,7 +121,7 @@
   <link rel="stylesheet" href="/static/summary-generation-glow.css?v=1">
   <link rel="stylesheet" href="/static/dot-grid-loader.css?v=2">
   <link rel="stylesheet" href="/static/case-intake-applying.css?v=2">
-  <link rel="stylesheet" href="/static/case-manager.css?v=489&amp;rev=20261211glass">
+  <link rel="stylesheet" href="/static/case-manager.css?v=491">
   <link rel="stylesheet" href="/static/color-theme.css?v=11">
   <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026102505">
   <link rel="stylesheet" href="/static/apex-components.css?v=4">
@@ -318,7 +318,6 @@
   <section class="series-workspace" id="seriesWorkspace" aria-hidden="true" onkeydown="handleSeriesWorkspaceKeydown(event)">
     <header class="series-workspace-head">
       <div class="series-workspace-title"><h1 id="seriesWorkspaceTitle">系列案件</h1><p id="seriesWorkspaceSubtitle">总览与子案管理</p></div>
-      <div class="series-workspace-ribbon-slot" id="seriesWorkspaceRibbonTabs"></div>
       <div class="series-workspace-actions" id="seriesWorkspaceActions"></div>
     </header>
     <nav class="series-workspace-nav" id="seriesWorkspaceNav" aria-label="系列案工作区" hidden></nav>
@@ -369,7 +368,7 @@
 
   <script defer src="/static/series-table-advanced.js?v=403"></script>
   <script defer src="/static/judicial-document-glow.js?v=1"></script>
-  <script defer src="/static/case-manager.js?v=489"></script>
+  <script defer src="/static/case-manager.js?v=491"></script>
   <script defer src="/static/summary-generation-glow.js?v=1"></script>
   <script defer src="/static/dot-grid-loader.js?v=3"></script>
   <script defer src="/static/case-intake.js?v=15"></script>

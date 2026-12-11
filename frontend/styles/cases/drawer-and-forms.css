@@ -541,6 +541,8 @@
     }
     .notice-ai-result.show { display: block; }
     .notice-ai-result strong { color: var(--text); }
+    #hearingNoticeResult { position: relative; }
+    #hearingNoticeResult[aria-busy="true"] { min-height: 76px; }
     .opponent-ai-recognizer {
       display: grid;
       gap: 9px;

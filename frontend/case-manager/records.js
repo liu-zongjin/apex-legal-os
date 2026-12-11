@@ -249,6 +249,7 @@ function closeEditor(discardIntake = false) {
   }
   caseDetailLoadSequence += 1;
   hideCaseFolderMenu(false, true);
+  state.editing?.hearingRecognitionGlow?.finish();
   state.editing?.renewalMaterials?.folderDialog?.close();
   if (state.editing?.renewalPoll) clearInterval(state.editing.renewalPoll);
   ApexCasePicker.closeAll();
@@ -589,7 +590,7 @@ window.openSelectedTextRecognition = async function(kind, text) {
 let hearingNoticePastedFiles = [];
 function hearingNoticeRecognizerHtml() {
   hearingNoticePastedFiles = [];
-  return formSection('AI 智能识别', '使用 DeepSeek V4.1 Flash 识别并预填开庭信息', `
+  return formSection('AI 智能识别', '识别并预填开庭信息，核对后保存', `
     <div class="notice-ai-grid" onpaste="pasteHearingNoticeScreenshot(event)">
       <div class="field">
         <label>开庭通知短信文本</label>
@@ -602,7 +603,7 @@ function hearingNoticeRecognizerHtml() {
       <div class="notice-ai-file" tabindex="0" role="button" aria-label="粘贴或选择传票截图">
         <label>传票 PDF / 截图</label>
         <input id="hearingNoticeFiles" type="file" accept=".pdf,image/*,.txt" multiple onchange="updateHearingNoticePasteStatus()">
-        <div class="form-hint">可在此区域或左侧文本框直接按 ⌘V 粘贴截图；也可选择文件。图片先用本机 OCR，再由 DeepSeek V4.1 Flash 校正并提取字段。</div>
+        <div class="form-hint">可在此区域或左侧文本框直接按 ⌘V 粘贴截图；也可选择文件。图片先用本机 OCR，再由 AI 校正并提取字段。</div>
         <div class="notice-paste-status" id="hearingNoticePasteStatus">尚未添加传票截图</div>
       </div>
     </div>
@@ -642,6 +643,8 @@ function clearHearingNoticeRecognition() {
   const text = $('hearingNoticeText');
   const files = $('hearingNoticeFiles');
   const result = $('hearingNoticeResult');
+  state.editing?.hearingRecognitionGlow?.finish();
+  if (state.editing) state.editing.hearingRecognitionGlow = null;
   hearingNoticePastedFiles = [];
   if (text) text.value = '';
   if (files) files.value = '';
@@ -655,31 +658,44 @@ async function recognizeHearingNotice() {
   if (!requireOnlineAction()) return;
   const owner = state.editing;
   const button = $('recognizeHearingBtn');
-  if (button?.disabled) return;
   const result = $('hearingNoticeResult');
+  if (owner?.tab !== 'hearings' || !button || button.disabled || !result) return;
   const form = new FormData();
   form.append('text', $('hearingNoticeText')?.value || '');
   [...($('hearingNoticeFiles')?.files || [])].forEach(file => form.append('files', file));
   hearingNoticePastedFiles.forEach(file => form.append('files', file));
-  if (button) button.disabled = true;
-  if (result) {
-    result.classList.add('show');
-    result.textContent = '正在使用 DeepSeek V4.1 Flash 识别开庭通知...';
-  }
+  button.disabled = true;
+  result.replaceChildren();
+  result.classList.add('show');
+  const glow = startSummaryGenerationGlow(result, '正在识别开庭通知…', '正在提取开庭信息，请稍候…');
+  owner.hearingRecognitionGlow = glow;
+  const isCurrent = () => state.editing === owner && owner.hearingRecognitionGlow === glow && result.isConnected;
   try {
     const data = await api('/api/case-manager/hearings/recognize', { method: 'POST', body: form });
-    if (state.editing !== owner || !result?.isConnected) return;
-    applyHearingRecognition(data);
-    if (result) result.innerHTML = hearingRecognitionSummary(data);
+    await glow.finish();
+    if (!isCurrent()) return;
+    applyHearingRecognition(data, owner);
+    result.innerHTML = hearingRecognitionSummary(data);
     toast('已识别并填入开庭信息，请核对后保存');
   } catch (e) {
-    if (result) result.innerHTML = `<strong>识别失败</strong><br>${esc(e.message)}`;
+    await glow.finish();
+    if (isCurrent()) result.innerHTML = `<strong>识别失败</strong><br>${esc(e.message)}`;
   } finally {
-    if (button) button.disabled = false;
+    if (owner.hearingRecognitionGlow === glow) owner.hearingRecognitionGlow = null;
+    button.disabled = false;
   }
 }
-function applyHearingRecognition(data) {
+function applyHearingRecognition(data, owner) {
   const item = data.item || {};
+  const previous = owner.hearingRecognitionMatch;
+  if (previous && !item.case_id) {
+    const picker = $('drawerBody').querySelector('.case-picker');
+    if (picker?.querySelector('[name="case_id"]')?.value === String(previous.case_id)) {
+      setNamedValue('case_id', '');
+      if (picker.querySelector('[name="title"]')?.value === previous.title) setNamedValue('title', '');
+    }
+  }
+  owner.hearingRecognitionMatch = data.matched_case;
   if (item.case_id) {
     setNamedValue('case_id', item.case_id);
     setNamedValue('title', item.title || '');
@@ -705,7 +721,7 @@ function hearingRecognitionSummary(data) {
     : `AI 增强：<span style="color:#9a3412">暂不可用，已使用本机规则识别${ai.error ? `（${esc(ai.error)}）` : ''}</span>`;
   return `<strong>识别完成</strong>　置信度 ${esc(data.confidence || 0)}%
     <br>${aiStatus}
-    <br>匹配案件：${data.matched_case ? esc(data.matched_case.title || '') : '<span style="color:#9a3412">未能唯一匹配既有案件，请手动选择</span>'}
+    <br>匹配案件：${data.matched_case ? esc(data.matched_case.title || '') : '<span style="color:#9a3412">没有唯一对应案号，请手动选择或核对关联案件</span>'}
     <br>案号：${esc(item.case_no || '-')}
     <br>时间：${esc(fmt(item.hearing_at || '') || '-')}
     <br>地点：${esc(item.location || '-')}

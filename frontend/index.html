@@ -3126,6 +3126,27 @@
             <button class="btn-secondary settings-case-folder-retry" id="case-folder-names-retry" type="button" hidden>重新读取</button>
           </div>
         </section>
+        <section class="settings-section" data-settings-group="workspace" id="settings-section-judicial-delivery" aria-labelledby="settings-judicial-delivery-title">
+          <div class="settings-section-head">
+            <h3 id="settings-judicial-delivery-title">电子送达自动归档</h3>
+            <p>按一张网的送达时间或司法短信的接收时间筛选文书。</p>
+          </div>
+          <div class="settings-case-folders">
+            <form id="judicial-delivery-scope-form" hidden>
+              <div class="backup-choice" role="group" aria-label="自动归档时间范围" aria-describedby="judicial-delivery-scope-hint">
+                <button type="button" data-delivery-scope="new" aria-pressed="false">只处理此后新送达</button>
+                <button type="button" data-delivery-scope="recent" aria-pressed="false">近一个月及此后新送达</button>
+                <button type="button" data-delivery-scope="all" aria-pressed="false">所有时间</button>
+              </div>
+              <p class="settings-case-folder-status" id="judicial-delivery-scope-hint" aria-live="polite"></p>
+              <div class="settings-case-folder-actions">
+                <button class="btn-primary" id="judicial-delivery-scope-save" type="submit">保存设置</button>
+              </div>
+            </form>
+            <div class="settings-case-folder-status" id="judicial-delivery-scope-status" role="status"></div>
+            <button class="btn-secondary settings-case-folder-retry" id="judicial-delivery-scope-retry" type="button" hidden>重新读取</button>
+          </div>
+        </section>
         <section class="settings-section" data-settings-group="workspace" id="settings-section-automated-filing" aria-labelledby="settings-automated-filing-title">
           <div class="settings-section-head">
             <h3 id="settings-automated-filing-title">自动化立案</h3>
@@ -3378,14 +3399,15 @@
   <script defer src="/static/settings-accordion.js?v=2026112201"></script>
   <script defer src="/static/contract-template-settings.js?v=20261203contract-upload"></script>
   <script defer src="/static/case-folder-settings.js?v=1"></script>
+  <script defer src="/static/judicial-delivery-settings.js?v=1"></script>
   <script defer src="/static/home-workbench.js?v=2026111501"></script>
-  <script src="/static/apex-feature-loader.js?v=20261210citationreader"></script>
+  <script src="/static/apex-feature-loader.js?v=20261211citationroles"></script>
   <script src="/static/ask-reasoning-slider.js?v=2026111410"></script>
   <script src="/static/search-shortcut.js?v=2" data-workspace-host></script>
   <link rel="stylesheet" href="/static/workbuddy-settings.css?v=3">
   <script defer src="/static/workbuddy-settings.js?v=5"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=20261211series"></script>
+  <script src="/static/app-bootstrap.js?v=20261211citationroles"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=5"></script>
   <script src="/static/sidebar-directory.js?v=2026120202"></script>
@@ -3395,7 +3417,7 @@
   <script>
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell) {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=489', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=491', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

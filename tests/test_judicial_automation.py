@@ -1,3 +1,4 @@
+import datetime as dt
 import sqlite3
 import unittest
 from contextlib import contextmanager
@@ -30,12 +31,51 @@ class JudicialAutomationTests(unittest.TestCase):
             conn.executescript("""CREATE TABLE case_manager_cases(id INTEGER PRIMARY KEY,title TEXT,source_status TEXT);
                 CREATE TABLE case_manager_hearings(id INTEGER PRIMARY KEY,case_id INTEGER,hearing_at TEXT,location TEXT);
                 CREATE TABLE case_manager_folder_bindings(case_id INTEGER PRIMARY KEY,subdirs_json TEXT);
+                CREATE TABLE app_preferences(preference_key TEXT PRIMARY KEY,value_json TEXT,updated_at TEXT);
                 INSERT INTO case_manager_cases VALUES(6,'示例案件','active');
                 INSERT INTO case_manager_hearings VALUES(10,6,'2027-01-15 09:15','第一法庭');""")
             automation.add_schema(conn)
         app = FastAPI()
         automation.register_routes(app, get_db)
         self.client = TestClient(app, base_url="http://localhost", client=("127.0.0.1", 56789))
+
+    def test_delivery_scope_uses_a_persistent_start_and_expands_only_on_selection(self):
+        route = "/api/case-manager/judicial-automation/delivery-archive-scope"
+        initial = self.client.get(route).json()
+        self.assertEqual(initial["scope"], "new")
+        since = dt.datetime.fromisoformat(initial["since"])
+        with self.get_db() as conn:
+            matches = automation.delivery_archive_filter(conn, naive_timezone=automation.COURT_DELIVERY_TIMEZONE)
+            self.assertFalse(matches((since - dt.timedelta(seconds=1)).isoformat()))
+            self.assertFalse(matches(""))
+            self.assertFalse(matches("日期待核"))
+            self.assertTrue(matches(initial["since"]))
+            later = since.astimezone(automation.COURT_DELIVERY_TIMEZONE) + dt.timedelta(seconds=1)
+            self.assertTrue(matches(later.replace(tzinfo=None).isoformat(sep=" ")))
+            self.assertTrue(matches(str(int(later.timestamp() * 1000))))
+        self.assertEqual(self.client.put(route, json={"scope": "new"}).json(), initial)
+        self.assertEqual(self.client.put(route, json={"scope": "invalid"}).status_code, 400)
+        self.assertEqual(self.client.get(route).json(), initial)
+
+        before = dt.datetime.now(dt.timezone.utc)
+        recent = self.client.put(route, json={"scope": "recent"}).json()
+        recent_since = dt.datetime.fromisoformat(recent["since"])
+        self.assertGreaterEqual(recent_since + dt.timedelta(days=30), before)
+        self.assertLessEqual(recent_since + dt.timedelta(days=30), dt.datetime.now(dt.timezone.utc))
+        with self.get_db() as conn:
+            matches = automation.delivery_archive_filter(conn)
+            self.assertFalse(matches((recent_since - dt.timedelta(seconds=1)).isoformat()))
+            self.assertTrue(matches(recent["since"]))
+        restarted = FastAPI()
+        automation.register_routes(restarted, self.get_db)
+        with TestClient(restarted) as client:
+            self.assertEqual(client.get(route).json(), recent)
+            self.assertEqual(client.put(route, json={"scope": "all"}).json(), {"scope": "all", "since": None})
+        with self.get_db() as conn:
+            self.assertTrue(automation.delivery_archive_filter(conn)(""))
+        reset = self.client.put(route, json={"scope": "new"}).json()
+        self.assertGreater(dt.datetime.fromisoformat(reset["since"]), since)
+        self.assertEqual(self.client.get(route).json(), reset)
 
     def test_settings_are_independent_and_receipt_download_is_opt_in(self):
         route = "/api/case-manager/judicial-automation/settings"

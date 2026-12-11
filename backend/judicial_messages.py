@@ -59,7 +59,7 @@ from .judicial_delivery_parsing import (
     _valid_document,
     judgment_stage,
 )
-from .judicial_automation import automation_enabled, record_delivery_notice, record_hearing_notice
+from .judicial_automation import automation_enabled, delivery_archive_filter, record_delivery_notice, record_hearing_notice
 from .case_manager_values import parse_date
 from .legal_deadlines import civil_judgment_appeal_deadline
 from .judicial_sms_parsing import (
@@ -2663,11 +2663,12 @@ def register_judicial_message_routes(
                 if not (automation_enabled(conn, "sms_write") and automation_enabled(conn, "sms_downloads")):
                     return
                 linked = conn.execute(
-                    "SELECT sender,institution FROM case_manager_judicial_messages WHERE id=? AND matched_case_id=? AND is_deleted=0",
+                    """SELECT sender,institution,received_at FROM case_manager_judicial_messages
+                       WHERE id=? AND matched_case_id=? AND is_deleted=0""",
                     (message_id, case_id),
                 ).fetchone()
-            if not linked:
-                return
+                if not linked or not delivery_archive_filter(conn)(linked["received_at"]):
+                    return
             source_url = document.get("source_url") or ""
             trusted = trusted_sender(linked["sender"], linked["institution"])
             supported = document["source_kind"] in {"attachment", "gzac_delivery", "gzac_delivery_item"} or (
@@ -2762,16 +2763,17 @@ def register_judicial_message_routes(
             ).fetchall()
         return sum(promote_suggested_message(dict(message)) for message in suggestions)
 
-    async def process_recent_matched_documents() -> None:
+    async def process_matched_documents() -> None:
         with get_db() as conn:
             if not (automation_enabled(conn, "sms_write") and automation_enabled(conn, "sms_downloads")):
                 return
-            cutoff = (dt.datetime.now() - dt.timedelta(days=7)).isoformat(sep=" ", timespec="seconds")
+            conn.create_function("within_delivery_archive_scope", 1, delivery_archive_filter(conn))
             matches = conn.execute(
                 """SELECT m.id,m.matched_case_id FROM case_manager_judicial_messages m
                    JOIN case_manager_cases c ON c.id=m.matched_case_id
                    JOIN case_manager_folder_bindings b ON b.case_id=m.matched_case_id
-                   WHERE m.workflow_status='auto_written' AND m.is_deleted=0 AND m.received_at>=?
+                   WHERE m.workflow_status='auto_written' AND m.is_deleted=0
+                     AND within_delivery_archive_scope(m.received_at)
                      AND COALESCE(c.source_status,'active')='active' AND EXISTS (
                          SELECT 1 FROM case_manager_message_documents d WHERE d.message_id=m.id AND d.status='discovered'
                          AND (d.source_kind IN ('attachment','gzac_delivery','gzac_delivery_item') OR EXISTS (
@@ -2779,7 +2781,6 @@ def register_judicial_message_routes(
                          ))
                      )
                    ORDER BY m.received_at DESC,m.id DESC LIMIT 12""",
-                (cutoff,),
             ).fetchall()
         for message in matches:
             await download_matched_documents(int(message["id"]), int(message["matched_case_id"]))
@@ -2950,7 +2951,7 @@ def register_judicial_message_routes(
                 analyzed = await analyze_saved(message_id, True)
                 if analyzed.get("workflow_status") == "auto_written": auto_count += 1
                 processed_highwater = max(processed_highwater, int(item["source_rowid"] or 0))
-            await process_recent_matched_documents()
+            await process_matched_documents()
             with get_db() as conn:
                 for row in legacy_ignored:
                     conn.execute(

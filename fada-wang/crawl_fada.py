@@ -11,12 +11,23 @@ from bs4 import BeautifulSoup
 import json
 import os
 import re
+import sys
 from datetime import datetime
+from pathlib import Path
 from typing import List, Dict, Tuple
 
 # ─── 数据目录（固定为脚本所在目录下的 data/ 子目录）─────────────────
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 _DATA_DIR = os.path.join(_SCRIPT_DIR, 'data')
+
+if __name__ == '__main__':
+    sys.path.insert(0, os.path.dirname(_SCRIPT_DIR))
+
+from backend.fada_resources import (
+    FADA_27_DATE, FADA_27_LABEL, FADA_27_MIRROR_URL, FADA_27_OLD_Q4, FADA_27_OLD_Q5,
+    FADA_27_REVISION, FADA_27_TITLE, FADA_27_URL, fada_page_answers, is_stale_fada_batch,
+    render_page, with_verified_fada_batches,
+)
 
 # 请求头
 headers = {
@@ -35,7 +46,7 @@ links = [
     ('法答网精选答问（第三十批）——反垄断专题', 'https://www.court.gov.cn/zixun/xiangqing/481371.html'),
     ('法答网精选答问（第二十九批）——保障规范律师诉讼行为专题', 'https://www.court.gov.cn/zixun/xiangqing/480761.html'),
     ('法答网精选答问（第二十八批）——食品药品惩罚性赔偿专题', 'https://www.court.gov.cn/zixun/xiangqing/478831.html'),
-    ('法答网精选答问（第二十七批）——未成年人司法保护专题', None),  # 最高人民法院官网未发布，使用补充数据
+    (FADA_27_TITLE, FADA_27_MIRROR_URL),
     ('法答网精选答问（第二十六批）——民营企业保护专题', 'https://www.court.gov.cn/zixun/xiangqing/472471.html'),
     ('法答网精选答问（第二十五批）——引渡案件审查专题', 'https://www.court.gov.cn/zixun/xiangqing/471151.html'),
     ('法答网精选答问（第二十四批）——串通投标罪专题', 'https://www.court.gov.cn/zixun/xiangqing/469691.html'),
@@ -92,32 +103,7 @@ MISSING_BATCHES_DATA = {
             }
         ]
     },
-    '法答网精选答问（第二十七批）——未成年人司法保护专题': {
-        'url': 'https://weibo.com/u/3951684911',
-        'publish_date': '2025-10-11',
-        'qa_pairs': [
-            {
-                'question': '问题1：男女双方未离婚，一方以子女名义主张分居期间的抚养费，应否支持？',
-                'answer': '答疑意见：《最高人民法院关于适用〈中华人民共和国民法典〉婚姻家庭编的解释（一）》第四十三条规定："婚姻关系存续期间，父母双方或者一方拒不履行抚养子女义务，未成年子女或者不能独立生活的成年子女请求支付抚养费的，人民法院应予支持。"这一规定明确了在婚姻关系存续期间，父母一方可以以子女的名义起诉要求另一方支付抚养费。这里的关键是"拒不履行抚养子女义务"，即有履行条件和履行能力而不履行，主观上存在可追责性，需要结合具体案情判断。如果双方只是因感情不和而分居，但双方都有抚养能力且都实际履行了抚养义务，只是分居期间一方没有直接照顾子女，这种情况下一般不支持抚养费请求。如果一方明确表示不支付抚养费，或者有抚养能力但实际不支付，导致子女生活困难，这种情况下应当支持抚养费请求。\n\n咨询人：北京市第一中级人民法院少年家事庭 张琦\n\n答疑专家：最高人民法院民一庭 王丹'
-            },
-            {
-                'question': '问题2：抚养费纠纷案件诉讼费的收费标准如何认定？',
-                'answer': '答疑意见：根据《诉讼费用交纳办法》的规定，财产案件根据诉讼请求的金额或者价额，按比例分段累计交纳。抚养费纠纷案件属于财产案件，应当按照财产案件的收费标准交纳诉讼费。但是，需要注意以下几点：第一，抚养费纠纷案件的诉讼费计算基数不是固定的，而是根据当事人请求的抚养费金额计算。如果当事人请求的抚养费是按月支付的，应当计算一定期限内的总金额。第二，对于抚养费纠纷案件，如果当事人确有困难，可以申请缓交、减交或者免交诉讼费。人民法院应当根据当事人的经济状况和案件情况，决定是否准许。第三，对于抚养费纠纷案件，如果当事人一方是未成年人或者不能独立生活的成年子女，且经济困难，人民法院可以根据案件情况，适当降低诉讼费收费标准或者减免诉讼费。\n\n咨询人：上海市第一中级人民法院少年家事庭 李兴\n\n答疑专家：最高人民法院立案庭 闫宏波'
-            },
-            {
-                'question': '问题3：申请执行人申请给付抚养费，是否受到申请执行时效的限制？',
-                'answer': '答疑意见：抚养费执行申请是否受时效限制，需要区分不同情况。根据《民法典》第一百九十六条的规定，请求支付抚养费、赡养费或者扶养费的请求权，不适用诉讼时效。但是，这不意味着抚养费执行申请完全不受时效限制。对于已经生效的抚养费判决，如果被执行人不履行，申请执行人申请强制执行的，应当遵守申请执行时效的规定。《民事诉讼法》第二百四十六条规定，申请执行的期间为二年。申请执行时效的中止、中断，适用法律有关诉讼时效中止、中断的规定。因此，对于抚养费判决，申请执行人应当在判决生效后二年内申请强制执行。如果超过二年未申请执行，被执行人提出异议的，人民法院不予支持。但是，需要指出的是，对于尚未到期的抚养费，申请执行人可以定期申请执行，不受申请执行时效的限制。\n\n咨询人：浙江省杭州市中级人民法院执行局 陈剑\n\n答疑专家：最高人民法院执行局 熊劲松'
-            },
-            {
-                'question': '问题4：人民法院应当如何开展家庭教育指导，以实现案件办理政治效果、社会效果、法律效果统一？',
-                'answer': '答疑意见：《中华人民共和国家庭教育促进法》实施后，人民法院在审理涉未成年人案件时，应当积极开展家庭教育指导。第一，明确家庭教育指导的适用范围。在审理离婚案件、抚养权纠纷、监护权纠纷等涉未成年人案件时，如果发现父母或者其他监护人不正确实施家庭教育，侵害未成年人合法权益的，应当依法予以训诫，并可以责令其接受家庭教育指导。第二，明确家庭教育指导的内容。家庭教育指导应当包括：家庭教育理念、家庭教育方法、未成年人保护法律知识、未成年人心理健康知识等。人民法院可以根据案件具体情况，邀请专业人士参与家庭教育指导。第三，明确家庭教育指导的方式。人民法院可以采用当面指导、书面指导、远程指导等方式开展家庭教育指导。对于拒不接受家庭教育指导的父母或者其他监护人，人民法院可以依法采取训诫、罚款、拘留等措施。第四，明确家庭教育指导的衔接。人民法院应当与教育部门、民政部门、妇联等部门建立协作机制，共同推进家庭教育指导工作。\n\n咨询人：江苏省南京市中级人民法院少年家事庭 周侃\n\n答疑专家：最高人民法院民一庭 王丹'
-            },
-            {
-                'question': '问题5：刑事案件中未成年人心理测评报告的证据属性如何认定？',
-                'answer': '答疑意见：未成年人心理测评报告是人民法院在审理涉未成年人刑事案件时经常遇到的一类证据。对于未成年人心理测评报告的证据属性，应当根据其制作主体、制作程序、内容性质等因素综合判断。第一，如果未成年人心理测评报告是由具备资质的心理测评机构或者专业人员制作，且制作程序符合法律规定，该报告应当认定为鉴定意见，属于法定证据种类。第二，如果未成年人心理测评报告是由不具备资质的人员制作，或者制作程序不符合法律规定，该报告不能作为鉴定意见，但可以作为其他类型的证据使用，如证人证言、书证等。第三，对于未成年人心理测评报告的审查，人民法院应当重点审查以下方面：制作主体是否具备资质、制作程序是否合法、测评方法是否科学、测评结论是否客观等。第四，如果未成年人心理测评报告与其他证据存在矛盾，人民法院应当综合全案证据，判断其证明力。\n\n咨询人：广东省广州市中级人民法院少年家事庭 赵俊\n\n答疑专家：最高人民法院刑一庭 于同志'
-            }
-        ]
-    }
+
 }
 
 def fetch_page(url):
@@ -142,6 +128,8 @@ def parse_content(html):
         content_div = soup.find('div', class_='text')
     if not content_div:
         content_div = soup.find('div', class_='content')
+    if not content_div:
+        content_div = soup.select_one('.article_content .detail_content, #js_content')
 
     if not content_div:
         return [], None
@@ -277,6 +265,27 @@ def parse_content(html):
 
     return qa_pairs, publish_date
 
+
+def parse_official_fada_batch_27(html):
+    soup = BeautifulSoup(html, 'html.parser')
+    content = soup.select_one('.article_content')
+    if not content or '最高人民法院微信公众号' not in content.get_text():
+        raise ValueError('无法核验第 27 批答问的刊载来源')
+    qa_pairs, _publication = parse_content(html)
+    numbers = [re.match(r'^问题\s*([1-5])[：:]', row['question']) for row in qa_pairs]
+    if [match.group(1) for match in numbers if match] != list('12345') or len(qa_pairs) != 5:
+        raise ValueError('第 27 批原文未完整提取出五问')
+    if ('抚养法律关系存续期间' not in qa_pairs[2]['answer']
+            or '法定代理人提出上诉' not in qa_pairs[4]['question']):
+        raise ValueError('第 27 批下载内容与已核验的题目不符')
+    qa_pairs[3]['identity_question'] = FADA_27_OLD_Q4
+    qa_pairs[4]['previous_question'] = FADA_27_OLD_Q5
+    return {
+        'title': FADA_27_TITLE, 'url': FADA_27_URL, 'publish_date': FADA_27_DATE,
+        'source_label': FADA_27_LABEL, 'source_revision': FADA_27_REVISION,
+        'qa_pairs': qa_pairs,
+    }
+
 def load_existing_data():
     """加载已存在的数据"""
     try:
@@ -304,7 +313,11 @@ def crawl_all_links(incremental=False):
     """
     # 加载现有数据
     existing_data = load_existing_data()
-    existing_titles = {item['title'] for item in existing_data} if existing_data else set()
+    existing_titles = {
+        item['title'] for item in existing_data
+        if not is_stale_fada_batch(item)
+        and not (item['title'] == FADA_27_TITLE and item.get('source_summary'))
+    }
 
     all_data = []
 
@@ -340,7 +353,15 @@ def crawl_all_links(incremental=False):
 
         html = fetch_page(url)
 
-        if html:
+        if html and url == FADA_27_MIRROR_URL:
+            try:
+                verified = parse_official_fada_batch_27(html)
+            except ValueError as error:
+                print(f"  {error}")
+            else:
+                all_data = [item for item in all_data if item['title'] != title]
+                all_data.append(verified)
+        elif html:
             qa_pairs, publish_date = parse_content(html)
 
             if qa_pairs:  # 只有成功提取到问答才添加
@@ -362,23 +383,12 @@ def crawl_all_links(incremental=False):
 
 def generate_searchable_html(data):
     """生成可全文检索的HTML页面"""
-
-    # 构建JavaScript数据
-    js_data = []
-    for item in data:
-        for idx, qa in enumerate(item['qa_pairs']):
-            # 去除问题前缀"问题X："或"问题："（保留问题序号）
-            question = qa['question']
-            # 答案前缀"答疑意见："或"答疑："不去除，保留原始格式
-            answer = qa['answer']
-
-            js_data.append({
-                'batch': item['title'],
-                'url': item['url'],
-                'date': item.get('publish_date', '未知日期'),
-                'question': question,
-                'answer': answer
-            })
+    source_page = Path(_SCRIPT_DIR) / 'fada_wang_search.html'
+    batches = with_verified_fada_batches(data, source_page)
+    if source_page.is_file():
+        return render_page(source_page.read_text(encoding='utf-8'), batches)
+    js_data = fada_page_answers(batches)
+    js_answers = json.dumps(js_data, ensure_ascii=False).replace('<', '\\u003c')
 
     # 获取当前日期
     current_date = datetime.now().strftime('%Y年%m月%d日')
@@ -941,7 +951,7 @@ def generate_searchable_html(data):
     </div>
 
     <script>
-        const qaData = {json.dumps(js_data, ensure_ascii=False)};
+        const qaData = {js_answers};
         let currentSearchTerm = '';
         let fuzzySearchEnabled = true;
 

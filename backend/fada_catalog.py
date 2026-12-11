@@ -9,7 +9,7 @@ from typing import Optional
 
 import jieba
 
-from .fada_resources import read_batches
+from .fada_resources import read_batches, with_verified_fada_batches
 
 
 FADA_PROCEDURE_RULES = [
@@ -307,6 +307,9 @@ class FadaCatalog:
     def load_raw_batches(self) -> list[dict]:
         return read_batches(self.data_path, self.source_path)
 
+    def load_public_batches(self) -> list[dict]:
+        return with_verified_fada_batches(self.load_raw_batches(), self.source_path)
+
     def save_raw_batches(self, data: list[dict]) -> None:
         self.data_path.parent.mkdir(parents=True, exist_ok=True)
         self.data_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -330,7 +333,7 @@ class FadaCatalog:
     def load_note_entries(self) -> list[dict]:
         """将法答网笔记转换为首页“我的笔记”可直接消费的统一结构。"""
         try:
-            items = self.load_structured_items(include_notes=True)
+            items = self.load_structured_items(include_notes=True, include_history=True)
         except Exception:
             return []
 
@@ -353,8 +356,8 @@ class FadaCatalog:
             })
         return entries
 
-    def load_structured_items(self, include_notes: bool = False) -> list[dict]:
-        batches = self.load_raw_batches()
+    def load_structured_items(self, include_notes: bool = False, *, include_history: bool = False) -> list[dict]:
+        batches = self.load_public_batches()
         notes = self.load_notes() if include_notes else {}
         items = []
         order = 1
@@ -369,7 +372,8 @@ class FadaCatalog:
                     continue
                 batch_index = batch_counters.get(batch, 0)
                 batch_counters[batch] = batch_index + 1
-                item_id = _fada_stable_id(batch, question)
+                item_id = _fada_stable_id(batch, _fada_clean_text(qa.get("identity_question") or question))
+                previous_question = qa.get("previous_question")
                 text = f"{batch}\n{question}\n{answer}"
                 legal_basis = _extract_fada_legal_basis(text)
                 consulting_court, expert = _extract_fada_people(answer)
@@ -392,13 +396,22 @@ class FadaCatalog:
                     "expert": expert,
                     "consulting_court": consulting_court,
                 }
+                for key in ("source_label", "source_revision", "source_summary"):
+                    if key in batch_item:
+                        item[key] = batch_item[key]
+                legacy_note = ""
                 if include_notes:
-                    item["note"] = (
-                        notes.get(item_id)
-                        or notes.get(f"note-{batch}-{order - 1}")
-                        or notes.get(f"note-{batch}-{batch_index}")
-                        or ""
-                    )
+                    legacy_note = notes.get(f"note-{batch}-{order - 1}") or notes.get(f"note-{batch}-{batch_index}") or ""
+                    item["note"] = notes.get(item_id) or ("" if previous_question else legacy_note)
                 items.append(item)
+                if include_history and previous_question:
+                    historical_id = _fada_stable_id(batch, previous_question)
+                    history = {
+                        "id": historical_id, "question": previous_question, "batch": batch,
+                        "date": item["date"], "archived": True,
+                    }
+                    if include_notes:
+                        history["note"] = notes.get(historical_id) or legacy_note
+                    items.append(history)
                 order += 1
         return items

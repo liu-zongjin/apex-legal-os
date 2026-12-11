@@ -602,7 +602,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=489', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=491', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -1005,9 +1005,11 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 0) {
 }
 function caseManagerApiTimeout(method, isCaseManagerRead, url = '') {
   const path = String(url);
+  if (method === 'POST' && /\/series\/\d+\/ai-review$/.test(path)) return 65000;
   if (path.includes('/api/case-manager/contacts/ai-split')) return 3 * 60 * 1000;
   if (path.includes('/api/case-manager/intake/folder')) return 125000;
   if (path.includes('/api/case-manager/intake/recognize')) return 15 * 60 * 1000;
+  if (/\/api\/case-manager\/series\/\d+\/intake-upload$/.test(path)) return 3 * 60 * 1000;
   if (path.includes('/api/case-manager/court-online/browser/reveal')) return 120000;
   if (path.includes('/api/case-research/') && path.includes('/resources/select')) return 125000;
   if (path.includes('/with-resources')) return 120000;

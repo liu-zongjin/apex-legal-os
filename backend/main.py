@@ -2487,6 +2487,7 @@ _fada_catalog = FadaCatalog(_RESOURCE_DIR / "fada-wang", RUNTIME_DIR / "fada-wan
 _load_fada_note_entries = _fada_catalog.load_note_entries
 _load_fada_structured_items = _fada_catalog.load_structured_items
 
+
 article_catalog = create_article_catalog(
     lambda: get_db(), save_article=save_article,
     load_fada_notes=lambda: _load_fada_note_entries(), frontend_dir=_RESOURCE_DIR / "frontend",
@@ -3345,6 +3346,8 @@ async def _call_ai_with_fallback(
     messages: list,
     temperature: float = 0.3,
     max_tokens: int = 1500,
+    *,
+    single_attempt: bool = False,
 ):
     """
     调用 AI 接口，并对可恢复的上游故障自动降级。
@@ -3426,7 +3429,7 @@ async def _call_ai_with_fallback(
         # OpenCode Go 等聚合网关偶尔会在请求刚建立、但尚未返回响应时主动断开。
         # 对此立即切换模型会丢掉一次本可成功的请求；在同一模型上轻量重试一次，
         # 再走既有降级链，既缩小故障窗口也避免无限等待。
-        retry_delays = (0.0, 1.2)
+        retry_delays = (0.0,) if single_attempt else (0.0, 1.2)
         last_error = None
         for attempt, delay in enumerate(retry_delays):
             if delay:
@@ -3472,7 +3475,7 @@ async def _call_ai_with_fallback(
         part.get('type') in {'image_url', 'input_image'} for part in message['content']) for message in messages)
     # Never send scanned pages to an unselected text-only fallback provider.
     # A vision request stays on the selected model and retains its page inputs.
-    candidates = [model] if has_images else [model] + _ai_fallback_models(model)
+    candidates = [model] if has_images or single_attempt else [model] + _ai_fallback_models(model)
     selected_effort = (baseline_input or {}).get('reasoning_effort', '') if FINAL.get() or ai_reasoning.RESEARCH_STAGE.get() else ''
     if selected_effort and model in ai_reasoning.MODELS:
         candidates = [candidate for candidate in candidates if candidate in ai_reasoning.MODELS]
@@ -3493,7 +3496,7 @@ async def _call_ai_with_fallback(
             failures.append(f"{candidate}：{_readable_exception_message(exc)}")
             continue
         except (_httpx.NetworkError, _httpx.RemoteProtocolError) as exc:
-            if _is_transient_dns_error(exc) and not dns_retried:
+            if not single_attempt and _is_transient_dns_error(exc) and not dns_retried:
                 # 整机瞬时 DNS 失败时备用供应商同样解析不了；
                 # 稍等几秒重试同一候选模型，即可度过路由器/Wi-Fi 抖动。
                 dns_retried = True
@@ -5709,7 +5712,8 @@ async def export_case_hub_knowledge_pack(
             doc = Document()
             doc.add_heading(str(item.get('question') or '法答网答问'), 0)
             doc.add_paragraph('问：' + str(item.get('question') or ''))
-            doc.add_paragraph('答：' + str(item.get('answer') or ''))
+            answer_label = '答疑整理：' if item.get('source_summary') else '答：'
+            doc.add_paragraph(answer_label + str(item.get('answer') or ''))
             stream = BytesIO(); doc.save(stream)
             name = _safe_export_filename(str(item.get('question') or '答问'), '答问')[:100]
             archive.writestr(f'法答网精选答问/{index:04d}-{name}.docx', stream.getvalue())
@@ -5804,6 +5808,7 @@ async def fada_ask_question(
     parts = []
     for item in relevant:
         basis = "；".join(item.get("legal_basis", [])[:5]) or "未抽取到明确法律依据"
+        answer_label = "答疑整理" if item.get("source_summary") else "答"
         parts.append(
             f"[#{item['idx']}]【{item['batch']}】\n"
             f"ID：{item['id']}\n"
@@ -5811,14 +5816,14 @@ async def fada_ask_question(
             f"法律依据：{basis}\n"
             f"核心结论：{item.get('holding') or item.get('summary')}\n"
             f"问：{item['question']}\n"
-            f"答：{item['answer']}"
+            f"{answer_label}：{item['answer']}"
         )
     qa_context = "\n\n---\n\n".join(parts)
     context_note = f"本地召回 {len(relevant)} 条相关问答，检索范围 {len(scoped_items)} 条，全库共 {qa_count} 条"
 
     system_prompt = _ask_skill_instruction(skill_id, original_question) + "\n\n" + AI_ARTIFACT_INSTRUCTION + f"""你是一个专业的法律助手，专门基于"法答网精选答问"（最高人民法院官方问答平台）的权威解答来回答法律问题。
 
-法答网精选答问共收录 {qa_count} 条完整问答记录（第1批至最新批次）。
+法答网精选答问共收录 {qa_count} 条问答记录（第1批至最新批次）。标为“答疑整理”的材料应按整理内容归述，不可作为刊载原文引用。
 
 回答规则：
 1. 只基于用户消息中提供的法答网问答数据回答问题，不要凭空推测
@@ -9399,11 +9404,11 @@ app.on_event("shutdown")(_preservation_renewals.stop)
 async def _automated_filing_call_ai(model: str, messages: List[Dict[str, str]]):
     """Use the model selected for automated filing in AI API 管理."""
     requested = ai_config_module.effective_purpose_model("automated_filing")
-    # WorkBuddy's document capability resolves to its configured provider.
-    # Keep the model used to select visual input identical to the transport.
+    # Preserve the model resolved for these pages, even if settings change
+    # after the caller has checked its image capability.
     from .ai_capabilities import document_model, has_image_input
     if has_image_input(messages):
-        requested = document_model(requested)
+        requested = document_model(model or requested)
     if requested not in ALLOWED_MODELS:
         raise RuntimeError("自动化立案未配置可用的 AI API 或模型")
     result, actual = await _call_ai_with_fallback(
@@ -9513,6 +9518,20 @@ from .mingsi_chapter_service import register_mingsi_chapter_routes
 register_mingsi_chapter_routes(app, get_db)
 from .series_manager import register_series_manager_routes
 register_series_manager_routes(app, get_db, calendar_hooks=case_manager_services)
+
+
+async def _series_review_call_ai(messages):
+    model = ai_config_module.effective_default_model()
+    if model == "workbuddy":
+        model = _effective_fallback_model()
+    response, actual_model = await _call_ai_with_fallback(
+        model, messages, temperature=0.2, max_tokens=1800, single_attempt=True,
+    )
+    return response["choices"][0]["message"]["content"], ai_config_module.ask_model_label(actual_model)
+
+
+from .series_ai import register_series_ai_routes
+register_series_ai_routes(app, get_db, call_ai=_series_review_call_ai, require_remote=require_remote_management_enabled)
 register_mcp_manager_routes(app, require_remote_management_enabled)
 register_skill_manager_routes(app)
 if platform_enabled("recording"):

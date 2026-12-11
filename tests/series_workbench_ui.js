@@ -36,7 +36,7 @@ vm.runInContext(`
   ${extractDeclarations('frontend/app.js', ['caseManagerFrameSrc'])}
   ${extractDeclarations('frontend/case-manager.js', [
     'esc', 'fmt', 'SERIES_ATTENTION_BUCKETS', 'SERIES_ATTENTION_TYPES', 'SERIES_DATA_GAP_LABELS',
-    'seriesOverviewHtml', 'seriesOverviewAmountHtml', 'renderSeriesAttentionRows',
+    'seriesOverviewHtml', 'seriesOverviewAmountHtml', 'renderSeriesAttentionRows', 'seriesIntakeButtonHtml', 'seriesAiWorkbenchHtml',
   ])}
 `, context);
 
@@ -89,6 +89,8 @@ const preview = {
 };
 const overview = context.seriesOverviewHtml(preview);
 assert.match(overview, /办案事项/);
+assert.match(overview, /openSeriesAiWorkbench\(\)/);
+assert.match(overview, /openSeriesIntake\(\)/);
 assert.match(overview, /openSeriesAttentionPage\('history',1\)/);
 assert.match(overview, /历史记录 <strong>14/);
 assert.doesNotMatch(overview, /历史记录正文|series-attention-needs_review/);
@@ -98,6 +100,6 @@ assert.match(overview, /<strong>申请人 匿名当事人<\/strong><span>开庭 
 assert.match(overview, /9,876,543,210,987,654\.17/);
 assert.equal((overview.match(/onclick="openSeriesAttentionItem/g) || []).length, 5);
 context.isOfflineReadonly = () => true;
-assert.doesNotMatch(context.seriesOverviewHtml(preview), /提交匿名材料|openSeriesAttentionPage/);
+assert.doesNotMatch(context.seriesOverviewHtml(preview), /提交匿名材料|openSeriesAttentionPage|openSeriesAiWorkbench|openSeriesIntake/);
 
 console.log('Series preferences, overview priorities, workspace restoration, and capped column widths passed');

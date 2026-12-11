@@ -770,6 +770,53 @@ function getAskCitationClaim(ref) {
 function findWikiCasePassages(paragraphs, excerpt, claim) {
   const compact = value => value.replace(/\s+/g, '');
   const lines = paragraphs.map(compact);
+  const decisionClaim = claim !== null && /判付|判令|判项|被判|(?:裁判|判决|裁定)(?:结论|结果|主文)|(?:法院|本院)(?:依法)?(?:判决|裁定)|(?:判决|裁定)(?:驳回|维持|撤销|改判)/.test(compact(claim));
+  const withSections = (kind, matches) => {
+    if (!matches.length) return {kind, matches, decisionClaim};
+    const byIndex = new Map(matches.map(hit => [hit.index, hit]));
+    const partyStatement = /^(?:当事人陈述(?:[：:]|$)|(?:一审|二审|原审)?(?:原告|被告|上诉人|被上诉人|(?:再审)?申请人|被申请人|第三人)[^，,。；;：:！？“”「」]{0,25}?(?:诉讼请求|上诉请求|反诉请求|诉称|辩称|上诉称|答辩称|申请称|主张|陈述|称)(?!的))/;
+    const courtAnalysis = /^(本院(?:经审理)?(?:另)?查明|经审理查明|本院认定|本院认为)/;
+    const courtDecision = /^(?:(?:本院)?(?:判决|裁定|决定)如下(?:[：:]|$)|(?:综上|依照|依据|根据|据此)[^“”「」：:]*[，,](?:本院)?(?:判决|裁定|决定)如下[：:])/;
+    let sectionRole = 'unknown';
+    let priorDecision = false;
+    let quoteDepth = 0;
+    for (const [index, line] of lines.entries()) {
+      const hit = byIndex.get(index);
+      for (const sentence of line.matchAll(/[^。！？；]+[。！？；]*/g)) {
+        const value = sentence[0];
+        let inlineParty = false;
+        if (!quoteDepth) {
+          const analysis = value.match(courtAnalysis);
+          if (partyStatement.test(value)) sectionRole = 'party_statement';
+          else if (analysis) {
+            priorDecision = false;
+            sectionRole = analysis[0] === '本院认为' ? 'court_reasoning' : 'court_facts';
+            inlineParty = partyStatement.test(value.slice(analysis[0].length).replace(/^[，,：:]/, ''));
+          } else if (/^(?:一审|二审|原审)(?:法院)?(?:认为|认定|查明|判决|裁定)/.test(value)) {
+            priorDecision = true;
+            if (sectionRole !== 'party_statement') sectionRole = 'unknown';
+          } else if (!priorDecision && courtDecision.test(value)) {
+            sectionRole = 'court_decision';
+          } else if (/^(?:如不服本(?:判决|裁定)|本(?:判决|裁定)为终审|审判长|审判员|书记员)/.test(value)) {
+            sectionRole = 'unknown';
+          }
+        }
+        if (hit && sentence.index < hit.start + hit.length && sentence.index + value.length > hit.start) {
+          const hitRole = inlineParty ? 'party_statement' : sectionRole;
+          if (!hit.sectionRole || hitRole === 'party_statement') hit.sectionRole = hitRole;
+        }
+        // A decision heading quoted inside a statement is still that party's statement.
+        for (const quote of value.matchAll(/[“”「」『』]/g)) {
+          quoteDepth = Math.max(0, quoteDepth + ('“「『'.includes(quote[0]) ? 1 : -1));
+        }
+      }
+      if (hit && !hit.sectionRole) hit.sectionRole = sectionRole;
+    }
+    if (decisionClaim && kind === 'facts') {
+      matches.sort((a, b) => Number(b.sectionRole === 'court_decision') - Number(a.sectionRole === 'court_decision'));
+    }
+    return {kind, matches, decisionClaim};
+  };
   const starts = new Map();
   let offset = 0;
   lines.forEach((line, index) => { starts.set(offset, index); offset += line.length + 1; });
@@ -784,20 +831,26 @@ function findWikiCasePassages(paragraphs, excerpt, claim) {
   };
   if (claim === null) {
     const exact = unique(excerpt, 6);
-    return {kind: 'excerpt', matches: exact ? [exact] : []};
+    return withSections('excerpt', exact ? [exact] : []);
   }
   const exactQuotes = [...claim.matchAll(/“([^”]+)”|"([^"]+)"/g)]
     .map(quote => unique(quote[1] || quote[2], 8)).filter(Boolean);
-  if (exactQuotes.length) return {kind: 'quoted', matches: exactQuotes.filter((hit, i) =>
-    exactQuotes.findIndex(other => other.index === hit.index) === i)};
+  if (exactQuotes.length) return withSections('quoted', exactQuotes.filter((hit, i) =>
+    exactQuotes.findIndex(other => other.index === hit.index) === i));
 
   // Preserve the original numbers in the displayed passage. Compare the date
-  // and amount in the same paragraph, allowing grouping and trailing zeroes.
-  const factsIn = text => Array.from(text.matchAll(/\d{4}年\d{1,2}月\d{1,2}日|\d[\d,，]*(?:\.\d+)?元/g), match => {
+  // and amount in the same paragraph, treating equivalent 元 and 万元 amounts alike.
+  const factsIn = text => Array.from(text.matchAll(/\d{4}年\d{1,2}月\d{1,2}日|\d[\d,，]*(?:\.\d+)?(万元|元)/g), match => {
     const value = match[0];
-    const key = value.includes('年') ? value.replace(/([年月])0(?=\d)/g, '$1')
-      : value.replace(/[,，元]/g, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
-    return {key, start: match.index, length: value.length, date: value.includes('年')};
+    const unit = match[1];
+    if (!unit) {
+      return {key: value.replace(/([年月])0(?=\d)/g, '$1'), start: match.index, length: value.length, date: true};
+    }
+    const [integer, fraction = ''] = value.slice(0, -unit.length).replace(/[,，]/g, '').split('.');
+    const shift = unit === '万元' ? 4 : 0;
+    const yuan = (integer + fraction.slice(0, shift).padEnd(shift, '0')).replace(/^0+(?=\d)/, '');
+    const decimals = fraction.slice(shift).replace(/0+$/, '');
+    return {key: decimals ? `${yuan}.${decimals}` : yuan, start: match.index, length: value.length, date: false};
   });
   const facts = new Set(factsIn(compact(claim).normalize('NFKC')).map(fact => fact.key));
   if ([...facts].some(key => key.includes('年')) && [...facts].some(key => !key.includes('年'))) {
@@ -814,11 +867,7 @@ function findWikiCasePassages(paragraphs, excerpt, claim) {
       }
     });
     if (matches.length && matches.length <= 4) {
-      if (/判令|判项|判决结果/.test(claim)) {
-        const decision = paragraphs.findIndex(line => /判决如下|裁定如下/.test(line));
-        if (decision >= 0) matches.sort((a, b) => Number(b.index >= decision) - Number(a.index >= decision));
-      }
-      return {kind: 'facts', matches};
+      return withSections('facts', matches);
     }
   }
 
@@ -839,7 +888,7 @@ function findWikiCasePassages(paragraphs, excerpt, claim) {
       if (!best.has(hit.index)) best.set(hit.index, {...hit, length});
     }
   }
-  return {kind: 'wording', matches: best.size <= 3 ? [...best.values()] : []};
+  return withSections('wording', best.size <= 3 ? [...best.values()] : []);
 }
 
 async function openWikiCasePreview(source, excerpt = '', claim = null) {
@@ -879,11 +928,20 @@ async function openWikiCasePreview(source, excerpt = '', claim = null) {
   next.type = 'button';
   next.hidden = true;
   next.textContent = '下一处';
+  const fullText = document.createElement('button');
+  fullText.className = 'btn-secondary';
+  fullText.type = 'button';
+  fullText.hidden = true;
+  fullText.textContent = '查看全文';
+  fullText.onclick = () => {
+    body.scrollTop = 0;
+    body.focus();
+  };
   const previewStatus = document.createElement('div');
   previewStatus.className = 'ask-wiki-preview-toolbar';
   const actions = document.createElement('div');
   actions.className = 'ask-wiki-preview-actions';
-  actions.append(next, link);
+  actions.append(next, fullText, link);
   previewStatus.append(note, actions);
   const savedExcerpt = document.createElement('details');
   savedExcerpt.className = 'ask-wiki-preview-excerpt';
@@ -909,7 +967,7 @@ async function openWikiCasePreview(source, excerpt = '', claim = null) {
     meta.textContent = [data.case_number, data.court, data.judgment_date || data.year, '公开存档'].filter(Boolean).join(' · ');
     if (data.cached_at) meta.title = '本机缓存时间 ' + new Date(data.cached_at).toLocaleString();
     const paragraphs = String(data.body_text || data.source_text || '').split(/\r?\n/).map(text => text.trim()).filter(Boolean);
-    const {kind, matches} = findWikiCasePassages(paragraphs, excerpt, claim);
+    const {kind, matches, decisionClaim} = findWikiCasePassages(paragraphs, excerpt, claim);
     const byIndex = new Map(matches.map(match => [match.index, match]));
     const marks = new Map();
     paragraphs.forEach((text, index) => {
@@ -950,14 +1008,20 @@ async function openWikiCasePreview(source, excerpt = '', claim = null) {
       facts: '按本处论述相同的日期和金额定位，请核对上下文',
       wording: '按本处论述相同的文字定位，请核对上下文',
     }[kind];
+    const partyOnly = claim !== null && matches.every(match => match.sectionRole === 'party_statement');
     let current = 0;
     const jump = () => {
-      const mark = marks.get(matches[current].index);
+      const match = matches[current];
+      const mark = marks.get(match.index);
       const rect = mark.getClientRects()[0];
       if (rect) body.scrollTop += rect.top - body.getBoundingClientRect().top - 24;
-      note.textContent = matches.length > 1 ? status + '（' + (current + 1) + '/' + matches.length + '）' : status;
+      const currentStatus = match.sectionRole === 'party_statement'
+        ? '当事人陈述｜' + (partyOnly || decisionClaim ? '裁判结论未定位' : status)
+        : status;
+      note.textContent = matches.length > 1 ? currentStatus + '（' + (current + 1) + '/' + matches.length + '）' : currentStatus;
     };
     next.hidden = matches.length < 2;
+    fullText.hidden = !matches.some(match => match.sectionRole === 'party_statement');
     next.onclick = () => { current = (current + 1) % matches.length; jump(); };
     jump();
   } catch (error) {

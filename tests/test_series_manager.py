@@ -2,7 +2,9 @@ import sqlite3
 import tempfile
 import unittest
 import io
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 import openpyxl
 from fastapi import FastAPI
@@ -137,6 +139,127 @@ class SeriesManagerTests(unittest.TestCase):
         with self.get_db() as conn:
             rows = conn.execute('SELECT case_id,number_type,case_no,court FROM case_manager_case_numbers WHERE case_no=?', ('（2026）测试民终123号',)).fetchall()
         self.assertEqual([tuple(row) for row in rows], [(child_id, '二审', '（2026）测试民终123号', '匿名中级法院')])
+
+    def test_intake_source_preview_and_create_replay(self):
+        series = self.client.post('/api/case-manager/series', json={
+            'title': '匿名系列', 'case_type': '商品房预售合同纠纷',
+            'parties': [{'name': '匿名共同公司', 'party_group': 'client', 'role': '被申请人'}],
+        }).json()
+        base = f"/api/case-manager/series/{series['id']}"
+        text = '匿名仲裁委员会\n案号：(2026) 匿名仲案字第 124 号\n申请人：匿名甲\n被申请人：匿名共同公司\n案由：合同纠纷'
+        preview = self.client.post(f'{base}/intake-preview', json={'text': text})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        item, = preview.json()['items']
+        self.assertEqual(item['match']['status'], 'new')
+        self.assertEqual(item['case_no'], '（2026）匿名仲案字第124号')
+        self.assertEqual(item['current_stage'], '仲裁')
+        self.assertEqual(item['court'], '匿名仲裁委员会')
+        self.assertEqual(item['case_type'], '合同纠纷')
+        self.assertIn('124 号', item['evidence']['case_no'])
+        self.assertEqual([person['name'] for person in item['parties']], ['匿名甲', '匿名共同公司'])
+        self.assertEqual(self.client.get(f'{base}/children').json()['total'], 0)
+
+        upload = self.client.post(f'{base}/intake-upload', files={'file': ('传票.txt', text.encode(), 'text/plain')})
+        self.assertEqual(upload.status_code, 200, upload.text)
+        self.assertIn('传票.txt', upload.json()['items'][0]['evidence']['case_no'])
+        multi = self.client.post(f'{base}/intake-preview', json={'text': text + '\n关联案号：(2026)匿名仲案字第1240号'}).json()['items']
+        self.assertEqual(len(multi), 2)
+        self.assertTrue(all(not draft.get('court') and not draft.get('parties') and not draft.get('case_type') for draft in multi))
+
+        body = {**item, 'display_name': '匿名甲', 'parties': [
+            {'name': '匿名甲', 'role': '申请人', 'party_group': 'other'},
+            {'name': '匿名共同公司', 'role': '误分组', 'party_group': 'other'},
+        ]}
+        first = self.client.post(f'{base}/intake-commit', json=body)
+        replay = self.client.post(f'{base}/intake-commit', json={**body, 'display_name': '误建', 'current_stage': '执行'})
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        child_id = first.json()['child_id']
+        self.assertEqual(replay.json()['child_id'], child_id)
+        self.assertEqual(replay.json()['status'], 'existing')
+        self.assertEqual(self.client.get(f'{base}/children').json()['total'], 1)
+        child = self.client.get(f'{base}/children/{child_id}').json()
+        self.assertEqual(child['current_stage'], '仲裁')
+        self.assertEqual(child['series_code'], '001')
+        self.assertEqual({(party['party_group'], party['name'], party['role']) for party in child['parties']}, {
+            ('client', '匿名共同公司', '被申请人'), ('other', '匿名甲', '申请人'),
+        })
+
+    def test_intake_exact_match_fills_only_confirmed_blanks(self):
+        series = self.create_series()
+        base = f"/api/case-manager/series/{series['id']}"
+        existing = self.client.post(f'{base}/children', json={
+            'display_name': '已有子案', 'current_stage': '一审', 'case_type': '原案由',
+            'case_numbers': [{'case_no': '(2026) 匿名民初 78 号', 'number_type': '已人工核定', 'first_filing_at': '2026-02-01'}],
+            'claims': [{'claim_mode': 'add', 'claim_text': '子案请求', 'amount_text': '421.34', 'currency': 'CNY'}],
+        }).json()
+        child_id = existing['id']
+        rows = self.client.post(f'{base}/intake-preview', json={'case_numbers': ['（2026）匿名民初78号', '（2026）匿名民初780号']}).json()['items']
+        self.assertEqual((rows[0]['match']['id'], rows[0]['match']['missing']), (child_id, ['court']))
+        self.assertEqual(rows[1]['match']['status'], 'new')
+
+        fields = {'case_no': rows[0]['case_no'], 'court': '匿名人民法院', 'current_stage': '执行', 'case_type': '替换案由'}
+        missing_confirmation = self.client.post(f'{base}/intake-commit', json=fields).json()
+        self.assertEqual(missing_confirmation['filled'], [])
+        stale = self.client.post(f'{base}/intake-commit', json={**fields, 'expected_case_id': child_id + 1})
+        self.assertEqual(stale.status_code, 409)
+        saved = self.client.post(f'{base}/intake-commit', json={**fields, 'expected_case_id': child_id}).json()
+        self.assertEqual(saved['filled'], ['court'])
+        repeated = self.client.post(f'{base}/intake-commit', json={**fields, 'court': '另一家法院', 'expected_case_id': child_id}).json()
+        self.assertEqual(repeated['filled'], [])
+        child = self.client.get(f'{base}/children/{child_id}').json()
+        self.assertEqual(child['case_type'], '原案由')
+        self.assertEqual(child['current_stage'], '一审')
+        self.assertEqual(child['claims'][0]['amount_text'], '421.34')
+        self.assertEqual(child['case_numbers'][0]['number_type'], '已人工核定')
+        self.assertEqual(child['case_numbers'][0]['first_filing_at'], '2026-02-01')
+        self.assertEqual(child['case_numbers'][0]['court'], '匿名人民法院')
+
+    def test_intake_text_pdf_uses_embedded_text_layer(self):
+        import fitz
+
+        series = self.create_series()
+        base = f"/api/case-manager/series/{series['id']}"
+        with fitz.open() as document:
+            page = document.new_page()
+            page.insert_text((64, 64), '案号：（2 0 2 6）匿名民初889号', fontname='china-s')
+            pdf = document.tobytes()
+        with patch('backend.case_notice_recognition.ocr_image_bytes', side_effect=AssertionError('text layer needs no OCR')):
+            result = self.client.post(f'{base}/intake-upload', files={'file': ('匿名通知.pdf', pdf, 'application/pdf')})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()['items'][0]['case_no'], '（2026）匿名民初889号')
+
+    def test_intake_image_accepts_native_ocr_with_complete_case_number(self):
+        series = self.create_series()
+        base = f"/api/case-manager/series/{series['id']}"
+        with patch('backend.case_notice_recognition._vision_ocr_cells', return_value=[]), \
+             patch('backend.case_notice_recognition._format_preservation_vision_ocr', return_value='案号：（2026）匿名民初889号'), \
+             patch('backend.case_notice_recognition.configure_tesseract', side_effect=AssertionError('native OCR is sufficient')):
+            result = self.client.post(f'{base}/intake-upload', files={'file': ('匿名截图.png', b'fixture', 'image/png')})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()['items'][0]['case_no'], '（2026）匿名民初889号')
+
+    def test_intake_race_and_cross_series_collision_preserve_single_record(self):
+        series = self.create_series()
+        base = f"/api/case-manager/series/{series['id']}"
+        case_no = '（2026）匿名民初111号'
+        def create(name):
+            return self.client.post(f'{base}/intake-commit', json={'case_no': case_no, 'display_name': name})
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(create, ('甲', '乙')))
+        self.assertEqual([result.status_code for result in results], [200, 200])
+        receipts = [result.json() for result in results]
+        self.assertEqual({receipt['status'] for receipt in receipts}, {'created', 'existing'})
+        self.assertEqual(len({receipt['child_id'] for receipt in receipts}), 1)
+        self.assertEqual(self.client.get(f'{base}/children').json()['total'], 3)
+
+        other = self.client.post('/api/case-manager/series', json={'title': '另一匿名系列'}).json()
+        other_base = f"/api/case-manager/series/{other['id']}"
+        item = self.client.post(f'{other_base}/intake-preview', json={'case_numbers': [case_no]}).json()['items'][0]
+        self.assertEqual(item['match']['status'], 'blocked')
+        self.assertNotIn('id', item['match'])
+        blocked = self.client.post(f'{other_base}/intake-commit', json={'case_no': case_no, 'display_name': '重复子案'})
+        self.assertEqual(blocked.status_code, 409)
 
     def test_migration_preserves_existing_cases_as_ordinary(self):
         with self.get_db() as conn:

@@ -1,5 +1,7 @@
 """Settings and home notices for automated judicial case work."""
 
+from __future__ import annotations
+
 import datetime as dt
 import json
 import subprocess
@@ -13,6 +15,9 @@ from .platform_files import has_opener, run as run_desktop
 
 DEFAULTS = {"court_hearings": True, "court_deliveries": True, "sms_write": True, "sms_downloads": False}
 SOURCE_LABELS = {"court_online": "一张网", "judicial_sms": "司法短信"}
+DELIVERY_ARCHIVE_SCOPE_KEY = "judicial_delivery_archive_scope"
+DELIVERY_ARCHIVE_SCOPES = ("new", "recent", "all")
+COURT_DELIVERY_TIMEZONE = dt.timezone(dt.timedelta(hours=8))
 
 
 def add_schema(conn):
@@ -39,6 +44,46 @@ def automation_enabled(conn, key):
     default = DEFAULTS[key]
     row = conn.execute("SELECT enabled FROM case_manager_judicial_automation_settings WHERE key=?", (key,)).fetchone()
     return bool(row[0]) if row else default
+
+
+def _delivery_archive_window(conn) -> tuple[str, dt.datetime | None]:
+    row = conn.execute(
+        "SELECT value_json,updated_at FROM app_preferences WHERE preference_key=?",
+        (DELIVERY_ARCHIVE_SCOPE_KEY,),
+    ).fetchone()
+    if not row:
+        return "new", dt.datetime.now(dt.timezone.utc)
+    scope = json.loads(row[0])
+    if scope == "all":
+        return scope, None
+    since = dt.datetime.fromisoformat(row[1])
+    if scope == "recent":
+        since -= dt.timedelta(days=30)
+    return scope, since
+
+
+def delivery_archive_filter(conn, *, naive_timezone: dt.tzinfo | None = None):
+    """Build a date predicate usable both in SQLite queries and before downloading."""
+    _, since = _delivery_archive_window(conn)
+
+    def includes(value) -> bool:
+        if since is None:
+            return True
+        timestamp = str(value or "").strip()
+        try:
+            if len(timestamp) in (10, 13) and timestamp.isascii() and timestamp.isdecimal():
+                scale = 1000 if len(timestamp) == 13 else 1
+                received_at = dt.datetime.fromtimestamp(int(timestamp) / scale, dt.timezone.utc)
+            else:
+                iso = timestamp.replace("年", "-").replace("月", "-").replace("日", "").replace("/", "-")
+                received_at = dt.datetime.fromisoformat(iso.replace("Z", "+00:00"))
+        except (ValueError, OverflowError, OSError):
+            return False
+        if received_at.tzinfo is None:
+            received_at = received_at.replace(tzinfo=naive_timezone).astimezone()
+        return received_at >= since
+
+    return includes
 
 
 def record_hearing_notice(conn, *, source, hearing_id):
@@ -93,6 +138,37 @@ def home_notices(conn):
 
 
 def register_routes(app, get_db):
+    # Establish the default at first use of this version, before the background
+    # schedulers can process any existing delivery records.
+    with get_db() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO app_preferences(preference_key,value_json,updated_at) VALUES(?,?,?)",
+            (DELIVERY_ARCHIVE_SCOPE_KEY, json.dumps("new"), dt.datetime.now(dt.timezone.utc).isoformat()),
+        )
+        conn.commit()
+
+    @app.get("/api/case-manager/judicial-automation/delivery-archive-scope")
+    def read_delivery_archive_scope():
+        with get_db() as conn:
+            scope, since = _delivery_archive_window(conn)
+        return {"scope": scope, "since": since.isoformat() if since else None}
+
+    @app.put("/api/case-manager/judicial-automation/delivery-archive-scope")
+    def save_delivery_archive_scope(body: dict):
+        scope = body.get("scope")
+        if scope not in DELIVERY_ARCHIVE_SCOPES:
+            raise HTTPException(400, "请选择有效的自动归档时间范围")
+        with get_db() as conn:
+            conn.execute(
+                """INSERT INTO app_preferences(preference_key,value_json,updated_at) VALUES(?,?,?)
+                   ON CONFLICT(preference_key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at
+                   WHERE app_preferences.value_json<>excluded.value_json""",
+                (DELIVERY_ARCHIVE_SCOPE_KEY, json.dumps(scope), dt.datetime.now(dt.timezone.utc).isoformat()),
+            )
+            scope, since = _delivery_archive_window(conn)
+            conn.commit()
+        return {"scope": scope, "since": since.isoformat() if since else None}
+
     @app.get("/api/case-manager/judicial-automation/settings")
     def read_settings():
         with get_db() as conn:

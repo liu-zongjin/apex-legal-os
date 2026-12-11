@@ -19,13 +19,16 @@ from . import ai_config as ai_config_module
 from . import knowledge_search
 from .article_paragraphs import rebuild_article_paragraphs
 from .fada_catalog import FadaCatalog, _fada_facets, _filter_fada_items
-from .fada_resources import render_page
+from .fada_resources import is_fada_batch_27, render_page
 
 
 class FadaQaWordRequest(BaseModel):
+    item_id: str = ""
     batch: str = ""
     url: str = ""
     date: str = ""
+    source_label: str = ""
+    source_summary: bool = False
     question: str
     answer: str
 
@@ -88,6 +91,8 @@ def _generate_fada_qa_docx(data: FadaQaWordRequest) -> bytes:
         meta_parts.append(f"发布时间：{data.date}")
     if data.url:
         meta_parts.append(f"来源链接：{data.url}")
+    if data.source_label:
+        meta_parts.append(f"刊载来源：{data.source_label}")
     if meta_parts:
         p = doc.add_paragraph()
         p.paragraph_format.space_after = Pt(12)
@@ -97,7 +102,7 @@ def _generate_fada_qa_docx(data: FadaQaWordRequest) -> bytes:
     add_body_paragraph("问题", bold=True)
     add_body_paragraph(data.question.strip())
 
-    add_body_paragraph("答复", bold=True)
+    add_body_paragraph("答疑整理" if data.source_summary else "答复", bold=True)
     for para in re.split(r"\n\s*\n", data.answer.strip()):
         if para.strip():
             add_body_paragraph(para.strip())
@@ -331,7 +336,7 @@ def create_router(catalog: FadaCatalog, *, get_db, compute_hash, call_ai, ensure
         if catalog.source_path.exists():
             async with aiofiles.open(str(catalog.source_path), mode='r', encoding='utf-8') as f:
                 content = await f.read()
-            content = render_page(content, catalog.load_raw_batches())
+            content = render_page(content, catalog.load_public_batches())
             headers = {
                 "Cache-Control": "no-cache, no-store, must-revalidate",
                 "Pragma": "no-cache",
@@ -345,6 +350,20 @@ def create_router(catalog: FadaCatalog, *, get_db, compute_hash, call_ai, ensure
     @router.post("/api/fada-word")
     async def generate_fada_word(request: FadaQaWordRequest):
         """生成单条法答网答问 Word 文档"""
+        if request.item_id or is_fada_batch_27(_fada_clean_batch_title(request.batch)):
+            item = next(
+                (entry for entry in catalog.load_structured_items()
+                 if (entry["id"] == request.item_id if request.item_id else
+                     entry["batch"] == request.batch and entry["question"] == request.question)),
+                None,
+            )
+            if not item:
+                raise HTTPException(status_code=404, detail="未找到对应答问，请重新打开法答网页面。")
+            request = FadaQaWordRequest(
+                batch=item["batch"], url=item["url"], date=item["date"],
+                question=item["question"], answer=item["answer"],
+                source_label=item.get("source_label", ""), source_summary=item.get("source_summary", False),
+            )
         try:
             content = _generate_fada_qa_docx(request)
             from fastapi.responses import StreamingResponse
@@ -516,15 +535,16 @@ def create_router(catalog: FadaCatalog, *, get_db, compute_hash, call_ai, ensure
 
         legal_basis = "；".join(item.get("legal_basis", [])[:6]) or "未抽取到明确法律依据"
         source_answer = (item.get("answer") or "").strip()[:18000]
+        source_heading = "答疑整理" if item.get("source_summary") else "权威答疑原文"
         messages = [
             {
                 "role": "system",
                 "content": (
-                    "你是法律专业编辑。请仅依据用户提供的单条最高人民法院法答网答问原文，提炼“核心结论”。\n"
+                    "你是法律专业编辑。请仅依据给出的单条法答网材料提炼“核心结论”。\n"
                     "要求：\n"
                     "1. 只输出 1—3 句完整中文，不要标题、序号、引号或免责声明；\n"
                     "2. 优先写明裁判规则、适用条件及必要的例外/限制；\n"
-                    "3. 不得补充原文没有的法律规则、事实或结论；原文不足时应如实保守表述；\n"
+                    "3. 材料为答疑整理时应注明。不得补充材料没有的法律规则、事实或结论；材料不足时应如实保守表述；\n"
                     "4. 用词准确、简洁，适合直接作为办案速览。"
                 ),
             },
@@ -533,7 +553,7 @@ def create_router(catalog: FadaCatalog, *, get_db, compute_hash, call_ai, ensure
                 "content": (
                     f"【问题】\n{item.get('question', '')}\n\n"
                     f"【法律依据线索】\n{legal_basis}\n\n"
-                    f"【权威答疑原文】\n{source_answer}\n\n"
+                    f"【{source_heading}】\n{source_answer}\n\n"
                     "请据此提炼核心结论。"
                 ),
             },
@@ -560,7 +580,7 @@ def create_router(catalog: FadaCatalog, *, get_db, compute_hash, call_ai, ensure
     @router.get("/api/fada-case-links/{item_id}")
     def get_fada_case_links(item_id: str):
         item = next(
-            (entry for entry in catalog.load_structured_items(include_notes=False) if entry.get("id") == item_id),
+            (entry for entry in catalog.load_structured_items(include_history=True) if entry.get("id") == item_id),
             None,
         )
         if not item:

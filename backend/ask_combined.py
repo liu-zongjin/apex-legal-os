@@ -249,9 +249,10 @@ def fada_evidence(question, scope, budget, progress=None, *, load_fada_items, pl
     for item in ranked:
         basis = "；".join((item.get("legal_basis") or [])[:5]) or "未抽取到明确法律依据"
         note = str(item.get("note") or "").strip()
+        answer_label = "答疑整理（按整理内容归述）" if item.get("source_summary") else "答"
         block = (f"【{item.get('batch')}｜{item.get('topic')}｜{item.get('procedure')}】\n"
                  f"问：{item.get('question')}\n"
-                 f"答：{_clip(item.get('answer'), share)}\n"
+                 f"{answer_label}：{_clip(item.get('answer'), share)}\n"
                  f"法律依据：{basis}"
                  + (f"\n本人批注：{note}" if note else ""))
         items.append({

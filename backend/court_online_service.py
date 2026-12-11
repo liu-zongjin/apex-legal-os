@@ -61,7 +61,13 @@ from .court_online_store import (
 )
 from .platform_capabilities import source_chromium_install_hint
 from .judicial_sms_parsing import extract_case_numbers, normalize_case_no
-from .judicial_automation import automation_enabled, record_delivery_notice, record_hearing_notice
+from .judicial_automation import (
+    COURT_DELIVERY_TIMEZONE,
+    automation_enabled,
+    delivery_archive_filter,
+    record_delivery_notice,
+    record_hearing_notice,
+)
 
 COURT_ORIGIN = "https://zxfw.court.gov.cn"
 # 官网 API 使用 /yzw 作为网关前缀，后续服务名同样以 /yzw- 开头。
@@ -487,6 +493,7 @@ _FILING_READ_ONLY_PATHS = {
     "/yzw-zxfw-lafw/api/v1/ay/tree/batch",
     "/yzw-zxfw-sxfw/api/v1/user/info",
     "/yzw-zxfw-lafw/api/v3/layy/listMz",
+    "/yzw-zxfw-lafw/api/v3/layy/code",
 }
 _FILING_COURT_DETAILS_PATH = re.compile(
     r"/yzw-zxfw-lafw/api/v3/pz/(?:fyinfo/[0-9A-Za-z_-]+|fy/[0-9A-Za-z_-]+|fy/ajlx/[0-9A-Za-z_-]+/(?:sp|zx)|layymb/[0-9A-Za-z_-]+/1501_000001-1002)"
@@ -1633,10 +1640,16 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
         我的案件（case_manager_court_online_cases）、开庭扫描
         （case_manager_court_online_hearings）。
         """
+        delivery_enabled = automation_enabled(conn, "court_deliveries")
+        delivery_criteria = "AND kind='delivery'"
+        if delivery_enabled and automation_only:
+            conn.create_function("within_delivery_archive_scope", 1,
+                                 delivery_archive_filter(conn, naive_timezone=COURT_DELIVERY_TIMEZONE))
+            delivery_criteria += " AND within_delivery_archive_scope(published_at)"
         targets = (
             ("case_manager_court_online_records", not automation_only, "AND kind<>'delivery'", False),
             ("case_manager_court_online_cases", not automation_only, "", False),
-            ("case_manager_court_online_records", automation_enabled(conn, "court_deliveries"), "AND kind='delivery'", True),
+            ("case_manager_court_online_records", delivery_enabled, delivery_criteria, True),
             ("case_manager_court_online_hearings", automation_enabled(conn, "court_hearings"), "", True),
         )
         linked = 0
@@ -3215,19 +3228,24 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
                         "saved_to_case": True, "case_file_id": row["id"], "already_archived": True}
         return None
 
+    def delivery_auto_archive_allowed(conn: Any, published_at: str) -> bool:
+        return automation_enabled(conn, "court_deliveries") and delivery_archive_filter(
+            conn, naive_timezone=COURT_DELIVERY_TIMEZONE,
+        )(published_at)
+
     async def download_attachment(attachment_id: int, *, archive_case_id: int = 0, automatic: bool = False,
                                   account_id: str | None = None) -> dict[str, Any]:
         account_id = account_id or _active_account_id()
         with get_db() as conn:
-            row = conn.execute("""SELECT a.*,r.kind,r.remote_id AS record_remote_id,r.linked_case_id
+            row = conn.execute("""SELECT a.*,r.kind,r.remote_id AS record_remote_id,r.linked_case_id,r.published_at
                                   FROM case_manager_court_online_attachments a
                                   JOIN case_manager_court_online_records r ON r.id=a.record_id
                                   WHERE a.id=? AND r.account_id=?""", (attachment_id, account_id)).fetchone()
             if row and archive_case_id:
                 if archive_case_id != row["linked_case_id"]:
                     raise HTTPException(409, "关联案件已变更，请刷新后重试")
-                if automatic and not automation_enabled(conn, "court_deliveries"):
-                    raise HTTPException(409, "自动归档已关闭")
+                if automatic and not delivery_auto_archive_allowed(conn, row["published_at"]):
+                    return {"ok": False, "skipped": True, "attachment_id": attachment_id}
                 if archived := archived_attachment(conn, archive_case_id, attachment_id):
                     return archived
         if not row: raise HTTPException(status_code=404, detail="附件不存在")
@@ -3250,15 +3268,18 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
         case_file_id = None
         with case_folder_lock:
             with get_db() as conn:
-                latest = conn.execute("SELECT linked_case_id FROM case_manager_court_online_records WHERE id=? AND account_id=?", (item["record_id"], account_id)).fetchone()
+                latest = conn.execute(
+                    "SELECT linked_case_id,published_at FROM case_manager_court_online_records WHERE id=? AND account_id=?",
+                    (item["record_id"], account_id),
+                ).fetchone()
                 if not latest or account_id != _active_account_id():
                     raise HTTPException(409, "法院账号或送达记录已变更")
                 linked_case_id = int(latest["linked_case_id"] or 0)
                 if archive_case_id:
                     if archive_case_id != linked_case_id:
                         raise HTTPException(409, "关联案件已变更，请刷新后重试")
-                    if automatic and not automation_enabled(conn, "court_deliveries"):
-                        raise HTTPException(409, "自动归档已关闭")
+                    if automatic and not delivery_auto_archive_allowed(conn, latest["published_at"]):
+                        return {"ok": False, "skipped": True, "attachment_id": attachment_id}
                     if archived := archived_attachment(conn, linked_case_id, attachment_id):
                         return archived
             if linked_case_id:
@@ -3360,12 +3381,15 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
                 record_delivery_notice(conn, source="court_online", source_id=row["id"],
                                        case_id=row["linked_case_id"], file_count=row["count"])
             conn.commit()
+            conn.create_function("within_delivery_archive_scope", 1,
+                                 delivery_archive_filter(conn, naive_timezone=COURT_DELIVERY_TIMEZONE))
             candidates = conn.execute(
                 f"""SELECT a.id,r.linked_case_id FROM case_manager_court_online_attachments a
                    JOIN case_manager_court_online_records r ON r.id=a.record_id
                    JOIN case_manager_cases c ON c.id=r.linked_case_id AND c.source_status='active'
                    JOIN case_manager_folder_bindings b ON b.case_id=c.id
                    WHERE r.account_id=? AND r.kind='delivery' AND (a.source_url<>'' OR a.staging_path<>'')
+                     AND within_delivery_archive_scope(r.published_at)
                      {f"AND a.id NOT IN ({','.join('?' for _ in cooldown)})" if cooldown else ''}
                      AND NOT EXISTS(SELECT 1 FROM case_manager_files f WHERE f.case_id=r.linked_case_id
                        AND f.source_type='court_online_attachment' AND f.source_id=a.id)

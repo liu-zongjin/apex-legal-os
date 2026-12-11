@@ -13,6 +13,7 @@ from unittest.mock import patch
 from backend import court_online_service as court
 from backend.case_automation import COURT_DOCUMENT_SUBDIR, bind_case_folder, ensure_case_automation_schema
 from backend.judicial_automation import add_schema as add_judicial_automation_schema
+from backend.judicial_automation import register_routes as register_judicial_automation_routes
 
 
 class LifecycleAppStub:
@@ -25,6 +26,7 @@ class CourtOnlineServiceTests(unittest.TestCase):
         paths = [
             "/yzw-zxfw-lafw/api/v3/pz/fy/fixture-court",
             "/yzw-zxfw-ajfw/api/v1/ajxx/%EF%BC%882026%EF%BC%89%E7%B2%A401%E6%B0%91%E7%BB%882%E5%8F%B7",
+            "/yzw-zxfw-lafw/api/v3/layy/code",
         ]
         requests = []
 
@@ -46,7 +48,7 @@ class CourtOnlineServiceTests(unittest.TestCase):
                 patch.object(court.httpx, "AsyncClient", side_effect=lambda **kwargs: async_client(
                     transport=httpx.MockTransport(respond), **kwargs)):
             asyncio.run(run())
-        self.assertEqual([request.method for request in requests], ["GET", "GET"])
+        self.assertEqual([request.method for request in requests], ["GET"] * len(paths))
         self.assertEqual([request.url.raw_path.decode() for request in requests], ["/yzw" + path for path in paths])
 
     def test_execution_payment_profile_rejects_other_writes_and_redacts_official_error(self):
@@ -993,9 +995,26 @@ class CourtOnlineServiceTests(unittest.TestCase):
                                 (item["case_id"], item["case_no"], item["hearing_at"], item["source_key"])).lastrowid
 
         app = FastAPI()
+        register_judicial_automation_routes(app, self.get_db)
         court.register_court_online_service_routes(app, self.get_db,
                                                   case_services={"save_hearing": save_hearing, "sync_hearing_calendar": calendar.append})
         endpoints = {route.endpoint.__name__: route.endpoint for route in app.routes}
+        since = dt.datetime.fromisoformat(endpoints["read_delivery_archive_scope"]()["since"])
+        with self.get_db() as conn:
+            # All rows appear freshly synced, while only doc-2 was actually served after the cutoff.
+            old = (since - dt.timedelta(days=90)).isoformat()
+            conn.execute("UPDATE case_manager_court_online_records SET published_at=?,stored_at=? WHERE id=1",
+                         (old, court._now()))
+            conn.execute("UPDATE case_manager_court_online_records SET published_at=?,stored_at=? WHERE id=2",
+                         ((since + dt.timedelta(seconds=1)).isoformat(), court._now()))
+            conn.executemany("""INSERT INTO case_manager_court_online_records
+                (id,remote_id,kind,case_number,published_at,account_id,stored_at,updated_at)
+                VALUES(?,?,'delivery','（2026）粤01民初1号',?,'legacy',?,?)""",
+                [(record_id, f"legacy:doc-{record_id}", stamp, court._now(), court._now())
+                 for record_id, stamp in ((3, (since - dt.timedelta(days=7)).isoformat()), (4, old), (5, ""))])
+            conn.executemany("""INSERT INTO case_manager_court_online_attachments
+                (record_id,remote_id,filename,staging_path) VALUES(?,'1','文书.pdf',?)""",
+                [(record_id, str(cached)) for record_id in (3, 4, 5)])
         sync = closure(closure(endpoints["sync"])["sync_once"].cell_contents)["_sync_once"].cell_contents
         process = closure(sync)
         auto_add = process["auto_add_hearings"].cell_contents
@@ -1049,6 +1068,22 @@ class CourtOnlineServiceTests(unittest.TestCase):
         self.assertEqual(len(list((root / COURT_DOCUMENT_SUBDIR).iterdir())), 3)
         with self.get_db() as conn:
             self.assertEqual(conn.execute("SELECT file_count FROM case_manager_judicial_automation_notices WHERE kind='delivery'").fetchone()[0], 2)
+
+        def archived_records():
+            with self.get_db() as conn:
+                return [row[0] for row in conn.execute(
+                    "SELECT source_id FROM case_manager_judicial_automation_notices WHERE kind='delivery' ORDER BY source_id"
+                )]
+
+        self.assertEqual(archived_records(), [2])
+        for scope, expected in (("recent", [2, 3]), ("all", [2, 3, 4, 5])):
+            endpoints["save_delivery_archive_scope"]({"scope": scope})
+            with self.get_db() as conn:
+                auto_link(conn, "legacy", automation_only=True)
+            asyncio.run(auto_archive("legacy"))
+            asyncio.run(auto_archive("legacy"))
+            self.assertEqual(archived_records(), expected)
+        self.assertEqual(len(list((root / COURT_DOCUMENT_SUBDIR).iterdir())), 6)
 
     def test_missing_optional_finder_dependency_keeps_one_and_all_downloads_in_case(self):
         original_import = builtins.__import__

@@ -27,6 +27,11 @@ from .case_number_display import (
 )
 from .hearing_case_numbers import hearing_case_number_updates, sync_hearing_case_numbers
 from .judicial_messages import judgment_reminder_status
+from .series_intake import (
+    INTAKE_FIELDS, INTAKE_FILE_LIMIT, INTAKE_NUMBER_LIMIT, INTAKE_TEXT_LIMIT,
+    extract_series_intake_upload, intake_case_no, intake_matches, intake_target,
+    intake_value, parse_series_intake,
+)
 from .series_table_editing import remap_text_format, remap_format_edits, sanitize_table_metadata, validate_table_value
 
 
@@ -1128,7 +1133,11 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
     def series_reminder_dates(conn: Any, series_id: int) -> Dict[int, List[Any]]:
         scoped = """WITH scoped AS (SELECT id FROM case_manager_cases
                     WHERE id=? OR (parent_series_id=? AND case_kind='series_child')) """
-        rows = conn.execute(scoped + reminder_date_union("SELECT id FROM scoped"), (series_id, series_id))
+        return group_reminder_dates(conn.execute(
+            scoped + reminder_date_union("SELECT id FROM scoped"), (series_id, series_id)
+        ))
+
+    def group_reminder_dates(rows: Iterable[Any]) -> Dict[int, List[Any]]:
         dates = defaultdict(list)
         for row in rows:
             dates[row["case_id"]].append(row["due_at"])
@@ -1337,15 +1346,22 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
             "detail_contact_selection": _detail_contact_selection(child.get("detail_contact_selection_json") or child.get("detail_contact_selection")),
         }
 
-    def series_child_summaries(conn, series_id, children, common_claims, dates, today) -> List[Dict[str, Any]]:
+    def series_child_summaries(conn, children, common_claims, today, *, dates=None) -> List[Dict[str, Any]]:
         if not children:
             return []
+
+        selected_ids = _json([child["id"] for child in children])
+        if dates is None:
+            dates = group_reminder_dates(conn.execute(
+                "WITH selected(id) AS (SELECT value FROM json_each(?)) "
+                + reminder_date_union("SELECT id FROM selected"), (selected_ids,)
+            ))
 
         def group(table: str, columns: str, order: str, owner: str = "case_id"):
             rows = conn.execute(
                 f"""SELECT {columns} FROM {table} WHERE {owner} IN (
-                       SELECT id FROM case_manager_cases WHERE parent_series_id=? AND case_kind='series_child'
-                   ) ORDER BY {owner},{order}""", (series_id,)
+                       SELECT value FROM json_each(?)
+                   ) ORDER BY {owner},{order}""", (selected_ids,)
             )
             result = defaultdict(list)
             for row in rows:
@@ -1479,7 +1495,7 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
                 ]
             return series
         if include_children:
-            series["children"] = series_child_summaries(conn, series_id, children, series["common_claims"], reminder_dates, today)
+            series["children"] = series_child_summaries(conn, children, series["common_claims"], today, dates=reminder_dates)
         series["audit_logs"] = series_audit_logs(conn, series_id, profile)
         return series
 
@@ -2155,9 +2171,118 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
             conn.commit()
             return {"values": saved, **({"stats": stats} if stats is not None else {})}
 
+    def intake_preview(series_id: int, drafts: List[Dict[str, Any]]) -> Dict[str, Any]:
+        with get_db() as conn:
+            series = require_case(conn, series_id, "series")
+            matches = intake_matches(conn, (draft["case_no"] for draft in drafts))
+            common_names = [row[0] for row in conn.execute(
+                "SELECT name FROM case_manager_parties WHERE case_id=? AND TRIM(name)<>'' ORDER BY sort_order,id", (series_id,),
+            )]
+        return {"items": [{**draft, "match": intake_target(matches[draft["case_no"]], series_id)} for draft in drafts],
+                "common_names": list(dict.fromkeys(common_names)), "series_case_type": _text(series.get("case_type"))}
+
+    @app.post("/api/case-manager/series/{series_id}/intake-preview")
+    def preview_child_intake(series_id: int, body: Dict[str, Any]):
+        if "case_numbers" in body:
+            values = body["case_numbers"]
+            if not isinstance(values, list) or len(values) > INTAKE_NUMBER_LIMIT:
+                raise HTTPException(status_code=400, detail="一次最多核对 20 个案号。")
+            numbers = list(dict.fromkeys(number for value in values if (number := intake_case_no(value))))
+            return intake_preview(series_id, [{"case_no": number} for number in numbers])
+        text = body.get("text")
+        if not isinstance(text, str) or not text.strip() or len(text) > INTAKE_TEXT_LIMIT:
+            raise HTTPException(status_code=400, detail="请粘贴 24,000 字以内的通知或文书正文。")
+        return intake_preview(series_id, parse_series_intake(text, "粘贴的正文"))
+
+    @app.post("/api/case-manager/series/{series_id}/intake-upload")
+    async def preview_child_intake_upload(series_id: int, file: UploadFile = File(...)):
+        with get_db() as conn:
+            require_case(conn, series_id, "series")
+        try:
+            data = await file.read(INTAKE_FILE_LIMIT + 1)
+            if not data or len(data) > INTAKE_FILE_LIMIT:
+                raise HTTPException(status_code=400, detail="请选择 12 MB 以内的非空文件。")
+            filename = intake_value(file.filename)
+            text = await run_in_threadpool(extract_series_intake_upload, data, filename)
+        finally:
+            await file.close()
+        if len(text) > INTAKE_TEXT_LIMIT:
+            raise HTTPException(status_code=400, detail="材料文字超过 24,000 字，请缩小材料范围。")
+        drafts = parse_series_intake(text, filename)
+        return await run_in_threadpool(intake_preview, series_id, drafts)
+
+    @app.post("/api/case-manager/series/{series_id}/intake-commit")
+    def commit_child_intake(series_id: int, body: Dict[str, Any]):
+        case_no = intake_case_no(body.get("case_no"))
+        if not case_no:
+            raise HTTPException(status_code=400, detail="请核对完整案号。")
+        expected_id = body.get("expected_case_id")
+        if expected_id is not None and (type(expected_id) is not int or expected_id < 1):
+            raise HTTPException(status_code=400, detail="请选择匹配的子案。")
+        values = {key: intake_value(body.get(key)) for key in INTAKE_FIELDS}
+        calendar_changes = None
+        with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            series = require_case(conn, series_id, "series")
+            if series.get("source_status") == "deleted":
+                raise HTTPException(status_code=409, detail="请先恢复已删除的系列案。")
+            target = intake_target(intake_matches(conn, [case_no])[case_no], series_id)
+            if target["status"] == "blocked":
+                raise HTTPException(status_code=409, detail=target["reason"])
+            if expected_id is not None and target.get("id") != expected_id:
+                raise HTTPException(status_code=409, detail="匹配结果已变化，请重新核对案号。")
+            if target["status"] == "existing":
+                child_id = target["id"]
+                filled = [key for key in target["missing"] if expected_id == child_id and values[key]]
+                for key in filled:
+                    if key == "court":
+                        conn.execute("UPDATE case_manager_case_numbers SET court=?,updated_at=? WHERE id=? AND case_id=?",
+                                     (values[key], _now(), target["number_id"], child_id))
+                    else:
+                        conn.execute(f"UPDATE case_manager_cases SET {key}=? WHERE id=?", (values[key], child_id))
+                if filled:
+                    audit(conn, child_id, "updated", "收案时补齐空白字段", [
+                        {"field": key, "label": INTAKE_FIELDS[key], "before": "", "after": values[key]} for key in filled
+                    ])
+                    conn.commit()
+                return {"status": "updated" if filled else "existing", "child_id": child_id, "filled": filled,
+                        "series_code": target["series_code"], "display_name": target["display_name"]}
+            display_name = intake_value(body.get("display_name"))
+            if not display_name:
+                raise HTTPException(status_code=400, detail="请核对子案名称。")
+            child = {"display_name": display_name, "case_type": values["case_type"], "current_stage": values["current_stage"],
+                     "case_numbers": [{"case_no": case_no, "court": values["court"], "number_type": intake_value(body.get("number_type"), 50)}]}
+            parties = body.get("parties")
+            if parties is not None and (not isinstance(parties, list) or len(parties) > INTAKE_NUMBER_LIMIT):
+                raise HTTPException(status_code=400, detail="一次最多补充 20 名子案当事人。")
+            if parties:
+                combined = [_row(row) for row in conn.execute(
+                    "SELECT party_group,role,name,credit_code FROM case_manager_parties WHERE case_id=? ORDER BY sort_order,id", (series_id,),
+                )]
+                inherited = {party["name"].strip() for party in combined}
+                for party in parties:
+                    if not isinstance(party, dict):
+                        continue
+                    name = intake_value(party.get("name"), 100)
+                    if not name or name in inherited:
+                        continue
+                    inherited.add(name)
+                    combined.append({"name": name, "role": intake_value(party.get("role"), 50),
+                                     "party_group": "client" if party.get("party_group") == "client" else "other"})
+                child["parties"] = combined
+            child_id = create_child_record(conn, series, child)
+            code = conn.execute("SELECT series_code FROM case_manager_cases WHERE id=?", (child_id,)).fetchone()[0]
+            audit(conn, series_id, "updated", f"从材料新增子案 {display_name}")
+            calendar_changes = persist_child_judgment_appeals(conn, child_id, child)
+            conn.commit()
+        if sync_judgment_calendar and calendar_changes:
+            sync_judgment_calendar(*calendar_changes)
+        return {"status": "created", "child_id": child_id, "series_code": code, "display_name": display_name}
+
     @app.get("/api/case-manager/series/{series_id}/children")
     def list_children(series_id: int, q: str = "", stage: str = "", status: str = "all", risk: str = "", sort: str = "series_order", direction: str = "asc", page: int = 1, page_size: int = 100):
         with get_db() as conn:
+            conn.execute("BEGIN")
             require_case(conn, series_id, "series")
             where = ["c.parent_series_id=?", "c.case_kind='series_child'"]
             args: List[Any] = [series_id]
@@ -2196,7 +2321,10 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
                 f"SELECT c.* FROM case_manager_cases c WHERE {sql_where} ORDER BY {order_column} {order_direction},c.id {order_direction} LIMIT ? OFFSET ?",
                 [*args, size, offset],
             ).fetchall()]
-            items = [child_summary(conn, item) for item in rows]
+            common_claims = [_row(row) for row in conn.execute(
+                "SELECT * FROM case_manager_claims WHERE case_id=? ORDER BY sort_order,id", (series_id,)
+            )] if rows else []
+            items = series_child_summaries(conn, rows, common_claims, dt.date.today())
             return {"items": items, "total": total, "page": max(1, page), "page_size": size}
 
     @app.post("/api/case-manager/series/{series_id}/children")

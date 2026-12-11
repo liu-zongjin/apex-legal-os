@@ -45,10 +45,12 @@ function extract(name) { assert(declarations.has(name), name); return declaratio
   const sent = [];
   const fada = vm.createContext({URLSearchParams, location:{origin:'http://fada.test'},
     window:{parent:{postMessage:(...args)=>sent.push(args)}}, activeFadaFilters:{procedure:'执行程序'},
-    document:{getElementById:()=>({value:''})},getFilteredFadaData:()=>[{id:'fada-11111111'}]});
+    document:{getElementById:()=>({value:''})},getFilteredFadaData:()=>[
+      {id:'fada-11111111'}, {id:'fada-33333333',batch:'法答网精选答问（第二十七批）'}]});
   const fn = page.slice(page.indexOf('        function openFadaAiPanel('), page.indexOf('    </script>',page.indexOf('        function openFadaAiPanel(')));
   vm.runInContext(fn+'\nopenFadaAiPanel();',fada);
-  assert.equal(sent[0][1],'http://fada.test'); assert.equal(sent[0][0].context.ids[0],'fada-11111111');
+  assert.equal(sent[0][1],'http://fada.test');
+  assert.deepEqual([...sent[0][0].context.ids],['fada-11111111','fada-33333333']);
   fada.getFilteredFadaData=()=>[];vm.runInContext('openFadaAiPanel()',fada);assert.equal(sent[1][0].context.ids.length,0);
   vm.runInContext("activeFadaFilters={};openFadaAiPanel();openFadaAiPanel({id:'fada-22222222',question:'单条问题'});",fada);
   assert.equal(sent[2][0].context.ids,null);assert.equal(sent[3][0].context.ids[0],'fada-22222222');assert(sent[3][0].question.includes('单条问题'));

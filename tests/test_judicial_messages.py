@@ -13,6 +13,7 @@ from urllib.parse import parse_qs
 
 from backend import judicial_messages as jm
 from backend.judicial_automation import add_schema as add_automation_schema
+from backend.judicial_automation import register_routes as register_judicial_automation_routes
 from backend.case_automation import COURT_DOCUMENT_SUBDIR, bind_case_folder
 from backend.migrations import migrate_database
 from tests.case_manager_fixture import case_manager_client
@@ -1163,6 +1164,7 @@ class JudicialMessageStorageTests(unittest.TestCase):
 
 class JudicialAutomationWorkflowTests(unittest.TestCase):
     sms_path = "/api/case-manager/judicial-messages"
+    archive_scope_path = "/api/case-manager/judicial-automation/delivery-archive-scope"
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -1173,6 +1175,8 @@ class JudicialAutomationWorkflowTests(unittest.TestCase):
         self.addCleanup(staging.stop)
         self.client, self.db = case_manager_client(self.root / "case-manager.db")
         self.addCleanup(self.client.close)
+        register_judicial_automation_routes(self.client.app, self.db)
+        self.archive_since = dt.datetime.fromisoformat(self.client.get(self.archive_scope_path).json()["since"])
         with self.db() as conn:
             conn.execute("INSERT INTO case_manager_cases(id,title,created_at,updated_at) VALUES (1,'示例案件','old','old')")
             conn.execute("UPDATE case_manager_message_settings SET ai_enabled=0")
@@ -1338,7 +1342,7 @@ class JudicialAutomationWorkflowTests(unittest.TestCase):
 
     def test_sms_download_opt_in_archives_pending_attachments_and_groups_notice(self):
         no = "（2026）粤0101民初66号"
-        received = dt.datetime.now().isoformat(sep=" ", timespec="seconds")
+        received = (self.archive_since + dt.timedelta(seconds=1)).astimezone().replace(tzinfo=None).isoformat(sep=" ", timespec="seconds")
         body = f"【示例人民法院】请查收{no}电子送达材料。"
         with self.db() as conn:
             conn.execute(
@@ -1374,6 +1378,42 @@ class JudicialAutomationWorkflowTests(unittest.TestCase):
         self.assertEqual([tuple(row) for row in grouped], [("judicial_sms", message_id, 2)])
         self.assertEqual(len(list((self.case_dir / COURT_DOCUMENT_SUBDIR).glob("*.pdf"))), 2)
 
+    def test_sms_historical_documents_follow_the_saved_scope(self):
+        number = "（2026）粤0101民初66号"
+        with self.db() as conn:
+            conn.execute(
+                "INSERT INTO case_manager_case_numbers(case_id,case_no,court,created_at,updated_at) VALUES (1,?,'示例人民法院','old','old')",
+                (number,),
+            )
+            conn.execute("INSERT INTO case_manager_judicial_automation_settings VALUES ('sms_downloads',1)")
+        with patch.object(jm, "_message_rows", return_value=([], 0)), \
+                patch.object(jm, "_safe_attachment_path", side_effect=Path) as read_attachment, \
+                patch("backend.case_automation._set_court_document_default_tag"):
+            for age in (15, 90):
+                received = (self.archive_since - dt.timedelta(days=age)).isoformat()
+                message_id = self.insert_sms(f"【示例人民法院】请查收{number}电子送达材料。", received, number)
+                source = self.root / f"送达材料{age}.pdf"
+                source.write_bytes(f"%PDF-1.7\nexample-{age}".encode())
+                with self.db() as conn:
+                    conn.execute(
+                        """INSERT INTO case_manager_message_documents
+                           (message_id,source_kind,source_path,original_filename,created_at,updated_at)
+                           VALUES (?,'attachment',?,?,'old','old')""",
+                        (message_id, str(source), source.name),
+                    )
+                response = self.client.post(f"{self.sms_path}/{message_id}/reanalyze")
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["workflow_status"], "auto_written")
+                self.assertEqual(response.json()["documents"][0]["status"], "discovered")
+            for scope, count in (("new", 0), ("recent", 1), ("all", 2)):
+                self.assertEqual(self.client.put(self.archive_scope_path, json={"scope": scope}).status_code, 200)
+                response = self.client.post(f"{self.sms_path}/scan")
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(read_attachment.call_count, count)
+                self.assertEqual(len(list((self.case_dir / COURT_DOCUMENT_SUBDIR).glob("*.pdf"))), count)
+            self.assertEqual([Path(call.args[0]).name for call in read_attachment.call_args_list],
+                             ["送达材料15.pdf", "送达材料90.pdf"])
+
     def test_hearing_time_can_come_from_an_archived_arbitration_notice(self):
         from docx import Document
 
@@ -1386,7 +1426,8 @@ class JudicialAutomationWorkflowTests(unittest.TestCase):
         attachment = self.root / "开庭通知书.docx"
         notice.save(attachment)
         body = f"【示例仲裁委员会】请查收{case_no}电子送达材料。"
-        message_id = self.insert_sms(body, dt.datetime.now().isoformat(sep=" "), case_no)
+        received = (self.archive_since + dt.timedelta(seconds=1)).isoformat()
+        message_id = self.insert_sms(body, received, case_no)
         with self.db() as conn:
             conn.execute(
                 "INSERT INTO case_manager_case_numbers(case_id,case_no,court,created_at,updated_at) VALUES (1,?,'示例仲裁委员会','old','old')",

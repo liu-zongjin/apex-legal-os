@@ -1,20 +1,25 @@
 const fs=require('fs'),path=require('path'),acorn=require('acorn'),assert=require('assert');
 const {chromium,webkit}=require(process.env.STELLA_PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(__dirname,'..'),src=fs.readFileSync(path.join(root,'frontend/case-manager.js'),'utf8'),ast=acorn.parse(src,{ecmaVersion:'latest'});
-const names=['seriesWorkspaceMainToolsHtml','seriesSheetBarHtml','applySeriesCellSelectionStyles','seriesSelectionBounds','seriesMultiCellKey','cancelSeriesTableClipboard','toggleSeriesTableEditMode','seriesWorkspaceRibbonTabsHtml','setSeriesRibbonTab','switchSeriesWorkspaceTab','closeSeriesActionsMenu','toggleSeriesActionsMenu','handleSeriesActionsKeydown','renderSeriesWorkspace','archiveSeries','openCaseActionDialog','closeCaseDeleteDialog','confirmCaseDelete','actionButtons','toggleSeriesChildSelection','updateSeriesSelectionSummary'];
+const names=['seriesWorkspaceMainToolsHtml','seriesIntakeButtonHtml','seriesOverviewHtml','seriesOverviewAmountHtml','seriesAiWorkbenchHtml','seriesSheetBarHtml','applySeriesCellSelectionStyles','seriesSelectionBounds','seriesMultiCellKey','cancelSeriesTableClipboard','toggleSeriesTableEditMode','seriesWorkspaceRibbonTabsHtml','setSeriesRibbonTab','switchSeriesWorkspaceTab','closeSeriesActionsMenu','toggleSeriesActionsMenu','handleSeriesActionsKeydown','renderSeriesWorkspace','archiveSeries','openCaseActionDialog','closeCaseDeleteDialog','confirmCaseDelete','actionButtons','toggleSeriesChildSelection','updateSeriesSelectionSummary'];
 const pageHtml=fs.readFileSync(path.join(root,'frontend/case-manager.html'),'utf8');
 const caseDialog=pageHtml.slice(pageHtml.indexOf('  <div class="complete-dialog-mask" id="caseDeleteDialogMask"'),pageHtml.indexOf('  <div class="mobile-record-action-mask"'));
 const clipboardEscape=ast.body.find(n=>n.type==='ExpressionStatement'&&src.slice(n.start,n.end).includes('&&cancelSeriesTableClipboard()'));
 assert(clipboardEscape);
 const code=names.map(name=>{const n=ast.body.find(n=>n.type==='FunctionDeclaration'&&n.id.name===name);assert(n,name);return src.slice(n.start,n.end)}).join('\n')+'\n'+src.slice(clipboardEscape.start,clipboardEscape.end);
-(async()=>{for(const engine of [chromium,webkit]){const executablePath=engine===webkit?process.env.STELLA_WEBKIT_EXECUTABLE:undefined;const b=await engine.launch({headless:true,executablePath}),p=await b.newPage({viewport:{width:1440,height:900}}),errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(5000);
-await p.setContent('<section class="series-workspace show" id="seriesWorkspace"><header class="series-workspace-head"><div class="series-workspace-title"><h1 id="seriesWorkspaceTitle"></h1><p id="seriesWorkspaceSubtitle"></p></div><div class="series-workspace-ribbon-slot" id="seriesWorkspaceRibbonTabs"></div><div id="seriesWorkspaceActions" class="series-workspace-actions"></div></header><nav id="seriesWorkspaceNav" class="series-workspace-nav"></nav><main id="seriesWorkspaceBody" class="series-workspace-body"></main></section><input id="seriesImportFile" type="file">'+caseDialog);
-await p.addStyleTag({content:fs.readFileSync(path.join(root,'frontend/case-manager.css'),'utf8')});
+(async()=>{for(const engine of [chromium,webkit]){const executablePath=engine===webkit?process.env.STELLA_WEBKIT_EXECUTABLE:process.env.STELLA_CHROMIUM_EXECUTABLE;const b=await engine.launch({headless:true,executablePath}),p=await b.newPage({viewport:{width:1440,height:900}}),errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(5000);
+await p.setContent('<section class="series-workspace show" id="seriesWorkspace"><header class="series-workspace-head"><div class="series-workspace-title"><h1 id="seriesWorkspaceTitle"></h1><p id="seriesWorkspaceSubtitle"></p></div><div id="seriesWorkspaceActions" class="series-workspace-actions"></div></header><nav id="seriesWorkspaceNav" class="series-workspace-nav"></nav><main id="seriesWorkspaceBody" class="series-workspace-body"></main></section><input id="seriesImportFile" type="file">'+caseDialog);
+for (const file of ['case-manager.css','color-theme.css','apex-design-tokens.css','apex-components.css']) {
+  await p.addStyleTag({content:fs.readFileSync(path.join(root,'frontend',file),'utf8')});
+}
 await p.addScriptTag({content:`const $=id=>document.getElementById(id),seriesPendingCellSaves=new Set();const state={seriesWorkspace:{id:12,title:'示例系列案件',case_type:'合同纠纷',children:[],profile:{},stats:{total:0,stage_distribution:{}}},seriesWorkspaceTab:'children',seriesTableEditMode:true,seriesTableFocusMode:false,seriesSelectedChildIds:new Set(),seriesUndoStack:[],seriesRedoStack:[],seriesChildQuery:'',seriesCellMultiSelection:new Set()};function esc(s){return String(s)}function isOfflineReadonly(){return false}function seriesStageText(){return '待补充'}
 const SERIES_WORKSPACE_TAB_LABELS={overview:'系列案中台',children:'子案信息主表',public:'系列案公共信息'};
 const SERIES_DATA_GAP_LABELS={};
+const SERIES_ATTENTION_BUCKETS={};
 function isSeriesWorkspaceTab(tab){return Object.hasOwn(SERIES_WORKSPACE_TAB_LABELS,tab)}
 function seriesPreferredTab(){return 'overview'}
+async function readSeriesWorkspaceTab(){return {id:12,title:'示例系列案件',stats:{total:0},attention:{}}}
+function openSeriesIntake(){window.intakeOpens=(window.intakeOpens||0)+1}
 async function canLeaveSeriesPublicEditor(){return true}
 function discardSeriesPublicEditor(){}
 function closeSeriesSide(){}function renderSeriesChildTable(){
@@ -30,9 +35,25 @@ async function api(url,options){
 }function exportSeriesWorkbook(){window.lastAction='export'}function openSeriesImportHistory(){}function openSeriesBatchPanel(){window.batchOpens=(window.batchOpens||0)+1}function deleteSeries(){}async function flushSeriesTableEditors(){}function closeSeriesFilterPopover(){}function persistSeriesHash(){}function notifySeriesWorkspaceContext(){}function resizeSeriesPublicInlineEditor(){}function prepareSeriesPublicFieldOrder(){}function activateSeriesLookups(){}function seriesPublicInfoHtml(){return '<section>公共信息内容</section>'}${code} renderSeriesWorkspace();`});
 assert.deepEqual(errors, []);
 assert.equal(await p.locator('#seriesActionsToggle').count(), 1);
-for(const mode of [{width:1440,dark:false},{width:1024,dark:true},{width:700,dark:false},{width:320,dark:true}]){await p.setViewportSize({width:mode.width,height:900});await p.evaluate(dark=>document.documentElement.classList.toggle('dark-mode',dark),mode.dark);assert.equal(await p.locator('#seriesWorkspaceTitle').textContent(),'示例系列案件');await p.locator('#seriesActionsToggle').click();assert.equal(await p.locator('#seriesActionsToggle').getAttribute('aria-expanded'),'true');assert.equal(await p.getByRole('menuitem',{name:/导出 Excel/}).count(),1);await p.getByRole('menuitem',{name:/导出 Excel/}).click();assert.equal(await p.evaluate(()=>window.lastAction),'export');assert(await p.locator('#seriesActionsMenu').isHidden());await p.getByRole('tab',{name:'数据'}).click();assert.equal(await p.locator('[data-ribbon-panel]:visible').getAttribute('data-ribbon-panel'),'data');assert(await p.locator('.series-workspace-head').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-const header=await p.locator('.series-workspace-head').boundingBox(),tabs=await p.locator('.series-ribbon-tabs').boundingBox();
-assert(Math.abs(header.x+header.width/2-tabs.x-tabs.width/2)<=1);
+for(const mode of [{width:1440,dark:false},{width:1024,dark:true},{width:700,dark:false},{width:320,dark:true}]){await p.setViewportSize({width:mode.width,height:900});await p.evaluate(dark=>{document.documentElement.classList.toggle('dark-mode',dark);document.documentElement.dataset.theme=dark?'dark':'light'},mode.dark);assert.equal(await p.locator('#seriesWorkspaceTitle').textContent(),'示例系列案件');await p.locator('#seriesActionsToggle').click();assert.equal(await p.locator('#seriesActionsToggle').getAttribute('aria-expanded'),'true');assert.equal(await p.getByRole('menuitem',{name:/导出 Excel/}).count(),1);await p.getByRole('menuitem',{name:/导出 Excel/}).click();assert.equal(await p.evaluate(()=>window.lastAction),'export');assert(await p.locator('#seriesActionsMenu').isHidden());await p.getByRole('tab',{name:'数据'}).click();assert.equal(await p.locator('[data-ribbon-panel]:visible').getAttribute('data-ribbon-panel'),'data');assert(await p.locator('.series-workspace-head').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+const nav=p.locator('.series-view-segments'),navBounds=await nav.boundingBox();
+const originalTab=await p.getByRole('button',{name:'子案信息主表',exact:true}).elementHandle();
+await p.getByRole('button',{name:'材料收案',exact:true}).click();
+for(const destination of ['系列案中台','系列案公共信息','子案信息主表']) {
+  const button=p.getByRole('button',{name:destination,exact:true});
+  await button.focus();await button.press('Enter');
+  assert.equal(await button.getAttribute('aria-current'),'page');
+  assert(await button.evaluate(el=>el===document.activeElement));
+  assert.deepEqual(await nav.boundingBox(),navBounds);
+  if(destination==='系列案中台') {
+    const overview=await p.locator('.series-tab-panel.series-overview').boundingBox();
+    const workspace=await p.locator('#seriesWorkspace').boundingBox();
+    assert(overview.width>=workspace.width-48);
+    await p.getByRole('button',{name:'材料收案',exact:true}).click();
+  }
+}
+assert(await originalTab.evaluate(el=>el.isConnected));
+assert(await p.locator('.series-grid-tools-head').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
 const before=(await p.locator('.series-table-wrap').boundingBox()).y;
 await p.getByRole('button',{name:'完成编辑'}).click();
 assert.equal((await p.locator('.series-table-wrap').boundingBox()).y,before);
@@ -41,6 +62,7 @@ assert.equal((await p.locator('.series-table-wrap').boundingBox()).y,before);
 await p.getByRole('tab',{name:'开始'}).click();
 assert.equal((await p.locator('.series-table-wrap').boundingBox()).y,before);
 }
+assert.equal(await p.evaluate(()=>window.intakeOpens),8);
 await p.setViewportSize({width:1440,height:900});
 const batchButton=p.locator('#seriesSelectionBatch');
 assert(await batchButton.isHidden());

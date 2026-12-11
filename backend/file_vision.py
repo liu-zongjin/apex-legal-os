@@ -9,7 +9,7 @@ from fastapi import HTTPException
 VISUAL_SUFFIXES = {'.pdf', '.png', '.jpg', '.jpeg', '.webp', '.gif'}
 
 
-def profile(path, question=''):
+def profile(path, question='', *, min_image_coverage=None):
     """Cheap local inspection; use native PDF text before allocating image work."""
     import re
     if Path(path).suffix.lower() != '.pdf':
@@ -28,7 +28,10 @@ def profile(path, question=''):
             picture_area = sum(rect.get_area() for item in pictures for rect in page.get_image_rects(item[0]))
             scanned = len(text.strip()) < 50 and (bool(pictures) or bool(page.get_drawings()))
             graphic_content = len(text.strip()) < 300 and picture_area > page.rect.get_area() * .25
-            if scanned or graphic_content or (force_visual and (pictures or page.get_drawings())):
+            # A searchable OCR layer does not replace a substantial original
+            # image for callers that need to read the actual scan or form.
+            image_overlay = min_image_coverage is not None and picture_area >= page.rect.get_area() * min_image_coverage
+            if scanned or graphic_content or image_overlay or (force_visual and (pictures or page.get_drawings())):
                 visual.append(index)
     return {'text': '\n\n'.join(texts), 'visual_pages': visual}
 

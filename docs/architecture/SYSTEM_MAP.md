@@ -145,8 +145,11 @@ the retired native client is not part of routine build or acceptance checks.
 The filing workspace also has a separate application-for-enforcement review
 path. It namespaces execution tasks by filing type and source folder, retains
 legacy tasks as civil first instance, and recognizes selected execution materials
-with the configured filing model. When that model supports images, scanned pages
-are read visually; otherwise the existing local OCR path is used. Reviewed
+with the configured filing model. When that model supports images, scanned pages,
+including raster pages with a searchable overlay, are sent directly to that
+resolved model. Other readable text pages retain native extraction. During
+processing, version-bound previews expose grounded application and basis fields
+without overwriting reviewed input or persisting provisional values. Reviewed
 execution drafts can be written through an isolated one-click workflow for a
 single applicant, lawyer representation and a civil/commercial basis.
 The writer can generate the service-address confirmation using the account's
@@ -157,14 +160,38 @@ submits it.
 After party read-back, the execution writer fills a missing draft title from
 the applicant and respondents and verifies the stored title. A reviewed company
 phone or an existing portal company phone takes precedence over the local
-default. Reviewed payee details are stored in the existing task snapshot.
-Account source files are excluded from the draft's uploaded materials. After
-explicit account confirmation, the writer matches the exact bank branch and
-reuses an exact signed court profile, or creates a company profile using the
-account's saved signature and the reviewed payee contact. It then generates the
-confirmation for the verified applicant and checks the applicant ID and attached
-file. Profile creation and attachment are checkpointed separately so an
-interrupted write can be verified before continuing.
+default. The local review shows the preset in the input while keeping it distinct
+from a reviewed phone number. The execution writer uses the company contact
+field identified in the court's party template for both writes and read-back.
+Older draft checkpoints without this mapping refresh the template on resume.
+The execution workspace can recognize materials, write or resume the draft, and
+read it back from one action. The job detail reports material progress during
+recognition, and the review form reveals newly filled fields without moving the
+outer workspace. The center pane follows the most recently filled field within
+its own scroll area. Civil and execution reviews share workspace chrome and
+section navigation styling. Each mode supplies its own destinations. Read-back puts unresolved items first. Payee
+details and verified source versions are stored in the existing task snapshot.
+Account source files are excluded from uploaded materials. A unique existing
+signed court profile can be matched by applicant name and document number plus
+any supplied account details. A blank payment contact defaults to the primary
+lawyer's mobile for new confirmations. The value stays distinct from an
+explicitly entered payment contact. Bank matching removes form captions and
+uses the court's directory to resolve the official branch name. If no signed profile exists, complete account data
+from a verified payment source or confirmed entry is matched to an exact bank
+branch and signed with the active filing account's saved signature. A fee-refund
+form supplies an editable account suggestion for the same applicant. A complete
+account that needs authorization opens a confirmation in the draft read-back
+dialog. Consent applies to the displayed account and continues the same draft.
+Profile
+creation and applicant attachment are checkpointed separately and reconciled
+with the original draft before retrying.
+Known payment attachments are read early within the visualization budget.
+Vision-enabled recognition uses original page images for scans, including a
+payment-only retry. Vision failure reports incomplete recognition. The
+text-only configuration uses local OCR and keeps its account values editable.
+Payment-only recognition reads selected payment attachments and updates the
+original local task without calling the court.
+Payment issues identify the source file and the reason it needs review.
 
 The court's public frontend inspected on 2026-12-09 identifies the execution
 wizard by `1501_000001-1002`. Its basis editor reads an execution-basis
@@ -172,26 +199,55 @@ category and, for applicable categories, an original case number; it also
 maintains the issuing institution and basis-document number. The case-information
 page has execution reason, request, and multiple execution-target types, with
 corresponding amount, conduct, property-rights, movable and immovable fields.
+Stella extracts the complete facts-and-reasons section from the selected
+application, records its source, and verifies the full reason in the official
+draft after the other draft operations. Text exceeding the portal's limit stays
+available in local review.
 The public frontend invokes `PATCH /api/v3/layy/ysxx` and
 `PATCH /api/v3/zxyj` to save parts of that basis. A labelled, unsubmitted test
 draft was used to verify creation, basis, party and agent writes, and material
 uploads with read-back; synthetic parties and attachments were then removed.
 The execution-only writer keeps the reviewed original case number locally and
 uses the reviewed effective document number for the portal's linked case and
-basis fields. If a distinct effective document number is absent from the portal's
-list, the writer follows the portal's manual-entry path using its court choices
-and case-status check. It reuses the verified court, basis match and template
+basis fields. Recognition infers the category from the selected effective
+document's heading or attributable case number, and rejects ungrounded new
+model case numbers. Prior drafts with an unambiguous civil merits number can
+recover a blank category. The web workspace and write endpoint share one
+field-level preflight. Blocked attempts leave the draft job and run history
+unchanged. If an effective document number is absent from the portal's list,
+the writer follows the portal's manual-entry path using its court choices and
+case-status check. For the same original and effective number, the portal must
+confirm its status and effectiveness before manual entry. It reuses the verified court, basis match and template
 after restart while those inputs stay unchanged. It reads back the original
 draft before resuming, skips matching records and verified attachments, and
 retries an interrupted binary transfer from the start of that file. A write
 with an uncertain outcome requires a unique read-back or manual verification.
-The execution wizard's separate property-clue record attaches the file to a
-confirmed respondent. An Other material stays pending if the court template
-does not provide a matching destination. The writer
-does not call the final submission endpoint. The court's `000015` dictionary
-maps the Hong Kong/Macao travel permit to `1501_000015-4`; execution party
-mapping keeps it distinct from a resident identity card. Existing civil filing
-continues using its separate flow.
+Recognition uses scanned headings and body text to classify unnamed materials.
+The execution wizard's property-clue record links each file to respondents
+supported by explicit ownership text, a clear operative preservation order,
+or an existing manual choice. Scanned property materials use page-level visual
+recognition and record unread pages. Job detail projects matching respondents
+for the current file version independently of editable selections. The read-back
+checks all expected links. Unclassified attachments use an actual, uniquely
+matched Other material slot when available. When the draft has no Other slot,
+those attachments stay local and do not count as outstanding. The execution
+writer reads the court's `dllx` dictionary, fills `委托代理` for lawyers and
+verifies that value when creating or updating their records. The lawyer template
+also drives nationality, address, and legal-aid mapping. An empty agent address
+uses the firm address saved in Stella's settings, and legal aid defaults to no.
+Electronic delivery defaults to yes for each agent with no explicit local
+choice. The writer and read-back honor an explicit choice for that agent.
+The writer stops at the read-back before final submission. Execution recognition
+checks individual identity pages and retains complete type and number pairs for
+the same person, including older mixed image-and-text travel permit scans. It
+keeps a separately printed renewal count out of the certificate number. The writer reads
+the portal's current `sfzjlx` options before drafting, resolves exact or known
+equivalent labels and uses the configured filing model for remaining ambiguous
+labels. The classifier receives type labels and selects from the live options.
+Unmatched documents are returned as field-level issues. The selected pair is
+recorded for draft read-back and retry. The review exposes the official label
+and read-back status while the selected pair and holder still match. Existing
+civil filing uses its separate flow.
 
 The existing Token API workflow resolves court identity and province/city from
 the official court directory, verifies that the court supports civil first
@@ -718,6 +774,13 @@ use separate scope hashes inside shared database history; the old browser histor
 is removed only after successful import. Model menus, input controls, files,
 presets and exports remain the shared workspace implementation. No migration or
 new polling timer is added.
+
+Batch 27 follows the regular answer, AI and case-link workflows. The runtime
+cache can hold the verified court text, while the bundled corpus carries marked
+summaries and the source link to supersede faulty older cache entries. Restating
+the same question can preserve its ID. Replacing a different question retains
+the historical ID for its notes and existing case links. Saved AI conclusions
+for a revised source require a matching source revision.
 
 ## Settings refresh state (2026-11-15)
 
@@ -1401,6 +1464,14 @@ Turning an automation off preserves case suggestions and explicit actions.
 Background SMS downloads are separately opt-in because the provider can submit
 an electronic receipt. The case ledger resolves current and historical SMS
 references through the existing case-manager SMS deep link.
+
+Settings → Workspace exposes one delivery archive scope for Court Online and SMS.
+The local preference persists the start of the default new-delivery window on
+first launch of this version. Changing the setting starts a new window, with a
+30-day lookback for the recent option and no date filter for all time. The
+archive workers compare the portal's delivery timestamp and the SMS receipt
+timestamp before selecting automatic work. Explicit archive actions keep their
+existing behavior.
 
 Judgment reminders share the State Council holiday calendar in
 `backend/legal_deadlines.py`. Case-number saves and confirmed Court Online
@@ -2466,7 +2537,20 @@ Confirmation rechecks the scope in the write transaction and uses the existing
 batch record to replay the receipt. Existing callers without a preview still work.
 Large desktop browse grids keep frozen rows and mount a scroll window. The full
 table remains available, and editing continues to render the full grid.
-Shell 487 refreshes the assets and retains existing offline data and tab storage.
+The page title and view selector occupy the same space in all three views.
+Spreadsheet commands belong to the main table, outside the shared header.
+The paginated child endpoint loads relationships in batches limited to the
+current page and reuses the same projection as the full table.
+
+Material intake starts from pasted text, a document or a recognized folder.
+It resolves normalized case numbers before creating or filling a child record.
+Confirmation checks the match again under the write transaction. Existing
+nonempty fields and ambiguous matches remain available for manual review.
+Cross-case AI review is opt-in. It bounds the record scope and excerpts,
+reuses the existing provider in a single attempt, and checks quoted text
+against the selected sources. It does not change case records. A selected
+child can still open the ordinary case tools for deeper work.
+Shell 490 refreshes the assets and retains existing offline data and tab storage.
 
 
 ## Public statistics integrity and calendar-day activity (2026-11-30)

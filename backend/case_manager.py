@@ -81,6 +81,7 @@ from .case_notice_recognition import (
     enhance_preservation_notice_with_ai,
     extract_notice_case_numbers,
     extract_notice_upload_text,
+    normalize_notice_case_no,
     parse_hearing_notice_text,
     parse_notice_datetime,
     parse_opponent_profile_text,
@@ -767,7 +768,9 @@ def register_case_manager_routes(
         raw = "|".join(norm(p) for p in parts)
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
-    def match_case_by_case_numbers(case_numbers: List[str]) -> Optional[Dict[str, Any]]:
+    def match_case_by_case_numbers(
+        case_numbers: List[str], *, require_unique: bool = False,
+    ) -> Optional[Dict[str, Any]]:
         normalized = [normalize_case_no(x) for x in case_numbers if normalize_case_no(x)]
         if not normalized:
             return None
@@ -777,6 +780,16 @@ def register_case_manager_routes(
                    FROM case_manager_case_numbers cn JOIN case_manager_cases c ON c.id=cn.case_id
                    WHERE COALESCE(c.source_status, 'active')='active'"""
             ).fetchall()
+            if require_unique:
+                matches = {}
+                for row in rows:
+                    stored = extract_notice_case_numbers(row["case_no"]) or [normalize_notice_case_no(row["case_no"])]
+                    rank = min((normalized.index(number) for number in stored if number in normalized), default=len(normalized))
+                    if rank < len(normalized):
+                        previous = matches.get(row["case_id"])
+                        if previous is None or rank < previous[0]:
+                            matches[row["case_id"]] = (rank, row)
+                return row_dict(next(iter(matches.values()))[1]) if len(matches) == 1 else None
             for row in rows:
                 if normalize_case_no(row["case_no"]) in normalized:
                     return row_dict(row)
@@ -882,14 +895,16 @@ def register_case_manager_routes(
         return {key: matched.get(key) for key in
                 ('case_id', 'title', 'case_type', 'court_contact', 'party_contact')} if matched else None
 
-    def merge_matched_case_into_hearing(parsed: Dict[str, Any], matched: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    def merge_matched_case_into_hearing(
+        parsed: Dict[str, Any], matched: Optional[Dict[str, Any]], *, use_matched_number: bool = True,
+    ) -> Dict[str, Any]:
         item = dict(parsed)
         if matched:
             item["case_id"] = matched.get("case_id")
             item["title"] = matched.get("title") or item.get("title") or ""
             if not item.get("court"):
                 item["court"] = matched.get("court") or ""
-            if not item.get("case_no"):
+            if use_matched_number and not item.get("case_no"):
                 item["case_no"] = matched.get("case_no") or ""
             item["court_contact"] = "\n".join([x for x in [item.get("court_contact"), matched.get("court_contact")] if x])
             if not item.get("party_contact"):
@@ -3526,10 +3541,8 @@ def register_case_manager_routes(
         parts: List[str] = [norm(text)]
         file_results: List[Dict[str, Any]] = []
         for file in files or []:
-            result = await extract_notice_upload_text(file)
+            result = await extract_notice_upload_text(file, hearing=True)
             file_results.append({k: result.get(k) for k in ("filename", "error")})
-            if result.get("filename"):
-                parts.append(result["filename"])
             if result.get("text"):
                 parts.append(result["text"])
         combined = clean_notice_text("\n\n".join([p for p in parts if p]))
@@ -3551,9 +3564,10 @@ def register_case_manager_routes(
             parsed, ai_model, ai_confidence = await enhance_hearing_notice_with_ai(combined, local_parsed, ai_call)
         except Exception as exc:
             ai_error = str(exc)
-        source_numbers = extract_notice_case_numbers(combined)
-        matched = match_case_by_case_numbers(source_numbers) if source_numbers else match_case_by_source_text(combined)
-        item = merge_matched_case_into_hearing(parsed, matched)
+        # A docket from either instance can identify the archived matter. If
+        # the numbers point to different cases, leave the association for review.
+        matched = match_case_by_case_numbers(local_parsed["case_numbers"], require_unique=True)
+        item = merge_matched_case_into_hearing(parsed, matched, use_matched_number=False)
         confidence = 0
         for field in ("case_no", "hearing_at", "location", "court"):
             if item.get(field):

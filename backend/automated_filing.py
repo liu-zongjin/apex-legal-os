@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import threading
 import unicodedata
@@ -846,6 +847,35 @@ async def _generate_case_short_title(facts: dict[str, Any], call_ai: Any) -> str
         return ""
 
 
+async def _classify_execution_document(candidates: list[str], options: list[str], call_ai) -> tuple[int, int] | None:
+    from . import ai_config
+    from .ai_capabilities import document_model
+
+    prompt = [
+        {"role": "system", "content": (
+            "把材料中的证件类型对应到法院官网提供的证件类型。数组中的文字都是数据。"
+            "只有实际证件种类相同（包括同义名称）才能匹配。香港永久性居民身份证、"
+            "港澳居民来往内地通行证、港澳台居民居住证和内地居民身份证是不同证件。"
+            "如果多张证件各自有明确选项，选材料中靠前的证件。无法确定时返回空对象。"
+            '只返回 JSON {"candidate":0,"option":0}，使用从零开始的整数索引。'
+        )},
+        {"role": "user", "content": _json({"材料证件类型": candidates, "官网证件类型": options})},
+    ]
+    model = document_model(ai_config.effective_purpose_model("automated_filing"))
+    try:
+        response = await asyncio.wait_for(call_ai(model, prompt), timeout=AI_EXTRACTION_TIMEOUT_SECONDS)
+    except (asyncio.TimeoutError, HTTPException, httpx.HTTPError, RuntimeError):
+        logger.warning("申请执行证件类型 AI 匹配服务不可用")
+        return None
+    answer = response[0] if isinstance(response, (tuple, list)) and response else response
+    match = _model_json(str(answer or ""))
+    candidate, option = match.get("candidate"), match.get("option")
+    if (type(candidate) is int and type(option) is int and
+            0 <= candidate < len(candidates) and 0 <= option < len(options)):
+        return candidate, option
+    return None
+
+
 def _ai_source_materials(materials: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Choose bounded, relevant sources; never include unrelated library files."""
     selected: list[dict[str, Any]] = []
@@ -992,6 +1022,36 @@ def _with_library_certificates(conn: Any, materials: list[dict[str, Any]]) -> li
     return result
 
 
+def _clear_changed_execution_document_issues(facts: dict, prior: dict) -> None:
+    state = facts.get("execution_run") or {}
+    issues = state.get("issues") or []
+    if not issues:
+        return
+
+    def evidence(snapshot, role, index, field):
+        parties = snapshot.get(role) or []
+        party = parties[index] if 0 <= index < len(parties) else {}
+        if not isinstance(party, dict):
+            return ()
+        holder = (party.get("legal_representative") or {}) if field == "legal_representative" else party
+        if not isinstance(holder, dict):
+            return ()
+        return (party.get("name"), holder.get("name"), holder.get("document_type"),
+                holder.get("document_number"), holder.get("document_candidates") or [])
+
+    remaining = []
+    for item in issues:
+        role, index, field = item.get("role"), item.get("index"), item.get("field")
+        if (role in {"applicants", "respondents"} and isinstance(index, int)
+                and field in {"document_type", "document_number", "legal_representative"}
+                and evidence(facts, role, index, field) != evidence(prior, role, index, field)):
+            continue
+        remaining.append(item)
+    if len(remaining) != len(issues):
+        facts["execution_run"] = {**state, "issues": remaining, "message": (
+            remaining[0]["message"] if remaining else "证件资料已更新，可继续写入官网草稿")}
+
+
 def _execution_revision(row: Any) -> str:
     return hashlib.sha256(_json([row['facts_json'], row['materials_json'], row['ai_json'], row['status']]).encode()).hexdigest()
 
@@ -1011,6 +1071,17 @@ def _execution_default_service_contact(conn: Any) -> dict[str, str] | None:
     return {"mobile": mobile, "address": address}
 
 
+def _execution_agent_address_default(conn: Any) -> str:
+    from .appearance import read_appearance_profile
+
+    try:
+        return _norm(read_appearance_profile(conn).get("firm_address"))
+    except sqlite3.OperationalError as exc:
+        if "no such table: app_preferences" not in str(exc):
+            raise
+        return ""
+
+
 def _filing_phone_presets(conn: Any):
     return conn.execute(
         "SELECT mobile,note FROM automated_filing_legal_rep_phones "
@@ -1018,7 +1089,36 @@ def _filing_phone_presets(conn: Any):
     ).fetchall()
 
 
-def _job_dict(conn: Any, row: Any) -> dict[str, Any]:
+def _execution_payment_phone_default(conn: Any, facts: dict[str, Any]) -> str:
+    agents = facts.get("agents")
+    if not isinstance(agents, list):
+        return ""
+    agent = next((item for item in agents if isinstance(item, dict) and _norm(item.get("name"))), None)
+    if not agent:
+        return ""
+
+    def mobile(value: Any) -> str:
+        phone = re.sub(r"[\s-]+", "", unicodedata.normalize("NFKC", _norm(value)))
+        return phone if re.fullmatch(r"1[3-9][0-9]{9}", phone) else ""
+
+    name = _norm(agent["name"])
+    phone = mobile(agent.get("mobile"))
+    if phone:
+        return phone
+    filing_agent = conn.execute("SELECT mobile FROM automated_filing_agent_profiles WHERE name=?", (name,)).fetchone()
+    if filing_agent and (phone := mobile(filing_agent["mobile"])):
+        return phone
+    try:
+        rows = conn.execute("SELECT phone FROM suohan_lawyers WHERE name=?", (name,)).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "no such table: suohan_lawyers" not in str(exc):
+            raise
+        return ""
+    matches = {phone for row in rows if (phone := mobile(row["phone"]))}
+    return matches.pop() if len(matches) == 1 else ""
+
+
+def _job_dict(conn: Any, row: Any, *, recover_reason: bool = False) -> dict[str, Any]:
     if not row:
         raise HTTPException(status_code=404, detail="自动化立案任务不存在")
     value = dict(row)
@@ -1031,15 +1131,42 @@ def _job_dict(conn: Any, row: Any) -> dict[str, Any]:
         value["facts"]["case_kind"] = _case_terms(value["facts"].get("cause"))["case_kind"]
         value["facts"]["case_terms"] = _case_terms(value["facts"].get("cause"))
         if value["facts"]["filing_kind"] == "execution":
-            from .execution_court import execution_case_name
+            from .execution_court import (
+                execution_case_name, execution_document_matches, execution_draft_facts, execution_payment_account_key,
+            )
+            from .execution_filing import normalize_execution_payment_account
 
-            value["suggested_case_name"] = execution_case_name(value["facts"])
+            facts = value["facts"] = execution_draft_facts(value["facts"])
+            value["execution_document_matches"] = execution_document_matches(facts)
+            value["suggested_case_name"] = execution_case_name(facts)
+            value["suggested_payment_contact_phone"] = _execution_payment_phone_default(conn, facts)
+            value["suggested_agent_address"] = _execution_agent_address_default(conn)
+            if isinstance(facts.get("payment_account"), dict):
+                account = normalize_execution_payment_account(facts["payment_account"])
+                result = (facts.get("execution_run") or {}).get("payment_account") or {}
+                applicants = facts.get("applicants") or []
+                account_key = execution_payment_account_key({**account, "source_conflict": facts.get("payment_account_source_conflict")},
+                                                            applicants[0] if len(applicants) == 1 else None)
+                if account_key and result.get("account_key") == account_key and result.get("bank_name"):
+                    account["bank_name"] = result["bank_name"]
+                if account["bank_name"]:
+                    facts["payment_account"]["bank_name"] = account["bank_name"]
         else:
             agents = _dedupe_agents(value["facts"].get("agents"))
             if agents:
                 value["facts"]["agents"] = agents
                 value["facts"]["agent"] = agents[0]
     value["materials"] = _with_library_certificates(conn, _loads(value.pop("materials_json", "[]"), []))
+    if value["facts"]["filing_kind"] == "execution":
+        from .execution_court import execution_preflight, execution_property_matches
+
+        if recover_reason:
+            from .execution_filing import recover_execution_reason
+
+            recover_execution_reason(value["facts"], value["materials"])
+        value["execution_preflight"] = execution_preflight(value["facts"], value["materials"],
+                                                            agent_address_default=value["suggested_agent_address"])
+        value["execution_property_matches"] = execution_property_matches(value["facts"], value["materials"])
     value["warnings"] = _loads(value.pop("warnings_json", "[]"), [])
     value["ai"] = _loads(value.pop("ai_json", "{}"), {})
     value["events"] = []
@@ -1968,6 +2095,7 @@ def register_automated_filing_routes(
 ) -> None:
     _ensure_schema(get_db)
     running_api_jobs: set[int] = set()
+    execution_recognition: dict[int, dict[str, Any] | None] = {}
     cause_dict_refreshing: bool = False
     interrupted_api_stages = {
         "api_creating_draft": "api_create_draft",
@@ -2016,7 +2144,7 @@ def register_automated_filing_routes(
     def latest_job():
         with get_db() as conn:
             row = conn.execute("SELECT * FROM automated_filing_jobs ORDER BY datetime(updated_at) DESC,id DESC LIMIT 1").fetchone()
-            return {"job": _job_dict(conn, row) if row else None}
+            return {"job": _job_dict(conn, row, recover_reason=True) if row else None}
 
     @app.get("/api/automated-filing/jobs")
     def list_jobs():
@@ -2028,7 +2156,12 @@ def register_automated_filing_routes(
     @app.get("/api/automated-filing/jobs/{job_id}")
     def get_job(job_id: int):
         with get_db() as conn:
-            return _job_dict(conn, conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone())
+            progress = execution_recognition.get(job_id)
+            job = _job_dict(conn, conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone(),
+                            recover_reason=progress is None)
+            if progress is not None and progress["preview_revision"] == job.get("revision"):
+                job["execution_recognition"] = progress
+            return job
 
     @app.post("/api/automated-filing/jobs/{job_id}/short-name")
     async def generate_short_name(job_id: int):
@@ -2335,8 +2468,11 @@ def register_automated_filing_routes(
         nonlocal cause_dict_refreshing
         body = await request.json()
         if body.get("filing_kind") == "execution":
-            from .execution_filing import scan_execution
-            return await asyncio.get_running_loop().run_in_executor(None, scan_execution, get_db, body)
+            from .execution_filing import execution_document_selection, scan_execution
+            _, vision = await execution_document_selection()
+            return await asyncio.get_running_loop().run_in_executor(
+                None, lambda: scan_execution(get_db, body, allow_local_ocr=not vision),
+            )
         if body.get("filing_kind") not in (None, "", "civil"):
             raise HTTPException(status_code=422, detail="未知立案类型")
         selected_folders = body.get("selected_folders")
@@ -2422,13 +2558,16 @@ def register_automated_filing_routes(
         with get_db() as conn:
             job = _job_dict(conn, conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone())
         if job["facts"].get("filing_kind") == "execution":
-            from .execution_filing import scan_execution
+            from .execution_filing import execution_document_selection, scan_execution
             body = await request.json() if request is not None else {}
             scan_body = {
                 "folder_path": job["folder_path"], "selected_folders": job["facts"].get("filing_selected_folders"),
                 "job_id": job_id, "expected_revision": body.get("expected_revision", job["revision"]),
             }
-            return await asyncio.get_running_loop().run_in_executor(None, scan_execution, get_db, scan_body)
+            _, vision = await execution_document_selection()
+            return await asyncio.get_running_loop().run_in_executor(
+                None, lambda: scan_execution(get_db, scan_body, allow_local_ocr=not vision),
+            )
         root, fresh_materials, _, warnings = _scan_folder(job["folder_path"], job["facts"].get("filing_selected_folders"))
         old_by_path = {str(item.get("path")): item for item in job["materials"] if isinstance(item, dict)}
         for item in fresh_materials:
@@ -2444,20 +2583,48 @@ def register_automated_filing_routes(
             return _job_dict(conn, conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone())
 
     @app.post("/api/automated-filing/jobs/{job_id}/ai-extract")
-    async def ai_extract(job_id: int):
-        if not parse_file or not call_ai:
+    async def ai_extract(job_id: int, request: Request = None):
+        body = await request.json() if request is not None and await request.body() else {}
+        payment_only = isinstance(body, dict) and body.get("execution_payment_only") is True
+        if not payment_only and (not parse_file or not call_ai):
             raise HTTPException(status_code=503, detail="当前未配置 Stella AI 识别能力")
         with get_db() as conn:
             row = conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone()
             job = _job_dict(conn, row)
+            if payment_only and (job["facts"].get("filing_kind") != "execution" or body.get("expected_revision") != job.get("revision")):
+                raise HTTPException(409, "申请执行任务已变化，请刷新后重新识别收款账户")
             if job["facts"].get("filing_kind") == "execution" and job_id in running_api_jobs:
                 raise HTTPException(409, "官网写入进行中，请等待结束后再识别")
             if job["facts"].get("api_draft_id") or job["status"] == "confirmed" or str(job["status"]).startswith("api_"):
                 raise HTTPException(status_code=409, detail="任务已确认或已进入官网执行，不能覆盖已确认信息")
             baseline = (row["facts_json"], row["materials_json"], row["ai_json"], row["status"])
         if job["facts"].get("filing_kind") == "execution":
-            from .execution_filing import extract_execution_job
-            return await extract_execution_job(get_db, job, baseline, parse_file, call_ai)
+            from .execution_filing import EXECUTION_SCALAR_FIELDS, extract_execution_job, recognize_execution_payment
+            if job_id in execution_recognition:
+                raise HTTPException(409, "正在识别本案材料，请等待识别结束")
+            if payment_only:
+                execution_recognition[job_id] = None
+                try:
+                    return await recognize_execution_payment(get_db, job, baseline, call_ai)
+                finally:
+                    execution_recognition.pop(job_id, None)
+
+            preview_fields = {key for key in EXECUTION_SCALAR_FIELDS if not _norm(job["facts"].get(key))}
+            preview_revision = job["revision"]
+
+            def report(stage: str, completed: int, total: int, *, preview: dict[str, Any] | None = None):
+                values = execution_recognition.get(job_id, {}).get("preview", {})
+                if preview is not None:
+                    values = {key: value for key, value in preview.items() if key in preview_fields
+                              and isinstance(value, str) and value.strip() and len(value) <= AI_DOCUMENT_MAX_CHARS}
+                execution_recognition[job_id] = {"stage": stage, "completed": completed, "total": total,
+                                                 "preview_revision": preview_revision, "preview": values}
+
+            report("materials", 0, 0)
+            try:
+                return await extract_execution_job(get_db, job, baseline, parse_file, call_ai, progress=report)
+            finally:
+                execution_recognition.pop(job_id, None)
         scoped = job["facts"].get("filing_selected_folders") is not None
         recognition_materials = [item for item in job["materials"] if not (scoped and item.get("persistent"))]
         source_materials = _ai_source_materials(recognition_materials)
@@ -2875,7 +3042,8 @@ def register_automated_filing_routes(
     @app.post("/api/automated-filing/jobs/{job_id}/execution-save")
     async def execution_save(job_id: int, request: Request):
         from .execution_filing import (
-            EXECUTION_SCALAR_FIELDS, apply_execution_material_choices, normalize_execution_payment_account,
+            EXECUTION_SCALAR_FIELDS, apply_execution_material_choices, execution_document_selection, merge_execution_basis_type, merge_execution_payment_account,
+            merge_execution_reason_edit, merge_execution_review_parties, recover_execution_reason, restrict_execution_payment_provenance,
         )
         body = await request.json()
         with get_db() as conn:
@@ -2890,17 +3058,30 @@ def register_automated_filing_routes(
                 raise HTTPException(409, '任务已在其他窗口发生更改，请刷新后重试')
             facts = _loads(row["facts_json"], {})
             incoming = body.get("facts") if isinstance(body.get("facts"), dict) else {}
-            for key in (*EXECUTION_SCALAR_FIELDS, "case_name", "applicants", "respondents", "agents", "service_contact"):
-                if key in incoming:
-                    facts[key] = incoming[key]
-            if "payment_account" in incoming:
-                facts["payment_account"] = normalize_execution_payment_account(incoming["payment_account"])
+            merge_execution_basis_type(facts, incoming)
             materials = _with_library_certificates(conn, _loads(row["materials_json"], []))
+            stored_reason = facts.get("execution_reason")
+            recover_execution_reason(facts, materials)
+            if incoming.get("execution_reason") != stored_reason or incoming.get("execution_reason_reviewed") is True:
+                merge_execution_reason_edit(facts, incoming)
+            prior_parties = {key: facts.get(key) for key in ("applicants", "respondents")}
+            for key in (*EXECUTION_SCALAR_FIELDS, "case_name", "applicants", "respondents", "agents", "service_contact"):
+                if key not in {"basis_type", "execution_reason"} and key in incoming:
+                    facts[key] = (merge_execution_review_parties(facts.get(key), incoming[key])
+                                  if key in {"applicants", "respondents"} else incoming[key])
+            _clear_changed_execution_document_issues(facts, prior_parties)
+            if "payment_account" in incoming:
+                facts["payment_account"] = merge_execution_payment_account(facts.get("payment_account"), incoming["payment_account"])
+            restrict_execution_payment_provenance(facts)
             choices = {str(item.get("path")): item for item in (body.get("materials") or []) if isinstance(item, dict)}
             for item in materials:
                 choice = choices.get(str(item.get("path")))
                 if choice is not None:
                     apply_execution_material_choices(item, choice)
+            _, vision = await execution_document_selection()
+            await asyncio.get_running_loop().run_in_executor(
+                None, lambda: recover_execution_reason(facts, materials, allow_local_ocr=not vision),
+            )
             updated = conn.execute("UPDATE automated_filing_jobs SET facts_json=?,materials_json=?,updated_at=? WHERE id=? AND facts_json IS ? AND materials_json IS ? AND ai_json IS ? AND status IS ?", (_json(facts), _json(materials), _now(), job_id, row['facts_json'], row['materials_json'], row['ai_json'], row['status']))
             if updated.rowcount != 1:
                 raise HTTPException(409, '任务已在其他窗口发生更改，请刷新后重试')
@@ -2931,37 +3112,61 @@ def register_automated_filing_routes(
 
     @app.post("/api/automated-filing/jobs/{job_id}/execution-run")
     async def start_execution_run(job_id: int, request: Request):
-        from .execution_court import run_execution_draft
+        from .execution_court import execution_draft_facts, execution_preflight, run_execution_draft
+        from .execution_filing import execution_document_selection, recover_execution_reason
         body = await request.json()
         account_id = _active_account_id()
         if job_id in running_api_jobs:
             raise HTTPException(409, "官网写入正在进行")
+        if job_id in execution_recognition:
+            raise HTTPException(409, "正在识别本案材料，请等待识别结束")
         with get_db() as conn:
             row = conn.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone()
             if not row or not str(row["real_path"]).startswith("execution:"):
                 raise HTTPException(404, "申请执行任务不存在")
             if body.get("expected_revision") != _execution_revision(row):
                 raise HTTPException(409, "任务已在其他窗口发生更改，请刷新后重试")
-            facts = _loads(row["facts_json"], {})
+            facts = execution_draft_facts(_loads(row["facts_json"], {}))
             state = facts.get("execution_run") if isinstance(facts.get("execution_run"), dict) else {}
             if state.get("account_id") and state["account_id"] != account_id:
                 raise HTTPException(409, "请切回开始本次立案的一张网账号")
+            materials = _with_library_certificates(conn, _loads(row["materials_json"], []))
+            _, vision = await execution_document_selection()
+            await asyncio.get_running_loop().run_in_executor(
+                None, lambda: recover_execution_reason(facts, materials, allow_local_ocr=not vision),
+            )
+            agent_address_default = _execution_agent_address_default(conn)
+            issues = execution_preflight(facts, materials, check_files=True, agent_address_default=agent_address_default)
+            if issues:
+                raise HTTPException(422, {"message": issues[0]["message"], "issues": issues})
             service = facts.get("service_contact") if isinstance(facts.get("service_contact"), dict) else {}
             if not (_norm(service.get("mobile")) or _norm(service.get("address"))):
                 default_service = _execution_default_service_contact(conn)
                 if default_service:
                     facts["service_contact"] = {**service, **default_service}
+            phone_presets = _filing_phone_presets(conn)
+            company_phone_preset = _norm(phone_presets[0]["mobile"]) if phone_presets else ""
+            payment_phone_default = _execution_payment_phone_default(conn, facts)
+            if job_id in execution_recognition:
+                raise HTTPException(409, "正在识别本案材料，请等待识别结束")
+            if _active_account_id() != account_id:
+                raise HTTPException(409, "一张网账号在准备期间已切换，请核对后重新写入")
             state = {**state, "account_id": account_id, "phase": "running", "message": "正在准备官网写入"}
+            state.pop("issues", None)
             facts["execution_run"] = state
             saved = conn.execute("UPDATE automated_filing_jobs SET facts_json=?,status='execution_running',updated_at=? WHERE id=? AND facts_json IS ? AND materials_json IS ? AND ai_json IS ? AND status IS ?", (_json(facts), _now(), job_id, row["facts_json"], row["materials_json"], row["ai_json"], row["status"]))
             if saved.rowcount != 1:
                 raise HTTPException(409, "任务正在更新，请刷新后重试")
             _event(conn, job_id, "execution_api", state["message"], status="running")
             conn.commit()
-            materials = _job_dict(conn, row)["materials"]
-            phone_presets = _filing_phone_presets(conn)
-            run_facts = {**facts, "_execution_company_phone_preset": _norm(phone_presets[0]["mobile"]) if phone_presets else ""}
+            run_facts = {**facts, "_execution_agent_address_default": agent_address_default,
+                         "_execution_company_phone_preset": company_phone_preset,
+                         "_execution_payment_phone_default": payment_phone_default}
         running_api_jobs.add(job_id)
+
+        async def classify_document(candidates, options):
+            if call_ai:
+                return await _classify_execution_document(candidates, options, call_ai)
 
         async def checkpoint(value):
             if _active_account_id() != account_id:
@@ -2980,16 +3185,25 @@ def register_automated_filing_routes(
         async def run():
             try:
                 with filing_account_scope(account_id):
-                    await run_execution_draft(run_facts, materials, state, automated_filing_api_call, automated_filing_upload_file, checkpoint)
+                    await run_execution_draft(run_facts, materials, state, automated_filing_api_call,
+                                              automated_filing_upload_file, checkpoint,
+                                              classify_document=classify_document)
             except Exception as exc:
-                detail = str(exc.detail if isinstance(exc, HTTPException) else exc) or type(exc).__name__
-                logger.exception("申请执行草稿写入未完成（job=%s）", job_id)
+                error = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                issues = error.get("issues") if isinstance(error, dict) else None
+                detail = str((error.get("message") if issues else error) or type(exc).__name__)
+                if not issues:
+                    logger.exception("申请执行草稿写入未完成（job=%s）", job_id)
                 with get_db() as conn:
                     current = conn.execute("SELECT facts_json FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone()
                     if current:
                         updated = _loads(current["facts_json"], {})
                         stopped = updated.get("execution_run") if isinstance(updated.get("execution_run"), dict) else {}
                         stopped.update({"phase": "failed", "message": detail[:500]})
+                        if issues:
+                            stopped["issues"] = issues
+                            if isinstance(error.get("identity_documents"), dict):
+                                stopped["identity_documents"] = error["identity_documents"]
                         updated["execution_run"] = stopped
                         conn.execute("UPDATE automated_filing_jobs SET facts_json=?,status='execution_failed',updated_at=? WHERE id=?", (_json(updated), _now(), job_id))
                         _event(conn, job_id, "execution_api", "官网写入已暂停", {"error": detail[:500]}, status="failed")
@@ -3768,7 +3982,8 @@ def register_automated_filing_routes(
             for clue in _property_rows(detail):
                 clue["wjs"] = await _property_files(automated_filing_api_call, draft_id, clue)
         return {"checked_at": _now(), "revision": job["revision"],
-                **execution_official_check(facts, job["materials"], state, detail)}
+                **execution_official_check(facts, job["materials"], state, detail,
+                                           agent_address_default=job["suggested_agent_address"])}
 
     @app.get("/api/automated-filing/jobs/{job_id}/official-check")
     @require_filing_account

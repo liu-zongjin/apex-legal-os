@@ -176,3 +176,9 @@ class SeriesOverviewTests(unittest.TestCase):
         self.assertEqual(legacy["stats"]["claim_totals"], overview["stats"]["claim_totals"])
         self.assertEqual(len(legacy["children"]), 30)
         self.assertIn("audit_logs", legacy)
+        statements.clear()
+        with patch("tests.case_manager_fixture.connect_database", side_effect=traced_connect):
+            page = self.client.get(root + "/children?sort=series_order&direction=desc&page=2&page_size=20").json()
+        reads = [statement for statement in statements if statement.lstrip().startswith(("SELECT", "PRAGMA", "WITH"))]
+        self.assertLessEqual(len(reads), 11)
+        self.assertEqual(page, {"items": legacy["children"][9::-1], "total": 30, "page": 2, "page_size": 20})

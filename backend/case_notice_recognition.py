@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 from io import BytesIO
+from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -24,6 +25,7 @@ TESSERACT_CANDIDATES = [
     "/opt/homebrew/bin/tesseract",
     "/usr/bin/tesseract",
 ]
+NOTICE_CASE_NUMBER = r"[（(]\s*\d(?:[ \t]*\d){3}\s*[）)]\s*[\u4e00-\u9fffA-Za-z0-9#第\s\-]{1,80}?号"
 
 
 def _vision_ocr_cells(data: bytes) -> List[Dict[str, Any]]:
@@ -121,7 +123,7 @@ def compact_notice_text(text: str) -> str:
 
 
 def normalize_notice_case_no(value: str) -> str:
-    text = normalize_case_no((value or "").replace("#", "粤"))
+    text = normalize_case_no((value or "").replace("#", "粤").replace("粵", "粤"))
     text = text.replace("﹙", "（").replace("﹚", "）")
     text = re.sub(r"号.*$", "号", text)
     return text
@@ -130,8 +132,8 @@ def normalize_notice_case_no(value: str) -> str:
 def extract_notice_case_numbers(text: str) -> List[str]:
     candidates: List[str] = []
     patterns = [
-        r"(?:案\s*号|编号|原审案号)[：:|｜\s]*([（(]\s*\d{4}\s*[）)]\s*[\u4e00-\u9fffA-Za-z0-9#第\s\-]{1,80}?号)",
-        r"([（(]\s*\d{4}\s*[）)]\s*[\u4e00-\u9fffA-Za-z0-9#第\s\-]{1,80}?号)",
+        rf"(?:案\s*号|编号|原审案号)[：:|｜\s]*({NOTICE_CASE_NUMBER})",
+        rf"({NOTICE_CASE_NUMBER})",
     ]
     for pattern in patterns:
         for match in re.finditer(pattern, text or ""):
@@ -264,14 +266,27 @@ def parse_notice_contact(text: str) -> str:
 
 def parse_hearing_notice_text(text: str) -> Dict[str, Any]:
     cleaned = clean_notice_text(text)
-    case_numbers = extract_notice_case_numbers(cleaned)
-    case_no = case_numbers[0] if case_numbers else ""
+    # Vision can split the year and number into separate cells on the same row.
+    number_source = re.sub(r"[|｜]", " ", cleaned)
+    original_numbers = {
+        normalize_notice_case_no(number)
+        for number in re.findall(rf"原\s*审\s*案\s*号[：:\s]*({NOTICE_CASE_NUMBER})", number_source)
+    }
+    case_numbers = extract_notice_case_numbers(number_source)
+    current_numbers = [number for number in case_numbers if number not in original_numbers]
+    case_no = current_numbers[0] if current_numbers else ""
+    case_numbers = current_numbers + [number for number in case_numbers if number in original_numbers]
     case_type = extract_labeled_value(cleaned, ["案由"], 80)
     party = extract_labeled_value(cleaned, ["被传唤人", "当事人姓名"], 120)
     court = parse_notice_court(cleaned)
+    if not court or "|" in court:
+        address_court = re.search(r"\d\s*号\s*([\u4e00-\u9fff]{2,24}人民法院)", cleaned)
+        court = address_court.group(1) if address_court else ""
     hearing_at = parse_notice_datetime(cleaned)
     location = parse_notice_location(cleaned)
     reminder_type = parse_notice_hearing_type(cleaned)
+    if reminder_type == "庭询谈话" and re.search(r"(?:民|刑|行|知)终", case_no):
+        reminder_type = "二审庭询"
     court_contact = parse_notice_contact(cleaned)
     title_parts = [party, case_type]
     title = "、".join([x for x in title_parts if x]) or (case_no and f"待关联案件 {case_no}") or ""
@@ -313,7 +328,7 @@ async def enhance_hearing_notice_with_ai(
                 "请校正OCR错字并从通知原文提取字段，但不得猜测或补充原文没有的事实。"
                 "只返回一个JSON对象，字段为：case_numbers(字符串数组)、case_no、"
                 "reminder_type、hearing_at、location、court、court_contact、party_contact、"
-                "case_type、party_name、title、confidence(0-100)。"
+                "case_type、party_name、title、confidence(0-100)。case_no 仅为本次通知案号，原审案号只能列入 case_numbers。"
                 "hearing_at必须使用YYYY-MM-DD HH:MM格式；无法确定的字段返回空字符串。"
                 "reminder_type应使用一审开庭、二审开庭、再审开庭、二审庭询、庭询谈话、"
                 "执行异议听证、听证、询问中最贴切的一项。title仅概括当事人与案由。"
@@ -377,7 +392,7 @@ async def enhance_hearing_notice_with_ai(
 
     merged = dict(local)
     text_fields = (
-        "case_no", "reminder_type", "hearing_at", "location", "court",
+        "reminder_type", "hearing_at", "location", "court",
         "court_contact", "party_contact", "case_type", "party_name", "title",
     )
     for field in text_fields:
@@ -385,6 +400,11 @@ async def enhance_hearing_notice_with_ai(
         if candidate:
             merged[field] = candidate[:2000]
 
+    for field in ("hearing_at", "court"):
+        if local.get(field):
+            merged[field] = local[field]
+    if local.get("reminder_type") == "二审庭询":
+        merged["reminder_type"] = local["reminder_type"]
     hearing_at = norm(merged.get("hearing_at")).replace("T", " ")
     if hearing_at:
         try:
@@ -393,20 +413,6 @@ async def enhance_hearing_notice_with_ai(
         except ValueError:
             merged["hearing_at"] = local.get("hearing_at") or ""
 
-    ai_case_numbers = data.get("case_numbers") if isinstance(data.get("case_numbers"), list) else []
-    candidates = [norm(item) for item in ai_case_numbers if norm(item)]
-    if merged.get("case_no"):
-        candidates.insert(0, norm(merged["case_no"]))
-    candidates.extend(local.get("case_numbers") or [])
-    seen_numbers = set()
-    case_numbers = []
-    for candidate in candidates:
-        normalized = normalize_case_no(candidate)
-        if normalized and normalized not in seen_numbers:
-            seen_numbers.add(normalized)
-            case_numbers.append(candidate)
-    merged["case_numbers"] = case_numbers
-    merged["case_no"] = norm(merged.get("case_no")) or (case_numbers[0] if case_numbers else "")
     try:
         confidence = max(0, min(int(data.get("confidence") or 0), 100))
     except (TypeError, ValueError):
@@ -953,10 +959,14 @@ def configure_tesseract(pytesseract_module: Any) -> None:
         pytesseract_module.pytesseract.tesseract_cmd = detected
 
 
-def ocr_image_bytes(data: bytes) -> str:
+def ocr_image_bytes(
+    data: bytes, *, accept_text: Optional[Callable[[str], bool]] = None, tesseract_psm: int = 6,
+) -> str:
     vision_cells = _vision_ocr_cells(data)
     vision_text = _format_preservation_vision_ocr(vision_cells)
-    if vision_text and ("财产" in vision_text or "保全" in vision_text or "冻结" in vision_text or "查封" in vision_text):
+    if accept_text and accept_text(vision_text):
+        return vision_text
+    if not accept_text and vision_text and any(word in vision_text for word in ("财产", "保全", "冻结", "查封")):
         return vision_text
     try:
         from PIL import Image, ImageOps
@@ -965,10 +975,10 @@ def ocr_image_bytes(data: bytes) -> str:
         raise HTTPException(status_code=500, detail=f"本机 OCR 依赖不可用：{exc}")
     configure_tesseract(pytesseract)
     try:
-        img = Image.open(BytesIO(data))
-        img = ImageOps.exif_transpose(img).convert("L")
+        with Image.open(BytesIO(data)) as source:
+            img = ImageOps.exif_transpose(source).convert("L")
         img = ImageOps.autocontrast(img)
-        config = "--psm 6"
+        config = f"--psm {tesseract_psm}"
         return pytesseract.image_to_string(img, lang="chi_sim+eng", config=config)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"图片 OCR 失败：{exc}")
@@ -978,7 +988,10 @@ def notice_text_has_core_fields(text: str) -> bool:
     return bool(parse_notice_datetime(text) and (extract_notice_case_numbers(text) or parse_notice_location(text)))
 
 
-def extract_pdf_notice_text(data: bytes, max_pages: int = 3) -> str:
+def extract_pdf_notice_text(
+    data: bytes, max_pages: int = 3, *, accept_text: Optional[Callable[[str], bool]] = None,
+    tesseract_psm: int = 6,
+) -> str:
     try:
         import fitz
     except Exception as exc:
@@ -987,60 +1000,59 @@ def extract_pdf_notice_text(data: bytes, max_pages: int = 3) -> str:
         doc = fitz.open(stream=data, filetype="pdf")
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"PDF 文件无法打开：{exc}")
-    texts: List[str] = []
-    for page in list(doc)[:max_pages]:
-        page_text = page.get_text("text") or ""
-        if page_text.strip():
-            texts.append(page_text)
-    combined = clean_notice_text("\n".join(texts))
-    if len(compact_notice_text(combined)) >= 40 and notice_text_has_core_fields(combined):
-        return combined
-    try:
-        from PIL import Image, ImageOps
-        import pytesseract
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"PDF 需要 OCR，但本机 OCR 依赖不可用：{exc}")
-    configure_tesseract(pytesseract)
-    ocr_texts: List[str] = [combined] if combined else []
-    for page in list(doc)[:max_pages]:
-        pix = page.get_pixmap(matrix=fitz.Matrix(3.5, 3.5), alpha=False)
-        page_png = pix.tobytes("png")
-        vision_text = clean_notice_text(ocr_image_bytes(page_png))
-        if vision_text:
-            ocr_texts.append(vision_text)
-            continue
-        img = Image.open(BytesIO(page_png)).convert("L")
-        img = ImageOps.autocontrast(img)
-        width, height = img.size
-        top_area = img.crop((int(width * 0.10), int(height * 0.06), int(width * 0.90), int(height * 0.58)))
-        table_area = img.crop((int(width * 0.10), int(height * 0.10), int(width * 0.90), int(height * 0.45)))
-        variants = [
-            (img, "--psm 6"),
-            (top_area, "--psm 4"),
-            (top_area, "--psm 11"),
-            (table_area, "--psm 4"),
-            (table_area, "--psm 11"),
-        ]
-        for variant, config in variants:
-            try:
-                text = pytesseract.image_to_string(variant, lang="chi_sim+eng", config=config)
-            except Exception:
+    with doc:
+        combined = clean_notice_text("\n".join(page.get_text("text") or "" for page in islice(doc, max_pages)))
+        text_complete = accept_text(combined) if accept_text else (
+            len(compact_notice_text(combined)) >= 40 and notice_text_has_core_fields(combined)
+        )
+        if text_complete:
+            return combined
+        ocr_texts: List[str] = [combined] if combined else []
+        ocr_options = {"accept_text": accept_text, "tesseract_psm": tesseract_psm} if accept_text else {}
+        for page in islice(doc, max_pages):
+            scale = min(3.5, 2400 / max(page.rect.width, page.rect.height))
+            pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+            page_png = pix.tobytes("png")
+            page_text = clean_notice_text(ocr_image_bytes(page_png, **ocr_options))
+            if page_text:
+                ocr_texts.append(page_text)
                 continue
-            if text.strip():
-                ocr_texts.append(text)
+            from PIL import Image, ImageOps
+            import pytesseract
+
+            with Image.open(BytesIO(page_png)) as source:
+                image = ImageOps.autocontrast(source.convert("L"))
+            width, height = image.size
+            top_area = image.crop((int(width * 0.10), int(height * 0.06), int(width * 0.90), int(height * 0.58)))
+            table_area = image.crop((int(width * 0.10), int(height * 0.10), int(width * 0.90), int(height * 0.45)))
+            for variant, psm in ((image, 6), (top_area, 4), (top_area, 11), (table_area, 4), (table_area, 11)):
+                try:
+                    text = pytesseract.image_to_string(variant, lang="chi_sim+eng", config=f"--psm {psm}")
+                except (OSError, RuntimeError):
+                    continue
+                if text.strip():
+                    ocr_texts.append(text)
     return clean_notice_text("\n".join(ocr_texts))
 
 
-async def extract_notice_upload_text(file: UploadFile) -> Dict[str, Any]:
+async def extract_notice_upload_text(file: UploadFile, *, hearing: bool = False) -> Dict[str, Any]:
     data = await file.read()
     if not data:
         return {"filename": file.filename or "", "text": "", "error": "空文件"}
     suffix = Path(file.filename or "").suffix.lower()
+    ocr_options = {}
+    if hearing:
+        ocr_options = {
+            "accept_text": lambda text: bool(
+                parse_notice_datetime(text) and extract_notice_case_numbers(re.sub(r"[|｜]", " ", text))
+            ),
+            "tesseract_psm": 4,
+        }
     try:
         if suffix == ".pdf" or (file.content_type or "").lower().endswith("/pdf"):
-            text = extract_pdf_notice_text(data)
+            text = extract_pdf_notice_text(data, **ocr_options)
         elif suffix in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"} or (file.content_type or "").lower().startswith("image/"):
-            text = clean_notice_text(ocr_image_bytes(data))
+            text = clean_notice_text(ocr_image_bytes(data, **ocr_options))
         elif suffix in {".txt", ".text"}:
             text = data.decode("utf-8", errors="ignore")
         else:

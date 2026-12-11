@@ -72,7 +72,9 @@ const declarations = ['setAskCitationsExpanded', '_renderOneMessage', 'getWikiCa
   assert((await candidate.locator('.ask-cited-card').textContent()).includes('公开存档'));
   const title = '匿名法院 判决书';
   const wiki = 'https://zh.wikisource.org/wiki/' + encodeURIComponent(title.replace(/ /g, '_'));
-  await page.evaluate(url => {
+  const dismissedTitle = '匿名法院 驳回判决书';
+  const dismissedWiki = 'https://zh.wikisource.org/wiki/' + encodeURIComponent(dismissedTitle.replace(/ /g, '_'));
+  await page.evaluate(({url, dismissedUrl, dismissedTitle}) => {
     window.openedSources = [];
     window.cacheRequests = [];
     window.open = href => window.openedSources.push(href);
@@ -81,9 +83,14 @@ const declarations = ['setAskCitationsExpanded', '_renderOneMessage', 'getWikiCa
       return window.missingSource ? {ok:false, status:404} : {
         ok:true, json:async () => ({
           source_text:'{{Header/裁判文书}}',
-          body_text:['匿名裁判全文。<b>原标记</b>', '未约定保险费，由申请人自担。',
-            ...Array(40).fill('其余审理情况。'), '本院认为，以12500.00元为基数，自2022年10月24日起计息。',
-            '判决如下：', '一、支付12500.00元及自2022年10月24日起的利息。'].join('\n'),
+          body_text:href.endsWith(encodeURIComponent(dismissedTitle))
+            ? ['匿名法院民事判决书', ...Array(40).fill('案件审理情况。'),
+              '原告诉称：', '请求自2024年4月15日起由被告支付货款100,000.00元。',
+              '原告另称于2024年6月10日支付交通费用500元。', '本院认为，原告未能证明买卖合同关系。',
+              '判决如下：', '驳回原告的全部诉讼请求。', '案件受理费500元（原告已于2024年6月10日预缴），由原告负担。'].join('\n')
+            : ['匿名裁判全文。<b>原标记</b>', '未约定保险费，由申请人自担。',
+              ...Array(40).fill('其余审理情况。'), '本院认为，以12500.00元为基数，自2022年10月24日起计息。',
+              '判决如下：', '一、支付12500.00元及自2022年10月24日起的利息。'].join('\n'),
           case_number:'（2025）甲民初120号', cached_at:'2026-12-10T10:00:00Z',
         })
       };
@@ -93,7 +100,12 @@ const declarations = ['setAskCitationsExpanded', '_renderOneMessage', 'getWikiCa
       content:'判令以12,500元为基数，自2022年10月24日起支付欠款利息。【依据1】\n\n保险费方面，文书写明“未约定保险费，由申请人自担”。【依据1】\n\n本案另涉及并未记载的税务事项。【依据1】',
       citedSources:[{title:'旧引用标题', source_type:'public_web', url, quote:'未约定保险费，由申请人自担。'}],
     });
-  }, wiki);
+    _renderOneMessage(document.querySelector('#chat'), {
+      id:'dismissed-wiki', role:'ai',
+      content:'法院判付 10 万元，自2024年4月15日起支付。【依据1】\n\n原告请求“由被告支付货款100,000.00元”。【依据1】\n\n法院判令被告赔偿500元，自2024年6月10日起支付。【依据1】',
+      citedSources:[{title:dismissedTitle, source_type:'public_web', url:dismissedUrl, quote:'由被告支付货款100,000.00元'}],
+    });
+  }, {url:wiki, dismissedUrl:dismissedWiki, dismissedTitle});
   const wikiCard = page.locator('[data-msg-id="historical-wiki"] .ask-cited-card');
   await wikiCard.click();
   const preview = page.getByRole('dialog', {name:'案例来源文本'});
@@ -127,6 +139,29 @@ const declarations = ['setAskCitationsExpanded', '_renderOneMessage', 'getWikiCa
   await wikiRefs.nth(2).click();
   await preview.getByText('本处论述未能定位到明确段落，可查阅文书全文。').waitFor();
   assert.equal(await preview.locator('mark').count(), 0);
+  await page.keyboard.press('Escape');
+  const dismissedRefs = page.locator('[data-msg-id="dismissed-wiki"] .ask-file-ref');
+  await dismissedRefs.first().click();
+  await preview.getByText('当事人陈述｜裁判结论未定位', {exact:true}).waitFor();
+  assert.equal(await preview.locator('mark').textContent(), '2024年4月15日起由被告支付货款100,000.00元');
+  assert.equal(await preview.getByRole('link', {name:'打开维基文库原站'}).getAttribute('href'), dismissedWiki);
+  const fullBody = preview.getByLabel('文书正文');
+  assert.equal(await fullBody.getByText('驳回原告的全部诉讼请求。', {exact:true}).count(), 1);
+  assert(await fullBody.evaluate(node => node.scrollTop > 0));
+  await preview.getByRole('button', {name:'查看全文', exact:true}).press('Enter');
+  assert(await fullBody.evaluate(node => node.scrollTop === 0 && document.activeElement === node));
+  await page.keyboard.press('Escape');
+  await dismissedRefs.nth(1).click();
+  await preview.getByText('当事人陈述｜裁判结论未定位', {exact:true}).waitFor();
+  assert.equal(await preview.locator('mark').textContent(), '由被告支付货款100,000.00元');
+  await page.keyboard.press('Escape');
+  await dismissedRefs.last().click();
+  await preview.getByText('按本处论述相同的日期和金额定位，请核对上下文（1/2）', {exact:true}).waitFor();
+  await preview.getByRole('button', {name:'下一处'}).click();
+  await preview.getByText('当事人陈述｜裁判结论未定位（2/2）', {exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('[data-msg-id="dismissed-wiki"] .ask-cited-card').click();
+  await preview.getByText('当事人陈述｜已定位卡片所列的原文片段', {exact:true}).waitFor();
   await page.keyboard.press('Escape');
   await page.evaluate(() => { window.missingSource = true; });
   await wikiCard.press('Enter');
