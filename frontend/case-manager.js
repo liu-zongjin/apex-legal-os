@@ -603,7 +603,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=488', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=489', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -6920,20 +6920,47 @@ function caseMiniTable(title, section, item, headers, rows) {
       : '<div class="empty">暂无数据</div>';
   return caseDetailSection(title, section, item, content);
 }
-function caseNumberDisplayKey(n) {
-  return [n.number_type, n.case_no, n.court].map(v => String(v || '').trim()).join('||');
+function caseNumberDisplayValues(number) {
+  return [number.number_type, number.case_no, number.court].map(value => String(value ?? '').trim());
 }
-function caseNumbersSelectionKey(caseId) { return `cm_case_numbers_display:${caseId}`; }
-function saveCaseNumbersSelection(caseId, keys) {
-  try { localStorage.setItem(caseNumbersSelectionKey(caseId), JSON.stringify(keys || [])); } catch (_) {}
+function readLegacyCaseNumberDisplay(caseId) {
+  if (!caseId) return new Set();
+  try {
+    const stored = JSON.parse(localStorage.getItem(`cm_case_numbers_display:${caseId}`) || '[]');
+    return new Set(Array.isArray(stored) ? stored : []);
+  } catch (_) {
+    return new Set();
+  }
 }
-function readCaseNumbersSelection(caseId, keys) {
-  let stored = [];
-  try { stored = JSON.parse(localStorage.getItem(caseNumbersSelectionKey(caseId)) || '[]'); } catch (_) { stored = []; }
-  if (!Array.isArray(stored)) stored = [];
-  const valid = (keys || []).filter(key => stored.includes(key));
-  if (valid.length !== stored.length) saveCaseNumbersSelection(caseId, valid);
-  return valid;
+function caseNumberDisplayRows(item, rows) {
+  const selection = item.case_number_display_selection;
+  if (!Array.isArray(selection)) {
+    const legacy = readLegacyCaseNumberDisplay(item.id);
+    return new Set(rows.filter(row => legacy.has(caseNumberDisplayValues(row).join('||'))));
+  }
+  const normalizeNumber = number => number.replace(/\s+/g, '').replace(/\(/g, '（').replace(/\)/g, '）');
+  const byFields = new Map();
+  const byCaseNumber = new Map();
+  for (const row of rows) {
+    const values = caseNumberDisplayValues(row);
+    byFields.set(JSON.stringify(values), row);
+    const number = normalizeNumber(values[1]);
+    if (number) byCaseNumber.set(number, byCaseNumber.has(number) ? null : row);
+  }
+  const selected = new Set();
+  for (const [type, number, court] of selection) {
+    const exact = byFields.get(JSON.stringify([type, number, court]));
+    if (exact) {
+      selected.add(exact);
+      continue;
+    }
+    // A court sync can fill in the stage or institution for an existing number.
+    const match = byCaseNumber.get(normalizeNumber(number));
+    if (match && (!type || type === match.number_type) && (!court || court === match.court)) {
+      selected.add(match);
+    }
+  }
+  return selected;
 }
 function caseNumbersSectionHtml(item) {
   const rows = item.case_numbers || [];
@@ -6941,13 +6968,11 @@ function caseNumbersSectionHtml(item) {
   return caseDetailSection('案号', 'numbers', item, content);
 }
 function caseNumberViewTableHtml(item, rows) {
-  const keys = rows.map(caseNumberDisplayKey);
-  const selection = readCaseNumbersSelection(item.id || 'new', keys);
-  const selectedSet = new Set(selection);
+  const selected = caseNumberDisplayRows(item, rows);
   const expanded = state.editing?.caseNumbersExpanded === true;
-  const hasSelection = selection.length > 0 && selection.length < rows.length;
+  const hasSelection = selected.size > 0 && selected.size < rows.length;
   const showAll = !hasSelection || expanded;
-  const visibleRows = showAll ? rows : rows.filter(n => selectedSet.has(caseNumberDisplayKey(n)));
+  const visibleRows = showAll ? rows : rows.filter(row => selected.has(row));
   const table = `<div class="detail-table-wrap"><table class="mini-table case-number-mini"><thead><tr><th>性质</th><th>案号</th><th>受理机构</th><th>一审立案时间</th><th>一审判决送达日期</th><th>二审立案时间</th><th>二审判决送达日期</th></tr></thead><tbody>${visibleRows.map(n => {
     const cells = [n.number_type, n.case_no, n.court, dateOnly(n.first_filing_at), dateOnly(n.first_judgment_served_at), dateOnly(n.second_filing_at), dateOnly(n.second_judgment_effective_at)];
     return `<tr>${cells.map(c => `<td>${esc(c || '')}</td>`).join('')}</tr>`;
@@ -7257,29 +7282,21 @@ function readMasterClients() {
     identity_code: row.querySelector('[data-client-code]')?.value.trim() || '',
   })).filter(client => client.name);
 }
-function readInlineCaseNumbers() {
-  return [...document.querySelectorAll('[data-case-number-row]')].map(row => ({
-    number_type: row.querySelector('[name=number_type]')?.value.trim() || '',
-    case_no: row.querySelector('[name=case_no]')?.value.trim() || '',
-    court: row.querySelector('[name=court]')?.value.trim() || '',
-    first_filing_at: row.querySelector('[name=first_filing_at]')?.value || '',
-    first_judgment_served_at: row.querySelector('[name=first_judgment_served_at]')?.value || '',
-    second_filing_at: row.querySelector('[name=second_filing_at]')?.value || '',
-    second_judgment_effective_at: row.querySelector('[name=second_judgment_effective_at]')?.value || '',
-  })).filter(n => Object.values(n).some(Boolean));
-}
-function readCaseNumberShowSelection() {
-  return [...document.querySelectorAll('[data-case-number-row]')]
-    .map(row => {
-      const n = {
-        number_type: row.querySelector('[name=number_type]')?.value.trim() || '',
-        case_no: row.querySelector('[name=case_no]')?.value.trim() || '',
-        court: row.querySelector('[name=court]')?.value.trim() || '',
-      };
-      return { key: caseNumberDisplayKey(n), filled: Boolean(n.number_type || n.case_no || n.court), show: row.querySelector('[data-case-no-show]')?.checked };
-    })
-    .filter(e => e.show && e.filled)
-    .map(e => e.key);
+function readInlineCaseNumberRows() {
+  const rows = document.querySelectorAll('#caseNoRows > tr[data-case-number-row]');
+  return [...rows].map(row => ({
+    number: {
+      number_type: row.querySelector('[name=number_type]')?.value.trim() || '',
+      case_no: row.querySelector('[name=case_no]')?.value.trim() || '',
+      court: row.querySelector('[name=court]')?.value.trim() || '',
+      handler_contact: row.dataset.handlerContact || '',
+      first_filing_at: row.querySelector('[name=first_filing_at]')?.value || '',
+      first_judgment_served_at: row.querySelector('[name=first_judgment_served_at]')?.value || '',
+      second_filing_at: row.querySelector('[name=second_filing_at]')?.value || '',
+      second_judgment_effective_at: row.querySelector('[name=second_judgment_effective_at]')?.value || '',
+    },
+    show: row.querySelector('[data-case-no-show]').checked,
+  })).filter(({number}) => Object.values(number).some(Boolean));
 }
 function updatedCaseFromSection(section) {
   const item = state.editing.item;
@@ -7295,13 +7312,13 @@ function updatedCaseFromSection(section) {
     }
   } else if (section === 'parties') next.parties = readInlineParties(section);
   else if (section === 'numbers') {
-    next.case_numbers = readInlineCaseNumbers();
+    const rows = readInlineCaseNumberRows();
+    next.case_numbers = rows.map(row => row.number);
+    next.case_number_display_selection = rows.filter(row => row.show).map(row => caseNumberDisplayValues(row.number));
     if (!state.editing.isNew && !String(next.current_stage || '').trim()) {
       next.current_stage = next.case_numbers.find(n => n.number_type)?.number_type || '';
     }
-    saveCaseNumbersSelection(state.editing.item.id || 'new', readCaseNumberShowSelection());
-  }
-  else if (section === 'contacts') {
+  } else if (section === 'contacts') {
     const contacts = collectContactGroups();
     next.court_contact = serializeContactGroups(contacts, 'court');
     next.party_contact = serializeContactGroups(contacts, 'party');
@@ -7319,6 +7336,9 @@ function caseSavePayload(item, editor = state.editing) {
     court_contact: item.court_contact || '', party_contact: item.party_contact || '', memo: item.memo || '',
     parties: item.parties || [], case_numbers: item.case_numbers || []
   };
+  if ((editor?.inlineSection === 'numbers' || !item.id) && Array.isArray(item.case_number_display_selection)) {
+    payload.case_number_display_selection = item.case_number_display_selection;
+  }
   if (Number(editor?.seriesDetailMappingSeriesId || 0)) {
     payload.series_code = item.series_code || '';
     payload.display_name = item.display_name || item.series_display_name || item.title || '';
@@ -7392,6 +7412,7 @@ async function saveCaseSection(section) {
     if (!original.id && !next.title) {
       state.editing.item = next;
       state.editing.inlineSection = '';
+      if (section === 'numbers') editor.caseNumbersExpanded = false;
       renderOpenCaseDetail();
       return;
     }
@@ -7408,6 +7429,9 @@ async function saveCaseSection(section) {
         method: original.id ? 'PUT' : 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)
       });
       savedRemotely = true;
+      if (Array.isArray(payload.case_number_display_selection) && !Array.isArray(saved.case_number_display_selection)) {
+        throw new Error('案号已保存，展示设置未能确认，请重新连接本机服务后重试');
+      }
       toast('已保存');
     }
     if (!original.id && saved.id && editor.intake?.folderPath) {
@@ -7423,6 +7447,7 @@ async function saveCaseSection(section) {
     state.editing.item = seriesId ? applySeriesDetailMappings(saved, state.seriesWorkspace) : saved;
     state.editing.isNew = false;
     state.editing.inlineSection = '';
+    if (section === 'numbers') editor.caseNumbersExpanded = false;
     if (saved.id) rememberOpenCaseDetail(state.editing.item, seriesId);
     renderOpenCaseDetail();
     if (!original.id) $('drawerBody').scrollTop = 0;
@@ -7452,7 +7477,7 @@ const DETAIL_COPYABLE_SELECTOR = [
 function makeDetailFieldsCopyable(root) {
   if (!root) return;
   root.querySelectorAll(DETAIL_COPYABLE_SELECTOR).forEach(field => {
-    if (field.closest('button, a, input, textarea, select, .contact-col-actions, .contact-col-pin')) return;
+    if (field.closest('button, a, input, textarea, select, .contact-col-actions, .contact-col-pin, [data-case-number-row]')) return;
     field.dataset.copyField = 'true';
     field.tabIndex = 0;
     field.setAttribute('role', 'button');
@@ -9695,16 +9720,15 @@ function lookupPartyRoles(input) {
 }
 function caseNumberEditorHtml(item) {
   const rows = item.case_numbers?.length ? item.case_numbers : [{}];
-  const selection = new Set(readCaseNumbersSelection(item.id || 'new', rows.map(caseNumberDisplayKey)));
+  const selected = caseNumberDisplayRows(item, rows);
   return `<p class="case-edit-note" id="judgmentServiceDateHelp">请核对一张网显示的送达时间和司法短信接收时间，再填写对应的判决送达日期。</p>
-  <div class="detail-table-wrap"><table class="mini-table case-number-mini detail-edit-table"><thead><tr><th class="case-no-drag-head" title="按住拖动可调整案号顺序"></th><th class="case-no-col-show" title="勾选后该案号在详情页常驻展示，未勾选的默认折叠（可在详情页点击“展开全部”临时查看）">展示</th><th>性质</th><th>案号</th><th>受理机构</th><th>一审立案时间</th><th>一审判决送达日期</th><th>二审立案时间</th><th>二审判决送达日期</th><th></th></tr></thead><tbody id="caseNoRows">${rows.map(c => caseNoRow(c, selection)).join('')}</tbody></table></div>
+  <div class="detail-table-wrap"><table class="mini-table case-number-mini detail-edit-table"><thead><tr><th class="case-no-drag-head" title="按住拖动可调整案号顺序"></th><th class="case-no-col-show" title="勾选后该案号在详情页常驻展示，未勾选的默认折叠（可在详情页点击“展开全部”临时查看）">展示</th><th>性质</th><th>案号</th><th>受理机构</th><th>一审立案时间</th><th>一审判决送达日期</th><th>二审立案时间</th><th>二审判决送达日期</th><th></th></tr></thead><tbody id="caseNoRows">${rows.map(c => caseNoRow(c, selected.has(c))).join('')}</tbody></table></div>
   <button class="btn case-inline-add" onclick="addCaseNoRow()" type="button">添加案号</button>`;
 }
-function caseNoRow(c = {}, selection = new Set()) {
-  const key = caseNumberDisplayKey(c);
-  return `<tr data-case-number-row ondragover="caseNoDragOver(event)" ondragleave="caseNoDragLeave(event)" ondrop="caseNoDrop(event)">
+function caseNoRow(c = {}, show = false) {
+  return `<tr data-case-number-row data-handler-contact="${esc(c.handler_contact || '')}" ondragover="caseNoDragOver(event)" ondragleave="caseNoDragLeave(event)" ondrop="caseNoDrop(event)">
     <td class="case-no-drag-cell"><button class="btn case-no-drag-handle" type="button" draggable="true" aria-label="拖动排序" title="按住并拖动排序" ondragstart="caseNoDragStart(event)" ondragend="caseNoDragEnd(event)">⋮⋮</button></td>
-    <td class="case-no-show-cell"><input type="checkbox" class="case-no-show-toggle" data-case-no-show${selection.has(key) ? ' checked' : ''} title="勾选后在详情页展示该案号"></td>
+    <td class="case-no-show-cell"><input type="checkbox" class="case-no-show-toggle" data-case-no-show${show ? ' checked' : ''} aria-label="在详情中展示该案号" title="勾选后在详情页展示该案号"></td>
       <td>${ApexCaseStagePicker.markup(c.number_type || '', 'name="number_type" aria-label="案号性质或阶段"')}</td>
     <td><input class="input" name="case_no" placeholder="案号" value="${esc(c.case_no || '')}"></td>
     <td><input class="input" name="court" placeholder="受理机构" value="${esc(c.court || '')}" data-apex-tribunal autocomplete="off"></td>

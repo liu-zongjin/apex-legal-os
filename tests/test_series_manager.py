@@ -12,6 +12,9 @@ from backend.series_manager import register_series_manager_routes
 
 
 BASE_SCHEMA = """
+CREATE TABLE app_preferences (
+    preference_key TEXT PRIMARY KEY, value_json TEXT NOT NULL DEFAULT 'null', updated_at TEXT NOT NULL
+);
 CREATE TABLE case_manager_cases (
     id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL UNIQUE,
     case_type TEXT DEFAULT '', current_stage TEXT DEFAULT '', court_contact TEXT DEFAULT '',

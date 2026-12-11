@@ -68,6 +68,10 @@ from .case_manager_queries import (
     lookup_parties,
 )
 from .case_manager_schema import ensure_case_manager_schema
+from .case_number_display import (
+    CASE_NUMBER_DISPLAY_SELECTION, delete_case_number_display_selections,
+    read_case_number_display_selection, save_case_number_display_selection,
+)
 from .case_manager_statistics import case_visualization_stats
 from .case_manager_values import norm, normalize_case_no, now_iso, parse_date, parse_datetime, row_dict, to_iso
 from .case_notice_recognition import (
@@ -1424,6 +1428,7 @@ def register_case_manager_routes(
         for case_id in ids:
             calendar.clear_case_calendar_items(case_id)
         with get_db() as conn:
+            delete_case_number_display_selections(conn, ids)
             for case_id in ids:
                 conn.execute("DELETE FROM case_manager_cases WHERE id=?", (case_id,))
             conn.commit()
@@ -1491,6 +1496,7 @@ def register_case_manager_routes(
                 if party.get("party_group") == "client" and not norm(party.get("credit_code")):
                     party["credit_code"] = client_codes.get(int(party.get("client_id") or 0), "")
             case["case_numbers"] = [row_dict(r) for r in conn.execute("SELECT * FROM case_manager_case_numbers WHERE case_id=? ORDER BY sort_order,id", (case_id,)).fetchall()]
+            case[CASE_NUMBER_DISPLAY_SELECTION] = read_case_number_display_selection(conn, case_id)
             case["todos"] = [row_dict(r) for r in conn.execute("SELECT * FROM case_manager_todos WHERE case_id=? ORDER BY datetime(remind_at) DESC,id DESC", (case_id,)).fetchall()]
             case["hearings"] = [row_dict(r) for r in conn.execute("SELECT * FROM case_manager_hearings WHERE case_id=? ORDER BY datetime(hearing_at) DESC,id DESC", (case_id,)).fetchall()]
             case["preservations"] = annotate_preservations(conn, [row_dict(r) for r in conn.execute(
@@ -2909,6 +2915,7 @@ def register_case_manager_routes(
                     saved["second_filing_at"],
                     saved["second_judgment_effective_at"],
                 )
+            save_case_number_display_selection(conn, case_id, body)
             activate_case_managed_options(
                 conn,
                 norm(body.get("case_type")),
@@ -2987,6 +2994,7 @@ def register_case_manager_routes(
                     saved["second_filing_at"],
                     saved["second_judgment_effective_at"],
                 )
+            save_case_number_display_selection(conn, case_id, body)
             activate_case_managed_options(
                 conn,
                 norm(body.get("case_type")),
@@ -3125,6 +3133,7 @@ def register_case_manager_routes(
                 calendar.clear_case_calendar_items(child_id)
             calendar.clear_case_calendar_items(case_id)
             with get_db() as conn:
+                delete_case_number_display_selections(conn, [case_id, *child_ids])
                 for child_id in child_ids:
                     conn.execute("DELETE FROM case_manager_cases WHERE id=?", (child_id,))
                 conn.execute("DELETE FROM case_manager_cases WHERE id=?", (case_id,))

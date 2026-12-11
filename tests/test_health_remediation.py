@@ -125,6 +125,7 @@ class SearchMaintenanceTests(unittest.TestCase):
     def test_batch_detail_queries_do_not_grow_per_case_and_preserve_series(self):
         c=sqlite3.connect(':memory:');c.row_factory=sqlite3.Row;self.addCleanup(c.close)
         c.executescript('''CREATE TABLE case_manager_cases(id INTEGER PRIMARY KEY,title,case_kind,parent_series_id,series_order);
+            CREATE TABLE app_preferences(preference_key TEXT PRIMARY KEY,value_json TEXT,updated_at TEXT);
             CREATE TABLE case_manager_parties(id INTEGER PRIMARY KEY,case_id,sort_order,party_group,client_id,credit_code);
             CREATE TABLE case_manager_clients(id INTEGER PRIMARY KEY,name,identity_code,contacts_json);
             CREATE TABLE case_manager_series_profiles(series_case_id INTEGER PRIMARY KEY);

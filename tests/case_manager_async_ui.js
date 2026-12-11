@@ -8,6 +8,7 @@ const spans = [
   ['async function openDetail(', '\nfunction openCaseDetailDrawer('],
   ['function openNewCaseDetail(', '\nfunction resetCaseResearchWorkspace('],
   ['async function editCaseSection(', '\nfunction readInlineParties('],
+  ['function caseNumberDisplayValues(', '\nfunction caseNumbersSectionHtml('],
   ['async function saveCaseSection(', '\n// 所有案件详情视图'],
   ['function closeEditor(', '\nfunction clearContractWorkspaceChrome('],
   ['async function saveEditor(', '\nasync function deleteItem('],
@@ -68,6 +69,26 @@ function setup(tab = 'todos') {
 }
 
 const tests = {
+  'a stale detail never clears previously checked case numbers'() {
+    const fx = setup('cases');
+    const first = {number_type: '一审', case_no: '（2026）示例民初1号', court: '匿名法院'};
+    const second = {number_type: '再审审查', case_no: '（2026）示例民申2号', court: '匿名上级法院'};
+    const legacy = [first, second].map(row => fx.context.caseNumberDisplayValues(row).join('||'));
+    let writes = 0;
+    fx.context.localStorage = {
+      getItem: () => JSON.stringify(legacy),
+      setItem: () => { writes++; },
+    };
+    const rows = [second, first];
+    assert.deepEqual([...fx.context.caseNumberDisplayRows({id: 1}, [first])], [first]);
+    assert.deepEqual([...fx.context.caseNumberDisplayRows({id: 1}, rows)], rows);
+    assert.equal(writes, 0);
+
+    const display = [fx.context.caseNumberDisplayValues(second)];
+    fx.context.localStorage.getItem = () => { throw new Error('存储不可用'); };
+    assert.deepEqual([...fx.context.caseNumberDisplayRows({id: 1, case_number_display_selection: display}, rows)], [second]);
+    assert.equal(fx.context.caseNumberDisplayRows({id: 1, case_number_display_selection: []}, rows).size, 0);
+  },
   async 'only the latest requested case can open'() {
     const fx = setup('cases');
     const first = fx.context.openDetail('cases', 1);

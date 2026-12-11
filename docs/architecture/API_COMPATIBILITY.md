@@ -66,3 +66,13 @@ consumer of this route and uses `total` to offer additional pages.
 - The source route additionally resolves validated knowledge case references and pasted draft references. Existing original-hash enforcement remains intact.
 - Article attachment continues through POST /api/case-research/cases/{case_id}/articles/{article_id}; explicit user action is required and duplicate associations remain idempotent.
 - Version-1 apex:workflow-open-article carries articleId; the host verifies the same-origin sending window belongs to a registered workflow tab before opening an existing article tab.
+
+
+## Case-number display preferences (2026-12-11)
+
+Case creation and ordinary or series child detail updates accept an optional
+`case_number_display_selection` array of `[number_type, case_no, court]` entries.
+The selection is committed with the case changes in `app_preferences`. An omitted
+field preserves the saved preference. An empty array clears it. Online details
+and offline snapshots carry the saved selection. When it has never been saved,
+the editor reads existing browser preferences without rewriting them.

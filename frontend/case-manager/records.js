@@ -1125,16 +1125,15 @@ function lookupPartyRoles(input) {
 }
 function caseNumberEditorHtml(item) {
   const rows = item.case_numbers?.length ? item.case_numbers : [{}];
-  const selection = new Set(readCaseNumbersSelection(item.id || 'new', rows.map(caseNumberDisplayKey)));
+  const selected = caseNumberDisplayRows(item, rows);
   return `<p class="case-edit-note" id="judgmentServiceDateHelp">请核对一张网显示的送达时间和司法短信接收时间，再填写对应的判决送达日期。</p>
-  <div class="detail-table-wrap"><table class="mini-table case-number-mini detail-edit-table"><thead><tr><th class="case-no-drag-head" title="按住拖动可调整案号顺序"></th><th class="case-no-col-show" title="勾选后该案号在详情页常驻展示，未勾选的默认折叠（可在详情页点击“展开全部”临时查看）">展示</th><th>性质</th><th>案号</th><th>受理机构</th><th>一审立案时间</th><th>一审判决送达日期</th><th>二审立案时间</th><th>二审判决送达日期</th><th></th></tr></thead><tbody id="caseNoRows">${rows.map(c => caseNoRow(c, selection)).join('')}</tbody></table></div>
+  <div class="detail-table-wrap"><table class="mini-table case-number-mini detail-edit-table"><thead><tr><th class="case-no-drag-head" title="按住拖动可调整案号顺序"></th><th class="case-no-col-show" title="勾选后该案号在详情页常驻展示，未勾选的默认折叠（可在详情页点击“展开全部”临时查看）">展示</th><th>性质</th><th>案号</th><th>受理机构</th><th>一审立案时间</th><th>一审判决送达日期</th><th>二审立案时间</th><th>二审判决送达日期</th><th></th></tr></thead><tbody id="caseNoRows">${rows.map(c => caseNoRow(c, selected.has(c))).join('')}</tbody></table></div>
   <button class="btn case-inline-add" onclick="addCaseNoRow()" type="button">添加案号</button>`;
 }
-function caseNoRow(c = {}, selection = new Set()) {
-  const key = caseNumberDisplayKey(c);
-  return `<tr data-case-number-row ondragover="caseNoDragOver(event)" ondragleave="caseNoDragLeave(event)" ondrop="caseNoDrop(event)">
+function caseNoRow(c = {}, show = false) {
+  return `<tr data-case-number-row data-handler-contact="${esc(c.handler_contact || '')}" ondragover="caseNoDragOver(event)" ondragleave="caseNoDragLeave(event)" ondrop="caseNoDrop(event)">
     <td class="case-no-drag-cell"><button class="btn case-no-drag-handle" type="button" draggable="true" aria-label="拖动排序" title="按住并拖动排序" ondragstart="caseNoDragStart(event)" ondragend="caseNoDragEnd(event)">⋮⋮</button></td>
-    <td class="case-no-show-cell"><input type="checkbox" class="case-no-show-toggle" data-case-no-show${selection.has(key) ? ' checked' : ''} title="勾选后在详情页展示该案号"></td>
+    <td class="case-no-show-cell"><input type="checkbox" class="case-no-show-toggle" data-case-no-show${show ? ' checked' : ''} aria-label="在详情中展示该案号" title="勾选后在详情页展示该案号"></td>
       <td>${ApexCaseStagePicker.markup(c.number_type || '', 'name="number_type" aria-label="案号性质或阶段"')}</td>
     <td><input class="input" name="case_no" placeholder="案号" value="${esc(c.case_no || '')}"></td>
     <td><input class="input" name="court" placeholder="受理机构" value="${esc(c.court || '')}" data-apex-tribunal autocomplete="off"></td>

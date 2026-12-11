@@ -5,6 +5,8 @@ import json
 import re
 from collections import defaultdict
 
+from .case_number_display import CASE_NUMBER_DISPLAY_SELECTION, case_number_display_key
+
 
 def build_details(conn, case_ids, audit_names):
     """Use one snapshot and bounded IN batches, never one connection per case."""
@@ -22,6 +24,10 @@ def build_details(conn, case_ids, audit_names):
     children = select('case_manager_cases', 'parent_series_id', case_ids, 'series_order,id')
     cases.update({r['id']: r for r in children if r.get('case_kind') == 'series_child'})
     ids = list(cases)
+    display_keys = {case_number_display_key(case_id): case_id for case_id in ids}
+    for preference in select('app_preferences', 'preference_key', display_keys, 'preference_key'):
+        case_id = display_keys[preference['preference_key']]
+        cases[case_id][CASE_NUMBER_DISPLAY_SELECTION] = json.loads(preference['value_json'])
     specifications = {
         'parties': ('parties', 'sort_order,id'), 'case_numbers': ('case_numbers', 'sort_order,id'),
         'todos': ('todos', 'datetime(remind_at) DESC,id DESC'),

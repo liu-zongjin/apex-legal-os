@@ -22,6 +22,9 @@ from openpyxl.utils import get_column_letter, range_boundaries
 from starlette.concurrency import run_in_threadpool
 from .case_calendar import TODO_RECURRENCE_OPTIONS
 from .case_manager_values import parse_date, parse_datetime
+from .case_number_display import (
+    CASE_NUMBER_DISPLAY_SELECTION, read_case_number_display_selection, save_case_number_display_selection,
+)
 from .hearing_case_numbers import hearing_case_number_updates, sync_hearing_case_numbers
 from .judicial_messages import judgment_reminder_status
 from .series_table_editing import remap_text_format, remap_format_edits, sanitize_table_metadata, validate_table_value
@@ -1286,6 +1289,7 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
         child["detail_contact_selection"] = _detail_contact_selection(child.get("detail_contact_selection_json"))
         child["parties"] = [_row(r) for r in conn.execute("SELECT * FROM case_manager_parties WHERE case_id=? ORDER BY sort_order,id", (child_id,)).fetchall()]
         child["case_numbers"] = [_row(r) for r in conn.execute("SELECT * FROM case_manager_case_numbers WHERE case_id=? ORDER BY sort_order,id", (child_id,)).fetchall()]
+        child[CASE_NUMBER_DISPLAY_SELECTION] = read_case_number_display_selection(conn, child_id)
         child["claims"] = [_row(r) for r in conn.execute("SELECT * FROM case_manager_claims WHERE case_id=? ORDER BY sort_order,id", (child_id,)).fetchall()]
         child["effective_claims"] = effective_claims(conn, child_id, series_id)
         child["claim_totals"] = amount_totals(child["effective_claims"])
@@ -2288,6 +2292,7 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
             if int(child.get("parent_series_id") or 0) != series_id:
                 raise HTTPException(status_code=404, detail="子案件不属于该系列")
             update_child_record(conn, child_id, body)
+            save_case_number_display_selection(conn, child_id, body)
             calendar_changes = persist_child_judgment_appeals(conn, child_id, body)
             conn.commit()
             detail = child_detail(conn, child_id)

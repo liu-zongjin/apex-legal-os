@@ -1,4 +1,4 @@
-const SHELL_VERSION = '488';
+const SHELL_VERSION = '489';
 const CACHE_PREFIX = 'legal-kb-app-shell-v';
 const CACHE_NAME = `${CACHE_PREFIX}${SHELL_VERSION}`;
 const STAGING_CACHE = `legal-kb-app-shell-staging-v${SHELL_VERSION}`;
@@ -25,9 +25,9 @@ const SHELL_URLS = [
   '/static/dot-grid-loader.css?v=2',
   '/static/dot-grid-loader.js?v=3',
   '/static/case-intake-applying.css?v=2',
-  '/static/case-manager.css?v=488&rev=20261211glass',
+  '/static/case-manager.css?v=489&rev=20261211glass',
   '/static/series-table-advanced.js?v=403',
-  '/static/case-manager.js?v=488',
+  '/static/case-manager.js?v=489',
   '/static/case-intake.js?v=15',
   '/static/apex-downloads.js?v=20261128word',
   '/static/apex-downloads.js?v=2026101903',
