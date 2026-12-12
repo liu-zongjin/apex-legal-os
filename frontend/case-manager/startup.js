@@ -19,30 +19,6 @@ boot().catch(error => {
   } else notifyCaseManagerContext(currentCaseManagerPageLabel());
 });
 
-/* ==========================================================
-   抽屉展开性能守护：动画窗口期降级玻璃合成
-   —— transform 滑动时 backdrop-filter 需每帧重采样整屏背景，
-      且背景中的 jm-aurora 无限动画会持续失效该采样，
-      叠加 drawer 内十余层毛玻璃小卡导致展开明显掉帧。
-   —— 监听 #drawer 类名变化标记动画窗口（打开与关闭都覆盖），
-      窗口内由 CSS 关闭全部 backdrop-filter；420ms 后恢复。
-   ========================================================== */
-(function () {
-  const drawer = document.getElementById('drawer');
-  if (!drawer || drawer.dataset.animGuardReady === '1') return;
-  drawer.dataset.animGuardReady = '1';
-  let settleTimer = null;
-  const setFlag = (name, on) => document.body.classList.toggle(name, on);
-  new MutationObserver(() => {
-    const open = drawer.classList.contains('show');
-    setFlag('drawer-open', open);
-    setFlag('drawer-animating', true);
-    if (settleTimer) clearTimeout(settleTimer);
-    settleTimer = setTimeout(() => { settleTimer = null; setFlag('drawer-animating', false); }, 420);
-  }).observe(drawer, { attributes: true, attributeFilter: ['class'] });
-})();
-
-
 // Online reading uses the same account and case-picker as the other court tabs.
 function courtDownloadProgress(jobId = '') {
   const payload = { type: 'apex:open-court-downloads', version: 1, jobId };

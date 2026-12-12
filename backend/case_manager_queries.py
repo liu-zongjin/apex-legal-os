@@ -124,76 +124,50 @@ def list_table(
                         )"""
                 )
                 args.extend([pattern, pattern, pattern])
+                # Match compact judicial SMS numbers on both top-level and child records.
+                number_match = "n.case_no LIKE ? OR n.court LIKE ? OR n.handler_contact LIKE ?"
+                number_args = [pattern] * 3
+                compact_case_no = re.sub(r"[\s（）()]", "", q)
+                if re.search(r"\d", compact_case_no):
+                    compact_sql = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(n.case_no,' ',''),'　',''),'（',''),'）',''),'(',''),')','')"
+                    number_match += f" OR {compact_sql} LIKE ?"
+                    number_args.append(f"%{compact_case_no}%")
                 filters.append(
                     f"""EXISTS (
                             SELECT 1 FROM case_manager_case_numbers n
-                            WHERE n.case_id={case_ref}
-                              AND (n.number_type LIKE ? OR n.case_no LIKE ? OR n.court LIKE ? OR n.handler_contact LIKE ?)
+                            WHERE n.case_id={case_ref} AND (n.number_type LIKE ? OR {number_match})
                         )"""
                 )
-                args.extend([pattern, pattern, pattern, pattern])
-                # Case numbers frequently differ only by full-width versus
-                # half-width parentheses or inserted spaces. Let lookup
-                # users paste the compact number found in a judicial SMS.
-                compact_case_no = re.sub(r"[\s（）()]", "", q)
-                if compact_case_no and re.search(r"\d", compact_case_no):
-                    compact_sql = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(n.case_no,' ',''),'　',''),'（',''),'）',''),'(',''),')','')"
-                    filters.append(
-                        f"""EXISTS (
-                                SELECT 1 FROM case_manager_case_numbers n
-                                WHERE n.case_id={case_ref} AND {compact_sql} LIKE ?
-                            )"""
-                    )
-                    args.append(f"%{compact_case_no}%")
-                # A series row is searchable through all descendant data.
+                args.extend([pattern, *number_args])
+                # Compute matching parent IDs once, independent of the outer page.
+                # Legacy links can lack the child kind. Only child-specific fields
+                # require it, and the status filter applies to the parent alone.
                 filters.append(
-                    """EXISTS (
-                            SELECT 1 FROM case_manager_cases sc
-                            WHERE sc.parent_series_id=case_manager_cases.id
-                              AND sc.case_kind='series_child'
-                              AND (sc.series_code LIKE ? OR sc.series_display_name LIKE ?
-                                   OR sc.case_focus LIKE ? OR sc.other_differences LIKE ?
-                                   OR sc.facts_difference LIKE ? OR sc.contract_difference LIKE ?)
+                    f"""case_manager_cases.id IN (
+                            SELECT sc.parent_series_id FROM case_manager_cases sc
+                            WHERE sc.parent_series_id IS NOT NULL AND (
+                                (sc.case_kind='series_child' AND (
+                                    sc.series_code LIKE ? OR sc.series_display_name LIKE ?
+                                    OR sc.case_focus LIKE ? OR sc.other_differences LIKE ?
+                                    OR sc.facts_difference LIKE ? OR sc.contract_difference LIKE ?
+                                ))
+                                OR EXISTS (
+                                    SELECT 1 FROM case_manager_parties sp WHERE sp.case_id=sc.id
+                                      AND (sp.name LIKE ? OR sp.role LIKE ? OR sp.credit_code LIKE ?)
+                                )
+                                OR EXISTS (
+                                    SELECT 1 FROM case_manager_case_numbers n
+                                    WHERE n.case_id=sc.id AND ({number_match})
+                                )
+                                OR EXISTS (
+                                    SELECT 1 FROM case_manager_claims scl WHERE scl.case_id=sc.id
+                                      AND (scl.claim_text LIKE ? OR scl.calculation_basis LIKE ? OR scl.legal_basis LIKE ?)
+                                )
+                            )
                         )"""
                 )
-                args.extend([pattern] * 6)
-                filters.append(
-                    """EXISTS (
-                            SELECT 1 FROM case_manager_cases sc
-                            JOIN case_manager_parties sp ON sp.case_id=sc.id
-                            WHERE sc.parent_series_id=case_manager_cases.id
-                              AND (sp.name LIKE ? OR sp.role LIKE ? OR sp.credit_code LIKE ?)
-                        )"""
-                )
-                args.extend([pattern] * 3)
-                if compact_case_no and re.search(r"\d", compact_case_no):
-                    compact_child_sql = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(sn.case_no,' ',''),'　',''),'（',''),'）',''),'(',''),')','')"
-                    filters.append(
-                        f"""EXISTS (
-                                SELECT 1 FROM case_manager_cases sc
-                                JOIN case_manager_case_numbers sn ON sn.case_id=sc.id
-                                WHERE sc.parent_series_id=case_manager_cases.id
-                                  AND {compact_child_sql} LIKE ?
-                            )"""
-                    )
-                    args.append(f"%{compact_case_no}%")
-                filters.append(
-                    """EXISTS (
-                            SELECT 1 FROM case_manager_cases sc
-                            JOIN case_manager_case_numbers sn ON sn.case_id=sc.id
-                            WHERE sc.parent_series_id=case_manager_cases.id
-                              AND (sn.case_no LIKE ? OR sn.court LIKE ? OR sn.handler_contact LIKE ?)
-                        )"""
-                )
-                args.extend([pattern] * 3)
-                filters.append(
-                    """EXISTS (
-                            SELECT 1 FROM case_manager_cases sc
-                            JOIN case_manager_claims scl ON scl.case_id=sc.id
-                            WHERE sc.parent_series_id=case_manager_cases.id
-                              AND (scl.claim_text LIKE ? OR scl.calculation_basis LIKE ? OR scl.legal_basis LIKE ?)
-                        )"""
-                )
+                args.extend([pattern] * 9)
+                args.extend(number_args)
                 args.extend([pattern] * 3)
         where.append("(" + " OR ".join(filters) + ")")
     if due and table != "cases":

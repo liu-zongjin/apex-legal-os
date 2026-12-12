@@ -3,6 +3,8 @@
    编辑标题功能
 ───────────────────────────────────────────── */
 function enableEditTitle() {
+  if (!state.currentArticle) return;
+  $('edit-title-modal').dataset.articleId = state.currentArticle.id;
   $('edit-title-modal').classList.add('open');
   $('edit-title-input').value = state.currentArticle.title || '';
   $('edit-title-input').focus();
@@ -13,27 +15,38 @@ function closeEditTitleModal() {
 }
 
 async function saveTitle() {
+  const articleId = Number($('edit-title-modal').dataset.articleId);
+  if (!articleId) return;
   const newTitle = $('edit-title-input').value.trim();
   if (!newTitle) {
-    alert('请输入标题');
+    showToast('请输入标题', 'warning');
     return;
   }
 
   try {
     const form = new FormData();
     form.append('title', newTitle);
-    await apiFetch(`/api/articles/${currentArticleId}/title`, { method: 'PUT', body: form });
-
-    closeEditTitleModal();
-    // 更新页面显示
-    $('detail-title').textContent = newTitle;
-    $('detail-modal-content').setAttribute('data-title', newTitle);
-    // 更新状态
-    state.currentArticle.title = newTitle;
+    const result = await apiFetch(`/api/articles/${articleId}/title`, { method: 'PUT', body: form });
+    const saved = result?.title || newTitle;
+    if (Number($('edit-title-modal').dataset.articleId) === articleId) closeEditTitleModal();
+    if (Number(state.currentArticle?.id) === articleId) state.currentArticle.title = saved;
+    if (Number(currentArticleId) === articleId && $('detail-modal')?.classList.contains('open')) {
+      $('detail-title').textContent = saved;
+      $('detail-modal-content').dataset.title = saved;
+    }
+    for (const tab of tabState.tabs) {
+      if (tab.type !== TAB_TYPES.ARTICLE || Number(tab.data?.articleId) !== articleId) continue;
+      tab.title = saved;
+      if (tab.data.article) tab.data.article.title = saved;
+      const title = $(tab.id)?.querySelector('.tab-article-title');
+      if (title) title.textContent = title.title = saved;
+    }
+    renderTabs();
+    saveTabsState();
     // 刷新文章列表
     loadArticles();
   } catch (e) {
-    alert('更新标题失败：' + e.message);
+    showToast('更新标题失败：' + e.message, 'error');
   }
 }
 
@@ -46,10 +59,11 @@ function setupTextSelection() {
 
   detailBody.onmouseup = function() {
     const selection = window.getSelection();
-    const selectedText = selection.toString().trim();
+    const anchor = captureNoteSelectionAnchor(detailBody, selection);
+    const selectedText = readerSelectionText(selection, anchor);
     if (selectedText) {
       state.noteSelectedText = selectedText;
-      state.noteSelectionAnchor = captureNoteSelectionAnchor(detailBody, selection);
+      state.noteSelectionAnchor = anchor;
       // 选中文字后，之前点击的 PDF 页面笔记锚点让位于文字锚点
       state.pendingPdfPageNote = 0;
       // 可以在笔记输入框中显示一个提示
@@ -78,8 +92,8 @@ document.addEventListener('keydown', event => {
   if (event.isComposing || !event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'z') return;
   // 编辑器和普通输入框保留各自原生的 ⌘Z 行为。
   if ($('edit-body-modal')?.classList.contains('open') || event.target?.closest?.('input, textarea, [contenteditable="true"]')) return;
-  const { articleId, root } = _activeReaderSurface();
-  const entry = _readerFormatHistory.get(articleId)?.undo.at(-1);
+  const { root } = _activeReaderSurface();
+  const entry = _readerFormatHistory.get(root)?.undo.at(-1);
   if (!root || !entry || root.innerHTML !== entry.afterHtml || _readerFormatSaving) return;
   event.preventDefault();
   _undoReaderFormat();
@@ -168,9 +182,16 @@ function jumpToNote(noteId) {
     return;
   }
   
-  // 获取笔记数据
+  if (activateExistingNote($('detail-body'), noteId)) {
+    scrollToNoteCard(noteId);
+    scrollToBodyNoteAnchor(noteId);
+    return;
+  }
+  const isCurrent = () => Number(currentArticleId) === Number(articleId);
+  // 兼容从外部入口跳转到尚未定位的笔记。
   apiFetch(`/api/notes/${articleId}`)
     .then(async notes => {
+      if (!isCurrent()) return;
       const note = findNoteById(notes, noteId);
       if (!note) {
         console.warn('jumpToNote: note not found', noteId);
@@ -191,8 +212,8 @@ function jumpToNote(noteId) {
         return;
       }
 
-      await renderArticleNoteAnchors(notes, noteId);
-      scrollToBodyNoteAnchor(noteId);
+      await renderArticleNoteAnchors(notes, noteId, isCurrent);
+      if (isCurrent()) scrollToBodyNoteAnchor(noteId);
     })
     .catch(e => {
       console.error('Failed to load note:', e);

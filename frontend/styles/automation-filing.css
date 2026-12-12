@@ -1,8 +1,62 @@
+/* Filing workbench. All tokens and layout changes stay inside this page. */
 .shell { grid-template-rows: auto minmax(0, 1fr); }
-.filing-chrome { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-.filing-chrome .head-status { min-width: 0; max-width: min(100%, 330px); justify-content: flex-end; }
-.filing-chrome .steps { grid-row: 2; grid-column: 1 / -1; padding-inline: 0; border: 0; }
+.shell [hidden] { display: none !important; }
+.filing-chrome { display: grid; align-items: center; }
+.filing-chrome .head-status { min-width: 0; max-width: 100%; justify-content: flex-end; }
 .filing-rail-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+/* Keep option text, including duplicate-name suffixes, visible in both themes. */
+html.filing-menus :is(.filing-workspace,#certificateModal) select:not([multiple]) {
+  --filing-options: 1;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  padding-right: 30px;
+  text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 48%, var(--muted) 52%),
+                    linear-gradient(135deg, var(--muted) 48%, transparent 52%);
+  background-position: right 15px center, right 10px center;
+  background-repeat: no-repeat;
+  background-size: 5px 5px;
+}
+.filing-choices {
+  position: fixed;
+  z-index: 20000;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--apex-surface-solid);
+  border: 1px solid var(--apex-border-subtle);
+  box-shadow: var(--apex-shadow-md);
+  border-radius: 12px;
+  padding: 5px;
+  color: var(--apex-text);
+  font: 13px/1.5 var(--apex-font-sans);
+}
+.filing-choices input[type=search] {
+  flex: none;
+  height: 34px;
+  border-radius: 8px;
+  padding-inline: 10px;
+  color: inherit;
+  background: var(--apex-surface-muted);
+  border: 1px solid var(--apex-border-subtle);
+  outline-color: var(--brand);
+}
+.filing-choices [role=listbox] { outline: none; overflow-y: auto; overscroll-behavior: contain; }
+.filing-choices [role=option] {
+  display: flex;
+  align-items: center;
+  padding: 7px 10px;
+  gap: 10px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.filing-choices [role=option][aria-selected=true]::after { content: '✓'; margin-left: auto; }
+.filing-choices [role=option]:hover { background: var(--apex-surface-muted); }
+.filing-choices [role=option].highlight { background: color-mix(in srgb,var(--brand) 14%,var(--apex-surface-solid)); }
+.filing-workspace .package-review { font-size: 12px; color: var(--apex-text); margin-top: 10px; }
+.filing-workspace .package-review p { margin: 4px 0; line-height: 1.55; overflow-wrap: anywhere; }
 #materialCount { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .shell[data-filing-kind] {
@@ -15,171 +69,221 @@
   --filing-accent-text: var(--brand);
   --filing-shadow: inset 0 1px 0 var(--filing-rim), var(--apex-shadow-sm);
   font-family: var(--apex-font-sans);
-  background:
-    radial-gradient(ellipse at 0 0, var(--apex-accent-soft), transparent 55%),
-    linear-gradient(140deg, var(--bg), var(--filing-well) 58%, var(--bg));
+  --filing-tint: color-mix(in srgb, var(--brand) 5%, var(--filing-surface));
+  --filing-focus: color-mix(in srgb, var(--brand) 13%, transparent);
+  --filing-body: clamp(15px, 1.7vw, 26px);
+  background: var(--filing-well);
 }
 html.dark-mode .shell[data-filing-kind],
 body.dark-mode .shell[data-filing-kind] {
   --filing-accent-text: color-mix(in srgb, var(--brand) 42%, var(--apex-text));
 }
 
+/* A persistent, two-option switch keeps the current kind visible. */
 .shell[data-filing-kind] .filing-chrome {
-  grid-template-columns: minmax(max-content,1fr) auto minmax(0,1fr);
-  gap: 8px 16px;
-  min-height: 64px;
-  padding: 10px clamp(14px, 2vw, 28px);
+  grid-template-columns: auto auto minmax(0,1fr);
+  gap: 12px 22px;
+  min-height: 66px;
+  padding: 11px clamp(14px, 2vw, 28px);
   background: var(--filing-chrome);
   border-bottom: 1px solid var(--filing-stroke);
-  box-shadow: var(--filing-shadow);
-  backdrop-filter: blur(var(--apex-blur)) saturate(1.5);
-  -webkit-backdrop-filter: blur(var(--apex-blur)) saturate(1.5);
+  box-shadow: none;
+  backdrop-filter: blur(var(--apex-blur)) saturate(1.35);
+  -webkit-backdrop-filter: blur(var(--apex-blur)) saturate(1.35);
 }
-.shell[data-filing-kind] .filing-heading h1 {
+.filing-heading, .filing-types, .court-access, .court-access .status-line, .filing-progress,
+.shell[data-filing-kind] .steps, .shell[data-filing-kind] .step {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  color: var(--ink);
+  align-items: center;
+}
+.filing-heading { gap: 9px; }
+.filing-heading h1 { color: var(--ink); margin: 0; font-size: 20px; font-weight: 650; white-space: nowrap; }
+.filing-mark, .job-delete svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.65;
+}
+.filing-mark { color: var(--filing-accent-text); width: 24px; height: 24px; }
+.filing-types {
+  gap: 0;
+  width: max-content;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  border-radius: 11px;
+  padding: 3px;
+}
+.shell[data-filing-kind] .filing-types button {
+  min-height: 32px;
+  font-size: 13px;
+  font-weight: 550;
+  padding: 5px 16px;
+  color: var(--muted);
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  border: 1px solid transparent;
   white-space: nowrap;
 }
-.shell[data-filing-kind] .filing-heading { min-width: 0; }
-.shell[data-filing-kind] .filing-heading p { display: none; }
-.shell[data-filing-kind] .filing-switch { flex: none; }
-.shell[data-filing-kind] #filingKindLabel { overflow: hidden; text-overflow: ellipsis; }
-.shell[data-filing-kind] .filing-switch-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--apex-space-1);
-  min-height: 30px;
-  color: var(--ink);
-  background: transparent;
-  border-radius: var(--apex-radius-sm);
-  box-shadow: none;
-  transform: none;
-}
-.shell[data-filing-kind] .filing-switch-trigger:is(:hover,[aria-expanded="true"]) {
+.shell[data-filing-kind] .filing-types button[aria-pressed=true] {
+  border-color: var(--filing-stroke);
   color: var(--filing-accent-text);
-  background: transparent;
-  box-shadow: none;
-  transform: none;
+  background: var(--filing-surface);
+  box-shadow: 0 2px 4px rgba(27,33,52,.07);
 }
-#filingMenu {
-  display: grid;
-  gap: 2px;
-  inset: 100% auto auto 0;
-  min-inline-size: 156px;
-  max-inline-size: calc(100vw - var(--apex-space-6));
-  padding: var(--apex-space-1);
+.shell[data-filing-kind] .filing-types button:hover { color: var(--ink); transform: none; }
+.court-access { gap: 12px; white-space: nowrap; }
+.court-access h2 { font-size: 13px; font-weight: 550; }
+#courtStatus::before {
+  content: "";
+  display: inline-block;
+  width: 7px; height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .66;
+}
+#courtStatus[data-active=true]::before { color: var(--ok); opacity: 1; }
+.shell[data-filing-kind] .workspace {
+  grid-template-columns: clamp(208px,18vw,270px) minmax(0,1fr) clamp(224px,19vw,300px);
+  gap: 0;
+  margin: clamp(10px,1.15vw,20px);
+  padding: 0;
+  overflow: hidden;
   border: 1px solid var(--filing-stroke);
-  border-radius: var(--apex-radius-md);
-  background: var(--filing-menu-surface);
-  box-shadow: var(--filing-shadow), var(--apex-shadow-float);
-  backdrop-filter: blur(var(--apex-blur)) saturate(1.5);
-  -webkit-backdrop-filter: blur(var(--apex-blur)) saturate(1.5);
+  border-radius: var(--apex-radius-xl);
+  box-shadow: 0 2px 8px rgba(20,30,55,.035);
+  background: var(--filing-surface);
 }
-#filingMenu[hidden] { display: none; }
-#filingMenu button {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--apex-space-3);
-  min-height: 34px;
-  padding: var(--apex-space-1) var(--apex-space-2);
+.shell[data-filing-kind].is-empty .workspace { grid-template-columns: clamp(220px,20vw,278px) minmax(0,1fr); }
+.shell[data-filing-kind].is-empty :is(.right,.main-actions,.main-title) { display: none; }
+.shell[data-filing-kind].is-empty .side :is(#scanBtn,#executionAutoBtn) { display: none; }
+.shell[data-filing-kind].is-empty:not(.has-source) .side :is(.filing-rail-heading,.source-card,.actions) { display: none; }
+.shell[data-filing-kind].is-empty:not(.has-source) .task-rail { margin-top: 0; padding-top: 0; border: 0; }
+.shell[data-filing-kind].is-empty .review { grid-row: 3; display: grid; align-content: center; }
+.shell[data-filing-kind].is-empty .empty-stage { height: auto; min-height: 0; padding: 28px 0; }
+.empty-prompt { width: min(100%, 460px); margin-inline: auto; text-align: center; }
+.empty-prompt .folder-art { width: 110px; max-height: 96px; stroke: var(--filing-accent-text); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; fill: var(--filing-surface); }
+.folder-art .art-back { fill: color-mix(in srgb, var(--brand) 18%, var(--filing-surface)); }
+.folder-art .art-front { fill: var(--filing-tint); }
+.empty-prompt h2 { color: var(--ink); margin: 14px 0 6px; font-size: 21px; letter-spacing: .02em; }
+.empty-prompt p { font-size: 14px; line-height: 1.7; color: var(--muted); margin: 0 auto; overflow-wrap: anywhere; }
+#emptyActions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 22px 0; }
+#emptyActions button { min-height: 40px; padding: 8px 20px; font-size: 14px; border-radius: var(--apex-radius-md); }
+#emptyActions #chooseFolderBtn { color: white; background: var(--brand); border-color: var(--brand); }
+.material-guide { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 14px; color: var(--ink); font-size: 13px; }
+.material-guide span { display: inline-flex; align-items: center; gap: 5px; }
+.material-guide svg { color: var(--muted); }
+.empty-prompt .signature-guide { margin-top: 12px; font-size: 12px; }
+.filing-progress { flex: 0 1 100%; justify-content: space-between; gap: 8px; min-width: 0; padding-bottom: 4px; }
+.shell[data-filing-kind] .steps {
+  flex: 1 1 auto;
+  max-width: 620px;
+  min-width: 0;
+  overflow: visible;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  margin: 0;
+  padding: 0;
   border: 0;
-  border-radius: var(--apex-radius-sm);
-  background: transparent;
-  color: var(--ink);
+  box-shadow: none;
+  gap: 0;
+  background: none;
+}
+.shell[data-filing-kind] .steps .step {
+  flex: 1 1 auto;
+  border-radius: 0;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  background: none;
+  white-space: nowrap;
+  color: var(--muted);
   font-size: 13px;
   font-weight: 500;
   box-shadow: none;
-  transform: none;
+  border: none;
 }
-#filingMenu button:is(:hover,:focus-visible) { background: var(--filing-well); box-shadow: none; transform: none; }
-#filingMenu button:focus-visible { outline-offset: -2px; }
-#filingMenu button[aria-current="true"] {
-  background: var(--apex-accent-soft);
-  color: var(--filing-accent-text);
-  font-weight: 600;
-}
-#filingMenu button[aria-current="true"]::after {
+.shell[data-filing-kind] .steps .step:last-child { flex: 0 0 auto; }
+.shell[data-filing-kind] .steps .step:not(:last-child)::after {
   content: "";
+  height: 1px;
+  width: auto;
+  flex: 1 1 20px;
+  min-width: 5px;
+  margin: 0 10px 0 3px;
+  background: var(--line);
+}
+.shell[data-filing-kind] .steps .step i {
+  display: grid;
+  place-items: center;
   flex: none;
-  width: 5px;
-  height: 8px;
-  margin-inline: 4px;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg) translateY(-1px);
-}
-.filing-menu-label { white-space: nowrap; }
-.shell[data-filing-kind] .filing-chrome .steps {
-  grid-column: 2;
-  grid-row: 1;
-  justify-content: center;
-  gap: 2px;
-  padding: 3px;
+  width: 22px;
+  height: 22px;
   margin: 0;
+  box-shadow: none;
   border: 1px solid var(--filing-stroke);
-  border-radius: 99px;
+  border-radius: 50%;
   background: var(--filing-well);
-  box-shadow: inset 0 1px 2px var(--filing-stroke);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
 }
-.shell[data-filing-kind] .step { padding: 4px 10px; border-radius: 99px; font-size: 12px; }
-.shell[data-filing-kind] .step::after { content: none; }
-.shell[data-filing-kind] .step i {
-  width: 17px;
-  height: 17px;
-  background: transparent;
-  border: 0;
+.shell[data-filing-kind] .steps .step.active { color: var(--filing-accent-text); font-weight: 650; }
+.shell[data-filing-kind] .steps .step.active i { background: var(--brand); border-color: var(--brand); color: #fff; }
+.shell[data-filing-kind] .steps .step.done { color: var(--ink); }
+.shell[data-filing-kind] .steps .step.done i { font-size: 0; line-height: 0; padding: 4px 0 0; background: var(--apex-accent-soft); border-color: transparent; }
+.shell[data-filing-kind] .steps .step.done i::before {
+  content: "";
+  width: 8px;
+  height: 4px;
+  grid-area: 1 / 1;
+  border-left: 1.6px solid var(--filing-accent-text);
+  border-bottom: 1.6px solid var(--filing-accent-text);
+  transform: translateY(-1px) rotate(-45deg);
+}
+.shell[data-filing-kind] #jobStatus {
+  color: var(--muted);
+  background: var(--filing-well);
+  border: 1px solid var(--filing-stroke);
   box-shadow: none;
-  color: inherit;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.shell[data-filing-kind] .step.done { color: var(--ink); }
-.shell[data-filing-kind] .step.active {
-  color: var(--filing-accent-text);
-  background: var(--filing-surface);
-  box-shadow: var(--apex-shadow-sm);
-}
-.shell[data-filing-kind] .step.active i { background: var(--brand); color: #fff; }
-.shell[data-filing-kind] .tag {
+  border-radius: 999px;
+  min-height: 26px;
   padding: 4px 9px;
-  background: var(--filing-well);
-  border-color: var(--filing-stroke);
-  color: var(--filing-accent-text);
-  box-shadow: none;
-  backdrop-filter: none;
-}
-.shell[data-filing-kind] .head-status { grid-column: -2; }
-.recognizing-execution #jobStatus { display: none; }
-
-.shell[data-filing-kind] .workspace {
-  grid-template-columns: clamp(184px, 17vw, 236px) minmax(0,1fr) clamp(202px, 18vw, 258px);
-  gap: clamp(10px, 1.2vw, 18px);
-  padding: clamp(12px, 1.6vw, 22px);
+  font-size: 12px;
+  white-space: nowrap;
 }
 .shell[data-filing-kind] .card {
-  border: 1px solid var(--filing-stroke);
-  border-radius: var(--apex-radius-xl);
-  background: var(--filing-chrome);
-  box-shadow: var(--filing-shadow);
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--filing-surface);
+  box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-.shell[data-filing-kind] .side { display: block; }
-.shell[data-filing-kind] :is(.side,.right) {
-  padding: 14px;
-  backdrop-filter: blur(var(--apex-blur)) saturate(1.4);
-  -webkit-backdrop-filter: blur(var(--apex-blur)) saturate(1.4);
+.shell[data-filing-kind] :is(.side,.draft-contents) {
+  padding: clamp(13px,1.3vw,20px);
+  overflow: auto;
+  scrollbar-gutter: auto;
+  scrollbar-width: thin;
+}
+#toggleRail { display: none; }
+.shell[data-filing-kind] .side {
+  display: block;
+  background: color-mix(in srgb, var(--ink) 2.4%, var(--filing-surface));
+  border-right: 1px solid var(--filing-stroke);
+}
+.shell[data-filing-kind] .right {
+  border-left: 1px solid var(--filing-stroke);
+  background: color-mix(in srgb, var(--ink) 1.2%, var(--filing-surface));
 }
 .shell[data-filing-kind] :is(.side,.right) h2 { font-size: 14px; }
 .shell[data-filing-kind] .source-card {
   border-color: var(--filing-stroke);
-  background: var(--filing-well);
-  box-shadow: none;
+  background: var(--filing-surface);
+  box-shadow: var(--apex-shadow-sm);
 }
 .shell[data-filing-kind] .source-card summary { padding: 10px; }
 .shell[data-filing-kind] .source-card summary span { min-width: 0; }
@@ -213,15 +317,18 @@ body.dark-mode .shell[data-filing-kind] {
   box-shadow: none;
 }
 .shell[data-filing-kind] button:disabled,
+.shell[data-filing-kind] .main-actions button.primary:disabled,
 :root[data-color-theme] .shell[data-filing-kind] button.primary:disabled {
   opacity: 1;
+  transition: none;
   color: var(--muted) !important;
+  -webkit-text-fill-color: currentColor;
   background: var(--filing-well) !important;
   border-color: var(--filing-stroke) !important;
   box-shadow: none;
 }
 .shell[data-filing-kind] .court-access h2 { margin: 0; }
-.shell[data-filing-kind] .court-access .status-line { margin: 0 0 8px; }
+.shell[data-filing-kind] .court-access .status-line { margin: 0; gap: 8px; }
 .shell[data-filing-kind] #courtStatus { font-weight: 500; color: var(--muted); }
 .shell[data-filing-kind] #courtLoginBtn {
   padding: 6px 8px;
@@ -229,7 +336,15 @@ body.dark-mode .shell[data-filing-kind] {
   font-size: 12px;
   white-space: nowrap;
 }
-.shell[data-filing-kind] .job-status-head { display: grid; grid-template-columns: minmax(0,1fr); }
+.shell[data-filing-kind] .job-status-head { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 12px 6px; }
+.task-rail #newTaskBtn { border: none; background: transparent; color: var(--filing-accent-text); font-size: 13px; box-shadow: none; padding: 4px; }
+.task-rail h2 { margin: 0; }
+.task-rail .job-search { grid-column: 1 / -1; width: 100%; }
+.task-rail .job-row { grid-template-columns: minmax(0,1fr) 28px; margin: 4px 0; padding: 4px; }
+.job-delete svg { width: 15px; height: 15px; }
+.shell[data-filing-kind] .job-row .job-delete { min-width: 0; width: 28px; color: var(--muted); padding: 5px; opacity: .56; }
+.shell[data-filing-kind] .job-row .job-delete:is(:hover,:focus-visible) { color: var(--apex-danger); opacity: 1; }
+.shell[data-filing-kind] .job-row [aria-current=true] strong { color: var(--filing-accent-text); }
 .shell[data-filing-kind] .job-search { border-radius: var(--apex-radius-md); min-height: 32px; }
 .shell[data-filing-kind] .job-row {
   gap: 2px;
@@ -252,73 +367,106 @@ body.dark-mode .shell[data-filing-kind] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink);
 }
-.shell[data-filing-kind] .job-row small { color: var(--muted); }
-.shell[data-filing-kind] .job-row .job-delete {
-  color: var(--filing-accent-text);
-  white-space: nowrap;
-  font-size: 11px;
+.shell[data-filing-kind] .job-row small {
+  display: flex;
+  width: 100%;
+  container-type: inline-size;
+  align-items: baseline;
+  flex-wrap: wrap;
+  overflow: hidden;
+  line-height: 1.6;
+  height: 1.6em;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  margin-top: 2px;
 }
-.job-row > button[aria-current="true"] { border-color: var(--brand); background: var(--apex-accent-soft); }
-
+.job-row small time { margin-inline-start: auto; font-variant-numeric: tabular-nums; font-size: 11px; }
+/* Allow the whole date to wrap out of view before truncating the task state. */
+@container (max-width: 141px) { .job-row .kind-detail { display: none; } }
+.shell[data-filing-kind] .job-row [aria-current=true]:is(:hover,:focus-visible) { background: transparent; }
 .shell[data-filing-kind] .main { background: var(--filing-surface); }
 .shell[data-filing-kind] .main.filing-workspace .main-head {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 14px clamp(12px, 1.6vw, 22px) 0;
-  background: var(--filing-chrome);
-  box-shadow: var(--filing-shadow);
+  gap: 13px 14px;
+  min-width: 0;
+  padding: 18px var(--filing-body) 0;
+  background: var(--filing-surface);
+  border-bottom: 1px solid var(--filing-stroke);
+  box-shadow: none;
 }
 .shell[data-filing-kind] .main.filing-workspace .main-head:has(.filing-section-nav[hidden]) { padding-bottom: 14px; }
-.shell[data-filing-kind] .main.filing-workspace .main-title { flex: 1 0 max-content; min-inline-size: 0; max-inline-size: 100%; }
-.shell[data-filing-kind] .main.filing-workspace .main-title h2 { margin: 0; font-size: 16px; }
-.shell[data-filing-kind] .main.filing-workspace .main-title p { display: none; }
+.shell[data-filing-kind] .main.filing-workspace .main-title { flex: 1 1 165px; min-width: 0; max-width: 100%; }
+.shell[data-filing-kind] .main.filing-workspace .main-title h2 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.45;
+  font-weight: 630;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shell[data-filing-kind] .main.filing-workspace .main-title p {
+  display: block;
+  font-size: 12px;
+  margin: 3px 0 0;
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .shell[data-filing-kind] .main.filing-workspace .main-actions {
   min-inline-size: 0;
   max-inline-size: 100%;
   flex-shrink: 1;
   flex-wrap: wrap;
   justify-content: flex-start;
-  gap: 5px;
+  gap: 7px;
   margin: 0;
 }
 .shell[data-filing-kind] .main.filing-workspace .main-actions button {
   flex: none;
   width: auto;
-  min-height: 33px;
-  padding: 5px 9px;
-  font-size: 12px;
+  min-height: 34px;
+  padding: 5px 10px;
+  font-size: 13px;
   white-space: nowrap;
-}
-.main.filing-workspace #goSubmitBtn:not(:disabled) {
-  color: var(--ink);
-  background: var(--filing-well);
-  border-color: var(--filing-stroke);
 }
 .filing-section-nav {
   display: flex;
   flex: 0 1 100%;
   flex-wrap: wrap;
   gap: 2px 3px;
-  padding-block: 4px 7px;
-  border-top: 1px solid var(--filing-stroke);
+  padding: 0;
+  border: 0;
 }
 .filing-section-nav[hidden] { display: none; }
 .shell[data-filing-kind] .filing-section-nav > button {
   appearance: none;
   flex: none;
-  min-height: 28px;
-  padding: 3px 7px;
+  min-height: 34px;
+  padding: 4px 8px 8px;
   white-space: nowrap;
   border: 0;
   border-radius: var(--apex-radius-sm);
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
+  position: relative;
+}
+.shell[data-filing-kind] .filing-section-nav > button[aria-current="location"] { color: var(--filing-accent-text); font-weight: 600; }
+.filing-section-nav > button[aria-current="location"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 8px 0;
+  height: 2px;
+  background: currentColor;
+  border-radius: 3px;
 }
 .shell[data-filing-kind] .filing-section-nav > button:disabled { background: transparent !important; }
 .shell[data-filing-kind] .filing-section-nav > button:hover:not(:disabled) {
@@ -332,8 +480,10 @@ body.dark-mode .shell[data-filing-kind] {
   outline-offset: 2px;
 }
 .filing-workspace .review {
-  padding: 0 clamp(14px, 2vw, 28px) 20px;
+  padding: 0 var(--filing-body) 28px;
   background: var(--filing-surface);
+  scroll-padding-block: 12px;
+  scrollbar-width: thin;
 }
 .filing-workspace .form-section,
 .filing-workspace .form-section:first-of-type {
@@ -347,29 +497,75 @@ body.dark-mode .shell[data-filing-kind] {
 .filing-workspace .form-section h3 { margin: 0 0 12px; font-size: 15px; }
 .filing-workspace .form-section .section-title h3 { margin: 0; }
 .filing-workspace .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
-.filing-workspace .facts label { align-content: start; color: var(--ink); font-weight: 500; line-height: 1.35; }
+.filing-workspace .facts label { align-content: start; color: var(--ink); font-size: 13px; font-weight: 500; line-height: 1.45; min-width: 0; }
+.filing-workspace .facts label:focus-within { color: var(--filing-accent-text); }
 .filing-workspace .facts small { color: var(--muted); font-weight: 400; }
 .shell[data-filing-kind] .filing-workspace .facts :is(input:not([type=checkbox]),textarea,select) {
-  border-radius: var(--apex-radius-md);
+  border-radius: 9px;
   box-shadow: none;
   color: var(--ink);
-  font-size: 13px;
+  font-size: 14px;
+  border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+  background: var(--filing-surface);
 }
-.filing-workspace .facts :is(input:not([type=checkbox]),select) { min-height: 35px; height: 35px; padding-block: 5px; }
-.filing-workspace .facts textarea { min-height: 80px; }
+.filing-workspace .facts :is(input:not([type=checkbox]),select) { min-height: 38px; height: 38px; padding-block: 6px; }
+.filing-workspace .facts textarea { min-height: 92px; line-height: 1.75; padding: 10px 12px; }
+.shell[data-filing-kind] .filing-workspace .facts :is(input,select,textarea):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--filing-focus);
+  border-color: var(--brand);
+}
+.shell[data-filing-kind] .filing-workspace .facts [aria-invalid="true"]:not(:focus) {
+  border-color: color-mix(in srgb,var(--brand) 40%,var(--filing-surface));
+  background: var(--filing-tint);
+}
+.filing-workspace .facts .field-source { color: var(--muted); font-size: 12px; }
+#execAmount, #claimAmount, #execPaymentNumber { font-variant-numeric: tabular-nums; }
+.filing-workspace .principals { margin: 0; display: flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 9px; gap: 12px; padding: 8px 12px; min-width: 0; }
+.filing-workspace .principals legend { font-weight: 550; font-size: 13px; padding: 0 4px; }
+.filing-workspace .principals label { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; }
+.filing-workspace input[type=checkbox], .filing-dialog input { accent-color: var(--brand); }
+#civilIssues { display: flex; flex-wrap: wrap; gap: 6px; }
+#civilIssues p { flex-basis: 100%; margin: 0; }
+#civilIssues button { font-size: 13px; color: var(--filing-accent-text); box-shadow: none; background: var(--filing-tint); border-color: transparent; }
+#civilIssues .checks-ready { color: var(--ok); }
+.filing-workspace .recognition-summary { margin: 14px 0 0; border-radius: var(--apex-radius-md); color: var(--muted); }
+.recognition-summary summary { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 550; color: var(--ink); cursor: pointer; }
+.recognition-summary summary small { margin-left: auto; font-weight: 400; color: var(--muted); }
+.recognition-summary summary::after { content: "⌄"; }
+.recognition-summary[open] summary::after { transform: rotate(180deg); }
+.recognition-summary p { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.recognition-conflict { display: flex; flex-wrap: wrap; gap: 6px; }
+.recognition-conflict p { flex: 0 0 100%; margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.pleading-differences { padding: 12px 14px; line-height: 1.6; }
+.pleading-differences > p { margin: 3px 0; overflow-wrap: anywhere; }
+.pleading-differences .recognition-conflict { padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--filing-stroke); }
+.pleading-differences .recognition-conflict p { max-height: 10em; overflow: auto; color: var(--apex-text); }
+.filing-workspace [data-cert-owner] { margin: 0 0 12px; background: var(--filing-well); }
+.filing-workspace [data-cert-owner] input { width: 16px; height: 16px; accent-color: var(--brand); }
+.execution-workspace .execution-preflight .recognition-conflict button { width: auto; border: 1px solid var(--filing-stroke); padding: 6px 9px; background: var(--filing-surface); }
+.filing-workspace .material { cursor: pointer; align-items: center; }
+.filing-workspace .material > div { min-width: 0; overflow-wrap: anywhere; }
+.filing-workspace .material:has(input:not(:checked)) strong { color: var(--muted); }
+.filing-workspace .material:focus-within { outline: 2px solid var(--brand); }
+.filing-workspace .material small { line-height: 1.6; font-size: 12px; }
+@keyframes filing-fill { from { box-shadow: 0 0 0 3px var(--filing-focus); } to { box-shadow: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  .filing-workspace .filing-filled { animation: filing-fill 500ms var(--apex-ease); }
+}
 .execution-workspace :is(#execRequest,#execReason) { min-height: 112px; }
 .filing-workspace .party-card { background: var(--filing-well); border-color: var(--filing-stroke); box-shadow: none; }
 .filing-workspace .party-actions { flex-wrap: wrap; }
 .filing-workspace .party-actions button { max-inline-size: 100%; }
 .filing-workspace .material { border-color: var(--filing-stroke); }
-.filing-workspace .review-checks { background: var(--filing-well); border-color: var(--filing-stroke); }
+
 .filing-workspace .section-title { flex-direction: row; align-items: center; }
 .filing-workspace .section-title button { width: auto; white-space: nowrap; }
 .filing-workspace .facts [aria-invalid="true"] { border-color: var(--filing-accent-text); }
 .filing-workspace .facts [aria-invalid="true"]:focus { outline: 2px solid var(--filing-accent-text); outline-offset: 1px; }
 .execution-recognition-notes { margin: 0; }
 
-.execution-workspace .ai-progress {
+.filing-workspace .ai-progress {
   margin: 12px clamp(14px, 2vw, 28px) 0;
   padding: 10px 12px;
   background: color-mix(in srgb, var(--filing-surface) 94%, #4479e6);
@@ -378,8 +574,8 @@ body.dark-mode .shell[data-filing-kind] {
   color: var(--ink);
   box-shadow: none;
 }
-.execution-workspace .ai-progress-track { height: 4px; background: color-mix(in srgb, var(--filing-surface) 82%, #4479e6); }
-.execution-workspace .ai-progress-field { color: var(--muted); }
+.filing-workspace .ai-progress-track { height: 4px; background: color-mix(in srgb, var(--filing-surface) 82%, #4479e6); }
+.filing-workspace .ai-progress-field { color: var(--muted); }
 #aiProgressPercent { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .recognizing-execution :is(.execution-preflight,.execution-recognition-notes) { display: none; }
 .shell.recognizing-execution .execution-workspace .facts .required :is(input,select,textarea),
@@ -390,7 +586,11 @@ body.dark-mode .shell[data-filing-kind] {
 .shell.recognizing-execution .execution-workspace .facts [data-recognition-preview] {
   border-color: color-mix(in srgb, var(--filing-stroke) 68%, #4479e6);
 }
-.shell[data-filing-kind="execution"] .execution-workspace .facts [data-followed-field] {
+.filing-workspace .ai-progress:not([hidden]) + .review {
+  overflow-anchor: none;
+  scroll-behavior: auto;
+}
+.shell[data-filing-kind] .filing-workspace .facts [data-followed-field] {
   border-color: color-mix(in srgb, var(--filing-stroke) 28%, #4479e6);
   box-shadow: 0 0 0 2px color-mix(in srgb, #4479e6 16%, transparent);
 }
@@ -418,7 +618,45 @@ body.dark-mode .shell[data-filing-kind] {
 .execution-documents .execution-backup-doc { margin: 8px 0 2px; }
 .execution-document-result { margin: 0; padding: 5px 8px; border-radius: var(--apex-radius-sm); background: var(--filing-surface); color: var(--ok); font-size: 12px; overflow-wrap: anywhere; }
 
-.shell[data-filing-kind] .right { gap: 12px; }
+/* Keep the activity trail fixed to the panel while a long history scrolls inside it. */
+.shell[data-filing-kind] .right {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+.draft-contents {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  gap: 12px;
+  min-height: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.draft-contents > * { flex: 0 0 auto; min-width: 0; }
+.draft-beam {
+  position: absolute;
+  display: none;
+  inset: 3px;
+  width: calc(100% - 6px);
+  height: calc(100% - 6px);
+  overflow: visible;
+  z-index: 2;
+  pointer-events: none;
+}
+.right.api-running .draft-beam { display: block; }
+.right.api-running .draft-beam rect { animation: filing-beam 4s linear infinite; }
+@keyframes filing-beam { to { stroke-dashoffset: 100; } }
+.right.api-running.api-beam-paused .draft-beam rect { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .right.api-running .draft-beam rect { display: none; animation: none; }
+  .right.api-running .draft-beam rect:first-of-type { display: block; stroke-dasharray: none; opacity: .42; }
+}
 .shell[data-filing-kind] .right .preview {
   padding: 0;
   border-color: var(--filing-stroke);
@@ -426,7 +664,11 @@ body.dark-mode .shell[data-filing-kind] {
   box-shadow: var(--filing-shadow);
   background: var(--filing-well);
 }
-.shell[data-filing-kind] .preview .screen.api-exec-screen {
+.shell[data-filing-kind] .right .preview .screen.api-exec-screen {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  justify-items: stretch;
   display: block;
   aspect-ratio: auto;
   padding: 12px;
@@ -435,8 +677,19 @@ body.dark-mode .shell[data-filing-kind] {
   scrollbar-gutter: auto;
 }
 .shell[data-filing-kind] .api-exec-head { width: 100%; align-items: center; justify-content: space-between; }
-.shell[data-filing-kind] .api-exec-summary { margin-bottom: 0; color: var(--ink); text-align: start; }
-.shell[data-filing-kind] .api-progress-caption,
+.shell[data-filing-kind] .right .api-exec-summary {
+  margin: 8px 0 0;
+  color: var(--ink);
+  text-align: start;
+  font-size: 13px;
+  text-wrap: balance;
+}
+.draft-warning {
+  color: var(--filing-accent-text);
+  font-size: 12px;
+  margin: 8px 0 0;
+  line-height: 1.6;
+}
 .shell[data-filing-kind] .confirmation { color: var(--muted); }
 .execution-issue-jump { min-height: 28px; margin-top: 7px; padding: 4px 7px; border-radius: var(--apex-radius-sm); font-size: 12px; white-space: nowrap; }
 .shell[data-filing-kind] .confirmation {
@@ -446,16 +699,52 @@ body.dark-mode .shell[data-filing-kind] {
   border-radius: 0;
   background: none;
   box-shadow: none;
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 1.65;
 }
-.shell[data-filing-kind="execution"] .right.api-running .preview { box-shadow: 0 0 18px color-mix(in srgb, #8e9ff8 24%, transparent); }
-.shell[data-filing-kind="execution"] .right.api-beam-paused .preview { box-shadow: var(--filing-shadow); }
-.filing-history { min-height: 0; display: flex; flex-direction: column; }
-.filing-history h3 { margin: 0 0 5px; font-size: 12px; color: var(--muted); }
-.shell[data-filing-kind] .timeline li { padding: 7px 0; border: 0; border-bottom: 1px solid var(--filing-stroke); }
-.shell[data-filing-kind] .timeline li::before { content: none; }
-.shell[data-filing-kind] time { font-size: 11px; font-variant-numeric: tabular-nums; }
-
+.shell[data-filing-kind] .right.api-running .preview { box-shadow: 0 0 18px color-mix(in srgb, #8e9ff8 24%, transparent); }
+.shell[data-filing-kind] .right.api-beam-paused .preview { box-shadow: var(--filing-shadow); }
+#draftActions { display: grid; gap: 6px; grid-template-columns: minmax(0,1fr); }
+#draftActions button { min-width: 0; max-width: 100%; white-space: nowrap; font-size: 13px; }
+#draftActions #goSubmitBtn {
+  border-radius: var(--apex-radius-md);
+  background: var(--filing-surface);
+  color: var(--ink);
+  padding: 8px;
+  border: 1px solid var(--filing-stroke);
+  box-shadow: var(--apex-shadow-sm);
+}
+#draftActions #copyDraftBtn { display: flex; gap: 6px; justify-content: space-between; padding: 6px 0; border: 0; box-shadow: none; background: transparent; color: var(--filing-accent-text); }
+#draftActions #copyDraftBtn span:last-child { flex: none; font-size: 12px; }
+#draftId { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-family: ui-monospace, monospace; font-size: 12px; }
+.filing-history { flex: none; }
+.filing-history summary { font-size: 13px; font-weight: 600; color: var(--ink); cursor: pointer; padding: 4px 0; }
+#eventCount { margin-inline-start: 4px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.shell[data-filing-kind] .timeline { padding: 0; overflow: visible; max-height: none; }
+.shell[data-filing-kind] .timeline li { position: relative; padding: 9px 0 9px 15px; border: 0; }
+.shell[data-filing-kind] .timeline li::before {
+  content: "";
+  position: absolute;
+  top: 16px; left: 0;
+  width: 6px; height: 6px;
+  background: var(--muted);
+  opacity: .45;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: none;
+}
+.shell[data-filing-kind] .timeline li:first-child::before { background: var(--filing-accent-text); }
+.shell[data-filing-kind] .timeline li:not(:last-child)::after { content: ""; position: absolute; left: 2.5px; width: 1px; top: 26px; bottom: -10px; background: var(--filing-stroke); }
+.shell[data-filing-kind] .timeline li time { display: block; margin-top: 2px; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.shell[data-filing-kind] .timeline li strong { font-weight: 500; font-size: 13px; line-height: 1.55; }
+.shell[data-filing-kind] time { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.filing-dialog { max-width: min(420px, 92vw); padding: 24px; color: var(--ink); background: var(--apex-surface-solid); border: 1px solid var(--line); border-radius: var(--apex-radius-xl); box-shadow: var(--apex-shadow-float); }
+.filing-dialog::backdrop { background: rgba(15,23,42,.32); }
+.filing-dialog h2 { margin: 0; font-size: 18px; }
+.filing-dialog p, .filing-dialog label { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.filing-dialog label { display: flex; align-items: center; flex-direction: row; gap: 8px; }
+.filing-dialog footer { display: flex; justify-content: end; gap: 8px; margin-top: 18px; }
+#deleteNow:enabled { color: white; background: var(--apex-danger); }
 .shell[data-filing-kind] ~ #checkModal { backdrop-filter: blur(var(--apex-blur)); -webkit-backdrop-filter: blur(var(--apex-blur)); }
 .shell[data-filing-kind] ~ #checkModal .modal-card {
   background: var(--apex-surface);
@@ -471,33 +760,121 @@ body.dark-mode .shell[data-filing-kind] {
 }
 .shell[data-filing-kind="execution"] ~ #checkModal [aria-label="待处理事项"] .check-item strong { font-weight: 550; }
 
-@media (max-width: 1019px) {
-  .shell[data-filing-kind] .workspace {
-    grid-template-columns: minmax(174px,195px) minmax(0,1fr);
-    align-content: start;
-    overflow: auto;
-  }
-  .shell[data-filing-kind] .main { min-height: max(430px, 66vh); }
-  .shell[data-filing-kind] .right { grid-column: 2; }
+@media (max-width: 1250px) {
+  .shell[data-filing-kind] .workspace { grid-template-columns: 198px minmax(0,1fr) 215px; }
+  .shell[data-filing-kind] :is(.side,.draft-contents) { padding: 12px; }
+  .shell[data-filing-kind] .filing-section-nav > button { padding-inline: 6px; }
+  .shell[data-filing-kind] .steps .step { font-size: 12px; gap: 5px; }
 }
-@media (max-width: 860px) {
-  .shell[data-filing-kind] .filing-chrome { grid-template-columns: minmax(0,1fr) auto; }
-  .shell[data-filing-kind] .filing-chrome .steps { grid-column: 1 / -1; grid-row: 2; justify-self: start; max-width: 100%; }
-  .shell[data-filing-kind] .head-status { grid-column: 2; grid-row: 1; max-inline-size: 45vw; }
+@media (max-width: 1070px) {
+  .shell[data-filing-kind] .workspace {
+    grid-template-columns: 192px minmax(0,1fr);
+    grid-template-rows: minmax(510px,1fr) auto;
+    overflow: auto;
+    align-content: start;
+  }
+  .shell[data-filing-kind] .side { grid-row: 1 / 3; }
+  .shell[data-filing-kind] .main { min-height: 510px; }
+  .shell[data-filing-kind] .right {
+    grid-column: 2;
+    min-height: 130px;
+    max-height: 270px;
+    border: 0;
+    border-top: 1px solid var(--filing-stroke);
+  }
+  .shell[data-filing-kind] .filing-chrome { gap: 12px; }
+  .filing-chrome #caseFolderBadge { display: none; }
+}
+@media (max-width: 850px) {
+  .shell[data-filing-kind] .filing-progress { flex-wrap: wrap; }
+  .shell[data-filing-kind] .steps .step:not(:last-child)::after { margin-inline: 0 5px; }
+  .shell[data-filing-kind] .steps { flex-basis: 100%; }
+  .shell[data-filing-kind] .filing-chrome { padding: 9px 12px; }
+  .filing-heading h1 { font-size: 17px; }
+  .filing-mark { width: 20px; }
+  .court-access { gap: 7px; }
+  .court-access h2 { display: none; }
+  .shell[data-filing-kind] .filing-types button { padding-inline: 10px; }
 }
 @media (max-width: 720px) {
-  .shell[data-filing-kind] .workspace { grid-template-columns: minmax(0,1fr); }
-  .shell[data-filing-kind] .right { grid-column: auto; }
+  .shell[data-filing-kind] .workspace, .shell[data-filing-kind].is-empty .workspace {
+    display: block;
+    overflow-y: auto;
+    margin: 6px;
+  }
+  .shell[data-filing-kind] .side { border-right: 0; border-bottom: 1px solid var(--filing-stroke); max-height: 265px; }
+  .shell[data-filing-kind] .main { height: calc(100dvh - 160px); min-height: 570px; }
+  .shell[data-filing-kind].is-empty .main { min-height: 455px; }
+  .shell[data-filing-kind] .right { max-height: none; }
+  .shell[data-filing-kind] .filing-chrome { grid-template-columns: 1fr auto; gap: 8px; }
+  .shell[data-filing-kind] .head-status { grid-row: 1; grid-column: 2; }
+  .shell[data-filing-kind] .filing-types { grid-row: 2; grid-column: 1 / -1; width: 100%; }
+  .shell[data-filing-kind] .filing-types button { flex: 1; }
   .filing-workspace .facts { grid-template-columns: minmax(0,1fr); }
+  .shell[data-filing-kind] .main.filing-workspace .main-head { gap: 8px; padding-top: 12px; }
+  .filing-workspace .section-title { flex-wrap: wrap; }
 }
-@media (max-width: 395px) {
-  .shell[data-filing-kind] .step { padding-inline: 4px; font-size: 11px; }
-  .shell[data-filing-kind] #caseFolderBadge { display: none; }
+@media (max-width: 650px) {
+  .shell[data-filing-kind] .side { padding: 6px 12px; max-height: 65dvh; }
+  #toggleRail {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    padding: 5px 0;
+    gap: 8px;
+    border: none;
+    box-shadow: none;
+    color: var(--ink);
+    background: none;
+    font-weight: 550;
+    white-space: nowrap;
+  }
+  #railLabel { flex: 1; text-align: right; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-weight: 400; }
+  #toggleRail::after { content: "⌄"; margin-inline-start: 2px; }
+  #toggleRail[aria-expanded=true]::after { transform: rotate(180deg); }
+  #toggleRail[aria-expanded=false] + #filingRail { display: none; }
+  #filingRail { padding: 8px 0 12px; }
+  .shell[data-filing-kind] .filing-section-nav > button { padding: 4px 5px; min-height: 30px; font-size: 12px; }
+  .shell[data-filing-kind] .steps .step, .shell[data-filing-kind] .steps .step:last-child {
+    display: grid;
+    flex: 1 1 0;
+    position: relative;
+    gap: 4px;
+    text-align: center;
+    justify-items: center;
+    font-size: 11.5px;
+  }
+  .shell[data-filing-kind] .steps .step:not(:last-child)::after {
+    position: absolute;
+    top: 10px;
+    left: calc(50% + 16px);
+    right: calc(-50% + 16px);
+    margin: 0;
+  }
+  .shell[data-filing-kind] .filing-progress { gap: 4px; padding-bottom: 0; }
+  .shell[data-filing-kind] #jobStatus { padding: 1px 6px; min-height: 20px; font-size: 11px; }
+}
+@media (max-width: 490px) {
+  .filing-mark { display: none; }
+  .shell[data-filing-kind] .main.filing-workspace .main-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+  .shell[data-filing-kind].is-empty .main.filing-workspace .main-actions { display: none; }
+  .shell[data-filing-kind] .main.filing-workspace .main-actions button { padding-inline: 4px; }
+  .shell[data-filing-kind] .filing-section-nav { gap: 0; }
+  .shell[data-filing-kind] .main.filing-workspace .main-title h2 { font-size: 16px; }
+}
+@media (max-width: 350px) {
+  .shell[data-filing-kind] .filing-chrome { gap: 4px; padding: 8px; }
+  .shell[data-filing-kind] .filing-types button { padding-inline: 6px; }
+  .filing-heading h1 { font-size: 15px; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .shell[data-filing-kind] { --filing-chrome: var(--filing-surface); }
   .shell[data-filing-kind] :is(.filing-chrome,.tag,.side,.right),
-  #filingMenu,
+  .shell[data-filing-kind] .steps,
   .shell[data-filing-kind] ~ #checkModal,
   .shell[data-filing-kind] ~ #checkModal .modal-card {
     backdrop-filter: none;

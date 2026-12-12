@@ -17,6 +17,12 @@ from fastapi import HTTPException
 
 
 EXECUTION_CASE_TYPE = "1501_000001-1002"
+# Match only the portal's generated text, never a shorter free-form reason.
+# This expression is also used in the controlled browser after the party list renders.
+EXECUTION_REASON_TEMPLATE = (
+    r"^(?:因)?申请执行人[^。]+与被执行人[^。]+一案，[^。]*法律文书已发生法律效力。"
+    r"被执行人未履行/未全部履行生效法律文书确定的给付义务，特向你院申请强制执行。$"
+)
 EXECUTION_PROPERTY_SLOT = "被申请人财产线索"
 EXECUTION_PROPERTY_API = "/yzw-zxfw-lafw/api/v3/layy/zxxs"
 _EXECUTION_AGENT_TYPE = "委托代理"
@@ -490,6 +496,7 @@ def _execution_party_phone_field(party: dict[str, Any], role: str, resolution: d
 
 def execution_party_payload(party: dict[str, Any], role: str, draft: dict[str, Any], *,
                             company_phone_field: str = "fddbrgddh",
+                            facts: dict | None = None, existing: dict | None = None,
                             document_option: tuple[str, str] | None = None) -> dict[str, Any]:
     """Reuse the civil identity adapter, substituting the official execution role."""
     from .automated_filing import _party_payload
@@ -497,7 +504,8 @@ def execution_party_payload(party: dict[str, Any], role: str, draft: dict[str, A
         raise HTTPException(422, "不支持的执行当事人角色")
     if _text(draft.get("ajlx")) != EXECUTION_CASE_TYPE:
         raise HTTPException(409, "官网草稿不是申请执行类型")
-    payload = _party_payload(party, "plaintiffs" if role == "applicants" else "defendants", draft)
+    payload = _party_payload(party, "plaintiffs" if role == "applicants" else "defendants", draft,
+                             execution=True, facts=facts, existing=existing)
     payload["ssdw"] = EXECUTION_ROLES[role]
     if party.get("identity_type") == "natural_person":
         label = _text(party.get("document_type")) or "居民身份证"
@@ -855,7 +863,8 @@ def _detail(detail: Any) -> dict[str, Any]:
 def execution_official_check(facts: dict[str, Any], materials: list[dict[str, Any]],
                              state: dict[str, Any], response: Any, *, agent_address_default="") -> dict[str, Any]:
     """Compare a read-only official snapshot with the lawyer's local review."""
-    from .automated_filing import _agent_payload, _normalise_court_name, _party_document_number, _party_name
+    from .automated_filing import (_agent_payload, _agent_principal_id, _normalise_court_name, _party_document_number, _party_name,
+                                   _material_names, _material_version_matches)
     from .execution_filing import normalize_execution_payment_account
 
     facts = execution_draft_facts(facts)
@@ -928,6 +937,7 @@ def execution_official_check(facts: dict[str, Any], materials: list[dict[str, An
             phone_field = _execution_party_phone_field(party, role, state.get("court_resolution") or {})
             try:
                 payload = execution_party_payload(party, role, layy, company_phone_field=phone_field,
+                                                  facts=facts, existing=row,
                                                   document_option=document_options.get((role, index - 1)))
             except HTTPException as exc:
                 warnings.append(f"{prefix} {exc.detail}")
@@ -952,9 +962,14 @@ def execution_official_check(facts: dict[str, Any], materials: list[dict[str, An
                        if isinstance(row, dict) and _text(row.get("name"))]
     agent_resolution = state.get("court_resolution") or {}
     for index, agent in expected_agents:
-        rows = [row for row in agents if _text(row.get("zjhm")) == _text(agent.get("document_number"))
-                and _text(row.get("bdlrid")) in applicant_ids]
         prefix = f"代理人 {index}"
+        try:
+            rows = [{**r, "bdlrid": _agent_principal_id(r)} for r in agents
+                    if _text(r.get("zjhm")) == _text(agent.get("document_number"))
+                    and _agent_principal_id(r) in applicant_ids]
+        except HTTPException as exc:
+            warnings.append(f"{prefix}：{exc.detail}")
+            continue
         if len(rows) != 1:
             warnings.append(f"{prefix}的证件号码或代理关系未回读一致")
             continue
@@ -981,6 +996,9 @@ def execution_official_check(facts: dict[str, Any], materials: list[dict[str, An
     has_property_slot = any(_execution_slot_kind(slot) == EXECUTION_PROPERTY_SLOT for slot in slot_names)
     material_indices = {id(item): index for index, item in enumerate(materials)}
     selected = _execution_upload_materials(materials)
+    planned = [(item, _execution_material_destination(item, slot_names)) for item in selected
+               if _execution_material_destination(item, slot_names)]
+    names = _material_names(planned, state.get("uploaded") or [])
     expected_material_count = len(selected)
     pending_material_count = manual_material_count = skipped_material_count = 0
     for item in selected:
@@ -1029,11 +1047,21 @@ def execution_official_check(facts: dict[str, Any], materials: list[dict[str, An
             label = _text(item.get("name")) or name
             message = f"材料「{label}」未能唯一匹配官网栏位「{execution_material_slot(item)}」"
             issue("unavailable_slot", message, index=material_indices[id(item)])
-        elif files[slot, f"{slot}-{name}"] != 1:
-            if not files[slot, f"{slot}-{name}"]:
-                pending_material_count += 1
-            issue("material", f"材料「{_text(item.get('name')) or name}」未在预期官网栏位唯一回读",
-                  index=material_indices[id(item)])
+        else:
+            official_name = names[id(item)]
+            label = _text(item.get("relative_path") or item.get("name")) or name
+            if files[slot, official_name] != 1:
+                if not files[slot, official_name]:
+                    pending_material_count += 1
+                issue("material", f"材料「{label}」未在预期官网栏位唯一回读", index=material_indices[id(item)])
+                continue
+            remote = next(file for row in slots if _text(row.get("clmc")) == slot
+                          for file in row.get("wjs") or [] if isinstance(file, dict)
+                          and _text(file.get("wjmc") or file.get("name")) == official_name)
+            prior = [entry for entry in state.get("uploaded") or [] if isinstance(entry, dict)
+                     and entry.get("slot") == slot and entry.get("name") == official_name]
+            if len(prior) != 1 or not _material_version_matches(item, prior[0], remote):
+                issue("material", f"材料「{label}」的本地版本或官网附件引用无法核实，请核对", index=material_indices[id(item)])
 
     service_slot = _execution_service_address_slot(slots)
     service_files = service_slot.get("wjs") if service_slot else None
@@ -1745,7 +1773,7 @@ def execution_draft_facts(facts: dict[str, Any]) -> dict[str, Any]:
 def execution_preflight(facts: dict[str, Any], materials: list[dict[str, Any]], *, check_files=False,
                         agent_address_default="") -> list[dict[str, Any]]:
     """Report actionable blockers before allocating or mutating an official draft."""
-    from .automated_filing import _gender_from_id_number
+    from .automated_filing import _gender_from_id_number, _validate_agent_certificates
     from .execution_filing import execution_basis_number_category
 
     facts = execution_draft_facts(facts)
@@ -1754,6 +1782,8 @@ def execution_preflight(facts: dict[str, Any], materials: list[dict[str, Any]], 
     def issue(field: str, message: str, **location: Any) -> None:
         issues.append({"field": field, "message": message, **location})
 
+    for key, conflict in (facts.get("execution_conflicts") or {}).items():
+        issue(key, conflict["message"], conflict=True)
     if not _text(facts.get("court_name")):
         issue("court_name", "请补充执行法院")
     category = _text(facts.get("basis_type"))
@@ -1831,6 +1861,11 @@ def execution_preflight(facts: dict[str, Any], materials: list[dict[str, Any]], 
     issues.extend(target_issues)
 
     selected = _execution_upload_materials(materials)
+    if any(m.get("category") == "lawyer_certificate" for m in selected):
+        try:
+            _validate_agent_certificates(facts, selected, require_all=False)
+        except HTTPException as exc:
+            issue("materials", exc.detail)
     for category, label in (("execution_application", "执行申请书"), ("enforcement_basis", "执行依据文书")):
         if not any(item.get("category") == category for item in selected):
             issue(category, f"请勾选可读取的{label}")
@@ -1851,7 +1886,9 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
     """
     from .automated_filing import (
         _agent_payload, _draft_id_from_create_result, _official_filing_applicant, _party_document_number,
-        _party_name,
+        _party_name, _agent_principal_id, _official_agent_matches, _existing_agent_payload,
+        _write_agent_with_readback, _register_material_with_readback, _agent_snapshots,
+        _IncompleteAgentSnapshot,
     )
 
     facts = execution_draft_facts(facts)
@@ -1956,10 +1993,9 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
     property_names = {_property_name(item) for item in properties}
     if len(property_names) != len(properties):
         raise HTTPException(422, "财产线索存在同名文件，请区分文件名")
-    keys = [(slot, Path(_text(item.get("path"))).name) for item, slot in planned]
-    if len(keys) != len(set(keys)):
-        raise HTTPException(422, "同一官网栏位存在同名文件，请先区分文件名")
-    planned_names = {(slot, slot + "-" + filename) for slot, filename in keys}
+    from .automated_filing import _material_names, _material_source_key, _material_version_matches
+    names = _material_names(planned, state.get("uploaded") or [])
+    planned_names = {(slot, names[id(item)]) for item, slot in planned}
     planned_names.update((EXECUTION_PROPERTY_SLOT, name) for name in property_names)
     original = {**resolution["original"], "layyId": draft_id}
     basis = {**resolution["basis"], "layyId": draft_id}
@@ -1986,6 +2022,50 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
     if retained != uploaded:
         await mark("materials", "已核对官网中移除的旧附件", uploaded=retained)
 
+    def agent_principal():
+        matches = [p for p in detail.get("dsrs") or [] if isinstance(p, dict)
+                   and _text(p.get("ssdw")) == EXECUTION_ROLES["applicants"]
+                   and _party_document_number(p) == _text(applicants[0].get("document_number"))]
+        if len(matches) > 1:
+            raise HTTPException(409, "官网有重复的申请执行人，已保留原代理关系")
+        if not matches or not _text(matches[0].get("id")):
+            raise _IncompleteAgentSnapshot(409, "官网暂未返回申请执行人编号，已保留原代理关系")
+        return matches[0]
+
+    def agent_card(lawyer):
+        principal = agent_principal()
+        official = detail.get("dlrs") or []
+        rows = _official_agent_matches(lawyer, official)
+        if len(rows) > 1:
+            raise HTTPException(409, "官网存在多张同一律师的代理人卡，已保留原记录。请在官网代理人页核对重复项")
+        if not rows:
+            return None
+        row = rows[0]
+        if _text(row.get("ssdw")) == EXECUTION_ROLES["respondents"]:
+            raise HTTPException(409, "官网代理人已关联被执行人，已保留原委托人")
+        _existing_agent_payload({**_agent_payload(lawyer, principal, layy),
+                                 "ssdw": EXECUTION_ROLES["applicants"]}, row)
+        return {**row, "bdlrid": _agent_principal_id(row)}
+
+    async def existing_agent(lawyer, *, pending_create=False):
+        use_current = True
+
+        async def snapshot():
+            nonlocal use_current, detail, layy
+            if not use_current:
+                detail, layy = await read()
+            use_current = False
+            return agent_card(lawyer)
+
+        # Check an apparently empty agent list twice. Once a POST was sent
+        # an empty list is never grounds for creating another card.
+        empty = False
+        async for card in _agent_snapshots(snapshot):
+            if card or (empty and not pending_create):
+                return card
+            empty = True
+        raise HTTPException(409, "官网暂未返回代理人卡，未重复新增。继续写入时会先自动回读原草稿")
+
     pending = state.get("pending") or {}
     if pending.get("kind") == "party":
         role, doc = pending.get("role"), _text(pending.get("document_number"))
@@ -1996,24 +2076,27 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
         await mark("parties", "已回读此前写入的当事人", pending=None)
     elif pending.get("kind") == "agent":
         doc = _text(pending.get("document_number"))
-        applicants_found = [x for x in detail.get("dsrs") or [] if isinstance(x, dict) and _text(x.get("ssdw")) == EXECUTION_ROLES["applicants"] and _party_document_number(x) == _text(applicants[0].get("document_number"))]
-        found = [x for x in detail.get("dlrs") or [] if isinstance(x, dict) and _text(x.get("zjhm")) == doc and len(applicants_found) == 1 and _text(x.get("bdlrid")) == _text(applicants_found[0].get("id"))]
-        if len(found) != 1 or len([x for x in agents if _text(x.get("document_number")) == doc]) != 1:
-            raise HTTPException(409, "上次代理人写入结果未确认，请先在官网核对")
+        lawyers = [x for x in agents if _text(x.get("document_number")) == doc]
+        if len(lawyers) != 1:
+            raise HTTPException(409, "上次写入的代理人与当前资料不一致，未重复新增")
+        await existing_agent(lawyers[0], pending_create=True)
         await mark("agents", "已回读此前写入的代理人", pending=None)
     elif pending.get("kind") == "material":
         slot_name, file_name = _text(pending.get("slot")), _text(pending.get("name"))
-        candidates = [item for item, slot in planned if slot == slot_name and slot + "-" + Path(_text(item.get("path"))).name == file_name]
+        candidates = [item for item, slot in planned if slot == slot_name and names[id(item)] == file_name]
         found = official_files(slot_name, file_name)
         if len(candidates) != 1 or len(found) != 1:
             raise HTTPException(409, "上次材料写入结果未确认，请先在官网核对")
         file_stat = Path(_text(candidates[0].get("path"))).stat()
         version = {"size": file_stat.st_size, "mtime_ns": file_stat.st_mtime_ns}
-        if any(pending.get(k) != v for k, v in version.items()):
+        if (any(pending.get(k) != v for k, v in version.items())
+                or (pending.get("source_key") and pending["source_key"] != _material_source_key(candidates[0]))
+                or (pending.get("object_key") and pending["object_key"] != _text(found[0].get("wjbh") or found[0].get("path")))):
             raise HTTPException(409, "待确认的材料已发生变化，请先在官网核对")
         recorded = [x for x in state.get("uploaded", []) if isinstance(x, dict) and (x.get("slot") != slot_name or x.get("name") != file_name)]
         await mark("materials", "已回读此前登记的材料", pending=None, uploaded=recorded + [
-            {"slot": slot_name, "name": file_name, **version, "reference": _material_reference(found[0])},
+            {"slot": slot_name, "name": file_name, **version, "reference": _material_reference(found[0]),
+             "source_key": _material_source_key(candidates[0]), "object_key": _text(found[0].get("wjbh") or found[0].get("path"))},
         ])
     elif pending.get("kind") == "service_address":
         await _write_execution_service_address(facts, state, api, read, mark)
@@ -2075,6 +2158,7 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
                 raise HTTPException(409, "官网当事人存在重复或身份冲突，请先核对")
             phone_field = _execution_party_phone_field(party, role, resolution)
             payload = execution_party_payload(party, role, layy, company_phone_field=phone_field,
+                                              facts=facts, existing=candidates[0] if candidates else None,
                                               document_option=document_options.get((role, index - 1)))
             if (phone_field and role == "applicants" and party.get("identity_type") == "legal_entity"
                     and not _text(payload.get(phone_field)) and not (candidates and _text(candidates[0].get(phone_field)))):
@@ -2129,47 +2213,44 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
             raise HTTPException(502, "官网草稿未回读到预期的案件名称，请在官网核对")
         await mark("basic_info", "案件名称已写入并回读")
 
-    applicant = next((x for x in detail.get("dsrs") or [] if isinstance(x, dict) and _text(x.get("ssdw")) == EXECUTION_ROLES["applicants"] and _party_document_number(x) == _text(applicants[0].get("document_number"))), None)
-    if not applicant:
-        raise HTTPException(409, "官网未找到申请执行人，不能绑定代理人")
     for index, agent in enumerate(agents, 1):
-        doc, practice = _text(agent.get("document_number")), _text(agent.get("practice_number"))
-        candidates = [x for x in detail.get("dlrs") or [] if isinstance(x, dict) and (_text(x.get("zjhm")) == doc or _text(x.get("zyzh")) == practice)]
-        if len(candidates) > 1 or any((_text(x.get("zjhm")) and _text(x.get("zjhm")) != doc) or (_text(x.get("zyzh")) and _text(x.get("zyzh")) != practice) for x in candidates):
-            raise HTTPException(409, "官网代理人资料有冲突，请先核对")
-        payload = _agent_payload(agent, applicant, layy)
+        async def read_match():
+            nonlocal detail, layy
+            detail, layy = await read()
+            return agent_card(agent)
+
+        async def rejected():
+            await mark("agents", "官网未接受代理人信息", pending=None)
+
+        previous = await existing_agent(agent)
+        payload = _agent_payload(agent, agent_principal(), layy)
         payload.update(_execution_agent_extra_fields(agent, resolution, agent_address_default))
-        if candidates and _text(candidates[0].get("id")) and not _execution_agent_field_mismatches(candidates[0], payload, resolution):
-            continue
-        await mark("agents", f"正在写入代理人 {index}/{len(agents)}")
-        if candidates:
-            if not _text(candidates[0].get("id")):
-                raise HTTPException(409, "官网代理人记录缺少编号，请先核对")
-            payload.update({"id": _text(candidates[0].get("id")), "edit": True, "noDelete": True})
-            await api("PATCH", "/yzw-zxfw-lafw/api/v3/layy/dlr", payload)
+        if previous:
+            payload = _existing_agent_payload(payload, previous)
+            if not _execution_agent_field_mismatches(previous, payload, resolution):
+                continue
+            await mark("agents", f"正在补全代理关系 {index}/{len(agents)}")
         else:
             if state.get("pending"):
-                raise HTTPException(409, "请先核对上次未确认的官网操作，再添加代理人")
-            await mark("agents", "正在创建代理人", pending={"kind": "agent", "document_number": doc})
-            await api("POST", "/yzw-zxfw-lafw/api/v3/layy/dlr", payload)
-        detail, layy = await read()
-        found = [x for x in detail.get("dlrs") or [] if isinstance(x, dict) and _text(x.get("zjhm")) == doc and _text(x.get("bdlrid")) == _text(applicant.get("id"))]
-        if len(found) != 1:
-            raise HTTPException(502, "代理人与申请人的关系未回读一致")
-        mismatches = _execution_agent_field_mismatches(found[0], payload, resolution)
+                raise HTTPException(409, "上次官网写入结果未确认，未重复新增代理人")
+            await mark("agents", f"正在写入代理人 {index}/{len(agents)}",
+                       pending={"kind": "agent", "document_number": _text(agent["document_number"])})
+        saved = await _write_agent_with_readback(
+            api, payload, read_match, lambda row: not _execution_agent_field_mismatches(row, payload, resolution),
+            rejected=rejected,
+        )
+        mismatches = _execution_agent_field_mismatches(saved, payload, resolution)
         if mismatches:
             labels = "、".join(label for _, label in mismatches)
             raise HTTPException(502, f"代理人 {index}的以下字段未回读一致：{labels}。请在官网核对")
-        if not candidates:
-            state["pending"] = None
-        await mark("agents", "代理人已写入并回读")
+        await mark("agents", "已核对官网代理人及委托关系", pending=None)
 
     for index, (item, slot_name) in enumerate(planned, 1):
         found_slots = [x for x in detail.get("sscls") or [] if isinstance(x, dict) and _text(x.get("clmc")) == slot_name]
         if len(found_slots) != 1 or not _text(found_slots[0].get("id")):
             raise HTTPException(409, f"官网材料栏位“{slot_name}”未能唯一匹配")
         slot, source = found_slots[0], Path(_text(item.get("path")))
-        official_name = slot_name + "-" + source.name
+        official_name = names[id(item)]
         stat = source.stat()
         file_version = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
         files = [x for x in slot.get("wjs") or [] if isinstance(x, dict) and _text(x.get("wjmc") or x.get("name")) == official_name]
@@ -2178,8 +2259,7 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
             raise HTTPException(409, "官网存在重复材料，请先核对")
         if files:
             prior = [x for x in state.get("uploaded", []) if isinstance(x, dict) and x.get("slot") == slot_name and x.get("name") == official_name]
-            if (len(prior) != 1 or any(prior[0].get(k) != v for k, v in file_version.items())
-                    or (prior[0].get("reference") and prior[0]["reference"] != _material_reference(files[0]))):
+            if len(prior) != 1 or not _material_version_matches(item, prior[0], files[0]):
                 raise HTTPException(409, "官网存在同名材料，但无法确认与当前文件一致，请先核对")
             continue
         if pending:
@@ -2189,20 +2269,27 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
         after_upload = source.stat()
         if after_upload.st_size != stat.st_size or after_upload.st_mtime_ns != stat.st_mtime_ns:
             raise HTTPException(409, "材料上传期间发生变化，请重新核对")
-        await mark("materials", "正在登记材料", pending={"kind": "material", "slot": slot_name, "name": official_name, **file_version})
+        await mark("materials", "正在登记材料", pending={"kind": "material", "slot": slot_name, "name": official_name,
+                                                  "source_key": _material_source_key(item), "object_key": object_path, **file_version})
         next_index = max([int(x.get("xh") or 0) for x in slot.get("wjs") or [] if isinstance(x, dict)] or [0]) + 1
-        await api("POST", "/yzw-zxfw-lafw/api/v3/layy/ssclfj", {
+
+        async def read_files():
+            nonlocal detail, layy
+            detail, layy = await read()
+            current = [s for s in detail.get("sscls") or [] if isinstance(s, dict) and _text(s.get("clmc")) == slot_name]
+            if len(current) != 1 or current[0].get("id") != slot.get("id"):
+                return []
+            return official_files(slot_name, official_name)
+
+        attached = await _register_material_with_readback(api, {
             "wjbh": object_path, "layyid": draft_id, "fyId": court_id, "wjmc": official_name,
             "path": object_path, "ssclid": _text(slot.get("id")), "cllx": _text(slot.get("cllx")),
             "clmc": slot_name, "bccl": "", "name": official_name, "extname": source.suffix.lower().lstrip("."), "url": "", "xh": next_index,
-        })
-        detail, layy = await read()
-        attached = official_files(slot_name, official_name)
-        if len(attached) != 1:
-            raise HTTPException(502, "材料登记未回读一致，请在官网核对")
+        }, read_files, item, file_version)
         recorded = [x for x in state.get("uploaded", []) if isinstance(x, dict) and (x.get("slot") != slot_name or x.get("name") != official_name)]
         await mark("materials", "材料已上传并回读", pending=None, uploaded=recorded + [
-            {"slot": slot_name, "name": official_name, **file_version, "reference": _material_reference(attached[0])},
+            {"slot": slot_name, "name": official_name, **file_version, "reference": _material_reference(attached),
+             "source_key": _material_source_key(item), "object_key": object_path},
         ])
     deferred_names = [_text(item.get("name")) for item in deferred]
     official_respondents = [row for row in detail.get("dsrs") or [] if isinstance(row, dict)
@@ -2268,23 +2355,44 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
             await mark("materials", "财产线索已上传并回读", pending=None, uploaded=retained + [entry])
     await _write_execution_service_address(facts, state, api, read, mark)
     await _write_execution_payment_account(facts, state, api, read, mark, materials=materials)
-    detail, _ = await read()
+    detail, layy = await read()
     bases = detail.get("zxyjs") or []
     if len(bases) != 1 or not _matches_execution_basis(bases[0], basis):
         raise HTTPException(409, "官网执行依据已变化，请先核对")
     target = build_execution_target_update(facts, bases[0])
-    if not _matches_execution_target(bases[0], target):
+    needs_write = not _matches_execution_target(bases[0], target)
+    if needs_write:
         await mark("basis", "正在保存执行理由、请求及标的信息")
         await api("PATCH", "/yzw-zxfw-lafw/api/v3/zxyj", target)
-        detail, _ = await read()
-        bases = detail.get("zxyjs") or []
-        if len(bases) != 1 or not _matches_execution_basis(bases[0], basis):
+
+    async def read_target():
+        snapshot, draft = await read()
+        rows = snapshot.get("zxyjs") or []
+        if (len(rows) != 1 or not _matches_execution_basis(rows[0], basis)
+                or _text(rows[0].get("id")) != _text(target.get("id"))):
             raise HTTPException(502, "执行依据未回读一致，请在官网核对")
-        if _text(bases[0].get("zxyjzw")) != target["zxyjzw"]:
-            raise HTTPException(502, "官网未回读完整执行理由，请核对草稿中的执行理由")
-        if not _matches_execution_target(bases[0], target):
+        current = rows[0]
+        if not _matches_execution_target(current, {**target, "zxyjzw": current.get("zxyjzw")}):
             raise HTTPException(502, "执行请求或标的信息未回读一致")
-        await mark("basis", "已回读完整执行理由、请求及标的信息")
+        return current, draft
+
+    # A delayed template update can follow a successful first GET, including
+    # on resume. Require two matching reads and allow just one targeted repair.
+    current, draft = await read_target() if needs_write else (bases[0], layy)
+    for attempt in range(2):
+        if _text(current.get("zxyjzw")) == target["zxyjzw"]:
+            await asyncio.sleep(0.4)
+            current, draft = await read_target()
+            if _text(current.get("zxyjzw")) == target["zxyjzw"]:
+                break
+        reason = re.sub(r"\s+", "", _text(current.get("zxyjzw")))
+        if (attempt or not current.get("id") or draft.get("zt") != "11800007-100"
+                or not re.fullmatch(EXECUTION_REASON_TEMPLATE, reason)):
+            raise HTTPException(502, "官网未回读完整执行理由，请核对草稿中的执行理由")
+        await mark("basis", "官网重新生成了执行理由，正在恢复申请书全文")
+        await api("PATCH", "/yzw-zxfw-lafw/api/v3/zxyj", {**current, "zxyjzw": target["zxyjzw"]})
+        current, draft = await read_target()
+    await mark("basis", "已回读完整执行理由、请求及标的信息")
     message = "草稿已写入，请进行提交前复核"
     if deferred_names:
         message += "。以下材料待核对：" + "、".join(deferred_names)

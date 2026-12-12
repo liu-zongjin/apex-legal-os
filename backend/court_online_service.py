@@ -590,9 +590,11 @@ async def automated_filing_api_call(method: str, path: str, payload: dict[str, A
                                headers=headers, follow_redirects=False)
     try:
         # OCR uses GET but appends parties. A timeout is an unknown write
-        # outcome, never permission to replay it. Ordinary detail GETs retry.
+        # outcome, never permission to replay it. The agent writer also reads
+        # back the binding before it can retry an update to a specific card.
         retryable = (verb in {"GET", "PATCH", "DELETE"}
-                     and clean_path not in {"/yzw-zxfw-lafw/api/v3/layy/ocr", _FILING_EXECUTION_BASIS})
+                     and clean_path not in {"/yzw-zxfw-lafw/api/v3/layy/ocr", _FILING_EXECUTION_BASIS}
+                     and not (verb == "PATCH" and clean_path == "/yzw-zxfw-lafw/api/v3/layy/dlr"))
         response = None
         for attempt in range(4):
             try:
@@ -1301,8 +1303,9 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
             if not scheduler.get("browser_on_screen", False):
                 await _hide_controlled_browser_windows(context)
             if id(context) not in scheduler.get("probe_attached", set()):
-                from .court_filing_ocr import FILING_ROUTE, make_ocr_handler
+                from .court_filing_ocr import FILING_ROUTE, make_ocr_handler, watch_execution_pages
                 await context.route(FILING_ROUTE, make_ocr_handler(get_db, automated_filing_api_call, log))
+                await watch_execution_pages(context, get_db, _active_account_id, log)
                 scheduler.setdefault("probe_attached", set()).add(id(context))
 
                 async def on_response(response: Any) -> None:

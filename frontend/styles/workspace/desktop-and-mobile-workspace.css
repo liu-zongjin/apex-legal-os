@@ -132,6 +132,14 @@
     -webkit-backdrop-filter: saturate(150%) blur(18px);
   }
 
+  /* 案件页的两级导航共用底色，保留原有标签栏高度和点击范围。 */
+  #tab-bar:has(+ #tab-content-area > .tab-page.active[data-tab-type="case_manager"]) {
+    background: var(--bg-soft);
+    border-bottom-color: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
   .tab-item.active {
     background: rgba(255, 255, 255, .94);
   }

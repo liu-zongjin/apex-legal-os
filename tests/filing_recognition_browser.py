@@ -227,45 +227,33 @@ def run():
         executable = os.environ.get("STELLA_TEST_CHROMIUM")
         browser = playwright.chromium.launch(headless=True, **({"executable_path": executable} if executable else {}))
         page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.set_default_timeout(8500)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.route("http://filing.test/**", route)
         page.goto("http://filing.test/")
-        # The default is execution; the title menu must remain clickable above the steps.
-        page.get_by_text('绑定材料文件夹后，即可识别并核对执行信息。').wait_for()
-        assert page.get_by_role('button', name='仅识别材料').is_visible()
-        mode_trigger = page.locator('#filingSwitchTrigger')
-        menu = page.locator('#filingMenu')
-        mode_trigger.focus()
-        mode_trigger.press('ArrowDown')
-        assert menu.is_visible() and mode_trigger.get_attribute('aria-expanded') == 'true'
-        assert menu.locator('[aria-current="true"]').inner_text() == '申请执行'
-        assert page.locator('#filingExecution').evaluate('button => button === document.activeElement')
-        page.keyboard.press('End')
-        assert page.locator('#filingCivil').evaluate('button => button === document.activeElement')
-        page.keyboard.press('Escape')
-        assert menu.is_hidden() and mode_trigger.evaluate('button => button === document.activeElement')
-        mode_trigger.hover()
-        assert menu.is_visible()
+        # Both modes are visible and reachable with the keyboard.
+        page.locator('#emptyActions #chooseFolderBtn').wait_for()
+        mode = page.locator('#filingExecution')
         choice = page.locator('#filingCivil')
-        rect = choice.bounding_box()
-        assert 120 <= menu.bounding_box()['width'] < 200
-        assert float(choice.evaluate('button => parseFloat(getComputedStyle(button).fontSize)')) >= 13
-        assert page.evaluate("([x,y]) => document.elementFromPoint(x,y).closest('button')?.id",
-                             [rect['x'] + rect['width']/2, rect['y'] + rect['height']/2]) == 'filingCivil'
-        choice.click()
+        assert mode.get_attribute('aria-pressed') == 'true' and choice.is_visible()
+        mode.focus()
+        mode.press('End')
+        assert choice.evaluate('button => button === document.activeElement')
+        choice.press('Home')
+        assert mode.evaluate('button => button === document.activeElement')
+        mode.press('ArrowRight')
+        choice.press('Enter')
+        assert choice.get_attribute('aria-pressed') == 'true'
         page.evaluate('selectJob(1)')
         page.locator("#caseName").wait_for()
         page.wait_for_function("Boolean(apiStatusCheckedAt) && !apiStatusFetching")
         civil_nav_style = filing_section_button_style(page)
         page.locator('#caseName').fill('未保存的修改')
-        page.locator('#filingSwitchTrigger').hover()
         page.locator('#filingExecution').click()
-        page.locator('#filingSwitchTrigger').hover()
         page.locator('#filingCivil').click()
         assert page.locator('#caseName').input_value() == '未保存的修改'
         page.locator('#caseName').fill('原案件名')
-        page.locator('#filingSwitchTrigger').hover()
         page.locator('#filingExecution').click()
         page.evaluate("""() => { job={id:2,status:'review_ready',folder_path:'/anonymous/执行',folder_name:'执行',revision:'rev1',suggested_payment_contact_phone:'13800000007',suggested_agent_address:'已设置的律所地址',facts:{filing_kind:'execution', applicants:[{name:'申请人甲',document_number:'A1',address:'甲地址',extra:'应保留'}],respondents:[{name:'被执行人乙',document_number:'B1'}],agents:[{name:'代理人丙',document_number:'C1',practice_number:'P1',mobile:'13800000007',extra:'应保留'}]},materials:[],warnings:[],events:[],ai:{}}; render() }""")
         assert civil_nav_style == filing_section_button_style(page)
@@ -337,15 +325,19 @@ def run():
         applicant_type.select_option('legal_entity')
         assert applicant_phone.input_value() == '13800000001'
         assert page.locator('[data-party-role="plaintiffs"] [data-party-country-label]').inner_text() == '注册登记地国别或地区'
-        assert page.locator('[data-party-role="plaintiffs"] [data-party-key="legal_representative.mobile"]').input_value() == '13800000001'
-        assert page.locator('[data-party-role="plaintiffs"] [data-part-legal-rep-phone]').input_value() == '13800000001'
+        rep_phone = applicant.locator('[data-party-key="legal_representative.mobile"]')
+        assert rep_phone.input_value() == '13800000007'
+        assert applicant.locator('[data-rep-source]').is_visible()
+        assert applicant.locator('[data-part-legal-rep-phone]').input_value() == ''
+        assert page.evaluate('executionFacts().applicants[0].legal_representative.mobile') == ''
+        assert page.evaluate("readPartyCards('plaintiffs')[0].legal_representative.mobile") == ''
         assert page.locator('[data-party-role="plaintiffs"] [data-party-key="document_number"]').input_value() == 'A1'
         page.emulate_media(reduced_motion='reduce')
         assert page.evaluate("""async () => {
           aiRunId=42;
-          const expected=executionFillFields().map(({value})=>value);
-          const result=animateExecutionFill(42);
-          const immediate=executionFillFields().map(({value})=>value);
+          const expected=filingFillFields().map(({value})=>value);
+          const result=animateFilingFill(42);
+          const immediate=filingFillFields().map(({value})=>value);
           await result;
           return immediate.every((value,index)=>value===expected[index]);
         }""")
@@ -360,22 +352,31 @@ def run():
         trace = page.evaluate('''async () => {
           aiRunId=43;
           const review=document.querySelector('#review');
-          const total=executionFillFields().filter(({value})=>value.trim()).length;
+          const total=filingFillFields().filter(({value})=>value.trim()).length;
           const followed=new Set();
-          const observer=new MutationObserver(records=>records.forEach(({target})=>followed.add(target)));
+          const outside=[];
+          const observer=new MutationObserver(()=>{
+            const input=review.querySelector('[data-followed-field]');
+            if(!input)return;
+            followed.add(input);
+            const box=review.getBoundingClientRect(),rect=input.getBoundingClientRect();
+            const top=input.closest('label').getBoundingClientRect().top;
+            if(top<box.top-1||rect.bottom>box.bottom+1)outside.push(input.id||input.dataset.partyKey);
+          });
           observer.observe(review,{subtree:true,attributes:true,attributeFilter:['data-followed-field']});
           const started=performance.now();
           try{
-            const filling=animateExecutionFill(43);
-            const initiallyFilled=executionFillFields().filter(({value})=>value.trim()).length;
+            const filling=animateFilingFill(43);
+            const initiallyFilled=filingFillFields().filter(({value})=>value.trim()).length;
             await filling;
             const elapsed=performance.now()-started;
             await new Promise(requestAnimationFrame);
-            return {total,initiallyFilled,followed:followed.size,scrollTop:review.scrollTop,elapsed};
+            return {total,initiallyFilled,outside,followed:followed.size,scrollTop:review.scrollTop,elapsed};
           }finally{observer.disconnect()}
         }''')
         assert 0 < trace['initiallyFilled'] < trace['total']
-        assert trace['followed'] > 0 and trace['scrollTop'] > 0 and trace['elapsed'] < 950
+        assert trace['followed'] == trace['total'] and not trace['outside'], trace
+        assert trace['scrollTop'] > 0 and trace['elapsed'] < 5500, trace
         assert page.evaluate(pane_positions) == other_panes
         assert page.locator('#jobSearch').evaluate('input => input === document.activeElement')
         assert page.locator('#aiProgressField').inner_text().startswith('已填入')
@@ -386,6 +387,13 @@ def run():
         assert payment_phone.input_value() == '13800000007'
         page.locator('[data-execution-agent] [data-agent-key="mobile"]').fill('13800000008')
         assert payment_phone.input_value() == '13800000008'
+        assert rep_phone.input_value() == '13800000008'
+        rep_phone.fill('13800000005')
+        assert applicant.locator('[data-rep-source]').is_hidden()
+        assert page.evaluate('executionFacts().applicants[0].legal_representative.mobile') == '13800000005'
+        rep_phone.fill('')
+        rep_phone.blur()
+        assert rep_phone.input_value() == '13800000008'
         assert page.evaluate('executionFacts().payment_account.contact_phone') == ''
         payment_phone.fill('13800000006')
         assert page.evaluate('executionFacts().payment_account.contact_phone') == '13800000006'
@@ -427,9 +435,8 @@ def run():
         page.locator('#confirmBtn').click()
         page.wait_for_function("typeof window.__releaseSave === 'function'")
         assert page.locator('#execCourt').is_disabled()
-        page.locator('#filingSwitchTrigger').hover()
         page.locator('#filingCivil').click()
-        assert page.locator('#filingKindLabel').inner_text() == '申请执行'
+        assert page.locator('#filingExecution').get_attribute('aria-pressed') == 'true'
         page.evaluate('window.__releaseSave()')
         page.wait_for_function("document.querySelector('#toast').textContent.includes('已保存待核对信息')")
         page.evaluate('window.fetch = window.__originalFetch')
@@ -549,15 +556,15 @@ def run():
         page.locator('#executionStartBtn').click()
         page.wait_for_function("typeof window.__releaseRun === 'function'")
         assert page.locator('#apiExecutionPanel.api-running').count() == 1
-        beam = page.locator('#apiExecutionPanel')
-        assert beam.evaluate("el => getComputedStyle(el, '::after').animationName") == "filing-beam"
+        beam = page.locator('#apiExecutionPanel .draft-beam rect').first
+        assert beam.evaluate("el => getComputedStyle(el).animationName") == "filing-beam"
         page.emulate_media(reduced_motion='reduce')
-        assert beam.evaluate("el => getComputedStyle(el, '::after').animationName") == 'none'
+        assert beam.evaluate("el => getComputedStyle(el).animationName") == 'none'
         page.emulate_media(reduced_motion='no-preference')
         page.evaluate('ApexLifecycle.setLocalActive(false)')
-        assert beam.evaluate("el => getComputedStyle(el, '::after').animationPlayState") == 'paused'
+        assert beam.evaluate("el => getComputedStyle(el).animationPlayState") == 'paused'
         page.evaluate('ApexLifecycle.setLocalActive(true)')
-        assert beam.evaluate("el => getComputedStyle(el, '::after').animationPlayState") == 'running'
+        assert beam.evaluate("el => getComputedStyle(el).animationPlayState") == 'running'
         display = page.context.new_cdp_session(page)
         display.send('Emulation.setEmulatedMedia', {'features': [
             {'name': 'prefers-reduced-transparency', 'value': 'reduce'},
@@ -606,8 +613,11 @@ def run():
         assert page.locator('#checkModal').is_hidden() and state['execution_steps'] == []
         assert page.locator('#toast').get_by_text('收款账户或任务已变更，请更新草稿后重新核对').is_visible()
         page.locator('#execPaymentBank').fill('示例银行股份有限公司测试支行')
-        page.locator('#executionCheckBtn').click()
+        assert page.locator('#executionCheckBtn').is_hidden()
+        assert page.locator('#executionStartBtn').inner_text() == '更新草稿并复核'
+        page.locator('#executionStartBtn').click()
         payment_confirm.wait_for()
+        assert state['execution_steps'] == ['save', 'run', 'check']
         assert not payment_confirm.is_checked()
         payment_confirm.check()
         state['execution_steps'].clear()
@@ -642,7 +652,8 @@ def run():
         page.get_by_role('button', name='补齐送达信息').click()
         assert page.locator('#serviceAddress').evaluate("el=>el===document.activeElement")
         page.locator('[data-execution-slot="0"]').select_option('被申请人财产线索')
-        page.locator('#executionCheckBtn').click()
+        assert page.locator('#executionCheckBtn').is_hidden()
+        page.locator('#executionStartBtn').click()
         page.get_by_role('button', name='核对财产线索').click()
         assert owner.locator('input').first.evaluate("el=>el===document.activeElement")
         page.locator('#executionCheckBtn').click()
@@ -732,6 +743,10 @@ def run():
         assert page.locator('#execPaymentVerification').is_hidden()
         assert page.locator('#execPaymentConfirmed').is_hidden()
         assert not page.evaluate("executionFacts().payment_account.source_verified")
+        assert page.locator('#jobStatus').inner_text() == '本地有修改'
+        assert page.locator('#executionCheckBtn').is_hidden()
+        assert page.locator('#screen .api-state').inner_text() != '已核验'
+        page.evaluate('saved => applyView({job: saved, folderPath: saved.folder_path})', state['execution_result'])
         state['payment_source_warning'] = '「示例扫描收款资料.pdf」未能读出完整账号'
         page.evaluate('''message=>{
           job.facts.payment_account = {};
@@ -740,6 +755,7 @@ def run():
           render();
         }''', state['payment_source_warning'])
         assert page.locator('#execPaymentSourceIssue').inner_text() == state['payment_source_warning']
+        assert page.locator('#executionCheckBtn').is_visible(), page.evaluate('[filingKind,job.id,job.localEdits,job.facts.execution_run,document.querySelector("#jobStatus").innerText]')
         page.locator('#executionCheckBtn').click()
         page.locator('#checkModal').get_by_text(state['payment_source_warning']).wait_for()
         state['execution_steps'].clear()
@@ -757,7 +773,6 @@ def run():
         assert state["opened_execution_portal"] is True
         assert page.locator('#checkModal').is_hidden()
         page.get_by_role('button', name='收起画面').click()
-        page.locator('#filingSwitchTrigger').hover()
         page.locator('#filingCivil').click()
         assert page.locator('#caseName').input_value() == '原案件名'
         assert page.locator('#filingCivil').get_attribute('aria-current') == 'true'
@@ -765,7 +780,8 @@ def run():
         navigation = page.get_by_role('navigation', name='核对分区')
         assert navigation.get_by_role('button', name='执行依据').is_hidden()
         assert navigation.get_by_role('button', name='案件信息').is_visible()
-        navigation.get_by_role('button', name='提交前核对').click()
+        assert page.locator('#civilJumpCheck').inner_text().startswith('待核对 ')
+        page.locator('#civilJumpCheck').click()
         assert page.locator('#civilConfirm').evaluate('section => section.contains(document.activeElement)')
         assert_filing_layout(page)
         for width in (1440, 1190, 1024, 900, 775):

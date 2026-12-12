@@ -4,6 +4,9 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+from fastapi import HTTPException
 
 from backend import automated_filing as filing
 
@@ -173,16 +176,110 @@ class AutomatedFilingTests(unittest.TestCase):
         self.assertEqual(len(effective), 5)
         self.assertEqual({filing._party_name(p) for p in effective}, {"虚构示例企业丏有限公司", "示三某"})
 
-    def test_exact_duplicate_cleanup_never_acts_without_draft_identifiers(self):
-        # Cleanup is destructive only against exact identity duplicates and
-        # refuses to make any remote request until the court supplies both
-        # draft identifiers.
-        result = asyncio.run(filing._remove_exact_duplicate_party_rows({}, [{
-            "id": "duplicate-1", "ssdw": filing.PARTY_ROLE_CODES["plaintiffs"],
-            "dwmc": "示丆某", "zzhm": "919999000000000002",
-        }]))
-        self.assertEqual(result["removed"], 0)
-        self.assertTrue(result["delete_errors"])
+    def test_review_lists_duplicates_and_incomplete_cards_without_deleting(self):
+        cards = [{"id": "first", "ssdw": filing.PARTY_ROLE_CODES["plaintiffs"],
+                  "dwmc": "示例甲公司", "zzhm": "919999000000000002"}]
+        cards.extend([{**cards[0], "id": "second", "dwzsd": "示例地址"}, {"id": "placeholder"}])
+        self.assertEqual(len(filing._party_review_issues(cards)), 2)
+        self.assertEqual(len(cards), 3)
+
+    def test_party_assignment_reserves_ids_and_never_reuses_a_card(self):
+        role = filing.PARTY_ROLE_CODES["defendants"]
+        rows = [{"ssdw": role, "id": "empty"}, {"ssdw": role, "id": "known", "zjhm": "B", "xm": "甲"}]
+        facts = {"party_details": {"defendants": [{"name": n, "document_number": d} for n, d in
+                                                 (("甲", "A"), ("甲", "B"), ("乙", "C"))]}}
+        plan = filing._party_write_plan(rows, facts)
+        self.assertEqual(plan[("defendants", "甲", "B")]["id"], "known")
+        self.assertEqual(plan[("defendants", "甲", "A")]["id"], "empty")
+        self.assertNotIn(("defendants", "乙", "C"), plan)
+        rows[1]["zjhm"] = "conflict"
+        with self.assertRaises(filing.HTTPException):
+            filing._party_write_plan(rows, facts)
+        self.assertIsNone(filing._match_official_party(rows[1:], role, "甲", "B"))
+
+    def test_same_name_is_not_evidence_of_compatible_lawyer_identity(self):
+        left = {"name": "示例律师", "practice_number": "P1"}
+        right = {"name": "示例律师", "practice_number": "P2", "document_number": "ID"}
+        notes = []
+        self.assertEqual(filing._agent_with_profile(left, right, notes), left)
+        self.assertTrue(notes)
+        self.assertEqual(len(filing._dedupe_agents([left, right])), 2)
+
+    def test_represented_plaintiff_is_resolved_from_the_same_authorization(self):
+        parties = [{"name": n, "document_number": d} for n, d in (("甲公司", "A"), ("乙公司", "B"))]
+        agent = {"name": "张三", "document_number": "990000199001010020",
+                 "practice_number": "P1", "law_firm": "示例律师事务所"}
+        facts = {"party_details": {"plaintiffs": parties}, "representation_mode": "lawyer_agent", "agents": [agent]}
+        rows = [{"ssdw": filing.PARTY_ROLE_CODES["plaintiffs"], "dwmc": p["name"],
+                 "zzhm": p["document_number"], "id": "row" + str(i)} for i, p in enumerate(parties)]
+        draft = {"id": "example", "fyid": "court"}
+        with self.assertRaises(filing.HTTPException):
+            filing._agent_write_plan(facts, rows, [], draft)
+        filing._infer_represented_parties(facts, [{"category": "authority", "text": "委托人：乙公司\n受委托人：张三"}], {})
+        payload = filing._agent_write_plan(facts, rows, [], draft)[0]
+        self.assertEqual(payload["bdlrid"], "row1")
+        self.assertFalse(filing._filing_agent_warnings(facts, [payload], rows))
+        wrong = {**payload, "bdlrid": "row0"}
+        self.assertTrue(filing._filing_agent_warnings(facts, [wrong], rows))
+        with self.assertRaises(filing.HTTPException):
+            filing._agent_write_plan(facts, rows, [wrong], draft)
+
+        issues = []
+        filing._infer_represented_parties(facts, [{"category": "authority", "text": "委托人：甲公司\n受委托人：张三"}], {}, issues)
+        self.assertEqual(agent["represented_numbers"], ["B"])
+        self.assertIn("甲公司", issues[0])
+
+    def test_two_grantors_only_fill_unambiguous_lawyer_cards(self):
+        plaintiffs = [{"name": n, "document_number": d} for n, d in (("甲公司", "A"), ("乙公司", "B"))]
+        lawyer = {"name": "张三", "document_number": "ID1", "document_type": "居民身份证",
+                  "law_firm": "示例律所", "practice_number": "LAW", "represented_numbers": ["A", "B"]}
+        facts = {"party_details": {"plaintiffs": plaintiffs}, "representation_mode": "lawyer_agent", "agents": [lawyer]}
+        parties = [{"ssdw": filing.PARTY_ROLE_CODES["plaintiffs"], "dwmc": p["name"],
+                    "zzhm": p["document_number"], "id": p["document_number"]} for p in plaintiffs]
+        draft = {"id": "example", "fyid": "court"}
+        first = {"id": "one", "xm": "张三", "zyzh": "LAW", "bdlrId": "A"}
+        other = {"id": "two", "xm": "张三", "zyzh": "LAW", "bdlrid": ""}
+        # A known relationship leaves only B for the remaining unbound card.
+        plan = filing._agent_write_plan(facts, parties, [other, first], draft)
+        self.assertEqual([(p["id"], p["bdlrid"]) for p in plan], [("one", "A"), ("two", "B")])
+        # A named card can be matched in either order, without choosing by position.
+        plan = filing._agent_write_plan(facts, parties, [{**other, "bdlrMc": "乙公司"}], draft)
+        self.assertNotIn("id", plan[0])
+        self.assertEqual(plan[1]["id"], "two")
+        for rows in ([other], [{**other, "bdlrMc": "丙公司"}], [first, {**other, "bdlrMc": "甲公司"}]):
+            with self.assertRaises(HTTPException):
+                filing._agent_write_plan(facts, parties, rows, draft)
+
+    def test_amount_conversion_does_not_round_or_strip_malformed_grouping(self):
+        for value, expected in (("人民币３.５０万元整", "35000"), ("￥ 1,008.00元", "1008"),
+                                ("1，0，08", ""), ("3.00001万元", ""), ("1.00000000000000000000000000001万", ""),
+                                ("3万元至5万元", ""), ("负20元", "")):
+            self.assertEqual(filing._official_claim_amount(value), expected, value)
+
+    def test_ambiguous_local_certificate_assignments_and_local_service_confirmation(self):
+        facts = {"agents": [{"name": "张三"}, {"name": "李四"}]}
+        unknown = {"category": "lawyer_certificate", "name": "执业证扫描件.pdf",
+                   "path": "/example/unknown.pdf", "mtime_ns": 1, "size_bytes": 25, "selected": True, "readable": True}
+        first = {**unknown, "name": "张三执业证.pdf", "assigned_agent": "李四"}
+        with self.assertRaisesRegex(filing.HTTPException, "对应的代理人"):
+            filing._validate_agent_certificates(facts, [first, unknown])
+        assigned = unknown.copy()
+        filing._retain_certificate_choice(assigned, unknown, {"assigned_agent": "李四"})
+        filing._validate_agent_certificates(facts, [first, assigned])
+        changed = {**unknown, "mtime_ns": 2}
+        filing._retain_certificate_choice(changed, assigned, {})
+        self.assertNotIn("assigned_agent", changed)
+        with self.assertRaisesRegex(filing.HTTPException, "对应的代理人"):
+            filing._validate_agent_certificates(facts, [first, {**assigned, "persistent": True, "agent_name": "其他律师"}])
+        self.assertNotIn("送达地址", filing._missing_official_required_fields({}, [{"category": "service_address", "selected": True}]))
+        self.assertIn("送达地址", filing._missing_official_required_fields({}, [{"generated_online": True, "selected": True}]))
+
+    def test_civil_does_not_relabel_passports_or_other_countries(self):
+        base = {"identity_type": "natural_person", "name": "示例甲", "gender": "女", "document_number": "A123456"}
+        for changes in [{"document_type": "护照"}, {"nationality": "其他地区"},
+                        {"identity_type": "legal_entity", "legal_representative": {"document_type": "护照", "document_number": "P1"}}]:
+            with self.assertRaises(filing.HTTPException):
+                filing._party_payload({**base, **changes}, "plaintiffs", {"id": "example", "fyid": "court"})
 
     def test_facts_reason_keeps_the_complete_pleading_body(self):
         source = "民事起诉状\n诉讼请求：请求判令付款。\n事实与理由：第一项事实。\n第二项理由。\n此致\n某人民法院"
@@ -205,6 +302,20 @@ class AutomatedFilingTests(unittest.TestCase):
 被告：示一某
 事实与理由：双方就执行异议之诉发生争议。"""
         self.assertEqual(filing._extract_facts(source)["cause"], "")
+
+    def test_inferred_cause_still_requires_one_enabled_official_code(self):
+        label = "申请执行人执行异议之诉"
+        options = [{"name": label, "id": "disabled", "disabled": True}]
+        with patch.object(filing, "automated_filing_api_call", new=AsyncMock(
+                return_value={filing.CIVIL_CAUSE_TREE_GROUP: options})) as api:
+            with self.assertRaises(HTTPException):
+                asyncio.run(filing._official_civil_cause(label))
+            options.append({"name": label, "id": "one"})
+            self.assertEqual(asyncio.run(filing._official_civil_cause(label)), (label, "one"))
+            options.append({"name": label, "id": "two"})
+            with self.assertRaises(HTTPException):
+                asyncio.run(filing._official_civil_cause(label))
+            self.assertTrue(all(call.args[0] == "GET" for call in api.await_args_list))
 
     def test_verified_cause_candidates_are_data_driven(self):
         conn = sqlite3.connect(":memory:")
@@ -240,6 +351,25 @@ class AutomatedFilingTests(unittest.TestCase):
         self.assertEqual(payload["zzlx"], filing.UNIFIED_CREDIT_CODE)
         self.assertEqual(payload["layyid"], "draft-1")
         self.assertNotIn("unknown", payload.values())
+
+    def test_civil_representative_contact_is_a_filing_default_only(self):
+        party = {"name": "示例单位", "identity_type": "legal_entity", "document_number": "919999000000000002",
+                 "legal_representative": {"name": "示例代表", "mobile": ""}}
+        facts = {"representation_mode": "lawyer_agent",
+                 "agents": [{"name": "代理甲", "mobile": "１３８ ００００-０００１"}, {"name": "代理乙", "mobile": "13800000002"}]}
+        draft = {"id": "draft", "fyid": "court"}
+        for role in ("plaintiffs", "defendants", "third_parties"):
+            facts["party_details"] = {role: [party]}
+            row = filing._party_payload(party, role, draft, facts=facts)
+            self.assertEqual(row["fddbrsjhm"], "13800000001")
+            self.assertFalse(party["legal_representative"]["mobile"])
+            self.assertEqual(filing._filing_party_warnings(facts, [row]), [])
+            row["fddbrsjhm"] = ""
+            self.assertTrue(any("负责人电话" in message for message in filing._filing_party_warnings(facts, [row])))
+            row["fddbrsjhm"] = "13800000003"
+            self.assertEqual(filing._party_payload(party, role, draft, facts=facts, existing=row)["fddbrsjhm"], "13800000003")
+        facts["representation_mode"] = "self"
+        self.assertEqual(filing._party_payload(party, "plaintiffs", draft, facts=facts)["fddbrsjhm"], "")
 
     def test_party_payload_rejects_unreviewed_identity(self):
         with self.assertRaises(Exception) as blocked:
@@ -380,6 +510,8 @@ class FilingCertificateRegressionTests(unittest.TestCase):
         app = FastAPI()
         filing.register_automated_filing_routes(app, get_db)
         self.routes = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint") and "DELETE" not in route.methods}
+        self.delete_route = next(route.endpoint for route in app.routes
+                                 if route.path.endswith("/jobs/{job_id}") and "DELETE" in route.methods)
         # POST and GET share this path; retain the uploader explicitly.
         self.upload = next(route.endpoint for route in app.routes
                            if route.path == "/api/automated-filing/lawyer-certificates" and "POST" in route.methods)
@@ -686,6 +818,303 @@ class FilingCertificateRegressionTests(unittest.TestCase):
             asyncio.run(execute(job_id))
         self.assertEqual(upload.await_count, 1)
         self.assertEqual(len(slot["wjs"]), 1)
+
+    def test_same_named_materials_survive_interrupted_registration_and_require_matching_versions(self):
+        materials = []
+        for subfolder in ("示例甲", "示例乙"):
+            path = self.root / subfolder / "合同.pdf"
+            path.parent.mkdir()
+            path.write_bytes(subfolder.encode())
+            materials.append({"category": "evidence", "name": path.name, "path": str(path), "selected": True,
+                              "relative_path": str(path.relative_to(self.root)), "readable": True,
+                              "size_bytes": path.stat().st_size, "mtime_ns": path.stat().st_mtime_ns})
+        job_id = self.create_job(materials, {"api_draft_id": "example-draft"})
+        slot = {"id": "evidence-slot", "clmc": filing.MATERIAL_SLOT_NAMES["evidence"], "wjs": []}
+        visible = False
+
+        async def api(method, path, payload=None):
+            if method == "GET":
+                current = slot if visible else {**slot, "wjs": []}
+                return {"layy": {"id": "example-draft", "fyid": "example-court"}, "sscls": [current]}
+            self.assertEqual(method, "POST")
+            slot["wjs"].append({**payload, "id": "file-" + str(len(slot["wjs"]))})
+            raise asyncio.TimeoutError("registration accepted, response lost")
+
+        upload = AsyncMock(side_effect=["object-a", "object-b"])
+        route = self.routes["/api/automated-filing/jobs/{job_id}/api-execute/materials"]
+        with patch.object(filing, "automated_filing_api_call", side_effect=api), \
+                patch.object(filing, "automated_filing_upload_file", upload), \
+                patch.object(filing.httpx, "AsyncClient") as client:
+            client.return_value.__aenter__.return_value.post = AsyncMock()
+            with patch.object(filing.asyncio, "sleep", return_value=None), \
+                    self.assertRaisesRegex(HTTPException, "未重复上传"):
+                asyncio.run(route(job_id))
+            visible = True
+            first = slot["wjs"].pop()
+            with self.assertRaisesRegex(HTTPException, "尚未确认上次登记结果"):
+                asyncio.run(route(job_id))
+            self.assertEqual(upload.await_count, 1)
+            slot["wjs"].append(first)
+            saved = asyncio.run(route(job_id))
+            self.assertEqual(len({item["wjmc"] for item in slot["wjs"]}), 2)
+            self.assertEqual(filing._civil_attachment_warnings(saved, [slot]), [])
+            self.assertFalse(any(item.get("pending") for item in saved["facts"]["api_material_records"]))
+            asyncio.run(route(job_id))
+            first["id"] = "replaced-elsewhere"
+            self.assertIn("示例甲/合同.pdf", str(filing._civil_attachment_warnings(saved, [slot])))
+            with self.assertRaisesRegex(HTTPException, "同名材料"):
+                asyncio.run(route(job_id))
+            first["id"] = "file-0"
+            Path(materials[1]["path"]).write_bytes(b"replaced")
+            self.assertIn("示例乙/合同.pdf", str(filing._civil_attachment_warnings(saved, [slot])))
+            with self.assertRaisesRegex(HTTPException, "材料发生变化"):
+                asyncio.run(route(job_id))
+            self.assertEqual(upload.await_count, 2)
+
+    def test_resume_after_five_steps_updates_single_precreated_unbound_lawyer(self):
+        from unittest.mock import patch
+
+        plaintiff = {"name": "示例甲公司", "document_number": "DEMO-P"}
+        agent = {"name": "张三", "document_type": "居民身份证", "document_number": "DEMO-L",
+                 "practice_number": "LAW-1", "law_firm": "演示律师事务所", "mobile": "13800000000"}
+        facts = {"representation_mode": "lawyer_agent", "party_details": {"plaintiffs": [plaintiff]},
+                 "agents": [agent], "api_draft_id": "demo-draft"}
+        job_id = self.create_job([{"category": "service_address_online", "generated_online": True, "selected": False}], facts)
+        base = "/api/automated-filing/jobs/{job_id}/"
+        status = self.routes[base + "execution-status"]
+        steps = status(job_id)["steps"]
+        with self.get_db() as conn:
+            for step in steps[:5]:
+                filing._event(conn, job_id, step["id"], "已完成")
+            filing._event(conn, job_id, "api_agent", "代理关系不明确", status="failed")
+            conn.execute("UPDATE automated_filing_jobs SET status='api_failed' WHERE id=?", (job_id,))
+            conn.commit()
+        parties = [{"ssdw": filing.PARTY_ROLE_CODES["defendants"], "id": "defendant", "zjhm": "DEMO-D"},
+                   {"ssdw": filing.PARTY_ROLE_CODES["plaintiffs"], "id": "plaintiff", "dwmc": "示例甲公司", "zzhm": "DEMO-P"},
+                   {"ssdw": filing.PARTY_ROLE_CODES["third_parties"], "id": "third", "zzhm": "DEMO-T"}]
+        seeded = {"xm": "张三", "zjhm": "DEMO-L", "zyzh": "LAW-1", "bdlrid": "", "id": "account-card", "sfsqr": "1",
+                  "gj": "1501_GB0006-156", "cgj": "中国"}
+        layy = {"id": "demo-draft", "fyid": "demo-court"}
+        writes = []
+
+        async def portal(method, path, payload=None):
+            if method == "GET" and "/layyxq/" in path:
+                return {"layyxq": {"layy": layy, "dsrs": parties, "dlrs": [seeded], "sscls": []}}
+            writes.append((method, path.rsplit("/", 1)[-1]))
+            self.assertEqual(writes, [("PATCH", "dlr")])
+            self.assertEqual((payload["id"], payload["bdlrid"], payload["sfsqr"]), ("account-card", "plaintiff", "1"))
+            self.assertTrue(payload["noDelete"])
+            self.assertEqual((payload["gj"], payload["cgj"]), ("1501_GB0006-156", "中国"))
+            seeded.update(payload)
+            return {}
+
+        async def scenario():
+            self.assertEqual(status(job_id)["completed_count"], 5)
+            result = await self.routes[base + "api-execute"](job_id, expected_revision=status(job_id)["revision"])
+            self.assertTrue(result["started"])
+            for _ in range(30):
+                await asyncio.sleep(0)
+                if not status(job_id)["is_running"]:
+                    break
+            self.assertEqual(status(job_id)["completed_count"], 7, status(job_id)["steps"])
+            self.assertEqual(writes, [("PATCH", "dlr")])
+            self.assertEqual(status(job_id)["steps"][5]["detail"]["updated"], 1)
+            self.assertFalse(filing._filing_agent_warnings(facts, [seeded], parties))
+
+        with patch.object(filing, "automated_filing_api_call", side_effect=portal), patch.object(filing, "_active_account_id", return_value="anonymous"):
+            asyncio.run(scenario())
+        for row in ({**seeded, "bdlrid": "", "bdlrMc": "其他委托人"},
+                    {**seeded, "bdlrid": "defendant"}, {**seeded, "bdlrid": "", "zyzh": "OTHER"},
+                    {**seeded, "bdlrid": "", "xm": "李四"}, {**seeded, "bdlrid": "", "id": ""}):
+            with self.assertRaises(filing.HTTPException):
+                filing._agent_write_plan(facts, parties, [row], layy)
+        unbound = {**seeded, "bdlrid": ""}
+        with self.assertRaisesRegex(filing.HTTPException, "暂未返回证件信息"):
+            filing._agent_write_plan(facts, parties, [{"xm": agent["name"], "id": "name-only"}], layy)
+        with self.assertRaises(filing.HTTPException):
+            filing._agent_write_plan(facts, parties, [unbound, {**unbound, "id": "duplicate"}], layy)
+        self.assertTrue(filing._filing_agent_warnings(facts, [unbound], parties))
+
+    def test_recover_agent_response_and_resume_without_creating_duplicate_cards(self):
+        from unittest.mock import patch
+
+        route = self.routes["/api/automated-filing/jobs/{job_id}/api-execute/agent"]
+        person = {"name": "示例原告", "document_number": "ORG-1"}
+        lawyer = {"name": "张三", "document_type": "居民身份证", "document_number": "ID-1",
+                  "practice_number": "LAW-1", "law_firm": "示例律师事务所", "mobile": "13800000000"}
+        facts = {"representation_mode": "lawyer_agent", "party_details": {"plaintiffs": [person]},
+                 "agents": [lawyer], "api_draft_id": "demo"}
+        job_id = self.create_job([], facts)
+        parties = [{"ssdw": filing.PARTY_ROLE_CODES["plaintiffs"], "id": "p", "xm": "示例原告", "zjhm": "ORG-1"}]
+        writes, cards = [], []
+        hidden, stale, partial = True, 0, 0
+
+        async def api(method, path, payload=None):
+            nonlocal stale, partial
+            if method == "GET":
+                rows = [] if hidden else [dict(card) for card in cards]
+                visible_parties = parties
+                if partial and rows:
+                    # The court sends parties and the account card in separate updates.
+                    if partial == 3:
+                        visible_parties = []
+                    elif partial == 2:
+                        rows[0] = {"xm": rows[0]["xm"], "id": rows[0]["id"]}
+                    else:
+                        rows[0].pop("id")
+                    partial -= 1
+                if stale and rows:
+                    rows[0]["bdlrid"] = ""
+                    stale -= 1
+                return {"layy": {"id": "demo", "fyid": "court"}, "dsrs": visible_parties, "dlrs": rows}
+            self.assertTrue(path.endswith("/layy/dlr"))
+            writes.append(method)
+            if method == "POST":
+                self.assertFalse(cards, "unknown POST must never be replayed")
+                cards.append({**payload, "id": "row", "bdlrid": ""})
+                raise asyncio.TimeoutError("已创建但未收到响应")
+            self.assertEqual(payload["id"], "row")
+            cards[0].update(payload)
+            stale = 1
+            raise filing.HTTPException(504, "已保存但未收到响应")
+
+        with patch.object(filing, "automated_filing_api_call", side_effect=api), \
+                patch.object(filing, "_active_account_id", return_value="anonymous"), \
+                patch.object(filing.asyncio, "sleep", return_value=None):
+            for _ in range(2):
+                with self.assertRaisesRegex(filing.HTTPException, "未重复新增"):
+                    asyncio.run(route(job_id))
+            self.assertEqual(writes, ["POST"])
+            hidden, partial = False, 3
+            result = asyncio.run(route(job_id))
+            self.assertEqual(partial, 0)
+            self.assertEqual(cards[0]["bdlrid"], "p")
+            self.assertFalse(result["facts"].get("api_pending_agent"))
+            cards[0]["bdlrId"] = cards[0].pop("bdlrid")
+            asyncio.run(route(job_id))
+            self.assertEqual(writes, ["POST", "PATCH"])
+
+    def test_newly_visible_account_card_recovers_without_second_post_or_login_replay(self):
+        from unittest.mock import patch
+
+        route = self.routes["/api/automated-filing/jobs/{job_id}/api-execute/agent"]
+        person = {"name": "示例原告", "document_number": "ORG-1"}
+        lawyer = {"name": "张三", "document_type": "居民身份证", "document_number": "ID-1",
+                  "practice_number": "LAW-1", "law_firm": "示例律师事务所", "mobile": "13800000000"}
+        facts = {"representation_mode": "lawyer_agent", "party_details": {"plaintiffs": [person]},
+                 "agents": [lawyer], "api_draft_id": "demo"}
+        job_id = self.create_job([], facts)
+        parties = [{"ssdw": filing.PARTY_ROLE_CODES["plaintiffs"], "id": "p", "xm": "示例原告", "zjhm": "ORG-1"}]
+        writes, cards = [], []
+
+        async def api(method, path, payload=None):
+            if method == "GET":
+                return {"layy": {"id": "demo", "fyid": "court"}, "dsrs": parties, "dlrs": cards}
+            writes.append(method)
+            if len(writes) == 1:
+                raise HTTPException(401, "登录失效")
+            if method == "POST":
+                cards.append({"id": "account", "xm": "张三", "zjhm": "ID-1", "sfsqr": "1"})
+                raise HTTPException(422, "代理人已存在")
+            self.assertEqual((payload["id"], payload["bdlrid"]), ("account", "p"))
+            cards[0].update(payload)
+            return {}
+
+        with patch.object(filing, "automated_filing_api_call", side_effect=api), \
+                patch.object(filing, "_active_account_id", return_value="anonymous"), \
+                patch.object(filing.asyncio, "sleep", return_value=None):
+            with self.assertRaises(HTTPException) as caught:
+                asyncio.run(route(job_id))
+            self.assertEqual(caught.exception.status_code, 401)
+            self.assertEqual(writes, ["POST"])
+            # A separate user-initiated attempt sees an account card created mid-request.
+            result = asyncio.run(route(job_id))
+            self.assertEqual(writes, ["POST", "POST", "PATCH"])
+            self.assertEqual(len(cards), 1)
+            self.assertFalse(result["facts"].get("api_pending_agent"))
+            self.assertEqual(cards[0]["sfsqr"], "1")
+
+    def test_agent_repair_does_not_upload_evidence_or_downgrade_a_completed_draft(self):
+        selected = [{"name": name, "path": str(self.root / name), "category": category,
+                     "readable": True, "selected": True}
+                    for name, category in [("授权委托书.pdf", "authority"), ("买卖合同及对账单.pdf", "evidence")]]
+        job_id = self.create_job(selected, {"api_draft_id": "example-draft", "representation_mode": "lawyer_agent"})
+        with self.get_db() as conn:
+            conn.execute("UPDATE automated_filing_jobs SET status='api_service_address_generated' WHERE id=?", (job_id,))
+            filing._event(conn, job_id, "api_materials", "原材料已上传")
+            filing._invalidate_civil_steps(conn, job_id, {"api_materials"}, agent_only=True)
+            conn.commit()
+        slot = {"id": "agent-slot", "clmc": filing.MATERIAL_SLOT_NAMES["authority"], "wjs": []}
+
+        async def api(method, path, payload=None):
+            if method == "GET":
+                return {"layy": {"id": "example-draft", "fyid": "example-court"}, "sscls": [slot]}
+            slot["wjs"].append(payload)
+            return {}
+
+        route = self.routes["/api/automated-filing/jobs/{job_id}/api-execute/materials"]
+        with patch.object(filing, "automated_filing_api_call", side_effect=api), \
+                patch.object(filing, "automated_filing_upload_file", new=AsyncMock(return_value="object")) as upload, \
+                patch.object(filing.httpx, "AsyncClient") as client:
+            client.return_value.__aenter__.return_value.post = AsyncMock()
+            result = asyncio.run(route(job_id, agent_only=True))
+        self.assertEqual(result["status"], "api_service_address_generated")
+        self.assertEqual(upload.await_count, 1)
+        self.assertEqual(upload.await_args.args[0].name, "授权委托书.pdf")
+        self.assertEqual(result["events"][0]["stage"], "api_materials")
+        self.assertEqual(result["events"][0]["status"], "done")
+
+    def test_service_opt_out_and_review_never_write_or_request_a_signature(self):
+        job_id = self.create_job([{"category": "service_address_online", "generated_online": True,
+                                   "readable": True, "selected": False, "path": "generated:address"}],
+                                 {"api_draft_id": "example-draft"})
+        detail = {"layy": {"id": "example-draft"}, "dsrs": [
+            {"id": "blank", "ssdw": filing.PARTY_ROLE_CODES["plaintiffs"]},
+            {"id": "one", "ssdw": filing.PARTY_ROLE_CODES["plaintiffs"], "mc": "示例单位", "zzhm": "EXAMPLE"},
+            {"id": "two", "ssdw": filing.PARTY_ROLE_CODES["plaintiffs"], "mc": "示例单位", "zzhm": "EXAMPLE"},
+        ], "sscls": [{"id": "service", "clmc": filing.MATERIAL_SLOT_NAMES["service_address"], "wjs": []}]}
+        api = AsyncMock(return_value=detail)
+        with patch.object(filing, "automated_filing_api_call", api):
+            result = asyncio.run(self.routes["/api/automated-filing/jobs/{job_id}/api-execute/service-address"](job_id))
+            self.assertTrue(result["events"][0]["detail"]["skipped"])
+            checked = asyncio.run(self.routes["/api/automated-filing/jobs/{job_id}/official-check"](job_id))
+        self.assertEqual(api.await_count, 2)
+        for call in api.await_args_list:
+            self.assertEqual(call.args[0], "GET")
+            self.assertIn("layyxq/example-draft", call.args[1])
+        self.assertEqual(checked["removed_placeholder_cards"], 0)
+        self.assertEqual(checked["removed_exact_duplicate_cards"], 0)
+        self.assertTrue(checked["field_warnings"])
+        self.assertEqual(checked["revision"], result["revision"])
+
+    def test_direct_basic_info_writer_excludes_delete_and_parallel_write(self):
+        facts = {"api_draft_id": "example-draft", "cause": "买卖合同纠纷", "api_cause_for": "买卖合同纠纷",
+                 "api_cause_code": "test", "api_cause_label": "买卖合同纠纷", "claim_amount": "1.2345万元"}
+        job_id = self.create_job([], facts)
+        route = self.routes["/api/automated-filing/jobs/{job_id}/api-execute/basic-info"]
+
+        async def scenario():
+            started, release = asyncio.Event(), asyncio.Event()
+
+            async def api(method, path, payload=None):
+                if method == "PATCH":
+                    self.assertEqual(payload["sqbdje"], "12345")
+                    started.set()
+                    await release.wait()
+                return {"layy": {"id": "example-draft", "laayMz": "test", "sqbdje": 12345}}
+
+            with patch.object(filing, "automated_filing_api_call", side_effect=api):
+                write = asyncio.create_task(route(job_id))
+                await asyncio.wait_for(started.wait(), timeout=2)
+                with self.assertRaises(HTTPException) as exc:
+                    self.delete_route(job_id)
+                self.assertEqual(exc.exception.status_code, 409)
+                with self.assertRaises(HTTPException) as exc:
+                    await route(job_id)
+                self.assertEqual(exc.exception.status_code, 409)
+                release.set()
+                self.assertEqual((await write)["status"], "api_basic_info_written")
+        asyncio.run(scenario())
 
     def test_lawyer_mode_requires_an_agent_and_known_mode(self):
         missing = filing._missing_official_required_fields({"representation_mode": "lawyer_agent", "agents": []})

@@ -54,11 +54,13 @@ async function editorSave({typing = false, modal = false} = {}) {
   const reader = {innerHTML: 'old'};
   // The production detail container has class "modal", not "modal-content".
   const detail = {innerHTML: 'unrelated', closest: () => null};
+  const readerTitle = {textContent: '', title: ''};
+  const readerTab = {querySelector: selector => selector === '.tab-article-title' ? readerTitle : null};
   const editor = {innerText: '正文'};
   const requests = [];
   const article = {id: 1, title: originalTitle};
   const context = vm.createContext({
-    _bodyEditorSaving: false, _bodyEditorRecordSession: null, _bodyEditorArticleId: 1,
+    _bodyEditorSaving: false, _bodyEditorRecordSession: null, _bodyEditorArticleId: 1, _bodyEditorIsWebArticle: false,
     _bodyEditorLayoutPromise: Promise.resolve(), _bodyEditorImageUploads: new Set(),
     _bodyEditorEditRevision: 0, _bodyEditorMargins: {}, _bodyEditorServerContent: 'old',
     _bodyEditorInitialTitle: originalTitle, _bodyEditorInitialHtml: 'old',
@@ -69,7 +71,7 @@ async function editorSave({typing = false, modal = false} = {}) {
     state: {currentArticle: article, bodyCache: new Map()},
     tabState: {tabs: [{type: 'article', id: 'article-1', data: {articleId: 1, article}}]},
     TAB_TYPES: {ARTICLE: 'article'}, CSS: {escape: text => text}, currentArticleId: modal ? 1 : 2,
-    $: id => ({'body-editor': editor, 'body-editor-document-title': title, 'detail-body': detail})[id],
+    $: id => ({'body-editor': editor, 'body-editor-document-title': title, 'detail-body': detail, 'article-1': readerTab})[id],
     document: {querySelector: selector => selector.includes('.tab-article-body-text') ? reader : null},
     apiFetch: async (url, options) => {
       const body = JSON.parse(options.body); requests.push(body);
@@ -92,6 +94,8 @@ async function editorSave({typing = false, modal = false} = {}) {
     assert.equal(detail.innerHTML, 'unrelated', 'An unrelated detail modal must remain intact');
   }
   assert.equal(article.title, originalTitle.slice(0, 200), 'Reader metadata must match persisted title');
+  assert.equal(readerTitle.textContent, article.title, 'The open article must display the saved title');
+  assert.equal(readerTitle.title, article.title);
   assert.equal(title.value, typing ? '保存期间的新标题' : originalTitle.slice(0, 200));
   assert.equal(context._bodyEditorDirty, typing);
   assert.equal(await context.saveBody({closeAfter: false}), true);

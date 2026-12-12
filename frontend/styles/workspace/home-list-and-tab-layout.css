@@ -1232,17 +1232,6 @@ body.dark-mode .ask-panel .ask-chat-area{background:#111720}body.dark-mode .ask-
     overflow: hidden !important;
   }
 
-  .tab-article-summary {
-    display: none !important;
-  }
-
-  .tab-article-body {
-    flex: 1 1 auto !important;
-    min-width: 0 !important;
-    padding: 10px 14px !important;
-    overflow-y: auto !important;
-  }
-
   .tab-relations-panel {
     width: clamp(180px, 28vw, 240px) !important;
     flex: 0 0 clamp(180px, 28vw, 240px) !important;
@@ -1255,16 +1244,6 @@ body.dark-mode .ask-panel .ask-chat-area{background:#111720}body.dark-mode .ask-
     max-width: none !important;
     font-size: 14px !important;
     line-height: 1.75 !important;
-  }
-
-  .tab-article-notes:not(.hidden) {
-    width: clamp(170px, 25vw, 220px) !important;
-    flex: 0 0 clamp(170px, 25vw, 220px) !important;
-    height: auto !important;
-    min-height: 0 !important;
-    border-top: 0 !important;
-    border-left: 1px solid var(--border) !important;
-    overflow: hidden !important;
   }
 
   .tab-article-notes .notes-header {

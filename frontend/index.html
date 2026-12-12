@@ -23,7 +23,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png?v=stella-20261007" />
   <link rel="icon" type="image/png" sizes="192x192" href="/app-icon-192.png?v=stella-20261007" />
   <link rel="manifest" href="/manifest.webmanifest?v=stella-20261007" />
-  <link rel="stylesheet" href="/static/style.min.css?v=20261210citationreader" />
+  <link rel="stylesheet" href="/static/style.min.css?v=20261212bodyeditor" />
   <link rel="stylesheet" href="/static/work-sidebar.css?v=2026120201" />
   <link rel="stylesheet" href="/static/home-workbench.css?v=2026112101" />
   <link rel="stylesheet" href="/static/article-tables.css?v=2026102801" />
@@ -237,7 +237,7 @@
 <link rel="stylesheet" href="/static/apex-appearance.css?v=2026102003">
 <script src="/static/apex-appearance.js?v=20261203contract-review" defer></script>
   <link rel="stylesheet" href="/static/apex-case-record-editor.css?v=2026102108">
-  <link rel="stylesheet" href="/static/apex-record-typography.css?v=2026102108">
+  <link rel="stylesheet" href="/static/apex-record-typography.css?v=20261212articlereader">
   <script src="/static/apex-case-record-editor.js?v=2026102108"></script>
   <link rel="stylesheet" href="/static/navigation-glass.css?v=2026110702">
   <script defer src="/static/navigation-glass.js?v=2026110702"></script>
@@ -1461,11 +1461,11 @@
         </div>
         <div class="body-editor-header-actions">
           <span class="body-editor-save-state" id="body-editor-save-state"><i></i>所有更改仅保存在本地草稿</span>
-          <button class="editor-header-btn" type="button" onclick="toggleBodyEditorOutline()" id="body-editor-outline-toggle" title="显示或隐藏文档大纲">
+          <button class="editor-header-btn" type="button" onclick="toggleBodyEditorOutline()" id="body-editor-outline-toggle" aria-controls="body-editor-outline" aria-label="文档大纲" title="显示或隐藏文档大纲">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 3.5h10M3 8h10M3 12.5h10" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><circle cx="1.5" cy="3.5" r=".75" fill="currentColor"/><circle cx="1.5" cy="8" r=".75" fill="currentColor"/><circle cx="1.5" cy="12.5" r=".75" fill="currentColor"/></svg>
             <span>大纲</span>
           </button>
-          <button class="editor-header-btn icon-only" type="button" onclick="toggleBodyEditorFocusMode()" id="body-editor-focus-toggle" title="专注模式">
+          <button class="editor-header-btn icon-only" type="button" onclick="toggleBodyEditorFocusMode()" id="body-editor-focus-toggle" aria-label="专注模式" title="专注模式">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
           </button>
           <button class="editor-header-btn icon-only" type="button" onclick="toggleBodyEditorShortcuts()" title="快捷键说明" aria-label="快捷键说明">
@@ -3407,17 +3407,17 @@
   <link rel="stylesheet" href="/static/workbuddy-settings.css?v=3">
   <script defer src="/static/workbuddy-settings.js?v=5"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=20261211citationroles"></script>
+  <script src="/static/app-bootstrap.js?v=20261212bodyeditor"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=5"></script>
   <script src="/static/sidebar-directory.js?v=2026120202"></script>
   <script defer src="/static/vendor/gsap-3.12.7.min.js"></script>
   <script defer src="/static/work-sidebar.js?v=20261128rail"></script>
-  <script src="/static/apex-performance.js?v=2026101601"></script>
+  <script src="/static/apex-performance.js?v=20261212articlereader"></script>
   <script>
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell) {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=491', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=496', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

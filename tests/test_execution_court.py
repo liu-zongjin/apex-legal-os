@@ -357,6 +357,44 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
         self.run_writer(result)
         self.assertFalse(any(method == 'PATCH' and path.endswith('/zxyj') for method, path in self.calls))
 
+    def test_late_template_is_repaired_once_without_reupload_or_changing_manual_edits(self):
+        reason = '事实第一段。\n\n给付依据、履行经过及申请理由。'
+        self.facts['execution_reason'] = reason
+        template = ('因申请执行人甲与被执行人乙一案，由示例法院作出的法律文书已发生法律效力。'
+                    '被执行人未履行/未全部履行生效法律文书确定的给付义务，特向你院申请强制执行。')
+        original = self.api
+        overwritten = []
+        writes = []
+
+        async def delayed_response(method, path, payload=None):
+            if method == 'PATCH' and path.endswith('/zxyj') and (payload or {}).get('zxyjzw') == reason:
+                writes.append(payload)
+            result = await original(method, path, payload)
+            if '/layyxq/' in path and overwritten and writes and self.detail['zxyjs'][0].get('zxyjzw') == reason:
+                # The first GET still returns the complete text. The portal changes it immediately afterwards.
+                self.detail['layy']['zt'] = '11800007-100'
+                self.detail['zxyjs'][0].update(zxyjzw=overwritten.pop(0), extra='保留新增字段')
+            return result
+
+        self.api = delayed_response
+        overwritten.append(template)
+        state = self.run_writer()
+        self.assertEqual(state['phase'], 'complete')
+        self.assertEqual(self.detail['zxyjs'][0]['zxyjzw'], reason)
+        self.assertEqual(len(writes), 2)
+        self.assertEqual(writes[-1]['extra'], '保留新增字段')
+        for change in (['人工修改后的执行理由'], [template, template]):
+            with self.subTest(change=change):
+                self.detail['zxyjs'][0]['zxyjzw'] = template
+                writes.clear()
+                overwritten.extend(change)
+                with self.assertRaisesRegex(HTTPException, '执行理由'):
+                    self.run_writer(state)
+                self.assertEqual(self.detail['zxyjs'][0]['zxyjzw'], change[-1])
+                self.assertEqual(len(writes), len(change))
+        self.assertEqual(self.creates, 1)
+        self.assertEqual(self.uploads, [self.application, self.basis_file])
+
     def test_overlength_reason_stays_complete_and_is_never_written_as_summary(self):
         reason = '甲' * 999 + '𠮷'
         self.facts['execution_reason'] = reason
@@ -405,6 +443,80 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
                 self.assertTrue(any(issue['field'] == 'basis_type' for issue in captured.exception.detail['issues']))
                 self.assertEqual(self.calls, [])
                 self.assertEqual(self.facts['basis_type'], category)
+
+    def test_agent_readback_delays_and_response_loss_do_not_duplicate_cards(self):
+        state = self.run_writer()
+        self.detail["dlrs"].clear()
+        original = self.api
+        self.calls.clear()
+        delayed = False
+
+        async def api(method, path, payload=None):
+            nonlocal delayed
+            result = await original(method, path, payload)
+            if path.endswith("/layy/dlr"):
+                delayed = True
+                raise TimeoutError("写入成功但回包丢失")
+            if delayed and "/layyxq/" in path:
+                delayed = False
+                result["dlrs"] = []
+            return result
+
+        self.api = api
+        state = self.run_writer(state)
+        self.assertEqual(state["phase"], "complete")
+        self.assertFalse(state.get("pending"))
+        self.assertEqual([m for m, p in self.calls if p.endswith("/layy/dlr")], ["POST"])
+        self.assertEqual(len(self.detail["dlrs"]), 1)
+
+    def test_review_and_reuse_agent_card_with_alternate_principal_id_key(self):
+        state = self.run_writer()
+        row = self.detail["dlrs"][0]
+        row["bdlrId"] = row.pop("bdlrid")
+        self.calls.clear()
+        state = self.run_writer(state)
+        self.assertFalse(any(p.endswith("/layy/dlr") for _, p in self.calls))
+        review = execution_official_check(self.facts, self.materials, state, self.detail)
+        self.assertFalse([w for w in review["field_warnings"] if "代理关系" in w])
+        row["bdlrID"] = "different"
+        review = execution_official_check(self.facts, self.materials, state, self.detail)
+        self.assertTrue([w for w in review["field_warnings"] if "委托人" in w])
+        with self.assertRaisesRegex(HTTPException, "委托人"):
+            self.run_writer(state)
+        self.assertFalse(any(p.endswith("/layy/dlr") for _, p in self.calls))
+
+    def test_resuming_an_incomplete_card_waits_for_id_and_repairs_its_binding(self):
+        state = self.run_writer()
+        state["pending"] = {"kind": "agent", "document_number": "ID001"}
+        self.detail["dlrs"][0]["bdlrid"] = ""
+        self.calls.clear()
+        original = self.api
+        count = 0
+
+        async def api(method, path, payload=None):
+            nonlocal count
+            result = await original(method, path, payload)
+            if "/layyxq/" in path and count < 2:
+                count += 1
+                result["dlrs"][0].pop("id")
+            return result
+
+        self.api = api
+        finished = self.run_writer(state)
+        self.assertEqual(finished["phase"], "complete")
+        self.assertIsNone(finished["pending"])
+        self.assertEqual(self.detail["dlrs"][0]["bdlrid"], self.detail["dsrs"][0]["id"])
+        self.assertEqual([method for method, path in self.calls if path.endswith("/layy/dlr")], ["PATCH"])
+
+    def test_preserves_a_card_bound_to_another_applicant(self):
+        state = self.run_writer()
+        agent = self.detail["dlrs"][0]
+        agent["bdlrid"] = "unrelated"
+        self.calls.clear()
+        with self.assertRaisesRegex(HTTPException, "委托人"):
+            self.run_writer(state)
+        self.assertFalse(any(p.endswith("/layy/dlr") for _, p in self.calls))
+        self.assertEqual(agent["bdlrid"], "unrelated")
 
     def test_execution_defaults_agent_type_and_repairs_legacy_draft_without_duplicate_rows(self):
         self.facts['agents'].append({'name': '示例另一律师', 'document_number': 'ID002',
@@ -488,6 +600,19 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(HTTPException, '唯一的委托代理选项'):
             self.run_writer()
         self.assertEqual(self.creates, 0)
+
+    def test_representative_uses_primary_agent_mobile_without_replacing_known_contacts(self):
+        self.facts["applicants"][0]["mobile"] = "01012345678"
+        self.facts["respondents"][0]["legal_representative"] = {"mobile": "13800000002"}
+        result = self.run_writer()
+        applicant, respondent = self.detail["dsrs"]
+        self.assertEqual(applicant["fddbrsjhm"], "13800000001")
+        self.assertEqual(applicant["fddbrgddh"], "01012345678")
+        self.assertEqual(respondent["fddbrsjhm"], "13800000002")
+        applicant["fddbrsjhm"] = "13800000003"
+        self.facts["applicants"][0]["address"] = "变更住所"
+        self.run_writer(result)
+        self.assertEqual(self.detail["dsrs"][0]["fddbrsjhm"], "13800000003")
 
     def test_company_phone_preset_only_fills_missing_execution_applicant_phone(self):
         self.facts["_execution_company_phone_preset"] = "13800000001"
@@ -906,17 +1031,57 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
     def test_changed_local_material_is_not_mistaken_for_uploaded_file(self):
         result = self.run_writer()
         self.application.write_bytes(b'changed application contents')
+        review = execution_official_check(self.facts, self.materials, result, self.detail)
+        issues = [item for item in review["review_issues"] if item["kind"] == "material"]
+        self.assertEqual(len(issues), 1)
+        self.assertIn("附件引用无法核实", issues[0]["message"])
         with self.assertRaises(HTTPException):
             self.run_writer(result)
         self.assertEqual([len(s['wjs']) for s in self.detail['sscls']], [1, 1])
 
+    def test_same_named_attachments_have_distinct_stable_references_and_readback(self):
+        alternate = self.basis_file.parent / "二审" / self.basis_file.name
+        alternate.parent.mkdir()
+        alternate.write_bytes(b"second basis")
+        self.materials.append({**self.materials[1], "path": str(alternate), "relative_path": "二审/" + alternate.name})
+        state = self.run_writer()
+        files = self.detail["sscls"][1]["wjs"]
+        self.assertEqual(len({row["wjmc"] for row in files}), 2)
+        self.uploads.clear()
+        state = self.run_writer(state)
+        self.assertEqual(self.uploads, [])
+        review = execution_official_check(self.facts, self.materials, state, self.detail)
+        self.assertFalse([i for i in review["review_issues"] if i["kind"] == "material"])
+        alternate.write_bytes(b"edited second basis")
+        review = execution_official_check(self.facts, self.materials, state, self.detail)
+        self.assertEqual([i["index"] for i in review["review_issues"] if i["kind"] == "material"], [2])
+
     def test_lost_material_response_recovers_by_readback(self):
         self.fail_after_material = True
-        with self.assertRaises(TimeoutError):
-            self.run_writer()
-        self.assertEqual(self.saved['pending']['kind'], 'material')
-        self.run_writer(self.saved)
+        result = self.run_writer()
+        self.assertEqual(result["phase"], "complete")
+        self.assertFalse(result.get("pending"))
         self.assertEqual([len(s['wjs']) for s in self.detail['sscls']], [1, 1])
+        self.assertEqual([m for m, p in self.calls if p.endswith("/layy/ssclfj")], ["POST", "POST"])
+
+    def test_uncertain_material_registration_rejects_an_unrelated_object(self):
+        self.fail_after_material = True
+        original = self.api
+
+        async def api(method, path, payload=None):
+            try:
+                return await original(method, path, payload)
+            except TimeoutError:
+                self.detail["sscls"][0]["wjs"][0]["wjbh"] = "unrelated"
+                raise
+
+        self.api = api
+        with self.assertRaisesRegex(HTTPException, "与本次上传不一致"):
+            self.run_writer()
+        self.assertEqual(self.saved["pending"]["kind"], "material")
+        with self.assertRaisesRegex(HTTPException, "材料已发生变化"):
+            self.run_writer(self.saved)
+        self.assertEqual(len(self.uploads), 1)
 
     def test_resumed_upload_reads_original_draft_without_repeating_verified_steps(self):
         self.fail_during_upload = self.basis_file
@@ -987,6 +1152,10 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
     def test_same_name_replacement_on_official_draft_needs_review(self):
         result = self.run_writer()
         self.detail["sscls"][0]["wjs"][0]["wjbh"] = "different-portal-file"
+        review = execution_official_check(self.facts, self.materials, result, self.detail)
+        issues = [item for item in review["review_issues"] if item["kind"] == "material"]
+        self.assertEqual(len(issues), 1)
+        self.assertIn("附件引用无法核实", issues[0]["message"])
         self.uploads.clear()
         with self.assertRaisesRegex(HTTPException, "官网存在同名材料"):
             self.run_writer(result)

@@ -19,10 +19,7 @@
     .drawer.detail-mode {
       width: min(76vw, calc(100vw - 16px));
     }
-    /* 编辑时收起右栏，保留左侧台账及备忘录的空间。 */
-    .drawer.detail-mode.contact-editing {
-      width: min(76vw, calc(100vw - 16px));
-    }
+    /* 编辑联系人只收起右栏，沿用详情抽屉在当前窗口下的宽度。 */
     .case-detail-layout.contact-editing { grid-template-columns: minmax(0, 1fr); }
     .case-detail-layout.contact-editing .case-detail-side { display: none; }
     .drawer.contract-workspace-mode {

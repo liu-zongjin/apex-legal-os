@@ -75,6 +75,35 @@ class CourtFilingOcrTests(unittest.IsolatedAsyncioTestCase):
 
         return Route()
 
+    async def test_execution_display_check_is_limited_to_one_completed_same_account_draft(self):
+        url = ("https://zxfw.court.gov.cn/zxfw/index.html#/pagesWsla/common/wsla/index?"
+               "step=2&layyid=d1&fyid=c1&ajlx=1501_000001-1002")
+        facts = {"request": "申请事项原文", "execution_reason": "申请书全文",
+                 "execution_run": {"phase": "complete", "draft_id": "d1", "court_id": "c1", "account_id": "a1"}}
+
+        def check(location=url, account="a1"):
+            return guard._execution_page_check(location, lambda: self.db, lambda: account)
+
+        self.assertIsNone(check())
+        self.db.execute("INSERT INTO automated_filing_jobs VALUES(2,'execution_complete',?)", (json.dumps(facts),))
+        self.assertEqual(check()["draft"], "d1")
+        self.assertNotIn(facts["execution_reason"], str(check()))
+        self.assertNotIn(facts["request"], str(check()))
+        for invalid in (url.replace("https:", "http:"), url.replace(".cn/", ".cn.example.org/"),
+                        url.replace("d1", "d2"), url.replace("c1", "c2"), url.replace("1002", "0301"),
+                        url.replace("/wsla/index", "/wsla/detail/index"), url + "&layyid=d1"):
+            self.assertIsNone(check(invalid))
+        self.assertIsNone(check(account="a2"))
+        self.db.execute("UPDATE automated_filing_jobs SET facts_json=? WHERE id=2",
+                        (json.dumps({**facts, "execution_local_changes": True}),))
+        self.assertIsNone(check())
+        self.db.execute("UPDATE automated_filing_jobs SET facts_json=?, status='execution_running' WHERE id=2",
+                        (json.dumps(facts),))
+        self.assertIsNone(check())
+        self.db.execute("UPDATE automated_filing_jobs SET status='execution_complete' WHERE id=2")
+        self.db.execute("INSERT INTO automated_filing_jobs VALUES(3,'execution_complete',?)", (json.dumps(facts),))
+        self.assertIsNone(check())
+
     async def test_material_next_click_twice_and_new_tab_preserve_ids_and_agents(self):
         original = copy.deepcopy(self.rows)
         routes = [self.route(), self.route()]

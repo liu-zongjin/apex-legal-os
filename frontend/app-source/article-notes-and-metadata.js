@@ -3,13 +3,20 @@
    笔记功能
 ───────────────────────────────────────────── */
 async function loadNotes(articleId) {
+  const panel = $('notes-list');
+  if (!panel) return;
+  const request = panel.noteRequest = Symbol();
+  const reader = $('detail-modal').articleRequest;
+  const isCurrent = () => request === panel.noteRequest && reader === $('detail-modal').articleRequest
+    && Number(currentArticleId) === Number(articleId);
   try {
     const notes = await apiFetch(`/api/notes/${articleId}`);
-    const displayNotes = (await renderArticleNoteAnchors(notes)) || notes || [];
-    renderNotes(displayNotes);
+    if (!isCurrent()) return;
+    const displayNotes = await renderArticleNoteAnchors(notes, null, isCurrent);
+    if (isCurrent()) renderNotes(displayNotes);
   } catch (e) {
     console.error('加载笔记失败:', e);
-    renderNotes([]);
+    if (isCurrent()) renderNotes([]);
   }
 }
 
@@ -38,10 +45,12 @@ function renderNotes(notes) {
     noteEl.dataset.noteId = String(note.id);
     noteEl.dataset.noteIndex = String(noteIndex);
     if (hasQuote) {
-      noteEl.onclick = () => jumpToNote(note.id);
+      noteEl.onclick = () => {
+        if (!noteEl.classList.contains('editing')) jumpToNote(note.id);
+      };
     }
     noteEl.innerHTML = `
-      <div class="note-card-index">笔记 ${noteIndex}</div>
+      ${renderReaderNoteIndex(noteIndex, hasQuote)}
       <div class="note-content">${escapeHtml(note.content)}</div>
       ${hasQuote ? `<div class="note-selected-text">${escapeHtml(quoteLabel)}</div>` : ''}
       <div class="note-time">
@@ -62,16 +71,12 @@ function renderNotes(notes) {
   container.appendChild(fragment);
 }
 
-async function renderArticleNoteAnchors(notes, activeNoteId = null) {
+async function renderArticleNoteAnchors(notes, activeNoteId = null, isCurrent = () => true) {
   const bodyEl = $('detail-body');
-  if (!resetArticleBodyElement(bodyEl)) return notes || [];
-  await enhancePdfPageGalleries(bodyEl);
-  const displayNotes = sortNotesByArticlePosition(notes, bodyEl);
-  applyArticleNoteAnchors(bodyEl, displayNotes, {
-    activeNoteId,
-    onClickNote: scrollToNoteCard
-  });
-  return displayNotes;
+  if (!bodyEl) return notes || [];
+  if (bodyEl.pdfLayersReady) await bodyEl.pdfLayersReady;
+  if (!isCurrent()) return [];
+  return applyArticleNoteAnchors(bodyEl, notes, {activeNoteId, onClickNote: scrollToNoteCard});
 }
 
 function scrollToNoteCard(noteId) {
@@ -83,31 +88,37 @@ function scrollToNoteCard(noteId) {
 
   listEl.querySelectorAll('.note-item.active').forEach(el => el.classList.remove('active'));
   noteEl.classList.add('active');
-  noteEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  scrollReaderToCenter(noteEl);
 }
 
 function scrollToBodyNoteAnchor(noteId) {
   const bodyEl = $('detail-body');
-  const anchor = bodyEl && Array.from(bodyEl.querySelectorAll('.note-anchor'))
-    .find(el => String(el.dataset.noteId) === String(noteId));
+  const anchor = bodyEl?.querySelector(`.note-anchor[data-note-id="${CSS.escape(String(noteId))}"]`);
   if (!anchor) {
     showToast('未定位到对应正文片段，可能是原文格式或换行差异', 'warning');
     return;
   }
 
-  anchor.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  scrollReaderToCenter(anchor);
 }
 
 async function addNote() {
-  const content = $('note-input').value.trim();
+  const input = $('note-input');
+  const reader = $('detail-modal').articleRequest;
+  if (!reader || input.savingNote === reader) return;
+  const draft = input.value;
+  const content = draft.trim();
   if (!content) {
     alert('请输入笔记内容');
     return;
   }
 
+  input.savingNote = reader;
+  const articleId = currentArticleId;
+  const anchor = state.noteSelectionAnchor;
   try {
     const form = new FormData();
-    form.append('article_id', currentArticleId);
+    form.append('article_id', articleId);
     form.append('content', content);
     const pendingPage = Number(state.pendingPdfPageNote) || 0;
     if (state.noteSelectedText && state.noteSelectionAnchor) {
@@ -123,14 +134,19 @@ async function addNote() {
 
     await apiFetch('/api/notes', { method: 'POST', body: form });
 
-    $('note-input').value = '';
-    state.noteSelectedText = '';
-    state.noteSelectionAnchor = null;
-    state.pendingPdfPageNote = 0;
-    $('note-input').placeholder = '添加笔记...';
-    await loadNotes(currentArticleId);
+    if (reader !== $('detail-modal').articleRequest) return;
+    if (input.value === draft) input.value = '';
+    if (state.noteSelectionAnchor === anchor && (Number(state.pendingPdfPageNote) || 0) === pendingPage) {
+      state.noteSelectedText = '';
+      state.noteSelectionAnchor = null;
+      state.pendingPdfPageNote = 0;
+      input.placeholder = '添加笔记…';
+    }
+    await loadNotes(articleId);
   } catch (e) {
     alert('保存笔记失败：' + e.message);
+  } finally {
+    if (input.savingNote === reader) delete input.savingNote;
   }
 }
 
@@ -344,12 +360,30 @@ async function saveAuthor() {
 /* ─────────────────────────────────────────────
    编辑摘要功能
 ───────────────────────────────────────────── */
-function enableEditSummary() {
+function enableEditSummary(article = state.currentArticle) {
+  if (!article?.id) return;
+  $('edit-summary-modal').dataset.articleId = article.id;
   $('edit-summary-modal').classList.add('open');
-  // 优先使用 state.currentArticle，如果为空则尝试从 DOM 读取
-  const summary = state.currentArticle?.summary || '';
-  $('edit-summary-input').value = summary;
+  $('edit-summary-input').value = article.summary || '';
   $('edit-summary-input').focus();
+}
+
+function updateReaderSummary(articleId, summary) {
+  const owns = article => Number(article?.id) === Number(articleId);
+  if (owns(state.currentArticle)) state.currentArticle.summary = summary;
+  const listed = state.articles?.find(owns);
+  if (listed) listed.summary = summary;
+  for (const tab of tabState.tabs) {
+    if (tab.type !== TAB_TYPES.ARTICLE || Number(tab.data?.articleId) !== Number(articleId)) continue;
+    if (tab.data.article) tab.data.article.summary = summary;
+    const container = $(tab.id)?.querySelector('.tab-article-summary');
+    const text = container?.querySelector('.summary-text');
+    if (text) text.innerHTML = renderSummaryMarkdown(summary);
+    container?.classList.add('has-content');
+  }
+  if (Number(currentArticleId) === Number(articleId) && $('detail-modal')?.classList.contains('open')) {
+    renderLegacyDetailSummary($('detail-summary'), summary);
+  }
 }
 
 function closeEditSummaryModal() {
@@ -359,13 +393,13 @@ function closeEditSummaryModal() {
 async function saveSummary() {
   const newSummary = $('edit-summary-input').value.trim();
   if (!newSummary) {
-    alert('请输入摘要内容');
+    showToast('请输入摘要内容', 'warning');
     return;
   }
 
-  const articleId = state.currentArticle ? state.currentArticle.id : currentArticleId;
+  const articleId = Number($('edit-summary-modal').dataset.articleId);
   if (!articleId) {
-    alert('无法获取文章信息，请重试');
+    showToast('无法获取文章信息，请重试', 'warning');
     return;
   }
 
@@ -374,32 +408,9 @@ async function saveSummary() {
     form.append('summary', newSummary);
     await apiFetch(`/api/articles/${articleId}/summary`, { method: 'PUT', body: form });
 
-    closeEditSummaryModal();
-
-    // 更新状态
-    if (state.currentArticle && Number(state.currentArticle.id) === Number(articleId)) {
-      state.currentArticle.summary = newSummary;
-    }
-    // 同时更新 state.articles 中的记录
-    const articleInList = state.articles.find(a => a.id === articleId);
-    if (articleInList) {
-      articleInList.summary = newSummary;
-    }
-
-    // 根据当前模式更新页面显示
-    const detailSummary = $('detail-summary');
-    if (detailSummary && $('detail-modal')?.classList.contains('open')) {
-      // 弹窗模式
-      renderLegacyDetailSummary(detailSummary, newSummary);
-    } else {
-      // 标签页模式：查找标签页中的摘要元素
-      const tabSummary = document.querySelector('.tab-article-summary .summary-text');
-      if (tabSummary) {
-        tabSummary.innerHTML = renderSummaryMarkdown(newSummary || '暂无摘要');
-        tabSummary.closest('.tab-article-summary')?.classList.add('has-content');
-      }
-    }
+    if (Number($('edit-summary-modal').dataset.articleId) === articleId) closeEditSummaryModal();
+    updateReaderSummary(articleId, newSummary);
   } catch (e) {
-    alert('更新摘要失败：' + e.message);
+    showToast('更新摘要失败：' + e.message, 'error');
   }
 }

@@ -60,7 +60,14 @@ async function enhancePdfPageGalleries(rootEl) {
   const pages = Array.from(rootEl.querySelectorAll('figure.pdf-page'));
   if (!pages.length) return;
   ensurePdfOverlayResizeHandler();
-  await Promise.all(pages.map(figure => enhancePdfPage(figure)));
+  // 同一次打开文章时，正文与批注共用尚未完成的文字层加载。
+  const pending = Promise.all(pages.map(figure => enhancePdfPage(figure)));
+  rootEl.pdfLayersReady = pending;
+  try {
+    await pending;
+  } finally {
+    if (rootEl.pdfLayersReady === pending) delete rootEl.pdfLayersReady;
+  }
 }
 
 async function enhancePdfPage(figure) {
@@ -158,8 +165,7 @@ function startPdfPageNote(figure, pageNo) {
     const tabId = tabPage.id;
     if (!state.pendingPdfPageNoteByTab) state.pendingPdfPageNoteByTab = new Map();
     state.pendingPdfPageNoteByTab.set(tabId, pageNo);
-    const notesPanel = $(`tab-detail-notes-${tabId}`);
-    if (notesPanel) notesPanel.classList.remove('hidden');
+    toggleTabNotesPanel(tabId, true);
     const input = $(`tab-note-input-${tabId}`);
     if (input) {
       input.placeholder = `引用: 第 ${pageNo} 页（PDF 页面笔记）`;
@@ -501,20 +507,42 @@ function restoreWebScrollHeadingColors(article) {
   }
 }
 
-function webCaseTocEntries(blocks) {
+// 限于阅读目录和编辑大纲。正文、段号和来源锚点均保留。
+function isWebOutlineNoise(value) {
+  if (value.length > 180) return false;
+  const text = value.replace(/[\s\u200b-\u200d\ufeff]/g, '');
+  return /^(?:(?:来源|文章来源|稿源|转自|转载自|源|作者|编辑|责任编辑|审核|审校|校对|责编|初审|复审|终审|排版)[:：]|[【\[]?(?:[一二终初]审|再审|执行|原审)?案号[】\]：:]|点击.{0,20}关注(?:我们|公众号)?$|(?:长按|扫码|扫描二维码).{0,20}关注|(?:欢迎关注|往期推荐|相关推荐|阅读原文|版权声明|投稿方式|作者简介)$)/.test(text);
+}
+
+// 旧版导入把文末推广也标成标题。仅在正文后半段且有明确推广提示时截断候选范围。
+function webOutlineBlocks(blocks) {
+  for (let i = Math.floor(blocks.length / 2); i < blocks.length; i++) {
+    const node = blocks[i];
+    const text = node.textContent.trim();
+    if (text.length >= 55) continue;
+    // 原生列表不会成为目录候选，但其中的宣传语仍可用来辨别前一个栏目。
+    if (/^(?:[👇🏻\s]*点击(?:下方|上方)卡片[，, ]*(?:了解详情|报名)|往期推荐|新书推荐[:：])/.test(text)
+        || (/^建议您[:：]$/.test(text) && [node.nextElementSibling, blocks[i + 1]].some(n =>
+          n && /收藏[+、与和 ]?转发|转发.{0,10}(?:本文|朋友)|关注(?:本|我|「|公众号)/.test(n.textContent)))) {
+      return blocks.slice(0, i);
+    }
+  }
+  return blocks;
+}
+
+function webCaseTocEntries(rows) {
   const bracketedCaseTitle = /^【案例[一二三四五六七八九十百零〇两\d]{1,6}】\s*\S/;
   const numbered = /^(?:案例[一二三四五六七八九十百零〇两\d]{1,6}[、：:]|[一二三四五六七八九十百零〇两]{1,6}[、．.]|\d{1,3}[、．.](?!\d))/;
   const caseEnd = /(?:案|案例|纠纷|争议)$/;
   const caseSection = /^[【\[（(]?(?:基本案情|案情简介|裁判要旨|裁判结果|裁判理由|典型意义)[】\]）)]?[：:]?$/;
-  const rows = blocks.map(node => ({node, text: articleTocText(node).replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\s+/g, ' ').trim()}));
   const candidates = [];
   rows.forEach(({node, text}, index) => {
-    if (text.length > 180 || /[。；！？]/.test(text)) return;
+    if (text.length > 180 || /[。；]/.test(text)) return;
     if (bracketedCaseTitle.test(text)) {
       candidates.push({node, text, index, end: index, level: 1});
       return;
     }
-    if (!numbered.test(text)) return;
+    if (!numbered.test(text) || /[！？]/.test(text)) return;
     if (node.tagName === 'P' && node.style.textAlign !== 'center'
         && !node.querySelector('strong,b') && !(parseFloat(node.style.fontSize) >= 18)) return;
     let end = index;
@@ -537,24 +565,143 @@ function webCaseTocEntries(blocks) {
   return cases.length >= 2 ? cases : [];
 }
 
+// 一些导入页以空行或成排的空装饰框开头。仅收起正文前的空节点，遇到
+// 文字、图片、分隔线或来源锚点即停止。正文段号和原始 HTML 不随显示改变。
+function compactWebArticleLead(article) {
+  const boxes = [];
+  const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.nodeType === Node.TEXT_NODE) {
+      if (n.data.trim()) break;
+      continue;
+    }
+    if (n.matches('img,hr,figure,table,input,a,pre,[data-web-anchor]')) break;
+    if (n.tagName !== 'P' || n.textContent.trim() || n.querySelector('img,hr,input,a,[data-web-anchor]')) continue;
+    const style = n.style;
+    if (!n.childElementCount && style.display === 'inline-block'
+        && parseFloat(style.width) <= 32 && parseFloat(style.height) <= 32) boxes.push(n);
+    else if (n.querySelector('br') && !/background|border|height:.*px|padding/i.test(style.cssText)) n.dataset.readerSpacer = '';
+  }
+  if (boxes.length >= 3) boxes.forEach(box => { box.dataset.readerSpacer = ''; });
+}
+
+// 公众号常用一个 p 加几十个 br 表示整篇文章。只按真实换行取完整的一行，
+// 不能把句中加粗、表格文字或跨行的长段落误当作标题。
+function webParagraphHeadings(node, text, decorate) {
+  const headings = [];
+  const multiline = node.querySelector('br');
+  if (!multiline && text.length > 80) return headings;
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  let parts = [], length = 0, afterHeading = false;
+  function flush() {
+    if (!parts.length || length > 100) return;
+    const title = parts.map(t => t.data).join('').replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+    if (!title || title.length > 80 || /[。；;]/.test(title) || isWebOutlineNoise(title)) return;
+    const label = /^(?:【[^】]{1,12}】|\[[^\]]{1,12}\]|[\u4e00-\u9fff]{2,10})[:：]?$/.test(title)
+      && classifyArticleBlockText(title) === 'body-label-heading';
+    const numbered = /^[一二三四五六七八九十百千零〇两]{1,3}[、.．]\s*\S/.test(title)
+      && isMajorNumberedArticleHeading(title.replace(/[？?]$/, ''));
+    const minor = /^[（(][一二三四五六七八九十百千零〇两]{1,3}[）)]\s*\S/.test(title);
+    const structured = /^第[一二三四五六七八九十百千零〇两\d]+(?:分编|编|章|节|部分)/.test(title) && !/[，,！？?!]/.test(title);
+    // 独立的字号、字重可以分别设在祖先和子元素上。每个片段都须满足，
+    // 避免把加粗的导语连同后面的普通文字带进目录。
+    if (!label && !(numbered && !/[？?]$/.test(title)) && !structured && !parts.every(part => {
+      let bold, size;
+      for (let el = part.parentElement; el; el = el.parentElement) {
+        const weight = el.style.fontWeight;
+        if (bold == null && (weight || el.matches('strong,b'))) bold = !weight || weight === 'bold' || Number(weight) >= 600;
+        if (size == null && el.style.fontSize) size = el.style.fontSize.endsWith('px') ? parseFloat(el.style.fontSize) : 0;
+        if (el === node || (bold != null && size != null)) break;
+      }
+      return bold && (numbered || minor || size >= 18);
+    })) return;
+    let target = node;
+    if (multiline) {
+      target = parts[0].parentElement;
+      if (target === node || target.querySelector('br')) {
+        // 编辑器直接按文本定位，不能往 contenteditable 中写入阅读锚点。
+        target = parts[0];
+        if (decorate) {
+          target = document.createElement('span');
+          target.dataset.readerLineAnchor = '';
+          parts[0].before(target);
+          target.appendChild(parts[0]);
+        }
+      }
+      if (decorate) {
+        afterHeading = true;
+        target.dataset.readerLineTitle = '';
+      }
+    }
+    headings.push({node: target, text: title, level: minor || (structured && /^第.+?节/.test(title)) ? 2 : 1});
+  }
+  for (let item = walker.nextNode(); item; item = walker.nextNode()) {
+    if (item.nodeName === 'BR') {
+      if (afterHeading && !length) item.dataset.readerSpacer = '';
+      afterHeading = false;
+      flush();
+      parts = [];
+      length = 0;
+    } else if (item.nodeType === Node.TEXT_NODE && /[^\s\u200b-\u200d\ufeff]/.test(item.data)) {
+      length += item.length;
+      if (length <= 100) parts.push(item);
+    }
+  }
+  flush();
+  return headings;
+}
+
+function webOutlineEntries(article, { decorate = false } = {}) {
+  const blocks = [...article.querySelectorAll('h1,h2,h3,h4,h5,h6,p')].filter(node =>
+    !node.closest('.body-web-toc,.body-web-toc-entry,.body-web-toc-label,.body-web-legacy-scroll-cue,blockquote,figure,table,li,pre'));
+  const rows = webOutlineBlocks(blocks).map(node => {
+    const raw = articleTocText(node);
+    return {node, text: raw.length > 180 ? raw : raw.replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\s+/g, ' ').trim()};
+  }).filter(row => row.text);
+  const cases = webCaseTocEntries(rows);
+  if (cases.length) return cases;
+  const entries = [];
+  let firstLevel = 6;
+  for (const {node, text} of rows) {
+    if (node.tagName === 'P') {
+      for (const entry of webParagraphHeadings(node, text, decorate)) entries.push(entry);
+    } else if (text.length <= 180 && !isWebOutlineNoise(text)) {
+      const rank = Number(node.tagName.slice(1));
+      firstLevel = Math.min(firstLevel, rank);
+      entries.push({node, text, rank});
+    }
+  }
+  for (const entry of entries) {
+    if (entry.rank) entry.level = Math.min(4, entry.rank - firstLevel + 1);
+  }
+  return groupWebOutlineLevels(entries);
+}
+
+// 新旧网页都可能把评析下的论点和“案情 / 分歧 / 评析”标为同一级。
+function groupWebOutlineLevels(entries) {
+  let inAnalysis = false;
+  entries.forEach((entry, index) => {
+    const {text} = entry;
+    const numbered = /^[一二三四五六七八九十百千零〇两]{1,3}[、.．]/.test(text);
+    if (index && entry.level === 1 && /[：:]$/.test(text)) entry.level = 2;
+    if (numbered && inAnalysis) entry.level = Math.max(2, entry.level);
+    if (inAnalysis && /^[（(][一二三四五六七八九十百千零〇两]{1,3}[）)]/.test(text)) entry.level = Math.max(3, entry.level);
+    if (!numbered && entry.level === 1) inAnalysis = /^[【\[]?(?:评析|分析|案例评析|裁判理由|法院观点)[】\]]?$/.test(normalizeArticleHeadingText(text));
+  });
+  return entries;
+}
+
 function renderWebArticleToc(root, imports) {
   const toc = [];
   const targetsByText = new Map();
   for (const [articleIndex, article] of imports.entries()) {
+    compactWebArticleLead(article);
     fitWebArticleReaderColumn(article);
     restoreLegacyWebScrollPanels(article);
     restoreWebScrollHeadingColors(article);
     const prefix = `web-import-${articleIndex}-`;
-    const blocks = [...article.querySelectorAll('h1,h2,h3,h4,h5,h6,p')].filter(node =>
-      !node.closest('.body-web-toc,.body-web-toc-entry,.body-web-toc-label,.body-web-legacy-scroll-cue,blockquote,figure,table,li')
-      && node.textContent.trim());
-    const headings = blocks.filter(node => node.tagName !== 'P'
-      && !/^(?:点击.{0,20}关注(?:我们|公众号)?$|(?:长按|扫码|扫描二维码).{0,20}关注|(?:来源|文章来源|稿源|转自|转载自|源)[:：]|[【\[]?(?:[一二终初]审|再审|执行|原审)?案号[】\]：:])/
-        .test(normalizeArticleHeadingText(node.textContent)));
-    const firstLevel = headings.reduce((level, node) => Math.min(level, Number(node.tagName.slice(1))), 6);
-    const cases = webCaseTocEntries(blocks);
-    const entries = cases.length ? cases : headings.map(node => ({node, text: articleTocText(node),
-      level: Math.min(4, Number(node.tagName.slice(1)) - firstLevel + 1)}));
+    const entries = webOutlineEntries(article, { decorate: true });
+    const sourceEntries = article.querySelectorAll('.body-web-toc-entry');
     const targetsBySource = new Map();
     article.querySelectorAll('[data-web-anchor]').forEach(node => {
       targetsBySource.set(node.dataset.webAnchor, node);
@@ -564,6 +711,7 @@ function renderWebArticleToc(root, imports) {
       const targetKey = prefix + (heading.dataset.webAnchor || `heading-${index}`);
       heading.dataset.articleTocAnchor = targetKey;
       toc.push({ text, level, targetKey });
+      if (!sourceEntries.length) return;
       for (const key of webTocKeys(text)) {
         if (!targetsByText.has(key)) targetsByText.set(key, []);
         targetsByText.get(key).push({ heading, targetKey, index });
@@ -578,7 +726,7 @@ function renderWebArticleToc(root, imports) {
       if (targetsBySource.has(key)) bind(link, prefix + key);
     });
     let lastMatchedIndex = -1;
-    article.querySelectorAll('.body-web-toc-entry').forEach(entry => {
+    sourceEntries.forEach(entry => {
       if (entry.querySelector('a') || entry.closest('a')) return;
       const match = webTocKeys(entry.textContent)
         .map(key => (targetsByText.get(key) || []).find(({heading, index}) =>
@@ -595,7 +743,7 @@ function renderWebArticleToc(root, imports) {
     });
     targetsByText.clear();
   }
-  return { html: root.innerHTML, toc };
+  return toc;
 }
 
 /** Recover an outline from older flattened web imports when its rows match
@@ -635,9 +783,14 @@ function markLegacyWebToc(root) {
 }
 
 function enhanceArticleTocHtml(html, isWebArticle = false) {
-  const root = document.createElement('div');
-  root.innerHTML = html;
-  const imports = [...root.querySelectorAll(':scope > .body-web-import')];
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const toc = prepareArticleTocDom(template.content, isWebArticle);
+  return {html: template.innerHTML, toc};
+}
+
+function prepareArticleTocDom(root, isWebArticle) {
+  const imports = [...root.querySelectorAll('.body-web-import')].filter(el => el.parentNode === root);
   if (imports.length) return renderWebArticleToc(root, imports);
   const explicitLayout = root.querySelector('.body-ai-layout');
 
@@ -647,7 +800,8 @@ function enhanceArticleTocHtml(html, isWebArticle = false) {
     if (isWebArticle) markLegacyWebToc(root);
     repairExistingArticleTocEntries(root);
     repairArticleBodyStructure(root);
-    prepareArticleTocStructure(root);
+    const generated = prepareArticleTocStructure(root, isWebArticle);
+    if (generated) return generated;
   }
 
   const tocEntries = Array.from(root.querySelectorAll('p.body-toc-entry, li.body-toc-entry'));
@@ -759,5 +913,5 @@ function enhanceArticleTocHtml(html, isWebArticle = false) {
   // 原文自带的目录（如 Word 导入）保持原样。
   root.querySelectorAll('p.body-toc-generated').forEach(node => node.remove());
 
-  return { html: root.innerHTML, toc };
+  return toc;
 }

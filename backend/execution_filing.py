@@ -268,7 +268,7 @@ def _merge_execution_document_fields(result: dict[str, Any], primary: dict[str, 
 def _merge_execution_party(primary: dict[str, Any], supplement: dict[str, Any]) -> dict[str, Any]:
     from .automated_filing import _merge_party
 
-    result = _merge_party(primary, supplement)
+    result = _merge_party(primary, supplement, allow_alternate=True)
     _merge_execution_document_fields(result, primary, supplement)
     current, added = (value.get("legal_representative") or {} for value in (primary, supplement))
     if not isinstance(current, dict) or not isinstance(added, dict):
@@ -1003,6 +1003,72 @@ def _execution_reason_versions(sources):
     return sorted([item['path'], item.get('size_bytes'), item.get('mtime_ns')] for item in sources)
 
 
+_APPLICATION_FIELDS = {
+    "request": "执行请求", "monetary_amount": "申请执行标的金额", "target_types": "执行标的类型",
+    "target_behavior": "执行行为", "target_property_rights": "财产性权益",
+    "target_movable": "动产", "target_immovable": "不动产",
+}
+
+
+def _same_application_value(key, left, right):
+    from decimal import Decimal, InvalidOperation
+
+    def normalize(value):
+        return re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(value or "")))
+    left, right = normalize(left), normalize(right)
+    if key == "monetary_amount":
+        try:
+            return Decimal(left.replace(",", "")) == Decimal(right.replace(",", ""))
+        except InvalidOperation:
+            pass
+    return left == right
+
+
+def _merge_application_values(facts, extracted, previous, materials):
+    """Only refresh values previously supplied by recognition and still unedited."""
+    versions = _execution_reason_versions(_execution_application_sources(materials))
+    old = previous.get("automatic_values") or {}
+    changed = previous.get("application_versions") != versions
+    automatic, conflicts = {}, dict(facts.get("execution_conflicts") or {})
+    for key, label in _APPLICATION_FIELDS.items():
+        value, existing = extracted.get(key), facts.get(key)
+        if not existing:
+            if value:
+                facts[key] = automatic[key] = value
+                conflicts.pop(key, None)
+            continue
+        untouched = key in old and _same_application_value(key, old[key], existing)
+        if untouched:
+            automatic[key] = old[key]
+        if value and _same_application_value(key, existing, value):
+            conflicts.pop(key, None)
+            continue
+        if not changed:
+            continue
+        if value and untouched and len(versions) == 1:
+            facts[key] = automatic[key] = value
+            conflicts.pop(key, None)
+        elif value or (untouched and previous.get("application_versions") and key in {"request", "monetary_amount"}):
+            conflicts[key] = {"label": label, "suggested": value or "",
+                              "message": f"新申请书的{label}与已填内容不同，请核对" if value else
+                                         f"新申请书未能确认原{label}，请核对后继续"}
+    facts["execution_conflicts"] = conflicts
+    return {"application_versions": versions, "automatic_values": automatic}
+
+
+def resolve_execution_conflicts(facts, incoming):
+    conflicts = dict(facts.get("execution_conflicts") or {})
+    resolutions = incoming.get("execution_conflicts_resolved")
+    if isinstance(resolutions, list):
+        for key in resolutions:
+            if isinstance(key, str) and key in conflicts and facts.get(key):
+                conflicts.pop(key)
+    if conflicts:
+        facts["execution_conflicts"] = conflicts
+    else:
+        facts.pop("execution_conflicts", None)
+
+
 def _execution_reason_file_matches(item):
     try:
         stat = Path(item['path']).stat()
@@ -1199,7 +1265,14 @@ def ai_prompt(documents: list[dict[str, str]]) -> list[dict[str, str]]:
 
 
 def apply_execution_material_choices(material: dict[str, Any], choice: dict[str, Any]) -> None:
+    from .automated_filing import _retain_certificate_choice
+
     material["selected"] = bool(choice.get("selected"))
+    if material.get("persistent"):
+        for key in ("excluded_by_user", "included_by_user"):
+            if key in choice:
+                material[key] = bool(choice[key])
+    _retain_certificate_choice(material, material, choice)
     if "payment_account_source" in choice:
         material["payment_account_source"] = choice["payment_account_source"] is True
     if "official_slot" in choice:
@@ -1217,8 +1290,31 @@ def apply_execution_material_choices(material: dict[str, Any], choice: dict[str,
         material.pop("property_respondents", None)
 
 
+def mark_execution_changes(facts, materials, previous_facts_json, previous_materials_json):
+    """Keep a completed remote draft distinct from a newer local edit across reloads."""
+    from .automated_filing import _loads
+
+    run = facts.get("execution_run") or {}
+    if not run.get("draft_id") or facts.get("execution_local_changes"):
+        return
+
+    def selected_files(items):
+        fields = ("size_bytes", "mtime_ns", "category", "official_slot", "property_respondent",
+                  "property_respondents", "payment_account_source", "readable", "assigned_agent")
+        return {item["path"]: tuple(item.get(key) or None for key in fields)
+                for item in items if item.get("path") and item.get("selected")}
+
+    previous = _loads(previous_facts_json, {})
+    fields = (*EXECUTION_SCALAR_FIELDS, "case_name", "applicants", "respondents", "agents",
+              "service_contact", "payment_account", "payment_account_source_issue", "execution_conflicts")
+    if (any((previous.get(key) or None) != (facts.get(key) or None) for key in fields)
+            or selected_files(_loads(previous_materials_json, [])) != selected_files(materials)):
+        facts["execution_local_changes"] = True
+
+
 def scan_execution(get_db, body, *, allow_local_ocr=False):
-    from .automated_filing import _json, _loads, _now, _event, _job_dict, _execution_revision, _with_library_certificates
+    from .automated_filing import (_json, _loads, _now, _event, _job_dict, _execution_revision,
+                                   _with_library_certificates, _retain_certificate_choice, _internal_approval)
     if not str(body.get('folder_path') or '').strip():
         raise HTTPException(422, '请选择材料文件夹')
     selected = body.get('selected_folders')
@@ -1233,11 +1329,12 @@ def scan_execution(get_db, body, *, allow_local_ocr=False):
         stat = path.stat()
         size = stat.st_size
         readable = 0 < size <= MAX_FILE_BYTES
-        category = execution_material_category(path, readable)
-        label = EXECUTION_LABELS.get(category) or MATERIAL_DESTINATIONS.get(category, ('待确认',))[0]
+        internal = _internal_approval(path.name)
+        category = 'other' if internal else execution_material_category(path, readable)
+        label = '内部审批表' if internal else EXECUTION_LABELS.get(category) or MATERIAL_DESTINATIONS.get(category, ('待确认',))[0]
         materials.append({'name': path.name, 'path': str(path), 'relative_path': str(path.relative_to(root)),
                           'category': category, 'label': label, 'destination': '官网位置待核对',
-                          'size_bytes': size, 'mtime_ns': stat.st_mtime_ns, 'readable': readable, 'selected': readable})
+                          'size_bytes': size, 'mtime_ns': stat.st_mtime_ns, 'readable': readable, 'selected': readable and not internal})
     stamp = _now()
     with get_db() as conn:
         row = conn.execute('SELECT * FROM automated_filing_jobs WHERE real_path=?', (task_key,)).fetchone()
@@ -1260,6 +1357,7 @@ def scan_execution(get_db, body, *, allow_local_ocr=False):
                     if key not in ("basis_type", "execution_reason") and key in snapshot:
                         facts[key] = (merge_execution_review_parties(facts.get(key), snapshot[key])
                                       if key in ('applicants', 'respondents') else snapshot[key])
+                resolve_execution_conflicts(facts, snapshot)
                 if "payment_account" in snapshot:
                     facts["payment_account"] = merge_execution_payment_account(facts.get("payment_account"), snapshot["payment_account"])
                 restrict_execution_payment_provenance(facts)
@@ -1279,10 +1377,12 @@ def scan_execution(get_db, body, *, allow_local_ocr=False):
                             (item['category'] == 'other' or (existing['category'] == 'property_clues' and item['category'] == 'enforcement_basis'))):
                         category = existing['category']
                         item.update(category=category, label=existing['label'])
+                    _retain_certificate_choice(item, existing, {})
                     if 'property_owner_evidence' in existing:
                         item['property_owner_evidence'] = existing['property_owner_evidence']
             materials.extend(item for item in previous.values() if item.get('persistent') and Path(str(item.get('path') or '')).is_file())
             recover_execution_reason(facts, materials, allow_local_ocr=allow_local_ocr)
+            mark_execution_changes(facts, materials, row['facts_json'], row['materials_json'])
             status = row['status'] if str(row['status']).startswith('execution_') else 'review_ready'
             updated = conn.execute("UPDATE automated_filing_jobs SET status=?,facts_json=?,materials_json=?,warnings_json=?,updated_at=? WHERE id=? AND facts_json IS ? AND materials_json IS ? AND status IS ?", (status, _json(facts), _json(materials), _json(warnings), stamp, row['id'], row['facts_json'], row['materials_json'], row['status']))
             if updated.rowcount != 1:
@@ -1408,6 +1508,7 @@ async def recognize_execution_payment(get_db, job, baseline, call_ai):
         issue = {'reason': 'source_account_incomplete', 'message': f'「{name}」{warning}', 'source_name': name, 'fee_only': fee_only}
     facts = _loads(baseline[0], {})
     _merge_recognized_payment(facts, accounts, bool(issues), notes, source_issue=issue)
+    mark_execution_changes(facts, job['materials'], baseline[0], baseline[1])
     with get_db() as conn:
         saved = conn.execute(
             'UPDATE automated_filing_jobs SET facts_json=?,updated_at=? WHERE id=? AND facts_json IS ? AND materials_json IS ? AND ai_json IS ? AND status IS ?',
@@ -1424,8 +1525,8 @@ async def recognize_execution_payment(get_db, job, baseline, call_ai):
 async def extract_execution_job(get_db, job, baseline, parse_file, call_ai, *, progress=None):
     import asyncio
     from .file_vision import VISUAL_SUFFIXES, read_visual_pages
-    from .automated_filing import (_model_json, _json, _loads, _now, _event, _job_dict, _merge_party,
-                                   _authority_agent_names, _clear_changed_execution_document_issues)
+    from .automated_filing import (_model_json, _json, _loads, _now, _event, _job_dict, _merge_party, _agent_with_profile, _identity_conflict,
+                                   _authority_agent_names, _identity_key, _select_library_certificates, _clear_changed_execution_document_issues)
     from .execution_court import execution_document_type_key, execution_property_owner_evidence
 
     categories = {'execution_application', 'enforcement_basis', 'effectiveness_proof', 'authority', 'identity', 'agent_identity', 'lawyer_certificate', 'law_firm_letter'}
@@ -1433,12 +1534,18 @@ async def extract_execution_job(get_db, job, baseline, parse_file, call_ai, *, p
     selected = [m for m in materials if m.get('selected') and m.get('readable') and m.get('path')]
     account_inputs = _execution_account_sources(selected)
     ambiguous_categories = {'other', 'evidence', 'evidence_index'}
-    eligible = [m for m in selected if m not in account_inputs and (
+    scoped = job['facts'].get('filing_selected_folders') is not None
+    has_authority = any(m.get('category') == 'authority' for m in selected)
+    authorized_names = {}
+    # A selection inherited from a prior scan must not expose a different
+    # lawyer's certificate to the model before this authorization is read.
+    eligible = [m for m in selected if m not in account_inputs
+        and not (m.get('persistent') and (scoped or has_authority or m.get('excluded_by_user'))) and (
         m.get('category') in categories or
         (m.get('category') in ambiguous_categories and _identity_recognition_source(m['name']))
     )]
     eligible.sort(key=lambda item: (item.get('category') != 'execution_application',
-                                    not _identity_recognition_source(item['name'])))
+                                    item.get('category') != 'authority', not _identity_recognition_source(item['name'])))
     account_limit = _EXECUTION_ACCOUNT_SOURCE_LIMIT
     property_inputs = [m for m in selected if m.get('category') == 'property_clues' and m not in account_inputs]
     ambiguous = [m for m in selected if m not in account_inputs and m not in eligible
@@ -1701,12 +1808,15 @@ async def extract_execution_job(get_db, job, baseline, parse_file, call_ai, *, p
                     key: value for key, value in preview.items()
                     if isinstance(value, str) and not _EXECUTION_UNREADABLE_TEXT.search(value)
                 })
-            if item.get('category') == 'authority' and job['facts'].get('filing_selected_folders') is None:
-                authorized = {re.sub(r'\s+', '', name) for name in _authority_agent_names(text)}
+            if item.get('category') == 'authority':
+                authorized_names.update({_identity_key(name): name for name in _authority_agent_names(text)})
+                if authorized_names:
+                    _select_library_certificates(materials, authorized_names)
                 for cert in materials:
-                    if not (cert.get('persistent') and cert.get('readable') and cert.get('path') and cert.get('category') == 'lawyer_certificate'):
+                    if scoped or not cert.get('selected') or cert.get('excluded_by_user') or not (cert.get('persistent') and cert.get('readable')
+                            and cert.get('path') and cert.get('category') == 'lawyer_certificate'):
                         continue
-                    if re.sub(r'\s+', '', str(cert.get('agent_name') or '')) not in authorized:
+                    if _identity_key(cert.get('agent_name')) not in authorized_names:
                         continue
                     if cert['path'] in processed_paths or any(source.get('path') == cert['path'] for source in sources):
                         continue
@@ -1785,6 +1895,12 @@ async def extract_execution_job(get_db, job, baseline, parse_file, call_ai, *, p
     for key in ('applicants', 'respondents'):
         if not extracted.get(key) and literal.get(key):
             extracted[key] = [{'name': name} for name in literal[key]]
+    if authorized_names:
+        incoming_agents = extracted.get('agents') or []
+        extracted['agents'] = []
+        for key, name in authorized_names.items():
+            matches = [a for a in incoming_agents if _identity_key(a.get('name')) == key]
+            extracted['agents'].extend({**a, 'name': name} for a in (matches or [{}]))
     if documents and not payment_accounts and not any(extracted.get(key) for key in (*EXECUTION_SCALAR_FIELDS, 'applicants', 'respondents', 'agents')):
         raise HTTPException(502, 'AI 未返回可用的申请执行识别结果，请核对材料并重试')
     # Only a unique name match (and no conflicting ID) may supply missing fields.
@@ -1829,17 +1945,7 @@ async def extract_execution_job(get_db, job, baseline, parse_file, call_ai, *, p
             if len(rows) != 1:
                 continue
             saved = dict(rows[0])
-            if (agent.get('document_type') in ('律师执业证', '律师执业证书')
-                    and agent.get('document_number') and agent.get('document_number') == agent.get('practice_number')
-                    and saved.get('practice_number') == agent.get('practice_number')
-                    and re.fullmatch(r'\d{17}[0-9Xx]', str(saved.get('document_number') or ''))):
-                agent['document_number'] = saved['document_number']
-                agent['document_type'] = '居民身份证'
-                notes.append(f"{agent['name']} 的身份证号已从匹配的律师资料库带入，请核对")
-            if agent.get('document_number') and saved.get('document_number') and agent['document_number'] != saved['document_number']:
-                notes.append(f"{agent['name']} 的证件号码与律师资料库不一致，请核对")
-                continue
-            merged = _merge_party(agent, saved)
+            merged = _agent_with_profile(agent, saved, notes)
             agent.clear(); agent.update(merged)
     facts = dict(job['facts'])
     # Job responses may include a projected fallback that was never saved.
@@ -1850,8 +1956,18 @@ async def extract_execution_job(get_db, job, baseline, parse_file, call_ai, *, p
         facts.pop(key, None)
         if key in persisted:
             facts[key] = persisted[key]
+    provenance = _merge_application_values(facts, extracted, _loads(baseline[2], {}), materials)
+    conflicts = facts["execution_conflicts"]
+
+    def party_difference(role, message):
+        label = {"applicants": "申请执行人", "respondents": "被执行人", "agents": "代理人"}[role]
+        conflict = conflicts.setdefault(role, {"label": label, "message": "", "suggested": ""})
+        if message not in conflict["message"]:
+            conflict["message"] = (conflict["message"] + " " + message).strip()
+        notes.append(message)
+
     for key in (*EXECUTION_SCALAR_FIELDS, 'applicants', 'respondents', 'agents'):
-        if key == 'basis_type':
+        if key == 'basis_type' or key in _APPLICATION_FIELDS:
             continue
         value = extracted.get(key)
         if key in ('applicants', 'respondents', 'agents') and isinstance(value, list) and isinstance(facts.get(key), list) and facts[key]:
@@ -1859,9 +1975,12 @@ async def extract_execution_job(get_db, job, baseline, parse_file, call_ai, *, p
             for incoming in value:
                 matches = [item for item in existing if item.get('name') == incoming.get('name')]
                 if len(matches) != 1:
-                    notes.append(f"新识别的{incoming['name']}未能唯一匹配已有信息，请核对是否需要补充")
+                    party_difference(key, f"新识别的{incoming['name']}未能唯一匹配已有信息，请核对是否需要补充")
                     continue
                 target = matches[0]
+                if key == 'agents' and _identity_conflict(target, incoming):
+                    party_difference(key, f"{incoming['name']} 的新识别证件或执业证号与现有填写不一致，请核对")
+                    continue
                 old_id = target.get('document_number') or ''
                 new_id = incoming.get('document_number') or ''
                 if old_id and new_id and _execution_document_token(old_id) != _execution_document_token(new_id):
@@ -1871,6 +1990,7 @@ async def extract_execution_job(get_db, job, baseline, parse_file, call_ai, *, p
                                       and old_kind and new_kind and old_kind != new_kind)
                     notes.append(f"{incoming['name']} 的新识别证件号与现有填写不一致，请核对")
                     if not alternate_kind:
+                        party_difference(key, f"{incoming['name']} 的证件号与新材料不一致，请核对")
                         continue
                 if target.get('identity_type') == 'unknown' and incoming.get('identity_type') in ('natural_person', 'legal_entity'):
                     target.pop('identity_type')
@@ -1880,6 +2000,12 @@ async def extract_execution_job(get_db, job, baseline, parse_file, call_ai, *, p
             continue
         if facts.get(key) in (None, '', [], {}) and value not in (None, '', [], {}):
             facts[key] = value
+    if authorized_names:
+        saved_names = {_identity_key(a.get("name")) for a in facts.get("agents") or [] if isinstance(a, dict)}
+        if saved_names != set(authorized_names):
+            party_difference("agents", "授权书中的受托人为" + "、".join(authorized_names.values()) + "，与本页代理人不一致，请核对")
+    if not conflicts:
+        facts.pop("execution_conflicts", None)
     _merge_execution_hk_document_evidence(facts, hk_document_evidence, notes)
     _clear_changed_execution_document_issues(facts, persisted)
     field_sources = extracted.get('field_sources') if isinstance(extracted.get('field_sources'), dict) else {}
@@ -1916,7 +2042,8 @@ async def extract_execution_job(get_db, job, baseline, parse_file, call_ai, *, p
         model_notes = [item for item in model_notes if not (
             re.search(r'^(?:basis_type|执行依据类别|材料未明确执行依据类别)', item.strip())
             and re.search(r'留空|未明确|缺少|无法[确判]定|未识别', item))]
-    data = {'status': 'partial' if notes else 'complete', 'model': model, 'documents': [x['name'] for x in documents],
+    mark_execution_changes(facts, materials, baseline[0], baseline[1])
+    data = {**provenance, 'status': 'partial' if notes or conflicts else 'complete', 'model': model, 'documents': [x['name'] for x in documents],
             'vision_documents': vision_documents, 'ocr_documents': ocr_documents,
             'review_notes': model_notes + notes, 'field_sources': field_sources, 'updated_at': _now()}
     with get_db() as conn:

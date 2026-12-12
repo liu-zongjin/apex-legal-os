@@ -792,6 +792,8 @@ async function saveBody(options = {}) {
     const articleTab = tabState.tabs.find(tab => tab.type === TAB_TYPES.ARTICLE && Number(tab.data?.articleId) === Number(articleId));
     if (articleTab) {
       articleTab.title = savedTitle;
+      const title = $(articleTab.id)?.querySelector('.tab-article-title');
+      if (title) title.textContent = title.title = savedTitle;
       if (articleTab.data?.article) {
         articleTab.data.article.content = savedContent;
         articleTab.data.article.title = savedTitle;

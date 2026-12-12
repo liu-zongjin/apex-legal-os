@@ -1,5 +1,6 @@
 """Anonymous browser checks for filing certificate selection and draft repair."""
 import json
+import os
 from pathlib import Path
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
@@ -19,10 +20,12 @@ def run():
                 value = {"agents": [{"name": "示例律师", "document_number": "990000199001010050", "practice_number": "14400000000000000", "law_firm": "示例律师事务所"}]}
             elif path.endswith('/confirm'):
                 body = request.request.post_data_json
+                assert body.get('agent_only') and 'case_name' not in body['facts']
                 task['facts'].update(body['facts'])
                 task['materials'] = body['materials']
                 value = task
             elif '/api-execute/' in path:
+                assert urlparse(request.request.url).query == 'agent_only=true'
                 value = task
             elif path.endswith('/execution-status'):
                 value = {"phase": "complete", "is_running": False, "steps": []}
@@ -46,16 +49,15 @@ def run():
         else:
             request.fulfill(status=404, body='')
     with sync_playwright() as p:
-        try:
-            browser = p.chromium.launch(headless=True)
-        except Exception:
-            browser = p.chromium.launch(headless=True, channel="chrome")
+        executable = os.environ.get("STELLA_TEST_CHROMIUM")
+        browser = p.chromium.launch(headless=True, **({"executable_path": executable} if executable else {}))
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         errors = []
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.route('http://filing.test/**', route)
         page.goto('http://filing.test/')
-        page.wait_for_function("typeof render === 'function'")
+        page.wait_for_selector("#emptyActions")
+        page.locator("#filingCivil").click()
         page.evaluate('(task) => { job=task; apiExecutionSnapshot=null; render(); }', task)
         page.locator('[data-agent-profile]').first.select_option('示例律师')
         assert page.locator('#representationMode').input_value() == 'lawyer_agent'

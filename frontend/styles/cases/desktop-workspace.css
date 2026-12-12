@@ -26,19 +26,27 @@
       }
 
       .topbar {
-        min-height: 56px;
-        padding: 8px 14px;
-        gap: 12px;
+        min-height: 52px;
+        padding: 6px var(--apex-space-4);
+        gap: var(--apex-space-3);
         border-bottom-color: rgba(29, 29, 31, .085);
         background: rgba(249, 249, 251, .90);
         box-shadow: none;
-        backdrop-filter: saturate(155%) blur(20px);
-        -webkit-backdrop-filter: saturate(155%) blur(20px);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
       }
 
-      .tabs {
-        gap: 3px;
-        padding: 4px;
+      /* 宿主标签与首张卡片之间居中整行，保留原有 12px 总内边距。 */
+      body.embedded-host:not(.team-expenses-mode, .court-online-mode) > .shell > .topbar {
+        padding-block: 10.5px 1.5px;
+      }
+
+      .topbar .tabs {
+        flex: 0 1 auto;
+        gap: 2px;
+        padding: 3px;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
         border-color: rgba(29, 29, 31, .085);
         border-radius: 12px;
         background: rgba(232, 232, 237, .70);
@@ -53,8 +61,13 @@
         font-weight: 650;
       }
 
-      .topbar .tabs,
-      .topbar .tabs .tab { border-radius: 999px; }
+      .topbar .tabs, .topbar .tabs.glass-ready::after, .topbar .tabs .tab { border-radius: var(--apex-radius-md); }
+      .topbar .tab { font-size:13px; gap:6px; }
+      .topbar .tabs .tab-count { opacity:1; background:transparent; color:inherit; font-size:12px; font-weight:500; }
+      .topbar .tabs .active .tab-count { color:var(--case-accent-ink); font-weight:650; }
+      @media (max-width:1080px) {
+        .topbar .tab { padding-inline:var(--apex-space-2); gap:var(--apex-space-1); }
+      }
 
       .tab::before {
         width: 6px;
@@ -129,7 +142,7 @@
       }
 
       .main {
-        padding: 12px 14px 20px;
+        padding: var(--apex-space-3) var(--apex-space-4);
       }
 
       .panel {
@@ -634,3 +647,18 @@
         box-shadow: none;
       }
     }
+
+/* 案件页在独立 iframe 中，首行与宿主工作区的 --bg-soft 对齐。 */
+@media (min-width: 761px) {
+  body.embedded-host:not(.team-expenses-mode, .court-online-mode) > .shell > .topbar {
+    --case-nav-surface: #f9f9fb;
+    background: linear-gradient(var(--case-nav-surface) 50%, transparent) border-box no-repeat;
+    border-bottom-color: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  body.embedded-host.dark-mode:not(.team-expenses-mode, .court-online-mode) > .shell > .topbar {
+    --case-nav-surface: #18191e;
+  }
+}

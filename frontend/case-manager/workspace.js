@@ -31,7 +31,7 @@ const state = {
   calendarOptions: [], calendarSettings: null, calendarDetails: [], calendarLastResult: null, calendarWarning: '', calendarIcloudVerified: false,
   caseStages: [], partyRoles: [],
   caseNumberTypes: [], preservationTypes: [], courts: [], courtQuery: '',
-  selectedCaseIds: new Set(), archivedCases: [], trashCases: [], caseListEditing: false, archivedQ: '',
+  selectedCaseIds: new Set(), caseCollectionsReady: false, archivedCases: [], trashCases: [], caseListEditing: false, archivedQ: '',
   clients: [], selectedClient: null, clientEditing: false, clientQ: '',
   opponents: [], selectedOpponent: null, opponentEditing: false, opponentQ: '',
   offlineSnapshot: null, offlineMode: false, offlineReady: false, offlineToastShown: false, offlineReadyToastShown: false,
@@ -602,7 +602,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=491', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=496', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -639,6 +639,9 @@ function updateOfflineStatus() {
   const el = $('offlineStatus');
   if (!el) return;
   const text = offlineStatusText();
+  if (el.title === text && el.classList.contains('offline') === state.offlineMode &&
+      el.classList.contains('ready') === state.offlineReady) return;
+  if (el.classList.contains('offline') !== state.offlineMode) state.caseCollectionsReady = false;
   el.classList.toggle('offline', state.offlineMode);
   el.classList.toggle('ready', state.offlineReady);
   el.title = text;
@@ -1092,11 +1095,6 @@ async function api(url, options = {}) {
     const res = await fetchWithTimeout(url, options, timeoutMs);
     const data = await parseApiResponse(res);
     noteCaseServerSuccess();
-    if (isCaseManagerRead) {
-      state.offlineMode = false;
-      state.offlineToastShown = false;
-      updateOfflineStatus();
-    }
     return data;
   } catch (e) {
     if (e?.kind === 'unauthenticated') {
@@ -1282,7 +1280,7 @@ function renderMobileFilters() {
   host.innerHTML = `
     <label class="mobile-filter-field-shell ${state.searchField !== 'all' ? 'active' : ''}" title="筛选字段：${esc(mobileFieldLabel)}">
       <svg viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3 4h12l-4.7 5.2v3.6l-2.6 1.3V9.2L3 4z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
-      <select class="mobile-filter-field" aria-label="筛选字段：${esc(mobileFieldLabel)}" onchange="state.searchField=this.value; renderMobileFilters(); loadList()">
+      <select class="mobile-filter-field" aria-label="筛选字段：${esc(mobileFieldLabel)}" onchange="state.searchField=this.value; renderMobileFilters(); searchList()">
         ${option('all', '全部字段', state.searchField)}
         ${option('client', '委托人名称', state.searchField)}
         ${option('title', '案件名称', state.searchField)}
@@ -1291,7 +1289,7 @@ function renderMobileFilters() {
         ${option('current_stage', '当前阶段', state.searchField)}
       </select>
     </label>
-    <input class="input mobile-filter-search" aria-label="搜索" placeholder="搜索" value="${esc(state.q)}" oninput="state.q=this.value; debounceLoad()">
+    <input class="input mobile-filter-search" aria-label="搜索" placeholder="搜索" value="${esc(state.q)}" oninput="updateListSearch(this,event)" oncompositionend="updateListSearch(this,event)" onkeydown="listSearchKey(this,event)">
     ${activeTab === 'cases' ? '' : `<select class="mobile-filter-due" aria-label="期限筛选" onchange="setListDue(this.value)">
       ${option('', '期限', state.due)}
       ${option('overdue', '逾期', state.due)}
@@ -1307,6 +1305,9 @@ function renderMobileFilters() {
   `;
 }
 function switchTab(tab) {
+  clearTimeout(loadTimer);
+  clearTimeout(archivedLoadTimer);
+  archivedSearchSequence++;
   if (tab !== 'cases') {
     guideContactsPending = false;
     $('contactSyncGuideHint')?.remove();
@@ -1322,7 +1323,6 @@ function switchTab(tab) {
   syncActiveTabNav();
   closeMobileTabs();
   updateMobileTabLabel();
-  renderMobileFilters();
   updateTopAdd();
   render();
   if (['cases','todos','hearings','preservations','appeals'].includes(tab)) loadList();
@@ -1496,7 +1496,7 @@ document.addEventListener('keydown', (event) => {
 });
 
 let caseListLoadSequence = 0;
-async function loadList() {
+async function loadList({ searchOnly = false } = {}) {
   const requestSequence = ++caseListLoadSequence;
   const tab = activeTab;
   const meta = tabMeta[tab];
@@ -1505,16 +1505,18 @@ async function loadList() {
   if (state.q) params.set('q', state.q);
   if (state.searchField && state.searchField !== 'all') params.set('search_field', state.searchField);
   if (state.due) params.set('due', state.due);
+  if (tab === 'cases' && !searchOnly) state.caseCollectionsReady = false;
   const data = await api(`${meta.endpoint}?${params}`);
   if (requestSequence !== caseListLoadSequence || activeTab !== tab) return;
-  state.items[tab] = tab === 'cases'
-    ? sortCasesForList(applyLocalCasePins(data.items || []))
-    : groupSeriesReminderItems(data.items || [], tab);
   if (tab === 'cases') {
+    // Only the active list depends on its search field and keywords.
+    if (!state.caseCollectionsReady) await loadCaseCollections(requestSequence);
+    if (requestSequence !== caseListLoadSequence || activeTab !== tab) return;
     state.selectedCaseIds.clear();
-    await loadCaseCollections();
+    state.items.cases = sortCasesForList(applyLocalCasePins(data.items || []));
+  } else {
+    state.items[tab] = groupSeriesReminderItems(data.items || [], tab);
   }
-  if (requestSequence !== caseListLoadSequence || activeTab !== tab) return;
   renderTable();
 }
 
@@ -1571,7 +1573,7 @@ function listStatusItem(label, value, tone = '', title = '') {
   return `<div class="jm-status-item ${tone}"${title ? ` title="${esc(title)}"` : ''}><i class="jm-dot"></i><span class="jm-status-label">${esc(label)}</span><strong>${esc(value)}</strong></div>`;
 }
 function listHeroStatusItems(tab, items) {
-  const parts = [listStatusItem('离线缓存', offlineStatusText() || '准备离线缓存', state.offlineMode ? 'warn' : state.offlineReady ? 'ok' : '', '点击顶栏左侧图标可查看离线缓存详情')];
+  const parts = [];
   if (tab === 'cases') {
     const pinned = items.filter(item => item.pinned).length;
     const series = items.filter(item => item.case_kind === 'series').length;
@@ -1581,7 +1583,8 @@ function listHeroStatusItems(tab, items) {
     const overdue = items.filter(item => isItemOverdue(item, tab)).length;
     parts.push(listStatusItem('已过期记录', `${overdue} 条`, overdue ? 'warn' : 'ok', '仅表示记录日期早于今天，不代表事项尚未完成；记录会保留，供回查'));
   }
-  return parts.join('<i class="jm-status-sep"></i>');
+  const cache = listStatusItem('离线缓存', offlineStatusText(), state.offlineMode ? 'warn' : state.offlineReady ? 'ok' : '', '点击顶栏缓存图标可查看详情');
+  return parts.join('<i class="jm-status-sep"></i>') + cache;
 }
 function listHeroActionsHtml(tab) {
   if (tab !== 'cases' || isOfflineReadonly()) return '';
@@ -1601,17 +1604,16 @@ function listHeroHtml(tab) {
   const dueSegs = isCases ? '' : `<div class="jm-seg" role="tablist" aria-label="期限筛选">${LIST_DUE_OPTIONS.map(([value, label]) => `<button class="jm-seg-item ${state.due === value ? 'active' : ''}" role="tab" aria-selected="${state.due === value}" data-list-due="${value}" onclick="setListDue('${value}')">${label}</button>`).join('')}</div>`;
   const fieldLabel = (LIST_FIELD_OPTIONS.find(([value]) => value === state.searchField) || LIST_FIELD_OPTIONS[0])[1];
   const fieldDd = `<div class="jm-dd" id="listFieldDd"><button type="button" class="jm-field jm-dd-trigger" onclick="toggleListFieldDropdown(event)" aria-haspopup="listbox" aria-expanded="false"><span class="jm-dd-label">${esc(fieldLabel)}</span><i class="jm-dd-caret"></i></button><div class="jm-dd-menu" role="listbox" aria-label="筛选字段">${LIST_FIELD_OPTIONS.map(([value, label]) => `<button type="button" class="jm-dd-option${state.searchField === value ? ' active' : ''}" data-value="${value}">${esc(label)}</button>`).join('')}</div></div>`;
-  const searchField = `<label class="jm-search-field">${listHeroIcons.search}<input data-apex-page-search aria-label="${esc(listSearchPlaceholder(tab))}" placeholder="${esc(listSearchPlaceholder(tab))}" value="${esc(state.q)}" oninput="state.q=this.value; debounceLoad()"></label>`;
+  const searchField = `<div class="jm-search-field" onclick="if(event.target===this)this.querySelector('input').focus()">${listHeroIcons.search}<input data-apex-page-search aria-label="${esc(listSearchPlaceholder(tab))}" placeholder="${esc(listSearchPlaceholder(tab))}" value="${esc(state.q)}" oninput="updateListSearch(this,event)" oncompositionend="updateListSearch(this,event)" onkeydown="listSearchKey(this,event)"><button type="button" class="list-search-clear" aria-label="清空搜索" title="清空搜索 (Esc)" onclick="clearListSearch(this.previousElementSibling)">×</button></div>`;
   const overdueToggle = isCases ? '' : hideOverdueToggle();
   return `<div class="jm-hero-wrap list-hero-wrap">
-      <div class="jm-aurora" aria-hidden="true"><i></i><i></i><i></i></div>
       <header class="jm-hero list-hero">
+        <span class="jm-aurora" aria-hidden="true"></span>
         <div class="jm-hero-top">
           <div class="jm-hero-title"><h2>${esc(listStatusLabel(tab))}</h2><span class="jm-hero-total" id="listHeroTotal">共 ${items.length} 条</span></div>
           <div class="jm-status-strip" id="listHeroStatus">${listHeroStatusItems(tab, items)}</div>
-          ${listHeroActionsHtml(tab)}
         </div>
-        <div class="jm-filter-row">${dueSegs}${fieldDd}${searchField}${overdueToggle}</div>
+        <div class="jm-filter-row">${dueSegs}${fieldDd}${searchField}${overdueToggle}${listHeroActionsHtml(tab)}</div>
       </header>
     </div>`;
 }

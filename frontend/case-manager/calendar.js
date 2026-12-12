@@ -48,6 +48,7 @@ function groupSeriesCalendarEvents(items) {
   return [...ordinary,...groups.values()].map(item=>item.series_group?{...item,group_count:item.group_items.length,detail:item.group_items.map(x=>`${x.series_code||''} ${x.child_display_name||''}：${x.event_type||''}`).join('\n')}:item);
 }
 function renderCaseCalendar() {
+  const mobile = window.matchMedia('(max-width: 760px)').matches;
   const monthText = `${state.caseCalendarDate.getFullYear()}年${state.caseCalendarDate.getMonth() + 1}月`;
   const eventCount = (state.caseCalendarEvents || []).length;
   $('content').innerHTML = `<div class="case-calendar">
@@ -72,16 +73,15 @@ function renderCaseCalendar() {
         </div>
       </div>
       ${calendarSummaryHtml()}
-      <div class="mobile-calendar-list">${mobileCalendarListHtml()}</div>
-      ${calendarMonthGrid()}
+      ${mobile ? `<div class="mobile-calendar-list">${mobileCalendarListHtml()}</div>` : calendarMonthGrid()}
     </section>
-    <aside class="agenda-board">
+    ${mobile ? '' : `<aside class="agenda-board">
       <div class="calendar-head agenda-head">
         <div class="calendar-heading"><div class="calendar-title">日程清单</div></div>
         <span class="agenda-count">${eventCount} 项</span>
       </div>
       <div class="agenda-list">${agendaListHtml()}</div>
-    </aside>
+    </aside>`}
   </div>`;
 }
 function calendarTypeToggles() {

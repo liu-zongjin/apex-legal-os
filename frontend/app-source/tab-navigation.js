@@ -467,6 +467,14 @@ function hideArticleTabMenuUntilPointerLeaves() {
   hideArticleTabMenu();
 }
 
+// 从详情弹窗返回时也要恢复标签对应的文章，避免下一次编辑沿用弹窗的 ID。
+function syncArticleContextFromTab(tab) {
+  const data = tab?.type === TAB_TYPES.ARTICLE ? tab.data : null;
+  currentArticleId = Number(data?.articleId || 0) || null;
+  state.currentArticle = currentArticleId && Number(data?.article?.id) === currentArticleId
+    ? data.article : null;
+}
+
 /**
  * 切换标签页
  */
@@ -521,16 +529,7 @@ function switchTab(tabId, { sidebarState = null } = {}) {
 
   // “当前文章”始终跟随当前文章标签。异步加载尚未完成时保留准确的 ID，
   // 但不沿用另一标签的文章对象。
-  if (switchingTab?.type === TAB_TYPES.ARTICLE) {
-    currentArticleId = Number(switchingTab.data?.articleId || 0) || null;
-    const tabArticle = switchingTab.data?.article;
-    state.currentArticle = tabArticle && Number(tabArticle.id) === Number(currentArticleId)
-      ? tabArticle
-      : null;
-  } else if (tabId !== 'main') {
-    currentArticleId = null;
-    state.currentArticle = null;
-  }
+  if (tabId !== 'main') syncArticleContextFromTab(switchingTab);
   
   // 隐藏所有标签页，移除 active 类
   const allPages = document.querySelectorAll('.tab-page');
@@ -574,6 +573,7 @@ function switchTab(tabId, { sidebarState = null } = {}) {
   if (switchingTab?.type === TAB_TYPES.ARTICLE) {
     requestAnimationFrame(() => {
       if (tabState.activeTabId !== tabId) return;
+      syncReaderPanelButtons(tabId);
       scheduleTabNoteSync(tabId);
     });
   }
@@ -636,9 +636,17 @@ function switchTab(tabId, { sidebarState = null } = {}) {
   _resumeBodyEditorForActiveTab();
 }
 
-/**
- * 关闭标签页
- */
+// 单个关闭、整组关闭和全部关闭都释放同一份阅读状态。
+function removeClosedTabPage(tab) {
+  if (tab.type === TAB_TYPES.ARTICLE) {
+    state.noteSelectedTextsByTab.delete(tab.id);
+    state.noteSelectionAnchorsByTab.delete(tab.id);
+    state.pendingPdfPageNoteByTab?.delete(tab.id);
+    if (_readerSelectionContext?.tabId === tab.id) _hideReaderSelectionMenu();
+  }
+  $(tab.id)?.remove();
+}
+
 function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = false) {
   const workbookFrame = document.getElementById(tabId)?.querySelector('iframe.article-workbook-frame');
   if (workbookFrame?.contentWindow?.ApexWorkbook?.hasChanges()) {
@@ -690,11 +698,7 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
   tabState.tabs.splice(tabIndex, 1);
   hibernatedTabState.delete(tabId);
   
-  // 移除标签页内容
-  const pageEl = $(tabId);
-  if (pageEl) {
-    pageEl.remove();
-  }
+  removeClosedTabPage(closingTab);
 
   // 从设置页进入的 AI API / MCP 管理页被关闭时，回到设置页的管理分类
   const openedFromSettings = settingsReturnTabType === closingTab.type && !preserveGroupMenu;
@@ -835,10 +839,7 @@ function confirmCloseAllOpenTabs() {
 
   if (tabState.tabs.some(isAskWorkspaceTab)) detachAskPanelFromTab();
   flushAllArticleReadPositions();
-  tabState.tabs.forEach(tab => {
-    const pageEl = $(tab.id);
-    if (pageEl) pageEl.remove();
-  });
+  tabState.tabs.forEach(removeClosedTabPage);
 
   tabState.tabs = [];
   researchStatesByTabId.clear();
@@ -858,10 +859,7 @@ function closeAllTabsByType(type, successMessage) {
 
   const closingIds = new Set(matchingTabs.map(tab => tab.id));
   flushAllArticleReadPositions();
-  matchingTabs.forEach(tab => {
-    const pageEl = $(tab.id);
-    if (pageEl) pageEl.remove();
-  });
+  matchingTabs.forEach(removeClosedTabPage);
   if (type === TAB_TYPES.RESEARCH_PROJECTS) {
     closingIds.forEach(tabId => researchStatesByTabId.delete(tabId));
   }
@@ -885,7 +883,7 @@ function closeAllTabsByTypes(types, successMessage) {
 
   const closingIds = new Set(matchingTabs.map(tab => tab.id));
   flushAllArticleReadPositions();
-  matchingTabs.forEach(tab => $(tab.id)?.remove());
+  matchingTabs.forEach(removeClosedTabPage);
   tabState.tabs = tabState.tabs.filter(tab => !closingIds.has(tab.id));
   if (settingsReturnTabType && typeSet.has(settingsReturnTabType)) settingsReturnTabType = null;
 

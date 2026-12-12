@@ -88,7 +88,7 @@ function classifyArticleBlockText(line, options = {}) {
   const hasSentencePunctuation = /[，,；;。！？?!]/.test(plain);
 
   // 来源、发布时间、作者等元信息是辅助信息，不应被渲染成大标题。
-  if (/^(?:发布时间|发布日期|来源|文章来源|作者|编辑|责任编辑|字号|浏览次数|点击数|阅读量)\s*[：:]/.test(plain) && plain.length <= 60) {
+  if (/^(?:发布时间|发布日期|来源|文章来源|作者|编辑|责任编辑|审核|审校|校对|字号|浏览次数|点击数|阅读量)\s*[：:]/.test(plain) && plain.length <= 60) {
     return 'body-meta-line';
   }
 
@@ -103,9 +103,9 @@ function classifyArticleBlockText(line, options = {}) {
   }
 
   // 法律/案例文本中常见的结构标签。
-  const label = plain.replace(/^[【[]|[】]]$/g, '').replace(/[：:]$/, '').replace(/\s+/g, '');
+  const label = compact.replace(/[：:]$/, '').replace(/^[【\[]|[】\]]$/g, '');
   if (/^【(?:关键词|关键字|要\s*旨|裁判要旨|基本案情|裁判理由|裁判结果|典型意义|检察履职情况|争议焦点|法院观点|律师提示|实务要点|相关法条|法条链接|案例索引)】/.test(plain)
-      || /^(?:摘要|内容提要|关键词|关键字|前言|引言|序言|编者按|结语|结论|总结|作者简介|裁判要旨|法院观点|本院认为|基本案情|裁判理由|裁判结果|典型意义|争议焦点|案件焦点|检察履职情况|律师提示|实务要点|相关法条|法条链接|案例索引|参考文献|致谢)$/.test(label)) {
+      || /^(?:摘要|内容提要|关键词|关键字|前言|引言|序言|编者按|结语|结论|总结|作者简介|裁判要旨|法院观点|本院认为|案情|分歧|评析|基本案情|案情简介|裁判理由|裁判结果|典型意义|争议焦点|案件焦点|检察履职情况|律师提示|实务要点|相关法条|法条链接|案例索引|参考文献|致谢)$/.test(label)) {
     return 'body-label-heading';
   }
 
@@ -301,7 +301,7 @@ function escapeAttr(str) {
  * 净化编辑器输出的 HTML，只保留安全的内联/块级格式标签。
  * 去除 script/style/事件属性等危险内容。
  */
-function sanitizeBodyHtml(html) {
+function sanitizeBodyHtml(html, {asTemplate = false} = {}) {
   const inert = document.createElement('template');
   inert.innerHTML = html;
   const tmp = inert.content;
@@ -314,7 +314,7 @@ function sanitizeBodyHtml(html) {
   // 先完整移除角标/连线，再拆掉高亮包装，既保留原文，也避免任何笔记 UI 回写。
   tmp.querySelectorAll('.note-anchor-badge, .pdf-page-note-badge, .pdf-text-badge, .note-connector-layer')
     .forEach(node => node.remove());
-  tmp.querySelectorAll('.note-anchor, .note-highlight').forEach(node => {
+  tmp.querySelectorAll('.note-anchor, .note-highlight, span[data-reader-line-anchor], mark.detail-search-mark, mark.knowledge-relation-mark').forEach(node => {
     const parent = node.parentNode;
     if (!parent) return;
     while (node.firstChild) parent.insertBefore(node.firstChild, node);
@@ -546,7 +546,6 @@ function sanitizeBodyHtml(html) {
   }
 
   clean(tmp);
-  const result = document.createElement('template');
-  result.content.append(tmp);
-  return result.innerHTML;
+  // 阅读视图直接使用这棵已净化的树，保存及导出仍只返回 HTML。
+  return asTemplate ? inert : inert.innerHTML;
 }

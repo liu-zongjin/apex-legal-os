@@ -107,11 +107,9 @@ async function loadCaseAutomationPanel(caseId) {
     panel.dataset.folderCaseId = String(caseId);
     panel.dataset.folderCasePath = folderPath;
     if (panel.contains(caseFolderMenuTrigger)) hideCaseFolderMenu(false, true);
-    panel.innerHTML = `${!caseId && state.editing?.isNew && !pendingFolder ? `<div class="intake-welcome"><div><span class="intake-eyebrow">从案件材料开始</span><h4>让 AI 帮你填写案件信息</h4><p>选择本地案件文件夹，再勾选起诉状、答辩状或合同等材料。识别后逐项核对，最后保存创建案件。</p></div><button class="btn primary" type="button" onclick="selectIntakeFolder(true)">选择案件材料 →</button></div>` : ''}<h3>案件文件夹与文书</h3>
-      <div class="case-folder-summary">
-        <span class="case-folder-name" title="${esc(folderPath)}">${esc(folderName)}</span>
-        <span class="case-folder-status ${folderState.className}">${folderState.text}</span>
-        ${folderPath ? `<details class="case-folder-path"><summary title="${esc(folderPath)}">${esc(folderPath)}</summary><code>${esc(folderPath)}</code></details>` : ''}
+    panel.innerHTML = `${!caseId && state.editing?.isNew && !pendingFolder ? `<div class="intake-welcome"><div><span class="intake-eyebrow">从案件材料开始</span><h4>让 AI 帮你填写案件信息</h4><p>选择本地案件文件夹，再勾选起诉状、答辩状或合同等材料。识别后逐项核对，最后保存创建案件。</p></div><button class="btn primary" type="button" onclick="selectIntakeFolder(true)">选择案件材料 →</button></div>` : ''}
+      <div class="case-section-head case-folder-head">
+        <h3>案件文件夹与文书</h3>
         <div class="case-folder-actions">
           ${binding.available ? `<button class="btn case-folder-finder-btn" type="button" onclick="openCaseFolder(${caseId})">在 Finder 中打开</button>` : ''}
           ${!binding.bound ? `<button class="btn case-folder-finder-btn" type="button" onclick="selectCaseFolder(${caseId})">绑定案件文件夹</button>` : ''}
@@ -126,6 +124,16 @@ async function loadCaseAutomationPanel(caseId) {
             </button>
           </div>
         </div>
+      </div>
+      <div class="case-folder-summary">
+        <div class="case-folder-identity">
+          <span class="case-folder-name" title="${esc(folderPath)}">${esc(folderName)}</span>
+          <span class="case-folder-status ${folderState.className}">${folderState.text}</span>
+        </div>
+        ${folderPath ? `<div class="case-folder-location">
+          <button type="button" class="case-folder-disclosure" aria-label="完整文件夹路径" title="展开或收起路径" aria-expanded="false" aria-controls="caseFolderPath" onclick="this.setAttribute('aria-expanded', this.getAttribute('aria-expanded') !== 'true')"></button>
+          <span id="caseFolderPath" role="button" tabindex="0" data-copy-field="true" aria-label="复制完整文件夹路径" title="点击复制完整路径">${esc(folderPath)}</span>
+        </div>` : ''}
       </div>
       ${caseFolderRecoveryMarkup(caseId, binding)}
       ${fileRows ? `<details class="case-archive-list"><summary>已归档 ${archivedFiles.length} 份文书</summary><div class="mini-table-wrap"><table class="mini-table"><thead><tr><th>类别</th><th>归档路径</th><th>生成/归档时间</th><th>状态</th></tr></thead><tbody>${fileRows}</tbody></table></div></details>` : ''}`;

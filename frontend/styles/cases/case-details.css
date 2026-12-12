@@ -1,14 +1,14 @@
     .case-detail-layout {
       display: grid;
-      /* 详情区内部：中栏约占 56%，右侧一张网/数据日志约占 20%。 */
-      grid-template-columns: minmax(0, 1fr) minmax(220px, 27%);
-      gap: 14px;
+      grid-template-columns: minmax(0, 1fr) minmax(240px, 27%);
+      gap: var(--apex-space-3);
       align-items: start;
     }
     .case-detail-main {
       min-width: 0;
       display: grid;
-      gap: 14px;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--apex-space-3);
       /* 刷新恢复详情抽屉时，右侧日志的高度会晚于左侧内容确定；保持左列
          以内容高度从顶部排布，避免 WebKit 将隐式行分配到这段过渡高度中。 */
       align-content: start;
@@ -17,7 +17,7 @@
     .case-detail-side {
       min-width: 0;
       display: grid;
-      gap: 14px;
+      grid-template-columns: minmax(0, 1fr);
       align-content: start;
       position: sticky;
       top: 0;
@@ -30,56 +30,89 @@
       min-width: 0;
       max-width: 100%;
     }
-    /* 台账 / 备忘录以独立的大卡片在详情左侧展开；中、右栏始终按固定比例排布。 */
-    .case-detail-layout {
-      transition: grid-template-columns .42s cubic-bezier(.22,.8,.2,1), gap .42s cubic-bezier(.22,.8,.2,1);
+    /* 桌面右栏统一滚动；手机仍由各区块独立限制高度。 */
+    @media (min-width: 901px) {
+      .case-detail-side .audit-panel {
+        min-height: 0;
+        max-height: none;
+        overflow: clip;
+      }
+      .case-detail-side .audit-panel-head { position: sticky; top: 0; z-index: 1; }
+      .case-detail-side .audit-list { overflow: visible; }
+      .case-detail-side { scroll-padding-top: 48px; }
     }
     /* 台账卡片脱离详情抽屉的文档流，固定占用左侧列表区域；详情抽屉本身不扩张。 */
     #caseResearchFloatHost { position: fixed; inset: 0; z-index: 22; display: none; pointer-events: none; }
     #caseResearchFloatHost.series-child-detail-overlay { z-index: 1703; }
     #caseResearchFloatHost.show { display: block; }
     .case-research-workspace {
-      position: absolute; z-index: 1;
-      left: var(--case-research-float-left, 8px); top: var(--case-research-float-top, 8px); bottom: var(--case-research-float-bottom, 8px);
-      width: var(--case-research-float-width, clamp(0px, calc(24vw - 16px), 680px)); max-width: calc(100vw - 16px); min-width: 0; min-height: 0; box-sizing: border-box;
-      border: 1px solid var(--border); border-radius: 14px; overflow: hidden;
-      background: var(--panel, #fff); box-shadow: 0 10px 28px rgba(15,23,42,.055);
-      display: flex; flex-direction: column; pointer-events: auto;
-      opacity: 0; transform: translateX(-16px) scale(.982); will-change: transform, opacity;
-      transition: opacity .26s ease, transform .32s cubic-bezier(.22,.8,.2,1);
+      position: absolute;
+      inset: var(--apex-space-2) auto var(--apex-space-2) var(--apex-space-2);
+      width: calc(24vw - var(--apex-space-4));
+      border: 1px solid var(--border);
+      border-radius: var(--apex-radius-lg);
+      overflow: hidden;
+      background: var(--panel);
+      box-shadow: var(--apex-shadow-float);
+      display: flex;
+      flex-direction: column;
+      pointer-events: auto;
+      container: case-research / inline-size;
     }
-    .case-research-workspace.is-visible { opacity: 1; transform: translateX(0) scale(1); }
-    #caseResearchFloatHost.closing .case-research-workspace { opacity: 0; transform: translateX(-16px) scale(.982); }
     .case-research-workspace-head {
-      display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px;
-      padding: 13px 14px; border-bottom: 1px solid var(--border);
-      background: linear-gradient(110deg, rgba(139,26,26,.055), rgba(255,255,255,0) 52%);
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+      gap: var(--apex-space-2); padding: var(--apex-space-3); border-bottom: 1px solid var(--border);
     }
-    .case-research-workspace-kicker { display: block; color: var(--primary); font-size: 10px; font-weight: 800; letter-spacing: .09em; }
-    .case-research-workspace h3 { margin: 3px 0 0; font-size: 18px; line-height: 1.25; white-space: nowrap; }
-    .case-research-workspace-actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; justify-content: flex-end; }
-    .case-research-workspace-actions .btn { height: 30px; padding: 0 8px; font-size: 12px; white-space: nowrap; }
-    .case-research-workspace-body { flex: 1 1 auto; min-height: 0; padding: 14px; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
+    .case-research-workspace h3 { font-size: 16px; color: var(--text); }
+    .case-research-close {
+      width: var(--apex-close-hit); height: var(--apex-close-hit);
+      font-size: var(--apex-close-glyph); line-height: 1; color: var(--text);
+      border: 0; border-radius: var(--apex-radius-md); background: transparent;
+    }
+    .case-research-close:hover { background: var(--panel-soft); }
+    .case-research-workspace-actions {
+      grid-column: 1 / -1; display: flex; gap: var(--apex-space-2); flex-wrap: wrap;
+    }
+    .case-research-workspace-actions .btn {
+      flex: auto; justify-content: center; height: var(--apex-close-hit);
+      padding-inline: var(--apex-space-2); font-size: 12px; white-space: nowrap;
+    }
+    @container case-research (min-width: 336px) {
+      .case-research-workspace .case-research-workspace-head { grid-template-columns: 1fr auto auto; }
+      .case-research-workspace-actions { grid-column: 2; grid-row: 1; }
+      .case-research-close { grid-column: 3; grid-row: 1; }
+    }
+    /* 手机详情占满窗口，台账临时覆盖详情，关闭后原位置不变。 */
+    @media (max-width: 900px) {
+      #caseResearchFloatHost.show { pointer-events: auto; background: var(--bg); }
+      .case-research-workspace { right: var(--apex-space-2); width: auto; }
+      body.embedded-host #caseResearchFloatHost { bottom: calc(66px + env(safe-area-inset-bottom, 0px)); }
+    }
+    .case-research-workspace-body {
+      flex: 1 1 auto; min-height: 0; padding: var(--apex-space-3);
+      display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+      gap: var(--apex-space-3);
+    }
     .case-research-search {
       display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 10px;
       border: 1px solid var(--border); border-radius: 9px; background: var(--panel-soft, #f8fafc); color: var(--muted);
     }
     .case-research-search input { min-width: 0; width: 100%; height: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
-    .case-research-search button { border: 0; background: transparent; color: var(--primary); font-size: 12px; cursor: pointer; }
+    .case-research-search button { flex: none; border: 0; background: transparent; color: var(--case-accent-ink); font-size: 12px; cursor: pointer; }
+    .case-research-search:focus-within { outline: 2px solid var(--case-accent-ink); }
     .case-research-timeline-results { min-height: 0; overflow: auto; overscroll-behavior: contain; padding-right: 2px; }
     .case-research-timeline { display: grid; gap: 9px; }
-    .case-research-entry { position: relative; padding: 12px 13px 12px 17px; border: 1px solid var(--border); border-radius: 11px; background: var(--panel-soft, #fbfcfe); }
-    .case-research-entry::before { content: ''; position: absolute; left: 0; top: 13px; bottom: 13px; width: 3px; border-radius: 0 3px 3px 0; background: var(--primary); opacity: .72; }
+    .case-research-entry { padding: var(--apex-space-3); border: 1px solid var(--border); border-radius: var(--apex-radius-md); background: var(--panel-soft); }
     .case-research-entry-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
     .case-research-entry-head strong { min-width: 0; font-size: 13px; line-height: 1.48; overflow-wrap: anywhere; }
     .case-research-entry-head time { flex: 0 0 auto; color: var(--muted); font-size: 11px; white-space: nowrap; }
     .case-research-entry p { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.62; white-space: pre-wrap; overflow-wrap: anywhere; }
     .case-research-entry-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; margin-top: 8px; }
     .case-research-entry-actions button { flex: 0 0 auto; white-space: nowrap; min-height: 25px; padding: 0 7px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; }
-    .case-research-entry-actions button:hover { background: rgba(139,26,26,.08); color: var(--primary); }
+    .case-research-entry-actions button:hover { background: var(--primary-weak); color: var(--case-accent-ink); }
     .case-research-entry-actions button.danger:hover { color: #b42318; background: rgba(180,35,24,.08); }
     .case-research-empty { display: grid; place-items: center; min-height: 160px; padding: 24px; color: var(--muted); font-size: 13px; text-align: center; }
-    .case-detail-side-content { min-width: 0; display: grid; gap: 14px; opacity: 1; transition: opacity .18s ease; }
+    .case-detail-side-content { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--apex-space-3); }
     /* 系列子案详情会把抽屉和研究工作区提升到 1700+ 层；记录编辑弹窗
        也必须位于该层之上，否则点击“新增备忘录/新增台账”虽已创建弹窗，
        但会被详情遮罩盖住而看起来没有反应。 */
@@ -118,6 +151,72 @@
     .co-online-panel {
       position: static;
     }
+    /* 同步卡中的案号、法院、承办法官与独立操作都必须留在窄栏内。 */
+    .case-detail-side .co-link-row {
+      padding: var(--apex-space-3);
+      gap: var(--apex-space-2);
+      border-radius: var(--apex-radius-md);
+      background: var(--panel-soft);
+    }
+    .case-detail-side .co-link-row.co-link-expandable:is(:hover, .expanded, :focus-within) {
+      background: var(--panel);
+      border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
+      box-shadow: none;
+    }
+    .co-online-panel .co-link-head {
+      flex-wrap: wrap;
+      gap: var(--apex-space-1);
+      width: 100%;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      text-align: left;
+    }
+    .co-online-panel .co-link-badges { flex-wrap: wrap; gap: var(--apex-space-1); }
+    .co-online-panel .co-link-badges > :is(.court-stage-badge, .court-kind-badge) {
+      max-width: 100%;
+      border-radius: var(--apex-radius-sm);
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .co-online-panel .co-link-title { font-weight: 620; }
+    .co-online-panel .co-link-meta {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      color: var(--drawer-secondary);
+    }
+    .co-online-panel .co-link-meta-part { white-space: normal; overflow-wrap: anywhere; }
+    .co-online-panel .co-link-meta-part::before { display: none; }
+    .co-online-panel .co-link-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--apex-space-2);
+    }
+    .co-online-panel .co-link-actions .court-action {
+      flex: 1 0 auto;
+      width: auto;
+      height: var(--apex-close-hit);
+      padding-inline: var(--apex-space-2);
+      border-color: var(--border);
+      background: var(--panel);
+      box-shadow: none;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .co-online-panel .co-link-actions .court-action.co-link-sync {
+      background: var(--primary-weak);
+      color: var(--case-accent-ink);
+      border-color: transparent;
+    }
+    .co-online-panel .co-link-actions .court-action:hover {
+      background: var(--primary-weak);
+      border-color: var(--case-accent-ink);
+      color: var(--case-accent-ink);
+    }
+    .co-online-panel .co-link-expand { transition-duration: var(--apex-duration-normal); }
+    .co-online-panel .co-expand-grid { padding: var(--apex-space-1) 0; }
+    .co-online-panel .co-link-row:not(.expanded) .co-link-expand { margin-top: calc(-1 * var(--apex-space-2)); }
     /* 案件详情底部的一张网动态：将官网送达、消息和开庭信息收拢为可快速扫读的时间卡片。 */
     .court-activity-panel {
       border: 1px solid var(--border);
@@ -185,6 +284,7 @@
     }
     .audit-list {
       min-height: 0;
+      grid-template-columns: minmax(0, 1fr);
       overflow-x: hidden;
       overflow-y: auto;
       display: grid;
@@ -193,6 +293,9 @@
       padding: 10px;
     }
     .audit-card {
+      min-width: 0;
+      grid-template-columns: minmax(0, 1fr);
+      overflow-wrap: anywhere;
       border: 1px solid var(--border);
       border-radius: 8px;
       background: #fff;
@@ -489,11 +592,20 @@
     }
     .detail-list {
       display: grid;
-      grid-template-columns: 130px 1fr;
+      grid-template-columns: 112px minmax(0, 1fr);
       margin: 0;
       align-content: start;
       /* 不让刷新恢复期间的临时可用高度拉伸“案件名称”等自动行。 */
       grid-auto-rows: minmax(0, max-content);
+    }
+    /* 案件名称独占一行，宽卡片并排比较案由、阶段和两组时间。 */
+    [data-case-inline-section="basic"]:has(> .detail-list) { container: case-summary / inline-size; }
+    @container case-summary (min-width: 560px) {
+      .detail-list:not(:has(.wide-value)) {
+        grid-template-columns: repeat(2, 84px minmax(0, 1fr));
+      }
+      .detail-list:not(:has(.wide-value)) dd:first-of-type { grid-column: 2 / -1; }
+      .drawer .detail-list:not(:has(.wide-value)) > :nth-last-child(-n+4) { border-bottom: 0; }
     }
     .detail-list dt, .detail-list dd {
       margin: 0;

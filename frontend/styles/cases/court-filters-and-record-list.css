@@ -355,55 +355,55 @@
     .tag.danger { background: var(--danger-bg); color: var(--danger); }
     .tag.success { background: var(--success-bg); color: var(--success); }
     .tag.stage-tag { background: rgba(37, 99, 235, .09); color: #1d4ed8; }
+    /* 截止状态也用于日程清单。固定数字宽度，避免为每条记录重复播放动画。 */
     .remaining-days {
-      --remaining-scale: 1.025;
-      --remaining-duration: 2.8s;
       display: inline-flex;
       align-items: baseline;
       gap: 2px;
-      color: #475569;
-      font-weight: 720;
+      color: var(--text);
+      font-weight: 600;
       font-variant-numeric: tabular-nums;
-      transform-origin: center;
-      animation: remaining-days-pulse var(--remaining-duration) cubic-bezier(.4, 0, .2, 1) infinite;
     }
-    .remaining-days .remaining-days-number { display: inline-block; }
-    .remaining-days.remaining-days-soon {
-      --remaining-scale: 1.05;
-      --remaining-duration: 2s;
-      color: #e11d48;
+    .remaining-days-empty { color: var(--muted); }
+    .remaining-days-soon { color: var(--danger); }
+    .remaining-days-urgent,
+    .remaining-days-overdue {
+      color: var(--apex-danger);
+      font-weight: 720;
     }
-    .remaining-days.remaining-days-urgent {
-      --remaining-scale: 1.09;
-      --remaining-duration: 1.25s;
-      color: var(--danger);
+    .dark-mode :is(.remaining-days-urgent, .remaining-days-overdue) {
+      color: color-mix(in srgb, var(--apex-danger) 45%, var(--text));
     }
-    .remaining-days.remaining-days-overdue {
-      --remaining-scale: 1.12;
-      --remaining-duration: .9s;
-      color: var(--danger);
-    }
-    @keyframes remaining-days-pulse {
-      0%, 100% { transform: scale(1); }
-      50% { transform: scale(var(--remaining-scale)); }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .remaining-days { animation: none; }
-    }
-    .table-todos th,
-    .table-todos td,
-    .table-hearings th,
-    .table-hearings td,
-    .table-preservations th,
-    .table-preservations td,
-    .table-appeals th,
-    .table-appeals td {
+
+    /* 期限列表保留完整操作列，案名左对齐，日期和余期数字按列对齐。 */
+    :is(.table-todos, .table-hearings, .table-preservations, .table-appeals) :is(th, td) {
+      padding: var(--apex-space-3) var(--apex-space-2);
       text-align: center;
+      font-variant-numeric: tabular-nums;
     }
-    .table-todos .action-cell .actions,
-    .table-hearings .action-cell .actions,
-    .table-preservations .action-cell .actions,
-    .table-appeals .action-cell .actions { justify-content: center; }
+    :is(.table-todos, .table-hearings, .table-preservations, .table-appeals) :is(th:first-child, .title-cell, tr[onclick] > td[colspan]) {
+      padding-inline-start: var(--apex-space-4);
+      text-align: start;
+      overflow-wrap: anywhere;
+    }
+    :is(.table-todos, .table-hearings, .table-preservations, .table-appeals) tbody tr[onclick] { cursor: pointer; }
+    :is(.table-todos, .table-hearings, .table-preservations, .table-appeals) .action-cell .actions { justify-content: center; }
+    :is(.table-todos, .table-hearings, .table-preservations, .table-appeals) :is(.date-main, .remaining-days) {
+      font-size: 12px;
+    }
+    :is(.table-todos, .table-hearings, .table-preservations, .table-appeals) .date-muted {
+      color: color-mix(in srgb, var(--muted) 82%, var(--text));
+    }
+    :is(.table-hearings, .table-preservations, .table-appeals) td > .tag {
+      max-width: 100%;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .matter-row-actions .btn:focus-visible,
+    .archive-toggle-row button:focus-visible {
+      outline: 2px solid currentColor;
+      outline-offset: 1px;
+    }
     .table-todos .todo-cell {
       min-width: 0;
       overflow: hidden;

@@ -456,7 +456,7 @@ function enableEditBody(article = state.currentArticle, returnContext = null, re
   modal.classList.add('open');
   modal.querySelector('.body-editor-modal')?.classList.remove('focus-mode');
   modal.querySelector('.body-editor-modal')?.classList.toggle('outline-hidden', window.innerWidth <= 760);
-  $('body-editor-outline-toggle')?.classList.toggle('active', window.innerWidth > 760);
+  syncBodyEditorViewButtons();
   const shortcuts = $('body-editor-shortcuts');
   if (shortcuts) shortcuts.hidden = true;
 
@@ -805,35 +805,82 @@ function updateBodyEditorOutline() {
   const editor = $('body-editor');
   const list = $('body-editor-outline-list');
   if (!editor || !list) return;
-  const headings = Array.from(editor.querySelectorAll(
-    'h1, h2, h3, h4, h5, h6, p.body-heading, p.body-heading-secondary, p.body-label-heading'
-  )).filter(item => item.textContent.trim() && !item.closest('.body-web-toc,.body-web-toc-entry,.body-web-toc-label'));
+  const headings = [];
+  for (const node of editor.querySelectorAll(
+    '.body-web-import, h1, h2, h3, h4, h5, h6, p.body-heading, p.body-heading-secondary, p.body-label-heading'
+  )) {
+    if (node.parentElement.closest('.body-web-import,.body-web-toc,.body-web-toc-entry,.body-web-toc-label')) continue;
+    if (node.matches('.body-web-import')) {
+      for (const entry of webOutlineEntries(node)) headings.push(entry);
+      continue;
+    }
+    const text = node.textContent.trim();
+    if (!text || node.matches('.body-web-toc,.body-web-toc-entry,.body-web-toc-label')) continue;
+    const level = node.tagName === 'P' ? (node.classList.contains('body-heading') ? 1 : 2) : Number(node.tagName.slice(1));
+    headings.push({ node, text, level });
+  }
 
-  if ($('body-editor-heading-count')) $('body-editor-heading-count').textContent = `${headings.length} 个标题`;
-  headings.forEach((heading, index) => { heading.dataset.editorHeadingId = String(index); });
-  list.innerHTML = headings.length ? headings.map((heading, index) => (
-    `<button class="body-editor-outline-link" data-level="${/^H[1-6]$/.test(heading.tagName) ? heading.tagName.slice(1) : (heading.classList.contains('body-heading') ? '1' : '2')}" type="button" onclick="scrollToBodyEditorHeading(${index})">${escapeHtml(heading.textContent.trim())}</button>`
-  )).join('') : '<div class="body-editor-outline-empty">添加标题后，将在这里生成大纲</div>';
+  $('body-editor-heading-count').textContent = headings.length + ' 个标题';
+  // 把定位目标留在导航按钮上。给正文写入临时序号会误触发草稿变更并污染导出。
+  const fragment = document.createDocumentFragment();
+  for (const { node, text, level } of headings) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'body-editor-outline-link';
+    button.dataset.level = level;
+    button.textContent = text;
+    button.onclick = () => scrollToBodyEditorHeading(node);
+    fragment.append(button);
+  }
+  if (!headings.length) {
+    const empty = document.createElement('div');
+    empty.className = 'body-editor-outline-empty';
+    empty.textContent = '添加标题后，将在这里生成大纲';
+    fragment.append(empty);
+  }
+  list.replaceChildren(fragment);
 }
 
-function scrollToBodyEditorHeading(index) {
-  const heading = $('body-editor')?.querySelector(`[data-editor-heading-id="${index}"]`);
-  heading?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  heading?.focus?.({ preventScroll: true });
+function scrollToBodyEditorHeading(heading) {
+  const host = $('content-editor-wrapper');
+  if (!host?.contains(heading)) return;
+  // 一个段落可能包含多行标题。只移动正文视口，不改变当前选区或滚动外层页面。
+  const range = document.createRange();
+  range.selectNodeContents(heading);
+  const rect = range.getClientRects()[0];
+  if (!rect) return;
+  host.scrollTo({
+    top: host.scrollTop + rect.top - host.getBoundingClientRect().top - host.clientHeight / 3,
+    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+  });
+  if (window.innerWidth <= 760) toggleBodyEditorOutline();
+}
+
+function syncBodyEditorViewButtons() {
+  const modal = document.querySelector('#edit-body-modal .body-editor-modal');
+  const focused = modal.classList.contains('focus-mode');
+  const expanded = !focused && !modal.classList.contains('outline-hidden');
+  const outline = $('body-editor-outline-toggle');
+  const focus = $('body-editor-focus-toggle');
+  outline.classList.toggle('active', expanded);
+  outline.setAttribute('aria-expanded', String(expanded));
+  focus.classList.toggle('active', focused);
+  focus.setAttribute('aria-pressed', String(focused));
 }
 
 function toggleBodyEditorOutline() {
   const modal = document.querySelector('#edit-body-modal .body-editor-modal');
   if (!modal) return;
-  const hidden = modal.classList.toggle('outline-hidden');
-  $('body-editor-outline-toggle')?.classList.toggle('active', !hidden);
+  if (modal.classList.contains('focus-mode')) modal.classList.remove('focus-mode', 'outline-hidden');
+  else modal.classList.toggle('outline-hidden');
+  syncBodyEditorViewButtons();
 }
 
 function toggleBodyEditorFocusMode() {
   const modal = document.querySelector('#edit-body-modal .body-editor-modal');
   if (!modal) return;
-  const active = modal.classList.toggle('focus-mode');
-  $('body-editor-focus-toggle')?.classList.toggle('active', active);
+  modal.classList.toggle('focus-mode');
+  syncBodyEditorViewButtons();
 }
 
 function toggleBodyEditorShortcuts() {

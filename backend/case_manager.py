@@ -1787,6 +1787,8 @@ def register_case_manager_routes(
             return get_case_detail(case_id)
         items = list_table(get_db, "cases", q=q, search_field=search_field, limit=limit, status=status)
         with get_db() as conn:
+            # Each child contributes to its visible series, regardless of child status.
+            count_owners: Dict[int, Dict[str, Any]] = {}
             for item in items:
                 cid = item["id"]
                 child_ids = [cid]
@@ -1806,11 +1808,11 @@ def register_case_manager_routes(
                         stage = norm(row["current_stage"]) or "待补充"
                         stages[stage] = stages.get(stage, 0) + 1
                     item["series_stage_summary"] = stages
-                marks = ",".join("?" for _ in child_ids)
-                item["hearing_count"] = conn.execute(f"SELECT count(*) FROM case_manager_hearings WHERE case_id IN ({marks})", child_ids).fetchone()[0]
-                item["preservation_count"] = conn.execute(f"SELECT count(*) FROM case_manager_preservations WHERE case_id IN ({marks})", child_ids).fetchone()[0]
-                item["appeal_count"] = conn.execute(f"SELECT count(*) FROM case_manager_appeals WHERE case_id IN ({marks})", child_ids).fetchone()[0]
+                item.update(hearing_count=0, preservation_count=0, appeal_count=0)
+                for member_id in child_ids:
+                    count_owners[member_id] = item
                 if item.get("pinned"):
+                    marks = ",".join("?" for _ in child_ids)
                     client_rows = conn.execute(
                         f"""SELECT p.name
                             FROM case_manager_parties p
@@ -1838,6 +1840,19 @@ def register_case_manager_routes(
                             child_ids,
                         ).fetchall()
                     ]
+            # Bound SQL parameters even when a single series spans multiple batches.
+            member_ids = list(count_owners)
+            batch_size = 500
+            for start in range(0, len(member_ids), batch_size):
+                batch = member_ids[start:start + batch_size]
+                marks = ",".join("?" for _ in batch)
+                for kind in ("hearing", "preservation", "appeal"):
+                    rows = conn.execute(
+                        f"SELECT case_id, COUNT(*) FROM case_manager_{kind}s WHERE case_id IN ({marks}) GROUP BY case_id",
+                        batch,
+                    )
+                    for member_id, count in rows:
+                        count_owners[member_id][f"{kind}_count"] += count
         return {"items": items}
 
     @app.get("/api/case-manager/case-types")

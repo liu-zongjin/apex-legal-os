@@ -8,7 +8,7 @@ function normalizeArticleHeadingText(value) {
 
 function isMajorNumberedArticleHeading(value) {
   const text = String(value || '').replace(/[\s\u00a0\u3000]+/g, '').trim();
-  if (text.length > 50 || !/^[一二三四五六七八九十百千零〇两\d]{1,3}[、.．]/.test(text)) return false;
+  if (text.length > 50 || /^\d{1,3}[.．]\d/.test(text) || !/^[一二三四五六七八九十百千零〇两\d]{1,3}[、.．]/.test(text)) return false;
   // 仅允许逗号作为标题内部的分隔符；分号、句号和问叹号仍表示正文。
   if (/[；;。！？?!]/.test(text)) return false;
   // “一、二审”“一、二次”等是固定并列表达，不是章节标题。
@@ -26,9 +26,8 @@ function articleHeadingLevel(node) {
     const liLevel = Number(node.getAttribute('data-list-level')) || 1;
     return Math.min(3, liLevel);
   }
-  if (/[。！？?!]$/.test(text)) return 0;
-
   if (/^h[1-6]$/.test(tag)) return Math.min(parseInt(tag.slice(1), 10), 3);
+  if (/[。！？?!]$/.test(text)) return 0;
   // 网页和 Word 转换结果经常会丢失“章/节”后的空格，例如“第三章管理人”。
   if (/^第[一二三四五六七八九十百千零〇两\d]+(?:编|部分)/.test(text)) return 1;
   if (/^第[一二三四五六七八九十百千零〇两\d]+章/.test(text)) return 1;
@@ -41,7 +40,7 @@ function articleHeadingLevel(node) {
   // （一）→ 二级，1、→ 三级，问题N → 二级。
   const outlineLike = text.length <= 50 && !/[，,；;。！？?!]/.test(text);
   if (outlineLike && /^[（(][一二三四五六七八九十百千零〇两\d]{1,3}[）)]/.test(text)) return 2;
-  if (outlineLike && /^\d{1,3}[、.．)）]/.test(text)) return 3;
+  if (outlineLike && /^\d{1,3}[、.．)）]/.test(text) && !/^\d{1,3}[.．]\d/.test(text)) return 3;
   if (outlineLike && /^问题[一二三四五六七八九十百千零〇两\d]{1,3}[、.．:：]?/.test(text)) return 2;
 
   // 非法规文章（案例汇编、专业文章）没有“章/节”编号，使用已经过
@@ -83,10 +82,9 @@ function articleTocLevel(node) {
   if (tag === 'li' && node.getAttribute && node.getAttribute('data-list-label')) {
     return Math.min(4, Number(node.getAttribute('data-list-level')) || 1);
   }
-  if (/[。！？?!]$/.test(text)) return 0;
-
   if (/^h[1-4]$/.test(tag)) return parseInt(tag.slice(1), 10);
   if (/^h[5-6]$/.test(tag)) return 4;
+  if (/[。！？?!]$/.test(text)) return 0;
 
   // 编-章-节：民法典等法规的稳定层级。
   if (/^第[一二三四五六七八九十百千零〇两\d]+(?:分编|编|部分)/.test(compact)) return 1;
@@ -187,7 +185,7 @@ function splitMergedLegalStructureBlocks(root) {
  * 仅在至少两个目录项能与后文同名标题配对时认定为目录，避免把普通列表
  * 误识别为导航；自动生成目录时要求至少三个结构标题。
  */
-function prepareArticleTocStructure(root) {
+function prepareArticleTocStructure(root, isWebArticle = false) {
   // 「PDF 不解析为文本」页面版正文由逐页图片 + 隐藏文字层组成，目录
   // 由专门的 pdf-page-toc-entry 规则按页面顺序生成。跳过通用标题识别，
   // 避免隐藏文字层中的零散标题混入目录、打乱页面顺序。
@@ -275,13 +273,20 @@ function prepareArticleTocStructure(root) {
       seen.add(key);
     }
 
+    // 一次反向遍历找到每行目录之后最近的同名段落。
+    const following = new Map();
     const matchedEntries = [];
-    possibleEntries.forEach(entry => {
-      const target = blocks.slice(entry.index + 1).find(node => (
-        normalizeArticleHeadingText(articleTocText(node)) === entry.key
-      ));
+    let cursor = blocks.length - 1;
+    for (let i = possibleEntries.length - 1; i >= 0; i--) {
+      const entry = possibleEntries[i];
+      while (cursor > entry.index) {
+        const node = blocks[cursor--];
+        const key = normalizeArticleHeadingText(articleTocText(node));
+        if (seen.has(key)) following.set(key, node);
+      }
+      const target = following.get(entry.key);
       if (target) matchedEntries.push({ ...entry, target });
-    });
+    }
 
     // 目录页条目须与正文标题高度对应（≥75%）才视为完整的原文目录；
     // 否则回退自动生成，避免 PPT 等“目录页只列部分内容”的文章只得到
@@ -301,7 +306,9 @@ function prepareArticleTocStructure(root) {
   }
 
   // 没有现成目录时，根据明确的章/节标题或 HTML 标题自动生成。
-  let headingCandidates = blocks.filter(node => {
+  const outlineBlocks = isWebArticle ? webOutlineBlocks(blocks) : blocks;
+  let headingCandidates = outlineBlocks.filter(node => {
+    if (isWebArticle && isWebOutlineNoise(node.textContent)) return false;
     if (node.closest('.body-toc-heading, .body-toc-entry, .body-web-toc-entry')) return false;
     return articleHeadingLevel(node) > 0;
   });
@@ -328,22 +335,17 @@ function prepareArticleTocStructure(root) {
       .test(String(node.textContent || '').replace(/[\s\u00a0\u3000]+/g, ''))
   )).length;
   if (majorNumberedCount >= 2) {
-    const usedMinorKeys = new Set(headingCandidates.map(node => (
-      normalizeArticleHeadingText(String(node.textContent || ''))
-    )));
-    const minorBlocks = blocks.filter(node => {
-      if (headingCandidates.includes(node)) return false;
-      if (node.closest && node.closest('.body-toc-heading, .body-toc-entry, .body-web-toc-entry')) return false;
+    const selected = new Set(headingCandidates);
+    const usedMinorKeys = new Set(headingCandidates.map(node => normalizeArticleHeadingText(node.textContent)));
+    headingCandidates = outlineBlocks.filter(node => {
+      if (selected.has(node)) return true;
+      if (node.closest('.body-toc-heading, .body-toc-entry, .body-web-toc-entry')) return false;
       if (minorNumberedHeadingLevel(node) <= 0) return false;
-      const key = normalizeArticleHeadingText(String(node.textContent || ''));
+      const key = normalizeArticleHeadingText(node.textContent);
       if (!key || usedMinorKeys.has(key)) return false;
       usedMinorKeys.add(key);
       return true;
     });
-    if (minorBlocks.length) {
-      headingCandidates = headingCandidates.concat(minorBlocks)
-        .sort((a, b) => blocks.indexOf(a) - blocks.indexOf(b));
-    }
   }
   // 超大型汇编若把数百个小标题全部铺进目录，反而无法使用。此时只保留
   // “编/章/部分”顶层结构；没有足够顶层结构则不自动生成目录。
@@ -354,46 +356,26 @@ function prepareArticleTocStructure(root) {
     ));
   }
   if (headingCandidates.length > 120) headingCandidates = [];
-  if (headingCandidates.length < 3) {
+  if (headingCandidates.length < (isWebArticle ? 2 : 3)) {
     // 未分章节的法律法规（全文只有具体条款、没有任何编/章/节或提纲
     // 标题）按“条文序号 + 该条文前十字 + 省略号”生成条文目录。
     buildUnchaptersedStatuteToc(root, blocks);
     return;
   }
 
-  const tocHeading = document.createElement('p');
-  tocHeading.className = 'body-toc-heading body-toc-generated';
-  tocHeading.textContent = '目录';
-  const fragment = document.createDocumentFragment();
-  fragment.appendChild(tocHeading);
-
-  headingCandidates.forEach(heading => {
-    const level = articleTocLevel(heading);
-    const entry = document.createElement('p');
-    entry.className = 'body-toc-entry body-toc-generated';
-    entry.setAttribute('data-article-toc-level', String(level));
-    entry.textContent = articleTocText(heading);
-    fragment.appendChild(entry);
-
-    // 文章开头提纲页的条目在正文中通常有同名段落：跳转目标指向正文那一处，
-    // 提纲页本身保持原样；没有同名段落时以条目自身为目标。
-    const entryKey = normalizeArticleHeadingText(articleTocText(heading));
-    const headingIndex = blocks.indexOf(heading);
-    const target = headingIndex >= 0
-      ? blocks.slice(headingIndex + 1).find(node => (
-        normalizeArticleHeadingText(articleTocText(node)) === entryKey
-      ))
-      : null;
-    const anchorNode = target || heading;
-    if (anchorNode && !anchorNode.matches('h1, h2, h3, h4, h5, h6')) {
-      anchorNode.classList.add(level === 1 ? 'body-heading' : 'body-heading-secondary');
+  // 自动目录直接绑定标题，避免临时插入整份目录再按文字回查，跨章节同名
+  // 的“裁判结果”等也各自保留独立的锚点。原文中的目录仍由上面的分支处理。
+  const startsWithLabel = isWebArticle && headingCandidates[0].matches('.body-label-heading');
+  const entries = headingCandidates.map((heading, index) => {
+    const level = startsWithLabel && heading.matches('.body-label-heading') ? 1 : articleTocLevel(heading);
+    const targetKey = 'heading-' + index;
+    heading.dataset.articleTocAnchor = targetKey;
+    if (!heading.matches('h1,h2,h3,h4,h5,h6')) {
+      heading.classList.add(level === 1 ? 'body-heading' : 'body-heading-secondary');
     }
+    return { text: articleTocText(heading), level, targetKey };
   });
-
-  let tocAnchor = headingCandidates[0];
-  while (tocAnchor && tocAnchor.parentNode && tocAnchor.parentNode !== root) tocAnchor = tocAnchor.parentNode;
-  if (tocAnchor && tocAnchor.parentNode === root) root.insertBefore(fragment, tocAnchor);
-  else root.appendChild(fragment);
+  return isWebArticle ? groupWebOutlineLevels(entries) : entries;
 }
 
 /**
@@ -548,29 +530,83 @@ function buildUnchaptersedStatuteToc(root, blocks) {
   return true;
 }
 
-/** 点击法规目录项后，在当前文章内滚动到对应章节并短暂高亮。 */
-function jumpToArticleToc(link) {
-  const articleRoot = link && link.closest('.tab-article-body-text, .detail-body, .tab-page-body');
-  if (!articleRoot) return false;
-
-  const targetKey = link.getAttribute('data-article-toc-target');
-  if (targetKey === null) return false;
-  const target = articleRoot.querySelector(`[data-article-toc-anchor="${targetKey}"]`);
+/** 来源目录与侧栏共用定位，查找范围限定在当前阅读器。 */
+function jumpToArticleToc(link, body = link.closest('.tab-article-body-text, .detail-body, .tab-page-body')) {
+  const key = link.dataset.articleTocTarget;
+  if (!body || !key) return false;
+  const target = body.querySelector(`[data-article-toc-anchor="${CSS.escape(key)}"]`);
   if (!target) return false;
-
-  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
-
-  if (target._articleTocHighlightTimer) clearTimeout(target._articleTocHighlightTimer);
-  target.classList.remove('body-toc-target-flash');
-  void target.offsetWidth;
+  const page = body.closest('.tab-page');
+  if (page && dismissReaderOverlays(page.id)) body.closest('.tab-article-body')?.focus({preventScroll: true});
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  target.scrollIntoView({behavior: reduceMotion ? 'auto' : 'smooth', block: 'start'});
+  syncReaderOutline(body, target);
+  clearTimeout(target._articleTocHighlightTimer);
   target.classList.add('body-toc-target-flash');
   target._articleTocHighlightTimer = setTimeout(() => {
     target.classList.remove('body-toc-target-flash');
-    target._articleTocHighlightTimer = null;
+    delete target._articleTocHighlightTimer;
   }, 1800);
-
   return false;
+}
+
+// 缓存在当次正文节点上。目录改变或正文被编辑器替换时重建。
+// 位置按需读取，图片迟加载、字号或栏宽改变后无需遍历所有标题重新量高。
+function syncReaderOutline(body, clicked = null) {
+  if (!body) return;
+  const scroller = body.closest('.tab-article-body') || body;
+  const list = (body.closest('.tab-page') || $('detail-modal-content'))?.querySelector('.sidebar-toc-list');
+  if (!list?.clientHeight) return;
+  let nav = body.readerOutline;
+  if (!nav || nav.first !== list.firstElementChild || nav.rows[0]?.target.isConnected === false) {
+    const links = new Map([...list.querySelectorAll('a[data-article-toc-target]')].map(link => [link.dataset.articleTocTarget, link]));
+    const rows = [];
+    if (links.size) {
+      for (const target of body.querySelectorAll('[data-article-toc-anchor]')) {
+        const link = links.get(target.dataset.articleTocAnchor);
+        if (link) rows.push({link, target});
+      }
+    }
+    nav = body.readerOutline = {first: list.firstElementChild, rows};
+  }
+  const {rows} = nav;
+  if (!rows.length) return;
+  const viewport = scroller.getBoundingClientRect();
+  const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+  // 平滑滚动会经过中间章节。单独保留点击目的地，文末多个标题共享
+  // 一个滚动位置时仍选中用户指定的那一项，离开底部后恢复自动跟随。
+  const requested = rows[nav.clickedIndex]?.target;
+  if (requested && !atEnd && (nav.atEnd || !requested._articleTocHighlightTimer)) delete nav.clickedIndex;
+  nav.atEnd = atEnd;
+  let index = -1;
+  if (clicked) {
+    index = rows.findIndex(row => row.target === clicked);
+    if (index < 0) return;
+    nav.clickedIndex = index;
+  } else if (atEnd && requested?.getBoundingClientRect().top >= viewport.top - 2) {
+    index = nav.clickedIndex;
+  } else if (atEnd && scroller.scrollTop > 0) {
+    index = rows.length - 1;
+  } else {
+    let high = rows.length;
+    const line = viewport.top + Math.min(96, viewport.height * .2);
+    while (index + 1 < high) {
+      const mid = (index + high) >> 1;
+      if (rows[mid].target.getBoundingClientRect().top <= line) index = mid;
+      else high = mid;
+    }
+    index = Math.max(0, index);
+  }
+  if (nav.index === index && !clicked) return;
+  rows[nav.index]?.link.removeAttribute('aria-current');
+  nav.index = index;
+  const link = rows[index].link;
+  link.setAttribute('aria-current', 'location');
+  if (list.matches(':hover,:focus-within')) return;
+  const box = list.getBoundingClientRect(), rect = link.getBoundingClientRect();
+  if (rect.top < box.top || rect.bottom > box.bottom) {
+    list.scrollTop += rect.top - box.top - (box.height - rect.height) / 2;
+  }
 }
 
 /**
@@ -597,47 +633,81 @@ function renderSidebarTocHtml(toc, bodyElId) {
     const singleLevelCls = isSingleLevel ? ' single-level' : '';
     if (item.targetKey !== null && item.targetKey !== undefined && item.targetKey !== '') {
       return `<a class="sidebar-toc-link ${levelCls}${singleLevelCls}" href="#" data-article-toc-target="${escapeHtml(String(item.targetKey))}"
-        onclick="return jumpToSidebarToc(this, '${escapeHtml(String(bodyElId))}')" title="点击跳转到正文">${text}</a>`;
+        onclick="return jumpToArticleToc(this, document.getElementById('${escapeHtml(String(bodyElId))}'))" title="跳转到${text}">${text}</a>`;
     }
     return `<span class="sidebar-toc-item ${levelCls}${singleLevelCls}">${text}</span>`;
   }).join('');
 }
 
-/** 点击侧栏智能目录项后，在正文容器内滚动到对应章节并短暂高亮。 */
-function jumpToSidebarToc(link, bodyElId) {
-  const targetKey = link && link.getAttribute('data-article-toc-target');
-  if (targetKey === null) return false;
-
-  let body = null;
-  if (bodyElId) body = document.getElementById(bodyElId);
-  if (!body) {
-    const modalRoot = link && link.closest('.modal-detail');
-    body = modalRoot ? modalRoot.querySelector('.detail-body') : null;
-  }
-  if (!body) return false;
-
-  const target = body.querySelector(`[data-article-toc-anchor="${targetKey}"]`);
-  if (!target) return false;
-
-  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
-
-  if (target._articleTocHighlightTimer) clearTimeout(target._articleTocHighlightTimer);
-  target.classList.remove('body-toc-target-flash');
-  void target.offsetWidth;
-  target.classList.add('body-toc-target-flash');
-  target._articleTocHighlightTimer = setTimeout(() => {
-    target.classList.remove('body-toc-target-flash');
-    target._articleTocHighlightTimer = null;
-  }, 1800);
-
-  return false;
+function readerPaneButton(name, title) {
+  return `<button type="button" class="sidebar-pane-title" data-pane="${name}" aria-pressed="false" title="展开${title}" onclick="toggleReaderPane(this)">
+    ${title}${name === 'toc' ? '<span class="reader-toc-count"></span>' : ''}
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 6 3-3 3 3m-6 4 3 3 3-3"/></svg>
+  </button>`;
 }
 
-/**
- * 渲染弹窗模式下左侧摘要栏（上半：摘要，下半：智能目录）。
- * 鼠标悬停某一区域时该区域自动展开占满整个侧栏。
- */
+function readerCloseButton(name, label, action) {
+  return `<button type="button" class="btn-icon reader-close-${name}" aria-label="${label}" onclick="${action}">
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M3 13L13 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+  </button>`;
+}
+
+function renderReaderTocPane(toc, bodyElId, tabId = '') {
+  return `<section class="sidebar-pane pane-toc">
+    <header class="sidebar-pane-header">
+      ${readerPaneButton('toc', '智能目录')}
+      ${tabId ? readerCloseButton('sidebar', '收起目录与摘要', `toggleReaderSidebar('${tabId}')`) : ''}
+    </header>
+    <nav class="sidebar-pane-body sidebar-toc-list" aria-label="智能目录">${renderSidebarTocHtml(toc, bodyElId)}</nav>
+  </section>`;
+}
+
+function toggleReaderPane(button) {
+  // WebKit 中点击按钮不一定转移焦点，确保随后按 Esc 由同一分栏接收。
+  button.focus({preventScroll: true});
+  const panes = button.closest('.sidebar-panes');
+  const name = button.dataset.pane;
+  delete panes.dataset.peek;
+  if (panes.dataset.expand === name) delete panes.dataset.expand;
+  else panes.dataset.expand = name;
+  updateReaderPaneButtons(panes);
+  const page = button.closest('.tab-page');
+  if (page) scheduleTabNoteSync(page.id);
+  else syncReaderOutline($('detail-body'));
+}
+
+function updateReaderPaneButtons(panes) {
+  const empty = panes.dataset.tocEmpty === 'true';
+  const count = panes.querySelector('.sidebar-toc-list').children.length;
+  panes.querySelector('.reader-toc-count').textContent = empty ? '暂无章节' : count;
+  panes.querySelectorAll('[data-pane]').forEach(button => {
+    const pressed = panes.dataset.expand === button.dataset.pane;
+    button.disabled = empty;
+    button.setAttribute('aria-pressed', String(pressed));
+    button.title = empty ? '' : pressed ? '恢复分栏' : '展开' + (button.dataset.pane === 'toc' ? '智能目录' : '摘要');
+  });
+}
+
+function setupReaderPanes(root) {
+  const panes = root.querySelector('.sidebar-panes');
+  updateReaderPaneButtons(panes);
+  for (const pane of panes.children) {
+    pane.onmouseenter = () => {
+      if (panes.dataset.tocEmpty === 'true' || panes.dataset.expand || !matchMedia('(hover:hover)').matches) return;
+      const text = pane.querySelector('.sidebar-pane-body');
+      if (text.scrollHeight > text.clientHeight + 2) panes.dataset.peek = pane.querySelector('[data-pane]').dataset.pane;
+    };
+    pane.onmouseleave = () => { delete panes.dataset.peek; };
+  }
+  panes.onkeydown = event => {
+    if (event.key === 'Escape' && !event.isComposing && panes.dataset.expand) {
+      event.preventDefault();
+      event.stopPropagation();
+      toggleReaderPane(panes.querySelector('[aria-pressed="true"]'));
+    }
+  };
+}
+
 function renderModalDetailSidebar(summary, toc) {
   const el = $('detail-summary');
   if (!el) return;
@@ -648,17 +718,10 @@ function renderModalDetailSidebar(summary, toc) {
 
   el.innerHTML = `
     <div class="sidebar-panes" data-toc-empty="${hasToc ? 'false' : 'true'}">
-      <section class="sidebar-pane pane-toc"
-        onmouseenter="if(this.parentNode.dataset.tocEmpty!=='true') this.parentNode.dataset.expand='toc'"
-        onmouseleave="if(this.parentNode.dataset.tocEmpty!=='true'&&this.parentNode.dataset.expand==='toc') delete this.parentNode.dataset.expand">
-        <header class="sidebar-pane-header"><span class="sidebar-pane-title">智能目录</span></header>
-        <div class="sidebar-pane-body sidebar-toc-list">${renderSidebarTocHtml(toc, 'detail-body')}</div>
-      </section>
-      <section class="sidebar-pane pane-summary"
-        onmouseenter="if(this.parentNode.dataset.tocEmpty!=='true') this.parentNode.dataset.expand='summary'"
-        onmouseleave="if(this.parentNode.dataset.tocEmpty!=='true'&&this.parentNode.dataset.expand==='summary') delete this.parentNode.dataset.expand">
+      ${renderReaderTocPane(toc, 'detail-body')}
+      <section class="sidebar-pane pane-summary">
         <header class="sidebar-pane-header">
-          <span class="sidebar-pane-title">摘要</span>
+          ${readerPaneButton('summary', '摘要')}
           <button class="btn-edit-summary sidebar-summary-edit" id="summary-edit-btn" type="button" title="编辑摘要" onclick="enableEditSummary()">
             <svg width="13" height="13" viewBox="0 0 14 14"><path d="M3 10l8-8 3 3-8 8z" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M11 2v3M11 5h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
             编辑
@@ -670,6 +733,16 @@ function renderModalDetailSidebar(summary, toc) {
       </section>
     </div>
   `;
+  setupReaderPanes(el);
+  const body = $('detail-body');
+  let pending = 0;
+  body.onscroll = () => {
+    if (!pending) pending = requestAnimationFrame(() => {
+      pending = 0;
+      syncReaderOutline(body);
+    });
+  };
+  body.onscroll();
 }
 
 /** 目录是否为空发生变化时复位悬停展开状态，并同步折叠标记。 */
@@ -678,6 +751,8 @@ function setSidebarTocEmptyState(panes, hasToc) {
   const isEmpty = !hasToc;
   if ((panes.dataset.tocEmpty === 'true') !== isEmpty) delete panes.dataset.expand;
   panes.dataset.tocEmpty = isEmpty ? 'true' : 'false';
+  delete panes.dataset.peek;
+  updateReaderPaneButtons(panes);
 }
 
 /** 更新弹窗模式侧栏中的摘要区，保留智能目录与展开状态。 */
@@ -702,6 +777,7 @@ function refreshModalSidebarToc(toc) {
   const tocList = el.querySelector('.sidebar-toc-list');
   if (!tocList) return;
   tocList.innerHTML = renderSidebarTocHtml(toc, 'detail-body');
+  requestAnimationFrame(() => syncReaderOutline($('detail-body')));
   setSidebarTocEmptyState(el.querySelector('.sidebar-panes'), Array.isArray(toc) && toc.length > 0);
   const hasSummary = Boolean(String(state.currentArticle?.summary || '').trim());
   el.classList.toggle('has-content', hasSummary || (Array.isArray(toc) && toc.length > 0));
@@ -713,8 +789,16 @@ function refreshTabSidebarToc(tabId, toc) {
   const pageEl = document.getElementById(tabId);
   const tocList = pageEl?.querySelector('.sidebar-toc-list');
   if (!tocList) return;
+  const body = $(`tab-detail-body-${tabId}`);
+  if (body) {
+    delete body.readerOutline;
+    delete body.readerSearch;
+    const query = $(`tab-detail-search-input-${tabId}`)?.value.trim();
+    if (query) applyTabDetailSearch(tabId, query, false);
+  }
   tocList.innerHTML = renderSidebarTocHtml(toc, `tab-detail-body-${tabId}`);
   setSidebarTocEmptyState(pageEl.querySelector('.sidebar-panes'), Array.isArray(toc) && toc.length > 0);
+  scheduleTabNoteSync(tabId);
 }
 
 /**

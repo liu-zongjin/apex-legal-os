@@ -33,40 +33,29 @@ async function openDetail(tab, id, encodedItem = '', inSeriesWorkspace = false) 
     }
     return openCaseDetailDrawer(item);
   }
-  if (tab !== 'cases' || Number(state.caseResearch?.caseId || 0) !== Number(item.id || 0)) {
-    resetCaseResearchWorkspace();
-    $('drawer')?.classList.remove('case-research-active');
-    renderCaseResearchFloatHost();
-  }
+  resetCaseResearchWorkspace();
+  $('drawer')?.classList.remove('case-research-active');
+  renderCaseResearchFloatHost();
   state.editing = { tab, item, mode: 'detail', inlineSection: '', isNew: false, caseNumbersExpanded: false };
-  if (tab === 'cases') rememberOpenCaseDetail(item);
-  $('drawerTitle').textContent = tab === 'cases'
-    ? (item.title || '案件详情')
-    : `${tabMeta[tab]?.label || '记录'}详情`;
+  $('drawerTitle').textContent = `${tabMeta[tab]?.label || '记录'}详情`;
   $('drawerBody').innerHTML = detailHtml(tab, item) + (['todos','hearings','preservations','appeals'].includes(tab) ? matterLocalLinksSection(tab, item.id) : '');
   if (['todos','hearings','preservations','appeals'].includes(tab)) loadMatterLocalLinks(tab, item.id);
   if (tab === 'preservations' && canBindPreservationRenewalMaterials()) pollPreservationRenewal(state.editing);
   if (tab === 'hearings') loadHearingContactSection(item);
   makeDetailFieldsCopyable($('drawerBody'));
   $('drawerFoot').innerHTML = `
-    ${tab === 'cases' ? `<div class="case-detail-shortcuts">
-      <button class="btn case-detail-shortcut" type="button" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, 'ledger')">案件台账</button>
-      <button class="btn case-detail-shortcut" type="button" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, 'memo')">案件备忘录</button>
-      <button class="btn case-detail-shortcut" type="button" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, 'notes')">阅读笔记</button>
-    </div>` : ''}
     <button class="btn" onclick="closeEditor()">关闭</button>
     ${tab === 'appeals' && Number(item.case_id || 0) ? `<button class="btn" onclick="closeEditor();switchTab('cases');openDetail('cases', ${Number(item.case_id)})">查看案件信息</button>` : ''}
-    ${tab === 'cases' || (tab === 'appeals' && item.reminder_status) ? '' : `<button class="btn primary" onclick="openEditor('${tab}', state.editing.item)">编辑</button>`}
+    ${tab === 'appeals' && item.reminder_status ? '' : `<button class="btn primary" onclick="openEditor('${tab}', state.editing.item)">编辑</button>`}
   `;
   $('drawerMask').classList.add('show');
   $('drawer').classList.add('show');
   $('drawer').classList.add('detail-mode');
   $('drawer').classList.remove('edit-wide');
-  if (tab === 'cases') loadCaseAutomationPanel(Number(item.id));
   notifyCaseManagerContext(
     item.title || `${tabMeta[tab]?.label || '记录'}详情`,
     currentCaseManagerPageLabel(),
-    tab === 'cases' ? { id: item.id, title: item.title } : null
+    null
   );
 }
 
@@ -79,6 +68,14 @@ function openContactSyncGuide() {
     '<div id="contactSyncGuideHint" class="jm-new-banner" role="status">请选择一个案件，将直接定位到「联系与备忘」。</div>');
 }
 
+function setCaseDrawerTitle(title) {
+  // Other drawer views replace textContent. Keep the full-name tooltip on this title only.
+  const label = document.createElement('span');
+  label.className = 'case-drawer-title';
+  label.title = label.textContent = title;
+  $('drawerTitle').replaceChildren(label);
+}
+
 function openCaseDetailDrawer(item, seriesId = 0) {
   hideCaseFolderMenu(false, true);
   caseDetailLoadSequence += 1;
@@ -88,13 +85,13 @@ function openCaseDetailDrawer(item, seriesId = 0) {
   setSeriesChildDetailOverlay(Number(seriesId || 0) > 0);
   state.editing = { tab: 'cases', item, mode: 'detail', inlineSection: '', isNew: false, caseNumbersExpanded: false, seriesDetailMappingSeriesId: Number(seriesId || 0) };
   rememberOpenCaseDetail(item, seriesId);
-  $('drawerTitle').textContent = item.title || '案件详情';
+  setCaseDrawerTitle(item.title || '案件详情');
   $('drawerBody').innerHTML = detailHtml('cases', item);
   makeDetailFieldsCopyable($('drawerBody'));
   $('drawerFoot').innerHTML = `<div class="case-detail-shortcuts">
-    <button class="btn case-detail-shortcut" type="button" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, 'ledger')">案件台账</button>
-    <button class="btn case-detail-shortcut" type="button" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, 'memo')">案件备忘录</button>
-    <button class="btn case-detail-shortcut" type="button" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, 'notes')">阅读笔记</button>
+    <button class="btn case-detail-shortcut" type="button" data-research="ledger" aria-expanded="false" aria-controls="caseResearchFloatHost" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, this.dataset.research)">案件台账</button>
+    <button class="btn case-detail-shortcut" type="button" data-research="memo" aria-expanded="false" aria-controls="caseResearchFloatHost" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, this.dataset.research)">案件备忘录</button>
+    <button class="btn case-detail-shortcut" type="button" data-research="notes" aria-expanded="false" aria-controls="caseResearchFloatHost" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, this.dataset.research)">阅读笔记</button>
     ${Number(seriesId || 0) ? '<button class="btn case-detail-shortcut" type="button" onclick="openSeriesDetailMappingPanel()">主表字段映射</button>' : ''}
   </div><button class="btn" onclick="closeEditor()">关闭</button>`;
   $('drawerMask').classList.add('show');
@@ -223,24 +220,25 @@ async function syncCaseRecordTodo(id, button) {
 function caseResearchWorkspaceHtml(item) {
   const research = state.caseResearch;
   const label = caseResearchLabel(research.section);
+  const head = `<header class="case-research-workspace-head">
+    <h3>${label}</h3>
+    <button type="button" class="case-research-close" onclick="closeCaseResearchWorkspace()" aria-label="关闭${label}">×</button>
+    ${research.loading ? '' : `<div class="case-research-workspace-actions">
+      <button class="btn" type="button" onclick="exportCaseResearchEntries()">导出 Excel</button>
+      ${research.section === 'notes' ? '' : `<button class="btn primary" type="button" onclick="openCaseResearchEntryEditor()">新增${research.section === 'memo' ? '备忘录' : '台账'}</button>`}
+    </div>`}
+  </header>`;
   if (research.loading) {
-    return `<section class="case-research-workspace"><div class="case-research-workspace-head"><div><span class="case-research-workspace-kicker">CASE WORKSPACE</span><h3>${label}</h3></div></div><div class="case-research-empty">正在读取${label}…</div></section>`;
+    return `<section class="case-research-workspace">${head}<div class="case-research-empty">正在读取${label}…</div></section>`;
   }
   const error = research.error ? `<div class="case-research-empty">${esc(research.error)}</div>` : '';
   return `<section class="case-research-workspace" aria-label="${label}">
-    <header class="case-research-workspace-head">
-      <div><span class="case-research-workspace-kicker">${research.section === 'notes' ? 'READING NOTES' : research.section === 'memo' ? 'CASE MEMOS' : 'CASE TIMELINE'}</span><h3>${label}</h3></div>
-      <div class="case-research-workspace-actions">
-        <button class="btn" type="button" onclick="exportCaseResearchEntries()">导出 Excel</button>
-        ${research.section === 'notes' ? '' : `
-        <button class="btn primary" type="button" onclick="openCaseResearchEntryEditor()">新增${research.section === 'memo' ? '备忘录' : '台账'}</button>`}
-      </div>
-    </header>
+    ${head}
     <div class="case-research-workspace-body">
       <label class="case-research-search">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4.7" stroke="currentColor" stroke-width="1.5"/><path d="M10.2 10.2L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         <input id="caseResearchSearch" type="search" value="${esc(research.query)}" placeholder="检索标题、内容或日期" oninput="setCaseResearchSearch(this.value)">
-        <button type="button" onclick="setCaseResearchSearch('')" ${research.query ? '' : 'hidden'}>清除</button>
+        <button type="button" onclick="setCaseResearchSearch(''); $('caseResearchSearch').focus()" ${research.query ? '' : 'hidden'}>清除</button>
       </label>
       <div class="case-research-timeline-results" id="caseResearchTimelineResults">${error || caseResearchEntriesHtml()}</div>
     </div>
@@ -257,58 +255,14 @@ function renderCaseResearchFloatHost() {
   const host = $('caseResearchFloatHost');
   if (!host) return;
   const show = state.editing?.tab === 'cases' && !!state.caseResearch.section && !!state.editing?.item;
-  if (!show) {
-    host.classList.remove('show', 'closing');
-    host.innerHTML = '';
-    return;
-  }
-  host.classList.remove('closing');
-  host.classList.add('show');
-  host.innerHTML = caseResearchWorkspaceHtml(state.editing.item);
-  requestAnimationFrame(() => {
-    const card = host.querySelector('.case-research-workspace');
-    if (!card || !host.classList.contains('show')) return;
-    positionCaseResearchFloatCard();
-    card.classList.add('is-visible');
-    // The detail drawer animates its width/transform. Recalculate after the
-    // transition so the card's right edge keeps exactly the same gutter
-    // from the settled drawer as it has from the viewport edges.
-    window.setTimeout(() => positionCaseResearchFloatCard(), 460);
+  const focusCard = show && (host.contains(document.activeElement) || document.activeElement?.matches('[data-research]'));
+  host.classList.toggle('show', show);
+  $('drawerFoot')?.querySelectorAll('[data-research]').forEach(button => {
+    button.setAttribute('aria-expanded', String(show && button.dataset.research === state.caseResearch.section));
   });
+  host.innerHTML = show ? caseResearchWorkspaceHtml(state.editing.item) : '';
+  if (focusCard) host.querySelector('.case-research-close').focus({preventScroll: true});
 }
-
-function positionCaseResearchFloatCard() {
-  const host = $('caseResearchFloatHost');
-  const card = host?.querySelector('.case-research-workspace');
-  const drawer = $('drawer');
-  if (!card || !drawer || !host?.classList.contains('show')) return;
-  const drawerRect = drawer.getBoundingClientRect();
-  const viewportWidth = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0);
-  const gutter = 8;
-  // Do not clamp to an arbitrary minimum here: on narrow windows that
-  // minimum was wider than the actual space and caused the float card to
-  // cover the detail drawer. The card occupies exactly the space between
-  // the left viewport gutter and the drawer's left gutter.
-  const drawerLeft = Math.min(viewportWidth, Math.max(0, drawerRect.left));
-  const availableWidth = Math.max(0, Math.floor(drawerLeft - gutter * 2));
-  card.style.setProperty('--case-research-float-left', `${gutter}px`);
-  card.style.setProperty('--case-research-float-width', `${availableWidth}px`);
-  // 左侧悬浮工作区不受详情抽屉的标题和底栏限制，始终填满应用内容区的上下空间。
-  card.style.setProperty('--case-research-float-top', `${gutter}px`);
-  card.style.setProperty('--case-research-float-bottom', `${gutter}px`);
-}
-
-let caseResearchFloatResizeTimer = 0;
-window.addEventListener('resize', () => {
-  if (!$('caseResearchFloatHost')?.classList.contains('show')) return;
-  positionCaseResearchFloatCard();
-  // 详情抽屉的宽度带过渡动画；在动画结束后再重算一次，避免取到
-  // 过渡中的左边界而把台账卡片暂时压成几像素。
-  window.clearTimeout(caseResearchFloatResizeTimer);
-  caseResearchFloatResizeTimer = window.setTimeout(() => {
-    positionCaseResearchFloatCard();
-  }, 460);
-});
 
 async function openCaseResearchWorkspace(caseId, section) {
   const id = Number(caseId || 0);
@@ -327,7 +281,7 @@ async function openCaseResearchWorkspace(caseId, section) {
     state.caseResearch.loading = false;
     refreshCaseResearchWorkspace();
   } catch (e) {
-    if (state.caseResearch.caseId !== id) return;
+    if (state.caseResearch.caseId !== id || state.caseResearch.section !== target) return;
     state.caseResearch.loading = false;
     state.caseResearch.error = e.message || `${caseResearchLabel(target)}加载失败`;
     refreshCaseResearchWorkspace();
@@ -376,24 +330,17 @@ async function openCaseResearchShortcut(caseId, section) {
 
 function closeCaseResearchWorkspace() {
   if (!state.caseResearch.section) return;
+  const trigger = $('drawerFoot')?.querySelector('[data-research][aria-expanded="true"]');
   resetCaseResearchWorkspace();
-  $('drawer')?.classList.remove('case-research-active');
-  const host = $('caseResearchFloatHost');
-  const card = host?.querySelector('.case-research-workspace');
-  if (!host || !card) return renderCaseResearchFloatHost();
-  host.classList.add('closing');
-  card.classList.remove('is-visible');
-  setTimeout(() => {
-    if (state.caseResearch.section) return;
-    renderCaseResearchFloatHost();
-  }, 330);
+  refreshCaseResearchWorkspace();
+  trigger?.focus({preventScroll: true});
 }
 
 function setCaseResearchSearch(value) {
   state.caseResearch.query = String(value || '');
   const results = $('caseResearchTimelineResults');
   if (results) results.innerHTML = caseResearchEntriesHtml();
-  const clear = $('drawerBody')?.querySelector('.case-research-search button');
+  const clear = $('caseResearchFloatHost')?.querySelector('.case-research-search button');
   if (clear) clear.hidden = !state.caseResearch.query;
   const input = $('caseResearchSearch');
   if (input && input.value !== state.caseResearch.query) input.value = state.caseResearch.query;

@@ -22,6 +22,23 @@ class LifecycleAppStub:
 
 
 class CourtOnlineServiceTests(unittest.TestCase):
+    def test_agent_patch_timeout_is_returned_to_the_readback_workflow(self):
+        requests = []
+
+        def respond(request):
+            requests.append(request.method)
+            raise httpx.ReadTimeout("fixture", request=request)
+
+        async_client = httpx.AsyncClient
+        with patch.object(court, "_read_secret", return_value={"session_token": "fixture-token"}), \
+                patch.object(court.httpx, "AsyncClient", side_effect=lambda **kwargs: async_client(
+                    transport=httpx.MockTransport(respond), **kwargs)), \
+                patch.object(court.asyncio, "sleep", return_value=None):
+            with self.assertRaises(court.CourtOnlineError) as caught:
+                asyncio.run(court.automated_filing_api_call("PATCH", "/yzw-zxfw-lafw/api/v3/layy/dlr", {"id": "row"}))
+        self.assertEqual(caught.exception.status_code, 504)
+        self.assertEqual(requests, ["PATCH"])
+
     def test_execution_manual_entry_metadata_is_read_only(self):
         paths = [
             "/yzw-zxfw-lafw/api/v3/pz/fy/fixture-court",
@@ -671,6 +688,9 @@ class CourtOnlineServiceTests(unittest.TestCase):
         class FakePage:
             url = "about:blank"
             lawyer_clicked = False
+            @property
+            def main_frame(self): return self
+            def on(self, *_args): return None
             def is_closed(self): return False
             async def goto(self, url, **_kwargs): self.url = url
             async def wait_for_function(self, *_args, **_kwargs): return True

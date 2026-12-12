@@ -1,4 +1,4 @@
-"""Protect the material -> parties transition in the APEX court browser.
+"""Protect managed civil and execution drafts in the Stella court browser.
 
 The official file-upload component calls GET /layy/ocr on *every* Next click,
 then reads layyxq. GET is a write here. A check in APEX before that click cannot
@@ -8,14 +8,156 @@ read-back finish, including popups/new tabs in the same browser context.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 from urllib.parse import parse_qs, urlsplit
+
+from .execution_court import EXECUTION_CASE_TYPE, EXECUTION_REASON_TEMPLATE
 
 OCR_PATH = "/yzw/yzw-zxfw-lafw/api/v3/layy/ocr"
 OCR_ROUTE = re.compile(r"^https://zxfw\.court\.gov\.cn" + OCR_PATH + r"(?:\?.*)?$")
 DETAIL_PATH = re.compile(r"^/yzw/yzw-zxfw-lafw/api/v3/layy/layyxq/([^/]+)/0$")
 FILING_ROUTE = re.compile(r"^https://zxfw\.court\.gov\.cn/yzw/yzw-zxfw-lafw/api/v3/layy/(?:ocr|layyxq/[^/]+/0)(?:\?.*)?$")
+
+
+def _execution_page_check(url, get_db, active_account):
+    """Provide only a fingerprint. The text must come from this tab's official draft."""
+    page = urlsplit(url)
+    route, _, query = page.fragment.partition("?")
+    if (page.scheme != "https" or page.netloc != "zxfw.court.gov.cn"
+            or page.path not in ("/zxfw/", "/zxfw/index.html")
+            or route != "/pagesWsla/common/wsla/index"):
+        return None
+    params = parse_qs(query, keep_blank_values=True)
+    if (params.get("ajlx") != [EXECUTION_CASE_TYPE] or
+            any(len(params.get(key, [])) != 1 or not params[key][0] for key in ("layyid", "fyid"))):
+        return None
+    draft, court = params["layyid"][0], params["fyid"][0]
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT facts_json FROM automated_filing_jobs WHERE status='execution_complete' "
+            "AND json_extract(facts_json,'$.execution_run.draft_id')=? LIMIT 2", (draft,)
+        ).fetchall()
+    if len(rows) != 1:
+        return None
+    facts = json.loads(rows[0][0])
+    run = facts["execution_run"]
+    if (facts.get("execution_local_changes") or run.get("phase") != "complete"
+            or str(run.get("court_id")) != court or not run.get("account_id")
+            or run["account_id"] != active_account()):
+        return None
+    texts = [str(facts.get(key) or "").strip().replace("\r\n", "\n").replace("\r", "\n")
+             for key in ("execution_reason", "request")]
+    if not all(texts):
+        return None
+    return {"url": url, "draft": draft, "court": court, "type": EXECUTION_CASE_TYPE,
+            "digest": hashlib.sha256("\0".join(texts).encode()).hexdigest(),
+            "template": EXECUTION_REASON_TEMPLATE}
+
+
+# The official wizard reads zxyjzw into the reason field, then its party-list
+# watcher can replace just that view value. Restore only the exact template
+# from the same already-saved session snapshot. Never click Next or save here.
+_WATCH_EXECUTION_REASON = r"""expected => {
+  if (location.href !== expected.url || window.top !== window) return;
+  const key = Symbol.for('stella.executionReason');
+  if (window[key]?.url === expected.url) return;
+  window[key]?.stop();
+  const template = new RegExp(expected.template);
+  const clean = value => String(value || '').trim().replace(/\r\n?/g, '\n');
+  const visible = input => input.getClientRects().length && !input.disabled && !input.readOnly;
+  const isReason = input => input.matches('textarea') &&
+    input.closest('.fd-com-one-row,.uni-forms-item')?.querySelector('.fd-zxyj-tip')?.textContent.includes('执行理由');
+  let frame = 0, stopped = false, updating = false, mounted, timers = [];
+  const observer = new MutationObserver(schedule);
+  function stop() {
+    stopped = true;
+    cancelAnimationFrame(frame);
+    timers.forEach(clearTimeout);
+    observer.disconnect();
+    if (location.href !== expected.url) delete window[key];
+    document.removeEventListener('input', edited, true);
+    document.removeEventListener('visibilitychange', schedule);
+    window.removeEventListener('hashchange', schedule);
+    window.removeEventListener('pagehide', stop);
+  }
+  function edited(event) {
+    if (!updating && isReason(event.target)) stop();
+  }
+  function schedule() {
+    if (location.href !== expected.url) return stop();
+    if (!frame && !stopped && !document.hidden) frame = requestAnimationFrame(check);
+  }
+  async function check() {
+    frame = 0;
+    if (stopped || document.hidden || location.href !== expected.url) return;
+    const fields = [...document.querySelectorAll('textarea')].filter(visible);
+    const reasons = fields.filter(isReason);
+    if (reasons.length !== 1) return;
+    const field = reasons[0], prior = field.value;
+    if (field !== mounted) {
+      // A delayed property assignment need not mutate any DOM nodes. Check
+      // briefly after mount, then rely on actual changes to the party list.
+      mounted = field;
+      timers.forEach(clearTimeout);
+      timers = [200, 800, 2400].map(ms => setTimeout(schedule, ms));
+    }
+    if (!template.test(prior.replace(/\s+/g, ''))) return;
+    const raw = sessionStorage.getItem('layyInfo');
+    let detail;
+    try { detail = JSON.parse(raw); } catch { return; }
+    const draft = detail?.layy, bases = detail?.zxyjs;
+    if (draft?.id !== expected.draft || String(draft.fyid) !== expected.court ||
+        draft.ajlx !== expected.type || draft.ajlb !== 'zx' || draft.zt !== '11800007-100' ||
+        !Array.isArray(bases) || bases.length !== 1) return;
+    const reason = clean(bases[0]?.zxyjzw), request = clean(bases[0]?.zxqq);
+    if (!reason || reason === clean(prior) || reason.length > 1000 ||
+        (field.maxLength >= 0 && reason.length > field.maxLength) ||
+        !fields.some(other => other !== field && clean(other.value) === request)) return;
+    const bytes = new TextEncoder().encode(reason + '\0' + request);
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    if ([...digest].map(n => n.toString(16).padStart(2,'0')).join('') !== expected.digest ||
+        stopped || document.hidden || !field.isConnected || !visible(field) || field.value !== prior ||
+        location.href !== expected.url || sessionStorage.getItem('layyInfo') !== raw) return;
+    updating = true;
+    try {
+      field.value = reason;
+      field.dispatchEvent(new Event('input', {bubbles:true}));
+    } finally { updating = false; }
+  }
+  window[key] = {url:expected.url, stop};
+  document.addEventListener('input', edited, true);
+  document.addEventListener('visibilitychange', schedule);
+  window.addEventListener('hashchange', schedule);
+  window.addEventListener('pagehide', stop);
+  observer.observe(document.body, {childList:true, subtree:true, characterData:true});
+  schedule();
+}"""
+
+
+async def watch_execution_pages(context, get_db, active_account, log):
+    """Cover both new wizard tabs and same-tab navigation in the controlled browser."""
+    async def attach(page):
+        async def navigated(frame):
+            if frame != page.main_frame:
+                return
+            try:
+                check = _execution_page_check(frame.url, get_db, active_account)
+                if check:
+                    await page.wait_for_load_state("domcontentloaded", timeout=15000)
+                    if page.url == check["url"]:
+                        await page.evaluate(_WATCH_EXECUTION_REASON, check)
+            except Exception:
+                if not page.is_closed():
+                    log("warning", "未能检查官网执行理由的显示，请在提交前核对")
+
+        page.on("framenavigated", navigated)
+        await navigated(page.main_frame)
+
+    context.on("page", attach)
+    for page in context.pages:
+        await attach(page)
 
 
 def _clean(value):

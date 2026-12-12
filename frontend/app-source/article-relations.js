@@ -61,17 +61,20 @@ async function registerArticleRelationOpen(articleId, tabId = '') {
 async function loadArticleRelations(articleId, tabId = '') {
   const panel = relationPanelFor(tabId);
   const content = panel?.querySelector('.relations-panel-content') ||
-                  document.getElementById('relations-panel-content');
+                  (!tabId && document.getElementById('relations-panel-content'));
   if (!content) return;
+  const request = content.relationRequest = Symbol();
+  const isCurrent = () => content.isConnected && content.relationRequest === request &&
+    Number(tabId ? $(tabId)?.dataset.articleId : currentArticleId) === Number(articleId);
   try {
     const data = await apiFetch(`/api/articles/${articleId}/relations`);
+    if (!isCurrent()) return;
     renderArticleRelations(content, data, articleId, tabId);
-    const body = tabId
-      ? document.getElementById(`tab-detail-body-${tabId}`)
-      : document.getElementById('detail-body');
+    const body = tabId ? $(`tab-detail-body-${tabId}`) : $('detail-body');
     applyRelationHighlights(body, [...(data.confirmed || []), ...(data.candidates || [])]);
+    if (tabId) scheduleTabNoteSync(tabId);
   } catch (error) {
-    content.innerHTML = `<div class="relations-empty">关联加载失败：${escapeHtml(error.message || String(error))}</div>`;
+    if (isCurrent()) content.innerHTML = `<div class="relations-empty">关联加载失败：${escapeHtml(error.message || String(error))}</div>`;
   }
 }
 
@@ -240,7 +243,11 @@ function toggleTabRelationsPanel(tabId, force) {
   if (!panel) return;
   const shouldShow = typeof force === 'boolean' ? force : panel.classList.contains('hidden');
   panel.classList.toggle('hidden', !shouldShow);
+  const toggle = $(tabId)?.querySelector('.reader-relations-toggle');
+  toggle?.setAttribute('aria-expanded', String(shouldShow));
+  if (!shouldShow && panel.contains(document.activeElement)) toggle?.focus({preventScroll: true});
   if (shouldShow) {
+    dismissReaderOverlays(tabId);
     const articleId = Number(document.getElementById(tabId)?.dataset?.articleId || 0);
     if (articleId) loadArticleRelations(articleId, tabId);
   }
@@ -255,40 +262,50 @@ function confirmLongArticleRelationScan(articleId, tabId, characters, batches) {
 
 function applyRelationHighlights(root, mentions) {
   if (!root) return;
+  const parents = new Set();
   root.querySelectorAll('mark.knowledge-relation-mark').forEach(mark => {
-    const parent = mark.parentNode;
-    while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
-    mark.remove();
-    parent.normalize();
+    parents.add(mark.parentNode);
+    mark.replaceWith(...mark.childNodes);
   });
+  parents.forEach(parent => parent.normalize());
   const usable = (mentions || []).filter(item =>
     item.source_kind === 'content' && item.mention_text &&
     item.mention_text.length >= 2 && item.mention_text.length <= 120
   ).slice(0, 100);
-  usable.forEach(item => {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-      acceptNode(node) {
-        const parent = node.parentElement;
-        if (!parent || parent.closest('mark,button,script,style')) return NodeFilter.FILTER_REJECT;
-        return node.nodeValue?.includes(item.mention_text) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
-      },
-    });
-    const node = walker.nextNode();
-    if (!node) return;
-    const index = node.nodeValue.indexOf(item.mention_text);
-    const range = document.createRange();
-    range.setStart(node, index);
-    range.setEnd(node, index + item.mention_text.length);
-    const mark = document.createElement('mark');
-    mark.className = `knowledge-relation-mark ${item.status}`;
-    mark.dataset.nodeId = item.target_node_id;
-    mark.title = `${item.target_title || '关联知识'}（${item.status === 'confirmed' ? '已确认' : '待确认'}）`;
-    mark.addEventListener('click', event => {
-      event.stopPropagation();
-      openKnowledgeNode(Number(item.target_node_id));
-    });
-    range.surroundContents(mark);
+  if (!usable.length) return;
+  bindReaderAnnotations(root);
+
+  // 按接口顺序保留「每条提及取第一个未标注位置」的优先级。
+  // 游标只向前，后续提及先复用已走过的片段，短文命中时无需遍历余下正文。
+  const nodes = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      return node.length < 2 || node.parentElement.closest('mark,button,script,style,.note-anchor-badge,.pdf-page-note-badge,.pdf-source-text')
+        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+    },
   });
+  for (const item of usable) {
+    for (let i = 0; ; i++) {
+      const node = nodes[i] || walker.nextNode();
+      if (!node) break;
+      if (i === nodes.length) nodes.push(node);
+      const index = node.data.indexOf(item.mention_text);
+      if (index < 0) continue;
+      const tail = node.splitText(index + item.mention_text.length);
+      const match = node.splitText(index);
+      if (node === walker.currentNode) walker.currentNode = tail;
+      nodes.splice(i + 1, 0, tail);
+      const mark = document.createElement('mark');
+      mark.className = `knowledge-relation-mark ${item.status}`;
+      mark.dataset.nodeId = item.target_node_id;
+      mark.title = `${item.target_title || '关联知识'}（${item.status === 'confirmed' ? '已确认' : '待确认'}）`;
+      mark.setAttribute('role', 'link');
+      mark.tabIndex = 0;
+      match.replaceWith(mark);
+      mark.appendChild(match);
+      break;
+    }
+  }
 }
 
 async function openKnowledgeNode(nodeId) {
@@ -439,9 +456,14 @@ async function loadArticleKnowledge(tabId, articleId) {
   const content = panel?.querySelector('.article-knowledge-content');
   if (!content) return;
   const meta = panel.querySelector('.article-knowledge-meta');
+  const toggle = panel.querySelector('.article-knowledge-toggle');
+  const request = panel.knowledgeRequest = Symbol();
   try {
     const data = await apiFetch(`/api/articles/${articleId}/knowledge`);
+    if (!panel.isConnected || panel.knowledgeRequest !== request) return;
     const claims = data.claims || [];
+    toggle.hidden = !claims.length;
+    toggle.onclick = null;
     const job = data.job;
     const jobBadge = job
       ? `<span class="knowledge-status ${escapeHtml(job.status)}">${escapeHtml(KNOWLEDGE_STATUS_LABELS[job.status] || job.status)}</span>`
@@ -452,37 +474,36 @@ async function loadArticleKnowledge(tabId, articleId) {
       return;
     }
     meta.innerHTML = `<span>${claims.length} 条结论</span>${job && job.status !== 'completed' ? jobBadge : ''}`;
-    const expanded = content.querySelector('.article-knowledge-toggle')?.getAttribute('aria-expanded') === 'true';
+    const expanded = toggle.getAttribute('aria-expanded') === 'true';
     const listId = `article-knowledge-list-${escapeAttr(tabId)}`;
-    const renderClaims = items => items.map(claim => renderArticleKnowledgeClaim(claim, tabId)).join('');
-    content.innerHTML = `
-      <div class="article-knowledge-disclosure">
-        ${claims.length > 1 ? `<button class="article-knowledge-toggle" type="button" aria-controls="${listId}" aria-expanded="${expanded}" aria-label="${expanded ? '收起关联知识' : '展开关联知识'}">
-          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="m3.5 5 3.5 3.5L10.5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>` : ''}
-        <div id="${listId}" class="article-knowledge-list${expanded ? ' is-expanded' : ''}" role="region" aria-label="关联知识结论" ${expanded && claims.length > 3 ? 'tabindex="0"' : ''}>
-          <div class="article-knowledge-rows">
-            ${renderArticleKnowledgeClaim(claims[0], tabId)}
-            ${claims.length > 1 ? `<div class="article-knowledge-more" ${expanded ? '' : 'inert'}>
-              ${renderClaims(claims.slice(1, 3))}
-              ${claims.length > 3 ? `<div class="article-knowledge-tail">${renderClaims(claims.slice(3))}</div>` : ''}
-            </div>` : ''}
-          </div>
-        </div>
-      </div>`;
-    const toggle = content.querySelector('.article-knowledge-toggle');
-    toggle?.addEventListener('click', () => {
-      const list = content.querySelector('.article-knowledge-list');
-      const open = toggle.getAttribute('aria-expanded') === 'false';
+    content.innerHTML = `<div id="${listId}" class="article-knowledge-list" role="region" aria-label="关联知识结论">
+      ${renderArticleKnowledgeClaim(claims[0], tabId)}
+    </div>`;
+    const list = content.firstElementChild;
+    function showAll(open) {
+      // 初始只构建首条。首开才添加其余结论，收起时保留已渲染的节点。
+      if (open && claims.length > 1 && !list.lastElementChild.matches('.article-knowledge-more')) {
+        const more = document.createElement('div');
+        more.className = 'article-knowledge-more';
+        more.innerHTML = claims.slice(1).map(claim => renderArticleKnowledgeClaim(claim, tabId)).join('');
+        list.appendChild(more);
+      }
       if (!open) list.scrollTop = 0;
       toggle.setAttribute('aria-expanded', String(open));
       toggle.setAttribute('aria-label', open ? '收起关联知识' : '展开关联知识');
+      toggle.querySelector('span').textContent = open ? '收起' : claims.length > 1 ? '展开全部' : '展开详情';
       list.classList.toggle('is-expanded', open);
-      list.querySelector('.article-knowledge-more').inert = !open;
-      if (open && claims.length > 3) list.tabIndex = 0;
+      list.classList.toggle('is-preview', !open);
+      if (open) list.tabIndex = 0;
       else list.removeAttribute('tabindex');
-    });
+      scheduleTabNoteSync(tabId);
+    }
+    showAll(expanded);
+    toggle.onclick = () => showAll(!list.classList.contains('is-expanded'));
   } catch (error) {
+    if (!panel.isConnected || panel.knowledgeRequest !== request) return;
+    toggle.hidden = true;
+    toggle.onclick = null;
     meta.textContent = '';
     content.innerHTML = `<div class="article-knowledge-empty">关联知识加载失败：${escapeHtml(error.message || String(error))}</div>`;
   }
@@ -495,7 +516,7 @@ function renderArticleKnowledgeClaim(claim, tabId) {
   const paragraphLabel = evidence?.paragraph_index ? `第 ${evidence.paragraph_index} 段` : '对应原文';
   const sourceButton = evidence ? `
     <button type="button" class="article-knowledge-source"
-            data-char-start="${evidence.char_start ?? ''}"
+            data-char-start="${escapeAttr(String(evidence.char_start ?? ''))}"
             data-quote="${escapeAttr(evidence.quote || '')}"
             onclick="jumpToArticleKnowledgeSource('${escapeAttr(tabId)}', this)"
             title="在当前文章中定位并高亮该结论的原文依据">

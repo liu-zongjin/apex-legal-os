@@ -518,7 +518,8 @@
       box-shadow: var(--shadow); display: none; z-index: 5000;
       max-width: min(680px, calc(100vw - 32px)); line-height: 1.55; text-align: center;
     }
-    .toast.show { display: block; }
+    .toast.show { display: block; pointer-events:none; }
+    body:has(.drawer.show) .toast { bottom:calc(76px + env(safe-area-inset-bottom, 0px)); }
     html.dark-mode .topbar,
     body.dark-mode .topbar {
       background:

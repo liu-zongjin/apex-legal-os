@@ -457,9 +457,7 @@ body.dark-mode .quick-tool-search-wrap input {
   .tab-article-detail {
     height: 100%;
     min-height: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
+    overflow: hidden;
   }
 
   .tab-article-toolbar {
@@ -509,22 +507,6 @@ body.dark-mode .quick-tool-search-wrap input {
     flex-shrink: 0;
   }
 
-  .tab-article-content {
-    display: block;
-    flex: 0 0 auto;
-    min-height: 0;
-    overflow: visible;
-  }
-
-  .tab-article-summary {
-    width: auto;
-    max-height: 112px;
-    padding: 0;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-    overflow: hidden;
-  }
-
   .tab-article-summary .summary-label {
     margin-bottom: 4px;
     font-size: 11px;
@@ -538,12 +520,6 @@ body.dark-mode .quick-tool-search-wrap input {
   .tab-summary-edit-btn,
   .tab-body-edit-btn {
     opacity: 1;
-  }
-
-  .tab-article-body {
-    min-height: 0;
-    padding: 14px 14px 18px;
-    overflow: visible;
   }
 
   .tab-article-body-text {
@@ -561,21 +537,11 @@ body.dark-mode .quick-tool-search-wrap input {
     padding-left: 0;
   }
 
-  .tab-article-notes {
-    width: auto;
-    height: auto;
-    min-height: 0;
-    border-left: 0;
-    border-top: 1px solid var(--border);
-    overflow: visible;
-  }
-
   .tab-article-notes .notes-header {
     padding: 9px 12px;
   }
 
   .tab-article-notes .notes-list {
-    max-height: 220px;
     padding: 8px 12px;
   }
 
@@ -586,10 +552,6 @@ body.dark-mode .quick-tool-search-wrap input {
   .tab-article-notes .note-textarea {
     min-height: 54px;
     max-height: 96px;
-  }
-
-  .tab-article-notes.hidden {
-    display: none;
   }
 }
 

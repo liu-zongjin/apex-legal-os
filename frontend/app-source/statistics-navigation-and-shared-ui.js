@@ -314,25 +314,29 @@ function renderBodyContent(raw, isWebArticle = false) {
  * 系统自动生成的目录不会出现在 html 中。
  */
 function renderBodyContentWithToc(raw, isWebArticle = false) {
-  if (!raw) return { html: '<p class="body-empty">暂无正文</p>', toc: [] };
-  return enhanceArticleTocHtml(articleBodyBaseHtml(raw), isWebArticle);
+  const template = articleBodyTemplate(raw);
+  const toc = prepareArticleTocDom(template.content, isWebArticle);
+  return {html: template.innerHTML, toc};
 }
 
+// 标签页和弹窗都直接挂载净化后的片段，避免在文章、目录和纸面之间
+// 反复将整篇正文转回字符串并重新解析。仅在需要导出时生成 HTML。
 function renderStoredArticleBody(article) {
-  const result = renderBodyContentWithToc(article.content, article.source_type === 'url');
-  if (!/\.pdf$/i.test(article.source_filename || '') || !Number(article.id)) return result;
-  const fragment = document.createElement('template');
-  fragment.innerHTML = result.html;
-  fragment.content.querySelector('.body-empty')?.remove();
-  if (fragment.content.textContent.replace(/[\s\u200b\ufeff]/g, '') ||
-      fragment.content.querySelector('img,table,iframe,video')) return result;
-  return {toc: [], html: `<section class="article-pdf-recovery" data-pdf-id="${Number(article.id)}">
+  const template = articleBodyTemplate(article.content);
+  const fragment = template.content;
+  const toc = prepareArticleTocDom(fragment, article.source_type === 'url');
+  if (!/\.pdf$/i.test(article.source_filename || '') || !Number(article.id)) return {fragment, toc};
+  fragment.querySelector('.body-empty')?.remove();
+  if (fragment.textContent.replace(/[\s\u200b\ufeff]/g, '') ||
+      fragment.querySelector('img,table,iframe,video')) return {fragment, toc};
+  template.innerHTML = `<section class="article-pdf-recovery" data-pdf-id="${Number(article.id)}">
     <div class="article-pdf-controls"><strong>原始 PDF</strong>
       <button type="button" class="btn-secondary" onclick="loadOriginalPdf(this, 0)">在正文预览</button>
       <button type="button" class="btn-secondary" onclick="openLocalFile(this.dataset.filename)" data-filename="${escapeHtml(article.source_filename)}">打开原文件</button>
       <span class="article-pdf-message" role="status"></span>
     </div><div class="article-pdf-preview"></div>
-  </section>`};
+  </section>`;
+  return {fragment: template.content, toc: []};
 }
 
 async function loadOriginalPdf(button, offset) {
@@ -360,9 +364,16 @@ async function loadOriginalPdf(button, offset) {
 }
 
 function articleBodyBaseHtml(raw, keepLineBreaks = false) {
+  return articleBodyTemplate(raw, keepLineBreaks).innerHTML;
+}
+
+function articleBodyTemplate(raw, keepLineBreaks = false) {
   const source = String(raw);
   const isHtml = /^\s*<(p|div|h[1-6]|ul|ol|blockquote|pre|table|hr|br)\b/i.test(source.trimStart());
-  if (isHtml) return sanitizeBodyHtml(source);
-  if (isLikelyMarkdown(source)) return sanitizeBodyHtml(markdownBodyToHtml(source));
-  return legacyTextToHtml(source, keepLineBreaks);
+  if (raw && (isHtml || isLikelyMarkdown(source))) {
+    return sanitizeBodyHtml(isHtml ? source : markdownBodyToHtml(source), {asTemplate:true});
+  }
+  const template = document.createElement('template');
+  template.innerHTML = raw ? legacyTextToHtml(source, keepLineBreaks) : '<p class="body-empty">暂无正文</p>';
+  return template;
 }

@@ -32,7 +32,7 @@ const state = {
   calendarOptions: [], calendarSettings: null, calendarDetails: [], calendarLastResult: null, calendarWarning: '', calendarIcloudVerified: false,
   caseStages: [], partyRoles: [],
   caseNumberTypes: [], preservationTypes: [], courts: [], courtQuery: '',
-  selectedCaseIds: new Set(), archivedCases: [], trashCases: [], caseListEditing: false, archivedQ: '',
+  selectedCaseIds: new Set(), caseCollectionsReady: false, archivedCases: [], trashCases: [], caseListEditing: false, archivedQ: '',
   clients: [], selectedClient: null, clientEditing: false, clientQ: '',
   opponents: [], selectedOpponent: null, opponentEditing: false, opponentQ: '',
   offlineSnapshot: null, offlineMode: false, offlineReady: false, offlineToastShown: false, offlineReadyToastShown: false,
@@ -603,7 +603,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=491', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=496', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -640,6 +640,9 @@ function updateOfflineStatus() {
   const el = $('offlineStatus');
   if (!el) return;
   const text = offlineStatusText();
+  if (el.title === text && el.classList.contains('offline') === state.offlineMode &&
+      el.classList.contains('ready') === state.offlineReady) return;
+  if (el.classList.contains('offline') !== state.offlineMode) state.caseCollectionsReady = false;
   el.classList.toggle('offline', state.offlineMode);
   el.classList.toggle('ready', state.offlineReady);
   el.title = text;
@@ -1093,11 +1096,6 @@ async function api(url, options = {}) {
     const res = await fetchWithTimeout(url, options, timeoutMs);
     const data = await parseApiResponse(res);
     noteCaseServerSuccess();
-    if (isCaseManagerRead) {
-      state.offlineMode = false;
-      state.offlineToastShown = false;
-      updateOfflineStatus();
-    }
     return data;
   } catch (e) {
     if (e?.kind === 'unauthenticated') {
@@ -1283,7 +1281,7 @@ function renderMobileFilters() {
   host.innerHTML = `
     <label class="mobile-filter-field-shell ${state.searchField !== 'all' ? 'active' : ''}" title="筛选字段：${esc(mobileFieldLabel)}">
       <svg viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3 4h12l-4.7 5.2v3.6l-2.6 1.3V9.2L3 4z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
-      <select class="mobile-filter-field" aria-label="筛选字段：${esc(mobileFieldLabel)}" onchange="state.searchField=this.value; renderMobileFilters(); loadList()">
+      <select class="mobile-filter-field" aria-label="筛选字段：${esc(mobileFieldLabel)}" onchange="state.searchField=this.value; renderMobileFilters(); searchList()">
         ${option('all', '全部字段', state.searchField)}
         ${option('client', '委托人名称', state.searchField)}
         ${option('title', '案件名称', state.searchField)}
@@ -1292,7 +1290,7 @@ function renderMobileFilters() {
         ${option('current_stage', '当前阶段', state.searchField)}
       </select>
     </label>
-    <input class="input mobile-filter-search" aria-label="搜索" placeholder="搜索" value="${esc(state.q)}" oninput="state.q=this.value; debounceLoad()">
+    <input class="input mobile-filter-search" aria-label="搜索" placeholder="搜索" value="${esc(state.q)}" oninput="updateListSearch(this,event)" oncompositionend="updateListSearch(this,event)" onkeydown="listSearchKey(this,event)">
     ${activeTab === 'cases' ? '' : `<select class="mobile-filter-due" aria-label="期限筛选" onchange="setListDue(this.value)">
       ${option('', '期限', state.due)}
       ${option('overdue', '逾期', state.due)}
@@ -1308,6 +1306,9 @@ function renderMobileFilters() {
   `;
 }
 function switchTab(tab) {
+  clearTimeout(loadTimer);
+  clearTimeout(archivedLoadTimer);
+  archivedSearchSequence++;
   if (tab !== 'cases') {
     guideContactsPending = false;
     $('contactSyncGuideHint')?.remove();
@@ -1323,7 +1324,6 @@ function switchTab(tab) {
   syncActiveTabNav();
   closeMobileTabs();
   updateMobileTabLabel();
-  renderMobileFilters();
   updateTopAdd();
   render();
   if (['cases','todos','hearings','preservations','appeals'].includes(tab)) loadList();
@@ -1497,7 +1497,7 @@ document.addEventListener('keydown', (event) => {
 });
 
 let caseListLoadSequence = 0;
-async function loadList() {
+async function loadList({ searchOnly = false } = {}) {
   const requestSequence = ++caseListLoadSequence;
   const tab = activeTab;
   const meta = tabMeta[tab];
@@ -1506,16 +1506,18 @@ async function loadList() {
   if (state.q) params.set('q', state.q);
   if (state.searchField && state.searchField !== 'all') params.set('search_field', state.searchField);
   if (state.due) params.set('due', state.due);
+  if (tab === 'cases' && !searchOnly) state.caseCollectionsReady = false;
   const data = await api(`${meta.endpoint}?${params}`);
   if (requestSequence !== caseListLoadSequence || activeTab !== tab) return;
-  state.items[tab] = tab === 'cases'
-    ? sortCasesForList(applyLocalCasePins(data.items || []))
-    : groupSeriesReminderItems(data.items || [], tab);
   if (tab === 'cases') {
+    // Only the active list depends on its search field and keywords.
+    if (!state.caseCollectionsReady) await loadCaseCollections(requestSequence);
+    if (requestSequence !== caseListLoadSequence || activeTab !== tab) return;
     state.selectedCaseIds.clear();
-    await loadCaseCollections();
+    state.items.cases = sortCasesForList(applyLocalCasePins(data.items || []));
+  } else {
+    state.items[tab] = groupSeriesReminderItems(data.items || [], tab);
   }
-  if (requestSequence !== caseListLoadSequence || activeTab !== tab) return;
   renderTable();
 }
 
@@ -1572,7 +1574,7 @@ function listStatusItem(label, value, tone = '', title = '') {
   return `<div class="jm-status-item ${tone}"${title ? ` title="${esc(title)}"` : ''}><i class="jm-dot"></i><span class="jm-status-label">${esc(label)}</span><strong>${esc(value)}</strong></div>`;
 }
 function listHeroStatusItems(tab, items) {
-  const parts = [listStatusItem('离线缓存', offlineStatusText() || '准备离线缓存', state.offlineMode ? 'warn' : state.offlineReady ? 'ok' : '', '点击顶栏左侧图标可查看离线缓存详情')];
+  const parts = [];
   if (tab === 'cases') {
     const pinned = items.filter(item => item.pinned).length;
     const series = items.filter(item => item.case_kind === 'series').length;
@@ -1582,7 +1584,8 @@ function listHeroStatusItems(tab, items) {
     const overdue = items.filter(item => isItemOverdue(item, tab)).length;
     parts.push(listStatusItem('已过期记录', `${overdue} 条`, overdue ? 'warn' : 'ok', '仅表示记录日期早于今天，不代表事项尚未完成；记录会保留，供回查'));
   }
-  return parts.join('<i class="jm-status-sep"></i>');
+  const cache = listStatusItem('离线缓存', offlineStatusText(), state.offlineMode ? 'warn' : state.offlineReady ? 'ok' : '', '点击顶栏缓存图标可查看详情');
+  return parts.join('<i class="jm-status-sep"></i>') + cache;
 }
 function listHeroActionsHtml(tab) {
   if (tab !== 'cases' || isOfflineReadonly()) return '';
@@ -1602,17 +1605,16 @@ function listHeroHtml(tab) {
   const dueSegs = isCases ? '' : `<div class="jm-seg" role="tablist" aria-label="期限筛选">${LIST_DUE_OPTIONS.map(([value, label]) => `<button class="jm-seg-item ${state.due === value ? 'active' : ''}" role="tab" aria-selected="${state.due === value}" data-list-due="${value}" onclick="setListDue('${value}')">${label}</button>`).join('')}</div>`;
   const fieldLabel = (LIST_FIELD_OPTIONS.find(([value]) => value === state.searchField) || LIST_FIELD_OPTIONS[0])[1];
   const fieldDd = `<div class="jm-dd" id="listFieldDd"><button type="button" class="jm-field jm-dd-trigger" onclick="toggleListFieldDropdown(event)" aria-haspopup="listbox" aria-expanded="false"><span class="jm-dd-label">${esc(fieldLabel)}</span><i class="jm-dd-caret"></i></button><div class="jm-dd-menu" role="listbox" aria-label="筛选字段">${LIST_FIELD_OPTIONS.map(([value, label]) => `<button type="button" class="jm-dd-option${state.searchField === value ? ' active' : ''}" data-value="${value}">${esc(label)}</button>`).join('')}</div></div>`;
-  const searchField = `<label class="jm-search-field">${listHeroIcons.search}<input data-apex-page-search aria-label="${esc(listSearchPlaceholder(tab))}" placeholder="${esc(listSearchPlaceholder(tab))}" value="${esc(state.q)}" oninput="state.q=this.value; debounceLoad()"></label>`;
+  const searchField = `<div class="jm-search-field" onclick="if(event.target===this)this.querySelector('input').focus()">${listHeroIcons.search}<input data-apex-page-search aria-label="${esc(listSearchPlaceholder(tab))}" placeholder="${esc(listSearchPlaceholder(tab))}" value="${esc(state.q)}" oninput="updateListSearch(this,event)" oncompositionend="updateListSearch(this,event)" onkeydown="listSearchKey(this,event)"><button type="button" class="list-search-clear" aria-label="清空搜索" title="清空搜索 (Esc)" onclick="clearListSearch(this.previousElementSibling)">×</button></div>`;
   const overdueToggle = isCases ? '' : hideOverdueToggle();
   return `<div class="jm-hero-wrap list-hero-wrap">
-      <div class="jm-aurora" aria-hidden="true"><i></i><i></i><i></i></div>
       <header class="jm-hero list-hero">
+        <span class="jm-aurora" aria-hidden="true"></span>
         <div class="jm-hero-top">
           <div class="jm-hero-title"><h2>${esc(listStatusLabel(tab))}</h2><span class="jm-hero-total" id="listHeroTotal">共 ${items.length} 条</span></div>
           <div class="jm-status-strip" id="listHeroStatus">${listHeroStatusItems(tab, items)}</div>
-          ${listHeroActionsHtml(tab)}
         </div>
-        <div class="jm-filter-row">${dueSegs}${fieldDd}${searchField}${overdueToggle}</div>
+        <div class="jm-filter-row">${dueSegs}${fieldDd}${searchField}${overdueToggle}${listHeroActionsHtml(tab)}</div>
       </header>
     </div>`;
 }
@@ -2975,9 +2977,31 @@ function option(value, label, selected, menuLabel = '') {
   return `<option value="${esc(value)}" ${menuLabel ? `label="${esc(menuLabel)}"` : ''} ${value === selected ? 'selected' : ''}>${esc(label)}</option>`;
 }
 let loadTimer = null;
-function debounceLoad() {
+function searchList() {
   clearTimeout(loadTimer);
-  loadTimer = setTimeout(loadList, 260);
+  return loadList({ searchOnly: true });
+}
+function updateListSearch(input, event) {
+  clearTimeout(loadTimer);
+  if (event.isComposing) return;
+  state.q = input.value;
+  loadTimer = setTimeout(searchList, 260);
+}
+function listSearchKey(input, event) {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === 'Escape' && input.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    clearListSearch(input);
+  } else if (event.key === 'Enter' && !event.repeat) {
+    event.preventDefault();
+    searchList();
+  }
+}
+function clearListSearch(input) {
+  input.value = state.q = '';
+  input.focus();
+  searchList();
 }
 function installAxisLockScroller(el) {
   if (!el || el.dataset.axisLockReady === '1') return;
@@ -3026,14 +3050,17 @@ function installAxisLockScroller(el) {
   el.addEventListener('touchend', reset, { passive: true });
   el.addEventListener('touchcancel', reset, { passive: true });
 }
-async function loadCaseCollections() {
+async function loadCaseCollections(requestSequence) {
+  const searchSequence = archivedSearchSequence;
   const archiveQuery = state.archivedQ ? `&q=${encodeURIComponent(state.archivedQ)}` : '';
   const [archived, trash] = await Promise.all([
     api(`/api/case-manager/cases?status=archived&limit=500${archiveQuery}`),
     api('/api/case-manager/cases?status=trash&limit=500'),
   ]);
-  state.archivedCases = archived.items || [];
+  if (requestSequence !== caseListLoadSequence || activeTab !== 'cases') return;
+  if (searchSequence === archivedSearchSequence) state.archivedCases = archived.items || [];
   state.trashCases = trash.items || [];
+  state.caseCollectionsReady = true;
 }
 let archivedLoadTimer = null;
 let archivedSearchSequence = 0;
@@ -3057,12 +3084,9 @@ function debounceLoadArchivedCases() {
       state.archivedCases = result.items || [];
       const section = document.querySelector('.collapsed-list[data-collection="archived"]');
       if (!section) return;
-      const template = document.createElement('template');
-      template.innerHTML = caseCollectionBlock('归档案件列表', state.archivedCases, 'archived');
-      const updated = template.content.firstElementChild;
-      section.querySelector('.collapsed-body').replaceWith(updated.querySelector('.collapsed-body'));
-      section.querySelector('.collapsed-title-btn span:last-child').textContent = `${state.archivedCases.length} 件`;
-      if (query) section.classList.add('open');
+      const button = section.querySelector('.collapsed-title-btn');
+      button.querySelector('span:last-child').textContent = `${state.archivedCases.length} 件`;
+      setCollectionOpen(section, !!query || section.classList.contains('open'));
     } catch (error) {
       if (sequence === archivedSearchSequence) toast(error.message || '归档案件搜索失败');
     }
@@ -3170,7 +3194,8 @@ async function purgeCase(id) {
   openCaseActionDialog('purge', [Number(id)], '确定彻底删除该案件？此操作无法恢复。');
 }
 function toggleCollapsedList(button) {
-  button.closest('.collapsed-list')?.classList.toggle('open');
+  const section = button.closest('.collapsed-list');
+  setCollectionOpen(section, !section.classList.contains('open'));
 }
 function renderCaseCollections() {
   const archived = state.archivedCases || [];
@@ -3181,21 +3206,32 @@ function renderCaseCollections() {
   `;
 }
 function caseCollectionBlock(title, items, mode) {
+  const openCls = mode === 'archived' && state.archivedQ ? ' open' : '';
+  const head = mode === 'archived'
+    ? `<div class="collapsed-head">
+        <button class="collapsed-title-btn" type="button" aria-expanded="${!!openCls}" onclick="toggleCollapsedList(this)"><span>${esc(title)}</span><span>${items.length} 件</span></button>
+        <input class="input collapsed-search" aria-label="搜索归档案件" placeholder="搜索归档案件" value="${esc(state.archivedQ)}" onclick="event.stopPropagation()" oncompositionstart="startArchivedComposition()" oncompositionend="updateArchivedSearch(this)" oninput="updateArchivedSearch(this)">
+      </div>`
+    : `<button class="collapsed-head" type="button" aria-expanded="${!!openCls}" onclick="toggleCollapsedList(this)"><span>${esc(title)}</span><span>${items.length} 件</span></button>`;
+  return `<section class="collapsed-list${openCls}" data-collection="${mode}">
+    ${head}
+    <div class="collapsed-body">${openCls ? caseCollectionContent(items, mode) : ''}</div>
+  </section>`;
+}
+// Keep the input and focus in place. Only expanded collections need row nodes.
+function setCollectionOpen(section, open) {
+  const mode = section.dataset.collection;
+  section.classList.toggle('open', open);
+  section.querySelector('button[aria-expanded]').setAttribute('aria-expanded', String(open));
+  const items = mode === 'archived' ? state.archivedCases : state.trashCases;
+  section.querySelector('.collapsed-body').innerHTML = open ? caseCollectionContent(items, mode) : '';
+}
+function caseCollectionContent(items, mode) {
   if (isMobileCaseCardMode()) {
     const cards = items.length
       ? items.map(item => mobileCollectionCard(item, mode)).join('')
       : '<div class="empty">暂无数据</div>';
-    const openCls = mode === 'archived' && state.archivedQ ? ' open' : '';
-    const head = mode === 'archived'
-      ? `<div class="collapsed-head">
-          <button class="collapsed-title-btn" type="button" onclick="toggleCollapsedList(this)"><span>${esc(title)}</span><span>${items.length} 件</span></button>
-          <input class="input collapsed-search" placeholder="搜索归档案件" value="${esc(state.archivedQ)}" onclick="event.stopPropagation()" oncompositionstart="startArchivedComposition()" oncompositionend="updateArchivedSearch(this)" oninput="updateArchivedSearch(this)">
-        </div>`
-      : `<button class="collapsed-head" type="button" onclick="toggleCollapsedList(this)"><span>${esc(title)}</span><span>${items.length} 件</span></button>`;
-    return `<section class="collapsed-list${openCls}" data-collection="${mode}">
-      ${head}
-      <div class="collapsed-body"><div class="mobile-record-list mobile-collection-list">${cards}</div></div>
-    </section>`;
+    return `<div class="mobile-record-list mobile-collection-list">${cards}</div>`;
   }
   const rows = items.length ? items.map(item => `
     <tr onclick="openDetail('cases', ${item.id})">
@@ -3209,18 +3245,8 @@ function caseCollectionBlock(title, items, mode) {
         </div>
       </td>
     </tr>`).join('') : `<tr><td colspan="4"><div class="empty">暂无数据</div></td></tr>`;
-  const openCls = mode === 'archived' && state.archivedQ ? ' open' : '';
-  const head = mode === 'archived'
-    ? `<div class="collapsed-head">
-        <button class="collapsed-title-btn" type="button" onclick="toggleCollapsedList(this)"><span>${esc(title)}</span><span>${items.length} 件</span></button>
-        <input class="input collapsed-search" placeholder="搜索归档案件" value="${esc(state.archivedQ)}" onclick="event.stopPropagation()" oncompositionstart="startArchivedComposition()" oncompositionend="updateArchivedSearch(this)" oninput="updateArchivedSearch(this)">
-      </div>`
-    : `<button class="collapsed-head" type="button" onclick="toggleCollapsedList(this)"><span>${esc(title)}</span><span>${items.length} 件</span></button>`;
-  return `<section class="collapsed-list${openCls}" data-collection="${mode}">
-    ${head}
-    <div class="collapsed-body"><table class="data-table"><colgroup><col style="width:48%"><col style="width:24%"><col style="width:14%"><col style="width:14%"></colgroup>
-      <thead><tr><th>案件名称</th><th>当前阶段</th><th>${mode === 'trash' ? '删除时间' : '归档时间'}</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>
-  </section>`;
+  return `<table class="data-table"><colgroup><col style="width:48%"><col style="width:24%"><col style="width:14%"><col style="width:14%"></colgroup>
+      <thead><tr><th>案件名称</th><th>当前阶段</th><th>${mode === 'trash' ? '删除时间' : '归档时间'}</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 function captureCaseListPosition(wrap, keepCaseAnchor) {
@@ -3239,7 +3265,7 @@ function captureCaseListPosition(wrap, keepCaseAnchor) {
   return () => {
     const updatedScroller = wrap.querySelector('.table-x-scroll') || wrap;
     wrap.querySelectorAll('.collapsed-list').forEach((section, index) => {
-      if (openCollections[index]) section.classList.add('open');
+      if (index < openCollections.length && openCollections[index] !== section.classList.contains('open')) setCollectionOpen(section, openCollections[index]);
     });
     updatedScroller.scrollLeft = scrollLeft;
     updatedScroller.scrollTop = scrollTop;
@@ -3260,16 +3286,20 @@ function renderTable({ keepCaseAnchor = false } = {}) {
   const restorePosition = activeTab === 'cases' && (keepCaseAnchor || state.caseListEditing)
     ? captureCaseListPosition(wrap, keepCaseAnchor)
     : null;
+  const empty = `<div class="empty">${state.q ? '未找到匹配的记录，请检查关键词或筛选字段' : '暂无数据'}</div>`;
   if (isMobileCaseCardMode()) {
     const activeCards = items.length
       ? renderMobileRecordList(activeTab, items)
-      : '<div class="empty">暂无数据</div>';
+      : empty;
     wrap.innerHTML = `${activeCards}${activeTab === 'cases' ? renderCaseCollections() : ''}`;
     restorePosition?.();
     return;
   }
   if (!items.length) {
-    wrap.innerHTML = '<div class="empty">暂无数据</div>';
+    wrap.innerHTML = activeTab === 'cases'
+      ? `<div class="table-x-scroll">${empty}${renderCaseCollections()}</div>`
+      : empty;
+    restorePosition?.();
     return;
   }
   const columns = {
@@ -3461,20 +3491,15 @@ function tableColGroup(tab) {
       '<col class="col-title"><col class="col-type"><col class="col-count"><col class="col-count">' +
       '<col class="col-count col-appeal"><col class="col-updated"><col class="col-actions"></colgroup>';
   }
+  // Fixed-layout tables in WebKit ignore mixed px/% calc() on columns.
+  // Leave the title flexible and size the action column to its controls.
   const widths = {
-    todos: ['26%','17%','14%','10%','13%','20%'],
-    hearings: ['26%','7%','11%','8%','18%','12%','18%'],
-    preservations: ['25%','8%','20%','10%','10%','9%','18%'],
-    appeals: ['38%','8%','10%','8%','10%','8%','18%'],
-  }[tab] || [];
-  // Reserve a fixed action column; distribute the rest among content columns.
-  const actionWidth = tab === 'todos' ? 296 : 248;
-  const shares = widths.slice(0,-1).map(parseFloat);
-  const total = shares.reduce((sum,value) => sum+value,0);
-  return `<colgroup>${shares.map(value => {
-    const share = value / total;
-    return `<col style="width:calc(${share*100}% - ${share*actionWidth}px)">`;
-  }).join('')}<col class="col-actions" style="width:${actionWidth}px"></colgroup>`;
+    todos: [15, 12, 11, 14],
+    hearings: [8, 12, 11, 14, 12],
+    preservations: [8, 16, 12, 12, 11],
+    appeals: [9, 12, 9, 12, 11],
+  }[tab];
+  return `<colgroup><col>${widths.map(width => `<col style="width:${width}%">`).join('')}<col class="col-actions"></colgroup>`;
 }
 function reminderRowsHtml(items, columnCount) {
   if (state.hideOverdue) items = items.filter(item => !isItemOverdue(item));
@@ -3528,9 +3553,20 @@ function pinnedCaseDetails(item, mobile = false) {
     clientText ? `<span class="case-pin-detail" title="${esc(clientText)}"><span class="case-pin-detail-label">委托人</span>${esc(clientText)}</span>` : '',
     item.case_type ? `<span class="case-pin-detail" title="${esc(item.case_type)}"><span class="case-pin-detail-label">案件类型</span>${esc(item.case_type)}</span>` : '',
   ].filter(Boolean).join('');
-  const secondary = numberText
-    ? `<div class="case-pin-detail-line"><span class="case-pin-detail" title="${esc(numberText)}"><span class="case-pin-detail-label">近期案号</span>${esc(numberText)}</span></div>`
-    : '';
+  let secondary = '';
+  if (numberText) {
+    const label = '<span class="case-pin-detail-label">近期案号</span>';
+    if (mobile) {
+      secondary = `<div class="case-pin-detail-line"><span class="case-pin-detail" title="${esc(numberText)}">${label}${esc(numberText)}</span></div>`;
+    } else {
+      const numberSpans = numbers.map(number => {
+        const value = String(number.case_no).trim();
+        const indent = value.startsWith('（') ? ' class="fullwidth-start"' : '';
+        return `<span${indent}>${esc(value)}</span>`;
+      }).join(' ');
+      secondary = `<div class="case-pin-detail-line case-pin-numbers">${label}<span class="case-pin-number-list">${numberSpans}</span></div>`;
+    }
+  }
   if (!primary && !secondary) return '';
   return `<div class="${mobile ? 'mobile-pinned-details' : 'case-pin-details'}">${primary ? `<div class="case-pin-detail-line">${primary}</div>` : ''}${secondary}</div>`;
 }
@@ -3638,8 +3674,8 @@ function rowHtml(item, archived = false) {
           ${state.caseListEditing ? `<button class="pin-case-btn ${item.pinned ? 'pinned' : ''}" type="button" ${isOfflineReadonly() ? 'disabled' : ''} onclick="event.stopPropagation(); toggleCasePinned(${item.id}, ${item.pinned ? 'false' : 'true'})">${item.pinned ? '取消置顶' : '置顶'}</button>` : ''}
           <div class="case-title-content">
             <div class="case-title-heading">
-              ${isSeries ? `<span class="series-badge">系列案件 · ${Number(item.series_child_count || 0)}案</span>` : ''}
               <div class="row-title case-list-title" role="button" tabindex="0"${item.pinned ? ' aria-description="已置顶"' : ''} title="${esc(item.title)}" onclick="event.stopPropagation(); openDetail('cases', ${item.id})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();if(!event.repeat)this.click()}">${esc(item.title)}</div>
+              ${isSeries ? `<span class="series-badge">系列案件 · ${Number(item.series_child_count || 0)}案</span>` : ''}
             </div>
             ${isSeries ? `<div class="series-row-summary">已结 ${Number(item.series_archived_count || 0)}/${Number(item.series_child_count || 0)} · ${esc(seriesStageText(item.series_stage_summary || {}))}</div>` : ''}
             ${item.pinned ? pinnedCaseDetails(item) : ''}
@@ -3783,40 +3819,29 @@ async function openDetail(tab, id, encodedItem = '', inSeriesWorkspace = false) 
     }
     return openCaseDetailDrawer(item);
   }
-  if (tab !== 'cases' || Number(state.caseResearch?.caseId || 0) !== Number(item.id || 0)) {
-    resetCaseResearchWorkspace();
-    $('drawer')?.classList.remove('case-research-active');
-    renderCaseResearchFloatHost();
-  }
+  resetCaseResearchWorkspace();
+  $('drawer')?.classList.remove('case-research-active');
+  renderCaseResearchFloatHost();
   state.editing = { tab, item, mode: 'detail', inlineSection: '', isNew: false, caseNumbersExpanded: false };
-  if (tab === 'cases') rememberOpenCaseDetail(item);
-  $('drawerTitle').textContent = tab === 'cases'
-    ? (item.title || '案件详情')
-    : `${tabMeta[tab]?.label || '记录'}详情`;
+  $('drawerTitle').textContent = `${tabMeta[tab]?.label || '记录'}详情`;
   $('drawerBody').innerHTML = detailHtml(tab, item) + (['todos','hearings','preservations','appeals'].includes(tab) ? matterLocalLinksSection(tab, item.id) : '');
   if (['todos','hearings','preservations','appeals'].includes(tab)) loadMatterLocalLinks(tab, item.id);
   if (tab === 'preservations' && canBindPreservationRenewalMaterials()) pollPreservationRenewal(state.editing);
   if (tab === 'hearings') loadHearingContactSection(item);
   makeDetailFieldsCopyable($('drawerBody'));
   $('drawerFoot').innerHTML = `
-    ${tab === 'cases' ? `<div class="case-detail-shortcuts">
-      <button class="btn case-detail-shortcut" type="button" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, 'ledger')">案件台账</button>
-      <button class="btn case-detail-shortcut" type="button" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, 'memo')">案件备忘录</button>
-      <button class="btn case-detail-shortcut" type="button" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, 'notes')">阅读笔记</button>
-    </div>` : ''}
     <button class="btn" onclick="closeEditor()">关闭</button>
     ${tab === 'appeals' && Number(item.case_id || 0) ? `<button class="btn" onclick="closeEditor();switchTab('cases');openDetail('cases', ${Number(item.case_id)})">查看案件信息</button>` : ''}
-    ${tab === 'cases' || (tab === 'appeals' && item.reminder_status) ? '' : `<button class="btn primary" onclick="openEditor('${tab}', state.editing.item)">编辑</button>`}
+    ${tab === 'appeals' && item.reminder_status ? '' : `<button class="btn primary" onclick="openEditor('${tab}', state.editing.item)">编辑</button>`}
   `;
   $('drawerMask').classList.add('show');
   $('drawer').classList.add('show');
   $('drawer').classList.add('detail-mode');
   $('drawer').classList.remove('edit-wide');
-  if (tab === 'cases') loadCaseAutomationPanel(Number(item.id));
   notifyCaseManagerContext(
     item.title || `${tabMeta[tab]?.label || '记录'}详情`,
     currentCaseManagerPageLabel(),
-    tab === 'cases' ? { id: item.id, title: item.title } : null
+    null
   );
 }
 
@@ -3829,6 +3854,14 @@ function openContactSyncGuide() {
     '<div id="contactSyncGuideHint" class="jm-new-banner" role="status">请选择一个案件，将直接定位到「联系与备忘」。</div>');
 }
 
+function setCaseDrawerTitle(title) {
+  // Other drawer views replace textContent. Keep the full-name tooltip on this title only.
+  const label = document.createElement('span');
+  label.className = 'case-drawer-title';
+  label.title = label.textContent = title;
+  $('drawerTitle').replaceChildren(label);
+}
+
 function openCaseDetailDrawer(item, seriesId = 0) {
   hideCaseFolderMenu(false, true);
   caseDetailLoadSequence += 1;
@@ -3838,13 +3871,13 @@ function openCaseDetailDrawer(item, seriesId = 0) {
   setSeriesChildDetailOverlay(Number(seriesId || 0) > 0);
   state.editing = { tab: 'cases', item, mode: 'detail', inlineSection: '', isNew: false, caseNumbersExpanded: false, seriesDetailMappingSeriesId: Number(seriesId || 0) };
   rememberOpenCaseDetail(item, seriesId);
-  $('drawerTitle').textContent = item.title || '案件详情';
+  setCaseDrawerTitle(item.title || '案件详情');
   $('drawerBody').innerHTML = detailHtml('cases', item);
   makeDetailFieldsCopyable($('drawerBody'));
   $('drawerFoot').innerHTML = `<div class="case-detail-shortcuts">
-    <button class="btn case-detail-shortcut" type="button" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, 'ledger')">案件台账</button>
-    <button class="btn case-detail-shortcut" type="button" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, 'memo')">案件备忘录</button>
-    <button class="btn case-detail-shortcut" type="button" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, 'notes')">阅读笔记</button>
+    <button class="btn case-detail-shortcut" type="button" data-research="ledger" aria-expanded="false" aria-controls="caseResearchFloatHost" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, this.dataset.research)">案件台账</button>
+    <button class="btn case-detail-shortcut" type="button" data-research="memo" aria-expanded="false" aria-controls="caseResearchFloatHost" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, this.dataset.research)">案件备忘录</button>
+    <button class="btn case-detail-shortcut" type="button" data-research="notes" aria-expanded="false" aria-controls="caseResearchFloatHost" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, this.dataset.research)">阅读笔记</button>
     ${Number(seriesId || 0) ? '<button class="btn case-detail-shortcut" type="button" onclick="openSeriesDetailMappingPanel()">主表字段映射</button>' : ''}
   </div><button class="btn" onclick="closeEditor()">关闭</button>`;
   $('drawerMask').classList.add('show');
@@ -3973,24 +4006,25 @@ async function syncCaseRecordTodo(id, button) {
 function caseResearchWorkspaceHtml(item) {
   const research = state.caseResearch;
   const label = caseResearchLabel(research.section);
+  const head = `<header class="case-research-workspace-head">
+    <h3>${label}</h3>
+    <button type="button" class="case-research-close" onclick="closeCaseResearchWorkspace()" aria-label="关闭${label}">×</button>
+    ${research.loading ? '' : `<div class="case-research-workspace-actions">
+      <button class="btn" type="button" onclick="exportCaseResearchEntries()">导出 Excel</button>
+      ${research.section === 'notes' ? '' : `<button class="btn primary" type="button" onclick="openCaseResearchEntryEditor()">新增${research.section === 'memo' ? '备忘录' : '台账'}</button>`}
+    </div>`}
+  </header>`;
   if (research.loading) {
-    return `<section class="case-research-workspace"><div class="case-research-workspace-head"><div><span class="case-research-workspace-kicker">CASE WORKSPACE</span><h3>${label}</h3></div></div><div class="case-research-empty">正在读取${label}…</div></section>`;
+    return `<section class="case-research-workspace">${head}<div class="case-research-empty">正在读取${label}…</div></section>`;
   }
   const error = research.error ? `<div class="case-research-empty">${esc(research.error)}</div>` : '';
   return `<section class="case-research-workspace" aria-label="${label}">
-    <header class="case-research-workspace-head">
-      <div><span class="case-research-workspace-kicker">${research.section === 'notes' ? 'READING NOTES' : research.section === 'memo' ? 'CASE MEMOS' : 'CASE TIMELINE'}</span><h3>${label}</h3></div>
-      <div class="case-research-workspace-actions">
-        <button class="btn" type="button" onclick="exportCaseResearchEntries()">导出 Excel</button>
-        ${research.section === 'notes' ? '' : `
-        <button class="btn primary" type="button" onclick="openCaseResearchEntryEditor()">新增${research.section === 'memo' ? '备忘录' : '台账'}</button>`}
-      </div>
-    </header>
+    ${head}
     <div class="case-research-workspace-body">
       <label class="case-research-search">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4.7" stroke="currentColor" stroke-width="1.5"/><path d="M10.2 10.2L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         <input id="caseResearchSearch" type="search" value="${esc(research.query)}" placeholder="检索标题、内容或日期" oninput="setCaseResearchSearch(this.value)">
-        <button type="button" onclick="setCaseResearchSearch('')" ${research.query ? '' : 'hidden'}>清除</button>
+        <button type="button" onclick="setCaseResearchSearch(''); $('caseResearchSearch').focus()" ${research.query ? '' : 'hidden'}>清除</button>
       </label>
       <div class="case-research-timeline-results" id="caseResearchTimelineResults">${error || caseResearchEntriesHtml()}</div>
     </div>
@@ -4007,58 +4041,14 @@ function renderCaseResearchFloatHost() {
   const host = $('caseResearchFloatHost');
   if (!host) return;
   const show = state.editing?.tab === 'cases' && !!state.caseResearch.section && !!state.editing?.item;
-  if (!show) {
-    host.classList.remove('show', 'closing');
-    host.innerHTML = '';
-    return;
-  }
-  host.classList.remove('closing');
-  host.classList.add('show');
-  host.innerHTML = caseResearchWorkspaceHtml(state.editing.item);
-  requestAnimationFrame(() => {
-    const card = host.querySelector('.case-research-workspace');
-    if (!card || !host.classList.contains('show')) return;
-    positionCaseResearchFloatCard();
-    card.classList.add('is-visible');
-    // The detail drawer animates its width/transform. Recalculate after the
-    // transition so the card's right edge keeps exactly the same gutter
-    // from the settled drawer as it has from the viewport edges.
-    window.setTimeout(() => positionCaseResearchFloatCard(), 460);
+  const focusCard = show && (host.contains(document.activeElement) || document.activeElement?.matches('[data-research]'));
+  host.classList.toggle('show', show);
+  $('drawerFoot')?.querySelectorAll('[data-research]').forEach(button => {
+    button.setAttribute('aria-expanded', String(show && button.dataset.research === state.caseResearch.section));
   });
+  host.innerHTML = show ? caseResearchWorkspaceHtml(state.editing.item) : '';
+  if (focusCard) host.querySelector('.case-research-close').focus({preventScroll: true});
 }
-
-function positionCaseResearchFloatCard() {
-  const host = $('caseResearchFloatHost');
-  const card = host?.querySelector('.case-research-workspace');
-  const drawer = $('drawer');
-  if (!card || !drawer || !host?.classList.contains('show')) return;
-  const drawerRect = drawer.getBoundingClientRect();
-  const viewportWidth = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0);
-  const gutter = 8;
-  // Do not clamp to an arbitrary minimum here: on narrow windows that
-  // minimum was wider than the actual space and caused the float card to
-  // cover the detail drawer. The card occupies exactly the space between
-  // the left viewport gutter and the drawer's left gutter.
-  const drawerLeft = Math.min(viewportWidth, Math.max(0, drawerRect.left));
-  const availableWidth = Math.max(0, Math.floor(drawerLeft - gutter * 2));
-  card.style.setProperty('--case-research-float-left', `${gutter}px`);
-  card.style.setProperty('--case-research-float-width', `${availableWidth}px`);
-  // 左侧悬浮工作区不受详情抽屉的标题和底栏限制，始终填满应用内容区的上下空间。
-  card.style.setProperty('--case-research-float-top', `${gutter}px`);
-  card.style.setProperty('--case-research-float-bottom', `${gutter}px`);
-}
-
-let caseResearchFloatResizeTimer = 0;
-window.addEventListener('resize', () => {
-  if (!$('caseResearchFloatHost')?.classList.contains('show')) return;
-  positionCaseResearchFloatCard();
-  // 详情抽屉的宽度带过渡动画；在动画结束后再重算一次，避免取到
-  // 过渡中的左边界而把台账卡片暂时压成几像素。
-  window.clearTimeout(caseResearchFloatResizeTimer);
-  caseResearchFloatResizeTimer = window.setTimeout(() => {
-    positionCaseResearchFloatCard();
-  }, 460);
-});
 
 async function openCaseResearchWorkspace(caseId, section) {
   const id = Number(caseId || 0);
@@ -4077,7 +4067,7 @@ async function openCaseResearchWorkspace(caseId, section) {
     state.caseResearch.loading = false;
     refreshCaseResearchWorkspace();
   } catch (e) {
-    if (state.caseResearch.caseId !== id) return;
+    if (state.caseResearch.caseId !== id || state.caseResearch.section !== target) return;
     state.caseResearch.loading = false;
     state.caseResearch.error = e.message || `${caseResearchLabel(target)}加载失败`;
     refreshCaseResearchWorkspace();
@@ -4126,24 +4116,17 @@ async function openCaseResearchShortcut(caseId, section) {
 
 function closeCaseResearchWorkspace() {
   if (!state.caseResearch.section) return;
+  const trigger = $('drawerFoot')?.querySelector('[data-research][aria-expanded="true"]');
   resetCaseResearchWorkspace();
-  $('drawer')?.classList.remove('case-research-active');
-  const host = $('caseResearchFloatHost');
-  const card = host?.querySelector('.case-research-workspace');
-  if (!host || !card) return renderCaseResearchFloatHost();
-  host.classList.add('closing');
-  card.classList.remove('is-visible');
-  setTimeout(() => {
-    if (state.caseResearch.section) return;
-    renderCaseResearchFloatHost();
-  }, 330);
+  refreshCaseResearchWorkspace();
+  trigger?.focus({preventScroll: true});
 }
 
 function setCaseResearchSearch(value) {
   state.caseResearch.query = String(value || '');
   const results = $('caseResearchTimelineResults');
   if (results) results.innerHTML = caseResearchEntriesHtml();
-  const clear = $('drawerBody')?.querySelector('.case-research-search button');
+  const clear = $('caseResearchFloatHost')?.querySelector('.case-research-search button');
   if (clear) clear.hidden = !state.caseResearch.query;
   const input = $('caseResearchSearch');
   if (input && input.value !== state.caseResearch.query) input.value = state.caseResearch.query;
@@ -4837,11 +4820,9 @@ async function loadCaseAutomationPanel(caseId) {
     panel.dataset.folderCaseId = String(caseId);
     panel.dataset.folderCasePath = folderPath;
     if (panel.contains(caseFolderMenuTrigger)) hideCaseFolderMenu(false, true);
-    panel.innerHTML = `${!caseId && state.editing?.isNew && !pendingFolder ? `<div class="intake-welcome"><div><span class="intake-eyebrow">从案件材料开始</span><h4>让 AI 帮你填写案件信息</h4><p>选择本地案件文件夹，再勾选起诉状、答辩状或合同等材料。识别后逐项核对，最后保存创建案件。</p></div><button class="btn primary" type="button" onclick="selectIntakeFolder(true)">选择案件材料 →</button></div>` : ''}<h3>案件文件夹与文书</h3>
-      <div class="case-folder-summary">
-        <span class="case-folder-name" title="${esc(folderPath)}">${esc(folderName)}</span>
-        <span class="case-folder-status ${folderState.className}">${folderState.text}</span>
-        ${folderPath ? `<details class="case-folder-path"><summary title="${esc(folderPath)}">${esc(folderPath)}</summary><code>${esc(folderPath)}</code></details>` : ''}
+    panel.innerHTML = `${!caseId && state.editing?.isNew && !pendingFolder ? `<div class="intake-welcome"><div><span class="intake-eyebrow">从案件材料开始</span><h4>让 AI 帮你填写案件信息</h4><p>选择本地案件文件夹，再勾选起诉状、答辩状或合同等材料。识别后逐项核对，最后保存创建案件。</p></div><button class="btn primary" type="button" onclick="selectIntakeFolder(true)">选择案件材料 →</button></div>` : ''}
+      <div class="case-section-head case-folder-head">
+        <h3>案件文件夹与文书</h3>
         <div class="case-folder-actions">
           ${binding.available ? `<button class="btn case-folder-finder-btn" type="button" onclick="openCaseFolder(${caseId})">在 Finder 中打开</button>` : ''}
           ${!binding.bound ? `<button class="btn case-folder-finder-btn" type="button" onclick="selectCaseFolder(${caseId})">绑定案件文件夹</button>` : ''}
@@ -4856,6 +4837,16 @@ async function loadCaseAutomationPanel(caseId) {
             </button>
           </div>
         </div>
+      </div>
+      <div class="case-folder-summary">
+        <div class="case-folder-identity">
+          <span class="case-folder-name" title="${esc(folderPath)}">${esc(folderName)}</span>
+          <span class="case-folder-status ${folderState.className}">${folderState.text}</span>
+        </div>
+        ${folderPath ? `<div class="case-folder-location">
+          <button type="button" class="case-folder-disclosure" aria-label="完整文件夹路径" title="展开或收起路径" aria-expanded="false" aria-controls="caseFolderPath" onclick="this.setAttribute('aria-expanded', this.getAttribute('aria-expanded') !== 'true')"></button>
+          <span id="caseFolderPath" role="button" tabindex="0" data-copy-field="true" aria-label="复制完整文件夹路径" title="点击复制完整路径">${esc(folderPath)}</span>
+        </div>` : ''}
       </div>
       ${caseFolderRecoveryMarkup(caseId, binding)}
       ${fileRows ? `<details class="case-archive-list"><summary>已归档 ${archivedFiles.length} 份文书</summary><div class="mini-table-wrap"><table class="mini-table"><thead><tr><th>类别</th><th>归档路径</th><th>生成/归档时间</th><th>状态</th></tr></thead><tbody>${fileRows}</tbody></table></div></details>` : ''}`;
@@ -6728,24 +6719,24 @@ function courtOnlineAsideHtml(item) {
   const caseCards = (co.cases || []).map(c => {
     const updatedAt = fmt(c.update_date || c.filing_date) || '';
     return `
-    <div class="co-link-row co-link-expandable" onclick="toggleCourtOnlineCard(this,'cases',${Number(c.id)})" title="点击展开官网详情">
-      <div class="co-link-head">
-        <div class="co-link-badges">
+    <div class="co-link-row co-link-expandable" onclick="if (!event.target.closest('.co-link-expand')) toggleCourtOnlineCard(this,'cases',${Number(c.id)})">
+      <button class="co-link-head" type="button" aria-expanded="false" aria-label="官网案件详情 ${esc(c.case_number || c.case_name || '')}">
+        <span class="co-link-badges">
           <span class="co-link-caret" aria-hidden="true"></span>
           <span class="court-kind-badge kind-cases">${esc(c.business_type || '案件')}</span>
           ${courtStageBadge(c.stage)}
-        </div>
+        </span>
         <span class="co-link-date" title="更新时间：${esc(updatedAt || '—')}">${esc(dateOnly(c.update_date || c.filing_date) || '—')}</span>
-      </div>
+      </button>
       <div class="co-link-title" title="${esc(c.case_name || '')}">${esc(c.case_name || c.case_number || '官网案件')}</div>
       <div class="co-link-meta">${metaPartsHtml([c.case_number, c.court_name, c.judge ? `承办 ${c.judge}` : ''])}</div>
       <div class="co-link-foot">
         <div class="co-link-actions">
-          <button class="court-action co-link-secondary" type="button" onclick="event.stopPropagation();courtJumpToKind('cases', '${esc(c.case_number || '')}')">在一张网中查看</button>
-          <button class="court-action primary" type="button" onclick="event.stopPropagation();openCourtSyncPlan(${Number(item.id)}, ${Number(c.id)})" title="智能检测官网案件信息并同步到本案对应字段">同步到案件</button>
+          <button class="court-action co-link-secondary" type="button" data-query="${esc(c.case_number || '')}" onclick="event.stopPropagation();courtJumpToKind('cases', this.dataset.query)">在一张网中查看</button>
+          <button class="court-action co-link-sync" type="button" onclick="event.stopPropagation();openCourtSyncPlan(${Number(item.id)}, ${Number(c.id)})" title="智能检测官网案件信息并同步到本案对应字段">同步到案件</button>
         </div>
       </div>
-      <div class="co-link-expand"><div class="co-link-expand-inner"></div></div>
+      <div class="co-link-expand" inert><div class="co-link-expand-inner"></div></div>
     </div>`;
   }).join('');
   const layyCards = (co.layy || []).map(l => {
@@ -6760,22 +6751,22 @@ function courtOnlineAsideHtml(item) {
       ['登记日期', fmt(l.filed_date)], ['更新时间', fmt(l.update_date)],
     ].filter(([, v]) => String(v || '').trim());
     return `
-    <div class="co-link-row co-link-expandable" onclick="toggleCourtOnlineCard(this,'layy',0)" title="点击展开详情">
-      <div class="co-link-head">
-        <div class="co-link-badges">
+    <div class="co-link-row co-link-expandable" onclick="if (!event.target.closest('.co-link-expand')) toggleCourtOnlineCard(this,'layy',0)">
+      <button class="co-link-head" type="button" aria-expanded="false" aria-label="立案预约详情 ${esc(l.case_name || l.cause || '')}">
+        <span class="co-link-badges">
           <span class="co-link-caret" aria-hidden="true"></span>
           <span class="court-kind-badge kind-layy">立案预约</span>
-        </div>
+        </span>
         <span class="co-link-date" title="更新时间：${esc(updatedAt || '—')}">${esc(dateOnly(l.update_date || l.filed_date) || '—')}</span>
-      </div>
+      </button>
       <div class="co-link-title" title="${esc(l.case_name || '')}">${esc(l.case_name || l.cause || '立案预约')}</div>
       <div class="co-link-meta">${metaPartsHtml([l.court_name, l.case_type, courtLayyReviewStatusText(l)])}</div>
       <div class="co-link-foot">
         <div class="co-link-actions">
-          <button class="court-action co-link-secondary" type="button" onclick="event.stopPropagation();courtJumpToKind('layy', '${esc(l.case_name || l.cause || '')}')">在一张网中查看</button>
+          <button class="court-action co-link-secondary" type="button" data-query="${esc(l.case_name || l.cause || '')}" onclick="event.stopPropagation();courtJumpToKind('layy', this.dataset.query)">在一张网中查看</button>
         </div>
       </div>
-      <div class="co-link-expand"><div class="co-link-expand-inner">${layyRows.length ? `<div class="co-expand-grid">${courtInlineFieldRows(layyRows)}</div>` : '<div class="co-link-loading">暂无更多信息</div>'}</div></div>
+      <div class="co-link-expand" inert><div class="co-link-expand-inner">${layyRows.length ? `<div class="co-expand-grid">${courtInlineFieldRows(layyRows)}</div>` : '<div class="co-link-loading">暂无更多信息</div>'}</div></div>
     </div>`;
   }).join('');
   const cards = (caseCards ? `<div class="co-link-group">${caseCards}</div>` : '') + (layyCards ? `<div class="co-link-group">${layyCards}</div>` : '');
@@ -6865,6 +6856,8 @@ async function toggleCourtOnlineCard(row, kind, id) {
   if (!row) return;
   const expanding = !row.classList.contains('expanded');
   row.classList.toggle('expanded', expanding);
+  row.querySelector('.co-link-head').setAttribute('aria-expanded', String(expanding));
+  row.querySelector('.co-link-expand').inert = !expanding;
   if (!expanding || kind !== 'cases') return;
   const inner = row.querySelector('.co-link-expand-inner');
   if (!inner) return;
@@ -7221,7 +7214,7 @@ function renderOpenCaseDetail() {
   if (!item || state.editing?.tab !== 'cases') return;
   hideCaseFolderMenu(false, true);
   destroyMountedClientPickers();
-  $('drawerTitle').textContent = item.title || (state.editing.isNew ? '新建案件' : '案件详情');
+  setCaseDrawerTitle(item.title || (state.editing.isNew ? '新建案件' : '案件详情'));
   $('drawerBody').innerHTML = detailHtml('cases', item);
   const editingContacts = state.editing?.inlineSection === 'contacts';
   $('drawer')?.classList.toggle('contact-editing', editingContacts);
@@ -7231,8 +7224,6 @@ function renderOpenCaseDetail() {
   requestAnimationFrame(() => {
     $('drawerBody')?.querySelectorAll('.contact-notes-input, .contact-edit-memo-input').forEach(resizeContactNote);
     updateContactScrollHints($('drawerBody'));
-    setTimeout(() => updateContactScrollHints($('drawerBody')), 140);
-    setTimeout(() => updateContactScrollHints($('drawerBody')), 600);
     if (window.ResizeObserver) {
       $('drawerBody')?.querySelectorAll('.contact-table-wrap').forEach(wrap => {
         const observer = new ResizeObserver(() => updateContactScrollHints($('drawerBody')));
@@ -7471,7 +7462,6 @@ const DETAIL_COPYABLE_SELECTOR = [
   '.audit-value',
   '.case-folder-name',
   '.case-folder-status',
-  '.case-folder-path summary',
   '.case-folder-path code',
   '.co-expand-field dd'
 ].join(',');
@@ -7480,11 +7470,12 @@ function makeDetailFieldsCopyable(root) {
   if (!root) return;
   root.querySelectorAll(DETAIL_COPYABLE_SELECTOR).forEach(field => {
     if (field.closest('button, a, input, textarea, select, .contact-col-actions, .contact-col-pin, [data-case-number-row]')) return;
+    if (field.querySelector('input, textarea, select, button, [contenteditable="true"]')) return;
     field.dataset.copyField = 'true';
     field.tabIndex = 0;
     field.setAttribute('role', 'button');
     field.setAttribute('aria-label', '复制字段内容');
-    field.title = '单击复制';
+    if (!field.title) field.title = '单击复制';
   });
 }
 
@@ -10372,6 +10363,7 @@ function groupSeriesCalendarEvents(items) {
   return [...ordinary,...groups.values()].map(item=>item.series_group?{...item,group_count:item.group_items.length,detail:item.group_items.map(x=>`${x.series_code||''} ${x.child_display_name||''}：${x.event_type||''}`).join('\n')}:item);
 }
 function renderCaseCalendar() {
+  const mobile = window.matchMedia('(max-width: 760px)').matches;
   const monthText = `${state.caseCalendarDate.getFullYear()}年${state.caseCalendarDate.getMonth() + 1}月`;
   const eventCount = (state.caseCalendarEvents || []).length;
   $('content').innerHTML = `<div class="case-calendar">
@@ -10396,16 +10388,15 @@ function renderCaseCalendar() {
         </div>
       </div>
       ${calendarSummaryHtml()}
-      <div class="mobile-calendar-list">${mobileCalendarListHtml()}</div>
-      ${calendarMonthGrid()}
+      ${mobile ? `<div class="mobile-calendar-list">${mobileCalendarListHtml()}</div>` : calendarMonthGrid()}
     </section>
-    <aside class="agenda-board">
+    ${mobile ? '' : `<aside class="agenda-board">
       <div class="calendar-head agenda-head">
         <div class="calendar-heading"><div class="calendar-title">日程清单</div></div>
         <span class="agenda-count">${eventCount} 项</span>
       </div>
       <div class="agenda-list">${agendaListHtml()}</div>
-    </aside>
+    </aside>`}
   </div>`;
 }
 function calendarTypeToggles() {
@@ -15044,6 +15035,8 @@ function toggleJmCategoryDropdown(event) {
   const wasOpen = dd.classList.contains('open');
   closeJmCategoryDropdown();
   if (!wasOpen) {
+    // The category control can wrap to either end of the filter row.
+    dd.classList.toggle('align-end', dd.getBoundingClientRect().left > window.innerWidth / 2);
     dd.classList.add('open');
     dd.querySelector('.jm-dd-trigger')?.setAttribute('aria-expanded', 'true');
   }
@@ -15070,7 +15063,7 @@ document.addEventListener('click', event => {
       const labelEl = dd.querySelector('.jm-dd-label');
       if (labelEl) labelEl.textContent = (LIST_FIELD_OPTIONS.find(([field]) => field === value) || LIST_FIELD_OPTIONS[0])[1];
       dd.querySelectorAll('.jm-dd-option').forEach(el => el.classList.toggle('active', (el.getAttribute('data-value') || 'all') === value));
-      if (state.searchField !== value) { state.searchField = value; loadList(); }
+      if (state.searchField !== value) { state.searchField = value; searchList(); }
     }
     return;
   }
@@ -15092,6 +15085,7 @@ function toggleListFieldDropdown(event) {
 }
 function setListDue(value) {
   if (state.due === value) return;
+  clearTimeout(loadTimer);
   state.due = value;
   if (value === 'overdue' && state.hideOverdue) setHideOverdue(false);
   loadList();
@@ -15246,8 +15240,8 @@ function renderJudicialMessages(preserveScroll = false) {
   const pagerHtml = totalPages > 1 ? `<div class="jm-pager"><button class="btn" ${jm.page<=1?'disabled':''} onclick="state.judicialMessages.page--;loadJudicialMessages()">上一页</button><span>第 ${jm.page}/${totalPages} 页 · 共 ${jm.total} 条</span><button class="btn" ${jm.page>=totalPages?'disabled':''} onclick="state.judicialMessages.page++;loadJudicialMessages()">下一页</button></div>` : '';
   content.innerHTML = `<section class="jm-page">
     <div class="jm-hero-wrap">
-      <div class="jm-aurora" aria-hidden="true"><i></i><i></i><i></i></div>
       <header class="jm-hero">
+        <span class="jm-aurora" aria-hidden="true"></span>
         <div class="jm-hero-top">
           <div class="jm-hero-title"><h2>司法短信</h2><span class="jm-hero-total">共 ${jm.total} 条</span>${newCount ? `<span class="jm-hero-new">${newCount} 条新增</span>` : ''}</div>
           ${judicialHealthHtml()}
@@ -15259,7 +15253,7 @@ function renderJudicialMessages(preserveScroll = false) {
         </div>
         <div class="jm-filter-row">
           <div class="jm-seg" role="tablist">${statusTabs}</div>
-          <label class="jm-search-field"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.4"/><path d="m20.3 20.3-3.9-3.9"/></svg><input placeholder="搜索正文、机构、案件或案号" value="${esc(jm.q)}" onkeydown="if(event.key==='Enter')setJudicialFilter('q',this.value)" onchange="setJudicialFilter('q',this.value)"></label>
+          <label class="jm-search-field"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.4"/><path d="m20.3 20.3-3.9-3.9"/></svg><input placeholder="搜索正文、机构、案件或案号" value="${esc(jm.q)}" onkeydown="if(event.key==='Enter' && !event.isComposing && event.keyCode!==229)setJudicialFilter('q',this.value)" onchange="setJudicialFilter('q',this.value)"></label>
           <div class="jm-dd" id="jmCategoryDd"><button type="button" class="jm-field jm-dd-trigger" onclick="toggleJmCategoryDropdown(event)" aria-haspopup="listbox" aria-expanded="false"><span class="jm-dd-label">${jm.category ? esc(jm.category) : '全部类别'}</span><i class="jm-dd-caret"></i></button><div class="jm-dd-menu" role="listbox" aria-label="按类别筛选"><button type="button" class="jm-dd-option${jm.category ? '' : ' active'}" data-value="">全部类别</button>${categories.map(value=>`<button type="button" class="jm-dd-option${jm.category===value?' active':''}" data-value="${esc(value)}">${esc(value)}</button>`).join('')}</div></div>
           <span class="jm-field"><input type="date" value="${esc(jm.dateFrom)}" title="开始日期" onchange="setJudicialFilter('dateFrom',this.value)"></span>
           <span class="jm-field"><input type="date" value="${esc(jm.dateTo)}" title="结束日期" onchange="setJudicialFilter('dateTo',this.value)"></span>
@@ -15876,6 +15870,9 @@ document.addEventListener('visibilitychange', () => {
 (window.ApexLifecycle?.interval || window.setInterval)(() => {
   if (!document.hidden && activeTab === 'judicialMessages' && !state.offlineMode) loadJudicialMessages(true);
 }, 60000);
+window.matchMedia('(max-width: 760px)').addEventListener('change', () => {
+  if (activeTab === 'caseCalendar') renderCaseCalendar();
+});
 let lastMobileRecordLayout = isMobileCaseCardMode();
 window.addEventListener('resize', () => {
   updateTopAdd();
@@ -15884,7 +15881,8 @@ window.addEventListener('resize', () => {
   const mobileLayout = isMobileCaseCardMode();
   if (mobileLayout !== lastMobileRecordLayout) {
     lastMobileRecordLayout = mobileLayout;
-    renderTable();
+    // The mobile and desktop controls share state, but have different markup.
+    if (document.querySelector('.list-hero')) render();
   }
 });
 document.addEventListener('pointerdown', (event) => {
@@ -17833,30 +17831,6 @@ boot().catch(error => {
     );
   } else notifyCaseManagerContext(currentCaseManagerPageLabel());
 });
-
-/* ==========================================================
-   抽屉展开性能守护：动画窗口期降级玻璃合成
-   —— transform 滑动时 backdrop-filter 需每帧重采样整屏背景，
-      且背景中的 jm-aurora 无限动画会持续失效该采样，
-      叠加 drawer 内十余层毛玻璃小卡导致展开明显掉帧。
-   —— 监听 #drawer 类名变化标记动画窗口（打开与关闭都覆盖），
-      窗口内由 CSS 关闭全部 backdrop-filter；420ms 后恢复。
-   ========================================================== */
-(function () {
-  const drawer = document.getElementById('drawer');
-  if (!drawer || drawer.dataset.animGuardReady === '1') return;
-  drawer.dataset.animGuardReady = '1';
-  let settleTimer = null;
-  const setFlag = (name, on) => document.body.classList.toggle(name, on);
-  new MutationObserver(() => {
-    const open = drawer.classList.contains('show');
-    setFlag('drawer-open', open);
-    setFlag('drawer-animating', true);
-    if (settleTimer) clearTimeout(settleTimer);
-    settleTimer = setTimeout(() => { settleTimer = null; setFlag('drawer-animating', false); }, 420);
-  }).observe(drawer, { attributes: true, attributeFilter: ['class'] });
-})();
-
 
 // Online reading uses the same account and case-picker as the other court tabs.
 function courtDownloadProgress(jobId = '') {

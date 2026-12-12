@@ -167,8 +167,10 @@ Older draft checkpoints without this mapping refresh the template on resume.
 The execution workspace can recognize materials, write or resume the draft, and
 read it back from one action. The job detail reports material progress during
 recognition, and the review form reveals newly filled fields without moving the
-outer workspace. The center pane follows the most recently filled field within
-its own scroll area. Civil and execution reviews share workspace chrome and
+outer workspace. Both workflows reveal changed fields in form order, keep each
+label and control visible in the center pane, and retain keyboard focus.
+Reduced motion and inactive pages skip sequential animation.
+Civil and execution reviews share workspace chrome and
 section navigation styling. Each mode supplies its own destinations. Read-back puts unresolved items first. Payee
 details and verified source versions are stored in the existing task snapshot.
 Account source files are excluded from uploaded materials. A unique existing
@@ -201,8 +203,16 @@ page has execution reason, request, and multiple execution-target types, with
 corresponding amount, conduct, property-rights, movable and immovable fields.
 Stella extracts the complete facts-and-reasons section from the selected
 application, records its source, and verifies the full reason in the official
-draft after the other draft operations. Text exceeding the portal's limit stays
-available in local review.
+draft after the other draft operations. Two successive reads must match.
+If the exact portal template reappears on the same editable basis, the writer
+can restore the reason once, preserving the latest request and target fields.
+The desktop wizard may regenerate the visible text when loading parties even
+if the draft still contains the full reason. In the controlled browser,
+`court_filing_ocr.py` checks the current account, completed task, court and
+draft. It restores only a known template using the tab's own saved `zxyjzw`
+and a matching fingerprint of the reason and request. Manual input stops
+restoration. This display correction never saves, advances or submits a form.
+Text exceeding the portal's limit stays available in local review.
 The public frontend invokes `PATCH /api/v3/layy/ysxx` and
 `PATCH /api/v3/zxyj` to save parts of that basis. A labelled, unsubmitted test
 draft was used to verify creation, basis, party and agent writes, and material
@@ -265,18 +275,46 @@ uses the previously designated signature or the account's sole saved signature.
 Recognition preserves reviewed facts and protects its final write against concurrent
 changes. Source selection includes filing-specific agent documents; stored lawyer
 certificates are read only when selected or matched to the authorization. Mixed
-PDF pages use local OCR with partial-source warnings. A retry keeps current edits.
+PDFs use embedded text first. For scanned pages the filing recognizer can use
+the configured visual model and reports incomplete coverage. A retry keeps current edits.
 Court read-back exposes field mismatches without claiming that stage counts prove
 field completeness. Rerecognition fills empty fields and retains prior values.
 The court does not require separate request or facts/reasons text fields; the
 review asks the lawyer to check the uploaded pleading, without treating those
 fields as read-back failures. Hearing procedure and related cases remain flagged
 for court review because the existing basic-info API does not write them separately.
-An explicitly saved default representative phone fills otherwise empty legal-entity
-defendant and third-party cards for review; existing phone values take precedence.
-A service
-confirmation chooses a uniquely matched saved court address; an opaque sole address
-is flagged for review and ambiguous addresses pause.
+Both writers preserve supplied and existing portal representative contacts.
+For an empty legal-entity representative phone, the current matter's first
+named lawyer supplies a filing-only mobile. The form labels this default
+separately and keeps it out of client and opponent archives. Existing phone
+presets remain available when the lawyer's number is unavailable.
+Service confirmation respects the material selection. It uses an unambiguous
+saved court address and flags an opaque sole address for review.
+
+Civil and enforcement filings use the same draft-status card and event history.
+The task rail requests `GET /api/automated-filing/jobs` with `filing_kind` set
+to `execution` or `civil`. The server filters before limiting results to the
+100 most recent jobs. Omitting the parameter preserves the combined list.
+Each tab keeps its own search text and ignores stale list responses.
+The activity indicator belongs to the fixed panel, outside its scrolling content.
+Changing tabs or opening an existing draft does not initiate a court write.
+Once the user starts recognition and drafting, a complete civil job can save
+its facts with `automatic` and `expected_revision` on the confirm route. This
+does not attest to a manual review. An inferred cause remains a review note.
+Blocking source conflicts still stop the combined action and the official
+directory must resolve a unique enabled code before draft creation.
+Unchanged, completed stages are reused.
+The `agent_only` operation limits a repair to agent data and related materials.
+
+Both workflows match lawyer cards by identity and practice documents, check
+the represented party and preserve an existing conflicting relationship.
+An unbound portal card can be updated by its ID when the grantor is unique.
+The agent writer reconciles delayed or lost replies through bounded reads.
+The transport does not retry agent updates independently. Before adding a card,
+civil jobs record `api_pending_agent` in the existing job facts and enforcement
+jobs use the existing pending operation. An unverified create is never replayed.
+Once the matching card is visible the writer can finish its missing binding.
+Authority and identity conflicts remain visible without changing unrelated cards.
 
 The case detail menu opens a case-specific filing tab via the same-origin
 `apex:open-automated-filing` message and its case ID. The filing page reads the

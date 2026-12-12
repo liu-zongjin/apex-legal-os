@@ -135,6 +135,121 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
                 self.assertEqual((await status(job['id']))['facts']['execution_run']['phase'], 'complete')
         asyncio.run(scenario())
 
+    def test_saved_edit_invalidates_check_but_preserves_remote_record_until_update(self):
+        from backend import execution_court
+
+        async def scenario():
+            saved = {"draft_id": "draft", "phase": "complete", "account_id": "anonymous", "court_id": "court"}
+            job = await self.scan_ready_execution(execution_run=saved)
+            base = "/api/automated-filing/jobs/{job_id}"
+            save = self.app.routes[("POST", base + "/execution-save")]
+            run = self.app.routes[("POST", base + "/execution-run")]
+            check = self.app.routes[("GET", base + "/execution-official-check")]
+            get = self.app.routes[("GET", base)]
+            job_id = job["id"]
+            await save(job_id, Request({"expected_revision": job["revision"], "facts": {"monetary_amount": "260.33"}}))
+            updated = get(job_id)
+            self.assertTrue(updated["facts"]["execution_local_changes"])
+            self.assertEqual(updated["facts"]["execution_run"], saved)
+            with self.assertRaisesRegex(HTTPException, "本地修改"):
+                await check(job_id)
+
+            async def writer(facts, materials, state, api, upload, checkpoint, **kwargs):
+                self.assertEqual(facts["monetary_amount"], "260.33")
+                self.assertEqual(state["draft_id"], "draft")
+                await checkpoint({**state, "phase": "complete", "message": "草稿已更新"})
+
+            with patch.object(filing, "_active_account_id", return_value="anonymous"), \
+                    patch.object(execution_court, "run_execution_draft", writer), \
+                    patch.object(filing, "automated_filing_api_call", new=AsyncMock(return_value={
+                        "layy": {"id": "draft", "fyid": "court", "ajlx": execution_court.EXECUTION_CASE_TYPE}})):
+                await run(job_id, Request({"expected_revision": updated["revision"]}))
+                await asyncio.sleep(0)
+                finished = get(job_id)
+                self.assertEqual(finished["facts"]["execution_run"]["phase"], "complete")
+                self.assertNotIn("execution_local_changes", finished["facts"])
+                self.assertEqual((await check(job_id))["revision"], finished["revision"])
+
+        asyncio.run(scenario())
+
+    def test_replacing_execution_application_refreshes_automatic_values_and_surfaces_manual_conflicts(self):
+        async def scenario():
+            file = self.root / "执行申请书.docx"
+            docx(file, "申请执行人：示例甲", "执行请求：支付100元", "事实与理由：依据示例判决。")
+            self.answer = {"request": "支付100元", "monetary_amount": "100", "target_types": "金钱给付"}
+            first = await self.scan(filing_kind="execution")
+            first = await self.extract(first["id"])
+            self.assertEqual(first["ai"]["automatic_values"]["request"], "支付100元")
+            docx(file, "申请执行人：示例甲", "执行请求：支付2000元", "事实与理由：第二版。")
+            self.answer.update(request="支付2000元", monetary_amount="2000")
+            await self.scan(filing_kind="execution", job_id=first["id"], expected_revision=first["revision"])
+            second = await self.extract(first["id"])
+            self.assertEqual(second["facts"]["request"], "支付2000元")
+            self.assertEqual(second["facts"]["monetary_amount"], "2000")
+            self.assertNotIn("execution_conflicts", second["facts"])
+            docx(file, "申请执行人：示例甲", "执行请求：支付30000元", "事实与理由：第三版。")
+            self.answer.update(request="支付30000元", monetary_amount="30000")
+            await self.scan(filing_kind="execution", job_id=first["id"], expected_revision=second["revision"],
+                            facts={"monetary_amount": "28000"})
+            third = await self.extract(first["id"])
+            self.assertEqual(third["facts"]["monetary_amount"], "28000")
+            self.assertEqual(third["facts"]["execution_conflicts"]["monetary_amount"]["suggested"], "30000")
+            self.assertTrue(any(issue.get("conflict") for issue in third["execution_preflight"]))
+            save = self.app.routes[("POST", "/api/automated-filing/jobs/{job_id}/execution-save")]
+            kept = await save(third["id"], Request({"expected_revision": third["revision"],
+                              "facts": {"monetary_amount": "28000", "execution_conflicts_resolved": ["monetary_amount"]}}))
+            self.assertNotIn("execution_conflicts", kept["facts"])
+            rerun = await self.extract(first["id"])
+            self.assertEqual(rerun["facts"]["monetary_amount"], "28000")
+            self.assertNotIn("execution_conflicts", rerun["facts"])
+
+        asyncio.run(scenario())
+
+    def test_task_list_filters_by_source_namespace_before_limiting(self):
+        jobs = self.app.routes[("GET", "/api/automated-filing/jobs")]
+        with self.get_db() as conn:
+            # A historical civil record has no kind in its facts. Both types may use the same folder.
+            conn.executemany(
+                "INSERT INTO automated_filing_jobs (folder_path,real_path,created_at,updated_at) "
+                "VALUES (?,?,'2026-01-01','2026-01-01')",
+                [("/same", "/same"), ("/same", "execution:/same")] +
+                [("/case", f"execution:/case/{i}") for i in range(100)])
+            conn.commit()
+        civil = jobs(filing_kind="civil")["jobs"]
+        self.assertEqual([(item["id"], item["facts"]["filing_kind"]) for item in civil], [(1, "civil")])
+        execution = jobs(filing_kind="execution")["jobs"]
+        self.assertEqual([item["id"] for item in execution], list(range(102, 2, -1)))
+        self.assertTrue(all(item["facts"]["filing_kind"] == "execution" for item in execution))
+        self.assertEqual(len(jobs()["jobs"]), 100)
+        with self.assertRaises(filing.HTTPException):
+            jobs(filing_kind="other")
+
+    def test_execution_phone_is_defaulted_only_for_unambiguous_lawyer(self):
+        with self.get_db() as conn:
+            conn.execute("CREATE TABLE suohan_lawyers(name TEXT, phone TEXT)")
+            conn.execute("INSERT INTO suohan_lawyers VALUES ('示例甲', '13800000004')")
+            conn.commit()
+        agent = {"name": "示例甲", "practice_number": "LAW-001"}
+        job = asyncio.run(self.scan_ready_execution(agents=[agent]))
+        self.assertEqual(job["facts"]["agents"][0]["mobile"], "13800000004")
+        self.assertEqual(job["defaulted_agent_phones"], [0])
+        party = {"name": "示例公司", "document_number": "919999000000000002", "identity_type": "legal_entity"}
+        draft = {"id": "draft", "fyid": "court"}
+        payload = filing._party_payload(party, "plaintiffs", draft, facts=job["facts"], execution=True)
+        self.assertEqual(payload["fddbrsjhm"], "13800000004")
+        get = self.app.routes[("GET", "/api/automated-filing/jobs/{job_id}")]
+        with self.get_db() as conn:
+            conn.execute("INSERT INTO suohan_lawyers VALUES ('示例甲', '13800000005')")
+            conn.commit()
+        self.assertFalse(get(job["id"])["facts"]["agents"][0].get("mobile"))
+        payload = filing._party_payload(party, "plaintiffs", draft, facts=get(job["id"])["facts"], execution=True)
+        self.assertFalse(payload["fddbrsjhm"])
+        with self.get_db() as conn:
+            conn.execute("INSERT INTO automated_filing_agent_profiles(name,practice_number,mobile,updated_at) VALUES (?,?,?,?)",
+                         ("示例甲", "LAW-002", "13800000006", "2026-01-01"))
+            conn.commit()
+        self.assertFalse(get(job["id"])["facts"]["agents"][0].get("mobile"))
+
     def test_execution_case_name_suggestion_does_not_become_an_explicit_edit(self):
         docx(self.root / "执行申请书.docx", "申请执行人：示例甲", "被执行人：示例乙")
         job = asyncio.run(self.scan(filing_kind="execution"))
@@ -349,11 +464,23 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
             await save(job["id"], Request({"expected_revision": current["revision"],
                                           "facts": {"service_contact": partial}}))
             current = await verify_after_run(partial)
+            # An exact match on one side can fill its unique counterpart.
+            await save(job["id"], Request({"expected_revision": current["revision"],
+                                          "facts": {"service_contact": {"address": pair["address"]}}}))
+            current = await verify_after_run(pair)
             await save_contact(Request({"mobile": pair["mobile"], "address": "另一处送达地址"}))
             self.assertIsNone(references()["execution_default_service_contact"])
             await save(job["id"], Request({"expected_revision": current["revision"],
                                           "facts": {"service_contact": empty}}))
-            await verify_after_run(empty)
+            current = await verify_after_run(empty)
+            ambiguous = {"mobile": pair["mobile"], "address": ""}
+            await save(job["id"], Request({"expected_revision": current["revision"],
+                                          "facts": {"service_contact": ambiguous}}))
+            await verify_after_run(ambiguous)
+            await save_contact(Request({"mobile": "13800000002", "address": "示例乙地"}))
+            with self.get_db() as conn:
+                self.assertEqual(filing._execution_default_service_contact(conn, {"mobile": "13800000002"}),
+                                 {"mobile": "13800000002", "address": "示例乙地"})
 
         asyncio.run(scenario())
 
@@ -851,6 +978,7 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
         self.assertEqual(stale.exception.status_code, 409)
         self.assertIsNone(self.messages)
         self.assertEqual(updated['facts']['execution_run'], prior)
+        self.assertTrue(updated["facts"]["execution_local_changes"])
         self.assertEqual(updated['facts']['payment_account']['source_name'], account_file.name)
         self.assertFalse(updated['facts']['payment_account']['confirmed'])
 
@@ -1210,6 +1338,36 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             asyncio.run(self.scan(selected_folders=[]))
 
+    def test_inferred_cause_is_reviewed_after_drafting_but_real_conflicts_block(self):
+        docx(self.root / "民事起诉状.docx", "示例")
+        for name in ("证据材料.pdf", "原告营业执照.pdf"):
+            (self.root / name).write_bytes(b"example")
+        job = asyncio.run(self.scan())
+        parties = [{"name": n, "identity_type": "legal_entity", "document_number": n,
+                    "nationality": "中国", "address": "示例地址"} for n in ("A", "B")]
+        facts = {"court_name": "示例法院", "case_name": "示例案", "cause": "申请执行人执行异议之诉",
+                 "cause_decision": {"source": "document_party_capacity", "needs_review": True},
+                 "lawsuit_request": "示例请求", "representation_mode": "self",
+                 "party_details": {"plaintiffs": parties[:1], "defendants": parties[1:]},
+                 "service_contact": {"mobile": "13800000000", "address": "示例地址"}}
+        route = self.app.routes[("POST", "/api/automated-filing/jobs/{job_id}/confirm")]
+        for errors in (["当事人身份冲突"], []):
+            with self.get_db() as conn:
+                ai = {"status": "partial", "source_issues": ["其他附件未读取"], "blocking_issues": errors}
+                conn.execute("UPDATE automated_filing_jobs SET facts_json=?,ai_json=? WHERE id=?",
+                             (json.dumps(facts), json.dumps(ai), job["id"]))
+                conn.commit()
+            body = Request({"facts": facts, "materials": job["materials"], "automatic": True})
+            if errors:
+                with self.assertRaisesRegex(filing.HTTPException, "当事人身份冲突"):
+                    asyncio.run(route(job["id"], body))
+            else:
+                saved = asyncio.run(route(job["id"], body))
+                self.assertEqual(saved["status"], "confirmed")
+                self.assertFalse(saved["confirmed_at"])
+                self.assertTrue(saved["facts"]["cause_decision"]["needs_review"])
+                self.assertTrue(saved["events"][0]["detail"]["automatic"])
+
     def test_confirm_preserves_subfolder_scope_and_distinct_tasks(self):
         first, second = self.root / "甲", self.root / "乙"
         first.mkdir(); second.mkdir()
@@ -1336,6 +1494,135 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
         self.assertEqual(party["document_number"], "AI-ID")
         self.assertTrue(any("已保留" in note for note in result["ai"]["review_notes"]))
 
+    def test_new_civil_pleading_updates_automated_fields_and_keeps_manual_difference(self):
+        path = self.root / "民事起诉状.docx"
+        docx(path, "请求支付100元")
+        self.answer = {"claim_amount": "100", "court_name": "示例法院", "lawsuit_request": "请求支付100元"}
+        first = asyncio.run(self.scan())
+        initial = asyncio.run(self.extract(first["id"]))
+        docx(path, "请求支付2000元")
+        self.answer.update(claim_amount="2000", lawsuit_request="请求支付2000元")
+        asyncio.run(self.scan(job_id=first["id"], expected_revision=initial["revision"]))
+        updated = asyncio.run(self.extract(first["id"]))
+        self.assertEqual(updated["facts"]["claim_amount"], "2000")
+        self.assertEqual(updated["facts"]["lawsuit_request"], "请求支付2000元")
+        self.assertFalse(updated["ai"]["blocking_issues"])
+        docx(path, "请求支付30000元")
+        self.answer.update(claim_amount="3万元", lawsuit_request="请求支付30000元")
+        asyncio.run(self.scan(job_id=first["id"], expected_revision=updated["revision"], facts={"claim_amount": "28000"}))
+        reviewed = asyncio.run(self.extract(first["id"]))
+        self.assertEqual(reviewed["facts"]["claim_amount"], "28000")
+        self.assertEqual(reviewed["facts"]["lawsuit_request"], "请求支付30000元")
+        self.assertEqual(reviewed["ai"]["differences"]["claim_amount"]["suggested"], "3万元")
+        confirm = self.app.routes[("POST", "/api/automated-filing/jobs/{job_id}/confirm")]
+        with self.assertRaisesRegex(HTTPException, "标的额"):
+            asyncio.run(confirm(first["id"], Request({"automatic": True, "expected_revision": reviewed["revision"]})))
+
+    def test_civil_default_contact_and_resumed_stage_after_long_history(self):
+        docx(self.root / "民事起诉状.docx", "示例诉请")
+        (self.root / "证据材料.pdf").write_bytes(b"demo")
+        (self.root / "原告营业执照.pdf").write_bytes(b"demo")
+        job = asyncio.run(self.scan())
+        job_id = job["id"]
+        base = "/api/automated-filing/jobs/{job_id}"
+        confirm, status = self.app.routes[("POST", base + "/confirm")], self.app.routes[("GET", base + "/execution-status")]
+        get = self.app.routes[("GET", base)]
+        person = {"name": "甲公司", "identity_type": "legal_entity", "document_number": "DOC-A",
+                  "nationality": "中国", "address": "示例地址"}
+        facts = {"court_name": "示例法院", "case_name": "示例案", "cause": "买卖合同纠纷",
+                 "lawsuit_request": "请求履行", "representation_mode": "self",
+                 "party_details": {"plaintiffs": [person], "defendants": [{**person, "name": "乙公司", "document_number": "DOC-B"}]},
+                 "service_contact": {"email": "example@example.org"}}
+        with self.get_db() as conn:
+            conn.execute("INSERT INTO automated_filing_service_contacts(mobile,address,updated_at) VALUES(?,?,?)",
+                         ("13800000001", "示例送达地址", "2026-01-01"))
+            conn.commit()
+        saved = asyncio.run(confirm(job_id, Request({"facts": facts, "automatic": True, "expected_revision": job["revision"]})))
+        self.assertFalse(saved["confirmed_at"])
+        self.assertEqual(saved["facts"]["service_contact"],
+                         {"mobile": "13800000001", "address": "示例送达地址", "email": "example@example.org"})
+        self.assertEqual(status(job_id)["phase"], "waiting_start")
+        with self.assertRaisesRegex(HTTPException, "其他窗口"):
+            asyncio.run(confirm(job_id, Request({"facts": facts, "expected_revision": job["revision"]})))
+        steps = status(job_id)["steps"]
+        with self.get_db() as conn:
+            conn.execute("UPDATE automated_filing_jobs SET facts_json=?,status='api_service_address_generated' WHERE id=?",
+                         (json.dumps({**saved["facts"], "api_draft_id": "demo"}), job_id))
+            for step in steps:
+                if step["id"] == "api_materials":
+                    for n in range(110):
+                        filing._event(conn, job_id, step["id"], f"附件{n}", status="running")
+                filing._event(conn, job_id, step["id"], "已写入")
+            conn.commit()
+        self.assertEqual(len(get(job_id)["events"]), 80)
+        self.assertEqual(status(job_id)["phase"], "complete")
+        self.assertEqual(status(job_id)["completed_count"], 7)
+        current = get(job_id)
+        saved = asyncio.run(confirm(job_id, Request({"facts": {"claim_amount": "1.02万元"},
+                                                     "expected_revision": current["revision"]})))
+        self.assertEqual(saved["status"], "api_draft_created")
+        self.assertEqual([step["id"] for step in status(job_id)["steps"] if step["state"] != "done"], ["api_basic_info"])
+        self.assertEqual(status(job_id)["phase"], "paused_between_steps")
+
+    def test_approval_and_duplicate_certificate_defaults_for_both_filing_types(self):
+        approval = self.root / "业务审批表_演示公司_20261212.docx"
+        docx(approval, "INTERNAL-APPROVAL")
+        docx(self.root / "授权委托书.docx", "受委托人：周甲")
+        docx(self.root / "26年 周甲执业证.docx", "LOCAL-CERT")
+        stored = Path(self.temp.name) / "archive.docx"
+        docx(stored, "ARCHIVE-CERT")
+        with self.get_db() as conn:
+            conn.execute("INSERT INTO automated_filing_lawyer_certificates(agent_name,file_path,file_name,updated_at) VALUES(?,?,?,?)",
+                         ("周甲", str(stored), stored.name, "2026-01-01"))
+            conn.commit()
+        self.answer = {"agents": [{"name": "周甲"}], "court_name": "示例法院"}
+        for kind, name in (("civil", "民事起诉状"), ("execution", "执行申请书")):
+            with self.subTest(kind=kind):
+                docx(self.root / (name + ".docx"), name)
+                job = asyncio.run(self.scan(filing_kind=kind))
+                result = asyncio.run(self.extract(job["id"]))
+                self.assertNotIn("INTERNAL-APPROVAL", self.messages[-1]["content"])
+                self.assertNotIn("ARCHIVE-CERT", self.messages[-1]["content"])
+                choices = {m["name"]: m for m in result["materials"]}
+                self.assertFalse(choices[approval.name]["selected"])
+                self.assertFalse(choices[stored.name]["selected"])
+                self.assertTrue(choices["26年 周甲执业证.docx"]["selected"])
+                self.assertFalse(result["package_notices"])
+                choices[approval.name]["selected"] = True
+                choices[stored.name].update(selected=True, included_by_user=True)
+                asyncio.run(self.scan(filing_kind=kind, job_id=job["id"], expected_revision=result["revision"],
+                                      materials=result["materials"]))
+                after = asyncio.run(self.extract(job["id"]))
+                self.assertEqual(len(after["package_notices"]), 2, after["materials"])
+        self.assertFalse(filing._internal_approval("证据三：工程业务审批表及附图.pdf"))
+
+    def test_execution_ignores_stale_and_explicitly_excluded_library_certificates(self):
+        docx(self.root / "执行申请书.docx", "申请执行人：示例公司")
+        authorization = self.root / "授权委托书.docx"
+        docx(authorization, "受委托人：周甲")
+        with self.get_db() as conn:
+            for name in ("周甲", "周乙"):
+                path = Path(self.temp.name) / (name + ".docx")
+                docx(path, name + "执业证")
+                conn.execute("INSERT INTO automated_filing_lawyer_certificates(agent_name,file_path,file_name,updated_at) VALUES(?,?,?,?)",
+                             (name, str(path), path.name, "2026-01-01"))
+            conn.commit()
+        job = asyncio.run(self.scan(filing_kind="execution"))
+        self.answer = {"agents": [{"name": "周甲"}, {"name": "周乙"}]}
+        first = asyncio.run(self.extract(job["id"]))
+        self.assertEqual([m["agent_name"] for m in first["materials"] if m.get("persistent") and m["selected"]], ["周甲"])
+        self.assertEqual([a["name"] for a in first["facts"]["agents"]], ["周甲"])
+        docx(authorization, "受委托人：周乙")
+        for m in first["materials"]:
+            if m.get("agent_name") == "周乙":
+                m.update(excluded_by_user=True, selected=False)
+        asyncio.run(self.scan(filing_kind="execution", job_id=job["id"], expected_revision=first["revision"],
+                              materials=first["materials"]))
+        updated = asyncio.run(self.extract(job["id"]))
+        self.assertFalse({"周甲.docx", "周乙.docx"} & set(updated["ai"]["documents"]))
+        self.assertFalse(any(m["selected"] for m in updated["materials"] if m.get("persistent")))
+        self.assertIn("agents", updated["facts"]["execution_conflicts"])
+
     def test_facts_reason_uses_original_text_unless_already_reviewed(self):
         docx(self.root / "民事起诉状.docx", "事实与理由", "完整的原文事实。", "此致")
         self.answer = {"court_name": "示例法院", "facts_reason": "模型摘要"}
@@ -1396,6 +1683,61 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
             result = asyncio.run(run())
         self.assertEqual(result["ai"]["status"], "partial")
         self.assertTrue(any("扫描页未完整识别：2" in note for note in result["ai"]["review_notes"]))
+
+    def test_civil_visual_model_reads_only_missing_pages_and_never_falls_back_on_failure(self):
+        path = self.root / "民事起诉状.pdf"
+        with fitz.open() as doc:
+            doc.new_page().insert_text((48, 60), "Native text contract claim " * 5)
+            doc.new_page()
+            doc.save(str(path))
+        self.parser = lambda _: {"content": "Native text contract claim", "ocr_pages": [2], "needs_ocr": True}
+        job = asyncio.run(self.scan())
+        vision = AsyncMock(side_effect=[[{"chunk_text": "示例扫描页中的诉讼请求"}], HTTPException(422, "原页读取失败")])
+        with patch("backend.ai_capabilities.resolve_image_input", new=AsyncMock(return_value=True)), \
+                patch("backend.file_vision.read_visual_pages", vision), \
+                patch.object(filing, "_local_ocr_text", side_effect=AssertionError("unexpected OCR")):
+            result = asyncio.run(self.extract(job["id"]))
+            self.assertIn("示例扫描页中的诉讼请求", self.messages[-1]["content"])
+            self.assertEqual(result["ai"]["vision_documents"], [path.name])
+            self.assertEqual(vision.await_args.args[0][0]["visual_pages"], [1])
+            failed = asyncio.run(self.extract(job["id"]))
+        self.assertEqual(vision.await_count, 2)
+        self.assertEqual(failed["ai"]["status"], "partial")
+        self.assertTrue(any("原页识读未完成" in message and "2" in message
+                            for message in failed["ai"]["source_issues"]))
+
+    def test_civil_selects_only_current_authorization_and_documents(self):
+        docx(self.root / "民事起诉状.docx", "本次起诉状")
+        docx(self.root / "旧版民事起诉状.docx", "OLD-COMPLAINT")
+        authority = self.root / "授权委托书.docx"
+        docx(authority, "委托人：示例甲公司", "受委托人：示例乙")
+        with self.get_db() as conn:
+            for name, body in (("示例甲", "OLD-CERT"), ("示例乙", "NEW-CERT")):
+                path = Path(self.temp.name) / (name + ".docx")
+                docx(path, body)
+                conn.execute("INSERT INTO automated_filing_lawyer_certificates(agent_name,file_path,file_name,updated_at) VALUES(?,?,?,?)",
+                             (name, str(path), path.name, "2026-01-01"))
+            conn.commit()
+        job = asyncio.run(self.scan())
+        for item in job["materials"]:
+            if "旧版" in item["name"]:
+                item["selected"] = False
+            if item.get("agent_name") == "示例甲":
+                item["selected"] = True
+        self.answer = {"agents": [{"name": "示例乙", "practice_number": "LAW-B"}],
+                       "plaintiffs": [{"name": "示例甲公司", "document_number": "EXAMPLE-A"},
+                                      {"name": "示例乙公司", "document_number": "EXAMPLE-B"}]}
+        asyncio.run(self.scan(job_id=job["id"], expected_revision=job["revision"], materials=job["materials"],
+                              facts={"agents": [{"name": "示例甲", "practice_number": "LAW-A"}]}))
+        result = asyncio.run(self.extract(job["id"]))
+        self.assertNotIn("OLD-COMPLAINT", self.messages[-1]["content"])
+        self.assertNotIn("OLD-CERT", self.messages[-1]["content"])
+        self.assertIn("NEW-CERT", self.messages[-1]["content"])
+        self.assertEqual([agent["name"] for agent in result["facts"]["agents"]], ["示例乙"])
+        self.assertEqual(result["facts"]["agents"][0]["represented_numbers"], ["EXAMPLE-A"])
+        self.assertEqual(result["facts"]["representation_mode"], "lawyer_agent")
+        self.assertEqual([item["agent_name"] for item in result["materials"]
+                          if item.get("persistent") and item["selected"]], ["示例乙"])
 
     def test_only_authorized_lawyer_certificate_is_read_from_library(self):
         docx(self.root / "民事起诉状.docx", "示例起诉状")

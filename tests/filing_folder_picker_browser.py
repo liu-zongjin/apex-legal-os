@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright
@@ -24,7 +25,8 @@ def route(r):
     if asset.is_file(): r.fulfill(path=str(asset))
     else: r.fulfill(status=404,body='')
 with sync_playwright() as pw:
-    browser=pw.chromium.launch(headless=True)
+    executable=os.environ.get('STELLA_TEST_CHROMIUM')
+    browser=pw.chromium.launch(headless=True, **({'executable_path': executable} if executable else {}))
     page=browser.new_page(viewport={'width':1440,'height':900})
     errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
     page.route('http://filing.test/**',route)

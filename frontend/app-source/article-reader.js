@@ -117,7 +117,6 @@ function renderArticleReaderMeta(tags, metadata) {
 }
 
 let articleTagResizeObserver;
-const observedArticleTagRows = new Set();
 function updateArticleTagOverflow(row) {
   const items = row.querySelector('.article-tag-items');
   const button = row.querySelector('.article-tag-toggle');
@@ -142,15 +141,10 @@ function setupArticleTagRows(root) {
   if (!articleTagResizeObserver && typeof ResizeObserver !== 'undefined') {
     articleTagResizeObserver = new ResizeObserver(entries => {
       entries.forEach(entry => {
-        if (Number(entry.target.dataset.measuredWidth) !== entry.target.clientWidth) updateArticleTagOverflow(entry.target);
+        if (!entry.target.isConnected) articleTagResizeObserver.unobserve(entry.target);
+        else if (Number(entry.target.dataset.measuredWidth) !== entry.target.clientWidth) updateArticleTagOverflow(entry.target);
       });
     });
-  }
-  for (const row of observedArticleTagRows) {
-    if (!row.isConnected) {
-      articleTagResizeObserver?.unobserve(row);
-      observedArticleTagRows.delete(row);
-    }
   }
   root.querySelectorAll('.article-tag-row').forEach(row => {
     if (!row.dataset.disclosureReady) {
@@ -186,10 +180,7 @@ function setupArticleTagRows(root) {
       });
     }
     updateArticleTagOverflow(row);
-    if (articleTagResizeObserver && !observedArticleTagRows.has(row)) {
-      observedArticleTagRows.add(row);
-      articleTagResizeObserver.observe(row);
-    }
+    articleTagResizeObserver?.observe(row);
   });
 }
 
@@ -233,26 +224,7 @@ function openArticleListSource(event, articleId) {
   else if (article?.source_filename) openLocalFile(article.source_filename);
 }
 
-function renderArticleReaderSource(article) {
-  if (article.source_url) {
-    return `<a class="meta-link" href="${escapeHtml(article.source_url)}" target="_blank" rel="noopener">${escapeHtml(truncate(article.source_url, 60))}</a>`;
-  }
-  if (article.source_localpath) {
-    const path = escapeHtml(article.source_localpath);
-    return `<button type="button" class="meta-localpath" title="${path}" data-path="${path}" onclick="openLocalPath(this.dataset.path)">${ARTICLE_META_FILE_ICON}<span>${path}</span></button>`;
-  }
-  if (article.source_filename) {
-    const label = article.source_filename.replace(/^[0-9a-f]{32}--(?=.*\.xlsx?$)/i, '');
-    return `<button type="button" class="meta-link" title="${escapeHtml(label)}" data-filename="${escapeHtml(article.source_filename)}" onclick="openLocalFile(this.dataset.filename)">${escapeHtml(label)}</button>`;
-  }
-  return '';
-}
-
-async function renderArticleDetailInTab(tabId, a) {
-  if (document.getElementById(tabId)?.querySelector('iframe.article-workbook-frame')?.contentWindow?.ApexWorkbook?.hasChanges()) return;
-  const pageEl = $(tabId);
-  if (!pageEl) return;
-  
+function renderArticleDetailMeta(a) {
   const domains = renderArticleDomainTags(a, true);
 
   const sourceTag = `<span class="meta-tag source">${
@@ -266,7 +238,7 @@ async function renderArticleDetailInTab(tabId, a) {
     .filter(t => t.startsWith('作者:'))
     .map(t => {
       const author = t.replace('作者:', '');
-      return `<button type="button" class="meta-tag author" data-author="${escapeHtml(author)}" onclick="openEditAuthorModal(this.dataset.author)">${ARTICLE_META_PERSON_ICON}<span>${escapeHtml(author)}</span></button>`;
+      return `<button type="button" class="meta-tag author" title="作者：${escapeHtml(author)}" data-author="${escapeHtml(author)}" onclick="openEditAuthorModal(this.dataset.author)">${ARTICLE_META_PERSON_ICON}<span>${escapeHtml(author)}</span></button>`;
     })
     .join('');
 
@@ -281,9 +253,102 @@ async function renderArticleDetailInTab(tabId, a) {
 
   const sourceLink = renderArticleReaderSource(a);
 
+  return renderArticleReaderMeta(domains + customTags, sourceTag + authorTag + dateTag + sourceLink + editTagsBtn);
+}
+
+function renderArticleReaderSource(article) {
+  if (article.source_url) {
+    return `<a class="meta-link reader-source-url" title="${escapeHtml(article.source_url)}" href="${escapeHtml(article.source_url)}" target="_blank" rel="noopener"><span>${escapeHtml(truncate(article.source_url, 60))}</span><span>原文↗</span></a>`;
+  }
+  if (article.source_localpath) {
+    const path = escapeHtml(article.source_localpath);
+    return `<button type="button" class="meta-localpath" title="${path}" data-path="${path}" onclick="openLocalPath(this.dataset.path)">${ARTICLE_META_FILE_ICON}<span>${path}</span></button>`;
+  }
+  if (article.source_filename) {
+    const label = article.source_filename.replace(/^[0-9a-f]{32}--(?=.*\.xlsx?$)/i, '');
+    return `<button type="button" class="meta-link" title="${escapeHtml(label)}" data-filename="${escapeHtml(article.source_filename)}" onclick="openLocalFile(this.dataset.filename)">${escapeHtml(label)}</button>`;
+  }
+  return '';
+}
+
+// 宽屏侧栏独立收起。窄屏借用阅读区临时展示，返回正文后仍是原来的阅读位置。
+function syncReaderPanelButtons(tabId) {
+  const page = $(tabId);
+  if (!page) return;
+  for (const button of page.querySelectorAll('.reader-sidebar-toggle,.reader-notes-toggle')) {
+    const panel = $(button.getAttribute('aria-controls'));
+    if (!panel) continue;
+    const toc = button.classList.contains('reader-sidebar-toggle');
+    const overlay = matchMedia(toc ? '(max-width: 1100px)' : '(max-width: 760px)').matches;
+    if (!overlay) panel.classList.remove('reader-overlay-open');
+    const visible = overlay ? panel.classList.contains('reader-overlay-open')
+      : !panel.classList.contains('reader-panel-closed');
+    button.setAttribute('aria-expanded', String(visible));
+  }
+}
+
+function dismissReaderOverlays(tabId) {
+  const page = $(tabId);
+  const open = page?.querySelector('.reader-overlay-open');
+  if (!open) return false;
+  open.classList.remove('reader-overlay-open');
+  syncReaderPanelButtons(tabId);
+  return true;
+}
+
+function toggleReaderSidebar(tabId) {
+  const sidebar = $(`reader-sidebar-${tabId}`);
+  if (!sidebar) return;
+  if (matchMedia('(max-width: 1100px)').matches) {
+    const show = !sidebar.classList.contains('reader-overlay-open');
+    dismissReaderOverlays(tabId);
+    if (show) {
+      toggleTabRelationsPanel(tabId, false);
+      sidebar.classList.add('reader-overlay-open');
+      syncReaderOutline($(`tab-detail-body-${tabId}`));
+      const current = sidebar.querySelector('[aria-current="location"]') || sidebar.querySelector('.sidebar-toc-link');
+      const focus = current?.getClientRects().length ? current : sidebar.querySelector('.reader-close-sidebar');
+      focus?.focus({preventScroll: true});
+      focus?.scrollIntoView({block: 'nearest'});
+    } else {
+      $(tabId).querySelector('.reader-sidebar-toggle')?.focus({preventScroll: true});
+    }
+  } else {
+    sidebar.classList.toggle('reader-panel-closed');
+  }
+  syncReaderPanelButtons(tabId);
+  scheduleTabNoteSync(tabId);
+}
+
+function setupReaderSidebars(tabId) {
+  const page = $(tabId);
+  const detail = page.querySelector('.tab-article-detail');
+  setupReaderPanes(detail);
+  detail.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.key !== 'Escape') return;
+    const open = detail.querySelector('.reader-overlay-open,.tab-relations-panel:not(.hidden)');
+    if (!open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!dismissReaderOverlays(tabId)) toggleTabRelationsPanel(tabId, false);
+    detail.querySelector(`[aria-controls="${CSS.escape(open.id)}"]`)?.focus({preventScroll: true});
+  });
+  detail.addEventListener('pointerdown', event => {
+    if (matchMedia('(max-width: 1100px)').matches && !event.target.closest('.reader-overlay-open,.reader-sidebar-toggle,.reader-notes-toggle')) {
+      dismissReaderOverlays(tabId);
+    }
+  });
+  syncReaderPanelButtons(tabId);
+}
+
+async function renderArticleDetailInTab(tabId, a) {
+  if (document.getElementById(tabId)?.querySelector('iframe.article-workbook-frame')?.contentWindow?.ApexWorkbook?.hasChanges()) return;
+  const pageEl = $(tabId);
+  if (!pageEl) return;
+
   const isWorkbook = /\.xlsx?$/i.test(a.source_filename || a.source_localpath || '');
   // 正文与智能目录一起渲染：系统生成的目录不再插入正文，改由左侧侧栏展示
-  const renderedBody = isWorkbook ? {html: escapeHtml(a.content || ''), toc: []} : renderStoredArticleBody(a);
+  const renderedBody = isWorkbook ? {toc: []} : renderStoredArticleBody(a);
   const sidebarHasToc = Array.isArray(renderedBody.toc) && renderedBody.toc.length > 0;
 
   pageEl.innerHTML = `
@@ -291,7 +356,7 @@ async function renderArticleDetailInTab(tabId, a) {
       <!-- 顶部工具栏 -->
       <div class="tab-article-toolbar">
         <div class="tab-article-toolbar-left">
-          <span class="tab-article-title">${escapeHtml(a.title)}</span>
+          <span class="tab-article-title" title="${escapeHtml(a.title)}">${escapeHtml(a.title)}</span>
           <span class="article-law-info" aria-live="polite"></span>
           <button class="btn-icon article-title-edit-btn" title="编辑标题" aria-label="编辑标题" onclick="enableEditTitle()">
             <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 11.5V14h2.5L13 6.5 9.5 3 2 10.5l1 1z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M8.8 3.7l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.35"/></svg>
@@ -302,8 +367,8 @@ async function renderArticleDetailInTab(tabId, a) {
           <div style="position:relative;display:flex;flex:1;gap:4px;align-items:center">
             <div class="detail-search-bar" style="flex:1">
               <svg class="detail-search-icon" width="14" height="14" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-              <input type="text" id="tab-detail-search-input-${tabId}" class="detail-search-input" placeholder="搜索…" oninput="onTabDetailSearchInput('${tabId}')" onkeydown="onTabDetailSearchKeydown(event, '${tabId}')" />
-              <button class="detail-search-clear" onclick="clearTabDetailSearch('${tabId}')" style="display:none">
+              <input type="text" id="tab-detail-search-input-${tabId}" class="detail-search-input" placeholder="搜索正文" aria-label="搜索正文" oninput="if (!event.isComposing) onTabDetailSearchInput('${tabId}')" onkeydown="onTabDetailSearchKeydown(event, '${tabId}')" />
+              <button class="detail-search-clear" aria-label="清除搜索" onclick="clearTabDetailSearch('${tabId}')" style="display:none">
                 <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2L2 10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
               </button>
             </div>
@@ -313,13 +378,13 @@ async function renderArticleDetailInTab(tabId, a) {
           <button class="btn-icon btn-article-ask" title="针对本文AI增强" onclick="openArticleAskPanel(${a.id})">
             <span class="ai-wordmark" aria-hidden="true">AI</span>
           </button>
-      <button class="btn-icon" title="关联案件" onclick="addArticleToResearchProject(${a.id})">
+          <button class="btn-icon" title="关联案件" onclick="addArticleToResearchProject(${a.id})">
             <svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 3h4l1 1.4h7v8.6H2z" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M8 7v4M6 9h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
           </button>
-          <button class="btn-icon" title="显示/隐藏知识关联" onclick="toggleTabRelationsPanel('${tabId}')">
+          <button class="btn-icon reader-relations-toggle" aria-label="知识关联" aria-expanded="false" aria-controls="article-relations-${tabId}" title="显示/隐藏知识关联" onclick="toggleTabRelationsPanel('${tabId}')">
             <svg width="16" height="16" viewBox="0 0 16 16"><circle cx="4" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12" cy="4" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.8 7.1l4.3-2.2M5.8 8.9l4.3 2.2" stroke="currentColor" stroke-width="1.3"/></svg>
           </button>
-          <button class="btn-icon" title="显示/隐藏笔记" onclick="toggleTabNotesPanel('${tabId}')">
+          <button class="btn-icon reader-notes-toggle" title="显示/隐藏笔记" aria-label="阅读笔记" aria-controls="tab-detail-notes-${tabId}" onclick="toggleTabNotesPanel('${tabId}')">
             <svg width="16" height="16" viewBox="0 0 16 16"><path d="M3 3h10v8l-4 2-4-2V3z" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M5 5.5h6M5 8h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
           </button>
           <button class="btn-icon btn-delete" title="删除" onclick="deleteArticleFromTab('${tabId}', ${a.id})">
@@ -331,21 +396,14 @@ async function renderArticleDetailInTab(tabId, a) {
         </div>
       </div>
       <!-- 元信息 -->
-      <div class="tab-article-meta">${renderArticleReaderMeta(domains + customTags, sourceTag + authorTag + dateTag + sourceLink + editTagsBtn)}</div>
+      <div class="tab-article-meta">${renderArticleDetailMeta(a)}</div>
       <!-- 内容区域 -->
       <div class="tab-article-content">
-        <div class="tab-article-summary ${a.summary ? 'has-content' : ''}">
+        <div id="reader-sidebar-${tabId}" class="tab-article-summary ${a.summary ? 'has-content' : ''}">
           <div class="sidebar-panes" data-toc-empty="${sidebarHasToc ? 'false' : 'true'}">
-            <section class="sidebar-pane pane-toc"
-              onmouseenter="if(this.parentNode.dataset.tocEmpty!=='true') this.parentNode.dataset.expand='toc'"
-              onmouseleave="if(this.parentNode.dataset.tocEmpty!=='true'&&this.parentNode.dataset.expand==='toc') delete this.parentNode.dataset.expand">
-              <header class="sidebar-pane-header"><span class="sidebar-pane-title">智能目录</span></header>
-              <div class="sidebar-pane-body sidebar-toc-list">${renderSidebarTocHtml(renderedBody.toc, `tab-detail-body-${tabId}`)}</div>
-            </section>
-            <section class="sidebar-pane pane-summary"
-              onmouseenter="if(this.parentNode.dataset.tocEmpty!=='true') this.parentNode.dataset.expand='summary'"
-              onmouseleave="if(this.parentNode.dataset.tocEmpty!=='true'&&this.parentNode.dataset.expand==='summary') delete this.parentNode.dataset.expand">
-              <header class="sidebar-pane-header"><span class="sidebar-pane-title">摘要</span></header>
+            ${renderReaderTocPane(renderedBody.toc, `tab-detail-body-${tabId}`, tabId)}
+            <section class="sidebar-pane pane-summary">
+              <header class="sidebar-pane-header">${readerPaneButton('summary', '摘要')}</header>
               <div class="sidebar-pane-body">
                 <div class="summary-text markdown-summary">${renderSummaryMarkdown(a.summary || '暂无摘要')}</div>
                 <div class="tab-summary-actions">
@@ -361,18 +419,47 @@ async function renderArticleDetailInTab(tabId, a) {
             </section>
           </div>
         </div>
-        <div class="tab-article-body" onscroll="handleArticleScroll('${tabId}', this)">
-          <div class="article-knowledge-panel" id="article-knowledge-${tabId}">
-            <div class="article-knowledge-header">
-              <div class="article-knowledge-title"><strong>关联知识</strong><span class="article-knowledge-meta" aria-live="polite"></span></div>
-              <button type="button" class="article-knowledge-refresh" aria-label="AI 重新提取" title="AI 重新提取" onclick="extractKnowledgeFromArticle(${a.id}, '${tabId}', this)">
-                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.25 3.5v3.75H9.5m3.65 0a5.25 5.25 0 1 0-.55 3.25"/></svg>
-              </button>
+        <div class="tab-article-center">
+          <div class="tab-article-body" tabindex="0" role="region" aria-label="文章正文" onscroll="handleArticleScroll('${tabId}', this)">
+            <div class="article-knowledge-panel" id="article-knowledge-${tabId}">
+              <div class="article-knowledge-header">
+                <div class="article-knowledge-title"><strong>关联知识</strong><span class="article-knowledge-meta" aria-live="polite"></span></div>
+                <button type="button" class="article-knowledge-toggle" hidden aria-controls="article-knowledge-list-${tabId}" aria-expanded="false" aria-label="展开关联知识">
+                  <span>展开全部</span>
+                  <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="m3.5 5 3.5 3.5L10.5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+                <button type="button" class="article-knowledge-refresh" aria-label="AI 重新提取" title="AI 重新提取" onclick="extractKnowledgeFromArticle(${a.id}, '${tabId}', this)">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.25 3.5v3.75H9.5m3.65 0a5.25 5.25 0 1 0-.55 3.25"/></svg>
+                </button>
+              </div>
+              <div class="article-knowledge-content">正在加载…</div>
             </div>
-            <div class="article-knowledge-content">正在加载…</div>
+            ${isWorkbook ? `<div class="article-workbook-host"><iframe class="article-workbook-frame" data-article-id="${Number(a.id)}" title="文章电子表格" src="/article-spreadsheet?article_id=${Number(a.id)}"></iframe></div>` : ''}
+            <div class="tab-article-body-text" id="tab-detail-body-${tabId}" ${isWorkbook ? 'hidden' : ''}></div>
           </div>
-          ${isWorkbook ? `<div class="article-workbook-host"><iframe class="article-workbook-frame" data-article-id="${Number(a.id)}" title="文章电子表格" src="/article-spreadsheet?article_id=${Number(a.id)}"></iframe></div>` : ''}
-          <div class="tab-article-body-text" id="tab-detail-body-${tabId}" ${isWorkbook ? 'hidden' : ''}>${renderedBody.html}</div>
+          <div class="article-reading-actions" role="group" aria-label="文章阅读操作">
+            <button class="article-reading-action reader-sidebar-toggle" type="button" title="目录与摘要" aria-label="目录与摘要" aria-controls="reader-sidebar-${tabId}" onclick="toggleReaderSidebar('${tabId}')">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 3v10M3.5 5.5H4m-.5 2H4m-.5 2H4"/></svg>
+              <span>目录<span class="reader-summary-label">与摘要</span></span>
+            </button>
+            <span class="reader-progress" title="阅读进度"></span>
+            ${!isWorkbook && !renderedBody.fragment.querySelector('.pdf-page-gallery,.article-pdf-recovery') ? `<button class="article-reading-action" type="button" onclick="openArticleLayoutPreview('${tabId}', this)">
+              <span aria-hidden="true">✦</span><span>AI 排版</span>
+            </button>` : ''}
+            <button class="article-reading-action article-edit-action" type="button"
+                    onclick="openEditBodyModalInTab('${tabId}')" title="编辑正文">
+              <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 11.5V14h2.5L13 6.5 9.5 3 2 10.5l1 1z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/><path d="M8.8 3.7l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.45"/></svg>
+              <span>编辑正文</span>
+            </button>
+            <button class="article-reading-action article-back-to-top" id="article-back-to-top-${tabId}"
+                    type="button" aria-label="返回文章顶部" title="返回文章顶部"
+                    data-article-tab-id="${tabId}">
+              <svg width="15" height="15" viewBox="0 0 18 18" aria-hidden="true">
+                <path d="M4 7l5-5 5 5M9 2v13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span>一键置顶</span>
+            </button>
+          </div>
         </div>
         <aside class="tab-relations-panel hidden" id="article-relations-${tabId}">
           <div class="relations-panel-header">
@@ -392,12 +479,13 @@ async function renderArticleDetailInTab(tabId, a) {
         <div class="tab-article-notes" id="tab-detail-notes-${tabId}">
           <div class="notes-header">
             <h3>阅读笔记</h3>
+            ${readerCloseButton('notes', '收起阅读笔记', `toggleTabNotesPanel('${tabId}', false)`)}
           </div>
           <div class="notes-list" id="tab-notes-list-${tabId}">
-            <div class="notes-empty">暂无笔记</div>
+            ${readerEmptyNotesHtml()}
           </div>
           <div class="notes-input-area">
-            <textarea id="tab-note-input-${tabId}" class="note-textarea" placeholder="添加笔记..."></textarea>
+            <textarea id="tab-note-input-${tabId}" class="note-textarea" aria-label="添加阅读笔记" placeholder="添加笔记…"></textarea>
             <div class="notes-actions">
               <button class="btn-primary btn-add-note" onclick="addNoteFromTab('${tabId}', ${a.id})">
                 <svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 1v12M1 7h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -408,26 +496,12 @@ async function renderArticleDetailInTab(tabId, a) {
         </div>
       </div>
     </div>
-    <div class="article-reading-actions" aria-label="文章阅读操作">
-      ${!isWorkbook && !renderedBody.html.includes('pdf-page-gallery') && !renderedBody.html.includes('article-pdf-recovery') ? `<button class="article-reading-action" type="button" onclick="openArticleLayoutPreview('${tabId}', this)">
-        <span aria-hidden="true">✦</span><span>AI 排版</span>
-      </button>` : ''}
-      <button class="article-reading-action article-edit-action" type="button"
-              onclick="openEditBodyModalInTab('${tabId}')" title="编辑正文">
-        <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 11.5V14h2.5L13 6.5 9.5 3 2 10.5l1 1z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/><path d="M8.8 3.7l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.45"/></svg>
-        <span>编辑正文</span>
-      </button>
-      <button class="article-reading-action article-back-to-top" id="article-back-to-top-${tabId}"
-              type="button" aria-label="返回文章顶部" title="返回文章顶部"
-              data-article-tab-id="${tabId}">
-        <svg width="15" height="15" viewBox="0 0 18 18" aria-hidden="true">
-          <path d="M4 7l5-5 5 5M9 2v13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-        <span>一键置顶</span>
-      </button>
-    </div>
+
   `;
   
+  const body = $(`tab-detail-body-${tabId}`);
+  if (isWorkbook) body.textContent = a.content || '';
+  else body.replaceChildren(renderedBody.fragment);
   setupArticleTagRows(pageEl);
 
   // 文章可能在后台异步加载完成。只有它仍是当前激活标签时，才允许更新
@@ -441,17 +515,18 @@ async function renderArticleDetailInTab(tabId, a) {
   pageEl.dataset.articleId = a.id;
   loadArticleLawInfo(pageEl, a.id);
 
-  // 正文和笔记都是异步加载的；先绑定返回顶部按钮，避免笔记请求异常时跳过初始化。
-  setupArticleBackToTop(tabId);
+  // 在异步请求前绑定导航和滚动同步，笔记请求失败也可正常阅读。
+  setupReaderSidebars(tabId);
   setupTabArticleNoteSync(tabId);
   
   // 设置文本选中功能
   setupTabTextSelection(tabId);
 
-  // PDF 页面图片版正文：构建可选中文字层（loadNotesForTab 会重渲染并再次增强）
-  enhancePdfPageGalleries($(`tab-detail-body-${tabId}`));
+  // PDF 页面图片版正文：构建可选中文字层，批注复用相同的页面节点
+  enhancePdfPageGalleries(body);
   
   // 记录真正打开正文；这一步只执行本地规则识别，超长文章不会调用 AI。
+  const reader = pageEl.querySelector('.tab-article-detail');
   const relationOpen = registerArticleRelationOpen(a.id, tabId);
 
   // 加载笔记
@@ -460,7 +535,7 @@ async function renderArticleDetailInTab(tabId, a) {
     loadArticleKnowledge(tabId, a.id),
     relationOpen,
   ]);
+  if (!reader.isConnected) return;
   await loadArticleRelations(a.id, tabId);
-
-  handlePendingTabArticleNavigation(tabId);
+  if (reader.isConnected && tabState.activeTabId === tabId) handlePendingTabArticleNavigation(tabId);
 }

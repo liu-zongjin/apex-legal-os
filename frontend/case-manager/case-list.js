@@ -1,7 +1,29 @@
 let loadTimer = null;
-function debounceLoad() {
+function searchList() {
   clearTimeout(loadTimer);
-  loadTimer = setTimeout(loadList, 260);
+  return loadList({ searchOnly: true });
+}
+function updateListSearch(input, event) {
+  clearTimeout(loadTimer);
+  if (event.isComposing) return;
+  state.q = input.value;
+  loadTimer = setTimeout(searchList, 260);
+}
+function listSearchKey(input, event) {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === 'Escape' && input.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    clearListSearch(input);
+  } else if (event.key === 'Enter' && !event.repeat) {
+    event.preventDefault();
+    searchList();
+  }
+}
+function clearListSearch(input) {
+  input.value = state.q = '';
+  input.focus();
+  searchList();
 }
 function installAxisLockScroller(el) {
   if (!el || el.dataset.axisLockReady === '1') return;
@@ -50,14 +72,17 @@ function installAxisLockScroller(el) {
   el.addEventListener('touchend', reset, { passive: true });
   el.addEventListener('touchcancel', reset, { passive: true });
 }
-async function loadCaseCollections() {
+async function loadCaseCollections(requestSequence) {
+  const searchSequence = archivedSearchSequence;
   const archiveQuery = state.archivedQ ? `&q=${encodeURIComponent(state.archivedQ)}` : '';
   const [archived, trash] = await Promise.all([
     api(`/api/case-manager/cases?status=archived&limit=500${archiveQuery}`),
     api('/api/case-manager/cases?status=trash&limit=500'),
   ]);
-  state.archivedCases = archived.items || [];
+  if (requestSequence !== caseListLoadSequence || activeTab !== 'cases') return;
+  if (searchSequence === archivedSearchSequence) state.archivedCases = archived.items || [];
   state.trashCases = trash.items || [];
+  state.caseCollectionsReady = true;
 }
 let archivedLoadTimer = null;
 let archivedSearchSequence = 0;
@@ -81,12 +106,9 @@ function debounceLoadArchivedCases() {
       state.archivedCases = result.items || [];
       const section = document.querySelector('.collapsed-list[data-collection="archived"]');
       if (!section) return;
-      const template = document.createElement('template');
-      template.innerHTML = caseCollectionBlock('归档案件列表', state.archivedCases, 'archived');
-      const updated = template.content.firstElementChild;
-      section.querySelector('.collapsed-body').replaceWith(updated.querySelector('.collapsed-body'));
-      section.querySelector('.collapsed-title-btn span:last-child').textContent = `${state.archivedCases.length} 件`;
-      if (query) section.classList.add('open');
+      const button = section.querySelector('.collapsed-title-btn');
+      button.querySelector('span:last-child').textContent = `${state.archivedCases.length} 件`;
+      setCollectionOpen(section, !!query || section.classList.contains('open'));
     } catch (error) {
       if (sequence === archivedSearchSequence) toast(error.message || '归档案件搜索失败');
     }
@@ -194,7 +216,8 @@ async function purgeCase(id) {
   openCaseActionDialog('purge', [Number(id)], '确定彻底删除该案件？此操作无法恢复。');
 }
 function toggleCollapsedList(button) {
-  button.closest('.collapsed-list')?.classList.toggle('open');
+  const section = button.closest('.collapsed-list');
+  setCollectionOpen(section, !section.classList.contains('open'));
 }
 function renderCaseCollections() {
   const archived = state.archivedCases || [];
@@ -205,21 +228,32 @@ function renderCaseCollections() {
   `;
 }
 function caseCollectionBlock(title, items, mode) {
+  const openCls = mode === 'archived' && state.archivedQ ? ' open' : '';
+  const head = mode === 'archived'
+    ? `<div class="collapsed-head">
+        <button class="collapsed-title-btn" type="button" aria-expanded="${!!openCls}" onclick="toggleCollapsedList(this)"><span>${esc(title)}</span><span>${items.length} 件</span></button>
+        <input class="input collapsed-search" aria-label="搜索归档案件" placeholder="搜索归档案件" value="${esc(state.archivedQ)}" onclick="event.stopPropagation()" oncompositionstart="startArchivedComposition()" oncompositionend="updateArchivedSearch(this)" oninput="updateArchivedSearch(this)">
+      </div>`
+    : `<button class="collapsed-head" type="button" aria-expanded="${!!openCls}" onclick="toggleCollapsedList(this)"><span>${esc(title)}</span><span>${items.length} 件</span></button>`;
+  return `<section class="collapsed-list${openCls}" data-collection="${mode}">
+    ${head}
+    <div class="collapsed-body">${openCls ? caseCollectionContent(items, mode) : ''}</div>
+  </section>`;
+}
+// Keep the input and focus in place. Only expanded collections need row nodes.
+function setCollectionOpen(section, open) {
+  const mode = section.dataset.collection;
+  section.classList.toggle('open', open);
+  section.querySelector('button[aria-expanded]').setAttribute('aria-expanded', String(open));
+  const items = mode === 'archived' ? state.archivedCases : state.trashCases;
+  section.querySelector('.collapsed-body').innerHTML = open ? caseCollectionContent(items, mode) : '';
+}
+function caseCollectionContent(items, mode) {
   if (isMobileCaseCardMode()) {
     const cards = items.length
       ? items.map(item => mobileCollectionCard(item, mode)).join('')
       : '<div class="empty">暂无数据</div>';
-    const openCls = mode === 'archived' && state.archivedQ ? ' open' : '';
-    const head = mode === 'archived'
-      ? `<div class="collapsed-head">
-          <button class="collapsed-title-btn" type="button" onclick="toggleCollapsedList(this)"><span>${esc(title)}</span><span>${items.length} 件</span></button>
-          <input class="input collapsed-search" placeholder="搜索归档案件" value="${esc(state.archivedQ)}" onclick="event.stopPropagation()" oncompositionstart="startArchivedComposition()" oncompositionend="updateArchivedSearch(this)" oninput="updateArchivedSearch(this)">
-        </div>`
-      : `<button class="collapsed-head" type="button" onclick="toggleCollapsedList(this)"><span>${esc(title)}</span><span>${items.length} 件</span></button>`;
-    return `<section class="collapsed-list${openCls}" data-collection="${mode}">
-      ${head}
-      <div class="collapsed-body"><div class="mobile-record-list mobile-collection-list">${cards}</div></div>
-    </section>`;
+    return `<div class="mobile-record-list mobile-collection-list">${cards}</div>`;
   }
   const rows = items.length ? items.map(item => `
     <tr onclick="openDetail('cases', ${item.id})">
@@ -233,18 +267,8 @@ function caseCollectionBlock(title, items, mode) {
         </div>
       </td>
     </tr>`).join('') : `<tr><td colspan="4"><div class="empty">暂无数据</div></td></tr>`;
-  const openCls = mode === 'archived' && state.archivedQ ? ' open' : '';
-  const head = mode === 'archived'
-    ? `<div class="collapsed-head">
-        <button class="collapsed-title-btn" type="button" onclick="toggleCollapsedList(this)"><span>${esc(title)}</span><span>${items.length} 件</span></button>
-        <input class="input collapsed-search" placeholder="搜索归档案件" value="${esc(state.archivedQ)}" onclick="event.stopPropagation()" oncompositionstart="startArchivedComposition()" oncompositionend="updateArchivedSearch(this)" oninput="updateArchivedSearch(this)">
-      </div>`
-    : `<button class="collapsed-head" type="button" onclick="toggleCollapsedList(this)"><span>${esc(title)}</span><span>${items.length} 件</span></button>`;
-  return `<section class="collapsed-list${openCls}" data-collection="${mode}">
-    ${head}
-    <div class="collapsed-body"><table class="data-table"><colgroup><col style="width:48%"><col style="width:24%"><col style="width:14%"><col style="width:14%"></colgroup>
-      <thead><tr><th>案件名称</th><th>当前阶段</th><th>${mode === 'trash' ? '删除时间' : '归档时间'}</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>
-  </section>`;
+  return `<table class="data-table"><colgroup><col style="width:48%"><col style="width:24%"><col style="width:14%"><col style="width:14%"></colgroup>
+      <thead><tr><th>案件名称</th><th>当前阶段</th><th>${mode === 'trash' ? '删除时间' : '归档时间'}</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 function captureCaseListPosition(wrap, keepCaseAnchor) {
@@ -263,7 +287,7 @@ function captureCaseListPosition(wrap, keepCaseAnchor) {
   return () => {
     const updatedScroller = wrap.querySelector('.table-x-scroll') || wrap;
     wrap.querySelectorAll('.collapsed-list').forEach((section, index) => {
-      if (openCollections[index]) section.classList.add('open');
+      if (index < openCollections.length && openCollections[index] !== section.classList.contains('open')) setCollectionOpen(section, openCollections[index]);
     });
     updatedScroller.scrollLeft = scrollLeft;
     updatedScroller.scrollTop = scrollTop;
@@ -284,16 +308,20 @@ function renderTable({ keepCaseAnchor = false } = {}) {
   const restorePosition = activeTab === 'cases' && (keepCaseAnchor || state.caseListEditing)
     ? captureCaseListPosition(wrap, keepCaseAnchor)
     : null;
+  const empty = `<div class="empty">${state.q ? '未找到匹配的记录，请检查关键词或筛选字段' : '暂无数据'}</div>`;
   if (isMobileCaseCardMode()) {
     const activeCards = items.length
       ? renderMobileRecordList(activeTab, items)
-      : '<div class="empty">暂无数据</div>';
+      : empty;
     wrap.innerHTML = `${activeCards}${activeTab === 'cases' ? renderCaseCollections() : ''}`;
     restorePosition?.();
     return;
   }
   if (!items.length) {
-    wrap.innerHTML = '<div class="empty">暂无数据</div>';
+    wrap.innerHTML = activeTab === 'cases'
+      ? `<div class="table-x-scroll">${empty}${renderCaseCollections()}</div>`
+      : empty;
+    restorePosition?.();
     return;
   }
   const columns = {
@@ -485,20 +513,15 @@ function tableColGroup(tab) {
       '<col class="col-title"><col class="col-type"><col class="col-count"><col class="col-count">' +
       '<col class="col-count col-appeal"><col class="col-updated"><col class="col-actions"></colgroup>';
   }
+  // Fixed-layout tables in WebKit ignore mixed px/% calc() on columns.
+  // Leave the title flexible and size the action column to its controls.
   const widths = {
-    todos: ['26%','17%','14%','10%','13%','20%'],
-    hearings: ['26%','7%','11%','8%','18%','12%','18%'],
-    preservations: ['25%','8%','20%','10%','10%','9%','18%'],
-    appeals: ['38%','8%','10%','8%','10%','8%','18%'],
-  }[tab] || [];
-  // Reserve a fixed action column; distribute the rest among content columns.
-  const actionWidth = tab === 'todos' ? 296 : 248;
-  const shares = widths.slice(0,-1).map(parseFloat);
-  const total = shares.reduce((sum,value) => sum+value,0);
-  return `<colgroup>${shares.map(value => {
-    const share = value / total;
-    return `<col style="width:calc(${share*100}% - ${share*actionWidth}px)">`;
-  }).join('')}<col class="col-actions" style="width:${actionWidth}px"></colgroup>`;
+    todos: [15, 12, 11, 14],
+    hearings: [8, 12, 11, 14, 12],
+    preservations: [8, 16, 12, 12, 11],
+    appeals: [9, 12, 9, 12, 11],
+  }[tab];
+  return `<colgroup><col>${widths.map(width => `<col style="width:${width}%">`).join('')}<col class="col-actions"></colgroup>`;
 }
 function reminderRowsHtml(items, columnCount) {
   if (state.hideOverdue) items = items.filter(item => !isItemOverdue(item));
@@ -552,9 +575,20 @@ function pinnedCaseDetails(item, mobile = false) {
     clientText ? `<span class="case-pin-detail" title="${esc(clientText)}"><span class="case-pin-detail-label">委托人</span>${esc(clientText)}</span>` : '',
     item.case_type ? `<span class="case-pin-detail" title="${esc(item.case_type)}"><span class="case-pin-detail-label">案件类型</span>${esc(item.case_type)}</span>` : '',
   ].filter(Boolean).join('');
-  const secondary = numberText
-    ? `<div class="case-pin-detail-line"><span class="case-pin-detail" title="${esc(numberText)}"><span class="case-pin-detail-label">近期案号</span>${esc(numberText)}</span></div>`
-    : '';
+  let secondary = '';
+  if (numberText) {
+    const label = '<span class="case-pin-detail-label">近期案号</span>';
+    if (mobile) {
+      secondary = `<div class="case-pin-detail-line"><span class="case-pin-detail" title="${esc(numberText)}">${label}${esc(numberText)}</span></div>`;
+    } else {
+      const numberSpans = numbers.map(number => {
+        const value = String(number.case_no).trim();
+        const indent = value.startsWith('（') ? ' class="fullwidth-start"' : '';
+        return `<span${indent}>${esc(value)}</span>`;
+      }).join(' ');
+      secondary = `<div class="case-pin-detail-line case-pin-numbers">${label}<span class="case-pin-number-list">${numberSpans}</span></div>`;
+    }
+  }
   if (!primary && !secondary) return '';
   return `<div class="${mobile ? 'mobile-pinned-details' : 'case-pin-details'}">${primary ? `<div class="case-pin-detail-line">${primary}</div>` : ''}${secondary}</div>`;
 }
@@ -662,8 +696,8 @@ function rowHtml(item, archived = false) {
           ${state.caseListEditing ? `<button class="pin-case-btn ${item.pinned ? 'pinned' : ''}" type="button" ${isOfflineReadonly() ? 'disabled' : ''} onclick="event.stopPropagation(); toggleCasePinned(${item.id}, ${item.pinned ? 'false' : 'true'})">${item.pinned ? '取消置顶' : '置顶'}</button>` : ''}
           <div class="case-title-content">
             <div class="case-title-heading">
-              ${isSeries ? `<span class="series-badge">系列案件 · ${Number(item.series_child_count || 0)}案</span>` : ''}
               <div class="row-title case-list-title" role="button" tabindex="0"${item.pinned ? ' aria-description="已置顶"' : ''} title="${esc(item.title)}" onclick="event.stopPropagation(); openDetail('cases', ${item.id})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();if(!event.repeat)this.click()}">${esc(item.title)}</div>
+              ${isSeries ? `<span class="series-badge">系列案件 · ${Number(item.series_child_count || 0)}案</span>` : ''}
             </div>
             ${isSeries ? `<div class="series-row-summary">已结 ${Number(item.series_archived_count || 0)}/${Number(item.series_child_count || 0)} · ${esc(seriesStageText(item.series_stage_summary || {}))}</div>` : ''}
             ${item.pinned ? pinnedCaseDetails(item) : ''}

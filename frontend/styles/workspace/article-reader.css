@@ -1,9 +1,10 @@
 
 /* ========================================================================
    文章阅读工作区 · 现代纸张式阅读体验
-   统一工具栏、摘要、正文、知识卡片、笔记与悬浮操作的视觉语言。
+   统一工具栏、摘要、正文、知识卡片、笔记与阅读操作的视觉语言。
    ======================================================================== */
 .tab-article-detail {
+  --reader-measure: 960px;
   --reader-canvas: #f4f4f6;
   --reader-paper: #fff;
   --reader-panel: #fafafd;
@@ -191,7 +192,6 @@
 }
 
 .tab-article-body {
-  padding: 16px 5px 108px;
   background: var(--reader-canvas);
   scrollbar-width: thin;
   scroll-padding-top: 20px;
@@ -520,59 +520,57 @@ body.dark-mode .pdf-page .pdf-page-number { color: #9aa7b8; background: rgba(28,
 }
 .tab-article-notes .btn-add-note { min-height: 34px; border-radius: 9px; box-shadow: none; }
 
+/* 正文是唯一的纵向阅读滚动区。工具栏参与布局，无需按侧栏宽度猜位置。 */
+.tab-article-center {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
 .article-reading-actions {
-  position: absolute;
-  right: 20px;
-  bottom: 20px;
-  z-index: 46;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 5px;
-  border: 1px solid rgba(29, 29, 31, .09);
-  border-radius: 13px;
-  background: rgba(255, 255, 255, .90);
-  box-shadow: 0 10px 30px -16px rgba(22, 22, 28, .35);
-  -webkit-backdrop-filter: saturate(150%) blur(16px);
-  backdrop-filter: saturate(150%) blur(16px);
+  flex: none;
+  gap: var(--apex-space-1);
+  padding: var(--apex-space-1) var(--apex-space-2);
+  border-top: 1px solid var(--reader-line);
+  background: var(--reader-paper);
 }
-
-.tab-page:has(.tab-article-notes:not(.hidden)) > .article-reading-actions { right: 350px; }
-
-.article-reading-action,
-.article-reading-actions .article-back-to-top {
-  position: static;
-  width: auto;
-  height: 34px;
-  min-width: 0;
+.article-reading-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 0 10px;
+  gap: var(--apex-space-1);
+  min-height: 32px;
+  padding: 0 var(--apex-space-2);
   border: 1px solid transparent;
-  border-radius: 9px;
-  color: #626269;
+  border-radius: var(--apex-radius-sm);
+  color: var(--text-secondary);
   background: transparent;
-  box-shadow: none;
-  opacity: 1;
-  visibility: visible;
-  transform: none;
-  font-size: 11.5px;
-  font-weight: 680;
+  font: 550 12px var(--apex-font-sans);
   white-space: nowrap;
+  cursor: pointer;
 }
-
+.reader-progress {
+  margin-inline-end: auto;
+  padding-inline-start: var(--apex-space-2);
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .article-reading-action:hover,
-.article-reading-actions .article-back-to-top:hover {
-  border-color: rgba(139, 31, 31, .13);
-  color: #8b1f1f;
-  background: #fff4f3;
+.reader-sidebar-toggle[aria-expanded="true"],
+.tab-article-toolbar-right > :is(.reader-notes-toggle,.reader-relations-toggle)[aria-expanded="true"] {
+  color: var(--primary);
+  background: var(--accent-bg);
 }
-
-.article-reading-actions .article-back-to-top.is-visible {
-  color: #fff;
-  background: #8b2928;
+.article-reading-actions .article-back-to-top.is-visible { color: var(--primary); }
+.tab-article-detail :is(button, a, .tab-article-body, .note-item):focus-visible,
+.sidebar-panes :is(button, a):focus-visible {
+  outline: 2px solid var(--reader-accent, var(--primary));
+  outline-offset: -2px;
 }
 
 /* ── 正文笔记角标 ↔ 右侧笔记栏：淡红色平直折线连线层 ── */
@@ -598,10 +596,9 @@ body.dark-mode .pdf-page .pdf-page-number { color: #9aa7b8; background: rgba(28,
 
 /* 选中 / 悬停笔记对应的折线：加深颜色并轻微加粗，形成高亮联动。 */
 .note-connector-line.note-connector-line-highlight {
-  stroke: rgba(213, 63, 77, .92);
-  stroke-width: 1.6;
+  stroke: rgba(173, 56, 67, .68);
+  stroke-width: 1.25;
   opacity: 1;
-  filter: drop-shadow(0 0 2.5px rgba(213, 63, 77, .45));
 }
 
 body.dark-mode .note-connector-line {
@@ -610,7 +607,6 @@ body.dark-mode .note-connector-line {
 
 body.dark-mode .note-connector-line.note-connector-line-highlight {
   stroke: rgba(255, 141, 152, .95);
-  filter: drop-shadow(0 0 3px rgba(255, 122, 134, .5));
 }
 
 body.dark-mode .tab-article-detail {
@@ -621,6 +617,20 @@ body.dark-mode .tab-article-detail {
   --reader-muted: #98a4b5;
   --reader-text: #e4e9f0;
   --reader-shadow: 0 14px 34px -24px rgba(0, 0, 0, .72);
+}
+body.dark-mode :is(.tab-article-detail,.modal-detail) {
+  --reader-accent: color-mix(in srgb, var(--theme-primary, var(--primary)) 35%, var(--apex-text));
+}
+body.dark-mode :is(.tab-article-detail,.modal-detail) :is(
+  .article-law-kind,.article-law-check,.reader-sidebar-toggle[aria-expanded="true"],
+  .reader-notes-toggle[aria-expanded="true"],.reader-relations-toggle[aria-expanded="true"],.article-tag-toggle,.article-reader-provenance .meta-link,
+  .article-reader-provenance .meta-localpath,.article-reader-provenance .meta-tag.source,
+  .sidebar-toc-link[aria-current],.sidebar-pane-title[aria-pressed="true"],.article-back-to-top.is-visible,
+  .article-knowledge-toggle:hover,.article-knowledge-source:hover,.article-knowledge-main:hover b
+) { color: var(--reader-accent); }
+body.dark-mode :is(.tab-article-detail,.modal-detail) .article-law-check { border-color:var(--reader-line); }
+body.dark-mode :is(.tab-article-detail,.modal-detail) .sidebar-toc-link[aria-current] {
+  background: color-mix(in srgb, var(--reader-accent) 12%, transparent);
 }
 body.dark-mode .tab-article-toolbar,
 body.dark-mode .tab-article-meta { border-color: var(--reader-line); background: rgba(21, 28, 39, .94); }
@@ -646,16 +656,6 @@ body.dark-mode .tab-article-body-text p.body-heading { border-color: var(--reade
 body.dark-mode .tab-article-notes .note-item,
 body.dark-mode .tab-article-notes .note-textarea { border-color: var(--reader-line); color: #dce3ec; background: var(--reader-paper); }
 body.dark-mode .tab-article-notes .notes-header h3 { color: #e7ecf3; }
-body.dark-mode .article-reading-actions { border-color: var(--reader-line); background: rgba(27, 36, 50, .90); }
-body.dark-mode .article-reading-action,
-body.dark-mode .article-reading-actions .article-back-to-top { color: #c5ceda; }
-
-@media (max-width: 1100px) and (min-width: 761px) {
-  .tab-article-summary { display: none; }
-  .tab-article-notes { width: 260px; }
-  .tab-page:has(.tab-article-notes:not(.hidden)) > .article-reading-actions { right: 280px; }
-}
-
 @media (max-width: 760px) {
   .tab-article-toolbar { padding: 9px 12px; gap: 8px; background: var(--reader-paper); }
   .tab-article-toolbar-right { grid-template-columns: minmax(0, 1fr) repeat(6, 32px); }
@@ -664,19 +664,9 @@ body.dark-mode .article-reading-actions .article-back-to-top { color: #c5ceda; }
   .tab-article-meta { display: flex !important; max-height: 74px; padding: 7px 12px; overflow-y: auto; }
   .tab-article-meta .meta-link,
   .tab-article-meta .meta-localpath { max-width: 72vw; }
-  .tab-article-summary { width: auto; max-height: 180px; padding: 0; border-right: 0; }
-  .tab-article-body { padding: 14px 12px 100px !important; }
-  .tab-article-body-text { padding: 24px 20px 38px; border-radius: 13px; font-size: 14.5px; line-height: 1.85; }
+  .tab-article-body-text { font-size: 14.5px; line-height: 1.85; }
   .tab-article-body-text p { text-indent: 0; }
   .tab-article-body-text p.body-list-item { text-indent: 0; padding-left: 0; }
-  .tab-article-notes { width: auto; }
-  .article-reading-actions,
-  .tab-page:has(.tab-article-notes:not(.hidden)) > .article-reading-actions {
-    right: 12px;
-    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
-  }
-  .article-reading-action,
-  .article-reading-actions .article-back-to-top { height: 36px; padding: 0 10px; }
 }
 
 @media (max-width: 760px) {

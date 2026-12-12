@@ -108,16 +108,17 @@ function restoreArticleReadPositionInTab(tabId, articleId) {
   requestAnimationFrame(tryApply);
 }
 
-function updateArticleBackToTopVisibility(tabId) {
-  const button = document.getElementById(`article-back-to-top-${tabId}`);
-  if (!button) return;
-  const containers = getArticleTabScrollContainers(tabId);
-  const offset = Math.max(...containers.map(container => container.scrollTop || 0), 0);
-  button.classList.toggle('is-visible', offset > 320);
+function updateArticleBackToTopVisibility(tabId, scroller) {
+  const button = $(`article-back-to-top-${tabId}`);
+  if (!button || !scroller) return;
+  button.classList.toggle('is-visible', scroller.scrollTop > 320);
+  const progress = button.parentElement.querySelector('.reader-progress');
+  const max = scroller.scrollHeight - scroller.clientHeight;
+  const label = max > 0 ? Math.min(100, Math.max(0, Math.round(100 * scroller.scrollTop / max))) + '%' : '';
+  if (progress.textContent !== label) progress.textContent = label;
 }
 
 function handleArticleScroll(tabId, scroller) {
-  updateArticleBackToTopVisibility(tabId);
   scheduleTabNoteSync(tabId);
   if (!scroller) return;
   const page = scroller.closest('.tab-page');
@@ -129,7 +130,10 @@ function handleArticleScroll(tabId, scroller) {
 /* ── 正文滚动 ↔ 右侧笔记栏同步 + 可见笔记连线 ────────────────────
    正文滚动时，笔记栏自动滚动到当前位置对应的笔记；屏幕上同时可见的
    正文笔记序号角标与笔记卡片之间，用极细的淡红色平直折线相连。 */
-const tabNoteSyncState = {};
+// 同步状态随阅读区一起释放，休眠、关闭和重新渲染不会留下旧卡片的引用。
+function tabReaderSync(tabId) {
+  return $(tabId)?.querySelector('.tab-article-content')?.readerSync;
+}
 
 function setupTabArticleNoteSync(tabId) {
   const page = document.getElementById(tabId);
@@ -139,23 +143,14 @@ function setupTabArticleNoteSync(tabId) {
   svg.setAttribute('class', 'note-connector-layer');
   svg.setAttribute('aria-hidden', 'true');
   contentEl.appendChild(svg);
-  tabNoteSyncState[tabId] = { hover: false, lockUntil: 0, currentItemEl: null, raf: 0 };
+  const state = contentEl.readerSync = {hover: false, lockUntil: 0, currentItemEl: null, raf: 0, contentEl};
   const notesEl = $(`tab-detail-notes-${tabId}`);
   const listEl = $(`tab-notes-list-${tabId}`);
   if (notesEl) {
-    notesEl.addEventListener('pointerenter', () => {
-      const state = tabNoteSyncState[tabId];
-      if (state) state.hover = true;
-    });
-    notesEl.addEventListener('pointerleave', () => {
-      const state = tabNoteSyncState[tabId];
-      if (state) state.hover = false;
-    });
+    notesEl.addEventListener('pointerenter', () => { state.hover = true; });
+    notesEl.addEventListener('pointerleave', () => { state.hover = false; });
     // 用户在笔记栏内滚动时短暂锁定同步，避免两个滚动源相互拉扯。
-    notesEl.addEventListener('wheel', () => {
-      const state = tabNoteSyncState[tabId];
-      if (state) state.lockUntil = Date.now() + 700;
-    }, { passive: true });
+    notesEl.addEventListener('wheel', () => { state.lockUntil = Date.now() + 700; }, {passive: true});
   }
   if (listEl) {
     listEl.addEventListener('scroll', () => scheduleTabNoteSync(tabId), { passive: true });
@@ -169,7 +164,10 @@ function setupTabArticleNoteSync(tabId) {
   }
   // 悬停正文笔记角标时同样实时重绘（正文纸面会整体重渲染，监听器挂在滚动容器上委托处理）。
   const scroller = contentEl.querySelector('.tab-article-body');
+  state.scroller = scroller;
+  scheduleTabNoteSync(tabId);
   if (scroller) {
+    scroller.addEventListener('load', () => scheduleTabNoteSync(tabId), true);
     scroller.addEventListener('mouseover', e => {
       if (e.target.closest('.note-anchor-badge, .pdf-page-note-badge')) scheduleTabNoteSync(tabId);
     });
@@ -180,16 +178,22 @@ function setupTabArticleNoteSync(tabId) {
 }
 
 function scheduleTabNoteSync(tabId) {
-  const state = tabNoteSyncState[tabId];
-  if (!state || state.raf) return;
+  const state = tabReaderSync(tabId);
+  if (!state || state.raf || tabId !== tabState.activeTabId) return;
   state.raf = requestAnimationFrame(() => {
     state.raf = 0;
+    if (!state.contentEl.isConnected || tabId !== tabState.activeTabId) return;
+    updateArticleBackToTopVisibility(tabId, state.scroller);
+    syncReaderOutline($(`tab-detail-body-${tabId}`));
     renderTabNoteConnections(tabId);
   });
 }
 
 window.addEventListener('resize', () => {
-  Object.keys(tabNoteSyncState).forEach(scheduleTabNoteSync);
+  const id = tabState.activeTabId;
+  if (!tabReaderSync(id)) return;
+  syncReaderPanelButtons(id);
+  scheduleTabNoteSync(id);
 });
 
 /** 收集正文内所有笔记角标（文本锚点角标与 PDF 页角标），按文档顺序去重。
@@ -197,14 +201,16 @@ window.addEventListener('resize', () => {
     分两次查询再拼接会破坏顺序，导致 PDF 文章里“已越过中央的页角标”被排在
     文本锚点之后，同步定位失效。 */
 function collectBodyNoteAnchors(bodyEl) {
+  if (bodyEl.noteAnchors?.[0]?.el.isConnected) return bodyEl.noteAnchors;
   const anchors = [];
   const seen = new Set();
   bodyEl.querySelectorAll('.note-anchor .note-anchor-badge, .pdf-page-note-badge, .pdf-text-badge').forEach(el => {
     const noteId = el.closest('.note-anchor')?.dataset.noteId || el.dataset.noteId;
     if (!noteId || seen.has(noteId)) return;
     seen.add(noteId);
-    anchors.push({ noteId, el, rect: el.getBoundingClientRect() });
+    anchors.push({noteId, el});
   });
+  bodyEl.noteAnchors = anchors;
   return anchors;
 }
 
@@ -214,19 +220,8 @@ function rectsOverlap(a, b, margin = 2) {
 }
 
 /** 正文滚动时，把笔记栏同步滚动到当前可见位置对应的笔记。 */
-function syncTabNotesListWithBody(tabId) {
-  const state = tabNoteSyncState[tabId];
-  const bodyEl = $(`tab-detail-body-${tabId}`);
-  const listEl = $(`tab-notes-list-${tabId}`);
-  const notesEl = $(`tab-detail-notes-${tabId}`);
-  if (!state || !bodyEl || !listEl || !notesEl || notesEl.classList.contains('hidden')) return;
+function syncTabNotesListWithBody(state, listEl, anchors, bodyRect) {
   if (state.hover || Date.now() < state.lockUntil) return;
-
-  const anchors = collectBodyNoteAnchors(bodyEl);
-  if (!anchors.length) return;
-  // 参考线必须以滚动容器为准：正文纸面（tab-detail-body-*）随滚动移动，其 rect 不能作为视口参考。
-  const scroller = bodyEl.closest('.tab-article-body') || bodyEl;
-  const bodyRect = scroller.getBoundingClientRect();
   // 以正文栏视口的垂直中央为参照：角标滚动到中央的笔记即为当前笔记，
   // 其卡片被滚动到笔记栏中央，并由折线相连、高亮显示。
   const refY = bodyRect.top + bodyRect.height / 2;
@@ -237,7 +232,7 @@ function syncTabNotesListWithBody(tabId) {
   }
   // 阅读位置尚未越过任何笔记锚点：保持笔记栏现状，不强制回滚到顶部。
   if (!current) return;
-  const item = getNoteElementById(listEl, current.noteId);
+  const item = state.items.get(current.noteId);
   if (!item) return;
   const listRect = listEl.getBoundingClientRect();
   const itemRect = item.getBoundingClientRect();
@@ -255,36 +250,37 @@ function syncTabNotesListWithBody(tabId) {
 
 /** 重绘正文角标与笔记卡片之间的淡红色平直折线。 */
 function renderTabNoteConnections(tabId) {
-  syncTabNotesListWithBody(tabId);
-  const page = document.getElementById(tabId);
-  const overlay = page?.querySelector('.note-connector-layer');
+  const state = tabReaderSync(tabId);
+  const overlay = state?.contentEl.querySelector('.note-connector-layer');
   if (!overlay) return;
   const bodyEl = $(`tab-detail-body-${tabId}`);
   const listEl = $(`tab-notes-list-${tabId}`);
   const notesEl = $(`tab-detail-notes-${tabId}`);
-  const origin = overlay.getBoundingClientRect();
   const paths = [];
 
-  if (bodyEl && listEl && notesEl && !notesEl.classList.contains('hidden')) {
-    // 可见性判断同样以滚动容器（.tab-article-body）为视口参考，纸面 rect 会随滚动偏移。
-    const scroller = bodyEl.closest('.tab-article-body') || bodyEl;
-    const bodyRect = scroller.getBoundingClientRect();
-    const listRect = listEl.getBoundingClientRect();
-    // 折线只在“正文纸面右缘 → 笔记栏左缘”之间的间隙内弯折，避免竖线穿过正文文字区。
-    const paperEl = bodyEl.querySelector('.tab-article-body-text');
-    const paperRight = (paperEl ? paperEl.getBoundingClientRect().right : bodyRect.right - 24) - origin.left;
-    const gapRight = notesEl.getBoundingClientRect().left - origin.left;
-    // 折点尽量靠右、贴近笔记栏一侧，竖线沿间隙右缘走，进一步远离正文纸面。
-    let bendX = gapRight - 12;
-    if (bendX > gapRight - 3) bendX = gapRight - 3;
-    if (bendX < paperRight + 2) bendX = paperRight + 2;
+  if (bodyEl && listEl?.querySelector('.note-item.clickable') && notesEl?.clientWidth
+      && !notesEl.classList.contains('reader-overlay-open')) {
     const anchors = collectBodyNoteAnchors(bodyEl);
+    if (state.firstItem !== listEl.firstElementChild) {
+      state.firstItem = listEl.firstElementChild;
+      state.items = new Map([...listEl.querySelectorAll('.note-item')].map(item => [item.dataset.noteId, item]));
+      state.currentItemEl = null;
+    }
+    const bodyRect = state.scroller.getBoundingClientRect();
+    for (const anchor of anchors) anchor.rect = anchor.el.getBoundingClientRect();
+    syncTabNotesListWithBody(state, listEl, anchors, bodyRect);
+    const origin = overlay.getBoundingClientRect();
+    const listRect = listEl.getBoundingClientRect();
+    const paperRight = bodyEl.getBoundingClientRect().right;
+    const gapRight = notesEl.getBoundingClientRect().left;
+    const bendX = Math.max(paperRight + 2, gapRight - 12) - origin.left;
     for (const anchor of anchors) {
-      const item = getNoteElementById(listEl, anchor.noteId);
-      if (!item) continue;
       const badgeRect = anchor.rect;
+      if (!rectsOverlap(badgeRect, bodyRect)) continue;
+      const item = state.items.get(anchor.noteId);
+      if (!item) continue;
       const itemRect = item.getBoundingClientRect();
-      if (!rectsOverlap(badgeRect, bodyRect) || !rectsOverlap(itemRect, listRect)) continue;
+      if (!rectsOverlap(itemRect, listRect)) continue;
       const chip = item.querySelector('.note-card-index');
       const chipRect = chip ? chip.getBoundingClientRect() : null;
       const x1 = badgeRect.right - origin.left;
@@ -300,17 +296,7 @@ function renderTabNoteConnections(tabId) {
       paths.push(path);
     }
   }
-  overlay.innerHTML = '';
-  paths.forEach(path => overlay.appendChild(path));
-}
-
-function setupArticleBackToTop(tabId) {
-  const button = document.getElementById(`article-back-to-top-${tabId}`);
-  if (!button) return;
-  const containers = getArticleTabScrollContainers(tabId);
-  const update = () => updateArticleBackToTopVisibility(tabId);
-  containers.forEach(container => container.addEventListener('scroll', update, { passive: true }));
-  requestAnimationFrame(update);
+  if (paths.length || overlay.firstChild) overlay.replaceChildren(...paths);
 }
 
 function scrollArticleTabToTop(tabId) {
@@ -323,14 +309,6 @@ function scrollArticleTabToTop(tabId) {
 }
 
 // 事件委托不依赖文章详情的异步初始化；即使笔记或其他附属请求失败，按钮仍可正常工作。
-document.addEventListener('scroll', event => {
-  const scroller = event.target instanceof Element
-    ? event.target.closest('.tab-article-body')
-    : null;
-  const page = scroller?.closest('.tab-page');
-  if (page?.id) updateArticleBackToTopVisibility(page.id);
-}, true);
-
 document.addEventListener('click', event => {
   const button = event.target.closest?.('.article-back-to-top');
   if (!button) return;
@@ -493,16 +471,14 @@ function highlightCitationTarget(targetNode, bodyEl, scroller = null) {
 function highlightAndScrollInArticleTab(tabId, keyword) {
   const input = document.getElementById(`tab-detail-search-input-${tabId}`);
   if (input) input.value = keyword;
-  applyTabDetailSearch(tabId, keyword);
-  setTimeout(() => scrollToTabDetailMatch(tabId), 0);
+  if (input) onTabDetailSearchInput(tabId);
+  else applyTabDetailSearch(tabId, keyword);
 }
 
 // 标签页摘要编辑
 function openEditSummaryModalInTab(tabId) {
-  if (!state.currentArticle) return;
-  $('edit-summary-input').value = state.currentArticle.summary || '';
-  $('edit-summary-modal').classList.add('open');
-  setTimeout(() => $('edit-summary-input').focus(), 50);
+  const article = tabState.tabs.find(tab => tab.id === tabId)?.data?.article;
+  if (article) enableEditSummary(article);
 }
 
 /** 安全渲染摘要中的常用 Markdown。原文先转义，再添加受控标签。 */
@@ -574,24 +550,7 @@ async function regenerateArticleSummary(articleId, tabId, button) {
     const summary = String(result?.summary || '').trim();
     if (!summary) throw new Error('AI 未返回有效摘要');
 
-    if (state.currentArticle?.id === articleId) state.currentArticle.summary = summary;
-    const articleInList = state.articles.find(article => article.id === articleId);
-    if (articleInList) articleInList.summary = summary;
-    const tab = tabState.tabs.find(item => item.id === tabId);
-    if (tab?.data?.article) tab.data.article.summary = summary;
-
-    // 优先从用户刚点击的按钮定位摘要区域，避免标签页 id 或状态不同步时更新失败。
-    const page = document.getElementById(tabId);
-    const summaryContainer = button?.closest('.tab-article-summary')
-      || page?.querySelector('.tab-article-summary');
-    const summaryText = summaryContainer?.querySelector('.summary-text');
-    if (summaryText) summaryText.innerHTML = renderSummaryMarkdown(summary);
-    summaryContainer?.classList.add('has-content');
-
-    const detailSummary = $('detail-summary');
-    if (detailSummary && state.currentArticle?.id === articleId) {
-      renderLegacyDetailSummary(detailSummary, summary);
-    }
+    updateReaderSummary(articleId, summary);
     showToast('摘要已由 AI 重新生成');
   } catch (error) {
     const aborted = error?.name === 'AbortError'
@@ -599,7 +558,7 @@ async function regenerateArticleSummary(articleId, tabId, button) {
     const message = aborted
       ? '生成时间超过 2 分钟，请稍后重试或检查 AI 模型服务'
       : (error.message || '请稍后重试');
-    alert('AI 重新生成摘要失败：' + message);
+    showToast('AI 重新生成摘要失败：' + message, 'error');
   } finally {
     await glow.finish();
     if (button) {
@@ -802,15 +761,9 @@ function applyArticleLayout(source, groups) {
 }
 
 function articleLayoutNoteLocations(root, notes) {
-  const locator = buildNoteTextLocator(root);
-  const nextByQuote = new Map();
   const positions = new Map();
-  for (const note of getNotesWithSelectedText(sortNotesByArticlePosition(notes, root))) {
-    const quote = normalizeNoteLocatorText(note.selected_text);
-    const match = findNoteLocatorMatchForNote(locator, note, nextByQuote.get(quote) || 0, root);
-    if (!match) continue;
-    nextByQuote.set(quote, match.endIndex + 1);
-    positions.set(note.id, match.startIndex);
+  for (const {note, match} of locateArticleNotes(root, notes).entries) {
+    if (match) positions.set(note.id, match.startIndex);
   }
   return positions;
 }
@@ -888,7 +841,7 @@ function openArticleLayoutPreview(tabId, trigger) {
       if (!dialog.open) return;
       checkNotes(original, rendered, notes);
       candidate = { base, content, original };
-      applyArticleNoteAnchors(rendered, sortNotesByArticlePosition(notes, rendered));
+      applyArticleNoteAnchors(rendered, notes);
       preview.innerHTML = rendered.innerHTML;
       // Preview marks are visual only. The live reader rebinds them on save.
       preview.querySelectorAll('[data-note-id]').forEach(node => {
@@ -924,10 +877,10 @@ function openArticleLayoutPreview(tabId, trigger) {
         ...relationApiOptions({ content: candidate.content, base_content: candidate.base }), method: 'PUT', timeoutMs: 45000,
       });
       _syncReaderArticleContent(articleId, saved.content);
-      _readerFormatHistory.delete(articleId);
       _readerSelectionContext = null;
       const root = $(`tab-detail-body-${tabId}`);
       if (root) {
+        _readerFormatHistory.delete(root);
         const result = renderBodyContentWithToc(saved.content);
         root.innerHTML = result.html;
         refreshTabSidebarToc(tabId, result.toc);
@@ -983,8 +936,10 @@ async function openEditBodyModalInTab(tabId) {
   enableEditBody(article, returnContext);
 }
 
-// 标签页文章搜索状态
-const tabDetailSearch = {};
+// 搜索结果持有 DOM 节点，随正文销毁，避免关闭标签后仍引用整页。
+function tabReaderSearch(tabId) {
+  return $(`tab-detail-body-${tabId}`)?.readerSearch;
+}
 
 /**
  * 移除文章内搜索高亮，并重新合并高亮拆分出的相邻文本节点。
@@ -998,7 +953,7 @@ function unwrapDetailSearchMarks(scope) {
     const parent = mark.parentNode;
     if (!parent) return;
     parents.add(parent);
-    parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
+    mark.replaceWith(...mark.childNodes);
   });
   parents.forEach(parent => parent.normalize());
 }
@@ -1020,7 +975,7 @@ function highlightVisibleText(root, keyword, sectionName = '正文') {
       const parent = node.parentElement;
       if (!parent || !node.nodeValue) return NodeFilter.FILTER_REJECT;
       if (parent.isContentEditable) return NodeFilter.FILTER_REJECT;
-      if (parent.closest('script,style,textarea,input,button,mark.detail-search-mark,.pdf-source-text,.pdf-page-note-btn,.pdf-page-note-badge')) {
+      if (parent.closest('script,style,textarea,input,button,mark.detail-search-mark,.note-anchor-badge,.pdf-source-text,.pdf-page-note-btn,.pdf-page-note-badge')) {
         return NodeFilter.FILTER_REJECT;
       }
       return NodeFilter.FILTER_ACCEPT;
@@ -1034,36 +989,34 @@ function highlightVisibleText(root, keyword, sectionName = '正文') {
     nodes.push({ node, start, end: visibleText.length, spans: [] });
   }
 
-  const haystack = visibleText.toLocaleLowerCase();
-  const needle = String(keyword).toLocaleLowerCase();
-  if (!needle) return [];
-
+  // 按原文偏移匹配字面量。整串转小写可能改变某些 Unicode 字符的长度。
+  const literal = String(keyword).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const logicalMatches = [];
-  let position = haystack.indexOf(needle);
-  while (position !== -1) {
-    logicalMatches.push({
-      start: position,
-      end: position + keyword.length,
-      before: visibleText.slice(Math.max(0, position - 35), position),
-      after: visibleText.slice(position + keyword.length, position + keyword.length + 35),
-      marks: [],
-    });
-    position = haystack.indexOf(needle, position + Math.max(keyword.length, 1));
-  }
-  if (!logicalMatches.length) return [];
-
-  // 将每个“可见文本流”命中区间映射回一个或多个真实 Text 节点。
-  for (let matchIndex = 0; matchIndex < logicalMatches.length; matchIndex++) {
-    const match = logicalMatches[matchIndex];
-    for (const entry of nodes) {
-      if (entry.end <= match.start || entry.start >= match.end) continue;
+  let first = 0;
+  for (const found of visibleText.matchAll(new RegExp(literal, 'giu'))) {
+    const start = found.index, end = start + found[0].length;
+    const matchIndex = logicalMatches.length;
+    const marks = [];
+    logicalMatches.push(marks);
+    if (matchIndex < 50) {
+      marks.context = {
+        before: visibleText.slice(Math.max(0, start - 35), start),
+        after: visibleText.slice(end, end + 35),
+        section: sectionName,
+      };
+    }
+    // 命中与文本节点都是有序区间，已走过的节点无需再次扫描。
+    while (first < nodes.length && nodes[first].end <= start) first++;
+    for (let i = first; i < nodes.length && nodes[i].start < end; i++) {
+      const entry = nodes[i];
       entry.spans.push({
-        start: Math.max(match.start, entry.start) - entry.start,
-        end: Math.min(match.end, entry.end) - entry.start,
+        start: Math.max(start, entry.start) - entry.start,
+        end: Math.min(end, entry.end) - entry.start,
         matchIndex,
       });
     }
   }
+  if (!logicalMatches.length) return [];
 
   // 每个文本节点只重建一次，避免修改 DOM 后令其余区间失效。
   for (const entry of nodes) {
@@ -1071,13 +1024,12 @@ function highlightVisibleText(root, keyword, sectionName = '正文') {
     const text = entry.node.nodeValue;
     const fragment = document.createDocumentFragment();
     let cursor = 0;
-    entry.spans.sort((a, b) => a.start - b.start);
     for (const span of entry.spans) {
       if (span.start > cursor) fragment.appendChild(document.createTextNode(text.slice(cursor, span.start)));
       const mark = document.createElement('mark');
       mark.className = 'detail-search-mark';
       mark.textContent = text.slice(span.start, span.end);
-      logicalMatches[span.matchIndex].marks.push(mark);
+      logicalMatches[span.matchIndex].push(mark);
       fragment.appendChild(mark);
       cursor = span.end;
     }
@@ -1085,18 +1037,21 @@ function highlightVisibleText(root, keyword, sectionName = '正文') {
     entry.node.parentNode.replaceChild(fragment, entry.node);
   }
 
-  return logicalMatches.map(match => {
-    const representative = match.marks[0];
-    if (representative) {
-      representative._searchCtx = {
-        before: match.before,
-        after: match.after,
-        section: sectionName,
-      };
-      representative._searchParts = match.marks;
-    }
-    return representative;
-  }).filter(Boolean);
+  return logicalMatches.map(parts => {
+    const mark = parts[0];
+    if (parts.context) mark._searchCtx = parts.context;
+    mark._searchParts = parts;
+    return mark;
+  });
+}
+
+function activateReaderMatch(search, index, css) {
+  const active = search.matches[index];
+  if (!active) return;
+  search.activeParts?.forEach(mark => mark.classList.remove(css));
+  search.activeParts = active._searchParts || [active];
+  search.activeParts.forEach(mark => mark.classList.add(css));
+  scrollReaderToCenter(active);
 }
 
 /**
@@ -1115,38 +1070,29 @@ function onTabDetailSearchInput(tabId) {
  * 标签页文章内搜索键盘事件
  */
 function onTabDetailSearchKeydown(e, tabId) {
+  if (e.isComposing || e.keyCode === 229) return;
   const dropdown = document.getElementById(`tab-detail-search-dropdown-${tabId}`);
-  const search = tabDetailSearch[tabId] || { matches: [] };
-  const count = search.matches.length;
-  const maxCount = Math.min(count, 50);
+  const search = tabReaderSearch(tabId);
+  const count = search?.matches.length || 0;
 
-  if (e.key === 'Enter') {
+  if (e.key === 'Escape') {
     e.preventDefault();
-    if (dropdown && dropdown.style.display !== 'none' && count > 0) {
-      const active = search.activeDropdownItem >= 0 ? search.activeDropdownItem : 0;
-      jumpToTabDetailDropdownItem(tabId, active);
-    } else {
-      tabDetailSearch[tabId] = tabDetailSearch[tabId] || { current: 0, matches: [], activeDropdownItem: -1 };
-      tabDetailSearch[tabId].current = (tabDetailSearch[tabId].current + 1) % (count || 1);
-      scrollToTabDetailMatch(tabId);
-    }
-  } else if (e.key === 'ArrowDown') {
-    e.preventDefault();
-    if (dropdown && count > 0) {
-      dropdown.style.display = 'block';
-      search.activeDropdownItem = Math.min((search.activeDropdownItem || -1) + 1, maxCount - 1);
-      tabDetailSearch[tabId].activeDropdownItem = search.activeDropdownItem;
-      updateTabDetailDropdownHighlight(tabId);
-    }
-  } else if (e.key === 'ArrowUp') {
+    e.stopPropagation();
+    clearTabDetailSearch(tabId);
+  } else if (count && e.key === 'Enter') {
     e.preventDefault();
     if (dropdown && dropdown.style.display !== 'none') {
-      search.activeDropdownItem = Math.max((search.activeDropdownItem || 0) - 1, 0);
-      tabDetailSearch[tabId].activeDropdownItem = search.activeDropdownItem;
-      updateTabDetailDropdownHighlight(tabId);
+      jumpToTabDetailDropdownItem(tabId, Math.max(0, search.activeDropdownItem));
+    } else {
+      search.current = (search.current + (e.shiftKey ? -1 : 1) + count) % count;
+      activateReaderMatch(search, search.current, 'scroll-anchor');
     }
-  } else if (e.key === 'Escape') {
-    clearTabDetailSearch(tabId);
+  } else if (count && dropdown && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    e.preventDefault();
+    dropdown.style.display = 'block';
+    const next = search.activeDropdownItem + (e.key === 'ArrowDown' ? 1 : -1);
+    search.activeDropdownItem = Math.max(0, Math.min(next, Math.min(count, 50) - 1));
+    updateTabDetailDropdownHighlight(tabId);
   }
 }
 
@@ -1166,42 +1112,31 @@ function clearTabDetailSearch(tabId) {
 /**
  * 应用标签页搜索
  */
-function applyTabDetailSearch(tabId, keyword) {
-  try {
-  const bodyEl = document.getElementById(`tab-detail-body-${tabId}`);
-  if (!bodyEl) return;
-  
-  // 清除之前的高亮
-  unwrapDetailSearchMarks(bodyEl);
-  
-  const dropdown = document.getElementById(`tab-detail-search-dropdown-${tabId}`);
+function applyTabDetailSearch(tabId, keyword, navigate = true) {
+  const body = $(`tab-detail-body-${tabId}`);
+  if (!body) return;
+  unwrapDetailSearchMarks(body);
+  const dropdown = $(`tab-detail-search-dropdown-${tabId}`);
   if (dropdown) dropdown.style.display = 'none';
-  tabDetailSearch[tabId] = { matches: [], current: -1, activeDropdownItem: -1 };
-
+  delete body.readerSearch;
   if (!keyword) return;
-  
-  const matches = highlightVisibleText(bodyEl, keyword, '正文');
-  
-  tabDetailSearch[tabId] = { matches, current: -1, activeDropdownItem: -1 };
-  if (matches.length > 0) {
-    tabDetailSearch[tabId].current = 0;
-    matches[0].classList.add('scroll-anchor');
-    matches[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
-    // 渲染下拉列表
+
+  const matches = highlightVisibleText(body, keyword, '正文');
+  body.readerSearch = {matches, current: matches.length ? 0 : -1, activeDropdownItem: -1};
+  if (matches.length) {
+    if (navigate) activateReaderMatch(body.readerSearch, 0, 'scroll-anchor');
     renderTabDetailSearchDropdown(tabId, keyword, Math.min(matches.length, 50));
-    if (dropdown) dropdown.style.display = 'block';
   } else if (dropdown) {
     dropdown.innerHTML = '<div class="detail-search-dropdown-empty">未找到匹配内容</div>';
-    dropdown.style.display = 'block';
   }
-  } catch(e) { console.error('[TabSearch]', e); }
+  if (navigate && dropdown) dropdown.style.display = 'block';
 }
 
 /* 渲染标签页搜索结果下拉列表 */
 function renderTabDetailSearchDropdown(tabId, keyword, maxCount) {
   const dropdown = document.getElementById(`tab-detail-search-dropdown-${tabId}`);
   if (!dropdown) return;
-  const search = tabDetailSearch[tabId] || { matches: [] };
+  const search = tabReaderSearch(tabId) || { matches: [] };
   const total = search.matches.length;
   const items = [];
 
@@ -1233,7 +1168,7 @@ function onTabDetailDropdownClick(tabId, idx) {
 }
 
 function onTabDetailDropdownHover(tabId, idx) {
-  const search = tabDetailSearch[tabId];
+  const search = tabReaderSearch(tabId);
   if (search) {
     search.activeDropdownItem = idx;
     updateTabDetailDropdownHighlight(tabId);
@@ -1243,7 +1178,7 @@ function onTabDetailDropdownHover(tabId, idx) {
 function updateTabDetailDropdownHighlight(tabId) {
   const dropdown = document.getElementById(`tab-detail-search-dropdown-${tabId}`);
   if (!dropdown) return;
-  const search = tabDetailSearch[tabId];
+  const search = tabReaderSearch(tabId);
   if (!search) return;
   dropdown.querySelectorAll('.detail-search-dropdown-item').forEach((item, i) => {
     item.classList.toggle('active', i === search.activeDropdownItem);
@@ -1254,29 +1189,13 @@ function updateTabDetailDropdownHighlight(tabId) {
 }
 
 function jumpToTabDetailDropdownItem(tabId, idx) {
-  const dropdown = document.getElementById(`tab-detail-search-dropdown-${tabId}`);
+  const dropdown = $(`tab-detail-search-dropdown-${tabId}`);
   if (dropdown) dropdown.style.display = 'none';
-  const search = tabDetailSearch[tabId];
+  const search = tabReaderSearch(tabId);
   if (!search) return;
-  search.current = idx;
-  search.activeDropdownItem = idx;
-  if (search.matches[idx]) {
-    search.matches.forEach(m => m.classList.remove('scroll-anchor'));
-    search.matches[idx].classList.add('scroll-anchor');
-    search.matches[idx].scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }
+  search.current = search.activeDropdownItem = idx;
+  activateReaderMatch(search, idx, 'scroll-anchor');
   updateTabDetailDropdownHighlight(tabId);
-}
-
-/**
- * 滚动到当前匹配项
- */
-function scrollToTabDetailMatch(tabId) {
-  const search = tabDetailSearch[tabId];
-  if (!search || search.current < 0 || !search.matches[search.current]) return;
-  search.matches.forEach(m => m.classList.remove('scroll-anchor'));
-  search.matches[search.current].classList.add('scroll-anchor');
-  search.matches[search.current].scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 /**
@@ -1291,13 +1210,14 @@ function setupTabTextSelection(tabId) {
   
   bodyEl.onmouseup = () => {
     const selection = window.getSelection();
-    const selectedText = selection.toString().trim();
+    const anchor = captureNoteSelectionAnchor(bodyEl, selection);
+    const selectedText = readerSelectionText(selection, anchor);
     const noteInput = $(`tab-note-input-${tabId}`);
     if (selectedText) {
       // 保存选中文本到 state
       state.noteSelectedText = selectedText;
       state.noteSelectedTextsByTab.set(tabId, selectedText);
-      state.noteSelectionAnchorsByTab.set(tabId, captureNoteSelectionAnchor(bodyEl, selection));
+      state.noteSelectionAnchorsByTab.set(tabId, anchor);
       // 选中文字后，之前点击的 PDF 页面笔记锚点让位于文字锚点
       if (state.pendingPdfPageNoteByTab) state.pendingPdfPageNoteByTab.delete(tabId);
       if (noteInput) {

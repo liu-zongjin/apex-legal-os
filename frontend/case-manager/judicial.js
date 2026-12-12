@@ -102,6 +102,8 @@ function toggleJmCategoryDropdown(event) {
   const wasOpen = dd.classList.contains('open');
   closeJmCategoryDropdown();
   if (!wasOpen) {
+    // The category control can wrap to either end of the filter row.
+    dd.classList.toggle('align-end', dd.getBoundingClientRect().left > window.innerWidth / 2);
     dd.classList.add('open');
     dd.querySelector('.jm-dd-trigger')?.setAttribute('aria-expanded', 'true');
   }
@@ -128,7 +130,7 @@ document.addEventListener('click', event => {
       const labelEl = dd.querySelector('.jm-dd-label');
       if (labelEl) labelEl.textContent = (LIST_FIELD_OPTIONS.find(([field]) => field === value) || LIST_FIELD_OPTIONS[0])[1];
       dd.querySelectorAll('.jm-dd-option').forEach(el => el.classList.toggle('active', (el.getAttribute('data-value') || 'all') === value));
-      if (state.searchField !== value) { state.searchField = value; loadList(); }
+      if (state.searchField !== value) { state.searchField = value; searchList(); }
     }
     return;
   }
@@ -150,6 +152,7 @@ function toggleListFieldDropdown(event) {
 }
 function setListDue(value) {
   if (state.due === value) return;
+  clearTimeout(loadTimer);
   state.due = value;
   if (value === 'overdue' && state.hideOverdue) setHideOverdue(false);
   loadList();
@@ -304,8 +307,8 @@ function renderJudicialMessages(preserveScroll = false) {
   const pagerHtml = totalPages > 1 ? `<div class="jm-pager"><button class="btn" ${jm.page<=1?'disabled':''} onclick="state.judicialMessages.page--;loadJudicialMessages()">上一页</button><span>第 ${jm.page}/${totalPages} 页 · 共 ${jm.total} 条</span><button class="btn" ${jm.page>=totalPages?'disabled':''} onclick="state.judicialMessages.page++;loadJudicialMessages()">下一页</button></div>` : '';
   content.innerHTML = `<section class="jm-page">
     <div class="jm-hero-wrap">
-      <div class="jm-aurora" aria-hidden="true"><i></i><i></i><i></i></div>
       <header class="jm-hero">
+        <span class="jm-aurora" aria-hidden="true"></span>
         <div class="jm-hero-top">
           <div class="jm-hero-title"><h2>司法短信</h2><span class="jm-hero-total">共 ${jm.total} 条</span>${newCount ? `<span class="jm-hero-new">${newCount} 条新增</span>` : ''}</div>
           ${judicialHealthHtml()}
@@ -317,7 +320,7 @@ function renderJudicialMessages(preserveScroll = false) {
         </div>
         <div class="jm-filter-row">
           <div class="jm-seg" role="tablist">${statusTabs}</div>
-          <label class="jm-search-field"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.4"/><path d="m20.3 20.3-3.9-3.9"/></svg><input placeholder="搜索正文、机构、案件或案号" value="${esc(jm.q)}" onkeydown="if(event.key==='Enter')setJudicialFilter('q',this.value)" onchange="setJudicialFilter('q',this.value)"></label>
+          <label class="jm-search-field"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.4"/><path d="m20.3 20.3-3.9-3.9"/></svg><input placeholder="搜索正文、机构、案件或案号" value="${esc(jm.q)}" onkeydown="if(event.key==='Enter' && !event.isComposing && event.keyCode!==229)setJudicialFilter('q',this.value)" onchange="setJudicialFilter('q',this.value)"></label>
           <div class="jm-dd" id="jmCategoryDd"><button type="button" class="jm-field jm-dd-trigger" onclick="toggleJmCategoryDropdown(event)" aria-haspopup="listbox" aria-expanded="false"><span class="jm-dd-label">${jm.category ? esc(jm.category) : '全部类别'}</span><i class="jm-dd-caret"></i></button><div class="jm-dd-menu" role="listbox" aria-label="按类别筛选"><button type="button" class="jm-dd-option${jm.category ? '' : ' active'}" data-value="">全部类别</button>${categories.map(value=>`<button type="button" class="jm-dd-option${jm.category===value?' active':''}" data-value="${esc(value)}">${esc(value)}</button>`).join('')}</div></div>
           <span class="jm-field"><input type="date" value="${esc(jm.dateFrom)}" title="开始日期" onchange="setJudicialFilter('dateFrom',this.value)"></span>
           <span class="jm-field"><input type="date" value="${esc(jm.dateTo)}" title="结束日期" onchange="setJudicialFilter('dateTo',this.value)"></span>

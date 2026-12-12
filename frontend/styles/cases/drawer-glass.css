@@ -1,505 +1,203 @@
-
-    /* ==========================================================
-       案件抽屉（新建案件 / 案件详情）· 苹果风 · 高级极简 · 液态毛玻璃
-       本层位于所有样式之后，仅在 .drawer 作用域内覆盖，不影响主表等其他区域。
-       ========================================================== */
+    /* 案件与事项抽屉。密集内容使用实色，抽屉打开时只移动一个面板。 */
     .drawer-mask {
-      /* 详情页展开后仅让后方背景变暗，不再做毛玻璃模糊：
-         模糊在动画结束后才可恢复，会有明显的"二次呈现"感。 */
-      background: rgba(15, 20, 32, .34);
+      background: rgba(15, 20, 32, .26);
       backdrop-filter: none;
       -webkit-backdrop-filter: none;
     }
-    .drawer-mask.show { animation: drawerMaskIn .26s ease-out; }
+    .drawer-mask.show { animation: drawerMaskIn var(--apex-duration-normal) ease-out; }
     @keyframes drawerMaskIn { from { opacity: 0; } to { opacity: 1; } }
+    .drawer .case-detail-shortcut[aria-expanded="true"] {
+      color: var(--case-accent-ink);
+      background: var(--primary-weak);
+      border-color: var(--case-accent-ink);
+    }
     .drawer {
-      background:
-        radial-gradient(620px 320px at 88% -90px, rgba(139, 26, 26, .07), transparent 62%),
-        radial-gradient(520px 320px at -80px 22%, rgba(31, 122, 111, .055), transparent 62%),
-        radial-gradient(420px 300px at 60% 108%, rgba(59, 91, 219, .04), transparent 60%),
-        rgba(247, 248, 251, .97);
-      backdrop-filter: none;
-      -webkit-backdrop-filter: none;
-      border-left: 1px solid rgba(255, 255, 255, .55);
-      box-shadow:
-        -36px 0 96px rgba(15, 23, 42, .22),
-        inset 1px 0 0 rgba(255, 255, 255, .42);
-      transform: translateX(103%);
-      will-change: transform;
-      /* 仅保留 transform 合成动画；width 属布局动画，逐帧 reflow 代价过高，
-         宽度切换（detail/edit/contract 模式）改为瞬时完成。 */
-      transition: transform .32s cubic-bezier(.3, .72, .26, 1);
+      --drawer-gutter: var(--apex-space-4);
+      --drawer-secondary: color-mix(in srgb, var(--muted) 80%, var(--text));
+      background: var(--bg);
+      border-left: 1px solid var(--border);
+      box-shadow: var(--apex-shadow-float);
+      transition: transform var(--apex-duration-normal) var(--apex-ease);
     }
-    .drawer.show { transform: translateX(0); }
-    .drawer.contract-workspace-mode {
-      background: var(--panel, #fff);
-      backdrop-filter: none;
-      -webkit-backdrop-filter: none;
+    .drawer.contract-workspace-mode { background: var(--panel); box-shadow: none; }
+    .drawer .drawer-head, .drawer .drawer-foot {
+      background: var(--panel);
+      border-color: var(--border);
       box-shadow: none;
-    }
-    /* —— 抽屉动画期降级 ——
-       遮罩与抽屉主体已改为纯变暗、不带毛玻璃；此处降级作用于抽屉内部
-       十余层毛玻璃小卡（detail-section/头尾栏等），避免滑动期间逐帧
-       重采样造成掉帧，动画窗口（420ms）结束后恢复。 */
-    body.drawer-animating .drawer,
-    body.drawer-animating .drawer *,
-    body.drawer-animating .drawer-mask,
-    body.drawer-animating .drawer-mask * {
-      backdrop-filter: none !important;
-      -webkit-backdrop-filter: none !important;
-    }
-    /* 抽屉打开期间背景极光被完全遮挡，暂停其无限动画，
-       避免它作为 backdrop 采样源持续触发重绘。 */
-    body.drawer-open .jm-aurora i,
-    body.drawer-animating .jm-aurora i { animation-play-state: paused; }
-    .drawer .drawer-head {
-      height: 64px;
-      padding: 0 22px;
-      background: rgba(255, 255, 255, .52);
-      backdrop-filter: blur(24px) saturate(1.6);
-      -webkit-backdrop-filter: blur(24px) saturate(1.6);
-      border-bottom: 1px solid rgba(29, 29, 31, .07);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      padding-inline: var(--drawer-gutter);
     }
     .drawer .drawer-head h2 {
       font-size: 17px;
-      font-weight: 700;
-      letter-spacing: -.014em;
-    }
-    .drawer .drawer-body { background: transparent; padding: 20px; }
-    .drawer .drawer-foot {
-      padding: 14px 22px;
-      background: rgba(255, 255, 255, .52);
-      backdrop-filter: blur(24px) saturate(1.6);
-      -webkit-backdrop-filter: blur(24px) saturate(1.6);
-      border-top: 1px solid rgba(29, 29, 31, .07);
-      box-shadow: none;
-    }
-    .drawer .btn { border-radius: 999px; }
-    .drawer .drawer-head .btn.ghost {
-      background: rgba(255, 255, 255, .6);
-      box-shadow: inset 0 0 0 1px rgba(29, 29, 31, .09), 0 1px 2px rgba(15, 23, 42, .05);
-    }
-    .drawer .drawer-head .btn.ghost:hover {
-      background: #fff;
-      box-shadow: inset 0 0 0 1px rgba(29, 29, 31, .14), 0 6px 16px rgba(15, 23, 42, .10);
-    }
-    .drawer .drawer-foot .btn { padding: 0 18px; }
-    /* —— 玻璃卡片 —— */
-    .drawer .case-detail-main { gap: 12px; }
-    .drawer .detail-section {
-      border: 1px solid rgba(255, 255, 255, .62);
-      border-radius: 18px;
-      background: rgba(255, 255, 255, .60);
-      backdrop-filter: blur(22px) saturate(1.55);
-      -webkit-backdrop-filter: blur(22px) saturate(1.55);
-      box-shadow:
-        0 1px 2px rgba(15, 23, 42, .045),
-        0 18px 44px -22px rgba(15, 23, 42, .16),
-        inset 0 1px 0 rgba(255, 255, 255, .72);
-      transition: box-shadow .25s ease, border-color .25s ease;
-    }
-    .drawer .detail-section:hover {
-      border-color: rgba(255, 255, 255, .88);
-      box-shadow:
-        0 2px 4px rgba(15, 23, 42, .05),
-        0 24px 56px -24px rgba(15, 23, 42, .22),
-        inset 0 1px 0 rgba(255, 255, 255, .8);
-    }
-    .drawer .detail-section h3 {
-      padding: 15px 18px 13px;
-      background: transparent;
-      border-bottom: 0;
-      font-size: 14.5px;
-      font-weight: 700;
-      letter-spacing: -.01em;
+      font-weight: 680;
+      letter-spacing: 0;
       color: var(--text);
     }
-    .drawer .detail-section > h3:not(.case-section-head)::before,
-    .drawer .detail-section h3.case-section-head > span:not(.case-section-tools)::before {
-      content: '';
-      display: inline-block;
-      width: 5px;
-      height: 14px;
-      margin-right: 9px;
-      border-radius: 99px;
-      vertical-align: -2px;
-      background: linear-gradient(180deg, rgba(139, 26, 26, .88), rgba(139, 26, 26, .38));
-      box-shadow: 0 0 0 3px rgba(139, 26, 26, .07);
+    .drawer.detail-mode .drawer-head {
+      min-height: 54px;
+      padding-block: var(--apex-space-2);
+      gap: var(--apex-space-3);
     }
-    .drawer .case-section-head { padding: 0; }
+    .drawer-head-actions:empty { display: none; }
+    .case-drawer-title {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .drawer .drawer-body { padding: var(--drawer-gutter); background: var(--bg); }
+    .drawer .drawer-foot { padding-block: var(--apex-space-2); }
+    .drawer .drawer-foot .btn { padding-inline: var(--apex-space-4); }
+    .drawer .btn { border-radius: var(--apex-radius-md); }
+    .drawer :is(button, summary, [data-copy-field]):focus-visible {
+      outline: 2px solid var(--case-accent-ink);
+      outline-offset: -2px;
+    }
+    .drawer :is(.detail-section, .audit-panel, .new-case-flow-card) {
+      border: 1px solid var(--border);
+      border-radius: var(--apex-radius-lg);
+      background: var(--panel);
+      box-shadow: var(--apex-shadow-sm);
+    }
+    .drawer .detail-section > h3, .drawer .audit-panel-head {
+      min-height: 44px;
+      padding: var(--apex-space-3) var(--drawer-gutter);
+      border-bottom: 1px solid var(--hairline);
+      background: var(--panel);
+      color: var(--text);
+    }
+    .drawer .detail-section > h3, .drawer .case-folder-head h3, .drawer .audit-panel-head h3 {
+      font-size: 15px;
+      font-weight: 680;
+      letter-spacing: 0;
+    }
+    .drawer .detail-section > h3.case-section-head {
+      padding-block: var(--apex-space-1);
+      padding-right: var(--apex-space-2);
+    }
     .drawer .case-section-edit {
-      width: 30px;
-      height: 30px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, .68);
-      box-shadow: inset 0 0 0 1px rgba(29, 29, 31, .08), 0 1px 2px rgba(15, 23, 42, .05);
-      transition: color .18s ease, background .18s ease, box-shadow .18s ease, transform .18s ease;
+      width: var(--apex-close-hit);
+      height: var(--apex-close-hit);
+      color: var(--drawer-secondary);
+      border-radius: var(--apex-radius-sm);
     }
-    .drawer .case-section-edit:hover {
-      color: var(--primary);
-      background: #fff;
-      box-shadow: inset 0 0 0 1px rgba(139, 26, 26, .20), 0 5px 14px rgba(139, 26, 26, .12);
-      transform: translateY(-1px);
+    .drawer .case-section-edit:hover:enabled {
+      color: var(--case-accent-ink);
+      background: var(--primary-weak);
     }
-    .drawer .case-section-tools .btn {
-      border-radius: 999px;
-      min-height: 30px;
-      padding: 4px 12px;
-      font-size: 12px;
-    }
-    /* —— 说明 / 锁定提示 —— */
+    .drawer .case-section-edit:disabled { opacity: .5; }
+    .drawer .case-section-tools .btn { padding-inline: var(--apex-space-3); }
     .drawer .case-edit-note {
-      padding: 10px 14px;
-      border: 1px solid rgba(29, 29, 31, .055);
-      border-radius: 12px;
-      background: rgba(245, 247, 251, .72);
-      color: var(--muted);
-      font-size: 12px;
+      padding: var(--apex-space-2) var(--drawer-gutter);
+      background: var(--panel-soft);
+      color: var(--drawer-secondary);
+      font-size: 13px;
       line-height: 1.6;
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
     }
-    .drawer .case-section-editor { padding: 14px 18px 18px; background: transparent; }
-    /* —— 新建案件流程 · 玻璃步骤条 —— */
-    .drawer .new-case-flow-card {
-      padding: 14px 18px 15px;
-      border: 1px solid rgba(255, 255, 255, .62);
-      border-radius: 18px;
-      background:
-        linear-gradient(115deg, rgba(139, 26, 26, .06), rgba(255, 255, 255, .38) 44%, rgba(31, 122, 111, .05) 100%);
-      backdrop-filter: blur(22px) saturate(1.55);
-      -webkit-backdrop-filter: blur(22px) saturate(1.55);
-      box-shadow:
-        0 1px 2px rgba(15, 23, 42, .045),
-        0 18px 44px -22px rgba(15, 23, 42, .16),
-        inset 0 1px 0 rgba(255, 255, 255, .72);
+    .drawer .case-section-locked .case-edit-note { margin: 0; }
+    .drawer .case-section-editor { background: transparent; }
+    .drawer .case-section-editor .input { border-color: var(--border); background: var(--panel); }
+    .drawer .case-section-editor .input:focus {
+      border-color: var(--case-accent-ink);
+      box-shadow: 0 0 0 var(--apex-space-1) var(--focus);
     }
+    .drawer .case-section-editor :is(dd, td):focus-within {
+      outline: 2px solid var(--case-accent-ink);
+      outline-offset: -2px;
+    }
+
+    /* 查看和编辑共享同一套字段对齐方式。 */
+    .drawer .detail-list :is(dt, dd), .drawer .mini-table :is(th, td) {
+      border-color: var(--hairline);
+      padding: var(--apex-space-2) var(--apex-space-3);
+      line-height: 1.5;
+      font-variant-numeric: tabular-nums;
+    }
+    .drawer .detail-list dt, .drawer .mini-table th {
+      background: var(--panel-soft);
+      color: var(--drawer-secondary);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .drawer .detail-list dd, .drawer .mini-table td { font-size: 13px; color: var(--text); }
+    .drawer .detail-list .wide-label { padding-bottom: var(--apex-space-1); background: var(--panel); }
+    .drawer .detail-list .wide-value { padding-top: 0; }
+    .drawer .detail-list > :nth-last-child(-n+2), .drawer .mini-table tbody tr:last-child td { border-bottom: none; }
+    .drawer :is(dd, td)[data-copy-field]:hover { background: var(--primary-weak); }
+    .drawer :is(dd, td)[data-copy-field].copied { background: var(--success-bg); }
+    .drawer .record-section-toggle { padding-inline: var(--drawer-gutter); background: var(--panel); }
+    .drawer .record-section-toggle:hover { background: var(--panel-soft); }
+    .drawer .empty, .drawer .audit-empty {
+      padding: var(--apex-space-5) var(--drawer-gutter);
+      color: var(--drawer-secondary);
+      font-size: 13px;
+      text-align: center;
+    }
+
+    /* 新建案件步骤 */
+    .drawer .new-case-flow-card { padding: var(--apex-space-3) var(--drawer-gutter); }
     .drawer .new-case-flow-label {
-      margin: 0 0 10px;
-      color: var(--muted);
-      font-size: 11px;
-      font-weight: 760;
-      letter-spacing: .14em;
+      margin-bottom: var(--apex-space-3);
+      color: var(--drawer-secondary);
+      font-size: 13px;
+      font-weight: 600;
     }
     .drawer .new-case-flow-steps {
       list-style: none;
-      margin: 0;
-      padding: 0;
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 10px;
+      grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+      gap: var(--apex-space-2);
     }
     .drawer .new-case-flow-steps li {
-      position: relative;
       display: flex;
       align-items: flex-start;
-      gap: 9px;
-      padding: 10px 11px;
-      border: 1px solid rgba(29, 29, 31, .06);
-      border-radius: 13px;
-      background: rgba(255, 255, 255, .66);
-      box-shadow: 0 1px 2px rgba(15, 23, 42, .04), inset 0 1px 0 rgba(255, 255, 255, .7);
+      gap: var(--apex-space-2);
     }
     .drawer .new-case-flow-steps .step-no {
-      flex: 0 0 auto;
-      width: 22px;
-      height: 22px;
-      border-radius: 999px;
+      flex: none;
+      width: var(--apex-space-5);
+      height: var(--apex-space-5);
+      border-radius: 50%;
       display: grid;
       place-items: center;
-      font-size: 11px;
-      font-weight: 780;
-      font-style: normal;
-      color: var(--primary);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--case-accent-ink);
       background: var(--primary-weak);
-      box-shadow: inset 0 0 0 1px rgba(139, 26, 26, .14);
     }
-    .drawer .new-case-flow-steps b { display: block; font-size: 12.5px; font-weight: 700; color: var(--text); letter-spacing: -.01em; }
+    .drawer .new-case-flow-steps b { display: block; font-size: 13px; color: var(--text); }
     .drawer .new-case-flow-steps i {
       display: block;
-      margin-top: 2px;
       font-style: normal;
-      color: var(--muted);
-      font-size: 11px;
-      line-height: 1.45;
+      color: var(--drawer-secondary);
+      font-size: 12px;
+      line-height: 1.5;
     }
-    .drawer .new-case-flow-steps li:not(:last-child)::after {
-      content: '';
-      position: absolute;
-      top: 50%;
-      right: -8px;
-      width: 6px;
-      height: 1px;
-      background: rgba(29, 29, 31, .18);
-    }
-    /* —— 添加客户 · 主行动按钮 —— */
-    .drawer .case-add-client-empty { min-height: 150px; }
+    .drawer .case-add-client-empty { min-height: 0; padding: var(--apex-space-5); }
     .drawer .case-add-client-btn {
-      min-width: 200px;
-      min-height: 50px;
-      padding: 0 34px;
-      border: 1px solid rgba(139, 26, 26, .22);
-      border-radius: 999px;
-      background: linear-gradient(180deg, rgba(255, 255, 255, .96), rgba(255, 250, 250, .90));
-      color: var(--primary);
-      font-size: 15.5px;
-      font-weight: 700;
-      letter-spacing: .01em;
-      box-shadow:
-        0 14px 32px -14px rgba(139, 26, 26, .30),
-        inset 0 1px 0 rgba(255, 255, 255, .92);
-      transition: transform .2s cubic-bezier(.32, .72, .24, 1), box-shadow .2s ease, background .2s ease, border-color .2s ease;
-    }
-    .drawer .case-add-client-btn:hover {
-      background: linear-gradient(180deg, #fff, #fff7f7);
-      border-color: rgba(139, 26, 26, .38);
-      transform: translateY(-1px);
-      box-shadow:
-        0 18px 40px -14px rgba(139, 26, 26, .36),
-        inset 0 1px 0 rgba(255, 255, 255, .95);
-    }
-    .drawer .case-add-client-btn:active { transform: scale(.97); }
-    /* —— 空状态 —— */
-    .drawer .empty {
-      padding: 32px 16px;
-      color: var(--muted);
-      font-size: 12.5px;
-      letter-spacing: .02em;
-      text-align: center;
-    }
-    /* —— 数据日志 · 玻璃侧栏 —— */
-    .drawer .audit-panel {
-      border: 1px solid rgba(255, 255, 255, .62);
-      border-radius: 18px;
-      background: rgba(255, 255, 255, .55);
-      backdrop-filter: blur(22px) saturate(1.55);
-      -webkit-backdrop-filter: blur(22px) saturate(1.55);
-      box-shadow:
-        0 1px 2px rgba(15, 23, 42, .045),
-        0 18px 44px -22px rgba(15, 23, 42, .16),
-        inset 0 1px 0 rgba(255, 255, 255, .72);
-    }
-    .drawer .audit-panel-head {
-      min-height: 48px;
-      padding: 12px 16px;
-      background: transparent;
-      border-bottom: 1px solid rgba(29, 29, 31, .07);
-    }
-    .drawer .audit-panel-head h3 {
-      font-size: 14.5px;
-      font-weight: 700;
-      letter-spacing: -.01em;
-    }
-    .drawer .audit-panel-head span { font-size: 11.5px; }
-    .drawer .audit-card {
-      border: 1px solid rgba(29, 29, 31, .06);
-      border-radius: 12px;
-      background: rgba(255, 255, 255, .74);
-      box-shadow: 0 1px 2px rgba(15, 23, 42, .05), inset 0 1px 0 rgba(255, 255, 255, .6);
-    }
-    .drawer .audit-empty {
-      padding: 40px 16px;
-      color: var(--muted);
-      font-size: 12.5px;
-      letter-spacing: .02em;
-    }
-    /* —— 表格（客户信息 / 当事人 / 案号）—— */
-    .drawer .mini-table th {
-      padding: 11px 12px;
-      background: rgba(246, 247, 250, .8);
-      color: var(--muted);
-      font-size: 11px;
-      font-weight: 720;
-      letter-spacing: .05em;
-      border-bottom: 1px solid rgba(29, 29, 31, .06);
-    }
-    .drawer .mini-table td {
-      padding: 10px 12px;
-      border-bottom: 1px solid rgba(29, 29, 31, .05);
-      color: var(--text);
-    }
-    .drawer .mini-table tbody tr { transition: background .16s ease; }
-    .drawer .mini-table tbody tr:hover td { background: rgba(139, 26, 26, .03); }
-    .drawer .mini-table tbody tr:last-child td { border-bottom: 0; }
-    /* —— 文件夹工具栏 —— */
-    .drawer .case-folder-summary { padding: 4px 18px 14px; gap: 10px; }
-    .drawer .case-folder-actions .btn {
-      border-radius: 999px;
-      background: rgba(255, 255, 255, .72);
-      box-shadow: inset 0 0 0 1px rgba(29, 29, 31, .08);
-    }
-    .drawer .case-folder-actions .btn:hover { background: #fff; }
-    .drawer .case-archive-list > summary { padding: 10px 18px; }
-    .drawer .case-archive-list > summary { color: var(--muted); }
-    /* —— 折叠记录段（待办 / 开庭 / 保全 / 上诉期）—— */
-    .drawer .record-section-toggle {
-      background: transparent;
+      padding-inline: var(--apex-space-5);
+      border: 1px solid var(--border);
+      border-radius: var(--apex-radius-md);
+      background: var(--panel);
+      color: var(--case-accent-ink);
       font-size: 14px;
-      letter-spacing: -.01em;
     }
-    .drawer .record-section-toggle:hover { background: rgba(255, 255, 255, .5); }
-    /* —— 编辑态输入控件 —— */
-    .drawer .case-section-editor .input,
-    .drawer .detail-edit-table .input,
-    .drawer .detail-edit-list .input {
-      border-radius: 10px;
-      border-color: rgba(29, 29, 31, .13);
-      background: rgba(255, 255, 255, .8);
-      transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
+    .drawer .case-add-client-btn:hover { background: var(--primary-weak); border-color: var(--case-accent-ink); box-shadow: none; }
+
+    /* 文件夹与文书 */
+    .drawer .case-folder-summary {
+      padding: var(--apex-space-3) var(--drawer-gutter);
+      flex-wrap: wrap;
+      gap: var(--apex-space-2);
     }
-    .drawer .case-section-editor .input:focus,
-    .drawer .detail-edit-table .input:focus,
-    .drawer .detail-edit-list .input:focus {
-      border-color: rgba(139, 26, 26, .42);
-      background: #fff;
-      box-shadow: 0 0 0 4px rgba(139, 26, 26, .10);
-      outline: none;
-    }
-    .drawer .case-inline-add { border-radius: 999px; }
-    /* —— 暗色模式 —— */
-    html.dark-mode .drawer-mask,
-    body.dark-mode .drawer-mask {
-      background: rgba(2, 6, 14, .46);
-      backdrop-filter: none;
-      -webkit-backdrop-filter: none;
-    }
-    html.dark-mode .drawer,
-    body.dark-mode .drawer {
-      background:
-        radial-gradient(620px 320px at 88% -90px, rgba(240, 184, 162, .06), transparent 62%),
-        radial-gradient(520px 320px at -80px 22%, rgba(94, 234, 212, .045), transparent 62%),
-        rgba(18, 25, 37, .82);
-      backdrop-filter: blur(40px) saturate(1.5);
-      -webkit-backdrop-filter: blur(40px) saturate(1.5);
-      border-left-color: rgba(255, 255, 255, .08);
-      box-shadow: -36px 0 96px rgba(0, 0, 0, .5), inset 1px 0 0 rgba(255, 255, 255, .05);
-    }
-    html.dark-mode .drawer .drawer-head,
-    body.dark-mode .drawer .drawer-head,
-    html.dark-mode .drawer .drawer-foot,
-    body.dark-mode .drawer .drawer-foot {
-      background: rgba(20, 27, 39, .55);
-      border-color: rgba(255, 255, 255, .07);
-    }
-    html.dark-mode .drawer .detail-section,
-    body.dark-mode .drawer .detail-section,
-    html.dark-mode .drawer .audit-panel,
-    body.dark-mode .drawer .audit-panel,
-    html.dark-mode .drawer .new-case-flow-card,
-    body.dark-mode .drawer .new-case-flow-card {
-      border-color: rgba(255, 255, 255, .08);
-      background: rgba(24, 32, 46, .58);
-      box-shadow:
-        0 1px 2px rgba(0, 0, 0, .25),
-        0 18px 44px -22px rgba(0, 0, 0, .5),
-        inset 0 1px 0 rgba(255, 255, 255, .05);
-    }
-    html.dark-mode .drawer .detail-section:hover,
-    body.dark-mode .drawer .detail-section:hover {
-      border-color: rgba(255, 255, 255, .13);
-    }
-    html.dark-mode .drawer .detail-section > h3:not(.case-section-head)::before,
-    html.dark-mode .drawer .detail-section h3.case-section-head > span:not(.case-section-tools)::before,
-    body.dark-mode .drawer .detail-section > h3:not(.case-section-head)::before,
-    body.dark-mode .drawer .detail-section h3.case-section-head > span:not(.case-section-tools)::before {
-      background: linear-gradient(180deg, rgba(240, 184, 162, .9), rgba(240, 184, 162, .4));
-      box-shadow: 0 0 0 3px rgba(240, 184, 162, .10);
-    }
-    html.dark-mode .drawer .case-section-edit,
-    body.dark-mode .drawer .case-section-edit {
-      background: rgba(255, 255, 255, .06);
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .09);
-    }
-    html.dark-mode .drawer .case-section-edit:hover,
-    body.dark-mode .drawer .case-section-edit:hover {
-      background: rgba(255, 255, 255, .12);
-      box-shadow: inset 0 0 0 1px rgba(240, 184, 162, .25), 0 5px 14px rgba(0, 0, 0, .3);
-    }
-    html.dark-mode .drawer .drawer-head .btn.ghost,
-    body.dark-mode .drawer .drawer-head .btn.ghost {
-      background: rgba(255, 255, 255, .07);
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .10);
-      color: var(--text);
-    }
-    html.dark-mode .drawer .drawer-head .btn.ghost:hover,
-    body.dark-mode .drawer .drawer-head .btn.ghost:hover {
-      background: rgba(255, 255, 255, .13);
-    }
-    html.dark-mode .drawer .case-edit-note,
-    body.dark-mode .drawer .case-edit-note {
-      border-color: rgba(255, 255, 255, .07);
-      background: rgba(255, 255, 255, .045);
-      color: var(--muted);
-    }
-    html.dark-mode .drawer .new-case-flow-steps li,
-    body.dark-mode .drawer .new-case-flow-steps li {
-      border-color: rgba(255, 255, 255, .08);
-      background: rgba(255, 255, 255, .05);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05);
-    }
-    html.dark-mode .drawer .new-case-flow-steps li:not(:last-child)::after,
-    body.dark-mode .drawer .new-case-flow-steps li:not(:last-child)::after {
-      background: rgba(255, 255, 255, .16);
-    }
-    html.dark-mode .drawer .case-add-client-btn,
-    body.dark-mode .drawer .case-add-client-btn {
-      border-color: rgba(240, 184, 162, .28);
-      background: linear-gradient(180deg, rgba(240, 184, 162, .12), rgba(240, 184, 162, .05));
-      color: var(--primary);
-      box-shadow: 0 14px 32px -14px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .08);
-    }
-    html.dark-mode .drawer .case-add-client-btn:hover,
-    body.dark-mode .drawer .case-add-client-btn:hover {
-      background: linear-gradient(180deg, rgba(240, 184, 162, .18), rgba(240, 184, 162, .08));
-      border-color: rgba(240, 184, 162, .45);
-    }
-    html.dark-mode .drawer .audit-card,
-    body.dark-mode .drawer .audit-card {
-      border-color: rgba(255, 255, 255, .07);
-      background: rgba(255, 255, 255, .05);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04);
-    }
-    html.dark-mode .drawer .mini-table th,
-    body.dark-mode .drawer .mini-table th {
-      background: rgba(255, 255, 255, .04);
-      border-bottom-color: rgba(255, 255, 255, .08);
-      color: var(--muted);
-    }
-    html.dark-mode .drawer .mini-table td,
-    body.dark-mode .drawer .mini-table td { border-bottom-color: rgba(255, 255, 255, .06); }
-    html.dark-mode .drawer .mini-table tbody tr:hover td,
-    body.dark-mode .drawer .mini-table tbody tr:hover td { background: rgba(240, 184, 162, .05); }
-    html.dark-mode .drawer .case-folder-actions .btn,
-    body.dark-mode .drawer .case-folder-actions .btn {
-      background: rgba(255, 255, 255, .06);
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .10);
-    }
-    html.dark-mode .drawer .case-folder-actions .btn:hover,
-    body.dark-mode .drawer .case-folder-actions .btn:hover { background: rgba(255, 255, 255, .12); }
-    html.dark-mode .drawer .case-section-editor .input,
-    html.dark-mode .drawer .detail-edit-table .input,
-    html.dark-mode .drawer .detail-edit-list .input,
-    body.dark-mode .drawer .case-section-editor .input,
-    body.dark-mode .drawer .detail-edit-table .input,
-    body.dark-mode .drawer .detail-edit-list .input {
-      border-color: rgba(255, 255, 255, .12);
-      background: rgba(255, 255, 255, .05);
-      color: var(--text);
-    }
-    html.dark-mode .drawer .case-section-editor .input:focus,
-    html.dark-mode .drawer .detail-edit-table .input:focus,
-    html.dark-mode .drawer .detail-edit-list .input:focus,
-    body.dark-mode .drawer .case-section-editor .input:focus,
-    body.dark-mode .drawer .detail-edit-table .input:focus,
-    body.dark-mode .drawer .detail-edit-list .input:focus {
-      border-color: rgba(240, 184, 162, .45);
-      background: rgba(255, 255, 255, .08);
-      box-shadow: 0 0 0 4px rgba(240, 184, 162, .12);
-    }
+    .drawer .case-folder-actions { flex-wrap: wrap; max-width: 100%; }
+    .drawer .case-folder-status:not(.unbound):not(.offline) { color: var(--success); }
+    .drawer .case-folder-status.offline { color: var(--danger); }
+    .drawer .case-archive-list > summary { padding: var(--apex-space-2) var(--drawer-gutter); color: var(--drawer-secondary); }
+    .drawer .case-archive-list > summary:hover { background: var(--panel-soft); color: var(--case-accent-ink); }
+    .drawer #caseAutomationPanel > p { padding: var(--apex-space-3) var(--drawer-gutter); overflow-wrap: anywhere; }
     @media (max-width: 720px) {
+      .drawer { --drawer-gutter: var(--apex-space-3); }
       .drawer .new-case-flow-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .drawer .new-case-flow-steps li:not(:last-child)::after { display: none; }
-      .drawer .drawer-head { padding: 0 14px; }
-      .drawer .drawer-body { padding: 12px; }
-      .drawer .drawer-foot { padding: 12px 14px; }
     }

@@ -55,13 +55,14 @@ function setupHeaderScroll() {
   };
 
   // 使用passive选项提高滚动性能
+  if (modal.headerScroll) modal.removeEventListener('scroll', modal.headerScroll);
   modal.addEventListener('scroll', scrollHandler, { passive: true });
-  modal.dataset.scrollHandler = 'true';
+  modal.headerScroll = scrollHandler;
 }
 
 function cleanupHeaderScroll() {
   const modal = $('detail-modal-content');
-  if (modal && modal.dataset.scrollHandler) {
+  if (modal?.headerScroll) {
     const header = modal.querySelector('.modal-header');
     if (header) {
       header.classList.remove('hidden');
@@ -72,10 +73,9 @@ function cleanupHeaderScroll() {
       clearTimeout(scrollTimeout);
       scrollTimeout = null;
     }
-    // 移除所有滚动事件监听器
-    const newModal = modal.cloneNode(true);
-    newModal.dataset.scrollHandler = '';
-    modal.parentNode.replaceChild(newModal, modal);
+    // 只解绑本次监听，不复制整篇正文和所有已绑定的交互节点。
+    modal.removeEventListener('scroll', modal.headerScroll);
+    delete modal.headerScroll;
   }
 }
 
@@ -230,14 +230,22 @@ async function openDetail(id) {
     openArticleInTab(id, '文章详情');
     return;
   }
-  console.log('openDetail called with id:', id);
   currentArticleId = id;
+  state.currentArticle = null;
   notesVisible = true;
-  $('detail-modal').classList.add('open');
+  const modal = $('detail-modal');
+  const request = modal.articleRequest = Symbol();
+  const isCurrent = () => modal.articleRequest === request && modal.classList.contains('open');
+  modal.classList.add('open');
+  clearTimeout(detailSearch.timer);
+  _clearDetailHighlights();
+  state.noteSelectedText = '';
+  state.noteSelectionAnchor = null;
+  state.pendingPdfPageNote = 0;
   document.getElementById('relations-panel')?.classList.add('hidden');
   // 隐藏列表翻页按钮，避免其透过文章阅读弹窗显示
   const fpEl = document.getElementById('floating-pagination');
-  if (fpEl) fpEl.dataset.hiddenByDetail = fpEl.style.display || 'none';
+  if (fpEl && !fpEl.dataset.hiddenByDetail) fpEl.dataset.hiddenByDetail = fpEl.style.display || 'none';
   if (fpEl && fpEl.style.display !== 'none') fpEl.style.display = 'none';
   $('detail-title').textContent = '加载中…';
   $('detail-meta').innerHTML = '';
@@ -245,14 +253,16 @@ async function openDetail(id) {
   detailSummaryEl.textContent = '';
   detailSummaryEl.classList.remove('has-content');
   detailSummaryEl.style.display = '';
+  _readerFormatHistory.delete($('detail-body'));
   $('detail-body').textContent = '';
   $('notes-list').innerHTML = '';
   $('note-input').value = '';
+  $('note-input').placeholder = '添加笔记…';
   // btn-edit-summary 已移到摘要浮动窗口内部，不需要单独处理
 
   try {
-    console.log('Fetching article details...');
     const a = await apiFetch(`/api/articles/${id}`);
+    if (!isCurrent()) return;
     state.currentArticle = a;
     const title = a.title;
     $('detail-title').textContent = title;
@@ -260,43 +270,17 @@ async function openDetail(id) {
     // 为全屏模式设置标题
     $('detail-modal-content').setAttribute('data-title', title);
 
-    const domains = renderArticleDomainTags(a, true);
-
-    const sourceTag = `<span class="meta-tag source">${
-      a.source_type === 'url' ? '网页' : '本地文件'
-    }</span>`;
-    const dateTag = `<span class="meta-tag date">${formatDate(a.created_at)}</span>`;
-
-    // 提取作者标签
-    const tags = a.tags || [];
-    const authorTag = tags
-      .filter(t => t.startsWith('作者:'))
-      .map(t => {
-        const author = t.replace('作者:', '');
-        return `<button type="button" class="meta-tag author" data-author="${escapeHtml(author)}" onclick="openEditAuthorModal(this.dataset.author)">${ARTICLE_META_PERSON_ICON}<span>${escapeHtml(author)}</span></button>`;
-      })
-      .join('');
-
-    // 提取非作者标签
-    const customTags = tags
-      .filter(t => !t.startsWith('作者:'))
-      .map(t => `<span class="meta-tag tag">${ARTICLE_META_TAG_ICON}<span>${escapeHtml(t)}</span></span>`)
-      .join('');
-
-    // 编辑标签按钮
-    const editTagsBtn = `<button class="btn-secondary article-meta-edit-btn" title="编辑标签" aria-label="编辑标签" onclick="openEditTagsModal()">${ARTICLE_META_EDIT_ICON}<span>编辑标签</span></button>`;
-
-    const sourceLink = renderArticleReaderSource(a);
-
-    $('detail-meta').innerHTML = renderArticleReaderMeta(domains + customTags, sourceTag + authorTag + dateTag + sourceLink + editTagsBtn);
+    $('detail-meta').innerHTML = renderArticleDetailMeta(a);
     setupArticleTagRows($('detail-meta'));
     // 正文与智能目录一起渲染：系统生成的目录不再插入正文，改由左侧侧栏展示
     const detailWorkbook = /\.xlsx?$/i.test(a.source_filename || a.source_localpath || '');
-    const renderedBody = detailWorkbook ? {html:'', toc:[]} : renderStoredArticleBody(a);
+    const renderedBody = detailWorkbook ? {toc:[]} : renderStoredArticleBody(a);
     renderModalDetailSidebar(a.summary || '', renderedBody.toc);
-    $('detail-body').innerHTML = detailWorkbook
-      ? `<iframe class="article-workbook-frame" data-article-id="${Number(a.id)}" title="文章电子表格" src="/article-spreadsheet?article_id=${Number(a.id)}"></iframe>`
-      : renderedBody.html;
+    if (detailWorkbook) {
+      $('detail-body').innerHTML = `<iframe class="article-workbook-frame" data-article-id="${Number(a.id)}" title="文章电子表格" src="/article-spreadsheet?article_id=${Number(a.id)}"></iframe>`;
+    } else {
+      $('detail-body').replaceChildren(renderedBody.fragment);
+    }
     enhancePdfPageGalleries($('detail-body'));
 
     // 重新设置文本选中功能（因为innerHTML会重置DOM）
@@ -310,9 +294,10 @@ async function openDetail(id) {
     $('notes-panel').classList.remove('hidden');
 
     // 加载笔记
-    await loadNotes(id);
-    await registerArticleRelationOpen(id);
+    await Promise.all([loadNotes(id), registerArticleRelationOpen(id)]);
+    if (!isCurrent()) return;
     await loadArticleRelations(id);
+    if (!isCurrent()) return;
 
     // 处理正文字符偏移定位（从列表搜索结果点击进入）
     if (state.pendingScrollOffset !== null) {
@@ -320,7 +305,7 @@ async function openDetail(id) {
       const citationQuote = state.pendingCitationQuote;
       state.pendingScrollOffset = null;
       state.pendingCitationQuote = null;
-      setTimeout(() => scrollBodyToOffset(offset, citationQuote), 150);
+      setTimeout(() => { if (isCurrent()) scrollBodyToOffset(offset, citationQuote); }, 150);
     }
 
     // 处理 AI 引用来源关键词高亮定位（点击引用来源卡片进入）
@@ -329,6 +314,7 @@ async function openDetail(id) {
       console.log('openDetail: 处理pendingHighlight', { kw });
       state.pendingHighlight = null;
       setTimeout(() => {
+        if (!isCurrent()) return;
         // 清理关键词：去除标点符号和过长的内容
         const cleanedKw = kw.replace(/[…（）【】《》「」\"'.,;:?!()]/g, '').trim();
         console.log('清理后的关键词:', cleanedKw);
@@ -355,6 +341,7 @@ async function openDetail(id) {
     // 设置标题栏滚动隐藏/显示
     setupHeaderScroll();
   } catch (e) {
+    if (!isCurrent()) return;
     console.error('openDetail error:', e);
     $('detail-title').textContent = '加载失败';
     $('detail-body').innerHTML = `<p style="color:var(--danger)">${escapeHtml(e.message)}</p>`;
@@ -382,6 +369,7 @@ function onDetailSearchInput() {
 }
 
 function onDetailSearchKeydown(e) {
+  if (e.isComposing || e.keyCode === 229) return;
   const dropdown = $('detail-search-dropdown');
   const count = detailSearch.matches.length;
   if (e.key === 'Enter') {
@@ -407,6 +395,8 @@ function onDetailSearchKeydown(e) {
       updateDetailDropdownHighlight();
     }
   } else if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
     clearDetailSearch();
   }
 }
@@ -542,13 +532,7 @@ function detailSearchNav(dir) {
 }
 
 function _activateMatch(idx) {
-  detailSearch.matches.forEach((m, i) => {
-    m.classList.toggle('detail-search-active', i === idx);
-  });
-  const active = detailSearch.matches[idx];
-  if (active) {
-    active.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }
+  activateReaderMatch(detailSearch, idx, 'detail-search-active');
   const countEl = $('detail-search-count');
   if (countEl) countEl.textContent = `${idx + 1}/${detailSearch.matches.length}`;
 }
@@ -559,6 +543,7 @@ function _clearDetailHighlights() {
   const scope = $('detail-modal') || document;
   unwrapDetailSearchMarks(scope);
   detailSearch.matches = [];
+  detailSearch.activeParts = null;
   detailSearch.current = -1;
   // 隐藏下拉列表
   const dropdown = $('detail-search-dropdown');
@@ -568,7 +553,7 @@ function _clearDetailHighlights() {
 function _highlightInNode(root, keyword, sectionName) {
   if (!root) return;
   try {
-  detailSearch.matches.push(...highlightVisibleText(root, keyword, sectionName || '正文'));
+    for (const match of highlightVisibleText(root, keyword, sectionName || '正文')) detailSearch.matches.push(match);
   } catch(e) { console.error('[Search]', e); }
 }
 
@@ -586,7 +571,8 @@ function closeDetailModal() {
     const panes = summaryEl.querySelector('.sidebar-panes');
     if (panes) delete panes.dataset.expand;
   }
-  currentArticleId = null;
+  delete $('detail-modal').articleRequest;
+  syncArticleContextFromTab(tabState.tabs.find(tab => tab.id === tabState.activeTabId));
 
   // 恢复列表翻页按钮的显示状态
   const fpEl = document.getElementById('floating-pagination');
@@ -596,7 +582,13 @@ function closeDetailModal() {
   }
 
   // 清理文章内搜索状态
+  clearTimeout(detailSearch.timer);
   _clearDetailHighlights();
+  const body = $('detail-body');
+  body.onscroll = null;
+  _readerFormatHistory.delete(body);
+  _hideReaderSelectionMenu();
+  delete body.readerOutline;
   if ($('detail-search-input')) $('detail-search-input').value = '';
   if ($('detail-search-count')) { $('detail-search-count').style.display = 'none'; }
   if ($('detail-search-nav')) { $('detail-search-nav').style.display = 'none'; }

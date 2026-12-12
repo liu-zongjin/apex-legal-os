@@ -1,5 +1,3 @@
-#caseAutomationPanel:has(.case-folder-entry-pair) { container: case-folder-card / inline-size; }
-
 #caseAutomationPanel,
 .case-folder-liquid-menu { --case-folder-highlight: var(--primary); }
 
@@ -7,11 +5,89 @@
   --case-folder-highlight: color-mix(in srgb, var(--primary) 42%, var(--text));
 }
 
-#caseAutomationPanel .case-folder-actions:has(.case-folder-entry-pair) {
+.case-folder-head {
+  --case-folder-action-size: 36px;
+  flex-wrap: wrap;
+  padding: var(--apex-space-2) var(--drawer-gutter);
+  border-bottom: 1px solid var(--hairline);
+}
+
+#caseAutomationPanel .case-folder-head h3 {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+.case-folder-head .case-folder-actions {
   flex-wrap: wrap;
   max-width: 100%;
+  margin-left: 0;
   gap: var(--apex-space-2);
-  margin-inline-start: auto;
+}
+
+.case-folder-head + .case-folder-summary { display: block; }
+
+.case-folder-identity,
+.case-folder-location {
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-2);
+}
+
+.case-folder-location {
+  --disclosure-size: var(--apex-space-6);
+  align-items: flex-start;
+  gap: 0;
+  margin-top: var(--apex-space-1);
+  margin-left: calc(-1 * var(--apex-space-1));
+  color: var(--drawer-secondary);
+  font-size: 12px;
+  line-height: var(--disclosure-size);
+}
+
+.case-folder-disclosure {
+  display: grid;
+  place-items: center;
+  flex: 0 0 var(--disclosure-size);
+  height: var(--disclosure-size);
+  padding: 0;
+  border: 0;
+  border-radius: var(--apex-radius-sm);
+  color: inherit;
+  background: transparent;
+}
+.case-folder-disclosure:hover { background: var(--panel-soft); color: var(--text); }
+#caseAutomationPanel .case-archive-list > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-2);
+  list-style: none;
+}
+#caseAutomationPanel .case-archive-list > summary::-webkit-details-marker { display: none; }
+#caseAutomationPanel .case-archive-list > summary::before { margin-left: var(--apex-space-1); }
+.case-folder-disclosure::before,
+#caseAutomationPanel .case-archive-list > summary::before {
+  content: "";
+  box-sizing: border-box;
+  width: var(--apex-space-2);
+  height: var(--apex-space-2);
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.case-folder-disclosure[aria-expanded="true"]::before,
+#caseAutomationPanel .case-archive-list[open] > summary::before { transform: rotate(45deg); }
+#caseFolderPath {
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+.case-folder-disclosure[aria-expanded="true"] + #caseFolderPath {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
 }
 
 .case-folder-entry-pair {
@@ -19,7 +95,6 @@
   align-items: center;
   flex: none;
   gap: var(--apex-space-2);
-  --case-folder-action-size: 42px;
 }
 
 #caseAutomationPanel .btn.case-folder-finder-btn {
@@ -29,10 +104,10 @@
   box-shadow: none;
 }
 
+#caseAutomationPanel .btn.case-folder-finder-btn,
 #caseAutomationPanel .btn.case-folder-workflows-btn,
 #caseAutomationPanel .btn.case-folder-tools-btn {
   height: var(--case-folder-action-size);
-  border-radius: 999px;
   white-space: nowrap;
 }
 
@@ -41,32 +116,29 @@
   gap: var(--apex-space-2);
   padding: 0 var(--apex-space-3) 0 var(--apex-space-2);
   border-color: var(--case-folder-workflows-bg);
-  background: linear-gradient(145deg, color-mix(in srgb, var(--case-folder-workflows-bg) 94%, white), var(--case-folder-workflows-bg));
+  background: var(--case-folder-workflows-bg);
   color: white;
-  font-size: 14px;
-  font-weight: 700;
-  box-shadow: var(--apex-shadow-sm), inset 0 1px 0 color-mix(in srgb, currentColor 20%, transparent);
+  font-size: 13px;
+  font-weight: 650;
 }
 
 #caseAutomationPanel .btn.case-folder-workflows-btn:hover {
-  background: var(--case-folder-workflows-bg);
-  box-shadow: var(--apex-shadow-sm), 0 4px 12px color-mix(in srgb, var(--case-folder-workflows-bg) 24%, transparent);
+  background: color-mix(in srgb, var(--case-folder-workflows-bg) 90%, black);
 }
 
 .case-folder-workflows-icon {
   display: grid;
   place-items: center;
   flex: none;
-  width: 26px;
-  height: 26px;
-  border-radius: var(--apex-radius-sm);
-  background: color-mix(in srgb, currentColor 17%, transparent);
+  width: var(--apex-space-5);
+  height: var(--apex-space-5);
 }
 
 .case-folder-workflows-icon svg { width: 18px; height: 18px; }
 .case-folder-workflows-arrow { width: var(--apex-icon-sm); height: var(--apex-icon-sm); }
 
 #caseAutomationPanel .btn.case-folder-tools-btn {
+  border-radius: 50%;
   width: var(--case-folder-action-size);
   justify-content: center;
   padding: 0;
@@ -184,13 +256,9 @@
   color: color-mix(in srgb, var(--apex-danger) 52%, var(--text));
 }
 
-@container case-folder-card (max-width: 456px) {
-  .case-folder-summary { flex-wrap: wrap; }
-  #caseAutomationPanel .case-folder-actions:has(.case-folder-entry-pair) {
-    justify-content: flex-end;
-    flex-basis: 100%;
-    order: 4;
-  }
+@media (pointer: coarse) {
+  .case-folder-head { --case-folder-action-size: 42px; }
+  .case-folder-location { --disclosure-size: var(--apex-close-hit); }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -38,8 +38,13 @@
 
   function aggregateDomNodes(doc, depth = 0) {
     let count = doc.getElementsByTagName('*').length;
-    if(depth < 3) doc.querySelectorAll('iframe').forEach(frame=>{
-      try { if(frame.contentDocument) count += aggregateDomNodes(frame.contentDocument, depth + 1); } catch(_){}
+    if (depth < 3) doc.querySelectorAll('iframe').forEach(frame => {
+      // WebKit reports a sandbox violation even when the exception is caught.
+      if (frame.hasAttribute('sandbox') && !frame.sandbox.contains('allow-same-origin')) return;
+      try {
+        const child = frame.contentDocument;
+        if (child) count += aggregateDomNodes(child, depth + 1);
+      } catch (_) { /* Other origins do not expose a document. */ }
     });
     return Math.min(1000000, count);
   }

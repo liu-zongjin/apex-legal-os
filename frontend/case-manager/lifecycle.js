@@ -14,6 +14,9 @@ document.addEventListener('visibilitychange', () => {
 (window.ApexLifecycle?.interval || window.setInterval)(() => {
   if (!document.hidden && activeTab === 'judicialMessages' && !state.offlineMode) loadJudicialMessages(true);
 }, 60000);
+window.matchMedia('(max-width: 760px)').addEventListener('change', () => {
+  if (activeTab === 'caseCalendar') renderCaseCalendar();
+});
 let lastMobileRecordLayout = isMobileCaseCardMode();
 window.addEventListener('resize', () => {
   updateTopAdd();
@@ -22,7 +25,8 @@ window.addEventListener('resize', () => {
   const mobileLayout = isMobileCaseCardMode();
   if (mobileLayout !== lastMobileRecordLayout) {
     lastMobileRecordLayout = mobileLayout;
-    renderTable();
+    // The mobile and desktop controls share state, but have different markup.
+    if (document.querySelector('.list-hero')) render();
   }
 });
 document.addEventListener('pointerdown', (event) => {

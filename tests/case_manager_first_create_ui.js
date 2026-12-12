@@ -12,6 +12,7 @@ async function fixture(browser, width) {
   let releaseResponse;
   let requestArrived;
   const requestStarted = new Promise(resolve => { requestArrived = resolve; });
+  const collectionRequests = [];
   const cases = Array.from({ length: 40 }, (_, index) => ({
     id: index + 1, title: `匿名测试案件 ${index + 1}`, current_stage: '一审',
     updated_at: '2026-11-24T12:00:00+08:00', pinned: index < 3,
@@ -38,8 +39,12 @@ async function fixture(browser, width) {
       await new Promise(resolve => { releaseResponse = resolve; });
       return route.fulfill({ json: { items: [] } });
     }
-    if (pathname === '/api/case-manager/cases' && !searchParams.has('status')) {
-      return route.fulfill({ json: { items: cases, total: cases.length } });
+    if (pathname === '/api/case-manager/cases') {
+      const status = searchParams.get('status');
+      if (status) collectionRequests.push(status);
+      const rows = status ? [{ id: 77, title: '历史记录' }] : cases;
+      const items = rows.filter(row => row.title.includes(searchParams.get('q') || ''));
+      return route.fulfill({ json: { items, total: items.length } });
     }
     if (pathname.startsWith('/api/')) return route.fulfill({
       json: pathname.endsWith('/offline-snapshot')
@@ -53,7 +58,7 @@ async function fixture(browser, width) {
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('http://stella.test/case-manager', { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__apexCaseManagerInteractive === true);
-  return { context, page, errors, requestStarted, release: () => releaseResponse() };
+  return { context, page, errors, collectionRequests, requestStarted, release: () => releaseResponse() };
 }
 
 async function backgroundRefreshDuringClick(page, target, requestStarted, release) {
@@ -89,14 +94,36 @@ async function checkEditPosition(page, width) {
   assert.ok(Math.abs(await scroller.evaluate(node => node.scrollTop) - startingTop) <= 1, 'leaving edit mode preserves scroll');
 }
 
+async function checkCaseSearch({page, collectionRequests}, width) {
+  const desktop = width > 900;
+  const input = page.locator(desktop ? '[data-apex-page-search]' : '.mobile-filter-search');
+  const row = desktop ? '.table-cases tr[data-stella-case-id]' : '.mobile-record-cases';
+  const archive = page.locator('[data-collection="archived"]');
+  const requests = collectionRequests.length;
+  assert.equal(await page.locator('.collapsed-body > *').count(), 0);
+  await input.fill('无匹配案件');
+  await input.press('Enter');
+  await page.locator('.table-wrap .empty').first().waitFor();
+  assert.equal(await page.locator(row).count(), 0);
+  await archive.locator('.collapsed-title-btn').click();
+  await archive.getByText('历史记录').waitFor();
+  await archive.locator('.collapsed-title-btn').click();
+  assert.equal(await archive.locator('.collapsed-body > *').count(), 0);
+  await input.press('Escape');
+  await page.locator(row).nth(39).waitFor({state: 'attached'});
+  assert.equal(await input.inputValue(), '');
+  assert.equal(collectionRequests.length, requests, 'active search must not reload unrelated collections');
+}
+
 async function check(engine, name, width) {
   const browser = await engine.launch({
     headless: true,
-    ...(engine === chromium ? { executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' } : {}),
+    ...(engine === chromium ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {}),
   });
   try {
     const f = await fixture(browser, width);
     await checkEditPosition(f.page, width);
+    await checkCaseSearch(f, width);
     await backgroundRefreshDuringClick(f.page, '#topAddBtn', f.requestStarted, f.release);
     assert.equal(await f.page.locator('#drawer').evaluate(el => el.classList.contains('show')), true,
       `${name} ${width}: first click must open the new case drawer`);

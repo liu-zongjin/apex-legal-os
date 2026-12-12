@@ -114,7 +114,6 @@ body.dark-mode .case-record-content .case-record-preview:not(.case-record-previe
 }
 body.dark-mode .case-record-preview { color: var(--reader-text); }
 body.dark-mode .case-record-preview p.body-heading { border-color: var(--reader-line); color: #edf1f6; }
-
 @media (max-width: 760px) {
   .case-record-preview { font-size: 14.5px; line-height: 1.85; }
   .case-record-preview p { text-indent: 0; }
@@ -614,11 +613,11 @@ body.dark-mode .case-record-preview blockquote {
 body.dark-mode .case-record-content .case-record-preview.case-record-preview { color: var(--text); }
 .tab-article-detail .case-record-preview {
   color:var(--reader-text);
-  font-size:15px; line-height:1.95; letter-spacing:.006em;
+  font-size:16px; line-height:1.85; letter-spacing:normal;
 }
 .tab-article-detail .case-record-preview p { margin:0 0 1.08em; }
 .tab-article-detail .case-record-preview p.body-heading {
-  margin:2em 0 .8em; padding-bottom:.42em; border-bottom:1px solid var(--reader-line);
+  margin:1.6em 0 .65em; padding-bottom:.42em; border-bottom:1px solid var(--reader-line);
   color:#2e2e33; font-size:19px; font-weight:740;
 }
 body.dark-mode .tab-article-detail .case-record-preview p.body-heading { color:#edf1f6; }
@@ -687,9 +686,8 @@ body.dark-mode .tab-article-detail .case-record-preview :is(
 ) {
   background: var(--reader-paper, var(--bg-card)) !important;
 }
-
 @media (max-width:760px) {
-  .tab-article-detail .case-record-preview { font-size:14.5px; line-height:1.85; }
+  .tab-article-detail .case-record-preview { font-size:15px; }
 }
 :is(.tab-article-detail .case-record-preview, .case-record-preview, .detail-body, .case-record-content .body-editor) .body-web-import p {
   margin: 0 0 .85em;

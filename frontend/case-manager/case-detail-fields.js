@@ -264,24 +264,24 @@ function courtOnlineAsideHtml(item) {
   const caseCards = (co.cases || []).map(c => {
     const updatedAt = fmt(c.update_date || c.filing_date) || '';
     return `
-    <div class="co-link-row co-link-expandable" onclick="toggleCourtOnlineCard(this,'cases',${Number(c.id)})" title="点击展开官网详情">
-      <div class="co-link-head">
-        <div class="co-link-badges">
+    <div class="co-link-row co-link-expandable" onclick="if (!event.target.closest('.co-link-expand')) toggleCourtOnlineCard(this,'cases',${Number(c.id)})">
+      <button class="co-link-head" type="button" aria-expanded="false" aria-label="官网案件详情 ${esc(c.case_number || c.case_name || '')}">
+        <span class="co-link-badges">
           <span class="co-link-caret" aria-hidden="true"></span>
           <span class="court-kind-badge kind-cases">${esc(c.business_type || '案件')}</span>
           ${courtStageBadge(c.stage)}
-        </div>
+        </span>
         <span class="co-link-date" title="更新时间：${esc(updatedAt || '—')}">${esc(dateOnly(c.update_date || c.filing_date) || '—')}</span>
-      </div>
+      </button>
       <div class="co-link-title" title="${esc(c.case_name || '')}">${esc(c.case_name || c.case_number || '官网案件')}</div>
       <div class="co-link-meta">${metaPartsHtml([c.case_number, c.court_name, c.judge ? `承办 ${c.judge}` : ''])}</div>
       <div class="co-link-foot">
         <div class="co-link-actions">
-          <button class="court-action co-link-secondary" type="button" onclick="event.stopPropagation();courtJumpToKind('cases', '${esc(c.case_number || '')}')">在一张网中查看</button>
-          <button class="court-action primary" type="button" onclick="event.stopPropagation();openCourtSyncPlan(${Number(item.id)}, ${Number(c.id)})" title="智能检测官网案件信息并同步到本案对应字段">同步到案件</button>
+          <button class="court-action co-link-secondary" type="button" data-query="${esc(c.case_number || '')}" onclick="event.stopPropagation();courtJumpToKind('cases', this.dataset.query)">在一张网中查看</button>
+          <button class="court-action co-link-sync" type="button" onclick="event.stopPropagation();openCourtSyncPlan(${Number(item.id)}, ${Number(c.id)})" title="智能检测官网案件信息并同步到本案对应字段">同步到案件</button>
         </div>
       </div>
-      <div class="co-link-expand"><div class="co-link-expand-inner"></div></div>
+      <div class="co-link-expand" inert><div class="co-link-expand-inner"></div></div>
     </div>`;
   }).join('');
   const layyCards = (co.layy || []).map(l => {
@@ -296,22 +296,22 @@ function courtOnlineAsideHtml(item) {
       ['登记日期', fmt(l.filed_date)], ['更新时间', fmt(l.update_date)],
     ].filter(([, v]) => String(v || '').trim());
     return `
-    <div class="co-link-row co-link-expandable" onclick="toggleCourtOnlineCard(this,'layy',0)" title="点击展开详情">
-      <div class="co-link-head">
-        <div class="co-link-badges">
+    <div class="co-link-row co-link-expandable" onclick="if (!event.target.closest('.co-link-expand')) toggleCourtOnlineCard(this,'layy',0)">
+      <button class="co-link-head" type="button" aria-expanded="false" aria-label="立案预约详情 ${esc(l.case_name || l.cause || '')}">
+        <span class="co-link-badges">
           <span class="co-link-caret" aria-hidden="true"></span>
           <span class="court-kind-badge kind-layy">立案预约</span>
-        </div>
+        </span>
         <span class="co-link-date" title="更新时间：${esc(updatedAt || '—')}">${esc(dateOnly(l.update_date || l.filed_date) || '—')}</span>
-      </div>
+      </button>
       <div class="co-link-title" title="${esc(l.case_name || '')}">${esc(l.case_name || l.cause || '立案预约')}</div>
       <div class="co-link-meta">${metaPartsHtml([l.court_name, l.case_type, courtLayyReviewStatusText(l)])}</div>
       <div class="co-link-foot">
         <div class="co-link-actions">
-          <button class="court-action co-link-secondary" type="button" onclick="event.stopPropagation();courtJumpToKind('layy', '${esc(l.case_name || l.cause || '')}')">在一张网中查看</button>
+          <button class="court-action co-link-secondary" type="button" data-query="${esc(l.case_name || l.cause || '')}" onclick="event.stopPropagation();courtJumpToKind('layy', this.dataset.query)">在一张网中查看</button>
         </div>
       </div>
-      <div class="co-link-expand"><div class="co-link-expand-inner">${layyRows.length ? `<div class="co-expand-grid">${courtInlineFieldRows(layyRows)}</div>` : '<div class="co-link-loading">暂无更多信息</div>'}</div></div>
+      <div class="co-link-expand" inert><div class="co-link-expand-inner">${layyRows.length ? `<div class="co-expand-grid">${courtInlineFieldRows(layyRows)}</div>` : '<div class="co-link-loading">暂无更多信息</div>'}</div></div>
     </div>`;
   }).join('');
   const cards = (caseCards ? `<div class="co-link-group">${caseCards}</div>` : '') + (layyCards ? `<div class="co-link-group">${layyCards}</div>` : '');
@@ -401,6 +401,8 @@ async function toggleCourtOnlineCard(row, kind, id) {
   if (!row) return;
   const expanding = !row.classList.contains('expanded');
   row.classList.toggle('expanded', expanding);
+  row.querySelector('.co-link-head').setAttribute('aria-expanded', String(expanding));
+  row.querySelector('.co-link-expand').inert = !expanding;
   if (!expanding || kind !== 'cases') return;
   const inner = row.querySelector('.co-link-expand-inner');
   if (!inner) return;
@@ -757,7 +759,7 @@ function renderOpenCaseDetail() {
   if (!item || state.editing?.tab !== 'cases') return;
   hideCaseFolderMenu(false, true);
   destroyMountedClientPickers();
-  $('drawerTitle').textContent = item.title || (state.editing.isNew ? '新建案件' : '案件详情');
+  setCaseDrawerTitle(item.title || (state.editing.isNew ? '新建案件' : '案件详情'));
   $('drawerBody').innerHTML = detailHtml('cases', item);
   const editingContacts = state.editing?.inlineSection === 'contacts';
   $('drawer')?.classList.toggle('contact-editing', editingContacts);
@@ -767,8 +769,6 @@ function renderOpenCaseDetail() {
   requestAnimationFrame(() => {
     $('drawerBody')?.querySelectorAll('.contact-notes-input, .contact-edit-memo-input').forEach(resizeContactNote);
     updateContactScrollHints($('drawerBody'));
-    setTimeout(() => updateContactScrollHints($('drawerBody')), 140);
-    setTimeout(() => updateContactScrollHints($('drawerBody')), 600);
     if (window.ResizeObserver) {
       $('drawerBody')?.querySelectorAll('.contact-table-wrap').forEach(wrap => {
         const observer = new ResizeObserver(() => updateContactScrollHints($('drawerBody')));
@@ -1007,7 +1007,6 @@ const DETAIL_COPYABLE_SELECTOR = [
   '.audit-value',
   '.case-folder-name',
   '.case-folder-status',
-  '.case-folder-path summary',
   '.case-folder-path code',
   '.co-expand-field dd'
 ].join(',');
@@ -1016,11 +1015,12 @@ function makeDetailFieldsCopyable(root) {
   if (!root) return;
   root.querySelectorAll(DETAIL_COPYABLE_SELECTOR).forEach(field => {
     if (field.closest('button, a, input, textarea, select, .contact-col-actions, .contact-col-pin, [data-case-number-row]')) return;
+    if (field.querySelector('input, textarea, select, button, [contenteditable="true"]')) return;
     field.dataset.copyField = 'true';
     field.tabIndex = 0;
     field.setAttribute('role', 'button');
     field.setAttribute('aria-label', '复制字段内容');
-    field.title = '单击复制';
+    if (!field.title) field.title = '单击复制';
   });
 }
 
