@@ -8,7 +8,7 @@ const functions = acorn.parse(source, {ecmaVersion:'latest'}).body.filter(n => n
 class FixedDate extends Date {
   constructor(...args) { super(...(args.length ? args : [2026,9,27,12,0,0])); }
 }
-const context = vm.createContext({Date:FixedDate, console});
+const context = vm.createContext({Date:FixedDate, console, clearTimeout, loadTimer:null});
 vm.runInContext(`
 const state={due:'',hideOverdue:false}; let activeTab='hearings', loads=0;
 const localStorage={setItem(){}};

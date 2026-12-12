@@ -861,12 +861,12 @@ class FilingCertificateRegressionTests(unittest.TestCase):
             self.assertFalse(any(item.get("pending") for item in saved["facts"]["api_material_records"]))
             asyncio.run(route(job_id))
             first["id"] = "replaced-elsewhere"
-            self.assertIn("示例甲/合同.pdf", str(filing._civil_attachment_warnings(saved, [slot])))
+            self.assertIn(materials[0]["relative_path"], "\n".join(filing._civil_attachment_warnings(saved, [slot])))
             with self.assertRaisesRegex(HTTPException, "同名材料"):
                 asyncio.run(route(job_id))
             first["id"] = "file-0"
             Path(materials[1]["path"]).write_bytes(b"replaced")
-            self.assertIn("示例乙/合同.pdf", str(filing._civil_attachment_warnings(saved, [slot])))
+            self.assertIn(materials[1]["relative_path"], "\n".join(filing._civil_attachment_warnings(saved, [slot])))
             with self.assertRaisesRegex(HTTPException, "材料发生变化"):
                 asyncio.run(route(job_id))
             self.assertEqual(upload.await_count, 2)

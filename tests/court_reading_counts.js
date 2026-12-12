@@ -13,7 +13,7 @@ const ctx = vm.createContext({
   courtCaseAjlbTabHtml: () => '', courtLayyAjlbTabHtml: () => '',
   courtSyncBannerHtml: () => '', bindCourtKindHoverMenus() {}, courtUpdateSyncBanner() {},
 });
-vm.runInContext(source.slice(source.indexOf('const CO_API ='), source.indexOf('let courtCaseDetailId =')), ctx);
+vm.runInContext(source.slice(source.indexOf('\nconst CO_API ='), source.indexOf('let courtCaseDetailId =')), ctx);
 vm.runInContext(source.slice(source.indexOf('function renderCourtOnline()'), source.indexOf('function courtSelectKind(')), ctx);
 vm.runInContext(source.slice(source.indexOf('function renderCourtReadings('), source.indexOf('function courtReadingFilter(')), ctx);
 const requests = [];
