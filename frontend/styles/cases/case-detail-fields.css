@@ -77,7 +77,7 @@
     }
     .drawer .case-section-editor .contact-display-options > span { color: #98a2b3; }
     .drawer .case-section-editor .contact-display-options label { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; color: #365f91; }
-    .drawer .case-section-editor .contact-display-options input { margin: 0; accent-color: #365f91; }
+    .drawer .case-section-editor .contact-display-options input { margin: 0; accent-color: var(--kb-theme-ink); }
     .drawer .case-section-editor .contact-edit-line { display: flex; align-items: baseline; min-width: 0; min-height: 22px; }
     .drawer .case-section-editor .contact-edit-line > span { flex: 0 0 auto; }
     .drawer .case-section-editor .contact-edit-inline {
@@ -146,7 +146,7 @@
       -webkit-user-drag: none;
     }
     .drawer .case-section-editor .contact-edit-drag-handle:hover {
-      color: #365f91;
+      color: var(--kb-theme-ink);
       background: #f2f6fb;
     }
     .drawer .case-section-editor .contact-edit-drag-handle:active { cursor: grabbing; }
@@ -169,8 +169,8 @@
       z-index: 3;
       height: 3px;
       border-radius: 99px;
-      background: #365f91;
-      box-shadow: 0 0 0 2px rgba(54, 95, 145, .12);
+      background: var(--kb-theme-primary);
+      box-shadow: 0 0 0 2px rgba(var(--kb-theme-rgb), .12);
       pointer-events: none;
     }
     .drawer .case-section-editor .contact-group.drag-insert-before::before { top: -5px; }
@@ -253,10 +253,10 @@
       letter-spacing: -2px;
       touch-action: none;
     }
-    .drawer .case-section-editor .case-no-drag-handle:hover { color: var(--primary); background: var(--primary-weak); }
+    .drawer .case-section-editor .case-no-drag-handle:hover { color: var(--kb-theme-ink); background: var(--primary-weak); }
     .drawer .case-section-editor .case-no-drag-handle:active { cursor: grabbing; }
     .drawer .case-section-editor tr[data-case-number-row].dragging td { opacity: .55; background: var(--primary-weak); }
-    .drawer .case-section-editor tr[data-case-number-row].drag-over td { background: rgba(54, 95, 145, .08); }
+    .drawer .case-section-editor tr[data-case-number-row].drag-over td { background: rgba(var(--kb-theme-rgb), .08); }
     .drawer .case-section-editor tr[data-case-number-row].drag-insert-before td { border-top: 3px solid var(--primary); }
     .drawer .case-section-editor tr[data-case-number-row].drag-insert-after td { border-bottom: 3px solid var(--primary); }
     @media (max-width: 900px) {

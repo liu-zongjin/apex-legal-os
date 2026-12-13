@@ -115,7 +115,7 @@ function toggleTheme() {
 }
 
 const KNOWLEDGE_COLOR_THEME_KEY = 'legal_kb_color_theme';
-const KNOWLEDGE_COLOR_THEMES = new Set(['red', 'blue', 'green', 'indigo', 'amber', 'gray']);
+const KNOWLEDGE_COLOR_THEMES = new Set(window.apexColorThemes);
 const KNOWLEDGE_BRAND_LOGO_KEY_PREFIX = 'legal_kb_brand_logo_';
 const KNOWLEDGE_BRAND_LOGO_KEY = 'legal_kb_brand_logo';
 const KNOWLEDGE_BRAND_HISTORY_MIGRATED_KEY = 'legal_kb_brand_history_migrated';
@@ -277,38 +277,33 @@ function setOpenPagesCommandSide(side) {
 }
 
 function loadKnowledgeColorTheme() {
-  let theme = 'red';
-  try {
-    const saved = localStorage.getItem(KNOWLEDGE_COLOR_THEME_KEY);
-    if (KNOWLEDGE_COLOR_THEMES.has(saved)) theme = saved;
-  } catch (e) { /* ignore */ }
-  document.documentElement.dataset.colorTheme = theme;
   renderKnowledgeThemeOptions();
-  return theme;
+  return getCurrentKnowledgeColorTheme();
 }
 
 function setKnowledgeColorTheme(theme) {
   if (!KNOWLEDGE_COLOR_THEMES.has(theme)) return;
-  document.documentElement.dataset.colorTheme = theme;
+  window.applyKnowledgeColorTheme(theme);
   try {
     localStorage.setItem(KNOWLEDGE_COLOR_THEME_KEY, theme);
   } catch (e) { /* ignore */ }
-  renderKnowledgeThemeOptions();
   renderBrandLogo();
   broadcastKnowledgeColorTheme(theme);
   showToast('主题色已更新');
 }
 
+// Only application pages listen for appearance changes. Document previews
+// may have an opaque origin and must keep their own formatting.
+function postWorkspaceAppearance(message) {
+  for (const frame of document.querySelectorAll('iframe[src]')) {
+    if (!frame.src.startsWith(location.origin + '/')) continue;
+    if (frame.hasAttribute('sandbox') && !frame.sandbox.contains('allow-same-origin')) continue;
+    frame.contentWindow?.postMessage(message, location.origin);
+  }
+}
+
 function broadcastKnowledgeColorTheme(theme) {
-  document.querySelectorAll('iframe').forEach(iframe => {
-    try {
-      iframe.contentWindow.postMessage({ type: 'colorTheme', theme }, '*');
-      if (iframe.contentDocument?.documentElement) {
-        iframe.contentDocument.documentElement.dataset.colorTheme = theme;
-        if (iframe.contentDocument.body) iframe.contentDocument.body.dataset.colorTheme = theme;
-      }
-    } catch (e) { /* cross-origin iframe: postMessage remains the fallback */ }
-  });
+  postWorkspaceAppearance({ type: 'colorTheme', theme });
   try {
     const channel = new BroadcastChannel('legal-kb-color-theme');
     channel.postMessage(theme);

@@ -694,7 +694,7 @@ function renderMainDatabaseDetailsLoading() {
   overlay.id = 'main-db-details-overlay';
   overlay.innerHTML = `
     <div style="background:var(--bg-card);border-radius:16px;max-width:560px;width:92%;box-shadow:0 20px 60px rgba(0,0,0,.35);padding:30px 28px;text-align:center">
-      <div style="width:48px;height:48px;margin:0 auto 18px;border-radius:50%;border:3px solid var(--border);border-top-color:#8b1a1a;animation:spin .8s linear infinite"></div>
+      <div style="width:48px;height:48px;margin:0 auto 18px;border-radius:50%;border:3px solid var(--border);border-top-color:var(--kb-theme-ink);animation:spin .8s linear infinite"></div>
       <div style="font-size:17px;font-weight:800;color:var(--text);margin-bottom:8px">正在分析主数据库…</div>
       <div style="font-size:13px;color:var(--text-muted);line-height:1.7">读取 SQLite 表、索引和空闲页占用，只做只读统计。</div>
       <style>@keyframes spin{to{transform:rotate(360deg)}}</style>

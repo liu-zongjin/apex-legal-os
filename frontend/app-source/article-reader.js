@@ -359,39 +359,39 @@ async function renderArticleDetailInTab(tabId, a) {
           <span class="tab-article-title" title="${escapeHtml(a.title)}">${escapeHtml(a.title)}</span>
           <span class="article-law-info" aria-live="polite"></span>
           <button class="btn-icon article-title-edit-btn" title="编辑标题" aria-label="编辑标题" onclick="enableEditTitle()">
-            <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 11.5V14h2.5L13 6.5 9.5 3 2 10.5l1 1z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M8.8 3.7l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.35"/></svg>
+            <svg class="reader-icon" width="17" height="17" aria-hidden="true" focusable="false"><use href="#reader-icon-edit"/></svg>
           </button>
         </div>
         <div class="tab-article-toolbar-right">
           <!-- 文章内搜索栏（带下拉列表） -->
           <div style="position:relative;display:flex;flex:1;gap:4px;align-items:center">
             <div class="detail-search-bar" style="flex:1">
-              <svg class="detail-search-icon" width="14" height="14" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              <svg class="reader-icon detail-search-icon" width="16" height="16" aria-hidden="true" focusable="false"><use href="#reader-icon-search"/></svg>
               <input type="text" id="tab-detail-search-input-${tabId}" class="detail-search-input" placeholder="搜索正文" aria-label="搜索正文" oninput="if (!event.isComposing) onTabDetailSearchInput('${tabId}')" onkeydown="onTabDetailSearchKeydown(event, '${tabId}')" />
               <button class="detail-search-clear" aria-label="清除搜索" onclick="clearTabDetailSearch('${tabId}')" style="display:none">
-                <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2L2 10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                <svg class="reader-icon" width="14" height="14" aria-hidden="true" focusable="false"><use href="#reader-icon-close"/></svg>
               </button>
             </div>
             <!-- 搜索结果下拉列表 -->
             <div id="tab-detail-search-dropdown-${tabId}" class="detail-search-dropdown" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:9999;max-height:320px;overflow-y:auto;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.12);margin-top:4px"></div>
           </div>
-          <button class="btn-icon btn-article-ask" title="针对本文AI增强" onclick="openArticleAskPanel(${a.id})">
-            <span class="ai-wordmark" aria-hidden="true">AI</span>
+          <button class="btn-icon btn-article-ask" aria-label="针对本文 AI 增强" title="针对本文AI增强" onclick="openArticleAskPanel(${a.id})">
+            <svg class="reader-icon" width="21" height="21" aria-hidden="true" focusable="false"><use href="#reader-icon-ai"/></svg>
           </button>
-          <button class="btn-icon" title="关联案件" onclick="addArticleToResearchProject(${a.id})">
-            <svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 3h4l1 1.4h7v8.6H2z" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M8 7v4M6 9h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          <button class="btn-icon" aria-label="关联案件" title="关联案件" onclick="addArticleToResearchProject(${a.id})">
+            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-case"/></svg>
           </button>
           <button class="btn-icon reader-relations-toggle" aria-label="知识关联" aria-expanded="false" aria-controls="article-relations-${tabId}" title="显示/隐藏知识关联" onclick="toggleTabRelationsPanel('${tabId}')">
-            <svg width="16" height="16" viewBox="0 0 16 16"><circle cx="4" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12" cy="4" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.8 7.1l4.3-2.2M5.8 8.9l4.3 2.2" stroke="currentColor" stroke-width="1.3"/></svg>
+            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-relations"/></svg>
           </button>
           <button class="btn-icon reader-notes-toggle" title="显示/隐藏笔记" aria-label="阅读笔记" aria-controls="tab-detail-notes-${tabId}" onclick="toggleTabNotesPanel('${tabId}')">
-            <svg width="16" height="16" viewBox="0 0 16 16"><path d="M3 3h10v8l-4 2-4-2V3z" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M5 5.5h6M5 8h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-notes"/></svg>
           </button>
-          <button class="btn-icon btn-delete" title="删除" onclick="deleteArticleFromTab('${tabId}', ${a.id})">
-            <svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 4h12M5 4V2.5h6V4M6 7v5M10 7v5M3 4l1 9.5a1 1 0 001 1h6a1 1 0 001-1L13 4" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/></svg>
+          <button class="btn-icon btn-delete" aria-label="删除文章" title="删除" onclick="deleteArticleFromTab('${tabId}', ${a.id})">
+            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-trash"/></svg>
           </button>
-          <button class="btn-icon" title="关闭" onclick="closeTab('${tabId}')">
-            <svg width="16" height="16" viewBox="0 0 18 18"><path d="M2 2l14 14M16 2L2 16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <button class="btn-icon" aria-label="关闭文章" title="关闭" onclick="closeTab('${tabId}')">
+            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-close"/></svg>
           </button>
         </div>
       </div>

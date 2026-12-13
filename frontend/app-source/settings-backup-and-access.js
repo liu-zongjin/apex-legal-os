@@ -751,21 +751,7 @@ function applyTheme() {
 
 function saveTheme(persist = true) {
   if (persist) localStorage.setItem('theme', state.darkMode ? 'dark' : 'light');
-  // 主动设置所有 iframe 的 body 样式（直接修改 iframe 内的 DOM）
-  document.querySelectorAll('iframe').forEach(iframe => {
-    try {
-      const iframeBody = iframe.contentDocument.body;
-      if (iframeBody) {
-        if (state.darkMode) {
-          iframeBody.classList.add('dark-mode');
-        } else {
-          iframeBody.classList.remove('dark-mode');
-        }
-      }
-      // 同时发送 postMessage（用于已在监听的 iframe）
-      iframe.contentWindow.postMessage({ type: 'theme', dark: state.darkMode }, '*');
-    } catch(e) {}
-  });
+  postWorkspaceAppearance({ type: 'theme', dark: state.darkMode });
   // 广播给其他标签页
   try {
     const channel = new BroadcastChannel('legal-kb-theme');
@@ -788,13 +774,7 @@ function applyExternalTheme(value) {
   if (state.darkMode === dark && document.body.classList.contains('dark-mode') === dark) return;
   state.darkMode = dark;
   applyTheme();
-  document.querySelectorAll('iframe').forEach(iframe => {
-    try {
-      iframe.contentDocument?.documentElement?.classList.toggle('dark-mode', dark);
-      iframe.contentDocument?.body?.classList.toggle('dark-mode', dark);
-      iframe.contentWindow.postMessage({ type: 'theme', dark }, '*');
-    } catch (e) {}
-  });
+  postWorkspaceAppearance({ type: 'theme', dark });
 }
 
 function initThemeSync() {

@@ -451,7 +451,6 @@ try {
       "--text",
       "--text-secondary",
       "--border",
-      "--accent",
     ]) {
       const value = style.getPropertyValue(key);
       if (value.trim()) document.documentElement.style.setProperty(key, value);

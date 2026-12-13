@@ -11,6 +11,10 @@ materials. Clarity and information hierarchy take priority over decoration.
   at 13–15 px; secondary text never relies on extreme low contrast.
 - Use shared spacing, radius, border, shadow, material, color, duration, and easing
   tokens from `frontend/apex-design-tokens.css`.
+- Load `color-theme.js` on each application page. Use `--kb-theme-primary` for
+  solid actions with white text, `--kb-theme-ink` for links and icons, and
+  `--kb-theme-soft` or `--kb-theme-surface` for selected controls. Keep page
+  and sidebar surfaces neutral. Preserve status, chart and document colors.
 - Use glass materials for navigation, floating controls, drawers, modal chrome,
   and toolbars. Use solid or lightly translucent surfaces for dense tables, long
   forms, legal text, and scrolling lists.

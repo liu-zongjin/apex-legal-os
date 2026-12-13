@@ -49,9 +49,9 @@
 
 .contact-table-hub .contact-search:focus {
   outline: none;
-  border-color: rgba(139, 26, 26, .36);
+  border-color: rgba(var(--kb-theme-rgb), .36);
   background: rgba(255, 255, 255, .94);
-  box-shadow: 0 0 0 3px rgba(139, 26, 26, .075);
+  box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), .075);
 }
 
 .contact-table-hub .contact-search::placeholder { color: var(--muted); opacity: .78; }
@@ -70,8 +70,8 @@
   padding: 4px 9px;
   border: 0;
   border-radius: 999px;
-  background: rgba(139, 26, 26, .06);
-  color: var(--primary);
+  background: rgba(var(--kb-theme-rgb), .06);
+  color: var(--kb-theme-ink);
   font-family: inherit;
   font-size: 11px;
   font-weight: 560;
@@ -81,10 +81,10 @@
   transition: background-color .16s ease;
 }
 
-.contact-table-hub .contact-scroll-hint:hover { background: rgba(139, 26, 26, .10); }
+.contact-table-hub .contact-scroll-hint:hover { background: rgba(var(--kb-theme-rgb), .10); }
 .contact-table-hub .contact-scroll-hint[hidden] { display: none; }
 .contact-expand-toggle { padding:4px 9px; border:1px solid var(--line); border-radius:999px; background:var(--panel); color:var(--text); font:inherit; font-size:11px; white-space:nowrap; cursor:pointer; }
-.contact-expand-toggle:hover { color:var(--primary); border-color:var(--primary); }
+.contact-expand-toggle:hover { color:var(--kb-theme-ink); border-color:var(--primary); }
 .contact-expand-toggle[hidden] { display:none; }
 
 .contact-count {
@@ -238,10 +238,10 @@
 
 .contact-edit-table tbody tr:hover .contact-col-pin { background: rgba(255, 255, 255, .97); }
 
-.contact-row.is-pinned td { background: rgba(139, 26, 26, .033); }
-.contact-row.is-pinned .contact-col-name { background: rgba(253, 249, 248, .94); }
-.contact-row.is-pinned td.contact-col-pin { box-shadow: inset 2px 0 0 rgba(139, 26, 26, .52); }
-.contact-pin-mark { display: inline-flex; align-items: center; justify-content: center; color: var(--primary); opacity: .78; }
+.contact-row.is-pinned td { background: rgba(var(--kb-theme-rgb), .033); }
+.contact-row.is-pinned .contact-col-name { background: var(--kb-theme-surface); }
+.contact-row.is-pinned td.contact-col-pin { box-shadow: inset 2px 0 0 rgba(var(--kb-theme-rgb), .52); }
+.contact-pin-mark { display: inline-flex; align-items: center; justify-content: center; color: var(--kb-theme-ink); opacity: .78; }
 
 .contact-name-text {
   display: block;
@@ -364,8 +364,8 @@
 
 .contact-table .contact-sync-icon:hover,
 .contact-table .contact-sync-icon:focus-visible {
-  background: rgba(139, 26, 26, .07);
-  color: var(--primary);
+  background: rgba(var(--kb-theme-rgb), .07);
+  color: var(--kb-theme-ink);
   opacity: 1;
   box-shadow: none;
 }
@@ -429,9 +429,9 @@
 .contact-table.contact-edit-table select:focus,
 .contact-table.contact-edit-table textarea:focus {
   outline: none;
-  border-color: rgba(139, 26, 26, .38);
+  border-color: rgba(var(--kb-theme-rgb), .38);
   background-color: rgba(255, 255, 255, .96);
-  box-shadow: 0 0 0 3px rgba(139, 26, 26, .08);
+  box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), .08);
 }
 
 .contact-table.contact-edit-table select {
@@ -470,8 +470,8 @@
 
 .contact-table.contact-edit-table .contact-role-select:focus {
   background-color: rgba(255, 255, 255, .9);
-  border-color: rgba(139, 26, 26, .28);
-  box-shadow: 0 0 0 3px rgba(139, 26, 26, .07);
+  border-color: rgba(var(--kb-theme-rgb), .28);
+  box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), .07);
 }
 
 .contact-table.contact-edit-table select.contact-category-select {
@@ -532,19 +532,19 @@
 }
 
 .contact-table .contact-pin-btn.is-pinned {
-  background: rgba(139, 26, 26, .075);
-  color: var(--primary);
+  background: rgba(var(--kb-theme-rgb), .075);
+  color: var(--kb-theme-ink);
   opacity: 1;
 }
 
 .contact-table .contact-pin-btn.is-pinned svg { transform: rotate(45deg); }
 
 .contact-table .contact-ai-btn {
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   opacity: .72;
 }
 
-.contact-table .contact-ai-btn:hover { background: rgba(139, 26, 26, .075); color: var(--primary); opacity: 1; }
+.contact-table .contact-ai-btn:hover { background: rgba(var(--kb-theme-rgb), .075); color: var(--kb-theme-ink); opacity: 1; }
 
 .contact-table .contact-row-remove:hover { background: var(--danger-bg); color: var(--danger); opacity: 1; }
 
@@ -563,9 +563,9 @@
 }
 
 .contact-editor-footer .contact-add-btn:hover {
-  border-color: rgba(139, 26, 26, .28);
-  background: rgba(139, 26, 26, .045);
-  color: var(--primary);
+  border-color: rgba(var(--kb-theme-rgb), .28);
+  background: rgba(var(--kb-theme-rgb), .045);
+  color: var(--kb-theme-ink);
 }
 
 .contact-editor-footer span { color: var(--muted); font-size: 10.5px; }
@@ -580,7 +580,7 @@
   background: var(--panel);
 }
 
-.contact-smart-icon { display: grid; place-items: center; width: var(--apex-icon-sm); color: var(--primary); }
+.contact-smart-icon { display: grid; place-items: center; width: var(--apex-icon-sm); color: var(--kb-theme-ink); }
 .contact-smart-label { flex: none; color: var(--text); font-size: 12px; line-height: 20px; font-weight: 600; white-space: nowrap; }
 .contact-smart-field { display: flex; align-items: center; gap: var(--apex-space-2); flex: 1; min-width: 0; }
 
@@ -731,7 +731,7 @@ html.dark-mode .contact-table tbody tr:hover .contact-col-name,
 body.dark-mode .contact-table tbody tr:hover .contact-col-name { background: rgba(37, 38, 45, .96); }
 
 html.dark-mode .contact-row.is-pinned td,
-body.dark-mode .contact-row.is-pinned td { background: rgba(240, 184, 162, .05); }
+body.dark-mode .contact-row.is-pinned td { background: rgba(var(--kb-theme-rgb), .05); }
 
 html.dark-mode .contact-row.is-pinned .contact-col-name,
 body.dark-mode .contact-row.is-pinned .contact-col-name { background: rgba(41, 35, 36, .95); }
@@ -786,8 +786,8 @@ body.dark-mode .contact-table-hub .contact-search {
 html.dark-mode .contact-table-hub .contact-search:focus,
 body.dark-mode .contact-table-hub .contact-search:focus {
   background: rgba(255, 255, 255, .075);
-  border-color: rgba(240, 184, 162, .34);
-  box-shadow: 0 0 0 3px rgba(240, 184, 162, .09);
+  border-color: rgba(var(--kb-theme-rgb), .34);
+  box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), .09);
 }
 
 html.dark-mode .contact-table.contact-edit-table .input,
@@ -818,9 +818,9 @@ html.dark-mode .contact-table.contact-edit-table textarea:focus,
 body.dark-mode .contact-table.contact-edit-table .input:focus,
 body.dark-mode .contact-table.contact-edit-table select:focus,
 body.dark-mode .contact-table.contact-edit-table textarea:focus {
-  border-color: rgba(240, 184, 162, .36);
+  border-color: rgba(var(--kb-theme-rgb), .36);
   background-color: rgba(255, 255, 255, .08);
-  box-shadow: 0 0 0 3px rgba(240, 184, 162, .10);
+  box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), .10);
 }
 
 html.dark-mode .contact-table.contact-edit-table select,
@@ -852,10 +852,10 @@ body.dark-mode .contact-table .contact-edit-drag-handle:hover,
 body.dark-mode .contact-table .contact-pin-btn:hover { background: rgba(255, 255, 255, .07); }
 
 html.dark-mode .contact-table .contact-pin-btn.is-pinned,
-body.dark-mode .contact-table .contact-pin-btn.is-pinned { background: rgba(240, 184, 162, .10); color: #f0b8a2; }
+body.dark-mode .contact-table .contact-pin-btn.is-pinned { background: rgba(var(--kb-theme-rgb), .10); color: var(--kb-theme-ink); }
 
 html.dark-mode .contact-table .contact-sync-icon:hover,
-body.dark-mode .contact-table .contact-sync-icon:hover { background: rgba(240, 184, 162, .10); }
+body.dark-mode .contact-table .contact-sync-icon:hover { background: rgba(var(--kb-theme-rgb), .10); }
 
 html.dark-mode .contact-smart-add,
 body.dark-mode .contact-smart-add {
@@ -940,12 +940,12 @@ body.dark-mode .contact-row.dragging { background: rgba(48, 49, 57, .86); box-sh
 .contact-table-hub .contact-cell-more {
   display: inline-block;
   margin-top: var(--apex-space-1);
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   font-size: 11px;
 }
 .contact-table-hub .contact-cell-detail[open] .contact-cell-more { display: none; }
 .contact-table-hub .contact-cell-detail[open] summary > span:first-child { display: none; }
-.contact-table-hub .contact-cell-detail[open] summary::after { content: '收起'; color: var(--primary); font-size: 11px; }
+.contact-table-hub .contact-cell-detail[open] summary::after { content: '收起'; color: var(--kb-theme-ink); font-size: 11px; }
 .contact-table-hub .contact-cell-full { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6; max-height: 240px; overflow-y: auto; }
 .contact-table-hub summary:focus-visible,
 .contact-table-hub .contact-scroll-hint:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--apex-radius-sm); }
@@ -1000,7 +1000,7 @@ body.dark-mode .contact-row.dragging { background: rgba(48, 49, 57, .86); box-sh
 .contact-table:not(.contact-edit-table):not(.has-pins) .contact-col-pin { display: none; width: 0; padding: 0; }
 .contact-table:not(.contact-edit-table).has-pins col.contact-col-pin { width: 24px; }
 .contact-table:not(.contact-edit-table).has-pins td.contact-col-pin { padding: 10px 4px; }
-.contact-table.contact-edit-table .contact-ai-btn { width: auto; min-width: 64px; padding: 0 7px; display: inline-flex; gap: 4px; opacity: 1; color: var(--primary); background: var(--primary-weak); font-size: 11px; white-space: nowrap; }
+.contact-table.contact-edit-table .contact-ai-btn { width: auto; min-width: 64px; padding: 0 7px; display: inline-flex; gap: 4px; opacity: 1; color: var(--kb-theme-ink); background: var(--primary-weak); font-size: 11px; white-space: nowrap; }
 .contact-edit-table col.contact-col-actions { width: 160px; }
 @media (max-width: 700px) {
   .contact-table-hub .contact-toolbar-meta { flex-wrap: wrap; }

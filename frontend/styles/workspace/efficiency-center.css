@@ -18,7 +18,7 @@
   border: 1px solid rgba(var(--theme-primary-rgb, 139, 31, 31), .16);
   border-radius: 20px;
   background: linear-gradient(180deg, rgba(255,255,255,.98), rgba(249,246,246,.96));
-  color: var(--theme-primary, #8b1f1f);
+  color: var(--kb-theme-ink);
   box-shadow: 0 2px 8px rgba(15,18,24,.055), inset 0 1px 0 rgba(255,255,255,.9);
   font: inherit;
   font-size: 12px;
@@ -64,7 +64,7 @@
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: linear-gradient(145deg, color-mix(in srgb, var(--theme-primary, #8b1f1f) 90%, #ef7c63), var(--theme-primary, #8b1f1f));
+  background: linear-gradient(145deg, color-mix(in srgb, var(--theme-primary, #8b1f1f) 90%, var(--kb-theme-primary)), var(--theme-primary, #8b1f1f));
   color: #fff;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.2);
 }
@@ -220,7 +220,7 @@ body:not(.dark-mode) .tools-popup::before {
 body.dark-mode .assist-island-trigger {
   border-color: rgba(255,255,255,.12);
   background: linear-gradient(180deg, #263142, #202a39);
-  color: #f2c2bd;
+  color: var(--kb-theme-ink);
   box-shadow: 0 6px 18px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.06);
 }
 
@@ -289,22 +289,22 @@ body.dark-mode #tab-page-main .kb-home-overview-grid { border-top-color: rgba(25
 
 /* 辅助工具入口：取消黑色视觉重心，使用与知识库概览一致的暖白与低饱和酒红。 */
 body:not(.dark-mode) .assist-island-trigger {
-  border-color: #efdfde;
-  background: linear-gradient(180deg, #ffffff 0%, #fffafa 100%);
-  color: #8a6c6a;
-  box-shadow: 0 3px 10px rgba(139,31,31,.075), inset 0 1px 0 #fff;
+  border-color: var(--kb-theme-line);
+  background: linear-gradient(180deg, #ffffff 0%, var(--kb-theme-surface) 100%);
+  color: var(--kb-theme-ink);
+  box-shadow: 0 3px 10px rgba(var(--kb-theme-rgb), .075), inset 0 1px 0 #fff;
 }
 
 body:not(.dark-mode) .assist-island-trigger:hover {
-  border-color: #e6c4c2;
-  background: linear-gradient(180deg, #fffdfd 0%, #fff7f7 100%);
-  color: var(--theme-primary, #8b1f1f);
-  box-shadow: 0 5px 14px rgba(139,31,31,.11), inset 0 1px 0 #fff;
+  border-color: var(--kb-theme-line);
+  background: linear-gradient(180deg, #fffdfd 0%, var(--kb-theme-surface) 100%);
+  color: var(--kb-theme-ink);
+  box-shadow: 0 5px 14px rgba(var(--kb-theme-rgb), .11), inset 0 1px 0 #fff;
 }
 
 body:not(.dark-mode) .assist-island-icon {
-  background: linear-gradient(145deg, #ca6863 0%, var(--theme-primary, #a53e3a) 100%);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.28), 0 2px 5px rgba(139,31,31,.15);
+  background: linear-gradient(145deg, var(--kb-theme-primary) 0%, var(--theme-primary, #a53e3a) 100%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.28), 0 2px 5px rgba(var(--kb-theme-rgb), .15);
 }
 
 /* 图标线条固定使用白色，不受主题或父级文字颜色影响。 */
@@ -313,18 +313,18 @@ body:not(.dark-mode) .assist-island-icon {
   stroke: #fff !important;
 }
 
-body:not(.dark-mode) .assist-island-chevron { color: #bd9794; }
+body:not(.dark-mode) .assist-island-chevron { color: var(--kb-theme-ink); }
 
 /* 形变中的承载面也保持暖白，避免展开/回收中出现黑色闪帧。 */
 body:not(.dark-mode) .tools-popup,
 body:not(.dark-mode) .tools-popup::before {
-  background-color: #fffafa;
+  background-color: var(--kb-theme-surface);
   filter: none;
 }
 
 body:not(.dark-mode) .tools-popup::before {
-  border-color: #efdfde;
-  box-shadow: 0 24px 60px rgba(139,31,31,.14), inset 0 1px 0 rgba(255,255,255,.96);
+  border-color: var(--kb-theme-line);
+  box-shadow: 0 24px 60px rgba(var(--kb-theme-rgb), .14), inset 0 1px 0 rgba(255,255,255,.96);
 }
 
 /* ══════════════════════════════════════════════
@@ -343,10 +343,10 @@ body:not(.dark-mode) .tools-popup::before {
   width: var(--tools-collapsed-width, 118px);
   height: var(--tools-collapsed-height, 34px);
   overflow: hidden;
-  border: 1px solid #efdfde;
+  border: 1px solid var(--kb-theme-line);
   border-radius: 20px;
-  background: linear-gradient(180deg, #fff 0%, #fffafa 100%);
-  box-shadow: 0 3px 10px rgba(139,31,31,.075), inset 0 1px 0 #fff;
+  background: linear-gradient(180deg, #fff 0%, var(--kb-theme-surface) 100%);
+  box-shadow: 0 3px 10px rgba(var(--kb-theme-rgb), .075), inset 0 1px 0 #fff;
   isolation: isolate;
   will-change: width, height, border-radius;
   transition: width var(--tools-menu-close-duration, 580ms) cubic-bezier(.2,.88,.2,1),
@@ -359,7 +359,7 @@ body:not(.dark-mode) .tools-popup::before {
   width: var(--tools-expanded-width, 820px);
   height: var(--tools-expanded-height, 420px);
   border-radius: 20px;
-  box-shadow: 0 24px 60px rgba(139,31,31,.14), inset 0 1px 0 rgba(255,255,255,.96);
+  box-shadow: 0 24px 60px rgba(var(--kb-theme-rgb), .14), inset 0 1px 0 rgba(255,255,255,.96);
   transition-duration: var(--tools-menu-open-duration, 580ms), var(--tools-menu-open-duration, 580ms), var(--tools-menu-open-duration, 580ms), .4s;
 }
 
@@ -388,7 +388,7 @@ body:not(.dark-mode) .tools-popup::before {
   border: 0;
   border-radius: inherit;
   background: transparent;
-  color: #8a6c6a;
+  color: var(--kb-theme-ink);
   box-shadow: none;
   transform: none;
   transition: opacity .13s ease;
@@ -401,7 +401,7 @@ body:not(.dark-mode) .tools-popup::before {
   border: 0;
   background: transparent;
   box-shadow: none;
-  color: #8a6c6a;
+  color: var(--kb-theme-ink);
   transform: none;
 }
 
@@ -592,7 +592,7 @@ body.dark-mode .assist-island-shell.is-open .tools-popup-head {
 }
 
 body.dark-mode .assist-island-shell.is-open .tools-popup-item:hover {
-  background: rgba(239, 155, 146, .11);
+  background: rgba(var(--kb-theme-rgb), .11);
 }
 
 @media (max-width: 760px) {

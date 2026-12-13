@@ -2,7 +2,9 @@
   'use strict';
 
   var KEY = 'legal_kb_color_theme';
-  var THEMES = ['red', 'blue', 'green', 'indigo', 'amber', 'gray'];
+  var THEMES = Object.freeze(['red', 'blue', 'green', 'indigo', 'amber', 'gray', 'black', 'teal', 'rose']);
+  // The workspace already owns the system appearance listener and mode switch.
+  var accentOnly = document.currentScript && document.currentScript.hasAttribute('data-accent-only');
   var SYSTEM_THEME_QUERY = '(prefers-color-scheme: dark)';
 
   function normalize(theme) {
@@ -12,12 +14,8 @@
   function apply(theme) {
     theme = normalize(theme);
     document.documentElement.dataset.colorTheme = theme;
-    if (document.body) {
-      document.body.dataset.colorTheme = theme;
-      if (/fada[-_]wang|fada_wang_search/i.test(location.pathname)) {
-        document.body.dataset.themeSurface = 'brand';
-      }
-    }
+    if (document.body) document.body.dataset.colorTheme = theme;
+    if (accentOnly && window.renderKnowledgeThemeOptions) window.renderKnowledgeThemeOptions();
     return theme;
   }
 
@@ -64,28 +62,35 @@
     }
   }
 
+  window.apexColorThemes = THEMES;
+  window.applyKnowledgeColorTheme = apply;
   apply(read());
-  applyMode(currentDarkMode());
+  if (!accentOnly) applyMode(currentDarkMode());
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function () {
       apply(read());
-      applyMode(currentDarkMode());
+      if (!accentOnly) applyMode(currentDarkMode());
     });
   }
 
   window.addEventListener('message', function (event) {
+    if (event.origin !== location.origin) return;
     if (event.data && event.data.type === 'colorTheme') apply(event.data.theme);
-    if (event.data && event.data.type === 'theme') applyMode(event.data.dark);
+    if (!accentOnly && event.data && event.data.type === 'theme') applyMode(event.data.dark);
   });
 
   window.addEventListener('storage', function (event) {
-    if (event.key === KEY) apply(event.newValue);
-    if (event.key === 'theme') applyMode(currentDarkMode());
+    if (event.key === KEY || event.key === null) apply(event.newValue);
+    if (!accentOnly && event.key === 'theme') applyMode(currentDarkMode());
   });
 
   try {
     var channel = new BroadcastChannel('legal-kb-color-theme');
     channel.addEventListener('message', function (event) { apply(event.data); });
+  } catch (e) { /* storage events still synchronize other tabs */ }
+  if (accentOnly) return;
+
+  try {
     var modeChannel = new BroadcastChannel('legal-kb-theme');
     modeChannel.addEventListener('message', function (event) { applyMode(event.data === 'dark'); });
   } catch (e) { /* ignore */ }
@@ -102,7 +107,6 @@
     }
   } catch (e) { /* ignore */ }
 
-  window.applyKnowledgeColorTheme = apply;
   window.apexSystemPrefersDark = systemPrefersDark;
   window.apexCurrentDarkMode = currentDarkMode;
 })();

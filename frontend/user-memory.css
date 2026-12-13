@@ -39,14 +39,14 @@
 .user-memory-item small { display: block; font-size: 11px; line-height: 1.6; color: var(--apex-text-secondary); }
 .user-memory-item .user-memory-actions { margin-bottom: 0; }
 .user-memory-item .user-memory-actions button { min-height: 30px; padding: var(--apex-space-1) var(--apex-space-2); background: transparent; border-color: transparent; color: var(--apex-text-secondary); }
-.user-memory-item .user-memory-actions button:hover { color: var(--apex-accent); background: var(--apex-accent-soft); box-shadow: none; }
+.user-memory-item .user-memory-actions button:hover { color: var(--kb-theme-ink); background: var(--apex-accent-soft); box-shadow: none; }
 #memory-status, #context-status { color: var(--apex-text-secondary); font-size: 12px; line-height: 1.7; min-height: 20px; white-space: pre-wrap; margin-block: var(--apex-space-3); }
 .memory-sheet-footer { flex: none; justify-content: flex-end; margin: 0; padding: var(--apex-space-4) var(--apex-space-6); border-top: 1px solid var(--apex-border-subtle); }
 #memory-confirm { flex: none; padding: var(--apex-space-4) var(--apex-space-6); background: var(--apex-surface-solid); border-top: 1px solid var(--apex-border-subtle); font-size: 13px; }
 #context-items { margin-block: var(--apex-space-4); }
 .context-source-detail summary { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: var(--apex-space-3); align-items: baseline; cursor: pointer; list-style: none; }
 .context-source-detail summary::-webkit-details-marker { display: none; }
-.context-source-detail summary strong { font-size: 11px; font-weight: 500; color: var(--apex-accent); }
+.context-source-detail summary strong { font-size: 11px; font-weight: 500; color: var(--kb-theme-ink); }
 .context-source-detail summary span { font-size: 12px; line-height: 1.7; color: var(--apex-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .context-source-detail[open] summary { margin-bottom: var(--apex-space-3); }
 #context-summary-sources { display: flex; flex-wrap: wrap; gap: var(--apex-space-2); margin-top: var(--apex-space-2); }
@@ -105,7 +105,7 @@
 #user-memory-panel .memory-badge-pending, #user-memory-panel .memory-badge-conflict { color:var(--apex-text); border:1px solid var(--apex-border-subtle); }
 #user-memory-panel .memory-item-content { margin-bottom:var(--apex-space-3); font-size:13px; line-height:1.85; }
 #user-memory-panel .memory-collapsed { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
-#user-memory-panel .memory-expand { display:block; margin:calc(-1 * var(--apex-space-2)) 0 var(--apex-space-3); border:0; padding:var(--apex-space-1) 0; color:var(--apex-accent); background:transparent; font-size:11px; }
+#user-memory-panel .memory-expand { display:block; margin:calc(-1 * var(--apex-space-2)) 0 var(--apex-space-3); border:0; padding:var(--apex-space-1) 0; color:var(--kb-theme-ink); background:transparent; font-size:11px; }
 #user-memory-panel .user-memory-item small { border-top:1px solid var(--apex-border-subtle); padding-top:var(--apex-space-3); font-size:10px; }
 #user-memory-panel .user-memory-item .user-memory-actions { justify-content:flex-start; gap:var(--apex-space-1); margin-top:var(--apex-space-2); }
 #user-memory-panel .user-memory-item .user-memory-danger { margin-left:auto; color:var(--apex-danger); }

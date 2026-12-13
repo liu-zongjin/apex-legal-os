@@ -10,7 +10,7 @@
     {id:'high', label:'深度', description:'适合复杂分析'},
     {id:'max', label:'最深', description:'适合特别复杂的问题'},
   ];
-  const COLORS = ['#cda9ac','#dec3c3','#ead6d1','#b9a9bd','#dfbdcb','#c9b4a8'];
+  const COLORS = ['#ffffffb0','#ffffff80','#ffffffdc','#ffffff99','#ffffffcc','#ffffff66'];
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const hash = n => {const value=Math.sin(n*127.1+311.7)*43758.5453;return value-Math.floor(value);};
 
@@ -84,9 +84,9 @@
       });
       const x=track.offsetLeft+position/3*track.clientWidth;
       thumb.style.left=x+'px';thumb.style.transform=`translate(-50%,-50%) scale(${1+galaxy*.10+burst*.08})`;
-      brain.style.setProperty('--ge-brain-fill',galaxy>.01?`rgb(${232-14*galaxy},${198-3*galaxy},${197+9*galaxy})`:'#e8c6c5');
-      brain.style.setProperty('--ge-brain-edge',galaxy>.01?`rgb(${166-6*galaxy},${122+3*galaxy},${126+10*galaxy})`:'#a67a7e');
-      thumb.style.filter=galaxy>.01?`drop-shadow(0 0 ${4+burst*6}px #d9b6c4) drop-shadow(0 0 ${8+burst*10}px #cbb2c080)`:'none';
+      brain.style.setProperty('--ge-brain-fill', `color-mix(in srgb, var(--kb-theme-ink) ${24 + galaxy * 16}%, var(--apex-surface-solid))`);
+      brain.style.setProperty('--ge-brain-edge', 'var(--kb-theme-ink)');
+      thumb.style.filter=galaxy>.01?`drop-shadow(0 0 ${4+burst*6}px var(--kb-theme-line)) drop-shadow(0 0 ${8+burst*10}px var(--kb-theme-soft))`:'none';
       fill.style.width=(position/3*100)+'%';fill.style.opacity=String(1-galaxy);pixels.style.opacity=String(galaxy);
       const shake=motion.matches||compact?0:galaxy*(.28+Math.exp(-age*7)*2.1);
       content.style.transform=shake?`translate(${Math.sin(clock*93)*shake}px,${Math.cos(clock*117)*shake*.65}px)`:'';

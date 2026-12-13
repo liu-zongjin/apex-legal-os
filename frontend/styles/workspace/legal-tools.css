@@ -153,7 +153,7 @@
   font-weight: 750;
   line-height: 1.4;
   white-space: nowrap;
-  color: var(--theme-primary, #8b1f1f);
+  color: var(--kb-theme-ink);
 }
 
 .tools-popup-heading > small {
@@ -196,15 +196,15 @@
 
 .tools-popup-edit-btn:hover,
 .tools-popup-edit-text-btn:hover {
-  background: rgba(139, 31, 31, .07);
-  color: var(--theme-primary, #8b1f1f);
+  background: rgba(var(--kb-theme-rgb), .07);
+  color: var(--kb-theme-ink);
 }
 
 .tools-popup-edit-text-btn,
 .tools-popup-edit-save-btn { padding: 0 9px; }
 
 .tools-popup-edit-save-btn {
-  border-color: rgba(139, 31, 31, .18);
+  border-color: rgba(var(--kb-theme-rgb), .18);
   background: var(--theme-primary, #8b1f1f);
   color: #fff;
 }
@@ -260,8 +260,8 @@ body.dark-mode .tools-popup-subtitle-input {
 .tools-popup-item.is-dragging { opacity: .42; }
 
 .tools-popup-item.is-drag-over {
-  border-color: rgba(139, 31, 31, .32);
-  background: rgba(139, 31, 31, .07);
+  border-color: rgba(var(--kb-theme-rgb), .32);
+  background: rgba(var(--kb-theme-rgb), .07);
   box-shadow: inset 0 2px 0 var(--theme-primary, #8b1f1f);
 }
 
@@ -289,7 +289,7 @@ body.dark-mode .tools-popup-subtitle-input {
   font-size: 12px;
   font-weight: 750;
   letter-spacing: .04em;
-  color: var(--theme-primary, #8b1f1f);
+  color: var(--kb-theme-ink);
   white-space: nowrap;
 }
 
@@ -336,7 +336,7 @@ body:not(.dark-mode) .tools-popup::before {
   width: 20px;
   height: 20px;
   margin-top: 2px;
-  color: var(--theme-primary, #8b1f1f);
+  color: var(--kb-theme-ink);
   flex-shrink: 0;
   transition: color .15s ease;
 }
@@ -351,9 +351,9 @@ body:not(.dark-mode) .tools-popup::before {
   width: 19px;
   height: 16px;
   flex-basis: 19px;
-  border-color: rgba(139, 31, 31, .24);
-  background: #fbf3f1;
-  color: #8b2928;
+  border-color: rgba(var(--kb-theme-rgb), .24);
+  background: var(--kb-theme-surface);
+  color: var(--kb-theme-ink);
   font-size: 8px;
 }
 
@@ -385,8 +385,8 @@ body:not(.dark-mode) .tools-popup::before {
 }
 
 .tools-popup-item:hover {
-  border-color: rgba(139, 31, 31, .14);
-  background: rgba(139, 31, 31, .08);
+  border-color: rgba(var(--kb-theme-rgb), .14);
+  background: rgba(var(--kb-theme-rgb), .08);
 }
 
 .tools-popup-item:hover .tools-popup-item-icon {
@@ -403,7 +403,7 @@ body.dark-mode .tools-popup-head {
   border-bottom-color: #2b3648;
 }
 body.dark-mode .tools-popup-heading > strong {
-  color: #f2b7b7;
+  color: var(--kb-theme-ink);
 }
 body.dark-mode .tools-popup-heading > small,
 body.dark-mode .tools-popup-item-body small {
@@ -412,29 +412,29 @@ body.dark-mode .tools-popup-item-body small {
 body.dark-mode .tools-popup-edit-btn,
 body.dark-mode .tools-popup-edit-text-btn { color: #a9b5c6; }
 body.dark-mode .tools-popup-edit-btn:hover,
-body.dark-mode .tools-popup-edit-text-btn:hover { background: rgba(242, 183, 183, .10); color: #f2b7b7; }
+body.dark-mode .tools-popup-edit-text-btn:hover { background: rgba(var(--kb-theme-rgb), .10); color: var(--kb-theme-ink); }
 body.dark-mode .tools-popup-group + .tools-popup-group {
   border-left-color: #2b3648;
 }
 body.dark-mode .tools-popup-col-title {
-  color: #f2b7b7;
+  color: var(--kb-theme-ink);
 }
 body.dark-mode .tools-popup-item {
   color: #e5e7eb;
 }
 body.dark-mode .tools-popup-item:hover {
-  background: rgba(242, 183, 183, .08);
+  background: rgba(var(--kb-theme-rgb), .08);
 }
 body.dark-mode .tools-popup-item-icon {
-  color: #f2b7b7;
+  color: var(--kb-theme-ink);
 }
 body.dark-mode .tools-popup-item:hover .tools-popup-item-icon {
-  color: #f6c6c6;
+  color: var(--kb-theme-ink);
 }
 body.dark-mode .tools-popup-item-icon .ai-wordmark {
-  border-color: rgba(226, 151, 145, .30);
-  background: rgba(139, 31, 31, .20);
-  color: #f0b2ad;
+  border-color: rgba(var(--kb-theme-rgb), .30);
+  background: rgba(var(--kb-theme-rgb), .20);
+  color: var(--kb-theme-ink);
 }
 
 /* 中等宽度视口：分组折叠为两列，首列不再带左侧分隔线 */
@@ -496,7 +496,7 @@ body.dark-mode .tab-item:hover {
 }
 
 body.dark-mode .tab-item.active {
-  color: #ffd6b8;
+  color: var(--kb-theme-ink);
   font-weight: 650;
   background: rgba(71, 85, 105, .72);
   box-shadow:
@@ -512,8 +512,8 @@ body.dark-mode .article-tab-count {
 }
 
 body.dark-mode .tab-item.active .article-tab-count {
-  background: rgba(240, 184, 162, .14);
-  color: #ffd6b8;
+  background: rgba(var(--kb-theme-rgb), .14);
+  color: var(--kb-theme-ink);
 }
 
 body.dark-mode .article-tab-menu {
@@ -533,8 +533,8 @@ body.dark-mode .article-tab-menu-item:focus {
 }
 
 body.dark-mode .article-tab-menu-item.active {
-  color: #ffd6b8;
-  background: rgba(240, 184, 162, .1);
+  color: var(--kb-theme-ink);
+  background: rgba(var(--kb-theme-rgb), .1);
 }
 
 body.dark-mode .article-tab-menu-close:hover {
@@ -560,18 +560,18 @@ body.dark-mode .tab-bar-action-btn {
 }
 
 body.dark-mode .tab-bar-text-btn {
-  color: #ffd6b8;
+  color: var(--kb-theme-ink);
 }
 
 body.dark-mode .tab-bar-action-btn:hover {
   background: rgba(255, 255, 255, .09);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05);
-  color: #ffd6b8;
+  color: var(--kb-theme-ink);
 }
 
 body.dark-mode .tab-bar-action-btn.active {
-  background: rgba(240, 184, 162, .14);
-  color: #ffd6b8;
+  background: rgba(var(--kb-theme-rgb), .14);
+  color: var(--kb-theme-ink);
 }
 
 body.dark-mode .oa-credential-popover {
@@ -594,12 +594,12 @@ body.dark-mode .oa-credential-icon-btn:hover {
 }
 
 body.dark-mode .oa-account-chip {
-  background: #332525;
-  color: #ff9a9a;
+  background: var(--kb-theme-surface);
+  color: var(--kb-theme-ink);
 }
 
 body.dark-mode .oa-account-chip.active {
-  background: #8b1a1a;
+  background: var(--kb-theme-primary);
   color: #fff;
 }
 
@@ -615,13 +615,13 @@ body.dark-mode .oa-field input {
 
 body.dark-mode .oa-field button,
 body.dark-mode .oa-credential-actions button {
-  background: #332525;
-  color: #ff9a9a;
+  background: var(--kb-theme-surface);
+  color: var(--kb-theme-ink);
 }
 
 body.dark-mode .oa-field button:hover,
 body.dark-mode .oa-credential-actions button:hover {
-  background: #442b2b;
+  background: var(--kb-theme-surface);
 }
 
 body.dark-mode .oa-credential-note {
@@ -656,8 +656,8 @@ body.dark-mode .tab-page-meta {
 }
 
 body.dark-mode .tab-page-summary {
-  background: rgba(139, 26, 26, 0.15);
-  border-color: rgba(139, 26, 26, 0.3);
+  background: rgba(var(--kb-theme-rgb), 0.15);
+  border-color: rgba(var(--kb-theme-rgb), 0.3);
   color: var(--text-secondary);
 }
 

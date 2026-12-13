@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title>案件管理可视化</title>
@@ -14,7 +15,7 @@
       --muted: #5d6b7e;
       --faint: #9aa7b8;
       --line: #e7ecf2;
-      --brand: var(--kb-theme-primary, var(--kb-theme-primary, #8b1f1f));
+      --brand: var(--kb-theme-primary);
       --brand-2: var(--kb-theme-light, #a42a2a);
       --brand-soft: var(--kb-theme-soft, rgba(139, 31, 31, .09));
       --green: #16835f;
@@ -43,10 +44,7 @@
     body {
       margin: 0;
       color: var(--text);
-      background:
-        radial-gradient(900px 320px at 12% -6%, var(--brand-soft), transparent 70%),
-        radial-gradient(760px 280px at 92% -4%, var(--brand-soft), transparent 68%),
-        var(--bg);
+      background: var(--bg);
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
       line-height: 1.55;
       -webkit-font-smoothing: antialiased;
@@ -75,10 +73,10 @@
       cursor: pointer;
       text-align: left;
     }
-    .title-switcher:hover { color: var(--brand); }
+    .title-switcher:hover { color: var(--kb-theme-ink); }
     .title-switcher:focus-visible { outline: 3px solid color-mix(in srgb, var(--brand) 28%, transparent); outline-offset: 5px; border-radius: 6px; }
     .title-switcher h1 { color: inherit; }
-    .switch-mark { display: inline-grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 8px; color: var(--brand); font-size: 15px; transition: transform .16s ease, background .16s ease; }
+    .switch-mark { display: inline-grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 8px; color: var(--kb-theme-ink); font-size: 15px; transition: transform .16s ease, background .16s ease; }
     .title-switcher:hover .switch-mark { transform: translateX(2px); background: var(--brand-soft); }
     .toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
     .seg { display: inline-flex; gap: 3px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 11px; box-shadow: 0 1px 2px rgba(15, 23, 42, .04); }
@@ -122,7 +120,7 @@
     .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
     .card h2, .work-card h2 { margin: 0; color: var(--text); font-size: 15px; font-weight: 780; letter-spacing: -.01em; }
     .sub { margin-top: 5px; color: var(--muted); font-size: 11.5px; }
-    .badge { padding: 4px 11px; color: var(--brand); background: var(--brand-soft); border-radius: 999px; white-space: nowrap; font-size: 11px; font-weight: 800; }
+    .badge { padding: 4px 11px; color: var(--kb-theme-ink); background: var(--brand-soft); border-radius: 999px; white-space: nowrap; font-size: 11px; font-weight: 800; }
     .status-meter { display: flex; height: 18px; margin: 28px 0 20px; overflow: hidden; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; }
     .status-meter span { min-width: 3px; transition: width .4s ease; }
     .status-meter .active { background: linear-gradient(90deg, #4caa87, var(--green)); }
@@ -146,7 +144,7 @@
     .reminder-list, .case-list, .rank-list, .bars { display: grid; gap: 7px; }
     .reminder-row, .case-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 9px; padding: 9px 10px; background: var(--panel-2); border: 1px solid transparent; border-radius: var(--radius-sm); }
     .reminder-row:hover, .case-row:hover { border-color: color-mix(in srgb, var(--brand) 24%, var(--line)); background: var(--brand-soft); }
-    .reminder-type { padding: 3px 6px; color: var(--brand); background: var(--brand-soft); border-radius: 6px; font-size: 10px; font-weight: 800; }
+    .reminder-type { padding: 3px 6px; color: var(--kb-theme-ink); background: var(--brand-soft); border-radius: 6px; font-size: 10px; font-weight: 800; }
     .row-title { min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 700; }
     .row-meta { min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; }
     .row-date { color: var(--muted); white-space: nowrap; font-size: 10.5px; font-variant-numeric: tabular-nums; }
@@ -160,11 +158,11 @@
     .bar-name { min-width: 0; overflow: hidden; color: var(--muted); text-align: right; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
     .bar-line { height: 16px; overflow: hidden; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; }
     .bar-fill { display: flex; align-items: center; height: 100%; min-width: 24px; padding-left: 8px; color: #fff; border-radius: 7px; font-size: 10.5px; font-weight: 800; text-shadow: 0 1px 2px rgba(15, 23, 42, .2); transition: width .4s ease; }
-    .bar-count { color: var(--brand); text-align: right; font-size: 12px; font-weight: 850; font-variant-numeric: tabular-nums; }
+    .bar-count { color: var(--kb-theme-ink); text-align: right; font-size: 12px; font-weight: 850; font-variant-numeric: tabular-nums; }
     .year-chart { display: grid; grid-template-columns: repeat(auto-fit, minmax(46px, 1fr)); align-items: end; gap: 9px; height: 180px; padding: 15px 4px 0; border-bottom: 1px solid var(--line); }
     .year-col { display: grid; align-items: end; justify-items: center; gap: 7px; height: 100%; min-width: 0; }
     .year-bar { width: min(32px, 72%); min-height: 5px; background: linear-gradient(180deg, var(--brand), color-mix(in srgb, var(--brand) 45%, var(--brand-2))); border-radius: 6px 6px 3px 3px; box-shadow: 0 2px 6px rgba(15, 23, 42, .12); }
-    .year-value { color: var(--brand); font-size: 10.5px; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .year-value { color: var(--kb-theme-ink); font-size: 10.5px; font-weight: 800; font-variant-numeric: tabular-nums; }
     .year-label { color: var(--muted); font-size: 10.5px; white-space: nowrap; }
     .chart-note { margin-top: 9px; color: var(--faint); font-size: 11px; }
     .quality-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; }
@@ -178,7 +176,7 @@
     .rank-row:nth-child(2) .rank-no { color: #fff; background: linear-gradient(135deg, #9fb2c7, #7d8da0); border-color: transparent; }
     .rank-row:nth-child(3) .rank-no { color: #fff; background: linear-gradient(135deg, #d8894a, #b96513); border-color: transparent; }
     .rank-name { min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 650; }
-    .rank-count { color: var(--brand); font-size: 12px; font-weight: 850; font-variant-numeric: tabular-nums; }
+    .rank-count { color: var(--kb-theme-ink); font-size: 12px; font-weight: 850; font-variant-numeric: tabular-nums; }
     .case-row { grid-template-columns: minmax(0, 1fr) auto; }
     .case-row-main { min-width: 0; }
     .case-row-main .row-title { font-size: 12.5px; }
@@ -210,8 +208,8 @@
       *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
     }
   </style>
-  <link rel="stylesheet" href="/static/color-theme.css?v=11">
-  <script src="/static/color-theme.js?v=7"></script>
+  <link rel="stylesheet" href="/static/color-theme.css?v=13">
+  <script src="/static/color-theme.js?v=9"></script>
 </head>
 <body>
   <main class="shell">

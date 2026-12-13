@@ -2,13 +2,14 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>今日推荐 - 法律操作系统</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
       --primary: var(--kb-theme-primary, #8b1a1a);
-      --primary-soft: rgba(139, 26, 26, 0.08);
+      --primary-soft: rgba(var(--kb-theme-rgb), 0.08);
       --gold: #c9a227;
       --bg: #f7f8fc;
       --card: #fff;
@@ -57,7 +58,7 @@
     .hero h1 {
       font-size: 24px;
       line-height: 1.25;
-      color: var(--primary);
+      color: var(--kb-theme-ink);
       letter-spacing: 0;
       margin-bottom: 6px;
     }
@@ -87,7 +88,7 @@
     }
     button:hover {
       border-color: var(--primary);
-      color: var(--primary);
+      color: var(--kb-theme-ink);
       background: var(--primary-soft);
     }
     .primary {
@@ -96,7 +97,7 @@
       border-color: var(--primary);
     }
     .primary:hover {
-      background: #741414;
+      background: var(--kb-theme-hover);
       color: #fff;
     }
     .status-row {
@@ -114,7 +115,7 @@
     .stat strong {
       display: block;
       font-size: 21px;
-      color: var(--primary);
+      color: var(--kb-theme-ink);
       line-height: 1;
       margin-bottom: 6px;
     }
@@ -171,7 +172,7 @@
       cursor: pointer;
       color: var(--text);
     }
-    .title:hover { color: var(--primary); }
+    .title:hover { color: var(--kb-theme-ink); }
     .score {
       color: var(--gold);
       font-weight: 700;
@@ -180,7 +181,7 @@
       padding-top: 2px;
     }
     .reason {
-      color: var(--primary);
+      color: var(--kb-theme-ink);
       background: var(--primary-soft);
       border-radius: 6px;
       padding: 7px 9px;
@@ -256,8 +257,8 @@
       .grid { grid-template-columns: 1fr; }
     }
   </style>
-  <link rel="stylesheet" href="/static/color-theme.css?v=11">
-  <script src="/static/color-theme.js?v=7"></script>
+  <link rel="stylesheet" href="/static/color-theme.css?v=13">
+  <script src="/static/color-theme.js?v=9"></script>
 </head>
 <body>
   <main class="page">

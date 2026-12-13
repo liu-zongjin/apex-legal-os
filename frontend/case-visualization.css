@@ -406,7 +406,7 @@
 #caseVisualization .cv-canvas svg.cv-dragging [data-diagram-kind="node"]:not([data-diagram-note]) { cursor: grabbing; }
 #caseVisualization .cv-canvas.cv-box-mode svg,
 #caseVisualization .cv-canvas.cv-box-mode svg [data-diagram-kind] { cursor: crosshair; }
-#caseVisualization .cv-marquee { fill: var(--apex-accent); fill-opacity: .12; stroke: var(--apex-accent); stroke-width: 2; stroke-dasharray: 5 3; pointer-events: none; }
+#caseVisualization .cv-marquee { fill: var(--kb-theme-ink); fill-opacity: .12; stroke: var(--kb-theme-ink); stroke-width: 2; stroke-dasharray: 5 3; pointer-events: none; }
 #caseVisualization .cv-stage-footer {
   display: flex;
   align-items: center;

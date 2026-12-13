@@ -627,11 +627,16 @@
       "source": [
         "frontend/color-theme.css",
         "frontend/color-theme.js",
-        "frontend/apex-design-tokens.css"
+        "frontend/apex-design-tokens.css",
+        "frontend/app-source/appearance-and-brand.js",
+        "frontend/app-source/settings-backup-and-access.js"
       ],
       "data_source": [],
       "consumers": [
-        "frontend/*.html"
+        "frontend/*.html",
+        "fada-wang/fada_wang_search.html",
+        "backend/main.py",
+        "backend/customization.py"
       ],
       "tests": [
         "tests/test_shared_capabilities.py",
@@ -639,7 +644,7 @@
         "tests/control_icon_sizes_browser.js",
         "tests/display_layout_review_ui.js"
       ],
-      "compatibility": "Keep light, dark, and user color theme propagation across iframes. A saved theme value of dark or light takes priority across all pages and browser tabs; when no explicit value is saved, initialize and react to system appearance through prefers-color-scheme. Shared color-theme.css and color-theme.js are loaded by child pages; brand accents use kb-theme or apex-accent tokens while destructive and status colors stay semantic. Text dismissal controls share explicit glyph and hit-target tokens; their sizing does not affect document graphics or tab close controls. Knowledge discovery loads the same token sheet. Shared sidebar SVGs carry intrinsic dimensions and tag candidates bound their icons independently. Dismissal tokens never set display or alignment; component media rules alone determine control visibility."
+      "compatibility": "Keep light, dark, and user color theme propagation across iframes. A saved theme value of dark or light takes priority across all pages and browser tabs; when no explicit value is saved, initialize and react to system appearance through prefers-color-scheme. The workspace and same-origin tools load apex-design-tokens.css and color-theme.js. The legal_kb_color_theme preference changes accents independently of light and dark surfaces. Use kb-theme-primary for solid actions, kb-theme-ink for foregrounds and kb-theme-soft for tinted states. Keep destructive and status colors semantic. Text dismissal controls share explicit glyph and hit-target tokens; their sizing does not affect document graphics or tab close controls. Knowledge discovery loads the same token sheet. Shared sidebar SVGs carry intrinsic dimensions and tag candidates bound their icons independently. Dismissal tokens never set display or alignment; component media rules alone determine control visibility."
     },
     {
       "id": "article-trash",

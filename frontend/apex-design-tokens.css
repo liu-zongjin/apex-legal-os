@@ -21,8 +21,6 @@
   --apex-glass-border: rgba(255, 255, 255, .62);
   --apex-text: #1e293b;
   --apex-text-secondary: #64748b;
-  --apex-accent: #8b1a1a;
-  --apex-accent-soft: rgba(139, 26, 26, .09);
   --apex-danger: #c83333;
   --apex-shadow-sm: 0 1px 2px rgba(15, 23, 42, .05);
   --apex-shadow-float: 0 18px 44px rgba(15, 23, 42, .14);
@@ -32,6 +30,118 @@
   --apex-ease: cubic-bezier(.2, .8, .2, 1);
 }
 
+/* Solid actions carry white labels. Text, focus and tints use a lighter
+   foreground in dark mode. Palette choices never set the page surface. */
+:root,
+:root[data-color-theme="red"],
+.theme-option[data-color-theme="red"] .theme-option-swatch {
+  --kb-solid-rgb: 139, 31, 31;
+  --kb-night-rgb: 241, 170, 167;
+  --kb-theme-hover: #761919;
+  --kb-theme-light: #a42a2a;
+}
+
+:root[data-color-theme="blue"],
+.theme-option[data-color-theme="blue"] .theme-option-swatch {
+  --kb-solid-rgb: 37, 99, 166;
+  --kb-night-rgb: 145, 196, 255;
+  --kb-theme-hover: #1d4f86;
+  --kb-theme-light: #3478bd;
+}
+
+:root[data-color-theme="green"],
+.theme-option[data-color-theme="green"] .theme-option-swatch {
+  --kb-solid-rgb: 25, 112, 94;
+  --kb-night-rgb: 131, 220, 196;
+  --kb-theme-hover: #145b4c;
+  --kb-theme-light: #278875;
+}
+
+:root[data-color-theme="indigo"],
+.theme-option[data-color-theme="indigo"] .theme-option-swatch {
+  --kb-solid-rgb: 91, 82, 163;
+  --kb-night-rgb: 192, 183, 255;
+  --kb-theme-hover: #494181;
+  --kb-theme-light: #7168b7;
+}
+
+:root[data-color-theme="amber"],
+.theme-option[data-color-theme="amber"] .theme-option-swatch {
+  --kb-solid-rgb: 154, 91, 31;
+  --kb-night-rgb: 248, 195, 130;
+  --kb-theme-hover: #7d4818;
+  --kb-theme-light: #b8712d;
+}
+
+:root[data-color-theme="gray"],
+.theme-option[data-color-theme="gray"] .theme-option-swatch {
+  --kb-solid-rgb: 156, 61, 54;
+  --kb-night-rgb: 244, 180, 166;
+  --kb-theme-hover: #7f302b;
+  --kb-theme-light: #bd6249;
+}
+
+:root[data-color-theme="black"],
+.theme-option[data-color-theme="black"] .theme-option-swatch {
+  --kb-solid-rgb: 36, 37, 41;
+  --kb-night-rgb: 229, 230, 235;
+  --kb-theme-hover: #101114;
+  --kb-theme-light: #414349;
+}
+
+:root[data-color-theme="teal"],
+.theme-option[data-color-theme="teal"] .theme-option-swatch {
+  --kb-solid-rgb: 8, 105, 120;
+  --kb-night-rgb: 128, 214, 231;
+  --kb-theme-hover: #055461;
+  --kb-theme-light: #218292;
+}
+
+:root[data-color-theme="rose"],
+.theme-option[data-color-theme="rose"] .theme-option-swatch {
+  --kb-solid-rgb: 152, 68, 96;
+  --kb-night-rgb: 243, 171, 198;
+  --kb-theme-hover: #79354d;
+  --kb-theme-light: #ae5a75;
+}
+
+/* Keep the existing names used by the workspace and embedded tools. */
+:root, :root[data-color-theme] {
+  --kb-theme-primary: rgb(var(--kb-solid-rgb));
+  --kb-theme-rgb: var(--kb-solid-rgb);
+  --kb-theme-ink: rgb(var(--kb-theme-rgb));
+  --kb-theme-soft: rgba(var(--kb-theme-rgb), .09);
+  --kb-theme-line: rgba(var(--kb-theme-rgb), .22);
+  --kb-theme-surface: color-mix(in srgb, var(--kb-theme-ink) 5%, var(--apex-surface-solid));
+  --kb-theme-gradient: linear-gradient(180deg, var(--kb-theme-primary), var(--kb-theme-hover));
+  --kb-theme-sidebar: #f7f7f8;
+  --theme-primary: var(--kb-theme-primary);
+  --theme-primary-hover: var(--kb-theme-hover);
+  --theme-primary-rgb: var(--kb-theme-rgb);
+  --theme-primary-soft: var(--kb-theme-soft);
+  --theme-sidebar: var(--kb-theme-sidebar);
+  --theme-sidebar-dark: #20242c;
+  --theme-sidebar-mark: var(--kb-theme-ink);
+  --sidebar-red: var(--kb-theme-sidebar);
+  --apex-accent: var(--kb-theme-primary);
+  --apex-accent-soft: var(--kb-theme-soft);
+  accent-color: var(--kb-theme-primary);
+}
+
+:root.dark-mode, :root[data-theme="dark"] {
+  --kb-theme-rgb: var(--kb-night-rgb);
+  --kb-theme-soft: rgba(var(--kb-theme-rgb), .13);
+  --kb-theme-sidebar: var(--theme-sidebar-dark);
+}
+
+/* In night mode a charcoal fill keeps black actions distinct from the canvas. */
+:root.dark-mode[data-color-theme="black"] {
+  --kb-theme-primary: #46484f;
+  --kb-theme-hover: #555861;
+  --kb-theme-light: #60636d;
+}
+
+:root.dark-mode,
 body.dark-mode,
 :root[data-theme="dark"] {
   --apex-border-subtle: rgba(255, 255, 255, .12);
@@ -46,7 +156,7 @@ body.dark-mode,
 
 @media (prefers-reduced-transparency: reduce) {
   :root { --apex-glass: #ffffff; --apex-blur: 0px; }
-  body.dark-mode, :root[data-theme="dark"] { --apex-glass: #18202c; }
+  :root.dark-mode, body.dark-mode, :root[data-theme="dark"] { --apex-glass: #18202c; }
 }
 
 @media (prefers-reduced-motion: reduce) {

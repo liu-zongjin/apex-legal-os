@@ -17,8 +17,8 @@
 }
 
 @keyframes apex-reorder-committed {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(139, 26, 26, 0); }
-  45% { box-shadow: 0 0 0 3px rgba(139, 26, 26, .14); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(var(--kb-theme-rgb), 0); }
+  45% { box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), .14); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -118,7 +118,7 @@
 .settings-modal .apex-diagnostics-refresh:hover,
 .settings-modal .apex-diagnostics-refresh:focus-visible {
   border-color: color-mix(in srgb, var(--theme-primary) 45%, var(--border));
-  color: var(--theme-primary);
+  color: var(--kb-theme-ink);
   background: var(--theme-primary-soft);
   outline: none;
 }
@@ -222,10 +222,10 @@ body.dark-mode .settings-modal .apex-slow-requests { background: #151d29; }
 }
 
 :root {
-  --navy: #8b1a1a;
-  --navy-light: #a52a2a;
-  --navy-dark: #6d1212;
-  --navy-soft: #9f2a2a;
+  --navy: var(--kb-theme-primary);
+  --navy-light: var(--kb-theme-light);
+  --navy-dark: var(--kb-theme-hover);
+  --navy-soft: var(--kb-theme-ink);
   --gold: #c9a227;
   --gold-light: #e2c97e;
   --bg: #f7f8fc;
@@ -236,9 +236,9 @@ body.dark-mode .settings-modal .apex-slow-requests { background: #151d29; }
   --text: #1e293b;
   --text-secondary: #64748b;
   --text-muted: #94a3b8;
-  --accent: #8b1a1a;
-  --primary: #8b1a1a;
-  --accent-bg: rgba(139, 26, 26, 0.08);
+  --accent: var(--kb-theme-primary);
+  --primary: var(--kb-theme-primary);
+  --accent-bg: var(--kb-theme-soft);
   --danger: #dc2626;
   --danger-bg: #fef2f2;
   --success: #16a34a;

@@ -32,10 +32,6 @@
     box-shadow: none;
   }
 
-  :root[data-color-theme="gray"] body:not(.dark-mode) .sidebar {
-    background: rgba(247, 247, 248, .96);
-  }
-
   .sidebar-header {
     /* 最终桌面端规则：避免覆盖前面的紧凑品牌区设置。 */
     padding: 6px 16px 10px;
@@ -77,51 +73,9 @@
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08);
   }
 
-  :root[data-color-theme="gray"] body:not(.dark-mode) .nav-item,
-  :root[data-color-theme="gray"] body:not(.dark-mode) .domain-item {
-    color: #4b4b51;
-  }
-
-  :root[data-color-theme="gray"] body:not(.dark-mode) .nav-item:hover,
-  :root[data-color-theme="gray"] body:not(.dark-mode) .domain-item:hover {
-    background: rgba(29, 29, 31, .045);
-    color: #1d1d1f;
-  }
-
-  :root[data-color-theme="gray"] body:not(.dark-mode) .nav-item.active,
-  :root[data-color-theme="gray"] body:not(.dark-mode) .domain-item.active {
-    background: #fff;
-    color: #7f302b;
-    box-shadow:
-      inset 0 0 0 1px rgba(29, 29, 31, .075),
-      0 1px 3px rgba(15, 18, 24, .045);
-  }
-
-  :root[data-color-theme="gray"] body:not(.dark-mode) .nav-count,
-  :root[data-color-theme="gray"] body:not(.dark-mode) .domain-count,
-  :root[data-color-theme="gray"] body:not(.dark-mode) .tag-group-count {
-    color: #8a8a92;
-  }
-
-  :root[data-color-theme="gray"] body:not(.dark-mode) .nav-item.active .nav-count,
-  :root[data-color-theme="gray"] body:not(.dark-mode) .domain-item.active .domain-count {
-    color: #7f302b;
-  }
-
   .btn-add {
     min-height: 40px;
     border-radius: 10px;
-  }
-
-  :root[data-color-theme="gray"] body:not(.dark-mode) .btn-add {
-    border-color: rgba(156, 61, 54, .22);
-    background: rgba(255, 255, 255, .82);
-    color: #8a352f;
-  }
-
-  :root[data-color-theme="gray"] body:not(.dark-mode) .btn-add:hover {
-    border-color: rgba(156, 61, 54, .34);
-    background: #fff;
   }
 
   /* 顶部标签与工具栏：轻薄、单层、统一圆角。 */

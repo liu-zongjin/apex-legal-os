@@ -170,7 +170,7 @@
 
 /* 显示键盘操作所需的焦点轮廓，便于定位当前按钮。 */
 :is(.sidebar, .topbar) .tactile-add:focus-visible {
-  outline: 3px solid #23785c;
+  outline: 3px solid var(--kb-theme-ink);
   outline-offset: 0.2em;
 }
 
@@ -190,8 +190,8 @@
   --button-padding-y: 1em;
   --button-surface-start: #f8f8f8;
   --button-surface-end: #d5d5d5;
-  --button-text-start: #923b35;
-  --button-text-end: #b34b43;
+  --button-text-start: var(--kb-theme-ink);
+  --button-text-end: var(--kb-theme-ink);
   display: block;
   width: 100%;
   box-sizing: border-box;
@@ -200,7 +200,6 @@
 .sidebar .tactile-add .tactile-add-label { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .sidebar .tactile-add .tactile-add-label svg { flex: none; }
 /* Override older sidebar hover rules without changing the reference motion. */
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .tactile-add:hover,
 body.dark-mode .sidebar .tactile-add:hover,
 .sidebar .tactile-add:hover,
 .sidebar .tactile-add:active {
@@ -208,13 +207,12 @@ body.dark-mode .sidebar .tactile-add:hover,
   background-color: rgba(0, 0, 0, .75);
   box-shadow: -.15em -.15em .15em -.075em rgba(5,5,5,.25), .0375em .0375em .0675em 0 rgba(5,5,5,.1);
 }
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .tactile-add,
 body.dark-mode .sidebar .tactile-add {
   background-color: rgba(0, 0, 0, .75);
-  color: #923b35;
+  color: var(--kb-theme-ink);
   box-shadow: -.15em -.15em .15em -.075em rgba(5,5,5,.25), .0375em .0375em .0675em 0 rgba(5,5,5,.1);
 }
-.sidebar .tactile-add .tactile-add-label svg { color: #923b35; }
+.sidebar .tactile-add .tactile-add-label svg { color: var(--kb-theme-ink); }
 
 /* Keep the reference text layer on one line inside Stella's compact sidebar. */
 .sidebar .tactile-add .tactile-add-inner .tactile-add-label {
@@ -229,8 +227,8 @@ body.dark-mode .sidebar .tactile-add {
 body.dark-mode .sidebar .tactile-add {
   --button-surface-start: #4a5362;
   --button-surface-end: #303946;
-  --button-text-start: #f4e8e6;
-  --button-text-end: #e5c4c0;
+  --button-text-start: var(--kb-theme-ink);
+  --button-text-end: var(--kb-theme-ink);
 }
 body.dark-mode .sidebar .tactile-add .tactile-add-inner {
   box-shadow: 0 0 0 0 inset rgba(5,5,5,.1), -.05em -.05em .05em 0 inset rgba(5,5,5,.4), 0 0 0 0 inset rgba(5,5,5,.1), 0 0 .05em .2em inset rgba(255,255,255,.08), .025em .05em .1em 0 inset rgba(255,255,255,.22), .12em .12em .12em inset rgba(255,255,255,.08), -.075em -.25em .25em .1em inset rgba(5,5,5,.35);
@@ -238,21 +236,14 @@ body.dark-mode .sidebar .tactile-add .tactile-add-inner {
 body.dark-mode .sidebar .tactile-add:hover .tactile-add-inner {
   box-shadow: .1em .15em .05em 0 inset rgba(5,5,5,.75), -.025em -.03em .05em .025em inset rgba(5,5,5,.5), .25em .25em .2em 0 inset rgba(5,5,5,.5), 0 0 .05em .5em inset rgba(255,255,255,.08), 0 0 0 0 inset rgba(255,255,255,.22), .12em .12em .12em inset rgba(255,255,255,.08), -.075em -.12em .2em .1em inset rgba(5,5,5,.35);
 }
-body.dark-mode .sidebar .tactile-add .tactile-add-label svg { color: #f0d9d6; }
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .tactile-add,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .tactile-add:hover {
-  background: rgba(0,0,0,.75) !important;
-  box-shadow: -.15em -.15em .15em -.075em rgba(5,5,5,.25), .0375em .0375em .0675em 0 rgba(5,5,5,.1) !important;
-}
+body.dark-mode .sidebar .tactile-add .tactile-add-label svg { color: var(--kb-theme-ink); }
 
 /* Soften the tactile depth to match the sidebar's light, restrained surfaces. */
 .sidebar .tactile-add,
 .sidebar .tactile-add:hover,
 .sidebar .tactile-add:active,
 body.dark-mode .sidebar .tactile-add,
-body.dark-mode .sidebar .tactile-add:hover,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .tactile-add,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .tactile-add:hover {
+body.dark-mode .sidebar .tactile-add:hover {
   --button-surface-start: #fff;
   --button-surface-end: #f1efef;
   --tactile-base: #ddd8d8;

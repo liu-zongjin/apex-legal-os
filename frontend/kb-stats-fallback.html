@@ -2,15 +2,17 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
+  <script src="/static/color-theme.js?v=9"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>知识库可视化统计 - 示例律师事务所（虚构）</title>
-  <link rel="stylesheet" href="/static/style.css?v=202604142250">
+  <link rel="stylesheet" href="/static/style.css?v=2026121301">
   <style>
     /* 覆盖主应用全局的 overflow:hidden，允许本页面独立滚动 */
     html, body { overflow: auto !important; }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
-      --primary: #8b1a1a;
+      --primary: var(--kb-theme-primary);
       --bg: #f8f8f8;
       --bg-card: #ffffff;
       --text: #1a1a1a;
@@ -65,7 +67,7 @@
     .page-header h1 {
       font-size: 20px;
       font-weight: 700;
-      color: var(--primary);
+      color: var(--kb-theme-ink);
       display: inline-block;
       letter-spacing: -0.02em;
     }
@@ -105,12 +107,12 @@
     }
     .stat-item:first-child { padding-left: 28px; }
     .stat-item:last-child { border-right: none; padding-right: 28px; }
-    .stat-item:hover { background: #fef5f5; }
-    body.dark-mode .stat-item:hover { background: #2a2020; }
+    .stat-item:hover { background: var(--kb-theme-surface); }
+    body.dark-mode .stat-item:hover { background: var(--kb-theme-surface); }
     .stat-value {
       font-size: 28px;
       font-weight: 700;
-      color: var(--primary);
+      color: var(--kb-theme-ink);
       line-height: 1;
       flex-shrink: 0;
     }
@@ -167,7 +169,7 @@
       border-radius: 4px;
       transition: background 0.15s;
     }
-    .pie-legend-item:hover { background: var(--bg); color: var(--primary); }
+    .pie-legend-item:hover { background: var(--bg); color: var(--kb-theme-ink); }
     .pie-legend-dot {
       width: 10px;
       height: 10px;
@@ -212,7 +214,7 @@
       margin-bottom: 8px;
       cursor: pointer;
     }
-    .h-bar-item:hover .h-bar-label { color: var(--primary); }
+    .h-bar-item:hover .h-bar-label { color: var(--kb-theme-ink); }
     .h-bar-label {
       width: 56px;
       font-size: 11px;
@@ -265,8 +267,8 @@
       cursor: pointer;
       transition: all 0.15s;
     }
-    .list-item:hover { background: #fef5f5; padding-left: 12px; }
-    body.dark-mode .list-item:hover { background: #2a2020; }
+    .list-item:hover { background: var(--kb-theme-surface); padding-left: 12px; }
+    body.dark-mode .list-item:hover { background: var(--kb-theme-surface); }
     .rank {
       width: 22px;
       height: 22px;
@@ -295,7 +297,7 @@
     .item-count {
       font-size: 12px;
       font-weight: 700;
-      color: var(--primary);
+      color: var(--kb-theme-ink);
     }
     .star-icon { font-size: 12px; color: #f59e0b; }
     .empty {
@@ -311,7 +313,7 @@
       padding-top: 8px;
       border-top: 1px solid var(--border);
     }
-    .chart-footer b { color: var(--primary); font-weight: 600; }
+    .chart-footer b { color: var(--kb-theme-ink); font-weight: 600; }
     /* 词云容器 */
     .word-cloud-wrap {
       width: 100%;
@@ -422,16 +424,7 @@
       'var(--chart-lime)'
     ];
 
-    const isDark = localStorage.getItem('darkMode') === 'true';
-    if (isDark) document.body.classList.add('dark-mode');
     document.getElementById('lastUpdate').textContent = new Date().toLocaleString('zh-CN');
-
-    // 监听主应用主题变化
-    window.addEventListener('message', (e) => {
-      if (e.data && e.data.type === 'theme') {
-        document.body.classList.toggle('dark-mode', e.data.dark);
-      }
-    });
 
     async function loadStats() {
       try {

@@ -7,7 +7,7 @@
 .series-intake-footer { justify-content:flex-end; }
 .series-intake-action {
   min-height:36px; padding:7px 10px; border:1px solid transparent; border-radius:var(--apex-radius-sm);
-  background:transparent; color:var(--primary); cursor:pointer; font:inherit; font-size:13px; font-weight:560;
+  background:transparent; color:var(--kb-theme-ink); cursor:pointer; font:inherit; font-size:13px; font-weight:560;
 }
 .series-intake-action:hover:not(:disabled) { background:var(--hover); }
 .series-intake-action.primary { background:var(--primary); color:#fff; }
@@ -25,7 +25,7 @@
 }
 .series-intake-match { grid-template-columns:minmax(0,1fr) auto; }
 .series-intake-match strong { overflow-wrap:anywhere; }
-.series-intake-match > span { color:var(--primary); font-size:12px; }
+.series-intake-match > span { color:var(--kb-theme-ink); font-size:12px; }
 .series-intake-match > p { grid-column:1/-1; margin:0; }
 .series-intake-note,.series-intake-error,.series-intake-notice p {
   color:var(--muted); margin:0; font-size:13px; line-height:1.55; overflow-wrap:anywhere;

@@ -133,12 +133,12 @@
         border-color: var(--primary);
         background: var(--primary);
         color: #fff;
-        box-shadow: 0 2px 8px rgba(139, 26, 26, .16);
+        box-shadow: 0 2px 8px rgba(var(--kb-theme-rgb), .16);
       }
 
       .btn.primary:hover {
         filter: brightness(.95);
-        box-shadow: 0 4px 12px rgba(139, 26, 26, .18);
+        box-shadow: 0 4px 12px rgba(var(--kb-theme-rgb), .18);
       }
 
       .main {
@@ -184,9 +184,9 @@
       .input:focus,
       select:focus,
       textarea:focus {
-        border-color: rgba(139, 26, 26, .38);
+        border-color: rgba(var(--kb-theme-rgb), .38);
         background: #fff;
-        box-shadow: 0 0 0 3px rgba(139, 26, 26, .075);
+        box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), .075);
       }
 
       .table-wrap {
@@ -274,9 +274,9 @@
       }
 
       .pin-case-btn.pinned {
-        border-color: rgba(139, 26, 26, .13);
-        background: rgba(139, 26, 26, .055);
-        color: #8b3130;
+        border-color: rgba(var(--kb-theme-rgb), .13);
+        background: rgba(var(--kb-theme-rgb), .055);
+        color: var(--kb-theme-ink);
       }
 
       .actions .btn {

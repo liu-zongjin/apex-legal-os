@@ -29,6 +29,27 @@
 
 .tab-article-toolbar-left { gap: 8px; }
 
+.reader-icon {
+  display: block;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+:is(.tab-article-toolbar-right, #detail-modal) .btn-article-ask .reader-icon {
+  color: var(--kb-theme-ink);
+}
+
+.tab-article-toolbar-right > .btn-icon:not(.btn-delete):is(:hover, :focus-visible, [aria-expanded="true"]) {
+  color: var(--kb-theme-ink);
+  background: var(--kb-theme-soft);
+  border-color: transparent;
+}
+
 .tab-article-title {
   color: #242428;
   font-size: 15px;
@@ -75,9 +96,9 @@
 
 .tab-article-toolbar .detail-search-bar:focus-within {
   width: 220px;
-  border-color: rgba(139, 31, 31, .28);
+  border-color: rgba(var(--kb-theme-rgb), .28);
   background: #fff;
-  box-shadow: 0 0 0 3px rgba(139, 31, 31, .07);
+  box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), .07);
 }
 
 .tab-article-meta {
@@ -104,9 +125,9 @@
 }
 
 .tab-article-meta .meta-tag.domain {
-  border-color: rgba(139, 31, 31, .10);
-  color: #94413d;
-  background: #fff7f6;
+  border-color: rgba(var(--kb-theme-rgb), .10);
+  color: var(--kb-theme-ink);
+  background: var(--kb-theme-surface);
 }
 
 .tab-article-meta .meta-link,
@@ -114,7 +135,7 @@
   min-width: 0;
   max-width: min(38vw, 460px);
   overflow: hidden;
-  color: #8a4d49;
+  color: var(--kb-theme-ink);
   font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -150,7 +171,7 @@
 
 .tab-article-summary .summary-label {
   margin-bottom: 12px;
-  color: #8b4b47;
+  color: var(--kb-theme-ink);
   font-size: 11px;
   font-weight: 760;
   letter-spacing: .08em;
@@ -186,9 +207,9 @@
 
 .tab-summary-ai-btn:hover,
 .tab-summary-actions .tab-summary-edit-btn:hover {
-  border-color: rgba(139, 31, 31, .20);
-  color: #8b1f1f;
-  background: #fff7f6;
+  border-color: rgba(var(--kb-theme-rgb), .20);
+  color: var(--kb-theme-ink);
+  background: var(--kb-theme-surface);
 }
 
 .tab-article-body {
@@ -237,7 +258,7 @@
 }
 .tab-article-body-text p.body-heading-secondary,
 .tab-article-body-text p.body-label-heading {
-  color: #6f302d;
+  color: var(--kb-theme-ink);
   font-weight: 700;
 }
 .tab-article-body-text p.body-weixin-banner,
@@ -247,10 +268,10 @@
   box-sizing: border-box;
   margin: 2em 0 1em;
   padding: .42em 1.05em;
-  border-left: 34px solid #d88972;
+  border-left: 34px solid var(--kb-theme-line);
   border-radius: 0 4px 4px 0;
-  background: #fff5f5;
-  color: #c66f5c;
+  background: var(--kb-theme-surface);
+  color: var(--kb-theme-ink);
   font-weight: 730;
   font-size: 16px;
   line-height: 1.5;
@@ -273,9 +294,9 @@
 .tab-article-body-text blockquote {
   margin: 1.35em 0;
   padding: 12px 16px;
-  border-left: 3px solid rgba(139, 31, 31, .38);
+  border-left: 3px solid rgba(var(--kb-theme-rgb), .38);
   border-radius: 0 9px 9px 0;
-  background: #faf7f6;
+  background: var(--kb-theme-surface);
 }
 .tab-article-body-text img {
   display: block;
@@ -414,9 +435,9 @@
   gap: 5px;
   min-height: 28px;
   padding: 0 11px;
-  border: 1px solid rgba(139, 26, 26, .28);
+  border: 1px solid rgba(var(--kb-theme-rgb), .28);
   border-radius: 999px;
-  color: #8b1a1a;
+  color: var(--kb-theme-ink);
   background: rgba(255, 255, 255, .92);
   box-shadow: 0 4px 14px rgba(15, 23, 42, .16);
   font-size: 11.5px;
@@ -432,12 +453,12 @@
   transform: none;
 }
 .pdf-page .pdf-page-note-btn:hover {
-  background: #8b1a1a;
+  background: var(--kb-theme-hover);
   color: #fff;
 }
 body.dark-mode .pdf-page .pdf-page-note-btn {
-  color: #f2b8b8;
-  border-color: rgba(220, 90, 90, .4);
+  color: var(--kb-theme-ink);
+  border-color: rgba(var(--kb-theme-rgb), .4);
   background: rgba(35, 40, 52, .92);
 }
 
@@ -453,8 +474,8 @@ body.dark-mode .pdf-page .pdf-page-note-btn {
   place-items: center;
   border-radius: 999px;
   color: #fff;
-  background: linear-gradient(145deg, #a83232, #7e1717);
-  box-shadow: 0 4px 10px rgba(139, 26, 26, .35);
+  background: linear-gradient(145deg, var(--kb-theme-primary), var(--kb-theme-hover));
+  box-shadow: 0 4px 10px rgba(var(--kb-theme-rgb), .35);
   font-size: 10.5px;
   font-weight: 700;
   line-height: 1;
@@ -487,8 +508,8 @@ body.dark-mode .pdf-page .pdf-page-note-btn {
   animation: pdf-page-note-flash 1.2s ease-in-out 2;
 }
 @keyframes pdf-page-note-flash {
-  0%, 100% { box-shadow: 0 10px 30px rgba(15, 23, 42, .12), 0 0 0 0 rgba(139, 26, 26, 0); }
-  50% { box-shadow: 0 10px 30px rgba(15, 23, 42, .12), 0 0 0 6px rgba(139, 26, 26, .22); }
+  0%, 100% { box-shadow: 0 10px 30px rgba(15, 23, 42, .12), 0 0 0 0 rgba(var(--kb-theme-rgb), 0); }
+  50% { box-shadow: 0 10px 30px rgba(15, 23, 42, .12), 0 0 0 6px rgba(var(--kb-theme-rgb), .22); }
 }
 
 body.dark-mode .pdf-page { box-shadow: 0 12px 32px rgba(0, 0, 0, .45); }
@@ -514,9 +535,9 @@ body.dark-mode .pdf-page .pdf-page-number { color: #9aa7b8; background: rgba(28,
   box-shadow: inset 0 1px 2px rgba(18, 18, 22, .025);
 }
 .tab-article-notes .note-textarea:focus {
-  border-color: rgba(139, 31, 31, .28);
+  border-color: rgba(var(--kb-theme-rgb), .28);
   outline: 0;
-  box-shadow: 0 0 0 3px rgba(139, 31, 31, .07);
+  box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), .07);
 }
 .tab-article-notes .btn-add-note { min-height: 34px; border-radius: 9px; box-shadow: none; }
 
@@ -563,17 +584,17 @@ body.dark-mode .pdf-page .pdf-page-number { color: #9aa7b8; background: rgba(28,
 .article-reading-action:hover,
 .reader-sidebar-toggle[aria-expanded="true"],
 .tab-article-toolbar-right > :is(.reader-notes-toggle,.reader-relations-toggle)[aria-expanded="true"] {
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   background: var(--accent-bg);
 }
-.article-reading-actions .article-back-to-top.is-visible { color: var(--primary); }
+.article-reading-actions .article-back-to-top.is-visible { color: var(--kb-theme-ink); }
 .tab-article-detail :is(button, a, .tab-article-body, .note-item):focus-visible,
 .sidebar-panes :is(button, a):focus-visible {
   outline: 2px solid var(--reader-accent, var(--primary));
   outline-offset: -2px;
 }
 
-/* ── 正文笔记角标 ↔ 右侧笔记栏：淡红色平直折线连线层 ── */
+/* ── 正文笔记角标与右侧笔记栏的连线 ── */
 .note-connector-layer {
   position: absolute;
   left: 0;
@@ -587,7 +608,7 @@ body.dark-mode .pdf-page .pdf-page-number { color: #9aa7b8; background: rgba(28,
 
 .note-connector-line {
   fill: none;
-  stroke: rgba(226, 106, 116, .42);
+  stroke: rgba(var(--kb-theme-rgb), .42);
   stroke-width: 1;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -596,17 +617,17 @@ body.dark-mode .pdf-page .pdf-page-number { color: #9aa7b8; background: rgba(28,
 
 /* 选中 / 悬停笔记对应的折线：加深颜色并轻微加粗，形成高亮联动。 */
 .note-connector-line.note-connector-line-highlight {
-  stroke: rgba(173, 56, 67, .68);
+  stroke: rgba(var(--kb-theme-rgb), .68);
   stroke-width: 1.25;
   opacity: 1;
 }
 
 body.dark-mode .note-connector-line {
-  stroke: rgba(244, 130, 140, .5);
+  stroke: rgba(var(--kb-theme-rgb), .5);
 }
 
 body.dark-mode .note-connector-line.note-connector-line-highlight {
-  stroke: rgba(255, 141, 152, .95);
+  stroke: rgba(var(--kb-theme-rgb), .95);
 }
 
 body.dark-mode .tab-article-detail {
@@ -642,7 +663,7 @@ body.dark-mode .tab-article-toolbar-right > .btn-icon:hover { border-color: var(
 body.dark-mode .tab-article-toolbar .detail-search-bar { border-color: var(--reader-line); background: #1b2432; }
 body.dark-mode .tab-article-meta .meta-tag,
 body.dark-mode .tab-article-meta > .btn-secondary { border-color: var(--reader-line); color: #bec7d4; background: #1b2432; }
-body.dark-mode .tab-article-meta .meta-tag.domain { color: #efa9a3; background: rgba(139, 31, 31, .18); }
+body.dark-mode .tab-article-meta .meta-tag.domain { color: var(--kb-theme-ink); background: rgba(var(--kb-theme-rgb), .18); }
 body.dark-mode .tab-article-summary { border-color: var(--reader-line); background: transparent; }
 body.dark-mode .tab-article-notes { border-color: var(--reader-line); background: rgba(21, 28, 39, .96); }
 body.dark-mode .tab-article-summary .summary-text,

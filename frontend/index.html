@@ -6,6 +6,7 @@
   <script defer src="/static/apex-windows-updates.js?v=20261130source"></script>
   <script defer src="/static/apex-windows-statistics.js?v=2026112102"></script>
   <meta charset="UTF-8" />
+  <script data-accent-only src="/static/color-theme.js?v=9"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
@@ -23,11 +24,11 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png?v=stella-20261007" />
   <link rel="icon" type="image/png" sizes="192x192" href="/app-icon-192.png?v=stella-20261007" />
   <link rel="manifest" href="/manifest.webmanifest?v=stella-20261007" />
-  <link rel="stylesheet" href="/static/style.min.css?v=20261212bodyeditor" />
+  <link rel="stylesheet" href="/static/style.min.css?v=20261213accent" />
   <link rel="stylesheet" href="/static/work-sidebar.css?v=2026120201" />
-  <link rel="stylesheet" href="/static/home-workbench.css?v=2026112101" />
+  <link rel="stylesheet" href="/static/home-workbench.css?v=2026121301" />
   <link rel="stylesheet" href="/static/article-tables.css?v=2026102801" />
-  <link rel="stylesheet" href="/static/user-memory.css?v=4" />
+  <link rel="stylesheet" href="/static/user-memory.css?v=2026121301" />
   <script src="/static/brand-logo.js?v=2026100401"></script>
   <!-- 侧边栏品牌区关键布局随页面下发，避免原生 WebView 沿用旧 CSS。 -->
   <style id="sidebar-brand-critical">
@@ -124,12 +125,12 @@
   </style>
   <!-- AI 字标关键样式随页面下发，避免旧 Service Worker 缓存让字标退化为普通文本。 -->
   <style id="ai-wordmark-critical">
-    .ai-wordmark{position:relative;display:inline-flex;width:22px;height:19px;align-items:center;justify-content:center;flex:0 0 22px;box-sizing:border-box;border:1px solid rgba(139,31,31,.24);border-radius:6px;background:#fbf3f1;color:#8b2928;box-shadow:inset 0 1px 0 rgba(255,255,255,.9);font-family:Inter,"SF Pro Display",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:9px;font-weight:780;font-style:normal;line-height:1;letter-spacing:-.1px}
+    .ai-wordmark{position:relative;display:inline-flex;width:22px;height:19px;align-items:center;justify-content:center;flex:0 0 22px;box-sizing:border-box;border:1px solid rgba(var(--kb-theme-rgb), .24);border-radius:6px;background:var(--kb-theme-surface);color:var(--kb-theme-ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.9);font-family:Inter,"SF Pro Display",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:9px;font-weight:780;font-style:normal;line-height:1;letter-spacing:-.1px}
     .ai-wordmark::after{display:none}
-    .btn-article-ask{border:1px solid rgba(139,31,31,.16);background:#fff9f8;color:#8b2928}
-    .btn-article-ask:hover{border-color:rgba(139,31,31,.3);background:#fbf0ee;color:#761f1e;box-shadow:0 3px 10px rgba(93,31,29,.1)}
-    body.dark-mode .ai-wordmark{border-color:rgba(226,151,145,.3);background:rgba(139,31,31,.2);color:#f0b2ad;box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
-    body.dark-mode .btn-article-ask{border-color:rgba(226,151,145,.2);background:rgba(139,31,31,.12);color:#f0b2ad}
+    .btn-article-ask{border:1px solid rgba(var(--kb-theme-rgb), .16);background:var(--kb-theme-surface);color:var(--kb-theme-ink)}
+    .btn-article-ask:hover{border-color:rgba(var(--kb-theme-rgb), .3);background:var(--kb-theme-surface);color:var(--kb-theme-ink);box-shadow:0 3px 10px rgba(var(--kb-theme-rgb), .1)}
+    body.dark-mode .ai-wordmark{border-color:rgba(var(--kb-theme-rgb), .3);background:rgba(var(--kb-theme-rgb), .2);color:var(--kb-theme-ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+    body.dark-mode .btn-article-ask{border-color:rgba(var(--kb-theme-rgb), .2);background:rgba(var(--kb-theme-rgb), .12);color:var(--kb-theme-ink)}
   </style>
   <!-- 在渲染任何内容前立即恢复主题，防止白屏闪烁 -->
   <script>
@@ -147,10 +148,6 @@
           !(navigator.maxTouchPoints > 1);
         if (isMacDesktop) {
           document.documentElement.classList.add('macos-desktop');
-        }
-        var colorTheme = localStorage.getItem('legal_kb_color_theme');
-        if (['red', 'blue', 'green', 'indigo', 'amber', 'gray'].indexOf(colorTheme) !== -1) {
-          document.documentElement.dataset.colorTheme = colorTheme;
         }
         // 此前的单击切换会永久锁定明暗模式；桌面版升级时恢复一次系统跟随。
         if (isNativeShell && !localStorage.getItem('legal_kb_theme_system_default_20261005')) {
@@ -179,7 +176,7 @@
       place-items: center;
       overflow: hidden;
       background:
-        radial-gradient(circle at 50% 43%, rgba(151, 42, 46, .045), transparent 25%),
+        radial-gradient(circle at 50% 43%, rgba(var(--kb-theme-rgb), .045), transparent 25%),
         #f8f7f5;
       color: #2b2f36;
       opacity: 1;
@@ -224,26 +221,63 @@
     .cause-dict-code { font-size: 12px; color: #8a8580; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .cause-dict-empty { color: #9a948d; font-size: 12.5px; padding: 12px; text-align: center; }
   </style>
-  <script defer src="/static/apex-date-picker.js?v=3"></script>
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026102505">
-  <link rel="stylesheet" href="/static/apex-case-picker.css?v=1">
+  <script defer src="/static/apex-date-picker.js?v=2026121301"></script>
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
+  <link rel="stylesheet" href="/static/apex-case-picker.css?v=2026121301">
   <script src="/static/apex-case-picker.js?v=1"></script>
   <script defer src="/static/mobile-brand.js?v=2"></script>
 <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
 <script src="/static/apex-downloads.js?v=20261128word"></script>
 <meta name="stella-system-messages" content="https://stella-admin.pages.dev/v1/messages">
-<link rel="stylesheet" href="/static/apex-system-messages.css?v=2026102003">
+<link rel="stylesheet" href="/static/apex-system-messages.css?v=2026121301">
 <script src="/static/apex-system-messages.js?v=2026102003" defer></script>
 <link rel="stylesheet" href="/static/apex-appearance.css?v=2026102003">
 <script src="/static/apex-appearance.js?v=20261203contract-review" defer></script>
   <link rel="stylesheet" href="/static/apex-case-record-editor.css?v=2026102108">
-  <link rel="stylesheet" href="/static/apex-record-typography.css?v=20261212articlereader">
+  <link rel="stylesheet" href="/static/apex-record-typography.css?v=2026121301">
   <script src="/static/apex-case-record-editor.js?v=2026102108"></script>
-  <link rel="stylesheet" href="/static/navigation-glass.css?v=2026110702">
+  <link rel="stylesheet" href="/static/navigation-glass.css?v=2026121301">
   <script defer src="/static/navigation-glass.js?v=2026110702"></script>
 <link rel="stylesheet" href="/static/summary-generation-glow.css?v=1">
 </head>
 <body class="main-tab-active">
+  <!-- 阅读页和详情浮窗共用同一套图标，选中态继承按钮颜色。 -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <symbol id="reader-icon-edit" viewBox="0 0 24 24">
+      <path d="m4 15.8 11.9-12a2.5 2.5 0 0 1 3.6 0l.7.7a2.5 2.5 0 0 1 0 3.6L8.2 20 3 21zM14 5.8l4.2 4.2"/>
+    </symbol>
+    <symbol id="reader-icon-search" viewBox="0 0 24 24">
+      <circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>
+    </symbol>
+    <symbol id="reader-icon-ai" viewBox="0 0 24 24">
+      <path d="m2.5 19 4.4-12h.7L12 19m-7.8-4.5h6.1M15.5 10.5V19" stroke-width="2"/>
+      <path d="M18.5 2c.6 3 1.4 3.9 4.3 4.5-2.9.6-3.7 1.5-4.3 4.5-.6-3-1.4-3.9-4.3-4.5 2.9-.6 3.7-1.5 4.3-4.5Z" fill="currentColor" stroke-width="1"/>
+    </symbol>
+    <symbol id="reader-icon-case" viewBox="0 0 24 24">
+      <path d="M2.5 7A2.5 2.5 0 0 1 5 4.5h4l2.5 2.7H19a2.5 2.5 0 0 1 2.5 2.5V17a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 17Z"/>
+      <path d="M12 10.5v6m-3-3h6"/>
+    </symbol>
+    <symbol id="reader-icon-relations" viewBox="0 0 24 24">
+      <path d="m7.8 10.6 7.9-4.2m-7.9 7 7.9 4.2"/>
+      <circle cx="5.25" cy="12" r="3"/><circle cx="18.25" cy="5.1" r="3"/><circle cx="18.25" cy="18.9" r="3"/>
+    </symbol>
+    <symbol id="reader-icon-notes" viewBox="0 0 24 24">
+      <path d="M4 6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v8.5L13.5 21H7a3 3 0 0 1-3-3Z"/>
+      <path d="M13.5 21v-4a2.5 2.5 0 0 1 2.5-2.5h4M8 8h8m-8 4h4"/>
+    </symbol>
+    <symbol id="reader-icon-trash" viewBox="0 0 24 24">
+      <path d="M3.5 6.5h17M9 6.5v-2A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5v2M5.5 6.5 6.4 19a2.2 2.2 0 0 0 2.2 2h6.8a2.2 2.2 0 0 0 2.2-2l.9-12.5M10 10.5l.25 6.5m3.75-6.5-.25 6.5"/>
+    </symbol>
+    <symbol id="reader-icon-close" viewBox="0 0 24 24">
+      <path d="m5.5 5.5 13 13m0-13-13 13"/>
+    </symbol>
+    <symbol id="reader-icon-expand" viewBox="0 0 24 24">
+      <path d="M9 4H5a1 1 0 0 0-1 1v4m11-5h4a1 1 0 0 1 1 1v4M4 15v4a1 1 0 0 0 1 1h4m11-5v4a1 1 0 0 1-1 1h-4"/>
+    </symbol>
+    <symbol id="reader-icon-collapse" viewBox="0 0 24 24">
+      <path d="M4 9h4a1 1 0 0 0 1-1V4m6 0v4a1 1 0 0 0 1 1h4M4 15h4a1 1 0 0 1 1 1v4m6 0v-4a1 1 0 0 1 1-1h4"/>
+    </symbol>
+  </svg>
   <div class="kb-launch-screen" id="kbLaunchScreen" role="status" aria-label="法律操作系统正在启动">
     <div class="kb-launch-brand">
       <div class="kb-launch-mark-wrap">
@@ -1195,14 +1229,14 @@
         <div style="display:flex;align-items:center;gap:12px;flex:1">
           <h2 id="detail-title">文章详情</h2>
           <button class="btn-icon" id="btn-edit-title" title="编辑标题" onclick="enableEditTitle()" style="display:none">
-            <svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 10l8-8 3 3-8 8z" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M11 2v3M11 5h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            <svg class="reader-icon" width="17" height="17" aria-hidden="true" focusable="false"><use href="#reader-icon-edit"/></svg>
           </button>
         </div>
         <div style="display:flex;gap:8px;align-items:center">
           <!-- 文章内搜索栏 -->
           <div class="detail-search-wrapper" style="position:relative;display:flex;flex:1;gap:4px;align-items:center">
             <div class="detail-search-bar" id="detail-search-bar" style="flex:1">
-              <svg class="detail-search-icon" width="14" height="14" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              <svg class="reader-icon detail-search-icon" width="16" height="16" aria-hidden="true" focusable="false"><use href="#reader-icon-search"/></svg>
               <input type="text" id="detail-search-input" class="detail-search-input" placeholder="搜索正文、摘要、笔记…" oninput="onDetailSearchInput()" onkeydown="onDetailSearchKeydown(event)" />
               <span class="detail-search-count" id="detail-search-count" style="display:none"></span>
               <div class="detail-search-nav" id="detail-search-nav" style="display:none">
@@ -1214,40 +1248,40 @@
                 </button>
               </div>
               <button class="detail-search-clear" id="detail-search-clear" onclick="clearDetailSearch()" style="display:none">
-                <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2L2 10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                <svg class="reader-icon" width="14" height="14" aria-hidden="true" focusable="false"><use href="#reader-icon-close"/></svg>
               </button>
             </div>
             <!-- 搜索结果下拉列表 -->
             <div id="detail-search-dropdown" class="detail-search-dropdown" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:9999;max-height:320px;overflow-y:auto;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.12);margin-top:4px" onclick="event.stopPropagation()"></div>
           </div>
           <!-- 文章内AI增强按钮 -->
-          <button class="btn-icon btn-article-ask" id="detail-ask-btn" title="针对本文AI增强" onclick="openArticleAskPanel()">
-            <span class="ai-wordmark" aria-hidden="true">AI</span>
+          <button class="btn-icon btn-article-ask" id="detail-ask-btn" aria-label="针对本文 AI 增强" title="针对本文AI增强" onclick="openArticleAskPanel()">
+            <svg class="reader-icon" width="21" height="21" aria-hidden="true" focusable="false"><use href="#reader-icon-ai"/></svg>
           </button>
           <button class="btn-icon" id="detail-fullscreen-btn" title="全屏阅读" onclick="toggleFullscreen()">
-            <svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 2h5M2 2v5M14 2h-5M14 2v5M2 14h5M2 14v-5M14 14h-5M14 14v-5" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-expand"/></svg>
           </button>
           <button class="btn-icon" title="显示/隐藏知识关联" onclick="toggleRelationsPanel()">
-            <svg width="16" height="16" viewBox="0 0 16 16"><circle cx="4" cy="8" r="2" stroke="currentColor" fill="none"/><circle cx="12" cy="4" r="2" stroke="currentColor" fill="none"/><circle cx="12" cy="12" r="2" stroke="currentColor" fill="none"/><path d="M6 7l4-2M6 9l4 2" stroke="currentColor"/></svg>
+            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-relations"/></svg>
           </button>
           <button class="btn-icon" title="显示/隐藏笔记" onclick="toggleNotesPanel()">
-            <svg width="16" height="16" viewBox="0 0 16 16"><path d="M3 3h10v8l-4 2-4-2V3z" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M5 5.5h6M5 8h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-notes"/></svg>
           </button>
-          <button class="btn-icon btn-delete" id="detail-delete-btn" title="删除">
-            <svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 4h12M5 4V2.5h6V4M6 7v5M10 7v5M3 4l1 9.5a1 1 0 001 1h6a1 1 0 001-1L13 4" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/></svg>
+          <button class="btn-icon btn-delete" id="detail-delete-btn" aria-label="删除文章" title="删除">
+            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-trash"/></svg>
           </button>
-          <button class="btn-icon" onclick="closeDetailModal()">
-            <svg width="16" height="16" viewBox="0 0 18 18"><path d="M2 2l14 14M16 2L2 16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <button class="btn-icon" aria-label="关闭文章" title="关闭" onclick="closeDetailModal()">
+            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-close"/></svg>
           </button>
         </div>
       </div>
       <!-- 全屏模式专用工具条（浮动在顶部右侧） -->
       <div class="fullscreen-toolbar" id="fullscreen-toolbar">
-        <button class="btn-icon btn-article-ask" title="针对本文AI增强" onclick="openArticleAskPanel()">
-          <span class="ai-wordmark" aria-hidden="true">AI</span>
+        <button class="btn-icon btn-article-ask" aria-label="针对本文 AI 增强" title="针对本文AI增强" onclick="openArticleAskPanel()">
+          <svg class="reader-icon" width="21" height="21" aria-hidden="true" focusable="false"><use href="#reader-icon-ai"/></svg>
         </button>
         <button class="btn-icon" title="退出全屏" onclick="toggleFullscreen()">
-          <svg width="16" height="16" viewBox="0 0 16 16"><path d="M6 2H2v4M2 6V2M10 2h4v4M14 6V2M6 14H2v-4M2 10v4M10 14h4v-4M14 10v4" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-collapse"/></svg>
         </button>
       </div>
       <div id="detail-content-wrapper" style="display:flex;gap:16px;position:relative;flex:1;min-height:0;overflow:hidden">
@@ -2728,7 +2762,7 @@
         <section class="settings-section" data-settings-group="appearance" id="settings-section-color" aria-labelledby="settings-color-title">
           <div class="settings-section-head">
             <h3 id="settings-color-title">主题与配色</h3>
-            <p>选择界面主色，同步应用到侧边栏、主要按钮和页面强调色。</p>
+            <p>切换按钮、图标、标签和选中项的强调色。页面底色由明暗模式控制。</p>
           </div>
           <div class="settings-appearance-mode" role="group" aria-label="明暗模式">
             <span>明暗模式</span>
@@ -2738,36 +2772,51 @@
               <button type="button" data-theme-mode="dark" onclick="setThemeMode('dark')" aria-pressed="false">深色</button>
             </div>
           </div>
-          <div class="theme-palette" id="theme-palette">
-            <button class="theme-option" type="button" data-color-theme="red" onclick="setKnowledgeColorTheme('red')" aria-pressed="false">
-              <span class="theme-option-swatch" style="--swatch-sidebar:#861f1f;--swatch-primary:#8b1f1f"></span>
+          <div class="theme-palette" id="theme-palette" role="group" aria-label="强调色">
+            <button class="theme-option" type="button" data-color-theme="red" onclick="setKnowledgeColorTheme(this.dataset.colorTheme)" aria-pressed="false">
+              <span class="theme-option-swatch" aria-hidden="true"></span>
               <span><strong>经典酒红</strong><small>稳重、专业</small></span>
-              <span class="theme-option-check">✓</span>
+              <span class="theme-option-check" aria-hidden="true">✓</span>
             </button>
-            <button class="theme-option" type="button" data-color-theme="blue" onclick="setKnowledgeColorTheme('blue')" aria-pressed="false">
-              <span class="theme-option-swatch" style="--swatch-sidebar:#173f68;--swatch-primary:#2563a6"></span>
+            <button class="theme-option" type="button" data-color-theme="blue" onclick="setKnowledgeColorTheme(this.dataset.colorTheme)" aria-pressed="false">
+              <span class="theme-option-swatch" aria-hidden="true"></span>
               <span><strong>深海蓝</strong><small>理性、清晰</small></span>
-              <span class="theme-option-check">✓</span>
+              <span class="theme-option-check" aria-hidden="true">✓</span>
             </button>
-            <button class="theme-option" type="button" data-color-theme="green" onclick="setKnowledgeColorTheme('green')" aria-pressed="false">
-              <span class="theme-option-swatch" style="--swatch-sidebar:#174f43;--swatch-primary:#19705e"></span>
+            <button class="theme-option" type="button" data-color-theme="green" onclick="setKnowledgeColorTheme(this.dataset.colorTheme)" aria-pressed="false">
+              <span class="theme-option-swatch" aria-hidden="true"></span>
               <span><strong>墨玉绿</strong><small>沉静、自然</small></span>
-              <span class="theme-option-check">✓</span>
+              <span class="theme-option-check" aria-hidden="true">✓</span>
             </button>
-            <button class="theme-option" type="button" data-color-theme="indigo" onclick="setKnowledgeColorTheme('indigo')" aria-pressed="false">
-              <span class="theme-option-swatch" style="--swatch-sidebar:#383261;--swatch-primary:#5b52a3"></span>
+            <button class="theme-option" type="button" data-color-theme="indigo" onclick="setKnowledgeColorTheme(this.dataset.colorTheme)" aria-pressed="false">
+              <span class="theme-option-swatch" aria-hidden="true"></span>
               <span><strong>靛青紫</strong><small>典雅、专注</small></span>
-              <span class="theme-option-check">✓</span>
+              <span class="theme-option-check" aria-hidden="true">✓</span>
             </button>
-            <button class="theme-option" type="button" data-color-theme="amber" onclick="setKnowledgeColorTheme('amber')" aria-pressed="false">
-              <span class="theme-option-swatch" style="--swatch-sidebar:#68401f;--swatch-primary:#9a5b1f"></span>
+            <button class="theme-option" type="button" data-color-theme="amber" onclick="setKnowledgeColorTheme(this.dataset.colorTheme)" aria-pressed="false">
+              <span class="theme-option-swatch" aria-hidden="true"></span>
               <span><strong>琥珀棕</strong><small>温暖、克制</small></span>
-              <span class="theme-option-check">✓</span>
+              <span class="theme-option-check" aria-hidden="true">✓</span>
             </button>
-            <button class="theme-option" type="button" data-color-theme="gray" onclick="setKnowledgeColorTheme('gray')" aria-pressed="false">
-              <span class="theme-option-swatch" style="--swatch-sidebar:#f7f7f6;--swatch-primary:#9c3d36"></span>
+            <button class="theme-option" type="button" data-color-theme="gray" onclick="setKnowledgeColorTheme(this.dataset.colorTheme)" aria-pressed="false">
+              <span class="theme-option-swatch" aria-hidden="true"></span>
               <span><strong>浅雾灰</strong><small>暖灰、雅致</small></span>
-              <span class="theme-option-check">✓</span>
+              <span class="theme-option-check" aria-hidden="true">✓</span>
+            </button>
+            <button class="theme-option" type="button" data-color-theme="black" onclick="setKnowledgeColorTheme(this.dataset.colorTheme)" aria-pressed="false">
+              <span class="theme-option-swatch" aria-hidden="true"></span>
+              <span><strong>曜石黑</strong><small>简净、利落</small></span>
+              <span class="theme-option-check" aria-hidden="true">✓</span>
+            </button>
+            <button class="theme-option" type="button" data-color-theme="teal" onclick="setKnowledgeColorTheme(this.dataset.colorTheme)" aria-pressed="false">
+              <span class="theme-option-swatch" aria-hidden="true"></span>
+              <span><strong>孔雀青</strong><small>清透、沉稳</small></span>
+              <span class="theme-option-check" aria-hidden="true">✓</span>
+            </button>
+            <button class="theme-option" type="button" data-color-theme="rose" onclick="setKnowledgeColorTheme(this.dataset.colorTheme)" aria-pressed="false">
+              <span class="theme-option-swatch" aria-hidden="true"></span>
+              <span><strong>干玫瑰</strong><small>柔和、细腻</small></span>
+              <span class="theme-option-check" aria-hidden="true">✓</span>
             </button>
           </div>
         </section>
@@ -3393,8 +3442,8 @@
     </div>
   </div>
 
-  <link rel="stylesheet" href="/static/settings-accordion.css?v=20261203contractmapping">
-  <link rel="stylesheet" href="/static/stella-welcome.css?v=14">
+  <link rel="stylesheet" href="/static/settings-accordion.css?v=2026121301">
+  <link rel="stylesheet" href="/static/stella-welcome.css?v=2026121301">
   <script defer src="/static/stella-welcome.js?v=16"></script>
   <script defer src="/static/settings-accordion.js?v=2026112201"></script>
   <script defer src="/static/contract-template-settings.js?v=20261203contract-upload"></script>
@@ -3402,12 +3451,12 @@
   <script defer src="/static/judicial-delivery-settings.js?v=1"></script>
   <script defer src="/static/home-workbench.js?v=2026111501"></script>
   <script src="/static/apex-feature-loader.js?v=20261211citationroles"></script>
-  <script src="/static/ask-reasoning-slider.js?v=2026111410"></script>
+  <script src="/static/ask-reasoning-slider.js?v=2026121301"></script>
   <script src="/static/search-shortcut.js?v=2" data-workspace-host></script>
-  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=3">
+  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=2026121301">
   <script defer src="/static/workbuddy-settings.js?v=5"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=20261212bodyeditor"></script>
+  <script src="/static/app-bootstrap.js?v=20261213accent"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=5"></script>
   <script src="/static/sidebar-directory.js?v=2026120202"></script>
@@ -3417,7 +3466,7 @@
   <script>
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell) {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=496', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=497', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

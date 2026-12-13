@@ -37,11 +37,14 @@ module.exports = async function reviewDisplay(page, engine) {
     record(result.opacity>=.99,'Surface remains translucent after opening',{label,width,dark,result});
     await snapshot(`${label}-${width}-${dark?'dark':'light'}`);
   }
+  // Session recovery can reopen the case tab. Exercise the actual home action.
+  await page.evaluate(()=>switchTab('main'));
+  await page.locator('#tab-page-main').waitFor({state:'visible'});
   const desktop=process.env.STELLA_QA_DESKTOP_DISPLAY==='1';
   for (const width of (desktop?[960,1440,1920]:[1440,1024,390,320])) for (const dark of [false,true]) {
     await page.setViewportSize({width,height:width<=390?844:900});
     await page.mouse.move(0,0);
-    await page.evaluate(dark=>{document.body.classList.toggle('dark-mode',dark);},dark);
+    await page.evaluate(dark => setThemeMode(dark ? 'dark' : 'light'), dark);
     await page.evaluate(()=>openToolsMenu());
     await page.waitForTimeout(400);
     const mobile=await page.evaluate(()=>document.getElementById('tools-header').classList.contains('tools-mobile-fullscreen'));
@@ -62,7 +65,7 @@ module.exports = async function reviewDisplay(page, engine) {
     }
     await checkSurface('#tools-popup','efficiency',width,dark);
     if(width===1440&&!dark)await page.locator('#tools-popup').screenshot({path:path.join(output,`${engine}-efficiency-popup.png`)});
-    await page.locator('#tools-popup-edit-actions button').click();
+    await page.getByRole('button', {name:'编辑效率中心入口', exact:true}).click();
     await page.waitForTimeout(150);
     await checkSurface('#tools-popup','efficiency-edit',width,dark);
     await page.locator('#tools-popup-edit-actions button').filter({hasText:'取消'}).click();
@@ -71,6 +74,32 @@ module.exports = async function reviewDisplay(page, engine) {
     for(const section of ['workspace','appearance','backup']) {
       await page.evaluate(section=>openSettingsModal(section),section);
       await page.waitForTimeout(100);
+      if(section==='appearance') {
+        const palette=page.locator('#theme-palette');
+        if(!(await palette.isVisible()))await page.locator('#settings-section-color .settings-section-head').click();
+        const colors=[];
+        for(const theme of ['blue','black']) {
+          const choice=palette.locator('[data-color-theme="'+theme+'"]');
+          await choice.click();
+          if (width >= 960) {
+            await page.waitForFunction(() => {
+              const action = document.querySelector('.topbar-tactile-add');
+              const check = document.querySelector('.theme-option.active .theme-option-check');
+              return getComputedStyle(action).backgroundColor === getComputedStyle(check).backgroundColor;
+            }, null, {timeout:3000});
+          }
+          assert.equal(await choice.getAttribute('aria-pressed'),'true');
+          assert.equal(await palette.locator('[aria-pressed="true"]').count(),1);
+          colors.push(await page.evaluate(()=>({
+            accent:getComputedStyle(document.querySelector('.theme-option.active .theme-option-check')).backgroundColor,
+            surface:getComputedStyle(document.querySelector('.settings-modal')).backgroundColor,
+            saved:localStorage.getItem('legal_kb_color_theme'),
+          })));
+        }
+        assert.equal(colors[1].saved,'black');
+        assert.notEqual(colors[0].accent, colors[1].accent, 'Accent switch did not update the selected swatch');
+        assert.equal(colors[0].surface, colors[1].surface, 'Accent switch changed settings surface');
+      }
       await checkSurface('.settings-modal','settings-'+section,width,dark);
       const selected=await page.locator('.settings-nav-item.active').boundingBox();
       const strip=await page.locator('.settings-sidebar').boundingBox();
@@ -126,7 +155,7 @@ module.exports = async function reviewDisplay(page, engine) {
       await page.locator(button).click();
       await checkSurface(group==='sources'?'#ask-sources-menu':menu,menu.slice(1),width,dark);
       if(menu==='#ask-mcp-source-menu') {
-        await page.locator('#ask-mcp-menu-title').click();
+        await page.locator('#ask-mcp-selection-note').click();
         record(await page.locator(menu).isVisible(),'Clicking a source submenu header closes it',{width,dark});
         const item=page.locator(`${menu} [data-mcp-source]`).first();
         const before=await item.getAttribute('aria-checked');

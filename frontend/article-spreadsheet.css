@@ -1,9 +1,9 @@
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --sheet-bg: var(--bg-card, #fff);
   --sheet-text: var(--text, #242424);
   --sheet-border: var(--border, #d8d8dd);
-  --sheet-accent: var(--accent, #365f88);
+  --sheet-accent: var(--kb-theme-primary);
 }
 * {
   box-sizing: border-box;
@@ -72,7 +72,7 @@ button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 a:focus-visible {
-  outline: 2px solid var(--sheet-accent);
+  outline: 2px solid var(--kb-theme-ink);
   outline-offset: 2px;
 }
 label {
@@ -143,7 +143,7 @@ td {
   cursor: cell;
 }
 td.selected {
-  outline: 2px solid var(--sheet-accent);
+  outline: 2px solid var(--kb-theme-ink);
   outline-offset: -2px;
 }
 td[data-merged="true"] {
@@ -151,18 +151,17 @@ td[data-merged="true"] {
   cursor: default;
 }
 td:focus {
-  outline: 2px solid var(--sheet-accent);
+  outline: 2px solid var(--kb-theme-ink);
   outline-offset: -2px;
 }
 footer input {
   width: 85px;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --sheet-bg: #222226;
-    --sheet-text: #e9e9ed;
-    --sheet-border: #494950;
-  }
+:root.dark-mode {
+  color-scheme: dark;
+  --sheet-bg: #222226;
+  --sheet-text: #e9e9ed;
+  --sheet-border: #494950;
 }
 @media (max-width: 760px) {
   .workbook {

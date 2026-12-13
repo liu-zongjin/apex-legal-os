@@ -652,7 +652,7 @@ function initCaseManagerContextMenu() {
   if (document.documentElement.dataset.caseContextMenuReady) return;
   document.documentElement.dataset.caseContextMenuReady = '1';
   const style = document.createElement('style');
-  style.textContent = `.case-page-context-menu{position:fixed;z-index:2147483647;min-width:190px;padding:6px;border:1px solid rgba(128,128,135,.22);border-radius:12px;background:#fff;color:#172033;box-shadow:0 16px 45px rgba(30,30,35,.18);font:13px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}.case-page-context-menu button{display:block;width:100%;min-height:34px;padding:7px 10px;border:0;border-radius:7px;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}.case-page-context-menu button:hover,.case-page-context-menu button:focus-visible{background:rgba(0,122,255,.12);outline:none}html.dark-mode .case-page-context-menu{background:#29292d;color:#f5f5f7}`;
+  style.textContent = `.case-page-context-menu{position:fixed;z-index:2147483647;min-width:190px;padding:6px;border:1px solid rgba(128,128,135,.22);border-radius:12px;background:#fff;color:#172033;box-shadow:0 16px 45px rgba(30,30,35,.18);font:13px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}.case-page-context-menu button{display:block;width:100%;min-height:34px;padding:7px 10px;border:0;border-radius:7px;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}.case-page-context-menu button:hover,.case-page-context-menu button:focus-visible{background:var(--kb-theme-soft, rgba(0,0,0,.07));outline:none}html.dark-mode .case-page-context-menu{background:#29292d;color:#f5f5f7}`;
   document.head.appendChild(style);
   let menu = null;
   const closeMenu = () => { menu?.remove(); menu = null; };

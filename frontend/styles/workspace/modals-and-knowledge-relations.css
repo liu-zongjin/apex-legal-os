@@ -192,7 +192,7 @@
 .relation-locate-btn {
   border: 0;
   background: transparent;
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   cursor: pointer;
   font-size: 11px;
   margin: 0 8px 5px 38px;
@@ -385,7 +385,7 @@
   border: 0;
   border-top: 1px dashed var(--border);
   background: transparent;
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   cursor: pointer;
   padding: 8px 0 2px;
   margin-top: 7px;
@@ -444,7 +444,7 @@
 .relations-panel-eyebrow {
   display: block;
   margin-bottom: 3px;
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   font-size: 10px;
   line-height: 1;
   font-weight: 750;
@@ -805,7 +805,7 @@
   padding: 3px 8px;
   border-radius: 999px;
   background: var(--theme-primary-soft, rgba(139,31,31,.08));
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   font-size: 10px;
   line-height: 1;
   font-weight: 750;
@@ -1073,7 +1073,7 @@ body.dark-mode .relation-group-candidates > summary em {
 .relations-panel-actions .btn-icon:hover {
   border-color: transparent;
   background: color-mix(in srgb, var(--bg) 84%, var(--primary) 16%);
-  color: var(--primary);
+  color: var(--kb-theme-ink);
 }
 
 .relations-panel-content {
@@ -1216,7 +1216,7 @@ body.dark-mode .relation-group-candidates > summary em {
 .relation-link-card b i,
 .relation-candidate-title b i {
   margin-right: 6px;
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   font-size: 9px;
   font-weight: 720;
 }
@@ -1234,14 +1234,14 @@ body.dark-mode .relation-group-candidates > summary em {
   padding: 3px 6px;
   border-radius: 6px;
   background: var(--theme-primary-soft, rgba(139,31,31,.08));
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   font-size: 9px;
   font-weight: 720;
 }
 
 .relation-locate-btn {
   margin: 0 8px 8px 46px;
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   font-size: 10px;
 }
 
@@ -1338,7 +1338,7 @@ body.dark-mode .relation-group-candidates > summary em {
   border: 1px solid color-mix(in srgb, var(--primary) 18%, var(--border));
   border-radius: 11px;
   background: var(--theme-primary-soft, rgba(139,31,31,.08));
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   font-family: ui-serif, "Songti SC", "STSong", serif;
   font-size: 17px;
   font-weight: 700;
@@ -1351,7 +1351,7 @@ body.dark-mode .relation-group-candidates > summary em {
   padding: 0;
   border-radius: 0;
   background: transparent;
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   font-size: 10px;
   letter-spacing: .06em;
 }
@@ -1418,7 +1418,7 @@ body.dark-mode .relation-group-candidates > summary em {
 
 .knowledge-node-open-source:hover {
   border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
-  color: var(--primary);
+  color: var(--kb-theme-ink);
 }
 
 .knowledge-node-warning {
@@ -1454,7 +1454,7 @@ body.dark-mode .relation-group-candidates > summary em {
   height: 22px;
   border-radius: 7px;
   background: var(--theme-primary-soft, rgba(139,31,31,.08));
-  color: var(--primary);
+  color: var(--kb-theme-ink);
 }
 
 body.dark-mode .relations-panel-content {

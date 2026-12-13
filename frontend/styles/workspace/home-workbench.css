@@ -4,13 +4,6 @@
 ══════════════════════════════════════════════ */
 :root {
   --workspace-pad-x: 28px;
-  --sidebar-red: #8f1818;
-}
-
-.sidebar {
-  background:
-    linear-gradient(180deg, rgba(255,255,255,0.045) 0%, rgba(0,0,0,0.12) 100%),
-    var(--sidebar-red);
 }
 
 .sidebar-header {
@@ -148,7 +141,7 @@
   min-height: 40px;
   border-radius: 10px;
   font-weight: 800;
-  box-shadow: 0 10px 20px rgba(139,26,26,0.18);
+  box-shadow: 0 10px 20px rgba(var(--kb-theme-rgb), 0.18);
 }
 
 .stats-bar {
@@ -239,8 +232,8 @@
 
 .quick-tool-card:hover {
   transform: translateY(-1px);
-  border-color: rgba(139,26,26,0.24);
-  background: #fffafa;
+  border-color: rgba(var(--kb-theme-rgb), 0.24);
+  background: var(--kb-theme-surface);
   box-shadow: 0 10px 22px rgba(15, 23, 42, 0.08);
 }
 
@@ -251,8 +244,8 @@
   align-items: center;
   justify-content: center;
   border-radius: 9px;
-  background: rgba(139,26,26,0.08);
-  color: var(--primary);
+  background: rgba(var(--kb-theme-rgb), 0.08);
+  color: var(--kb-theme-ink);
   flex-shrink: 0;
 }
 
@@ -335,7 +328,7 @@
 
 .home-recommend-reason {
   background: #fff0f0;
-  color: #9a1b1b;
+  color: var(--kb-theme-ink);
 }
 
 .home-recommend-card-actions {
@@ -381,7 +374,7 @@ body.density-compact .article-card-list {
 
 .article-card-list:hover {
   transform: none;
-  border-color: rgba(139,26,26,0.18);
+  border-color: rgba(var(--kb-theme-rgb), 0.18);
   box-shadow: 0 10px 26px rgba(15,23,42,0.07);
 }
 
@@ -420,7 +413,7 @@ body.density-compact .article-card-list .card-list-left {
 }
 
 .card-list-meta .card-pin:hover {
-  background: rgba(139,26,26,0.07);
+  background: rgba(var(--kb-theme-rgb), 0.07);
 }
 
 .card-status-select {
@@ -629,10 +622,6 @@ body.dark-mode .home-recommend-reason {
   padding: 0 8px;
   font-size: 11px;
   line-height: 1;
-}
-
-.sidebar {
-  background: linear-gradient(180deg, #961c1c 0%, #7f1515 100%);
 }
 
 .sidebar-header {

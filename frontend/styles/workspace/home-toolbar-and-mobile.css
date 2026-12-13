@@ -30,12 +30,12 @@
   border: 1px solid #e2e8f0;
   border-radius: 9px;
   background: #fff;
-  color: #8b1a1a;
+  color: var(--kb-theme-ink);
 }
 
 .quick-tool-search-trigger:hover {
-  border-color: rgba(139, 26, 26, 0.28);
-  background: rgba(139, 26, 26, 0.055);
+  border-color: rgba(var(--kb-theme-rgb), 0.28);
+  background: rgba(var(--kb-theme-rgb), 0.055);
 }
 
 .quick-tool-search-wrap {

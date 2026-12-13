@@ -57,7 +57,7 @@
 .apex-client-picker-sort:hover { color: var(--apex-text, #1e293b); }
 .apex-client-picker-sort.is-on {
   background: var(--apex-surface, rgba(255,255,255,.94));
-  color: var(--apex-accent, #8b1a1a);
+  color: var(--kb-theme-ink);
   box-shadow: var(--apex-shadow-sm, 0 1px 2px rgba(15,23,42,.05));
 }
 .apex-client-picker-sort:focus-visible {
@@ -106,7 +106,7 @@
 
 .apex-client-picker-option:hover,
 .apex-client-picker-option.is-active { background: var(--apex-accent-soft, rgba(139,26,26,.09)); }
-.apex-client-picker-option.is-selected .apex-client-picker-option-name { color: var(--apex-accent, #8b1a1a); }
+.apex-client-picker-option.is-selected .apex-client-picker-option-name { color: var(--kb-theme-ink); }
 
 .apex-client-picker-check {
   flex: none;
@@ -159,7 +159,7 @@
   justify-content: center;
   border-radius: 8px;
   background: var(--apex-accent-soft, rgba(139,26,26,.09));
-  color: var(--apex-accent, #8b1a1a);
+  color: var(--kb-theme-ink);
   font: 600 12.5px/1 var(--apex-font-sans, sans-serif);
 }
 
@@ -181,7 +181,7 @@
   backdrop-filter: blur(var(--apex-blur, 18px)) saturate(130%);
 }
 
-.apex-client-picker-group-label.is-recent { color: var(--apex-accent, #8b1a1a); }
+.apex-client-picker-group-label.is-recent { color: var(--kb-theme-ink); }
 
 .apex-client-picker-mark {
   margin: 0;

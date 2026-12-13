@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>所函生成工具</title>
-  <link rel="stylesheet" href="/static/style.css?v=2026101601">
+  <link rel="stylesheet" href="/static/style.css?v=2026121301">
   <style>
     * {
       box-sizing: border-box;
@@ -27,13 +27,9 @@
     }
     
     .header {
-      background: linear-gradient(135deg, var(--kb-theme-primary, #8b1a1a) 0%, #a52a2a 100%);
-      color: white;
       padding: 14px 32px;
-      border: 1px solid transparent;
       border-radius: 12px;
       margin-bottom: 20px;
-      box-shadow: 0 4px 20px rgba(139, 26, 26, 0.2);
     }
     
     .header h1 {
@@ -127,7 +123,7 @@
       outline: none;
       border-color: var(--kb-theme-primary, #8b1a1a);
       background: white;
-      box-shadow: 0 0 0 3px rgba(139, 26, 26, 0.1);
+      box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), 0.1);
     }
     
     .form-input::placeholder {
@@ -169,11 +165,11 @@
     }
     
     .suggestion-item:hover {
-      background: #fef2f2;
+      background: var(--kb-theme-surface);
     }
     
     .suggestion-item.highlighted {
-      background: #fef2f2;
+      background: var(--kb-theme-surface);
     }
     
     .suggestion-item .name {
@@ -182,7 +178,7 @@
     
     .suggestion-item .action {
       font-size: 11px;
-      color: var(--kb-theme-primary, #8b1a1a);
+      color: var(--kb-theme-ink);
       opacity: 0;
       transition: opacity 0.2s;
     }
@@ -203,11 +199,11 @@
       align-items: center;
       gap: 4px;
       padding: 4px 10px;
-      background: #fef2f2;
-      border: 1px solid #fecaca;
+      background: var(--kb-theme-surface);
+      border: 1px solid var(--kb-theme-line);
       border-radius: 16px;
       font-size: 12px;
-      color: var(--kb-theme-primary, #8b1a1a);
+      color: var(--kb-theme-ink);
     }
     
     .selected-tag .remove {
@@ -286,7 +282,7 @@
     
     .btn-add-lawyer:hover {
       border-color: var(--kb-theme-primary, #8b1a1a);
-      color: var(--kb-theme-primary, #8b1a1a);
+      color: var(--kb-theme-ink);
     }
     
     .button-group {
@@ -325,7 +321,7 @@
     }
     
     .btn-primary:hover {
-      background: #7a1717;
+      background: var(--kb-theme-hover);
     }
     
     .btn-secondary {
@@ -351,7 +347,7 @@
     }
     
     .manage-btn:hover {
-      color: var(--kb-theme-primary, #8b1a1a);
+      color: var(--kb-theme-ink);
     }
     
     /* 预览区域 */
@@ -375,7 +371,7 @@
       padding: 40px;
       border: 1px solid #e5e7eb;
       outline: none;
-      caret-color: #c41e3a;
+      caret-color: var(--kb-theme-ink);
       transition: border-color 0.2s;
       border-radius: 4px;
       font-family: "SimSun", "宋体", serif;
@@ -596,7 +592,7 @@
 
     .chapter-project-option:last-child { border-bottom: 0; }
     .chapter-project-option:hover,
-    .chapter-project-option.selected { background: #fef2f2; color: var(--kb-theme-primary, #8b1a1a); }
+    .chapter-project-option.selected { background: var(--kb-theme-surface); color: var(--kb-theme-ink); }
     .chapter-project-option small { display: block; margin-top: 2px; color: #9ca3af; font-size: 11px; }
 
     .chapter-selected-project {
@@ -722,7 +718,7 @@
     }
     
     .history-item:hover {
-      background: #fef2f2;
+      background: var(--kb-theme-surface);
     }
     
     .history-item-info {
@@ -744,7 +740,7 @@
     
     .history-item-action {
       font-size: 12px;
-      color: var(--kb-theme-primary, #8b1a1a);
+      color: var(--kb-theme-ink);
       opacity: 0;
       transition: opacity 0.2s;
     }
@@ -793,12 +789,12 @@
     body.dark-mode .preview-card h2 { color: #e2e8f0; border-bottom-color: #334155; }
     body.dark-mode .form-label { color: #e2e8f0; }
     body.dark-mode .form-input,
-    body.dark-mode .form-input:focus { background: #0f172a; border-color: #334155; color: #e2e8f0; box-shadow: 0 0 0 3px rgba(139,26,26,0.2); }
+    body.dark-mode .form-input:focus { background: #0f172a; border-color: #334155; color: #e2e8f0; box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), 0.2); }
     body.dark-mode .form-input::placeholder { color: #64748b; }
     body.dark-mode .date-display { background: #0f172a; border-color: #334155; color: #e2e8f0; }
     body.dark-mode .lawyer-contact-section { background: #1e293b; border-color: #334155; }
     body.dark-mode .btn-add-lawyer { background: #1e293b; border-color: #334155; color: #94a3b8; }
-    body.dark-mode .btn-add-lawyer:hover { border-color: var(--kb-theme-primary, #8b1a1a); color: var(--kb-theme-primary, #8b1a1a); }
+    body.dark-mode .btn-add-lawyer:hover { border-color: var(--kb-theme-primary, #8b1a1a); color: var(--kb-theme-ink); }
     body.dark-mode .btn-secondary { background: #1e293b; color: #e2e8f0; border-color: #334155; }
     body.dark-mode .btn-secondary:hover { background: #334155; }
     body.dark-mode .button-group { border-top-color: #334155; }
@@ -806,12 +802,12 @@
     body.dark-mode .suggestions-dropdown { background: #1e293b; border-color: #334155; }
     body.dark-mode .suggestion-item { border-bottom-color: #334155; }
     body.dark-mode .suggestion-item .name { color: #e2e8f0; }
-    body.dark-mode .suggestion-item:hover { background: rgba(139,26,26,0.2); }
-    body.dark-mode .selected-tag { background: rgba(139,26,26,0.2); border-color: rgba(139,26,26,0.4); color: #fbbf24; }
+    body.dark-mode .suggestion-item:hover { background: rgba(var(--kb-theme-rgb), 0.2); }
+    body.dark-mode .selected-tag { background: rgba(var(--kb-theme-rgb), 0.2); border-color: rgba(var(--kb-theme-rgb), 0.4); color: var(--kb-theme-ink); }
     body.dark-mode .manage-btn { color: #94a3b8; }
-    body.dark-mode .manage-btn:hover { color: var(--kb-theme-primary, #8b1a1a); }
-    body.dark-mode .preview-document { background: #0f172a; border-color: #334155; caret-color: #f87171; }
-    body.dark-mode .preview-document:focus { border-color: #f87171; box-shadow: 0 0 0 3px rgba(248,113,113,0.15); }
+    body.dark-mode .manage-btn:hover { color: var(--kb-theme-ink); }
+    body.dark-mode .preview-document { background: #0f172a; border-color: #334155; caret-color: var(--kb-theme-ink); }
+    body.dark-mode .preview-document:focus { border-color: var(--kb-theme-line); box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), 0.15); }
     body.dark-mode .modal-overlay { background: rgba(0,0,0,0.7); }
     body.dark-mode .modal-content { background: #1e293b; }
     body.dark-mode .modal-header { border-bottom-color: #334155; }
@@ -829,7 +825,7 @@
     body.dark-mode .chapter-project-results { background: #1e293b; border-color: #334155; }
     body.dark-mode .chapter-project-option { border-bottom-color: #334155; color: #e2e8f0; }
     body.dark-mode .chapter-project-option:hover,
-    body.dark-mode .chapter-project-option.selected { background: rgba(139,26,26,0.2); color: #fca5a5; }
+    body.dark-mode .chapter-project-option.selected { background: rgba(var(--kb-theme-rgb), 0.2); color: var(--kb-theme-ink); }
     body.dark-mode .chapter-project-option small { color: #94a3b8; }
     body.dark-mode .chapter-status { background: #0f172a; color: #94a3b8; }
     body.dark-mode .chapter-status.success { background: rgba(34,197,94,0.12); color: #86efac; }
@@ -838,13 +834,13 @@
     body.dark-mode .item-list { border-color: #334155; }
     body.dark-mode .item-list-item { border-bottom-color: #334155; }
     body.dark-mode .item-list-item .name { color: #e2e8f0; }
-    body.dark-mode .item-list-item:hover { background: rgba(139,26,26,0.15); }
+    body.dark-mode .item-list-item:hover { background: rgba(var(--kb-theme-rgb), 0.15); }
     body.dark-mode .toast { background: #1e293b; }
     body.dark-mode .history-section h3 { color: #e2e8f0; }
     body.dark-mode .history-item { background: #0f172a; }
-    body.dark-mode .history-item:hover { background: rgba(139,26,26,0.15); }
+    body.dark-mode .history-item:hover { background: rgba(var(--kb-theme-rgb), 0.15); }
     body.dark-mode .history-item-title { color: #e2e8f0; }
-    body.dark-mode .history-item-action { color: #fbbf24; }
+    body.dark-mode .history-item-action { color: var(--kb-theme-ink); }
     /* 桌面端：表单与预览各自滚动；预览纸张固定为竖向 A4（210:297）。 */
     @media (min-width: 1201px) {
       html, body { height: 100%; overflow: hidden; }
@@ -889,15 +885,15 @@
       }
     }
   </style>
-  <link rel="stylesheet" href="/static/color-theme.css?v=11">
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026102502">
-  <link rel="stylesheet" href="/static/apex-components.css?v=4">
-  <script src="/static/color-theme.js?v=7"></script>
+  <link rel="stylesheet" href="/static/color-theme.css?v=13">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
+  <link rel="stylesheet" href="/static/apex-components.css?v=2026121301">
+  <script src="/static/color-theme.js?v=9"></script>
   <script src="/static/apex-api.js?v=1"></script>
   <script src="/static/apex-client-picker.js?v=4"></script>
   <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
-  <script defer src="/static/apex-date-picker.js?v=3"></script>
-<link rel="stylesheet" href="/static/apex-case-picker.css?v=1"><script src="/static/apex-case-picker.js?v=1"></script>
+  <script defer src="/static/apex-date-picker.js?v=2026121301"></script>
+<link rel="stylesheet" href="/static/apex-case-picker.css?v=2026121301"><script src="/static/apex-case-picker.js?v=1"></script>
 <script src="/static/apex-downloads.js?v=2026101903"></script>
 <link rel="stylesheet" href="/static/apex-appearance.css?v=2026102003">
 <script src="/static/apex-appearance.js?v=2026102003" defer></script>

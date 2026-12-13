@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f5f5f7">
   <title>MCP 服务管理</title>
@@ -17,7 +18,7 @@
       --line: rgba(29,29,31,.10);
       --line-strong: rgba(29,29,31,.16);
       --accent: var(--kb-theme-primary, #8b1f1f);
-      --accent-soft: rgba(139,31,31,.08);
+      --accent-soft: rgba(var(--kb-theme-rgb), .08);
       --green: #25855a;
       --green-soft: #eaf6ef;
       --red: #c83b42;
@@ -32,7 +33,7 @@
     button { cursor: pointer; }
     .page { width: min(1180px, calc(100% - 56px)); margin: 0 auto; padding: 52px 0 80px; }
     .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; margin-bottom: 30px; }
-    .eyebrow { margin: 0 0 10px; color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .11em; text-transform: uppercase; }
+    .eyebrow { margin: 0 0 10px; color: var(--kb-theme-ink); font-size: 12px; font-weight: 700; letter-spacing: .11em; text-transform: uppercase; }
     h1 { margin: 0; font-size: clamp(30px, 4vw, 44px); font-weight: 720; letter-spacing: -.035em; line-height: 1.06; }
     .hero-copy { max-width: 680px; margin: 14px 0 0; color: var(--secondary); font-size: 15px; line-height: 1.7; }
     .hero-actions { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
@@ -66,7 +67,7 @@
     .group-head .provider-name { display: block; }
     .group-head .provider-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
     .group-head .provider-actions .group-chevron { margin-left: 2px; }
-    .provider-mark { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 13px; background: color-mix(in srgb, var(--brand) 11%, white); color: var(--brand); font-size: 12px; font-weight: 760; letter-spacing: -.04em; }
+    .provider-mark { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 13px; background: color-mix(in srgb, var(--brand) 11%, white); color: var(--kb-theme-ink); font-size: 12px; font-weight: 760; letter-spacing: -.04em; }
     .provider-name strong, .provider-name span, .url-line strong, .url-line span, .tool-line strong, .tool-line span { display: block; }
     .provider-name strong { font-size: 15px; font-weight: 690; }
     .provider-name span { margin-top: 5px; overflow: hidden; color: var(--secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
@@ -80,7 +81,7 @@
     .provider-status.error { color: var(--red); }
     .provider-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
     .icon-btn { min-width: 72px; min-height: 34px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 9px; background: transparent; color: var(--text); font-size: 12px; font-weight: 650; }
-    .icon-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+    .icon-btn:hover { border-color: var(--accent); color: var(--kb-theme-ink); background: var(--accent-soft); }
     a.icon-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
     .portal-icon { margin-left: 4px; flex: 0 0 auto; }
     .security { display: flex; gap: 13px; margin-top: 18px; padding: 17px 18px; border: 1px solid var(--line); background: rgba(255,255,255,.56); color: var(--secondary); font-size: 12px; line-height: 1.6; }
@@ -109,7 +110,7 @@
     .scope-list, .scope-results { display: grid; gap: 7px; margin-top: 10px; }
     .scope-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; background: #fafafa; }
     .scope-item span { min-width: 0; overflow: hidden; color: var(--secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-    .scope-item button { flex: 0 0 auto; padding: 5px 8px; border: 0; border-radius: 7px; background: var(--accent-soft); color: var(--accent); font-size: 11px; }
+    .scope-item button { flex: 0 0 auto; padding: 5px 8px; border: 0; border-radius: 7px; background: var(--accent-soft); color: var(--kb-theme-ink); font-size: 11px; }
     .scope-empty { padding: 10px; border: 1px dashed var(--line-strong); border-radius: 9px; color: var(--tertiary); font-size: 11px; line-height: 1.5; }
     .usage-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .usage-item { padding: 11px 12px; border: 1px solid var(--line); border-radius: 9px; background: #fafafa; }
@@ -118,7 +119,7 @@
     .usage-item strong { margin-top: 5px; overflow-wrap: anywhere; color: var(--text); font-size: 12px; line-height: 1.45; }
     .masked { padding: 12px 13px; border: 1px solid var(--line); background: #f7f7f8; color: var(--secondary); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
     .clear-key { margin-top: 9px; padding: 0; border: 0; background: transparent; color: var(--red); font-size: 11px; }
-    .session-help { padding: 12px 13px; border: 1px solid rgba(139,31,31,.16); border-radius: 9px; background: var(--accent-soft); color: var(--secondary); font-size: 11px; line-height: 1.65; }
+    .session-help { padding: 12px 13px; border: 1px solid rgba(var(--kb-theme-rgb), .16); border-radius: 9px; background: var(--accent-soft); color: var(--secondary); font-size: 11px; line-height: 1.65; }
     .session-help strong { color: var(--text); }
     .session-help ol { margin: 7px 0 0 17px; padding: 0; }
     .tools { display: flex; flex-wrap: wrap; gap: 7px; }
@@ -178,11 +179,11 @@
     .mail-guide h3 { margin: 0 0 8px; font-size: 14px; }
     .mail-guide ol { margin: 8px 0; padding-left: 20px; }
     .mail-guide p { margin: 8px 0 0; }
-    .mail-guide a { color: var(--accent); }
+    .mail-guide a { color: var(--kb-theme-ink); }
     .mail-guide[hidden], .overview[hidden], .mail-tabs[hidden] { display: none; }
     .mail-tabs { display: flex; gap: 4px; padding: 5px; margin: 0 0 28px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); width: fit-content; max-width: 100%; }
     .mail-tabs button { border: 0; background: transparent; color: var(--secondary); padding: 11px 16px; border-radius: 10px; font: inherit; font-size: 13px; }
-    .mail-tabs button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+    .mail-tabs button[aria-selected="true"] { background: var(--accent-soft); color: var(--kb-theme-ink); font-weight: 600; }
     .mail-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .mail-mode #mailPageGuide, .mail-mode .drawer-head, .mail-mode #cancelDrawer, .mail-mode [data-edit] { display: none; }
     .mail-mode .drawer-backdrop { position: static; visibility: visible; opacity: 1; background: transparent; backdrop-filter: none; margin-top: 20px; }
@@ -198,8 +199,8 @@
     @media(max-width: 600px) { .mail-mode .provider-status { grid-column: 2; grid-row: 2; } .mail-mode .url-line { grid-row: 3; } .mail-mode .tool-line { grid-row: 4; } .mail-mode .provider-actions { grid-row: 5; } }
     @media(max-width: 600px) { .mail-tabs { width: 100%; } .mail-tabs button { flex: 1; padding: 10px 7px; font-size: 12px; } }
   </style>
-  <script src="/static/color-theme.js?v=8"></script>
-  <link rel="stylesheet" href="/static/color-theme.css?v=12">
+  <script src="/static/color-theme.js?v=9"></script>
+  <link rel="stylesheet" href="/static/color-theme.css?v=13">
   <link rel="stylesheet" href="/static/settings-return.css?v=2">
   <script defer src="/static/settings-return.js?v=2"></script>
 </head>

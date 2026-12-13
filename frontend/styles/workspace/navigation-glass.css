@@ -55,14 +55,14 @@ body.main-tab-active .tab-bar-tabs > .workspace-tab-group.active {
    参考 Apple Liquid Glass 与 macOS 系统侧栏：
    半透明玻璃面板 + 胶囊导航 + 玻璃浮起选中态。
    全部颜色经由 .sidebar 上的皮肤变量驱动，
-   深浅模式与六套主题色仅需重定义变量即可切换。
+   深浅模式与主题色仅需重定义变量即可切换。
    ══════════════════════════════════════════════ */
 .sidebar {
   --sb-ink: #383e4a;                              /* 主墨色：一级文字 */
   --sb-ink-2: rgba(56, 62, 74, .64);              /* 次级：问候/子项 */
   --sb-ink-3: rgba(56, 62, 74, .42);              /* 三级：计数/把手/箭头 */
   --sb-hairline: rgba(17, 24, 39, .075);          /* 发丝分隔线 */
-  --sb-accent: var(--theme-primary, #8b1f1f);
+  --sb-accent: var(--kb-theme-ink);
   --sb-accent-rgb: var(--theme-primary-rgb, 139, 31, 31);
   --sb-hover-bg: rgba(17, 24, 39, .05);           /* 常规悬停沉淀 */
   --sb-active-bg: linear-gradient(180deg, rgba(255,255,255,.98), rgba(255,255,255,.80));
@@ -80,7 +80,7 @@ body.main-tab-active .tab-bar-tabs > .workspace-tab-group.active {
   /* ── 玻璃面板 ── */
   background:
     linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, 0) 26%),
-    linear-gradient(180deg, rgba(250, 251, 253, .94), rgba(240, 243, 248, .90));
+    var(--kb-theme-sidebar);
   backdrop-filter: blur(28px) saturate(1.8);
   -webkit-backdrop-filter: blur(28px) saturate(1.8);
   border-right: 1px solid rgba(17, 24, 39, .08);
@@ -436,13 +436,13 @@ body.dark-mode .sidebar {
   --sb-ink-3: rgba(233, 237, 245, .38);
   --sb-hairline: rgba(255, 255, 255, .08);
   --sb-hover-bg: rgba(255, 255, 255, .055);
-  --sb-active-bg: linear-gradient(180deg, rgba(var(--sb-accent-rgb), .34), rgba(var(--sb-accent-rgb), .24));
+  --sb-active-bg: linear-gradient(180deg, rgba(var(--sb-accent-rgb), .22), rgba(var(--sb-accent-rgb), .15));
   --sb-active-ring: rgba(255, 255, 255, .10);
   --sb-active-hi: rgba(255, 255, 255, .12);
   --sb-active-shadow: 0 1px 2px rgba(0, 0, 0, .22), 0 6px 18px rgba(0, 0, 0, .18);
   --sb-panel-chip: rgba(24, 31, 44, .92);
-  --sb-add-bg: linear-gradient(180deg, rgba(var(--sb-accent-rgb), .40), rgba(var(--sb-accent-rgb), .28));
-  --sb-add-bg-hover: linear-gradient(180deg, rgba(var(--sb-accent-rgb), .48), rgba(var(--sb-accent-rgb), .34));
+  --sb-add-bg: linear-gradient(180deg, rgba(var(--sb-accent-rgb), .24), rgba(var(--sb-accent-rgb), .16));
+  --sb-add-bg-hover: linear-gradient(180deg, rgba(var(--sb-accent-rgb), .28), rgba(var(--sb-accent-rgb), .20));
   --sb-add-color: #ffffff;
   --sb-add-ring: rgba(255, 255, 255, .12);
   --sb-add-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 2px 4px rgba(0,0,0,.2), 0 10px 26px rgba(0,0,0,.24);
@@ -525,7 +525,7 @@ body.dark-mode .cat-collapse-btn:hover { background: rgba(255, 255, 255, .08); c
 body.dark-mode .nav-section-ask-btn:hover { background: rgba(var(--sb-accent-rgb), .2); color: #fff; }
 body.dark-mode .nav-section-lock-btn:hover { color: var(--sb-ink); }
 body.dark-mode .nav-section-lock-btn[aria-pressed="true"],
-body.dark-mode .sidebar-lock-all-btn[aria-pressed="true"] { color: #f0b9b4; }
+body.dark-mode .sidebar-lock-all-btn[aria-pressed="true"] { color: var(--kb-theme-ink); }
 body.dark-mode .sidebar-lock-all-btn { background: var(--sb-panel-chip); color: var(--sb-ink-3); }
 body.dark-mode .greeting-quote { color: var(--sb-ink-2); }
 body.dark-mode .greeting-quote:hover { color: var(--sb-ink); }
@@ -540,57 +540,6 @@ body.dark-mode .tools-inline-item .ai-wordmark { color: rgba(var(--sb-accent-rgb
 body.dark-mode .sidebar ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .16); }
 body.dark-mode .sidebar ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, .28); }
 body.dark-mode .sidebar-nav { scrollbar-color: rgba(255, 255, 255, .18) transparent; }
-
-/* ── 浅雾灰主题对冲：该主题历史上有强制墨色规则 ── */
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar { border-right-color: rgba(17, 24, 39, .08); }
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .logo-text { color: var(--sb-ink) !important; }
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .greeting-hello,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .greeting-username,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .nav-item,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .domain-item,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .tag-category-name,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .tag-item-name { color: var(--sb-ink) !important; }
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .greeting-quote { color: var(--sb-ink-2) !important; }
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .nav-section-title,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .nav-section-toggle,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .nav-section-drag-handle,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .nav-count,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .domain-count,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .tag-category-count,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .tag-item-count,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .btn-stats { color: var(--sb-ink-3) !important; }
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .nav-item:hover,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .domain-item:hover { background: var(--sb-hover-bg) !important; }
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .nav-item.active,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .domain-item.active {
-  background: var(--sb-active-bg) !important;
-  color: var(--sb-accent) !important;
-  box-shadow:
-    inset 0 0 0 1px var(--sb-active-ring),
-    inset 0 1px 0 var(--sb-active-hi),
-    var(--sb-active-shadow) !important;
-}
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .nav-item.active .nav-count,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .domain-item.active .domain-count { color: var(--sb-accent) !important; }
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .btn-add {
-  color: var(--sb-accent) !important;
-  border: 0 !important;
-  background: var(--sb-add-bg) !important;
-  box-shadow: inset 0 0 0 1px var(--sb-add-ring), var(--sb-add-shadow) !important;
-}
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .btn-add:hover {
-  background: var(--sb-add-bg-hover) !important;
-  box-shadow: inset 0 0 0 1px var(--sb-add-ring), var(--sb-add-shadow-hover) !important;
-}
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .sidebar-lock-all-btn {
-  background: var(--sb-panel-chip) !important;
-  color: var(--sb-ink-3) !important;
-}
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .sidebar-lock-all-btn:hover,
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .sidebar-lock-all-btn[aria-pressed="true"],
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .nav-section-lock-btn[aria-pressed="true"] { color: var(--sb-accent) !important; }
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .sidebar-section-lockbar { background: var(--sb-hairline); }
-:root[data-color-theme="gray"] body:not(.dark-mode) .sidebar .nav-section-lock-btn { color: var(--sb-ink-3) !important; }
 
 /* ── 移动端全屏侧栏：玻璃可读性收口 ── */
 @media (max-width: 760px) {

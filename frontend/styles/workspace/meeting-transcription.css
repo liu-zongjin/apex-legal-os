@@ -36,7 +36,7 @@
 .recording-mode-btn:hover { color: var(--text); }
 .recording-mode-btn.active {
   background: var(--bg-card);
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   box-shadow: var(--shadow-sm);
 }
 .recording-mode-pane { display: none; }
@@ -139,7 +139,7 @@
 .recording-link-btn {
   border: 0;
   background: transparent;
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   font-size: 12.5px;
   cursor: pointer;
   padding: 9px 4px;
@@ -236,7 +236,7 @@
   display: grid;
   place-items: center;
   background: var(--accent-bg);
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   flex-shrink: 0;
 }
 .recording-history-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
@@ -260,7 +260,7 @@
 .recording-history-status.busy { background: #eff6ff; color: #2563eb; }
 .recording-history-status.live { background: rgba(225,60,70,.1); color: #c1272d; }
 .recording-history-status.err { background: var(--danger-bg); color: var(--danger); }
-.recording-history-open { font-size: 12px; color: var(--primary); white-space: nowrap; }
+.recording-history-open { font-size: 12px; color: var(--kb-theme-ink); white-space: nowrap; }
 .recording-history-delete {
   width: 30px;
   height: 30px;
@@ -377,7 +377,7 @@
   white-space: nowrap;
   transition: all .2s;
 }
-.recording-action-btn:hover { border-color: color-mix(in srgb, var(--primary) 35%, var(--border)); color: var(--primary); }
+.recording-action-btn:hover { border-color: color-mix(in srgb, var(--primary) 35%, var(--border)); color: var(--kb-theme-ink); }
 .recording-save-kb-btn.saved { background: var(--success-bg); color: var(--success); border: 1px solid transparent; box-shadow: none; }
 
 .recording-transcript-tabs {
@@ -400,7 +400,7 @@
 }
 .recording-transcript-tab.active {
   background: var(--bg-card);
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   font-weight: 600;
   box-shadow: var(--shadow-sm);
 }
@@ -438,7 +438,7 @@
   padding-top: 3px;
   font-variant-numeric: tabular-nums;
 }
-.recording-segment.active .recording-segment-time { color: var(--primary); font-weight: 600; }
+.recording-segment.active .recording-segment-time { color: var(--kb-theme-ink); font-weight: 600; }
 .recording-segment-text { font-size: 13.5px; color: var(--text); }
 .recording-segment.partial {
   grid-template-columns: 46px minmax(0, 1fr) auto;
@@ -448,7 +448,7 @@
 .recording-segment.partial .recording-segment-text { color: var(--text-secondary); }
 .recording-segment-state {
   align-self: center;
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   font-size: 10px;
   font-weight: 650;
   white-space: nowrap;
@@ -473,7 +473,7 @@
 }
 .recording-polished-text { font-size: 13.5px; line-height: 1.9; color: var(--text); }
 .recording-polished-text p { margin-bottom: 10px; }
-.recording-polished-text h4 { font-size: 13.5px; margin: 14px 0 6px; color: var(--primary); }
+.recording-polished-text h4 { font-size: 13.5px; margin: 14px 0 6px; color: var(--kb-theme-ink); }
 
 /* ── AI 纪要 ── */
 .recording-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
@@ -523,7 +523,7 @@
 }
 .recording-summary-placeholder svg { color: var(--border); }
 .recording-summary-content { font-size: 13px; line-height: 1.85; color: var(--text); }
-.recording-summary-content h4 { font-size: 13px; margin: 12px 0 5px; color: var(--primary); }
+.recording-summary-content h4 { font-size: 13px; margin: 12px 0 5px; color: var(--kb-theme-ink); }
 .recording-summary-content p { margin-bottom: 8px; }
 .recording-md-li { padding-left: 14px; position: relative; margin-bottom: 4px; }
 .recording-md-li::before { content: ''; position: absolute; left: 2px; top: .72em; width: 5px; height: 5px; border-radius: 50%; background: color-mix(in srgb, var(--primary) 55%, transparent); }
@@ -645,7 +645,7 @@
 .recording-launcher-features { display: flex; flex-wrap: wrap; gap: 8px; }
 .recording-launcher-features span {
   font-size: 11.5px;
-  color: var(--primary);
+  color: var(--kb-theme-ink);
   background: var(--accent-bg);
   border: 1px solid color-mix(in srgb, var(--primary) 18%, transparent);
   padding: 4px 11px;
@@ -668,4 +668,4 @@
   user-select: none;
   padding: 4px 0;
 }
-.recording-config-legacy summary:hover { color: var(--primary); }
+.recording-config-legacy summary:hover { color: var(--kb-theme-ink); }

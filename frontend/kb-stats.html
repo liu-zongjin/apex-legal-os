@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>知识库可视化统计</title>
   <style>
@@ -13,7 +14,7 @@
       --muted: #5d6b7e;
       --faint: #9aa7b8;
       --line: #e7ecf2;
-      --brand: var(--kb-theme-primary, var(--kb-theme-primary, #8b1f1f));
+      --brand: var(--kb-theme-primary);
       --brand-2: var(--kb-theme-light, #a42a2a);
       --brand-soft: var(--kb-theme-soft, rgba(139, 31, 31, .09));
       --gold: #c89228;
@@ -40,10 +41,7 @@
     html, body { min-height: 100%; overflow: auto !important; }
     body {
       margin: 0;
-      background:
-        radial-gradient(900px 320px at 12% -6%, var(--brand-soft), transparent 70%),
-        radial-gradient(760px 280px at 92% -4%, var(--brand-soft), transparent 68%),
-        var(--bg);
+      background: var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
       line-height: 1.55;
@@ -82,10 +80,10 @@
       cursor: pointer;
       text-align: left;
     }
-    .title-switcher:hover { color: var(--brand); }
+    .title-switcher:hover { color: var(--kb-theme-ink); }
     .title-switcher:focus-visible { outline: 3px solid color-mix(in srgb, var(--brand) 28%, transparent); outline-offset: 5px; border-radius: 6px; }
     .title-switcher h1 { color: inherit; }
-    .switch-mark { display: inline-grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 8px; color: var(--brand); font-size: 15px; transition: transform .16s ease, background .16s ease; }
+    .switch-mark { display: inline-grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 8px; color: var(--kb-theme-ink); font-size: 15px; transition: transform .16s ease, background .16s ease; }
     .title-switcher:hover .switch-mark { transform: translateX(2px); background: var(--brand-soft); }
     .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
     .stamp {
@@ -262,7 +260,7 @@
     .queue-title p { margin: 5px 0 0; color: var(--muted); font-size: 11.5px; }
     .queue-count {
       flex: 0 0 auto;
-      color: var(--brand);
+      color: var(--kb-theme-ink);
       background: var(--brand-soft);
       padding: 4px 11px;
       border-radius: 999px;
@@ -334,7 +332,7 @@
     .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
     .card h2 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: -.01em; color: var(--text); }
     .card .sub { margin-top: 5px; color: var(--muted); font-size: 11.5px; }
-    .badge { color: var(--brand); background: var(--brand-soft); padding: 4px 11px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+    .badge { color: var(--kb-theme-ink); background: var(--brand-soft); padding: 4px 11px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
 
     /* ── 横向条形 ─────────────────────── */
     .bars { display: grid; gap: 10px; }
@@ -356,7 +354,7 @@
       text-shadow: 0 1px 2px rgba(15, 23, 42, .2);
       transition: width .45s ease;
     }
-    .bar-count { color: var(--brand); font-size: 12px; text-align: right; font-weight: 850; font-variant-numeric: tabular-nums; }
+    .bar-count { color: var(--kb-theme-ink); font-size: 12px; text-align: right; font-weight: 850; font-variant-numeric: tabular-nums; }
     .bar-row.actionable { cursor: pointer; border-radius: var(--radius-sm); padding: 4px 6px; margin: -4px -6px; transition: background .15s ease; }
     .bar-row.actionable:hover { background: var(--panel-2); }
 
@@ -397,7 +395,7 @@
       transition: background .15s ease, border-color .15s ease;
     }
     .legend-item.actionable { cursor: pointer; }
-    .legend-item.actionable:hover { background: var(--brand-soft); border-color: color-mix(in srgb, var(--brand) 24%, var(--line)); color: var(--brand); }
+    .legend-item.actionable:hover { background: var(--brand-soft); border-color: color-mix(in srgb, var(--brand) 24%, var(--line)); color: var(--kb-theme-ink); }
     .dot { width: 9px; height: 9px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .08); }
     .legend-item strong { margin-left: auto; color: var(--text); font-weight: 800; font-variant-numeric: tabular-nums; }
 
@@ -462,7 +460,7 @@
     .rank-row:nth-child(2) .rank-no { background: linear-gradient(135deg, #9fb2c7, #7d8da0); border-color: transparent; color: #fff; }
     .rank-row:nth-child(3) .rank-no { background: linear-gradient(135deg, #d8894a, #b96513); border-color: transparent; color: #fff; }
     .rank-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 650; }
-    .rank-count { color: var(--brand); font-weight: 850; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .rank-count { color: var(--kb-theme-ink); font-weight: 850; font-size: 12px; font-variant-numeric: tabular-nums; }
 
     /* ── 诊断建议 ─────────────────────── */
     .insights { display: grid; gap: 10px; }
@@ -473,7 +471,7 @@
       transition: background .15s ease;
     }
     .insight:hover { background: var(--brand-soft); }
-    .insight b { color: var(--brand); font-weight: 800; }
+    .insight b { color: var(--kb-theme-ink); font-weight: 800; }
     .insight span { color: var(--muted); font-size: 12.5px; line-height: 1.65; }
 
     .empty {
@@ -507,8 +505,8 @@
       .heat-grid { gap: 3px; }
     }
   </style>
-  <link rel="stylesheet" href="/static/color-theme.css?v=11">
-  <script src="/static/color-theme.js?v=7"></script>
+  <link rel="stylesheet" href="/static/color-theme.css?v=13">
+  <script src="/static/color-theme.js?v=9"></script>
 </head>
 <body>
   <main class="shell">

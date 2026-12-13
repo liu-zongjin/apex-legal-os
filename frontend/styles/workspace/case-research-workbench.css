@@ -53,7 +53,7 @@
 .research-side-title > span {
   grid-column: 1 / -1;
   margin-bottom: 3px;
-  color: var(--theme-primary);
+  color: var(--kb-theme-ink);
   font-size: 10px;
   line-height: 1;
   font-weight: 750;
@@ -299,7 +299,7 @@
 .research-panel-eyebrow {
   display: block;
   margin-bottom: 7px;
-  color: var(--theme-primary);
+  color: var(--kb-theme-ink);
   font-size: 9px;
   line-height: 1;
   font-weight: 800;

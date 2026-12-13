@@ -38,21 +38,60 @@ class ThemeSyncContractTests(unittest.TestCase):
         index = (FRONTEND / 'index.html').read_text()
         self.assertIn(re.search(r'/static/app-bootstrap\.js\?v=\d+', index)[0], worker)
         self.assertIn(f'/static/case-manager.js?v={PWA_SHELL_VERSION}', worker)
-        self.assertIn("/static/color-theme.js?v=7", worker)
+        for asset in ("color-theme.js", "apex-design-tokens.css"):
+            self.assertIn(re.search(r'/static/' + re.escape(asset) + r'\?v=[\w.-]+', index)[0], worker)
 
-    def test_entry_pages_respect_saved_theme_for_initial_mode(self):
-        initial_sources = [
-            FRONTEND / "index.html",
-            FRONTEND / "case-manager.html",
-            FRONTEND / "case-files.html",
-            FRONTEND / "court-directory.html",
-            FRONTEND / "legal-knowledge.html",
-            FRONTEND / "interest-calculator.html",
-        ]
+    def test_all_page_entries_load_the_same_palette_and_preference_listener(self):
+        index = (FRONTEND / "index.html").read_text()
+        pages = list(FRONTEND.glob('*.html')) + [ROOT / "fada-wang" / "fada_wang_search.html"]
+        for asset in ("color-theme.js", "apex-design-tokens.css"):
+            pattern = r'/static/' + re.escape(asset) + r'\?v=[\w.-]+'
+            expected = re.search(pattern, index)[0]
+            for path in pages:
+                with self.subTest(page=path.name, asset=asset):
+                    self.assertEqual(re.findall(pattern, path.read_text()), [expected])
 
-        for path in initial_sources:
-            source = path.read_text(encoding="utf-8")
-            self.assertTrue("localStorage.getItem('theme')" in source or 'color-theme.js?v=7' in source, path.name)
+    def test_accent_settings_apply_on_startup_and_across_open_pages(self):
+        index = (FRONTEND / "index.html").read_text()
+        options = re.findall(r'class="theme-option"[^>]*data-color-theme="([^"]+)"', index)
+        self.assertIn('black', options)
+        script = r'''
+const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
+const events = {}, channels = {};
+const root = {dataset: {}, classList: {toggle() {}}};
+const context = {
+  document: {documentElement: root, body: {dataset: {}, classList: root.classList},
+    readyState: 'complete', querySelector: () => null, getElementById: () => null},
+  localStorage: {getItem: key => key === 'legal_kb_color_theme' ? 'black' : 'light'},
+  location: {origin: 'https://fixture.test', pathname: '/fada-wang'},
+  addEventListener: (name, listener) => events[name] = listener,
+  BroadcastChannel: class {
+    constructor(name) { this.name = name; }
+    addEventListener(_, listener) { channels[this.name] = listener; }
+  }
+};
+context.window = context;
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), context);
+function check(theme) {
+  assert.equal(root.dataset.colorTheme, theme);
+  assert.equal(context.document.body.dataset.colorTheme, theme);
+  assert.equal(context.document.body.dataset.themeSurface, undefined);
+}
+check('black');
+const options = process.argv.slice(2);
+assert.deepEqual(Array.from(context.apexColorThemes).sort(), options.sort());
+for (const theme of options) {
+  events.message({origin: context.location.origin, data: {type: 'colorTheme', theme}});
+  check(theme);
+  events.storage({key: 'legal_kb_color_theme', newValue: 'blue'});
+  check('blue');
+  channels['legal-kb-color-theme']({data: theme});
+  check(theme);
+}
+events.storage({key: 'legal_kb_color_theme', newValue: 'unknown'});
+check('red');
+'''
+        subprocess.run(['node', '-e', script, str(FRONTEND / 'color-theme.js'), *options], check=True)
 
     def test_shared_theme_follows_system_until_user_picks_a_mode(self):
         script = r'''

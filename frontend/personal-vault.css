@@ -1,6 +1,6 @@
 /* Personal vault: the warm paper, fine rules and red accents used by the Stella site. */
 .vault-page, .vault-editor-mask { --vault-accent: var(--primary); }
-html.dark-mode .vault-page, html.dark-mode .vault-editor-mask, body.dark-mode .vault-page, body.dark-mode .vault-editor-mask { --vault-accent: #f0b8a2; }
+html.dark-mode .vault-page, html.dark-mode .vault-editor-mask, body.dark-mode .vault-page, body.dark-mode .vault-editor-mask { --vault-accent: var(--kb-theme-ink); }
 .vault-page { max-width: 1500px; margin: 0 auto; color: var(--text); }
 .vault-kicker { color: var(--vault-accent); font-size: 10px; font-weight: 750; letter-spacing: .13em; line-height: 1.4; }
 .vault-workspace { padding: 3px 6px 8px; }

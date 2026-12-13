@@ -4,10 +4,9 @@ body.dark-mode {
   --calc-tint: color-mix(in srgb, var(--calc-accent) 9%, var(--apex-surface-solid));
   font-family: var(--apex-font-sans);
   color: var(--apex-text);
-  background: radial-gradient(ellipse at 52% 0%, var(--calc-tint), transparent 540px),
-    var(--apex-surface-muted);
+  background: var(--apex-surface-muted);
 }
-body.dark-mode { --calc-accent: var(--kb-theme-dark-text, #f2a8a0); }
+body.dark-mode { --calc-accent: var(--kb-theme-ink); }
 
 .page-index,
 body.dark-mode .page-index,

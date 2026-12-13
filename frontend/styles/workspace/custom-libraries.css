@@ -55,8 +55,8 @@
 }
 
 .nav-section-ask-btn:hover {
-  background: rgba(99,179,237,.15);
-  color: rgba(99,179,237,.9);
+  background: rgba(var(--kb-theme-rgb), .15);
+  color: rgba(var(--kb-theme-rgb), .9);
 }
 
 /* ── 专业领域 / 作者 条目上的 AI增强按钮 ── */
@@ -89,8 +89,8 @@
 }
 
 .domain-ask-btn:hover {
-  background: rgba(99,179,237,.15);
-  color: rgba(99,179,237,.9);
+  background: rgba(var(--kb-theme-rgb), .15);
+  color: rgba(var(--kb-theme-rgb), .9);
 }
 
 /* ── 标签组条目 ── */
@@ -118,8 +118,8 @@
 
 /* 文章拖入标签组的视觉反馈 */
 .tag-group-item.article-drag-over > .tag-group-row {
-  background: rgba(139,26,26,.3);
-  outline: 1.5px dashed rgba(255,100,100,.5);
+  background: rgba(var(--kb-theme-rgb), .3);
+  outline: 1.5px dashed rgba(var(--kb-theme-rgb),.5);
 }
 
 .tag-group-row {
@@ -301,7 +301,7 @@ body.dark-mode .tag-group-item.active .tag-group-name {
 }
 
 body.dark-mode .tag-group-item.active > .tag-group-row {
-  background: rgba(226,201,126,.12);
+  background: rgba(var(--kb-theme-rgb), .12);
 }
 
 body.dark-mode .tag-group-count {
@@ -460,8 +460,8 @@ body.dark-mode .nav-section-add-btn:hover {
 
 /* 三级标签拖入二级目录时的高亮（蓝色调，区别于目录排序的白色调） */
 .tag-category.cat-tg-drag-over > .tag-category-header {
-  background: rgba(99,179,237,.18);
-  outline: 1.5px dashed rgba(99,179,237,.7);
+  background: rgba(var(--kb-theme-rgb), .18);
+  outline: 1.5px dashed rgba(var(--kb-theme-rgb), .7);
   border-radius: 6px;
 }
 
@@ -588,9 +588,9 @@ body.dark-mode .nav-section-add-btn:hover {
 
 .tag-drop-zone.tg-drop-zone-active {
   display: block;
-  background: rgba(139,26,26,.2);
-  border-color: rgba(255,120,120,.5);
-  color: rgba(255,180,180,.8);
+  background: rgba(var(--kb-theme-rgb), .2);
+  border-color: rgba(var(--kb-theme-rgb),.5);
+  color: rgba(var(--kb-theme-rgb), .8);
 }
 
 /* 拖拽进行中，展示所有放置区 */
@@ -608,7 +608,7 @@ body.dark-mode .tag-category.active .tag-category-name {
 }
 
 body.dark-mode .tag-category.active > .tag-category-header {
-  background: rgba(226,201,126,.1);
+  background: rgba(var(--kb-theme-rgb), .1);
 }
 
 body.dark-mode .cat-folder-icon {
@@ -628,7 +628,7 @@ body.dark-mode .tag-item.active .tag-item-name {
 }
 
 body.dark-mode .tag-item.active > .tag-item-row {
-  background: rgba(226,201,126,.1);
+  background: rgba(var(--kb-theme-rgb), .1);
 }
 
 /* ─────────────────────────────────────────────
@@ -666,7 +666,7 @@ body.dark-mode .tag-item.active > .tag-item-row {
 .tag-suggest-item:hover,
 .tag-suggest-item.highlighted {
   background: var(--accent-bg, rgba(139,26,26,0.06));
-  color: var(--primary, #8b1a1a);
+  color: var(--kb-theme-ink);
 }
 
 .tag-suggest-item > svg {

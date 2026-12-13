@@ -47,7 +47,7 @@
     }
     .tab.active::before {
       transform: none;
-      box-shadow: 0 0 0 4px rgba(139, 26, 26, .1), 0 0 9px rgba(139, 26, 26, .35);
+      box-shadow: 0 0 0 4px rgba(var(--kb-theme-rgb), .1), 0 0 9px rgba(var(--kb-theme-rgb), .35);
     }
     .tab-count {
       min-width: auto;
@@ -63,7 +63,7 @@
     }
     .tab.active .tab-count {
       opacity: 1;
-      color: var(--primary);
+      color: var(--kb-theme-ink);
       font-weight: 750;
     }
     .topbar .top-refresh-btn {
@@ -84,8 +84,8 @@
     }
     .topbar .top-refresh-icon { width: 16px; height: 16px; fill: currentColor; }
     .topbar .top-refresh-btn:hover {
-      color: var(--primary);
-      border-color: rgba(139, 26, 26, .22);
+      color: var(--kb-theme-ink);
+      border-color: rgba(var(--kb-theme-rgb), .22);
       background: rgba(255, 255, 255, .92);
       transform: translateY(-1px);
       box-shadow: 0 8px 18px -8px rgba(15, 23, 42, .28), inset 0 1px 0 rgba(255, 255, 255, .9);
@@ -98,8 +98,8 @@
     }
     html.dark-mode .topbar .top-refresh-btn:hover,
     body.dark-mode .topbar .top-refresh-btn:hover {
-      color: #ffd6b8;
-      border-color: rgba(240, 184, 162, .3);
+      color: var(--kb-theme-ink);
+      border-color: rgba(var(--kb-theme-rgb), .3);
       background: rgba(255, 255, 255, .12);
     }
     html.dark-mode .topbar,
@@ -129,7 +129,7 @@
     }
     html.dark-mode .tab.active .tab-count,
     body.dark-mode .tab.active .tab-count {
-      color: #ffd6b8;
+      color: var(--kb-theme-ink);
     }
     .btn {
       height: 34px;

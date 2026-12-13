@@ -4,13 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>授权委托书生成工具</title>
-  <link rel="stylesheet" href="/static/style.css?v=2026101601">
+  <link rel="stylesheet" href="/static/style.css?v=2026121301">
   <style>
     * {
       box-sizing: border-box;
     }
     :root {
-      --ba-bg: #eef0f5;
+      --ba-bg: #f5f5f7;
       --ba-card-bg: rgba(255,255,255,0.70);
       --ba-card-border: rgba(255,255,255,0.75);
       --ba-shadow: 0 24px 60px rgba(40,40,80,0.10), inset 0 1px 0 rgba(255,255,255,0.85);
@@ -20,9 +20,9 @@
       --ba-field-border: rgba(30,30,60,0.10);
       --ba-text: #1e2430;
       --ba-muted: #8a90a2;
-      --ba-accent: var(--kb-theme-primary, #8b1a1a);
-      --ba-accent-soft: rgba(139,26,26,0.09);
-      --ba-focus-ring: rgba(139,26,26,0.14);
+      --ba-accent: var(--kb-theme-ink);
+      --ba-accent-soft: rgba(var(--kb-theme-rgb), 0.09);
+      --ba-focus-ring: rgba(var(--kb-theme-rgb), 0.14);
     }
     body.dark-mode {
       --ba-bg: #0b0f1e;
@@ -35,9 +35,9 @@
       --ba-field-border: rgba(255,255,255,0.10);
       --ba-text: #e6e8f0;
       --ba-muted: #7c8498;
-      --ba-accent: #f87171;
-      --ba-accent-soft: rgba(248,113,113,0.12);
-      --ba-focus-ring: rgba(248,113,113,0.18);
+      --ba-accent: var(--kb-theme-ink);
+      --ba-accent-soft: rgba(var(--kb-theme-rgb), 0.12);
+      --ba-focus-ring: rgba(var(--kb-theme-rgb), 0.18);
     }
 
     html, body {
@@ -49,11 +49,7 @@
       overflow-y: auto;
     }
     body {
-      background:
-        radial-gradient(1100px 760px at 10% -8%, rgba(139,26,26,0.12), transparent 60%),
-        radial-gradient(860px 680px at 104% 4%, rgba(94,104,170,0.12), transparent 55%),
-        linear-gradient(180deg, var(--ba-bg), #e6e8f0);
-      background-attachment: fixed;
+      background: var(--ba-bg);
     }
 
     .page-wrapper {
@@ -64,15 +60,9 @@
     }
 
     .header {
-      background: linear-gradient(135deg, rgba(139,26,26,0.9) 0%, rgba(165,42,42,0.86) 100%);
-      backdrop-filter: blur(6px) saturate(140%);
-      -webkit-backdrop-filter: blur(6px) saturate(140%);
-      color: white;
       padding: 14px 32px;
       border-radius: 16px;
       margin-bottom: 20px;
-      box-shadow: 0 10px 30px rgba(139, 26, 26, 0.22), inset 0 1px 0 rgba(255,255,255,0.18);
-      border: 1px solid rgba(255,255,255,0.18);
     }
 
     .header h1 {
@@ -202,7 +192,7 @@
     }
 
     .form-label .required {
-      color: var(--ba-accent);
+      color: var(--kb-theme-ink);
       margin-left: 0;
     }
 
@@ -227,8 +217,8 @@
       transition: all 0.18s ease;
       font-family: inherit;
     }
-    .action-chip:hover { color: var(--ba-accent); border-color: rgba(139,26,26,0.30); background: var(--ba-accent-soft); }
-    body.dark-mode .action-chip:hover { border-color: rgba(248,113,113,0.4); }
+    .action-chip:hover { color: var(--kb-theme-ink); border-color: rgba(var(--kb-theme-rgb), 0.30); background: var(--ba-accent-soft); }
+    body.dark-mode .action-chip:hover { border-color: rgba(var(--kb-theme-rgb), 0.4); }
 
     .form-input {
       width: 100%;
@@ -243,7 +233,7 @@
 
     .form-input:focus {
       outline: none;
-      border-color: rgba(139,26,26,0.45);
+      border-color: rgba(var(--kb-theme-rgb), 0.45);
       background: rgba(255,255,255,0.98);
       box-shadow: 0 0 0 4px var(--ba-focus-ring);
     }
@@ -270,10 +260,10 @@
       cursor: pointer;
       transition: border-color 0.18s, box-shadow 0.18s, background 0.18s;
     }
-    .select-trigger:hover { border-color: rgba(139,26,26,0.3); }
+    .select-trigger:hover { border-color: rgba(var(--kb-theme-rgb), 0.3); }
     .select-wrap.open .select-trigger {
       outline: none;
-      border-color: rgba(139,26,26,0.45);
+      border-color: rgba(var(--kb-theme-rgb), 0.45);
       background: rgba(255,255,255,0.98);
       box-shadow: 0 0 0 4px var(--ba-focus-ring);
     }
@@ -312,7 +302,7 @@
       transition: background 0.15s;
     }
     .select-option:hover { background: var(--ba-accent-soft); }
-    .select-option.selected { color: var(--ba-accent); font-weight: 600; background: var(--ba-accent-soft); }
+    .select-option.selected { color: var(--kb-theme-ink); font-weight: 600; background: var(--ba-accent-soft); }
     
     .seg-control {
       display: inline-flex;
@@ -353,7 +343,7 @@
       white-space: nowrap;
     }
     .seg-control .radio-item input:checked + span {
-      color: var(--ba-accent);
+      color: var(--kb-theme-ink);
       background: rgba(255,255,255,0.95);
       box-shadow: 0 1px 4px rgba(0,0,0,0.10);
       font-weight: 600;
@@ -412,7 +402,7 @@
 
     .suggestion-item .action {
       font-size: 11px;
-      color: var(--ba-accent);
+      color: var(--kb-theme-ink);
       opacity: 0;
       transition: opacity 0.2s;
     }
@@ -434,10 +424,10 @@
       gap: 4px;
       padding: 4px 10px;
       background: var(--ba-accent-soft);
-      border: 1px solid rgba(139,26,26,0.25);
+      border: 1px solid rgba(var(--kb-theme-rgb), 0.25);
       border-radius: 999px;
       font-size: 12px;
-      color: var(--ba-accent);
+      color: var(--kb-theme-ink);
     }
 
     .selected-tag .remove {
@@ -523,11 +513,11 @@
     }
 
     .btn-add-lawyer:hover {
-      color: var(--ba-accent);
-      border-color: rgba(139,26,26,0.35);
+      color: var(--kb-theme-ink);
+      border-color: rgba(var(--kb-theme-rgb), 0.35);
       background: var(--ba-accent-soft);
     }
-    body.dark-mode .btn-add-lawyer:hover { border-color: rgba(248,113,113,0.4); }
+    body.dark-mode .btn-add-lawyer:hover { border-color: rgba(var(--kb-theme-rgb), 0.4); }
     
     .button-group {
       display: flex;
@@ -554,13 +544,13 @@
     }
 
     .btn-primary {
-      background: linear-gradient(135deg, #a02626 0%, #7a1717 100%);
+      background: linear-gradient(135deg, var(--kb-theme-primary) 0%, var(--kb-theme-hover) 100%);
       color: white;
-      box-shadow: 0 8px 20px rgba(139,26,26,0.26);
+      box-shadow: 0 8px 20px rgba(var(--kb-theme-rgb), 0.26);
     }
 
     .btn-primary:hover {
-      background: linear-gradient(135deg, var(--kb-theme-primary, #8b1a1a) 0%, #6c1313 100%);
+      background: linear-gradient(135deg, var(--kb-theme-primary, #8b1a1a) 0%, var(--kb-theme-hover) 100%);
     }
 
     .btn-secondary {
@@ -571,7 +561,7 @@
 
     .btn-secondary:hover {
       background: var(--ba-accent-soft);
-      border-color: rgba(139,26,26,0.3);
+      border-color: rgba(var(--kb-theme-rgb), 0.3);
     }
 
     .btn:disabled { opacity: 0.6; cursor: not-allowed; }
@@ -593,11 +583,11 @@
     }
 
     .manage-btn:hover {
-      color: var(--ba-accent);
-      border-color: rgba(139,26,26,0.30);
+      color: var(--kb-theme-ink);
+      border-color: rgba(var(--kb-theme-rgb), 0.30);
       background: var(--ba-accent-soft);
     }
-    body.dark-mode .manage-btn:hover { border-color: rgba(248,113,113,0.4); }
+    body.dark-mode .manage-btn:hover { border-color: rgba(var(--kb-theme-rgb), 0.4); }
     
     /* 历史记录 */
     .history-section {
@@ -662,7 +652,7 @@
     
     .history-item-action {
       font-size: 12px;
-      color: var(--ba-accent);
+      color: var(--kb-theme-ink);
       opacity: 0;
       transition: opacity 0.2s;
     }
@@ -735,7 +725,7 @@
       padding: 40px 50px;
       border: 1px solid #e5e7eb;
       outline: none;
-      caret-color: #c41e3a;
+      caret-color: var(--kb-theme-ink);
       transition: border-color 0.2s;
       border-radius: 4px;
       font-family: "FangSong", "仿宋_GB2312", "STFangsong", serif !important;
@@ -744,8 +734,8 @@
       min-height: 900px;
     }
     .preview-document:focus {
-      border-color: #c41e3a;
-      box-shadow: 0 0 0 3px rgba(196, 30, 58, 0.1);
+      border-color: var(--kb-theme-ink);
+      box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), 0.1);
     }
     
     .preview-document .doc-title {
@@ -907,8 +897,8 @@
     /* ── 黑夜模式 ── */
     body.dark-mode { background: var(--ba-bg); }
     body.dark-mode .history-item-action { color: #fbbf24; }
-    body.dark-mode .preview-document { background: #0f172a; border-color: #334155; caret-color: #f87171; }
-    body.dark-mode .preview-document:focus { border-color: #f87171; box-shadow: 0 0 0 3px rgba(248,113,113,0.15); }
+    body.dark-mode .preview-document { background: #0f172a; border-color: #334155; caret-color: var(--kb-theme-ink); }
+    body.dark-mode .preview-document:focus { border-color: var(--kb-theme-line); box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), 0.15); }
     /* 桌面端：表单与预览各自滚动；预览纸张固定为竖向 A4（210:297）。 */
     @media (min-width: 1201px) {
       html, body { height: 100%; overflow: hidden; }
@@ -960,15 +950,15 @@
       }
     }
   </style>
-  <link rel="stylesheet" href="/static/color-theme.css?v=11">
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026102502">
-  <link rel="stylesheet" href="/static/apex-components.css?v=4">
-  <script src="/static/color-theme.js?v=7"></script>
+  <link rel="stylesheet" href="/static/color-theme.css?v=13">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
+  <link rel="stylesheet" href="/static/apex-components.css?v=2026121301">
+  <script src="/static/color-theme.js?v=9"></script>
   <script src="/static/apex-api.js?v=1"></script>
   <script src="/static/apex-client-picker.js?v=4"></script>
   <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
-  <script defer src="/static/apex-date-picker.js?v=3"></script>
-<link rel="stylesheet" href="/static/apex-case-picker.css?v=1"><script src="/static/apex-case-picker.js?v=1"></script>
+  <script defer src="/static/apex-date-picker.js?v=2026121301"></script>
+<link rel="stylesheet" href="/static/apex-case-picker.css?v=2026121301"><script src="/static/apex-case-picker.js?v=1"></script>
 <script src="/static/apex-downloads.js?v=2026101903"></script>
 <link rel="stylesheet" href="/static/apex-appearance.css?v=2026102003"><script src="/static/apex-appearance.js?v=2026102003" defer></script>
 

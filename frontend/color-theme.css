@@ -1,60 +1,4 @@
-/* Shared color-theme bridge for every legal knowledge-base child page. */
-:root,
-:root[data-color-theme="red"] {
-  --kb-theme-primary: #8b1f1f;
-  --kb-theme-hover: #761919;
-  --kb-theme-light: #a42a2a;
-  --kb-theme-rgb: 139, 31, 31;
-  --kb-theme-soft: rgba(139, 31, 31, .09);
-  --kb-theme-sidebar: #861f1f;
-}
-
-:root[data-color-theme="blue"] {
-  --kb-theme-primary: #2563a6;
-  --kb-theme-hover: #1d4f86;
-  --kb-theme-light: #3478bd;
-  --kb-theme-rgb: 37, 99, 166;
-  --kb-theme-soft: rgba(37, 99, 166, .10);
-  --kb-theme-sidebar: #173f68;
-}
-
-:root[data-color-theme="green"] {
-  --kb-theme-primary: #19705e;
-  --kb-theme-hover: #145b4c;
-  --kb-theme-light: #278875;
-  --kb-theme-rgb: 25, 112, 94;
-  --kb-theme-soft: rgba(25, 112, 94, .10);
-  --kb-theme-sidebar: #174f43;
-}
-
-:root[data-color-theme="indigo"] {
-  --kb-theme-primary: #5b52a3;
-  --kb-theme-hover: #494181;
-  --kb-theme-light: #7168b7;
-  --kb-theme-rgb: 91, 82, 163;
-  --kb-theme-soft: rgba(91, 82, 163, .10);
-  --kb-theme-sidebar: #383261;
-}
-
-:root[data-color-theme="amber"] {
-  --kb-theme-primary: #9a5b1f;
-  --kb-theme-hover: #7d4818;
-  --kb-theme-light: #b8712d;
-  --kb-theme-rgb: 154, 91, 31;
-  --kb-theme-soft: rgba(154, 91, 31, .10);
-  --kb-theme-sidebar: #68401f;
-}
-
-:root[data-color-theme="gray"] {
-  /* 浅雾灰以暖灰作底，保留知识库自身的酒红／金棕作为交互锚点。 */
-  --kb-theme-primary: #9c3d36;
-  --kb-theme-hover: #7f302b;
-  --kb-theme-light: #bd6249;
-  --kb-theme-rgb: 156, 61, 54;
-  --kb-theme-soft: rgba(156, 61, 54, .10);
-  --kb-theme-sidebar: #f7f7f6;
-}
-
+/* Shared controls and layout for standalone tools. Palette values live in apex-design-tokens.css. */
 :root[data-color-theme],
 :root[data-color-theme] body {
   --primary: var(--kb-theme-primary) !important;
@@ -66,8 +10,8 @@
   --accent-color: var(--kb-theme-primary) !important;
   --accent-bg: var(--kb-theme-soft) !important;
   --brand: var(--kb-theme-primary) !important;
-  --apex-accent: var(--kb-theme-primary) !important;
-  --apex-accent-soft: var(--kb-theme-soft) !important;
+  --kc-red: var(--kb-theme-ink);
+  --accent-soft: var(--kb-theme-soft);
   --brand-2: var(--kb-theme-light) !important;
   --navy: var(--kb-theme-primary) !important;
   --navy-light: var(--kb-theme-light) !important;
@@ -84,8 +28,7 @@
 :root[data-color-theme] .btn-search,
 :root[data-color-theme] .btn-generate,
 :root[data-color-theme] .calculate-btn,
-:root[data-color-theme] .submit-btn,
-:root[data-color-theme] .top-bar {
+:root[data-color-theme] .submit-btn {
   border-color: var(--kb-theme-primary) !important;
   background: var(--kb-theme-primary) !important;
   color: #fff !important;
@@ -106,7 +49,10 @@
 }
 
 :root[data-color-theme] .header:not(.modal-header):not(.drawer-head) {
-  background-image: linear-gradient(135deg, var(--kb-theme-primary), var(--kb-theme-light)) !important;
+  background: var(--apex-surface-solid);
+  color: var(--apex-text);
+  border-color: var(--apex-border-subtle);
+  box-shadow: var(--apex-shadow-sm);
 }
 
 :root[data-color-theme] .card-title,
@@ -115,7 +61,7 @@
 :root[data-color-theme] .section-title,
 :root[data-color-theme] .result-title:hover,
 :root[data-color-theme] .manage-btn:hover {
-  color: var(--kb-theme-primary) !important;
+  color: var(--kb-theme-ink) !important;
 }
 
 :root[data-color-theme] input:focus,
@@ -123,7 +69,7 @@
 :root[data-color-theme] select:focus,
 :root[data-color-theme] .search-box:focus-within,
 :root[data-color-theme] .research-case-search:focus-within {
-  border-color: var(--kb-theme-primary) !important;
+  border-color: var(--kb-theme-ink) !important;
   box-shadow: 0 0 0 3px var(--kb-theme-soft) !important;
 }
 
@@ -151,23 +97,6 @@
 :root[data-color-theme] .result-domain,
 :root[data-color-theme] .tag.success {
   --selection-theme-color: var(--kb-theme-primary);
-}
-
-/* Pages with a full colored canvas (notably Fada Wang). */
-:root[data-color-theme] body.fada-theme-surface,
-:root[data-color-theme] body[data-theme-surface="brand"] {
-  background: linear-gradient(135deg, var(--kb-theme-sidebar), var(--kb-theme-primary)) !important;
-}
-
-:root[data-color-theme="gray"] body.fada-theme-surface,
-:root[data-color-theme="gray"] body[data-theme-surface="brand"] {
-  background: linear-gradient(135deg, #faf9f8, #eeeae7) !important;
-}
-
-/* 全屏品牌页进入黑夜模式后，主题色不能再覆盖深色画布。 */
-:root[data-color-theme] body.dark-mode.fada-theme-surface,
-:root[data-color-theme] body.dark-mode[data-theme-surface="brand"] {
-  background: linear-gradient(135deg, #0f172a, #111827) !important;
 }
 
 /*
@@ -243,7 +172,7 @@ body.dark-mode textarea {
   color: #e5edf8 !important;
   background-color: #101827 !important;
   border-color: #34445a !important;
-  caret-color: #f8c4b7;
+  caret-color: var(--kb-theme-ink);
 }
 
 html.dark-mode input::placeholder,
@@ -332,21 +261,3 @@ body.dark-mode .preview-card h2,
 body.dark-mode .history-section h3,
 body.dark-mode .modal h3,
 body.dark-mode .modal-content h3 { color: #edf3fb !important; }
-
-/* Feature pages use their own historical accent names. Keep status and danger
-   colors separate from the selected brand color. */
-:root[data-color-theme] body {
-  --kc-red: var(--kb-theme-primary);
-  --accent: var(--kb-theme-primary);
-  --accent-soft: var(--kb-theme-soft);
-  --ba-accent: var(--kb-theme-primary);
-  --blue: var(--kb-theme-primary);
-  --blue-soft: var(--kb-theme-soft);
-}
-:root[data-color-theme] body.dark,
-:root[data-color-theme] body.dark-mode {
-  --kc-red: var(--kb-theme-light);
-  --accent: var(--kb-theme-light);
-  --accent-soft: var(--kb-theme-soft);
-  --ba-accent: var(--kb-theme-light);
-}

@@ -5,7 +5,7 @@
        ========================================================== */
     .series-workspace {
       background:
-        radial-gradient(760px 380px at 10% -10%, rgba(139, 26, 26, .065), transparent 60%),
+        radial-gradient(760px 380px at 10% -10%, rgba(var(--kb-theme-rgb), .065), transparent 60%),
         radial-gradient(680px 380px at 92% 2%, rgba(31, 122, 111, .055), transparent 62%),
         radial-gradient(620px 460px at 55% 114%, rgba(59, 91, 219, .045), transparent 60%),
         linear-gradient(180deg, #f6f7fb, #eef0f6);
@@ -62,8 +62,8 @@
       height: 14px;
       margin-right: 9px;
       border-radius: 99px;
-      background: linear-gradient(180deg, rgba(139, 26, 26, .88), rgba(139, 26, 26, .38));
-      box-shadow: 0 0 0 3px rgba(139, 26, 26, .07);
+      background: linear-gradient(180deg, rgba(var(--kb-solid-rgb), .88), rgba(var(--kb-theme-rgb), .38));
+      box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), .07);
     }
     .series-workspace .series-form-grid { gap: 16px 14px; }
     .series-workspace .series-form-grid label {
@@ -85,9 +85,9 @@
     .series-workspace .series-form-grid textarea:focus,
     .series-workspace .series-party-row .input:focus,
     .series-workspace .series-number-row .input:focus {
-      border-color: rgba(139, 26, 26, .42);
+      border-color: rgba(var(--kb-theme-rgb), .42);
       background: #fff;
-      box-shadow: 0 0 0 4px rgba(139, 26, 26, .10);
+      box-shadow: 0 0 0 4px rgba(var(--kb-theme-rgb), .10);
       outline: none;
     }
     .series-workspace .series-party-row,
@@ -112,22 +112,22 @@
     .series-workspace .series-party-editor + .btn:hover,
     .series-workspace .series-number-editor + .btn:hover {
       background: #fff;
-      box-shadow: inset 0 0 0 1px rgba(139, 26, 26, .22), 0 6px 16px rgba(15, 23, 42, .10);
-      color: var(--primary);
+      box-shadow: inset 0 0 0 1px rgba(var(--kb-theme-rgb), .22), 0 6px 16px rgba(15, 23, 42, .10);
+      color: var(--kb-theme-ink);
     }
     /* —— 首批子案 · 液态拖放区 —— */
     .series-workspace .series-import-create {
       padding: 16px 18px;
-      border: 1px dashed rgba(139, 26, 26, .30);
+      border: 1px dashed rgba(var(--kb-theme-rgb), .30);
       border-radius: 16px;
       background:
-        linear-gradient(115deg, rgba(139, 26, 26, .05), rgba(255, 255, 255, .42) 46%, rgba(31, 122, 111, .045));
+        linear-gradient(115deg, rgba(var(--kb-theme-rgb), .05), rgba(255, 255, 255, .42) 46%, rgba(31, 122, 111, .045));
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7);
       transition: border-color .2s ease, box-shadow .2s ease;
     }
     .series-workspace .series-import-create:hover {
-      border-color: rgba(139, 26, 26, .46);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8), 0 12px 32px -16px rgba(139, 26, 26, .22);
+      border-color: rgba(var(--kb-theme-rgb), .46);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8), 0 12px 32px -16px rgba(var(--kb-theme-rgb), .22);
     }
     .series-workspace .series-import-create-head strong {
       font-size: 13.5px;
@@ -157,7 +157,7 @@
     html.dark-mode .series-workspace,
     body.dark-mode .series-workspace {
       background:
-        radial-gradient(760px 380px at 10% -10%, rgba(240, 184, 162, .055), transparent 60%),
+        radial-gradient(760px 380px at 10% -10%, rgba(var(--kb-theme-rgb), .055), transparent 60%),
         radial-gradient(680px 380px at 92% 2%, rgba(94, 234, 212, .045), transparent 62%),
         linear-gradient(180deg, #101724, #0e141f);
     }
@@ -185,8 +185,8 @@
     }
     html.dark-mode .series-workspace .series-detail-block > h3::before,
     body.dark-mode .series-workspace .series-detail-block > h3::before {
-      background: linear-gradient(180deg, rgba(240, 184, 162, .9), rgba(240, 184, 162, .4));
-      box-shadow: 0 0 0 3px rgba(240, 184, 162, .10);
+      background: linear-gradient(180deg, rgba(var(--kb-theme-rgb), .9), rgba(var(--kb-theme-rgb), .4));
+      box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), .10);
     }
     html.dark-mode .series-workspace .series-form-grid .input,
     html.dark-mode .series-workspace .series-form-grid textarea,
@@ -208,9 +208,9 @@
     body.dark-mode .series-workspace .series-form-grid textarea:focus,
     body.dark-mode .series-workspace .series-party-row .input:focus,
     body.dark-mode .series-workspace .series-number-row .input:focus {
-      border-color: rgba(240, 184, 162, .45);
+      border-color: rgba(var(--kb-theme-rgb), .45);
       background: rgba(255, 255, 255, .08);
-      box-shadow: 0 0 0 4px rgba(240, 184, 162, .12);
+      box-shadow: 0 0 0 4px rgba(var(--kb-theme-rgb), .12);
     }
     html.dark-mode .series-workspace .series-party-row,
     html.dark-mode .series-workspace .series-number-row,
@@ -240,18 +240,18 @@
     body.dark-mode .series-workspace .series-party-editor + .btn:hover,
     body.dark-mode .series-workspace .series-number-editor + .btn:hover {
       background: rgba(255, 255, 255, .12);
-      color: var(--primary);
-      box-shadow: inset 0 0 0 1px rgba(240, 184, 162, .25), 0 6px 16px rgba(0, 0, 0, .3);
+      color: var(--kb-theme-ink);
+      box-shadow: inset 0 0 0 1px rgba(var(--kb-theme-rgb), .25), 0 6px 16px rgba(0, 0, 0, .3);
     }
     html.dark-mode .series-workspace .series-import-create,
     body.dark-mode .series-workspace .series-import-create {
-      border-color: rgba(240, 184, 162, .28);
-      background: linear-gradient(115deg, rgba(240, 184, 162, .07), rgba(255, 255, 255, .03) 46%, rgba(94, 234, 212, .05));
+      border-color: rgba(var(--kb-theme-rgb), .28);
+      background: linear-gradient(115deg, rgba(var(--kb-theme-rgb), .07), rgba(255, 255, 255, .03) 46%, rgba(94, 234, 212, .05));
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05);
     }
     html.dark-mode .series-workspace .series-import-create:hover,
     body.dark-mode .series-workspace .series-import-create:hover {
-      border-color: rgba(240, 184, 162, .45);
+      border-color: rgba(var(--kb-theme-rgb), .45);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 12px 32px -16px rgba(0, 0, 0, .5);
     }
     html.dark-mode .series-workspace .series-form-notice,

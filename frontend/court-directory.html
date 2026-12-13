@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>法院通讯录</title>
-<link rel="stylesheet" href="/static/apex-design-tokens.css">
+<link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
 <script>(function(){try{var media=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)');var mode=function(){var saved=localStorage.getItem('theme');return saved==='dark'||(saved!=='light'&&!!media?.matches)};var apply=function(dark){document.documentElement.classList.toggle('dark',!!dark)};apply(mode());window.addEventListener('storage',function(event){if(event.key==='theme')apply(mode())});window.addEventListener('message',function(event){if(event.data?.type==='theme')apply(event.data.dark)});try{var channel=new BroadcastChannel('legal-kb-theme');channel.onmessage=function(event){apply(event.data==='dark')}}catch(_){}var onSystemChange=function(event){if(!['dark','light'].includes(localStorage.getItem('theme')))apply(event.matches)};if(media?.addEventListener)media.addEventListener('change',onSystemChange);else if(media?.addListener)media.addListener(onSystemChange)}catch(_){}})()</script>
 <style>
 *{box-sizing:border-box}
@@ -38,18 +38,18 @@ html.dark .tree-head,html.dark .detail-head{border-color:#253040;background:#141
 .tree button{display:flex;align-items:center;gap:6px;border:0;background:transparent;text-align:left;padding:6px;color:inherit;cursor:pointer;font:inherit}
 .tree-row .tree-name{flex:1;min-width:0;padding-right:10px;min-height:34px}
 .tree-row .tree-toggle,.tree-row .tree-leaf{flex:0 0 24px;justify-content:center;min-height:30px}
-.tree-row:hover,.tree-row.active{background:#f8eded;color:var(--kb-theme-primary, #8b1a1a)}
-html.dark .tree-row:hover,html.dark .tree-row.active{background:#2a1f20;color:#e8a7a0}
+.tree-row:hover,.tree-row.active{background:var(--kb-theme-surface);color:var(--kb-theme-ink)}
+html.dark .tree-row:hover,html.dark .tree-row.active{background:var(--kb-theme-surface);color:var(--kb-theme-ink)}
 .tree .tname{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tree .tree-count{flex:none;font-size:10.5px;color:#8b96a7;background:#f1f3f6;border-radius:99px;padding:0 6px;line-height:16px;font-weight:500}
 html.dark .tree .tree-count{background:#242f3d;color:#9aa5b5}
-.tree-row.active .tree-count{background:#ead6d6;color:var(--kb-theme-primary, #8b1a1a)}
+.tree-row.active .tree-count{background:var(--kb-theme-soft);color:var(--kb-theme-ink)}
 .tree .arrow{width:6px;height:6px;border-right:1.7px solid #8b96a7;border-bottom:1.7px solid #8b96a7;transform:rotate(-45deg);transition:transform .18s ease;flex:none;margin:0 2px}
 .tree .arrow.open{transform:rotate(45deg)}
 html.dark .tree .arrow{border-color:#7a8698}
 .tree button:hover .arrow,html.dark .tree button:hover .arrow{border-color:var(--kb-theme-primary, #8b1a1a)}
 .lvl-badge{flex:none;font-size:10.5px;line-height:1;padding:3px 5px;border-radius:5px;font-weight:600;letter-spacing:.5px}
-.lvl-badge.lv1{background:#fdecea;color:#b42318}
+.lvl-badge.lv1{background:var(--kb-theme-surface);color:#b42318}
 .lvl-badge.lv2{background:#f1ecf9;color:#6b4a9e}
 .lvl-badge.lv3{background:#eaf1fa;color:#1f5fa8}
 .lvl-badge.lv4{background:#e7f4ec;color:#137a3f}
@@ -71,7 +71,7 @@ html.dark .tree-row.guided::before,html.dark .tree-row.guided::after{background:
 html.dark .filters{background:#141b26;border-color:#2d3748}
 input,textarea{width:100%;border:1px solid #d9dfe8;padding:9px 10px;background:#fff;color:inherit;transition:border-color .15s,box-shadow .15s}
 textarea{resize:vertical;min-height:104px;line-height:1.55;margin-top:10px}
-input:focus,textarea:focus{outline:0;border-color:var(--kb-theme-primary, #8b1a1a);box-shadow:0 0 0 3px rgba(139,26,26,.12)}
+input:focus,textarea:focus{outline:0;border-color:var(--kb-theme-primary, #8b1a1a);box-shadow:0 0 0 3px rgba(var(--kb-theme-rgb), .12)}
 html.dark input,html.dark textarea{background:#1c2531;border-color:#34404f}
 .check{white-space:nowrap;color:#667085;display:flex;align-items:center;gap:6px;cursor:pointer}
 .check input{width:auto;accent-color:var(--kb-theme-primary, #8b1a1a)}
@@ -89,16 +89,16 @@ html.dark .results.loading::after{background:rgba(15,23,36,.75)}
 html.dark .result-table th{background:#202a38;color:#aab4c3;border-color:#2d3748}
 .result-table td{padding:9px 10px;border-bottom:1px solid #edf0f4;font-size:13px;vertical-align:middle;overflow-wrap:anywhere}
 .result-table tbody tr{cursor:pointer;transition:background .15s}
-.result-table tbody tr:hover{background:#fcf9f8}
-.result-table tbody tr.active{background:#f6ecec}
+.result-table tbody tr:hover{background:var(--kb-theme-surface)}
+.result-table tbody tr.active{background:var(--kb-theme-surface)}
 html.dark .result-table td{border-color:#253040}
 html.dark .result-table tbody tr:hover{background:#1a2230}
-html.dark .result-table tbody tr.active{background:#2a1f20}
+html.dark .result-table tbody tr.active{background:var(--kb-theme-surface)}
 .result-table tbody tr:last-child td{border-bottom:0}
 .row-name{font:inherit;font-weight:650;text-align:left;color:inherit;cursor:pointer;border:0;padding:0;background:none;overflow-wrap:anywhere}
 .row-meta{display:none}
 .result-table .tag{display:inline-block;padding:1px 5px;font-size:11px}
-.phone{font-weight:650;color:var(--kb-theme-primary, #8b1a1a);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.phone{font-weight:650;color:var(--kb-theme-ink);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .email{color:#1f5fa8;word-break:break-all}
 .phone-more{font-size:12px;color:#718096;display:block}
 .pagination{display:flex;align-items:center;justify-content:flex-end;gap:var(--apex-space-2);flex:none;font-size:12px}
@@ -122,11 +122,11 @@ html.dark .ocr-text{background:#151a24;border-color:#2a3342;color:#cfd6e3}
 .detail h2{margin:0 0 6px;font-size:20px;word-break:break-all}
 .section{margin-top:18px}
 .section h3{font-size:13px;margin:0 0 8px;color:#6d7788}
-.timeline{border-left:2px solid #ead6d6;padding-left:13px}
+.timeline{border-left:2px solid var(--kb-theme-line);padding-left:13px}
 html.dark .timeline{border-color:#43332f}
 .event{padding:0 0 13px}
 .source{font-size:12px;line-height:1.7;color:#687486;word-break:break-all}
-.source a{color:var(--kb-theme-primary, #8b1a1a)}
+.source a{color:var(--kb-theme-ink)}
 .btn-row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
 .loading-tip{padding:30px 0;text-align:center;color:#8b96a7}
 .error-tip{color:#b42318;margin:12px 0 0;font-size:13px}
@@ -146,7 +146,7 @@ html.dark .dialog{background:#171f2b;border:1px solid #2d3748}
 .preview th,.preview td{text-align:left;padding:6px 8px;border-bottom:1px solid #edf0f4;font-size:12px;vertical-align:middle;line-height:20px}
 .preview th{position:sticky;top:0;background:#fafbfc}
 .preview tbody tr{transition:background .15s}
-.preview tbody tr:hover{background:#fcf9f8}
+.preview tbody tr:hover{background:var(--kb-theme-surface)}
 .preview-value{display:block;min-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#273244}
 .preview-match{white-space:nowrap}
 .preview-match .tag{display:inline-block;max-width:155px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
@@ -163,7 +163,7 @@ html.dark .import-toolbar{background:#1b2430;border-color:#2d3748}
 .preview input[type=checkbox]{width:auto;accent-color:var(--kb-theme-primary, #8b1a1a);margin:0}
 .preview input[type=text]{width:100%;min-width:0;min-height:28px;padding:3px 5px;border:1px solid #dfe4eb;border-radius:5px;background:#fff;color:inherit;font-size:12px}
 html.dark .preview input[type=text]{background:#1c2531;border-color:#34404f}
-.preview input[type=text]:focus{outline:0;border-color:var(--kb-theme-primary, #8b1a1a);box-shadow:0 0 0 3px rgba(139,26,26,.12)}
+.preview input[type=text]:focus{outline:0;border-color:var(--kb-theme-primary, #8b1a1a);box-shadow:0 0 0 3px rgba(var(--kb-theme-rgb), .12)}
 .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:15px}
 #dialog-modal{z-index:20}
 .dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
@@ -244,8 +244,8 @@ html.dark .import-recovery{background:#1c2531;border-color:#34404f}
 @media(prefers-reduced-motion:reduce){.modal,.dialog,.toast,.tree .arrow{transition:none}}
 @media(prefers-reduced-transparency:reduce){.top{backdrop-filter:none;background:#fff}html.dark .top{background:#151c27}}
 </style>
-  <script src="/static/color-theme.js?v=8"></script>
-  <link rel="stylesheet" href="/static/color-theme.css?v=12">
+  <script src="/static/color-theme.js?v=9"></script>
+  <link rel="stylesheet" href="/static/color-theme.css?v=13">
 </head>
 <body>
 <header class="top">

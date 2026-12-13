@@ -264,7 +264,7 @@
 }
 .storage-tab b { margin-left: 3px; color: inherit; font-variant-numeric: tabular-nums; }
 .storage-tab:hover { color: var(--text); background: color-mix(in srgb, var(--theme-primary) 7%, transparent); }
-.storage-tab.active { color: var(--theme-primary); background: var(--bg-card); box-shadow: 0 1px 4px rgba(16,24,40,.08); }
+.storage-tab.active { color: var(--kb-theme-ink); background: var(--bg-card); box-shadow: 0 1px 4px rgba(16,24,40,.08); }
 .storage-search {
   display: flex;
   align-items: center;
@@ -292,7 +292,7 @@
   font-weight: 700;
   cursor: pointer;
 }
-.storage-refresh-btn:hover { color: var(--theme-primary); border-color: color-mix(in srgb, var(--theme-primary) 35%, var(--border-light)); }
+.storage-refresh-btn:hover { color: var(--kb-theme-ink); border-color: color-mix(in srgb, var(--theme-primary) 35%, var(--border-light)); }
 .storage-group-head {
   display: flex;
   align-items: baseline;
@@ -410,7 +410,7 @@
 }
 
 /* 类型色板 */
-.storage-item.st-clean { --st-color: #e02d37; --st-soft: rgba(224, 45, 55, .09); }
+.storage-item.st-clean { --st-color: var(--kb-theme-ink); --st-soft: rgba(var(--kb-theme-rgb), .09); }
 .storage-item.st-optional { --st-color: #d97706; --st-soft: rgba(217, 119, 6, .11); }
 .storage-item.st-system { --st-color: #27ae60; --st-soft: rgba(39, 174, 96, .1); }
 
@@ -669,7 +669,7 @@
 .offline-cache-article-copy > span { display: -webkit-box; overflow: hidden; color: var(--text-muted); font-size: 11.5px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
 .offline-cache-article time { padding-top: 1px; color: var(--text-muted); font-size: 11px; white-space: nowrap; }
 .offline-cache-labels { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 1px; }
-.offline-cache-labels em { padding: 2px 6px; border-radius: 4px; background: color-mix(in srgb, var(--theme-primary) 8%, transparent); color: var(--theme-primary); font-size: 10px; font-style: normal; font-weight: 650; }
+.offline-cache-labels em { padding: 2px 6px; border-radius: 4px; background: color-mix(in srgb, var(--theme-primary) 8%, transparent); color: var(--kb-theme-ink); font-size: 10px; font-style: normal; font-weight: 650; }
 .offline-cache-empty { padding: 30px 14px; border: 1px dashed var(--border); border-radius: 12px; color: var(--text-muted); font-size: 13px; text-align: center; }
 
 /* 深色模式微调 */

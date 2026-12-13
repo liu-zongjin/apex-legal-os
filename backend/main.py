@@ -388,6 +388,8 @@ def _login_page(message: str = "", next_path: str = "/") -> HTMLResponse:
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>登录法律操作系统</title>
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
+  <script src="/static/color-theme.js?v=9"></script>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -396,37 +398,39 @@ def _login_page(message: str = "", next_path: str = "/") -> HTMLResponse:
       display: grid;
       place-items: center;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: #f6f3ee;
-      color: #221f1f;
+      background: var(--apex-surface-muted);
+      color: var(--apex-text);
     }}
     main {{
       width: min(92vw, 380px);
       padding: 28px;
-      background: #fff;
-      border: 1px solid #e7ddd2;
+      background: var(--apex-surface-solid);
+      border: 1px solid var(--apex-border-subtle);
       border-radius: 8px;
       box-shadow: 0 18px 45px rgba(58, 43, 32, .12);
     }}
     h1 {{ margin: 0 0 8px; font-size: 24px; }}
-    p {{ margin: 0 0 22px; color: #6b625b; line-height: 1.5; }}
-    label {{ display: block; margin: 14px 0 6px; font-size: 14px; color: #4c433d; }}
+    p {{ margin: 0 0 22px; color: var(--apex-text-secondary); line-height: 1.5; }}
+    label {{ display: block; margin: 14px 0 6px; font-size: 14px; color: var(--apex-text); }}
     input {{
       width: 100%;
       height: 44px;
-      border: 1px solid #d8ccc1;
+      border: 1px solid var(--apex-border-subtle);
       border-radius: 6px;
       padding: 0 12px;
       font-size: 16px;
+      color: var(--apex-text);
+      background: var(--apex-surface-solid);
       outline: none;
     }}
-    input:focus {{ border-color: #8b1a1a; box-shadow: 0 0 0 3px rgba(139, 26, 26, .12); }}
+    input:focus {{ border-color: var(--kb-theme-ink); box-shadow: 0 0 0 3px var(--kb-theme-soft); }}
     button {{
       width: 100%;
       height: 44px;
       margin-top: 20px;
       border: 0;
       border-radius: 6px;
-      background: #8b1a1a;
+      background: var(--kb-theme-primary);
       color: #fff;
       font-size: 16px;
       font-weight: 700;
@@ -434,9 +438,9 @@ def _login_page(message: str = "", next_path: str = "/") -> HTMLResponse:
     .biometric-login {{
       display: none;
       margin-top: 10px;
-      background: #f5efeb;
-      color: #6e2929;
-      border: 1px solid #dac9bd;
+      background: var(--kb-theme-soft);
+      color: var(--kb-theme-ink);
+      border: 1px solid var(--kb-theme-line);
     }}
     .biometric-login[aria-hidden="false"] {{ display: block; }}
     .biometric-error {{
@@ -908,12 +912,14 @@ def access_link():
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>私人访问入口</title>
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
+  <script src="/static/color-theme.js?v=9"></script>
   <style>
-    body { margin:0; min-height:100vh; display:grid; place-items:center; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:#f6f3ee; color:#221f1f; }
-    main { width:min(92vw,560px); padding:28px; background:#fff; border:1px solid #e7ddd2; border-radius:8px; box-shadow:0 18px 45px rgba(58,43,32,.12); }
+    body { margin:0; min-height:100vh; display:grid; place-items:center; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:var(--apex-surface-muted); color:var(--apex-text); }
+    main { width:min(92vw,560px); padding:28px; background:var(--apex-surface-solid); border:1px solid var(--apex-border-subtle); border-radius:8px; box-shadow:0 18px 45px rgba(58,43,32,.12); }
     h1 { margin:0 0 10px; font-size:24px; }
-    p { color:#5f554e; line-height:1.6; }
-    a.button { display:block; text-align:center; text-decoration:none; padding:12px 14px; border-radius:6px; background:#8b1a1a; color:#fff; font-weight:700; }
+    p { color:var(--apex-text-secondary); line-height:1.6; }
+    a.button { display:block; text-align:center; text-decoration:none; padding:12px 14px; border-radius:6px; background:var(--kb-theme-primary); color:#fff; font-weight:700; }
   </style>
 </head>
 <body>

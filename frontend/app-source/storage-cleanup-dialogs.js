@@ -285,7 +285,7 @@ function renderHistoryBackupsModal(files, data = {}) {
   const fileRows = files.map(f => {
     return `
       <div class="db-backup-item" data-path="${escapeHtml(f.path)}" style="display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:12px;padding:14px 16px;border-radius:10px;border:1px solid var(--border);margin-bottom:10px;background:rgba(248,250,252,.72)">
-        <input type="checkbox" class="db-backup-checkbox" data-path="${escapeHtml(f.path)}" data-size="${Number(f.size) || 0}" data-revision="${escapeHtml(f.revision || '')}" aria-label="选择 ${escapeHtml(f.display_name || '历史数据库备份')}" style="width:18px;height:18px;cursor:pointer;accent-color:#8b1a1a;margin-top:3px">
+        <input type="checkbox" class="db-backup-checkbox" data-path="${escapeHtml(f.path)}" data-size="${Number(f.size) || 0}" data-revision="${escapeHtml(f.revision || '')}" aria-label="选择 ${escapeHtml(f.display_name || '历史数据库备份')}" style="width:18px;height:18px;cursor:pointer;accent-color:var(--kb-theme-ink);margin-top:3px">
         <div style="min-width:0">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px">
             <span style="font-size:14px;font-weight:800;color:var(--text)">${escapeHtml(f.display_name || f.backup_kind || '历史数据库备份')}</span>
@@ -316,7 +316,7 @@ function renderHistoryBackupsModal(files, data = {}) {
       </div>
       <div style="padding:14px 24px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text)">
-          <input type="checkbox" id="selectAllDbBackups" onchange="toggleSelectAllDbBackups()" style="width:18px;height:18px;cursor:pointer;accent-color:#8b1a1a">
+          <input type="checkbox" id="selectAllDbBackups" onchange="toggleSelectAllDbBackups()" style="width:18px;height:18px;cursor:pointer;accent-color:var(--kb-theme-ink)">
           <span style="font-weight:700">全选备份</span>
         </label>
         <span id="selectedDbBackupCount" style="font-size:13px;color:var(--text-muted)">已选 0 个备份</span>
@@ -328,7 +328,7 @@ function renderHistoryBackupsModal(files, data = {}) {
         ${files.length > 0 ? fileRows : '<div style="padding:40px;text-align:center;color:var(--text-muted);font-size:14px">暂无历史备份文件</div>'}
       </div>
       <div style="padding:16px 24px;border-top:1px solid var(--border);display:flex;gap:12px">
-        <button id="cleanSelectedDbBackupsBtn" onclick="cleanSelectedHistoryBackups()" style="flex:1;padding:12px 20px;border-radius:10px;border:none;background:#8b1a1a;color:white;cursor:pointer;font-size:14px;font-weight:800;transition:opacity .2s">删除所选备份</button>
+        <button id="cleanSelectedDbBackupsBtn" onclick="cleanSelectedHistoryBackups()" style="flex:1;padding:12px 20px;border-radius:10px;border:none;background:var(--kb-theme-primary);color:white;cursor:pointer;font-size:14px;font-weight:800;transition:opacity .2s">删除所选备份</button>
         <button onclick="closeHistoryBackupsModal()" style="flex:1;padding:12px 20px;border-radius:10px;border:1px solid var(--border);background:transparent;color:var(--text);cursor:pointer;font-size:14px;font-weight:700">取消</button>
       </div>
     </div>`;
@@ -414,7 +414,7 @@ function renderUploadFilesModal(files) {
     const folderPart = folderMatch ? escapeHtml(folderMatch[1]) : '';
     const namePart = folderMatch ? escapeHtml(folderMatch[2]) : displayName;
     const folderChip = folderPart
-      ? `<span style="flex-shrink:0;font-size:11px;color:#8b1a1a;background:rgba(139,26,26,.08);padding:2px 8px;border-radius:999px" title="${folderPart}">${folderPart.length > 24 ? folderPart.slice(0, 22) + '…' : folderPart}</span>`
+      ? `<span style="flex-shrink:0;font-size:11px;color:var(--kb-theme-ink);background:rgba(var(--kb-theme-rgb), .08);padding:2px 8px;border-radius:999px" title="${folderPart}">${folderPart.length > 24 ? folderPart.slice(0, 22) + '…' : folderPart}</span>`
       : '';
     const linkedCount = Number(f.article_count) || 0;
     const linkedBadge = linkedCount
@@ -422,8 +422,8 @@ function renderUploadFilesModal(files) {
       : '<span class="upload-unlinked-badge">未关联</span>';
     const ambiguousBadge = f.association_ambiguous ? '<span class="upload-ambiguous-badge">重名待确认</span>' : '';
     return `
-    <div class="upload-file-item" data-path="${escapeHtml(f.path)}" data-name="${displayName.toLowerCase()}" style="display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:10px;cursor:pointer;transition:background .2s" onclick="if(event.target.tagName!=='INPUT') this.querySelector('.file-checkbox').click()" onmouseover="this.style.background='rgba(139,26,26,.06)'" onmouseout="this.style.background='transparent'">
-      <input type="checkbox" class="file-checkbox" data-path="${escapeHtml(f.path)}" style="width:18px;height:18px;cursor:pointer;accent-color:#8b1a1a;flex-shrink:0">
+    <div class="upload-file-item" data-path="${escapeHtml(f.path)}" data-name="${displayName.toLowerCase()}" style="display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:10px;cursor:pointer;transition:background .2s" onclick="if(event.target.tagName!=='INPUT') this.querySelector('.file-checkbox').click()" onmouseover="this.style.background='rgba(var(--kb-theme-rgb), .06)'" onmouseout="this.style.background='transparent'">
+      <input type="checkbox" class="file-checkbox" data-path="${escapeHtml(f.path)}" style="width:18px;height:18px;cursor:pointer;accent-color:var(--kb-theme-ink);flex-shrink:0">
       <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px" title="${displayName}">${namePart}</span>
       ${folderChip}
       ${linkedBadge}${ambiguousBadge}
@@ -442,7 +442,7 @@ function renderUploadFilesModal(files) {
       </div>
       <div style="padding:14px 24px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text)">
-          <input type="checkbox" id="selectAllUploads" onchange="toggleSelectAllUploads()" style="width:18px;height:18px;cursor:pointer;accent-color:#8b1a1a">
+          <input type="checkbox" id="selectAllUploads" onchange="toggleSelectAllUploads()" style="width:18px;height:18px;cursor:pointer;accent-color:var(--kb-theme-ink)">
           <span style="font-weight:500">全选可见文件</span>
         </label>
         <span id="selectedCount" style="font-size:13px;color:var(--text-muted)">已选 0 个文件</span>
@@ -455,7 +455,7 @@ function renderUploadFilesModal(files) {
         ${files.length > 0 ? fileRows : '<div style="padding:40px;text-align:center;color:var(--text-muted);font-size:14px">暂无上传文件</div>'}
       </div>
       <div style="padding:16px 24px;border-top:1px solid var(--border);display:flex;gap:12px">
-        <button id="cleanSelectedBtn" onclick="cleanSelectedUploads()" style="flex:1;padding:12px 20px;border-radius:10px;border:none;background:#8b1a1a;color:white;cursor:pointer;font-size:14px;font-weight:600;transition:opacity .2s">删除所选</button>
+        <button id="cleanSelectedBtn" onclick="cleanSelectedUploads()" style="flex:1;padding:12px 20px;border-radius:10px;border:none;background:var(--kb-theme-primary);color:white;cursor:pointer;font-size:14px;font-weight:600;transition:opacity .2s">删除所选</button>
         <button onclick="cleanAllUploads()" style="flex:1;padding:12px 20px;border-radius:10px;border:2px solid #c0392b;background:transparent;color:#c0392b;cursor:pointer;font-size:14px;font-weight:600;transition:all .2s">一键清除全部</button>
       </div>
     </div>`;
@@ -520,7 +520,7 @@ async function cleanSelectedUploads() {
   const body = document.getElementById('storage-modal-body');
   if (body) body.innerHTML = `
     <div style="padding:60px 24px;text-align:center">
-      <div style="width:48px;height:48px;margin:0 auto 16px;border-radius:50%;border:3px solid var(--border);border-top-color:#8b1a1a;animation:spin .8s linear infinite"></div>
+      <div style="width:48px;height:48px;margin:0 auto 16px;border-radius:50%;border:3px solid var(--border);border-top-color:var(--kb-theme-ink);animation:spin .8s linear infinite"></div>
       <div style="font-size:14px;color:var(--text-muted)">正在删除…</div>
     </div>
     <style>@keyframes spin{to{transform:rotate(360deg)}}</style>`;
@@ -570,7 +570,7 @@ function renderRuntimeLogsModal(files, data = {}) {
 
   const fileRows = files.map(f => `
     <div class="runtime-log-item" data-path="${escapeHtml(f.path)}" style="display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:12px;padding:14px 16px;border-radius:10px;border:1px solid var(--border);margin-bottom:10px;background:rgba(248,250,252,.58)">
-      <input type="checkbox" class="log-checkbox" data-path="${escapeHtml(f.path)}" ${f.cleanable ? '' : 'disabled'} style="width:18px;height:18px;cursor:${f.cleanable ? 'pointer' : 'not-allowed'};accent-color:#8b1a1a;margin-top:3px;flex-shrink:0">
+      <input type="checkbox" class="log-checkbox" data-path="${escapeHtml(f.path)}" ${f.cleanable ? '' : 'disabled'} style="width:18px;height:18px;cursor:${f.cleanable ? 'pointer' : 'not-allowed'};accent-color:var(--kb-theme-ink);margin-top:3px;flex-shrink:0">
       <div style="min-width:0">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px">
           <span style="font-size:14px;font-weight:700;color:var(--text)">${escapeHtml(f.title || f.name)}</span>
@@ -584,7 +584,7 @@ function renderRuntimeLogsModal(files, data = {}) {
           <strong style="color:var(--text)">清理影响：</strong>${escapeHtml(f.cleanup_note || '只清空历史日志内容，不影响知识库数据。')}
         </div>
         ${String(f.name || '').endsWith('bridge.log') ? `
-          <button type="button" data-bridge-log-sections="1" onclick="showBridgeLogSectionsModal(event)" style="margin-top:10px;padding:8px 12px;border-radius:8px;border:1px solid #8b1a1a;background:rgba(139,26,26,.06);color:#8b1a1a;cursor:pointer;font-size:13px;font-weight:700">
+          <button type="button" data-bridge-log-sections="1" onclick="showBridgeLogSectionsModal(event)" style="margin-top:10px;padding:8px 12px;border-radius:8px;border:1px solid var(--kb-theme-ink);background:rgba(var(--kb-theme-rgb), .06);color:var(--kb-theme-ink);cursor:pointer;font-size:13px;font-weight:700">
             细分清理 bridge.log
           </button>
         ` : ''}
@@ -603,7 +603,7 @@ function renderRuntimeLogsModal(files, data = {}) {
       </div>
       <div style="padding:14px 24px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text)">
-          <input type="checkbox" id="selectAllLogs" onchange="toggleSelectAllRuntimeLogs()" style="width:18px;height:18px;cursor:pointer;accent-color:#8b1a1a">
+          <input type="checkbox" id="selectAllLogs" onchange="toggleSelectAllRuntimeLogs()" style="width:18px;height:18px;cursor:pointer;accent-color:var(--kb-theme-ink)">
           <span style="font-weight:600">全选可清空日志</span>
         </label>
         <span id="selectedLogCount" style="font-size:13px;color:var(--text-muted)">已选 0 个日志</span>
@@ -615,7 +615,7 @@ function renderRuntimeLogsModal(files, data = {}) {
         ${files.length > 0 ? fileRows : '<div style="padding:40px;text-align:center;color:var(--text-muted);font-size:14px">暂无运行日志</div>'}
       </div>
       <div style="padding:16px 24px;border-top:1px solid var(--border);display:flex;gap:12px">
-        <button id="cleanSelectedLogsBtn" onclick="cleanSelectedRuntimeLogs()" style="flex:1;padding:12px 20px;border-radius:10px;border:none;background:#8b1a1a;color:white;cursor:pointer;font-size:14px;font-weight:700;transition:opacity .2s">清空所选</button>
+        <button id="cleanSelectedLogsBtn" onclick="cleanSelectedRuntimeLogs()" style="flex:1;padding:12px 20px;border-radius:10px;border:none;background:var(--kb-theme-primary);color:white;cursor:pointer;font-size:14px;font-weight:700;transition:opacity .2s">清空所选</button>
         <button onclick="cleanAllRuntimeLogs()" style="flex:1;padding:12px 20px;border-radius:10px;border:2px solid #c0392b;background:transparent;color:#c0392b;cursor:pointer;font-size:14px;font-weight:700;transition:all .2s">清空全部可清理日志</button>
       </div>
     </div>`;
@@ -659,7 +659,7 @@ function renderBridgeLogSectionsLoading(bridgeFile) {
   const sizeText = bridgeFile && bridgeFile.size_fmt ? bridgeFile.size_fmt : '较大';
   overlay.innerHTML = `
     <div style="background:var(--bg-card);border-radius:16px;max-width:560px;width:92%;box-shadow:0 20px 60px rgba(0,0,0,.35);padding:30px 28px;text-align:center">
-      <div style="width:48px;height:48px;margin:0 auto 18px;border-radius:50%;border:3px solid var(--border);border-top-color:#8b1a1a;animation:spin .8s linear infinite"></div>
+      <div style="width:48px;height:48px;margin:0 auto 18px;border-radius:50%;border:3px solid var(--border);border-top-color:var(--kb-theme-ink);animation:spin .8s linear infinite"></div>
       <div style="font-size:17px;font-weight:800;color:var(--text);margin-bottom:8px">正在分析 bridge.log…</div>
       <div style="font-size:13px;color:var(--text-muted);line-height:1.7">当前日志约 ${escapeHtml(sizeText)}，首次细分需要读取日志内容，请稍等片刻。</div>
       <style>@keyframes spin{to{transform:rotate(360deg)}}</style>
@@ -701,7 +701,7 @@ function renderBridgeLogSectionsUnavailable(bridgeFile, message = '') {
       </div>
       <div style="padding:18px 24px 24px;display:flex;gap:12px">
         <button onclick="closeBridgeLogSectionsModal()" style="flex:1;padding:12px 20px;border-radius:10px;border:1px solid var(--border);background:transparent;color:var(--text);cursor:pointer;font-size:14px;font-weight:700">返回运行日志</button>
-        <button onclick="cleanWholeBridgeLogFromFallback()" ${canClearWholeFile ? '' : 'disabled'} style="flex:1;padding:12px 20px;border-radius:10px;border:none;background:#8b1a1a;color:white;cursor:${canClearWholeFile ? 'pointer' : 'not-allowed'};font-size:14px;font-weight:800;opacity:${canClearWholeFile ? '1' : '.45'}">清空整个 bridge.log</button>
+        <button onclick="cleanWholeBridgeLogFromFallback()" ${canClearWholeFile ? '' : 'disabled'} style="flex:1;padding:12px 20px;border-radius:10px;border:none;background:var(--kb-theme-primary);color:white;cursor:${canClearWholeFile ? 'pointer' : 'not-allowed'};font-size:14px;font-weight:800;opacity:${canClearWholeFile ? '1' : '.45'}">清空整个 bridge.log</button>
       </div>
     </div>`;
 
@@ -720,7 +720,7 @@ function renderBridgeLogSectionsModal(data) {
     const canClean = s.cleanable && s.size > 0;
     return `
       <div class="bridge-log-section-item" style="display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:12px;padding:14px 16px;border-radius:10px;border:1px solid var(--border);margin-bottom:10px;background:${canClean ? 'rgba(248,250,252,.72)' : 'rgba(241,245,249,.58)'}">
-        <input type="checkbox" class="bridge-section-checkbox" data-category="${escapeHtml(s.id)}" ${canClean ? '' : 'disabled'} style="width:18px;height:18px;cursor:${canClean ? 'pointer' : 'not-allowed'};accent-color:#8b1a1a;margin-top:3px">
+        <input type="checkbox" class="bridge-section-checkbox" data-category="${escapeHtml(s.id)}" ${canClean ? '' : 'disabled'} style="width:18px;height:18px;cursor:${canClean ? 'pointer' : 'not-allowed'};accent-color:var(--kb-theme-ink);margin-top:3px">
         <div style="min-width:0">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px">
             <span style="font-size:14px;font-weight:800;color:var(--text)">${escapeHtml(s.title)}</span>
@@ -750,7 +750,7 @@ function renderBridgeLogSectionsModal(data) {
       </div>
       <div style="padding:14px 24px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text)">
-          <input type="checkbox" id="selectAllBridgeSections" onchange="toggleSelectAllBridgeSections()" style="width:18px;height:18px;cursor:pointer;accent-color:#8b1a1a">
+          <input type="checkbox" id="selectAllBridgeSections" onchange="toggleSelectAllBridgeSections()" style="width:18px;height:18px;cursor:pointer;accent-color:var(--kb-theme-ink)">
           <span style="font-weight:700">全选有内容的类别</span>
         </label>
         <span id="selectedBridgeSectionCount" style="font-size:13px;color:var(--text-muted)">已选 0 个类别</span>
@@ -762,7 +762,7 @@ function renderBridgeLogSectionsModal(data) {
         ${sections.length > 0 ? rows : '<div style="padding:40px;text-align:center;color:var(--text-muted);font-size:14px">暂无桥接日志</div>'}
       </div>
       <div style="padding:16px 24px;border-top:1px solid var(--border);display:flex;gap:12px">
-        <button id="cleanSelectedBridgeSectionsBtn" onclick="cleanSelectedBridgeLogSections()" style="flex:1;padding:12px 20px;border-radius:10px;border:none;background:#8b1a1a;color:white;cursor:pointer;font-size:14px;font-weight:800;transition:opacity .2s">清理所选类别</button>
+        <button id="cleanSelectedBridgeSectionsBtn" onclick="cleanSelectedBridgeLogSections()" style="flex:1;padding:12px 20px;border-radius:10px;border:none;background:var(--kb-theme-primary);color:white;cursor:pointer;font-size:14px;font-weight:800;transition:opacity .2s">清理所选类别</button>
         <button onclick="closeBridgeLogSectionsModal()" style="flex:1;padding:12px 20px;border-radius:10px;border:1px solid var(--border);background:transparent;color:var(--text);cursor:pointer;font-size:14px;font-weight:700">返回运行日志</button>
       </div>
     </div>`;
@@ -809,7 +809,7 @@ async function cleanSelectedBridgeLogSections() {
   const body = document.getElementById('storage-modal-body');
   if (body) body.innerHTML = `
     <div style="padding:60px 24px;text-align:center">
-      <div style="width:48px;height:48px;margin:0 auto 16px;border-radius:50%;border:3px solid var(--border);border-top-color:#8b1a1a;animation:spin .8s linear infinite"></div>
+      <div style="width:48px;height:48px;margin:0 auto 16px;border-radius:50%;border:3px solid var(--border);border-top-color:var(--kb-theme-ink);animation:spin .8s linear infinite"></div>
       <div style="font-size:14px;color:var(--text-muted)">正在清理桥接日志…</div>
     </div>
     <style>@keyframes spin{to{transform:rotate(360deg)}}</style>`;
@@ -841,7 +841,7 @@ async function cleanWholeBridgeLogFromFallback() {
   const body = document.getElementById('storage-modal-body');
   if (body) body.innerHTML = `
     <div style="padding:60px 24px;text-align:center">
-      <div style="width:48px;height:48px;margin:0 auto 16px;border-radius:50%;border:3px solid var(--border);border-top-color:#8b1a1a;animation:spin .8s linear infinite"></div>
+      <div style="width:48px;height:48px;margin:0 auto 16px;border-radius:50%;border:3px solid var(--border);border-top-color:var(--kb-theme-ink);animation:spin .8s linear infinite"></div>
       <div style="font-size:14px;color:var(--text-muted)">正在清空 bridge.log…</div>
     </div>
     <style>@keyframes spin{to{transform:rotate(360deg)}}</style>`;
@@ -895,7 +895,7 @@ async function cleanSelectedRuntimeLogs() {
   const body = document.getElementById('storage-modal-body');
   if (body) body.innerHTML = `
     <div style="padding:60px 24px;text-align:center">
-      <div style="width:48px;height:48px;margin:0 auto 16px;border-radius:50%;border:3px solid var(--border);border-top-color:#8b1a1a;animation:spin .8s linear infinite"></div>
+      <div style="width:48px;height:48px;margin:0 auto 16px;border-radius:50%;border:3px solid var(--border);border-top-color:var(--kb-theme-ink);animation:spin .8s linear infinite"></div>
       <div style="font-size:14px;color:var(--text-muted)">正在清空日志…</div>
     </div>
     <style>@keyframes spin{to{transform:rotate(360deg)}}</style>`;
