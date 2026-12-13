@@ -888,16 +888,13 @@ async function loadArticleInTab(tabId, articleId, searchMatch = null) {
     }
     
     // 渲染完整文章详情
-    await renderArticleDetailInTab(tabId, a);
+    await renderArticleDetailInTab(tabId, a, !hasPendingNavigation);
     if (!isCurrentLoad()) return;
     if (searchMatch?.noteId) {
       await jumpToNoteInTab(tabId, searchMatch.noteId);
     } else if (searchMatch) {
       scrollTabBodyToOffset(tabId, searchMatch.offset, searchMatch.quote, searchMatch.term);
     }
-    
-    // 恢复上次阅读位置（强制刷新 / 关闭标签 / 服务器重启后再次打开时自动定位）
-    if (!hasPendingNavigation) restoreArticleReadPositionInTab(tabId, a.id);
     
   } catch (e) {
     if (!isCurrentLoad()) return;
@@ -1190,7 +1187,7 @@ function setupReaderSidebars(tabId) {
   syncReaderPanelButtons(tabId);
 }
 
-async function renderArticleDetailInTab(tabId, a) {
+async function renderArticleDetailInTab(tabId, a, restorePosition = false) {
   if (document.getElementById(tabId)?.querySelector('iframe.article-workbook-frame')?.contentWindow?.ApexWorkbook?.hasChanges()) return;
   const pageEl = $(tabId);
   if (!pageEl) return;
@@ -1216,7 +1213,7 @@ async function renderArticleDetailInTab(tabId, a) {
           <div style="position:relative;display:flex;flex:1;gap:4px;align-items:center">
             <div class="detail-search-bar" style="flex:1">
               <svg class="reader-icon detail-search-icon" width="16" height="16" aria-hidden="true" focusable="false"><use href="#reader-icon-search"/></svg>
-              <input type="text" id="tab-detail-search-input-${tabId}" class="detail-search-input" placeholder="搜索正文" aria-label="搜索正文" oninput="if (!event.isComposing) onTabDetailSearchInput('${tabId}')" onkeydown="onTabDetailSearchKeydown(event, '${tabId}')" />
+              <input type="text" id="tab-detail-search-input-${tabId}" class="detail-search-input" placeholder="搜索正文" aria-label="搜索正文" />
               <button class="detail-search-clear" aria-label="清除搜索" onclick="clearTabDetailSearch('${tabId}')" style="display:none">
                 <svg class="reader-icon" width="14" height="14" aria-hidden="true" focusable="false"><use href="#reader-icon-close"/></svg>
               </button>
@@ -1351,6 +1348,12 @@ async function renderArticleDetailInTab(tabId, a) {
   const body = $(`tab-detail-body-${tabId}`);
   if (isWorkbook) body.textContent = a.content || '';
   else body.replaceChildren(renderedBody.fragment);
+  const searchInput = $(`tab-detail-search-input-${tabId}`);
+  searchInput.addEventListener('input', event => {
+    if (!event.isComposing) onTabDetailSearchInput(tabId);
+  });
+  searchInput.addEventListener('compositionend', () => onTabDetailSearchInput(tabId));
+  searchInput.addEventListener('keydown', event => onTabDetailSearchKeydown(event, tabId));
   setupArticleTagRows(pageEl);
 
   // 文章可能在后台异步加载完成。只有它仍是当前激活标签时，才允许更新
@@ -1370,6 +1373,9 @@ async function renderArticleDetailInTab(tabId, a) {
   
   // 设置文本选中功能
   setupTabTextSelection(tabId);
+
+  // 不等待笔记等附属请求，避免其完成后覆盖用户刚刚执行的正文定位。
+  if (restorePosition) restoreArticleReadPositionInTab(tabId, a.id);
 
   // PDF 页面图片版正文：构建可选中文字层，批注复用相同的页面节点
   enhancePdfPageGalleries(body);
@@ -2054,6 +2060,7 @@ function restoreArticleReadPositionInTab(tabId, articleId) {
   let lastApplied = null;
   const tryApply = () => {
     if (!scroller?.isConnected) return;
+    if ($(`tab-detail-search-input-${tabId}`)?.value.trim()) return;
     // 用户已手动滚动：放弃校正，避免把用户拽回原位
     if (lastApplied !== null && Math.abs(scroller.scrollTop - lastApplied) > 2) return;
     const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
@@ -12141,29 +12148,43 @@ let homeReminderScrollTimer = null;
 let homeReminderListVisible = false;
 let homeReminderPointerInside = false;
 let homeReminderMotionPreference = null;
-const homeReminderExpandedAutomation = new Set();
-const HOME_AUTOMATION_PREVIEW_LIMIT = 2;
+let homeReminderPopupTab = 'overview';
+let homeReminderPage = 0;
+let homeReminderOffline = false;
 const HOME_PRESERVATION_RENEWALS = 'preservationRenewals';
 const HOME_AUTOMATION_TYPES = ['autoHearings', 'autoDeliveries'];
 const HOME_REMINDER_ORDER = [...HOME_AUTOMATION_TYPES, HOME_PRESERVATION_RENEWALS, 'hearings', 'todos', 'preservations', 'appeals', 'judicialMessages', 'mail'];
 const HOME_REMINDER_COUNT_KEYS = { preservationRenewals: 'preservation_renewals', judicialMessages: 'judicial_messages', mail: 'mails' };
-const HOME_RENEWAL_POPUP_LIMIT = 8;
+// 浮窗优先展示日程和期限，首页摘要保持原有顺序。
+const HOME_REMINDER_TABS = {
+  preservationRenewals: { label: '保全续封', icon: 'M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6z M8 12h8m-4-4v8' },
+  hearings: { label: '开庭', icon: 'M3 8h18 M7 3v4M17 3v4 M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2 M7 13h3m-3 4h6' },
+  todos: { label: '待办', icon: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2 M7 12l3 3 7-7' },
+  preservations: { label: '保全到期', icon: 'M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6z M8 12l3 3 5-6' },
+  appeals: { label: '上诉/异议期', icon: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l3 2' },
+  autoHearings: { label: '新增开庭', icon: 'M3 8h18 M7 3v4M17 3v4 M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2 M9 15h6m-3-3v6' },
+  autoDeliveries: { label: '文书归档', icon: 'M3 4h18v5H3z M5 9v11h14V9 M10 13h4' },
+  judicialMessages: { label: '司法短信', icon: 'M5 4h14q2 0 2 2v9q0 2-2 2H9l-5 4v-4q-1 0-1-2V6q0-2 2-2 M8 9h8m-8 4h5' },
+  mail: { label: '未读邮件', icon: 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2 M3 6l9 7 9-7' },
+};
+const HOME_REMINDER_PAGE_SIZE = 20;
 
 function positionHomeReminderPopup() {
   if (!homeReminderPopupOpen) return;
-  const anchor = $('reminder-center-title');
+  const anchor = document.querySelector('.kb-reminder-heading');
   const popup = $('reminder-popup');
   if (!anchor || !popup) return;
   const rect = anchor.getBoundingClientRect();
   const edge = 16;
   const width = Math.min(680, window.innerWidth - edge * 2);
-  const groups = new Set(homeReminderItems.map(item => item.type).filter(type => HOME_REMINDER_ORDER.includes(type)));
-  const contentHeight = 94 + Math.max(1, groups.size) * 200;
-  const height = Math.min(contentHeight, 620, window.innerHeight - edge * 2);
+  // 从标题栏下方展开，给列表预留空间，切换分类时保持标签位置不动。
+  const maxHeight = Math.min(620, window.innerHeight - edge * 2);
+  const reserved = window.innerWidth <= 760 ? maxHeight : Math.min(480, maxHeight);
+  const top = Math.max(edge, Math.min(rect.bottom + 4, window.innerHeight - reserved - edge));
   popup.style.width = `${width}px`;
-  popup.style.height = `${height}px`;
+  popup.style.maxHeight = `${Math.min(maxHeight, window.innerHeight - top - edge)}px`;
   popup.style.right = `${Math.max(edge, Math.min(window.innerWidth - width - edge, window.innerWidth - rect.right))}px`;
-  popup.style.top = `${Math.max(edge, Math.min(rect.bottom + 8, window.innerHeight - height - edge))}px`;
+  popup.style.top = `${top}px`;
 }
 
 function closeHomeReminderPopup({ restoreFocus = false } = {}) {
@@ -12190,34 +12211,90 @@ function toggleHomeReminderPopup(event) {
   homeReminderPopupOpen = true;
   updateHomeReminderAutoScroll();
   homeReminderPopupTrigger = event?.currentTarget || $('reminder-trigger');
-  $('reminder-popup-groups').scrollTop = 0;
+  homeReminderPopupTab = homeReminderPopupTrigger.dataset.reminderPopupSummary || 'overview';
+  homeReminderPage = 0;
   positionHomeReminderPopup();
   popup.classList.add('is-open');
+  renderHomeReminderPopup();
+  $('reminder-popup-groups').scrollTop = 0;
   $('reminder-trigger')?.setAttribute('aria-expanded', 'true');
   popup.setAttribute('aria-hidden', 'false');
-  popup.querySelector('.kb-reminder-popup-close')?.focus({ preventScroll: true });
+  focusHomeReminderTab();
   loadHomeReminderCenter();
 }
 
-function renderHomePreservationRenewal(item, index, { offline = false } = {}) {
+function focusHomeReminderTab() {
+  const popup = $('reminder-popup');
+  const tab = popup.querySelector('[aria-selected="true"]');
+  (tab || popup.querySelector('.kb-reminder-popup-close')).focus({ preventScroll: true });
+  tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function selectHomeReminderTab(type) {
+  if (type !== homeReminderPopupTab) {
+    homeReminderPopupTab = type;
+    homeReminderPage = 0;
+    renderHomeReminderPopup();
+    $('reminder-popup-groups').scrollTop = 0;
+  }
+  focusHomeReminderTab();
+}
+
+function handleHomeReminderTabKey(event) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  const tabs = Array.from(event.currentTarget.children);
+  const index = tabs.indexOf(event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+    : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+  selectHomeReminderTab(tabs[next].dataset.reminderTab);
+}
+
+function homeReminderTime(item) {
+  const prefix = item.type === HOME_PRESERVATION_RENEWALS ? '到期 ' : '';
+  return `<time>${prefix}${escapeHtml(formatHomeReminderTime(item.due_at))}</time>`;
+}
+
+function renderHomeReminderRow(item, index, overview) {
+  const renewal = item.type === HOME_PRESERVATION_RENEWALS;
+  const automated = HOME_AUTOMATION_TYPES.includes(item.type);
+  const hearing = item.type === 'autoHearings';
   const generated = item.renewal_status === 'generated';
-  const title = escapeHtml(item.title || '未命名案件');
-  const status = generated ? '续封申请书已生成' : '续封申请书待处理';
-  const summary = escapeHtml(item.summary || (generated
-    ? '财产保全即将到期，续封申请书已自动保存至案件文件夹，请核对后及时签字并邮寄。'
-    : '财产保全即将到期，请查看保全记录并处理续封申请。'));
-  const files = (Array.isArray(item.renewal_files) ? item.renewal_files : [item.renewal_file]).filter(file => typeof file === 'string' && file);
-  const itemId = Number(item.target?.item_id || item.id || 0);
-  const canOpenFolder = files.length && itemId > 0 && !offline && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-  return `<article class="kb-reminder-renewal${generated ? '' : ' is-pending'}">
-    <div class="kb-reminder-renewal-heading"><strong>${status}</strong><time datetime="${escapeHtml(item.due_at || '')}">到期 ${escapeHtml(formatHomeReminderTime(item.due_at))}</time></div>
-    <div class="kb-reminder-renewal-case" title="${title}">${title}</div>
-    <p class="kb-reminder-renewal-summary" title="${summary}">${summary}</p>
-    ${files.map(file => `<p class="kb-reminder-renewal-file">案件文件夹 / ${escapeHtml(file)}</p>`).join('')}
-    <div class="kb-reminder-renewal-actions">
-      ${canOpenFolder ? `<button type="button" class="kb-reminder-renewal-action is-primary" data-reminder-renewal-folder="${itemId}">打开文件夹</button>` : ''}
-      <button type="button" class="kb-reminder-renewal-action" data-reminder-detail="${index}">查看保全</button>
-    </div>
+  const title = escapeHtml(item.title || '未命名事项');
+  let summary = item.summary === item.title || item.summary === item.label ? '' : item.summary;
+  let files = '';
+  let actions = '';
+  if (renewal) {
+    summary ||= generated ? '续封申请书已自动保存至案件文件夹，请核对后及时签字并邮寄。' : '请查看保全记录并处理续封申请。';
+    const names = (Array.isArray(item.renewal_files) ? item.renewal_files : [item.renewal_file]).filter(file => typeof file === 'string' && file);
+    files = names.map(file => `<p class="kb-reminder-file" title="案件文件夹 / ${escapeHtml(file)}">${ARTICLE_META_FILE_ICON}${escapeHtml(file)}</p>`).join('');
+    const id = Number(item.target?.item_id || item.id || 0);
+    if (names.length && id > 0 && canOpenHomeDeliveryFolder(homeReminderOffline)) {
+      actions = `<button type="button" class="is-primary" data-reminder-renewal-folder="${id}">打开文件夹</button>`;
+    }
+    actions += `<button type="button" data-reminder-detail="${index}">查看保全</button>`;
+  } else if (automated) {
+    const result = hearing ? '已自动添加开庭' : summary || `已归档 ${Number(item.file_count)} 份文书`;
+    summary = [item.source_label, result, hearing && summary].filter(Boolean).join(' · ');
+    if (hearing || canOpenHomeDeliveryFolder(homeReminderOffline)) {
+      actions = `<button type="button" class="is-primary" data-reminder-detail="${index}">${hearing ? '查看开庭' : '打开文件夹'}</button>`;
+    }
+    if (!homeReminderOffline) actions += `<button type="button" data-reminder-notice-dismiss="${Number(item.id)}">知道了</button>`;
+  }
+  const pending = renewal && !generated ? '<b>续封申请书待处理</b>' : '';
+  const content = `<span class="kb-reminder-row-title">
+      <strong title="${title}">${title}</strong>
+      ${overview ? '' : homeReminderTime(item)}
+    </span>
+    ${summary ? `<span class="kb-reminder-row-summary">${pending}${escapeHtml(summary)}</span>` : ''}`;
+  if (!renewal && !automated) {
+    return `<button type="button" class="kb-reminder-popup-row" data-reminder-detail="${index}" title="打开${title}">${content}</button>`;
+  }
+  return `<article class="kb-reminder-popup-row">
+    ${content}
+    ${files}
+    ${actions ? `<div class="kb-reminder-actions">${actions}</div>` : ''}
   </article>`;
 }
 
@@ -12232,7 +12309,7 @@ function bindHomeReminderDetails(host) {
     try {
       await apiFetch(`/api/case-manager/judicial-automation/notices/${button.dataset.reminderNoticeDismiss}/dismiss`, { method: 'POST' });
       await loadHomeReminderCenter();
-      $('reminder-popup')?.querySelector('.kb-reminder-popup-close')?.focus({ preventScroll: true });
+      if (homeReminderPopupOpen && document.activeElement === document.body) focusHomeReminderTab();
     } catch (error) {
       showToast(error.message || '提醒状态更新失败', 'error');
     } finally {
@@ -12255,75 +12332,74 @@ function canOpenHomeDeliveryFolder(offline) {
   return !offline && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 }
 
-function renderHomeAutomationNotice(item, index, { offline }) {
-  const hearing = item.type === 'autoHearings';
-  const caseTitle = escapeHtml(item.title || '未命名案件');
-  const detail = hearing ? [formatHomeReminderTime(item.due_at), item.summary].filter(Boolean).join(' · ') : item.summary;
-  const showAction = hearing || canOpenHomeDeliveryFolder(offline);
-  return `<article class="kb-reminder-renewal kb-reminder-automation">
-    <div class="kb-reminder-renewal-heading"><strong>${hearing ? '已自动识别并添加开庭' : `已自动下载并归档 ${Number(item.file_count)} 份文书`}</strong><time>${escapeHtml(item.source_label || '')}</time></div>
-    <div class="kb-reminder-renewal-case" title="${caseTitle}">${caseTitle}</div>
-    <p class="kb-reminder-renewal-summary">${escapeHtml(detail || '')}</p>
-    <div class="kb-reminder-renewal-actions">
-      ${showAction ? `<button type="button" class="kb-reminder-renewal-action is-primary" data-reminder-detail="${index}">${hearing ? '查看开庭' : '打开文件夹'}</button>` : ''}
-      ${offline ? '' : `<button type="button" class="kb-reminder-renewal-action" data-reminder-notice-dismiss="${Number(item.id)}">知道了</button>`}
-    </div>
-  </article>`;
+function renderHomeReminderGroup(type, entries, overview) {
+  const { label, icon } = HOME_REMINDER_TABS[type];
+  if (type === 'judicialMessages' || type === 'mail') {
+    entries.sort((left, right) => (Date.parse(right.item.due_at) || 0) - (Date.parse(left.item.due_at) || 0));
+  }
+  if (overview) {
+    const { item, index } = entries[0];
+    const extra = entries.length - 1;
+    return `<section class="kb-reminder-popup-group" aria-label="${label}">
+      <div class="kb-reminder-group-label">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg>${label}
+        ${extra ? `<button type="button" data-reminder-tab="${type}" aria-label="查看${label}其余 ${extra} 条">另有 ${extra} 条 <span aria-hidden="true">›</span></button>` : ''}
+        ${homeReminderTime(item)}
+      </div>
+      ${renderHomeReminderRow(item, index, true)}
+    </section>`;
+  }
+  const pages = Math.ceil(entries.length / HOME_REMINDER_PAGE_SIZE);
+  homeReminderPage = Math.min(homeReminderPage, pages - 1);
+  const start = homeReminderPage * HOME_REMINDER_PAGE_SIZE;
+  const rows = entries.slice(start, start + HOME_REMINDER_PAGE_SIZE);
+  const renewal = type === HOME_PRESERVATION_RENEWALS;
+  const showAll = !HOME_AUTOMATION_TYPES.includes(type) && (!renewal || entries.length > 1);
+  return `<section class="kb-reminder-popup-group" aria-label="${label}">
+    ${rows.map(({ item, index }) => renderHomeReminderRow(item, index, false)).join('')}
+    ${pages > 1 ? `<div class="kb-reminder-paging">
+      <button type="button" data-reminder-page="${homeReminderPage - 1}" ${homeReminderPage ? '' : 'disabled'}>上一页</button>
+      <span>${homeReminderPage + 1} / ${pages}</span>
+      <button type="button" data-reminder-page="${homeReminderPage + 1}" ${homeReminderPage + 1 === pages ? 'disabled' : ''}>下一页</button>
+    </div>` : ''}
+    ${showAll ? `<button type="button" class="kb-reminder-view-all" data-reminder-group="${type}">查看全部${renewal ? '保全' : label} <span aria-hidden="true">↗</span></button>` : ''}
+  </section>`;
 }
 
-function renderHomeReminderPopup(counts = {}, { offline = false } = {}) {
+function renderHomeReminderPopup() {
   const host = $('reminder-popup-groups');
-  if (!host) return;
-  const grouped = new Map(HOME_REMINDER_ORDER.map(type => [type, []]));
+  const tabs = $('reminder-tabs');
+  const tabFocused = tabs.contains(document.activeElement);
+  const grouped = new Map(Object.keys(HOME_REMINDER_TABS).map(type => [type, []]));
   homeReminderItems.forEach((item, index) => grouped.get(item.type)?.push({ item, index }));
-  for (const type of ['judicialMessages', 'mail']) {
-    grouped.get(type).sort((left, right) => (Date.parse(right.item.due_at) || 0) - (Date.parse(left.item.due_at) || 0));
+  const types = [...grouped.keys()].filter(type => grouped.get(type).length);
+  const choices = types.length > 1 ? ['overview', ...types] : types;
+  if (!choices.includes(homeReminderPopupTab)) {
+    homeReminderPopupTab = choices[0] || 'overview';
+    homeReminderPage = 0;
+    host.scrollTop = 0;
   }
-  host.innerHTML = HOME_REMINDER_ORDER.map(type => {
-    const entries = grouped.get(type);
-    if (!entries.length) return '';
-    const label = entries[0].item.label || '提醒';
-    const count = type === 'preservations' ? entries.length : Number(counts[HOME_REMINDER_COUNT_KEYS[type] || type] || entries.length);
-    if (HOME_AUTOMATION_TYPES.includes(type)) {
-      const expanded = homeReminderExpandedAutomation.has(type);
-      const visible = expanded ? entries : entries.slice(0, HOME_AUTOMATION_PREVIEW_LIMIT);
-      return `<section class="kb-reminder-popup-group kb-reminder-popup-automation" aria-label="${escapeHtml(label)}">
-        <div class="kb-reminder-popup-group-head"><strong>${escapeHtml(label)} <span>${count}</span></strong></div>
-        <div class="kb-reminder-automation-list">
-          ${visible.map(({ item, index }) => renderHomeAutomationNotice(item, index, { offline })).join('')}
-        </div>
-        ${entries.length > HOME_AUTOMATION_PREVIEW_LIMIT ? `<button type="button" class="kb-reminder-automation-toggle" data-reminder-automation-toggle="${escapeHtml(type)}" aria-expanded="${expanded}">${expanded ? '收起' : `显示其余 ${entries.length - visible.length} 条`}</button>` : ''}
-      </section>`;
-    }
-    if (type === HOME_PRESERVATION_RENEWALS) {
-      return `<section class="kb-reminder-popup-group kb-reminder-popup-renewals" aria-label="财产保全续封">
-        <div class="kb-reminder-popup-group-head"><strong>财产保全续封 <span>${count}</span></strong>${count > HOME_RENEWAL_POPUP_LIMIT ? `<button type="button" data-reminder-group="${HOME_PRESERVATION_RENEWALS}">查看全部 <span aria-hidden="true">↗</span></button>` : ''}</div>
-        ${entries.slice(0, HOME_RENEWAL_POPUP_LIMIT).map(({ item, index }) => renderHomePreservationRenewal(item, index, { offline })).join('')}
-      </section>`;
-    }
-    return `<section class="kb-reminder-popup-group" aria-label="${escapeHtml(label)}">
-      <div class="kb-reminder-popup-group-head"><strong class="kind-${escapeHtml(type)}">${escapeHtml(label)} <span>${count}</span></strong><button type="button" data-reminder-group="${escapeHtml(type)}" aria-label="查看全部${escapeHtml(label)}">查看全部 <span aria-hidden="true">↗</span></button></div>
-      ${entries.slice(0, 4).map(({ item, index }) => `<button type="button" class="kb-reminder-popup-row" data-reminder-detail="${index}" title="打开${escapeHtml(item.title || label)}">
-        <span class="kb-reminder-popup-row-copy"><strong>${escapeHtml(item.title || '未命名事项')}</strong><small>${escapeHtml(item.summary || label)}</small></span><time>${escapeHtml(formatHomeReminderTime(item.due_at))}</time>
-      </button>`).join('')}
-    </section>`;
-  }).join('') || '<div class="kb-reminder-popup-empty">近两周没有待办到期，也没有新的未读提醒。</div>';
+  const overview = homeReminderPopupTab === 'overview';
+  const total = types.reduce((sum, type) => sum + grouped.get(type).length, 0);
+  $('reminder-popup-count').textContent = total ? `共 ${total} 条` : '';
+  tabs.innerHTML = choices.map(type => {
+    const selected = type === homeReminderPopupTab;
+    const label = type === 'overview' ? '概览' : `${HOME_REMINDER_TABS[type].label} <span>${grouped.get(type).length}</span>`;
+    return `<button type="button" role="tab" id="reminder-tab-${type}" data-reminder-tab="${type}"
+      aria-selected="${selected}" aria-controls="reminder-popup-groups" tabindex="${selected ? 0 : -1}">${label}</button>`;
+  }).join('');
+  if (total) host.setAttribute('aria-labelledby', `reminder-tab-${homeReminderPopupTab}`);
+  else host.removeAttribute('aria-labelledby');
+  host.innerHTML = (overview ? types : [homeReminderPopupTab])
+    .map(type => renderHomeReminderGroup(type, grouped.get(type), overview)).join('')
+    || '<div class="kb-reminder-popup-empty">近两周没有待办到期，也没有新的未读提醒。</div>';
   bindHomeReminderDetails(host);
-  host.querySelectorAll('[data-reminder-automation-toggle]').forEach(button => button.addEventListener('click', () => {
-    const type = button.dataset.reminderAutomationToggle;
-    const scrollTop = host.scrollTop;
-    if (homeReminderExpandedAutomation.has(type)) homeReminderExpandedAutomation.delete(type);
-    else homeReminderExpandedAutomation.add(type);
-    renderHomeReminderPopup(counts, { offline });
-    host.scrollTop = scrollTop;
-    host.querySelector(`[data-reminder-automation-toggle="${type}"]`)?.focus({ preventScroll: true });
-  }));
-  host.querySelectorAll('[data-reminder-group]').forEach(button => button.addEventListener('click', () => {
-    const item = grouped.get(button.dataset.reminderGroup)?.[0]?.item;
-    if (!item) return;
+  host.querySelector('[data-reminder-group]')?.addEventListener('click', () => {
+    const { item } = grouped.get(homeReminderPopupTab)[0];
     closeHomeReminderPopup();
     openHomeReminderItem({ ...item, id: 0, target: { ...item.target, item_id: 0, uid: '' } });
-  }));
+  });
+  if (tabFocused) focusHomeReminderTab();
 }
 
 function readHomeReminderOfflineSnapshot() {
@@ -12379,8 +12455,8 @@ function renderHomeReminderCenter(data, { offline = false, savedAt = '', mailSta
   const focusedItem = homeReminderItems[focused?.dataset.reminderDetail];
   const focusHost = list.contains(focused) ? list : $('reminder-popup-groups');
   homeReminderItems = Array.isArray(data?.items) ? data.items : [];
-  renderHomeReminderPopup(data?.counts, { offline });
-  if (homeReminderPopupOpen) positionHomeReminderPopup();
+  homeReminderOffline = offline;
+  if (homeReminderPopupOpen) renderHomeReminderPopup();
   if (!homeReminderItems.length) {
     list.innerHTML = '<div class="kb-reminder-empty" data-home-reminder-empty></div>';
     setHomeReminderStatus({ offline, savedAt, mailStatus });
@@ -12402,7 +12478,7 @@ function renderHomeReminderCenter(data, { offline = false, savedAt = '', mailSta
     const label = renewal ? (generated ? '续封已生成' : '续封待处理') : item.label || '提醒';
     const title = renewal ? item.summary || label : delivery ? `${item.title} · ${item.summary}` : `打开${label}详情`;
     const popupSummary = renewal || (delivery && !canOpenHomeDeliveryFolder(offline));
-    const action = popupSummary ? `${renewal ? 'data-reminder-renewal-summary ' : ''}data-reminder-popup-summary aria-haspopup="dialog" aria-controls="reminder-popup"` : `data-reminder-detail="${homeReminderItems.indexOf(item)}"`;
+    const action = popupSummary ? `${renewal ? 'data-reminder-renewal-summary ' : ''}data-reminder-popup-summary="${item.type}" aria-haspopup="dialog" aria-controls="reminder-popup"` : `data-reminder-detail="${homeReminderItems.indexOf(item)}"`;
     const time = delivery ? `${item.file_count} 份` : formatHomeReminderTime(item.due_at);
     return `<button class="kb-reminder-item${renewal ? ` is-renewal${generated ? '' : ' is-pending'}` : ''}${automated ? ' is-automation' : ''}" type="button" ${action} title="${escapeHtml(title)}">
       <span class="kb-reminder-kind kind-${escapeHtml(item.type)}">${escapeHtml(label)}</span>
@@ -12568,6 +12644,18 @@ function initHomeReminderCenter() {
     document.addEventListener('visibilitychange', updateHomeReminderAutoScroll);
   }
   if (popup && popup.parentElement !== document.body) document.body.appendChild(popup);
+  $('reminder-tabs')?.addEventListener('keydown', handleHomeReminderTabKey);
+  popup?.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (button?.dataset.reminderTab) selectHomeReminderTab(button.dataset.reminderTab);
+    if (button?.dataset.reminderPage) {
+      homeReminderPage = Number(button.dataset.reminderPage);
+      renderHomeReminderPopup();
+      const host = $('reminder-popup-groups');
+      host.scrollTop = 0;
+      host.focus({ preventScroll: true });
+    }
+  });
   document.addEventListener('click', event => {
     if (homeReminderPopupOpen && !$('reminder-popup')?.contains(event.target) && !homeReminderPopupTrigger?.contains(event.target) && !$('reminder-trigger')?.contains(event.target)) closeHomeReminderPopup();
   }, true);
@@ -12575,7 +12663,9 @@ function initHomeReminderCenter() {
     if (homeReminderPopupOpen && event.key === 'Escape') closeHomeReminderPopup({ restoreFocus: true });
   });
   window.addEventListener('resize', positionHomeReminderPopup);
-  document.addEventListener('scroll', positionHomeReminderPopup, true);
+  document.addEventListener('scroll', event => {
+    if (homeReminderPopupOpen && !popup.contains(event.target)) positionHomeReminderPopup();
+  }, true);
   const cached = readHomeReminderOfflineSnapshot();
   if (cached && !homeReminderItems.length) {
     homeReminderVersion = cached.version || homeReminderVersion;
@@ -14915,7 +15005,7 @@ function renderAuthoritativeResultCard(item, type) {
       </div>
       <div class="authoritative-result-actions">
         <a class="btn-secondary" href="${escapeAttr(item.source_url || '#')}" target="_blank" rel="noopener">查看官方原文</a>
-        <button class="btn-primary" onclick="importNationalLaw('${escapeAttr(item.bbbs || '')}', this)">一键添加</button>
+        <button class="btn-primary" data-bbbs="${escapeAttr(item.bbbs)}" onclick="importNationalLaw(this.dataset.bbbs, this)">一键添加</button>
       </div>
     </article>`;
   }
@@ -15004,7 +15094,8 @@ async function importAuthoritativeWebResult(button) {
         title: item.title, source: item.source || item.host || '权威官网',
       }),
     });
-    button.textContent = data.duplicate ? '已在知识库' : '已添加';
+    if (data.id) button.outerHTML = collectedArticleButton(data.id);
+    else button.textContent = data.duplicate ? '已在知识库' : '已添加';
     showToast(data.duplicate ? '该内容已在知识库中' : '已添加到法律操作系统');
     loadStats(); loadDomains(); loadAuthors();
   } catch (e) {
@@ -18906,10 +18997,18 @@ function collapseSidebar() {
 ───────────────────────────────────────────── */
 let currentTab = 'url';
 let urlImportInProgress = false;
+let submitResultTabId = null;
 
 function openSubmitModal() {
   $('submit-modal').classList.add('open');
   if (urlImportInProgress) return;
+  const resumeResult = submitResultTabId && submitResultTabId === tabState.activeTabId;
+  submitResultTabId = null;
+  if (resumeResult) {
+    if (nationalLawScanVisible()) resumeNationalLawScan();
+    $(`tab-${currentTab}`).focus({ preventScroll: true });
+    return;
+  }
   $('submit-progress').style.display = 'none';
   $('submit-result').style.display = 'none';
   $('url-input').value = '';
@@ -18924,6 +19023,7 @@ function openSubmitModal() {
 
 function closeSubmitModal() {
   $('submit-modal').classList.remove('open');
+  if (currentTab === 'national-law') pauseNationalLawScan();
 }
 
 function handleOverlayClick(e) {
@@ -18936,6 +19036,18 @@ function handleOverlayClick(e) {
 }
 
 document.addEventListener('keydown', event => {
+  const source = event.target.closest?.('.submit-source-tabs .tab');
+  if (source && ['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) {
+    event.preventDefault();
+    if (urlImportInProgress) return;
+    const tabs = [...source.parentElement.querySelectorAll('.tab')];
+    const offset = event.key === 'ArrowRight' ? 1 : -1;
+    const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+      : (tabs.indexOf(source) + offset + tabs.length) % tabs.length;
+    tabs[index].click();
+    tabs[index].focus();
+    return;
+  }
   const tab = event.target.closest?.('.tle-tab');
   if (tab && (event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowUp')) {
     const tabs = Array.from(tab.closest('.tle-tabs')?.querySelectorAll('.tle-tab') || []);
@@ -18961,24 +19073,47 @@ document.addEventListener('keydown', event => {
 
 function switchSubmitModalTab(tab, options = {}) {
   if (urlImportInProgress && tab !== 'url') return;
+  if (currentTab === 'national-law' && tab !== currentTab) pauseNationalLawScan();
   currentTab = tab;
   ['url', 'file', 'localpath', 'blank', 'national-law', 'recording'].forEach(t => {
     const active = t === tab;
+    $(`tab-${t}`).setAttribute('role', 'tab');
+    $(`tab-${t}`).setAttribute('aria-controls', `panel-${t}`);
+    $(`panel-${t}`).setAttribute('role', 'tabpanel');
+    $(`panel-${t}`).setAttribute('aria-labelledby', `tab-${t}`);
     $(`tab-${t}`).classList.toggle('active', active);
     $(`tab-${t}`).setAttribute('aria-selected', String(active));
     $(`tab-${t}`).tabIndex = active ? 0 : -1;
     $(`panel-${t}`).classList.toggle('active', active);
   });
   $('submit-modal-card')?.classList.toggle('submit-national-law', tab === 'national-law');
+  $('submit-modal-card').scrollTop = 0;
+  const result = $('submit-result');
+  result.hidden = result.dataset.source !== tab;
   if (tab === 'national-law') {
     loadNationalLawStatus();
-    if (!options.skipResume) resumeNationalLawScan();
+    setNationalLawMode(options.skipResume ? 'check' : 'search', options.skipResume);
     loadNationalLawLibrary();
   }
   const focusTarget = {
-    url: 'url-input', localpath: 'localpath-input', blank: 'blank-article-title', 'national-law': 'national-law-query'
+    url: 'url-input', localpath: 'localpath-input', blank: 'blank-article-title'
   }[tab];
-  if (focusTarget) window.setTimeout(() => $(focusTarget)?.focus({ preventScroll: true }), 80);
+  if (focusTarget) $(focusTarget)?.focus({ preventScroll: true });
+}
+
+function collectedArticleButton(articleId) {
+  const id = Number(articleId);
+  if (!Number.isSafeInteger(id) || id <= 0) return '';
+  return `<button type="button" class="btn-secondary collected-article-open" data-collected-id="${id}" onclick="openCollectedArticle(this)">
+    <svg class="reader-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C9 4 5.5 4 2 5v14c3.5-1 7-1 10 1 3-2 6.5-2 10-1V5c-3.5-1-7-1-10 1v14"/></svg>打开正文</button>`;
+}
+
+function openCollectedArticle(button) {
+  const fromSubmit = $('submit-modal').contains(button);
+  if (fromSubmit) closeSubmitModal();
+  openArticleInTab(Number(button.dataset.collectedId));
+  // 从这个阅读标签再次点「添加知识」时，继续上次的检索或收录。
+  if (fromSubmit) submitResultTabId = tabState.activeTabId;
 }
 
 async function createBlankArticle() {
@@ -19060,6 +19195,8 @@ function showProgress(text) {
 function showResult(success, html) {
   $('submit-progress').style.display = 'none';
   const el = $('submit-result');
+  el.dataset.source = currentTab;
+  el.hidden = false;
   el.style.display = 'block';
   el.className = `submit-result ${success ? 'success' : 'error'}`;
   el.innerHTML = html;
@@ -19137,24 +19274,29 @@ async function submitUrl() {
       progress.classList.remove('url-import-glow');
     });
 
-    // 检查是否是重复文章
-    if (res.duplicate) {
-      showResult(false, `<strong>⚠️ ${escapeHtml(res.message)}</strong>`);
+    const open = collectedArticleButton(res.id);
+    if (res.duplicate && !open) {
+      showResult(false, `<strong>${escapeHtml(res.message || '该内容已在知识库中')}</strong>`);
       return;
     }
-
-    const aiTag = res.ai_summary_pending
-      ? `<span style="display:inline-block;background:#e0f2fe;color:#0369a1;border-radius:20px;padding:1px 8px;font-size:11px;margin-top:2px">✨ AI 摘要已安排在后台生成</span>`
-      : (res.ai_summary
-        ? `<span style="display:inline-block;background:#e0f2fe;color:#0369a1;border-radius:20px;padding:1px 8px;font-size:11px;margin-top:2px">✨ AI 摘要</span>`
-        : '');
+    if (!res.duplicate && res.success === false) throw new Error(res.message || '网页收录失败');
+    const meta = res.duplicate ? '' : [
+      (res.domains || []).join('、') || '综合法律',
+      res.ai_summary_pending ? 'AI 摘要已安排在后台生成' : res.ai_summary ? 'AI 摘要' : '',
+    ].filter(Boolean).join(' · ');
     showResult(true, `
-      <strong>✓ 收录成功</strong><br>
-      <span style="font-weight:600">${escapeHtml(res.title)}</span><br>
-      <span style="font-size:12px;color:#166534">领域：${(res.domains || []).join('、') || '综合法律'}</span>
-      ${aiTag}<br>
-      <span style="font-size:12px;color:#166534;margin-top:4px;display:block">${escapeHtml(truncate(res.summary, 120))}</span>
+      <div class="url-import-result">
+        <div class="url-import-heading">
+          <strong><svg class="reader-icon" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>${res.duplicate ? '已在知识库中' : '收录成功'}</strong>
+          ${open}
+        </div>
+        <h4>${escapeHtml(res.title || url)}</h4>
+        ${meta ? `<small>${escapeHtml(meta)}</small>` : ''}
+        ${res.summary ? `<p>${escapeHtml(truncate(res.summary, 120))}</p>` : ''}
+      </div>
     `);
+    $('submit-result').scrollIntoView({ block: 'nearest' });
+    if (res.duplicate) return;
     loadArticles();
     loadStats();
     loadDomains();
@@ -19343,128 +19485,264 @@ async function submitLocalPath() {
 let nationalLawScanId = null;
 let nationalLawScanTimer = null;
 
-async function loadNationalLawStatus() {
-  const el = $('national-law-status');
-  if (!el || el.dataset.loaded === '1') return;
-  el.textContent = '正在检查国家法律法规数据库连接…';
-  try {
-    const data = await apiFetch('/api/national-laws/status');
-    el.dataset.loaded = '1';
-    el.textContent = data.connected ? '已连接 · 默认检索有效及尚未生效法规' : '暂未连接';
-  } catch (e) {
-    el.textContent = `连接检查失败：${e.message}`;
+let nationalLawSearchId = 0;
+let nationalLawLibraryRequest = 0;
+let nationalLawLibrary = [];
+let nationalLawScanFilter = 'all';
+
+function setNationalLawMode(mode, skipResume = false) {
+  const checking = mode === 'check';
+  for (const name of ['search', 'check']) {
+    $(`national-law-${name}`).hidden = name !== mode;
+    $(`national-law-mode-${name}`).setAttribute('aria-pressed', String(name === mode));
+  }
+  $('national-law-scope').textContent = checking
+    ? '比对知识库与官方版本，确认后再更新正文'
+    : '按名称检索有效及尚未生效的法律法规';
+  if (checking) {
+    if (!skipResume) resumeNationalLawScan();
+  } else {
+    pauseNationalLawScan();
+    $('national-law-query').focus({ preventScroll: true });
   }
 }
 
-function nationalLawMeta(law) {
-  return [law.status_label, law.category, law.issuer, law.published_at ? `公布 ${law.published_at}` : '', law.effective_at ? `施行 ${law.effective_at}` : '']
+async function loadNationalLawStatus() {
+  const el = $('national-law-status');
+  if (el.dataset.state === 'loading') return;
+  el.dataset.state = 'loading';
+  el.textContent = '连接中';
+  el.title = '';
+  try {
+    const data = await apiFetch('/api/national-laws/status');
+    el.dataset.state = data.connected ? 'connected' : 'offline';
+    el.textContent = data.connected ? '已连接' : '暂未连接';
+  } catch (e) {
+    el.dataset.state = 'offline';
+    el.textContent = '连接检查失败';
+    el.title = e.message;
+  }
+}
+
+function nationalLawMeta(law, includeStatus = true) {
+  return [includeStatus && law.status_label, law.category, law.issuer, law.published_at ? `公布 ${law.published_at}` : '', law.effective_at ? `施行 ${law.effective_at}` : '']
     .filter(Boolean).map(value => `<span>${escapeHtml(value)}</span>`).join('');
 }
 
-async function searchNationalLaws() {
-  const query = $('national-law-query').value.trim();
-  if (!query) { $('national-law-query').focus(); return; }
+function nationalLawSource(law) {
+  if (!law.bbbs) return '';
+  const url = `https://flk.npc.gov.cn/detail?id=${encodeURIComponent(law.bbbs)}&amp;title=${encodeURIComponent(law.title || '')}`;
+  return `<a class="national-law-source" href="${url}" target="_blank" rel="noopener">官方原文<svg class="reader-icon" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M7 5h12v12"/></svg></a>`;
+}
+
+function nationalLawResult(law, articleId, keyword = '') {
+  const tone = law.status_label === '有效' ? 'current' : law.status_label === '已废止' ? 'error' : 'update';
+  return `<article class="national-law-card" data-bbbs="${escapeAttr(law.bbbs)}">
+    <div class="national-law-card-head">
+      <div class="national-law-card-main">
+        <div class="national-law-title-row">
+          <h4>${highlightText(law.title, keyword)}</h4>
+          ${law.status_label ? `<span class="national-law-badge ${tone}">${escapeHtml(law.status_label)}</span>` : ''}
+        </div>
+        <div class="national-law-card-meta">${nationalLawMeta(law, false)}</div>
+      </div>
+      <div class="national-law-actions">
+        ${nationalLawSource(law)}
+        <div class="national-law-import">${nationalLawImportControl(articleId)}</div>
+      </div>
+    </div>
+  </article>`;
+}
+
+function nationalLawImportControl(articleId) {
+  if (articleId) return `<span class="national-law-saved"><svg class="reader-icon" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>已收录</span>${collectedArticleButton(articleId)}`;
+  return `<button type="button" class="btn-secondary national-law-add" onclick="importNationalLaw(this.closest('[data-bbbs]').dataset.bbbs, this)"><svg class="reader-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>收录到知识库</button>`;
+}
+
+function clearNationalLawSearch() {
+  nationalLawSearchId++;
+  $('national-law-query').value = '';
+  $('national-law-search-results').replaceChildren();
+  $('national-law-start').hidden = false;
+  $('btn-national-law-search').disabled = false;
+  $('national-law-query').focus();
+}
+
+async function searchNationalLaws(keyword) {
+  const input = $('national-law-query');
+  if (keyword) input.value = keyword;
+  const query = input.value.trim();
+  if (!query) { clearNationalLawSearch(); return; }
   const button = $('btn-national-law-search');
   const list = $('national-law-search-results');
+  const requestId = ++nationalLawSearchId;
   button.disabled = true;
-  list.innerHTML = '<div class="national-law-card">正在检索国家法律法规数据库…</div>';
+  $('national-law-search').scrollTop = 0;
+  $('national-law-start').hidden = true;
+  list.innerHTML = '<div class="national-law-empty-results">正在检索国家法律法规数据库…</div>';
   try {
     const data = await apiFetch('/api/national-laws/search', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      // Official fuzzy title search tokenizes long Chinese titles too broadly; use phrase matching
-      // here so the candidate list stays centered on the law name entered by the user.
+      // Phrase matching avoids splitting long law names into unrelated words.
       body: JSON.stringify({ query, search_scope: 'title', exact: true, statuses: [3, 4], limit: 12 }),
     });
+    if (requestId !== nationalLawSearchId) return;
     const rows = data.results || [];
     if (!rows.length) {
-      list.innerHTML = '<div class="national-law-card">未找到有效或尚未生效的匹配法规。</div>';
+      list.innerHTML = `<div class="national-law-empty-results">未找到与“${escapeHtml(query)}”匹配的有效或尚未生效法规。可尝试更短的名称。</div>`;
       return;
     }
-    list.innerHTML = rows.map(law => `
-      <div class="national-law-card">
-        <div class="national-law-card-head">
-          <div class="national-law-card-title">${escapeHtml(law.title)}</div>
-          <span class="national-law-badge">${escapeHtml(law.status_label || '未知')}</span>
-        </div>
-        <div class="national-law-card-meta">${nationalLawMeta(law)}</div>
-        <div class="national-law-item-actions">
-          <a class="btn-secondary" href="${escapeHtml(law.source_url)}" target="_blank" rel="noopener">查看官方原文</a>
-          <button class="btn-primary" onclick="importNationalLaw('${escapeHtml(law.bbbs)}', this)">收录到知识库</button>
-        </div>
-      </div>`).join('');
+    const total = Number(data.total) || rows.length;
+    const saved = new Map(nationalLawLibrary.filter(row => row.bbbs).map(row => [row.bbbs, row.id]));
+    list.innerHTML = `<div class="national-law-section-head"><strong>检索结果</strong><span>${total > rows.length ? `显示前 ${rows.length} 条，共 ${total} 条` : `${rows.length} 条`}</span></div>
+      <div class="national-law-results">${rows.map(law => nationalLawResult(law, saved.get(law.bbbs), query)).join('')}</div>`;
   } catch (e) {
-    list.innerHTML = `<div class="national-law-card"><span class="national-law-badge error">检索失败</span>${escapeHtml(e.message)}</div>`;
+    if (requestId === nationalLawSearchId) list.innerHTML = `<div class="national-law-empty-results" role="alert">检索失败，${escapeHtml(e.message)}</div>`;
   } finally {
-    button.disabled = false;
+    if (requestId === nationalLawSearchId) button.disabled = false;
   }
 }
 
-async function importNationalLaw(bbbs, button) {
+async function importNationalLaw(bbbs, button, conflictAction = 'confirm', articleId = null) {
+  const card = button.closest('.national-law-card, .authoritative-result-card');
+  const action = button.parentElement;
+  const original = button.innerHTML;
+  const inInbox = !!button.closest('#panel-national-law');
   button.disabled = true;
-  button.textContent = '正在下载并解析…';
+  button.textContent = '正在收录…';
   try {
-    let data = await apiFetch('/api/national-laws/import', {
+    const data = await apiFetch('/api/national-laws/import', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bbbs, conflict_action: 'confirm' }),
+      body: JSON.stringify({ bbbs, conflict_action: conflictAction, article_id: articleId }),
     });
     if (data.requires_confirmation) {
-      const conflict = (data.conflicts || [])[0];
-      const replace = window.confirm(
-        `知识库中已有同名文章《${conflict?.title || data.law?.title || ''}》。\n\n` +
-        '点击“确定”覆盖原文章并保留笔记、收藏和标签；点击“取消”另存为新版本。'
-      );
-      data = await apiFetch('/api/national-laws/import', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          bbbs, conflict_action: replace ? 'replace' : 'new_version',
-          article_id: replace ? conflict.id : null,
-        }),
-      });
+      const conflict = data.conflicts[0];
+      button.innerHTML = original;
+      button.disabled = false;
+      const choice = document.createElement('div');
+      choice.className = 'national-law-conflict';
+      choice.innerHTML = `<p>知识库已有同名文章《${escapeHtml(conflict.title)}》。替换原文将保留笔记、收藏和标签。</p>
+        <div class="national-law-actions">
+          <button type="button" class="btn-secondary">取消</button>
+          <button type="button" class="btn-secondary" data-choice="replace">替换原文</button>
+          <button type="button" class="btn-primary" data-choice="new_version">另存为新版本</button>
+        </div>`;
+      button.hidden = true;
+      card.append(choice);
+      choice.querySelector('button').focus();
+      choice.onclick = event => {
+        const selected = event.target.closest('button');
+        if (!selected) return;
+        choice.remove();
+        button.hidden = false;
+        const next = selected.dataset.choice;
+        if (next) importNationalLaw(bbbs, button, next, next === 'replace' ? conflict.id : null);
+        else button.focus();
+      };
+      return;
     }
-    button.textContent = data.duplicate ? '已收录' : '收录成功';
-    showToast(data.duplicate ? '该法规已在知识库中' : '国家法规已收录');
-    loadArticles(); loadStats(); loadDomains(); loadAuthors();
+    if (!data.article_id) throw new Error(data.message || '未收到收录的文章编号');
+    if (inInbox) {
+      action.innerHTML = nationalLawImportControl(data.article_id);
+      loadNationalLawLibrary({bbbs, id: data.article_id});
+      loadArticles();
+    } else {
+      button.outerHTML = collectedArticleButton(data.article_id);
+    }
+    if (!inInbox || !action.getClientRects().length) {
+      showToast(data.duplicate ? '该法规已在知识库中' : '国家法规已收录');
+    }
+    loadStats(); loadDomains(); loadAuthors();
   } catch (e) {
+    button.innerHTML = original;
     button.disabled = false;
-    button.textContent = '重新收录';
     showToast(e.message || '法规收录失败', 'error');
   }
 }
 
+function setNationalLawBusy(busy) {
+  $('btn-national-law-scan').disabled = busy;
+  $('national-law-mode-check').classList.toggle('scanning', busy);
+  updateNationalLawSelection();
+}
+
 async function startNationalLawUpdateScan(articleIds = null) {
-  const button = $('btn-national-law-scan');
-  button.disabled = true;
+  setNationalLawBusy(true);
   try {
     const options = { method: 'POST' };
     if (articleIds) { options.headers = { 'Content-Type': 'application/json' }; options.body = JSON.stringify({article_ids: articleIds}); }
     const data = await apiFetch('/api/national-laws/update-scans', options);
     nationalLawScanId = data.scan_id;
     localStorage.setItem('nationalLawScanId', String(nationalLawScanId));
-    $('national-law-scan').style.display = 'block';
+    nationalLawScanFilter = 'all';
+    toggleNationalLawLibrary(false);
+    $('national-law-check').scrollTop = 0;
+    renderNationalLawScan({scan: {status: 'queued'}});
     pollNationalLawScan();
   } catch (e) {
     showToast(e.message || '无法启动法规检测', 'error');
-    button.disabled = false;
+    setNationalLawBusy(false);
   }
 }
 
-async function loadNationalLawLibrary() {
+function toggleNationalLawLibrary(open = $('national-law-library').hidden) {
+  $('national-law-library').hidden = !open;
+  $('btn-national-law-choose').setAttribute('aria-expanded', String(open));
+  if (open) $('national-law-library-query').focus({ preventScroll: true });
+}
+
+function renderCollectedLaws(page = 0) {
+  const saved = nationalLawLibrary.filter(item => item.bbbs).sort((a, b) => b.id - a.id);
+  const host = $('national-law-collected');
+  if (!saved.length) { host.replaceChildren(); return; }
+  const size = 5;
+  const count = Math.ceil(saved.length / size);
+  host.innerHTML = `<div class="national-law-section-head"><strong>已收录法规</strong><span>${saved.length} 部</span>
+    ${count > 1 ? `<div class="national-law-pages">
+      <button type="button" aria-label="上一页" onclick="renderCollectedLaws(${page - 1})" ${page ? '' : 'disabled'}>‹</button>
+      <span>${page + 1} / ${count}</span>
+      <button type="button" aria-label="下一页" onclick="renderCollectedLaws(${page + 1})" ${page + 1 < count ? '' : 'disabled'}>›</button>
+    </div>` : ''}</div>
+    <div class="national-law-results">${saved.slice(page * size, page * size + size).map(item => nationalLawResult(item, item.id)).join('')}</div>`;
+}
+
+async function loadNationalLawLibrary(imported) {
+  const request = ++nationalLawLibraryRequest;
   const container = $('national-law-library-items');
-  if (!container) return;
-  container.textContent = '正在读取知识库…';
+  if (!container.hasChildNodes()) container.textContent = '正在读取知识库…';
   try {
     const data = await apiFetch('/api/national-laws/library');
-    const items = (data.items || []).filter(item => item.is_candidate);
-    container.innerHTML = items.map(item => `<label class="national-law-library-item">
-      <input type="checkbox" value="${Number(item.id)}" onchange="updateNationalLawSelection()">
-      <span class="national-law-library-title">${escapeHtml(item.title)}</span>
-      <span class="national-law-badge ${item.bbbs ? 'current' : ''}">${escapeHtml(item.category || '待核对来源')}</span>
-      ${item.status_label ? `<small>${escapeHtml(item.status_label)}</small>` : ''}
-    </label>`).join('') || '<p class="national-law-empty">知识库中暂无符合条件的法规。</p>';
-    $('national-law-library-count').textContent = `${items.length} 篇法规候选`;
+    if (request !== nationalLawLibraryRequest) return;
+    nationalLawLibrary = (data.items || []).filter(item => item.is_candidate);
+    renderCollectedLaws();
+    const saved = new Map(nationalLawLibrary.filter(row => row.bbbs).map(row => [row.bbbs, row.id]));
+    if (imported) saved.set(imported.bbbs, imported.id);
+    for (const card of $('national-law-search-results').querySelectorAll('[data-bbbs]')) {
+      const action = card.querySelector('.national-law-import');
+      const id = saved.get(card.dataset.bbbs);
+      const control = action.querySelector('button');
+      if (!control.disabled && !control.hidden && Number(control.dataset.collectedId || 0) !== (id || 0)) {
+        action.innerHTML = nationalLawImportControl(id);
+      }
+    }
+    const selected = new Set([...container.querySelectorAll('input:checked')].map(input => Number(input.value)));
+    container.innerHTML = nationalLawLibrary.map(item => `<div class="national-law-library-item">
+      <label>
+        <input type="checkbox" value="${Number(item.id)}" ${selected.has(item.id) ? 'checked' : ''} onchange="updateNationalLawSelection()">
+        <span class="national-law-library-title">${escapeHtml(item.title)}</span>
+        <small>${escapeHtml(item.category || '待核对来源')}${item.status_label ? ' · ' + escapeHtml(item.status_label) : ''}</small>
+      </label>
+      ${collectedArticleButton(item.id)}
+    </div>`).join('') || '<p class="national-law-empty">知识库中暂无符合条件的法规。</p>';
+    $('national-law-library-count').textContent = `${nationalLawLibrary.length} 部可检测`;
     filterNationalLawLibrary($('national-law-library-query').value);
     updateNationalLawSelection();
-  } catch (e) { container.textContent = `读取失败：${e.message}`; }
+  } catch (e) {
+    if (request !== nationalLawLibraryRequest) return;
+    container.textContent = `读取失败：${e.message}`;
+    $('national-law-library-count').textContent = '读取失败';
+    updateNationalLawSelection();
+  }
 }
 
 function scanSelectedNationalLaws() {
@@ -19475,14 +19753,14 @@ function scanSelectedNationalLaws() {
 
 function updateNationalLawSelection() {
   const count = document.querySelectorAll('#national-law-library-items input:checked').length;
-  $('national-law-library-selected').textContent = `已选 ${count} 篇`;
-  $('btn-national-law-selected').disabled = count === 0;
+  $('national-law-library-selected').textContent = `已选 ${count} 部`;
+  $('btn-national-law-selected').disabled = count === 0 || $('btn-national-law-scan').disabled;
 }
 
 function filterNationalLawLibrary(value) {
   const query = value.trim().toLocaleLowerCase();
   const rows = [...document.querySelectorAll('#national-law-library-items .national-law-library-item')];
-  for (const row of rows) row.hidden = !row.textContent.toLocaleLowerCase().includes(query);
+  for (const row of rows) row.hidden = !row.querySelector('.national-law-library-title').textContent.toLocaleLowerCase().includes(query);
   $('national-law-library-empty').hidden = !rows.length || rows.some(row => !row.hidden);
 }
 
@@ -19499,53 +19777,70 @@ async function loadArticleLawInfo(page, articleId) {
 
 function checkArticleNationalLaw(articleId) {
   openSubmitModal();
+  if (urlImportInProgress) return;
   switchSubmitModalTab('national-law', {skipResume: true});
   startNationalLawUpdateScan([articleId]);
 }
 
+function nationalLawScanVisible() {
+  return !document.hidden && $('submit-modal').classList.contains('open')
+    && currentTab === 'national-law' && !$('national-law-check').hidden;
+}
+
+function pauseNationalLawScan() {
+  clearTimeout(nationalLawScanTimer);
+  syncNationalLawScanGlow({status: 'paused'});
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pauseNationalLawScan();
+  else if (nationalLawScanVisible()) resumeNationalLawScan();
+});
+
 async function resumeNationalLawScan() {
+  if (nationalLawScanId && !$('btn-national-law-scan').disabled) return;
   const saved = Number(localStorage.getItem('nationalLawScanId') || 0);
   if (saved) {
-    if (nationalLawScanId === saved) return;
     nationalLawScanId = saved;
-    $('national-law-scan').style.display = 'block';
-    pollNationalLawScan();
-    return;
+    return pollNationalLawScan();
   }
   try {
     const data = await apiFetch('/api/national-laws/update-scans/latest');
-    if (!data.scan) return;
+    if (nationalLawScanId || !nationalLawScanVisible()) return;
+    if (!data.scan) {
+      $('national-law-scan-summary').innerHTML = '<div class="national-law-empty-results">还没有检测记录。选择要核对的法规，或检测全部法规。</div>';
+      return;
+    }
     nationalLawScanId = data.scan.id;
     localStorage.setItem('nationalLawScanId', String(nationalLawScanId));
-    $('national-law-scan').style.display = 'block';
     renderNationalLawScan(data);
     if (['queued', 'running'].includes(data.scan.status)) pollNationalLawScan();
-  } catch (_) {
-    // The tab remains usable even when no persisted reminder can be restored.
+  } catch (e) {
+    if (!nationalLawScanId) $('national-law-scan-summary').textContent = `无法读取上次检测结果：${e.message}`;
   }
 }
 
 async function pollNationalLawScan() {
-  if (!nationalLawScanId) return;
+  if (!nationalLawScanId || !nationalLawScanVisible()) return;
   const requestedId = nationalLawScanId;
   clearTimeout(nationalLawScanTimer);
   try {
-    const data = await apiFetch(`/api/national-laws/update-scans/${nationalLawScanId}`);
-    if (requestedId !== nationalLawScanId) return;
+    const data = await apiFetch(`/api/national-laws/update-scans/${requestedId}`);
+    if (requestedId !== nationalLawScanId || !nationalLawScanVisible()) return;
     renderNationalLawScan(data);
     if (['queued', 'running'].includes(data.scan.status)) {
       nationalLawScanTimer = setTimeout(pollNationalLawScan, 1500);
     } else {
-      $('btn-national-law-scan').disabled = false;
       document.querySelectorAll('[data-article-id]').forEach(page => {
         if (page.querySelector('.article-law-info')) loadArticleLawInfo(page, Number(page.dataset.articleId));
       });
       loadNationalLawLibrary();
     }
   } catch (e) {
+    if (requestedId !== nationalLawScanId) return;
     syncNationalLawScanGlow({status: 'interrupted'});
     $('national-law-scan-summary').innerHTML = `<div class="national-law-scan-status"><span>无法读取检测状态，任务可能仍在进行：${escapeHtml(e.message)}</span><button type="button" class="btn-secondary" onclick="pollNationalLawScan()">重试状态</button><button type="button" class="btn-secondary" onclick="stopNationalLawScan()">停止检测</button></div>`;
-    $('btn-national-law-scan').disabled = false;
+    setNationalLawBusy(false);
   }
 }
 
@@ -19570,66 +19865,103 @@ let nationalLawScanGlow = null;
 function syncNationalLawScanGlow(scan) {
   const pane = $('national-law-scan-glow');
   if (!pane) return;
-  if (['queued', 'running'].includes(scan.status)) {
+  if (['queued', 'running'].includes(scan.status) && nationalLawScanVisible()) {
     pane.hidden = false;
     if (!nationalLawScanGlow) nationalLawScanGlow = startSummaryGenerationGlow(pane, '正在核验法规…', null);
     nationalLawScanGlow.setStatus(`正在核验法规 ${Number(scan.processed || 0)}/${Number(scan.total || 0)}`);
   } else if (nationalLawScanGlow) {
     const previous = nationalLawScanGlow;
     nationalLawScanGlow = null;
-    previous.finish().then(() => { if (!nationalLawScanGlow) pane.hidden = true; });
+    pane.hidden = true;
+    previous.finish();
   } else {
     pane.hidden = true;
   }
 }
 
+function nationalLawScanGroup(item) {
+  if (item.status === 'update_available') return item.detail?.comparison_version === 2 ? 'update' : 'review';
+  if (['review', 'pending_match'].includes(item.status)) return 'review';
+  if (['failed', 'unmatched'].includes(item.status)) return 'failed';
+  return item.status;
+}
+
+function filterNationalLawScan(group) {
+  nationalLawScanFilter = group;
+  for (const button of document.querySelectorAll('#national-law-scan-summary [data-filter]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.filter === group));
+  }
+  const list = $('national-law-scan-items');
+  for (const card of list.children) card.hidden = group !== 'all' && card.dataset.group !== group;
+  $('national-law-apply-bar').hidden = !list.querySelector('.national-law-card:not([hidden]) .national-law-update-checkbox');
+}
+
 function renderNationalLawScan(data) {
   const scan = data.scan || {};
+  const items = data.items || [];
   const total = Number(scan.total || 0), processed = Number(scan.processed || 0);
-  const pct = total ? Math.min(100, Math.round(processed / total * 100)) : (scan.status === 'completed' ? 100 : 0);
+  const pct = total ? Math.min(100, Math.round(processed / total * 100)) : 0;
   const running = ['queued', 'running'].includes(scan.status);
+  setNationalLawBusy(running);
   syncNationalLawScanGlow(scan);
+  const filters = [['all', '全部'], ['review', '待核对'], ['update', '官方新版'], ['current', '未发现变化'], ['failed', '未匹配或失败']];
+  const counts = { all: items.length };
+  for (const item of items) {
+    const key = nationalLawScanGroup(item);
+    counts[key] = (counts[key] || 0) + 1;
+  }
+  if (!counts[nationalLawScanFilter]) nationalLawScanFilter = 'all';
+  const status = running ? '正在检测' : scan.status === 'completed' ? '检测完成' : scan.status === 'stopped' ? '已停止检测' : '检测中断，请重新检测';
+  const time = (scan.completed_at || scan.started_at || '').replace('T', ' ').slice(0, 16);
   $('national-law-scan-summary').innerHTML = `
-    <div class="national-law-scan-heading"><div><span class="national-law-scan-eyebrow">法规核验</span><strong>${running ? '正在检测' : '检测结果'}</strong></div><span>${processed} / ${total} 篇</span></div>
-    <div class="national-law-scan-summary">
-      <div class="national-law-stat"><strong>${processed}/${total}</strong>已检测</div>
-      <div class="national-law-stat"><strong>${(scan.pending_matches || 0) + (data.items || []).filter(item => item.status === "review" || (item.status === "update_available" && item.detail?.comparison_version !== 2)).length}</strong>待核对</div>
-      <div class="national-law-stat"><strong>${(data.items || []).filter(item => item.status === "update_available" && item.detail?.comparison_version === 2).length}</strong>官方新版</div>
-      <div class="national-law-stat"><strong>${scan.current_count || 0}</strong>未发现变化</div>
-      <div class="national-law-stat"><strong>${scan.failed_count || 0}</strong>未匹配/失败</div>
+    <div class="national-law-section-head">
+      <strong>${status}</strong><span>${processed} / ${total} 部</span>
+      ${running ? '<button type="button" class="btn-secondary" onclick="stopNationalLawScan()">停止检测</button>' : `<time>${escapeHtml(time)}</time>`}
     </div>
-    <div class="national-law-progress" role="progressbar" aria-label="法规检测进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
-    <div class="national-law-status national-law-scan-status"><span>${scan.status === 'completed' ? '检测完成，请核对需要处理的结果。' : scan.status === 'stopped' ? '检测已停止，可重新选择法规检测。' : ['failed','interrupted'].includes(scan.status) ? '检测中断，请重新检测。' : `已完成 ${processed}/${total} 篇，正在查询官方来源。`}</span>
-    ${running ? '<button type="button" class="btn-secondary" onclick="stopNationalLawScan()">停止检测</button>' : ''}</div>`;
-  const oldCount = (data.items || []).filter(item => item.status === 'update_available' && item.detail?.comparison_version !== 2).length;
-  const items = (data.items || []).filter(item => !(item.status === 'update_available' && item.detail?.comparison_version !== 2));
-  if (running && $('national-law-scan-items').contains(document.activeElement)) return;
-  $('national-law-scan-items').innerHTML = (oldCount ? `<div class="national-law-card">${oldCount} 篇历史结果缺少对照依据。<button type="button" class="btn-secondary" onclick="startNationalLawUpdateScan()">重新检测全部法规</button></div>` : '') + items.map(item => {
+    ${running ? `<div class="national-law-progress" role="progressbar" aria-label="法规检测进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>` : ''}
+    ${items.length ? `<div class="national-law-filters" role="group" aria-label="筛选检测结果">
+      ${filters.map(([key, label]) => `<button type="button" data-filter="${key}" aria-pressed="${key === nationalLawScanFilter}" onclick="filterNationalLawScan(this.dataset.filter)" ${counts[key] ? '' : 'disabled'}>${label}<b>${counts[key] || 0}</b></button>`).join('')}
+    </div>` : ''}`;
+  if (scan.status === 'running' && $('national-law-scan-items').contains(document.activeElement) &&
+      document.activeElement.matches('input,summary')) return;
+  $('national-law-scan-items').innerHTML = items.map(item => {
     const detail = item.detail || {};
     const stale = item.status === 'update_available' && detail.comparison_version !== 2;
-    const [label, badge] = stale ? ['请重新检测', ''] : nationalLawItemLabel(item.status);
+    const [label, badge] = stale ? ['需重新检测', 'update'] : nationalLawItemLabel(item.status);
     const candidates = item.candidates || [];
-    const target = item.detail?.target || item.detail?.preferred || item.detail?.current || {};
-    const candidateControl = item.status === 'pending_match' ? `
-      ${candidates.length ? `<select class="national-law-candidate-select" id="national-law-candidate-${item.id}" onchange="updateNationalLawCandidatePreview(${item.id})">
-        <option value="">请选择官方对应法规</option>
-        ${candidates.map(c => `<option value="${escapeHtml(c.bbbs)}" data-title="${escapeHtml(c.title)}" data-issuer="${escapeHtml(c.issuer || '')}" data-status="${escapeHtml(c.status_label || '')}" data-date="${escapeHtml(c.published_at || '')}">${escapeHtml(c.title)}｜${escapeHtml(c.status_label || '效力未知')}｜${escapeHtml(c.published_at || '日期未知')}</option>`).join('')}
-      </select><div id="national-law-preview-${item.id}" class="national-law-card-meta"></div><label><input type="checkbox" id="national-law-confirm-${item.id}">我已核对名称、发布机关和版本，确认是同一文件</label><button class="btn-primary" onclick="confirmNationalLawMatch(${item.id})">确认对应关系并检测</button>` : '<span>未找到候选法规</span>'}
-    ` : '';
+    const target = detail.target || detail.preferred || detail.current || {};
+    const candidateControl = item.status === 'pending_match' && candidates.length ? `
+      <fieldset class="national-law-candidates" id="national-law-candidate-${item.id}">
+        <legend>选择官方对应法规</legend>
+        ${candidates.map(c => `<div>
+          <label><input type="radio" name="candidate-${item.id}" value="${escapeAttr(c.bbbs)}" onchange="$('national-law-confirm-${item.id}').checked=false">
+            <span><strong>${escapeHtml(c.title)}</strong><span class="national-law-card-meta">${nationalLawMeta(c)}</span></span>
+          </label>${nationalLawSource(c)}
+        </div>`).join('')}
+      </fieldset>
+      <label><input type="checkbox" id="national-law-confirm-${item.id}">我已核对名称、发布机关和版本，确认是同一文件</label>
+      <button type="button" class="btn-primary" onclick="confirmNationalLawMatch(${item.id})">确认对应关系并检测</button>` : '';
     const recovery = ['unmatched', 'pending_match', 'failed'].includes(item.status) ? `<div class="national-law-recovery">
       <p>${item.status === 'failed' ? '本次查询未能完成，请重试；这不表示文件无效。' : '国家法规库没有自动确认对应文件。这可能是名称不同，或文件未收录；不代表文件失效。'}</p>
       <div class="national-law-recovery-search"><input type="search" class="form-input" id="national-law-requery-${item.id}" placeholder="输入法规简称或关键词" aria-label="重新检索法规名称"><button type="button" class="btn-secondary" onclick="searchNationalLawItem(${item.id},this)">检索候选</button><button type="button" class="btn-secondary" data-title="${escapeHtml(item.local_title)}" onclick="searchNationalLawPublicSources(${item.id},this)">查找公开来源</button><button type="button" class="btn-secondary" onclick="startNationalLawUpdateScan([${Number(item.article_id)}])">重新检测</button></div>
       ${item.reference?.url === 'https://www.court.gov.cn/zixun/xiangqing/510381.html' ? `<p>找到法院公开报道：<a href="${escapeHtml(item.reference.url)}" target="_blank" rel="noopener">${escapeHtml(item.reference.title)} ↗</a>（${escapeHtml(item.reference.kind)}，不能用于正文替换或判断效力）。</p>` : ''}
       <div id="national-law-public-${item.id}"></div><p>没有合适候选时，可换关键词检索；地方工作指引也可向发布法院核实。原文章不会自动更改。</p></div>` : '';
-    const updateControl = (item.status === 'update_available' || (item.status === 'review' && detail.content_changed)) && !stale && detail.local_content_hash ? `
+    const updateControl = (item.status === 'update_available' || (item.status === 'review' && detail.content_changed)) && detail.comparison_version === 2 && detail.local_content_hash ? `
       <label><input type="checkbox" class="national-law-update-checkbox" data-item-id="${item.id}">选择更新</label>
-      <select class="national-law-action" data-item-id="${item.id}">
-        <option value="replace">替换原文（保留笔记）</option>${item.status === 'update_available' ? '<option value="new_version">另存为新版本</option>' : ''}
-      </select>` : '';
-    const rollback = item.status === 'applied' ? `<button class="btn-secondary" onclick="rollbackNationalLawUpdate(${item.id})">撤销本次更新</button>` : '';
-    return `<div class="national-law-card">
-      <div class="national-law-card-head"><div class="national-law-card-title">${escapeHtml(item.local_title)}</div><span class="national-law-badge ${badge}">${escapeHtml(label)}</span></div>
-      ${target.title ? `<div class="national-law-card-meta"><span>官方：${escapeHtml(target.title)}</span>${nationalLawMeta(target)}</div>` : ''}
+      <label><input type="radio" name="law-action-${item.id}" checked value="replace">替换原文（保留笔记）</label>
+      ${item.status === 'update_available' ? `<label><input type="radio" name="law-action-${item.id}" value="new_version">另存为新版本</label>` : ''}` : '';
+    const rollback = item.status === 'applied' && item.action !== 'new_version' ? `<button type="button" class="btn-secondary" onclick="rollbackNationalLawUpdate(${item.id})">撤销本次更新</button>` : '';
+    const articleId = item.status === 'applied' ? item.applied_article_id || item.article_id : item.article_id;
+    return `<article class="national-law-card" data-group="${escapeAttr(nationalLawScanGroup(item))}">
+      <div class="national-law-card-head">
+        <div class="national-law-card-main">
+          <div class="national-law-title-row"><h4>${escapeHtml(item.local_title)}</h4><span class="national-law-badge ${badge}">${escapeHtml(label)}</span></div>
+          ${target.title && target.title !== item.local_title ? `<p>官方名称为《${escapeHtml(target.title)}》</p>` : ''}
+          ${target.title ? `<div class="national-law-card-meta">${nationalLawMeta(target)}</div>` : ''}
+        </div>
+        <div class="national-law-actions">${nationalLawSource(target)}${collectedArticleButton(articleId)}</div>
+      </div>
+      ${stale ? `<p>这条历史结果缺少对照依据。<button type="button" class="btn-secondary" onclick="startNationalLawUpdateScan([${Number(item.article_id)}])">重新检测本文</button></p>` : ''}
       ${detail.new_version_available && !stale ? `<p>官方公布日期：${escapeHtml(detail.current?.published_at || '未知')} → ${escapeHtml(target.published_at || '未知')}</p>` : ''}
       ${detail.status_changed && !stale ? `<p>官方效力状态：${escapeHtml(detail.previous_status || '未知')} → ${escapeHtml(detail.current?.status_label || '未知')}</p>` : ''}
       ${item.status === 'review' && detail.content_changed && !detail.local_content_hash ? `<p>请重新检测以核对当前正文。<button type="button" class="btn-secondary" onclick="startNationalLawUpdateScan([${Number(item.article_id)}])">重新检测本文</button></p>` : ''}
@@ -19639,18 +19971,17 @@ function renderNationalLawScan(data) {
         <div><small>知识库正文</small><p>${escapeHtml(entry.local || '无对应文字')}</p></div>
         <div><small>官方正文</small><p>${escapeHtml(entry.official || '无对应文字')}</p></div></div></section>`).join('')}
       </details>` : ''}
-      ${target.bbbs ? `<a href="https://flk.npc.gov.cn/detail?id=${encodeURIComponent(target.bbbs)}&amp;title=${encodeURIComponent(target.title || item.local_title)}" target="_blank" rel="noopener">查看官方原文 ↗</a>` : ''}
       ${detail.court_source && ['https://www.court.gov.cn/zixun/xiangqing/199691.html','https://www.sdcourt.gov.cn/dzdcqfy/391933/392086/1456599/index.html'].includes(detail.court_source.url) ? `<p>正文来源：${escapeHtml(detail.court_source.source)}。会议纪要并非司法解释，具体适用须结合后续规定。</p><a href="${escapeHtml(detail.court_source.url)}" target="_blank" rel="noopener">查看法院公开原文 ↗</a>${detail.court_status ? `<p>效力信息：${escapeHtml(detail.court_status.label)}${detail.court_status.source ? `（${escapeHtml(detail.court_status.source)}标注）` : ''} · 检测于 ${escapeHtml((detail.court_status.checked_at || '').replace('T', ' ').slice(0, 19))}。${detail.court_status.url === 'https://fg.amac.org.cn/governmentrules_3854/flfg/sfjs/202402/t20240222_25178.html' ? `<a href="${escapeHtml(detail.court_status.url)}" target="_blank" rel="noopener">查看效力来源 ↗</a>` : ''}</p>` : ''}` : ''}
       ${item.error ? `<div class="national-law-card-meta"><span>${escapeHtml(item.error)}</span></div>` : ''}
       ${recovery}
-      <div class="national-law-item-actions">${candidateControl}${updateControl}${rollback}</div>
-    </div>`;
-  }).join('') || (running ? '' : `<div class="national-law-empty-results">${oldCount ? '历史结果需要重新检测，请点击上方“一键检测更新”。' : '本次没有可显示的检测结果。'}</div>`);
-  $('national-law-apply-bar').style.display = items.some(item => (item.status === 'update_available' || (item.status === 'review' && item.detail?.content_changed)) && item.detail?.comparison_version === 2 && item.detail?.local_content_hash) ? 'flex' : 'none';
+      ${candidateControl || updateControl || rollback ? `<div class="national-law-item-actions">${candidateControl}${updateControl}${rollback}</div>` : ''}
+    </article>`;
+  }).join('') || (running ? '' : '<div class="national-law-empty-results">本次没有可显示的检测结果。</div>');
+  filterNationalLawScan(nationalLawScanFilter);
 }
 
 async function confirmNationalLawMatch(itemId) {
-  const select = $(`national-law-candidate-${itemId}`);
+  const select = $(`national-law-candidate-${itemId}`)?.querySelector('input:checked');
   if (!select?.value) { showToast('请先选择官方对应法规', 'warning'); return; }
   if (!$(`national-law-confirm-${itemId}`)?.checked) { showToast('请先核对并确认是同一文件', 'warning'); return; }
   try {
@@ -19663,14 +19994,6 @@ async function confirmNationalLawMatch(itemId) {
     showToast('已确认官方对应关系');
     pollNationalLawScan();
   } catch (e) { showToast(e.message || '确认失败', 'error'); }
-}
-
-function updateNationalLawCandidatePreview(itemId) {
-  const select = $(`national-law-candidate-${itemId}`), preview = $(`national-law-preview-${itemId}`);
-  if (!select || !preview) return;
-  const option = select.selectedOptions[0];
-  $(`national-law-confirm-${itemId}`).checked = false;
-  preview.innerHTML = select.value ? `<span>发布机关：${escapeHtml(option.dataset.issuer || '未知')}</span><span>效力：${escapeHtml(option.dataset.status || '未知')}</span><span>公布：${escapeHtml(option.dataset.date || '未知')}</span><a href="https://flk.npc.gov.cn/detail?id=${encodeURIComponent(select.value)}&amp;title=${encodeURIComponent(option.dataset.title || '')}" target="_blank" rel="noopener">查看官方原文 ↗</a>` : '';
 }
 
 async function searchNationalLawItem(itemId, button) {
@@ -19704,17 +20027,19 @@ async function searchNationalLawPublicSources(itemId, button) {
 }
 
 function selectAllNationalLawUpdates(checked) {
-  document.querySelectorAll('.national-law-update-checkbox').forEach(el => { el.checked = checked; });
+  document.querySelectorAll('.national-law-card:not([hidden]) .national-law-update-checkbox').forEach(el => { el.checked = checked; });
 }
 
 async function applySelectedNationalLawUpdates() {
-  const items = Array.from(document.querySelectorAll('.national-law-update-checkbox:checked')).map(el => {
+  const items = Array.from(document.querySelectorAll('.national-law-card:not([hidden]) .national-law-update-checkbox:checked')).map(el => {
     const id = Number(el.dataset.itemId);
-    const action = document.querySelector(`.national-law-action[data-item-id="${id}"]`)?.value || 'replace';
+    const action = document.querySelector(`input[name="law-action-${id}"]:checked`).value;
     return { item_id: id, action };
   });
   if (!items.length) { showToast('请先勾选需要更新的法规', 'warning'); return; }
-  if (!window.confirm(`将更新选中的 ${items.length} 部法规。替换前会保存可撤销快照，笔记会保留；如果原文内容发生变化，部分笔记的原文定位可能失效。是否继续？`)) return;
+  const replace = items.filter(item => item.action === 'replace').length;
+  if (!await confirmArticleTrashAction(`更新选中的 ${items.length} 部法规？`,
+    `替换原文 ${replace} 部，另存新版本 ${items.length - replace} 部。替换前会保存可撤销快照并保留笔记，正文变化可能影响笔记定位。`, '确认更新')) return;
   const button = $('btn-national-law-apply');
   button.disabled = true; button.textContent = '正在更新…';
   try {
@@ -19731,7 +20056,7 @@ async function applySelectedNationalLawUpdates() {
 }
 
 async function rollbackNationalLawUpdate(itemId) {
-  if (!window.confirm('确认撤销本次法规更新并恢复更新前正文吗？')) return;
+  if (!await confirmArticleTrashAction('撤销本次法规更新？', '将恢复更新前的正文。', '确认撤销')) return;
   try {
     await apiFetch(`/api/national-laws/updates/${itemId}/rollback`, { method: 'POST' });
     showToast('已恢复更新前版本');
@@ -20895,7 +21220,7 @@ function handleKeydown(e) {
   // Esc 键处理 - 按优先级关闭最顶层的窗口
   // 先 preventDefault，防止浏览器原生"退出全屏"行为触发
   if (e.key === 'Escape') {
-    if (e.defaultPrevented || e.target.closest('#apexDatePicker')) return;
+    if (e.defaultPrevented || e.target.closest('#apexDatePicker, .article-trash-confirm-overlay')) return;
     if (closeAskWorkspacePopupOnEscape()) { e.preventDefault(); return; }
     e.preventDefault();
     const bulkTagsModal = $('bulk-tags-modal');

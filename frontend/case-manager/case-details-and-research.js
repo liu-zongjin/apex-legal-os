@@ -68,12 +68,161 @@ function openContactSyncGuide() {
     '<div id="contactSyncGuideHint" class="jm-new-banner" role="status">请选择一个案件，将直接定位到「联系与备忘」。</div>');
 }
 
+const CASE_DETAIL_ICONS = {
+  case: 'M8 6V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5V6M5 6h14a2.5 2.5 0 0 1 2.5 2.5v9A2.5 2.5 0 0 1 19 20H5a2.5 2.5 0 0 1-2.5-2.5v-9A2.5 2.5 0 0 1 5 6ZM2.5 11a28 28 0 0 0 19 0M12 12.5v2',
+  folder: 'M3 9V6a2 2 0 0 1 2-2h4l2.5 2.5H19a2 2 0 0 1 2 2V11M4 9h16a1.5 1.5 0 0 1 1.5 1.7l-1 7.5a2 2 0 0 1-2 1.8h-13a2 2 0 0 1-2-1.8l-1-7.5A1.5 1.5 0 0 1 4 9Z',
+  basic: 'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 5h8m-8 4h8m-8 4h5',
+  clients: 'M5 4.5h14A2.5 2.5 0 0 1 21.5 7v10a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 17V7A2.5 2.5 0 0 1 5 4.5Zm1 11a3.5 3.5 0 0 1 6 0M11 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm3.5 0H18m-3.5 4H17',
+  parties: 'M12.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0ZM2.5 19c0-6.5 13-6.5 13 0M16 5a3.3 3.3 0 0 1 0 6.5m1 3c3 .4 4.5 2.2 4.5 4.5',
+  numbers: 'M10 3 6 21m12-18-4 18M4 9h17M3 15h17',
+  contacts: 'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM2 8h4m-4 8h4m9-6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Zm-6.5 6.5a4.5 4.5 0 0 1 8 0',
+  sync: 'M3.5 10a8.6 8.6 0 0 1 15-3.5L21 9m0-5v5h-5m4.5 5a8.6 8.6 0 0 1-15 3.5L3 15m5 0H3v5',
+  history: 'M3 4v5h5M3.5 9a9 9 0 1 1 .5 7M12 7v5l3.5 2',
+  ledger: 'M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 14h15M8 3v14m3.5-9H16',
+  memo: 'M19 12v6.5a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2H12m-3.5 10.5 1-4L18 3a2.12 2.12 0 0 1 3 3l-8.5 8.5-4 1ZM16.5 4.5l3 3',
+  notes: 'M12 6v14c-2.5-2-6-2.5-9.5-1V5C6 3.5 9.5 4 12 6Zm0 0c2.5-2 6-2.5 9.5-1v14c-3.5-1.5-7-1-9.5 1'
+};
+
+function caseDetailIcon(name) {
+  return `<svg class="case-detail-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${CASE_DETAIL_ICONS[name]}"/></svg>`;
+}
+
 function setCaseDrawerTitle(title) {
-  // Other drawer views replace textContent. Keep the full-name tooltip on this title only.
+  const heading = $('drawerTitle');
   const label = document.createElement('span');
   label.className = 'case-drawer-title';
   label.title = label.textContent = title;
-  $('drawerTitle').replaceChildren(label);
+  heading.replaceChildren(label);
+  if (state.editing?.isNew) return;
+  label.insertAdjacentHTML('beforebegin', `<span class="case-drawer-symbol">${caseDetailIcon('case')}</span>`);
+  const stage = state.editing?.item?.current_stage;
+  if (stage) {
+    const badge = document.createElement('span');
+    badge.className = 'case-drawer-stage';
+    badge.title = badge.textContent = stage;
+    heading.append(badge);
+  }
+}
+
+let caseDetailNavObserver;
+let caseDetailNavFrame = 0;
+
+function renderCaseDetailBody(item) {
+  const body = $('drawerBody');
+  const nav = $('caseDetailNav');
+  caseDetailNavObserver?.disconnect();
+  state.editing.caseNavTop = null;
+  nav.replaceChildren();
+  nav.classList.remove('glass-ready');
+  body.innerHTML = detailHtml('cases', item);
+  makeDetailFieldsCopyable(body);
+  if (state.editing.isNew) return;
+
+  body.querySelectorAll('[data-case-nav]').forEach((section, index) => {
+    section.id ||= `case-detail-${index}`;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = section.dataset.caseNav;
+    button.setAttribute('aria-controls', section.id);
+    button.className = 'apex-glass-tab';
+    if (section.closest('.case-detail-side')) button.classList.add('case-nav-aside');
+    button.onclick = () => jumpToCaseSection(button);
+    nav.append(button);
+  });
+  body.addEventListener('scroll', scheduleCaseDetailNav, {passive: true});
+  caseDetailNavObserver ||= new ResizeObserver(entries => {
+    const viewport = entries.find(entry => entry.target === body);
+    if (viewport) body.querySelector('.case-detail-layout')?.style.setProperty('--case-detail-height', `${viewport.contentRect.height}px`);
+    const numbers = body.querySelector('#caseNumberScroll');
+    if (numbers) syncCaseNumberStep(numbers);
+    scheduleCaseDetailNav();
+  });
+  caseDetailNavObserver.observe(body);
+  caseDetailNavObserver.observe(body.querySelector('.case-detail-layout'));
+  caseDetailNavObserver.observe(body.querySelector('.court-activity-panel'));
+  scheduleCaseDetailNav();
+}
+
+function caseSectionStops() {
+  const body = $('drawerBody');
+  const stops = [...$('caseDetailNav').children].filter(button => button.offsetWidth).map(button => ({
+    button, section: $(button.getAttribute('aria-controls'))
+  }));
+  if (!stops.length) return stops;
+  const origin = stops[0].section.getBoundingClientRect().top;
+  const max = body.scrollHeight - body.clientHeight;
+  // 页尾的短卡片无法全部贴顶。为每张卡保留一段滚动距离，点击和手动滚动共用同一组位置。
+  const step = Math.min(44, max / (stops.length - 1));
+  let limit = max;
+  for (let i = stops.length - 1; i >= 0; i--) {
+    const stop = stops[i];
+    stop.top = Math.max(0, Math.round(Math.min(stop.section.getBoundingClientRect().top - origin, limit)));
+    limit = stop.top - step;
+  }
+  return stops;
+}
+
+function markCaseSection({button, section}) {
+  const nav = $('caseDetailNav');
+  const previous = nav.querySelector('[aria-current="location"]');
+  if (previous !== button || !section.hasAttribute('data-case-current')) {
+    previous?.removeAttribute('aria-current');
+    previous?.classList.remove('active');
+    button.setAttribute('aria-current', 'location');
+    button.classList.add('active');
+    window.updateApexGlassTabs?.(nav);
+    $('drawerBody').querySelector('[data-case-current]')?.removeAttribute('data-case-current');
+    section.setAttribute('data-case-current', '');
+  }
+  if (nav.scrollWidth <= nav.clientWidth) return;
+  const bounds = nav.getBoundingClientRect();
+  const tab = button.getBoundingClientRect();
+  if (tab.left < bounds.left || tab.right > bounds.right) {
+    nav.scrollLeft += tab.left - bounds.left - (bounds.width - tab.width) / 2;
+  }
+}
+
+function scheduleCaseDetailNav() {
+  if (caseDetailNavFrame) return;
+  caseDetailNavFrame = requestAnimationFrame(() => {
+    caseDetailNavFrame = 0;
+    if (state.editing?.tab !== 'cases' || state.editing.isNew || !$('drawer').classList.contains('show')) return;
+    const stops = caseSectionStops();
+    if (!stops.length) return;
+    const body = $('drawerBody');
+    const top = Math.round(body.scrollTop);
+    // 文件夹可能在跳转后才加载完成。只在用户尚未滚动时保持目标位置。
+    if (state.editing.caseNavTop === top) {
+      const target = stops.find(stop => stop.button.hasAttribute('aria-current'));
+      if (target) {
+        if (target.top !== top) body.scrollTop = state.editing.caseNavTop = target.top;
+        markCaseSection(target);
+        return;
+      }
+    }
+    state.editing.caseNavTop = null;
+    let active = stops[0];
+    for (const stop of stops) {
+      if (top <= 0 || stop.top > top) break;
+      active = stop;
+    }
+    markCaseSection(active);
+  });
+}
+
+function jumpToCaseSection(button) {
+  const section = $(button.getAttribute('aria-controls'));
+  const toggle = section.querySelector('.record-section-toggle');
+  if (toggle && section.classList.contains('collapsed') && section.querySelector('.record-card')) {
+    toggleDetailRecordSection(toggle);
+  }
+  const stop = caseSectionStops().find(entry => entry.button === button);
+  markCaseSection(stop);
+  const heading = toggle || section.querySelector('h3');
+  if (!toggle) heading.tabIndex = -1;
+  heading.focus({preventScroll: true});
+  state.editing.caseNavTop = stop.top;
+  $('drawerBody').scrollTop = stop.top;
 }
 
 function openCaseDetailDrawer(item, seriesId = 0) {
@@ -86,12 +235,10 @@ function openCaseDetailDrawer(item, seriesId = 0) {
   state.editing = { tab: 'cases', item, mode: 'detail', inlineSection: '', isNew: false, caseNumbersExpanded: false, seriesDetailMappingSeriesId: Number(seriesId || 0) };
   rememberOpenCaseDetail(item, seriesId);
   setCaseDrawerTitle(item.title || '案件详情');
-  $('drawerBody').innerHTML = detailHtml('cases', item);
-  makeDetailFieldsCopyable($('drawerBody'));
+  renderCaseDetailBody(item);
+  $('drawerBody').scrollTop = 0;
   $('drawerFoot').innerHTML = `<div class="case-detail-shortcuts">
-    <button class="btn case-detail-shortcut" type="button" data-research="ledger" aria-expanded="false" aria-controls="caseResearchFloatHost" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, this.dataset.research)">案件台账</button>
-    <button class="btn case-detail-shortcut" type="button" data-research="memo" aria-expanded="false" aria-controls="caseResearchFloatHost" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, this.dataset.research)">案件备忘录</button>
-    <button class="btn case-detail-shortcut" type="button" data-research="notes" aria-expanded="false" aria-controls="caseResearchFloatHost" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, this.dataset.research)">阅读笔记</button>
+    ${['ledger', 'memo', 'notes'].map(key => `<button class="btn case-detail-shortcut" type="button" data-research="${key}" aria-expanded="false" aria-controls="caseResearchFloatHost" onclick="toggleCaseResearchWorkspace(${Number(item.id)}, this.dataset.research)">${caseDetailIcon(key)}${caseResearchLabel(key)}</button>`).join('')}
     ${Number(seriesId || 0) ? '<button class="btn case-detail-shortcut" type="button" onclick="openSeriesDetailMappingPanel()">主表字段映射</button>' : ''}
   </div><button class="btn" onclick="closeEditor()">关闭</button>`;
   $('drawerMask').classList.add('show');
@@ -100,9 +247,9 @@ function openCaseDetailDrawer(item, seriesId = 0) {
   if (guideContactsPending) {
     guideContactsPending = false;
     $('contactSyncGuideHint')?.remove();
-    const contacts = $('drawerBody').querySelector('[data-case-inline-section="contacts"], .contact-section');
+    const contacts = $('caseDetailNav').querySelector('[aria-controls="case-detail-contacts"]');
     if (contacts) requestAnimationFrame(() => {
-      if (contacts.isConnected) contacts.scrollIntoView({block:'start'});
+      if (contacts.offsetWidth && $('drawer').classList.contains('show')) jumpToCaseSection(contacts);
     });
   }
   loadCaseAutomationPanel(Number(item.id));

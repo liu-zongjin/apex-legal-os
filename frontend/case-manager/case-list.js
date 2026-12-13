@@ -5,7 +5,9 @@ function searchList() {
 }
 function updateListSearch(input, event) {
   clearTimeout(loadTimer);
-  if (event.isComposing) return;
+  // 组合输入开始后，旧请求即使在防抖期间返回也不能覆盖当前输入。
+  caseListLoadSequence++;
+  if (event.type !== 'compositionend' && event.isComposing) return;
   state.q = input.value;
   loadTimer = setTimeout(searchList, 260);
 }
@@ -17,6 +19,7 @@ function listSearchKey(input, event) {
     clearListSearch(input);
   } else if (event.key === 'Enter' && !event.repeat) {
     event.preventDefault();
+    state.q = input.value;
     searchList();
   }
 }
@@ -25,6 +28,10 @@ function clearListSearch(input) {
   input.focus();
   searchList();
 }
+document.addEventListener('compositionend', event => {
+  const input = event.target;
+  if (input.matches?.('.jm-search-field input, .mobile-filter-search')) updateListSearch(input, event);
+});
 function installAxisLockScroller(el) {
   if (!el || el.dataset.axisLockReady === '1') return;
   el.dataset.axisLockReady = '1';

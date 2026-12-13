@@ -9,9 +9,185 @@ const cases = {
   42: {bound:true, available:false, real_path:'/匿名父目录/匿名案例原名称', recovery:{parent_available:true,truncated:false,candidates:[candidate]}},
   43: {bound:true, available:true, real_path:'/匿名父目录/自动恢复的新名称', recovery_notice:{token:'once',old_path:'/匿名父目录/原名称',new_path:'/匿名父目录/自动恢复的新名称'}},
   44: {bound:true, available:false, real_path:'/匿名父目录/匿名案例原名称', recovery:{parent_available:true,truncated:false,candidates:[candidate]}},
-  7: {bound:true, available:true, real_path:'/匿名父目录'}
+  7: {bound:true, available:true, real_path:'/本地文件/示例项目/在办案件/民事诉讼/建设工程施工合同纠纷/甲方工程公司与乙方建设公司'}
 };
 let confirmations = [], noticeClaims = 0;
+async function checkCaseNavigation(page) {
+  await page.setViewportSize({width:1440,height:900});
+  await page.evaluate(() => openCaseDetailDrawer({
+    id:7, title:'甲方工程公司与乙方建设公司建设工程施工合同纠纷', case_type:'建设工程施工合同纠纷', current_stage:'一审',
+    created_at:'2026-12-01 10:00:00', updated_at:'2026-12-12 14:30:00',
+    parties:[{name:'甲方工程公司',role:'原告',party_group:'client',credit_code:'EXAMPLE00000000001'},{name:'乙方建设公司',role:'被告',party_group:'other'}],
+    case_numbers:[
+      {number_type:'一审',case_no:'（2026）示例民初 001 号',court:'示例法院',first_filing_at:'2026-12-02'},
+      {number_type:'二审',case_no:'（2026）示例民终 002 号',court:'示例中级法院',second_filing_at:'2026-12-08',second_judgment_effective_at:'2026-12-12'},
+      {number_type:'执行异议之诉',case_no:'（2026）示例执异 003 号',court:'示例法院'}
+    ],
+    case_number_display_selection:[['一审','（2026）示例民初 001 号','示例法院'],['二审','（2026）示例民终 002 号','示例中级法院']],
+    court_contact:serializeContactGroups({litigation:['李助理','王书记员','林法官','张助理'].map((name,i) => ({
+      name, pinned:i < 2, order:i, organization:'示例法院', phone:'020-0000000' + i, department:['助理','书记员','法官','助理'][i]
+    }))},'court'),
+    hearings:[{id:1,hearing_at:'2026-12-18 09:00:00',location:'第一法庭'}],
+    court_online:{cases:[{id:9,case_name:'建设工程施工合同纠纷',business_type:'民事一审案件',stage:'审理中',
+      case_number:'（2026）示例民初 001 号',court_name:'示例法院',update_date:'2026-12-12'}]},
+    audit_logs:[
+      ['开庭地点','第一法庭'],['开庭时间','2026-12-18 09:00'],['当前阶段','一审'],
+      ['受理机构','示例法院'],['案号','（2026）示例民初 001 号'],['案件类型','建设工程施工合同纠纷']
+    ].map(([label, after], i) => ({
+      summary:i < 2 ? '编辑开庭提醒' : '编辑案件信息', action:'updated',
+      created_at:`2026-12-${String(12-i*2).padStart(2,'0')} 14:30:00`, changes:[{label,after}]
+    }))
+  }));
+  await page.locator('#caseAutomationPanel .case-folder-status').waitFor();
+  const nav = page.getByRole('navigation',{name:'案件详情分区'});
+  const current = nav.locator('[aria-current="location"]');
+  const body = page.locator('#drawerBody');
+  const side = body.locator('.case-detail-side');
+  await nav.waitFor();
+  await current.filter({hasText:'文件夹与文书'}).waitFor();
+  if (process.env.CASE_DETAIL_SCREENSHOT) {
+    await page.locator('#toast').waitFor({state:'hidden'});
+    await page.locator('#drawer').screenshot({path:process.env.CASE_DETAIL_SCREENSHOT});
+  }
+  const navTop = (await nav.boundingBox()).y;
+  assert.equal(await nav.getByRole('button',{name:'数据日志'}).count(),0);
+  await side.evaluate(node => { node.scrollTop = 80; });
+  await nav.getByRole('button',{name:'案号'}).click();
+  await page.waitForFunction(() => document.querySelector('[data-case-inline-section="numbers"]').getBoundingClientRect().top < innerHeight / 2);
+  assert.equal(await current.innerText(),'案号');
+  const numbers = body.locator('[data-case-inline-section="numbers"] .detail-table-wrap');
+  assert.deepEqual((await numbers.locator('thead th').allTextContents()).slice(0,3),['阶段','案号','受理机构']);
+  assert.equal(await numbers.locator('tbody tr').count(),2);
+  assert(await body.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    return rect.top - document.getElementById('caseDetailNav').getBoundingClientRect().bottom >= 8 &&
+      document.getElementById('drawerFoot').getBoundingClientRect().top - rect.bottom >= 8;
+  }), 'fixed controls have room above and below the scroll viewport');
+  const overviewFits = el => {
+    const cells = el.querySelector('tr').cells;
+    return el.scrollWidth > el.clientWidth && Math.abs(cells[3].getBoundingClientRect().left - el.getBoundingClientRect().right) < 2;
+  };
+  assert(await numbers.evaluate(overviewFits), 'show just the three overview columns initially');
+  const number = numbers.getByText('（2026）示例民初 001 号', {exact:true});
+  assert.equal(await number.evaluate(el => plainTextFromDetailField(el)), '（2026）示例民初 001 号');
+  const dateButton = body.getByRole('button',{name:'查看日期'});
+  const backButton = body.getByRole('button',{name:'返回概览'});
+  await dateButton.click();
+  await backButton.waitFor({timeout:2500});
+  const datesFit = el => {
+    const rect = el.getBoundingClientRect();
+    const cells = [...el.querySelector('tbody tr').cells].map(td => td.getBoundingClientRect());
+    return Math.abs(cells[1].left - rect.left) < 2 && Math.abs(cells[6].right - rect.right) < 2 &&
+      cells[1].right <= cells[5].left + 1 && cells[1].top === cells[6].top;
+  };
+  assert(await numbers.evaluate(datesFit), 'keep number aligned with judgment and filing dates');
+  await backButton.click();
+  await dateButton.waitFor({timeout:2500});
+  assert(await numbers.evaluate(overviewFits));
+  await numbers.hover();
+  await page.mouse.wheel(650,0);
+  await backButton.waitFor({timeout:2500});
+  assert(await numbers.evaluate(datesFit), 'horizontal trackpad scrolling reaches all date columns');
+  await backButton.press('Enter');
+  await dateButton.waitFor({timeout:2500});
+  assert.equal(await current.innerText(),'案号');
+  assert.equal(await side.evaluate(node => node.scrollTop),80);
+  assert.equal((await nav.boundingBox()).y,navTop);
+  const numberSection = body.locator('[data-case-inline-section="numbers"]');
+  await numberSection.getByRole('button',{name:'展开全部'}).click();
+  assert.equal(await numbers.locator('tbody tr').count(),3);
+  await numberSection.getByRole('button',{name:'收起'}).click();
+  await numberSection.getByRole('button',{name:'编辑案号'}).click();
+  await numberSection.locator('.detail-edit-table').waitFor({timeout:2500});
+  assert.equal(await numberSection.getByRole('columnheader',{name:'阶段',exact:true}).count(),1);
+  assert.equal(await numberSection.getByRole('button',{name:'案号阶段'}).first().getAttribute('value'),'一审');
+  await numberSection.getByRole('button',{name:'取消'}).click();
+  assert.equal(await numbers.locator('tbody tr').count(),2);
+  await page.locator('#caseAutomationPanel .case-folder-status').waitFor();
+  await body.locator('[data-case-inline-section="clients"]').evaluate(node => node.scrollIntoView({block:'start'}));
+  await current.filter({hasText:'客户信息'}).waitFor();
+  await nav.getByRole('button',{name:'开庭提醒'}).press('Enter');
+  assert.equal(await body.locator('.record-section-toggle[aria-expanded="true"]').count(),1);
+  await body.locator('.record-fields').getByText('第一法庭',{exact:true}).waitFor();
+  assert.equal(await current.innerText(),'开庭提醒');
+  for (const name of ['财产保全','上诉/异议期','一张网动态']) {
+    await nav.getByRole('button',{name}).click();
+    await current.filter({hasText:name}).waitFor();
+    assert(await current.evaluate(button => {
+      const rect = document.getElementById(button.getAttribute('aria-controls')).getBoundingClientRect();
+      const bounds = document.querySelector('#drawerBody').getBoundingClientRect();
+      return rect.top >= bounds.top && rect.top < bounds.bottom;
+    }));
+  }
+  await page.setViewportSize({width:1024,height:768});
+  assert(await nav.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  // The contact guide may land before the folder above it finishes loading.
+  let releaseFolder;
+  const folderReady = new Promise(resolve => { releaseFolder = resolve; });
+  await page.route('**/cases/7/folder-binding', async route => {
+    await folderReady;
+    await route.fulfill({json:cases[7]});
+  }, {times:1});
+  await page.evaluate(() => {
+    guideContactsPending = true;
+    openCaseDetailDrawer(state.editing.item);
+  });
+  await current.filter({hasText:'联系与备忘'}).waitFor({timeout:3000});
+  const contacts = body.locator('[data-case-inline-section="contacts"]');
+  const contactTop = (await contacts.boundingBox()).y;
+  releaseFolder();
+  await page.locator('#caseAutomationPanel .case-folder-status').waitFor();
+  await page.waitForFunction(top => Math.abs(document.querySelector('[data-case-inline-section="contacts"]').getBoundingClientRect().top - top) < 2,contactTop,{timeout:2500});
+  assert.equal(await current.innerText(),'联系与备忘');
+  assert.equal(await contacts.locator('.contact-col-pin, .contact-pin-mark').count(),0);
+  const pinned = contacts.locator('.contact-col-name .contact-pin-line');
+  assert.equal(await pinned.count(),2);
+  assert(await pinned.first().evaluate(el => el.offsetWidth === 2 && el.offsetHeight < el.parentElement.offsetHeight));
+  assert.equal(await contacts.locator('.contact-row:not(.is-pinned) .contact-pin-line').count(),0);
+  const contactScroll = contacts.locator('.contact-table-wrap');
+  await contactScroll.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+  assert(await pinned.first().evaluate(el => {
+    const wrap = el.closest('.contact-table-wrap').getBoundingClientRect();
+    const line = el.getBoundingClientRect();
+    return line.left > wrap.left && line.right < wrap.right;
+  }));
+  await body.getByRole('button',{name:'编辑联系与备忘'}).click();
+  assert.equal(await contacts.getByRole('button',{name:'取消置顶'}).count(),2);
+  await contacts.getByRole('button',{name:'取消置顶'}).first().click();
+  assert.equal(await contacts.getByRole('button',{name:'取消置顶'}).count(),1);
+  await contacts.locator('.case-section-tools').getByText('取消').click();
+  assert.equal(await pinned.count(),2);
+  await nav.getByRole('button',{name:'当事人'}).click();
+  assert.equal(await current.innerText(),'当事人');
+  await page.setViewportSize({width:390,height:844});
+  await page.evaluate(() => setCaseDrawerTitle('匿名建设工程施工合同纠纷'.repeat(12)));
+  await nav.getByRole('button',{name:'数据日志'}).waitFor();
+  assert(await body.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  assert(await numbers.evaluate(overviewFits));
+  await nav.getByRole('button',{name:'案号'}).click();
+  await dateButton.click();
+  await body.getByRole('button',{name:'二审日期'}).click({timeout:2500});
+  await backButton.waitFor({timeout:2500});
+  assert(await numbers.evaluate(datesFit));
+  await numbers.evaluate(el => { el.scrollLeft = 0; });
+  await dateButton.waitFor({timeout:2500});
+  assert(await page.locator('#drawerTitle').evaluate(el => el.offsetHeight < 60 && el.querySelector('.case-drawer-title').title.length > 100));
+  await body.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await current.filter({hasText:'一张网动态'}).waitFor();
+  assert(await current.evaluate(button => button.getBoundingClientRect().right <= innerWidth + 1));
+  await body.evaluate(node => { node.scrollTop = 0; });
+  await current.filter({hasText:'文件夹与文书'}).waitFor();
+  assert(await current.evaluate(button => button.getBoundingClientRect().left >= 0));
+  await page.setViewportSize({width:1920,height:2300});
+  await page.evaluate(() => openCaseDetailDrawer({id:7,title:'匿名子案'},12));
+  await page.locator('#caseAutomationPanel .case-folder-status').waitFor();
+  await current.filter({hasText:'文件夹与文书'}).waitFor();
+  await nav.getByRole('button',{name:'基础信息'}).click();
+  assert.equal(await current.innerText(),'基础信息');
+  await page.evaluate(() => openNewCaseDetail());
+  assert.equal(await nav.isVisible(),false);
+  await page.evaluate(() => closeEditor());
+}
 (async () => {
   const browser = await engine.launch({headless:true, executablePath:engine === chromium ? process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH : undefined});
   const context = await browser.newContext({viewport:{width:1440,height:900}, serviceWorkers:'block', reducedMotion:'reduce'});
@@ -40,6 +216,9 @@ let confirmations = [], noticeClaims = 0;
       }
       return route.fulfill({json:cases[id] || {bound:false,available:false}});
     }
+    if (pathname === '/api/case-manager/cases/7/files') return route.fulfill({json:{items:[
+      {category:'court_document',relative_path:'法院文书/示例开庭通知书.pdf',exists:true,created_at:'2026-12-12 14:30:00'}
+    ]}});
     if (pathname === '/api/pwa/session-status') return route.fulfill({json:{server_reachable:true,authenticated:true,shell_version:'428'}});
     if (pathname.startsWith('/api/')) return route.fulfill({json:pathname.endsWith('/offline-snapshot') ? {version:1,cases:[],todos:[],hearings:[],preservations:[],appeals:[],options:{}} : {ok:true,items:[],counts:{}}});
     return route.fulfill({status:404,body:''});
@@ -49,6 +228,7 @@ let confirmations = [], noticeClaims = 0;
   await page.goto('http://stella.test/case-manager', {waitUntil:'domcontentloaded'});
   await page.waitForFunction(() => window.__apexCaseManagerInteractive === true && typeof openCaseDetailDrawer === 'function');
   await page.waitForTimeout(500);
+  await checkCaseNavigation(page);
   const open = id => page.evaluate(id => openCaseDetailDrawer({id,title:'匿名案件',parties:[],case_numbers:[],todos:[],hearings:[],preservations:[],appeals:[],audit_logs:[]}), id);
   await open(42);
   const panel = page.locator('#caseAutomationPanel');

@@ -4,7 +4,7 @@ function detailHtml(tab, item) {
     const newCaseGuide = state.editing?.isNew ? `<div class="new-case-flow-card"><p class="new-case-flow-label">新建案件流程 · 识别后仍需填写基础信息并点击保存，才会创建案件</p><ol class="new-case-flow-steps"><li><span class="step-no">1</span><span class="step-body"><b>客户信息</b><i>选定并保存委托客户</i></span></li><li><span class="step-no">2</span><span class="step-body"><b>当事人</b><i>补委托人地位、录入对方</i></span></li><li><span class="step-no">3</span><span class="step-body"><b>案由</b><i>选择案件类型</i></span></li><li><span class="step-no">4</span><span class="step-body"><b>案件名称</b><i>自动生成，可修改</i></span></li></ol></div>` : '';
     const basicLocked = !hasCaseClient(item);
     const basicSection = basicLocked
-      ? `<section class="detail-section case-section-locked"><h3 class="case-section-head case-section-head-locked"><span>基础信息</span><button class="case-section-edit case-section-edit-disabled" type="button" title="先完成“客户信息”添加与保存后方可编辑" disabled>${caseEditIcon()}</button></h3><div class="case-edit-note">请先在下方“客户信息”选定并保存委托客户，随后补充<b>案由</b>与<b>案件名称</b>。</div></section>`
+      ? `<section class="detail-section case-section-locked" data-case-nav="基础信息"><h3 class="case-section-head case-section-head-locked"><span>基础信息</span><button class="case-section-edit case-section-edit-disabled" type="button" title="先完成“客户信息”添加与保存后方可编辑" disabled>${caseEditIcon()}</button></h3><div class="case-edit-note">请先在下方“客户信息”选定并保存委托客户，随后补充<b>案由</b>与<b>案件名称</b>。</div></section>`
       : caseDetailSection('基础信息', 'basic', item, detailListHtml([
         ['案件名称', item.title],
         ['案件类型', item.case_type],
@@ -13,18 +13,18 @@ function detailHtml(tab, item) {
         ['更新时间', fmt(item.updated_at)]
       ]));
     return `
-      <div class="case-detail-layout">
+      <div class="case-detail-layout${state.editing?.isNew ? '' : ' case-detail-view'}">
       <div class="case-detail-main">
       ${newCaseGuide}
-      <section class="detail-section" id="caseAutomationPanel">
-        <h3>案件文件夹与文书</h3>
+      <section class="detail-section" id="caseAutomationPanel" data-case-nav="文件夹与文书">
+        <h3>${caseDetailIcon('folder')}案件文件夹与文书</h3>
         <p class="muted">正在读取案件文件夹和归档文件…</p>
       </section>
       ${basicSection}
       ${caseMiniTable('客户信息', 'clients', item, ['客户名称','统一社会信用代码'], customerRows(item))}
       ${caseMiniTable('当事人', 'parties', item, ['类别','地位','名称','统一社会信用代码/公民身份号码'], (item.parties || []).map(p => [p.party_group === 'client' ? '委托人' : '其他当事人', p.role, p.name, p.credit_code]))}
       ${caseNumbersSectionHtml(item)}
-      ${caseContactHub(item, true)}
+      ${caseContactHub(item, true, { inlinePins: !state.editing?.isNew })}
       ${recordList('待办事项', item.todos || [], t => `${fmt(t.remind_at)} ${t.todo_title || ''}`, [
         ['待办事项', t => t.todo_title],
         ['提醒时间', t => fmt(t.remind_at)],
@@ -316,8 +316,8 @@ function courtOnlineAsideHtml(item) {
   }).join('');
   const cards = (caseCards ? `<div class="co-link-group">${caseCards}</div>` : '') + (layyCards ? `<div class="co-link-group">${layyCards}</div>` : '');
   if (!cards) return '';
-  return `<aside class="audit-panel co-online-panel">
-    <div class="audit-panel-head"><h3>一张网同步</h3><span>${(co.cases || []).length + (co.layy || []).length} 条记录</span></div>
+  return `<aside class="audit-panel co-online-panel" data-case-nav="一张网同步">
+    <div class="audit-panel-head"><h3>${caseDetailIcon('sync')}一张网同步</h3><span>${(co.cases || []).length + (co.layy || []).length} 条记录</span></div>
     <div class="audit-list">${cards}</div>
   </aside>`;
 }
@@ -362,7 +362,7 @@ function courtOnlineActivityPanel(item) {
   });
   // 卡片保持简要浏览：优先展示最近的送达/消息和最多三条开庭提醒，完整记录仍可在一张网中查看。
   const cards = [...recordCards.slice(0, 5), ...hearingCards.slice(0, 3)];
-  return `<section class="court-activity-panel" aria-label="一张网关联动态">
+  return `<section class="court-activity-panel" aria-label="一张网关联动态" data-case-nav="一张网动态">
     <div class="court-activity-head">
       <div class="court-activity-title"><h3>一张网关联动态</h3><span class="court-activity-source">送达、消息、开庭提醒</span></div>
       <div class="court-activity-summary"><span class="court-activity-count">共 ${records.length + hearings.length} 条</span>${countPills.map(label => `<span class="court-activity-count">${esc(label)}</span>`).join('')}${unread || deliveryPending ? `<span class="court-activity-count has-unread">${deliveryPending ? `待签收 ${deliveryPending}` : `未读 ${unread}`}</span>` : ''}</div>
@@ -436,7 +436,7 @@ function hasCaseClient(item) {
   if (!it) return false;
   return ((it.client_profiles || []).length) > 0 || ((it.parties || []).some(p => p.party_group === 'client'));
 }
-function caseSectionHead(title, section) {
+function caseSectionHead(title, section, accessory = '') {
   const titleText = esc(title);
   const editing = state.editing?.inlineSection === section;
   const locked = section !== 'clients' && !hasCaseClient();
@@ -445,16 +445,23 @@ function caseSectionHead(title, section) {
     : locked
       ? `<button class="case-section-edit case-section-edit-disabled" type="button" aria-label="编辑${titleText}" title="先完成“客户信息”添加与保存后方可编辑" disabled>${caseEditIcon()}</button>`
       : `<button class="case-section-edit" type="button" onclick="editCaseSection('${section}')" aria-label="编辑${titleText}" title="编辑${titleText}">${caseEditIcon()}</button>`;
-  return `<h3 class="case-section-head${locked ? ' case-section-head-locked' : ''}"><span>${titleText}</span>${tools}</h3>`;
+  return `<h3 class="case-section-head${locked ? ' case-section-head-locked' : ''}"><span>${caseDetailIcon(section)}${titleText}</span>${editing ? '' : accessory}${tools}</h3>`;
 }
-function caseDetailSection(title, section, item, content) {
+function caseDetailSection(title, section, item, content, accessory = '') {
   const editing = state.editing?.inlineSection === section;
   const locked = section !== 'clients' && !hasCaseClient();
-  return `<section class="detail-section case-editable-section${locked ? ' case-section-locked' : ''}" data-case-inline-section="${section}">${caseSectionHead(title, section)}${editing ? caseSectionEditorHtml(section, item) : content}</section>`;
+  return `<section class="detail-section case-editable-section${locked ? ' case-section-locked' : ''}" id="case-detail-${section}" data-case-inline-section="${section}" data-case-nav="${esc(title)}">${caseSectionHead(title, section, accessory)}${editing ? caseSectionEditorHtml(section, item) : content}</section>`;
+}
+// A compact row shows the same column labels beside its values. Keep them out of the copied text.
+function caseReadOnlyTable(headers, rows, tableClass = '') {
+  return `<table class="mini-table ${tableClass}">
+    <thead><tr>${headers.map(h => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(row => `<tr>${row.map((value, i) => `<td data-label="${esc(headers[i])}">${esc(value || '')}</td>`).join('')}</tr>`).join('')}</tbody>
+  </table>`;
 }
 function caseMiniTable(title, section, item, headers, rows) {
   const content = rows.length
-    ? `<div class="detail-table-wrap"><table class="${section === 'numbers' ? 'mini-table case-number-mini' : 'mini-table'}"><thead><tr>${headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c || '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+    ? `<div class="detail-table-wrap">${caseReadOnlyTable(headers, rows)}</div>`
     : section === 'clients'
       ? `<div class="case-add-client-empty"><button class="case-add-client-btn" type="button" onclick="editCaseSection('clients')">添加客户</button></div>`
       : '<div class="empty">暂无数据</div>';
@@ -505,7 +512,31 @@ function caseNumberDisplayRows(item, rows) {
 function caseNumbersSectionHtml(item) {
   const rows = item.case_numbers || [];
   const content = rows.length ? caseNumberViewTableHtml(item, rows) : '<div class="empty">暂无数据</div>';
-  return caseDetailSection('案号', 'numbers', item, content);
+  const dates = rows.length && !state.editing?.isNew
+    ? `<button type="button" class="case-number-step" aria-controls="caseNumberScroll" title="左右滑动或点击切换案号与日期" onclick="stepCaseNumberTable(this)">查看日期</button>` : '';
+  return caseDetailSection('案号', 'numbers', item, content, dates);
+}
+// 概览与日期共用表格，手势和按钮都以同一组列边界定位。窄窗按审级分两次查看。
+function caseNumberNextStep(wrap) {
+  const cells = wrap.querySelector('thead tr').cells;
+  const end = wrap.scrollWidth - wrap.clientWidth;
+  const first = cells[0].offsetWidth + cells[2].offsetWidth;
+  const split = first < end - 2;
+  if (wrap.scrollLeft >= end - 2) return { left: 0, label: '返回概览' };
+  if (!split || wrap.scrollLeft < first - 2) return { left: split ? first : end, label: '查看日期' };
+  return { left: end, label: '二审日期' };
+}
+function syncCaseNumberStep(wrap) {
+  const button = wrap.parentElement.querySelector('.case-number-step');
+  if (!button) return;
+  const { left, label } = caseNumberNextStep(wrap);
+  if (button.textContent !== label) button.textContent = label;
+  button.classList.toggle('is-back', left === 0);
+}
+function stepCaseNumberTable(button) {
+  const wrap = $(button.getAttribute('aria-controls'));
+  const { left } = caseNumberNextStep(wrap);
+  wrap.scrollTo({ left, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
 }
 function caseNumberViewTableHtml(item, rows) {
   const selected = caseNumberDisplayRows(item, rows);
@@ -513,14 +544,16 @@ function caseNumberViewTableHtml(item, rows) {
   const hasSelection = selected.size > 0 && selected.size < rows.length;
   const showAll = !hasSelection || expanded;
   const visibleRows = showAll ? rows : rows.filter(row => selected.has(row));
-  const table = `<div class="detail-table-wrap"><table class="mini-table case-number-mini"><thead><tr><th>性质</th><th>案号</th><th>受理机构</th><th>一审立案时间</th><th>一审判决送达日期</th><th>二审立案时间</th><th>二审判决送达日期</th></tr></thead><tbody>${visibleRows.map(n => {
-    const cells = [n.number_type, n.case_no, n.court, dateOnly(n.first_filing_at), dateOnly(n.first_judgment_served_at), dateOnly(n.second_filing_at), dateOnly(n.second_judgment_effective_at)];
-    return `<tr>${cells.map(c => `<td>${esc(c || '')}</td>`).join('')}</tr>`;
-  }).join('')}</tbody></table></div>`;
+  const table = caseReadOnlyTable(
+    ['阶段', '案号', '受理机构', '一审立案时间', '一审判决送达日期', '二审立案时间', '二审判决送达日期'],
+    visibleRows.map(n => [n.number_type, n.case_no, n.court, dateOnly(n.first_filing_at), dateOnly(n.first_judgment_served_at), dateOnly(n.second_filing_at), dateOnly(n.second_judgment_effective_at)]),
+    'case-number-mini'
+  );
   const bar = !hasSelection ? '' : `<div class="case-no-collapse-bar">${showAll
     ? `<span class="case-no-collapse-text">已展示全部 ${rows.length} 个案号</span><button class="btn" type="button" onclick="toggleCaseNumbersExpand()">收起</button>`
     : `<span class="case-no-collapse-text">已展示 ${visibleRows.length} 个案号，其余 ${rows.length - visibleRows.length} 个已折叠（编辑中可调整展示的案号）</span><button class="btn" type="button" onclick="toggleCaseNumbersExpand()">展开全部</button>`}</div>`;
-  return table + bar;
+  const attrs = state.editing?.isNew ? '' : 'id="caseNumberScroll" tabindex="0" role="region" aria-label="案号，左右滑动查看立案和判决送达日期" onscroll="syncCaseNumberStep(this)"';
+  return `<div class="detail-table-wrap" ${attrs}>${table}</div>${bar}`;
 }
 function rerenderCaseNumbersSection() {
   const item = state.editing?.item;
@@ -760,11 +793,10 @@ function renderOpenCaseDetail() {
   hideCaseFolderMenu(false, true);
   destroyMountedClientPickers();
   setCaseDrawerTitle(item.title || (state.editing.isNew ? '新建案件' : '案件详情'));
-  $('drawerBody').innerHTML = detailHtml('cases', item);
+  renderCaseDetailBody(item);
   const editingContacts = state.editing?.inlineSection === 'contacts';
   $('drawer')?.classList.toggle('contact-editing', editingContacts);
   $('drawerBody')?.querySelector('.case-detail-layout')?.classList.toggle('contact-editing', editingContacts);
-  makeDetailFieldsCopyable($('drawerBody'));
   mountMasterClientPickers($('drawerBody'));
   requestAnimationFrame(() => {
     $('drawerBody')?.querySelectorAll('.contact-notes-input, .contact-edit-memo-input').forEach(resizeContactNote);

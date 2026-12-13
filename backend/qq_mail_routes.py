@@ -363,9 +363,11 @@ def create_router(runtime_dir: Path, *, frontend_dir: Path) -> MailRoutes:
         return status
 
     @router.get("/api/qq-mail/mails")
-    async def qq_mail_mails(limit: int = 30, unread_only: bool = False, keyword: str = "", account: str = "qq_mail", folder: str = "inbox"):
+    async def qq_mail_mails(limit: int = 30, unread_only: bool = False, keyword: str = "", account: str = "qq_mail", folder: str = "inbox", before_uid: Optional[int] = None, cache_scope: Optional[str] = None):
         """收件箱、已发送或草稿箱邮件列表（最新在前）。"""
         limit = max(1, min(int(limit or 30), 100))
+        if before_uid is not None and (before_uid < 1 or not cache_scope):
+            raise HTTPException(status_code=400, detail="历史邮件请求缺少有效的邮箱标识")
         loop = asyncio.get_running_loop()
         try:
             page = await loop.run_in_executor(
@@ -373,9 +375,11 @@ def create_router(runtime_dir: Path, *, frontend_dir: Path) -> MailRoutes:
                 functools.partial(
                     qq_mail_mcp.list_mail_page,
                     limit=limit, unread_only=bool(unread_only), keyword=str(keyword or "").strip(),
-                    account=account, folder=folder,
+                    account=account, folder=folder, before_uid=before_uid, expected_scope=cache_scope,
                 ),
             )
+        except qq_mail_mcp.MailboxScopeChanged as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=409)
         except qq_mail_mcp.QQMailMCPError as exc:
             scope = qq_mail_mcp.configured_mailbox_account_scope(account)
             return JSONResponse({"detail": str(exc), "account_scope": scope}, status_code=502)

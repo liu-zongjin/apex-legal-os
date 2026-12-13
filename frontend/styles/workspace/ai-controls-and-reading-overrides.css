@@ -345,33 +345,8 @@ body.dark-mode .body-web-import.body-web-palette {
 .article-law-check{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:26px;padding:2px 8px;border:1px solid var(--accent);border-radius:6px;background:var(--bg-card);color:var(--kb-theme-ink);font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .15s,box-shadow .15s}
 .article-law-check:hover{background:var(--accent-bg);box-shadow:0 2px 8px rgba(0,0,0,.08)}
 .article-law-check:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-/* 法规检测面板与正文对照 */
-.national-law-library { margin: 12px 0; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-card); }
-.national-law-library > summary { display: flex; align-items: center; gap: 10px; padding: 14px 16px; cursor: pointer; font-weight: 650; list-style: none; }
-.national-law-library > summary::-webkit-details-marker { display: none; }
-.national-law-library > summary::before { content: '›'; color: var(--kb-theme-ink); font-size: 18px; }
-.national-law-library[open] > summary::before { rotate: 90deg; }
-.national-law-library > summary small { margin-inline-start: auto; color: var(--text-secondary); font-weight: 500; }
-.national-law-library-body { padding: 0 16px; }
-#national-law-library-items { max-height: 230px; overflow: auto; margin: 8px 0 0; }
-.national-law-library-item { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; align-items: center; gap: 10px; padding: 9px 6px; border-bottom: 1px solid var(--border); cursor: pointer; font-size: 13px; }
-.national-law-library-title { overflow-wrap: anywhere; }
-.national-law-library-item input { accent-color: var(--accent); }
-.national-law-library-item small, .national-law-empty, .national-law-library footer span { color: var(--text-secondary); }
-.national-law-library-item[hidden], .national-law-empty[hidden] { display: none; }
-.national-law-library footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; font-size: 13px; }
-.national-law-evidence { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; }
-.national-law-evidence summary { cursor: pointer; font-weight: 600; }
-.national-law-evidence section { margin-top: 10px; font-size: 13px; }
-.national-law-evidence-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); gap: 8px; }
-.national-law-evidence-grid > div { padding: 8px; border-radius: 8px; background: var(--bg-secondary); overflow-wrap: anywhere; }
-.national-law-evidence-grid p { margin: 4px 0 0; }
 .article-pdf-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .article-pdf-preview img { display: block; width: 100%; height: auto; }
-@media(max-width: 580px) {
-  .national-law-library-item { grid-template-columns: auto minmax(0,1fr) auto; }
-  .national-law-library-item small { grid-column: 2; }
-}
 
 /* The original page takes the available room, with the saved fragment on demand. */
 .ask-case-source-preview {

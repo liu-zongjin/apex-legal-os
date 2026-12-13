@@ -21,7 +21,7 @@
       align-content: start;
       position: sticky;
       top: 0;
-      max-height: calc(100dvh - 160px);
+      max-height: var(--case-detail-height, calc(100dvh - 160px));
       overflow-y: auto;
       overscroll-behavior: contain;
     }

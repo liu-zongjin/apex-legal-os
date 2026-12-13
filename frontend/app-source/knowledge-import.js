@@ -4,10 +4,18 @@
 ───────────────────────────────────────────── */
 let currentTab = 'url';
 let urlImportInProgress = false;
+let submitResultTabId = null;
 
 function openSubmitModal() {
   $('submit-modal').classList.add('open');
   if (urlImportInProgress) return;
+  const resumeResult = submitResultTabId && submitResultTabId === tabState.activeTabId;
+  submitResultTabId = null;
+  if (resumeResult) {
+    if (nationalLawScanVisible()) resumeNationalLawScan();
+    $(`tab-${currentTab}`).focus({ preventScroll: true });
+    return;
+  }
   $('submit-progress').style.display = 'none';
   $('submit-result').style.display = 'none';
   $('url-input').value = '';
@@ -22,6 +30,7 @@ function openSubmitModal() {
 
 function closeSubmitModal() {
   $('submit-modal').classList.remove('open');
+  if (currentTab === 'national-law') pauseNationalLawScan();
 }
 
 function handleOverlayClick(e) {
@@ -34,6 +43,18 @@ function handleOverlayClick(e) {
 }
 
 document.addEventListener('keydown', event => {
+  const source = event.target.closest?.('.submit-source-tabs .tab');
+  if (source && ['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) {
+    event.preventDefault();
+    if (urlImportInProgress) return;
+    const tabs = [...source.parentElement.querySelectorAll('.tab')];
+    const offset = event.key === 'ArrowRight' ? 1 : -1;
+    const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+      : (tabs.indexOf(source) + offset + tabs.length) % tabs.length;
+    tabs[index].click();
+    tabs[index].focus();
+    return;
+  }
   const tab = event.target.closest?.('.tle-tab');
   if (tab && (event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowUp')) {
     const tabs = Array.from(tab.closest('.tle-tabs')?.querySelectorAll('.tle-tab') || []);
@@ -59,24 +80,47 @@ document.addEventListener('keydown', event => {
 
 function switchSubmitModalTab(tab, options = {}) {
   if (urlImportInProgress && tab !== 'url') return;
+  if (currentTab === 'national-law' && tab !== currentTab) pauseNationalLawScan();
   currentTab = tab;
   ['url', 'file', 'localpath', 'blank', 'national-law', 'recording'].forEach(t => {
     const active = t === tab;
+    $(`tab-${t}`).setAttribute('role', 'tab');
+    $(`tab-${t}`).setAttribute('aria-controls', `panel-${t}`);
+    $(`panel-${t}`).setAttribute('role', 'tabpanel');
+    $(`panel-${t}`).setAttribute('aria-labelledby', `tab-${t}`);
     $(`tab-${t}`).classList.toggle('active', active);
     $(`tab-${t}`).setAttribute('aria-selected', String(active));
     $(`tab-${t}`).tabIndex = active ? 0 : -1;
     $(`panel-${t}`).classList.toggle('active', active);
   });
   $('submit-modal-card')?.classList.toggle('submit-national-law', tab === 'national-law');
+  $('submit-modal-card').scrollTop = 0;
+  const result = $('submit-result');
+  result.hidden = result.dataset.source !== tab;
   if (tab === 'national-law') {
     loadNationalLawStatus();
-    if (!options.skipResume) resumeNationalLawScan();
+    setNationalLawMode(options.skipResume ? 'check' : 'search', options.skipResume);
     loadNationalLawLibrary();
   }
   const focusTarget = {
-    url: 'url-input', localpath: 'localpath-input', blank: 'blank-article-title', 'national-law': 'national-law-query'
+    url: 'url-input', localpath: 'localpath-input', blank: 'blank-article-title'
   }[tab];
-  if (focusTarget) window.setTimeout(() => $(focusTarget)?.focus({ preventScroll: true }), 80);
+  if (focusTarget) $(focusTarget)?.focus({ preventScroll: true });
+}
+
+function collectedArticleButton(articleId) {
+  const id = Number(articleId);
+  if (!Number.isSafeInteger(id) || id <= 0) return '';
+  return `<button type="button" class="btn-secondary collected-article-open" data-collected-id="${id}" onclick="openCollectedArticle(this)">
+    <svg class="reader-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C9 4 5.5 4 2 5v14c3.5-1 7-1 10 1 3-2 6.5-2 10-1V5c-3.5-1-7-1-10 1v14"/></svg>打开正文</button>`;
+}
+
+function openCollectedArticle(button) {
+  const fromSubmit = $('submit-modal').contains(button);
+  if (fromSubmit) closeSubmitModal();
+  openArticleInTab(Number(button.dataset.collectedId));
+  // 从这个阅读标签再次点「添加知识」时，继续上次的检索或收录。
+  if (fromSubmit) submitResultTabId = tabState.activeTabId;
 }
 
 async function createBlankArticle() {
@@ -158,6 +202,8 @@ function showProgress(text) {
 function showResult(success, html) {
   $('submit-progress').style.display = 'none';
   const el = $('submit-result');
+  el.dataset.source = currentTab;
+  el.hidden = false;
   el.style.display = 'block';
   el.className = `submit-result ${success ? 'success' : 'error'}`;
   el.innerHTML = html;
@@ -235,24 +281,29 @@ async function submitUrl() {
       progress.classList.remove('url-import-glow');
     });
 
-    // 检查是否是重复文章
-    if (res.duplicate) {
-      showResult(false, `<strong>⚠️ ${escapeHtml(res.message)}</strong>`);
+    const open = collectedArticleButton(res.id);
+    if (res.duplicate && !open) {
+      showResult(false, `<strong>${escapeHtml(res.message || '该内容已在知识库中')}</strong>`);
       return;
     }
-
-    const aiTag = res.ai_summary_pending
-      ? `<span style="display:inline-block;background:#e0f2fe;color:#0369a1;border-radius:20px;padding:1px 8px;font-size:11px;margin-top:2px">✨ AI 摘要已安排在后台生成</span>`
-      : (res.ai_summary
-        ? `<span style="display:inline-block;background:#e0f2fe;color:#0369a1;border-radius:20px;padding:1px 8px;font-size:11px;margin-top:2px">✨ AI 摘要</span>`
-        : '');
+    if (!res.duplicate && res.success === false) throw new Error(res.message || '网页收录失败');
+    const meta = res.duplicate ? '' : [
+      (res.domains || []).join('、') || '综合法律',
+      res.ai_summary_pending ? 'AI 摘要已安排在后台生成' : res.ai_summary ? 'AI 摘要' : '',
+    ].filter(Boolean).join(' · ');
     showResult(true, `
-      <strong>✓ 收录成功</strong><br>
-      <span style="font-weight:600">${escapeHtml(res.title)}</span><br>
-      <span style="font-size:12px;color:#166534">领域：${(res.domains || []).join('、') || '综合法律'}</span>
-      ${aiTag}<br>
-      <span style="font-size:12px;color:#166534;margin-top:4px;display:block">${escapeHtml(truncate(res.summary, 120))}</span>
+      <div class="url-import-result">
+        <div class="url-import-heading">
+          <strong><svg class="reader-icon" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>${res.duplicate ? '已在知识库中' : '收录成功'}</strong>
+          ${open}
+        </div>
+        <h4>${escapeHtml(res.title || url)}</h4>
+        ${meta ? `<small>${escapeHtml(meta)}</small>` : ''}
+        ${res.summary ? `<p>${escapeHtml(truncate(res.summary, 120))}</p>` : ''}
+      </div>
     `);
+    $('submit-result').scrollIntoView({ block: 'nearest' });
+    if (res.duplicate) return;
     loadArticles();
     loadStats();
     loadDomains();

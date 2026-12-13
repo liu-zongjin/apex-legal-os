@@ -385,15 +385,29 @@ def verify_reader_controls(page, article):
           id:i+1, issue_title:'测试问题'+i, statement:'结论'+i, review_status:'pending',
           evidence:[{char_start:0,paragraph_index:1,quote:'第1处核对合同条款'}]
         }))};
-        if (path === '/api/notes/2') {readerTest.notesLoads++; return readerTest.notes;}
+        if (path === '/api/notes/2') {readerTest.notesLoads++; if (readerTest.holdNotes) await new Promise(resolve => {readerTest.releaseNotes = resolve;}); return readerTest.notes;}
         if (path === '/api/articles/2/title') return {title:opts.body.get('title')};
         if (path === '/api/articles/2/summary') return {};
         return original(path,opts);
       };
+      readerTest.holdNotes = true;
+      setSavedArticleReadPosition(2, 600);
       openArticleInTab(2, article.title);
     }""", second)
     tab = page.locator(".tab-page.active[data-article-id='2']")
+    search = tab.locator(".detail-search-input")
+    search.wait_for()
+    page.wait_for_function("typeof readerTest.releaseNotes === 'function'")
+    search.evaluate("""el => {
+      el.value = '核对合同条款';
+      el.dispatchEvent(new InputEvent('input', {bubbles:true, isComposing:true}));
+      el.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true, data:el.value}));
+    }""")
+    assert tab.locator(".detail-search-dropdown-item").count() == 3
+    page.evaluate("readerTest.holdNotes = false; readerTest.releaseNotes()")
     tab.locator(".note-anchor-badge").wait_for()
+    assert tab.locator(".detail-search-mark.scroll-anchor").count() > 0
+    search.press("Escape")
     tab.locator(".article-knowledge-toggle").wait_for()
     assert tab.locator(".article-knowledge-item").count() == 1
     tab.locator(".article-knowledge-toggle").click()

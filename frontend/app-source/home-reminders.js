@@ -14,29 +14,43 @@ let homeReminderScrollTimer = null;
 let homeReminderListVisible = false;
 let homeReminderPointerInside = false;
 let homeReminderMotionPreference = null;
-const homeReminderExpandedAutomation = new Set();
-const HOME_AUTOMATION_PREVIEW_LIMIT = 2;
+let homeReminderPopupTab = 'overview';
+let homeReminderPage = 0;
+let homeReminderOffline = false;
 const HOME_PRESERVATION_RENEWALS = 'preservationRenewals';
 const HOME_AUTOMATION_TYPES = ['autoHearings', 'autoDeliveries'];
 const HOME_REMINDER_ORDER = [...HOME_AUTOMATION_TYPES, HOME_PRESERVATION_RENEWALS, 'hearings', 'todos', 'preservations', 'appeals', 'judicialMessages', 'mail'];
 const HOME_REMINDER_COUNT_KEYS = { preservationRenewals: 'preservation_renewals', judicialMessages: 'judicial_messages', mail: 'mails' };
-const HOME_RENEWAL_POPUP_LIMIT = 8;
+// 浮窗优先展示日程和期限，首页摘要保持原有顺序。
+const HOME_REMINDER_TABS = {
+  preservationRenewals: { label: '保全续封', icon: 'M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6z M8 12h8m-4-4v8' },
+  hearings: { label: '开庭', icon: 'M3 8h18 M7 3v4M17 3v4 M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2 M7 13h3m-3 4h6' },
+  todos: { label: '待办', icon: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2 M7 12l3 3 7-7' },
+  preservations: { label: '保全到期', icon: 'M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6z M8 12l3 3 5-6' },
+  appeals: { label: '上诉/异议期', icon: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l3 2' },
+  autoHearings: { label: '新增开庭', icon: 'M3 8h18 M7 3v4M17 3v4 M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2 M9 15h6m-3-3v6' },
+  autoDeliveries: { label: '文书归档', icon: 'M3 4h18v5H3z M5 9v11h14V9 M10 13h4' },
+  judicialMessages: { label: '司法短信', icon: 'M5 4h14q2 0 2 2v9q0 2-2 2H9l-5 4v-4q-1 0-1-2V6q0-2 2-2 M8 9h8m-8 4h5' },
+  mail: { label: '未读邮件', icon: 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2 M3 6l9 7 9-7' },
+};
+const HOME_REMINDER_PAGE_SIZE = 20;
 
 function positionHomeReminderPopup() {
   if (!homeReminderPopupOpen) return;
-  const anchor = $('reminder-center-title');
+  const anchor = document.querySelector('.kb-reminder-heading');
   const popup = $('reminder-popup');
   if (!anchor || !popup) return;
   const rect = anchor.getBoundingClientRect();
   const edge = 16;
   const width = Math.min(680, window.innerWidth - edge * 2);
-  const groups = new Set(homeReminderItems.map(item => item.type).filter(type => HOME_REMINDER_ORDER.includes(type)));
-  const contentHeight = 94 + Math.max(1, groups.size) * 200;
-  const height = Math.min(contentHeight, 620, window.innerHeight - edge * 2);
+  // 从标题栏下方展开，给列表预留空间，切换分类时保持标签位置不动。
+  const maxHeight = Math.min(620, window.innerHeight - edge * 2);
+  const reserved = window.innerWidth <= 760 ? maxHeight : Math.min(480, maxHeight);
+  const top = Math.max(edge, Math.min(rect.bottom + 4, window.innerHeight - reserved - edge));
   popup.style.width = `${width}px`;
-  popup.style.height = `${height}px`;
+  popup.style.maxHeight = `${Math.min(maxHeight, window.innerHeight - top - edge)}px`;
   popup.style.right = `${Math.max(edge, Math.min(window.innerWidth - width - edge, window.innerWidth - rect.right))}px`;
-  popup.style.top = `${Math.max(edge, Math.min(rect.bottom + 8, window.innerHeight - height - edge))}px`;
+  popup.style.top = `${top}px`;
 }
 
 function closeHomeReminderPopup({ restoreFocus = false } = {}) {
@@ -63,34 +77,90 @@ function toggleHomeReminderPopup(event) {
   homeReminderPopupOpen = true;
   updateHomeReminderAutoScroll();
   homeReminderPopupTrigger = event?.currentTarget || $('reminder-trigger');
-  $('reminder-popup-groups').scrollTop = 0;
+  homeReminderPopupTab = homeReminderPopupTrigger.dataset.reminderPopupSummary || 'overview';
+  homeReminderPage = 0;
   positionHomeReminderPopup();
   popup.classList.add('is-open');
+  renderHomeReminderPopup();
+  $('reminder-popup-groups').scrollTop = 0;
   $('reminder-trigger')?.setAttribute('aria-expanded', 'true');
   popup.setAttribute('aria-hidden', 'false');
-  popup.querySelector('.kb-reminder-popup-close')?.focus({ preventScroll: true });
+  focusHomeReminderTab();
   loadHomeReminderCenter();
 }
 
-function renderHomePreservationRenewal(item, index, { offline = false } = {}) {
+function focusHomeReminderTab() {
+  const popup = $('reminder-popup');
+  const tab = popup.querySelector('[aria-selected="true"]');
+  (tab || popup.querySelector('.kb-reminder-popup-close')).focus({ preventScroll: true });
+  tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function selectHomeReminderTab(type) {
+  if (type !== homeReminderPopupTab) {
+    homeReminderPopupTab = type;
+    homeReminderPage = 0;
+    renderHomeReminderPopup();
+    $('reminder-popup-groups').scrollTop = 0;
+  }
+  focusHomeReminderTab();
+}
+
+function handleHomeReminderTabKey(event) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  const tabs = Array.from(event.currentTarget.children);
+  const index = tabs.indexOf(event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+    : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+  selectHomeReminderTab(tabs[next].dataset.reminderTab);
+}
+
+function homeReminderTime(item) {
+  const prefix = item.type === HOME_PRESERVATION_RENEWALS ? '到期 ' : '';
+  return `<time>${prefix}${escapeHtml(formatHomeReminderTime(item.due_at))}</time>`;
+}
+
+function renderHomeReminderRow(item, index, overview) {
+  const renewal = item.type === HOME_PRESERVATION_RENEWALS;
+  const automated = HOME_AUTOMATION_TYPES.includes(item.type);
+  const hearing = item.type === 'autoHearings';
   const generated = item.renewal_status === 'generated';
-  const title = escapeHtml(item.title || '未命名案件');
-  const status = generated ? '续封申请书已生成' : '续封申请书待处理';
-  const summary = escapeHtml(item.summary || (generated
-    ? '财产保全即将到期，续封申请书已自动保存至案件文件夹，请核对后及时签字并邮寄。'
-    : '财产保全即将到期，请查看保全记录并处理续封申请。'));
-  const files = (Array.isArray(item.renewal_files) ? item.renewal_files : [item.renewal_file]).filter(file => typeof file === 'string' && file);
-  const itemId = Number(item.target?.item_id || item.id || 0);
-  const canOpenFolder = files.length && itemId > 0 && !offline && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-  return `<article class="kb-reminder-renewal${generated ? '' : ' is-pending'}">
-    <div class="kb-reminder-renewal-heading"><strong>${status}</strong><time datetime="${escapeHtml(item.due_at || '')}">到期 ${escapeHtml(formatHomeReminderTime(item.due_at))}</time></div>
-    <div class="kb-reminder-renewal-case" title="${title}">${title}</div>
-    <p class="kb-reminder-renewal-summary" title="${summary}">${summary}</p>
-    ${files.map(file => `<p class="kb-reminder-renewal-file">案件文件夹 / ${escapeHtml(file)}</p>`).join('')}
-    <div class="kb-reminder-renewal-actions">
-      ${canOpenFolder ? `<button type="button" class="kb-reminder-renewal-action is-primary" data-reminder-renewal-folder="${itemId}">打开文件夹</button>` : ''}
-      <button type="button" class="kb-reminder-renewal-action" data-reminder-detail="${index}">查看保全</button>
-    </div>
+  const title = escapeHtml(item.title || '未命名事项');
+  let summary = item.summary === item.title || item.summary === item.label ? '' : item.summary;
+  let files = '';
+  let actions = '';
+  if (renewal) {
+    summary ||= generated ? '续封申请书已自动保存至案件文件夹，请核对后及时签字并邮寄。' : '请查看保全记录并处理续封申请。';
+    const names = (Array.isArray(item.renewal_files) ? item.renewal_files : [item.renewal_file]).filter(file => typeof file === 'string' && file);
+    files = names.map(file => `<p class="kb-reminder-file" title="案件文件夹 / ${escapeHtml(file)}">${ARTICLE_META_FILE_ICON}${escapeHtml(file)}</p>`).join('');
+    const id = Number(item.target?.item_id || item.id || 0);
+    if (names.length && id > 0 && canOpenHomeDeliveryFolder(homeReminderOffline)) {
+      actions = `<button type="button" class="is-primary" data-reminder-renewal-folder="${id}">打开文件夹</button>`;
+    }
+    actions += `<button type="button" data-reminder-detail="${index}">查看保全</button>`;
+  } else if (automated) {
+    const result = hearing ? '已自动添加开庭' : summary || `已归档 ${Number(item.file_count)} 份文书`;
+    summary = [item.source_label, result, hearing && summary].filter(Boolean).join(' · ');
+    if (hearing || canOpenHomeDeliveryFolder(homeReminderOffline)) {
+      actions = `<button type="button" class="is-primary" data-reminder-detail="${index}">${hearing ? '查看开庭' : '打开文件夹'}</button>`;
+    }
+    if (!homeReminderOffline) actions += `<button type="button" data-reminder-notice-dismiss="${Number(item.id)}">知道了</button>`;
+  }
+  const pending = renewal && !generated ? '<b>续封申请书待处理</b>' : '';
+  const content = `<span class="kb-reminder-row-title">
+      <strong title="${title}">${title}</strong>
+      ${overview ? '' : homeReminderTime(item)}
+    </span>
+    ${summary ? `<span class="kb-reminder-row-summary">${pending}${escapeHtml(summary)}</span>` : ''}`;
+  if (!renewal && !automated) {
+    return `<button type="button" class="kb-reminder-popup-row" data-reminder-detail="${index}" title="打开${title}">${content}</button>`;
+  }
+  return `<article class="kb-reminder-popup-row">
+    ${content}
+    ${files}
+    ${actions ? `<div class="kb-reminder-actions">${actions}</div>` : ''}
   </article>`;
 }
 
@@ -105,7 +175,7 @@ function bindHomeReminderDetails(host) {
     try {
       await apiFetch(`/api/case-manager/judicial-automation/notices/${button.dataset.reminderNoticeDismiss}/dismiss`, { method: 'POST' });
       await loadHomeReminderCenter();
-      $('reminder-popup')?.querySelector('.kb-reminder-popup-close')?.focus({ preventScroll: true });
+      if (homeReminderPopupOpen && document.activeElement === document.body) focusHomeReminderTab();
     } catch (error) {
       showToast(error.message || '提醒状态更新失败', 'error');
     } finally {
@@ -128,75 +198,74 @@ function canOpenHomeDeliveryFolder(offline) {
   return !offline && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 }
 
-function renderHomeAutomationNotice(item, index, { offline }) {
-  const hearing = item.type === 'autoHearings';
-  const caseTitle = escapeHtml(item.title || '未命名案件');
-  const detail = hearing ? [formatHomeReminderTime(item.due_at), item.summary].filter(Boolean).join(' · ') : item.summary;
-  const showAction = hearing || canOpenHomeDeliveryFolder(offline);
-  return `<article class="kb-reminder-renewal kb-reminder-automation">
-    <div class="kb-reminder-renewal-heading"><strong>${hearing ? '已自动识别并添加开庭' : `已自动下载并归档 ${Number(item.file_count)} 份文书`}</strong><time>${escapeHtml(item.source_label || '')}</time></div>
-    <div class="kb-reminder-renewal-case" title="${caseTitle}">${caseTitle}</div>
-    <p class="kb-reminder-renewal-summary">${escapeHtml(detail || '')}</p>
-    <div class="kb-reminder-renewal-actions">
-      ${showAction ? `<button type="button" class="kb-reminder-renewal-action is-primary" data-reminder-detail="${index}">${hearing ? '查看开庭' : '打开文件夹'}</button>` : ''}
-      ${offline ? '' : `<button type="button" class="kb-reminder-renewal-action" data-reminder-notice-dismiss="${Number(item.id)}">知道了</button>`}
-    </div>
-  </article>`;
+function renderHomeReminderGroup(type, entries, overview) {
+  const { label, icon } = HOME_REMINDER_TABS[type];
+  if (type === 'judicialMessages' || type === 'mail') {
+    entries.sort((left, right) => (Date.parse(right.item.due_at) || 0) - (Date.parse(left.item.due_at) || 0));
+  }
+  if (overview) {
+    const { item, index } = entries[0];
+    const extra = entries.length - 1;
+    return `<section class="kb-reminder-popup-group" aria-label="${label}">
+      <div class="kb-reminder-group-label">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg>${label}
+        ${extra ? `<button type="button" data-reminder-tab="${type}" aria-label="查看${label}其余 ${extra} 条">另有 ${extra} 条 <span aria-hidden="true">›</span></button>` : ''}
+        ${homeReminderTime(item)}
+      </div>
+      ${renderHomeReminderRow(item, index, true)}
+    </section>`;
+  }
+  const pages = Math.ceil(entries.length / HOME_REMINDER_PAGE_SIZE);
+  homeReminderPage = Math.min(homeReminderPage, pages - 1);
+  const start = homeReminderPage * HOME_REMINDER_PAGE_SIZE;
+  const rows = entries.slice(start, start + HOME_REMINDER_PAGE_SIZE);
+  const renewal = type === HOME_PRESERVATION_RENEWALS;
+  const showAll = !HOME_AUTOMATION_TYPES.includes(type) && (!renewal || entries.length > 1);
+  return `<section class="kb-reminder-popup-group" aria-label="${label}">
+    ${rows.map(({ item, index }) => renderHomeReminderRow(item, index, false)).join('')}
+    ${pages > 1 ? `<div class="kb-reminder-paging">
+      <button type="button" data-reminder-page="${homeReminderPage - 1}" ${homeReminderPage ? '' : 'disabled'}>上一页</button>
+      <span>${homeReminderPage + 1} / ${pages}</span>
+      <button type="button" data-reminder-page="${homeReminderPage + 1}" ${homeReminderPage + 1 === pages ? 'disabled' : ''}>下一页</button>
+    </div>` : ''}
+    ${showAll ? `<button type="button" class="kb-reminder-view-all" data-reminder-group="${type}">查看全部${renewal ? '保全' : label} <span aria-hidden="true">↗</span></button>` : ''}
+  </section>`;
 }
 
-function renderHomeReminderPopup(counts = {}, { offline = false } = {}) {
+function renderHomeReminderPopup() {
   const host = $('reminder-popup-groups');
-  if (!host) return;
-  const grouped = new Map(HOME_REMINDER_ORDER.map(type => [type, []]));
+  const tabs = $('reminder-tabs');
+  const tabFocused = tabs.contains(document.activeElement);
+  const grouped = new Map(Object.keys(HOME_REMINDER_TABS).map(type => [type, []]));
   homeReminderItems.forEach((item, index) => grouped.get(item.type)?.push({ item, index }));
-  for (const type of ['judicialMessages', 'mail']) {
-    grouped.get(type).sort((left, right) => (Date.parse(right.item.due_at) || 0) - (Date.parse(left.item.due_at) || 0));
+  const types = [...grouped.keys()].filter(type => grouped.get(type).length);
+  const choices = types.length > 1 ? ['overview', ...types] : types;
+  if (!choices.includes(homeReminderPopupTab)) {
+    homeReminderPopupTab = choices[0] || 'overview';
+    homeReminderPage = 0;
+    host.scrollTop = 0;
   }
-  host.innerHTML = HOME_REMINDER_ORDER.map(type => {
-    const entries = grouped.get(type);
-    if (!entries.length) return '';
-    const label = entries[0].item.label || '提醒';
-    const count = type === 'preservations' ? entries.length : Number(counts[HOME_REMINDER_COUNT_KEYS[type] || type] || entries.length);
-    if (HOME_AUTOMATION_TYPES.includes(type)) {
-      const expanded = homeReminderExpandedAutomation.has(type);
-      const visible = expanded ? entries : entries.slice(0, HOME_AUTOMATION_PREVIEW_LIMIT);
-      return `<section class="kb-reminder-popup-group kb-reminder-popup-automation" aria-label="${escapeHtml(label)}">
-        <div class="kb-reminder-popup-group-head"><strong>${escapeHtml(label)} <span>${count}</span></strong></div>
-        <div class="kb-reminder-automation-list">
-          ${visible.map(({ item, index }) => renderHomeAutomationNotice(item, index, { offline })).join('')}
-        </div>
-        ${entries.length > HOME_AUTOMATION_PREVIEW_LIMIT ? `<button type="button" class="kb-reminder-automation-toggle" data-reminder-automation-toggle="${escapeHtml(type)}" aria-expanded="${expanded}">${expanded ? '收起' : `显示其余 ${entries.length - visible.length} 条`}</button>` : ''}
-      </section>`;
-    }
-    if (type === HOME_PRESERVATION_RENEWALS) {
-      return `<section class="kb-reminder-popup-group kb-reminder-popup-renewals" aria-label="财产保全续封">
-        <div class="kb-reminder-popup-group-head"><strong>财产保全续封 <span>${count}</span></strong>${count > HOME_RENEWAL_POPUP_LIMIT ? `<button type="button" data-reminder-group="${HOME_PRESERVATION_RENEWALS}">查看全部 <span aria-hidden="true">↗</span></button>` : ''}</div>
-        ${entries.slice(0, HOME_RENEWAL_POPUP_LIMIT).map(({ item, index }) => renderHomePreservationRenewal(item, index, { offline })).join('')}
-      </section>`;
-    }
-    return `<section class="kb-reminder-popup-group" aria-label="${escapeHtml(label)}">
-      <div class="kb-reminder-popup-group-head"><strong class="kind-${escapeHtml(type)}">${escapeHtml(label)} <span>${count}</span></strong><button type="button" data-reminder-group="${escapeHtml(type)}" aria-label="查看全部${escapeHtml(label)}">查看全部 <span aria-hidden="true">↗</span></button></div>
-      ${entries.slice(0, 4).map(({ item, index }) => `<button type="button" class="kb-reminder-popup-row" data-reminder-detail="${index}" title="打开${escapeHtml(item.title || label)}">
-        <span class="kb-reminder-popup-row-copy"><strong>${escapeHtml(item.title || '未命名事项')}</strong><small>${escapeHtml(item.summary || label)}</small></span><time>${escapeHtml(formatHomeReminderTime(item.due_at))}</time>
-      </button>`).join('')}
-    </section>`;
-  }).join('') || '<div class="kb-reminder-popup-empty">近两周没有待办到期，也没有新的未读提醒。</div>';
+  const overview = homeReminderPopupTab === 'overview';
+  const total = types.reduce((sum, type) => sum + grouped.get(type).length, 0);
+  $('reminder-popup-count').textContent = total ? `共 ${total} 条` : '';
+  tabs.innerHTML = choices.map(type => {
+    const selected = type === homeReminderPopupTab;
+    const label = type === 'overview' ? '概览' : `${HOME_REMINDER_TABS[type].label} <span>${grouped.get(type).length}</span>`;
+    return `<button type="button" role="tab" id="reminder-tab-${type}" data-reminder-tab="${type}"
+      aria-selected="${selected}" aria-controls="reminder-popup-groups" tabindex="${selected ? 0 : -1}">${label}</button>`;
+  }).join('');
+  if (total) host.setAttribute('aria-labelledby', `reminder-tab-${homeReminderPopupTab}`);
+  else host.removeAttribute('aria-labelledby');
+  host.innerHTML = (overview ? types : [homeReminderPopupTab])
+    .map(type => renderHomeReminderGroup(type, grouped.get(type), overview)).join('')
+    || '<div class="kb-reminder-popup-empty">近两周没有待办到期，也没有新的未读提醒。</div>';
   bindHomeReminderDetails(host);
-  host.querySelectorAll('[data-reminder-automation-toggle]').forEach(button => button.addEventListener('click', () => {
-    const type = button.dataset.reminderAutomationToggle;
-    const scrollTop = host.scrollTop;
-    if (homeReminderExpandedAutomation.has(type)) homeReminderExpandedAutomation.delete(type);
-    else homeReminderExpandedAutomation.add(type);
-    renderHomeReminderPopup(counts, { offline });
-    host.scrollTop = scrollTop;
-    host.querySelector(`[data-reminder-automation-toggle="${type}"]`)?.focus({ preventScroll: true });
-  }));
-  host.querySelectorAll('[data-reminder-group]').forEach(button => button.addEventListener('click', () => {
-    const item = grouped.get(button.dataset.reminderGroup)?.[0]?.item;
-    if (!item) return;
+  host.querySelector('[data-reminder-group]')?.addEventListener('click', () => {
+    const { item } = grouped.get(homeReminderPopupTab)[0];
     closeHomeReminderPopup();
     openHomeReminderItem({ ...item, id: 0, target: { ...item.target, item_id: 0, uid: '' } });
-  }));
+  });
+  if (tabFocused) focusHomeReminderTab();
 }
 
 function readHomeReminderOfflineSnapshot() {
@@ -252,8 +321,8 @@ function renderHomeReminderCenter(data, { offline = false, savedAt = '', mailSta
   const focusedItem = homeReminderItems[focused?.dataset.reminderDetail];
   const focusHost = list.contains(focused) ? list : $('reminder-popup-groups');
   homeReminderItems = Array.isArray(data?.items) ? data.items : [];
-  renderHomeReminderPopup(data?.counts, { offline });
-  if (homeReminderPopupOpen) positionHomeReminderPopup();
+  homeReminderOffline = offline;
+  if (homeReminderPopupOpen) renderHomeReminderPopup();
   if (!homeReminderItems.length) {
     list.innerHTML = '<div class="kb-reminder-empty" data-home-reminder-empty></div>';
     setHomeReminderStatus({ offline, savedAt, mailStatus });
@@ -275,7 +344,7 @@ function renderHomeReminderCenter(data, { offline = false, savedAt = '', mailSta
     const label = renewal ? (generated ? '续封已生成' : '续封待处理') : item.label || '提醒';
     const title = renewal ? item.summary || label : delivery ? `${item.title} · ${item.summary}` : `打开${label}详情`;
     const popupSummary = renewal || (delivery && !canOpenHomeDeliveryFolder(offline));
-    const action = popupSummary ? `${renewal ? 'data-reminder-renewal-summary ' : ''}data-reminder-popup-summary aria-haspopup="dialog" aria-controls="reminder-popup"` : `data-reminder-detail="${homeReminderItems.indexOf(item)}"`;
+    const action = popupSummary ? `${renewal ? 'data-reminder-renewal-summary ' : ''}data-reminder-popup-summary="${item.type}" aria-haspopup="dialog" aria-controls="reminder-popup"` : `data-reminder-detail="${homeReminderItems.indexOf(item)}"`;
     const time = delivery ? `${item.file_count} 份` : formatHomeReminderTime(item.due_at);
     return `<button class="kb-reminder-item${renewal ? ` is-renewal${generated ? '' : ' is-pending'}` : ''}${automated ? ' is-automation' : ''}" type="button" ${action} title="${escapeHtml(title)}">
       <span class="kb-reminder-kind kind-${escapeHtml(item.type)}">${escapeHtml(label)}</span>
@@ -441,6 +510,18 @@ function initHomeReminderCenter() {
     document.addEventListener('visibilitychange', updateHomeReminderAutoScroll);
   }
   if (popup && popup.parentElement !== document.body) document.body.appendChild(popup);
+  $('reminder-tabs')?.addEventListener('keydown', handleHomeReminderTabKey);
+  popup?.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (button?.dataset.reminderTab) selectHomeReminderTab(button.dataset.reminderTab);
+    if (button?.dataset.reminderPage) {
+      homeReminderPage = Number(button.dataset.reminderPage);
+      renderHomeReminderPopup();
+      const host = $('reminder-popup-groups');
+      host.scrollTop = 0;
+      host.focus({ preventScroll: true });
+    }
+  });
   document.addEventListener('click', event => {
     if (homeReminderPopupOpen && !$('reminder-popup')?.contains(event.target) && !homeReminderPopupTrigger?.contains(event.target) && !$('reminder-trigger')?.contains(event.target)) closeHomeReminderPopup();
   }, true);
@@ -448,7 +529,9 @@ function initHomeReminderCenter() {
     if (homeReminderPopupOpen && event.key === 'Escape') closeHomeReminderPopup({ restoreFocus: true });
   });
   window.addEventListener('resize', positionHomeReminderPopup);
-  document.addEventListener('scroll', positionHomeReminderPopup, true);
+  document.addEventListener('scroll', event => {
+    if (homeReminderPopupOpen && !popup.contains(event.target)) positionHomeReminderPopup();
+  }, true);
   const cached = readHomeReminderOfflineSnapshot();
   if (cached && !homeReminderItems.length) {
     homeReminderVersion = cached.version || homeReminderVersion;

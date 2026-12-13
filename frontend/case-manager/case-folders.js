@@ -109,7 +109,7 @@ async function loadCaseAutomationPanel(caseId) {
     if (panel.contains(caseFolderMenuTrigger)) hideCaseFolderMenu(false, true);
     panel.innerHTML = `${!caseId && state.editing?.isNew && !pendingFolder ? `<div class="intake-welcome"><div><span class="intake-eyebrow">从案件材料开始</span><h4>让 AI 帮你填写案件信息</h4><p>选择本地案件文件夹，再勾选起诉状、答辩状或合同等材料。识别后逐项核对，最后保存创建案件。</p></div><button class="btn primary" type="button" onclick="selectIntakeFolder(true)">选择案件材料 →</button></div>` : ''}
       <div class="case-section-head case-folder-head">
-        <h3>案件文件夹与文书</h3>
+        <h3>${caseDetailIcon('folder')}案件文件夹与文书</h3>
         <div class="case-folder-actions">
           ${binding.available ? `<button class="btn case-folder-finder-btn" type="button" onclick="openCaseFolder(${caseId})">在 Finder 中打开</button>` : ''}
           ${!binding.bound ? `<button class="btn case-folder-finder-btn" type="button" onclick="selectCaseFolder(${caseId})">绑定案件文件夹</button>` : ''}

@@ -238,6 +238,7 @@
       scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;
     }
     .mail-list { padding: var(--apex-space-1); }
+    #older-mail-btn[hidden] { display: none; }
     .mail-list-status {
       flex: 0 0 auto; min-height: 29px; padding: 6px var(--apex-space-3); border-top: 1px solid var(--line);
       color: var(--secondary); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere;
@@ -706,7 +707,8 @@
         <button class="btn btn-secondary" id="team-clear-selection" type="button" hidden>取消选择</button>
       </div>
       <div class="mail-list" id="mail-list"><div class="empty">正在加载邮件…</div></div>
-      <div class="mail-list-status" id="cache-hint"></div>
+      <button class="btn btn-secondary" id="older-mail-btn" type="button" hidden>加载更早的邮件</button>
+      <div class="mail-list-status" id="cache-hint" role="status"></div>
     </div>
     <div class="panel panel-reading">
       <div class="detail-scroll" id="detail-scroll">
@@ -867,6 +869,7 @@
         (ACCOUNTS[preferredAccount] ? preferredAccount : (configuredAccounts[0] || 'qq_mail'));
       var accountMeta = ACCOUNTS[currentAccount];
       var MAX_CACHE = 300;
+      var historyKey = null, historyCursor = null, browsingHistory = false;
       var MAIL_BODY_VERSION = 3;
       var currentUid = null;
       var currentMail = null;
@@ -1299,10 +1302,10 @@
         });
       }
 
-      function trimCache(cache) {
+      function trimCache(cache, keepOlder) {
         cache.order = sortMailUids(cache, cache.order);
         if (cache.order.length > MAX_CACHE) {
-          var removed = cache.order.splice(MAX_CACHE);
+          var removed = keepOlder ? cache.order.splice(0, cache.order.length - MAX_CACHE) : cache.order.splice(MAX_CACHE);
           removed.forEach(function (uid) { delete cache.mails[uid]; });
         }
       }
@@ -1443,8 +1446,10 @@
       }
 
       function loadMails(options) {
+        var older = !!(options && options.older);
         var silent = !!(options && options.silent);
-        var preserveScroll = silent || !!(options && options.preserveScroll);
+        var preserveScroll = older || silent || !!(options && options.preserveScroll);
+        if (older && (!historyCursor || pendingMailRequests)) return;
         if (silent && pendingMailRequests) return;
         var request = ++mailRequest, folder = currentFolder, revision = accountRevision;
         var observedScope = accountScope;
@@ -1463,10 +1468,36 @@
           account: currentAccount,
           folder: folder
         });
-        return fetch('/api/qq-mail/mails?' + params.toString(), { cache: 'no-store' })
-          .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
+        var queryKey = [folder, params.get('unread_only'), params.get('keyword')].join('|');
+        if (older && historyKey !== queryKey + '|' + folderScopes.get(folder)) {
+          pendingMailRequests -= 1;
+          return loadMails();
+        }
+        if (older) {
+          params.set('before_uid', historyCursor);
+          params.set('cache_scope', folderScopes.get(folder));
+          $('older-mail-btn').disabled = true;
+        }
+        function fetchMailPage() {
+          return fetch('/api/qq-mail/mails?' + params.toString(), { cache: 'no-store' })
+            .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
+            .then(function (pack) {
+              if (!older || pack.status !== 200 || request !== mailRequest || revision !== accountRevision || folder !== currentFolder) return pack;
+              if (pack.body.cache_scope !== folderScopes.get(folder)) return pack;
+              var mails = pack.body.mails || [], next = pack.body.next_before_uid;
+              var allCached = mails.length && mails.every(function (mail) { return !!cache.mails[mail.uid]; });
+              if (allCached && next) {
+                if (Number(next) >= Number(params.get('before_uid'))) throw new Error('历史邮件分页未能前进，请刷新重试');
+                params.set('before_uid', next);
+                return fetchMailPage();
+              }
+              return pack;
+            });
+        }
+        return fetchMailPage()
           .then(function (pack) {
             if (request !== mailRequest || folder !== currentFolder || revision !== accountRevision) return;
+            if (pack.status === 409 && older) { acceptFolderScope(folder, null); historyCursor = null; loadMails(); return; }
             if (!reconcileAccountScope(observedScope, pack.body.account_scope)) return;
             if (acceptAccountScope(pack.body.account_scope)) loadStatus();
             revision = accountRevision;
@@ -1477,17 +1508,30 @@
             acceptFolderScope(folder, scope);
             cache = readCache(folder);
             var seen = new Set(cache.order);
-            var freshCount = 0;
+            var freshCount = 0, newUids = [];
             (pack.body.mails || []).forEach(function (mail) {
               var isNew = !seen.has(mail.uid) && !cache.mails[mail.uid];
-              if (isNew) freshCount += 1;
+              if (isNew) { freshCount += 1; newUids.push(mail.uid); }
               cacheMailSummary(cache, mail, isNew);
             });
-            trimCache(cache);
+            queryKey += '|' + scope;
+            if (older || historyKey !== queryKey) {
+              if (!older) browsingHistory = false;
+              else browsingHistory = true;
+              historyKey = queryKey;
+              historyCursor = pack.body.next_before_uid || null;
+            }
+            $('older-mail-btn').hidden = !scope || !historyCursor;
+            trimCache(cache, browsingHistory);
             writeCache(cache, folder);
             renderMailList(cache, visibleMailUids(cache), { preserveScroll: preserveScroll });
+            if (older && newUids.length) {
+              var list = $('mail-list');
+              var newRow = newUids.map(function (uid) { return list.querySelector('[data-uid="' + CSS.escape(uid) + '"]'); }).find(Boolean);
+              if (newRow) list.scrollTop += newRow.getBoundingClientRect().top - list.getBoundingClientRect().top;
+            }
             $('cache-hint').textContent = scope
-              ? '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false }) + ' · 已缓存 ' + cache.order.length + ' 封 · 本次新增 ' + freshCount + ' 封'
+              ? '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false }) + ' · 已缓存 ' + cache.order.length + ' 封 · ' + (older ? '本次加载更早邮件 ' : '本次新增 ') + freshCount + ' 封'
               : '暂无法验证邮箱文件夹，当前仅显示本次收取的摘要';
             if (scope) refreshTeamLabels(false);
             if (folder === 'inbox' && pendingReminder) {
@@ -1509,7 +1553,7 @@
             }
             $('cache-hint').textContent = (cache.order.length ? '正在显示本地缓存；' : '') + '同步失败，请刷新重试：' + (err.message || '网络错误');
           })
-          .finally(function () { pendingMailRequests -= 1; });
+          .finally(function () { pendingMailRequests -= 1; $('older-mail-btn').disabled = false; });
       }
 
       function classifyEnglishMails() {
@@ -2368,6 +2412,9 @@
           sessionFrames[id] = frame; document.body.appendChild(frame);
         }
         activeSessionAccount = id;
+        var sessionUrl = new URL(location.href);
+        sessionUrl.searchParams.set('account', id);
+        history.replaceState(history.state, '', sessionUrl.href);
         window.ApexLifecycle?.setLocalActive(id === currentAccount);
         syncSessionVisibility();
       }
@@ -2464,6 +2511,7 @@
         if (!$('mail-count-options').hidden && !event.target.closest('.mail-count')) setMailCountOptions(false);
       });
       $('list-btn').addEventListener('click', loadMails);
+      $('older-mail-btn').addEventListener('click', function () { loadMails({ older: true }); });
       $('collect-one-btn').addEventListener('click', collectCurrent);
       $('delete-mail-btn').addEventListener('click', deleteCurrent);
       $('mark-unread-btn').addEventListener('click', markCurrentUnread);

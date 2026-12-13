@@ -91,6 +91,7 @@ function restoreArticleReadPositionInTab(tabId, articleId) {
   let lastApplied = null;
   const tryApply = () => {
     if (!scroller?.isConnected) return;
+    if ($(`tab-detail-search-input-${tabId}`)?.value.trim()) return;
     // 用户已手动滚动：放弃校正，避免把用户拽回原位
     if (lastApplied !== null && Math.abs(scroller.scrollTop - lastApplied) > 2) return;
     const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);

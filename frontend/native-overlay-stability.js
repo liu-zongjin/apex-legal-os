@@ -52,6 +52,16 @@
     }
   }
 
+  function accessibleFrameDocument(frame) {
+    if (frame.hasAttribute('sandbox') && !frame.sandbox.contains('allow-same-origin')) return null;
+    try {
+      return frame.contentDocument;
+    } catch (error) {
+      if (error.name === 'SecurityError') return null;
+      throw error;
+    }
+  }
+
   // An external document can also be presented through the same-origin reader proxy.
   function hasVisibleExternalFrame(doc) {
     for (const frame of doc.querySelectorAll('iframe')) {
@@ -60,7 +70,7 @@
       if (!rect.width || !rect.height || rect.bottom <= 0 || rect.right <= 0 ||
           rect.top >= view.innerHeight || rect.left >= view.innerWidth ||
           view.getComputedStyle(frame).visibility !== 'visible') continue;
-      const embedded = frame.contentDocument;
+      const embedded = accessibleFrameDocument(frame);
       if (!embedded || embedded.location?.pathname === '/api/proxy' || hasVisibleExternalFrame(embedded)) return true;
     }
     return false;
@@ -132,12 +142,13 @@
 
     function installFrame(frame) {
       embeddedFrames.add(frame);
-      if (frame.contentDocument) install(frame.contentDocument);
+      const embedded = accessibleFrameDocument(frame);
+      if (embedded) install(embedded);
     }
 
     function refreshTree() {
       candidates.forEach(refresh);
-      embeddedFrames.forEach(frame => attached.get(frame.contentDocument)?.());
+      embeddedFrames.forEach(frame => attached.get(accessibleFrameDocument(frame))?.());
     }
     attached.set(doc, bridge ? refreshTree : null);
     doc.addEventListener('load', event => {
@@ -179,7 +190,7 @@
         embeddedFrames.forEach(frame => { if (!frame.isConnected) embeddedFrames.delete(frame); });
       }
       dirty.forEach(refresh);
-      frames.forEach(frame => attached.get(frame.contentDocument)?.());
+      frames.forEach(frame => attached.get(accessibleFrameDocument(frame))?.());
     }).observe(doc.documentElement, {subtree: true, childList: true, attributes: true,
       attributeFilter: ['class', 'style', 'hidden', 'aria-hidden']});
     doc.addEventListener('transitionend', event => {

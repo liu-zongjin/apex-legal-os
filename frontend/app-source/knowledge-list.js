@@ -402,7 +402,7 @@ function renderAuthoritativeResultCard(item, type) {
       </div>
       <div class="authoritative-result-actions">
         <a class="btn-secondary" href="${escapeAttr(item.source_url || '#')}" target="_blank" rel="noopener">查看官方原文</a>
-        <button class="btn-primary" onclick="importNationalLaw('${escapeAttr(item.bbbs || '')}', this)">一键添加</button>
+        <button class="btn-primary" data-bbbs="${escapeAttr(item.bbbs)}" onclick="importNationalLaw(this.dataset.bbbs, this)">一键添加</button>
       </div>
     </article>`;
   }
@@ -491,7 +491,8 @@ async function importAuthoritativeWebResult(button) {
         title: item.title, source: item.source || item.host || '权威官网',
       }),
     });
-    button.textContent = data.duplicate ? '已在知识库' : '已添加';
+    if (data.id) button.outerHTML = collectedArticleButton(data.id);
+    else button.textContent = data.duplicate ? '已在知识库' : '已添加';
     showToast(data.duplicate ? '该内容已在知识库中' : '已添加到法律操作系统');
     loadStats(); loadDomains(); loadAuthors();
   } catch (e) {

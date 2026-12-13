@@ -369,7 +369,7 @@ def _uid_set(
     folder: str = "inbox",
     account: str = "qq_mail",
     *,
-    _selected: bool = False,
+    _selected: bool = False, before_uid: Optional[int] = None,
 ) -> List[str]:
     if not _selected:
         mailbox = _folder_name(folder, account)
@@ -395,6 +395,8 @@ def _uid_set(
     if status != "OK":
         return []
     ids = data[0].split() if data and data[0] else []
+    if before_uid is not None:
+        ids = [item for item in ids if item.isdigit() and int(item) < before_uid]
     # 返回最新在前、最多 limit 条。
     return [item.decode("ascii", errors="replace") for item in ids[-max(1, min(limit, MAX_LIST_MAILS)):]][::-1]
 
@@ -612,15 +614,17 @@ def list_mails(limit: int = 20, unread_only: bool = False, keyword: str = "", ac
 def list_mail_page(
     limit: int = 20, unread_only: bool = False, keyword: str = "",
     account: str = "qq_mail", folder: str = "inbox",
+    before_uid: Optional[int] = None, expected_scope: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Read summaries from the selected mailbox generation on this connection."""
     mailbox = _folder_name(folder, account)
     client = _connect(account)
     try:
-        scope = _select_mailbox_scope(client, mailbox)
+        scope = _select_mailbox_scope(client, mailbox, expected_scope=expected_scope)
         account_scope = _client_account_scope(client)
         page = {"mails": [], "cache_scope": scope, "account_scope": account_scope}
-        uids = _uid_set(client, limit, unread_only, keyword, folder, account, _selected=True)
+        uids = _uid_set(client, limit, unread_only, keyword, folder, account, _selected=True, before_uid=before_uid)
+        page["next_before_uid"] = uids[-1] if len(uids) == limit else None
         if not uids:
             if scope:
                 _patch_summary_cache(account, folder, scope, {}, refresh=True)

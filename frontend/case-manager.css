@@ -2297,7 +2297,7 @@
       align-content: start;
       position: sticky;
       top: 0;
-      max-height: calc(100dvh - 160px);
+      max-height: var(--case-detail-height, calc(100dvh - 160px));
       overflow-y: auto;
       overscroll-behavior: contain;
     }
@@ -8402,11 +8402,6 @@
     }
     .drawer-mask.show { animation: drawerMaskIn var(--apex-duration-normal) ease-out; }
     @keyframes drawerMaskIn { from { opacity: 0; } to { opacity: 1; } }
-    .drawer .case-detail-shortcut[aria-expanded="true"] {
-      color: var(--case-accent-ink);
-      background: var(--primary-weak);
-      border-color: var(--case-accent-ink);
-    }
     .drawer {
       --drawer-gutter: var(--apex-space-4);
       --drawer-secondary: color-mix(in srgb, var(--muted) 80%, var(--text));
@@ -8437,10 +8432,185 @@
     }
     .drawer-head-actions:empty { display: none; }
     .case-drawer-title {
+      min-width: 0;
       display: -webkit-box;
       -webkit-line-clamp: 2;
       -webkit-box-orient: vertical;
       overflow: hidden;
+    }
+    /* 只有已保存案件使用悬浮玻璃面板。与新建、提醒和合同共用的抽屉保持原布局。 */
+    #drawerCloseButton svg, .case-detail-icon { display: none; }
+    .drawer:has(> .drawer-body > .case-detail-view) {
+      --case-sheen: inset 0 1px 0 var(--apex-glass-border);
+      --case-depth: var(--case-sheen), var(--apex-shadow-sm), 0 6px 18px -10px var(--apex-border-subtle);
+      --case-card: color-mix(in srgb, var(--panel) 88%, transparent);
+      --case-well: color-mix(in srgb, var(--apex-text-secondary) 8%, transparent);
+      --case-glass: linear-gradient(150deg, var(--apex-glass-border), transparent 75%), var(--apex-glass);
+      --case-rim: color-mix(in srgb, var(--apex-glass-border) 84%, var(--hairline));
+      --case-shade: radial-gradient(ellipse 55% 38% at 0 0, var(--kb-theme-soft), transparent),
+        radial-gradient(ellipse 60% 58% at 100% 12%, color-mix(in srgb, var(--apex-text-secondary) 14%, transparent), transparent),
+        linear-gradient(150deg, var(--apex-glass-border), transparent 46%, var(--case-well));
+      background: var(--case-shade), var(--bg);
+      color: var(--text);
+      border: none;
+      font-family: var(--apex-font-sans);
+    }
+    @media (min-width: 901px) {
+      /* WebKit 的离屏渲染可能跳过 backdrop-filter，直接柔化被遮挡的那一层。 */
+      .shell:has(~ .drawer.show:not(.series-child-detail-overlay) > .drawer-body > .case-detail-view),
+      .drawer.show.series-child-detail-overlay:has(> .drawer-body > .case-detail-view) ~ .series-workspace.show {
+        filter: saturate(85%) blur(calc(var(--apex-blur) / 3));
+      }
+      .drawer-mask.show:has(+ .drawer > .drawer-body > .case-detail-view) {
+        background: rgb(0 0 0 / 14%);
+      }
+      /* 保持左侧 24vw 给台账，右边缘与台账浮窗采用相同的留白。 */
+      .drawer.detail-mode:has(> .drawer-body > .case-detail-view) {
+        inset: var(--apex-space-2) var(--apex-space-2) auto auto;
+        width: calc(76vw - var(--apex-space-2));
+        height: calc(100dvh - 2 * var(--apex-space-2));
+        background: var(--case-shade), color-mix(in srgb, var(--bg) 84%, transparent);
+        border-radius: var(--apex-space-6);
+        border: 1px solid var(--case-rim);
+        box-shadow: var(--case-sheen), var(--apex-shadow-float);
+        -webkit-backdrop-filter: saturate(145%) blur(var(--apex-blur));
+        backdrop-filter: saturate(145%) blur(var(--apex-blur));
+      }
+    }
+    /* 外侧间距不跟着正文滚动，首尾留出渐隐区，定位或键盘聚焦时避开渐隐区。 */
+    .drawer .drawer-body:has(> .case-detail-view) {
+      --case-scroll-edge: var(--apex-space-4);
+      background: transparent;
+      margin-block: var(--apex-space-2);
+      padding-block: var(--case-scroll-edge);
+      scroll-padding-block: var(--case-scroll-edge);
+      /* 异步载入文书后由分区导航校准位置，避免 WebKit 重复补偿。 */
+      overflow-anchor: none;
+      scrollbar-width: thin;
+      overscroll-behavior: contain;
+      mask-image: linear-gradient(transparent var(--apex-space-1), black var(--case-scroll-edge),
+        black calc(100% - var(--case-scroll-edge)), transparent calc(100% - var(--apex-space-1)));
+    }
+    .drawer.detail-mode .drawer-head:has(.case-drawer-symbol) {
+      padding-block: var(--apex-space-3);
+      min-height: 0;
+      border: 0;
+      background: transparent;
+    }
+    .drawer .drawer-head h2:has(.case-drawer-symbol) {
+      display: flex;
+      align-items: center;
+      gap: var(--apex-space-3);
+      font-size: 20px;
+      font-weight: 650;
+      text-wrap: pretty;
+    }
+    .case-drawer-symbol, .drawer-head:has(.case-drawer-symbol) #drawerCloseButton,
+    .drawer .drawer-foot:has(.case-detail-shortcuts) > .btn {
+      display: inline-grid;
+      place-items: center;
+      flex: none;
+      color: var(--drawer-secondary);
+      border-radius: var(--apex-radius-xl);
+      border: 1px solid var(--case-rim);
+      background: var(--case-glass);
+      box-shadow: var(--case-depth);
+    }
+    .drawer .case-drawer-symbol {
+      width: 36px;
+      height: 36px;
+      border-radius: var(--apex-radius-md);
+      color: var(--case-accent-ink);
+    }
+    .case-drawer-symbol .case-detail-icon { width: 22px; height: 22px; }
+    .case-drawer-stage {
+      flex: none;
+      max-width: min(18vw, 12em);
+      padding: var(--apex-space-1) var(--apex-space-2);
+      border-radius: var(--apex-radius-md);
+      color: var(--case-accent-ink);
+      background: var(--kb-theme-soft);
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .drawer-head:has(.case-drawer-symbol) #drawerCloseButton {
+      width: var(--apex-close-hit);
+      height: var(--apex-close-hit);
+      padding: 0;
+    }
+    .drawer-head:has(.case-drawer-symbol) #drawerCloseButton span { display: none; }
+    .drawer-head:has(.case-drawer-symbol) #drawerCloseButton svg,
+    .drawer:has(> .drawer-body > .case-detail-view) .case-detail-icon { display: block; flex: none; }
+    .drawer-head:has(.case-drawer-symbol) #drawerCloseButton:hover,
+    .drawer .drawer-foot:has(.case-detail-shortcuts) > .btn:hover {
+      color: var(--text);
+      background: var(--panel);
+    }
+
+    /* 沿用主导航的玻璃滑块，窄屏保留完整分区和横向滚动。 */
+    .case-detail-nav { display: none; }
+    .case-detail-nav:not(:empty):has(+ .drawer-body > .case-detail-view) {
+      display: flex;
+      flex: none;
+      margin-inline: var(--drawer-gutter);
+      padding: var(--apex-space-1);
+      overflow-x: auto;
+      scrollbar-width: none;
+      overscroll-behavior-x: contain;
+      border: 1px solid var(--case-rim);
+      border-radius: var(--apex-space-5);
+      background: var(--case-well);
+      box-shadow: inset 0 1px 2px var(--hairline), 0 1px 0 var(--apex-glass-border);
+    }
+    .case-detail-nav::-webkit-scrollbar { display: none; }
+    .case-detail-nav button {
+      appearance: none;
+      flex: 1 0 auto;
+      padding-inline: var(--apex-space-2);
+      min-height: var(--apex-close-hit);
+      white-space: nowrap;
+      border: 0;
+      border-radius: var(--apex-radius-xl);
+      background: transparent;
+      color: var(--drawer-secondary);
+      font-size: 13px;
+      font-weight: 550;
+      transition: color var(--apex-duration-fast), background-color var(--apex-duration-fast);
+    }
+    .case-detail-nav button:hover { color: var(--text); background: var(--apex-glass-border); }
+    .case-detail-nav button[aria-current="location"] { color: var(--case-accent-ink); font-weight: 650; }
+    .case-detail-nav:has(+ .drawer-body > .contact-editing) .case-nav-aside { display: none; }
+    @media (min-width: 901px) {
+      .case-detail-nav .case-nav-aside { display: none; }
+      /* 窗口变窄的同一帧内，旧的滑块位置不能把导航撑出横向滚动条。 */
+      .case-detail-nav { container-type: inline-size; }
+      .case-detail-nav.apex-glass-tabs.glass-ready::after {
+        transform: translateX(min(var(--glass-x), 100cqi + var(--apex-space-1) - var(--glass-width)));
+      }
+    }
+    @media (min-width: 901px) and (max-width: 1150px) {
+      .case-detail-nav button { padding-inline: var(--apex-space-1); }
+    }
+    @media (min-width: 901px) and (max-width: 1000px) {
+      .case-detail-nav button { font-size: 12px; padding-inline: 0; }
+    }
+    @media (max-width: 900px) {
+      .case-detail-nav button { min-height: 36px; padding-inline: var(--apex-space-3); }
+      .case-detail-nav button[aria-current="location"] {
+        background: var(--case-glass);
+        box-shadow: var(--case-depth);
+      }
+      .drawer .drawer-head h2:has(.case-drawer-symbol) { gap: var(--apex-space-2); font-size: 17px; }
+    }
+    .drawer [data-case-nav] h3:focus-visible {
+      outline: 2px solid var(--case-accent-ink);
+      outline-offset: -2px;
+    }
+    .drawer [data-case-current] :is(.case-detail-icon, .record-section-toggle > span, .court-activity-title h3) {
+      color: var(--case-accent-ink);
     }
     .drawer .drawer-body { padding: var(--drawer-gutter); background: var(--bg); }
     .drawer .drawer-foot { padding-block: var(--apex-space-2); }
@@ -8596,6 +8766,358 @@
     @media (max-width: 720px) {
       .drawer { --drawer-gutter: var(--apex-space-3); }
       .drawer .new-case-flow-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    /* 正文用低透明度的阅读面，滚动时不逐卡做背景滤镜。 */
+    .drawer .case-detail-view :is(.detail-section, .audit-panel),
+    .drawer .case-detail-view + .court-activity-panel {
+      border-radius: var(--apex-radius-xl);
+      border: 1px solid var(--case-rim);
+      background: var(--case-card);
+      box-shadow: var(--case-depth);
+    }
+    @media (min-width: 901px) {
+      .case-detail-view .case-detail-side {
+        scrollbar-width: thin;
+        mask-image: linear-gradient(black calc(100% - var(--apex-space-3)), transparent);
+      }
+    }
+    .drawer .case-detail-view .detail-section > h3,
+    .case-detail-view .record-section .record-section-toggle,
+    .case-detail-view + .court-activity-panel .court-activity-head {
+      background: transparent;
+      border: none;
+    }
+    .case-detail-view :is(.case-section-head > span:first-child, .audit-panel-head h3, .case-folder-head h3),
+    .case-detail-view #caseAutomationPanel > h3 {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--apex-space-2);
+      font-size: 15px;
+      font-weight: 650;
+    }
+    .case-detail-view .case-detail-icon { color: var(--drawer-secondary); }
+    .case-detail-view .case-section-head .case-section-edit {
+      background: var(--case-well);
+      border-radius: 50%;
+      transition: color var(--apex-duration-fast), background-color var(--apex-duration-fast);
+    }
+    .case-detail-view .case-section-head .case-section-edit:enabled:hover {
+      color: var(--case-accent-ink);
+      background: var(--kb-theme-soft);
+    }
+    .case-detail-view .case-section-head .case-section-edit svg { width: 16px; height: 16px; }
+    .case-detail-view .case-editable-section:has(> .case-section-editor) {
+      border-color: var(--kb-theme-line);
+      background: var(--panel);
+    }
+    .case-detail-view .record-section .record-section-toggle:hover { background: var(--case-well); }
+    .case-detail-view .record-section .record-card { border-color: var(--hairline); border-radius: var(--apex-radius-md); }
+    .case-detail-view .record-section .record-card-head { background: var(--panel-soft); }
+    .case-detail-view + .court-activity-panel .court-activity-head { flex-wrap: wrap; }
+    .case-detail-view + .court-activity-panel .court-activity-title { flex-wrap: wrap; }
+    .case-detail-view + .court-activity-panel .court-activity-list { padding-top: 0; }
+
+    /* 案件名称始终独占一行，宽屏将另外四项排在同一视线上。 */
+    .case-detail-view .case-editable-section > .detail-list {
+      padding: 0 var(--drawer-gutter) var(--apex-space-3);
+      align-items: baseline;
+      grid-template-columns: auto minmax(0, 1fr);
+      column-gap: var(--apex-space-4);
+    }
+    .case-detail-view .case-editable-section > .detail-list :is(dt, dd) {
+      min-height: 0;
+      border: 0;
+      background: transparent;
+      padding: var(--apex-space-1) 0;
+      overflow-wrap: anywhere;
+    }
+    .case-detail-view .case-editable-section > .detail-list dt {
+      /* color-theme.css 为通用深色表单强制设置了底色，详情阅读态不需要色块。 */
+      background: transparent !important;
+      color: var(--drawer-secondary) !important;
+      font-weight: 500;
+    }
+    .case-detail-view .case-editable-section > .detail-list dd { font-weight: 500; color: var(--text); }
+    .case-detail-view .case-editable-section > .detail-list dd:first-of-type { font-size: 14px; font-weight: 600; }
+    @container case-summary (min-width: 600px) {
+      .case-detail-view .case-editable-section > .detail-list {
+        grid-template-columns: minmax(0, 1.35fr) minmax(0, .65fr) repeat(2, minmax(0, 1fr));
+      }
+      .case-detail-view .detail-list > :is(dt, dd):first-of-type { grid-column: 1 / -1; }
+      .case-detail-view .detail-list > dt:not(:first-of-type) { grid-area: 3 / auto; margin-top: var(--apex-space-2); }
+      .case-detail-view .detail-list > dd:not(:first-of-type) { grid-area: 4 / auto; }
+      .case-detail-view .case-editable-section > .detail-list dd { padding: 0; }
+    }
+
+    .case-detail-view .detail-section > .detail-table-wrap {
+      container: case-data / inline-size;
+      padding: 0 var(--apex-space-2) var(--apex-space-1);
+    }
+    .case-detail-view .detail-section > .detail-table-wrap th {
+      background: var(--case-well);
+      border: none;
+      box-shadow: none;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      font-weight: 500;
+    }
+    .case-detail-view .mini-table th:first-child { border-radius: var(--apex-radius-md) 0 0 var(--apex-radius-md); }
+    .case-detail-view .mini-table th:last-child { border-radius: 0 var(--apex-radius-md) var(--apex-radius-md) 0; }
+    .case-detail-view td[data-label] { overflow-wrap: anywhere; border-radius: 0; }
+    .case-detail-view td[data-label]:empty::after { content: '—'; color: var(--muted); }
+    .case-detail-view .case-editable-section :is(td, dd)[data-copy-field]:hover { background: var(--kb-theme-soft); }
+    .case-detail-view .case-editable-section :is(td, dd)[data-copy-field].copied { background: var(--success-bg); }
+
+    /* 案号概览只占一屏。向左滑动后，案号贴住左侧，日期与案号始终在同一行。 */
+    .case-detail-view .case-number-step {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--apex-space-2);
+      margin-inline-start: auto;
+      padding: 0 var(--apex-space-3);
+      min-height: var(--apex-close-hit);
+      border: 0;
+      border-radius: var(--apex-radius-xl);
+      background: transparent;
+      color: var(--case-accent-ink);
+      cursor: pointer;
+      font: 550 12px var(--apex-font-sans);
+    }
+    .case-detail-view .case-number-step:hover { background: var(--kb-theme-soft); }
+    .case-detail-view .case-number-step::after {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border: solid currentColor;
+      border-width: 1.5px 1.5px 0 0;
+      transform: rotate(45deg);
+    }
+    .case-detail-view .case-number-step.is-back { flex-direction: row-reverse; }
+    .case-detail-view .case-number-step.is-back::after { transform: rotate(-135deg); }
+    .case-detail-view #caseNumberScroll {
+      width: auto;
+      margin-inline: var(--apex-space-2);
+      padding-inline: 0;
+      overscroll-behavior-x: contain;
+      scroll-snap-type: x mandatory;
+      scrollbar-width: thin;
+      border-radius: var(--apex-radius-md);
+    }
+    .case-detail-view #caseNumberScroll:focus-visible { outline: 2px solid var(--focus); }
+    .case-detail-view .case-no-collapse-bar {
+      margin: 0 var(--apex-space-2) var(--apex-space-2);
+      padding: var(--apex-space-1) var(--apex-space-2) var(--apex-space-1) var(--apex-space-3);
+      border: 0;
+      border-radius: var(--apex-radius-md);
+      background: var(--case-well);
+    }
+    .case-detail-view .case-no-collapse-bar .btn {
+      flex: none;
+      color: var(--case-accent-ink);
+      border-color: var(--case-rim);
+      border-radius: var(--apex-radius-xl);
+      background: var(--case-glass);
+    }
+    .case-detail-view .case-number-mini:not(.detail-edit-table) {
+      --nature-width: 21cqi;
+      --number-width: clamp(120px, 36cqi, 300px);
+      --date-width: calc((100cqi - var(--number-width)) / 4);
+      min-width: 0;
+      border-collapse: separate;
+      border-spacing: 0;
+    }
+    .case-detail-view #caseNumberScroll :is(th, td):first-child { width: var(--nature-width); }
+    .case-detail-view #caseNumberScroll :is(th, td):nth-child(2) {
+      width: var(--number-width);
+      position: sticky;
+      left: 0;
+      z-index: 1;
+      font-weight: 600;
+      background: var(--panel);
+      border-radius: 0;
+    }
+    .case-detail-view #caseNumberScroll th:nth-child(2) { background: color-mix(in srgb, var(--apex-text-secondary) 8%, var(--panel)); }
+    .case-detail-view #caseNumberScroll td:nth-child(2):hover { background: color-mix(in srgb, var(--kb-theme-ink) 8%, var(--panel)); }
+    .case-detail-view #caseNumberScroll td:nth-child(2).copied { background: color-mix(in srgb, var(--success) 12%, var(--panel)); }
+    .case-detail-view #caseNumberScroll :is(th, td):nth-child(3) { width: calc(100cqi - var(--nature-width) - var(--number-width)); }
+    .case-detail-view #caseNumberScroll :is(th, td):nth-child(n+4) {
+      width: var(--date-width);
+      padding-inline: var(--apex-space-2);
+      scroll-margin-inline-start: var(--number-width);
+    }
+    .case-detail-view #caseNumberScroll th:is(:nth-child(3), :last-child) {
+      scroll-snap-align: end;
+      border-radius: 0 var(--apex-radius-md) var(--apex-radius-md) 0;
+    }
+    @container case-data (max-width: 699px) {
+      .case-detail-view #caseNumberScroll .case-number-mini { --date-width: calc((100cqi - var(--number-width)) / 2); }
+      .case-detail-view #caseNumberScroll th:nth-child(5) { scroll-snap-align: end; }
+    }
+    @container case-data (max-width: 490px) {
+      .case-detail-view #caseNumberScroll :is(th, td):nth-child(n) { padding-inline: var(--apex-space-1); }
+      .case-detail-view [data-case-inline-section="parties"] .mini-table,
+      .case-detail-view [data-case-inline-section="parties"] tbody { display: block; }
+      .case-detail-view [data-case-inline-section="parties"] thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+      .case-detail-view [data-case-inline-section="parties"] tr {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr);
+        padding-block: var(--apex-space-1);
+      }
+      .case-detail-view [data-case-inline-section="parties"] tbody tr + tr { border-top: 1px solid var(--hairline); }
+      .case-detail-view [data-case-inline-section="parties"] td { border: 0; padding: var(--apex-space-1) var(--apex-space-2); }
+      .case-detail-view [data-case-inline-section="parties"] td:last-child { grid-column: 1 / -1; }
+      .case-detail-view [data-case-inline-section="parties"] td::before {
+        display: block;
+        content: attr(data-label);
+        color: var(--drawer-secondary);
+        font-size: 12px;
+        margin-bottom: var(--apex-space-1);
+      }
+    }
+
+    /* 侧栏保持独立滚动，时间线的竖线只连接相邻事件。 */
+    .case-detail-view .audit-panel .audit-panel-head {
+      min-height: 44px;
+      background: var(--panel);
+      padding-block: var(--apex-space-2);
+      border: none;
+    }
+    .case-detail-view .audit-panel-head > span { color: var(--drawer-secondary); font-variant-numeric: tabular-nums; }
+    .case-detail-view .audit-panel .audit-list { padding: 0 var(--drawer-gutter) var(--drawer-gutter); gap: 0; }
+    .case-detail-view .co-online-panel .co-link-row {
+      padding: var(--apex-space-1) 0;
+      border: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    .case-detail-view .co-link-group + .co-link-group,
+    .case-detail-view .co-link-row + .co-link-row { padding-top: var(--apex-space-3); border-top: 1px solid var(--hairline); }
+    .case-detail-view .co-online-panel .co-link-foot { border: none; padding-top: var(--apex-space-1); }
+    .case-detail-view .co-link-actions .court-action { border-radius: var(--apex-radius-xl); }
+    .case-detail-view .co-link-actions .court-action.co-link-secondary { background: var(--case-well); border-color: transparent; }
+    .case-detail-view .co-online-panel .co-link-title { font-size: 14px; }
+    .case-detail-view .co-online-panel .co-link-meta { gap: var(--apex-space-1); }
+    .case-detail-view .audit-list .audit-card {
+      position: relative;
+      padding: var(--apex-space-1) 0 var(--apex-space-4) var(--apex-space-5);
+      gap: var(--apex-space-1);
+      border: none;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    .case-detail-view .audit-list .audit-card:last-child { padding-bottom: 0; }
+    .case-detail-view .audit-card::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: var(--apex-space-3);
+      width: var(--apex-space-2);
+      height: var(--apex-space-2);
+      border-radius: 50%;
+      background: var(--border);
+    }
+    .case-detail-view .audit-card:first-child::before {
+      background: var(--case-accent-ink);
+      box-shadow: 0 0 0 var(--apex-space-1) var(--kb-theme-soft);
+    }
+    .case-detail-view .audit-card:not(:last-child)::after {
+      content: "";
+      position: absolute;
+      inset: var(--apex-space-6) auto calc(-1 * var(--apex-space-2)) var(--apex-space-1);
+      width: 1px;
+      background: var(--hairline);
+    }
+    .case-detail-view .audit-title { grid-row: 1; }
+    .case-detail-view .audit-summary { font-weight: 650; }
+    .case-detail-view .audit-meta { flex-wrap: wrap; gap: var(--apex-space-1); }
+    .case-detail-view :is(.audit-actor, .audit-time, .audit-field, .audit-diff-label) {
+      color: var(--drawer-secondary);
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .case-detail-view .audit-action { border-radius: var(--apex-radius-lg); }
+    .case-detail-view .audit-action.updated { background: var(--case-well); color: var(--drawer-secondary); }
+    .case-detail-view .audit-action.created { background: var(--success-bg); color: var(--success); }
+    .case-detail-view .audit-change {
+      display: flow-root;
+      margin-top: var(--apex-space-1);
+      border: 0;
+      padding: var(--apex-space-2);
+      border-radius: var(--apex-radius-md);
+      background: var(--case-well);
+    }
+    .case-detail-view .audit-change .audit-field {
+      float: inline-start;
+      margin-right: var(--apex-space-2);
+      line-height: 1.5;
+    }
+    .case-detail-view .audit-change .audit-diff-label { text-align: end; font-size: 11px; line-height: 18px; }
+    .case-detail-view .audit-change .audit-value:is(.after, .diff) {
+      padding: 0;
+      background: transparent;
+      color: var(--text);
+      box-shadow: none;
+    }
+    .case-detail-view .audit-change:has(.audit-value:hover) { background: var(--kb-theme-soft); }
+    .case-detail-view .audit-change:has(.audit-value.copied) { background: var(--success-bg); }
+    .case-detail-view .audit-change .audit-value.after .audit-inline-added {
+      background: none;
+      color: var(--success);
+      padding: 0;
+      font-weight: 550;
+    }
+
+    .drawer .drawer-foot:has(> .case-detail-shortcuts) {
+      align-items: center;
+      border: 0;
+      background: transparent;
+      padding-top: 0;
+      padding-bottom: var(--apex-space-3);
+    }
+    .drawer .drawer-foot .case-detail-shortcuts {
+      gap: var(--apex-space-1);
+      padding: var(--apex-space-1);
+      background: var(--case-glass);
+      border: 1px solid var(--case-rim);
+      border-radius: var(--apex-space-6);
+      box-shadow: var(--case-depth);
+    }
+    .drawer .drawer-foot .case-detail-shortcut {
+      padding: 0 var(--apex-space-3);
+      height: var(--apex-close-hit);
+      border: 0;
+      border-radius: var(--apex-radius-xl);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 550;
+      background: transparent;
+      box-shadow: none;
+      white-space: nowrap;
+    }
+    .drawer .drawer-foot .case-detail-shortcut:is(:hover, [aria-expanded="true"]) {
+      color: var(--case-accent-ink);
+      background: var(--kb-theme-soft);
+    }
+    @media (max-width: 560px) {
+      .drawer .drawer-foot .case-detail-shortcut { padding-inline: var(--apex-space-2); min-width: 0; }
+      .drawer:has(> .drawer-body > .case-detail-view) .drawer-foot .case-detail-icon { display: none; }
+      .drawer .drawer-foot:has(.case-detail-shortcuts) > .btn { min-width: 0; padding-inline: var(--apex-space-3); }
+    }
+    @media (prefers-reduced-transparency: reduce) {
+      .drawer.detail-mode:has(> .drawer-body > .case-detail-view) {
+        --case-card: var(--panel);
+        --case-glass: var(--panel);
+        background: var(--bg);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
+      .drawer .drawer-body:has(> .case-detail-view), .case-detail-view .case-detail-side { mask-image: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .drawer .case-detail-view *, .drawer .case-detail-view *::after,
+      .drawer .case-detail-view + .court-activity-panel *, .drawer .case-detail-shortcuts .btn { transition: none; }
     }
 
     /* ==========================================================
@@ -9531,6 +10053,18 @@ textarea.case-intake-value { min-height:76px; resize:vertical; }
 .contact-row.is-pinned .contact-col-name { background: var(--kb-theme-surface); }
 .contact-row.is-pinned td.contact-col-pin { box-shadow: inset 2px 0 0 rgba(var(--kb-theme-rgb), .52); }
 .contact-pin-mark { display: inline-flex; align-items: center; justify-content: center; color: var(--kb-theme-ink); opacity: .78; }
+.contact-pin-line {
+  position: absolute;
+  left: var(--apex-space-1);
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2px;
+  height: var(--apex-space-5);
+  background: var(--kb-theme-ink);
+  opacity: .78;
+}
+.case-detail-view .contact-table:not(.contact-edit-table) .contact-row.is-pinned:not(:hover) td { background: transparent; }
+.case-detail-view .contact-table:not(.contact-edit-table) .contact-row.is-pinned:not(:hover) td:is(.contact-col-name, .contact-col-actions) { background: var(--panel); }
 
 .contact-name-text {
   display: block;
@@ -10296,6 +10830,19 @@ body.dark-mode .contact-row.dragging { background: rgba(48, 49, 57, .86); box-sh
   .contact-section .contact-table-hub > .contact-toolbar,
   [data-case-inline-section="contacts"] .contact-table-hub > .contact-toolbar { grid-row: 2; grid-column: 1 / -1; flex-wrap: wrap; }
 }
+.case-detail-view [data-case-inline-section="contacts"] { container: case-contacts / inline-size; }
+.case-detail-view .contact-table-shell:has(.contact-table:not(.contact-edit-table))::after {
+  z-index: 7;
+  background: linear-gradient(90deg, transparent, var(--panel) 82%);
+}
+.case-detail-view .contact-table:has(.contact-empty-row) { min-width: 0; table-layout: auto; }
+.case-detail-view .contact-table:has(.contact-empty-row) :is(colgroup, thead) { display: none; }
+.case-detail-view .contact-table .contact-empty-row td { padding: var(--apex-space-4); vertical-align: middle; }
+@container case-contacts (max-width: 640px) {
+  .case-detail-view .contact-table-hub > .contact-toolbar { grid-area: 2 / 1 / auto / -1; flex-wrap: wrap; }
+  .case-detail-view .contact-table-hub .contact-toolbar-meta { flex-wrap: wrap; margin-left: 0; }
+  .case-detail-view .contact-table-hub .contact-search-field { max-width: none; }
+}
 
 /* Table tools reuse the existing series side panel and shared form controls. */
 .series-tools-panel { display:grid; gap:var(--space-3,12px); min-width:0; }
@@ -10992,3 +11539,61 @@ body:has(.case-list-table-wrap) .drawer:not(.show) { box-shadow: none; }
     transition: none;
   }
 }
+
+/* 详情首张卡片使用同一组工具，给路径和归档明细留出独立的阅读行。 */
+.case-detail-view #caseAutomationPanel { container: case-folder / inline-size; }
+.case-detail-view #caseAutomationPanel .case-folder-head {
+  border: none;
+  gap: var(--apex-space-2);
+  padding-top: var(--apex-space-3);
+}
+@container case-folder (max-width: 480px) {
+  .case-detail-view .case-folder-head .case-folder-actions { width: 100%; justify-content: space-between; }
+}
+@container case-folder (max-width: 340px) {
+  .case-detail-view .case-folder-head .case-folder-workflows-arrow { display: none; }
+  .case-detail-view #caseAutomationPanel .btn.case-folder-finder-btn { padding-inline: var(--apex-space-2); }
+}
+.case-detail-view #caseAutomationPanel .btn.case-folder-finder-btn,
+.case-detail-view #caseAutomationPanel .btn.case-folder-tools-btn {
+  border-radius: var(--apex-radius-xl);
+  border-color: var(--hairline);
+  background: var(--case-glass);
+  box-shadow: var(--case-depth);
+}
+.case-detail-view #caseAutomationPanel .btn.case-folder-workflows-btn {
+  border-radius: var(--apex-radius-xl);
+  border-color: transparent;
+  background: linear-gradient(180deg, var(--kb-theme-light), var(--kb-theme-primary)) border-box;
+  box-shadow: inset 0 1px 1px rgba(255,255,255,.3), 0 3px 8px -3px rgba(var(--kb-solid-rgb), .4);
+}
+.case-detail-view #caseAutomationPanel .btn.case-folder-workflows-btn:hover { background: var(--kb-theme-gradient); }
+.case-detail-view #caseAutomationPanel .btn:is(.case-folder-finder-btn, .case-folder-tools-btn):hover {
+  background: var(--kb-theme-soft);
+  color: var(--case-accent-ink);
+}
+.case-detail-view #caseAutomationPanel .case-folder-summary { padding-top: var(--apex-space-1); }
+.case-detail-view .case-folder-identity .case-folder-name { font-size: 14px; font-weight: 600; }
+.case-detail-view .case-folder-status {
+  display: inline-flex;
+  gap: var(--apex-space-1);
+  align-items: center;
+  padding: var(--apex-space-1) var(--apex-space-2);
+  background: var(--success-bg);
+  border-radius: var(--apex-radius-lg);
+  font-size: 11px;
+}
+.case-detail-view .case-folder-status.unbound { background: var(--case-well); color: var(--drawer-secondary); }
+.case-detail-view .case-folder-status.offline { background: var(--danger-bg); }
+.case-detail-view .case-folder-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  margin: 0;
+}
+.case-detail-view .case-archive-list { border-color: var(--hairline); }
+.case-detail-view .mini-table-wrap { overflow-x: auto; }
+.case-detail-view .mini-table-wrap .mini-table { min-width: 480px; }
+.case-detail-view .mini-table-wrap td { overflow-wrap: anywhere; }

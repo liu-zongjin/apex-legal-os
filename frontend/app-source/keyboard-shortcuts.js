@@ -483,7 +483,7 @@ function handleKeydown(e) {
   // Esc 键处理 - 按优先级关闭最顶层的窗口
   // 先 preventDefault，防止浏览器原生"退出全屏"行为触发
   if (e.key === 'Escape') {
-    if (e.defaultPrevented || e.target.closest('#apexDatePicker')) return;
+    if (e.defaultPrevented || e.target.closest('#apexDatePicker, .article-trash-confirm-overlay')) return;
     if (closeAskWorkspacePopupOnEscape()) { e.preventDefault(); return; }
     e.preventDefault();
     const bulkTagsModal = $('bulk-tags-modal');

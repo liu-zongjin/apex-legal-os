@@ -30,6 +30,7 @@
     "styles/workspace/ai-workspace.css",
     "styles/workspace/ai-composer-and-history.css",
     "styles/workspace/article-reader-and-editor-overrides.css",
+    "styles/workspace/national-law.css",
     "styles/workspace/meeting-transcription.css",
     "styles/workspace/efficiency-center.css",
     "styles/workspace/home-reminders.css",

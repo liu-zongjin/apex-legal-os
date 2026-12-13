@@ -3,7 +3,7 @@ const {chromium,webkit}=require(process.env.STELLA_PLAYWRIGHT_MODULE||'playwrigh
 const script=fs.readFileSync(path.join(__dirname,'../frontend/native-overlay-stability.js'),'utf8');
 async function check(engine,name){
  let browser;
- try { browser=await engine.launch(name==='chromium'?{executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true}:{headless:true}); }
+ try { browser=await engine.launch(name==='chromium'?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,headless:true}:{headless:true}); }
  catch(e){if(name==='webkit' && /Executable doesn't exist/.test(e.message)){console.log('WebKit runtime unavailable');return;} throw e;}
  try {
   for (const native of [true,false]) {
@@ -17,6 +17,18 @@ async function check(engine,name){
    const framed=await iframe.locator('.drawer-mask').evaluate(el=>getComputedStyle(el).backdropFilter);
    assert.equal(main,native?'none':'blur(6px)'); assert.equal(overview,native?'none':'blur(6px)'); assert.equal(framed,native?'none':'blur(6px)'); assert.equal(panel,'blur(6px)'); assert.equal(await read('.drawer-backdrop'),native?'none':'blur(6px)'); assert.equal(await read('.court-link-modal'),native?'none':'blur(6px)');
    if (native) {
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.evaluate(() => {
+     const frame = document.createElement('iframe');
+     frame.setAttribute('sandbox', '');
+     frame.srcdoc = '<p>隔离预览</p>';
+     document.body.appendChild(frame);
+    });
+    await page.locator('iframe[sandbox]').waitFor({state:'attached'});
+    await page.waitForTimeout(100);
+    assert.deepEqual(errors, [], 'sandboxed preview must not cause a cross-origin access error');
+    await page.locator('iframe[sandbox]').evaluate(frame => frame.remove());
     const fixture = `
       <style>
         .modal-overlay, .drawer-mask, .open-pages-overview { position: fixed; inset: 0; background-color: rgba(24, 30, 40, .5); --stella-overlay-blur: 8px }
@@ -87,6 +99,19 @@ async function check(engine,name){
     assert.equal(await page.evaluate(() => snapshots.length), before + 1);
     await overview.evaluate(close);
     assert.equal(await overview.getAttribute('data-stella-overlay-snapshot'), null);
+    await page.evaluate(() => {
+     const frame = document.createElement('iframe');
+     frame.setAttribute('sandbox', '');
+     frame.srcdoc = '<p>隔离预览</p>';
+     document.body.appendChild(frame);
+    });
+    await page.locator('iframe[sandbox]').waitFor({state:'visible'});
+    const count = await page.evaluate(() => snapshots.length);
+    await mask.evaluate(open);
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => snapshots.length), count, 'visible isolated preview must not be captured');
+    assert.deepEqual(errors, [], 'isolated preview must remain inaccessible without errors');
+    await mask.evaluate(close);
    }
    await context.close();
   }

@@ -403,101 +403,215 @@ body.dark-mode #tab-page-main .kb-reminder-item:hover { background: rgba(255,255
   display: none;
   flex-direction: column;
   box-sizing: border-box;
-  padding: 18px 20px;
-  border: 1px solid rgba(255,255,255,.7);
-  border-radius: 20px;
-  background: #fff;
-  box-shadow: 0 24px 60px rgba(36,48,68,.17), inset 0 1px 0 rgba(255,255,255,.96);
-  font-size: 13px;
-  font-weight: 400;
+  padding: var(--apex-space-4) var(--apex-space-5) var(--apex-space-2);
+  border: 1px solid var(--apex-border-subtle);
+  border-radius: var(--apex-radius-xl);
+  background: var(--apex-surface-solid);
+  box-shadow: var(--apex-shadow-float);
+  color: var(--apex-text);
+  font: 13px/1.5 var(--apex-font-sans);
   letter-spacing: normal;
 }
 .kb-reminder-popup.is-open { display: flex; }
-.kb-reminder-popup-head { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 2px 2px 14px; border-bottom: 1px solid var(--border, #e5e9ef); }
-.kb-reminder-popup-head strong { display: block; color: var(--kb-theme-ink); font-size: 15px; font-weight: 750; }
-.kb-reminder-popup-head small { display: block; margin-top: 3px; color: var(--text-muted, #8791a0); font-size: 11px; }
-.kb-reminder-popup-close { width: 30px; height: 30px; border: 0; border-radius: 10px; background: rgba(120,130,145,.09); color: var(--text-secondary, #657288); cursor: pointer; }
-.kb-reminder-popup-groups { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-height: 0; gap: 12px; overflow-y: auto; overflow-x: hidden; padding: 16px 2px 3px; overscroll-behavior: contain; }
-.kb-reminder-popup-group { min-width: 0; padding: 12px; border: 1px solid rgba(140,153,172,.22); border-radius: 14px; background: #fff; }
-.kb-reminder-popup-group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-.kb-reminder-popup-group-head strong { font-size: 12px; font-weight: 720; }
-.kb-reminder-popup-group-head strong span { color: var(--text-muted, #8791a0); font-weight: 500; }
-.kb-reminder-popup-group-head button { border: 0; padding: 5px; background: transparent; color: var(--kb-theme-ink); font-size: 11px; cursor: pointer; white-space: nowrap; }
-.kb-reminder-popup-row { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 6px; border: 0; border-top: 1px solid rgba(140,153,172,.13); background: transparent; text-align: left; cursor: pointer; }
-.kb-reminder-popup-row:hover { border-radius: 8px; background: rgba(125,138,157,.09); }
-.kb-reminder-popup-row-copy { min-width: 0; }
-.kb-reminder-popup-row-copy strong, .kb-reminder-popup-row-copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kb-reminder-popup-row-copy strong { color: var(--text, #243044); font-size: 12px; font-weight: 630; }
-.kb-reminder-popup-row-copy small { margin-top: 4px; color: var(--text-muted, #8791a0); font-size: 11px; }
-.kb-reminder-popup-row time { flex: 0 0 auto; color: var(--text-muted, #8791a0); font-size: 10.5px; font-variant-numeric: tabular-nums; }
-.kb-reminder-automation-toggle { display: block; margin: 8px auto 0; padding: 6px 12px; border: 0; border-radius: var(--apex-radius-sm); background: transparent; color: var(--kb-theme-ink); font: inherit; cursor: pointer; }
-.kb-reminder-automation-toggle:hover { background: rgba(125,138,157,.09); }
-
-.kb-reminder-renewal, .kb-reminder-item.is-renewal { --renewal-accent: var(--apex-accent); }
-.kb-reminder-renewal.is-pending, .kb-reminder-item.is-renewal.is-pending { --renewal-accent: var(--apex-danger); }
-.kb-reminder-item.is-renewal .kb-reminder-kind { color: var(--renewal-accent); }
-
-.kb-reminder-renewal {
+.kb-reminder-popup button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+  border-radius: var(--apex-radius-sm);
+}
+.kb-reminder-popup button:hover { background: var(--apex-surface-muted); }
+.kb-reminder-popup button:disabled { opacity: .65; cursor: wait; }
+.kb-reminder-popup :focus-visible, .kb-reminder-trigger:focus-visible {
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: -2px;
+}
+.kb-reminder-popup-head, .kb-reminder-group-label {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-2);
+}
+.kb-reminder-popup-head { margin-bottom: var(--apex-space-2); }
+.kb-reminder-popup-head svg, .kb-reminder-group-label svg {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+  fill: none;
+}
+.kb-reminder-popup-head > svg { color: var(--kb-theme-ink); width: 20px; height: 20px; }
+.kb-reminder-popup-head strong { font-size: 17px; font-weight: 700; }
+#reminder-popup-count { color: var(--apex-text-secondary); font-size: 12px; }
+.kb-reminder-popup-head .kb-reminder-popup-close {
   display: grid;
+  place-items: center;
+  width: var(--apex-close-hit);
+  height: var(--apex-close-hit);
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--apex-surface-muted);
+  color: var(--apex-text-secondary);
+}
+.kb-reminder-popup-head .kb-reminder-popup-close:hover { background: var(--apex-border-subtle); color: var(--apex-text); }
+
+.kb-reminder-tabs {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
   gap: var(--apex-space-1);
-  min-width: 0;
-  padding: var(--apex-space-2);
-  background: color-mix(in srgb, var(--renewal-accent) 6%, transparent);
-  color: var(--apex-text);
+  padding-bottom: var(--apex-space-3);
+  border-bottom: 1px solid var(--apex-border-subtle);
+}
+.kb-reminder-tabs:empty { display: none; }
+.kb-reminder-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--apex-space-1);
+  padding: var(--apex-space-1) var(--apex-space-2);
+  color: var(--apex-text-secondary);
+  line-height: 24px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.kb-reminder-tabs button span {
+  min-width: 18px;
+  padding-inline: var(--apex-space-1);
+  border-radius: var(--apex-radius-md);
+  background: var(--apex-surface-muted);
+  font-size: 11px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.kb-reminder-tabs [aria-selected="true"] span { background: var(--kb-theme-soft); }
+.kb-reminder-tabs button:hover { color: var(--apex-text); }
+.kb-reminder-tabs button[aria-selected="true"] {
+  color: var(--kb-theme-ink);
+  background: var(--kb-theme-soft);
+  font-weight: 700;
 }
 
-.kb-reminder-renewal + .kb-reminder-renewal { margin-top: var(--apex-space-2); }
-
-.kb-reminder-renewal-heading {
+.kb-reminder-popup-groups {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.kb-reminder-popup-group { padding-block: var(--apex-space-1); }
+.kb-reminder-popup-group + .kb-reminder-popup-group,
+.kb-reminder-popup-row + .kb-reminder-popup-row { border-top: 1px solid var(--apex-border-subtle); }
+.kb-reminder-group-label {
+  min-height: 32px;
+  padding-top: var(--apex-space-1);
+  color: var(--kb-theme-ink);
+  font-weight: 650;
+}
+.kb-reminder-group-label button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--apex-space-1);
+  padding: 0 var(--apex-space-1);
+  color: var(--apex-text-secondary);
+  font-size: 12px;
+  line-height: 28px;
+  font-weight: 500;
+}
+.kb-reminder-group-label button span { font-size: 18px; }
+.kb-reminder-group-label button:hover { color: var(--kb-theme-ink); }
+.kb-reminder-popup .kb-reminder-popup-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  gap: var(--apex-space-1);
+  padding: var(--apex-space-3) 0;
+  border-radius: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.kb-reminder-group-label + .kb-reminder-popup-row { padding-top: var(--apex-space-1); }
+.kb-reminder-row-title {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--apex-space-2);
+  gap: var(--apex-space-3);
 }
-
-.kb-reminder-renewal-heading strong { color: var(--renewal-accent); font-size: 14px; line-height: 1.3; }
-.kb-reminder-renewal-heading time { color: var(--apex-text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.kb-reminder-renewal-case { font-size: 12px; font-weight: 650; }
-.kb-reminder-renewal-summary { font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
-.kb-reminder-renewal-file { color: var(--apex-text-secondary); font-size: 11px; overflow-wrap: anywhere; }
-
-.kb-reminder-renewal-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--apex-space-1) var(--apex-space-2);
-}
-
-button.kb-reminder-renewal-action {
-  min-height: 25px;
-  padding: 0 var(--apex-space-1);
-  border: 0;
-  border-radius: var(--apex-radius-sm);
-  background: transparent;
-  color: var(--renewal-accent);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 650;
+.kb-reminder-row-title strong { font-size: 14px; font-weight: 650; }
+.kb-reminder-popup time {
+  flex: none;
+  margin-left: auto;
+  color: var(--apex-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  cursor: pointer;
+}
+button.kb-reminder-popup-row:hover strong { color: var(--kb-theme-ink); }
+.kb-reminder-row-summary, .kb-reminder-file { color: var(--apex-text-secondary); }
+.kb-reminder-row-summary b { margin-right: var(--apex-space-2); color: var(--apex-danger); }
+body.dark-mode .kb-reminder-row-summary b { color: color-mix(in srgb, var(--apex-danger) 54%, white); }
+.kb-reminder-file { display: flex; gap: var(--apex-space-1); margin: 0; font-size: 12px; }
+.kb-reminder-file svg { flex: none; margin-top: 2px; }
+
+.kb-reminder-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--apex-space-1);
+  padding-top: var(--apex-space-1);
+}
+.kb-reminder-actions button, .kb-reminder-paging button, .kb-reminder-popup .kb-reminder-view-all {
+  min-height: 28px;
+  padding: var(--apex-space-1) var(--apex-space-2);
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--kb-theme-ink);
+  white-space: nowrap;
+}
+.kb-reminder-actions button[data-reminder-notice-dismiss] { color: var(--apex-text-secondary); }
+.kb-reminder-actions button.is-primary { background: var(--kb-theme-soft); }
+.kb-reminder-actions button.is-primary:hover { background: var(--kb-theme-line); }
+.kb-reminder-paging {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--apex-space-2);
+  border-top: 1px solid var(--apex-border-subtle);
+  padding: var(--apex-space-2) 0;
+  color: var(--apex-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.kb-reminder-paging button:disabled { color: inherit; cursor: default; }
+.kb-reminder-popup .kb-reminder-view-all { display: block; margin: 0 auto var(--apex-space-2); }
+.kb-reminder-popup-empty { padding: var(--apex-space-6); color: var(--apex-text-secondary); text-align: center; }
+
+@media (max-width: 520px) {
+  .kb-reminder-popup { padding: var(--apex-space-3) var(--apex-space-3) var(--apex-space-1); }
+  .kb-reminder-tabs button { padding-inline: var(--apex-space-1); }
+  .kb-reminder-group-label { gap: var(--apex-space-1); flex-wrap: wrap; }
+  .kb-reminder-row-title { flex-direction: column-reverse; gap: var(--apex-space-1); }
+  .kb-reminder-row-title time { margin-left: 0; }
+  .kb-reminder-actions button { min-height: 32px; }
+}
+@media (max-height: 480px) {
+  .kb-reminder-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
 }
 
-button.kb-reminder-renewal-action.is-primary { padding-inline: var(--apex-space-2); background: color-mix(in srgb, var(--renewal-accent) 13%, transparent); }
-button.kb-reminder-renewal-action:hover { background: color-mix(in srgb, var(--renewal-accent) 20%, transparent); }
-button.kb-reminder-renewal-action:focus-visible { outline: 2px solid var(--renewal-accent); outline-offset: -2px; }
-button.kb-reminder-renewal-action:disabled { opacity: .65; cursor: wait; }
-body.dark-mode :is(.kb-reminder-renewal, .kb-reminder-item.is-renewal) { --renewal-accent: color-mix(in srgb, var(--apex-accent) 50%, white); }
-body.dark-mode :is(.kb-reminder-renewal, .kb-reminder-item.is-renewal).is-pending { --renewal-accent: color-mix(in srgb, var(--apex-danger) 54%, white); }
-.kb-reminder-popup .kb-reminder-renewal-case { overflow-wrap: anywhere; }
+.kb-reminder-item.is-renewal { --renewal-accent: var(--apex-accent); }
+.kb-reminder-item.is-renewal.is-pending { --renewal-accent: var(--apex-danger); }
+.kb-reminder-item.is-renewal .kb-reminder-kind { color: var(--renewal-accent); }
+body.dark-mode .kb-reminder-item.is-renewal { --renewal-accent: color-mix(in srgb, var(--apex-accent) 50%, white); }
+body.dark-mode .kb-reminder-item.is-renewal.is-pending { --renewal-accent: color-mix(in srgb, var(--apex-danger) 54%, white); }
 
-#tab-page-main .kb-reminder-item.is-automation,
-.kb-reminder-automation {
+#tab-page-main .kb-reminder-item.is-automation {
   --judicial-accent: var(--apex-accent);
-  --renewal-accent: var(--judicial-accent);
   background: color-mix(in srgb, var(--judicial-accent) 9%, transparent);
   border: 1px solid color-mix(in srgb, var(--judicial-accent) 25%, transparent);
-}
-#tab-page-main .kb-reminder-item.is-automation {
   border-inline: 0;
   border-block-color: transparent;
   border-radius: var(--apex-radius-sm);
@@ -505,18 +619,9 @@ body.dark-mode :is(.kb-reminder-renewal, .kb-reminder-item.is-renewal).is-pendin
 }
 #tab-page-main .kb-reminder-item.is-automation:hover { background: color-mix(in srgb, var(--judicial-accent) 16%, transparent); }
 #tab-page-main .kb-reminder-item.is-automation .kb-reminder-kind { color: var(--judicial-accent); font-weight: 730; }
-.kb-reminder-popup-automation { align-self: start; }
-body.dark-mode :is(#tab-page-main .kb-reminder-item.is-automation, .kb-reminder-automation) {
+body.dark-mode #tab-page-main .kb-reminder-item.is-automation {
   --judicial-accent: color-mix(in srgb, var(--apex-accent) 48%, white);
 }
-
-.kb-reminder-popup-empty { grid-column: 1 / -1; padding: 28px; color: var(--text-muted, #8791a0); text-align: center; }
-.kb-reminder-popup button:focus-visible, .kb-reminder-trigger:focus-visible { outline: 2px solid var(--theme-primary, #8b1f1f); outline-offset: -2px; }
-body.dark-mode .kb-reminder-popup { border-color: rgba(255,255,255,.16); background: #252b38; box-shadow: 0 24px 60px rgba(0,0,0,.36); }
-body.dark-mode .kb-reminder-popup-group { background: rgba(255,255,255,.045); border-color: rgba(255,255,255,.1); }
-body.dark-mode .kb-reminder-popup-row { border-color: rgba(255,255,255,.08); }
-body.dark-mode .kb-reminder-popup-row:hover { background: rgba(255,255,255,.07); }
-@media (max-width: 760px) { .kb-reminder-popup-groups { grid-template-columns: 1fr; } .kb-reminder-popup { padding: 14px; } }
 
 @media (max-width: 1180px) {
   #tab-page-main .kb-reminder-center,

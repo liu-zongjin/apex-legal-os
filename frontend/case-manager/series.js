@@ -3179,8 +3179,7 @@ async function refreshSeriesMappedDetailPreview(){
   if (!item?.id || !seriesId || isOfflineReadonly()) return;
   const child = await api(`/api/case-manager/series/${seriesId}/children/${item.id}`);
   state.editing.item = applySeriesDetailMappings(child, state.seriesWorkspace);
-  $('drawerBody').innerHTML = detailHtml('cases', state.editing.item);
-  makeDetailFieldsCopyable($('drawerBody'));
+  renderCaseDetailBody(state.editing.item);
   loadCaseAutomationPanel(Number(item.id));
 }
 async function addSeriesDetailMapping(){

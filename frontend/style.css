@@ -9731,68 +9731,6 @@ body.dark-mode mark.detail-search-mark.detail-search-active {
   margin-top: 4px;
 }
 
-#submit-modal-card.submit-national-law {
-  width: min(1080px, calc(100vw - 32px));
-  max-width: 1080px;
-}
-.national-law-panel { max-height: min(70vh, 720px); overflow-y: auto; padding-right: 3px; }
-.national-law-toolbar, .national-law-search-row, .national-law-apply-bar {
-  display: flex; align-items: center; gap: 12px;
-}
-.national-law-toolbar { justify-content: space-between; margin-bottom: 14px; }
-.national-law-toolbar p { margin: 3px 0 0; color: var(--text-muted); font-size: 12px; }
-.national-law-search-row .form-input { flex: 1; }
-.national-law-status { min-height: 20px; margin: 8px 0; color: var(--text-muted); font-size: 12px; }
-.national-law-results, .national-law-scan-items { display: grid; gap: 10px; }
-.national-law-card {
-  border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
-  background: var(--bg-card); display: grid; gap: 7px;
-}
-.national-law-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.national-law-card-title { font-size: 14px; font-weight: 700; color: var(--text); line-height: 1.45; }
-.national-law-card-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; color: var(--text-muted); font-size: 12px; }
-.national-law-badge { display: inline-flex; padding: 2px 7px; border-radius: 999px; background: rgba(26,54,93,.08); color: var(--kb-theme-ink); font-size: 11px; white-space: nowrap; }
-.national-law-badge.update { background: #fff3cd; color: #92400e; }
-.national-law-badge.current { background: #dcfce7; color: #166534; }
-.national-law-badge.error { background: #fee2e2; color: #991b1b; }
-.national-law-candidate-select { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); }
-.national-law-scan-summary { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 8px; margin: 12px 0; }
-.national-law-stat { padding: 9px; background: var(--bg); border-radius: 8px; text-align: center; font-size: 12px; color: var(--text-muted); }
-.national-law-stat strong { display: block; font-size: 18px; color: var(--text); }
-.national-law-progress { height: 7px; border-radius: 999px; overflow: hidden; background: var(--border); margin-top: 8px; }
-.national-law-progress > span { display: block; height: 100%; background: var(--navy); transition: width .25s; }
-.national-law-item-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.national-law-item-actions label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-secondary); }
-.national-law-recovery { margin: 12px 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-secondary); }
-.national-law-recovery p { margin: 0 0 9px; color: var(--text-secondary); font-size: 12px; line-height: 1.6; }
-.national-law-recovery p:last-child { margin: 9px 0 0; }
-.national-law-recovery-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.national-law-recovery-search input { flex: 1 1 220px; min-width: 0; }
-.national-law-scan { display: grid; gap: 12px; margin-top: 16px; }
-.national-law-scan-glow { position: relative; isolation: isolate; min-height: 112px; overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-card); }
-.national-law-scan-glow[hidden] { display: none; }
-#national-law-scan-summary { padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-card); }
-.national-law-scan-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text-muted); font-size: 12px; }
-.national-law-scan-heading > div { display: flex; align-items: baseline; gap: 10px; }
-.national-law-scan-heading strong { color: var(--text); font-size: 15px; }
-.national-law-scan-eyebrow { color: var(--kb-theme-ink); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
-.national-law-scan-summary { gap: 6px; margin: 14px 0; }
-.national-law-stat { padding: 10px 6px; border: 1px solid var(--border); background: var(--bg-secondary); font-size: 11px; }
-.national-law-stat strong { margin-bottom: 3px; font-size: 17px; font-variant-numeric: tabular-nums; }
-.national-law-progress { height: 5px; margin-top: 4px; }
-.national-law-progress > span { background: var(--accent); }
-.national-law-scan-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 0; line-height: 1.5; }
-.national-law-scan-status button { flex: none; }
-.national-law-scan-items > .national-law-card { padding: 16px; border-radius: 14px; gap: 10px; }
-.national-law-empty-results { padding: 18px; border: 1px dashed var(--border); border-radius: 12px; color: var(--text-muted); font-size: 12px; text-align: center; }
-@media (prefers-reduced-motion: reduce) { .national-law-scan-glow { background: linear-gradient(160deg, var(--bg-card) 55%, var(--accent-bg)); } }
-.national-law-apply-bar { position: sticky; bottom: 0; justify-content: flex-end; padding: 12px 0 2px; background: var(--bg-card); }
-@media (max-width: 700px) {
-  .national-law-toolbar { align-items: flex-start; flex-direction: column; }
-  .national-law-search-row { align-items: stretch; flex-direction: column; }
-  .national-law-scan-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
-}
-
 /* 编辑作者弹窗 — 常用作者 chip 按钮 */
 .author-suggest-chip {
   display: inline-flex;
@@ -31319,7 +31257,8 @@ body.dark-mode .body-editor-note-composer { background: #1d2430; }
   width: min(980px, calc(100vw - 40px));
   max-width: 980px;
   padding: 0;
-  overflow: hidden;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
   border: 1px solid rgba(255, 255, 255, .78);
   border-radius: 22px;
   background: color-mix(in srgb, var(--bg-card) 96%, transparent);
@@ -31529,13 +31468,26 @@ body.dark-mode .body-editor-note-composer { background: #1d2430; }
 #submit-modal-card .modal-actions .btn-primary { min-width: 124px; box-shadow: 0 8px 20px rgba(var(--kb-theme-rgb), .20); }
 #submit-modal-card .modal-actions .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 11px 24px rgba(var(--kb-theme-rgb), .25); }
 
-#submit-modal-card.submit-national-law { width: min(1080px, calc(100vw - 40px)); max-width: 1080px; }
-#submit-modal-card .national-law-panel { min-height: 350px; padding-bottom: 24px; }
-#submit-modal-card .national-law-toolbar strong { font-size: 16px; letter-spacing: -.015em; }
-#submit-modal-card .national-law-toolbar p { line-height: 1.5; }
-#submit-modal-card .national-law-search-row .btn-primary { min-height: 48px; min-width: 80px; border-radius: 12px; }
 #submit-modal-card .submit-progress,
 #submit-modal-card .submit-result { margin: 0 28px 22px; border-radius: 12px; }
+#submit-modal-card .submit-result[hidden] { display: none !important; }
+#submit-modal-card .submit-result:has(.url-import-result) {
+  margin-top: var(--apex-space-4);
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.url-import-heading, .url-import-heading strong {
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-2);
+}
+.url-import-heading { justify-content: space-between; }
+.url-import-heading strong { color: color-mix(in srgb, var(--success) 60%, var(--text)); }
+.url-import-result h4 { font-size: 15px; margin: var(--apex-space-1) 0; }
+.url-import-result small { font-size: 12px; color: var(--text-secondary); }
+.url-import-result p { font-size: 13px; color: var(--text-secondary); margin: var(--apex-space-2) 0 0; }
 
 body.dark-mode #submit-modal { background: rgba(3, 6, 12, .60); }
 body.dark-mode #submit-modal-card { border-color: rgba(255,255,255,.09); background: color-mix(in srgb, var(--bg-card) 96%, transparent); box-shadow: 0 38px 100px rgba(0,0,0,.58), inset 0 1px rgba(255,255,255,.055); }
@@ -32278,6 +32230,335 @@ body.dark-mode .ask-word-layout-preview { background:#f8f7f5; }
 @media (max-width: 500px) {
   .ask-word-export-grid { grid-template-columns:1fr; }
   .ask-word-layout-editor-form, .ask-word-layout-editor-form fieldset, .ask-word-layout-editor-form fieldset:last-of-type { grid-template-columns:1fr; }
+}
+/* Keep the source switcher and the page title visible above long result lists. */
+#submit-modal-card.submit-national-law {
+  --law-pad: var(--apex-space-6);
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr) 80px;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(1060px, 100%);
+  max-width: 1060px;
+  max-height: min(88dvh, 880px);
+  overflow: hidden;
+  background: var(--bg-card);
+}
+#submit-modal-card.submit-national-law .modal-header {
+  grid-area: 1 / 1 / 2 / -1;
+  min-height: 76px;
+  padding: var(--apex-space-4) var(--law-pad);
+  background: var(--bg-soft);
+}
+.submit-national-law :is(.submit-modal-eyebrow, .submit-modal-heading p) { display: none; }
+.submit-national-law .submit-modal-heading { gap: var(--apex-space-2); }
+.submit-national-law .submit-modal-mark {
+  width: 32px; height: 32px; flex-basis: 32px;
+  background: var(--kb-theme-soft); border: none; box-shadow: none;
+  border-radius: var(--apex-radius-md);
+}
+#submit-modal-card.submit-national-law .modal-header h2 { font-size: 17px; }
+#submit-modal-card.submit-national-law .submit-source-tabs {
+  grid-area: 1 / 2;
+  align-self: center;
+  margin: 0;
+  padding: 0;
+  gap: var(--apex-space-1);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  z-index: 1;
+}
+#submit-modal-card.submit-national-law .submit-source-tabs .tab {
+  min-height: 38px;
+  padding: var(--apex-space-2);
+  justify-content: center;
+  border-radius: var(--apex-radius-md);
+}
+#submit-modal-card.submit-national-law .submit-source-tabs .tab > svg {
+  padding: 0; color: inherit; background: none; box-shadow: none;
+}
+#submit-modal-card.submit-national-law .submit-source-tabs .tab.active {
+  border-color: var(--kb-theme-line);
+  background: var(--kb-theme-soft);
+  box-shadow: none;
+}
+#submit-modal-card .national-law-panel.active {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  min-height: 0;
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.national-law-panel [hidden], .authoritative-result-actions button[hidden] { display: none !important; }
+.authoritative-result-card:has(.national-law-conflict) { flex-wrap: wrap; }
+.authoritative-result-card .national-law-conflict { flex-basis: 100%; }
+:is(.submit-national-law, .url-import-result) :is(button,a,summary,input):focus-visible {
+  outline: 2px solid var(--kb-theme-ink); outline-offset: 2px;
+}
+.national-law-toolbar, .national-law-heading, .national-law-heading h3, .national-law-modes,
+.national-law-modes button, .national-law-search-row, .national-law-shortcuts,
+.national-law-check-tools, .national-law-section-head, .national-law-pages,
+.national-law-title-row, .national-law-actions, .national-law-import, .national-law-item-actions,
+.national-law-library footer, .national-law-scan-status, .national-law-apply-bar {
+  display: flex; align-items: center; gap: var(--apex-space-2);
+}
+.national-law-toolbar {
+  justify-content: space-between;
+  padding: var(--apex-space-6) var(--law-pad) var(--apex-space-2);
+  gap: var(--apex-space-4);
+}
+.national-law-heading { gap: var(--apex-space-3); }
+.national-law-heading > svg {
+  color: var(--kb-theme-ink);
+  padding: var(--apex-space-2);
+  box-sizing: content-box;
+  border-radius: var(--apex-radius-lg);
+  background: var(--kb-theme-soft);
+}
+.national-law-heading h3 { flex-wrap: wrap; font-size: 19px; font-weight: 680; letter-spacing: .01em; margin: 0; }
+.national-law-heading p { color: var(--text-secondary); margin: 2px 0 0; }
+#national-law-status {
+  display: inline-flex; align-items: center; gap: var(--apex-space-1);
+  color: var(--text-secondary); font-size: 12px; font-weight: 500;
+}
+#national-law-status::before, .national-law-modes .scanning::after {
+  content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted);
+}
+#national-law-status[data-state="connected"]::before { background: var(--success); }
+#national-law-status[data-state="offline"]::before { background: var(--danger); }
+.national-law-modes {
+  padding: var(--apex-space-1); gap: var(--apex-space-1);
+  border-radius: var(--apex-radius-md); background: var(--bg); flex: none;
+}
+.national-law-modes button {
+  justify-content: center; min-height: 34px; padding: 0 var(--apex-space-4);
+  font-size: 13px; font-weight: 600; color: var(--text-secondary); border-radius: var(--apex-radius-sm);
+}
+.national-law-modes button[aria-pressed="true"] {
+  color: var(--kb-theme-ink); background: var(--bg-card); box-shadow: var(--shadow-sm);
+}
+.national-law-modes button:hover { color: var(--kb-theme-ink); }
+.national-law-modes .scanning::after { background: var(--kb-theme-ink); }
+#national-law-search, #national-law-check {
+  min-height: 0; overflow: auto; overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 0 var(--law-pad) var(--apex-space-6);
+  scroll-padding-top: 72px; scroll-padding-bottom: 64px;
+}
+.national-law-search-row, .national-law-check-tools {
+  position: sticky; top: 0; z-index: 2;
+  padding: var(--apex-space-3) 0; gap: var(--apex-space-3);
+  background: var(--bg-card);
+}
+.national-law-input { position: relative; flex: 1; min-width: 0; color: var(--text-secondary); }
+.national-law-input > svg, .national-law-input button { position: absolute; top: 50%; transform: translateY(-50%); }
+.national-law-input > svg { left: var(--apex-space-4); }
+.national-law-input button {
+  right: var(--apex-space-2); color: inherit; display: grid; place-items: center;
+  width: 32px; height: 32px; border-radius: 50%;
+}
+.national-law-input button:hover { background: var(--border-light); }
+.national-law-input input:placeholder-shown + button { display: none; }
+#submit-modal-card .national-law-panel .form-input {
+  min-width: 0; min-height: 38px; font-size: 13px; border-radius: var(--apex-radius-md);
+}
+#submit-modal-card .national-law-panel .form-input::placeholder { color: var(--text-secondary); }
+#submit-modal-card #national-law-query { min-height: 46px; padding: 0 44px; font-size: 15px; }
+#submit-modal-card #national-law-query:focus { outline: none; border-color: var(--kb-theme-ink); box-shadow: 0 0 0 3px var(--kb-theme-soft); }
+.national-law-panel :is(.btn-primary, .btn-secondary), .btn-secondary.collected-article-open {
+  justify-content: center; padding: 0 var(--apex-space-3); min-height: 34px;
+  border-radius: var(--apex-radius-md); font-size: 13px; font-weight: 580; box-shadow: none;
+}
+.national-law-panel .btn-primary { background: var(--kb-theme-primary); }
+.national-law-panel .btn-primary:not(:disabled):hover { background: var(--kb-theme-hover); }
+.national-law-panel .btn-secondary { background: var(--bg-card); border: 1px solid var(--border); }
+.national-law-panel .btn-secondary:hover { background: var(--bg-soft); border-color: var(--text-muted); }
+.national-law-panel button:disabled { cursor: default; opacity: .6; transform: none; }
+#btn-national-law-search { min-width: 96px; min-height: 46px; font-size: 14px; }
+.national-law-shortcuts { flex-wrap: wrap; color: var(--text-secondary); font-size: 12px; }
+.national-law-shortcuts button, .national-law-pages button {
+  padding: var(--apex-space-1) var(--apex-space-3); border-radius: var(--apex-radius-sm);
+  background: var(--bg); color: var(--text-secondary); font-size: 12px;
+}
+.national-law-shortcuts button:hover, .national-law-pages button:enabled:hover { background: var(--kb-theme-soft); color: var(--kb-theme-ink); }
+.national-law-section-head {
+  color: var(--text-secondary); margin: var(--apex-space-3) 0; font-variant-numeric: tabular-nums;
+}
+.national-law-section-head strong { color: var(--text); font-size: 15px; }
+.national-law-section-head :is(.national-law-pages, time, .btn-secondary) { margin-left: auto; }
+.national-law-pages button { min-width: 30px; padding: 0; font-size: 19px; line-height: 28px; }
+#national-law-collected .national-law-section-head { margin-top: var(--apex-space-5); }
+.national-law-empty-results { padding: var(--apex-space-6); text-align: center; color: var(--text-secondary); background: var(--bg-soft); border-radius: var(--apex-radius-lg); }
+.national-law-results:not(:empty) { border: 1px solid var(--border); border-radius: var(--apex-radius-lg); overflow: clip; }
+.national-law-card {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: var(--apex-space-3);
+  padding: var(--apex-space-5); overflow-wrap: anywhere; background: var(--bg-card);
+}
+.national-law-card + .national-law-card { border-top: 1px solid var(--border-light); }
+.national-law-card:hover { background: var(--bg-soft); }
+.national-law-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--apex-space-4); }
+.national-law-card-main { min-width: 0; }
+.national-law-title-row { flex-wrap: wrap; }
+.national-law-title-row h4 { margin: 0; font-size: 15px; line-height: 1.55; font-weight: 650; }
+.national-law-title-row h4 mark.search-highlight { background: var(--kb-theme-soft); color: var(--kb-theme-ink); padding: 0; }
+.national-law-card-meta {
+  display: flex; flex-wrap: wrap; gap: var(--apex-space-1) var(--apex-space-4);
+  margin-top: var(--apex-space-2); color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.national-law-badge, .national-law-saved, .national-law-source {
+  display: inline-flex; align-items: center; gap: var(--apex-space-1); white-space: nowrap; font-size: 12px;
+}
+.national-law-badge {
+  padding: 2px var(--apex-space-2); border-radius: var(--apex-radius-sm); font-weight: 550;
+  color: var(--kb-theme-ink); background: var(--kb-theme-soft);
+}
+.national-law-badge.current, .national-law-saved { color: color-mix(in srgb, var(--success) 60%, var(--text)); }
+.national-law-badge.current { background: color-mix(in srgb, var(--success) 10%, transparent); }
+.national-law-badge.update { color: color-mix(in srgb, var(--gold) 60%, var(--text)); background: color-mix(in srgb, var(--gold) 12%, transparent); }
+.national-law-badge.error { color: color-mix(in srgb, var(--danger) 70%, var(--text)); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.national-law-actions { flex: none; gap: var(--apex-space-4); }
+.national-law-import { color: var(--text-secondary); min-width: 160px; justify-content: flex-end; }
+#national-law-collected .national-law-import { min-width: auto; }
+#national-law-collected .national-law-saved { display: none; }
+.national-law-source { color: var(--text-secondary); font-size: 13px; min-height: 32px; }
+.national-law-source:hover { color: var(--kb-theme-ink); text-decoration: underline; }
+.national-law-panel .national-law-add, .btn-secondary.collected-article-open {
+  color: var(--kb-theme-ink); border: 1px solid var(--kb-theme-line); background: var(--kb-theme-surface);
+}
+.national-law-panel .national-law-add:hover, .btn-secondary.collected-article-open:hover {
+  color: var(--kb-theme-ink); background: var(--kb-theme-soft); border-color: var(--kb-theme-ink);
+}
+body.dark-mode :is(.national-law-panel .national-law-add, .btn-secondary.collected-article-open) {
+  background: var(--kb-theme-soft) !important; color: var(--kb-theme-ink) !important; border-color: var(--kb-theme-line) !important;
+}
+body.dark-mode .national-law-card:hover { background: color-mix(in srgb, var(--bg-card) 95%, var(--text)); }
+.national-law-conflict { display: grid; gap: var(--apex-space-2); padding: var(--apex-space-3); border-radius: var(--apex-radius-md); background: var(--bg); overflow-wrap: anywhere; }
+.national-law-conflict .national-law-actions { gap: var(--apex-space-2); flex-wrap: wrap; }
+
+/* Selection, review and official comparison. */
+.national-law-check-tools { color: var(--text-secondary); }
+#btn-national-law-scan { margin-left: auto; }
+#btn-national-law-choose[aria-expanded="true"] { color: var(--kb-theme-ink); background: var(--kb-theme-soft); }
+#btn-national-law-choose[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.national-law-library, .national-law-recovery, .national-law-evidence, .national-law-candidates {
+  min-width: 0; padding: var(--apex-space-3); border: 1px solid var(--border);
+  border-radius: var(--apex-radius-md); background: var(--bg-soft);
+}
+.national-law-library { margin-bottom: var(--apex-space-5); }
+#national-law-library-items, .national-law-candidates { max-height: min(30dvh, 280px); overflow: auto; }
+#national-law-library-items { margin-top: var(--apex-space-2); }
+.national-law-library-item, .national-law-candidates > div {
+  display: flex; align-items: center; gap: var(--apex-space-3); padding: var(--apex-space-2) 0;
+  border-bottom: 1px solid var(--border-light); overflow-wrap: anywhere;
+}
+.national-law-panel label { display: flex; align-items: center; gap: var(--apex-space-2); cursor: pointer; }
+.national-law-library-item label, .national-law-candidates label { flex: 1; min-width: 0; }
+.national-law-library-item small, .national-law-library footer span { color: var(--text-secondary); font-size: 12px; }
+.national-law-library-item small { margin-left: auto; }
+.national-law-library footer { justify-content: space-between; padding-top: var(--apex-space-3); }
+.national-law-panel :is(input[type="checkbox"], input[type="radio"]) {
+  appearance: none; flex: none; width: 16px; height: 16px; margin: 0; cursor: pointer;
+  border-radius: var(--apex-space-1); border: 1px solid var(--text-muted); background: var(--bg-card);
+}
+.national-law-panel input[type="radio"] { border-radius: 50%; }
+.national-law-panel input:checked { border-color: var(--kb-theme-primary); background: var(--kb-theme-primary); }
+.national-law-panel input[type="radio"]:checked { box-shadow: inset 0 0 0 3px var(--bg-card); }
+.national-law-panel input[type="checkbox"]:checked::after {
+  display: block; content: ''; width: 5px; height: 9px; margin: 1px auto; transform: rotate(45deg);
+  border: solid white; border-width: 0 2px 2px 0;
+}
+.national-law-scan-glow {
+  position: relative; isolation: isolate; min-height: 84px; overflow: hidden;
+  border-radius: var(--apex-radius-lg); background: var(--bg-soft);
+}
+.national-law-progress { height: 4px; overflow: hidden; background: var(--border); margin-bottom: var(--apex-space-3); border-radius: var(--apex-radius-sm); }
+.national-law-progress > span { display: block; height: 100%; background: var(--kb-theme-ink); }
+.national-law-filters { display: flex; gap: var(--apex-space-2); flex-wrap: wrap; margin-bottom: var(--apex-space-4); }
+.national-law-filters button {
+  display: inline-flex; align-items: center; gap: var(--apex-space-2);
+  color: var(--text-secondary); background: var(--bg-soft); padding: 0 var(--apex-space-3);
+  min-height: 34px; border-radius: var(--apex-radius-md); border: 1px solid var(--border-light); font-size: 13px;
+}
+.national-law-filters button b { color: var(--text); font-size: 14px; font-variant-numeric: tabular-nums; }
+.national-law-filters button:hover:enabled, .national-law-filters button[aria-pressed="true"] {
+  color: var(--kb-theme-ink); background: var(--kb-theme-soft); border-color: var(--kb-theme-line);
+}
+.national-law-filters button[aria-pressed="true"] b { color: inherit; }
+.national-law-item-actions, .national-law-scan-status, .national-law-recovery-search {
+  display: flex; align-items: center; gap: var(--apex-space-3); flex-wrap: wrap;
+}
+.national-law-card p { margin: 0; color: var(--text-secondary); line-height: 1.65; }
+.national-law-card-main p { margin-top: var(--apex-space-1); }
+.national-law-card a:not(.national-law-source) { color: var(--kb-theme-ink); }
+.national-law-recovery-search { margin: var(--apex-space-2) 0; gap: var(--apex-space-2); }
+.national-law-recovery-search input { flex: 1 1 190px; }
+.national-law-candidates { flex-basis: 100%; }
+.national-law-candidates legend { font-weight: 650; padding-inline: var(--apex-space-1); }
+.national-law-evidence summary { cursor: pointer; font-weight: 600; }
+.national-law-evidence section { margin-top: var(--apex-space-3); }
+.national-law-evidence-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px,100%),1fr)); gap: var(--apex-space-2); }
+.national-law-evidence-grid > div { padding: var(--apex-space-2); border-radius: var(--apex-radius-sm); background: var(--bg-card); }
+.national-law-evidence-grid p { margin-top: var(--apex-space-1); color: var(--text); }
+#national-law-check:has(.national-law-apply-bar:not([hidden])) { padding-bottom: 0; }
+.national-law-apply-bar {
+  position: sticky; bottom: 0; justify-content: flex-end; padding: var(--apex-space-3) 0;
+  border-top: 1px solid var(--border); background: var(--bg-card);
+}
+
+@media (max-width: 970px) {
+  #submit-modal-card.submit-national-law { --law-pad: var(--apex-space-4); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+  #submit-modal-card.submit-national-law .modal-header { min-height: 54px; padding-block: var(--apex-space-2); }
+  #submit-modal-card.submit-national-law .submit-source-tabs {
+    grid-area: 2 / 1; display: flex; overflow-x: auto; padding: var(--apex-space-1) var(--law-pad);
+    background: var(--bg-soft); border-bottom: 1px solid var(--border); border-radius: 0;
+  }
+  #submit-modal-card.submit-national-law .submit-source-tabs .tab { flex: 1 0 auto; min-width: max-content; }
+  .national-law-card { padding: var(--apex-space-4); }
+}
+@media (max-width: 720px) {
+  #submit-modal-card.submit-national-law { width: 100%; max-height: calc(100dvh - 20px); }
+  .national-law-toolbar { flex-direction: column; align-items: stretch; gap: var(--apex-space-3); padding-block: var(--apex-space-4) 0; }
+  .national-law-heading { gap: var(--apex-space-2); }
+  .national-law-heading > svg { width: 24px; height: 24px; }
+  .national-law-heading h3 { font-size: 16px; }
+  .national-law-heading p, #national-law-status { font-size: 12px; }
+  .national-law-modes button { flex: 1; padding-inline: var(--apex-space-1); }
+  #national-law-search, #national-law-check { padding-bottom: var(--apex-space-4); }
+  #btn-national-law-search { min-width: 64px; }
+  .national-law-card { padding: var(--apex-space-3); }
+  .national-law-card-head { align-items: stretch; flex-direction: column; gap: var(--apex-space-3); }
+  .national-law-actions { justify-content: space-between; gap: var(--apex-space-2); flex-wrap: wrap; }
+  .national-law-import { min-width: 0; }
+  .national-law-library-item label { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .national-law-library-item small { margin: 0; grid-column: 2; }
+  .national-law-library-item .collected-article-open svg { display: none; }
+  .national-law-check-tools, .national-law-section-head { flex-wrap: wrap; gap: var(--apex-space-2); }
+  .national-law-check-tools span { order: 2; font-size: 12px; }
+  .national-law-shortcuts, .national-law-filters { gap: var(--apex-space-1); }
+  .national-law-shortcuts button, .national-law-filters button { padding-inline: var(--apex-space-2); }
+  .national-law-recovery-search input { flex-basis: 100%; }
+}
+@media (max-width: 680px) {
+  #submit-modal-card.submit-national-law .submit-source-tabs {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding-inline: var(--apex-space-2);
+  }
+  #submit-modal-card.submit-national-law .submit-source-tabs .tab { min-width: 0; min-height: 34px; gap: var(--apex-space-1); padding: var(--apex-space-1); }
+  .submit-national-law .submit-tab-copy strong { font-size: 12px; }
+}
+@media (max-height: 540px) {
+  #submit-modal-card.submit-national-law { overflow-y: auto; grid-template-rows: auto; }
+  #national-law-search, #national-law-check { overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #submit-modal-card.submit-national-law *, .btn-secondary.collected-article-open { transition: none; }
+  .national-law-panel :is(.btn-primary, .btn-secondary):hover { transform: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  #submit-modal { backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
 
 /* ─────────────────────────────────────────────
@@ -34017,101 +34298,215 @@ body.dark-mode #tab-page-main .kb-reminder-item:hover { background: rgba(255,255
   display: none;
   flex-direction: column;
   box-sizing: border-box;
-  padding: 18px 20px;
-  border: 1px solid rgba(255,255,255,.7);
-  border-radius: 20px;
-  background: #fff;
-  box-shadow: 0 24px 60px rgba(36,48,68,.17), inset 0 1px 0 rgba(255,255,255,.96);
-  font-size: 13px;
-  font-weight: 400;
+  padding: var(--apex-space-4) var(--apex-space-5) var(--apex-space-2);
+  border: 1px solid var(--apex-border-subtle);
+  border-radius: var(--apex-radius-xl);
+  background: var(--apex-surface-solid);
+  box-shadow: var(--apex-shadow-float);
+  color: var(--apex-text);
+  font: 13px/1.5 var(--apex-font-sans);
   letter-spacing: normal;
 }
 .kb-reminder-popup.is-open { display: flex; }
-.kb-reminder-popup-head { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 2px 2px 14px; border-bottom: 1px solid var(--border, #e5e9ef); }
-.kb-reminder-popup-head strong { display: block; color: var(--kb-theme-ink); font-size: 15px; font-weight: 750; }
-.kb-reminder-popup-head small { display: block; margin-top: 3px; color: var(--text-muted, #8791a0); font-size: 11px; }
-.kb-reminder-popup-close { width: 30px; height: 30px; border: 0; border-radius: 10px; background: rgba(120,130,145,.09); color: var(--text-secondary, #657288); cursor: pointer; }
-.kb-reminder-popup-groups { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-height: 0; gap: 12px; overflow-y: auto; overflow-x: hidden; padding: 16px 2px 3px; overscroll-behavior: contain; }
-.kb-reminder-popup-group { min-width: 0; padding: 12px; border: 1px solid rgba(140,153,172,.22); border-radius: 14px; background: #fff; }
-.kb-reminder-popup-group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-.kb-reminder-popup-group-head strong { font-size: 12px; font-weight: 720; }
-.kb-reminder-popup-group-head strong span { color: var(--text-muted, #8791a0); font-weight: 500; }
-.kb-reminder-popup-group-head button { border: 0; padding: 5px; background: transparent; color: var(--kb-theme-ink); font-size: 11px; cursor: pointer; white-space: nowrap; }
-.kb-reminder-popup-row { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 6px; border: 0; border-top: 1px solid rgba(140,153,172,.13); background: transparent; text-align: left; cursor: pointer; }
-.kb-reminder-popup-row:hover { border-radius: 8px; background: rgba(125,138,157,.09); }
-.kb-reminder-popup-row-copy { min-width: 0; }
-.kb-reminder-popup-row-copy strong, .kb-reminder-popup-row-copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kb-reminder-popup-row-copy strong { color: var(--text, #243044); font-size: 12px; font-weight: 630; }
-.kb-reminder-popup-row-copy small { margin-top: 4px; color: var(--text-muted, #8791a0); font-size: 11px; }
-.kb-reminder-popup-row time { flex: 0 0 auto; color: var(--text-muted, #8791a0); font-size: 10.5px; font-variant-numeric: tabular-nums; }
-.kb-reminder-automation-toggle { display: block; margin: 8px auto 0; padding: 6px 12px; border: 0; border-radius: var(--apex-radius-sm); background: transparent; color: var(--kb-theme-ink); font: inherit; cursor: pointer; }
-.kb-reminder-automation-toggle:hover { background: rgba(125,138,157,.09); }
-
-.kb-reminder-renewal, .kb-reminder-item.is-renewal { --renewal-accent: var(--apex-accent); }
-.kb-reminder-renewal.is-pending, .kb-reminder-item.is-renewal.is-pending { --renewal-accent: var(--apex-danger); }
-.kb-reminder-item.is-renewal .kb-reminder-kind { color: var(--renewal-accent); }
-
-.kb-reminder-renewal {
+.kb-reminder-popup button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+  border-radius: var(--apex-radius-sm);
+}
+.kb-reminder-popup button:hover { background: var(--apex-surface-muted); }
+.kb-reminder-popup button:disabled { opacity: .65; cursor: wait; }
+.kb-reminder-popup :focus-visible, .kb-reminder-trigger:focus-visible {
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: -2px;
+}
+.kb-reminder-popup-head, .kb-reminder-group-label {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-2);
+}
+.kb-reminder-popup-head { margin-bottom: var(--apex-space-2); }
+.kb-reminder-popup-head svg, .kb-reminder-group-label svg {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+  fill: none;
+}
+.kb-reminder-popup-head > svg { color: var(--kb-theme-ink); width: 20px; height: 20px; }
+.kb-reminder-popup-head strong { font-size: 17px; font-weight: 700; }
+#reminder-popup-count { color: var(--apex-text-secondary); font-size: 12px; }
+.kb-reminder-popup-head .kb-reminder-popup-close {
   display: grid;
+  place-items: center;
+  width: var(--apex-close-hit);
+  height: var(--apex-close-hit);
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--apex-surface-muted);
+  color: var(--apex-text-secondary);
+}
+.kb-reminder-popup-head .kb-reminder-popup-close:hover { background: var(--apex-border-subtle); color: var(--apex-text); }
+
+.kb-reminder-tabs {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
   gap: var(--apex-space-1);
-  min-width: 0;
-  padding: var(--apex-space-2);
-  background: color-mix(in srgb, var(--renewal-accent) 6%, transparent);
-  color: var(--apex-text);
+  padding-bottom: var(--apex-space-3);
+  border-bottom: 1px solid var(--apex-border-subtle);
+}
+.kb-reminder-tabs:empty { display: none; }
+.kb-reminder-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--apex-space-1);
+  padding: var(--apex-space-1) var(--apex-space-2);
+  color: var(--apex-text-secondary);
+  line-height: 24px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.kb-reminder-tabs button span {
+  min-width: 18px;
+  padding-inline: var(--apex-space-1);
+  border-radius: var(--apex-radius-md);
+  background: var(--apex-surface-muted);
+  font-size: 11px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.kb-reminder-tabs [aria-selected="true"] span { background: var(--kb-theme-soft); }
+.kb-reminder-tabs button:hover { color: var(--apex-text); }
+.kb-reminder-tabs button[aria-selected="true"] {
+  color: var(--kb-theme-ink);
+  background: var(--kb-theme-soft);
+  font-weight: 700;
 }
 
-.kb-reminder-renewal + .kb-reminder-renewal { margin-top: var(--apex-space-2); }
-
-.kb-reminder-renewal-heading {
+.kb-reminder-popup-groups {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.kb-reminder-popup-group { padding-block: var(--apex-space-1); }
+.kb-reminder-popup-group + .kb-reminder-popup-group,
+.kb-reminder-popup-row + .kb-reminder-popup-row { border-top: 1px solid var(--apex-border-subtle); }
+.kb-reminder-group-label {
+  min-height: 32px;
+  padding-top: var(--apex-space-1);
+  color: var(--kb-theme-ink);
+  font-weight: 650;
+}
+.kb-reminder-group-label button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--apex-space-1);
+  padding: 0 var(--apex-space-1);
+  color: var(--apex-text-secondary);
+  font-size: 12px;
+  line-height: 28px;
+  font-weight: 500;
+}
+.kb-reminder-group-label button span { font-size: 18px; }
+.kb-reminder-group-label button:hover { color: var(--kb-theme-ink); }
+.kb-reminder-popup .kb-reminder-popup-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  gap: var(--apex-space-1);
+  padding: var(--apex-space-3) 0;
+  border-radius: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.kb-reminder-group-label + .kb-reminder-popup-row { padding-top: var(--apex-space-1); }
+.kb-reminder-row-title {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--apex-space-2);
+  gap: var(--apex-space-3);
 }
-
-.kb-reminder-renewal-heading strong { color: var(--renewal-accent); font-size: 14px; line-height: 1.3; }
-.kb-reminder-renewal-heading time { color: var(--apex-text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.kb-reminder-renewal-case { font-size: 12px; font-weight: 650; }
-.kb-reminder-renewal-summary { font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
-.kb-reminder-renewal-file { color: var(--apex-text-secondary); font-size: 11px; overflow-wrap: anywhere; }
-
-.kb-reminder-renewal-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--apex-space-1) var(--apex-space-2);
-}
-
-button.kb-reminder-renewal-action {
-  min-height: 25px;
-  padding: 0 var(--apex-space-1);
-  border: 0;
-  border-radius: var(--apex-radius-sm);
-  background: transparent;
-  color: var(--renewal-accent);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 650;
+.kb-reminder-row-title strong { font-size: 14px; font-weight: 650; }
+.kb-reminder-popup time {
+  flex: none;
+  margin-left: auto;
+  color: var(--apex-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  cursor: pointer;
+}
+button.kb-reminder-popup-row:hover strong { color: var(--kb-theme-ink); }
+.kb-reminder-row-summary, .kb-reminder-file { color: var(--apex-text-secondary); }
+.kb-reminder-row-summary b { margin-right: var(--apex-space-2); color: var(--apex-danger); }
+body.dark-mode .kb-reminder-row-summary b { color: color-mix(in srgb, var(--apex-danger) 54%, white); }
+.kb-reminder-file { display: flex; gap: var(--apex-space-1); margin: 0; font-size: 12px; }
+.kb-reminder-file svg { flex: none; margin-top: 2px; }
+
+.kb-reminder-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--apex-space-1);
+  padding-top: var(--apex-space-1);
+}
+.kb-reminder-actions button, .kb-reminder-paging button, .kb-reminder-popup .kb-reminder-view-all {
+  min-height: 28px;
+  padding: var(--apex-space-1) var(--apex-space-2);
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--kb-theme-ink);
+  white-space: nowrap;
+}
+.kb-reminder-actions button[data-reminder-notice-dismiss] { color: var(--apex-text-secondary); }
+.kb-reminder-actions button.is-primary { background: var(--kb-theme-soft); }
+.kb-reminder-actions button.is-primary:hover { background: var(--kb-theme-line); }
+.kb-reminder-paging {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--apex-space-2);
+  border-top: 1px solid var(--apex-border-subtle);
+  padding: var(--apex-space-2) 0;
+  color: var(--apex-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.kb-reminder-paging button:disabled { color: inherit; cursor: default; }
+.kb-reminder-popup .kb-reminder-view-all { display: block; margin: 0 auto var(--apex-space-2); }
+.kb-reminder-popup-empty { padding: var(--apex-space-6); color: var(--apex-text-secondary); text-align: center; }
+
+@media (max-width: 520px) {
+  .kb-reminder-popup { padding: var(--apex-space-3) var(--apex-space-3) var(--apex-space-1); }
+  .kb-reminder-tabs button { padding-inline: var(--apex-space-1); }
+  .kb-reminder-group-label { gap: var(--apex-space-1); flex-wrap: wrap; }
+  .kb-reminder-row-title { flex-direction: column-reverse; gap: var(--apex-space-1); }
+  .kb-reminder-row-title time { margin-left: 0; }
+  .kb-reminder-actions button { min-height: 32px; }
+}
+@media (max-height: 480px) {
+  .kb-reminder-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
 }
 
-button.kb-reminder-renewal-action.is-primary { padding-inline: var(--apex-space-2); background: color-mix(in srgb, var(--renewal-accent) 13%, transparent); }
-button.kb-reminder-renewal-action:hover { background: color-mix(in srgb, var(--renewal-accent) 20%, transparent); }
-button.kb-reminder-renewal-action:focus-visible { outline: 2px solid var(--renewal-accent); outline-offset: -2px; }
-button.kb-reminder-renewal-action:disabled { opacity: .65; cursor: wait; }
-body.dark-mode :is(.kb-reminder-renewal, .kb-reminder-item.is-renewal) { --renewal-accent: color-mix(in srgb, var(--apex-accent) 50%, white); }
-body.dark-mode :is(.kb-reminder-renewal, .kb-reminder-item.is-renewal).is-pending { --renewal-accent: color-mix(in srgb, var(--apex-danger) 54%, white); }
-.kb-reminder-popup .kb-reminder-renewal-case { overflow-wrap: anywhere; }
+.kb-reminder-item.is-renewal { --renewal-accent: var(--apex-accent); }
+.kb-reminder-item.is-renewal.is-pending { --renewal-accent: var(--apex-danger); }
+.kb-reminder-item.is-renewal .kb-reminder-kind { color: var(--renewal-accent); }
+body.dark-mode .kb-reminder-item.is-renewal { --renewal-accent: color-mix(in srgb, var(--apex-accent) 50%, white); }
+body.dark-mode .kb-reminder-item.is-renewal.is-pending { --renewal-accent: color-mix(in srgb, var(--apex-danger) 54%, white); }
 
-#tab-page-main .kb-reminder-item.is-automation,
-.kb-reminder-automation {
+#tab-page-main .kb-reminder-item.is-automation {
   --judicial-accent: var(--apex-accent);
-  --renewal-accent: var(--judicial-accent);
   background: color-mix(in srgb, var(--judicial-accent) 9%, transparent);
   border: 1px solid color-mix(in srgb, var(--judicial-accent) 25%, transparent);
-}
-#tab-page-main .kb-reminder-item.is-automation {
   border-inline: 0;
   border-block-color: transparent;
   border-radius: var(--apex-radius-sm);
@@ -34119,18 +34514,9 @@ body.dark-mode :is(.kb-reminder-renewal, .kb-reminder-item.is-renewal).is-pendin
 }
 #tab-page-main .kb-reminder-item.is-automation:hover { background: color-mix(in srgb, var(--judicial-accent) 16%, transparent); }
 #tab-page-main .kb-reminder-item.is-automation .kb-reminder-kind { color: var(--judicial-accent); font-weight: 730; }
-.kb-reminder-popup-automation { align-self: start; }
-body.dark-mode :is(#tab-page-main .kb-reminder-item.is-automation, .kb-reminder-automation) {
+body.dark-mode #tab-page-main .kb-reminder-item.is-automation {
   --judicial-accent: color-mix(in srgb, var(--apex-accent) 48%, white);
 }
-
-.kb-reminder-popup-empty { grid-column: 1 / -1; padding: 28px; color: var(--text-muted, #8791a0); text-align: center; }
-.kb-reminder-popup button:focus-visible, .kb-reminder-trigger:focus-visible { outline: 2px solid var(--theme-primary, #8b1f1f); outline-offset: -2px; }
-body.dark-mode .kb-reminder-popup { border-color: rgba(255,255,255,.16); background: #252b38; box-shadow: 0 24px 60px rgba(0,0,0,.36); }
-body.dark-mode .kb-reminder-popup-group { background: rgba(255,255,255,.045); border-color: rgba(255,255,255,.1); }
-body.dark-mode .kb-reminder-popup-row { border-color: rgba(255,255,255,.08); }
-body.dark-mode .kb-reminder-popup-row:hover { background: rgba(255,255,255,.07); }
-@media (max-width: 760px) { .kb-reminder-popup-groups { grid-template-columns: 1fr; } .kb-reminder-popup { padding: 14px; } }
 
 @media (max-width: 1180px) {
   #tab-page-main .kb-reminder-center,
@@ -37668,33 +38054,8 @@ body.dark-mode .body-web-import.body-web-palette {
 .article-law-check{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:26px;padding:2px 8px;border:1px solid var(--accent);border-radius:6px;background:var(--bg-card);color:var(--kb-theme-ink);font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .15s,box-shadow .15s}
 .article-law-check:hover{background:var(--accent-bg);box-shadow:0 2px 8px rgba(0,0,0,.08)}
 .article-law-check:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-/* 法规检测面板与正文对照 */
-.national-law-library { margin: 12px 0; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-card); }
-.national-law-library > summary { display: flex; align-items: center; gap: 10px; padding: 14px 16px; cursor: pointer; font-weight: 650; list-style: none; }
-.national-law-library > summary::-webkit-details-marker { display: none; }
-.national-law-library > summary::before { content: '›'; color: var(--kb-theme-ink); font-size: 18px; }
-.national-law-library[open] > summary::before { rotate: 90deg; }
-.national-law-library > summary small { margin-inline-start: auto; color: var(--text-secondary); font-weight: 500; }
-.national-law-library-body { padding: 0 16px; }
-#national-law-library-items { max-height: 230px; overflow: auto; margin: 8px 0 0; }
-.national-law-library-item { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; align-items: center; gap: 10px; padding: 9px 6px; border-bottom: 1px solid var(--border); cursor: pointer; font-size: 13px; }
-.national-law-library-title { overflow-wrap: anywhere; }
-.national-law-library-item input { accent-color: var(--accent); }
-.national-law-library-item small, .national-law-empty, .national-law-library footer span { color: var(--text-secondary); }
-.national-law-library-item[hidden], .national-law-empty[hidden] { display: none; }
-.national-law-library footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; font-size: 13px; }
-.national-law-evidence { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; }
-.national-law-evidence summary { cursor: pointer; font-weight: 600; }
-.national-law-evidence section { margin-top: 10px; font-size: 13px; }
-.national-law-evidence-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); gap: 8px; }
-.national-law-evidence-grid > div { padding: 8px; border-radius: 8px; background: var(--bg-secondary); overflow-wrap: anywhere; }
-.national-law-evidence-grid p { margin: 4px 0 0; }
 .article-pdf-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .article-pdf-preview img { display: block; width: 100%; height: auto; }
-@media(max-width: 580px) {
-  .national-law-library-item { grid-template-columns: auto minmax(0,1fr) auto; }
-  .national-law-library-item small { grid-column: 2; }
-}
 
 /* The original page takes the available room, with the saved fragment on demand. */
 .ask-case-source-preview {

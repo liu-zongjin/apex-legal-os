@@ -54,6 +54,24 @@ class MailboxScopeTests(unittest.TestCase):
         self.assertEqual(second["account_scope"], recreated["account_scope"])
         self.assertNotEqual(second["cache_scope"], recreated["cache_scope"])
 
+    def test_history_pages_use_exclusive_uid_cursor_and_verify_scope(self):
+        scope = mail._select_mailbox_scope(self.first, "INBOX")
+        self.first.uid.side_effect = lambda command, _, query: (
+            ("OK", [b"10 11 12 13 14"] if query == b"ALL" else [b""])
+        )
+        def summaries(client, uids, unread):
+            return {uid: {"uid": uid, "date": "2026-11-01", "subject": "message " + uid} for uid in uids}
+        with patch.object(mail, "_connect", return_value=self.first), \
+                patch.object(mail, "_fetch_summaries", side_effect=summaries):
+            first = mail.list_mail_page(limit=2)
+            second = mail.list_mail_page(limit=2, before_uid=int(first["next_before_uid"]), expected_scope=scope)
+            last = mail.list_mail_page(limit=2, before_uid=int(second["next_before_uid"]), expected_scope=scope)
+            with self.assertRaises(mail.MailboxScopeChanged):
+                mail.list_mail_page(limit=2, before_uid=12, expected_scope="stale")
+        self.assertEqual([[m["uid"] for m in page["mails"]] for page in (first, second, last)],
+                         [["14", "13"], ["12", "11"], ["10"]])
+        self.assertIsNone(last["next_before_uid"])
+
     def test_unverified_generation_reads_fresh_without_persisting(self):
         self.first.response.return_value = ("UIDVALIDITY", [None])
         with patch.object(mail, "_connect", return_value=self.first), \

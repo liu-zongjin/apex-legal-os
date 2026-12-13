@@ -109,10 +109,10 @@ function contactTableToolbarHtml(total, editable = false) {
     <span class="contact-toolbar-meta"><span class="contact-count" data-contact-count>共 ${total} 条联系记录</span><button class="contact-scroll-hint" type="button" data-contact-scroll-hint hidden onclick="scrollContactTable(this)" title="向右滚动查看后几列">横向滚动查看更多<svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m9 5 7 7-7 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>${!editable && total > 3 ? '<button class="contact-expand-toggle" type="button" data-contact-expand aria-expanded="false" onclick="toggleContactTable(this)">展开全部</button>' : ''}</span>
   </div>`;
 }
-function contactTableHeadHtml(editable = false) {
+function contactTableHeadHtml(editable, inlinePins) {
   return `<thead><tr>
     ${!editable ? '<th class="contact-col-actions" scope="col" aria-label="同步通讯录"></th>' : ''}
-    <th class="contact-col-pin" scope="col" aria-label="置顶">${editable ? '排序' : ''}</th>
+    ${inlinePins ? '' : `<th class="contact-col-pin" scope="col" aria-label="置顶">${editable ? '排序' : ''}</th>`}
     <th class="contact-col-category" scope="col">分类</th>
     <th class="contact-col-name" scope="col">联系人</th>
     <th class="contact-col-phone" scope="col">电话</th>
@@ -123,12 +123,11 @@ function contactTableHeadHtml(editable = false) {
     ${editable ? '<th class="contact-col-actions" scope="col" aria-label="操作"></th>' : ''}
   </tr></thead>`;
 }
-function contactColgroupHtml(editable = false) {
-  const columns = editable ? ['pin', 'category', 'name', 'phone', 'dept', 'org', 'email', 'notes', 'actions'] : ['actions', 'pin', 'category', 'name', 'phone', 'dept', 'org', 'email', 'notes'];
+function contactColgroupHtml(columns) {
   return `<colgroup>${columns.map(column => `<col class="contact-col-${column}">`).join('')}</colgroup>`;
 }
-function contactTableEmptyRowHtml() {
-  return `<tr class="contact-empty-row"><td colspan="9"><div class="contact-empty">暂无联系人。点击“编辑”即可添加，或粘贴整段信息让 AI 自动分列。</div></td></tr>`;
+function contactTableEmptyRowHtml(columnCount) {
+  return `<tr class="contact-empty-row"><td colspan="${columnCount}"><div class="contact-empty">暂无联系人。点击“编辑”即可添加，或粘贴整段信息让 AI 自动分列。</div></td></tr>`;
 }
 function contactTextCellHtml(value, className) {
   if (!value) return '';
@@ -149,11 +148,12 @@ function contactViewRowHtml(row) {
   const encoded = encodeURIComponent(JSON.stringify(group)).replace(/'/g, '%27');
   const disabled = name ? '' : ' disabled title="请先补充姓名"';
   const textCell = contactTextCellHtml;
+  const pin = row.pinned ? `<span class="${row.inlinePins ? 'contact-pin-line' : 'contact-pin-mark'}" role="img" aria-label="已置顶" title="已置顶">${row.inlinePins ? '' : contactPinIcon()}</span>` : '';
   return `<tr class="contact-row${row.pinned ? ' is-pinned' : ''}" data-contact-row data-contact-category="${esc(row.category.key)}" data-contact-group-id="${esc(contactGroupId(group))}" data-pinned="${row.pinned}">
     <td class="contact-col-actions"><button class="btn contact-icon-btn contact-sync-btn contact-sync-icon" type="button"${disabled} aria-label="同步通讯录" title="同步到 iCloud 通讯录" onclick="syncContactToICloud(this, '${encoded}')">${contactSyncIcon()}</button></td>
-    <td class="contact-col-pin">${row.pinned ? `<span class="contact-pin-mark" role="img" aria-label="已置顶" title="已置顶">${contactPinIcon()}</span>` : ''}</td>
+    ${row.inlinePins ? '' : `<td class="contact-col-pin">${pin}</td>`}
     <td class="contact-col-category">${contactCategoryCellHtml(row.category)}</td>
-    <td class="contact-col-name"><span class="contact-name-text${name ? '' : ' is-empty'}"${name ? ` title="${esc(name)}"` : ''}>${esc(name || '未命名')}</span></td>
+    <td class="contact-col-name">${row.inlinePins ? pin : ''}<span class="contact-name-text${name ? '' : ' is-empty'}"${name ? ` title="${esc(name)}"` : ''}>${esc(name || '未命名')}</span></td>
     <td class="contact-col-phone">${textCell(phone, 'contact-phone-value')}</td>
     <td class="contact-col-dept">${textCell(department, 'contact-dept-text')}</td>
     <td class="contact-col-org">${textCell(organization, 'contact-org-text')}</td>
@@ -184,6 +184,11 @@ function contactDisplayMapHtml(rows, options = {}) {
 }
 function contactTableHtml(groups, item = {}, options = {}) {
   const editable = Boolean(options.editable);
+  const inlinePins = !editable && options.inlinePins;
+  const columns = ['category', 'name', 'phone', 'dept', 'org', 'email', 'notes'];
+  if (!inlinePins) columns.unshift('pin');
+  if (editable) columns.push('actions');
+  else columns.unshift('actions');
   const includeMemo = options.includeMemo !== false;
   const mappedContacts = (options.mappedContacts || []).filter(contactGroupHasData);
   const rows = contactRowsFromGroups(groups, mappedContacts);
@@ -191,7 +196,7 @@ function contactTableHtml(groups, item = {}, options = {}) {
     ? (rows.length
       ? rows.map(row => contactEditorRowHtml(row)).join('')
       : contactEditorRowHtml({ group: { ...emptyContactGroup(), groupId: newContactGroupId() }, category: CONTACT_CATEGORIES[0], pinned: false }))
-    : (rows.length ? rows.map(row => contactViewRowHtml(row)).join('') : contactTableEmptyRowHtml());
+    : (rows.length ? rows.map(row => contactViewRowHtml({ ...row, inlinePins })).join('') : contactTableEmptyRowHtml(columns.length));
   const hubClass = `contact-hub contact-table-hub${editable ? ' contact-table-editing' : ''}${options.publicEditor ? ' series-public-contact-editor' : ''}`;
   return `<div class="${hubClass}" data-contact-hub data-contact-case-id="${contactCaseId(item)}">
     ${contactTableToolbarHtml(rows.length, editable)}
@@ -199,9 +204,9 @@ function contactTableHtml(groups, item = {}, options = {}) {
     <div class="contact-table-shell">
       <div class="detail-table-wrap contact-table-wrap${!editable && rows.length > 3 ? ' contact-table-collapsed' : ''}" ${!editable && rows.length > 3 ? 'tabindex="0" aria-label="联系人列表，可上下滚动"' : ''}>
         <table class="contact-table${editable ? ' contact-edit-table' : (rows.some(row => row.pinned) ? ' has-pins' : '')}">
-          ${contactColgroupHtml(editable)}
-          ${contactTableHeadHtml(editable)}
-          <tbody data-contact-rows>${body}<tr class="contact-no-match-row" data-contact-no-match hidden><td colspan="9">没有匹配的联系人，请尝试其他关键词。</td></tr></tbody>
+          ${contactColgroupHtml(columns)}
+          ${contactTableHeadHtml(editable, inlinePins)}
+          <tbody data-contact-rows>${body}<tr class="contact-no-match-row" data-contact-no-match hidden><td colspan="${columns.length}">没有匹配的联系人，请尝试其他关键词。</td></tr></tbody>
         </table>
       </div>
     </div>
@@ -216,7 +221,7 @@ function caseContactHub(item, editable = false, options = {}) {
   // 系列案主表映射出的联系人不是新的联系人分组；它们默认归入第一个
   // “联调/诉讼/仲裁阶段”分组，并沿用统一的联系人表格展示。
   const mappedContacts = (item._seriesDetailMappedContacts || []).filter(contactGroupHasData);
-  const content = contactTableHtml(groups, contactData, { mappedContacts, includeMemo: Boolean(options.includeMemo) });
+  const content = contactTableHtml(groups, contactData, { mappedContacts, inlinePins: options.inlinePins, includeMemo: Boolean(options.includeMemo) });
   return editable ? caseDetailSection('联系与备忘', 'contacts', item, content) : `<section class="detail-section contact-section"><h3><span>联系与备忘</span></h3>${content}</section>`;
 }
 async function loadHearingContactSection(item) {

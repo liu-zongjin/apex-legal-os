@@ -129,8 +129,8 @@ function auditLogPanel(logs) {
       ${changes}
     </article>`;
   }).join('');
-  return `<aside class="audit-panel">
-    <div class="audit-panel-head"><h3>数据日志</h3><span>${logs.length} 条记录</span></div>
+  return `<aside class="audit-panel" data-case-nav="数据日志">
+    <div class="audit-panel-head"><h3>${caseDetailIcon('history')}数据日志</h3><span>${logs.length} 条记录</span></div>
     <div class="audit-list">${cards || '<div class="audit-empty">暂无数据日志</div>'}</div>
   </aside>`;
 }
@@ -158,8 +158,9 @@ function miniTable(title, headers, rows) {
 }
 function recordList(title, records, heading, fields) {
   const toggle = `<button class="record-section-toggle" type="button" aria-expanded="false" onclick="toggleDetailRecordSection(this)"><span>${esc(title)}<span class="record-section-count">${records.length}</span></span></button>`;
-  if (!records.length) return `<section class="detail-section record-section collapsed">${toggle}<div class="empty compact">暂无数据</div></section>`;
-  return `<section class="detail-section record-section collapsed">${toggle}<div class="record-list">${records.map((record, index) => {
+  const start = `<section class="detail-section record-section collapsed" data-case-nav="${esc(title)}">${toggle}`;
+  if (!records.length) return `${start}<div class="empty compact">暂无数据</div></section>`;
+  return `${start}<div class="record-list">${records.map((record, index) => {
     const head = heading(record) || `${title} ${index + 1}`;
     const matterTab = {'待办事项':'todos','开庭提醒':'hearings','财产保全':'preservations','上诉/异议期':'appeals'}[title];
     const localAction = matterTab ? `<button class="btn" type="button" onclick="openMatterLocalFiles('${matterTab}',${Number(record.id)},'${encodeMobileRecord(record)}',this)">本地文件</button>` : '';
@@ -925,7 +926,7 @@ function lookupCaseNumberTypes(input) {
   const q = input.value.trim();
   const box = input.closest('.lookup-cell')?.querySelector('.number-type-lookup-results');
   const values = (state.caseNumberTypes || []).filter(type => !q || type.includes(q) || fuzzyIncludes(type, q));
-  renderSimpleLookup(box, values, input, q, '使用当前性质/阶段并新建');
+  renderSimpleLookup(box, values, input, q, '使用当前阶段并新建');
 }
 async function loadPreservationTypes() {
   if (state.preservationTypes.length) return;
@@ -1143,14 +1144,14 @@ function caseNumberEditorHtml(item) {
   const rows = item.case_numbers?.length ? item.case_numbers : [{}];
   const selected = caseNumberDisplayRows(item, rows);
   return `<p class="case-edit-note" id="judgmentServiceDateHelp">请核对一张网显示的送达时间和司法短信接收时间，再填写对应的判决送达日期。</p>
-  <div class="detail-table-wrap"><table class="mini-table case-number-mini detail-edit-table"><thead><tr><th class="case-no-drag-head" title="按住拖动可调整案号顺序"></th><th class="case-no-col-show" title="勾选后该案号在详情页常驻展示，未勾选的默认折叠（可在详情页点击“展开全部”临时查看）">展示</th><th>性质</th><th>案号</th><th>受理机构</th><th>一审立案时间</th><th>一审判决送达日期</th><th>二审立案时间</th><th>二审判决送达日期</th><th></th></tr></thead><tbody id="caseNoRows">${rows.map(c => caseNoRow(c, selected.has(c))).join('')}</tbody></table></div>
+  <div class="detail-table-wrap"><table class="mini-table case-number-mini detail-edit-table"><thead><tr><th class="case-no-drag-head" title="按住拖动可调整案号顺序"></th><th class="case-no-col-show" title="勾选后该案号在详情页常驻展示，未勾选的默认折叠（可在详情页点击“展开全部”临时查看）">展示</th><th>阶段</th><th>案号</th><th>受理机构</th><th>一审立案时间</th><th>一审判决送达日期</th><th>二审立案时间</th><th>二审判决送达日期</th><th></th></tr></thead><tbody id="caseNoRows">${rows.map(c => caseNoRow(c, selected.has(c))).join('')}</tbody></table></div>
   <button class="btn case-inline-add" onclick="addCaseNoRow()" type="button">添加案号</button>`;
 }
 function caseNoRow(c = {}, show = false) {
   return `<tr data-case-number-row data-handler-contact="${esc(c.handler_contact || '')}" ondragover="caseNoDragOver(event)" ondragleave="caseNoDragLeave(event)" ondrop="caseNoDrop(event)">
     <td class="case-no-drag-cell"><button class="btn case-no-drag-handle" type="button" draggable="true" aria-label="拖动排序" title="按住并拖动排序" ondragstart="caseNoDragStart(event)" ondragend="caseNoDragEnd(event)">⋮⋮</button></td>
     <td class="case-no-show-cell"><input type="checkbox" class="case-no-show-toggle" data-case-no-show${show ? ' checked' : ''} aria-label="在详情中展示该案号" title="勾选后在详情页展示该案号"></td>
-      <td>${ApexCaseStagePicker.markup(c.number_type || '', 'name="number_type" aria-label="案号性质或阶段"')}</td>
+      <td>${ApexCaseStagePicker.markup(c.number_type || '', 'name="number_type" aria-label="案号阶段"')}</td>
     <td><input class="input" name="case_no" placeholder="案号" value="${esc(c.case_no || '')}"></td>
     <td><input class="input" name="court" placeholder="受理机构" value="${esc(c.court || '')}" data-apex-tribunal autocomplete="off"></td>
     <td><input class="input" name="first_filing_at" type="date" value="${esc(dateOnly(c.first_filing_at))}"></td>

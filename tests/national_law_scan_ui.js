@@ -1,43 +1,269 @@
-/* Anonymous fixtures: exercise the real scan renderer without touching local data. */
-const fs=require('fs'), assert=require('assert/strict'), acorn=require('acorn');
-const {chromium}=require(process.env.STELLA_PLAYWRIGHT_MODULE||'playwright');
-const source=fs.readFileSync('frontend/app.js','utf8');
-const tree=acorn.parse(source,{ecmaVersion:'latest'});
-function fn(name){const n=tree.body.find(x=>x.type==='FunctionDeclaration'&&x.id.name===name);assert(n,name);return source.slice(n.start,n.end)}
-(async()=>{
- const browser=await chromium.launch({headless:true,channel:'chrome'});
- try{
-  for(const [width,dark] of [[1440,false],[1024,false],[1440,true],[1024,true]]){
-   const page=await browser.newPage({viewport:{width,height:900},reducedMotion:'no-preference'});const errors=[];
-   page.on('pageerror',e=>errors.push(e.message));
-   await page.setContent('<main style="width:min(100%,1020px);margin:auto"><div id="national-law-scan"><div id="national-law-scan-glow" class="national-law-scan-glow" hidden></div><div id="national-law-scan-summary"></div><div id="national-law-scan-items" class="national-law-scan-items"></div><div id="national-law-apply-bar"></div></div></main>');
-   for(const file of ['frontend/apex-design-tokens.css','frontend/style.css'])await page.addStyleTag({content:fs.readFileSync(file,'utf8')});
-   await page.evaluate(dark=>{if(dark)document.body.classList.add('dark-mode');window.$=id=>document.getElementById(id);window.escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));window.nationalLawMeta=()=>'';},dark);
-   await page.addScriptTag({content:[fn('startSummaryGenerationGlow'),'let nationalLawScanGlow = null;',fn('nationalLawItemLabel'),fn('syncNationalLawScanGlow'),fn('renderNationalLawScan'),fn('updateNationalLawCandidatePreview')].join('\n')});
-   await page.evaluate(()=>renderNationalLawScan({scan:{status:'running',total:2,processed:0},items:[]}));
-   assert.equal(await page.locator('#national-law-scan-glow canvas').count(),1);
-   assert.equal(await page.getByRole('progressbar').getAttribute('aria-valuenow'),'0');
-   assert.equal(await page.getByRole('button',{name:'停止检测'}).count(),1);
-   assert(!((await page.locator('#national-law-scan-items').innerText()).includes('尚无')));
-   if(width===1024&&!dark){await page.waitForTimeout(650);await page.screenshot({path:'/tmp/stella-national-law-running.png'});}
-   await page.evaluate(()=>renderNationalLawScan({scan:{status:'running',total:2,processed:1},items:[]}));
-   assert.equal(await page.locator('#national-law-scan-glow canvas').count(),1);
-   assert.equal(await page.getByRole('progressbar').getAttribute('aria-valuenow'),'50');
-   await page.evaluate(()=>renderNationalLawScan({scan:{status:'completed',total:1,processed:1,failed_count:1},items:[{id:2,article_id:3,status:'unmatched',local_title:'示例法院工作指引',detail:{}}]}));
-   await page.waitForTimeout(750);
-   assert.equal(await page.locator('#national-law-scan-glow').isVisible(),false);
-   assert.equal(await page.getByRole('button',{name:'检索候选'}).count(),1);
-   assert.equal(await page.getByRole('button',{name:'查找公开来源'}).count(),1);
-   assert.match(await page.locator('#national-law-scan-items').innerText(),/不代表文件失效/);
-   await page.evaluate(()=>renderNationalLawScan({scan:{status:'completed',total:1,processed:1},items:[{id:2,article_id:3,status:'pending_match',local_title:'示例地方条例',candidates:[{bbbs:'example',title:'示例地方条例（修订）',issuer:'示例机关',status_label:'有效',published_at:'2020-01-01'}],detail:{}}]}));
-   await page.selectOption('#national-law-candidate-2','example');
-   assert.match(await page.locator('#national-law-preview-2').innerText(),/示例机关/);
-   assert.match(await page.locator('#national-law-preview-2 a').getAttribute('href'),/^https:\/\/flk\.npc\.gov\.cn\/detail\?id=example/);
-   assert.equal(await page.locator('#national-law-confirm-2').isChecked(),false);
-   assert.deepEqual(errors,[]);
-   if(width===1024&&!dark)await page.screenshot({path:'/tmp/stella-unmatched-ui.png'});
-   await page.close();
+/* Run against the shipped inbox and reader, with all network requests intercepted. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium, webkit } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
+const origin = 'http://127.0.0.1:17882';
+const law = { title: '示例市人民代表大会常务委员会关于完善公共文化服务设施开放管理的若干规定（试行）', bbbs: 'example', status_label: '有效', category: '地方性法规',
+  issuer: '示例市人民代表大会常务委员会', published_at: '2025-12-28', effective_at: '2026-02-01',
+  source_url: 'https://flk.npc.gov.cn/detail?id=example' };
+const other = { ...law, bbbs: 'second', title: '示例市公共文化服务条例实施办法', category: '地方政府规章',
+  issuer: '示例市人民政府', status_label: '尚未生效', published_at: '2026-12-01', effective_at: '2027-01-01',
+  source_url: 'https://flk.npc.gov.cn/detail?id=second' };
+const article = { id: 42, title: '网页文章「匿名示例」', content: '<p>网页文章的知识库正文</p>', domains: [], tags: [],
+  summary: '摘要', source_url: 'https://example.org/test', source_type: 'url', created_at: '2026-01-01' };
+const statute = { ...article, ...law, id: 31, source_type: 'file', source_filename: '测试条例.docx',
+  tags: ['公共服务', '国家法律法规数据库', law.category, law.status_label, '作者:示例市人大常委会'],
+  content: '<p>公 告</p><p><strong>' + law.title + '</strong></p>' +
+    [...'一二三四五六七八九'].map(n => `<p><strong>第${n}条</strong>　法规的知识库正文示例第${n}段。</p>`).join('') };
+
+async function inbox(browser, width, dark) {
+  const nativeShell = browser.browserType().name() === 'webkit';
+  const page = await browser.newPage({ viewport: { width, height: width === 1024 ? 768 : 900 },
+    // The desktop shell disables registration itself. WebKit's injected blocker throws in sandboxed frames.
+    ...(nativeShell ? { userAgent: 'LegalKB-NativeShell Fixture' } : { serviceWorkers: 'block' }),
+    colorScheme: dark ? 'dark' : 'light', reducedMotion: width < 760 ? 'reduce' : 'no-preference' });
+  const errors = [];
+  page.setDefaultTimeout(5000);
+  page.on('pageerror', error => {
+    const message = error.stack?.slice(0, 350) || error.message;
+    errors.push(message);
+  });
+  await page.addInitScript(dark => {
+    if (window !== top) return;
+    localStorage.setItem('stella.welcome.dismissed.v1', '1');
+    localStorage.setItem('theme', dark ? 'dark' : 'light');
+    localStorage.setItem('legal_kb_color_theme', dark ? 'teal' : 'gray');
+  }, dark);
+  const library = [{ id: 8, title: '示例法院工作指引', is_candidate: true }];
+  const imports = [];
+  let lastScan, submitted, urlCount = 0;
+  await page.route('**/*', route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    const key = url.pathname;
+    if (key === '/' || key.startsWith('/static/')) {
+      const file = path.join('frontend', key === '/' ? 'index.html' : key.slice(8));
+      return fs.existsSync(file) && fs.statSync(file).isFile() ? route.fulfill({ path: file }) : route.fulfill({ status: 404 });
+    }
+    if (key === '/api/submit/url') {
+      if (++urlCount > 1) return route.fulfill({ json: { success: false, duplicate: true, id: urlCount === 2 ? 42 : null, title: article.title, message: '相同正文' } });
+      const result = { success: true, ...article, ai_summary_pending: true };
+      return route.fulfill({ contentType: 'application/x-ndjson', body: '{"phase":"save"}\n' + JSON.stringify({ result }) + '\n' });
+    }
+    let data = {};
+    if (key === '/api/articles') data = { articles: [], total: 0, page: 1, page_size: 20 };
+    if (/^\/api\/(notes\/|domains|authors|tag-categories)/.test(key)) data = [];
+    if (key === '/api/articles/42') data = article;
+    if (key === '/api/articles/31') data = statute;
+    if (key === '/api/national-laws/library/31') data = { ...law, id: 31, is_candidate: true };
+    if (key === '/api/articles/32') data = { ...article, ...other, id: 32, content: '<p>另存的新版本</p>' };
+    if (key === '/api/national-laws/status') data = { connected: true };
+    if (key === '/api/national-laws/library') data = { items: library };
+    if (key === '/api/national-laws/search') {
+      const query = req.postDataJSON().query;
+      data = query === '空结果' ? { results: [] } : { total: 2, results: [law, other] };
+    }
+    if (key === '/api/national-laws/import') {
+      const post = req.postDataJSON();
+      imports.push(post);
+      if (post.bbbs === 'second' && post.conflict_action === 'confirm') {
+        data = { requires_confirmation: true, conflicts: [{ id: 17, title: other.title }] };
+      } else {
+        const item = post.bbbs === 'second' ? { ...other, id: 32 } : { ...law, id: 31 };
+        library.push({ ...item, is_candidate: true });
+        data = { success: true, article_id: item.id, title: item.title };
+      }
+    }
+    if (key === '/api/national-laws/update-scans') {
+      lastScan = req.postDataJSON();
+      data = { scan_id: 9, status: 'running' };
+    }
+    if (key === '/api/national-laws/update-scans/9') data = { scan: { status: 'completed', total: 1, processed: 1, current_count: 1 },
+      items: [{ id: 1, article_id: 31, local_title: law.title, status: 'current', detail: { current: law } }] };
+    if (key === '/api/national-laws/update-scans/9/apply') {
+      submitted = req.postDataJSON();
+      data = { results: [{ success: true }] };
+    }
+    return route.fulfill({ json: data });
+  });
+  try {
+    await page.goto(nativeShell ? origin + '/?native-shell=1' : origin);
+    await page.evaluate(() => openSubmitModal());
+    await page.locator('#tab-national-law').click();
+    const panel = page.locator('#panel-national-law');
+    const query = page.locator('#national-law-query');
+    await query.fill('公共文化');
+    await query.press('Enter');
+    const results = page.locator('#national-law-search-results');
+    await results.getByText(law.title, { exact: true }).waitFor();
+    await results.getByRole('button', { name: '收录到知识库' }).first().click();
+    await results.getByRole('button', { name: '打开正文' }).waitFor();
+    assert.equal(imports.length, 1);
+    const shot = async name => {
+      if (!process.env.STELLA_LAW_SHOTS) return;
+      await page.locator('#submit-modal-card').screenshot({path: path.join(process.env.STELLA_LAW_SHOTS, `${name}-${width}-${dark}.png`), animations:'disabled'});
+    };
+    const checkWidth = async () => {
+      const overflow = await panel.evaluate(root => {
+        // Measure contents first so WebKit accounts for the pane's vertical scrollbar.
+        const nodes = [root, ...root.querySelectorAll('div,article,button,h4')].reverse();
+        return nodes.filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 2)
+          .map(el => el.id || el.className);
+      });
+      assert.deepEqual(overflow, []);
+    };
+    await shot('search');
+    await checkWidth();
+    const open = async (container, expected) => {
+      const button = container.getByRole('button', { name: '打开正文' }).first();
+      const id = await button.getAttribute('data-collected-id');
+      await button.click();
+      const reader = page.locator(`.tab-page.active[data-article-id="${id}"]`);
+      await reader.locator('.tab-article-body-text').getByText(expected).first().waitFor();
+      assert.equal(await page.locator('#submit-modal.open, #detail-modal.open').count(), 0);
+      assert.equal(await page.locator(`.tab-page[data-article-id="${id}"]`).count(), 1);
+      if (width > 760) {
+        const tabs = page.locator('#tab-bar .article-tab-group.active');
+        await tabs.waitFor();
+        assert(await tabs.evaluate(el => {
+          const rect = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+        }), '顶部文章导航被遮挡');
+        const bar = await tabs.boundingBox(), toolbar = await reader.locator('.tab-article-toolbar').boundingBox();
+        assert(bar.y >= 0 && bar.y + bar.height <= toolbar.y + 1);
+      }
+      if (id === '31') {
+        await reader.locator('.article-law-kind', {hasText: law.category}).waitFor({state:'attached'});
+        assert.equal(await reader.locator('.tab-article-title').textContent(), law.title);
+        const toc = reader.locator('.sidebar-toc-link');
+        assert.equal(await toc.count(), 9);
+        assert.match(await toc.last().textContent(), /第九条/);
+        if (width === 1440) {
+          assert(await toc.first().isVisible());
+          assert(await reader.locator('.tab-article-notes').isVisible());
+          assert(await reader.locator('.tab-article-meta .meta-tag').first().isVisible());
+        }
+        if (process.env.STELLA_LAW_SHOTS) await page.screenshot({
+          path: path.join(process.env.STELLA_LAW_SHOTS, `reader-${width}-${dark}.png`), animations: 'disabled'
+        });
+      }
+      if (width === 1440) await page.locator('[data-work-action="add"]').click();
+      else await page.evaluate(() => openSubmitModal());
+      await button.waitFor();
+    };
+    await open(results, '法规的知识库正文');
+    if (width > 760) {
+      assert.equal(await query.inputValue(), '公共文化');
+      await query.press('Enter');
+      await open(results, '法规的知识库正文');
+      assert.equal(imports.length, 1);
+      await page.locator('#national-law-mode-check').click();
+      await page.locator('#btn-national-law-choose').click();
+      await page.locator('#national-law-library-query').fill('公共文化');
+      await page.locator('.national-law-library-item:visible input').check();
+      await page.locator('#btn-national-law-selected').click();
+      await page.getByText('检测完成').waitFor();
+      assert.deepEqual(lastScan, { article_ids: [31] });
+      await checkWidth();
+      await shot('scan');
+      await open(page.locator('#national-law-scan-items'), '法规的知识库正文');
+      await page.waitForSelector('#national-law-scan-glow canvas', {state:'detached'});
+      await page.evaluate(() => renderNationalLawScan({scan:{status:'running',total:2,processed:0},items:[]}));
+      assert.equal(await page.locator('#national-law-scan-glow canvas').count(), 1);
+      assert.equal(await panel.getByRole('progressbar').getAttribute('aria-valuenow'), '0');
+      assert(await panel.getByRole('button', {name:'停止检测'}).isVisible());
+      assert(!await page.locator('#national-law-scan-items').innerText());
+      await page.evaluate(() => renderNationalLawScan({scan:{status:'running',total:2,processed:1},items:[]}));
+      assert.equal(await panel.getByRole('progressbar').getAttribute('aria-valuenow'), '50');
+      const detail = { comparison_version: 2, content_changed: true, local_content_hash: 'local', official_content_hash: 'official',
+        target: law, excerpts: [{location: '第一条', local: '知识库测试内容', official: '官方测试内容'}] };
+      const mixed = {scan: {status:'completed',total:5,processed:5,completed_at:'2026-12-13T09:20:00'}, items:[
+        {id:1, article_id:31, status:'current', local_title:law.title, detail:{current:law}},
+        {id:2, article_id:8, status:'unmatched', local_title:'示例法院工作指引'},
+        {id:3, article_id:3, status:'pending_match', local_title:'关于进一步规范示例市公共文化设施建设项目申报和管理工作若干问题的实施意见（试行）', candidates:[law, other]},
+        {id:4, article_id:31, status:'update_available', local_title:law.title, detail},
+        {id:5, article_id:31, status:'review', local_title:law.title, detail},
+      ]};
+      await page.waitForSelector('#national-law-scan-glow canvas', {state:'attached'});
+      await page.evaluate(data => renderNationalLawScan(data), mixed);
+      assert(!await page.locator('#national-law-scan-glow').isVisible());
+      await checkWidth();
+      await shot('mixed');
+      const filter = key => panel.locator(`[data-filter="${key}"]`).click();
+      await filter('failed');
+      assert.equal(await panel.getByRole('button', {name:'检索候选'}).count(), 1);
+      assert.equal(await panel.getByRole('button', {name:'查找公开来源'}).count(), 1);
+      assert.match(await page.locator('#national-law-scan-items').innerText(), /不代表文件失效/);
+      await filter('review');
+      const candidates = panel.locator('#national-law-candidate-3');
+      await candidates.getByRole('radio').first().check();
+      assert.match(await candidates.innerText(), /示例市人民代表大会常务委员会/);
+      assert.match(await candidates.locator('a').first().getAttribute('href'), /^https:\/\/flk\.npc\.gov\.cn\/detail\?id=example/);
+      await panel.locator('#national-law-confirm-3').check();
+      await candidates.getByRole('radio').last().check();
+      assert(!await panel.locator('#national-law-confirm-3').isChecked());
+      await panel.locator('.national-law-update-checkbox:visible').check();
+      await filter('update');
+      await panel.locator('.national-law-evidence:visible summary').click();
+      await panel.getByRole('radio', {name:'另存为新版本'}).check();
+      await panel.getByRole('button', {name:'全选可更新项'}).click();
+      await panel.getByRole('button', {name:'更新选中项'}).click();
+      assert.match(await page.getByRole('alertdialog').innerText(), /另存新版本 1 部/);
+      await page.keyboard.press('Escape');
+      assert(await panel.isVisible());
+      assert.equal(submitted, undefined);
+      await panel.getByRole('button', {name:'更新选中项'}).click();
+      await page.getByRole('button', {name:'确认更新', exact:true}).click();
+      await panel.getByText('未发现变化', {exact:true}).waitFor();
+      assert.deepEqual(submitted, {items:[{item_id:4, action:'new_version'}]});
+      await page.locator('#national-law-mode-search').click();
+      await results.getByRole('button', { name: '打开正文' }).waitFor();
+      const conflict = results.locator('[data-bbbs="second"]');
+      await conflict.getByRole('button', {name:'收录到知识库'}).click();
+      await conflict.getByRole('button', {name:'取消'}).click();
+      assert.equal(imports.length, 2);
+      await conflict.getByRole('button', {name:'收录到知识库'}).click();
+      await conflict.getByRole('button', {name:'另存为新版本'}).click();
+      await open(conflict, '另存的新版本');
+      assert.deepEqual(imports.at(-1), {bbbs:'second', conflict_action:'new_version', article_id:null});
+      await query.fill('空结果');
+      await query.press('Enter');
+      await results.getByText(/未找到/).waitFor();
+      await page.getByRole('button', {name:'清空检索'}).click();
+      await shot('start');
+    }
+    await page.locator('#tab-url').click();
+    await page.locator('#url-input').fill(article.source_url);
+    await page.locator('#btn-submit-url').click();
+    const result = page.locator('#submit-result');
+    await result.getByText('收录成功').waitFor();
+    await shot('url');
+    await open(result, '网页文章的知识库正文');
+    if (width > 760) {
+      await page.locator('#btn-submit-url').click();
+      await result.getByText('已在知识库中').waitFor();
+      await open(result, '网页文章的知识库正文');
+      await page.locator('#tab-national-law').click();
+      assert(!await result.isVisible());
+      await page.locator('#tab-url').click();
+      await page.locator('#btn-submit-url').click();
+      await result.getByText('相同正文').waitFor();
+      assert.equal(await result.getByRole('button').count(), 0);
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    if (errors.length) console.error(errors);
+    await page.close();
   }
-  console.log('national law scan UI: 4 layouts passed');
- } finally {await browser.close()}
-})().catch(err=>{console.error(err);process.exit(1)});
+}
+
+(async () => {
+  const browser = await (process.argv.includes('--webkit') ? webkit : chromium).launch({ headless: true });
+  try {
+    for (const [width, dark] of [[1440,false],[1024,true],[1440,true],[1024,false],[390,false]]) {
+      await inbox(browser, width, dark);
+      console.log('Inbox passed', width, dark ? 'dark' : 'light');
+    }
+  } finally { await browser.close(); }
+})().catch(err => { console.error(err); process.exitCode = 1; });

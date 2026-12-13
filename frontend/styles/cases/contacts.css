@@ -242,6 +242,18 @@
 .contact-row.is-pinned .contact-col-name { background: var(--kb-theme-surface); }
 .contact-row.is-pinned td.contact-col-pin { box-shadow: inset 2px 0 0 rgba(var(--kb-theme-rgb), .52); }
 .contact-pin-mark { display: inline-flex; align-items: center; justify-content: center; color: var(--kb-theme-ink); opacity: .78; }
+.contact-pin-line {
+  position: absolute;
+  left: var(--apex-space-1);
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2px;
+  height: var(--apex-space-5);
+  background: var(--kb-theme-ink);
+  opacity: .78;
+}
+.case-detail-view .contact-table:not(.contact-edit-table) .contact-row.is-pinned:not(:hover) td { background: transparent; }
+.case-detail-view .contact-table:not(.contact-edit-table) .contact-row.is-pinned:not(:hover) td:is(.contact-col-name, .contact-col-actions) { background: var(--panel); }
 
 .contact-name-text {
   display: block;
@@ -1006,4 +1018,17 @@ body.dark-mode .contact-row.dragging { background: rgba(48, 49, 57, .86); box-sh
   .contact-table-hub .contact-toolbar-meta { flex-wrap: wrap; }
   .contact-section .contact-table-hub > .contact-toolbar,
   [data-case-inline-section="contacts"] .contact-table-hub > .contact-toolbar { grid-row: 2; grid-column: 1 / -1; flex-wrap: wrap; }
+}
+.case-detail-view [data-case-inline-section="contacts"] { container: case-contacts / inline-size; }
+.case-detail-view .contact-table-shell:has(.contact-table:not(.contact-edit-table))::after {
+  z-index: 7;
+  background: linear-gradient(90deg, transparent, var(--panel) 82%);
+}
+.case-detail-view .contact-table:has(.contact-empty-row) { min-width: 0; table-layout: auto; }
+.case-detail-view .contact-table:has(.contact-empty-row) :is(colgroup, thead) { display: none; }
+.case-detail-view .contact-table .contact-empty-row td { padding: var(--apex-space-4); vertical-align: middle; }
+@container case-contacts (max-width: 640px) {
+  .case-detail-view .contact-table-hub > .contact-toolbar { grid-area: 2 / 1 / auto / -1; flex-wrap: wrap; }
+  .case-detail-view .contact-table-hub .contact-toolbar-meta { flex-wrap: wrap; margin-left: 0; }
+  .case-detail-view .contact-table-hub .contact-search-field { max-width: none; }
 }

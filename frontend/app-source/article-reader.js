@@ -39,16 +39,13 @@ async function loadArticleInTab(tabId, articleId, searchMatch = null) {
     }
     
     // 渲染完整文章详情
-    await renderArticleDetailInTab(tabId, a);
+    await renderArticleDetailInTab(tabId, a, !hasPendingNavigation);
     if (!isCurrentLoad()) return;
     if (searchMatch?.noteId) {
       await jumpToNoteInTab(tabId, searchMatch.noteId);
     } else if (searchMatch) {
       scrollTabBodyToOffset(tabId, searchMatch.offset, searchMatch.quote, searchMatch.term);
     }
-    
-    // 恢复上次阅读位置（强制刷新 / 关闭标签 / 服务器重启后再次打开时自动定位）
-    if (!hasPendingNavigation) restoreArticleReadPositionInTab(tabId, a.id);
     
   } catch (e) {
     if (!isCurrentLoad()) return;
@@ -341,7 +338,7 @@ function setupReaderSidebars(tabId) {
   syncReaderPanelButtons(tabId);
 }
 
-async function renderArticleDetailInTab(tabId, a) {
+async function renderArticleDetailInTab(tabId, a, restorePosition = false) {
   if (document.getElementById(tabId)?.querySelector('iframe.article-workbook-frame')?.contentWindow?.ApexWorkbook?.hasChanges()) return;
   const pageEl = $(tabId);
   if (!pageEl) return;
@@ -367,7 +364,7 @@ async function renderArticleDetailInTab(tabId, a) {
           <div style="position:relative;display:flex;flex:1;gap:4px;align-items:center">
             <div class="detail-search-bar" style="flex:1">
               <svg class="reader-icon detail-search-icon" width="16" height="16" aria-hidden="true" focusable="false"><use href="#reader-icon-search"/></svg>
-              <input type="text" id="tab-detail-search-input-${tabId}" class="detail-search-input" placeholder="搜索正文" aria-label="搜索正文" oninput="if (!event.isComposing) onTabDetailSearchInput('${tabId}')" onkeydown="onTabDetailSearchKeydown(event, '${tabId}')" />
+              <input type="text" id="tab-detail-search-input-${tabId}" class="detail-search-input" placeholder="搜索正文" aria-label="搜索正文" />
               <button class="detail-search-clear" aria-label="清除搜索" onclick="clearTabDetailSearch('${tabId}')" style="display:none">
                 <svg class="reader-icon" width="14" height="14" aria-hidden="true" focusable="false"><use href="#reader-icon-close"/></svg>
               </button>
@@ -502,6 +499,12 @@ async function renderArticleDetailInTab(tabId, a) {
   const body = $(`tab-detail-body-${tabId}`);
   if (isWorkbook) body.textContent = a.content || '';
   else body.replaceChildren(renderedBody.fragment);
+  const searchInput = $(`tab-detail-search-input-${tabId}`);
+  searchInput.addEventListener('input', event => {
+    if (!event.isComposing) onTabDetailSearchInput(tabId);
+  });
+  searchInput.addEventListener('compositionend', () => onTabDetailSearchInput(tabId));
+  searchInput.addEventListener('keydown', event => onTabDetailSearchKeydown(event, tabId));
   setupArticleTagRows(pageEl);
 
   // 文章可能在后台异步加载完成。只有它仍是当前激活标签时，才允许更新
@@ -521,6 +524,9 @@ async function renderArticleDetailInTab(tabId, a) {
   
   // 设置文本选中功能
   setupTabTextSelection(tabId);
+
+  // 不等待笔记等附属请求，避免其完成后覆盖用户刚刚执行的正文定位。
+  if (restorePosition) restoreArticleReadPositionInTab(tabId, a.id);
 
   // PDF 页面图片版正文：构建可选中文字层，批注复用相同的页面节点
   enhancePdfPageGalleries(body);

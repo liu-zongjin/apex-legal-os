@@ -679,68 +679,6 @@ body.dark-mode mark.detail-search-mark.detail-search-active {
   margin-top: 4px;
 }
 
-#submit-modal-card.submit-national-law {
-  width: min(1080px, calc(100vw - 32px));
-  max-width: 1080px;
-}
-.national-law-panel { max-height: min(70vh, 720px); overflow-y: auto; padding-right: 3px; }
-.national-law-toolbar, .national-law-search-row, .national-law-apply-bar {
-  display: flex; align-items: center; gap: 12px;
-}
-.national-law-toolbar { justify-content: space-between; margin-bottom: 14px; }
-.national-law-toolbar p { margin: 3px 0 0; color: var(--text-muted); font-size: 12px; }
-.national-law-search-row .form-input { flex: 1; }
-.national-law-status { min-height: 20px; margin: 8px 0; color: var(--text-muted); font-size: 12px; }
-.national-law-results, .national-law-scan-items { display: grid; gap: 10px; }
-.national-law-card {
-  border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
-  background: var(--bg-card); display: grid; gap: 7px;
-}
-.national-law-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.national-law-card-title { font-size: 14px; font-weight: 700; color: var(--text); line-height: 1.45; }
-.national-law-card-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; color: var(--text-muted); font-size: 12px; }
-.national-law-badge { display: inline-flex; padding: 2px 7px; border-radius: 999px; background: rgba(26,54,93,.08); color: var(--kb-theme-ink); font-size: 11px; white-space: nowrap; }
-.national-law-badge.update { background: #fff3cd; color: #92400e; }
-.national-law-badge.current { background: #dcfce7; color: #166534; }
-.national-law-badge.error { background: #fee2e2; color: #991b1b; }
-.national-law-candidate-select { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); }
-.national-law-scan-summary { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 8px; margin: 12px 0; }
-.national-law-stat { padding: 9px; background: var(--bg); border-radius: 8px; text-align: center; font-size: 12px; color: var(--text-muted); }
-.national-law-stat strong { display: block; font-size: 18px; color: var(--text); }
-.national-law-progress { height: 7px; border-radius: 999px; overflow: hidden; background: var(--border); margin-top: 8px; }
-.national-law-progress > span { display: block; height: 100%; background: var(--navy); transition: width .25s; }
-.national-law-item-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.national-law-item-actions label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-secondary); }
-.national-law-recovery { margin: 12px 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-secondary); }
-.national-law-recovery p { margin: 0 0 9px; color: var(--text-secondary); font-size: 12px; line-height: 1.6; }
-.national-law-recovery p:last-child { margin: 9px 0 0; }
-.national-law-recovery-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.national-law-recovery-search input { flex: 1 1 220px; min-width: 0; }
-.national-law-scan { display: grid; gap: 12px; margin-top: 16px; }
-.national-law-scan-glow { position: relative; isolation: isolate; min-height: 112px; overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-card); }
-.national-law-scan-glow[hidden] { display: none; }
-#national-law-scan-summary { padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-card); }
-.national-law-scan-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text-muted); font-size: 12px; }
-.national-law-scan-heading > div { display: flex; align-items: baseline; gap: 10px; }
-.national-law-scan-heading strong { color: var(--text); font-size: 15px; }
-.national-law-scan-eyebrow { color: var(--kb-theme-ink); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
-.national-law-scan-summary { gap: 6px; margin: 14px 0; }
-.national-law-stat { padding: 10px 6px; border: 1px solid var(--border); background: var(--bg-secondary); font-size: 11px; }
-.national-law-stat strong { margin-bottom: 3px; font-size: 17px; font-variant-numeric: tabular-nums; }
-.national-law-progress { height: 5px; margin-top: 4px; }
-.national-law-progress > span { background: var(--accent); }
-.national-law-scan-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 0; line-height: 1.5; }
-.national-law-scan-status button { flex: none; }
-.national-law-scan-items > .national-law-card { padding: 16px; border-radius: 14px; gap: 10px; }
-.national-law-empty-results { padding: 18px; border: 1px dashed var(--border); border-radius: 12px; color: var(--text-muted); font-size: 12px; text-align: center; }
-@media (prefers-reduced-motion: reduce) { .national-law-scan-glow { background: linear-gradient(160deg, var(--bg-card) 55%, var(--accent-bg)); } }
-.national-law-apply-bar { position: sticky; bottom: 0; justify-content: flex-end; padding: 12px 0 2px; background: var(--bg-card); }
-@media (max-width: 700px) {
-  .national-law-toolbar { align-items: flex-start; flex-direction: column; }
-  .national-law-search-row { align-items: stretch; flex-direction: column; }
-  .national-law-scan-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
-}
-
 /* 编辑作者弹窗 — 常用作者 chip 按钮 */
 .author-suggest-chip {
   display: inline-flex;

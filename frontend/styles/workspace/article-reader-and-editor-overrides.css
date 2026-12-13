@@ -252,7 +252,8 @@ body.dark-mode .body-editor-note-composer { background: #1d2430; }
   width: min(980px, calc(100vw - 40px));
   max-width: 980px;
   padding: 0;
-  overflow: hidden;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
   border: 1px solid rgba(255, 255, 255, .78);
   border-radius: 22px;
   background: color-mix(in srgb, var(--bg-card) 96%, transparent);
@@ -462,13 +463,26 @@ body.dark-mode .body-editor-note-composer { background: #1d2430; }
 #submit-modal-card .modal-actions .btn-primary { min-width: 124px; box-shadow: 0 8px 20px rgba(var(--kb-theme-rgb), .20); }
 #submit-modal-card .modal-actions .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 11px 24px rgba(var(--kb-theme-rgb), .25); }
 
-#submit-modal-card.submit-national-law { width: min(1080px, calc(100vw - 40px)); max-width: 1080px; }
-#submit-modal-card .national-law-panel { min-height: 350px; padding-bottom: 24px; }
-#submit-modal-card .national-law-toolbar strong { font-size: 16px; letter-spacing: -.015em; }
-#submit-modal-card .national-law-toolbar p { line-height: 1.5; }
-#submit-modal-card .national-law-search-row .btn-primary { min-height: 48px; min-width: 80px; border-radius: 12px; }
 #submit-modal-card .submit-progress,
 #submit-modal-card .submit-result { margin: 0 28px 22px; border-radius: 12px; }
+#submit-modal-card .submit-result[hidden] { display: none !important; }
+#submit-modal-card .submit-result:has(.url-import-result) {
+  margin-top: var(--apex-space-4);
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.url-import-heading, .url-import-heading strong {
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-2);
+}
+.url-import-heading { justify-content: space-between; }
+.url-import-heading strong { color: color-mix(in srgb, var(--success) 60%, var(--text)); }
+.url-import-result h4 { font-size: 15px; margin: var(--apex-space-1) 0; }
+.url-import-result small { font-size: 12px; color: var(--text-secondary); }
+.url-import-result p { font-size: 13px; color: var(--text-secondary); margin: var(--apex-space-2) 0 0; }
 
 body.dark-mode #submit-modal { background: rgba(3, 6, 12, .60); }
 body.dark-mode #submit-modal-card { border-color: rgba(255,255,255,.09); background: color-mix(in srgb, var(--bg-card) 96%, transparent); box-shadow: 0 38px 100px rgba(0,0,0,.58), inset 0 1px rgba(255,255,255,.055); }
