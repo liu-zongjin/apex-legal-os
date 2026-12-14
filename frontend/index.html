@@ -24,7 +24,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png?v=stella-20261007" />
   <link rel="icon" type="image/png" sizes="192x192" href="/app-icon-192.png?v=stella-20261007" />
   <link rel="manifest" href="/manifest.webmanifest?v=stella-20261007" />
-  <link rel="stylesheet" href="/static/style.min.css?v=20261213reminders-laws2" />
+  <link rel="stylesheet" href="/static/style.min.css?v=20261215knowledge" />
   <link rel="stylesheet" href="/static/work-sidebar.css?v=2026120201" />
   <link rel="stylesheet" href="/static/home-workbench.css?v=2026121301" />
   <link rel="stylesheet" href="/static/article-tables.css?v=2026102801" />
@@ -32,6 +32,10 @@
   <script src="/static/brand-logo.js?v=2026100401"></script>
   <!-- 侧边栏品牌区关键布局随页面下发，避免原生 WebView 沿用旧 CSS。 -->
   <style id="sidebar-brand-critical">
+    /* Keep the two controls in sync with the markup even during a WebView stylesheet refresh. */
+    #sidebar-nav .directory-tools { display: flex; align-items: center; }
+    #sidebar-nav .directory-search-field { flex: 1 1 0%; min-width: 0; }
+    #sidebar-nav .directory-tools > button { flex: none; margin-inline-start: auto; }
     /* Stella is the default wordmark; custom brands continue to use their own image. */
     :root:not(.has-custom-brand-logo) .sidebar-header .brand-logo-mark-gray { display: none !important; }
     :root:not(.has-custom-brand-logo) .sidebar-header .brand-logo-mark-default {
@@ -409,21 +413,33 @@
         </div>
       </div>
 
-      <div class="directory-tools">
-        <div class="directory-toolbar">
-          <span class="directory-title">目录</span>
-          <button type="button" onclick="openKnowledgeDirectoryManager()" aria-label="管理目录" title="管理目录">管理</button>
-        </div>
+      <div class="directory-tools directory-toolbar" role="group" aria-label="目录">
         <label class="directory-search-field">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><path d="m10 10 3.25 3.25"/></svg>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10 10 3.25 3.25"/></svg>
           <span class="sr-only">搜索目录</span>
           <input id="directory-search" type="search" placeholder="搜索目录" autocomplete="off" />
         </label>
+        <button type="button" onclick="openKnowledgeDirectoryManager()" aria-label="管理目录" title="管理目录">管理</button>
+      </div>
+      <div class="nav-section directory-section" id="nav-sec-laws" data-section="laws">
+        <div class="law-directory-head">
+          <button type="button" class="directory-section-heading" onclick="selectLawBranch()" aria-label="法律法规" aria-describedby="law-directory-count">
+            <svg class="directory-section-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12V3.5A1.5 1.5 0 0 1 4.5 2H13v12H4.5a1.5 1.5 0 0 1 0-3H13M6 5h4M6 7.5h3"/></svg>
+            <span>法律法规</span>
+            <small class="directory-count" id="law-directory-count" title="已收录法规篇数"></small>
+          </button>
+          <button type="button" class="directory-arrow" aria-expanded="false" aria-label="法律法规子目录" aria-controls="section-laws" onclick="toggleDirectoryPath('laws')"></button>
+        </div>
+        <div class="nav-section-content collapsed" id="section-laws" hidden>
+          <div id="law-list" class="domain-list"></div>
+        </div>
       </div>
       <div class="nav-section directory-section" id="nav-sec-domain" data-section="domain">
         <button type="button" class="directory-section-heading" aria-expanded="false" aria-controls="section-domain" onclick="toggleDirectoryPath('domain')">
           <svg class="directory-section-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="12" height="8.75" rx="1.5"/><path d="M5.5 5V3.6a1.35 1.35 0 0 1 1.35-1.35h2.3A1.35 1.35 0 0 1 10.5 3.6V5M2 8.5h12M7 8.5v1.25h2V8.5"/></svg>
-          <span>专业领域</span><span class="directory-chevron" aria-hidden="true"></span>
+          <span>专业领域</span>
+          <small class="directory-count" id="domain-directory-count" title="一级专业领域数"></small>
+          <span class="directory-chevron" aria-hidden="true"></span>
         </button>
         <div class="nav-section-content collapsed" id="section-domain" hidden>
           <div id="domain-list" class="domain-list">
@@ -437,7 +453,9 @@
       <div class="nav-section directory-section" id="nav-sec-author" data-section="author">
         <button type="button" class="directory-section-heading" aria-expanded="false" aria-controls="section-author" onclick="toggleDirectoryPath('author')">
           <svg class="directory-section-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="5.25" r="2.5"/><path d="M3 13.25a5 3.5 0 0 1 10 0"/></svg>
-          <span>作者</span><span class="directory-chevron" aria-hidden="true"></span>
+          <span>作者</span>
+          <small class="directory-count" id="author-directory-count" title="作者人数"></small>
+          <span class="directory-chevron" aria-hidden="true"></span>
         </button>
         <div class="nav-section-content collapsed" id="section-author" hidden>
           <div id="author-list" class="domain-list">
@@ -452,7 +470,9 @@
       <div class="nav-section directory-section" id="nav-sec-customLib" data-section="customLib">
         <button type="button" class="directory-section-heading" aria-expanded="false" aria-controls="section-customLib" onclick="toggleDirectoryPath('customLib')">
           <svg class="directory-section-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3L8 5h4.5A1.5 1.5 0 0 1 14 6.5v5.25a1.5 1.5 0 0 1-1.5 1.5h-9a1.5 1.5 0 0 1-1.5-1.5Z"/></svg>
-          <span>自定义库</span><span class="directory-chevron" aria-hidden="true"></span>
+          <span>自定义库</span>
+          <small class="directory-count" id="customLib-directory-count" title="自定义库数量"></small>
+          <span class="directory-chevron" aria-hidden="true"></span>
         </button>
         <div class="nav-section-content collapsed" id="section-customLib" hidden>
           <!-- 标签组列表，每个组是可展开的子 section -->
@@ -571,7 +591,7 @@
               data-apex-page-search
               class="search-input"
               placeholder="搜索标题、摘要、正文…"
-              oninput="onSearchInput()"
+              oninput="if (!event.isComposing) onSearchInput()"
               onfocus="showSearchSuggestions()"
               onblur="hideSearchSuggestionsDelayed()"
             />
@@ -775,7 +795,14 @@
       </div>
 
       <!-- 文章列表 -->
+      <div id="law-search-guide" class="law-search-guide" hidden>
+        <strong id="law-search-range"></strong>
+        <span id="law-search-hint"></span>
+        <button type="button" class="kb-tool-btn" id="law-search-all" onclick="selectLawBranch()" hidden>搜全部法规</button>
+        <button type="button" class="kb-tool-btn" onclick="focusLawSearch()">去搜索</button>
+      </div>
       <p id="knowledge-search-feedback" class="knowledge-search-feedback" role="status" hidden></p>
+      <div id="authoritative-search-fallback" class="authoritative-search-fallback" aria-live="polite" hidden></div>
       <div class="article-grid" id="article-grid">
         <div class="empty-state" id="empty-state" style="display:none">
           <svg width="64" height="64" viewBox="0 0 64 64" fill="none">
@@ -847,9 +874,34 @@
 
   <div class="modal-overlay" id="domain-classification-modal" onclick="if(event.target===this)closeDomainClassificationModal()">
     <div class="modal domain-classification-modal" role="dialog" aria-modal="true" aria-labelledby="domain-classification-title">
+      <aside class="directory-rail">
+        <h2 id="domain-classification-title">目录管理</h2>
+        <div class="directory-manager-tabs" role="tablist" aria-label="目录分组"></div>
+        <div class="directory-sort-hint">
+          <strong>调整顺序</strong>
+          <span>拖动手柄，松开即保存</span>
+          <span>键盘操作时按住 ⌥ 或 Alt</span>
+          <div><kbd>↑</kbd> <kbd>↓</kbd> 上下移动</div>
+          <div><kbd>Home</kbd> <kbd>End</kbd> 移至首尾</div>
+        </div>
+      </aside>
+      <div class="directory-workspace">
       <div class="domain-modal-chrome">
-        <div class="modal-header"><div><span class="domain-modal-eyebrow">知识库 · 专业领域</span><h2 id="domain-classification-title">智能分类</h2></div><button class="btn-icon" type="button" aria-label="关闭" onclick="closeDomainClassificationModal()">×</button></div>
-        <p class="domain-classification-help">从文章内容发现领域和子分类。采纳新分类后，相关旧文章会在后台自动重新归类，新文章也会自动匹配。</p>
+        <div class="modal-header">
+          <div class="directory-manager-heading"><h3 id="directory-manager-heading">专业领域</h3><span id="directory-manager-summary"></span></div>
+          <button class="btn-icon" type="button" aria-label="关闭" onclick="closeDomainClassificationModal()">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m3 3 10 10M13 3 3 13"/></svg>
+          </button>
+        </div>
+        <div id="law-manager-controls" hidden>
+          <label class="law-manager-field">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10 10 3.25 3.25"/></svg>
+            <input id="law-manager-search" type="search" aria-label="搜索法规分类或标题" autocomplete="off" placeholder="搜索分类或法规标题">
+          </label>
+          <button type="button" class="directory-tool" id="law-manager-refresh" title="刷新法规目录" aria-label="刷新法规目录"></button>
+          <button type="button" class="directory-tool" id="law-manager-reset" disabled>恢复默认顺序</button>
+        </div>
+        <button type="button" class="directory-tool" id="directory-create-library" hidden>＋ 新建自定义库</button>
         <div class="domain-modal-overview"><span id="domain-discovery-status" role="status">正在读取分析进度…</span><span class="domain-overview-divider" aria-hidden="true"></span><span id="domain-approved-count">已确认分类读取中…</span></div>
         <div class="domain-modal-tabs" role="tablist" aria-label="分类管理内容" onkeydown="handleDomainModalTabKey(event)">
           <button type="button" role="tab" id="domain-tab-suggestions" aria-controls="domain-pane-suggestions" aria-selected="true" onclick="setDomainModalTab('suggestions')">待确认建议</button>
@@ -857,7 +909,7 @@
           <button type="button" role="tab" id="domain-tab-history" aria-controls="domain-pane-history" aria-selected="false" onclick="setDomainModalTab('history')">重新分类</button>
         </div>
       </div>
-      <div class="domain-modal-content">
+      <div class="domain-modal-content" id="directory-manager-domain" role="tabpanel" aria-labelledby="directory-manager-tab-domain">
         <section class="domain-modal-pane" id="domain-pane-suggestions" role="tabpanel" aria-labelledby="domain-tab-suggestions">
           <div class="domain-pane-heading"><div><h3>审核新分类建议</h3><p>决定是否新增领域或子分类；至少两篇文章涉及后进入审核。采纳后自动重新归类相关文章。</p></div><button type="button" class="btn-secondary" onclick="refreshDomainSuggestions()">刷新</button></div>
           <div class="domain-review-tools"><input id="domain-suggestion-search" class="form-input" type="search" placeholder="搜索分类或专业领域" aria-label="搜索分类建议" oninput="scheduleDomainSuggestionSearch()">
@@ -867,18 +919,19 @@
           <button type="button" id="domain-suggestions-more" class="domain-load-more" onclick="loadMoreDomainSuggestions()" hidden>显示更多建议</button>
         </section>
         <section class="domain-modal-pane" id="domain-pane-catalog" role="tabpanel" aria-labelledby="domain-tab-catalog" hidden>
-          <div class="domain-pane-heading"><div><h3>已确认的分类目录</h3><p>拖动左侧手柄调整同级目录顺序，松开后自动保存。键盘：Option / Alt ＋ ↑ ↓ 移动，Home / End 移到首尾。删除目录保留文章。</p></div></div>
-          <div id="domain-child-order"></div>
-          <button type="button" class="domain-text-action" onclick="openLegacyTagOrderEditor()">编辑自定义库标签与顺序 <span aria-hidden="true">↗</span></button>
-          <details class="domain-manual-category"><summary>手动补充分类（可选）</summary><div class="domain-manual-body">
+          <details class="domain-manual-category"><summary>新增专业领域或子分类</summary><div class="domain-manual-body">
             <div class="domain-classification-parents" id="domain-classification-parents" role="group" aria-label="分类层级"></div>
             <div class="domain-classification-fields"><input id="domain-category-name" class="form-input" maxlength="40" placeholder="分类名称，如：建设工程价款" aria-label="分类名称"><input id="domain-category-keywords" class="form-input" placeholder="识别词，使用逗号分隔" aria-label="识别词"><button type="button" class="btn-primary" onclick="createDomainCategoryFromModal()">新增</button></div>
           </div></details>
+          <div id="domain-child-order"></div>
         </section>
         <section class="domain-modal-pane" id="domain-pane-history" role="tabpanel" aria-labelledby="domain-tab-history" hidden>
           <div class="domain-pane-heading"><div><h3>检查已有文章的分类变化</h3><p>采纳新分类后已自动归类，通常无需重复操作。这里每批检查 50 篇，只列出与现有分类不同的结果；确认后更新。</p></div><button type="button" class="btn-secondary" onclick="restartDomainDiscovery()">重新分析全部文章</button></div>
           <div id="domain-reclass-preview"></div><div class="domain-classification-actions"><button type="button" class="btn-secondary" onclick="previewDomainReclassification(true)">检查下一批</button><button type="button" class="btn-primary" id="domain-reclass-apply" onclick="applyDomainReclassification()" disabled>确认更新分类</button></div>
         </section>
+      </div>
+      <div class="domain-modal-content" id="directory-manager-extra" role="tabpanel" hidden></div>
+      <p id="law-manager-status" role="status" aria-atomic="true" hidden></p>
       </div>
     </div>
   </div>
@@ -3498,17 +3551,17 @@
   <link rel="stylesheet" href="/static/workbuddy-settings.css?v=2026121301">
   <script defer src="/static/workbuddy-settings.js?v=5"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=20261214reader-search2"></script>
+  <script src="/static/app-bootstrap.js?v=20261215knowledge"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=5"></script>
-  <script src="/static/sidebar-directory.js?v=2026120202"></script>
+  <script src="/static/sidebar-directory.js?v=20261215directory"></script>
   <script defer src="/static/vendor/gsap-3.12.7.min.js"></script>
-  <script defer src="/static/work-sidebar.js?v=20261128rail"></script>
+  <script defer src="/static/work-sidebar.js?v=20261215directory"></script>
   <script src="/static/apex-performance.js?v=20261212articlereader"></script>
   <script>
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell) {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=505', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=510', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

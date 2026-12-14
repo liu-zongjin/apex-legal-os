@@ -729,6 +729,10 @@ async function saveBody(options = {}) {
     });
     committed = true;
     const savedTitle = saved.title;
+    if (savedTitle !== baseTitle) {
+      loadLawDirectory();
+      if (state.view === 'laws') loadArticles();
+    }
     const savedContent = saved.content;
 
     // 清除缓存（内容已更新）

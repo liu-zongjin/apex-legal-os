@@ -133,6 +133,7 @@ async function createBlankArticle() {
     });
     closeSubmitModal();
     openArticleInTab(result.id, result.title);
+    loadStats();
     loadArticles().catch(() => { /* the open article remains usable if list refresh is temporarily unavailable */ });
     const tab = tabState.tabs.find(item => item.type === TAB_TYPES.ARTICLE && Number(item.data?.articleId) === Number(result.id));
     const startEditing = () => {

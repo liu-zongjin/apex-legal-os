@@ -10,7 +10,8 @@ const SIDEBAR_ICONS = {
 };
 
 const state = {
-  view: 'all',          // all | url | file | notes
+  view: 'all',          // all | url | file | notes | laws | pending-domains
+  lawBranch: null,
   domain: null,         // 当前选中的领域
   subcategoryId: null,
   author: null,         // 当前选中的作者

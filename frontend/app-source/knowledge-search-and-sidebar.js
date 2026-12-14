@@ -179,6 +179,8 @@ function selectCustomTag(tag, tagGroupId) {
 ───────────────────────────────────────────── */
 function onSearchInput() {
   const val = $('search-input').value.trim();
+  ++articleListRequestVersion;
+  resetLawRecommendations();
   clearActiveSavedView();
   state.q = val;
   state.fuzzy = $('fuzzy-toggle').checked;
@@ -191,12 +193,21 @@ function onSearchInput() {
     state.page = 1;
     loadArticles();
   }, state.fuzzy && val.length >= 3 ? 700 : 400);
-  scheduleKnowledgeNodeSuggestions(val);
+  hideSearchSuggestions();
+  if (state.view !== 'laws') scheduleKnowledgeNodeSuggestions(val);
 }
+
+$('search-input').addEventListener('compositionstart', () => {
+  clearTimeout(state.searchTimer);
+  clearTimeout(_knowledgeNodeSuggestTimer);
+  ++articleListRequestVersion;
+  resetLawRecommendations();
+});
+$('search-input').addEventListener('compositionend', onSearchInput);
 
 function onSearchScopeChanged() {
   const scope = $('search-scope') ? $('search-scope').value : 'all';
-  if (SEARCH_SCOPE_OPTIONS.has(scope) && state.searchScope !== scope) {
+  if (SEARCH_SCOPE_OPTIONS.has(scope)) {
     state.searchScope = scope;
     saveSearchScopePreference(scope);
   }
@@ -247,7 +258,7 @@ function scheduleKnowledgeNodeSuggestions(query) {
 async function loadKnowledgeNodeSuggestions(query) {
   try {
     const data = await apiFetch(`/api/knowledge-nodes/search?q=${encodeURIComponent(query)}&limit=6`);
-    if ($('search-input').value.trim() !== query) return;
+    if ($('search-input').value.trim() !== query || state.view === 'laws') return;
     const nodes = data.items || [];
     if (!nodes.length) return;
     const history = getSearchHistory()
@@ -283,6 +294,7 @@ function saveSearchQuery(query) {
 }
 
 function showSearchSuggestions() {
+  if (state.view === 'laws') return;
   clearTimeout(_searchSuggestTimer);
   const history = getSearchHistory();
   if (history.length === 0) return;
@@ -333,6 +345,7 @@ function selectSearchSuggestion(el, query) {
 
 /* 键盘导航：上下选择建议，回车确认 */
 $('search-input').addEventListener('keydown', function(e) {
+  if (e.isComposing || e.keyCode === 229) return;
   const dropdown = $('search-suggestions');
   if (!dropdown.classList.contains('show')) return;
   const items = dropdown.querySelectorAll('.search-suggest-item');
@@ -493,6 +506,7 @@ function initMobileSidebarAutoClose() {
     const action = event.target.closest([
       '.nav-item',
       '.directory-label',
+      '.law-directory-head .directory-section-heading',
       '.directory-tools button',
       '#domain-list .domain-item',
       '#author-list .domain-item',

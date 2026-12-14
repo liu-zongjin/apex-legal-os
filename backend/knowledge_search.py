@@ -302,6 +302,11 @@ class CorpusIndex:
                 JOIN documents d ON d.kind=c.kind AND d.id=c.doc_id
                 WHERE c.kind=? AND c.field IN ({field_sql})'''
             sparse = {}; dense = {}
+            # A single overlapping bigram is useful for recall, but it cannot
+            # substantiate a text-only article result if review rejects it.
+            strict_text = kind == 'article' and not allow_unreranked_dense
+            words = query.casefold().split()
+            literal = {}
             tokens = list(dict.fromkeys(terms(query)))[:48]
             expression = ' OR '.join('"' + token.replace('"', '""') + '"' for token in tokens)
             if expression:
@@ -313,6 +318,10 @@ class CorpusIndex:
                     ORDER BY rank LIMIT 2000''', [expression, *params])
                 for r in rows:
                     sparse.setdefault(r['doc_id'], dict(r))
+                    if strict_text and r['doc_id'] not in literal:
+                        text = r['text'].casefold()
+                        if all(word in text for word in words):
+                            literal[r['doc_id']] = dict(r)
             vector_failure = ''
             try:
                 q = np.asarray(self.encoder(['为这个句子生成表示以用于检索相关文章：' + query]), dtype=np.float32)[0]
@@ -338,6 +347,11 @@ class CorpusIndex:
                 vector_failure = type(exc).__name__
             hits = _fuse_hits(sparse, dense, limit)
             if self.reranker and hits:
+                # Rebuild from the actual matching passage, not the vector
+                # excerpt (which can even be from a different field).
+                fallback = (_fuse_hits(literal, {}, limit) if strict_text else
+                            [h for h in hits if 'keyword' in h['channels']])
+                text_hits = {h['id']: h for h in fallback}
                 try:
                     reviewed = hits[:48]
                     contexts = []
@@ -352,13 +366,16 @@ class CorpusIndex:
                         raise ValueError('invalid relevance scores')
                     kept = []
                     for hit, value in zip(reviewed, relevance):
+                        if value < 0:
+                            hit = text_hits.get(hit['id'])
+                            if hit is None:
+                                continue
                         hit['relevance_logit'] = float(value)
-                        if value >= 0 or 'keyword' in hit['channels']:
-                            kept.append(hit)
+                        kept.append(hit)
                     kept.sort(key=lambda hit: (-hit['relevance_logit'], -hit['score'], hit['id']))
                     for rank, hit in enumerate(kept):
                         hit['score'] = 2 / (61 + rank)
-                    tail = [h for h in hits[48:] if 'keyword' in h['channels']]
+                    tail = [text_hits[h['id']] for h in hits[48:] if h['id'] in text_hits]
                     for rank, hit in enumerate(tail):
                         hit['score'] = 1 / (200 + rank)
                     hits = kept + tail
@@ -376,7 +393,7 @@ class CorpusIndex:
                             status['relevance_review'] = 'vector_score_threshold'
                             status['notice'] = '本地相关性复核暂不可用，推荐结合关键词与高相似度向量'
                     else:
-                        hits = [h for h in hits if 'keyword' in h['channels']]
+                        hits = fallback
             status['method'] = 'bm25+dense_rrf' if status['vector_documents'] and not vector_failure else 'bm25'
             if status.get('relevance_error') and not status.get('relevance_review'):
                 status['method'] = 'bm25'

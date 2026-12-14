@@ -412,15 +412,15 @@ def create_extraction_job(
     if not article:
         raise ValueError("文章不存在")
     digest = content_hash(article["content"] or "")
+    active = conn.execute(
+        """SELECT id FROM knowledge_extraction_jobs
+           WHERE article_id=? AND content_hash=? AND status IN ('queued','running')
+           ORDER BY id DESC LIMIT 1""",
+        (article_id, digest),
+    ).fetchone()
+    if active:
+        return int(active["id"]), False
     if not force:
-        active = conn.execute(
-            """SELECT id FROM knowledge_extraction_jobs
-               WHERE article_id=? AND content_hash=? AND status IN ('queued','running')
-               ORDER BY id DESC LIMIT 1""",
-            (article_id, digest),
-        ).fetchone()
-        if active:
-            return int(active["id"]), False
         completed = conn.execute(
             """SELECT id FROM knowledge_extraction_jobs
                WHERE article_id=? AND content_hash=? AND status='completed'
@@ -430,6 +430,19 @@ def create_extraction_job(
         if completed:
             return int(completed["id"]), False
     now = now_iso()
+    # Keep the committed batch cursor and its verified citations on explicit retry.
+    last = conn.execute(
+        "SELECT * FROM knowledge_extraction_jobs WHERE article_id=? ORDER BY id DESC LIMIT 1",
+        (article_id,),
+    ).fetchone()
+    if (last and last["status"] == "failed" and last["content_hash"] == digest
+            and last["processed_batches"] > 0):
+        resumed = conn.execute(
+            """UPDATE knowledge_extraction_jobs SET status='queued',started_at=NULL,completed_at=NULL,
+               error='',model=?,updated_at=? WHERE id=? AND status='failed'""",
+            (model, now, last["id"]),
+        )
+        return int(last["id"]), bool(resumed.rowcount)
     cur = conn.execute(
         """INSERT INTO knowledge_extraction_jobs
            (article_id,content_hash,trigger_type,status,model,created_at,updated_at)
@@ -564,6 +577,8 @@ def save_extraction_batch(
     article_id: int,
     payload: dict[str, Any],
     model: str,
+    *,
+    expected_hash: str = "",
 ) -> tuple[int, list[str]]:
     warnings: list[str] = []
     claims = payload.get("claims") or []
@@ -576,6 +591,8 @@ def save_extraction_batch(
     paragraph_map = {int(row["paragraph_index"]): dict(row) for row in paragraph_rows}
     article = conn.execute("SELECT content,domains FROM articles WHERE id=?", (article_id,)).fetchone()
     source_digest = content_hash(article["content"] if article else "")
+    if expected_hash and (not article or expected_hash != source_digest):
+        raise ValueError("提取期间正文已更新，请按最新正文重新提取")
     created = 0
     touched_claim_ids: set[int] = set()
 
@@ -592,6 +609,8 @@ def save_extraction_batch(
         evidence_items = raw.get("evidence") or []
         verified: list[tuple[dict[str, Any], str]] = []
         for evidence in evidence_items if isinstance(evidence_items, list) else []:
+            if not isinstance(evidence, dict):
+                continue
             try:
                 para_idx = int(evidence.get("paragraph_index") or 0)
             except Exception:
@@ -615,17 +634,22 @@ def save_extraction_batch(
         conditions = str(raw.get("conditions") or "")[:1200]
         exceptions = str(raw.get("exceptions") or "")[:1200]
         existing = conn.execute(
-            """SELECT c.id FROM knowledge_claims c
+            """SELECT c.id,c.review_status FROM knowledge_claims c
                JOIN knowledge_claim_issues ci ON ci.claim_id=c.id
                JOIN knowledge_claim_evidence e ON e.claim_id=c.id
                WHERE c.normalized_statement=? AND ci.issue_id=? AND e.article_id=?
                  AND e.source_hash=? AND c.conditions_text=? AND c.exceptions_text=?
-                 AND c.review_status IN ('pending','approved')
+                 AND (c.review_status IN ('pending','approved')
+                      OR (c.review_status='rejected' AND c.reviewed_at IS NOT NULL))
+               ORDER BY c.review_status='rejected' DESC
                LIMIT 1""",
             (normalized, issue_id, article_id, source_digest, conditions, exceptions),
         ).fetchone()
         if existing:
             claim_id = int(existing["id"])
+            if existing["review_status"] == "rejected":
+                touched_claim_ids.add(claim_id)
+                continue
         else:
             claim_type = str(raw.get("claim_type") or "rule")
             if claim_type not in CLAIM_TYPES:
@@ -670,6 +694,8 @@ def save_extraction_batch(
                     paragraph.get("char_start"), paragraph.get("char_end"), source_digest, now_iso(),
                 ),
             )
+    if expected_hash and claims and not touched_claim_ids:
+        raise ValueError("本批结论均未通过原文核验，请重新提取")
     auto_approve_confident_claims(conn, touched_claim_ids)
     return created, warnings
 
@@ -968,6 +994,8 @@ def claim_detail(conn: sqlite3.Connection, claim_id: int) -> dict[str, Any] | No
 
 
 def article_knowledge(conn: sqlite3.Connection, article_id: int) -> dict[str, Any]:
+    article = conn.execute("SELECT content FROM articles WHERE id=?", (article_id,)).fetchone()
+    digest = content_hash(article["content"] or "") if article else ""
     latest_job = conn.execute(
         "SELECT * FROM knowledge_extraction_jobs WHERE article_id=? ORDER BY id DESC LIMIT 1", (article_id,)
     ).fetchone()
@@ -978,8 +1006,10 @@ def article_knowledge(conn: sqlite3.Connection, article_id: int) -> dict[str, An
            JOIN knowledge_claim_issues ci ON ci.claim_id=c.id
            JOIN knowledge_issues i ON i.id=ci.issue_id
            JOIN knowledge_claim_evidence e ON e.claim_id=c.id
-           WHERE e.article_id=? ORDER BY c.updated_at DESC""",
-        (article_id,),
+           WHERE e.article_id=? AND e.source_hash=? AND e.verified=1
+             AND c.review_status NOT IN ('rejected','merged')
+           ORDER BY c.updated_at DESC,c.id DESC""",
+        (article_id, digest),
     ).fetchall()
     claims = [dict(row) for row in rows]
     claim_ids = sorted({int(item["id"]) for item in claims})
@@ -992,15 +1022,16 @@ def article_knowledge(conn: sqlite3.Connection, article_id: int) -> dict[str, An
                 FROM knowledge_claim_evidence e
                 LEFT JOIN article_paragraphs p
                   ON p.article_id=e.article_id AND p.paragraph_index=e.paragraph_index
-                WHERE e.article_id=? AND e.verified=1 AND e.claim_id IN ({placeholders})
+                WHERE e.article_id=? AND e.source_hash=? AND e.verified=1 AND e.claim_id IN ({placeholders})
                 ORDER BY e.claim_id,e.paragraph_index,e.id""",
-            (article_id, *claim_ids),
+            (article_id, digest, *claim_ids),
         ).fetchall()
         for row in evidence_rows:
             evidence_by_claim[int(row["claim_id"])].append(dict(row))
     for claim in claims:
         claim["evidence"] = evidence_by_claim.get(int(claim["id"]), [])
-    return {"job": _dict(latest_job), "claims": claims}
+    return {"job": _dict(latest_job), "claims": claims,
+            "outdated": bool(latest_job and latest_job["content_hash"] != digest)}
 
 
 def approved_knowledge_context(

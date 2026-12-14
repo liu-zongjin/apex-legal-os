@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from backend import knowledge_search as search
 from backend import main
+from backend.article_catalog import LAW_DIRECTORY_ORDER_KEY
 
 
 def encoder(texts):
@@ -144,6 +145,50 @@ class CorpusIndexTests(unittest.TestCase):
         self.assertIn('复核暂不可用', info['notice'])
         hits, _ = self.index.search('劳动关系', 'article', [1], ['content'])
         self.assertEqual([h['id'] for h in hits], [1])
+        self.assertEqual(hits[0]['channels'], ['keyword'])
+        self.assertIsNone(hits[0]['cosine'])
+
+    def test_article_review_keeps_full_terms_but_not_incidental_bigrams(self):
+        self.conn.executemany('INSERT INTO articles VALUES (?,?,?,?)', [
+            (4, '中华人民共和国民法典', '', '智能家居'),
+            (5, '中华人民共和国立法法', '', '中国人民解放军各战区'),
+            (6, '智能家居', '', '人工辅助'),
+        ])
+        self.conn.commit()
+        self.index.refresh()
+
+        def unavailable(query, texts):
+            raise RuntimeError('unavailable')
+
+        for review in (lambda q, texts: [-9.] * len(texts), unavailable):
+            self.index.reranker = review
+            for query in ('中国人民解放军', '中国人民 各战区'):
+                with self.subTest(query=query, review=review):
+                    hits, _ = self.index.search(query, 'article', [4, 5, 6])
+                    self.assertEqual([h['id'] for h in hits], [5])
+                    self.assertEqual(hits[0]['channels'], ['keyword'])
+                    self.assertEqual(hits[0]['field'], 'content')
+                    self.assertIn('中国人民解放军', hits[0]['text'])
+            hits, _ = self.index.search('人工智能', 'article', [4, 5, 6])
+            self.assertEqual(hits, [])
+            hits, _ = self.index.search('中国人民解放军', 'article', [4, 5, 6], ['title'])
+            self.assertEqual(hits, [])
+
+    def test_article_review_limit_drops_partial_tail_without_losing_semantic_matches(self):
+        self.conn.executemany('INSERT INTO articles VALUES (?,?,?,?)', [
+            (i, '中华人民共和国法律' + str(i), '', '') for i in range(4, 60)
+        ])
+        self.conn.commit()
+        self.index.refresh()
+        def reviewer(query, texts):
+            return [-9.] * len(texts)
+        self.index.reranker = reviewer
+        hits, info = self.index.search('中国人民解放军', 'article', range(4, 60))
+        self.assertEqual(info['relevance_review'], 'local_cross_encoder')
+        self.assertEqual(hits, [])
+        self.index.reranker = lambda q, texts: [3.] * len(texts)
+        hits, _ = self.index.search('每日打卡', 'article', [1], ['content'])
+        self.assertEqual(hits[0]['channels'], ['semantic'])
 
     def test_recommendation_fallback_keeps_only_strong_unreviewed_vectors(self):
         self.conn.execute("INSERT INTO articles VALUES(4,'办案札记','','考勤案例')")
@@ -213,6 +258,168 @@ class SearchApiTests(unittest.TestCase):
         self.index.refresh()
         self.index_patch = patch.object(search, 'index_for', return_value=self.index)
         self.index_patch.start(); self.addCleanup(self.index_patch.stop)
+
+    def test_law_directory_groups_local_files_and_official_sources_without_reclassifying_articles(self):
+        rows = [
+            ('中华人民共和国宪法 - 中国人大网', '', '宪法及宪法相关法'),
+            ('中华人民共和国民法典（全文）', '', '民法商法'),
+            ('最高人民法院关于审理行政协议案件若干问题的规定', '', '行政法'),
+            ('扫描文档', '中华人民共和国预算法（2018年修正）.pdf', '经济法'),
+            ('劳动合同法', '', '社会法'),
+            ('中华人民共和国刑法修正案（十一）', '', '刑法'),
+            ('广州仲裁委员会仲裁规则（2026年版）', '', '仲裁规则'),
+            ('规则扫描件', '佛山仲裁委员会仲裁规则_2024-01-01.pdf', '仲裁规则'),
+            ('示例仲裁委员会仲裁规则（2024.1.1施行）', '', '仲裁规则'),
+            ('上海国际经济贸易仲裁委员会（上海国际仲裁中心）仲裁规则', '', '仲裁规则'),
+            ('仲裁规则 | 上海国际经济贸易仲裁委员会（上海国际仲裁中心）', '', '仲裁规则'),
+            ('中国国际经济贸易仲裁委员会仲裁规则（自2024年1月1日起施行）', '', '仲裁规则'),
+            ('《深圳国际仲裁院仲裁规则》（2024年修正）', '', '仲裁规则'),
+            ('扫描件', 'CIETAC Arbitration Rules (2024 Edition).pdf', '仲裁规则'),
+            ('英文版', 'HKIAC_Administered_Arbitration_Rules_2024.pdf', '仲裁规则'),
+            ('香港国际仲裁中心机构仲裁规则（2024版）', '', '仲裁规则'),
+            ('中华人民共和国仲裁法', '', '诉讼与非诉讼程序法'),
+            ('最高人民法院关于适用《中华人民共和国仲裁法》若干问题的解释', '', '诉讼与非诉讼程序法'),
+            ('劳动人事争议仲裁办案规则', '', '诉讼与非诉讼程序法'),
+            ('解读《上海仲裁委员会仲裁规则》', '上海仲裁委员会仲裁规则.pdf', ''),
+            ('仲裁规则新旧对比', '广州仲裁委员会仲裁规则.pdf', ''),
+            ('中国国际经济贸易仲裁委员会仲裁规则（征求意见稿）', '', ''),
+            ('研究国际商事仲裁规则', '', ''),
+            ('怎样适用仲裁规则', '', ''),
+            ('仲裁规则适用笔记', '', ''),
+            ('中华人民共和国刑事诉讼法', '', '诉讼与非诉讼程序法'),
+            ('公司法司法解释（二）', '', '民法商法'),
+            ('最高人民法院关于适用《中华人民共和国民事诉讼法》的解释', '', '诉讼与非诉讼程序法'),
+            ('最高人民法院关于审理建设工程施工合同纠纷案件适用法律问题的解释（一）', '', '民法商法'),
+            ('中华人民共和国民营经济促进法', '', '经济法'),
+            ('中华人民共和国国家安全法', '', '宪法及宪法相关法'),
+            ('中华人民共和国生态环境法典', '', '生态环境法'),
+            ('中华人民共和国人民法院组织法', '', '宪法及宪法相关法'),
+            ('中华人民共和国职业教育法', '', '行政法'),
+            ('中华人民共和国海关法', '', '行政法'),
+            ('农民专业合作社法', '', '民法商法'),
+            ('公司法解释二', '', '民法商法'),
+            ('扫描件', '建设工程司法解释（一）（2020年修正）.pdf', '民法商法'),
+            ('关于民事诉讼证据若干问题的解释', '', '诉讼与非诉讼程序法'),
+            ('解读《中华人民共和国民法典》', '民法典.docx', ''),
+            ('公司法', '公司法培训.PPTX', ''),
+            ('民法典（修订草案）', '', ''),
+            ('法律检索方法', '', ''),
+            ('谈谈公司法', '', ''),
+            ('如何理解公司法', '', ''),
+            ('我的想法', '', ''),
+            ('公司法实务', '', ''),
+        ]
+        with main.get_db() as conn:
+            conn.executemany("""INSERT INTO articles(id,title,source_filename,content,source_type,created_at)
+                VALUES(?,?,?,'第一条 示例','file','2026-01-01')""",
+                [(i, title, filename) for i, (title, filename, _) in enumerate(rows, 4)])
+            conn.execute("""INSERT INTO national_law_articles
+                (article_id,bbbs,official_title,normalized_title,created_at,updated_at)
+                VALUES(2,'sample-id','中华人民共和国专利法','中华人民共和国专利法','2026-01-01','2026-01-01')""")
+        items = self.client.get('/api/national-laws/directory').json()['items']
+        expected = {i: branch for i, (_, _, branch) in enumerate(rows, 4) if branch}
+        expected[2] = '民法商法'
+        self.assertEqual({item['id']: item['branch'] for item in items}, expected)
+        self.assertEqual(items[0]['branch'], '宪法及宪法相关法')
+        self.assertEqual(next(item['bbbs'] for item in items if item['id'] == 2), 'sample-id')
+        snapshot = self.client.get('/api/articles/offline-snapshot').json()['articles']
+        self.assertEqual({a['id']: a['law_branch'] for a in snapshot if a['law_branch']}, expected)
+        self.assertEqual(next(a['law_official_title'] for a in snapshot if a['id'] == 2), '中华人民共和国专利法')
+        self.assertEqual(self.client.get('/api/articles').json()['total'], len(rows) + 3)
+        page = self.client.get('/api/articles?law_branch=all&page_size=1').json()
+        self.assertEqual((page['total'], len(page['articles'])), (len(expected), 1))
+        for branch, query, scope, title in [('民法商法', '公司法司法解释', 'title', '公司法司法解释（二）'),
+                                             ('民法商法', '专利法', 'all', '发明申请'),
+                                             ('仲裁规则', 'CIETAC', 'title', '扫描件'),
+                                             ('仲裁规则', '佛山仲裁', 'title', '规则扫描件'),
+                                             ('仲裁规则', '广州仲裁', 'all', '广州仲裁委员会仲裁规则（2026年版）'),
+                                             ('经济法', '预算法', 'title', '扫描文档')]:
+            params = {'law_branch': branch, 'q': query, 'search_scope': scope}
+            found = self.client.get('/api/articles', params=params).json()
+            self.assertEqual([a['title'] for a in found['articles']], [title])
+        self.assertEqual(self.client.get('/api/articles?q=预算法&search_scope=title').json()['total'], 0)
+
+    def test_law_directory_order_includes_empty_branches_and_survives_reload_and_reset(self):
+        path = '/api/national-laws/directory'
+        directory = self.client.get(path).json()
+        default = directory['default_order']
+        self.assertEqual(directory['items'], [])
+        self.assertEqual(directory['branch_order'], default)
+        self.assertEqual(default, ['宪法及宪法相关法', '民法商法', '行政法', '经济法', '社会法', '生态环境法',
+                                   '刑法', '诉讼与非诉讼程序法', '仲裁规则', '其他规范性文件'])
+        order = ['仲裁规则'] + [name for name in default if name != '仲裁规则']
+        saved = self.client.put(path + '/order', json={'order': order, 'previous_order': default})
+        self.assertEqual(saved.json(), {'branch_order': order, 'default_order': default})
+        with main.get_db() as conn:
+            conn.execute("UPDATE articles SET title='中华人民共和国宪法' WHERE id=1")
+            conn.execute("UPDATE articles SET title='广州仲裁委员会仲裁规则' WHERE id=2")
+            conn.execute("UPDATE articles SET title='上海仲裁委员会仲裁规则' WHERE id=3")
+        client = TestClient(main.app)
+        reloaded = client.get(path).json()
+        self.assertEqual(reloaded['branch_order'], order)
+        self.assertEqual([item['id'] for item in reloaded['items']], [3, 2, 1])
+        for stale in (default, []):
+            response = self.client.put(path + '/order', json={'order': stale, 'previous_order': default})
+            self.assertEqual(response.status_code, 409)
+        self.assertEqual(client.get(path).json(), reloaded)
+        reset = client.put(path + '/order', json={'order': [], 'previous_order': order})
+        self.assertEqual(reset.json(), {'branch_order': default, 'default_order': default})
+        self.assertEqual([item['id'] for item in self.client.get(path).json()['items']], [1, 3, 2])
+        with main.get_db() as conn:
+            self.assertIsNone(conn.execute("SELECT 1 FROM app_preferences WHERE preference_key=?",
+                                           (LAW_DIRECTORY_ORDER_KEY,)).fetchone())
+
+    def test_law_directory_recovers_previous_versions_and_rejects_invalid_writes(self):
+        path = '/api/national-laws/directory'
+        default = self.client.get(path).json()['default_order']
+        saved = ['经济法', '旧分类', '民法商法', '经济法']
+        with main.get_db() as conn:
+            conn.execute("INSERT INTO app_preferences(preference_key, value_json, updated_at) VALUES(?,?,?)",
+                         (LAW_DIRECTORY_ORDER_KEY, json.dumps(saved), '2026-01-01'))
+        order = self.client.get(path).json()['branch_order']
+        self.assertEqual(order, ['经济法', '民法商法'] + [name for name in default if name not in saved])
+        for bad in (order[:-1], order[:-1] + [order[0]], order[:-1] + ['不明分类']):
+            result = self.client.put(path + '/order', json={'order': bad, 'previous_order': order})
+            self.assertEqual(result.status_code, 400)
+        for body in ({'order': []}, {'previous_order': order}, {'order': '仲裁规则', 'previous_order': order}):
+            self.assertEqual(self.client.put(path + '/order', json=body).status_code, 422)
+        self.assertEqual(self.client.get(path).json()['branch_order'], order)
+        for value in ('{', '{}'):
+            with main.get_db() as conn:
+                conn.execute("UPDATE app_preferences SET value_json=? WHERE preference_key=?",
+                             (value, LAW_DIRECTORY_ORDER_KEY))
+            self.assertEqual(self.client.get(path).json()['branch_order'], default)
+
+    def test_law_filter_limits_semantic_recall_and_tracks_title_changes(self):
+        self.assertEqual(self.client.get('/api/articles?law_branch=all').json()['total'], 0)
+        with main.get_db() as conn:
+            conn.execute("UPDATE articles SET title='中华人民共和国劳动合同法' WHERE id=1")
+        self.index.refresh()
+        params = {'q': '每日打卡', 'semantic': 'true', 'law_branch': '社会法'}
+        result = self.client.get('/api/articles', params=params).json()
+        self.assertEqual([a['id'] for a in result['articles']], [1])
+        self.assertEqual(result['articles'][0]['domains'], ['劳动法'])
+        self.assertEqual(self.client.get('/api/articles', params=dict(params, law_branch='刑法')).json()['total'], 0)
+        with main.get_db() as conn:
+            conn.execute("UPDATE articles SET title='劳动合同法学习笔记' WHERE id=1")
+        self.assertEqual(self.client.get('/api/national-laws/directory').json()['items'], [])
+
+    def test_law_search_fallback_respects_title_scope_and_reports_only_text_evidence(self):
+        with main.get_db() as conn:
+            conn.execute("UPDATE articles SET title='中华人民共和国民法典' WHERE id=1")
+            conn.execute("UPDATE articles SET title='中华人民共和国立法法', content='中国人民解放军各战区' WHERE id=2")
+        self.index.refresh()
+        def unavailable(query, texts):
+            raise RuntimeError('unavailable')
+        self.index.reranker = unavailable
+        params = {'q': '中国人民解放军', 'semantic': 'true', 'law_branch': 'all'}
+        title_only = self.client.get('/api/articles', params=dict(params, search_scope='title')).json()
+        self.assertEqual(title_only['total'], 0)
+        result = self.client.get('/api/articles', params=dict(params, search_scope='all')).json()
+        self.assertEqual([a['id'] for a in result['articles']], [2])
+        self.assertEqual(result['search_info']['method'], 'bm25')
+        match = result['articles'][0]['search_match']
+        self.assertEqual((match['channels'], match['field']), (['keyword'], 'content'))
 
     def test_article_add_edit_delete_and_restore_automatically_refresh_the_index(self):
         def indexed_title(article_id):

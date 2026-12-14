@@ -16,7 +16,9 @@ from .article_paragraphs import rebuild_article_paragraphs
 from .article_text import extract_summary, html_to_processing_text, is_meaningful_article_text
 from .domain_classification import classify_domains
 from .legal_knowledge import is_knowledge_article, mark_article_claims_needs_review
-from .library_law_review import law_candidate, law_text_evidence, meeting_minutes_evidence, meeting_minutes_source
+from .library_law_review import (
+    law_candidate, law_document_kind, law_text_evidence, meeting_minutes_evidence, meeting_minutes_source,
+)
 from .national_law_mcp import (
     NationalLawError,
     check_national_law_update,
@@ -476,19 +478,33 @@ class NationalLawWorkflow:
             task.cancel()
         return {'status': 'stopped' if row['status'] in ('queued', 'running') else row['status']}
 
+    _library_query = """SELECT a.id,a.title,a.source_filename,n.bbbs,n.category,n.status_label,
+                        n.effective_at,n.last_checked_at,n.issuer,n.official_title
+                        FROM articles a LEFT JOIN national_law_articles n ON n.article_id=a.id"""
+
+    @staticmethod
+    def _library_entry(conn, row):
+        item = dict(row)
+        item['is_candidate'] = law_candidate(item)
+        kind = law_document_kind(item)
+        if not kind and item['is_candidate']:
+            # Fetch only a short introduction for ambiguous titles, never send it to the client.
+            prefix = conn.execute('SELECT substr(content,1,4000) FROM articles WHERE id=?', (item['id'],)).fetchone()[0]
+            kind = law_document_kind(item, html_to_processing_text(prefix or ''))
+        item['document_kind'] = kind
+        return item
+
     def library(self):
         with self.get_db() as conn:
-            rows = conn.execute('SELECT a.id,a.title,a.source_filename,n.bbbs,n.category,n.status_label,n.effective_at,n.last_checked_at FROM articles a LEFT JOIN national_law_articles n ON n.article_id=a.id ORDER BY a.title').fetchall()
-        return {'items': [{**dict(row), 'is_candidate': True} for row in rows if law_candidate(dict(row))]}
+            rows = conn.execute(self._library_query + ' ORDER BY a.title').fetchall()
+            return {'items': [self._library_entry(conn, row) for row in rows if law_candidate(dict(row))]}
 
     def library_article(self, article_id: int):
         with self.get_db() as conn:
-            row = conn.execute('SELECT a.id,a.title,a.source_filename,n.bbbs,n.category,n.status_label,n.effective_at,n.last_checked_at FROM articles a LEFT JOIN national_law_articles n ON n.article_id=a.id WHERE a.id=?', (article_id,)).fetchone()
-        if not row:
-            raise HTTPException(404, '知识不存在')
-        result = dict(row)
-        result['is_candidate'] = law_candidate(result)
-        return result
+            row = conn.execute(self._library_query + ' WHERE a.id=?', (article_id,)).fetchone()
+            if not row:
+                raise HTTPException(404, '知识不存在')
+            return self._library_entry(conn, row)
 
     def latest_scan(self):
         with self.get_db() as conn:

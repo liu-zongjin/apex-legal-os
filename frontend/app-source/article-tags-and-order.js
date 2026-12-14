@@ -635,6 +635,7 @@ function generateArticleOrderKey() {
   const filters = [];
   
   // 添加筛选条件到键中
+  if (state.view === 'laws') filters.push(`law=${state.lawBranch || 'all'}`);
   if (state.domain) filters.push(`domain=${state.domain}`);
   if (state.subcategoryId) filters.push(`subcategory=${state.subcategoryId}`);
   if (state.currentTagGroupId) filters.push(`group=${state.currentTagGroupId}`);

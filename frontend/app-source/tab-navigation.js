@@ -558,6 +558,7 @@ function switchTab(tabId, { sidebarState = null } = {}) {
   if (switchingTab?.type === TAB_TYPES.ARTICLE && previousActiveTabId !== tabId) {
     const articleId = Number(switchingTab.data?.articleId || 0);
     if (articleId) {
+      resumeArticleKnowledgePolling();
       requestAnimationFrame(() => {
         if (tabState.activeTabId !== tabId) return;
         const scroller = document.getElementById(tabId)?.querySelector('.tab-article-body');

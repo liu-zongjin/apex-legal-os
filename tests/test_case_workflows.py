@@ -555,6 +555,25 @@ class WorkflowTests(unittest.TestCase):
             self.assertGreater(len(document),1)
             self.assertIn('END-SOURCE',''.join(page.get_text() for page in document))
 
+    def test_timeline_explicit_sides_and_unassigned_pdf_position(self):
+        from backend.case_workflows import timeline_selected_events
+        from backend.timeline_presentation import fishbone_pdf
+        rows = [{'id':name,'party':party,'description':name,'review_status':'pending','evidence':[],
+                 'actors':'','date_text':'2026年1月1日','date_precision':'day','sort_start':'2026-01-01',
+                 'sort_end':'2026-01-01','topic':'事项'}
+                for party,name in [('我方','OWN'),('对方','OTHER'),('待确认','PENDING'),('原告方','ROLE')]]
+        sides = {'原告方':'client'}
+        selected = timeline_selected_events(rows,'all','我方','',sides)
+        self.assertEqual({item['id'] for item in selected},{'OWN','ROLE'})
+        target = self.folder/'双侧归属.pdf'
+        fishbone_pdf(rows, sides, target, include_evidence=False)
+        with fitz.open(target) as doc:
+            page = doc[0]
+            left, middle, right = [page.search_for(name)[0].x0 for name in ('OWN','PENDING','OTHER')]
+            self.assertAlmostEqual(middle, (left + right)/2, delta=1)
+            self.assertLess(left,right)
+            self.assertIn('来源待确认',page.get_text())
+
     def test_timeline_pdf_export_registers_readable_case_output(self):
         job=self.done(self.create({'kind':'timeline','paths':['合同.txt']}).json())
         prefix=f'/api/case-workflows/cases/1/tasks/{job["id"]}'

@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from backend import legal_knowledge as lk
@@ -344,6 +345,99 @@ class LegalKnowledgeApiTests(unittest.TestCase):
     def tearDown(self):
         main.DB_PATH = self.old_db_path
         self.tempdir.cleanup()
+
+    def extraction_fixture(self):
+        paragraphs = [self.article_text, "当事人应当提交书面申请并附上相应的证明材料。"]
+        html = "".join(f"<p>{text}</p>" for text in paragraphs)
+        with main.get_db() as conn:
+            conn.execute("UPDATE articles SET content=? WHERE id=?", (html, self.article_id))
+            main.rebuild_article_paragraphs(conn, self.article_id, html)
+            snapshot = lk.article_knowledge(conn, self.article_id)
+            self.assertTrue(snapshot["outdated"])
+            self.assertEqual(snapshot["claims"], [])
+            conn.commit()
+        ai = AsyncMock()
+        jobs = KnowledgeJobs(
+            main.get_db, default_model=lambda: "test", fallback_model=lambda: "backup",
+            call_ai=ai, rebuild_article_paragraphs=main.rebuild_article_paragraphs,
+        )
+        job, _ = jobs.enqueue(self.article_id, "manual", force=True)
+        answers = [(json.dumps({"claims": [{
+            "issue_title": f"测试规则{idx}", "statement": text, "confidence": 0.91,
+            "evidence": [{"paragraph_index": idx, "quote": text[:12]}],
+        }]}), "", "test") for idx, text in enumerate(paragraphs, 1)]
+        return jobs, job, ai, answers
+
+    def test_partial_batch_resume_keeps_current_evidence_and_ignores_manual_rejection(self):
+        jobs, job, ai, answers = self.extraction_fixture()
+        ai.side_effect = [answers[0], HTTPException(402, "余额不足"), answers[1]]
+        self.assertEqual(jobs.enqueue(self.article_id, "manual", force=True), (job, False))
+        with patch("backend.knowledge_jobs.split_paragraph_batches", lambda rows: [[dict(r)] for r in rows]):
+            asyncio.run(jobs._run_extraction(job))
+            with main.get_db() as conn:
+                snapshot = lk.article_knowledge(conn, self.article_id)
+                self.assertEqual(snapshot["job"]["status"], "failed", snapshot["job"]["error"])
+                self.assertEqual(snapshot["job"]["processed_batches"], 1, snapshot["job"]["error"])
+                self.assertEqual([c["review_status"] for c in snapshot["claims"]], ["pending"])
+                # Simulate a legacy automatic failure marker, plus a manual rejection.
+                another = json.loads(answers[0][0])
+                another["claims"][0]["statement"] += "（另一项结论）"
+                lk.save_extraction_batch(conn, job, self.article_id, another, "test")
+                conn.execute("""UPDATE knowledge_claims SET review_status='rejected',
+                    reviewer_note='提取任务未完整完成，等待重新提取',
+                    reviewed_at=CASE WHEN id=? THEN NULL ELSE '2026-01-01' END
+                    WHERE extraction_job_id=?""", (snapshot["claims"][0]["id"], job))
+                self.assertEqual(lk.article_knowledge(conn, self.article_id)["claims"], [])
+                conn.commit()
+            self.assertEqual(jobs.enqueue(self.article_id, "manual", force=True), (job, True))
+            asyncio.run(jobs._run_extraction(job))
+        self.assertEqual(ai.await_count, 3)
+        self.assertNotIn("[段落 1]", ai.await_args.args[1][-1]["content"])
+        with main.get_db() as conn:
+            snapshot = lk.article_knowledge(conn, self.article_id)
+            self.assertEqual(snapshot["job"]["status"], "completed", snapshot["job"]["error"])
+            self.assertEqual(sorted(c["evidence"][0]["paragraph_index"] for c in snapshot["claims"]), [1, 2])
+            self.assertEqual(lk.save_extraction_batch(conn, job, self.article_id, another, "test")[0], 0)
+
+    def test_json_length_recovery_splits_and_verifies_before_advancing(self):
+        jobs, job, ai, answers = self.extraction_fixture()
+        ai.side_effect = [HTTPException(502, "模型输出仍因长度限制中断"), answers[0],
+                          ('{"claims":[', "", "test"), answers[1]]
+        asyncio.run(jobs._run_extraction(job))
+        with main.get_db() as conn:
+            result = lk.article_knowledge(conn, self.article_id)
+        self.assertEqual(result["job"]["status"], "completed", result["job"]["error"])
+        self.assertEqual(len(result["claims"]), 2)
+        self.assertEqual(ai.await_count, 4)
+        self.assertEqual(ai.await_args.args[0], "backup")
+        self.assertTrue(all(not call.kwargs["recover_blank"] and call.kwargs["max_continuations"] == 0
+                            for call in ai.await_args_list))
+
+    def test_failed_refresh_or_inflight_edit_cannot_replace_verified_claims(self):
+        jobs, job, ai, answers = self.extraction_fixture()
+        ai.return_value = answers[0]
+        asyncio.run(jobs._run_extraction(job))
+        ai.side_effect = HTTPException(503, "连接中断")
+        retry, _ = jobs.enqueue(self.article_id, "manual", force=True)
+        asyncio.run(jobs._run_extraction(retry))
+        with main.get_db() as conn:
+            result = lk.article_knowledge(conn, self.article_id)
+            self.assertEqual(result["job"]["status"], "failed")
+            self.assertEqual(len(result["claims"]), 1)
+
+        def edit(*args, **kwargs):
+            with main.get_db() as conn:
+                conn.execute("UPDATE articles SET content='新版本'")
+                conn.commit()
+            return answers[1]
+        ai.side_effect = edit
+        retry, _ = jobs.enqueue(self.article_id, "manual", force=True)
+        asyncio.run(jobs._run_extraction(retry))
+        with main.get_db() as conn:
+            result = lk.article_knowledge(conn, self.article_id)
+            self.assertTrue(result["outdated"])
+            self.assertEqual(result["claims"], [])
+            self.assertEqual(result["job"]["processed_batches"], 0)
 
     def test_worker_started_on_server_loop_wakes_for_a_sync_request(self):
         jobs = KnowledgeJobs(

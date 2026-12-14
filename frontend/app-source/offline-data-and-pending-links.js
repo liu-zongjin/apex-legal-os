@@ -579,9 +579,13 @@ function articleSearchText(article, scope = 'all') {
 }
 
 function articleMatchesOffline(article, params) {
+  const lawBranch = params.get('law_branch');
+  if (lawBranch && (!article.law_branch || (lawBranch !== 'all' && article.law_branch !== lawBranch))) return false;
   const q = String(params.get('q') || '').trim().toLowerCase();
   const scope = params.get('search_scope') || 'all';
-  if (q && !articleSearchText(article, scope).includes(q)) return false;
+  const lawTitleMatch = lawBranch && ['all', 'title'].includes(scope)
+    && [article.source_filename, article.law_official_title].some(name => name?.toLowerCase().includes(q));
+  if (q && !lawTitleMatch && !articleSearchText(article, scope).includes(q)) return false;
   const domain = params.get('domain');
   if (domain && !(article.domains || []).includes(domain)) return false;
   const child = params.get('subcategory_id');
@@ -626,6 +630,8 @@ function offlineArticleList(url) {
   const params = parsed.searchParams;
   const page = Math.max(1, Number(params.get('page') || 1));
   const pageSize = Math.max(1, Number(params.get('page_size') || 10));
+  if (params.has('law_branch') && articleOfflineSnapshot.articles.some(article => article.law_branch === undefined))
+    throw new Error('此缓存没有法规分类，请联网更新离线资料');
   const q = String(params.get('q') || '').trim();
   const scope = params.get('search_scope') || 'all';
   if ((params.has('subcategory_id') || params.has('classification_status')) && (Number(articleOfflineSnapshot.version || 0) < 3 || (articleOfflineSnapshot.articles || []).some(article => (params.has('subcategory_id') && !Array.isArray(article.subcategory_ids)) || (params.has('classification_status') && typeof article.classification_status !== 'string')))) throw new Error('此分类暂不可离线使用，请联网更新离线缓存');

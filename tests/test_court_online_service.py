@@ -3,12 +3,13 @@ import builtins
 import datetime as dt
 import httpx
 import json
+import os
 import sqlite3
 import tempfile
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from backend import court_online_service as court
 from backend.case_automation import COURT_DOCUMENT_SUBDIR, bind_case_folder, ensure_case_automation_schema
@@ -19,6 +20,35 @@ from backend.judicial_automation import register_routes as register_judicial_aut
 class LifecycleAppStub:
     def add_event_handler(self, event, callback):
         self.on_event(event)(callback)
+
+
+class CourtAppStub(LifecycleAppStub):
+    def __init__(self):
+        self.routes, self.events = {}, {}
+        self.state = types.SimpleNamespace()
+
+    def post(self, path):
+        return self._register(self.routes, path)
+
+    get = delete = post
+
+    def put(self, path):
+        return self._register(self.routes, ("PUT", path))
+
+    def on_event(self, event):
+        return self._register(self.events, event)
+
+    @property
+    def scheduler(self):
+        startup = self.events["startup"]
+        return dict(zip(startup.__code__.co_freevars, startup.__closure__))["scheduler"].cell_contents
+
+    @staticmethod
+    def _register(handlers, key):
+        def register(fn):
+            handlers[key] = fn
+            return fn
+        return register
 
 
 class CourtOnlineServiceTests(unittest.TestCase):
@@ -95,28 +125,6 @@ class CourtOnlineServiceTests(unittest.TestCase):
         self.assertEqual([(request.method, request.url.path) for request in requests], [("POST", "/yzw" + base + "/add")])
 
     def test_background_authentication_failure_waits_for_explicit_login(self):
-        class FakeApp(LifecycleAppStub):
-            def __init__(self):
-                self.routes, self.events = {}, {}
-
-            def post(self, path):
-                return self._register(self.routes, path)
-
-            get = delete = post
-
-            def put(self, path):
-                return self._register(self.routes, ("PUT", path))
-
-            def on_event(self, event):
-                return self._register(self.events, event)
-
-            @staticmethod
-            def _register(handlers, key):
-                def register(fn):
-                    handlers[key] = fn
-                    return fn
-                return register
-
         class FakePage:
             url = court.COURT_ORIGIN + "/zxfw/#/pages/pc/home/index"
 
@@ -129,7 +137,7 @@ class CourtOnlineServiceTests(unittest.TestCase):
         def closure(fn):
             return dict(zip(fn.__code__.co_freevars, fn.__closure__))
 
-        app = FakeApp()
+        app = CourtAppStub()
         court.register_court_online_service_routes(app, self.get_db)
         startup = closure(app.events["startup"])
         scheduler = startup["scheduler"].cell_contents
@@ -531,6 +539,132 @@ class CourtOnlineServiceTests(unittest.TestCase):
             self.assertFalse(any(arg.startswith("--window-position=-") for arg in args))
             self.assertIn("--start-minimized", court._court_browser_launch_args(background=background))
 
+    def test_restore_ignores_partial_or_untrusted_browser_endpoint(self):
+        court.PROFILE_DIR.mkdir()
+        port_file = court.PROFILE_DIR / "DevToolsActivePort"
+        path = "/devtools/browser/00000000-0000-0000-0000-000000000001"
+        for contents in ("9222", "0\n" + path, "65536\n" + path,
+                         "9222\n/devtools/page/test", "9222\n" + path + "?other"):
+            port_file.write_text(contents, encoding="ascii")
+            self.assertEqual(court._court_browser_endpoint(court.PROFILE_DIR), "")
+        port_file.write_text("9222\n" + path, encoding="ascii")
+        self.assertEqual(court._court_browser_endpoint(court.PROFILE_DIR), "ws://127.0.0.1:9222" + path)
+
+    def test_shutdown_disconnects_from_user_window_without_closing_any_tabs(self):
+        app = CourtAppStub()
+        court.register_court_online_service_routes(app, self.get_db)
+        scheduler = app.scheduler
+        browser = types.SimpleNamespace(is_connected=lambda: True, new_browser_cdp_session=AsyncMock())
+        context = types.SimpleNamespace(browser=browser, close=AsyncMock(), pages=[object(), object()])
+        driver = types.SimpleNamespace(stop=AsyncMock())
+        scheduler.update(browser_context=context, browser_page=context.pages[0], playwright=driver,
+                         browser_visibility_requested=True)
+        with patch.object(court, "_profile_dir_for_active_account", return_value=court.PROFILE_DIR), \
+                patch.object(court, "run_desktop") as run:
+            asyncio.run(app.events["shutdown"]())
+        context.close.assert_not_awaited()
+        browser.new_browser_cdp_session.assert_not_awaited()
+        run.assert_not_called()
+        driver.stop.assert_awaited_once()
+        self.assertIsNone(scheduler["browser_context"])
+
+    def test_cache_cleanup_leaves_user_window_and_pending_login_alone(self):
+        app = CourtAppStub()
+        court.register_court_online_service_routes(app, self.get_db)
+        scheduler = app.scheduler
+        context = types.SimpleNamespace(close=AsyncMock(), pages=[object()])
+
+        async def exercise():
+            login = asyncio.create_task(asyncio.sleep(60))
+            scheduler.update(browser_context=context, browser_page=context.pages[0],
+                             browser_on_screen=True, login_task=login)
+            with self.assertRaisesRegex(RuntimeError, "手动关闭"):
+                await app.state.prepare_court_browser_runtime_cache_cleanup()
+            self.assertFalse(login.done())
+            login.cancel()
+            await asyncio.gather(login, return_exceptions=True)
+            with self.assertRaisesRegex(RuntimeError, "手动关闭"):
+                await app.state.prepare_court_browser_runtime_cache_cleanup()
+            self.assertIs(scheduler["browser_context"], context)
+            context.close.assert_not_awaited()
+
+        asyncio.run(exercise())
+
+    @unittest.skipUnless(os.environ.get("STELLA_RUN_BROWSER_TESTS") == "1", "isolated Chromium opt-in")
+    def test_browser_tabs_and_unsaved_content_survive_service_restart(self):
+        from playwright.async_api import async_playwright
+
+        async def exercise():
+            # Only the bundled test binary and a disposable profile, never system Chrome.
+            profile = court.PROFILE_DIR
+            profile.mkdir()
+            async with async_playwright() as playwright:
+                process = await asyncio.create_subprocess_exec(
+                    playwright.chromium.executable_path, "--headless=new", "--disable-background-networking",
+                    "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0",
+                    "--user-data-dir=" + str(profile), "about:blank",
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                try:
+                    for _ in range(100):
+                        if court._court_browser_endpoint(profile):
+                            break
+                        await asyncio.sleep(0.1)
+                    endpoint = court._court_browser_endpoint(profile)
+                    self.assertTrue(endpoint)
+                    browser = await playwright.chromium.connect_over_cdp(endpoint)
+                    context = browser.contexts[0]
+                    await context.route("http://court.test/**", lambda route: route.fulfill(
+                        content_type="text/html", body="<textarea></textarea>"))
+                    main = context.pages[0]
+                    await main.goto("http://court.test/cases")
+                    material = await context.new_page()
+                    await material.goto("http://court.test/reading#page=17")
+                    await material.fill("textarea", "尚未保存的笔记")
+                    for restart in range(2):
+                        app = CourtAppStub()
+                        court.register_court_online_service_routes(app, self.get_db)
+                        await app.events["startup"]()
+                        try:
+                            self.assertIsNotNone(app.scheduler["browser_context"])
+                            if restart == 0:
+                                await main.close()
+                                await app.routes["/api/case-manager/court-online/browser/reveal"]()
+                            else:
+                                self.assertEqual(app.scheduler["browser_page"].url, material.url)
+                            self.assertIsNone(app.scheduler["login_task"])
+                        finally:
+                            await app.events["shutdown"]()
+                        self.assertTrue(browser.is_connected())
+                        self.assertEqual(context.pages, [material])
+                        self.assertEqual(material.url, "http://court.test/reading#page=17")
+                        self.assertEqual(await material.input_value("textarea"), "尚未保存的笔记")
+                    # Only a deliberate logout should end this dedicated browser.
+                    app = CourtAppStub()
+                    court.register_court_online_service_routes(app, self.get_db)
+                    await app.events["startup"]()
+                    try:
+                        disconnected = asyncio.Event()
+                        browser.once("disconnected", lambda _: disconnected.set())
+                        with patch.object(court, "_write_secret"):
+                            await app.routes["/api/case-manager/court-online/logout"]()
+                        await asyncio.wait_for(asyncio.gather(process.wait(), disconnected.wait()), 10)
+                    finally:
+                        await app.events["shutdown"]()
+                finally:
+                    if process.returncode is None:
+                        process.terminate()
+                    await process.wait()
+
+        with patch.dict(os.environ, {"COURT_ONLINE_SCHEDULER_DISABLED": "0"}), \
+                patch.object(court, "COURT_ORIGIN", "http://court.test"), \
+                patch.object(court, "_read_secret", return_value={}), \
+                patch.object(court, "_read_secret_store", return_value={}), \
+                patch.object(court, "_profile_dir_for_active_account", return_value=court.PROFILE_DIR), \
+                patch.object(court, "_browser_executable", return_value=""), \
+                patch.object(court, "_browser_profile_is_frontmost", return_value=True), \
+                patch.object(court, "run_desktop", side_effect=AssertionError("unexpected desktop command")):
+            asyncio.run(exercise())
+
     def test_logout_cancels_in_progress_login_before_closing_browser(self):
         class FakeApp(LifecycleAppStub):
             def __init__(self): self.routes = {}
@@ -563,7 +697,7 @@ class CourtOnlineServiceTests(unittest.TestCase):
 
         asyncio.run(exercise())
 
-    def test_reveal_logged_in_browser_opens_dashboard_without_refocusing_apex(self):
+    def test_reveal_logged_in_browser_preserves_current_material_without_refocusing_apex(self):
         class FakeApp(LifecycleAppStub):
             def __init__(self): self.routes = {}
             def _register(self, path):
@@ -587,7 +721,7 @@ class CourtOnlineServiceTests(unittest.TestCase):
             async def new_cdp_session(self, _page): return self.session
 
         class FakePage:
-            url = "https://zxfw.court.gov.cn/zxfw/#/pagesGrxx"
+            url = court.COURT_ORIGIN + "/zxfw/#/pages/pc/case-list/index"
             def __init__(self): self.visited = []; self.front_count = 0
             def is_closed(self): return False
             async def bring_to_front(self): self.front_count += 1
@@ -611,8 +745,8 @@ class CourtOnlineServiceTests(unittest.TestCase):
         self.assertTrue(stale_hide["deprecated"])
         self.assertEqual(context.session.bounds[0]["windowState"], "normal")
         self.assertEqual(len(context.session.bounds), 1)
-        self.assertEqual(page.front_count, 2)
-        self.assertEqual(page.visited, ["https://zxfw.court.gov.cn/zxfw/#/pagesGrxx"])
+        self.assertGreaterEqual(page.front_count, 1)
+        self.assertEqual(page.visited, [])
         frontmost.assert_called_once_with(profile, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
         run.assert_not_called()
 
@@ -719,11 +853,15 @@ class CourtOnlineServiceTests(unittest.TestCase):
 
         class FakeContext:
             def __init__(self, page): self.pages = [page]
+            async def new_page(self):
+                self.pages.append(FakePage())
+                return self.pages[-1]
             async def new_cdp_session(self, _page): return FakeCDP()
             async def route(self, *_args): return None
             def on(self, *_args): return None
 
         page = FakePage()
+        page.url = court.COURT_ORIGIN + "/zxfw/#/pages/pc/case-list/index"
         context = FakeContext(page)
         class FakeManager:
             async def start(self): return type("Playwright", (), {"chromium": type("Chromium", (), {
@@ -752,7 +890,9 @@ class CourtOnlineServiceTests(unittest.TestCase):
              patch.object(court.shutil, "which", return_value="/usr/bin/osascript"), \
              patch.object(court.subprocess, "run", return_value=type("Result", (), {"returncode": 0, "stdout": ""})()):
             asyncio.run(exercise())
-        self.assertTrue(page.lawyer_clicked)
+        self.assertEqual(len(context.pages), 2)
+        self.assertEqual(page.url, court.COURT_ORIGIN + "/zxfw/#/pages/pc/case-list/index")
+        self.assertTrue(context.pages[1].lawyer_clicked)
         self.assertTrue(FakeCDP.bounds)
         self.assertTrue(all(bounds["windowState"] == "normal" for bounds in FakeCDP.bounds))
 

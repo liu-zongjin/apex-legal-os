@@ -154,6 +154,7 @@ function getCurrentViewPayload() {
   return {
     name: $('page-title')?.textContent || '当前视图',
     view: state.view,
+    lawBranch: state.view === 'laws' ? state.lawBranch : null,
     q: state.q,
     searchScope: state.searchScope,
     fuzzy: state.fuzzy,
@@ -185,11 +186,12 @@ function saveCurrentView() {
 function restoreSavedView(id) {
   const view = readSavedViewsStore().find(item => item.id === id);
   if (!view) return;
-  const restoredView = ['all', 'url', 'file', 'notes', 'pending-domains'].includes(view.view) ? view.view : 'all';
+  const restoredView = ['all', 'url', 'file', 'notes', 'laws', 'pending-domains'].includes(view.view) ? view.view : 'all';
   const childRoot = (_domainsEditorCache || []).find(root => (root.children || []).some(child => child.id === Number(view.subcategoryId)));
   closeSavedViewsDropdown();
   Object.assign(state, {
     view: restoredView,
+    lawBranch: restoredView === 'laws' ? view.lawBranch || 'all' : null,
     q: view.q || '',
     searchScope: view.searchScope || 'all',
     fuzzy: view.fuzzy !== false,

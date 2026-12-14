@@ -257,6 +257,7 @@ def fishbone_pdf(events, sides, destination, include_evidence=True, conflict_ids
     rows, _, _ = presentation(events, {'style':'axis','include_evidence':include_evidence})
     def unsupported(row):
         return bool(row.get('evidence')) and not (row.get('manual_unverified') and not row['evidence'][0].get('quote')) and not numeric_claims_supported(row.get('description',''),row['evidence'][0].get('quote',''))
+    sides = {**sides, '我方':'client', '对方':'other'}
     def side(row):
         party=row.get('party') or (row.get('evidence') or [{}])[0].get('party')
         return sides.get(party,'unknown')
@@ -313,6 +314,7 @@ def fishbone_pdf(events, sides, destination, include_evidence=True, conflict_ids
         def add(text,size,color,step):
             for line in wrap(text,size):result.append((line,size,color,step))
         add(row.get('date_text') or '日期不明', 15, ink, 23)
+        if side(row) == 'unknown':add('来源待确认', 9, muted, 14)
         status={'confirmed':'已确认','amended':'人工修改'}.get(row.get('review_status'),'')
         if row.get('review_status')=='pending' and (row.get('requires_review') is True or row['id'] in conflict_ids or unsupported(row) or row.get('date_precision')=='unknown'):status='待复核'
         if status:add(status, 9, muted, 14)
@@ -337,7 +339,7 @@ def fishbone_pdf(events, sides, destination, include_evidence=True, conflict_ids
         subtitle = f'双侧时间轴  ·  共 {len(rows)} 项事件  ·  {DATE_NOTE}'
         draw_text(spine - text_width(TITLE, 21) / 2, 42, TITLE, 21, ink)
         draw_text(spine - text_width(subtitle, 9) / 2, 60, subtitle, 9, muted)
-        for x, label, color in [(left_x, '我方材料', own_color), (right_x, '对方、其他方及待确认来源', other_color)]:
+        for x, label, color in [(left_x, '我方材料', own_color), (right_x, '对方材料', other_color)]:
             page.draw_rect(fitz.Rect(x, 74, x + card_width, 98), color=None, fill=paper)
             draw_text(x + (card_width - text_width(label, 10)) / 2, 90, label, 10, color)
         page.draw_line((spine, 100), (spine, content_bottom), color=rule, width=1)
@@ -396,12 +398,16 @@ def fishbone_pdf(events, sides, destination, include_evidence=True, conflict_ids
             height=max(lh,rh)
             if not height:raise ValueError('时间轴内容无法分页')
             draw_card(left_x,lchunk,lh,bool(left and (unsupported(left) or left['id'] in conflict_ids)))
-            draw_card(right_x,rchunk,rh,bool(right and (unsupported(right) or right['id'] in conflict_ids)))
-            junction = y + 16
-            node_color = own_color if lchunk and not rchunk else other_color
-            page.draw_circle((spine,junction),3.3,color=node_color,fill=(1,1,1),width=1.1)
-            if lchunk:page.draw_line((left_x+card_width,junction),(spine-3.3,junction),color=own_color,width=.7)
-            if rchunk:page.draw_line((spine+3.3,junction),(right_x,junction),color=other_color,width=.7)
+            # Unknown sources are always unpaired. Center them on the axis.
+            unknown = right and side(right) == 'unknown'
+            draw_card(spine - card_width / 2 if unknown else right_x, rchunk, rh,
+                      bool(right and (unsupported(right) or right['id'] in conflict_ids)))
+            if not unknown:
+                junction = y + 16
+                node_color = own_color if lchunk and not rchunk else other_color
+                page.draw_circle((spine,junction),3.3,color=node_color,fill=(1,1,1),width=1.1)
+                if lchunk:page.draw_line((left_x+card_width,junction),(spine-3.3,junction),color=own_color,width=.7)
+                if rchunk:page.draw_line((spine+3.3,junction),(right_x,junction),color=other_color,width=.7)
             y += height + vertical_inset * 2 + 11
             if left_lines or right_lines:
                 new_page()

@@ -11,7 +11,7 @@ from backend.public_case_transport import case_proxy
 
 
 def main():
-    folder = directory(); folder.mkdir(parents=True, exist_ok=True)
+    folder = directory(for_install=True); folder.mkdir(parents=True, exist_ok=True)
     for name, expected in FILES.items():
         target = folder / Path(name).name
         if target.exists() and hashlib.sha256(target.read_bytes()).hexdigest() == expected:
@@ -41,6 +41,8 @@ def main():
     except ImportError:
         if not (folder / 'python' / 'tokenizers').is_dir():
             subprocess.run([sys.executable, '-m', 'pip', 'install', '--no-deps', '--target', str(folder / 'python'), 'tokenizers==0.20.3'], check=True)
+    from backend.knowledge_reranker import Reranker
+    Reranker().score('人工智能', ['人工智能技术应用'])
     print('local relevance model ready', flush=True)
 
 

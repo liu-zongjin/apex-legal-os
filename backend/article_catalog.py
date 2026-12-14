@@ -25,10 +25,12 @@ from .article_trash import (
     purge_expired as purge_expired_articles,
     restore_articles as restore_trashed_articles,
 )
+from .library_law_review import LAW_BRANCHES, law_directory_branch
 from .search_index import case_order_expression, search_article_ids
 
 
 ARTICLE_OFFLINE_MAX_CONTENT_BYTES = 800 * 1024
+LAW_DIRECTORY_ORDER_KEY = "law_directory_branch_order"
 
 
 class ArticleTrashSelection(BaseModel):
@@ -38,6 +40,11 @@ class ArticleTrashSelection(BaseModel):
 
 class BulkArticleDelete(BaseModel):
     article_ids: List[int]
+
+
+class LawDirectoryOrder(BaseModel):
+    order: List[str]
+    previous_order: List[str]
 
 
 def article_subcategory_labels(conn, article_ids):
@@ -64,6 +71,34 @@ class ArticleCatalog(NamedTuple):
     list_articles: Callable[..., dict]
 
 
+def law_directory_order(conn):
+    row = conn.execute(
+        "SELECT value_json FROM app_preferences WHERE preference_key=?", (LAW_DIRECTORY_ORDER_KEY,)
+    ).fetchone()
+    if not row:
+        return list(LAW_BRANCHES)
+    try:
+        saved = json.loads(row["value_json"])
+    except json.JSONDecodeError:
+        return list(LAW_BRANCHES)
+    if not isinstance(saved, list):
+        return list(LAW_BRANCHES)
+    # Keep the user's relative order across upgrades, skipping retired branches.
+    order = [name for name in saved if name in LAW_BRANCHES]
+    return list(dict.fromkeys([*order, *LAW_BRANCHES]))
+
+
+def law_directory_items(conn):
+    rows = conn.execute("""
+        SELECT a.id, a.title, a.source_type, a.source_filename, n.bbbs, n.official_title
+        FROM articles a LEFT JOIN national_law_articles n ON n.article_id = a.id
+    """)
+    for row in rows:
+        branch = law_directory_branch(dict(row))
+        if branch:
+            yield {"id": row["id"], "title": row["title"], "branch": branch, "bbbs": row["bbbs"]}
+
+
 def create_router(
     get_db: Callable[[], sqlite3.Connection],
     *,
@@ -73,6 +108,35 @@ def create_router(
 ) -> ArticleCatalog:
     router = APIRouter()
     _article_trash_cleanup_task: Optional[asyncio.Task] = None
+
+    @router.get("/api/national-laws/directory")
+    def law_directory():
+        with get_db() as conn:
+            order = law_directory_order(conn)
+            rank = {name: i for i, name in enumerate(order)}
+            items = sorted(law_directory_items(conn), key=lambda item: (
+                rank[item["branch"]], item["title"], item["id"]
+            ))
+            return {"items": items, "branch_order": order, "default_order": LAW_BRANCHES}
+
+    @router.put("/api/national-laws/directory/order")
+    def reorder_law_directory(body: LawDirectoryOrder):
+        with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if body.previous_order != law_directory_order(conn):
+                raise HTTPException(409, "法律法规分类顺序已变化，请刷新后重试")
+            if body.order:
+                if len(body.order) != len(LAW_BRANCHES) or set(body.order) != set(LAW_BRANCHES):
+                    raise HTTPException(400, "请提交完整且不重复的法律法规分类顺序")
+                conn.execute("""
+                    INSERT INTO app_preferences (preference_key, value_json, updated_at) VALUES (?, ?, ?)
+                    ON CONFLICT(preference_key) DO UPDATE SET
+                        value_json=excluded.value_json, updated_at=excluded.updated_at
+                """, (LAW_DIRECTORY_ORDER_KEY, json.dumps(body.order, ensure_ascii=False),
+                      datetime.datetime.now().isoformat()))
+            else:
+                conn.execute("DELETE FROM app_preferences WHERE preference_key=?", (LAW_DIRECTORY_ORDER_KEY,))
+            return {"branch_order": body.order or LAW_BRANCHES, "default_order": LAW_BRANCHES}
 
     @router.get("/api/articles")
     def list_articles(
@@ -91,6 +155,7 @@ def create_router(
         page_size: int = Query(20, ge=1, le=100),
         tag_group_id: Optional[int] = None,  # 标签组ID，支持按标签组返回置顶状态
         pin_scope: Optional[str] = None,     # 当前文章列表置顶作用域
+        law_branch: Optional[str] = None,    # all 表示全部已收录法规
     ):
         """获取文章列表，支持搜索和筛选（包括笔记内容）"""
         conn = get_db()
@@ -108,6 +173,13 @@ def create_router(
             "notes":   [],       # 特殊处理：走子查询
             "all":     ["title", "content", "summary"],
         }
+        if law_branch:
+            # Keep renamed imports searchable under the original law title.
+            for field_scope in ("all", "title"):
+                SCOPE_FIELDS[field_scope].extend((
+                    "source_filename",
+                    "(SELECT official_title FROM national_law_articles WHERE article_id = articles.id)",
+                ))
 
         # 作者搜索特殊处理：精确匹配标签前缀 "作者:query"
         # 不走 SCOPE_FIELDS，在下方独立处理
@@ -201,6 +273,12 @@ def create_router(
             conditions.append("source_type = ?")
             params.append(source_type)
 
+        if law_branch:
+            law_ids = [item["id"] for item in law_directory_items(conn)
+                       if law_branch == "all" or item["branch"] == law_branch]
+            conditions.append("articles.id IN (SELECT value FROM json_each(?))")
+            params.append(json.dumps(law_ids))
+
         search_hits, exact_ids = {}, []
         search_info = {"method": "keywords", "notice": ""}
         if q and fuzzy and semantic and knowledge_search.supports_semantics(q) and scope in knowledge_search.FIELDS + ("all",):
@@ -241,6 +319,8 @@ def create_router(
                 pin_scope = "custom_tags:" + hashlib.sha1(custom_tags.encode("utf-8")).hexdigest()
             elif source_type:
                 pin_scope = f"source:{source_type}"
+            elif law_branch:
+                pin_scope = f"law:{law_branch}"
             else:
                 pin_scope = "view:all"
         if pin_scope:
@@ -329,9 +409,10 @@ def create_router(
         max_items = max(1, min(int(limit or 100), 200))
         conn = get_db()
         rows = conn.execute(
-            """SELECT * FROM articles
-           WHERE length(CAST(content AS BLOB)) <= ?
-           ORDER BY datetime(created_at) DESC, id DESC
+            """SELECT a.*, n.bbbs, n.official_title FROM articles a
+           LEFT JOIN national_law_articles n ON n.article_id = a.id
+           WHERE length(CAST(a.content AS BLOB)) <= ?
+           ORDER BY datetime(a.created_at) DESC, a.id DESC
            LIMIT ?""",
             (ARTICLE_OFFLINE_MAX_CONTENT_BYTES, max_items),
         ).fetchall()
@@ -363,6 +444,9 @@ def create_router(
         for row in rows:
             raw = dict(row)
             a = {key: raw.get(key) for key in allowed_fields}
+            a["law_branch"] = law_directory_branch(raw)
+            if raw["official_title"]:
+                a["law_official_title"] = raw["official_title"]
             a["domains"] = json.loads(a["domains"] or "[]")
             a["tags"] = json.loads(a["tags"] or "[]")
             a["pinned"] = bool(a.get("pinned", 0))

@@ -616,6 +616,39 @@ minutes may show the separately fetched association database status with its
 source and check time. Missing verifiable status stays unknown. No schema change.
 Shell 405 refreshes the reader assets without discarding offline data.
 
+## Home law directory and search (2026-12-14)
+
+- `GET /api/national-laws/directory` reads active articles and national law links.
+  `backend/library_law_review.py` groups them by legal subject using the official
+  title or a local title and filename. Arbitration rules have their own branch.
+  The same classifier drives sidebar counts, article filters and offline snapshots.
+  This view leaves tags, domains, and the national law update scan unchanged.
+  No migration or backfill is needed.
+- Directory responses include `branch_order` and `default_order` with empty
+  branches. The sidebar omits empty branches. The manager sends the full
+  `order` and `previous_order` to `PUT /api/national-laws/directory/order`.
+  An empty `order` restores defaults. SQLite serializes the comparison and
+  update to `app_preferences.law_directory_branch_order`. Stale writes return
+  409 and reload the order. Offline browsing uses the last confirmed order.
+- `GET /api/articles` accepts `law_branch=all` or a branch label before pagination.
+  The offline snapshot includes `law_branch` and an optional `law_official_title`.
+  The sidebar opens individual articles in the shared reader. Saved views retain
+  the branch and older snapshots require a refresh before filtering by branch.
+- The home search control and settings share `/api/preferences/default-search-scope`.
+  Only user choices update that preference. The client serializes writes, retains
+  unsynced selections locally and retries on reconnect. Opening a law branch
+  reapplies that preference even after a saved view with its own scope.
+- An empty first page in All Knowledge or Laws can trigger an automatic lookup
+  for ordinary keywords in the all, title and content scopes. Laws also checks
+  for a matching title when local results only mention the query. Explicit
+  content searches request full text from the national database. Summary,
+  notes, author and tag scopes stay local. Personal filters and likely identifiers
+  such as email addresses, case numbers and long digit strings require a click.
+  The client sends the query to `POST /api/national-laws/search` first. Only
+  if it fails or has no matching result does `POST /api/authoritative-legal-search`
+  send the query to Bing and filter links by official domain. Only an explicit
+  add uses national law import or URL submission.
+
 ## National law scan lifecycle (2026-11-23)
 
 Manual and scheduled scans register their task, recover interrupted database records, and support explicit cancellation. Each item has a bounded wait. Word parsing and diff work run off the event loop. Official detail links use the current id and title parameters. Shell 402 refreshes the scan interface.
@@ -631,7 +664,10 @@ guide uses the top layer when available. Its dismissal preference remains local.
 National law
 scans accept an optional explicit list of library article IDs, persist that scope
 in the scan mode and retain the existing review/apply flow. Unbound candidates
-require user confirmation. Reader badges use only stored official metadata.
+require user confirmation. The library returns a separate `document_kind` for
+the reader and collection list. It uses bound official categories first, then
+formal titles and promulgation evidence in the preamble. Insufficient evidence
+leaves the badge empty. Only bound records supply status and effective dates.
 Text comparison ignores formatting and whitespace; same-title search order is
 not treated as version order. Missing publication dates cannot establish a newer
 version. Shell 401 caches the updated guide and case workspace.
@@ -694,7 +730,15 @@ sidebar entries, opens the same directory in a floating panel, and uses one
 tooltip viewport for all trigger labels. The mobile drawer and tab restoration
 keep their existing state model. Offline shell 384 caches the current rail and case-workspace assets.
 
-## Court Online Service window activation (2026-11-20)
+## Court Online Service window activation (2026-12-14)
+
+The dedicated browser runs independently of the backend. Shutdown disconnects
+Playwright and leaves tabs open. On startup the scheduler can reconnect to the
+active profile's exact local DevTools WebSocket and restore filing handlers
+without launching, navigating or focusing a window. Reveal preserves the
+current page. Reauthentication uses a new tab if a document is open.
+Cache cleanup waits for the user to close an active window. Explicit logout
+or account switching closes the connected dedicated browser through CDP.
 
 Scheduled sync and keepalive use an existing court session. An expired session
 updates the in-app status and waits for the user to open the portal. Chrome launch
@@ -966,6 +1010,11 @@ Article routing lives in `article_catalog.py`, `article_editor.py`,
 `article_metadata.py`, and `article_notes.py`. `knowledge_center.py` serves the
 Legal Knowledge Center and article relations. One `KnowledgeJobs` instance owns
 the extraction and organization queue for the API and article importers.
+The extraction worker commits verified evidence and progress together. Retrying
+a partial job resumes at its next batch if the content hash and batch count
+still match. Structured output recovery is limited to the affected batch.
+The reader shows only current, verified evidence for non-rejected, non-merged
+claims. Its `outdated` flag separates prior-revision jobs from current errors.
 `main.py` assembles the routers, supplies the existing database and AI adapters,
 and registers queue recovery and shutdown. The queue creates its wake signal on
 the running server loop and schedules wakeups from synchronous routes on that
@@ -1809,6 +1858,12 @@ heavy worker runs at a time. Cancelled synchronous conversions may finish only
 in unpublished staging, never register a downloadable artifact. Task/artifact
 identity is independent of display filenames. Previous export revisions remain
 downloadable. The workbench reuses the registered case picker and file browser.
+Timeline review accepts a revision and optional `source_parties` keyed by task
+source path. A file-only correction updates its events and citations together,
+preserving review states, original inputs and prior output versions. Direct
+我方 / 对方 choices are independent of procedural roles. Unassigned arbitration
+filings can use a named filing party matched to the case archive, including
+literal quotes in legacy tasks. Explicit choices take precedence.
 Timeline export offers explicit file-format selection and writes named files into
 `stella办案工作成果/时间轴成果`, with download-center records.
 `frontend/case-workflow-timeline-delivery.js` owns export settings, previews and
@@ -2508,12 +2563,16 @@ Public fact alternatives require distinct proof requirements; invalid duplicate 
 
 The BGE cross-encoder (`backend/knowledge_reranker.py`) reviews at most 48 fused
 candidates using the supplied excerpt plus only in-scope title/summary or rule
-fields. Negative semantic-only candidates are excluded; literal candidates remain
-searchable. Reviewed relevance determines order before legacy fallback matches.
-Missing/busy/invalid inference retains text results and emits an honest notice.
+fields. In article searches, rejected or unreviewed candidates require a passage
+containing all input words to survive as text hits. An unavailable reviewer
+uses the same literal evidence and reports the fallback. This filter leaves
+knowledge-center search and case recommendations unchanged.
 The 279MB quantized model and 17MB tokenizer are pinned by revision and SHA256
-and installed by `scripts/install_knowledge_reranker.py`; a separate 2.6MB native
-tokenizer wheel can be isolated in that cache. No model download runs in a query.
+and installed by `scripts/install_knowledge_reranker.py`, which checks inference
+before reporting success. On macOS the default installation directory is
+`~/Library/Application Support/Stella/models/bge-reranker-base`. Existing cache
+installations remain readable. A separate native tokenizer wheel can be isolated
+in the model folder. No model download runs in a query.
 Two CPU threads, 256 cached pair scores, a .5-second admission wait and a one-shot
 five-minute idle-unload timer bound runtime resources. Relevance review does not
 prove legal entailment or resolve every negation/subject/time mismatch.

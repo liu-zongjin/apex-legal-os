@@ -797,6 +797,7 @@ html.dark-mode .timeline-progress-glow .summary-glow-spinner::after, html[data-t
   padding: var(--apex-space-1) var(--apex-space-1);
   color: var(--lane-color);
 }
+.timeline-lane.lane-unknown { --lane-color: var(--apex-text-secondary); }
 .timeline-lane.lane-client { --lane-color: var(--workflow-own); }
 .timeline-lane::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--lane-color); box-shadow: 0 0 0 4px color-mix(in srgb, var(--lane-color) 10%, transparent); }
 .timeline-lane::after { content: ''; flex: 1 1 28px; min-width: 28px; height: 1px; margin-left: var(--apex-space-2); background: linear-gradient(90deg, color-mix(in srgb, var(--lane-color) 30%, transparent), transparent); }
@@ -849,6 +850,8 @@ html.dark-mode .timeline-progress-glow .summary-glow-spinner::after, html[data-t
   background: var(--apex-surface-solid);
   box-shadow: var(--apex-shadow-sm);
 }
+.timeline-entry.side-unknown { grid-column: 1/-1; grid-row: auto; justify-self: center; width: min(100%, 640px); }
+.timeline-entry.side-unknown::before, .timeline-pair:has(.side-unknown:only-of-type)::before { display: none; }
 .timeline-entry.side-client { grid-column: 1; }
 .timeline-entry::before {
   position: absolute;
@@ -894,7 +897,16 @@ html.dark-mode .timeline-progress-glow .summary-glow-spinner::after, html[data-t
 .timeline-select input, .timeline-export-option input { width: 15px; height: 15px; margin: 0; accent-color: var(--apex-accent); cursor: pointer; }
 .timeline-card-actions, .timeline-card-management { display: flex; align-items: center; gap: var(--apex-space-1); }
 .timeline-card-actions { justify-content: space-between; padding: 0 var(--apex-space-2) var(--apex-space-1); }
-.timeline-card-management { margin-left: auto; }
+.timeline-card-management { margin-left: auto; flex: none; }
+.timeline-material-party { white-space: nowrap; color: var(--apex-text-secondary); }
+.timeline-material-party[data-side=client] { color: var(--workflow-own); }
+.timeline-material-party[data-side=other] { color: var(--workflow-other); }
+.timeline-material-party .workflow-icon { transform: rotate(90deg); }
+#timelinePartyPath { overflow-wrap: anywhere; }
+.timeline-party-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--apex-space-2); }
+.timeline-party-options .button { padding-inline: var(--apex-space-1); }
+.timeline-party-options [aria-pressed=true] { color: var(--kb-theme-ink); background: var(--kb-theme-soft); border-color: currentColor; }
+.timeline-source-menu { max-height: 40vh; overflow-y: auto; }
 .timeline-card-actions .button { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; }
 .timeline-card-actions .timeline-source-link { min-width: 0; color: var(--apex-text-secondary); text-align: left; font-size: 12px; }
 .timeline-source-link .note { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: inherit; }

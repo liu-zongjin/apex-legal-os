@@ -17,6 +17,224 @@ const statute = { ...article, ...law, id: 31, source_type: 'file', source_filena
   content: '<p>公 告</p><p><strong>' + law.title + '</strong></p>' +
     [...'一二三四五六七八九'].map(n => `<p><strong>第${n}条</strong>　法规的知识库正文示例第${n}段。</p>`).join('') };
 
+async function homeSearch(page, width, dark, startURL) {
+  const input = page.locator('#search-input'), results = page.locator('#authoritative-search-fallback');
+  const sidebar = page.locator('#nav-sec-laws'), title = sidebar.getByRole('button', { name: '法律法规', exact: true });
+  const lookups = [], localQueries = [];
+  let preference = 'title';
+  const branch = '诉讼与非诉讼程序法';
+  const bodyQuery = '中国人民解放军', aiQuery = '人工智能';
+  const saved = [{ ...statute, branch: '行政法', content: statute.content + `<p>仅在正文提及${bodyQuery}。</p>` }];
+  const bodyLaw = { ...law, bbbs: 'body', title: `示例${bodyQuery}相关规定` };
+  const aiLaw = { ...law, bbbs: 'ai', title: `示例市${aiQuery}发展条例` };
+  const web = { title: '示例仲裁委员会仲裁规则（试行）', url: 'https://www.gov.cn/example', source: '示例官网', snippet: '<安全显示>' };
+  const remote = { ...other, id: 32, title: '中华人民共和国民事诉讼法', branch };
+  const showSidebar = async () => {
+    if (width < 760) await page.locator('#tab-page-main .sidebar-toggle').click();
+  };
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/**', async route => {
+    const req = route.request(), url = new URL(req.url()), key = url.pathname;
+    const body = req.method() === 'POST' && req.postData() ? req.postDataJSON() : {};
+    if (key === '/api/preferences/default-search-scope') {
+      if (req.method() === 'PUT') preference = req.postDataJSON().scope;
+      return route.fulfill({json: {success:true, scope:preference, updated_at:'2026-01-01T12:00:00'}});
+    }
+    if (key === '/api/national-laws/directory') return route.fulfill({ json: {items: saved} });
+    if (key === '/api/articles') {
+      const scope = url.searchParams.get('law_branch'), q = url.searchParams.get('q');
+      const field = url.searchParams.get('search_scope') || 'all';
+      if (q) localQueries.push({q, field, branch:scope});
+      const articles = saved.filter(row => (!scope || scope === 'all' || scope === row.branch)
+        && (!q || row.title.includes(q) || (field === 'all' && row.content.includes(q))))
+        .map(row => q === bodyQuery ? {...row, content_snippets:[{text:`仅在正文提及${bodyQuery}。`, offset:0}]} : row);
+      return route.fulfill({json:{articles, total: articles.length, page: 1, page_size: 10}});
+    }
+    if (key === '/api/national-laws/search') {
+      lookups.push(['national', body.query]);
+      if (body.query === '旧法规') await delayed;
+      if (body.query === '不可用条例') return route.fulfill({status:502, json:{detail:'测试断线'}});
+      if (body.query === bodyQuery) return route.fulfill({json: {results:[bodyLaw]}});
+      if (body.query === aiQuery) return route.fulfill({json: {results:[aiLaw]}});
+      return route.fulfill({json: { results: body.query === '民事诉讼法' ? [remote, law] : [law] }});
+    }
+    if (key === '/api/authoritative-legal-search') {
+      lookups.push(['web', body.query]);
+      return route.fulfill({json:{results: body.query === '不可用条例' ? [] : [web]}});
+    }
+    if (key === '/api/national-laws/import') {
+      assert.equal(body.bbbs, remote.bbbs);
+      saved.push({...statute, ...remote});
+      return route.fulfill({json: {article_id: remote.id}});
+    }
+    if (key === '/api/submit/url') {
+      assert.equal(body.url, web.url);
+      assert.equal(body.explore_result, true);
+      saved.push({...article, title:web.title, branch});
+      return route.fulfill({json: {id:article.id}});
+    }
+    return route.fallback();
+  });
+  const checkScope = async scope => {
+    await page.waitForFunction(value => appStartupComplete && state.searchScope === value &&
+      document.querySelector('#search-scope').value === value &&
+      document.querySelector('#settings-search-scope-select').value === value, scope);
+    assert.equal(await page.locator('#search-scope span').textContent(), scope === 'title' ? '标题' : '全部');
+  };
+  const chooseScope = async scope => {
+    await page.locator('#search-scope').click();
+    await page.locator(`#search-scope-menu [value="${scope}"]`).click();
+    await checkScope(scope);
+    await page.waitForFunction(() => !localStorage.getItem('legal_kb_search_scope_dirty'));
+    assert.equal(preference, scope);
+  };
+  await page.goto(startURL);
+  await checkScope('title');
+  await page.evaluate(() => localStorage.removeItem('legal_kb_search_scope'));
+  await page.reload();
+  await checkScope('title');
+  await page.evaluate(() => { setDirectoryExpansionMode('click'); loadLawDirectory(); });
+  await page.waitForFunction(() => document.querySelector('#law-directory-count').textContent === '1');
+  await showSidebar();
+  const tools = page.locator('#sidebar-nav .directory-tools');
+  await tools.waitFor();
+  const widths = await tools.evaluate(row => ({
+    available: row.clientWidth,
+    field: row.querySelector('.directory-search-field').clientWidth,
+    input: row.querySelector('#directory-search').clientWidth,
+    right: row.getBoundingClientRect().right - row.querySelector('button').getBoundingClientRect().right
+  }));
+  assert(widths.input >= 80 && widths.field >= widths.available * 0.65 && Math.abs(widths.right) <= 8,
+    'Search collapsed or management button misplaced: ' + JSON.stringify(widths));
+  if (width >= 760) {
+    const layout = await page.locator('#sidebar').evaluate(root => {
+      const boxes = selector => [...root.querySelectorAll(selector)].map(el => el.getBoundingClientRect());
+      const counts = '.directory-section-heading small.directory-count';
+      return {
+        toolbar: boxes('#directory-search, [aria-label="管理目录"]').map(r => r.y + r.height / 2),
+        counts: [...root.querySelectorAll(counts)].map(el => el.innerText.trim()),
+        edges: boxes(counts).map(r => r.right),
+        arrows: boxes('.law-directory-head .directory-arrow, .directory-section-heading .directory-chevron').map(r => r.x + r.width / 2)
+      };
+    });
+    assert.deepEqual([...layout.counts].sort(), ['0', '0', '0', '1']);
+    assert.equal(await page.locator('.directory-tools').getByText('目录', {exact:true}).count(), 0);
+    for (const [key, count] of [['toolbar', 2], ['edges', 4], ['arrows', 4]]) {
+      const positions = layout[key];
+      assert.equal(positions.length, count, key);
+      assert(Math.min(...positions) > 0 && Math.max(...positions) - Math.min(...positions) <= 2, key + ': ' + positions);
+    }
+    if (process.env.STELLA_LAW_SHOTS) await page.locator('#sidebar').screenshot({
+      path:path.join(process.env.STELLA_LAW_SHOTS, `sidebar-${width}-${dark}.png`), animations:'disabled'
+    });
+  }
+  await title.click();
+  await checkScope('title');
+  assert.equal(await sidebar.getByText('全部法律法规', {exact:true}).count(), 0);
+  assert.match(await input.getAttribute('placeholder'), /法规名称/);
+  await page.locator('#law-search-guide').getByText('去搜索').click();
+  assert(await input.evaluate(el => el === document.activeElement));
+  await input.fill('公共文化');
+  await results.getByRole('button', {name:/检索国家法规库/}).waitFor();
+  assert.deepEqual(localQueries.at(-1), {q:'公共文化', field:'title', branch:'all'});
+  assert.deepEqual(lookups, []);
+  await input.fill('旧法规');
+  await results.getByText('正在检索国家法规库 MCP').waitFor();
+  await input.fill('《民诉法》第七条');
+  release();
+  await results.getByText(remote.title, {exact:true}).waitFor();
+  assert.deepEqual(lookups, [['national','旧法规'],['national','民事诉讼法']]);
+  assert.equal(await results.locator('article').count(),1);
+  await results.getByText('一键添加').click();
+  await results.locator('[data-collected-id="32"]').waitFor();
+  await page.waitForFunction(() => document.querySelector('#law-directory-count').textContent === '2');
+  await page.locator('#search-clear').click();
+  await chooseScope('all');
+  await input.fill(bodyQuery);
+  await page.locator('#article-grid .card-content-snippet').filter({hasText:bodyQuery}).waitFor();
+  await results.getByText(bodyLaw.title, {exact:true}).waitFor();
+  assert.deepEqual(localQueries.at(-1), {q:bodyQuery, field:'all', branch:'all'});
+  assert.deepEqual(lookups.at(-1), ['national',bodyQuery]);
+  await page.locator('#search-clear').click();
+  await showSidebar();
+  await page.locator('#sidebar-nav [data-view="all"]').click();
+  await chooseScope('title');
+  await input.fill(aiQuery);
+  await results.getByText(aiLaw.title, {exact:true}).waitFor();
+  assert.deepEqual(localQueries.at(-1), {q:aiQuery, field:'title', branch:null});
+  assert.deepEqual(lookups.at(-1), ['national',aiQuery]);
+  await input.fill('示例仲裁委员会仲裁规则');
+  await results.getByText(web.title).waitFor();
+  assert.deepEqual(lookups.slice(-2), [['national','示例仲裁委员会仲裁规则'],['web','示例仲裁委员会仲裁规则']]);
+  assert.equal(await results.locator('.authoritative-result-snippet').textContent(), web.snippet);
+  assert(await results.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  if (process.env.STELLA_LAW_SHOTS) await page.screenshot({path:path.join(process.env.STELLA_LAW_SHOTS, `home-${width}-${dark}.png`)});
+  await results.getByText('一键添加').click();
+  await results.locator('[data-collected-id="42"]').waitFor();
+  await page.waitForFunction(() => document.querySelector('#law-directory-count').textContent === '3');
+  await input.fill('不可用条例');
+  await results.getByText(/国家法规库暂不可用/).waitFor();
+  await results.getByRole('button',{name:'重新检索'}).waitFor();
+  await page.locator('#search-clear').click();
+  await showSidebar();
+  await sidebar.locator('.directory-label').filter({hasText:branch}).click();
+  await page.waitForFunction(() => document.querySelectorAll('#article-grid .article-card').length === 2);
+  await showSidebar();
+  await sidebar.getByRole('button',{name:branch+'子目录'}).click();
+  assert.equal(await sidebar.locator('.directory-label.active').count(), 1);
+  await sidebar.getByText(web.title).click();
+  await page.locator('.tab-page.active[data-article-id="42"] .tab-article-body-text').getByText('网页文章的知识库正文').waitFor();
+}
+
+async function readerRecovery(page, startURL) {
+  let attempts = 0, polls = 0;
+  const claim = {id: 1, issue_title: '示例问题', statement: '示例结论', review_status: 'pending',
+    evidence: [{paragraph_index: 1, char_start: 0, quote: '网页文章的知识库正文'}]};
+  await page.route('**/api/national-laws/library/42', route => route.fulfill({json: {
+    is_candidate: true, document_kind: '仲裁规则', status_label: '有效'
+  }}));
+  await page.route('**/api/articles/42/knowledge-extract?*', route => {
+    assert.equal(route.request().method(), 'POST');
+    attempts++;
+    return route.fulfill({json: {created:true}});
+  });
+  await page.route('**/api/articles/42/knowledge', route => {
+    const job = {id: 7, status: 'failed', error: '402: 余额不足', processed_batches: 0, total_batches: 2};
+    const claims = [{...claim, id: 2, review_status: 'rejected'}];
+    if (attempts) {
+      job.processed_batches = 1;
+      job.error = '模型输出仍因长度限制中断';
+      claims.push(claim);
+    }
+    if (attempts === 2) {
+      job.status = ++polls === 1 ? 'running' : 'completed';
+      if (polls > 1) claims.push({...claim, id: 3});
+    }
+    return route.fulfill({json: {claims, job}});
+  });
+  await page.goto(startURL);
+  await page.evaluate(() => openArticleInTab(42, '示例仲裁委员会仲裁规则'));
+  const pageRoot = page.locator('.tab-page.active[data-article-id="42"]');
+  const info = pageRoot.locator('.article-law-info'), panel = pageRoot.locator('.article-knowledge-panel');
+  await info.getByText(/仲裁规则/).waitFor({state:'attached'});
+  assert.doesNotMatch(await info.textContent(), /疑似|待核对|有效/);
+  await panel.getByText(/上次 AI 服务返回 402/).waitFor();
+  assert.equal(await panel.locator('.article-knowledge-item').count(), 0);
+  await panel.getByRole('button', {name:'重新提取', exact:true}).click();
+  await panel.getByText('已完成 1/2 批').waitFor();
+  await panel.getByText('1 条结论').waitFor();
+  await panel.getByRole('button', {name:'继续提取', exact:true}).click();
+  await panel.getByText('正在提取 1/2 批').waitFor();
+  assert(await panel.locator('.article-knowledge-refresh').isDisabled());
+  await panel.getByText('2 条结论').waitFor({timeout:7000});
+  await panel.getByRole('button', {name:'展开关联知识'}).click();
+  assert.equal(await panel.locator('.article-knowledge-item').count(), 2);
+  assert.doesNotMatch(await panel.innerText(), /402|中断|已驳回|未完成/);
+  assert.equal(attempts, 2);
+  assert.equal(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+}
+
 async function inbox(browser, width, dark) {
   const nativeShell = browser.browserType().name() === 'webkit';
   const page = await browser.newPage({ viewport: { width, height: width === 1024 ? 768 : 900 },
@@ -88,7 +306,18 @@ async function inbox(browser, width, dark) {
     return route.fulfill({ json: data });
   });
   try {
-    await page.goto(nativeShell ? origin + '/?native-shell=1' : origin);
+    const startURL = nativeShell ? origin + '/?native-shell=1' : origin;
+    if (process.argv.includes('--reader')) {
+      await readerRecovery(page, startURL);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (process.argv.includes('--home')) {
+      await homeSearch(page, width, dark, startURL);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    await page.goto(startURL);
     await page.evaluate(() => openSubmitModal());
     await page.locator('#tab-national-law').click();
     const panel = page.locator('#panel-national-law');
@@ -259,11 +488,13 @@ async function inbox(browser, width, dark) {
 }
 
 (async () => {
-  const browser = await (process.argv.includes('--webkit') ? webkit : chromium).launch({ headless: true });
+  const useWebKit = process.argv.includes('--webkit');
+  const browser = await (useWebKit ? webkit : chromium).launch({ headless: true,
+    ...(useWebKit ? { executablePath: process.env.STELLA_TEST_WEBKIT_PATH } : {}) });
   try {
     for (const [width, dark] of [[1440,false],[1024,true],[1440,true],[1024,false],[390,false]]) {
       await inbox(browser, width, dark);
-      console.log('Inbox passed', width, dark ? 'dark' : 'light');
+      console.log(process.argv.includes('--reader') ? 'Reader passed' : process.argv.includes('--home') ? 'Law directory passed' : 'Inbox passed', width, dark ? 'dark' : 'light');
     }
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

@@ -1753,11 +1753,31 @@ body.dark-mode .card-matched-tag mark {
   color: var(--text-muted);
 }
 
-.authoritative-search-fallback {
-  width: min(920px, calc(100vw - 80px));
-  margin-top: 12px;
-  text-align: left;
+.law-search-guide,
+.authoritative-search-fallback,
+#tab-page-main .knowledge-search-feedback {
+  margin: var(--apex-space-2) var(--workspace-gutter, 16px) 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
+.law-search-guide:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--apex-space-2);
+  padding: var(--apex-space-2) var(--apex-space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--apex-radius-md);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.law-search-guide strong { color: var(--kb-theme-ink); }
+.law-search-guide span { flex: 1 1 300px; }
+.law-search-guide [hidden],
+.authoritative-search-fallback.is-searching + .article-grid .empty-state { display: none !important; }
+.authoritative-search-fallback { text-align: left; }
 .authoritative-search-loading,
 .authoritative-search-empty,
 .authoritative-search-head {
@@ -1770,8 +1790,9 @@ body.dark-mode .card-matched-tag mark {
   background: var(--bg-card);
 }
 .authoritative-search-loading div,
-.authoritative-search-empty,
 .authoritative-search-head > div { display: grid; gap: 3px; }
+.authoritative-search-empty { flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); }
+.authoritative-search-empty span { flex: 1 1 200px; }
 .authoritative-search-loading strong,
 .authoritative-search-empty strong,
 .authoritative-search-head strong { color: var(--text); font-size: 14px; }
@@ -1783,8 +1804,11 @@ body.dark-mode .card-matched-tag mark {
   animation: authoritative-spin .8s linear infinite;
 }
 @keyframes authoritative-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .authoritative-spinner { animation: none; }
+}
 .authoritative-search-head { justify-content: space-between; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-.authoritative-search-head > span { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: rgba(var(--kb-theme-rgb), .09); color: var(--kb-theme-ink); }
+.authoritative-search-head > span { flex: none; font-size: 12px; padding: 3px 9px; border-radius: 999px; background: rgba(var(--kb-theme-rgb), .09); color: var(--kb-theme-ink); }
 .authoritative-result-list { display: grid; border: 1px solid var(--border); border-top: 0; border-radius: 0 0 12px 12px; overflow: hidden; background: var(--bg-card); }
 .authoritative-result-card { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
 .authoritative-result-card:last-child { border-bottom: 0; }
@@ -1796,10 +1820,9 @@ body.dark-mode .card-matched-tag mark {
 .empty-state .authoritative-source-badge { color: var(--kb-theme-ink); }
 .authoritative-source-badge.national { background: rgba(var(--kb-theme-rgb), .09); color: var(--kb-theme-ink); }
 .empty-state .authoritative-source-badge.national { color: var(--kb-theme-ink); }
-.authoritative-result-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
-.authoritative-search-warning { padding: 8px 12px; color: #92400e; font-size: 11px; }
+.authoritative-result-actions { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 @media (max-width: 700px) {
-  .authoritative-search-fallback { width: calc(100vw - 32px); }
+  .law-search-guide, .authoritative-search-fallback, #tab-page-main .knowledge-search-feedback { margin-inline: var(--apex-space-3); }
   .authoritative-result-card { align-items: stretch; flex-direction: column; }
   .authoritative-result-actions { justify-content: flex-end; }
 }

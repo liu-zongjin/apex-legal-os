@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from docx import Document
 
 from backend.case_automation import bind_case_folder, ensure_case_automation_schema, save_case_folder_names
-from backend.case_timeline_discovery import discover, side_for
+from backend.case_timeline_discovery import arbitration_party, discover, side_for
 from backend.case_workflows import register_case_workflow_routes
 from backend import ask_combined
 
@@ -343,6 +343,61 @@ class AutoTimelineTests(unittest.TestCase):
         self.assertEqual(job['timeline_coverage']['processed_chunks'],2)
         self.assertEqual(len(job['timeline_batches']),1)
         self.assertEqual(self.client.post('/api/case-workflows/cases/1/tasks',json={'kind':'timeline','paths':['新增证据.txt'],'parent_timeline_id':first['id'],'parent_revision':1}).status_code,409)
+    def test_arbitration_identity_requires_a_matching_filing_party(self):
+        parties = self.service.parties(1)
+        text = '申请人：甲公司，地址略。被申请人：乙公司。'
+        self.assertEqual(arbitration_party('仲裁申请书', text, parties), '我方')
+        self.assertEqual(arbitration_party('仲裁答辩', text, parties), '对方')
+        for ambiguous in ('被申请人：甲公司', '被 申请人：甲公司', '申请人：甲公司分公司',
+                          '申请人：甲公司，申请人：乙公司', '乙公司提出申请'):
+            self.assertIsNone(arbitration_party('仲裁申请书', ambiguous, parties))
+        parties.append({'name':'甲公司', 'party_group':'other'})
+        self.assertIsNone(arbitration_party('仲裁申请书', text, parties))
+        self.assertEqual(side_for('被申请人材料/仲裁答辩.pdf'), '被申请人')
+
+    def test_scanned_arbitration_and_file_level_correction(self):
+        path = '仲裁申请书_仲裁委.pdf'
+        (self.root/path).write_text('scan')
+        self.service.parse = AsyncMock(return_value={
+            'content':'【第 1 页】\n申请人：甲公司\n日期：2026年1月1日。被申请人：乙公司。\n【第 2 页】\n2026年1月1日开庭。',
+            'visual_pages':[1,2]})
+        prefix = '/api/case-workflows/cases/1'
+        job = self.done(self.client.post(prefix+'/timeline-auto',json={}).json()['job'])
+        self.assertEqual(job['status'], 'completed', job)
+        self.assertEqual(len(job['timeline_events']), 2)
+        self.assertEqual(job['sources'][0]['party'], '我方')
+        self.assertTrue(all(row['party']=='我方' and row['requires_review'] for row in job['timeline_events']))
+        # A legacy task stored only the unclassified source and literal quotes.
+        record = self.service.directory(self.root, job['id'])/'task.json'
+        old = json.loads(record.read_text())
+        old['sources'][0].pop('party_basis')
+        old['sources'][0]['party'] = '待确认'
+        for row in old['timeline_events']:
+            row['party'] = row['evidence'][0]['party'] = '待确认'
+        record.write_text(json.dumps(old))
+        endpoint = prefix+'/tasks/'+job['id']
+        self.assertEqual(self.client.get(prefix+'/timeline-context').json()['job']['sources'][0]['party'], '我方')
+        self.assertEqual(json.loads(record.read_text()),old)
+        def update(revision, changes):
+            return self.client.put(endpoint+'/timeline',json={'revision':revision, 'source_parties':changes})
+        for invalid in ({'未选材料':'对方'}, {path:'无效'}, {path:[]}, {}):
+            self.assertEqual(update(1,invalid).status_code,422)
+        for revision, party in enumerate(('对方','待确认','我方'),1):
+            response = update(revision,{path:party})
+            self.assertEqual(response.status_code,200,response.text)
+            saved = self.client.get(endpoint).json()
+            self.assertEqual(saved['sources'][0]['party'], party)
+            fragments = self.client.get(endpoint+'/timeline-fragments').json()['items']
+            self.assertEqual({fragment['party'] for fragment in fragments}, {party})
+            self.assertEqual(saved['revision'], revision+1)
+            for row, prior in zip(saved['timeline_events'],job['timeline_events']):
+                self.assertEqual(row['party'],party)
+                self.assertEqual(row['evidence'][0]['party'],party)
+                for field in ('id','actors','description','review_status','requires_review','original'):
+                    self.assertEqual(row[field],prior[field])
+        self.assertEqual(update(1,{path:'对方'}).status_code,409)
+        self.service.parse.assert_awaited_once()
+
     def test_material_party_can_be_corrected_when_adding_to_timeline(self):
         (self.root/'原告起诉状.docx').write_text('old')
         first=self.done(self.client.post('/api/case-workflows/cases/1/timeline-auto',json={}).json()['job'])

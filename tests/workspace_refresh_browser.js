@@ -115,7 +115,7 @@ async function checkAiPosition(page, type, id, key) {
       await expectRailWidth(page);
       await page.locator('.tab-article-body').waitFor();
       assert.equal(await rail(page, 'all').getAttribute('aria-current'), 'true');
-      assert.equal(await page.locator('.work-sidebar-button').count(), 11);
+      assert.equal(await page.locator('.work-sidebar-button').count(), 12);
       const element = rail(page, 'stats');
       const box = await element.boundingBox();
       assert.equal(box.width, box.height);
@@ -169,20 +169,26 @@ async function checkAiPosition(page, type, id, key) {
       await page.waitForFunction(() => tabState.tabs.find(tab => tab.id === tabState.activeTabId)?.type === 'kb_stats');
       assert.equal(await rail(page, 'stats').getAttribute('aria-current'), 'true');
       await page.evaluate(() => openArticleInTab(42, '合同审查要点'));
-      for (const key of ['domain', 'customLib', 'author']) {
+      for (const key of ['laws', 'domain', 'customLib', 'author']) {
         const directory = rail(page, key);
         await directory.click();
         assert.equal(await directory.getAttribute('aria-expanded'), 'true');
         await page.locator('#section-' + key).waitFor();
+        assert(await page.locator('#directory-search').evaluate(el => el.clientWidth >= 80),
+          'Directory search should fit the placeholder in the compact panel');
         await page.keyboard.press('Escape');
         assert.equal(await directory.getAttribute('aria-expanded'), 'false');
       }
-      await rail(page, 'domain').click();
-      await page.getByRole('button', { name: '管理目录' }).click();
-      await page.getByRole('dialog', { name: '目录管理' }).waitFor();
-      await page.keyboard.press('Escape');
-      await page.getByRole('dialog', { name: '目录管理' }).waitFor({ state: 'hidden' });
-      assert.equal(await rail(page, 'domain').evaluate(el => el === document.activeElement), true);
+      for (const key of ['laws', 'domain', 'customLib', 'author']) {
+        await rail(page, key).click();
+        await page.getByRole('button', { name: '管理目录' }).click();
+        const dialog = page.getByRole('dialog', { name: '目录管理' });
+        await dialog.waitFor();
+        assert.equal(await dialog.locator('[data-manager-tab][aria-selected=true]').getAttribute('data-manager-tab'), key);
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'hidden' });
+        assert.equal(await rail(page, key).evaluate(el => el === document.activeElement), true);
+      }
 
       await rail(page, 'domain').click();
       await capture('stella-article-directory.png');

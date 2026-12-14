@@ -524,7 +524,7 @@ async function initApp() {
   const initialArticles = loadArticles().then(() => null, error => error);
   const startupMetadata = serverReachable !== false
     ? Promise.allSettled([loadStats(), loadDomains(), loadAuthors(), loadCustomTags()])
-    : Promise.allSettled([loadDomains(true), loadAuthors(true), loadTagGroups(true)]);
+    : Promise.allSettled([loadDomains(true), loadAuthors(true), loadTagGroups(true), loadLawDirectory(true)]);
   const articleError = await initialArticles;
   // 设置文本选中功能
   setupTextSelection();
@@ -734,6 +734,7 @@ function resetTabsToDefault() {
   
   // 9. 重置状态筛选条件
   state.view = 'all';
+  state.lawBranch = null;
   state.domain = null;
   state.subcategoryId = null;
   state.author = null;

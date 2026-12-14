@@ -40,6 +40,9 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
             except Exception:
                 time.sleep(.1)
         with sqlite3.connect(runtime/'fixture.db') as conn:
+            # Bind the current output explicitly so the old copied input stays a separate file.
+            conn.execute('UPDATE case_manager_folder_bindings SET subdirs_json=?',
+                         (json.dumps({'ai_answer':'stella办案工作成果'}),))
             conn.executemany('INSERT INTO case_manager_parties(case_id,name,role,party_group,sort_order,id) VALUES(?,?,?,?,?,?)',
                              [(1, '甲', '原告', 'client', 0, 1), (1, '乙', '被告', 'other', 1, 2)])
         case = runtime/'匿名材料'
@@ -142,6 +145,16 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
             page.locator('.timeline-editor:not([hidden])').wait_for()
             assert page.locator('.timeline-editor').get_attribute('data-review-id') == copied_event_id
             page.locator('#closeTimelineReview').click()
+
+            group.get_by_text('查看 3 条材料记载').click()
+            copied_peer.locator('[data-material-event]').click()
+            assert page.locator('#timelinePartyPath').inner_text() == copied_input
+            page.locator('[data-material-party="我方"]').click()
+            page.wait_for_function("document.getElementById('toast').textContent.includes('标为')")
+            updated = request(task_url)
+            original_parties = {row['path']:row['party'] for row in projected['sources']}
+            assert {row['path']:row['party'] for row in updated['sources']} == {**original_parties, copied_input:'我方'}
+            assert updated['timeline_duplicate_groups'] == projected['timeline_duplicate_groups']
 
             group.locator('[data-delete-event]').click()
             group.wait_for(state='hidden')

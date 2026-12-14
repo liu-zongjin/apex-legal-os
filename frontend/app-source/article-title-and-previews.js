@@ -44,6 +44,7 @@ async function saveTitle() {
     renderTabs();
     saveTabsState();
     // 刷新文章列表
+    loadLawDirectory();
     loadArticles();
   } catch (e) {
     showToast('更新标题失败：' + e.message, 'error');

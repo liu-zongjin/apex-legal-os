@@ -3507,6 +3507,16 @@
       "source": "backend/mingsi_meeting_service.py"
     },
     {
+      "method": "GET",
+      "path": "/api/national-laws/directory",
+      "source": "backend/article_catalog.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/national-laws/directory/order",
+      "source": "backend/article_catalog.py"
+    },
+    {
       "method": "POST",
       "path": "/api/national-laws/import",
       "source": "backend/main.py"

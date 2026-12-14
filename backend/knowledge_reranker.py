@@ -30,11 +30,19 @@ def _unload_idle():
             _LOCK.release()
 
 
-def directory():
+def directory(*, for_install=False):
     if os.environ.get('STELLA_KNOWLEDGE_RERANKER_DIR'):
         return Path(os.environ['STELLA_KNOWLEDGE_RERANKER_DIR']).expanduser()
     from .knowledge_search import cache_directory
-    return cache_directory().parent / 'models' / 'bge-reranker-base'
+    legacy = cache_directory().parent / 'models' / 'bge-reranker-base'
+    if sys.platform != 'darwin' or os.environ.get('STELLA_SEARCH_CACHE_DIR'):
+        return legacy
+    # Keep installed weights outside the disposable index, as for case_embeddings.
+    persistent = Path.home() / 'Library' / 'Application Support' / 'Stella' / 'models' / 'bge-reranker-base'
+    if not for_install and (legacy / 'model_quantized.onnx').is_file() and not all(
+            (persistent / Path(name).name).is_file() for name in FILES):
+        return legacy
+    return persistent
 
 
 class Reranker:

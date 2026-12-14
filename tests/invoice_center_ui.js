@@ -14,7 +14,7 @@ const {chromium}=require('playwright');
   json(res,{records:[],history:[],items:[],ok:true});
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const browser=await chromium.launch({headless:true,channel:process.env.STELLA_UI_BROWSER||"chrome"});const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH});const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  try{
   for(const account of ['qq_mail','qq_exmail','netease_exmail']){
    await page.goto('http://127.0.0.1:'+server.address().port+'/invoice-center?account='+account);

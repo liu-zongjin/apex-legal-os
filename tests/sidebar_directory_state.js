@@ -222,8 +222,16 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   assert.equal(ctx.state.subcategoryId, 11);
   assert.equal(scopeTrigger.value, 'notes');
   assert.equal(scopeLabel.textContent, '笔记');
+  ctx.savedViews = [{ id: 'law', view: 'laws', lawBranch: '民法商法' }];
+  ctx.restoreSavedView('law');
+  assert.equal(ctx.getCurrentViewPayload().lawBranch, '民法商法');
+  assert.equal(ctx.state.domain, null);
+  assert(ctx.looksLikeLawQuery('《公司法解释（二）》'));
+  assert(ctx.looksLikeLawQuery('民法典第七条'));
+  assert(!ctx.looksLikeLawQuery('整理合同的方法'));
   ctx.savedViews = [{ id: 'legacy', domain: '行政法' }];
   ctx.restoreSavedView('legacy');
+  assert.equal(ctx.state.lawBranch, null);
   assert.equal(ctx.state.subcategoryId, null);
   ctx.savedViews = [{ id: 'deleted', domain: '行政法', subcategoryId: 99 }];
   ctx.restoreSavedView('deleted');
@@ -233,6 +241,11 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   assert.throws(() => ctx.offlineArticleList('/api/articles?subcategory_id=10'), /暂不可离线/);
   ctx.articleOfflineSnapshot = { version: 3, articles: [{ id: 1 }] };
   assert.throws(() => ctx.offlineArticleList('/api/articles?subcategory_id=10'), /暂不可离线/);
+  assert.throws(() => ctx.offlineArticleList('/api/articles?law_branch=all'), /没有法规分类/);
+  const law = { title: '文件', law_branch: '民法商法', law_official_title: '中华人民共和国公司法' };
+  assert(ctx.articleMatchesOffline(law, new URLSearchParams({ law_branch: 'all', q: '公司法' })));
+  assert(!ctx.articleMatchesOffline(law, new URLSearchParams({ law_branch: '经济法' })));
+  assert(!ctx.articleMatchesOffline({title: '公司法解读'}, new URLSearchParams({ law_branch: 'all' })));
   ctx.articleOfflineSnapshot = null;
   const params = new URLSearchParams({ domain: '行政法', subcategory_id: '10' });
   assert(!ctx.articleMatchesOffline({ domains: ['行政法'], subcategory_ids: [11] }, params));
@@ -298,13 +311,39 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   // Anonymous fixtures exercise the rendered handle and the actual drop callback.
   const makeElement = () => ({
     children: [], dataset: {}, attributes: {}, disabled: false, offsetHeight: 40,
-    classList: { add() {}, remove() {} },
+    classList: { add() {}, remove() {}, toggle() {} },
+    addEventListener() {},
+    replaceChildren(...nodes) { this.children = nodes; },
     append(node) { this.children.push(node); },
     setAttribute(key, value) { this.attributes[key] = value; },
     getBoundingClientRect: () => ({top: 100}), closest: () => null,
     contains: () => false, focus() {}, setPointerCapture() {}, releasePointerCapture() {}, hasPointerCapture: () => false
   });
   ctx.document.createElement = makeElement;
+  const lawHeading = makeElement(), lawList = makeElement();
+  elements['nav-sec-laws'] = { ...makeElement(), querySelector: () => lawHeading };
+  elements['law-list'] = lawList;
+  elements['law-directory-count'] = makeElement();
+  ctx.state.view = 'laws';
+  ctx.state.lawBranch = 'all';
+  ctx.renderLawDirectory();
+  assert.equal(lawList.children[0].textContent, '暂无已收录法规');
+  vm.runInContext("lawDirectoryItems = [{id:1,title:'公司法',branch:'民法商法'},{id:2,title:'劳动法',branch:'社会法'}]", ctx);
+  ctx.renderLawDirectory();
+  assert.equal(lawHeading.attributes['aria-current'], 'true');
+  assert.equal(elements['law-directory-count'].textContent, 2);
+  assert.deepEqual(lawList.children.map(row => row.dataset.directoryKey), ['laws:民法商法', 'laws:社会法']);
+  ctx.state.lawBranch = '社会法';
+  vm.runInContext("directoryState.query = '劳动法'", ctx);
+  ctx.renderLawDirectory();
+  assert.equal(lawHeading.attributes['aria-current'], 'false');
+  assert.deepEqual(lawList.children.map(row => row.dataset.directoryKey), ['laws:社会法']);
+  vm.runInContext("directoryState.query = '法律法规'", ctx);
+  ctx.renderLawDirectory();
+  assert.equal(lawList.children.length, 2);
+  vm.runInContext("directoryState.query = ''", ctx);
+  ctx.state.view = 'all';
+  ctx.state.lawBranch = null;
   ctx._tagCategoriesCache = [{id: 8, name: '测试', tags: [
     {id: 80, name: '甲'}, {id: 81, name: '乙'}, {id: 82, name: '丙'}
   ]}];

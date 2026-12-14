@@ -338,33 +338,19 @@ body.dark-mode .knowledge-directory { --directory-accent: var(--directory-ink); 
     --directory-accent: color-mix(in srgb, var(--sb-accent, var(--apex-accent)) 32%, var(--directory-ink));
   }
 }
-.knowledge-directory .directory-tools {
-  display: grid;
-  gap: var(--apex-space-2);
-  margin-block-end: var(--apex-space-2);
-  padding: var(--apex-space-2) var(--apex-space-2) 0;
-  border-block-start: 1px solid var(--apex-border-subtle);
-}
 .knowledge-directory .directory-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  margin-block: var(--apex-space-3) var(--apex-space-2);
+  padding: var(--apex-space-3) var(--apex-space-1) 0;
+  border-block-start: 1px solid var(--sb-hairline);
   gap: var(--apex-space-2);
-}
-.knowledge-directory .directory-title {
-  padding-inline-start: var(--apex-space-1);
-  color: var(--directory-muted);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: .06em;
 }
 .knowledge-directory .directory-toolbar button {
-  min-block-size: 26px;
-  padding: 0 var(--apex-space-2);
+  min-block-size: 30px;
+  padding: 0 var(--apex-space-1);
   border: 0;
   border-radius: var(--apex-radius-sm);
   background: transparent;
-  color: var(--directory-muted);
+  color: var(--directory-accent);
   font: inherit;
   font-size: 12px;
   font-weight: 550;
@@ -374,18 +360,23 @@ body.dark-mode .knowledge-directory { --directory-accent: var(--directory-ink); 
   display: flex;
   align-items: center;
   gap: var(--apex-space-2);
-  min-block-size: 34px;
-  padding-inline: var(--apex-space-2);
-  border: 1px solid var(--apex-border-subtle);
-  border-radius: var(--apex-radius-sm);
-  background: var(--apex-surface);
+  min-block-size: 32px;
+  padding-inline: var(--apex-space-3);
+  border-radius: var(--apex-radius-xl);
+  background: var(--sb-hover-bg);
+  box-shadow: inset 0 1px 2px var(--sb-hairline), 0 1px 0 var(--sb-active-hi);
   color: var(--directory-muted);
   cursor: text;
 }
-.knowledge-directory .directory-search-field:focus-within { outline: 2px solid var(--directory-accent); outline-offset: -1px; }
+.knowledge-directory .directory-search-field:focus-within {
+  background: var(--apex-surface-solid);
+  outline: 2px solid var(--directory-accent);
+  outline-offset: 1px;
+}
 .knowledge-directory .directory-search-field svg { flex: none; }
 .knowledge-directory .directory-search-field input {
-  flex: 1;
+  flex: 1 1 auto;
+  inline-size: 100%;
   min-inline-size: 0;
   min-block-size: inherit;
   padding: 0;
@@ -394,41 +385,88 @@ body.dark-mode .knowledge-directory { --directory-accent: var(--directory-ink); 
   background: transparent;
   color: var(--directory-ink);
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
 }
 .knowledge-directory .directory-search-field input::placeholder { color: var(--directory-muted); opacity: 1; }
 .knowledge-directory .directory-search-field input::-webkit-search-cancel-button { filter: grayscale(1); }
 body.dark-mode .knowledge-directory #directory-search { background: transparent !important; }
 body.dark-mode .knowledge-directory .directory-search-field input::placeholder { color: var(--directory-muted) !important; }
 .knowledge-directory .directory-section {
-  margin: 0 0 var(--apex-space-1);
-  border: 1px solid transparent;
+  margin: 1px 0;
   border-radius: var(--apex-radius-lg);
 }
 .knowledge-directory .directory-section.is-open {
-  border-color: var(--directory-outline);
+  box-shadow: inset 0 0 0 1px var(--directory-outline);
   background: var(--apex-surface);
-  background: color-mix(in srgb, var(--apex-surface) 72%, transparent);
+  background: color-mix(in srgb, var(--apex-surface) 58%, transparent);
 }
 .knowledge-directory .directory-section-heading {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) 16px;
+  grid-template-columns: 16px minmax(0, 1fr) max-content var(--directory-disclosure);
   align-items: center;
   gap: var(--apex-space-2);
   width: 100%;
   min-block-size: 38px;
-  padding: var(--apex-space-1) var(--apex-space-3);
+  padding: var(--apex-space-1) var(--apex-space-2) var(--apex-space-1) 11px;
   border: 0;
-  border-radius: var(--apex-radius-sm);
+  border-radius: var(--apex-radius-md);
   background: transparent;
   color: var(--directory-ink);
   font: inherit;
-  font-size: 13px;
-  font-weight: 650;
+  font-size: 13.5px;
+  font-weight: 550;
   text-align: start;
   cursor: pointer;
 }
-.knowledge-directory :is(.directory-section-icon, .directory-chevron) { color: var(--directory-muted); }
+.knowledge-directory .directory-section-heading > span:first-of-type { padding-inline-start: 3px; }
+.knowledge-directory #nav-sec-view .nav-section-title { color: var(--directory-muted); font-weight: 600; }
+.knowledge-directory #nav-sec-view .nav-section-toggle { color: var(--sb-ink-2); }
+.knowledge-directory :is(.directory-section-icon, .nav-item:not(.active) > svg) { color: var(--sb-ink-2); }
+.knowledge-directory :is(.directory-chevron, .law-directory-head .directory-arrow) { color: var(--sb-ink-2); }
+/* The law label navigates independently of the disclosure. Both use the same end columns. */
+.knowledge-directory .law-directory-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--directory-disclosure);
+  gap: var(--apex-space-2);
+  padding-inline-end: var(--apex-space-2);
+  border-radius: var(--apex-radius-md);
+}
+.knowledge-directory .law-directory-head .directory-section-heading {
+  grid-template-columns: 16px minmax(0, 1fr) max-content;
+  padding-inline-end: 0;
+}
+.knowledge-directory .directory-count,
+.knowledge-directory #nav-sec-view .nav-count {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 32px;
+  block-size: 19px;
+  padding-inline: 6px;
+  border-radius: var(--apex-radius-md);
+  background: var(--sb-hover-bg);
+  color: var(--directory-muted);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.knowledge-directory .directory-section.is-selected .law-directory-head {
+  background: var(--sb-active-bg);
+  box-shadow: inset 0 0 0 1px var(--sb-active-ring), inset 0 1px 0 var(--sb-active-hi), var(--sb-active-shadow);
+}
+.knowledge-directory :is(.directory-section.is-selected .directory-count, .nav-item.active .nav-count) {
+  background: rgba(var(--sb-accent-rgb), .11);
+  color: var(--directory-accent);
+}
+.knowledge-directory #nav-sec-laws.is-selected .directory-section-heading,
+.knowledge-directory #nav-sec-laws.is-selected .directory-section-icon,
+.knowledge-directory #law-list .law-directory-more { color: var(--directory-accent); }
+.knowledge-directory #law-list .law-directory-more { padding-inline-start: var(--directory-disclosure); }
+#law-list .directory-children .directory-label > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .knowledge-directory .directory-section:has(.directory-label.active) .directory-section-icon {
   color: var(--directory-accent);
 }
@@ -497,6 +535,20 @@ body.dark-mode .knowledge-directory .directory-search-field input::placeholder {
   cursor: pointer;
 }
 .knowledge-directory .directory-label > span { overflow-wrap: anywhere; }
+#directory-name-tooltip {
+  position:fixed; z-index:10010; pointer-events:none;
+  inline-size:max-content; max-inline-size:min(412px, calc(100vw - 16px));
+  box-sizing:border-box; padding:var(--apex-space-2) var(--apex-space-3);
+  font:500 13px/1.6 var(--apex-font-sans); color:var(--apex-text);
+  white-space:normal; overflow-wrap:anywhere; text-wrap:balance;
+  background:var(--apex-surface); border-radius:var(--apex-radius-md);
+  border:1px solid var(--apex-border-subtle);
+  box-shadow:0 4px 14px var(--apex-border-subtle),var(--apex-shadow-sm);
+  -webkit-backdrop-filter:blur(var(--apex-blur)); backdrop-filter:blur(var(--apex-blur));
+}
+@media (prefers-reduced-transparency:reduce) {
+  #directory-name-tooltip { background:var(--apex-surface-solid); -webkit-backdrop-filter:none; backdrop-filter:none; }
+}
 .knowledge-directory .directory-label > small {
   color: var(--directory-muted);
   font-size: 11px;
@@ -530,16 +582,6 @@ body.dark-mode .knowledge-directory .directory-row.is-current { background: rgba
   color: var(--directory-ink);
   font-weight: 680;
 }
-.knowledge-directory .directory-label.active::before {
-  content: '';
-  position: absolute;
-  inset-block: var(--apex-space-2);
-  inset-inline-start: 0;
-  inline-size: 2px;
-  border-radius: var(--apex-radius-sm);
-  background: var(--directory-accent);
-  pointer-events: none;
-}
 .knowledge-directory .directory-label.active > small { color: var(--directory-accent); font-weight: 650; }
 .knowledge-directory .directory-node:has(> .directory-children .directory-label.active) > .directory-row .directory-label { font-weight: 650; }
 .knowledge-directory .directory-empty {
@@ -562,36 +604,231 @@ body.dark-mode .knowledge-directory .directory-row.is-current { background: rgba
   .knowledge-directory .directory-search-field input { font-size: 16px; }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .knowledge-directory :is(.directory-section.is-open, .directory-search-field) { background: var(--apex-surface-solid); }
+  .knowledge-directory :is(.directory-section.is-open, .directory-search-field, .directory-section.is-selected .law-directory-head) { background: var(--apex-surface-solid); }
 }
-.directory-row-actions button,.directory-mode-options button {border:1px solid var(--apex-border-subtle);border-radius:var(--apex-radius-sm,8px);background:var(--apex-surface,transparent);color:inherit;padding:6px 9px;font:inherit;font-size:12px;cursor:pointer;}
-.directory-row-actions button:hover {background:var(--apex-surface-muted);}
-.directory-manager {width:min(860px,calc(100vw - 40px))!important;max-height:calc(100dvh - 48px)!important;}
-.directory-manager-tabs,.directory-mode-options {display:flex;gap:6px;flex-wrap:wrap;}
-.directory-manager-tabs {padding:4px 0 14px;}
-.directory-manager-tabs button {padding:8px 14px;border:0;border-radius:var(--apex-radius-sm,8px);font:inherit;font-size:13px;color:inherit;background:transparent;cursor:pointer;}
-.directory-manager-tabs button[aria-selected="true"],.directory-mode-options button[aria-pressed="true"] {background:var(--apex-accent-soft);color:var(--kb-theme-ink);font-weight:600;}
-.directory-manager-rows>.directory-manager-rows {margin-left:20px;border-left:1px solid var(--apex-border-subtle);padding-left:12px;}
-.directory-manager-row {display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--apex-border-subtle);}
-.directory-manager-row>span {flex:1;min-width:0;overflow-wrap:anywhere;}
-.directory-manager-row>small {font-size:11px;opacity:.65;white-space:nowrap;}
-.directory-row-actions {display:flex;gap:4px;flex-wrap:wrap;}
-.directory-row-actions button:disabled {opacity:.4;cursor:default;}
-#directory-action-modal {z-index:10020;}
-.directory-action-dialog {width:min(440px,calc(100vw - 32px));}
-#directory-action-error {color:var(--apex-danger);font-size:13px;min-height:20px;}
-.directory-manager button:focus-visible,.directory-action-dialog input:focus-visible,.directory-mode-options button:focus-visible {outline:2px solid var(--apex-accent);outline-offset:2px;}
-@media(max-width:1080px) { .directory-manager-row {flex-wrap:wrap;} .directory-row-actions {margin-left:auto;} }
-@media(prefers-reduced-transparency:reduce) {.directory-manager,.directory-action-dialog {backdrop-filter:none;background:var(--apex-surface-solid);}}
-.directory-manager #directory-manager-extra {padding:24px 28px;box-sizing:border-box;}
-.directory-manager .domain-modal-eyebrow {display:none;}
-.directory-manager .domain-modal-chrome {padding-bottom:0;}
-.directory-manager-tabs {padding:10px 0 14px;}
-.directory-manager {box-sizing:border-box;}
-.directory-action-dialog .modal-body {padding:20px 24px;}
-.directory-action-dialog .modal-footer {padding:16px 24px;}
-.directory-action-dialog label {font-size:13px;}
-body.dark-mode .directory-manager-tabs button[aria-selected="true"],body.dark-mode .directory-mode-options button[aria-pressed="true"] {color:var(--apex-text);}
+@media (prefers-reduced-motion: reduce) {
+  .knowledge-directory :is(.directory-chevron, .directory-arrow:enabled)::before { transition: none; }
+}
+/* The rail shares the four sidebar icons and the selected theme. */
+.directory-mode-options { display:flex; gap:6px; flex-wrap:wrap; }
+.directory-mode-options button {
+  border:1px solid var(--apex-border-subtle); border-radius:var(--apex-radius-sm);
+  background:var(--apex-surface); color:inherit; padding:6px 9px; font:inherit; cursor:pointer;
+}
+.directory-mode-options button[aria-pressed="true"] { background:var(--apex-accent-soft); color:var(--kb-theme-ink); font-weight:600; }
+.directory-mode-options button:focus-visible,.directory-action-dialog input:focus-visible { outline:2px solid var(--kb-theme-ink); outline-offset:2px; }
+.modal.directory-manager {
+  --dir-gutter:var(--apex-space-6);
+  --dir-line:color-mix(in srgb,var(--apex-border-subtle) 76%, transparent);
+  --dir-field:color-mix(in srgb,var(--apex-text) 5%,var(--apex-surface-solid));
+  position:relative; display:grid; grid-template-columns:188px minmax(0,1fr); grid-template-rows:minmax(0,1fr);
+  width:min(880px,calc(100vw - 40px)); height:min(86dvh,658px); max-height:calc(100dvh - 40px);
+  box-sizing:border-box; font:13px/1.5 var(--apex-font-sans);
+}
+.directory-rail, .directory-workspace { display:flex; flex-direction:column; min-height:0; min-width:0; }
+.directory-rail {
+  gap:var(--apex-space-5); padding:var(--apex-space-6) var(--apex-space-3); overflow:auto;
+  background:color-mix(in srgb,var(--dir-field) 94%, transparent);
+  -webkit-backdrop-filter:blur(var(--apex-blur)); backdrop-filter:blur(var(--apex-blur));
+  border-inline-end:1px solid var(--dir-line);
+}
+.directory-rail h2 { font-size:18px; line-height:28px; font-weight:690; margin:0 var(--apex-space-3); }
+.directory-manager-tabs { display:flex; flex-direction:column; gap:var(--apex-space-1); }
+.directory-manager-tabs button, .directory-tool, .directory-row-actions button,
+.directory-row-name, .law-branch-toggle, .law-branch-articles button {
+  color:inherit; font:inherit; background:transparent; border:0; padding:0; cursor:pointer;
+  border-radius:var(--apex-radius-md); text-align:start;
+  transition:color var(--apex-duration-fast) var(--apex-ease), background var(--apex-duration-fast) var(--apex-ease);
+}
+.directory-manager-tabs button {
+  display:flex; align-items:center; gap:var(--apex-space-3); padding:0 var(--apex-space-3);
+  min-height:40px; font-size:14px; font-weight:530; white-space:nowrap;
+}
+.directory-manager-tabs svg { width:17px; height:17px; flex:none; color:var(--apex-text-secondary); }
+.directory-manager-tabs button:hover, .directory-tool:enabled:hover { background:var(--dir-line); }
+.directory-manager-tabs button[aria-selected="true"] {
+  color:var(--kb-theme-ink); background:var(--apex-surface-solid); font-weight:650;
+  box-shadow:var(--apex-shadow-sm),0 0 0 1px var(--dir-line);
+}
+.directory-manager-tabs button[aria-selected="true"] svg { color:inherit; }
+.directory-sort-hint {
+  margin:auto var(--apex-space-2) 0; border-top:1px solid var(--dir-line);
+  padding-top:var(--apex-space-4); color:var(--apex-text-secondary); font-size:11px; line-height:1.6;
+  display:grid; gap:var(--apex-space-2);
+}
+.directory-sort-hint strong { color:var(--apex-text); font-size:12px; }
+.directory-sort-hint kbd {
+  padding:2px 4px; font:inherit; color:var(--apex-text);
+  background:var(--apex-surface); box-shadow:var(--apex-shadow-sm); border-radius:var(--apex-space-1);
+}
+.directory-workspace { background:var(--apex-surface-solid); }
+.directory-manager .domain-modal-chrome {
+  background:transparent; padding:var(--apex-space-5) var(--dir-gutter) var(--apex-space-4);
+  border:0; display:grid; gap:var(--apex-space-4); min-width:0;
+}
+.directory-manager .modal-header { display:flex; align-items:center; margin:0; padding:0; gap:var(--apex-space-2); border:0; }
+.directory-manager .modal-header .btn-icon {
+  margin:0; width:var(--apex-close-hit); height:var(--apex-close-hit); flex:none;
+  background:var(--dir-field); color:var(--apex-text-secondary);
+}
+.directory-manager .modal-header .btn-icon:hover { color:var(--apex-text); background:var(--dir-line); }
+.directory-manager-heading { display:flex; align-items:baseline; gap:var(--apex-space-3); flex:1; flex-wrap:wrap; }
+.directory-manager-heading h3 { font-size:20px; margin:0; font-weight:680; color:var(--apex-text); }
+#directory-manager-summary, .directory-manager .domain-modal-overview, #law-manager-status {
+  margin:0; font-size:12px; font-variant-numeric:tabular-nums; color:var(--apex-text-secondary);
+}
+.directory-manager .domain-modal-overview { flex-wrap:wrap; gap:var(--apex-space-2); }
+.directory-manager .domain-modal-overview > span:first-child { color:inherit; font-weight:400; }
+.directory-manager .domain-modal-tabs {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:0; padding:3px;
+  border-radius:var(--apex-radius-md); background:var(--dir-field);
+}
+.directory-manager .domain-modal-tabs button {
+  min-height:29px; padding:0; font-size:12px; font-weight:550; border:0; border-radius:var(--apex-radius-sm);
+}
+.directory-manager .domain-modal-tabs button[aria-selected="true"] {
+  background:var(--apex-surface-solid); color:var(--apex-text); box-shadow:var(--apex-shadow-sm);
+}
+#law-manager-controls { display:flex; align-items:center; gap:var(--apex-space-2); }
+.law-manager-field {
+  flex:1 1 0; display:flex; align-items:center; gap:var(--apex-space-2); min-width:0;
+  padding:0 var(--apex-space-3); height:34px; background:var(--dir-field);
+  border-radius:var(--apex-radius-md); color:var(--apex-text-secondary);
+}
+.law-manager-field svg { flex:none; }
+.law-manager-field:focus-within { outline:2px solid var(--kb-theme-ink); }
+.directory-manager .law-manager-field input {
+  flex:1; width:100%; min-width:0; padding:0; border:0; background:transparent; outline:none;
+  box-shadow:none; color:var(--apex-text); font:inherit;
+}
+body.dark-mode #law-manager-search, body.dark-mode #directory-search { background:transparent!important; color-scheme:dark; }
+.law-manager-field input::placeholder { color:var(--apex-text-secondary); opacity:1; }
+.directory-tool {
+  display:inline-flex; align-items:center; justify-content:center; flex:none; justify-self:start;
+  min-height:34px; padding-inline:var(--apex-space-3); color:var(--kb-theme-ink);
+  font-weight:560; font-size:12px; background:var(--kb-theme-soft); white-space:nowrap;
+}
+#law-manager-refresh { padding-inline:9px; color:var(--apex-text-secondary); background:var(--dir-field); }
+.directory-manager .directory-tool:disabled { background:var(--dir-field); color:var(--apex-text-secondary); opacity:.65; cursor:default; }
+#law-manager-status {
+  flex:none; padding:var(--apex-space-3) var(--dir-gutter) var(--apex-space-4);
+  font-size:12px; line-height:1.5; overflow-wrap:anywhere;
+}
+#law-manager-status[data-tone="saved"] { color:var(--kb-theme-ink); }
+#law-manager-status[data-tone="error"] { color:var(--apex-danger); }
+body.dark-mode .directory-manager-tabs button[aria-selected="true"],
+body.dark-mode .directory-manager .domain-modal-tabs button[aria-selected="true"] {
+  background:color-mix(in srgb,var(--apex-text) 11%,var(--apex-surface-solid));
+}
+.directory-manager .domain-modal-content:has(+ #law-manager-status:not([hidden])) { padding-bottom:var(--apex-space-2); }
+.directory-manager .domain-modal-content {
+  overscroll-behavior:contain; scrollbar-gutter:auto; scroll-padding-block:var(--apex-space-3);
+  padding:1px var(--dir-gutter) var(--dir-gutter);
+}
+.directory-manager .domain-modal-pane { padding:0; }
+.directory-manager .domain-pane-heading { gap:var(--apex-space-2); flex-wrap:wrap; margin-bottom:var(--apex-space-3); }
+.directory-manager .domain-pane-heading > div { flex:1 1 260px; }
+.directory-manager .domain-pane-heading h3 { font-size:14px; }
+.directory-manager .domain-pane-heading p { font-size:12px; }
+.directory-manager .domain-manual-category { margin:0 0 var(--apex-space-3); padding:0; border:0; }
+.directory-manager .domain-manual-category summary { width:fit-content; color:var(--kb-theme-ink); font-weight:550; }
+.directory-manager-empty { color:var(--apex-text-secondary); text-align:center; padding:var(--apex-space-6); }
+#domain-child-order > .directory-manager-rows:not(:empty),
+#directory-manager-extra > .directory-manager-rows:not(:empty) {
+  border:1px solid var(--apex-border-subtle); border-radius:var(--apex-radius-lg);
+  padding:var(--apex-space-1); background:var(--apex-surface-solid);
+}
+.directory-manager-row {
+  display:flex; align-items:center; gap:var(--apex-space-2);
+  min-height:46px; padding:0 var(--apex-space-2); border-radius:var(--apex-radius-md);
+  box-sizing:border-box; font-size:14px; font-weight:590; line-height:1.45;
+}
+.directory-manager-row:not(:first-child,.directory-dragging,.directory-drop-before,.directory-drop-after)::before {
+  content:''; position:absolute; inset:0 var(--apex-space-3) auto 44px;
+  height:1px; background:var(--dir-line); pointer-events:none;
+}
+.directory-manager-rows > .directory-manager-rows {
+  padding-inline-start:var(--apex-space-6); padding-bottom:var(--apex-space-1);
+}
+.directory-manager-rows > .directory-manager-rows .directory-manager-row { min-height:40px; font-size:13px; font-weight:450; }
+.directory-manager .directory-drag-handle { width:28px; height:32px; }
+.directory-row-name, .law-branch-toggle {
+  flex:1; min-width:0; display:flex; align-items:center; gap:var(--apex-space-2);
+  overflow-wrap:anywhere; padding-block:var(--apex-space-2);
+}
+span.directory-row-name { cursor:inherit; }
+.law-branch-toggle { align-self:stretch; padding-inline-end:var(--apex-space-2); gap:var(--apex-space-4); }
+.law-branch-toggle span { flex:1; min-width:0; }
+.law-branch-toggle::after, button.directory-row-name::before {
+  content:''; display:block; width:6px; height:6px; flex:none;
+  border:solid var(--apex-text-secondary); border-width:1.5px 1.5px 0 0;
+  transform:rotate(45deg); transition:transform var(--apex-duration-normal) var(--apex-ease);
+}
+.law-branch-toggle[aria-expanded="true"]::after, button.directory-row-name[aria-expanded="true"]::before { transform:rotate(135deg); }
+.law-branch-toggle:disabled { color:var(--apex-text-secondary); cursor:default; opacity:1; }
+.law-branch-toggle:disabled::after { visibility:hidden; }
+.law-branch-toggle[aria-expanded="true"] { color:var(--kb-theme-ink); }
+.directory-manager-row small {
+  white-space:nowrap; font-size:12px; font-weight:450; font-variant-numeric:tabular-nums; color:var(--apex-text-secondary);
+}
+.directory-row-actions { display:flex; align-items:center; gap:2px; }
+.directory-row-actions button {
+  display:grid; width:30px; height:30px; place-items:center; color:var(--apex-text-secondary); border-radius:var(--apex-radius-sm);
+}
+.directory-row-actions button:disabled { opacity:.4; cursor:default; }
+.directory-row-actions button:enabled:hover { color:var(--kb-theme-ink); background:var(--kb-theme-soft); }
+.directory-row-actions button[data-action="delete"]:enabled:hover { color:var(--apex-danger); background:color-mix(in srgb,var(--apex-danger) 10%,transparent); }
+.law-branch-articles { display:grid; margin:0 var(--apex-space-2) var(--apex-space-2); background:var(--apex-surface-muted); border-radius:var(--apex-radius-md); }
+.law-branch-articles button { padding:var(--apex-space-2) var(--apex-space-3); overflow-wrap:anywhere; line-height:1.6; }
+.law-branch-articles :is(.law-manager-browse,.law-manager-more) { font-size:12px; font-weight:560; color:var(--kb-theme-ink); }
+@media (hover:hover) {
+  .directory-manager-row:not(.directory-dragging):hover, .law-branch-articles button:hover { background:var(--dir-field); }
+}
+#directory-action-modal { z-index:10020; }
+.directory-action-dialog { width:min(440px,calc(100vw - 32px)); }
+.directory-action-dialog .modal-body { padding:20px 24px; }
+.directory-action-dialog .modal-footer { padding:16px 24px; }
+.directory-action-dialog label { font-size:13px; }
+#directory-action-error { color:var(--apex-danger); font-size:13px; min-height:20px; }
+@media (max-width:760px) {
+  .modal.directory-manager {
+    --dir-gutter:var(--apex-space-3);
+    width:calc(100vw - 20px); max-width:100%; max-height:calc(100dvh - 20px); height:92dvh;
+    grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr);
+  }
+  .directory-rail { padding:var(--apex-space-3); gap:var(--apex-space-3); border:0; }
+  .directory-manager .modal-header { position:static; }
+  .directory-manager .modal-header .btn-icon { position:absolute; top:var(--apex-space-3); right:var(--apex-space-3); }
+  .directory-rail h2 { margin:0; font-size:17px; }
+  .directory-manager-tabs { flex-direction:row; }
+  .directory-manager-tabs button { flex:auto; justify-content:center; font-size:12px; padding-inline:2px; min-height:34px; }
+  .directory-manager-tabs svg, .directory-sort-hint, .domain-overview-divider { display:none; }
+  .directory-manager-heading { gap:var(--apex-space-2); }
+  .directory-manager-heading h3 { font-size:16px; }
+  .directory-manager .domain-modal-chrome { padding-block:var(--apex-space-3); gap:var(--apex-space-2); }
+  #law-manager-controls { gap:var(--apex-space-1); }
+  .law-manager-field { padding-inline:var(--apex-space-2); gap:var(--apex-space-1); }
+  .directory-tool { padding-inline:var(--apex-space-2); }
+  .directory-manager-row { gap:var(--apex-space-1); font-size:13px; padding-inline:var(--apex-space-1); }
+  .directory-manager-rows > .directory-manager-rows { padding-inline-start:var(--apex-space-3); }
+  .directory-row-actions button { width:27px; }
+  .law-branch-toggle { gap:var(--apex-space-2); }
+  .directory-manager .domain-modal-overview { font-size:11px; }
+  #law-manager-status { font-size:11px; padding-block:var(--apex-space-2); }
+  .directory-manager .law-manager-field input { font-size:12px; }
+  .directory-manager .law-manager-field input::placeholder { font-size:11px; }
+}
+@media (max-height:500px) {
+  .directory-sort-hint, .directory-manager .domain-modal-overview { display:none; }
+  .directory-manager .domain-modal-chrome { padding-block:var(--apex-space-2); gap:var(--apex-space-1); }
+}
+@media (prefers-reduced-transparency:reduce) {
+  .modal.directory-manager,.directory-action-dialog,.directory-rail { -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--apex-surface-solid); }
+  .directory-rail { background:var(--dir-field); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .directory-manager *, .directory-manager *::before, .directory-manager *::after { transition:none!important; }
+}
 
 .directory-tools .sr-only {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
 /* Keep the shared manager visible above workspace iframe layers in WKWebView. */
@@ -664,17 +901,6 @@ html.native-shell #settings-modal-overlay .settings-section.active {
 
 /* Keep root sorting short without changing the user's browsing expansion state. */
 .directory-sorting-roots > .directory-manager-rows {display:none!important;}
-.directory-manager {font-size:13px;}
-.directory-manager .modal-header h2 {font-size:20px;}
-.directory-manager-tabs button,.directory-manager .domain-modal-tabs button {font-size:12px;padding:6px 12px;}
-.directory-manager .domain-pane-heading h3 {font-size:14px;}
-.directory-manager .domain-classification-help,.directory-manager .domain-pane-heading p {font-size:11px;}
-.directory-manager #domain-pane-catalog,.directory-manager #directory-manager-extra {padding:18px 24px;}
-.directory-manager .directory-manager-row {padding:4px 0;min-height:36px;box-sizing:border-box;gap:8px;font-size:13px;line-height:1.35;}
-.directory-manager .directory-manager-row > small {font-size:10px;}
-.directory-manager .directory-row-actions button {font-size:11px;padding:4px 7px;}
-.directory-manager .directory-drag-handle {height:26px;font-size:19px;}
-
 /* One metadata row: labels occupy two thirds, provenance stays on the right. */
 .article-metadata-bar {
   display:grid; grid-template-columns:minmax(0, 2fr) minmax(0, 1fr);
@@ -816,4 +1042,26 @@ button.meta-link { border:0; background:transparent; padding:0; text-align:left;
 .article-card .article-reader-provenance .meta-tag.author { display:inline-flex; align-items:center; gap:4px; }
 @media (prefers-reduced-motion:reduce) {
   .article-tag-viewport { transition:none; }
+}
+
+/* Directory drag preview. The captured row moves without cloning its controls. */
+.directory-drag-handle { display:inline-grid; place-items:center; }
+.directory-drag-handle::before {
+  content:''; width:12px; height:18px;
+  background:radial-gradient(circle, currentColor 1.25px, transparent 1.6px) 0 0 / 6px 6px;
+}
+.directory-drag-scroll { overflow-anchor:none; cursor:grabbing; user-select:none; -webkit-user-select:none; }
+.directory-sorting > .directory-manager-row:not(.directory-dragging) {
+  transition:transform var(--apex-duration-fast) var(--apex-ease);
+}
+.directory-sorting > .directory-shift-up { transform:translateY(calc(-1 * var(--directory-step))); }
+.directory-sorting > .directory-shift-down { transform:translateY(var(--directory-step)); }
+.directory-sorting > .directory-dragging {
+  z-index:2; opacity:1; pointer-events:none; transition:none;
+  background:var(--apex-surface-solid); border-radius:var(--apex-radius-sm);
+  box-shadow:0 0 0 1px var(--apex-border-subtle), var(--apex-shadow-float);
+}
+.directory-dragging .directory-drag-handle { color:var(--kb-theme-ink); background:var(--apex-accent-soft); }
+@media (prefers-reduced-motion:reduce) {
+  .directory-sorting > .directory-manager-row:not(.directory-dragging) { transition:none; }
 }

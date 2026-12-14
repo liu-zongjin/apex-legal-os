@@ -273,6 +273,8 @@ body.dark-mode #tab-page-main > .topbar .search-input {
 }
 @media (max-width: 760px) {
   #tab-page-main > .topbar .search-bar { grid-template-columns: minmax(0, 1fr) auto !important; }
+  /* Keep the open menu above the second row of actions. */
+  #tab-page-main > .topbar .search-bar:focus-within { position: relative; z-index: 10; }
   #tab-page-main > .topbar .fuzzy-toggle { padding: 0 8px; }
 }
 @media (prefers-reduced-transparency: reduce) {

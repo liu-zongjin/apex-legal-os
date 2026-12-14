@@ -23,6 +23,18 @@ class NationalLawUnmatchedTests(unittest.IsolatedAsyncioTestCase):
         main.DB_PATH = self.old_path
         self.tmp.cleanup()
 
+    async def test_library_and_reader_share_kind_without_fabricating_effective_status(self):
+        with main.get_db() as conn:
+            conn.execute("UPDATE articles SET title=?, content=? WHERE id=?",
+                         ('示例管理办法', '<p>示例市人民政府令</p><p>第12号</p>', self.article_id))
+            conn.commit()
+        workflow = main._national_law_workflow
+        item = workflow.library_article(self.article_id)
+        self.assertEqual(item['document_kind'], '地方政府规章')
+        self.assertFalse(item['bbbs'] or item['status_label'] or item['effective_at'])
+        self.assertNotIn('content', item)
+        self.assertIn(item, workflow.library()['items'])
+
     async def test_search_requires_explicit_confirmation_and_preserves_notes(self):
         candidate = {'bbbs':'sample123', 'title':'示例地方条例（修订）', 'status_label':'有效', 'issuer':'示例机关'}
         with patch.object(national_law_workflow, 'search_national_laws', AsyncMock(return_value={'results':[candidate]})):

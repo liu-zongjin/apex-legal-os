@@ -19,6 +19,7 @@ from .legal_knowledge import (
     add_heuristic_issue_suggestions,
     article_knowledge_domains,
     article_processing_text as knowledge_article_text,
+    content_hash,
     create_extraction_job,
     knowledge_category_rows,
     parse_model_json,
@@ -66,7 +67,8 @@ def _knowledge_extraction_prompt(article: dict, paragraphs: list[dict]) -> list[
                 "不得使用模型记忆，不得补写原文没有的"
                 "时间、地域、层级或适用条件。支持观点、反对观点、例外和限制必须拆成不同结论，"
                 "不得揉成统一结论。每条结论必须至少有一项逐字引文；无直接依据就不要输出。"
-                "只返回JSON对象，不要代码块或解释。"
+                "每批选取最多12条核心结论，不必凑数。每条只摘录最短的充分引文，建议8至60字，"
+                "省略没有内容的可选字段。不要把目录、页码当作规则。只返回JSON对象，不要代码块或解释。"
             ),
         },
         {
@@ -199,16 +201,60 @@ class KnowledgeJobs:
         self.notify()
         return job_id, created
 
+    async def _extract_batch(self, article, batch, warnings, *, retry=False):
+        """Keep JSON recovery local to this batch and out of the prose-answer repair path."""
+        messages = _knowledge_extraction_prompt(article, batch)
+        if retry:
+            messages[-1]["content"] += "\n本次至多输出6条，确保 JSON 完整闭合。"
+        model = self.default_model()
+        try:
+            answer, _, actual_model = await self.call_ai(
+                model, messages, temperature=0.1, max_tokens=5500,
+                max_continuations=0, recover_blank=False,
+            )
+            data = parse_model_json(answer)
+            if not isinstance(data.get("claims"), list):
+                raise ValueError("AI 未返回结论数组")
+            return [(data, actual_model)]
+        except HTTPException as exc:
+            # The shared AI adapter already tries the configured fallback for transport
+            # and billing errors. Repartition only on explicit output problems.
+            if exc.status_code != 502 or not any(
+                reason in str(exc.detail) for reason in ("长度限制中断", "未生成可显示的最终答案")
+            ):
+                raise
+            reason = str(exc.detail)
+        except ValueError as exc:
+            reason = str(exc)
+        warnings.append(f"段落 {batch[0]['paragraph_index']} 至 {batch[-1]['paragraph_index']} 输出异常：{reason}")
+        if not retry and len(batch) > 1:
+            mid = len(batch) // 2
+            results = []
+            for part in (batch[:mid], batch[mid:]):
+                results.extend(await self._extract_batch(article, part, warnings, retry=True))
+            return results
+
+        messages[-1]["content"] += "\n请重新生成合法 JSON，最多保留 4 条有依据的结论。"
+        answer, _, actual_model = await self.call_ai(
+            self.fallback_model() or model, messages, temperature=0.0, max_tokens=5000,
+            max_continuations=0, recover_blank=False,
+        )
+        data = parse_model_json(answer)
+        if not isinstance(data.get("claims"), list):
+            raise ValueError("AI 未返回结论数组")
+        return [(data, actual_model)]
+
     async def _run_extraction(self, job_id: int) -> None:
         with self.get_db() as conn:
             job = conn.execute("SELECT * FROM knowledge_extraction_jobs WHERE id=?", (job_id,)).fetchone()
             if not job or job["status"] not in {"queued", "running"}:
                 return
             article = conn.execute("SELECT * FROM articles WHERE id=?", (job["article_id"],)).fetchone()
-            if not article:
+            if not article or content_hash(article["content"] or "") != job["content_hash"]:
+                now = datetime.datetime.now().isoformat()
                 conn.execute(
-                    "UPDATE knowledge_extraction_jobs SET status='failed',error='文章不存在',completed_at=?,updated_at=? WHERE id=?",
-                    (datetime.datetime.now().isoformat(), datetime.datetime.now().isoformat(), job_id),
+                    "UPDATE knowledge_extraction_jobs SET status='cancelled',error=?,completed_at=?,updated_at=? WHERE id=?",
+                    ("正文已更新" if article else "文章不存在", now, now, job_id),
                 )
                 conn.commit()
                 return
@@ -220,86 +266,58 @@ class KnowledgeJobs:
                 paragraphs = conn.execute(
                     "SELECT * FROM article_paragraphs WHERE article_id=? ORDER BY paragraph_index", (article["id"],)
                 ).fetchall()
-            batches = split_paragraph_batches(paragraphs, 18000)
+            batches = split_paragraph_batches(paragraphs)
+            resume_at = job["processed_batches"] if job["total_batches"] == len(batches) else 0
             now = datetime.datetime.now().isoformat()
             conn.execute(
                 """UPDATE knowledge_extraction_jobs SET status='running',started_at=COALESCE(started_at,?),
-               total_batches=?,error='',updated_at=? WHERE id=?""",
-                (now, len(batches), now, job_id),
+               total_batches=?,processed_batches=?,error='',updated_at=? WHERE id=?""",
+                (now, len(batches), resume_at, now, job_id),
             )
-            # 旧的未审核提取结果不再与新一轮结果混用；保留记录供审计查看。
-            conn.execute(
-                """UPDATE knowledge_claims SET review_status='rejected',reviewer_note='已由新一轮提取替代',updated_at=?
-               WHERE review_status='pending' AND id IN (
-                 SELECT DISTINCT c.id FROM knowledge_claims c
-                 JOIN knowledge_claim_evidence e ON e.claim_id=c.id
-                 WHERE e.article_id=? AND c.extraction_job_id<>?
-               )""",
-                (now, article["id"], job_id),
-            )
+            if resume_at:
+                # Older versions rejected all unfinished jobs. Restore only the machine
+                # marker on unreviewed, verified evidence from this exact revision.
+                conn.execute(
+                    """UPDATE knowledge_claims SET review_status='pending',reviewer_note='',updated_at=?
+                       WHERE extraction_job_id=? AND review_status='rejected' AND reviewed_at IS NULL
+                         AND reviewer_note='提取任务未完整完成，等待重新提取'
+                         AND EXISTS (SELECT 1 FROM knowledge_claim_evidence e
+                           WHERE e.claim_id=knowledge_claims.id AND e.article_id=? AND e.verified=1
+                             AND e.source_hash=?)""",
+                    (now, job_id, article["id"], job["content_hash"]),
+                )
             existing_extracted = conn.execute(
                 "SELECT COUNT(*) FROM knowledge_claims WHERE extraction_job_id=?", (job_id,)
             ).fetchone()[0]
             conn.commit()
             article_dict = dict(article)
 
-        warnings: list[str] = []
+        warnings = []
+        if resume_at and job["warnings_json"]:
+            try:
+                saved = json.loads(job["warnings_json"])
+                if isinstance(saved, list):
+                    warnings = saved
+            except ValueError:
+                warnings.append("上次提取的警告记录无法解析")
         extracted = int(existing_extracted or 0)
         actual_model = self.default_model()
         try:
-            for batch_index, batch in enumerate(batches, 1):
-                messages = _knowledge_extraction_prompt(article_dict, batch)
-                answer, _reasoning, actual_model = await self.call_ai(
-                    self.default_model(), messages, temperature=0.1, max_tokens=4000,
-                    continuation_tokens=2000, max_continuations=1,
-                )
-                try:
-                    data = parse_model_json(answer)
-                except (ValueError, json.JSONDecodeError) as first_error:
-                    # 结构化输出偶尔会在长批次中被截断；只重试当前批次一次，
-                    # 不重复已经成功保存的其他批次。
-                    repair_messages = messages + [
-                        {"role": "assistant", "content": answer},
-                        {
-                            "role": "user",
-                            "content": (
-                                "上一份JSON无法解析（可能被截断或缺少逗号）。请重新从本批段落生成一份完整、"
-                                "合法的JSON对象；减少结论数量以确保闭合，不要解释，不要使用代码块。"
-                            ),
-                        },
-                    ]
-                    repaired, _repair_reasoning, actual_model = await self.call_ai(
-                        actual_model, repair_messages, temperature=0.0, max_tokens=5000,
-                        continuation_tokens=1000, max_continuations=0,
-                    )
-                    try:
-                        data = parse_model_json(repaired)
-                        warnings.append(f"第{batch_index}批首次JSON无效，已自动重试：{first_error}")
-                    except (ValueError, json.JSONDecodeError) as repair_error:
-                        # 默认模型连续两次无法形成闭合 JSON 时，改用现有备用模型只处理当前批次。
-                        # 这不改变日常模型选择，也不会重复已经成功保存的批次。
-                        fallback_messages = messages + [{
-                            "role": "user",
-                            "content": (
-                                "默认模型连续两次未能返回合法JSON。请只保留本批最重要且证据完整的结论，"
-                                "最多输出6条，严格返回一个闭合的JSON对象，不要解释或使用代码块。"
-                            ),
-                        }]
-                        fallback_answer, _fallback_reasoning, actual_model = await self.call_ai(
-                            self.fallback_model(), fallback_messages, temperature=0.0, max_tokens=5000,
-                            continuation_tokens=1000, max_continuations=0,
-                        )
-                        data = parse_model_json(fallback_answer)
-                        warnings.append(
-                            f"第{batch_index}批默认模型两次JSON无效，已切换备用模型："
-                            f"{first_error}；{repair_error}"
-                        )
+            if not batches:
+                raise ValueError("文章没有可提取的正文段落")
+            for batch_index, batch in enumerate(batches[resume_at:], resume_at + 1):
+                results = await self._extract_batch(article_dict, batch, warnings)
                 with self.get_db() as conn:
-                    count, batch_warnings = save_extraction_batch(
-                        conn, job_id, int(article_dict["id"]), data, actual_model
-                    )
-                    extracted += count
-                    warnings.extend(batch_warnings)
+                    # A batch and its progress cursor must commit together. Do not
+                    # accept stale quotes after an edit during a slow model call.
+                    conn.execute("BEGIN IMMEDIATE")
+                    for data, actual_model in results:
+                        count, batch_warnings = save_extraction_batch(
+                            conn, job_id, int(article_dict["id"]), data, actual_model,
+                            expected_hash=job["content_hash"],
+                        )
+                        extracted += count
+                        warnings.extend(batch_warnings)
                     conn.execute(
                         """UPDATE knowledge_extraction_jobs SET processed_batches=?,extracted_claims=?,
                        warnings_json=?,model=?,updated_at=? WHERE id=?""",
@@ -325,12 +343,8 @@ class KnowledgeJobs:
         except Exception as exc:
             with self.get_db() as conn:
                 now = datetime.datetime.now().isoformat()
-                conn.execute(
-                    """UPDATE knowledge_claims SET review_status='rejected',
-                   reviewer_note='提取任务未完整完成，等待重新提取',updated_at=?
-                   WHERE extraction_job_id=? AND review_status='pending'""",
-                    (now, job_id),
-                )
+                # The failed batch rolled back. Earlier verified batches and prior
+                # review decisions remain available, including on retry.
                 conn.execute(
                     """UPDATE knowledge_extraction_jobs SET status='failed',error=?,warnings_json=?,
                    completed_at=?,updated_at=? WHERE id=?""",

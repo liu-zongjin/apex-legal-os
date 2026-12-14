@@ -44,8 +44,13 @@ async function loadNationalLawStatus() {
   }
 }
 
+function nationalLawKind(law) {
+  const kind = law.document_kind ?? (law.bbbs ? law.category : '');
+  return kind && !/疑似|待核对|^规范性文件$/.test(kind) ? kind : '';
+}
+
 function nationalLawMeta(law, includeStatus = true) {
-  return [includeStatus && law.status_label, law.category, law.issuer, law.published_at ? `公布 ${law.published_at}` : '', law.effective_at ? `施行 ${law.effective_at}` : '']
+  return [includeStatus && law.status_label, nationalLawKind(law), law.issuer, law.published_at ? `公布 ${law.published_at}` : '', law.effective_at ? `施行 ${law.effective_at}` : '']
     .filter(Boolean).map(value => `<span>${escapeHtml(value)}</span>`).join('');
 }
 
@@ -250,7 +255,7 @@ async function loadNationalLawLibrary(imported) {
       <label>
         <input type="checkbox" value="${Number(item.id)}" ${selected.has(item.id) ? 'checked' : ''} onchange="updateNationalLawSelection()">
         <span class="national-law-library-title">${escapeHtml(item.title)}</span>
-        <small>${escapeHtml(item.category || '待核对来源')}${item.status_label ? ' · ' + escapeHtml(item.status_label) : ''}</small>
+        <small>${escapeHtml([nationalLawKind(item), item.status_label].filter(Boolean).join(' · '))}</small>
       </label>
       ${collectedArticleButton(item.id)}
     </div>`).join('') || '<p class="national-law-empty">知识库中暂无符合条件的法规。</p>';
@@ -287,11 +292,14 @@ function filterNationalLawLibrary(value) {
 async function loadArticleLawInfo(page, articleId) {
   try {
     const data = await apiFetch(`/api/national-laws/library/${Number(articleId)}`);
-    if (!page.isConnected || Number(page.dataset.articleId) !== Number(articleId) || !data.is_candidate) return;
+    if (!page.isConnected || Number(page.dataset.articleId) !== Number(articleId)) return;
     const target = page.querySelector('.article-law-info');
     if (!target) return;
-    const tags = data.bbbs ? [data.category || '规范性文件', data.status_label || '效力待核验', data.effective_at ? `施行 ${data.effective_at}` : '施行时间未知'] : ['疑似规范性文件', '待核对官方来源'];
-    target.innerHTML = tags.map((tag, index) => `<span class="article-law-badge ${index === 0 ? 'article-law-kind' : ''}">${index === 0 ? '<span aria-hidden="true">▤</span>' : ''}${escapeHtml(tag)}</span>`).join('') + `<button type="button" class="article-law-check" title="检测修订与效力" aria-label="检测修订与效力" onclick="checkArticleNationalLaw(${Number(articleId)})"><span aria-hidden="true">↻</span><span>检测</span></button>`;
+    const kind = nationalLawKind(data);
+    const status = data.bbbs ? [data.status_label, data.effective_at && `施行 ${data.effective_at}`] : [];
+    const badge = kind ? `<span class="article-law-badge article-law-kind"><span aria-hidden="true">▤</span>${escapeHtml(kind)}</span>` : '';
+    const check = data.is_candidate ? `<button type="button" class="article-law-check" title="检测修订与效力" aria-label="检测修订与效力" onclick="checkArticleNationalLaw(${Number(articleId)})"><span aria-hidden="true">↻</span><span>检测</span></button>` : '';
+    target.innerHTML = badge + status.filter(Boolean).map(tag => `<span class="article-law-badge">${escapeHtml(tag)}</span>`).join('') + check;
   } catch (_) { /* Existing offline article reading remains available. */ }
 }
 

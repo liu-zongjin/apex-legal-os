@@ -189,6 +189,8 @@ function handleServerProbeResult(online, refresh = true) {
   const previous = serverConnectionOnline;
   const effectiveOnline = applyServerConnectionState(online);
   connectivityProbeFailures = effectiveOnline ? 0 : Math.min(connectivityProbeFailures + 1, 6);
+  // A short backend restart may finish before the monitor ever marks it offline.
+  if (online && appStartupComplete && searchScopeRetryNeeded) void syncSearchScopeFromServer();
   if (effectiveOnline && previous !== true && refresh && appStartupComplete) refreshAfterOnlineTransition();
   return effectiveOnline;
 }
@@ -279,6 +281,8 @@ window.addEventListener('offline', () => {
    统计 & 侧边栏初始化
 ───────────────────────────────────────────── */
 async function loadStats() {
+  // Imports, deletion and restoration refresh library counts together.
+  void loadLawDirectory();
   try {
     const stats = await apiFetch('/api/stats');
     setTextIfExists('stat-total', stats.total);

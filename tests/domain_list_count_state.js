@@ -6,7 +6,7 @@ const ctx = {
   console, URLSearchParams, articleOfflineMode: false,
   state: {domain: '测试领域', subcategoryId: 7, view: 'all', page: 1, pageSize: 50, fuzzy: true},
   _domainsEditorCache: [root], DOMAINS_OFFLINE_CACHE_KEY: 'domains',
-  $: () => ({innerHTML: ''}), requestAnimationFrame: fn => fn(),
+  $: id => id === 'article-grid' ? {innerHTML: ''} : null, requestAnimationFrame: fn => fn(),
   generateArticleListPinScope: () => '', applyArticleOrder: x => x,
   renderArticles: articles => rendered.push(articles), renderPagination: () => {},
   renderDomains: () => {}, writeNavDirectoryCache: () => {},

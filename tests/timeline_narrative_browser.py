@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory(prefix='timeline-layout-') as d:
    assert page.locator('.side-client').count()==1
    assert page.locator('.side-other').count()==1
    assert page.locator('.timeline-entry').first.bounding_box()['y']<600
-   assert page.locator('.timeline-legend strong').all_text_contents()==['我方材料','对方、其他方及待确认来源']
+   assert page.locator('.timeline-legend strong').all_text_contents()==['我方材料','对方材料']
    assert page.locator('.timeline-legend').evaluate("el=>getComputedStyle(el).position")=='sticky'
    page.wait_for_function('''() => {
      const nav = document.querySelector('.case-bar').getBoundingClientRect();
@@ -215,6 +215,34 @@ with tempfile.TemporaryDirectory(prefix='timeline-layout-') as d:
    page.locator('#refresh').click()
    page.locator('[data-time-filter="excluded"]').click()
    assert page.locator('[data-restore-event]').count() == 1
+   page.reload()
+   source = page.locator('.timeline-card-actions [data-material-event]').first
+   source.wait_for()
+   source.press('Enter')
+   dialog = page.locator('#timelinePartyDialog')
+   assert dialog.is_visible()
+   assert '全部 1 条事件' in dialog.inner_text()
+   page.keyboard.press('Escape')
+   assert dialog.is_hidden()
+   source.click()
+   dialog.locator('[data-material-party="待确认"]').click()
+   pending = page.locator('.side-unknown [data-material-event]').first
+   pending.wait_for()
+   assert pending.inner_text() == '待确认'
+   page.set_viewport_size({'width':390,'height':844})
+   pending.click()
+   assert dialog.evaluate('el=>el.scrollWidth<=el.clientWidth')
+   dialog.locator('[data-material-party="我方"]').click()
+   page.locator('.side-client [data-material-event]').first.wait_for()
+   page.reload()
+   client = page.locator('.side-client [data-material-event]').first
+   client.wait_for()
+   assert client.inner_text() == '我方'
+   assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+   client.click()
+   assert '手动指定' in dialog.inner_text()
+   dialog.locator('[data-material-party="对方"]').click()
+   page.locator('.side-other [data-material-event]').first.wait_for()
    assert not errors,errors
    unselected=browser.new_page(viewport={'width':390,'height':844})
    unselected.goto(f'http://127.0.0.1:{port}/case-workflows')

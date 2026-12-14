@@ -37,6 +37,7 @@ from .case_files import _bound_root, _resolve_inside, _located_chunks, _plain_te
 from .pdf_assembly import append_document, numbered_copy
 from .case_archive import _convert_word
 from .citation_locations import display_locator
+from .case_timeline_discovery import arbitration_party
 
 MAX_FILES = 40
 MAX_SOURCE_CHARS = 240000
@@ -54,14 +55,18 @@ def timeline_conflict_ids(job):
     return {identity for issue in job.get('timeline_issues', []) if issue.get('type') == 'possible_conflict'
             and len(set(issue.get('event_ids', [])) & valid) >= 2 for identity in issue['event_ids'] if identity in valid}
 
-def timeline_selected_events(events, scope, party, category):
+def timeline_selected_events(events, scope, party, category, sides):
     from .case_timeline import ordered
     if (scope not in ('all', 'unknown', 'pending', 'excluded') or not isinstance(party, str) or len(party) > 100
             or not isinstance(category, str) or len(category) > 100):
         raise HTTPException(422, '时间轴筛选无效')
+    selected = {party}
+    if party in ('我方', '对方'):
+        side = 'client' if party == '我方' else 'other'
+        selected.update(role for role, group in sides.items() if group == side)
     return [row for row in ordered(events) if row['review_status'] != 'excluded' and scope != 'excluded'
             and (scope == 'all' or (scope == 'unknown' and row.get('date_precision') == 'unknown') or row['review_status'] == scope)
-            and (not party or (row.get('party') or (row.get('evidence') or [{}])[0].get('party') or '待确认') == party)
+            and (not party or (row.get('party') or (row.get('evidence') or [{}])[0].get('party') or '待确认') in selected)
             and (not category or (row.get('category') or '其他') == category)]
 
 
@@ -69,6 +74,24 @@ TIMELINE_PARTY_ROLES = {
     '被告': '被告方', '原告': '原告方', '被上诉人': '被上诉人', '上诉人': '上诉人',
     '被申请人': '被申请人', '申请人': '申请人',
 }
+TIMELINE_SOURCE_PARTIES = {*TIMELINE_PARTY_ROLES.values(), '我方', '对方', '待确认'}
+
+
+def sync_fragment_parties(job, fragments):
+    # Never rewrite the immutable parser cache after a file-level correction.
+    parties = {item['path']: item['party'] for item in job['sources']}
+    for fragment in fragments:
+        fragment['party'] = parties[fragment['path']]
+
+
+def set_timeline_party(job, source, party, basis):
+    source.update(party=party, party_basis=basis)
+    for event in job['timeline_events']:
+        for ref in event.get('evidence', []):
+            if ref.get('source_kind') == 'external_file' or ref.get('path') != source['path']:
+                continue
+            ref['party'] = party
+            event['party'] = party
 
 
 def timeline_party_label(role):
@@ -402,7 +425,33 @@ class CaseWorkflowService:
             raise HTTPException(404, '任务记录不可用')
         if job.get('case_id') != case_id:
             raise HTTPException(404, '任务不属于本案')
+        if job.get('kind') == 'timeline' and job.get('status') == 'completed':
+            self.resolve_timeline_parties(job)
         return job
+
+    def resolve_timeline_parties(self, job, fragments=None):
+        # Older completed timelines already contain literal quotes, including scan results.
+        # Reading them must not rewrite a historical task or its parsed evidence.
+        unresolved = [item for item in job.get('sources', []) if item.get('party') == '待确认'
+                      and not item.get('party_basis') and item.get('document_type') in ('仲裁申请书', '仲裁答辩')]
+        if not unresolved:
+            return
+        parties = self.parties(job['case_id'])
+        texts = defaultdict(list)
+        if fragments is None:
+            for event in job['timeline_events']:
+                if event.get('origin') != 'manual':
+                    for ref in event.get('evidence', []):
+                        texts[ref['path']].append(ref.get('quote', ''))
+        else:
+            for fragment in fragments:
+                texts[fragment['path']].append(fragment['text'])
+        for item in unresolved:
+            party = arbitration_party(item['document_type'], '\n'.join(texts[item['path']]), parties)
+            if party:
+                set_timeline_party(job, item, party, 'document')
+            elif fragments is not None:
+                item['party_basis'] = 'unresolved'
 
     def _load_locked(self, case_id, job_id):
         root = self.root(case_id)
@@ -685,8 +734,7 @@ class CaseWorkflowService:
         if parent_timeline:
             details.update({item['path']:item for item in parent_timeline['sources']})
         overrides = body.get('source_parties', {}) if kind == 'timeline' else {}
-        valid_parties = {'原告方','被告方','上诉人','被上诉人','申请人','被申请人','待确认'}
-        if not isinstance(overrides, dict) or any(key not in paths or not isinstance(value,str) or value not in valid_parties for key,value in overrides.items()):
+        if not isinstance(overrides, dict) or any(key not in paths or not isinstance(value,str) or value not in TIMELINE_SOURCE_PARTIES for key,value in overrides.items()):
             raise HTTPException(422, '材料来源方无效')
         if parent_timeline and any(path in prior_paths for path in overrides):
             raise HTTPException(422, '已有时间轴材料不能在追加时更改来源方')
@@ -705,6 +753,10 @@ class CaseWorkflowService:
                 title = str(known.get('document_type') or (match.group() if match else '案件材料'))
                 item['document_type'] = title
                 item['party'] = str(overrides.get(path) or known.get('party') or side_for(path, title, parties))
+                if path in overrides:
+                    item['party_basis'] = 'selection'
+                elif known.get('party_basis'):
+                    item['party_basis'] = known['party_basis']
             snapshots.append(item)
         if expected_sources is not None and [(item['path'], item['sha256']) for item in snapshots] != expected_sources:
             raise HTTPException(409, '材料在任务创建后发生变化，请建立后继任务')
@@ -1275,6 +1327,10 @@ class CaseWorkflowService:
     async def timeline(self, root, job, folder):
         from .case_timeline import grounded_event, ordered, MAX_EVENTS, artifacts
         sources=await self.read_sources(root,job)
+        # Material analysis shares this step but has no timeline party assignments.
+        if job['kind'] == 'timeline':
+            self.resolve_timeline_parties(job, sources)
+            sync_fragment_parties(job, sources)
         inherited_paths=set(job.get('inherited_paths') or [])
         new_sources=[source for source in sources if source['path'] not in inherited_paths]
         completed=set(job.get('timeline_batches',[]))
@@ -1713,7 +1769,11 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 title=match.group() if match else ''
                 party=side_for(item['path'],title,parties)
                 if party=='待确认' and source.suffix.lower() in {'.docx','.pdf'} and source.stat().st_size <= (MAX_PDF_BYTES if source.suffix.lower()=='.pdf' else MAX_WORD_BYTES):
-                    party=side_for(item['path']+'\n'+_content_head(source),title,parties)
+                    head = _content_head(source)
+                    if title in ('仲裁申请书', '仲裁答辩'):
+                        party = arbitration_party(title, head, parties) or '待确认'
+                    else:
+                        party = side_for(item['path']+'\n'+head,title,parties)
                 rows.append({'path':item['path'],'party':party})
             return {'items':rows}
         return await _run_in_thread(classify)
@@ -2001,12 +2061,24 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 from .timeline_presentation import options
                 try:job['export_options']=options(body.get('export_options',job.get('export_options')))
                 except ValueError as error:raise HTTPException(422,str(error))
-                job['timeline_events']=review_events(job['timeline_events'],body.get('events'),timeline_party_subjects(service.parties(case_id)))
+                if 'source_parties' in body:
+                    changes = body['source_parties']
+                    sources = {item['path']: item for item in job['sources']}
+                    if not isinstance(changes, dict) or not changes or any(
+                            path not in sources or not isinstance(party, str) or party not in TIMELINE_SOURCE_PARTIES
+                            for path, party in changes.items()):
+                        raise HTTPException(422, '材料或来源方无效')
+                    for path, party in changes.items():
+                        set_timeline_party(job, sources[path], party, 'manual')
+                if 'events' in body or 'source_parties' not in body:
+                    job['timeline_events']=review_events(job['timeline_events'],body.get('events'),timeline_party_subjects(service.parties(case_id)))
                 manual=body.get('manual_events',[])
                 if not isinstance(manual,list) or len(manual)+len(job['timeline_events'])>MAX_EVENTS:raise HTTPException(422,'事件最多300项')
                 cache=service.directory(root,job_id)/'parsed-sources.json'
                 if digest(cache)!=job['parsed_sha256']:raise HTTPException(409,'解析底稿已变化')
                 fragments=json.loads(cache.read_text(encoding='utf-8'))['sources']
+                if manual:
+                    sync_fragment_parties(job, fragments)
                 for index, proposal in enumerate(manual):
                     if index in prepared:
                         item, quote, locator, chunk_index = prepared[index]
@@ -2097,7 +2169,6 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         if not isinstance(body,dict) or not isinstance(body.get('revision'),int):raise HTTPException(422,'导出版本无效')
         def export():
             from .timeline_presentation import fishbone_pdf
-            from .case_timeline import ordered
             with service.lock, case_folder_lock:
                 root,job=service.load(case_id,job_id)
                 if job['kind']!='timeline' or job['status']!='completed' or body['revision']!=job['revision']:
@@ -2109,9 +2180,8 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 scope=body.get('filter','all');party=body.get('party','');category=body.get('category','')
                 if scope not in ('all','unknown','pending') or not isinstance(party,str) or len(party)>100 or not isinstance(category,str) or len(category)>100:
                     raise HTTPException(422,'请先选择要导出的时间轴事件')
-                def visible(row):
-                    return row['review_status']!='excluded' and (scope=='all' or (scope=='unknown' and row.get('date_precision')=='unknown') or row['review_status']==scope) and (not party or (row.get('party') or (row.get('evidence') or [{}])[0].get('party') or '待确认')==party) and (not category or (row.get('category') or '其他')==category)
-                selected=[row for row in ordered(job['timeline_events']) if visible(row)]
+                sides = timeline_party_sides(service.parties(case_id))
+                selected = timeline_selected_events(job['timeline_events'], scope, party, category, sides)
                 if not selected:raise HTTPException(422,'当前筛选没有可导出的事件')
                 from .case_timeline import numeric_claims_supported
                 valid={row['id'] for row in job['timeline_events'] if row.get('review_status')!='excluded' and row.get('evidence') and numeric_claims_supported(row.get('description',''),row['evidence'][0].get('quote',''))}
@@ -2119,7 +2189,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 output=service.product_directory(root,'时间轴成果',create=True)
                 fd,tmp=tempfile.mkstemp(prefix='.时间轴-',suffix='.pdf',dir=output);os.close(fd);target=None
                 try:
-                    fishbone_pdf(selected,timeline_party_sides(service.parties(case_id)),tmp,include_evidence=True,conflict_ids=conflicts)
+                    fishbone_pdf(selected,sides,tmp,include_evidence=True,conflict_ids=conflicts)
                     for source in job['sources']+([job['draft_source']] if job.get('draft_source') else []):service.source(root,source['path'],source['sha256'])
                     if service.root(case_id,writable=True)!=root:raise HTTPException(409,'案件文件夹绑定已变化')
                     date=dt.datetime.now().strftime('%Y-%m-%d %H-%M-%S')
@@ -2159,7 +2229,8 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 for event in job['timeline_events']:
                     if event.get('manual_unverified') and event.get('review_status') != 'excluded':
                         for ref in event['evidence']: service.reference_source(root, ref)
-                events = (timeline_selected_events(job['timeline_events'], body.get('filter', 'all'), body.get('party', ''), body.get('category', ''))
+                sides = timeline_party_sides(service.parties(case_id)) if style == 'dual' else {}
+                events = (timeline_selected_events(job['timeline_events'], body.get('filter', 'all'), body.get('party', ''), body.get('category', ''), sides)
                           if style == 'dual' else ordered(job['timeline_events']))
                 if not any(row['review_status'] != 'excluded' for row in events):
                     raise HTTPException(422, '没有可导出的事件')
@@ -2168,7 +2239,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 published = []
                 try:
                     if style == 'dual':
-                        fishbone_pdf(events, timeline_party_sides(service.parties(case_id)), staging/'双侧时间轴.pdf', include_evidence=include, conflict_ids=timeline_conflict_ids(job), orientation=orientation)
+                        fishbone_pdf(events, sides, staging/'双侧时间轴.pdf', include_evidence=include, conflict_ids=timeline_conflict_ids(job), orientation=orientation)
                     else:
                         # Preserve the task's immutable review and existing artifact contract.
                         copy = json.loads(json.dumps(job, ensure_ascii=False))
@@ -2207,7 +2278,8 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                     for ref in event['evidence']: service.reference_source(root, ref)
             with tempfile.TemporaryDirectory(prefix='timeline-preview-') as temp:
                 path = Path(temp)/'preview.pdf'
-                fishbone_pdf(timeline_selected_events(job['timeline_events'], filter, party, category), timeline_party_sides(service.parties(case_id)), path, include_evidence=include_evidence, conflict_ids=timeline_conflict_ids(job), orientation=orientation)
+                sides = timeline_party_sides(service.parties(case_id))
+                fishbone_pdf(timeline_selected_events(job['timeline_events'], filter, party, category, sides), sides, path, include_evidence=include_evidence, conflict_ids=timeline_conflict_ids(job), orientation=orientation)
                 with fitz.open(path) as document:
                     count = len(document)
                     if page < 1 or page > count: raise HTTPException(404, '预览页不存在')
@@ -2258,7 +2330,9 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         for item in job['sources']:service.source(root,item['path'],item['sha256'])
         cache=service.directory(root,job_id)/'parsed-sources.json'
         if digest(cache)!=job['parsed_sha256']:raise HTTPException(409,'解析底稿已变化')
-        return {'items':json.loads(cache.read_text(encoding='utf-8'))['sources']}
+        fragments = json.loads(cache.read_text(encoding='utf-8'))['sources']
+        sync_fragment_parties(job, fragments)
+        return {'items':fragments}
 
     @app.put('/api/case-workflows/cases/{case_id}/tasks/{job_id}/plan')
     async def save_plan(case_id: int, job_id: str, request: Request):

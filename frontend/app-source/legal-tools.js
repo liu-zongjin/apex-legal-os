@@ -81,7 +81,13 @@ function openNeteaseExmailTab() {
 /**
  * 打开发票中心
  */
-function openInvoiceCenterTab(account = 'qq_mail') {
+function openInvoiceCenterTab(account) {
+  if (!account) {
+    try {
+      account = sessionStorage.getItem('stella_mail_active_account') || localStorage.getItem('stella_mail_default_account');
+    } catch (_) { /* Storage may be unavailable. */ }
+  }
+  if (!['qq_mail', 'qq_exmail', 'netease_exmail'].includes(account)) account = 'qq_mail';
   openTab(TAB_TYPES.INVOICE_CENTER, '发票中心', { account });
 }
 

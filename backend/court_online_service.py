@@ -32,7 +32,7 @@ from .platform_files import run as run_desktop, has_picker
 import time
 import urllib.parse
 import uuid
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable, Dict
@@ -714,6 +714,28 @@ def _browser_executable() -> str:
     return next((item for item in choices if item and Path(item).is_file()), "")
 
 
+def _court_browser_endpoint(profile_dir: Path) -> str:
+    """Use Chrome's exact per-launch WebSocket, never just a possibly reused port."""
+    port_file = profile_dir / "DevToolsActivePort"
+    if port_file.is_symlink():
+        return ""
+    try:
+        port, path = port_file.read_text(encoding="ascii").splitlines()
+    except (OSError, ValueError):
+        return ""
+    if not re.fullmatch(r"[0-9]{1,5}", port) or not 0 < int(port) <= 65535:
+        return ""
+    if not re.fullmatch(r"/devtools/browser/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", path):
+        return ""
+    return f"ws://127.0.0.1:{port}{path}"
+
+
+def _open_court_page(context: Any) -> Any:
+    """Find a surviving portal tab without taking over a document or unrelated tab."""
+    return next((page for page in context.pages if not page.is_closed()
+                 and page.url.startswith(COURT_ORIGIN + "/")), None)
+
+
 def _browser_profile_is_frontmost(profile_dir: Path, executable: str) -> bool:
     """Verify that Chrome's visible foreground process uses our dedicated profile."""
     if not executable:
@@ -834,8 +856,8 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     PROFILE_ACCOUNTS_DIR.mkdir(parents=True, exist_ok=True)
-    # 浏览器档案必须在本服务的生命周期内保持打开。法院的 zxfwtoken 与
-    # Cookie 会在页面内续期；每次同步都从这个页面读取最新 token。
+    # 法院浏览器独立运行。服务重启后只恢复当前账号的连接和监听，
+    # 同步继续读取页面内续期的 token 和 Cookie。
     scheduler: dict[str, Any] = {
         "task": None, "login_task": None, "keepalive_task": None, "sync_lock": asyncio.Lock(),
         "sync_job": None, "sync_result": None, "sync_started_at": "", "sync_finished_at": "", "sync_stage": "",
@@ -843,7 +865,7 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
         "probe_attached": set(), "browser_on_screen": False,
         "browser_visibility_requested": False, "account_switching": False,
         "account_switch_lock": asyncio.Lock(), "sync_tasks": set(),
-        "browser_connected": False, "browser_cdp_port": "",
+        "browser_lock": asyncio.Lock(),
     }
 
     def log(level: str, message: str) -> None:
@@ -1179,150 +1201,123 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
                 return str(bundle)
         return ""
 
-    def _browser_proc_pattern(profile_dir: Path) -> str:
-        """匹配本应用受控 Chrome 的进程模式。
-
-        注意：pkill/pgrep 的模式若以“-”开头会被当成选项报错
-        （“pkill: illegal option”），所以用 .* 前缀绕开。
-        """
-        return f".*--user-data-dir={profile_dir}"
-
-    async def _launch_browser_background(playwright: Any, profile_dir: Path):
-        """macOS：用 `open -g` 后台启动 Chrome 并经 CDP 连接受控。
-
-        `open -g` 以后台方式启动应用，Chrome 进程不会主动激活自己；
-        Playwright 只通过 CDP
-        连接该实例。返回 (context, page)，失败返回 None 走常规启动。
-        """
-        bundle = _chrome_bundle_path()
-        if not bundle:
-            return None
-        try:
-            # 清理同档案的残留进程；单例锁会让新实例拿不到调试端口，
-            # 所以必须等到旧进程完全退出再启动。
-            pattern = _browser_proc_pattern(profile_dir)
-            for _ in range(16):
-                alive = run_desktop(["pgrep", "-f", pattern], text=True, capture_output=True, timeout=10)
-                if alive.returncode != 0 or not alive.stdout.strip():
-                    break
-                run_desktop(["pkill", "-f", pattern], capture_output=True, timeout=10)
-                await asyncio.sleep(0.5)
-            await asyncio.sleep(0.3)
-            port_file = profile_dir / "DevToolsActivePort"
-            try:
-                port_file.unlink()
-            except OSError:
-                pass
-            result = run_desktop(
-                ["open", *([] if scheduler["browser_visibility_requested"] else ["-g"]), "-n", "-a", bundle, "--args",
-                 f"--user-data-dir={profile_dir}", "--remote-debugging-port=0",
-                 *_court_browser_launch_args(background=True, visible=scheduler["browser_visibility_requested"])],
-                text=True, capture_output=True, timeout=20)
-            if result.returncode != 0:
-                log("warning", f"后台方式启动 Chrome 失败：{result.stderr.strip()[:160]}")
-                return None
-            port = ""
-            for _ in range(60):
-                try:
-                    port = port_file.read_text(encoding='utf-8').splitlines()[0].strip()
-                    if port:
-                        break
-                except (OSError, IndexError, ValueError):
-                    pass
-                await asyncio.sleep(0.5)
-            if not port:
-                log("warning", "未取得受控 Chrome 调试端口，改用常规方式启动")
-                return None
-            browser = await playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=20000)
-            context = browser.contexts[0] if browser.contexts else await browser.new_context()
-            page = context.pages[0] if context.pages else await context.new_page()
-            scheduler.update({"browser_connected": True, "browser_cdp_port": port})
-            log("info", "已启动受控 Chrome 登录窗口" if scheduler["browser_visibility_requested"] else "已通过后台方式启动受控 Chrome，窗口不会激活或抢占前台")
-            return context, page
-        except Exception as exc:
-            log("warning", f"后台方式启动受控浏览器失败：{exc}")
-            return None
-
-    async def _terminate_background_browser(connected: bool) -> None:
-        """退出经 `open -g` 启动的受控 Chrome（Playwright 连接关闭不会杀进程）。"""
-        if not connected:
+    async def connect_browser(profile_dir: Path, *, launch: bool) -> None:
+        """Attach silently on restart. Only an explicit request may start a browser."""
+        endpoint = _court_browser_endpoint(profile_dir)
+        if not launch and not endpoint:
             return
-        profile_dir = _profile_dir_for_active_account()
         try:
-            run_desktop(["pkill", "-f", _browser_proc_pattern(profile_dir)], capture_output=True, timeout=10)
-        except Exception:
-            pass
+            from playwright.async_api import Error as PlaywrightError, async_playwright
+        except ImportError as exc:
+            raise CourtOnlineError("当前环境缺少浏览器自动化组件") from exc
+
+        driver = await async_playwright().start()
+        try:
+            browser = None
+            if endpoint:
+                try:
+                    browser = await driver.chromium.connect_over_cdp(endpoint, timeout=3000)
+                except PlaywrightError:
+                    # Chrome leaves the endpoint file behind after a normal exit.
+                    if not launch:
+                        return
+            reused = browser is not None
+            if not reused:
+                visible = scheduler["browser_visibility_requested"]
+                bundle = _chrome_bundle_path()
+                args = [f"--user-data-dir={profile_dir}", "--remote-debugging-port=0",
+                        *_court_browser_launch_args(background=bool(bundle), visible=visible)]
+                if bundle:
+                    result = run_desktop(
+                        ["open", *([] if visible else ["-g"]), "-n", "-a", bundle, "--args", *args],
+                        text=True, capture_output=True, timeout=20)
+                    if result.returncode != 0:
+                        log("warning", "系统未能打开法院浏览器，改用浏览器可执行文件启动")
+                        bundle = ""
+                if not bundle:
+                    # A Playwright-launched persistent context dies with its driver.
+                    # Use an independent process for the bundled browser as well.
+                    executable = _browser_executable() or driver.chromium.executable_path
+                    if not Path(executable).is_file():
+                        hint = source_chromium_install_hint(FileNotFoundError("Executable doesn't exist"))
+                        raise CourtOnlineError(hint or "未找到法院服务浏览器，请安装 Chromium 后重试")
+                    subprocess.Popen([executable, *args], start_new_session=True,
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                for _ in range(60):
+                    current = _court_browser_endpoint(profile_dir)
+                    if current and current != endpoint:
+                        try:
+                            browser = await driver.chromium.connect_over_cdp(current, timeout=20000)
+                        except PlaywrightError as exc:
+                            raise CourtOnlineError("连接法院浏览器失败，已保留现有窗口，请稍后重试") from exc
+                        break
+                    await asyncio.sleep(0.5)
+                if browser is None:
+                    raise CourtOnlineError("未能连接法院浏览器，已保留现有窗口，请稍后重试")
+
+            context = browser.contexts[0]
+            page = _open_court_page(context)
+            if not page and launch:
+                blank = next((p for p in context.pages if p.url in ("about:blank", "chrome://newtab/")), None)
+                page = blank or await context.new_page()
+            scheduler.update(playwright=driver, browser_context=context, browser_page=page,
+                             browser_on_screen=reused or scheduler["browser_visibility_requested"])
+            if reused:
+                log("info", "已重新连接法院专用浏览器，保留原窗口和标签页")
+            elif page:
+                await _clear_emulation_override(context, page)
+                log("info", "已启动受控 Chrome 登录窗口" if visible else "已在后台启动法院浏览器")
+        finally:
+            if scheduler.get("playwright") is not driver:
+                await driver.stop()
+
+    async def attach_browser_handlers(context: Any) -> None:
+        if id(context) not in scheduler.get("probe_attached", set()):
+            from .court_filing_ocr import FILING_ROUTE, make_ocr_handler, watch_execution_pages
+            await context.route(FILING_ROUTE, make_ocr_handler(get_db, automated_filing_api_call, log))
+            await watch_execution_pages(context, get_db, _active_account_id, log)
+            scheduler.setdefault("probe_attached", set()).add(id(context))
+
+            async def on_response(response: Any) -> None:
+                try:
+                    request = response.request
+                    if request.resource_type not in {"xhr", "fetch"}:
+                        return
+                    target = _probe_route_target(response.url)
+                    if target:
+                        with get_db() as conn:
+                            _record_probe_route(conn, request.method, target, response.status, request.post_data or "")
+                            conn.commit()
+                except Exception:
+                    pass
+
+            context.on("response", on_response)
+            log("info", "已开启法院网关路由监听")
 
     async def start_login(existing_session_only: bool = False) -> None:
         secret = _read_secret()
         if not (secret.get("account") and secret.get("password")):
             raise CourtOnlineError("请先保存法院官网登录账号和密码")
-        try:
-            from playwright.async_api import async_playwright
-        except ImportError as exc:
-            raise CourtOnlineError("当前环境缺少浏览器自动化组件") from exc
         profile_dir = _profile_dir_for_active_account()
         profile_dir.mkdir(parents=True, exist_ok=True)
         log("info", "已在浮窗模式启动人民法院在线服务自动登录")
         try:
-            # 不使用 async with：退出上下文会立即关闭浏览器，造成保存的
-            # token 无法随网页续期，随后被后台同步误判为反复会话过期。
-            context = scheduler.get("browser_context")
-            page = scheduler.get("browser_page")
-            if not context or not page or page.is_closed():
-                playwright = await async_playwright().start()
-                # macOS：优先用 `open -g` 后台方式 + CDP 连接，Chrome 进程
-                # 从头到尾不激活自己、不抢占前台，全屏页面不会被切走。
-                launched = await _launch_browser_background(playwright, profile_dir)
-                if launched:
-                    context, page = launched
-                    scheduler.update({"playwright": playwright, "browser_context": context,
-                                      "browser_page": page, "browser_on_screen": False})
-                    await _clear_emulation_override(context, page)
-                else:
-                    # 兜底：常规拉起有头 Chrome，从启动时最小化，并在启动后
-                    # 把焦点还原给原前台应用。认证与验证码流程不作任何绕过。
-                    options: dict[str, Any] = {"headless": False, "accept_downloads": True,
-                                                "args": _court_browser_launch_args(background=False, visible=scheduler["browser_visibility_requested"])}
-                    executable = _browser_executable()
-                    if executable: options["executable_path"] = executable
-                    try:
-                        context = await playwright.chromium.launch_persistent_context(str(profile_dir), **options)
-                    except Exception as exc:
-                        with suppress(Exception):
-                            await playwright.stop()
-                        if hint := source_chromium_install_hint(exc):
-                            raise CourtOnlineError(hint) from exc
-                        raise
-                    page = context.pages[0] if context.pages else await context.new_page()
-                    scheduler.update({"playwright": playwright, "browser_context": context, "browser_page": page, "browser_on_screen": False})
+            async with scheduler["browser_lock"]:
+                context = scheduler.get("browser_context")
+                page = scheduler.get("browser_page")
+                if not context or not page or page.is_closed():
+                    if context and context.browser.is_connected():
+                        # The original tab can be closed while a material tab is still open.
+                        page = _open_court_page(context) or await context.new_page()
+                        scheduler["browser_page"] = page
+                    else:
+                        await disconnect_browser()
+                        await connect_browser(profile_dir, launch=True)
+                        context, page = scheduler["browser_context"], scheduler["browser_page"]
+                await attach_browser_handlers(context)
             await show_requested_browser()
-            # Keep a newly launched window in the background. Once the user
-            # explicitly reveals it for manual verification, later login steps
-            # must leave its visibility and focus alone.
             if not scheduler.get("browser_on_screen", False):
                 await _hide_controlled_browser_windows(context)
-            if id(context) not in scheduler.get("probe_attached", set()):
-                from .court_filing_ocr import FILING_ROUTE, make_ocr_handler, watch_execution_pages
-                await context.route(FILING_ROUTE, make_ocr_handler(get_db, automated_filing_api_call, log))
-                await watch_execution_pages(context, get_db, _active_account_id, log)
-                scheduler.setdefault("probe_attached", set()).add(id(context))
-
-                async def on_response(response: Any) -> None:
-                    try:
-                        request = response.request
-                        if request.resource_type not in {"xhr", "fetch"}:
-                            return
-                        target = _probe_route_target(response.url)
-                        if target:
-                            with get_db() as conn:
-                                _record_probe_route(conn, request.method, target, response.status, request.post_data or "")
-                                conn.commit()
-                    except Exception:
-                        pass
-
-                context.on("response", on_response)
-                log("info", "已开启法院网关路由监听")
 
             async def login_page_ready() -> bool:
                 """确认登录页已实际挂载，避免空白页被误当成可操作页面。
@@ -1380,8 +1375,7 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
                 raise CourtOnlineError("法院登录页未能加载，请检查网络后重新登录")
             # 扩展实际使用的是 pagesGrxx 这一路由；旧路由会留下旧 token，
             # 但并不会进入可提交的密码登录页，因而会造成“登录成功”的假象。
-            # 已登录会话检测：一张网能正常同步说明会话有效，此时点击“登录官网”
-            # 应直接打开工作台，而不是重新导航到登录页要求再次登录。
+            # 有效会话继续停在当前材料页。只有新建的空白页或登录页需要进入工作台。
             cached_token = await current_browser_token()
             if not cached_token:
                 cached_token = secret.get("session_token", "")
@@ -1396,11 +1390,11 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
                         session_valid = probe.status_code == 200
                 except Exception:
                     session_valid = False
+            login_or_blank = (page.url in ("about:blank", "chrome://newtab/") or
+                              page.url.startswith(COURT_ORIGIN + "/zxfw/#/pagesGrxx/pc/login/index"))
             if session_valid:
-                try:
+                if login_or_blank:
                     await page.goto(f"{COURT_ORIGIN}/zxfw/#/pagesGrxx", wait_until="domcontentloaded", timeout=30000)
-                except Exception:
-                    pass
                 if not scheduler.get("browser_on_screen", False):
                     await _set_browser_window_visibility(page, on_screen=False)
                 secret["session_token"] = cached_token
@@ -1408,11 +1402,15 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
                 with get_db() as conn:
                     conn.execute("UPDATE case_manager_court_online_settings SET session_logged_in_at=?,last_error='',updated_at=? WHERE id=1", (_now(), _now()))
                     conn.commit()
-                log("info", "法院官网会话已有效，跳过登录页直接打开工作台")
+                log("info", "法院官网会话有效，已跳过登录")
                 start_sync_job(manual=True)
                 return
             if existing_session_only:
                 raise CourtOnlineError("法院官网会话已失效，请重新登录")
+            if not login_or_blank:
+                # An explicit re-login must not navigate away from a document or draft.
+                page = await context.new_page()
+                scheduler["browser_page"] = page
             await open_login_page()
             # 登录页有 个人用户 / 律师用户 / 法人用户 三种角色；本应用面向
             # 律师账号，必须先切换到“律师用户”，否则会一直停在登录页。
@@ -2223,36 +2221,38 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
     @app.put("/api/case-manager/court-online/settings")
     def put_settings(body: Dict[str, Any]): return save_settings(body)
 
+    async def disconnect_browser() -> None:
+        """Drop only Stella's CDP connection. The browser owns its windows."""
+        driver = scheduler.get("playwright")
+        scheduler.update(browser_context=None, browser_page=None, playwright=None, probe_attached=set(),
+                         browser_on_screen=False)
+        if driver:
+            try:
+                await driver.stop()
+            except Exception as exc:
+                log("warning", f"断开法院浏览器连接失败：{type(exc).__name__}")
+
     async def close_active_browser_session() -> None:
-        connected = bool(scheduler.get("browser_connected"))
+        """Only explicit logout/switch or cleanup of an unused browser may close it."""
         context = scheduler.get("browser_context")
-        playwright = scheduler.get("playwright")
-        scheduler.update({"browser_context": None, "browser_page": None, "playwright": None, "probe_attached": set(),
-                          "browser_on_screen": False, "browser_visibility_requested": False, "browser_connected": False, "browser_cdp_port": ""})
-        if context:
-            try: await context.close()
-            except Exception: pass
-        if playwright:
-            try: await playwright.stop()
-            except Exception: pass
-        if connected:
-            # `open -g` 启动的 Chrome 进程独立于 Playwright，需按档案目录定向退出。
-            await _terminate_background_browser(connected)
+        try:
+            if context and context.browser.is_connected():
+                session = await context.browser.new_browser_cdp_session()
+                await session.send("Browser.close")
+        except Exception as exc:
+            log("warning", f"关闭法院专用浏览器失败：{type(exc).__name__}，请手动关闭")
+        finally:
+            scheduler["browser_visibility_requested"] = False
+            await disconnect_browser()
 
     async def prepare_browser_runtime_cache_cleanup() -> None:
-        """Stop the controlled browser before its regenerable caches are removed.
-
-        The storage endpoint lives in ``main.py`` while the browser scheduler
-        owns the persistent Playwright/CDP session. Expose a narrow app-state
-        hook instead of coupling the storage module to scheduler internals.
-        Login data is stored in the profile and is not removed by this step.
-        """
         async with scheduler["sync_lock"]:
             login_task = scheduler.get("login_task")
-            if login_task and not login_task.done():
-                login_task.cancel()
-                await asyncio.gather(login_task, return_exceptions=True)
-                scheduler["login_task"] = None
+            context = scheduler.get("browser_context")
+            if ((login_task and not login_task.done()) or
+                    (context and context.pages and
+                     (scheduler["browser_visibility_requested"] or scheduler["browser_on_screen"]))):
+                raise RuntimeError("法院浏览器正在使用中，请手动关闭窗口后再清理")
             await close_active_browser_session()
 
     # Storage management uses this hook before deleting cache directories.
@@ -2400,6 +2400,9 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
         """
         scheduler["browser_visibility_requested"] = True
         page = scheduler.get("browser_page")
+        if (not page or page.is_closed()) and scheduler.get("browser_context"):
+            page = _open_court_page(scheduler["browser_context"])
+            scheduler["browser_page"] = page
         if not page or page.is_closed():
             if not settings()["session_active"]:
                 raise HTTPException(status_code=409, detail="一张网浏览器未打开，请先重新发起登录")
@@ -2413,15 +2416,6 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
                 raise HTTPException(status_code=409, detail="一张网浏览器未能恢复，请重新登录")
         moved = await _set_browser_window_visibility(page, on_screen=True)
         if moved:
-            try:
-                await page.bring_to_front()
-            except Exception:
-                pass
-            if settings()["session_active"]:
-                try:
-                    await page.goto(f"{COURT_ORIGIN}/zxfw/#/pagesGrxx", wait_until="domcontentloaded", timeout=30000)
-                except Exception as exc:
-                    log("warning", f"打开法院官网工作台失败，已保留可见窗口：{exc}")
             try:
                 await page.bring_to_front()
             except Exception:
@@ -3665,22 +3659,25 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
     @app.on_event("startup")
     async def start_court_scheduler():
         if os.environ.get("COURT_ONLINE_SCHEDULER_DISABLED") != "1":
+            if not scheduler.get("browser_context"):
+                try:
+                    await connect_browser(_profile_dir_for_active_account(), launch=False)
+                    if scheduler.get("browser_context"):
+                        await attach_browser_handlers(scheduler["browser_context"])
+                except Exception as exc:
+                    log("warning", f"未能恢复法院浏览器连接，已保留原窗口：{type(exc).__name__}")
             if scheduler["task"] is None or scheduler["task"].done(): scheduler["task"] = asyncio.create_task(scheduler_loop())
             if scheduler.get("keepalive_task") is None or scheduler["keepalive_task"].done(): scheduler["keepalive_task"] = asyncio.create_task(keepalive_loop())
 
     @app.on_event("shutdown")
     async def stop_court_scheduler():
-        for key in ("task", "login_task", "keepalive_task", "sync_job"):
-            if scheduler.get(key): scheduler[key].cancel(); scheduler[key] = None
-        connected = bool(scheduler.get("browser_connected"))
-        context = scheduler.get("browser_context")
-        if context:
-            try: await context.close()
-            except Exception: pass
-        playwright = scheduler.get("playwright")
-        if playwright:
-            try: await playwright.stop()
-            except Exception: pass
-        scheduler.update({"browser_context": None, "browser_page": None, "playwright": None,
-                          "browser_on_screen": False, "browser_visibility_requested": False, "browser_connected": False, "browser_cdp_port": ""})
-        await _terminate_background_browser(connected)
+        tasks = [scheduler[key] for key in ("task", "login_task", "keepalive_task", "sync_job")
+                 if scheduler.get(key) and not scheduler[key].done()]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        scheduler.update(task=None, login_task=None, keepalive_task=None, sync_job=None)
+        # Source reloads run this same shutdown hook. Never close a window the
+        # user may still be reading, including secondary tabs and popups.
+        await disconnect_browser()

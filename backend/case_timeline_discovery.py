@@ -15,6 +15,26 @@ PLEADING = re.compile(r'(民事起诉状|民事答辩状|民事反诉状|民事�
 EXHIBIT = re.compile(r'证据册|证据目录|证据清单|证据汇编|授权委托|身份证|营业执照|律师事务所函')
 
 
+def arbitration_party(title, text, parties):
+    """Only match the filing party's identity field, never a name mentioned in the narrative."""
+    if title not in ('仲裁申请书', '仲裁答辩'):
+        return None
+    role = '申请人' if title == '仲裁申请书' else '被申请人'
+    fields = re.findall(r'(?<![被反])' + role + r'[一二三四五六七八九十\d]*\s*[：:]\s*([^，,。；;、：:（）()【】\s]{1,100})',
+                        re.sub(r'([被反])\s+申请人', r'\1申请人', text))
+    if not fields:
+        return None
+    groups = set()
+    for name in set(fields):
+        matches = {row.get('party_group') for row in parties if (row.get('name') or '').strip() == name}
+        groups.update(matches or {None})
+    if groups == {'client'}:
+        return '我方'
+    if groups == {'other'}:
+        return '对方'
+    return None
+
+
 def side_for(path, title='', parties=()):
     """Use the actual path or a uniquely named case party; ambiguous stays unknown."""
     text = str(path)
@@ -34,8 +54,12 @@ def side_for(path, title='', parties=()):
                         break
     if len(set(roles)) == 1:
         return roles[0]
-    has_plaintiff = bool(re.search(r'原告方|原告材料|原告[\\/]|申请人材料', text))
-    has_defendant = bool(re.search(r'被告方|被告材料|被告[\\/]|被申请人材料', text))
+    if '被申请人材料' in text:
+        return '被申请人'
+    if '申请人材料' in text:
+        return '申请人'
+    has_plaintiff = bool(re.search(r'原告方|原告材料|原告[\\/]', text))
+    has_defendant = bool(re.search(r'被告方|被告材料|被告[\\/]', text))
     if has_plaintiff != has_defendant:
         return '原告方' if has_plaintiff else '被告方'
     if re.search(r'二审|上诉|仲裁|反诉', title):

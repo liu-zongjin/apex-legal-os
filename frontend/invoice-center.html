@@ -397,6 +397,7 @@
   <div class="filters">
     <label>快捷范围
       <select id="since-select">
+        <option value="custom" hidden>自定义日期</option>
         <option value="7">7 天</option>
         <option value="30" selected>30 天</option>
         <option value="90">90 天</option>
@@ -720,6 +721,7 @@
       }
 
       function applyPreset() {
+        if ($('since-select').value === 'custom') return;
         var days = Number($('since-select').value) || 30;
         var end = new Date();
         var start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - days + 1);
@@ -731,7 +733,7 @@
         return JSON.stringify(payload);
       }
 
-      function showResult(result, fromCache) {
+      function showResult(result, fromCache, rangeLabel) {
         lastResult = result;
         switchInvoiceTab('scan');
         var invoices = result.invoices || [];
@@ -746,7 +748,7 @@
         var totalAmountText = hasAmount
           ? ' · 本次发票合计金额 <b>¥ ' + formatInvoiceMoney(totalAmount) + '</b>'
           : '';
-        summary.innerHTML = '共找到 <b>' + result.total + '</b> 个发票文件，成功识别 <b>' + result.parsed_count
+        summary.innerHTML = escapeHtml(rangeLabel) + ' · 共找到 <b>' + result.total + '</b> 个发票文件，成功识别 <b>' + result.parsed_count
           + '</b> 个 · 扫描邮件 <b>' + (result.scanned_mails || 0) + '</b> 封'
           + (result.total_folders ? ' · 扫描文件夹 <b>' + (result.scanned_folders || 0) + '/' + result.total_folders + '</b> 个' : '')
           + totalAmountText
@@ -757,7 +759,9 @@
           $('invoice-table').hidden = true;
           $('empty-state').hidden = false;
           $('empty-state').style.display = '';
-          $('empty-state').innerHTML = '所选时间段内未识别到发票附件<br><small>可以调整日期、文件类型或主题关键词后重新扫描</small>';
+          $('empty-state').textContent = result.timed_out || warnings
+            ? '扫描尚未完整返回结果，请查看上方进度和提示'
+            : rangeLabel + ' · 未找到符合筛选条件的发票';
         }
       }
 
@@ -916,6 +920,10 @@
 
       function scan() {
         if (!selectedExtensions().length) { toast('请至少选择一种文件类型'); return; }
+        if ($('since-select').value !== 'custom') applyPreset();
+        if (!$('start-date').value || !$('end-date').value || $('start-date').value > $('end-date').value) {
+          toast('请检查开始和结束日期'); return;
+        }
         var revision = viewRevision;
         var requestRevision = ++scanRevision;
         var btn = $('scan-btn');
@@ -931,6 +939,17 @@
           limit: 2000
         };
         var signature = scanSignature(payload);
+        var rangeLabel = $('account-select').selectedOptions[0].textContent + ' · ' + payload.start_date + ' 至 ' + payload.end_date;
+        lastResult = null;
+        visibleInvoices = [];
+        renderRows([]);
+        updateExcludeExportedButton();
+        $('invoice-table').hidden = true;
+        $('empty-state').hidden = false;
+        $('empty-state').style.display = '';
+        $('empty-state').textContent = '正在扫描邮件…';
+        $('summary').hidden = false;
+        $('summary').textContent = rangeLabel + ' · 扫描中…';
         var controller = window.AbortController ? new AbortController() : null;
         var scanTimer = window.setTimeout(function () {
           if (controller) controller.abort();
@@ -943,7 +962,7 @@
         }
         try {
           var cached = JSON.parse(localStorage.getItem('invoice_scan_v3_' + payload.account) || 'null');
-          if (cached && cached.signature === signature && cached.result) showResult(cached.result, true);
+          if (cached && cached.signature === signature && cached.result?.invoices?.length) showResult(cached.result, true, rangeLabel);
         } catch (e) { /* ignore invalid local cache */ }
         var batches = 0;
         var previousProgress = '';
@@ -961,11 +980,9 @@
           .then(function (pack) {
             if (revision !== viewRevision || requestRevision !== scanRevision) return;
             if (pack.status !== 200) {
-              finishScan();
-              toast(pack.body.detail || '扫描失败');
-              return;
+              throw new Error(pack.body.detail || '邮件服务未返回结果');
             }
-            showResult(pack.body, false);
+            showResult(pack.body, false, rangeLabel);
             try {
               localStorage.setItem('invoice_scan_v3_' + payload.account, JSON.stringify({ signature: signature, result: pack.body }));
             } catch (e) { /* ignore storage quota */ }
@@ -981,11 +998,11 @@
           .catch(function (err) {
             finishScan();
             if (revision !== viewRevision || requestRevision !== scanRevision) return;
-            if (err && err.name === 'AbortError') {
-              toast('扫描超过 120 秒，已停止等待；已完成的结果仍会保留，请缩小日期范围后重试');
-              return;
-            }
-            toast('扫描失败：' + (err.message || '网络错误'));
+            var message = err.name === 'AbortError' ? '扫描超时，请重试' : '扫描失败，' + (err.message || '网络错误');
+            $('summary').textContent = rangeLabel + ' · ' + message;
+            if (visibleInvoices.length) $('summary').textContent += ' · 下方仅保留已返回的结果';
+            else $('empty-state').textContent = '未取得完整扫描结果，请重试';
+            toast(message);
           });
         }
         runBatch();
@@ -1089,6 +1106,7 @@
           var option = select.options[select.selectedIndex];
           label.textContent = option ? option.textContent : '';
           menu.innerHTML = Array.prototype.map.call(select.options, function (item) {
+            if (item.hidden) return '';
             var on = item.value === select.value;
             return '<button type="button" class="apex-select-option' + (on ? ' on' : '') + '" role="option"'
               + ' data-value="' + escapeHtml(item.value) + '" aria-selected="' + on + '">' + escapeHtml(item.textContent) + '</button>';
@@ -1138,6 +1156,12 @@
       loadAutomation(false);
       $('scan-btn').addEventListener('click', scan);
       $('since-select').addEventListener('change', applyPreset);
+      ['start-date', 'end-date'].forEach(function (id) {
+        $(id).addEventListener('change', function () {
+          $('since-select').value = 'custom';
+          $('since-select').__apexSync();
+        });
+      });
       $('header-check').addEventListener('change', function () { setAll(this.checked); });
       $('select-all-btn').addEventListener('click', function () {
         var all = document.querySelectorAll('#invoice-tbody [data-select]');

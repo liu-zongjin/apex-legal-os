@@ -83,6 +83,89 @@ function renderNotesList(notes) {
    文章列表加载
 ───────────────────────────────────────────── */
 let articleListRequestVersion = 0;
+
+function resetLawRecommendations() {
+  const host = $('authoritative-search-fallback');
+  if (!host) return;
+  host.hidden = true;
+  host.classList.remove('is-searching');
+  host.replaceChildren();
+}
+
+function focusLawSearch() {
+  $('search-input').focus();
+  $('search-input').select();
+}
+
+function renderLawSearchGuide() {
+  const guide = $('law-search-guide');
+  if (!guide) return;
+  const active = state.view === 'laws';
+  const input = $('search-input');
+  if (active) {
+    const all = state.lawBranch === 'all';
+    $('law-search-range').textContent = all ? '全部法律法规' : state.lawBranch;
+    $('law-search-all').hidden = all;
+    const local = !['all', 'title', 'content'].includes(state.searchScope);
+    $('law-search-hint').textContent = local || articleOfflineMode
+      ? '当前仅搜索已收录的法规。'
+      : state.searchScope === 'content'
+        ? '本地正文无匹配时，自动检索国家法规库和权威官网。'
+        : '本地法规名称无匹配时，自动检索国家法规库和权威官网。';
+    input.placeholder = state.searchScope === 'all' ? '搜索法规名称、简称或关键词…'
+      : state.searchScope === 'title' ? '搜索法规名称或简称…'
+      : `搜索已收录法规的${SEARCH_SCOPE_LABELS[state.searchScope]}…`;
+    input.setAttribute('aria-describedby', 'law-search-hint');
+  } else {
+    input.placeholder = '搜索标题、摘要、正文…';
+    input.removeAttribute('aria-describedby');
+  }
+  guide.hidden = !active;
+}
+
+const lawSearchAliases = new Map([
+  ['民诉', '民事诉讼法'], ['民诉法', '民事诉讼法'], ['刑诉', '刑事诉讼法'], ['刑诉法', '刑事诉讼法'],
+  ['行诉法', '行政诉讼法'], ['民诉法解释', '关于适用《中华人民共和国民事诉讼法》的解释'],
+  ['民诉解释', '关于适用《中华人民共和国民事诉讼法》的解释'], ['广仲规则', '广州仲裁委员会仲裁规则']
+]);
+
+function lawTitleQuery(raw) {
+  const name = raw.replace(/\s*第[一二三四五六七八九十百千万零〇两\d]+条(?:之[一二三四五六七八九十\d]+)?(?:第[一二三四五六七八九十\d]+[款项])*$/, '')
+    .trim().replace(/^[《〈](.+)[》〉]$/, '$1');
+  return lawSearchAliases.get(name) || name || raw;
+}
+
+function looksLikeLawQuery(raw) {
+  const name = lawTitleQuery(raw).replace(/\s/g, '').replace(/[（(](?:试行|暂行|[一二三四五六七八九十\d]+|\d{4}年?(?:修[订正])?版?)[）)]$/, '');
+  if (name.length < 2 || name.length > 150 || /[?？@]|\d{7}|(?:方法|想法|做法|写法|说法|看法|(?<!预)算法)$/.test(name)) return false;
+  return /(?:法典|法|法规|条例|规定|办法|细则|规则|(?:法典?|建工|制度|的)解释|指引|通则|解释[一二三四五六七八九十]|法修正案)$/.test(name)
+    || /^(?:最高人民法院|最高人民检察院|国务院|全国人民代表大会).+(?:决定|通知|批复|意见)$/.test(name);
+}
+
+function offerLawSearch(filter, total, articles = []) {
+  const host = $('authoritative-search-fallback');
+  if (!host || !filter.q || filter.page !== 1 || !['laws', 'all'].includes(filter.view)
+      || !['all', 'title', 'content'].includes(filter.searchScope) || articleOfflineMode
+      || filter.q.length < 2 || filter.q.length > 200) return;
+  const laws = filter.view === 'laws';
+  if (total && !laws && !looksLikeLawQuery(filter.q)) return;
+  // A body reference alone does not mean the requested law is in this directory.
+  const query = lawTitleQuery(filter.q);
+  const missingTitle = total && laws && filter.searchScope !== 'content' &&
+    !articles.some(row => matchesLawTitle(row.law_official_title || row.title, query)) &&
+    !lawDirectoryItems.some(row => (filter.lawBranch === 'all' || row.branch === filter.lawBranch) &&
+      matchesLawTitle(row.title, query));
+  // Leave likely private identifiers and searches within personal filters under manual control.
+  const manual = /@|\d{7}|https?:\/\/|[（(]\d{4}[）)]\S+号/.test(filter.q) ||
+    filter.author || filter.domain || filter.customTag || filter.customCategory;
+  if (!manual && (!total || missingTitle)) {
+    loadAuthoritativeSearchFallback(filter.q);
+  } else {
+    host.hidden = false;
+    host.innerHTML = `<button type="button" class="kb-tool-btn" onclick="loadAuthoritativeSearchFallback(state.q)">检索国家法规库及权威官网</button>`;
+  }
+}
+
 async function refreshArticleDomainCounts(filter, total, requestVersion) {
   if (!filter.domain || filter.q || filter.author || filter.customTag || filter.customCategory ||
       filter.customCategoryTags?.length || filter.view !== 'all' || articleOfflineMode) return;
@@ -102,6 +185,8 @@ async function refreshArticleDomainCounts(filter, total, requestVersion) {
   }
 }
 async function loadArticles() {
+  resetLawRecommendations();
+  renderLawSearchGuide();
   renderKnowledgeSearchFeedback(null, '');
   const requestVersion = ++articleListRequestVersion;
   const filter = {...state, customCategoryTags: state.customCategoryTags ? [...state.customCategoryTags] : null};
@@ -131,6 +216,10 @@ async function loadArticles() {
       semantic: filter.fuzzy,
     });
     if (filter.q) params.set('q', filter.q);
+    if (filter.view === 'laws') {
+      params.set('law_branch', filter.lawBranch || 'all');
+      if (filter.q && ['all', 'title'].includes(filter.searchScope)) params.set('q', lawTitleQuery(filter.q));
+    }
     if (filter.searchScope && filter.searchScope !== 'all') params.set('search_scope', filter.searchScope);
     if (filter.domain) params.set('domain', filter.domain);
     if (filter.subcategoryId) params.set('subcategory_id', filter.subcategoryId);
@@ -144,7 +233,9 @@ async function loadArticles() {
     }
     if (filter.customCategory && !filter.customCategoryTags?.length) {
       if (requestVersion !== articleListRequestVersion) return;
-      state.total = 0; state.articles = []; renderArticles([]); renderPagination(0, 1, filter.pageSize); return;
+      state.total = 0; state.articles = []; renderArticles([]); renderPagination(0, 1, filter.pageSize);
+      offerLawSearch(filter, 0);
+      return;
     }
     if (filter.view === 'url') params.set('source_type', 'url');
     if (filter.view === 'file') params.set('source_type', 'file');
@@ -166,6 +257,7 @@ async function loadArticles() {
       state.articles = articles;  // 保存文章列表到state
       renderArticles(articles);
       renderPagination(data.total, data.page, data.page_size);
+      offerLawSearch(filter, data.total, articles);
       refreshArticleDomainCounts(filter, data.total, requestVersion).catch(() => {});
     } catch (e) {
       if (requestVersion !== articleListRequestVersion) return;
@@ -218,11 +310,13 @@ function renderArticles(articles) {
     }
     const messages = {
       all: state.q ? '未找到匹配文章' : '暂无文章',
+      laws: state.q ? '未找到匹配的本地法规' : '这里还没有收录法规',
       url: '暂无网页来源文章',
       file: '暂无文档来源文章'
     };
     const hints = {
       all: state.q ? '试试调整搜索词，或开启智能搜索查找相近表述' : '点击「添加知识」导入网页或文档',
+      laws: state.q ? '可换用法规全称或关键词' : '在顶部搜索法规，点击「一键添加」即可收录',
       url: '点击「添加知识」导入网页',
       file: '点击「添加知识」上传文档'
     };
@@ -234,11 +328,9 @@ function renderArticles(articles) {
         </svg>
         <p>${messages[state.view] || '暂无文章'}</p>
         <span>${hints[state.view] || hints.all}</span>
-        ${state.q && state.view === 'all' ? '<div id="authoritative-search-fallback" class="authoritative-search-fallback"></div>' : ''}
       </div>`;
-    if (state.q && state.view === 'all' && !state.domain && !state.author && !state.customTag && !state.currentTagGroupId) {
-      loadAuthoritativeSearchFallback(state.q);
-    }
+    renderHealthStrip();
+    renderBulkActionBar();
     return;
   }
 
@@ -388,92 +480,108 @@ function renderArticles(articles) {
   renderBulkActionBar();
 }
 
-let authoritativeSearchRequestId = 0;
-
 function renderAuthoritativeResultCard(item, type) {
   if (type === 'national-law') {
+    const saved = lawDirectoryItems.find(row => row.bbbs === item.bbbs);
     return `<article class="authoritative-result-card">
       <div class="authoritative-result-main">
-        <div class="authoritative-result-title">${escapeHtml(item.title || '')}</div>
+        <div class="authoritative-result-title">${escapeHtml(item.title)}</div>
         <div class="authoritative-result-meta">
           <span class="authoritative-source-badge national">国家法规库 MCP</span>
           ${nationalLawMeta(item)}
         </div>
       </div>
       <div class="authoritative-result-actions">
-        <a class="btn-secondary" href="${escapeAttr(item.source_url || '#')}" target="_blank" rel="noopener">查看官方原文</a>
-        <button class="btn-primary" data-bbbs="${escapeAttr(item.bbbs)}" onclick="importNationalLaw(this.dataset.bbbs, this)">一键添加</button>
+        ${nationalLawSource(item)}
+        ${saved ? collectedArticleButton(saved.id) : `<button type="button" class="btn-primary" data-bbbs="${escapeAttr(item.bbbs)}" onclick="importNationalLaw(this.dataset.bbbs, this)">一键添加</button>`}
       </div>
     </article>`;
   }
   const encoded = encodeURIComponent(JSON.stringify(item));
   return `<article class="authoritative-result-card">
     <div class="authoritative-result-main">
-      <div class="authoritative-result-title">${escapeHtml(item.title || '')}</div>
+      <div class="authoritative-result-title">${escapeHtml(item.title)}</div>
       ${item.snippet ? `<p class="authoritative-result-snippet">${escapeHtml(item.snippet)}</p>` : ''}
       <div class="authoritative-result-meta"><span class="authoritative-source-badge">权威官网</span><span>${escapeHtml(item.source || item.host || '')}</span></div>
     </div>
     <div class="authoritative-result-actions">
-      <a class="btn-secondary" href="${escapeAttr(item.url || '#')}" target="_blank" rel="noopener">查看原网站</a>
-      <button class="btn-primary" data-authoritative-item="${encoded}" onclick="importAuthoritativeWebResult(this)">一键添加</button>
+      <a class="btn-secondary" href="${escapeAttr(item.url)}" target="_blank" rel="noopener noreferrer">查看原网站</a>
+      <button type="button" class="btn-primary" data-authoritative-item="${encoded}" onclick="importAuthoritativeWebResult(this)">一键添加</button>
     </div>
   </article>`;
 }
 
-async function loadAuthoritativeSearchFallback(query) {
-  const requestId = ++authoritativeSearchRequestId;
+function matchesLawTitle(title, query) {
+  // The national database can split even an exact query into unrelated words.
+  const normalize = text => text.replace(/[《》〈〉\s（）()，,。；;：:·—_-]/g, '').toLowerCase();
+  const key = normalize(title);
+  const terms = query.split(/\s+/).map(normalize).filter(Boolean);
+  return terms.length && terms.every(term => key.includes(term));
+}
+
+async function loadAuthoritativeSearchFallback(raw) {
   const host = $('authoritative-search-fallback');
-  if (!host) return;
-  host.innerHTML = `<div class="authoritative-search-loading"><span class="authoritative-spinner"></span><div><strong>正在继续检索权威来源</strong><small>国家法规库 MCP 与权威官方网站</small></div></div>`;
-
-  const headers = { 'Content-Type': 'application/json' };
-  const [nationalResult, officialResult] = await Promise.allSettled([
-    apiFetch('/api/national-laws/search', {
-      method: 'POST', headers,
-      // 主搜索兜底宁可少而准；长标题使用词组匹配，避免国家库把“仲裁、规则”
-      // 拆开后返回大量仅含单个词的弱相关法规。
-      body: JSON.stringify({ query, search_scope: 'title', exact: true, statuses: [3, 4], limit: 8 }),
-    }),
-    apiFetch('/api/authoritative-legal-search', {
-      method: 'POST', headers,
-      body: JSON.stringify({ query, limit: 8 }),
-    }),
-  ]);
-
-  if (requestId !== authoritativeSearchRequestId || state.q !== query || !$('authoritative-search-fallback')) return;
-  const normalizeLawSearchText = value => String(value || '')
-    .replace(/[《》〈〉\s（）()，,。；;：:·—_-]/g, '')
-    .toLowerCase();
-  const normalizedQuery = normalizeLawSearchText(query);
-  const nationalRows = nationalResult.status === 'fulfilled'
-    ? (nationalResult.value.results || []).filter(item => {
-        const title = normalizeLawSearchText(item.title || item.normalized_title);
-        if (!title || !normalizedQuery) return false;
-        if (title.includes(normalizedQuery)) return true;
-        return normalizedQuery.includes(title) && title.length / normalizedQuery.length >= 0.55;
-      })
-    : [];
-  const officialRows = officialResult.status === 'fulfilled' ? (officialResult.value.results || []) : [];
-  const errors = [nationalResult, officialResult]
-    .filter(result => result.status === 'rejected')
-    .map(result => result.reason?.message)
-    .filter(Boolean);
-  const cards = [
-    ...nationalRows.map(item => renderAuthoritativeResultCard(item, 'national-law')),
-    ...officialRows.map(item => renderAuthoritativeResultCard(item, 'official-web')),
-  ];
-  const currentHost = $('authoritative-search-fallback');
-  if (!cards.length) {
-    currentHost.innerHTML = `<div class="authoritative-search-empty"><strong>权威来源也未找到直接匹配</strong><span>${errors.length ? escapeHtml(errors.join('；')) : '可尝试使用法规全称、文号或发布机关再次搜索。'}</span></div>`;
+  const version = articleListRequestVersion;
+  const current = () => version === articleListRequestVersion && state.q === raw && !host.hidden;
+  const fulltext = state.searchScope === 'content';
+  const query = fulltext ? raw : lawTitleQuery(raw);
+  const local = state.total ? '继续查找相关法规' : '当前范围未找到本地结果';
+  const pending = (label, hint) => {
+    host.innerHTML = `<div class="authoritative-search-loading"><span class="authoritative-spinner"></span><div><strong>${label}</strong><small>${escapeHtml(hint)}</small></div></div>`;
+  };
+  const post = (url, payload) => apiFetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, ...payload })
+  });
+  host.hidden = false;
+  host.classList.add('is-searching');
+  hideSearchSuggestions();
+  pending('正在检索国家法规库 MCP', `${local} · ${query}`);
+  const area = $('tab-content-area');
+  const header = $('tab-page-main').querySelector('.topbar');
+  if (host.getBoundingClientRect().top < header.getBoundingClientRect().bottom ||
+      host.getBoundingClientRect().top > area.getBoundingClientRect().bottom - 220) {
+    area.scrollTop += host.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 12;
+  }
+  let rows = [], source = 'national-law';
+  const errors = [];
+  try {
+    const data = await post('/api/national-laws/search', {
+      search_scope: fulltext ? 'fulltext' : 'title', exact: true, statuses: [3, 4], limit: 20
+    });
+    rows = data.results.filter(item => item.bbbs && item.title && (fulltext || matchesLawTitle(item.title, query))).slice(0, 8);
+  } catch (error) {
+    errors.push('国家法规库暂不可用');
+  }
+  if (!current()) return;
+  const reason = errors[0] || '国家法规库未找到匹配法规';
+  if (!rows.length) {
+    source = 'official-web';
+    pending('正在检索权威官网', `${reason} · ${query}`);
+    try {
+      const data = await post('/api/authoritative-legal-search', { limit: 8 });
+      rows = data.results.filter(item => item.title && /^https?:\/\//i.test(item.url));
+    } catch (error) {
+      errors.push('官网检索暂不可用');
+    }
+  }
+  if (!current()) return;
+  const retry = '<button type="button" class="kb-tool-btn" onclick="loadAuthoritativeSearchFallback(state.q)">重新检索</button>';
+  if (!rows.length) {
+    const message = errors.length ? errors.join('，') : '国家法规库和权威官网均未找到匹配法规';
+    host.innerHTML = `<div class="authoritative-search-empty"><strong>${message}</strong>
+      <span>${escapeHtml(query)} · 可尝试法规全称或更短的关键词。</span>${retry}</div>`;
     return;
   }
-  currentHost.innerHTML = `
+  const web = source === 'official-web';
+  const context = web ? `${reason}，以下官网结果可能包含历史版本，请核对原文`
+    : `${local} · ${fulltext ? '正文' : '标题'}匹配 · 有效或尚未生效`;
+  host.innerHTML = `
     <div class="authoritative-search-head">
-      <div><strong>已自动检索权威来源</strong><small>以下内容尚未加入本地知识库</small></div>
-      <span>${cards.length} 条</span>
+      <div><strong>${web ? '权威官网' : '国家法规库推荐'} · ${escapeHtml(query)}</strong><small>${context}</small></div>
+      <span>${rows.length} 条</span>
     </div>
-    <div class="authoritative-result-list">${cards.join('')}</div>
-    ${errors.length ? `<div class="authoritative-search-warning">部分来源暂不可用：${escapeHtml(errors.join('；'))}</div>` : ''}`;
+    <div class="authoritative-result-list">${rows.map(item => renderAuthoritativeResultCard(item, source)).join('')}</div>`;
 }
 
 async function importAuthoritativeWebResult(button) {
@@ -488,12 +596,13 @@ async function importAuthoritativeWebResult(button) {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         url: item.url, fetch_url: item.import_url || item.url,
-        title: item.title, source: item.source || item.host || '权威官网',
+        title: /(?:\.\.\.|…)$/.test(item.title) ? '' : item.title,
+        source: item.source || item.host || '权威官网', explore_result: true,
       }),
     });
-    if (data.id) button.outerHTML = collectedArticleButton(data.id);
-    else button.textContent = data.duplicate ? '已在知识库' : '已添加';
-    showToast(data.duplicate ? '该内容已在知识库中' : '已添加到法律操作系统');
+    if (!data.id) throw new Error(data.message || '未收到收录的文章编号');
+    button.outerHTML = collectedArticleButton(data.id);
+    showToast(data.duplicate ? '该内容已在知识库中' : '已收录到知识库');
     loadStats(); loadDomains(); loadAuthors();
   } catch (e) {
     button.disabled = false;
@@ -675,6 +784,7 @@ function saveSortModePreference(mode) {
 }
 
 function generateArticleListPinScope() {
+  if (state.view === 'laws') return `law:${state.lawBranch || 'all'}`;
   const filters = [];
   const currentView = state.view || 'all';
 
@@ -757,80 +867,124 @@ const SEARCH_SCOPE_DIRTY_KEY = 'legal_kb_search_scope_dirty';
 const SEARCH_SCOPE_API = '/api/preferences/default-search-scope';
 const SEARCH_SCOPE_OPTIONS = new Set(['all', 'title', 'summary', 'content', 'tags', 'notes', 'author']);
 const SEARCH_SCOPE_LABELS = { all: '全部', title: '标题', summary: '摘要', content: '正文', tags: '标签', notes: '笔记', author: '作者' };
-let searchScopeSyncTimer = null;
+// The default is independent of a saved view's temporary state.searchScope.
+let searchScopePreference = null;
+let searchScopeWriting = false;
+let searchScopeRetryNeeded = false;
 
 function loadSearchScopePreference() {
-  try {
-    const saved = localStorage.getItem(SEARCH_SCOPE_KEY);
-    return SEARCH_SCOPE_OPTIONS.has(saved) ? saved : 'all';
-  } catch (e) {
-    return 'all';
+  if (searchScopePreference) return searchScopePreference.scope;
+  // A session copy only exists when the persistent store rejected a newer choice.
+  for (const key of ['sessionStorage', 'localStorage']) {
+    try {
+      const storage = window[key];
+      const saved = storage.getItem(SEARCH_SCOPE_KEY);
+      let pending = storage.getItem(SEARCH_SCOPE_DIRTY_KEY);
+      if (pending === '1') pending = saved; // Older versions stored only a flag.
+      const dirty = SEARCH_SCOPE_OPTIONS.has(pending);
+      if (dirty || SEARCH_SCOPE_OPTIONS.has(saved)) {
+        searchScopePreference = { scope: dirty ? pending : saved, dirty };
+        return searchScopePreference.scope;
+      }
+    } catch { /* Storage may be disabled. */ }
   }
+  searchScopePreference = { scope: 'all', dirty: false };
+  return searchScopePreference.scope;
+}
+
+function cacheSearchScopePreference(scope, dirty) {
+  searchScopePreference = { scope, dirty };
+  function store(storage) {
+    // Save the pending choice atomically, even if the second write hits quota.
+    if (dirty) storage.setItem(SEARCH_SCOPE_DIRTY_KEY, scope);
+    else storage.removeItem(SEARCH_SCOPE_DIRTY_KEY);
+    storage.setItem(SEARCH_SCOPE_KEY, scope);
+  }
+  try {
+    store(localStorage);
+  } catch {
+    try { store(sessionStorage); } catch { /* Retry from memory. */ }
+    return;
+  }
+  try {
+    sessionStorage.removeItem(SEARCH_SCOPE_DIRTY_KEY);
+    sessionStorage.removeItem(SEARCH_SCOPE_KEY);
+  } catch { /* Storage unavailable. */ }
 }
 
 function saveSearchScopePreference(scope) {
-  try {
-    localStorage.setItem(SEARCH_SCOPE_KEY, scope);
-    localStorage.setItem(SEARCH_SCOPE_DIRTY_KEY, '1');
-  } catch (e) { /* ignore */ }
-  scheduleSearchScopeSync();
-}
-
-function scheduleSearchScopeSync() {
-  clearTimeout(searchScopeSyncTimer);
-  searchScopeSyncTimer = setTimeout(() => pushSearchScopeToServer(), 150);
+  cacheSearchScopePreference(scope, true);
+  return pushSearchScopeToServer();
 }
 
 async function pushSearchScopeToServer() {
-  const scope = loadSearchScopePreference();
+  if (searchScopeWriting) return;
+  searchScopeWriting = true;
   try {
-    const response = await fetchWithTimeout(SEARCH_SCOPE_API, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ scope })
-    }, 10000);
-    if (response.ok) {
-      try { localStorage.removeItem(SEARCH_SCOPE_DIRTY_KEY); } catch (e) { /* ignore */ }
+    // Serialize writes and collapse changes made while a request is in flight.
+    while (searchScopePreference.dirty) {
+      const choice = searchScopePreference;
+      searchScopeRetryNeeded = false;
+      try {
+        const response = await fetchWithTimeout(SEARCH_SCOPE_API, {
+          method: 'PUT', keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scope: choice.scope })
+        }, 10000);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        if (!data.success || data.scope !== choice.scope) throw new Error('服务端未确认搜索范围');
+        if (choice === searchScopePreference) cacheSearchScopePreference(choice.scope, false);
+      } catch (error) {
+        if (choice !== searchScopePreference) continue;
+        searchScopeRetryNeeded = true;
+        console.warn('默认搜索范围同步失败，连接恢复后重试:', error);
+        return;
+      }
     }
-  } catch (error) {
-    // 本地副本已保存；网络恢复或下次启动时会再次同步。
-    console.warn('默认搜索范围同步失败，将保留本地设置:', error);
+  } finally {
+    searchScopeWriting = false;
   }
 }
 
 async function syncSearchScopeFromServer() {
   const localScope = loadSearchScopePreference();
-  const hasPendingLocalChanges = localStorage.getItem(SEARCH_SCOPE_DIRTY_KEY) === '1';
+  const initial = searchScopePreference;
+  if (initial.dirty) return pushSearchScopeToServer();
+  searchScopeRetryNeeded = false;
+  let data;
   try {
     const response = await fetchWithTimeout(`${SEARCH_SCOPE_API}?_=${Date.now()}`, {
       cache: 'no-store'
     }, 10000);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const data = await response.json();
-    const serverScope = SEARCH_SCOPE_OPTIONS.has(data.scope) ? data.scope : 'all';
-    if (hasPendingLocalChanges) {
-      await pushSearchScopeToServer();
-    } else if (data.updated_at) {
-      // 服务端已有数据时以服务端为准，保证各设备一致。
-      if (serverScope !== localScope) {
-        try { localStorage.setItem(SEARCH_SCOPE_KEY, serverScope); } catch (e) { /* ignore */ }
-      }
-    } else if (localScope !== 'all') {
-      // 升级后的首次启动：把原来仅存在本地浏览器里的设置迁移到服务端。
-      await pushSearchScopeToServer();
-    }
-    applySearchScopePreference();
+    data = await response.json();
+    if (!SEARCH_SCOPE_OPTIONS.has(data.scope)) throw new Error('搜索范围无效');
   } catch (error) {
+    if (initial !== searchScopePreference) return;
+    searchScopeRetryNeeded = true;
     console.warn('读取默认搜索范围失败，继续使用本地设置:', error);
+    return;
   }
+  // Never let a slow startup GET replace a selection made since it began.
+  if (initial !== searchScopePreference) return;
+  if (!data.updated_at) {
+    if (localScope !== 'all') return saveSearchScopePreference(localScope);
+    return;
+  }
+  cacheSearchScopePreference(data.scope, false);
+  if (state.activeSavedViewId) return renderSearchScopeSetting();
+  const changed = state.searchScope !== data.scope;
+  applySearchScopePreference();
+  if (changed && state.q) onSearchInput();
+  else if (changed && state.view === 'laws') renderLawSearchGuide();
 }
 
 function applySearchScopePreference() {
   const scope = loadSearchScopePreference();
   state.searchScope = scope;
   renderSearchScopeControl(scope);
-  const settingSelect = $('settings-search-scope-select');
-  if (settingSelect) settingSelect.value = scope;
+  renderSearchScopeSetting();
 }
 
 function renderSearchScopeControl(scope) {
@@ -918,14 +1072,13 @@ function initSearchScopeMenu() {
 
 function renderSearchScopeSetting() {
   const settingSelect = $('settings-search-scope-select');
-  if (settingSelect) settingSelect.value = SEARCH_SCOPE_OPTIONS.has(state.searchScope) ? state.searchScope : loadSearchScopePreference();
+  if (settingSelect) settingSelect.value = loadSearchScopePreference();
 }
 
 function setSearchScopePreference(scope) {
   if (!SEARCH_SCOPE_OPTIONS.has(scope)) return;
-  state.searchScope = scope;
   saveSearchScopePreference(scope);
-  renderSearchScopeControl(scope);
+  applySearchScopePreference();
   showToast(`默认搜索范围：${SEARCH_SCOPE_LABELS[scope]}`);
   onSearchInput();
 }

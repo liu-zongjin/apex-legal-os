@@ -209,6 +209,7 @@ async function scanArticleRelations(articleId, tabId = '', useAi = false, confir
       relationApiOptions({ use_ai: !!useAi, confirmed_long_article_cost: !!confirmedLong })
     );
     if (useAi) {
+      if (tabId && result.ai_created) loadArticleKnowledge(tabId, articleId);
       showToast(result.ai_created ? 'AI 关系扫描已加入队列' :
         (result.ai_reason === 'cached' ? '已复用现有 AI 扫描结果' : '已完成规则识别'));
     } else {
@@ -448,8 +449,25 @@ function openRelationSourceButton(button) {
 const KNOWLEDGE_STATUS_LABELS = {
   pending: '待审核', approved: '已通过', rejected: '已驳回',
   needs_review: '需复核', merged: '已合并', queued: '等待提取',
-  running: '正在提取', completed: '提取完成', failed: '提取失败',
+  running: '正在提取', completed: '提取完成', failed: '提取失败', cancelled: '已取消', skipped: '已跳过',
 };
+
+function knowledgeRetryReason(error) {
+  const reason = String(error || '');
+  if (/402|余额不足/.test(reason)) return '上次 AI 服务返回 402，请核对余额或切换模型后重试';
+  if (/长度限制|JSON|未生成可显示/.test(reason)) return '上次模型输出不完整，可重试未完成的批次';
+  if (/断开|中断|超时|disconnect|timeout/i.test(reason)) return '上次连接中断，可重试未完成的批次';
+  return reason || '上次提取未完成，请重试';
+}
+
+function resumeArticleKnowledgePolling() {
+  if (document.hidden) return;
+  const tabId = tabState.activeTabId;
+  const panel = document.getElementById('article-knowledge-' + tabId);
+  if (panel?.pendingArticleId) loadArticleKnowledge(tabId, panel.pendingArticleId);
+}
+
+document.addEventListener('visibilitychange', resumeArticleKnowledgePolling);
 
 async function loadArticleKnowledge(tabId, articleId) {
   const panel = document.getElementById(`article-knowledge-${tabId}`);
@@ -457,29 +475,58 @@ async function loadArticleKnowledge(tabId, articleId) {
   if (!content) return;
   const meta = panel.querySelector('.article-knowledge-meta');
   const toggle = panel.querySelector('.article-knowledge-toggle');
+  const refresh = panel.querySelector('.article-knowledge-refresh');
+  clearTimeout(panel.knowledgeTimer);
   const request = panel.knowledgeRequest = Symbol();
+  function poll() {
+    panel.knowledgeTimer = setTimeout(() => {
+      if (panel.isConnected && tabState.activeTabId === tabId) resumeArticleKnowledgePolling();
+    }, 3000);
+  }
   try {
     const data = await apiFetch(`/api/articles/${articleId}/knowledge`);
     if (!panel.isConnected || panel.knowledgeRequest !== request) return;
-    const claims = data.claims || [];
+    const job = data.outdated ? null : data.job;
+    const active = ['queued', 'running'].includes(job?.status);
+    const failed = job?.status === 'failed';
+    const progress = job?.total_batches ? ` ${job.processed_batches || 0}/${job.total_batches} 批` : '';
+    panel.pendingArticleId = active ? articleId : null;
+    if (active) poll();
+    const claims = (data.claims || []).filter(c => !['merged', 'rejected'].includes(c.review_status));
+    const action = failed && job.processed_batches ? '继续提取' : '重新提取';
+    refresh.disabled = active;
+    refresh.title = active ? '正在提取' : 'AI ' + action;
+    refresh.setAttribute('aria-label', refresh.title);
+    const state = active ? JSON.stringify([job.id, job.status, progress, claims.map(c => [c.id, c.updated_at])]) : '';
+    if (active && panel.knowledgeState === state) return;
+    panel.knowledgeState = state;
     toggle.hidden = !claims.length;
     toggle.onclick = null;
-    const job = data.job;
-    const jobBadge = job
-      ? `<span class="knowledge-status ${escapeHtml(job.status)}">${escapeHtml(KNOWLEDGE_STATUS_LABELS[job.status] || job.status)}</span>`
-      : '<span class="knowledge-status idle">尚未提取</span>';
+    const label = data.outdated ? '正文已更新' :
+      failed ? (job.processed_batches ? '已完成' + progress : claims.length ? '更新中断' : '上次未完成') :
+      active ? KNOWLEDGE_STATUS_LABELS[job.status] + progress :
+      KNOWLEDGE_STATUS_LABELS[job?.status] || '尚未提取';
+    const jobBadge = `<span class="knowledge-status ${escapeAttr(job?.status || 'idle')}">${escapeHtml(label)}</span>`;
+    meta.innerHTML = (claims.length ? `<span>${claims.length} 条结论</span>` : '') +
+      (!claims.length || data.outdated || (job && job.status !== 'completed') ? jobBadge : '');
+    const previousScroll = content.querySelector('.article-knowledge-list')?.scrollTop || 0;
+    content.replaceChildren();
+    if (failed || data.outdated) {
+      const reason = failed ? knowledgeRetryReason(job.error) : '可按最新正文提取';
+      content.innerHTML = `<div class="article-knowledge-empty"><span>${escapeHtml(reason)}</span>
+        <button class="article-knowledge-source" type="button">${action}</button></div>`;
+      content.querySelector('button').onclick = () => refresh.click();
+    }
     if (!claims.length) {
-      meta.textContent = '';
-      content.innerHTML = `<div class="article-knowledge-empty">${jobBadge}<span>${job?.status === 'failed' ? escapeHtml(job.error || '提取失败，可重新尝试') : '暂无关联结论'}</span></div>`;
+      if (!active && !content.firstChild) content.innerHTML = '<div class="article-knowledge-empty">暂无关联结论</div>';
       return;
     }
-    meta.innerHTML = `<span>${claims.length} 条结论</span>${job && job.status !== 'completed' ? jobBadge : ''}`;
     const expanded = toggle.getAttribute('aria-expanded') === 'true';
     const listId = `article-knowledge-list-${escapeAttr(tabId)}`;
-    content.innerHTML = `<div id="${listId}" class="article-knowledge-list" role="region" aria-label="关联知识结论">
+    content.insertAdjacentHTML('beforeend', `<div id="${listId}" class="article-knowledge-list" role="region" aria-label="关联知识结论">
       ${renderArticleKnowledgeClaim(claims[0], tabId)}
-    </div>`;
-    const list = content.firstElementChild;
+    </div>`);
+    const list = content.lastElementChild;
     function showAll(open) {
       // 初始只构建首条。首开才添加其余结论，收起时保留已渲染的节点。
       if (open && claims.length > 1 && !list.lastElementChild.matches('.article-knowledge-more')) {
@@ -499,9 +546,16 @@ async function loadArticleKnowledge(tabId, articleId) {
       scheduleTabNoteSync(tabId);
     }
     showAll(expanded);
+    if (expanded) list.scrollTop = previousScroll;
     toggle.onclick = () => showAll(!list.classList.contains('is-expanded'));
   } catch (error) {
     if (!panel.isConnected || panel.knowledgeRequest !== request) return;
+    panel.knowledgeState = null;
+    if (panel.pendingArticleId) {
+      meta.textContent = '进度更新中断，正在重连';
+      poll();
+      return;
+    }
     toggle.hidden = true;
     toggle.onclick = null;
     meta.textContent = '';
@@ -557,7 +611,7 @@ async function extractKnowledgeFromArticle(articleId, tabId, button) {
   } catch (error) {
     showToast(error.message || '知识提取任务创建失败', 'error');
   } finally {
-    if (button) button.disabled = false;
+    if (button) button.disabled = !!button.closest('.article-knowledge-panel')?.pendingArticleId;
   }
 }
 

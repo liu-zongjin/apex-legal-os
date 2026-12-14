@@ -137,7 +137,10 @@
         if (event.pointerType !== "touch") leave();
       });
       button.addEventListener("focus", () => {
-        if (button.matches(":focus-visible")) show(index);
+        if (!button.matches(":focus-visible")) return;
+        // WebKit fires focus before scrolling a short rail to the next button.
+        button.scrollIntoView({ block: "nearest", inline: "nearest" });
+        show(index);
       });
       button.addEventListener("blur", leave);
     });
@@ -145,8 +148,10 @@
     tip.addEventListener("pointerleave", leave);
     rail.addEventListener("scroll", () => {
       if (hint < 0) return;
-      const focused = buttons[hint];
-      if (focused === document.activeElement && focused.matches(":focus-visible")) show(hint, true);
+      // Moving the rail under a stationary pointer can fire pointerenter on a
+      // different button before scroll. Keep the keyboard target in that case.
+      const focused = buttons.indexOf(document.activeElement);
+      if (focused >= 0 && buttons[focused].matches(":focus-visible")) show(focused, true);
       else hide(true);
     }, { passive: true });
     const reposition = () => {
@@ -200,6 +205,8 @@
       icon: "M12 6.8C9.7 5.1 6.6 4.8 3.5 5.5v13.2c3.1-.7 6.2-.4 8.5 1.3 2.3-1.7 5.4-2 8.5-1.3V5.5c-3.1-.7-6.2-.4-8.5 1.3V20" },
     { id: "trash", label: "回收站", source: ".nav-item[onclick*='openArticleTrash']",
       icon: "M4.5 7h15 M9 7V5.3A1.3 1.3 0 0 1 10.3 4h3.4A1.3 1.3 0 0 1 15 5.3V7 M6.3 7l.9 11.2A2 2 0 0 0 9.2 20h5.6a2 2 0 0 0 2-1.8L17.7 7 M10.2 10.8l.3 5.5m3.3-5.5-.3 5.5" },
+    { id: "laws", label: "法律法规", directory: true,
+      icon: "M4 18V5a2 2 0 0 1 2-2h13v18H6a2.5 2.5 0 0 1 0-5h13M9 7.5h6M9 11h4" },
     { id: "domain", label: "专业领域", directory: true,
       icon: "M5 7h14a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z M8.5 7V5.5A1.5 1.5 0 0 1 10 4h4a1.5 1.5 0 0 1 1.5 1.5V7 M3 11.5c2.5 1.2 5.1 1.8 7 1.8m4 0c1.9 0 4.5-.6 7-1.8 M10 13.3h4" },
     { id: "customLib", label: "自定义库", directory: true,
@@ -344,7 +351,11 @@
     }
 
     const view = event.target.closest(".nav-item[data-view]");
-    const filter = event.target.closest(".directory-label");
+    const filter = event.target.closest(".directory-label, .law-directory-head .directory-section-heading");
+    if (filter?.matches("#law-list .directory-children .directory-row .directory-label")) {
+      closeDirectory();
+      return;
+    }
     if (!view && !filter) return;
     if (isWorkTab()) {
       goToMainView();
