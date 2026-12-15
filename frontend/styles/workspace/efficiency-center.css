@@ -618,11 +618,7 @@ body.dark-mode .assist-island-shell.is-open .tools-popup-item:hover {
 @media (width > 768px) {
   body.main-tab-active #tab-bar {
     --home-tab-hover: color-mix(in srgb, var(--text) 7%, transparent);
-    border-bottom-color: var(--apex-border-subtle) !important;
     box-shadow: none;
-  }
-  body.main-tab-active #tab-bar .tab-bar-actions {
-    border-left-color: var(--apex-border-subtle);
   }
   body.main-tab-active #tab-bar :is(.article-tab-count, .workspace-tab-count) {
     background: var(--home-tab-hover);

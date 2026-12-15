@@ -53,16 +53,23 @@ function setDirectoryExpansionMode(mode) {
   refreshKnowledgeDirectory();
 }
 function toggleDirectoryPath(key, force) {
+  // A rail shortcut must be able to reveal a root excluded by the last search.
+  if (force && directoryState.query && directoryRoots.includes(key) && $('nav-sec-' + key).hidden) {
+    $('directory-search').value = '';
+    directoryState.query = '';
+    directoryState.searchCollapsed.clear();
+  }
+  setDirectoryPathOpen(key, force ?? !directoryPathOpen(key, true));
+  refreshKnowledgeDirectory();
+}
+function setDirectoryPathOpen(key, open) {
   clearDirectoryTimers();
-  const wasOpen = directoryPathOpen(key);
   directoryState.hoverOpen.delete(key);
   if (directoryState.query) {
-    if (directoryState.searchCollapsed.has(key)) directoryState.searchCollapsed.delete(key);
+    if (open) directoryState.searchCollapsed.delete(key);
     else directoryState.searchCollapsed.add(key);
-    refreshKnowledgeDirectory();
     return;
   }
-  const open = force === undefined ? !wasOpen : force;
   if (open && directoryState.mode === 'click' && directoryRoots.includes(key))
     directoryRoots
       .filter((x) => x !== key)
@@ -70,7 +77,6 @@ function toggleDirectoryPath(key, force) {
   if (open) directoryState.expanded.add(key);
   else directoryState.expanded.delete(key);
   persistDirectoryState();
-  refreshKnowledgeDirectory();
 }
 function bindDirectoryHover(element, key) {
   element.addEventListener('pointerenter', (event) => {
@@ -81,6 +87,7 @@ function bindDirectoryHover(element, key) {
       key,
       setTimeout(() => {
         directoryState.timers.delete(key);
+        if (directoryPathOpen(key) || !element.getClientRects().length) return;
         directoryState.expanded.add(key);
         persistDirectoryState();
         refreshKnowledgeDirectory();
@@ -106,16 +113,27 @@ function bindDirectoryHover(element, key) {
     );
   });
 }
-function bindDirectoryChildHover(group, row, content, arrow, key) {
+function bindDirectoryChild(group, row, content, arrow, key) {
   let openTimer = null;
   let closeTimer = null;
   let latestPoint = null;
   const eligible = (event) => directoryState.mode === 'hover' &&
     !directoryState.query && event.pointerType === 'mouse';
+  const render = (open) => {
+    content.hidden = !open;
+    arrow.setAttribute('aria-expanded', String(open));
+  };
   const show = (open) => {
     directoryState.hoverOpen[open ? 'add' : 'delete'](key);
-    content.hidden = !directoryPathOpen(key);
-    arrow.setAttribute('aria-expanded', String(!content.hidden));
+    render(directoryPathOpen(key));
+  };
+  arrow.onclick = () => {
+    // Replacing the row under a stationary pointer would trigger hover again.
+    clearTimeout(openTimer);
+    clearTimeout(closeTimer);
+    const open = content.hidden;
+    setDirectoryPathOpen(key, open);
+    render(open);
   };
   row.addEventListener('pointerenter', (event) => {
     if (!eligible(event)) return;
@@ -125,6 +143,8 @@ function bindDirectoryChildHover(group, row, content, arrow, key) {
     const sample = () => {
       const previous = latestPoint;
       openTimer = setTimeout(() => {
+        // A click can rebuild the tree while the hover delay is pending.
+        if (!row.isConnected || !row.getClientRects().length) return;
         const distance = Math.hypot(latestPoint.x - previous.x, latestPoint.y - previous.y);
         if (distance > 6) return sample();
         // Only one sibling submenu follows the pointer at a time.
@@ -153,7 +173,9 @@ function bindDirectoryChildHover(group, row, content, arrow, key) {
   group.addEventListener('pointerleave', (event) => {
     if (!eligible(event)) return;
     clearTimeout(openTimer);
-    closeTimer = setTimeout(() => show(false), 180);
+    closeTimer = setTimeout(() => {
+      if (group.isConnected) show(false);
+    }, 180);
   });
 }
 // A single overlay escapes the scroll area and the compact sidebar's clipping.
@@ -301,7 +323,6 @@ function directoryNode(
     arrow.dataset.directoryFocus = `arrow:${path}/${name}`;
     arrow.setAttribute('aria-expanded', String(open));
     arrow.setAttribute('aria-label', `${name}子目录`);
-    arrow.onclick = () => toggleDirectoryPath(key);
   }
   row.append(arrow);
   const label = document.createElement('button');
@@ -378,7 +399,7 @@ function directoryNode(
       content.append(more);
     }
     group.append(content);
-    if (key) bindDirectoryChildHover(group, row, content, arrow, key);
+    if (key) bindDirectoryChild(group, row, content, arrow, key);
   }
   return group;
 }
@@ -623,6 +644,7 @@ function refreshKnowledgeDirectory() {
   document
     .querySelectorAll('#sidebar-nav .nav-item[data-view]')
     .forEach((el) => el.classList.toggle('active', !active && el.dataset.view === state.view));
+  window.StellaWorkSidebar?.syncCurrent();
 }
 function directoryFilterTitle() {
   if (state.view === 'laws') return state.lawBranch === 'all' ? '法律法规' : state.lawBranch;
@@ -638,7 +660,6 @@ function directoryFilterTitle() {
         _tagCategoriesCache.find((cat) => cat.id === state.customCategory)?.name ||
         {
           all: '全部知识',
-          notes: '我的笔记',
           url: '网页来源',
           file: '本地文档',
           'pending-domains': '待分类'
@@ -686,9 +707,10 @@ selectCustomCategory = (id, name) => {
 };
 selectPendingDomains = () => chooseDirectoryFilter({ view: 'pending-domains' }, '待分类');
 switchView = (view, el) => {
+  if (view === 'notes') return openMyNotesTab();
   chooseDirectoryFilter(
-    { view: ['all', 'url', 'file', 'notes'].includes(view) ? view : 'all' },
-    { all: '全部知识', url: '网页来源', file: '本地文档', notes: '我的笔记' }[view] || '全部知识'
+    { view: ['all', 'url', 'file'].includes(view) ? view : 'all' },
+    { all: '全部知识', url: '网页来源', file: '本地文档' }[view] || '全部知识'
   );
 };
 
@@ -721,6 +743,18 @@ function initDirectoryManager() {
     tabs.append(button);
   });
   $('directory-create-library').onclick = () => openDirectoryAction('create', 'category', {});
+  document.addEventListener('visibilitychange', () => {
+    if (!overlay.classList.contains('open') || $('directory-manager-domain').hidden) return;
+    if (document.hidden) {
+      if (domainScan) {
+        if (!domainScan.suggestions) renderDomainReclassStart();
+        domainScan = null;
+      }
+      clearTimeout(domainDiscoveryTimer);
+      clearTimeout(domainSuggestionSearchTimer);
+    } else if (!$('domain-pane-suggestions').hidden && !domainArticlePreview && !document.querySelector('.domain-support-badge[aria-expanded="true"]')) loadDomainSuggestions(domainSuggestionOffset, true);
+    else loadDomainDiscoveryStatus();
+  });
   const search = $('law-manager-search');
   search.oninput = () => {
     directoryState.lawQuery = search.value.trim().toLocaleLowerCase();
@@ -756,9 +790,15 @@ function initDirectoryManager() {
       event.preventDefault();
       event.stopPropagation();
       if (directoryState.drag) { clearDirectoryDrag(); return; }
+      if (domainArticlePreview) return closeDomainArticlePreview();
       if (event.target === search && search.value) {
         search.value = '';
         search.oninput();
+        return;
+      }
+      if (event.target === $('domain-suggestion-search') && event.target.value) {
+        event.target.value = '';
+        loadDomainSuggestions();
         return;
       }
       closeDomainClassificationModal();
@@ -808,6 +848,12 @@ function initDirectoryManager() {
   document.addEventListener(
     'keydown',
     (event) => {
+      if (event.key === 'Tab' && event.target.closest?.('.article-trash-confirm') && overlay.classList.contains('open')) {
+        event.preventDefault();
+        const target = event.target.dataset.confirm === 'cancel' ? 'accept' : 'cancel';
+        event.target.closest('.article-trash-confirm').querySelector(`[data-confirm="${target}"]`).focus();
+        return;
+      }
       if (event.key === 'Escape' && rename.classList.contains('open')) {
         event.stopImmediatePropagation();
         closeDirectoryAction();
@@ -841,12 +887,11 @@ function setDirectoryManagerTab(tab) {
   extra.scrollTop = 0;
   if (domain) {
     renderDomainChildOrder();
-    loadDomainSuggestions();
-    loadDomainDiscoveryStatus();
+    if (!$('domain-pane-suggestions').hidden) setDomainModalTab('suggestions');
+    else if (!$('domain-pane-history').hidden) setDomainModalTab('history');
+    else loadDomainDiscoveryStatus();
   } else {
-    clearTimeout(domainDiscoveryTimer);
-    clearTimeout(domainSuggestionSearchTimer);
-    domainDiscoveryTimer = null;
+    suspendDomainReview();
     renderDirectoryManagerExtra();
     if (laws && !lawOrderSaving) void loadLawDirectory();
   }
@@ -860,7 +905,7 @@ async function openKnowledgeDirectoryManager(tab = $('sidebar')?.dataset.workDir
   directoryState.lawExpansionOverrides.clear();
   directoryState.folded.clear();
   $('domain-classification-modal').classList.add('open');
-  setDomainModalTab('catalog');
+  setDomainModalTab('catalog', false);
   setDirectoryManagerTab(tab);
   $('domain-classification-modal')
     .querySelector('[data-manager-tab][aria-selected="true"]')
@@ -1251,6 +1296,7 @@ function preserveDirectoryManagerFocus(host, paint) {
 renderDomainChildOrder = function () {
   if (!$('domain-child-order')) return;
   const roots = _domainsEditorCache || [];
+  renderDomainRules(roots);
   $('domain-approved-count').textContent =
     `${roots.length} 个领域 · ${roots.reduce((sum, root) => sum + (root.children || []).length, 0)} 个子分类`;
   preserveDirectoryManagerFocus($('domain-child-order'), () => {
@@ -1614,25 +1660,31 @@ function directoryManagedAction(action) {
       return;
     }
     directoryState.busy = true;
-    const buttons = [
-      ...$('domain-classification-modal').querySelectorAll('.domain-modal-content button')
-    ];
-    const disabled = buttons.map((button) => button.disabled);
-    buttons.forEach((button) => (button.disabled = true));
+    const workspace = $('directory-manager-domain');
+    const previousFocus = document.activeElement;
+    workspace.inert = true;
+    workspace.setAttribute('aria-busy', 'true');
     try {
       await action(...args);
     } finally {
       directoryState.busy = false;
-      buttons.forEach((button, index) => (button.disabled = disabled[index]));
-      $('domain-reclass-apply').disabled = !domainReclassPreview?.items?.length;
+      workspace.inert = false;
+      workspace.removeAttribute('aria-busy');
       renderDomainChildOrder();
       renderDirectoryManagerExtra();
       refreshKnowledgeDirectory();
+      if (domainManagerVisible() && document.activeElement === document.body) {
+        const target = previousFocus !== document.body && previousFocus.getClientRects().length
+          ? previousFocus : workspace.querySelector('.domain-modal-pane:not([hidden]) h3[tabindex="-1"]')
+            || document.querySelector('.domain-modal-tabs [aria-selected="true"]');
+        target?.focus({preventScroll:true});
+      }
     }
   };
 }
 createDomainCategoryFromModal = directoryManagedAction(createDomainCategoryFromModal);
 reviewDomainSuggestion = directoryManagedAction(reviewDomainSuggestion);
+applyDomainMerge = directoryManagedAction(applyDomainMerge);
 restartDomainDiscovery = directoryManagedAction(restartDomainDiscovery);
 applyDomainReclassification = directoryManagedAction(applyDomainReclassification);
 

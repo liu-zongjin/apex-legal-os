@@ -7,12 +7,21 @@ const listener=source.slice(source.indexOf("window.addEventListener('apex:appear
 const index=fs.readFileSync(path.join(root,'frontend/index.html'),'utf8');const settings=index.slice(index.indexOf('<div id="settings-brand-main">'),index.indexOf('<div class="brand-history-page"'));
 let profile={user_name:'新用户',firm_name:'',firm_logo:'',firm_code:'',firm_address:'',firm_phone:''};let custom=null,purpose={},lastPayload=null;
 const builtin={id:'deepseek',name:'DeepSeek',caption:'fixture',models:[{model:'deepseek-flash',label:'测试模型',hidden:false}],configured:false,api_url:'https://example.test/chat/completions',color:'#64748b'};
+const qianwen={...builtin,id:'qianwen',name:'千问 AI 平台',caption:'通义千问',portal_url:'https://platform.qianwenai.com/home/api-keys',
+ api_url:'https://fixture.test/v1/chat/completions',models:['base','plus'].map(id=>({model:'qianwen:'+id,label:'千问 '+id,hidden:false}))};
+let syncGate, syncCalls=[];
+function catalog(){
+ const providers=[builtin,qianwen,...(custom?[publicCustom()]:[])];
+ return {providers,default_provider:'deepseek',default_model:'deepseek-flash',default_label:builtin.models[0].label,
+  configured_count:providers.filter(item=>item.configured).length,total_count:providers.length};
+}
 function publicCustom(){return custom?{...custom,api_key:undefined,key_masked:'••••••••',custom:true,caption:'自定义 API',models:custom.models.map(m=>({model:custom.id+':'+m,label:m,hidden:false})),color:'#64748b',configured:true,managed_key:false,managed_url:false}:null;}
 function json(res,value){res.setHeader('Content-Type','application/json');res.end(JSON.stringify(value));}
 const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://fixture');
  if(url.pathname==='/settings'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(`<meta charset="utf-8"><link rel="stylesheet" href="/static/apex-design-tokens.css"><link rel="stylesheet" href="/static/apex-appearance.css"><style>body{padding:32px;max-width:900px;font:14px var(--apex-font-sans)}button{padding:10px;border-radius:10px}#settings-brand-main{padding:24px;background:var(--apex-surface-muted)}</style><script>let askContext=null;${functions}\n${listener}</script><script src="/static/apex-appearance.js" defer></script><div id="greetingUsername"></div><div id="ask-chat-area"><div class="ask-welcome"><p></p></div></div>${settings}`);return;}
  if(url.pathname==='/ai-api-manager'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(fs.readFileSync(path.join(root,'frontend/ai-api-manager.html')));return;}
+ if(url.pathname==='/settings-frame'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<script>window.modelChanges=0;window.addEventListener("apex:ai-models-changed",()=>modelChanges++)</script><iframe style="width:100%;height:95vh" src="/ai-api-manager"></iframe>');return;}
  if(url.pathname==='/mingsi-meeting' || url.pathname==='/quick-approval'){
   if(url.searchParams.get('experience')==='1'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<p id="experience">已进入体验页面</p>');return;}
   res.setHeader('Content-Type','text/html; charset=utf-8');res.end(`<meta name="stella-experience-route" content="${url.pathname}"><script src="/static/apex-customization.js" defer></script><label><input type="checkbox" id="customization-remember">知悉以上情况，不再提示</label><button id="customization-continue">打开明思律所版本体验</button>`);return;
@@ -20,7 +29,15 @@ const server=http.createServer(async(req,res)=>{
  if(url.pathname.startsWith('/api/')){
   let body='';for await(const chunk of req)body+=chunk;const payload=body?JSON.parse(body):{};
   if(url.pathname==='/api/appearance'){if(req.method==='PUT')profile={...profile,...payload};json(res,profile);return;}
-  if(url.pathname==='/api/ai-providers'){json(res,{providers:[builtin,...(custom?[publicCustom()]:[])],default_provider:'deepseek',default_model:'deepseek-flash',configured_count:custom?1:0,total_count:custom?2:1});return;}
+  if(url.pathname==='/api/ai-providers'){json(res,catalog());return;}
+  if(url.pathname==='/api/ai-providers/sync-models'&&req.method==='POST'){
+   syncCalls.push(url.search);
+   if(syncGate)await syncGate;
+   json(res,catalog());return;
+  }
+  if(url.pathname==='/api/ai-providers/qianwen'&&req.method==='PUT'){
+   lastPayload=payload;qianwen.configured=true;qianwen.key_masked='••••••••';json(res,{success:true,provider:qianwen});return;
+  }
   if(url.pathname==='/api/ai-providers/purposes'){
    if(req.method==='PUT')purpose=payload.purpose_models;
    json(res,{purposes:['judicial_messages','hearing_notice','case_intake'].map((key,i)=>({key,label:['司法短信分析','传票与开庭通知分析','新建案件智能识别'][i],overridden:!!purpose[key],selected_model:purpose[key]||'',model:purpose[key]||'deepseek-flash'}))});return;
@@ -31,13 +48,13 @@ const server=http.createServer(async(req,res)=>{
   if(url.pathname.endsWith('/balance')){json(res,{unsupported:true,message:'未提供余额接口'});return;}
   json(res,{});return;
  }
- const name=path.basename(url.pathname),candidate=path.join(root,'frontend',name);
+ const name=path.basename(url.pathname),candidate=path.join(root,'frontend',name==='settings-choices.css'?'styles/workspace':'',name);
  if(fs.existsSync(candidate)&&fs.statSync(candidate).isFile()){res.setHeader('Content-Type',name.endsWith('.css')?'text/css':'text/javascript');res.end(fs.readFileSync(candidate));return;}
  res.writeHead(404);res.end();
 });
 (async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='http://127.0.0.1:'+server.address().port;
- const browser=await chromium.launch({headless:true,channel:'chrome'});const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',error=>errors.push(error.message));
+ const browser=await chromium.launch({headless:true,executablePath:process.env.STELLA_CHROME_EXECUTABLE});const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',error=>errors.push(error.message));
  try{
   await page.goto(origin+'/settings');await page.getByText(/新用户，我可以/).waitFor();
   await page.locator('#appearance-user_name').fill('示例律师 <测试>');await page.locator('#appearance-firm_name').fill('示例律所');
@@ -66,11 +83,92 @@ const server=http.createServer(async(req,res)=>{
   await page.locator('#purposeToggle').click();await page.locator('#purposeToggle').click();assert.equal(await page.locator('[data-purpose="judicial_messages"]').inputValue(),model);
   await page.locator('[data-purpose-provider="case_intake"]').selectOption('');await page.locator('#savePurposeBtn').click();await page.waitForFunction(()=>document.querySelector('[data-purpose-provider="case_intake"]').value==='');assert.equal(purpose.case_intake,'');
   await page.getByRole('button',{name:'接入 Kimi API',exact:true}).click();assert.equal(await page.locator('#apiUrl').inputValue(),'https://api.moonshot.cn/v1/chat/completions');assert.equal(await page.locator('#protocolChat').getAttribute('aria-pressed'),'true');await page.locator('#cancelDrawer').click();
-  for(const width of [1440,1024])for(const dark of [false,true]){await page.setViewportSize({width,height:900});await page.evaluate(d=>document.body.classList.toggle('dark',d),dark);await page.screenshot({path:path.join(out,`api-${width}-${dark?'dark':'light'}.png`)});}
+  for(const width of [1440,1024])for(const dark of [false,true]){
+   await page.setViewportSize({width,height:900});
+   await page.evaluate(d=>{
+    window.scrollTo(0,0);
+    localStorage.setItem('theme',d?'dark':'light');
+    window.dispatchEvent(new StorageEvent('storage',{key:'theme'}));
+   },dark);
+   await page.screenshot({path:path.join(out,`api-${width}-${dark?'dark':'light'}.png`)});
+  }
   await page.locator(`[data-edit="${custom.id}"]`).click();await page.locator('#deleteCustom').click();assert(custom);await page.locator('#deleteCustom').click();await page.getByText('已移除自定义 API',{exact:true}).waitFor();assert.equal(custom,null);
+  let releaseSync;
+  syncGate=new Promise(resolve=>{releaseSync=resolve;});
+  syncCalls=[];
+  await page.clock.install();
+  const firstSync=page.waitForRequest(request=>request.url().endsWith('/api/ai-providers/sync-models')&&request.method()==='POST');
+  await page.goto(origin+'/settings-frame');
+  const frame=page.frameLocator('iframe');
+  await firstSync;
+  assert.deepEqual(await frame.locator('.provider-name strong').allTextContents(),['DeepSeek','千问 AI 平台']);
+  assert.deepEqual(await frame.locator('.guide-actions button').allTextContents(),['配置 DeepSeek','配置千问','查看配置指引']);
+  await frame.locator('#configureQianwen').click();
+  await frame.locator('#drawerTitle').waitFor();
+  assert.equal(await frame.locator('#drawerTitle').textContent(),'千问 AI 平台');
+  assert.equal(await frame.locator('#apiUrl').inputValue(),qianwen.api_url);
+  assert.equal(await frame.locator('#qianwenHelp a').getAttribute('href'),qianwen.portal_url);
+  assert.match(await frame.locator('#qianwenHelp').innerText(),/按量付费.*暂不支持 Token Plan/);
+  await frame.locator('#cancelDrawer').click();
+  await frame.locator('#defaultProvider').selectOption('qianwen');
+  await frame.locator('#defaultModelSelect').selectOption('qianwen:plus');
+  await frame.locator('#purposeToggle').click();
+  await frame.locator('[data-purpose-provider="case_intake"]').selectOption('qianwen');
+  await frame.locator('[data-purpose="case_intake"]').selectOption('qianwen:plus');
+  await frame.locator('[data-model-menu="deepseek"]').click();
+  const menu=frame.locator('[data-model-menu-panel="deepseek"]');
+  builtin.models[0].label='官方 Flash 新版';
+  builtin.model_sync={source:'官方模型表',updated_at:1780000000,message:''};
+  syncGate=null;releaseSync();
+  await menu.getByText(builtin.models[0].label,{exact:true}).waitFor();
+  assert.match(await menu.innerText(),/官方模型表.*上次更新/);
+  assert.equal(await frame.locator('#defaultModel').innerText(),builtin.models[0].label);
+  assert.equal(await frame.locator('#defaultModelSelect').inputValue(),'qianwen:plus');
+  assert.equal(await frame.locator('[data-purpose="case_intake"]').inputValue(),'qianwen:plus');
+  assert.equal(await page.evaluate(()=>window.modelChanges),1);
+  await frame.locator('#configureQianwen').click();
+  await frame.locator('#apiKey').fill('fixture-no-real-key');
+  const savedSync=page.waitForResponse(response=>response.url().endsWith('/api/ai-providers/sync-models'));
+  await frame.locator('#saveBtn').click();
+  await savedSync;
+  assert.equal(lastPayload.api_key,'fixture-no-real-key');
+  assert.equal(lastPayload.api_url,qianwen.api_url);
+  assert.equal(await frame.locator('#configuredCount').innerText(),'1');
+  builtin.model_sync.message='暂时无法连接，沿用上次模型列表';
+  await frame.locator('#refreshBtn').click();
+  await frame.getByText(/未能同步/).waitFor();
+  await frame.locator('[data-model-menu="deepseek"]').click();
+  await menu.getByText(/沿用上次模型列表/).waitFor();
+  assert.deepEqual(syncCalls,['','','?force=true']);
+  assert.equal(await page.evaluate(()=>window.modelChanges),2);
+  assert.equal(await frame.locator('#defaultModelSelect').inputValue(),'qianwen:plus');
+  assert.equal(await frame.locator('[data-purpose="case_intake"]').inputValue(),'qianwen:plus');
+  await page.locator('iframe').evaluate(element=>element.style.display='none');
+  await page.clock.fastForward(31*60*1000);
+  assert.equal(syncCalls.length,3);
+  builtin.model_sync.message='';
+  const resumed=page.waitForResponse(response=>response.url().endsWith('/api/ai-providers/sync-models'));
+  await page.locator('iframe').evaluate(element=>element.style.display='block');
+  await resumed;
+  await menu.getByText(/沿用上次模型列表/).waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>window.modelChanges),2);
+  await frame.locator('#defaultModelSelect').click();
+  const choice=frame.locator('.settings-choices [role=option]').getByText('千问 base',{exact:true});
+  qianwen.models[0].label='千问 更新版';
+  const periodic=page.waitForResponse(response=>response.url().endsWith('/api/ai-providers/sync-models'));
+  await page.clock.fastForward(31*60*1000);
+  await periodic;
+  await page.waitForFunction(()=>window.modelChanges===3);
+  await choice.click();
+  assert.equal(await frame.locator('#defaultModelSelect').inputValue(),'qianwen:base');
+  assert.equal(await frame.locator('#defaultModelSelect option:checked').innerText(),'千问 更新版');
+  assert.deepEqual(syncCalls,['','','?force=true','','']);
+  await page.setViewportSize({width:390,height:844});
+  await frame.locator('[data-model-menu="qianwen"]').click();
+  assert.equal(await frame.locator('.page').evaluate(el=>el.scrollWidth<=el.clientWidth),true);
   await page.goto(origin+'/mingsi-meeting');await page.locator('#customization-continue').click();await page.locator('#experience').waitFor();
   await page.goto(origin+'/mingsi-meeting');await page.locator('#customization-remember').check();await page.locator('#customization-continue').click();await page.locator('#experience').waitFor();
   await page.goto(origin+'/quick-approval');await page.locator('#experience').waitFor();
-  assert.deepEqual(errors,[]);console.log('APPEARANCE_API_NOTICE_UI_OK: profile and context greetings, unsaved drafts, OpenAI/Kimi presets, custom model purpose controls, removal, notice opt-out');
+  assert.deepEqual(errors,[]);console.log('APPEARANCE_API_NOTICE_UI_OK: profile, Qianwen setup, model sync and fallback, unsaved drafts, OpenAI/Kimi presets, purpose controls, removal, notice opt-out');
  }finally{await browser.close();server.close();}
 })().catch(error=>{console.error(error);server.close();process.exitCode=1;});

@@ -710,9 +710,12 @@ function findNoteLocatorMatch(locator, searchText, startIndex = 0) {
   for (const needle of candidates) {
     let found = locator.normalized.indexOf(needle, startIndex);
     if (found === -1 && startIndex > 0) found = locator.normalized.indexOf(needle);
-    if (found === -1) continue;
-
-    return noteLocatorMatchFromIndexes(locator, found, found + needle.length);
+    // 没有有效偏移的旧笔记按引文回查，优先命中可见正文。保留原坐标系。
+    while (found !== -1) {
+      const match = noteLocatorMatchFromIndexes(locator, found, found + needle.length);
+      if (!match?.start.node.parentElement.closest('[data-reader-source-toc]')) return match;
+      found = locator.normalized.indexOf(needle, found + needle.length);
+    }
   }
   return null;
 }
@@ -875,7 +878,7 @@ function activateExistingNote(bodyEl, noteId) {
 
 function scrollReaderToCenter(element) {
   const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
-  element.scrollIntoView({behavior, block: 'center'});
+  readerTocDestination(element, element.closest('.tab-article-body-text,.detail-body'))?.scrollIntoView({behavior, block: 'center'});
 }
 
 function scrollToNoteCardInTab(tabId, noteId, returnToBody = false) {

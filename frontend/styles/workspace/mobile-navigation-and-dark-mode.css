@@ -12,7 +12,10 @@
       var(--mobile-tabbar-content-height) + var(--mobile-tabbar-safe-height)
     );
   }
+}
 
+/* Match the drawer toggle and the desktop rail at the 768px boundary. */
+@media (max-width: 768px) {
   .sidebar,
   .sidebar.collapsed {
     position: fixed !important;
@@ -51,6 +54,9 @@
 
   /* 右利手拇指热区：关闭按钮放在右下方、底部功能区上方。 */
   .sidebar-mobile-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     position: fixed !important;
     top: auto !important;
     right: 16px !important;
@@ -95,7 +101,9 @@
   body.mobile-sidebar-open .tab-content-area {
     pointer-events: none;
   }
+}
 
+@media (max-width: 760px) {
   .tab-bar,
   body.sidebar-collapsed .tab-bar {
     left: 10px !important;

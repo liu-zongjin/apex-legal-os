@@ -11,7 +11,7 @@ const SIDEBAR_ICONS = {
 };
 
 const state = {
-  view: 'all',          // all | url | file | notes | laws | pending-domains
+  view: 'all',          // all | url | file | laws | pending-domains
   lawBranch: null,
   domain: null,         // 当前选中的领域
   subcategoryId: null,
@@ -169,6 +169,7 @@ const TAB_TYPES = {
   CASE_STATS: 'case_stats',
   KB_STATS: 'kb_stats',      // 知识库可视化统计
   KNOWLEDGE_EXPAND: 'knowledge_expand', // 探索
+  MY_NOTES: 'my_notes', // 我的笔记
   LEGAL_KNOWLEDGE: 'legal_knowledge', // 法律知识中心
   RECOMMENDATIONS: 'recommendations', // 今日推荐
   RESEARCH_PROJECTS: 'research_projects', // 案件研究
@@ -317,10 +318,11 @@ const SETTINGS_TAB_TYPES = new Set([
   TAB_TYPES.USER_MANUAL,
 ]);
 
-// 法律知识中心页面单独收纳，允许按具体法律结论同时打开多个实例。
+// 笔记与法律知识中心归为一组，后者允许按具体法律结论同时打开多个实例。
 // 该集合同时驱动顶部标签组和“已打开页面”总览分类，避免与效率工具混组。
 const KNOWLEDGE_CENTER_TAB_TYPES = new Set([
   TAB_TYPES.LEGAL_KNOWLEDGE,
+  TAB_TYPES.MY_NOTES,
 ]);
 
 // 一张网页面及卷宗下载进度共用标签组与全览分类。
@@ -386,6 +388,7 @@ const TAB_ICONS = {
   [TAB_TYPES.QUICK_APPROVAL]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M3 1.5h5.5L11 4v8.5H3z" stroke="currentColor" stroke-width="1.2"/><path d="M8.5 1.5V4H11M5 7h4M5 9.2h2.3" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><path d="M9.4 9.5l1.1 1.1 2-2.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   [TAB_TYPES.KB_STATS]: '<svg width="12" height="12" viewBox="0 0 14 14"><rect x="1.5" y="8" width="3" height="5" rx="0.5" stroke="currentColor" stroke-width="1.2" fill="none"/><rect x="5.5" y="5" width="3" height="8" rx="0.5" stroke="currentColor" stroke-width="1.2" fill="none"/><rect x="9.5" y="2" width="3" height="11" rx="0.5" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>',
   [TAB_TYPES.KNOWLEDGE_EXPAND]: '<svg width="12" height="12" viewBox="0 0 14 14"><circle cx="6" cy="6" r="4.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M9.5 9.5l3 3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M6 4v3l2 1" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
+  [TAB_TYPES.MY_NOTES]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.2" aria-hidden="true"><rect x="2" y="1.5" width="10" height="11" rx="2"/><path d="M4.5 4.5h5m-5 2.5h5m-5 2.5h2.8"/></svg>',
   [TAB_TYPES.LEGAL_KNOWLEDGE]: '<svg width="12" height="12" viewBox="0 0 14 14"><path d="M2 2.5h4.3L7.5 4H12v7.5H2z" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M4 6.5h6M4 8.8h4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.RECOMMENDATIONS]: '<svg width="12" height="12" viewBox="0 0 14 14"><path d="M7 1.7l1.3 3 3.2.3-2.4 2 .7 3.2L7 8.5l-2.8 1.7L4.9 7 2.5 5l3.2-.3L7 1.7z" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linejoin="round"/></svg>',
   [TAB_TYPES.RESEARCH_PROJECTS]: '<svg width="12" height="12" viewBox="0 0 14 14"><path d="M2 2.5h3.6l1 1.3H12v7.7H2z" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M4 6.5h6M4 8.8h4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
@@ -479,6 +482,18 @@ const CASE_DOCUMENT_TAB_TYPES = new Set([
  * @param {object} data - 额外数据（文章ID、URL等）
  */
 function openTab(type, title, data = {}, articleSearchMatch = null) {
+  // 从保存视图传来的检索条件只在本次激活时使用，避免将查询写到工作区快照里。
+  const switchOptions = { articleSearchMatch };
+  if (type === TAB_TYPES.MY_NOTES) {
+    switchOptions.notesOptions = data;
+    data = {};
+  }
+  const openingNoteSource = (type === TAB_TYPES.ARTICLE && articleSearchMatch?.noteId) ||
+    (type === TAB_TYPES.FADA_WANG && data.itemId);
+  if (openingNoteSource && $(tabState.activeTabId)?.notesWorkspace) {
+    data.notesReturnTabId = tabState.activeTabId;
+  }
+
   // 检查是否已存在相同实例的标签（除了主标签）。法律知识中心按 claim_id
   // 区分具体结论页，因此不同结论可以同时打开。
   if (type !== TAB_TYPES.MAIN) {
@@ -487,6 +502,7 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
       (type === TAB_TYPES.MAIN || 
        (type === TAB_TYPES.ARTICLE && t.data.articleId === data.articleId) ||
        (type === TAB_TYPES.LEGAL_KNOWLEDGE && Number(t.data?.claimId || 0) === Number(data.claimId || 0)) ||
+       (type === TAB_TYPES.MY_NOTES) ||
        (type === TAB_TYPES.FADA_WANG) ||
        (type === TAB_TYPES.INTEREST_CALC) ||
        (CASE_DOCUMENT_TAB_TYPES.has(type) && Number(t.data?.caseId || 0) === Number(data.caseId || 0)) ||
@@ -548,15 +564,23 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
         const frame = document.getElementById(existingTab.id)?.querySelector('.legal-knowledge-frame');
         if (entryChanged && frame) frame.src = legalKnowledgeFrameSrc(existingTab);
       }
-      // 切换到已存在的标签
-      switchTab(existingTab.id);
-      // 如果是文章，刷新内容
-      if (type === TAB_TYPES.ARTICLE && data.articleId) {
-        loadArticleInTab(existingTab.id, data.articleId, articleSearchMatch);
+      // 工作区重载后，后台标签可能尚未挂载；此时由 switchTab 一次性加载并定位。
+      const mounted = $(existingTab.id);
+      if (type === TAB_TYPES.ARTICLE || type === TAB_TYPES.FADA_WANG) {
+        existingTab.data.notesReturnTabId = data.notesReturnTabId;
       }
-      if (type === TAB_TYPES.FADA_WANG && data.itemId) {
-        existingTab.data = { ...existingTab.data, itemId: data.itemId };
-        navigateFadaTabToItem(existingTab.id, data.itemId);
+      if (!mounted && type === TAB_TYPES.FADA_WANG && data.itemId) existingTab.data.itemId = data.itemId;
+      switchTab(existingTab.id, switchOptions);
+      if (mounted && type === TAB_TYPES.ARTICLE && data.articleId) {
+        // 已打开的阅读器可能有尚未提交的笔记，原位跳转保留输入框与选区。
+        if (articleSearchMatch?.noteId && $(`tab-detail-body-${existingTab.id}`)) {
+          jumpToNoteInTab(existingTab.id, articleSearchMatch.noteId);
+        } else {
+          loadArticleInTab(existingTab.id, data.articleId, articleSearchMatch);
+        }
+      }
+      if (mounted && type === TAB_TYPES.FADA_WANG && data.itemId) {
+        if (navigateFadaTabToItem(existingTab.id, data.itemId)) existingTab.data.itemId = data.itemId;
       }
       saveTabsState();
       return;
@@ -579,7 +603,7 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
   renderTabs();
   
   // 切换到新标签
-  switchTab(tab.id);
+  switchTab(tab.id, switchOptions);
   saveTabsState();
 }
 
@@ -687,6 +711,10 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
     case TAB_TYPES.KNOWLEDGE_EXPAND:
       // 探索
       pageEl.innerHTML = `<iframe src="/knowledge-expand" class="tab-iframe" frameborder="0"></iframe>`;
+      break;
+
+    case TAB_TYPES.MY_NOTES:
+      mountMyNotes(pageEl);
       break;
 
     case TAB_TYPES.LEGAL_KNOWLEDGE:
@@ -1678,7 +1706,7 @@ function applyRelationHighlights(root, mentions) {
   const nodes = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
-      return node.length < 2 || node.parentElement.closest('mark,button,script,style,.note-anchor-badge,.pdf-page-note-badge,.pdf-source-text')
+      return node.length < 2 || node.parentElement.closest('[data-reader-source-toc],mark,button,script,style,.note-anchor-badge,.pdf-page-note-badge,.pdf-source-text')
         ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
     },
   });
@@ -2451,7 +2479,8 @@ function findCitationQuoteNode(root, quote) {
   // A provision's canonical title uses Arabic digits, while the rendered law
   // may use Chinese digits and split the label across inline elements.
   const number = citationProvisionNumber(normalized);
-  const blocks = [...root.querySelectorAll('p, li, blockquote, h1, h2, h3, h4, div.body-paragraph')];
+  const blocks = [...root.querySelectorAll('p, li, blockquote, h1, h2, h3, h4, div.body-paragraph')]
+    .filter(block => !block.closest('[data-reader-source-toc]'));
   if (number !== null) {
     return blocks.find(block => {
       const label = block.textContent.replace(/\s+/g, '').match(/^第([0-9〇零一二两三四五六七八九十百千万]+)条(?!之)/);
@@ -2462,7 +2491,9 @@ function findCitationQuoteNode(root, quote) {
   const candidates = [normalized.slice(0, 60), normalized.slice(0, 36), normalized.slice(0, 20)];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
   const nodes = [];
-  while (walker.nextNode()) nodes.push(walker.currentNode);
+  while (walker.nextNode()) {
+    if (!walker.currentNode.parentElement?.closest('[data-reader-source-toc]')) nodes.push(walker.currentNode);
+  }
   for (const candidate of candidates) {
     if (candidate.length < 6) continue;
     const compactCandidate = candidate.replace(/\s+/g, '');
@@ -2473,12 +2504,20 @@ function findCitationQuoteNode(root, quote) {
   return null;
 }
 
+// 搜索摘要与旧笔记保留原文偏移。命中隐藏目录时，跟随目录链接定位到正文。
+function readerTocDestination(element, bodyEl) {
+  const entry = element?.closest('[data-reader-source-toc]');
+  if (!entry) return element;
+  const key = entry.querySelector('[data-article-toc-target]')?.dataset.articleTocTarget;
+  return key && bodyEl?.querySelector(`[data-article-toc-anchor="${CSS.escape(key)}"]`);
+}
+
 function highlightCitationTarget(targetNode, bodyEl, scroller = null) {
   if (!targetNode || !bodyEl) return;
   bodyEl.querySelectorAll('.citation-target-highlight').forEach(el => {
     el.classList.remove('citation-target-highlight');
   });
-  const element = targetNode.nodeType === Node.TEXT_NODE ? targetNode.parentElement : targetNode;
+  const element = readerTocDestination(targetNode.nodeType === Node.TEXT_NODE ? targetNode.parentElement : targetNode, bodyEl);
   const block = element?.closest('p, li, blockquote, h1, h2, h3, h4, div.body-paragraph') || element;
   if (!block || block === bodyEl) return;
   block.classList.add('citation-target-highlight');
@@ -3000,7 +3039,7 @@ function highlightVisibleText(root, keyword, sectionName = '正文') {
       const parent = node.parentElement;
       if (!parent || !node.nodeValue) return NodeFilter.FILTER_REJECT;
       if (parent.isContentEditable) return NodeFilter.FILTER_REJECT;
-      if (parent.closest('script,style,textarea,input,button,mark.detail-search-mark,.note-anchor-badge,.pdf-source-text,.pdf-page-note-btn,.pdf-page-note-badge')) {
+      if (parent.closest('[data-reader-source-toc],script,style,textarea,input,button,mark.detail-search-mark,.note-anchor-badge,.pdf-source-text,.pdf-page-note-btn,.pdf-page-note-badge')) {
         return NodeFilter.FILTER_REJECT;
       }
       return NodeFilter.FILTER_ACCEPT;
@@ -3971,9 +4010,12 @@ function findNoteLocatorMatch(locator, searchText, startIndex = 0) {
   for (const needle of candidates) {
     let found = locator.normalized.indexOf(needle, startIndex);
     if (found === -1 && startIndex > 0) found = locator.normalized.indexOf(needle);
-    if (found === -1) continue;
-
-    return noteLocatorMatchFromIndexes(locator, found, found + needle.length);
+    // 没有有效偏移的旧笔记按引文回查，优先命中可见正文。保留原坐标系。
+    while (found !== -1) {
+      const match = noteLocatorMatchFromIndexes(locator, found, found + needle.length);
+      if (!match?.start.node.parentElement.closest('[data-reader-source-toc]')) return match;
+      found = locator.normalized.indexOf(needle, found + needle.length);
+    }
   }
   return null;
 }
@@ -4136,7 +4178,7 @@ function activateExistingNote(bodyEl, noteId) {
 
 function scrollReaderToCenter(element) {
   const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
-  element.scrollIntoView({behavior, block: 'center'});
+  readerTocDestination(element, element.closest('.tab-article-body-text,.detail-body'))?.scrollIntoView({behavior, block: 'center'});
 }
 
 function scrollToNoteCardInTab(tabId, noteId, returnToBody = false) {
@@ -4288,9 +4330,11 @@ function renderTabs() {
     `;
   }
 
+  const notesOnly = knowledgeCenterTabs.length === 1 && knowledgeCenterTabs[0].type === TAB_TYPES.MY_NOTES;
   tabsHtml += renderWorkspaceTabGroupMarkup('knowledge-center', knowledgeCenterTabs, {
-    label: '知识中心',
-    icon: TAB_ICONS[TAB_TYPES.LEGAL_KNOWLEDGE],
+    label: notesOnly ? '我的笔记' : '知识中心',
+    icon: TAB_ICONS[notesOnly ? TAB_TYPES.MY_NOTES : TAB_TYPES.LEGAL_KNOWLEDGE],
+    directTabId: notesOnly ? knowledgeCenterTabs[0].id : null,
     unit: '个页面'
   });
 
@@ -4367,7 +4411,7 @@ function renderWorkspaceTabGroupMarkup(kind, tabs, config) {
   if (!tabs.length) return '';
   const active = tabs.some(tab => tab.id === tabState.activeTabId) ? 'active' : '';
   return `
-    <div class="tab-item workspace-tab-group ${kind}-tab-group ${active}" role="button" aria-haspopup="menu" aria-expanded="false" aria-label="${config.label}，共 ${tabs.length} ${config.unit}" tabindex="0" data-workspace-group="${kind}">
+    <div class="tab-item workspace-tab-group ${kind}-tab-group ${active}" role="button" aria-haspopup="menu" aria-expanded="false" aria-label="${config.label}，共 ${tabs.length} ${config.unit}" tabindex="0" data-workspace-group="${kind}"${config.directTabId ? ` data-direct-tab-id="${escapeHtml(config.directTabId)}"` : ''}>
       <span class="tab-icon">${config.icon}</span>
       <span class="tab-title" title="${config.label}">${config.label}</span>
       <span class="article-tab-count workspace-tab-count" aria-hidden="true">${tabs.length}</span>
@@ -4690,7 +4734,7 @@ function syncArticleContextFromTab(tab) {
 /**
  * 切换标签页
  */
-function switchTab(tabId, { sidebarState = null } = {}) {
+function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearchMatch = null } = {}) {
   requestAnimationFrame(() => syncAskAccountBalance());
   _suspendBodyEditorForTabSwitch(tabId);
   const contentArea = $('tab-content-area');
@@ -4727,7 +4771,7 @@ function switchTab(tabId, { sidebarState = null } = {}) {
     restoreHibernatedTab(tabId);
   } else if (tabId !== 'main' && !$(tabId)) {
     const tab = tabState.tabs.find(t => t.id === tabId);
-    if (tab) createTabPage(tab);
+    if (tab) createTabPage(tab, articleSearchMatch);
   }
 
   // 更新激活状态
@@ -4764,6 +4808,7 @@ function switchTab(tabId, { sidebarState = null } = {}) {
     targetPage.style.overflow = 'hidden';
   }
   if (isAskWorkspaceTab(switchingTab)) mountAskPanelInTab(switchingTab, targetPage);
+  if (switchingTab?.type === TAB_TYPES.MY_NOTES) targetPage.notesWorkspace.activate(notesOptions);
   window.ApexPerformance?.publishPageActivity(tabId);
   
   // 切回已加载的文章阅读页时恢复上次阅读位置（display 切换会把 scrollTop 压回 0）
@@ -4771,7 +4816,7 @@ function switchTab(tabId, { sidebarState = null } = {}) {
     const articleId = Number(switchingTab.data?.articleId || 0);
     if (articleId) {
       resumeArticleKnowledgePolling();
-      requestAnimationFrame(() => {
+      if (!articleSearchMatch) requestAnimationFrame(() => {
         if (tabState.activeTabId !== tabId) return;
         const scroller = document.getElementById(tabId)?.querySelector('.tab-article-body');
         if (!scroller) return;
@@ -4849,6 +4894,12 @@ function switchTab(tabId, { sidebarState = null } = {}) {
   _resumeBodyEditorForActiveTab();
 }
 
+function hasPendingNoteWrite(tabs) {
+  if (!tabs.some(tab => tab.type === TAB_TYPES.MY_NOTES && $(tab.id)?.notesWorkspace?.busy)) return false;
+  showToast('正在保存笔记更改，请稍后再关闭。');
+  return true;
+}
+
 // 单个关闭、整组关闭和全部关闭都释放同一份阅读状态。
 function removeClosedTabPage(tab) {
   if (tab.type === TAB_TYPES.ARTICLE) {
@@ -4857,7 +4908,9 @@ function removeClosedTabPage(tab) {
     state.pendingPdfPageNoteByTab?.delete(tab.id);
     if (_readerSelectionContext?.tabId === tab.id) _hideReaderSelectionMenu();
   }
-  $(tab.id)?.remove();
+  const page = $(tab.id);
+  page?.notesWorkspace?.destroy?.();
+  page?.remove();
 }
 
 function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = false) {
@@ -4868,6 +4921,7 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
   const tabIndex = tabState.tabs.findIndex(t => t.id === tabId);
   if (tabIndex === -1) return;
   const closingTab = tabState.tabs[tabIndex];
+  if (hasPendingNoteWrite([closingTab])) return;
   const wasActiveForCitationReturn = tabState.activeTabId === tabId;
   if (closingTab.type === TAB_TYPES.ARTICLE && tabState.activeTabId === tabId
       && $('edit-body-modal')?.classList.contains('open')) _persistActiveBodyEditorSession();
@@ -4895,7 +4949,9 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
   const readingNoteReturn = closingTab.type === TAB_TYPES.ARTICLE ? closingTab.data?.caseReadingReturn : null;
   const claimArticleReturn = closingTab.type === TAB_TYPES.LEGAL_KNOWLEDGE && tabState.tabs.find(tab =>
     tab.id === closingTab.data?.sourceArticleTabId && tab.type === TAB_TYPES.ARTICLE);
-  const returnTabId = readingNoteReturn?.tabId || claimArticleReturn?.id || ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI, TAB_TYPES.CASE_FILES].includes(closingTab.type)
+  const notesReturn = closingTab.data?.notesReturnTabId && tabState.tabs.find(tab =>
+    tab.id === closingTab.data.notesReturnTabId && tab.type === TAB_TYPES.MY_NOTES);
+  const returnTabId = notesReturn?.id || readingNoteReturn?.tabId || claimArticleReturn?.id || ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI, TAB_TYPES.CASE_FILES].includes(closingTab.type)
     ? (closingTab.data?.returnTabId || fallbackCaseManagerTab)
     : null);
   if (isAskWorkspaceTab(closingTab) && document.getElementById(closingTab.id)?.contains(document.getElementById('ask-panel'))) detachAskPanelFromTab();
@@ -4952,7 +5008,7 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
     });
   }
 
-  if (askReturnState && wasActiveForCitationReturn) restoreAskCitationReturn(askReturnState);
+  if (!notesReturn && askReturnState && wasActiveForCitationReturn) restoreAskCitationReturn(askReturnState);
 }
 
 let closeAllTabsConfirmEventsBound = false;
@@ -5048,7 +5104,7 @@ function closeAllOpenTabs() {
 
 function confirmCloseAllOpenTabs() {
   hideCloseAllTabsConfirmPopover();
-  if (!tabState.tabs.length) return;
+  if (!tabState.tabs.length || hasPendingNoteWrite(tabState.tabs)) return;
 
   if (tabState.tabs.some(isAskWorkspaceTab)) detachAskPanelFromTab();
   flushAllArticleReadPositions();
@@ -5068,7 +5124,7 @@ function confirmCloseAllOpenTabs() {
 
 function closeAllTabsByType(type, successMessage) {
   const matchingTabs = tabState.tabs.filter(tab => tab.type === type);
-  if (!matchingTabs.length) return;
+  if (!matchingTabs.length || hasPendingNoteWrite(matchingTabs)) return;
 
   const closingIds = new Set(matchingTabs.map(tab => tab.id));
   flushAllArticleReadPositions();
@@ -5092,7 +5148,7 @@ function closeAllTabsByType(type, successMessage) {
 function closeAllTabsByTypes(types, successMessage) {
   const typeSet = new Set(types);
   const matchingTabs = tabState.tabs.filter(tab => typeSet.has(tab.type));
-  if (!matchingTabs.length) return;
+  if (!matchingTabs.length || hasPendingNoteWrite(matchingTabs)) return;
 
   const closingIds = new Set(matchingTabs.map(tab => tab.id));
   flushAllArticleReadPositions();
@@ -5166,6 +5222,7 @@ function getOpenPageTypeLabel(type) {
     [TAB_TYPES.KB_STATS]: '数据统计',
     [TAB_TYPES.KNOWLEDGE_EXPAND]: '探索',
     [TAB_TYPES.LEGAL_KNOWLEDGE]: '知识中心',
+    [TAB_TYPES.MY_NOTES]: '阅读笔记',
     [TAB_TYPES.RECOMMENDATIONS]: '今日推荐',
     [TAB_TYPES.RESEARCH_PROJECTS]: '案件研究',
     [TAB_TYPES.CASE_MANAGER]: '案件管理',
@@ -5528,6 +5585,7 @@ function initOpenPagesOverview() {
     [TAB_TYPES.KB_STATS]: ['近7天', '近30天', '近90天', '知识库整理工作台 ↗'],
     [TAB_TYPES.KNOWLEDGE_EXPAND]: ['开始法律检索', '调整检索范围', '查看监测中心', '全部历史'],
     [TAB_TYPES.LEGAL_KNOWLEDGE]: ['查知识', '5分钟复习', '结论审核', '刷新'],
+    [TAB_TYPES.MY_NOTES]: ['新建笔记', '刷新笔记', '导出笔记'],
     [TAB_TYPES.RECOMMENDATIONS]: ['换一批', '打开第一篇'],
     [TAB_TYPES.CASE_MANAGER]: ['新增', '新增系列案件', '案件日历', '刷新'],
     [TAB_TYPES.COURT_DIRECTORY]: ['同步案件资料', '导入公开链接', '上传通讯录照片'],
@@ -5893,6 +5951,10 @@ function goToMainView() {
   switchTab('main');
 }
 
+function openMyNotesTab(options = {}) {
+  openTab(TAB_TYPES.MY_NOTES, '我的笔记', options);
+}
+
 /**
  * 打开文章详情（作为新标签页）
  */
@@ -5910,8 +5972,25 @@ function openFadaWangTab() {
 function navigateFadaTabToItem(tabId, itemId) {
   const page = $(tabId);
   const iframe = page?.querySelector('.tab-iframe');
-  if (!iframe || !itemId) return;
-  iframe.src = `/fada-wang?item=${encodeURIComponent(itemId)}`;
+  if (!iframe || !itemId) return false;
+  const doc = iframe.contentDocument;
+  const target = `/fada-wang?item=${encodeURIComponent(itemId)}`;
+  if (doc?.querySelector(`[data-fada-id="${CSS.escape(itemId)}"]`)) {
+    const win = iframe.contentWindow;
+    win.history.replaceState(win.history.state, '', target);
+    win.jumpToRequestedFadaItem();
+    return true;
+  }
+  // 例如目标被答问筛选条件隐藏时，仅在没有笔记草稿的情况下重载。
+  const draft = Array.from(doc?.querySelectorAll('.qa-notes-textarea') || [])
+    .find(input => input.value !== input.defaultValue);
+  if (draft) {
+    showToast('法答网有未保存的笔记，请先处理后再跳转', 'warning');
+    draft.focus();
+    return false;
+  }
+  iframe.src = target;
+  return true;
 }
 
 function openFadaNoteInTab(itemId) {
@@ -8534,6 +8613,11 @@ window.addEventListener('message', function(event) {
 function closeStatsAndFilter(view) {
   // 1. 找到并关闭统计标签页
   const kbStatsTab = tabState.tabs.find(t => t.type === TAB_TYPES.KB_STATS);
+  if (view === 'notes') {
+    openMyNotesTab({ query: '' });
+    if (kbStatsTab) closeTab(kbStatsTab.id);
+    return;
+  }
   if (kbStatsTab) {
     closeTab(kbStatsTab.id);
   }
@@ -8543,13 +8627,13 @@ function closeStatsAndFilter(view) {
   
   // 3. 延迟执行筛选，确保视图已切换
   setTimeout(() => {
-    if (view === 'all' || view === 'notes') {
+    if (view === 'all') {
       switchView(view);
     } else {
       switchView('list');
       filterBySource(view);
     }
-    const labels = { all: '全部知识', url: '网页来源', file: '本地文档', notes: '阅读笔记' };
+    const labels = { all: '全部知识', url: '网页来源', file: '本地文档' };
     showToast(`已切换到：${labels[view] || '知识列表'}`);
   }, 100);
 }
@@ -9556,6 +9640,7 @@ function renderWebArticleToc(root, imports) {
     const prefix = `web-import-${articleIndex}-`;
     const entries = webOutlineEntries(article, { decorate: true });
     const sourceEntries = article.querySelectorAll('.body-web-toc-entry');
+    if (entries.length && sourceEntries.length) markReaderSourceToc(article);
     const targetsBySource = new Map();
     article.querySelectorAll('[data-web-anchor]').forEach(node => {
       targetsBySource.set(node.dataset.webAnchor, node);
@@ -9605,7 +9690,7 @@ function renderWebArticleToc(root, imports) {
 function markLegacyWebToc(root) {
   const blocks = [...root.children];
   const titleIndex = blocks.slice(0, 30).findIndex(node =>
-    node.matches('p,h1,h2,h3,h4,h5,h6') && /^(?:目录|目次)[:：]?$/.test(node.textContent.trim()));
+    node.matches('p,h1,h2,h3,h4,h5,h6') && isArticleTocTitle(node.textContent));
   if (titleIndex < 0) return;
   const matched = [];
   const keys = new Set();
@@ -9624,7 +9709,8 @@ function markLegacyWebToc(root) {
     matched.push(row);
   }
   if (matched.length < 2) return;
-  for (const row of matched) {
+  const title = blocks[titleIndex];
+  for (const row of [title, ...matched]) {
     const paragraph = row.matches('p') ? row : document.createElement('p');
     if (paragraph !== row) {
       paragraph.style.cssText = row.style.cssText;
@@ -9632,8 +9718,18 @@ function markLegacyWebToc(root) {
       row.replaceWith(paragraph);
     }
     paragraph.classList.remove('body-heading', 'body-heading-secondary', 'body-label-heading', 'body-toc-entry');
-    paragraph.classList.add('body-web-toc-entry');
+    paragraph.classList.add(row === title ? 'body-web-toc-label' : 'body-web-toc-entry');
   }
+}
+
+// 原目录保留在 DOM 中，笔记、引文偏移和编辑器仍以完整原文为准。
+// 只有阅读视图隐藏这些节点，保存正文时净化器会移除临时属性。
+function markReaderSourceToc(root) {
+  // 有些旧文只给条目标了目录样式，标题仍是普通段落。
+  const label = root.querySelector('.body-toc-entry,.body-web-toc-entry')?.previousElementSibling;
+  if (label && isArticleTocTitle(label.textContent)) label.dataset.readerSourceToc = '';
+  root.querySelectorAll('.body-toc-heading,.body-toc-entry,.body-web-toc,.body-web-toc-label,.body-web-toc-entry')
+    .forEach(node => { node.dataset.readerSourceToc = ''; });
 }
 
 function enhanceArticleTocHtml(html, isWebArticle = false) {
@@ -9651,11 +9747,14 @@ function prepareArticleTocDom(root, isWebArticle) {
   // 兼容历史入库数据：旧版会把法条列举项、案号和裁判文书中的句子残片
   // 标成标题。只在显示层修复明确错误，不改写数据库中的原始正文。
   if (!explicitLayout) {
-    if (isWebArticle) markLegacyWebToc(root);
+    if (isWebArticle && !root.querySelector('p.body-toc-entry')) markLegacyWebToc(root);
     repairExistingArticleTocEntries(root);
     repairArticleBodyStructure(root);
     const generated = prepareArticleTocStructure(root, isWebArticle);
-    if (generated) return generated;
+    if (generated) {
+      if (root.querySelector('.body-web-toc-entry')) markReaderSourceToc(root);
+      return generated;
+    }
   }
 
   const tocEntries = Array.from(root.querySelectorAll('p.body-toc-entry, li.body-toc-entry'));
@@ -9679,6 +9778,7 @@ function prepareArticleTocDom(root, isWebArticle) {
       lastTocEntry.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING
     ));
 
+    if (!explicitLayout && !isWebArticle) restoreWordHeadingNumbers(tocEntries, headingCandidates);
     const headingsByText = new Map();
     headingCandidates.forEach(heading => {
       const key = normalizeArticleHeadingText(articleTocText(heading));
@@ -9763,9 +9863,11 @@ function prepareArticleTocDom(root, isWebArticle) {
     pdfTocEntries.forEach(entry => entry.remove());
   }
 
-  // 系统自动生成的目录只显示在左侧智能目录栏，不再插入正文。
-  // 原文自带的目录（如 Word 导入）保持原样。
+  // 仅移除临时生成的段落。未能定位正文的原目录仍可在阅读页查看。
   root.querySelectorAll('p.body-toc-generated').forEach(node => node.remove());
+  if (toc.some(item => item.targetKey) && root.querySelector('.body-toc-entry,.body-web-toc-entry')) {
+    markReaderSourceToc(root);
+  }
 
   return toc;
 }
@@ -9775,6 +9877,10 @@ function normalizeArticleHeadingText(value) {
     .replace(/[\s\u00a0\u3000]+/g, '')
     .replace(/[：:]+$/g, '')
     .trim();
+}
+
+function isArticleTocTitle(value) {
+  return /^(?:目录|目次)$/.test(normalizeArticleHeadingText(value));
 }
 
 function isMajorNumberedArticleHeading(value) {
@@ -9898,14 +10004,73 @@ function minorNumberedHeadingLevel(node) {
   return 0;
 }
 
+// 旧 Word 导入将段内换行原样存进了 <p>。只在条文段内恢复这些明确
+// 的行界，从末尾取出各行，保留跨行的行内格式和笔记所依赖的文字顺序。
+function splitWordStatuteParagraph(node, raw) {
+  const clause = /^\s*(第[一二三四五六七八九十百千零〇两\d]+条(?:之[一二三四五六七八九十\d]+)?)(?=\s)/;
+  if (!clause.test(raw) || node.closest('table,blockquote')
+      || node.querySelector('br,img,input,code')) return;
+
+  const breaks = [];
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    for (const match of text.data.matchAll(/\n+/g)) breaks.push([text, match.index + match[0].length]);
+  }
+  const range = document.createRange();
+  const paragraphs = [node];
+  for (const [text, offset] of breaks.reverse()) {
+    range.setStart(text, offset);
+    range.setEnd(node, node.childNodes.length);
+    const paragraph = node.cloneNode(false);
+    paragraph.append(range.extractContents());
+    if (!paragraph.textContent.trim()) continue;
+    node.after(paragraph);
+    paragraphs.push(paragraph);
+  }
+  for (const paragraph of paragraphs) {
+    const first = paragraph.firstChild;
+    const label = first?.nodeType === Node.TEXT_NODE && first.data.match(clause);
+    if (label) {
+      const strong = document.createElement('strong');
+      strong.textContent = label[1];
+      first.replaceWith(strong, '　' + first.data.slice(label[0].length).trimStart());
+    }
+    if (classifyArticleBlockText(paragraph.textContent) === 'body-list-item') {
+      paragraph.classList.add('body-list-item');
+    }
+  }
+}
+
+// Word 自动编号可能只出现在原目录里。整组标题按顺序逐一对应才补显，
+// 借用目录已有的编号属性，不把推导出的章号写进正文或笔记偏移。
+function restoreWordHeadingNumbers(entries, headings) {
+  if (entries.length < 2 || entries.length !== headings.length) return;
+  const missing = [];
+  for (const [index, entry] of entries.entries()) {
+    const full = normalizeArticleHeadingText(entry.textContent);
+    const match = full.match(/^(第[一二三四五六七八九十百千零〇两\d]+(?:分编|编|章|节|部分))(.+)$/);
+    const heading = headings[index];
+    if (!match || !heading.matches('p')) return;
+    const title = normalizeArticleHeadingText(heading.textContent);
+    if (title === full) continue;
+    if (title !== match[2]) return;
+    missing.push([heading, match[1]]);
+  }
+  for (const [heading, label] of missing) {
+    heading.dataset.listLabel = label;
+    heading.classList.remove('body-heading', 'body-heading-secondary');
+    heading.classList.add('body-centered', label.endsWith('节') ? 'body-heading-secondary' : 'body-heading');
+  }
+}
+
 /**
- * 修复法规来源中常见的两个粘连排版问题：
+ * 修复法规来源中常见的粘连排版问题：
  *  1. “目　录第一章　总则”被放在同一段；
  *  2. “第三章　管理人第二十二条……”的章节标题与首条正文粘在同一段。
  *
  * 这里只拆分明确的法律结构标记，不对普通自然段做主观断句。
  */
-function splitMergedLegalStructureBlocks(root) {
+function splitMergedLegalStructureBlocks(root, isWebArticle) {
   const cnNumber = '[一二三四五六七八九十百千零〇两\\d]+';
   const blocks = Array.from(root.querySelectorAll('p, h1, h2, h3, h4, h5, h6'));
 
@@ -9929,6 +10094,7 @@ function splitMergedLegalStructureBlocks(root) {
   Array.from(root.querySelectorAll('p')).forEach(node => {
     if (node.classList.contains('body-toc-heading')) return;
     const rawText = String(node.textContent || '').trim();
+    if (!isWebArticle && rawText.includes('\n')) splitWordStatuteParagraph(node, rawText);
     const mergedHeading = rawText.match(new RegExp(
       `^((?:第${cnNumber}章|第${cnNumber}节)[\\s\\u00a0\\u3000]*[\\u4e00-\\u9fffA-Za-z0-9、·]{1,30}?)(?=第${cnNumber}条)`
     ));
@@ -9962,7 +10128,7 @@ function prepareArticleTocStructure(root, isWebArticle = false) {
   // 避免隐藏文字层中的零散标题混入目录、打乱页面顺序。
   if (root.querySelector('.pdf-page-gallery')) return;
 
-  splitMergedLegalStructureBlocks(root);
+  splitMergedLegalStructureBlocks(root, isWebArticle);
 
   // 兼容历史入库数据：空目录占位段（段落还在、文字已删空）和存进正文的
   // “系统生成目录”都会让下方判定提前退出，先清理再决定是否生成目录。
@@ -10017,9 +10183,7 @@ function prepareArticleTocStructure(root, isWebArticle = false) {
     return;
   }
 
-  const tocTitleIndex = blocks.findIndex(node => (
-    /^目录(?:[：:]|$)/.test(normalizeArticleHeadingText(node.textContent))
-  ));
+  const tocTitleIndex = blocks.findIndex(node => isArticleTocTitle(node.textContent));
   if (tocTitleIndex >= 0 && !root.querySelector('.body-web-toc-entry')) {
     const tocTitle = blocks[tocTitleIndex];
     const possibleEntries = [];
@@ -10032,8 +10196,9 @@ function prepareArticleTocStructure(root, isWebArticle = false) {
       const key = normalizeArticleHeadingText(text);
       const level = articleHeadingLevel(node);
 
-      // 目录后的首个重复标题通常就是正文开始处。
-      if (possibleEntries.length && seen.has(key)) break;
+      // 顶层标题重复时才进入正文，允许前面有序言，也允许跨章有同名节。
+      if (seen.has(key) && (key === possibleEntries[0].key
+          || articleTocLevel(node) <= articleTocLevel(possibleEntries[0].node))) break;
       // 目录条目可含编/章/节等多级结构（“第一编 总则 / 第一章 / 第一节”），
       // 只要是标题就继续收集，直到正文开始；条目显示层级由 articleTocLevel
       // 细分，培训提纲等（一）/1、编号项组成的目录同样保留三级结构。
@@ -10044,18 +10209,18 @@ function prepareArticleTocStructure(root, isWebArticle = false) {
       seen.add(key);
     }
 
-    // 一次反向遍历找到每行目录之后最近的同名段落。
+    // 仅在目录之后按顺序配对，不能把目录里的另一条同名节作为目标。
     const following = new Map();
+    const lastEntryIndex = possibleEntries.at(-1)?.index ?? blocks.length;
+    for (let i = blocks.length - 1; i > lastEntryIndex; i--) {
+      const key = normalizeArticleHeadingText(articleTocText(blocks[i]));
+      if (!seen.has(key)) continue;
+      if (!following.has(key)) following.set(key, []);
+      following.get(key).push(blocks[i]);
+    }
     const matchedEntries = [];
-    let cursor = blocks.length - 1;
-    for (let i = possibleEntries.length - 1; i >= 0; i--) {
-      const entry = possibleEntries[i];
-      while (cursor > entry.index) {
-        const node = blocks[cursor--];
-        const key = normalizeArticleHeadingText(articleTocText(node));
-        if (seen.has(key)) following.set(key, node);
-      }
-      const target = following.get(entry.key);
+    for (const entry of possibleEntries) {
+      const target = following.get(entry.key)?.pop();
       if (target) matchedEntries.push({ ...entry, target });
     }
 
@@ -10601,7 +10766,7 @@ function legacyTextToHtml(text, keepLineBreaks = false) {
   const blocks = [];
   originalBlocks.forEach(block => {
     const singleLines = block.split('\n').map(line => line.trim()).filter(Boolean);
-    const hasTocTitle = singleLines.some(line => /^目录(?:\s*[：:]\s*)?$/.test(line.replace(/<[^>]+>/g, '').trim()));
+    const hasTocTitle = singleLines.some(line => isArticleTocTitle(line.replace(/<[^>]+>/g, '')));
     const structuralLineCount = singleLines.filter(line => {
       const type = classifyLegacyTextBlock(line);
       return type === 'body-heading' || type === 'body-heading-secondary';
@@ -10818,12 +10983,10 @@ function repairArticleBodyStructure(root) {
   });
 }
 
-/** 纠正旧 Word 导入中“目录状态未结束，整篇正文都变成目录项”的问题。 */
+/** 旧 Word 导入可能把正文开头的连续章、节，甚至条文也标成目录项。 */
 function repairExistingArticleTocEntries(root) {
-  const tocHeading = root.querySelector('p.body-toc-heading');
-  if (!tocHeading) return;
   const entries = [];
-  let cursor = tocHeading.nextElementSibling;
+  let cursor = root.querySelector('p.body-toc-entry');
   while (cursor && cursor.matches('p.body-toc-entry')) {
     entries.push(cursor);
     cursor = cursor.nextElementSibling;
@@ -10831,18 +10994,21 @@ function repairExistingArticleTocEntries(root) {
   if (entries.length < 3) return;
 
   let validCount = 0;
-  let bodyStart = -1;
-  entries.forEach((entry, index) => {
-    if (bodyStart >= 0) return;
+  let firstHeading = '';
+  const bodyStart = entries.findIndex(entry => {
     const predicted = classifyArticleBlockText(entry.textContent);
     const structural = predicted === 'body-heading'
       || predicted === 'body-heading-secondary'
       || predicted === 'body-label-heading';
     if (structural && String(entry.textContent || '').trim().length <= 100) {
+      // 只比较目录的起始标题。不同章的同名节仍分别保留。
+      const key = normalizeArticleHeadingText(entry.textContent);
+      if (validCount >= 2 && key === firstHeading) return true;
+      firstHeading ||= key;
       validCount += 1;
-    } else if (validCount >= 2) {
-      bodyStart = index;
+      return false;
     }
+    return validCount >= 2;
   });
   if (bodyStart < 0) return;
 
@@ -11272,8 +11438,12 @@ async function readArticleOfflineSnapshot() {
   });
 }
 
-async function writeArticleOfflineSnapshot(snapshot) {
+async function writeArticleOfflineSnapshot(snapshot, generation = articleOfflineCacheGeneration) {
   const db = await openArticleOfflineDb();
+  if (generation !== articleOfflineCacheGeneration) {
+    db.close();
+    return;
+  }
   return new Promise((resolve, reject) => {
     const tx = db.transaction(ARTICLE_OFFLINE_STORE, 'readwrite');
     const store = tx.objectStore(ARTICLE_OFFLINE_STORE);
@@ -11281,6 +11451,39 @@ async function writeArticleOfflineSnapshot(snapshot) {
     ARTICLE_OFFLINE_LEGACY_KEYS.forEach(key => store.delete(key));
     tx.oncomplete = () => { db.close(); resolve(); };
     tx.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
+
+// The merge has committed. A failed directory refresh must not bring back the
+// source, and older snapshot downloads must not undo the remapped articles.
+function cacheMergedDomainNode(plan, result) {
+  ++domainDirectoryRequestVersion;
+  const roots = _domainsEditorCache || [];
+  const source = roots.flatMap(root => root.children || []).find(child => child.id === plan.source_id);
+  const aliases = new Set([plan.source_id, ...(source?.merged_ids || [])]);
+  for (const root of roots) {
+    root.children = (root.children || []).filter(child => child.id !== plan.source_id);
+    const target = root.children.find(child => child.id === result.id);
+    if (!target) continue;
+    if (Number.isInteger(result.domain_count)) root.count = result.domain_count;
+    target.count = result.count;
+    target.merged_ids = [...new Set([...(target.merged_ids || []), ...aliases])];
+  }
+  writeNavDirectoryCache(DOMAINS_OFFLINE_CACHE_KEY, roots);
+
+  ++articleOfflineCacheGeneration;
+  if (!articleOfflineSnapshot) return;
+  const articles = articleOfflineSnapshot.articles.map(article => {
+    if (!article.subcategory_ids?.some(id => aliases.has(id))) return article;
+    return {
+      ...article,
+      domains: [...new Set([...article.domains, result.domain])],
+      subcategory_ids: [...new Set(article.subcategory_ids.map(id => aliases.has(id) ? result.id : id))]
+    };
+  });
+  articleOfflineSnapshot = {...articleOfflineSnapshot, articles};
+  return writeArticleOfflineSnapshot(articleOfflineSnapshot).catch(() => {
+    showToast('分类已合并，文章离线缓存更新失败', 'warning');
   });
 }
 
@@ -12839,6 +13042,7 @@ async function loadDomains(offlineOnly = false) {
   }
   _domainsEditorCache = domains;
   renderDomains(domains);
+  resumeSavedDomainView();
   if ($('edit-tags-modal')?.classList.contains('open')) renderArticleSubcategories();
 }
 
@@ -12861,43 +13065,66 @@ function selectPendingDomains() {
 }
 
 let domainModalParentId = null;
-let domainReclassAfterId = 0;
+let domainMergeReview = null;
 let domainReclassPreview = null;
-let domainReclassLoading = false;
 let domainDiscoveryTimer = null;
+let domainDiscoveryStatus = null;
+let domainStatusRequestId = 0;
 let domainSuggestionFilter = 'all';
 let domainSuggestionOffset = 0;
-let domainSuggestionTotal = 0;
 let domainSuggestionSearchTimer = null;
 let domainSuggestionRequestId = 0;
-let domainSuggestionLoading = false;
+let domainArticlePreview = null;
 let domainOrderOpenRootId = null;
+let domainScan = null;
 
 async function openDomainClassificationModal() {
   $('domain-classification-modal').classList.add('open');
   setDomainModalTab('suggestions');
-  await Promise.allSettled([loadDomains(), loadDomainSuggestions(), loadDomainDiscoveryStatus()]);
+  await loadDomains();
   renderDomainModalParents();
   renderDomainChildOrder();
 }
 
-function closeDomainClassificationModal() {
-  $('domain-classification-modal').classList.remove('open');
-  if (domainDiscoveryTimer) clearTimeout(domainDiscoveryTimer);
-  domainDiscoveryTimer = null;
-  if (domainSuggestionSearchTimer) clearTimeout(domainSuggestionSearchTimer);
-  domainSuggestionSearchTimer = null;
+function suspendDomainReview() {
+  if (domainArticlePreview) closeDomainArticlePreview(false);
+  if (domainMergeReview) {
+    domainMergeReview = null;
+    renderDomainRules(_domainsEditorCache || []);
+  }
+  clearTimeout(domainDiscoveryTimer);
+  clearTimeout(domainSuggestionSearchTimer);
+  domainSuggestionRequestId++;
+  domainStatusRequestId++;
+  domainScan = null;
+  domainReclassPreview = null;
 }
 
-function setDomainModalTab(tab) {
+function closeDomainClassificationModal() {
+  $('domain-classification-modal').classList.remove('open');
+  suspendDomainReview();
+  domainDiscoveryStatus = null;
+}
+
+function setDomainModalTab(tab, activate = true) {
+  if (domainArticlePreview && !$('domain-pane-' + tab).hidden) return closeDomainArticlePreview();
+  if (activate && !$('domain-pane-' + tab).hidden && (domainScan || domainReclassPreview)) return;
+  suspendDomainReview();
   for (const name of ['suggestions', 'catalog', 'history']) {
     const selected = name === tab;
     $(`domain-tab-${name}`).setAttribute('aria-selected', String(selected));
     $(`domain-tab-${name}`).tabIndex = selected ? 0 : -1;
     $(`domain-pane-${name}`).hidden = !selected;
   }
-  $('domain-classification-modal').querySelector('.domain-modal-content').scrollTop = 0;
-  if (tab === 'history' && !domainReclassPreview) previewDomainReclassification();
+  $('directory-manager-domain').scrollTop = 0;
+  if (!activate) return;
+  if (tab === 'suggestions') {
+    resetDomainSuggestionFilters();
+    refreshDomainSuggestions();
+  } else {
+    if (tab === 'history') renderDomainReclassStart();
+    loadDomainDiscoveryStatus();
+  }
 }
 
 function handleDomainModalTabKey(event) {
@@ -12911,38 +13138,64 @@ function handleDomainModalTabKey(event) {
   $(`domain-tab-${names[next]}`).focus();
 }
 
-async function loadDomainDiscoveryStatus() {
-  try {
-    const status = await apiFetch('/api/domains/discovery-status');
-    $('domain-discovery-status').textContent = status.queued
-      ? `正在分析已有文章：已处理 ${status.processed}/${status.total} 篇，${status.pending_suggestions} 项新分类建议待确认`
-      : `已分析 ${status.total} 篇文章，${status.pending_suggestions} 项新分类建议待确认`;
-    if (domainDiscoveryTimer) clearTimeout(domainDiscoveryTimer);
-    domainDiscoveryTimer = null;
-    if (status.queued && $('domain-classification-modal').classList.contains('open') && (typeof directoryState === 'undefined' || directoryState.managerTab === 'domain')) {
-      domainDiscoveryTimer = setTimeout(async () => {
-        if (!$('domain-classification-modal').classList.contains('open')) return;
-        await loadDomainSuggestions();
-        await loadDomainDiscoveryStatus();
-      }, 3000);
-    }
-  } catch (error) { $('domain-discovery-status').textContent = '分析进度暂时无法读取'; }
+function domainManagerVisible() {
+  return $('domain-classification-modal').classList.contains('open') && !$('directory-manager-domain').hidden && !document.hidden;
 }
 
-async function refreshDomainSuggestions() {
-  await Promise.allSettled([loadDomainSuggestions(), loadDomainDiscoveryStatus(), loadDomains()]);
-  renderDomainChildOrder();
+function setDomainSuggestionCount(count) {
+  const badge = $('domain-suggestion-badge');
+  badge.hidden = !count;
+  badge.textContent = count > 99 ? '99+' : String(count || '');
+}
+
+async function loadDomainDiscoveryStatus(poll = false) {
+  clearTimeout(domainDiscoveryTimer);
+  const generation = ++domainStatusRequestId;
+  try {
+    const status = await apiFetch('/api/domains/discovery-status');
+    if (generation !== domainStatusRequestId) return;
+    const previous = domainDiscoveryStatus;
+    domainDiscoveryStatus = status;
+    $('domain-discovery-status').textContent = status.queued
+      ? `正在自动归类 · 还剩 ${status.queued} 篇` : `${status.total} 篇文章`;
+    setDomainSuggestionCount(status.pending_suggestions);
+    if (!domainManagerVisible()) return;
+    if (!domainScan && !$('domain-pane-history').hidden && $('domain-reclass-start-view') &&
+        (!status.total || Boolean(previous?.queued) !== Boolean(status.queued))) {
+      renderDomainReclassStart();
+    }
+    if (status.queued) {
+      domainDiscoveryTimer = setTimeout(() => {
+        if (domainManagerVisible()) loadDomainDiscoveryStatus(true);
+      }, 3000);
+    }
+    if (previous?.queued && !status.queued) {
+      await loadDomains();
+      if (generation !== domainStatusRequestId) return;
+      renderDomainChildOrder();
+    }
+    if (poll && !domainScan && !domainArticlePreview && !document.querySelector('.domain-support-badge[aria-expanded="true"]') &&
+        !$('domain-pane-suggestions').hidden && !$('domain-suggestion-search').value &&
+        !domainSuggestionOffset && (previous.pending_suggestions !== status.pending_suggestions || !status.queued)) {
+      loadDomainSuggestions(domainSuggestionOffset);
+    }
+  } catch (error) {
+    if (generation !== domainStatusRequestId) return;
+    domainDiscoveryStatus = null;
+    $('domain-discovery-status').textContent = '暂时无法读取分析进度';
+    setDomainSuggestionCount(0);
+  }
 }
 
 async function restartDomainDiscovery() {
+  const confirmed = await confirmArticleTrashAction('自动归类全部文章？',
+    '这会重算有正文的文章，未重新匹配的自动分类可能被移除。手动选择和排除的分类会保留。调用 AI 可能产生费用。', '开始自动归类');
+  if (!confirmed) return;
   try {
-    await apiFetch('/api/domains/discover', {method:'POST'});
-    await refreshDomainSuggestions();
-    domainReclassAfterId = 0;
-    domainReclassPreview = null;
-    await previewDomainReclassification();
-    showToast('已开始重新分析全部文章，后台将自动更新分类');
-  } catch (error) { showToast(error.message || '重新分析失败', 'error'); }
+    const result = await apiFetch('/api/domains/discover', {method:'POST'});
+    showToast(result.queued ? `已安排 ${result.queued} 篇文章自动归类` : '暂无可自动归类的文章');
+    await loadDomainDiscoveryStatus();
+  } catch (error) { showToast(error.message || '启动自动归类失败', 'error'); }
 }
 
 function openLegacyTagOrderEditor() {
@@ -12951,10 +13204,128 @@ function openLegacyTagOrderEditor() {
   openTagListEditorModal();
 }
 
+
+function renderDomainRules(roots) {
+  const rules = $('domain-rule-groups');
+  const duplicates = $('domain-duplicates');
+  if (!rules || !duplicates) return;
+  const opened = new Set(Array.from(rules.querySelectorAll('details[open]'), node => node.dataset.id));
+  const words = terms => escapeHtml(terms?.join('、') || '暂无识别词');
+  rules.innerHTML = roots.map(root => `<details data-id="${Number(root.id)}"${opened.has(String(root.id)) ? ' open' : ''}>
+    <summary>${escapeHtml(root.domain)}</summary>
+    <dl><dt>领域识别词</dt><dd>${words(root.rule_terms)}</dd>
+      ${(root.children || []).map(child => `<dt>${escapeHtml(child.name)}</dt><dd>${child.merge_target
+        ? `自动归入「${escapeHtml(child.merge_target.domain)} › ${escapeHtml(child.merge_target.name)}」`
+        : words(child.rule_terms)}</dd>`).join('')}</dl>
+  </details>`).join('');
+  // Directory and classification status requests can finish in the middle of a review.
+  if (domainMergeReview) return;
+  duplicates.innerHTML = roots.flatMap(root => (root.children || []).filter(child => child.merge_target)
+    .map(child => `<div class="domain-review-option">
+      <div><strong>重复分类 · ${escapeHtml(child.name)}</strong>
+        <p>建议将「${escapeHtml(root.domain)}」下的 ${Number(child.count)} 篇合并到「${escapeHtml(child.merge_target.domain)} › ${escapeHtml(child.merge_target.name)}」。</p>
+      </div><button type="button" class="directory-tool" data-source="${Number(child.id)}">核对合并</button>
+    </div>`)).join('');
+  duplicates.hidden = !duplicates.children.length;
+  for (const button of duplicates.querySelectorAll('[data-source]')) {
+    button.onclick = () => previewDomainMerge(button, Number(button.dataset.source));
+  }
+}
+
+async function previewDomainMerge(button, sourceId, offset = 0, expectedKey = null) {
+  const host = $('domain-duplicates');
+  const review = domainMergeReview = {sourceId};
+  button.disabled = true;
+  try {
+    const plan = await apiFetch(`/api/domains/categories/merge-preview?source_id=${sourceId}&offset=${offset}&limit=20`);
+    if (domainMergeReview !== review || !button.isConnected || !domainManagerVisible() || $('domain-pane-catalog').hidden) return;
+    if (expectedKey && expectedKey !== plan.review_key) {
+      throw new Error('目录或文章归属已变化，请从第一页重新核对。');
+    }
+    const path = `${plan.target_domain} › ${plan.target_name}`;
+    const more = offset || plan.has_more;
+    host.innerHTML = `<section class="domain-merge">
+      <div class="domain-review-heading"><div>
+        <strong tabindex="-1">合并「${escapeHtml(plan.source_name)}」</strong>
+        <p>从「${escapeHtml(plan.source_domain)}」转入「${escapeHtml(path)}」</p>
+      </div><button type="button" class="directory-tool" data-cancel>取消</button></div>
+      <div class="domain-merge-summary">${plan.conflicts
+        ? `${plan.conflicts} 篇归属冲突，请先检查这些文章的分类或排除记录。`
+        : `合并后共 ${plan.total} 篇 · ${plan.incoming} 篇转入 · ${plan.overlap} 篇重合`}</div>
+      ${plan.original_count ? `<div class="domain-evidence-head">其中 ${plan.original_count} 篇来自「${escapeHtml(plan.source_domain)}」下的原建议。</div>` : ''}
+      <ol class="domain-evidence-list" start="${offset + 1}">${plan.items.map(item =>
+        `<li><div>${domainArticleLink(item)}<small>${item.original ? '原建议 · ' : ''}${escapeHtml(item.status)}</small></div></li>`).join('')}</ol>
+      ${more ? `<div class="domain-evidence-pages">
+        <button type="button" class="directory-tool" data-prev ${offset ? '' : 'disabled'}>上一页</button>
+        <span>${offset + 1}–${offset + plan.items.length} / ${plan.total}</span>
+        <button type="button" class="directory-tool" data-next ${plan.has_more ? '' : 'disabled'}>下一页</button></div>` : ''}
+      <div class="domain-merge-footer"><span>保留原领域和手动选择。仅移除重复的目录入口。</span>
+        <button type="button" class="btn-primary" data-merge ${plan.conflicts ? 'disabled' : ''}>确认合并…</button></div>
+    </section>`;
+    host.querySelector('[data-cancel]').onclick = () => {
+      domainMergeReview = null;
+      renderDomainRules(_domainsEditorCache);
+      host.querySelector(`[data-source="${sourceId}"]`)?.focus();
+    };
+    if (more) {
+      host.querySelector('[data-prev]').onclick = event => previewDomainMerge(event.currentTarget, sourceId, offset - 20, plan.review_key);
+      host.querySelector('[data-next]').onclick = event => previewDomainMerge(event.currentTarget, sourceId, offset + 20, plan.review_key);
+    }
+    const merge = host.querySelector('[data-merge]');
+    merge.onclick = () => confirmDomainMerge(merge, plan, path);
+    $('directory-manager-domain').scrollTop = 0;
+    host.querySelector('strong').focus({preventScroll:true});
+  } catch (error) {
+    if (domainMergeReview !== review) return;
+    domainMergeReview = null;
+    renderDomainRules(_domainsEditorCache || []);
+    showToast(error.message || '暂时无法核对分类，请重试', 'error');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function confirmDomainMerge(button, plan, path) {
+  const confirmed = await confirmArticleTrashAction(`合并到「${path}」？`,
+    `将移除「${plan.source_domain} › ${plan.source_name}」入口，合并后共 ${plan.total} 篇。文章和原有领域都会保留。`, '确认合并');
+  if (!confirmed || !button.isConnected || !domainManagerVisible() || $('domain-pane-catalog').hidden) return;
+  return applyDomainMerge(button, plan, path);
+}
+
+async function applyDomainMerge(button, plan, path) {
+  const {source_id, target_id, review_key} = plan;
+  const review = domainMergeReview;
+  button.disabled = true;
+  try {
+    const result = await apiFetch('/api/domains/categories/merge', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({source_id, target_id, review_key})
+    });
+    if (domainMergeReview === review) domainMergeReview = null;
+    cacheMergedDomainNode(plan, result);
+    if (state.subcategoryId === source_id) {
+      state.domain = result.domain;
+      state.subcategoryId = result.id;
+      state.page = 1;
+      $('page-title').textContent = `${result.domain} · ${result.name}`;
+    }
+    showToast(`已合并到「${path}」，共 ${result.count} 篇`);
+  } catch (error) {
+    if (domainMergeReview === review) domainMergeReview = null;
+    showToast(error.message || '合并失败，请重新核对', 'error');
+    await loadDomains();
+    renderDomainChildOrder();
+    return;
+  }
+  await loadDomains();
+  renderDomainChildOrder();
+  await Promise.allSettled([loadArticles(), domainManagerVisible() && loadDomainDiscoveryStatus()]);
+}
+
 function renderDomainChildOrder() {
   const host = $('domain-child-order');
   if (!host) return;
   const roots = _domainsEditorCache || [];
+  renderDomainRules(roots);
   const childCount = roots.reduce((count, root) => count + (root.children || []).length, 0);
   $('domain-approved-count').textContent = `${roots.length} 个专业领域 · ${childCount} 个已确认子分类`;
   if (domainOrderOpenRootId === null && roots.length) domainOrderOpenRootId = roots[0].id;
@@ -13029,112 +13400,571 @@ async function createDomainCategoryFromModal() {
     await loadDomains();
     renderDomainModalParents();
     renderDomainChildOrder();
-    showToast('分类已新增');
+    await loadDomainDiscoveryStatus();
+    showToast('分类已新增，可在「重新分类」中为旧文章补充分类');
   } catch (error) { showToast(error.message || '新增失败', 'error'); }
 }
 
-async function loadDomainSuggestions() {
-  domainSuggestionRequestId++;
-  const requestId = domainSuggestionRequestId;
-  domainSuggestionOffset = 0;
-  domainSuggestionTotal = 0;
-  domainSuggestionLoading = false;
-  const host = $('domain-classification-suggestions');
-  host.innerHTML = '<div class="domain-review-empty">正在读取建议…</div>';
-  $('domain-suggestions-more').hidden = true;
-  await fetchDomainSuggestionPage(requestId, true);
+// Both review screens share one local, cancellable pass over the library.
+// Leaving a screen stops before the next batch. A late response never replaces a newer view.
+function domainReviewIntro(icon, heading, detail, actions = '', note = '') {
+  const paths = {
+    suggestions: '<path d="M21 13V9a2 2 0 0 0-2-2h-7L9.5 4.5H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8M3 10h18"/><path d="M18.5 14v7M15 17.5h7"/>',
+    history: '<path d="M4 8h16l-4-4m4 12H4l4 4"/>',
+    done: '<path d="m5 12 4.5 4.5L19 7"/>',
+    search: '<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/>',
+    retry: '<path d="M5 11a7 7 0 1 1 1 5M5 5v6h6"/>',
+    empty: '<path d="M12 5v14M5 12h14"/>'
+  };
+  return `<div class="domain-review-intro">
+    <div class="domain-review-symbol" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${paths[icon]}</svg>
+    </div>
+    <h3 tabindex="-1">${escapeHtml(heading)}</h3><p>${escapeHtml(detail)}</p>
+    ${actions ? `<div class="domain-intro-actions">${actions}</div>` : ''}
+    ${note ? `<small>${escapeHtml(note)}</small>` : ''}
+  </div>`;
 }
 
-function setDomainSuggestionFilter(filter) {
-  domainSuggestionFilter = filter;
-  document.querySelectorAll('.domain-review-filters button').forEach(button => button.classList.toggle('active', button.dataset.filter === filter));
+async function openDomainManualCategory(button) {
+  const name = $('domain-category-name');
+  const keywords = $('domain-category-keywords');
+  if (button) {
+    const topic = button.dataset.topic;
+    if ((name.value || keywords.value) && !await confirmArticleTrashAction('替换未保存的分类？',
+        `将用「${topic}」替换当前填写的名称和识别词。你可以继续编辑，点击新增后才会保存。`, '替换')) return;
+    domainModalParentId = Number(button.dataset.parent) || null;
+    name.value = topic;
+    keywords.value = topic;
+    renderDomainModalParents();
+  }
+  setDomainModalTab('catalog');
+  $('domain-pane-catalog').querySelector('.domain-manual-category').open = true;
+  $('domain-classification-parents').querySelector('.active')?.scrollIntoView({block:'nearest'});
+  name.focus();
+}
+
+function domainLibraryEmpty() {
+  return domainReviewIntro('empty', '知识库还没有文章', '先导入网页或文档，Stella 会根据文章内容识别主题。',
+    '<button type="button" class="btn-primary" onclick="closeDomainClassificationModal();openSubmitModal()">添加知识</button>');
+}
+
+function domainSuggestionEmpty(scanned) {
+  if (domainSuggestionFilter === 'single') {
+    return $('domain-suggestion-search').value.trim()
+      ? domainReviewIntro('search', '没有匹配的单篇主题', '换个关键词，或清除搜索条件。',
+          '<button type="button" class="directory-tool" onclick="clearDomainTopicSearch()">清除搜索</button>')
+      : domainReviewIntro('done', '暂无单篇主题', '新文章入库后，会自动分析文章主题。');
+  }
+  if (domainSuggestionFilter !== 'all' || $('domain-suggestion-search').value.trim()) {
+    return domainReviewIntro('search', '没有符合条件的建议', '换个关键词，或清除搜索和筛选条件。',
+      '<button type="button" class="directory-tool" id="domain-review-reset" onclick="resetDomainSuggestionFilters();loadDomainSuggestions()">清除筛选</button>');
+  }
+  const status = domainDiscoveryStatus;
+  if (status?.total === 0) return domainLibraryEmpty();
+  const singles = status?.single_suggestions;
+  const reason = '至少 2 篇文章涉及同一个新主题时，Stella 会建议新增领域或子分类。';
+  const title = scanned ? `已检查 ${scanned} 篇，暂未发现新建议`
+    : status?.queued ? '正在分析文章' : '暂无待确认的建议';
+  return domainReviewIntro('suggestions', title, reason,
+    `<button type="button" class="btn-primary" id="domain-find-suggestions" onclick="findDomainSuggestions()">${scanned ? '再次查找' : '查找新建议'}</button>
+     <button type="button" class="directory-tool" onclick="openDomainManualCategory()">手动新建分类</button>`,
+    '在本机比对文章主题，不会更改已有分类。') + (singles ? `
+    <div class="domain-review-option">
+      <div><strong>${Number(singles)} 个单篇主题</strong><p>每个主题仅有 1 篇文章支持，可以先查看，再手动新建分类。</p></div>
+      <button type="button" class="directory-tool" onclick="toggleSingleDomainTopics()">查看单篇主题</button>
+    </div>` : '');
+}
+
+function domainArticleLink(article) {
+  const title = article.title || '无标题文章';
+  return `<button type="button" class="domain-article-link" title="${escapeAttr(title)}"
+    onclick="previewDomainArticle(this,${Number(article.id)})">${escapeHtml(title)}</button>`;
+}
+
+async function previewDomainArticle(button, id) {
+  const host = $('domain-article-preview');
+  const panel = $('directory-manager-domain');
+  const preview = {button, scroll:panel.scrollTop};
+  domainArticlePreview = preview;
+  host.hidden = false;
+  host.innerHTML = `<div class="domain-preview-nav"><button type="button" class="directory-tool"
+    onclick="closeDomainArticlePreview()">‹ 返回列表</button><span>文章预览</span></div>
+    <div class="domain-preview-content" role="status">正在读取文章…</div>`;
+  panel.scrollTop = 0;
+  host.querySelector('button').focus({preventScroll:true});
+  const content = host.querySelector('.domain-preview-content');
+  try {
+    const article = await apiFetch('/api/articles/' + id);
+    if (domainArticlePreview !== preview) return;
+    content.innerHTML = `<h3>${escapeHtml(article.title || '无标题文章')}</h3><div class="tab-article-body-text"></div>`;
+    content.removeAttribute('role');
+    content.lastElementChild.append(renderStoredArticleBody(article).fragment);
+  } catch (error) {
+    if (domainArticlePreview !== preview) return;
+    content.textContent = error.status === 404 ? '文章已不存在，请返回列表刷新。' : '暂时无法读取文章，请返回后重试。';
+  }
+}
+
+function closeDomainArticlePreview(restore = true) {
+  const preview = domainArticlePreview;
+  domainArticlePreview = null;
+  const host = $('domain-article-preview');
+  host.hidden = true;
+  host.replaceChildren();
+  if (!preview || !restore) return;
+  $('directory-manager-domain').scrollTop = preview.scroll;
+  preview.button.focus({preventScroll:true});
+}
+
+async function showDomainEvidence(button, id, offset = 0) {
+  const card = button.closest('.domain-suggestion-row');
+  const toggle = card.querySelector('.domain-support-badge');
+  const host = card.querySelector('.domain-evidence');
+  const requestId = domainSuggestionRequestId;
+  const collapse = button === toggle && !host.hidden;
+  toggle.setAttribute('aria-expanded', String(!collapse));
+  toggle.textContent = collapse ? toggle.dataset.caption : '收起列表';
+  host.hidden = collapse;
+  host.replaceChildren();
+  if (collapse) return;
+  const loading = document.createElement('span');
+  loading.setAttribute('role', 'status');
+  loading.textContent = '正在读取相关文章…';
+  host.append(loading);
+  if (button !== toggle) toggle.focus({preventScroll:true});
+  try {
+    const page = await apiFetch(`/api/domains/suggestions/${id}/articles?offset=${offset}&limit=20`);
+    if (!loading.isConnected || requestId !== domainSuggestionRequestId) return;
+    if (card.dataset.reviewKey && page.review_key !== card.dataset.reviewKey) {
+      showToast('相关文章已变化，建议列表已刷新，请重新核对。', 'warning');
+      return loadDomainSuggestions(domainSuggestionOffset, true);
+    }
+    if (offset && !page.items.length) return showDomainEvidence(loading, id);
+    const total = Number(page.total);
+    toggle.dataset.caption = domainEvidenceCaption(total);
+    const commonPath = page.items[0]?.existing_paths?.join('、');
+    const shared = total === page.items.length && commonPath && page.items.every(row => row.existing_paths?.join('、') === commonPath);
+    const rows = page.items.map(article => {
+      const path = !shared && article.existing_paths?.length ? '已归入 ' + article.existing_paths.join('、') : '';
+      return `<li><div>${domainArticleLink(article)}<small>${escapeHtml(article.match_source)}</small></div>
+        ${path ? `<small>${escapeHtml(path)}</small>` : ''}</li>`;
+    }).join('');
+    host.innerHTML = `<div class="domain-evidence-head" tabindex="-1">${shared ? `这 ${total} 篇均已归入 ${escapeHtml(commonPath)}` : `共 ${total} 篇相关文章`} · 点击标题预览</div>
+      <ol class="domain-evidence-list" start="${offset + 1}">${rows}</ol>
+      ${offset || page.has_more ? `<div class="domain-evidence-pages">
+        <button type="button" class="directory-tool" onclick="showDomainEvidence(this,${id},${offset-20})" ${offset ? '' : 'disabled'}>上一页</button>
+        <span>${offset+1}–${offset+page.items.length} / ${total}</span>
+        <button type="button" class="directory-tool" onclick="showDomainEvidence(this,${id},${offset+20})" ${page.has_more ? '' : 'disabled'}>下一页</button></div>` : ''}`;
+    if (button !== toggle) host.firstElementChild.focus({preventScroll:true});
+    const panel = $('directory-manager-domain');
+    const bounds = panel.getBoundingClientRect();
+    const rect = card.getBoundingClientRect();
+    if (rect.bottom > bounds.bottom || rect.top < bounds.top) panel.scrollTop += rect.top - bounds.top - 4;
+  } catch (error) {
+    if (!loading.isConnected || requestId !== domainSuggestionRequestId) return;
+    loading.textContent = error.status === 404 ? '建议已变化，请刷新建议。' : '暂时无法读取相关文章。';
+    const retry = document.createElement('button');
+    retry.className = 'directory-tool';
+    retry.textContent = '重试';
+    retry.onclick = () => showDomainEvidence(retry, id, offset);
+    host.append(retry);
+  }
+}
+
+function domainEvidenceCaption(count) {
+  return count > 20 ? `查看 ${count} 篇文章` : `查看全部 ${count} 篇`;
+}
+
+function renderDomainSuggestion(row) {
+  const titles = row.example_titles?.length ? row.example_titles : [row.article_title].filter(Boolean);
+  const id = Number(row.id);
+  const single = domainSuggestionFilter === 'single';
+  const caption = domainEvidenceCaption(Number(row.support_count));
+  const duplicate = row.other_parents?.length ? `「${row.other_parents.join('」「')}」下已有同名子分类` : '';
+  const examples = row.example_articles?.length ? row.example_articles.map(domainArticleLink).join('')
+    : titles.map(title => `<p title="${escapeAttr(title)}">${escapeHtml(title)}</p>`).join('');
+  return `<article class="domain-suggestion-row" data-review-key="${escapeAttr(row.review_key || '')}">
+    <div class="domain-suggestion-main">
+      <div class="domain-suggestion-parent">${row.parent_name ? escapeHtml(row.parent_name) + ' · 新子分类' : '新领域'}</div>
+      <div class="domain-suggestion-top"><strong>${escapeHtml(row.name)}</strong>${single ? '' : `<button type="button" class="domain-support-badge"
+        data-caption="${caption}" aria-controls="domain-evidence-${id}" aria-expanded="false"
+        onclick="showDomainEvidence(this,${id})">${caption}</button>`}</div>
+      ${duplicate ? `<div class="domain-duplicate">${escapeHtml(duplicate)}</div>` : ''}
+      <div class="domain-examples">${examples}</div>
+    </div>
+    <div class="domain-suggestion-actions">
+      ${duplicate ? `<button type="button" class="directory-tool" onclick="setDomainModalTab('catalog')">查看目录</button>`
+        : single ? `<button type="button" class="directory-tool" data-topic="${escapeAttr(row.name)}" data-parent="${Number(row.parent_id)}"
+          onclick="openDomainManualCategory(this)">手动新建…</button>` : `
+        <button type="button" class="directory-tool domain-accept" aria-label="采纳${escapeAttr(row.name)}"
+          data-path="${escapeAttr([row.parent_name,row.name].filter(Boolean).join(' › '))}"
+          onclick="reviewDomainSuggestion(${id},'approve',this)">采纳</button>
+        <button type="button" class="directory-tool domain-ignore" aria-label="忽略${escapeAttr(row.name)}" onclick="reviewDomainSuggestion(${id},'dismiss')">忽略</button>`}
+    </div>
+    <div class="domain-evidence" id="domain-evidence-${id}" hidden></div>
+  </article>`;
+}
+
+function clearDomainTopicSearch() {
+  $('domain-suggestion-search').value = '';
   loadDomainSuggestions();
 }
 
+function toggleSingleDomainTopics() {
+  $('domain-suggestion-search').value = '';
+  setDomainSuggestionFilter(domainSuggestionFilter === 'single' ? 'all' : 'single');
+}
+
+function setDomainSuggestionFilter(filter, reload = true) {
+  domainSuggestionFilter = filter;
+  document.querySelectorAll('.domain-review-filters button').forEach(button =>
+    button.setAttribute('aria-pressed', String(button.dataset.filter === filter)));
+  if (reload) loadDomainSuggestions();
+}
+
+function resetDomainSuggestionFilters() {
+  clearTimeout(domainSuggestionSearchTimer);
+  $('domain-suggestion-search').value = '';
+  setDomainSuggestionFilter('all', false);
+}
+
 function scheduleDomainSuggestionSearch() {
-  if (domainSuggestionSearchTimer) clearTimeout(domainSuggestionSearchTimer);
+  clearTimeout(domainSuggestionSearchTimer);
+  domainSuggestionRequestId++;
   domainSuggestionSearchTimer = setTimeout(() => loadDomainSuggestions(), 220);
 }
 
-async function loadMoreDomainSuggestions() {
-  if (domainSuggestionLoading || domainSuggestionOffset >= domainSuggestionTotal) return;
-  await fetchDomainSuggestionPage(domainSuggestionRequestId, false);
+function refreshDomainSuggestions(scanned = 0) {
+  return loadDomainSuggestions(0, true, scanned);
 }
 
-async function fetchDomainSuggestionPage(requestId, reset) {
-  if (domainSuggestionLoading && !reset) return;
-  domainSuggestionLoading = true;
+async function loadDomainSuggestions(offset = 0, refresh = false, scanned = 0) {
+  clearTimeout(domainSuggestionSearchTimer);
+  const requestId = ++domainSuggestionRequestId;
   const host = $('domain-classification-suggestions');
-  const query = new URLSearchParams({q:$('domain-suggestion-search').value.trim(),filter:domainSuggestionFilter,offset:String(domainSuggestionOffset),limit:'20'});
+  const toolbar = $('domain-suggestion-toolbar');
+  const pages = $('domain-suggestion-pages');
+  const q = $('domain-suggestion-search').value.trim();
+  const single = domainSuggestionFilter === 'single';
+  const filtered = q || domainSuggestionFilter !== 'all';
+  const query = new URLSearchParams({q, filter:domainSuggestionFilter, offset:String(offset), limit:'20'});
+  const restoreFocus = host.contains(document.activeElement) || pages.contains(document.activeElement);
+  pages.hidden = true;
+  host.innerHTML = '<p class="domain-review-loading" role="status">正在读取建议…</p>';
   try {
-    const page = await apiFetch(`/api/domains/suggestions/page?${query}`);
+    const [page] = await Promise.all([apiFetch(`/api/domains/suggestions/page?${query}`), refresh && loadDomainDiscoveryStatus()]);
     if (requestId !== domainSuggestionRequestId) return;
-    domainSuggestionTotal = page.total;
-    domainSuggestionOffset += page.items.length;
-    const cards = page.items.map(row => `<article class="domain-suggestion-row"><div class="domain-suggestion-main"><div class="domain-suggestion-top"><strong>${escapeHtml(row.name)}</strong><span class="domain-support-badge">${Number(row.support_count)||1} 篇涉及</span></div><div class="domain-suggestion-parent">${escapeHtml(row.parent_name ? row.parent_name + ' / 二级分类' : '新专业领域')}</div><p>示例：${escapeHtml(row.article_title || '已入库文章')}</p></div><div class="domain-suggestion-actions"><button type="button" class="domain-accept" onclick="reviewDomainSuggestion(${Number(row.id)},'approve')">采纳</button><button type="button" class="btn-secondary" onclick="reviewDomainSuggestion(${Number(row.id)},'dismiss')">忽略</button></div></article>`).join('');
-    if (reset) host.innerHTML = cards || '<div class="domain-review-empty">当前筛选下没有待确认建议</div>';
-    else host.insertAdjacentHTML('beforeend', cards);
-    $('domain-suggestion-result-count').textContent = `显示 ${domainSuggestionOffset} / ${page.total} 项建议`;
-    $('domain-suggestions-more').hidden = !page.has_more;
+    if (offset > 0 && !page.items.length) return loadDomainSuggestions(0);
+    domainSuggestionOffset = offset;
+    if (!filtered) setDomainSuggestionCount(page.total);
+    toolbar.hidden = !page.total && !filtered;
+    toolbar.querySelector('.domain-refresh').innerHTML = SIDEBAR_ICONS.refresh;
+    toolbar.querySelector('.domain-review-filters').hidden = single;
+    $('domain-suggestion-search').placeholder = single ? '搜索主题或所属领域' : '搜索建议或所属领域';
+    $('domain-single-toggle').hidden = !single && !domainDiscoveryStatus?.single_suggestions;
+    $('domain-single-toggle').textContent = single ? '返回建议' : '单篇主题';
+    $('domain-suggestion-result-count').textContent = single ? `${page.total} 个单篇主题`
+      : filtered ? `找到 ${page.total} 项建议` : `${page.total} 项新分类建议`;
+    $('domain-suggestion-guide').textContent = single ? '仅有 1 篇文章支持，可编辑后手动新建。' : '采纳后只给所列文章添加新分类。';
+    host.innerHTML = page.items.map(renderDomainSuggestion).join('') || domainSuggestionEmpty(scanned);
+    pages.hidden = !offset && !page.has_more;
+    $('domain-suggestions-prev').disabled = !offset;
+    $('domain-suggestions-more').disabled = !page.has_more;
+    $('domain-suggestion-range').textContent = `${offset + 1}–${offset + page.items.length} / ${page.total}`;
+    $('directory-manager-domain').scrollTop = 0;
+    if (restoreFocus) host.querySelector('button')?.focus({preventScroll:true});
   } catch (error) {
-    if (requestId === domainSuggestionRequestId) host.innerHTML = '<div class="domain-review-empty">建议暂时无法加载，请稍后刷新</div>';
-  } finally { if (requestId === domainSuggestionRequestId) domainSuggestionLoading = false; }
+    if (requestId !== domainSuggestionRequestId) return;
+    toolbar.hidden = !filtered;
+    $('domain-suggestion-result-count').textContent = '读取失败';
+    host.innerHTML = domainReviewIntro('retry', '暂时无法读取建议', '请检查连接后重试，已有分类不会受到影响。',
+      '<button class="directory-tool" type="button" onclick="refreshDomainSuggestions()">重新加载</button>');
+  }
 }
 
-async function reviewDomainSuggestion(id, action) {
+async function reviewDomainSuggestion(id, action, button) {
+  const options = {method:'POST'};
+  if (action === 'approve') {
+    const key = button.closest('.domain-suggestion-row').dataset.reviewKey;
+    const detail = '只给列表中的文章添加这个分类。原有分类会保留，已排除该领域的文章会跳过。';
+    if (!await confirmArticleTrashAction(`新增「${button.dataset.path}」？`, detail, '采纳并归类')) return;
+    if (!button.isConnected || !domainManagerVisible() || $('domain-pane-suggestions').hidden) return;
+    options.headers = {'Content-Type':'application/json'};
+    options.body = JSON.stringify({review_key:key});
+  }
+  if (action === 'dismiss' && !await confirmArticleTrashAction('忽略这项建议？',
+      '以后不会再自动推荐这个分类。你仍可以在分类目录中手动新建。', '确认忽略')) return;
   try {
-    const node = await apiFetch(`/api/domains/suggestions/${id}/${action}`, {method:'POST'});
-    if (action === 'approve') cacheCreatedDomainNode(node);
-    await Promise.all([loadDomains(),loadDomainSuggestions()]);
-    renderDomainModalParents();
-    renderDomainChildOrder();
-    await loadDomainDiscoveryStatus();
-  } catch (error) { showToast(error.message || '处理失败','error'); }
+    const node = await apiFetch(`/api/domains/suggestions/${id}/${action}`, options);
+    if (action === 'approve') {
+      cacheCreatedDomainNode(node);
+      await loadDomains();
+      renderDomainModalParents();
+      renderDomainChildOrder();
+      showToast(`已新增「${node.name}」，已归入 ${node.linked} 篇`);
+      await loadArticles();
+    } else showToast('已忽略这项建议');
+    if (domainManagerVisible() && !$('domain-pane-suggestions').hidden) await loadDomainSuggestions(domainSuggestionOffset, true);
+    else if (domainManagerVisible()) await loadDomainDiscoveryStatus();
+  } catch (error) {
+    showToast(error.message || '处理失败','error');
+    if ([404, 409].includes(error.status) && domainManagerVisible() && !$('domain-pane-suggestions').hidden) {
+      await loadDomainSuggestions(domainSuggestionOffset, true);
+    }
+  }
 }
 
-async function previewDomainReclassification(nextBatch = false) {
-  if (domainReclassLoading) return;
-  domainReclassLoading = true;
-  $('domain-reclass-apply').disabled = true;
-  $('domain-reclass-preview').innerHTML = '<p class="domain-classification-help">正在检查分类差异…</p>';
+function renderDomainReclassStart() {
+  $('domain-reclass-actions').hidden = true;
+  const host = $('domain-reclass-preview');
+  const status = domainDiscoveryStatus;
+  if (status?.total === 0) {
+    host.innerHTML = domainLibraryEmpty();
+    return;
+  }
+  host.innerHTML = `<div id="domain-reclass-start-view">
+    ${domainReviewIntro('history', '补充文章分类',
+      '查找文章还可以归入哪些领域和子分类。\n勾选文章并确认后，只新增分类，已有分类全部保留。',
+      '<button type="button" class="btn-primary" id="domain-reclass-start" onclick="previewDomainReclassification()">开始检查</button>',
+      '仅按本地规则检查，不调用 AI。')}
+    <div class="domain-review-option">
+      <div><strong>哪些原分类这次没匹配上？</strong><p>查看原因和原文。默认保留，可逐项勾选移除。</p></div>
+      <button type="button" class="directory-tool" onclick="previewDomainReclassification('review')">复核原分类</button>
+    </div>
+    <div class="domain-review-option domain-automatic">
+      <div><strong>全库自动归类</strong><p>直接重算，可能移除旧的自动分类并调用 AI。</p></div>
+      ${status?.queued ? '<span>正在归类</span>' : '<button type="button" class="directory-tool" onclick="restartDomainDiscovery()">自动归类…</button>'}
+    </div>
+  </div>`;
+}
+
+function findDomainSuggestions() {
+  if (!navigator.onLine) return showToast('联网后才能查找新建议', 'error');
+  resetDomainSuggestionFilters();
+  domainSuggestionRequestId++;
+  $('domain-suggestion-toolbar').hidden = true;
+  $('domain-suggestion-pages').hidden = true;
+  return runDomainScan({suggestions:true, afterId:0, checked:0});
+}
+
+function previewDomainReclassification(mode = 'supplement') {
+  domainReclassPreview = null;
+  return runDomainScan({mode, afterId:0, checked:0, updated:0, skipped:0});
+}
+
+function stopDomainScan() {
+  const scan = domainScan;
+  domainScan = null;
+  if (scan?.suggestions) refreshDomainSuggestions();
+  else renderDomainReclassStart();
+}
+
+async function runDomainScan(scan) {
+  if (domainScan) return;
+  domainScan = scan;
+  const host = $(scan.suggestions ? 'domain-classification-suggestions' : 'domain-reclass-preview');
+  $('domain-reclass-actions').hidden = true;
+  $('directory-manager-domain').scrollTop = 0;
+  host.innerHTML = domainReviewIntro('search', scan.suggestions ? '正在查找新建议' : '正在检查文章分类',
+    scan.suggestions ? '仅查找相关主题，不会修改已有分类。' : '检查不会更改文章或分类。',
+    '<button type="button" class="directory-tool" onclick="stopDomainScan()">停止检查</button>');
+  const progress = document.createElement('p');
+  progress.setAttribute('role', 'status');
+  host.querySelector('.domain-intro-actions').before(progress);
+  const track = document.createElement('div');
+  track.className = 'domain-progress-track';
+  track.setAttribute('aria-hidden', 'true');
+  progress.before(track);
+  host.querySelector('button').focus({preventScroll:true});
   try {
-    const afterId = nextBatch && domainReclassPreview?.next_after_id ? domainReclassPreview.next_after_id : domainReclassAfterId;
-    const data = await apiFetch(`/api/domains/reclassify/preview?after_id=${afterId}&limit=50`);
-    domainReclassAfterId = afterId;
-    domainReclassPreview = data;
-    const changes = data.items.filter(item => item.has_changes);
-    const applyButton = $('domain-reclass-apply');
-    applyButton.disabled = !changes.length;
-    applyButton.textContent = changes.length ? `确认更新 ${changes.length} 篇的分类` : '确认更新分类';
-    $('domain-reclass-preview').innerHTML = data.items.length
-      ? `<p class="domain-classification-help">本批检查 ${data.items.length} 篇，${changes.length} 篇分类有变化，${data.items.length - changes.length} 篇分类一致。</p>`
-        + (changes.length ? changes.map(item => {
-          const details = [
-            item.add.length ? '新增领域：' + item.add.join('、') : '',
-            item.remove.length ? '移除领域：' + item.remove.join('、') : '',
-            item.subcategory_add.length ? '新增子分类：' + item.subcategory_add.join('、') : '',
-            item.subcategory_remove.length ? '移除子分类：' + item.subcategory_remove.join('、') : '',
-          ].filter(Boolean).map(escapeHtml).join(' · ');
-          return `<div class="domain-reclass-row"><strong>${escapeHtml(item.title)}</strong><small>${details}${item.needs_ai ? ' · 应用后 AI 可能进一步调整' : ''}</small></div>`;
-        }).join('') : '<div class="domain-review-empty">本批分类与当前规则结果一致，无需更新。可以继续检查下一批。</div>')
-      : '<div class="domain-review-empty">已检查到最后一批，没有更多文章。</div>';
+    while (domainScan === scan) {
+      const total = domainDiscoveryStatus?.total;
+      track.hidden = !total;
+      if (total) track.style.setProperty('--checked', Math.min(100, scan.checked / total * 100) + '%');
+      progress.textContent = `已检查 ${scan.checked}${total ? ' / ' + total : ''} 篇`;
+      const data = scan.suggestions
+        ? await apiFetch(`/api/domains/suggestions/scan?after_id=${scan.afterId}&limit=100`, {method:'POST'})
+        : await apiFetch(`/api/domains/reclassify/preview?after_id=${scan.afterId}&limit=50&mode=${scan.mode}`);
+      if (domainScan !== scan) return;
+      if (typeof data.has_more !== 'boolean') throw new Error('请更新本地服务后再检查');
+      if (data.has_more && !(data.next_after_id > scan.afterId)) throw new Error('检查进度异常，请重试');
+      scan.checked += scan.suggestions ? data.scanned : data.items.length;
+      if (!scan.suggestions) {
+        if (data.mode !== scan.mode) throw new Error('请更新本地服务后再检查');
+        const changes = data.items.filter(item => item.has_changes);
+        if (changes.length) {
+          if (changes.some(item => !item.review_key || (scan.mode === 'review' ? !item.unmatched?.length :
+              item.remove?.length || item.subcategory_remove?.length))) throw new Error('请更新本地服务后再检查');
+          domainReclassPreview = {...scan, changes, nextId:data.next_after_id, more:data.has_more};
+          renderDomainReclassification();
+          return;
+        }
+      }
+      if (!data.has_more) {
+        if (scan.suggestions) {
+          domainScan = null;
+          await refreshDomainSuggestions(scan.checked);
+        } else finishDomainReclassification(scan);
+        return;
+      }
+      scan.afterId = data.next_after_id;
+    }
   } catch (error) {
-    $('domain-reclass-preview').innerHTML = '<div class="domain-review-empty">分类差异暂时无法读取，请点击检查下一批重试。</div>';
-    showToast(error.message || '预览失败','error');
-  } finally { domainReclassLoading = false; }
+    if (domainScan !== scan) return;
+    const retry = scan.suggestions ? 'findDomainSuggestions()' : `previewDomainReclassification('${scan.mode}')`;
+    host.innerHTML = domainReviewIntro('retry', '检查中断', error.message || '请检查网络连接后重试。',
+      `<button type="button" class="directory-tool" onclick="${retry}">重新检查</button>`);
+  } finally {
+    if (domainScan === scan) domainScan = null;
+  }
+}
+
+function finishDomainReclassification(scan) {
+  domainReclassPreview = null;
+  $('domain-reclass-actions').hidden = true;
+  const summary = scan.updated || scan.skipped
+    ? `共检查 ${scan.checked} 篇，已更新 ${scan.updated} 篇，跳过 ${scan.skipped} 篇。未勾选的文章保留原分类。`
+    : `已检查 ${scan.checked} 篇文章，${scan.mode === 'review' ? '未发现需要复核的原分类' : '没有可补充的分类'}，无需更新。`;
+  const host = $('domain-reclass-preview');
+  host.innerHTML = scan.checked ? domainReviewIntro('done', '检查完成', summary,
+    '<button type="button" class="directory-tool" onclick="renderDomainReclassStart()">返回重新分类</button>') : domainLibraryEmpty();
+  host.querySelector('h3').focus();
+}
+
+function renderDomainReclassRow(item) {
+  const labels = [
+    ['新增领域', item.add], ['新增子分类', item.added_paths || item.subcategory_add]
+  ].filter(([, names]) => names.length).map(([label, names]) =>
+    `<span class="domain-change"><span>${label}</span><b>${escapeHtml(names.join('、'))}</b></span>`
+  ).join('');
+  return `<label class="domain-reclass-row">
+    <input type="checkbox" value="${Number(item.id)}" onchange="syncDomainReclassSelection()">
+    <span><strong>${escapeHtml(item.title || '无标题文章')}</strong>${labels}
+      ${(item.evidence || []).map(text => `<small class="domain-match-reason">${escapeHtml(text)}</small>`).join('')}</span>
+  </label>`;
+}
+
+function renderDomainReviewRow(item) {
+  const rows = item.unmatched.map(entry => `<label class="domain-unmatched">
+    <input type="checkbox" value="${escapeAttr(entry.key)}" onchange="syncDomainReclassSelection()" aria-label="移除${escapeAttr(entry.label)}"
+      ${entry.requires?.length ? 'disabled' : ''}>
+    <span><b>${escapeHtml(entry.label)}</b><small>${escapeHtml(entry.reason)}</small>
+      ${entry.requires?.length ? '<small class="domain-review-requires">保留下属分类时，所属领域也会保留。</small>' : ''}
+    </span></label>`);
+  return `<article class="domain-review-card" data-article="${Number(item.id)}">
+    ${domainArticleLink(item)}
+    ${rows.slice(0, 2).join('')}
+    ${rows.length > 2 ? `<details><summary><span>另有 ${rows.length - 2} 项，展开查看</span><span>收起其余分类</span></summary>${rows.slice(2).join('')}</details>` : ''}
+  </article>`;
+}
+
+function renderDomainReclassification() {
+  const batch = domainReclassPreview;
+  const review = batch.mode === 'review';
+  const host = $('domain-reclass-preview');
+  const total = domainDiscoveryStatus?.total;
+  $('directory-manager-domain').scrollTop = 0;
+  host.innerHTML = `<div class="domain-review-heading">
+    <h3 tabindex="-1">${batch.changes.length} 篇文章${review ? '有原分类未匹配' : '可补充分类'}</h3>
+    <span class="domain-review-progress">已检查 ${batch.checked}${total ? ' / ' + total : ''} 篇</span>
+    <p>${review ? '本地规则可能漏掉正文中的主题。点标题查看原文，只勾选你确认要移除的分类。' : '只为勾选的文章新增以下分类，原分类全部保留。'}</p>
+  </div>
+  ${review ? '' : '<label class="domain-select-all"><input type="checkbox" id="domain-reclass-all" onchange="syncDomainReclassSelection(this.checked)">全选本批</label>'}
+  <div class="domain-reclass-list">${batch.changes.map(review ? renderDomainReviewRow : renderDomainReclassRow).join('')}</div>`;
+  $('domain-reclass-actions').hidden = false;
+  syncDomainReclassSelection();
+  host.querySelector('h3').focus({preventScroll:true});
+}
+
+function syncDomainReclassSelection(checked) {
+  const batch = domainReclassPreview;
+  const review = batch.mode === 'review';
+  const inputs = document.querySelectorAll(review ? '.domain-unmatched input' : '.domain-reclass-row input');
+  if (checked === false || (!review && checked === true)) inputs.forEach(input => { input.checked = checked; });
+  if (review) {
+    for (const item of batch.changes) {
+      const card = document.querySelector(`.domain-review-card[data-article="${item.id}"]`);
+      const boxes = card.querySelectorAll('input');
+      const keys = new Set([...boxes].filter(box => box.checked).map(box => box.value));
+      item.unmatched.forEach((entry, i) => {
+        if (!entry.requires?.length) return;
+        boxes[i].disabled = !entry.requires.every(key => keys.has(key));
+        if (boxes[i].disabled) boxes[i].checked = false;
+      });
+      const more = card.querySelector('details');
+      if (more) {
+        const count = more.querySelectorAll('input:checked').length;
+        more.querySelector('summary').dataset.count = count ? `已选 ${count} 项` : '';
+      }
+    }
+  }
+  const selected = [...inputs].filter(input => input.checked).length;
+  if (!review) {
+    const all = $('domain-reclass-all');
+    all.checked = selected === inputs.length;
+    all.indeterminate = selected > 0 && selected < inputs.length;
+  }
+  $('domain-reclass-count').textContent = review ? (selected ? `已选 ${selected} 项` : '全部保留') : `已选 ${selected} 篇`;
+  $('domain-reclass-apply').disabled = !selected;
+  $('domain-reclass-apply').textContent = review ? (selected ? `移除 ${selected} 项` : '移除所选') : (selected ? `更新 ${selected} 篇` : '更新所选');
+  $('domain-reclass-skip').textContent = selected ? '取消选择' : batch.more ? '跳过本批' : '跳过并结束';
+}
+
+function skipDomainBatch() {
+  if (document.querySelector('.domain-reclass-row input:checked, .domain-unmatched input:checked')) return syncDomainReclassSelection(false);
+  continueDomainReclassification();
+}
+
+function continueDomainReclassification() {
+  const batch = domainReclassPreview;
+  if (!batch) return;
+  batch.skipped += batch.changes.length;
+  domainReclassPreview = null;
+  if (!batch.more) return finishDomainReclassification(batch);
+  return runDomainScan({mode:batch.mode, afterId:batch.nextId, checked:batch.checked, updated:batch.updated, skipped:batch.skipped});
 }
 
 async function applyDomainReclassification() {
-  if (!domainReclassPreview?.items?.length) return;
+  const batch = domainReclassPreview;
+  if (!batch) return;
+  const review = batch.mode === 'review';
+  const selected = [];
+  let count = 0;
+  for (const {id, review_key} of batch.changes) {
+    if (review) {
+      const boxes = document.querySelectorAll(`.domain-review-card[data-article="${id}"] input:checked`);
+      if (boxes.length) selected.push({id, review_key, remove_keys:[...boxes].map(el => el.value)});
+      count += boxes.length;
+    } else if (document.querySelector(`.domain-reclass-row input[value="${id}"]:checked`)) selected.push({id, review_key});
+  }
+  if (!selected.length) return;
+  const confirmed = review
+    ? await confirmArticleTrashAction(`从 ${selected.length} 篇文章移除 ${count} 项分类？`,
+        '只移除勾选的关联，不删除文章或目录。以后自动归类会跳过这些关联。未选的分类全部保留。', '确认移除')
+    : await confirmArticleTrashAction(`为这 ${selected.length} 篇文章补充分类？`,
+        '仅新增预览中的分类，其他分类不变。本批未选的文章将跳过。', '确认更新');
+  if (!confirmed || batch !== domainReclassPreview) return;
   try {
-    const data = await apiFetch('/api/domains/reclassify/apply', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({after_id:domainReclassAfterId,limit:50})});
-    domainReclassAfterId = data.next_after_id || domainReclassAfterId;
-    domainReclassPreview = null;
-    $('domain-reclass-apply').disabled = true;
-    await Promise.all([loadDomains(),loadArticles()]);
+    const ids = new Set(selected.map(item => item.id));
+    const data = await apiFetch('/api/domains/reclassify/apply', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({after_id:batch.afterId, limit:50, mode:batch.mode, selected})
+    });
     showToast(`已更新 ${data.processed} 篇文章的分类`);
-    await previewDomainReclassification();
-  } catch (error) { showToast(error.message || '整理失败','error'); }
+    await Promise.allSettled([loadDomains(), loadArticles(), domainManagerVisible() && loadDomainDiscoveryStatus()]);
+    if (batch !== domainReclassPreview) return;
+    batch.updated += data.processed;
+    batch.changes = batch.changes.filter(item => !ids.has(item.id));
+    continueDomainReclassification();
+  } catch (error) {
+    if (error.status === 409 && batch === domainReclassPreview) {
+      domainReclassPreview = null;
+      $('domain-reclass-actions').hidden = true;
+      $('domain-reclass-preview').innerHTML = domainReviewIntro('retry', '分类已发生变化', '本次没有更新文章，请重新检查后再确认。',
+        `<button type="button" class="btn-primary" onclick="previewDomainReclassification('${batch.mode}')">重新检查</button>`);
+    } else showToast(error.message || '更新失败，请重试','error');
+  }
 }
 
 function renderAuthors(authors) {
@@ -14674,86 +15504,6 @@ function openSectionAskPanel(sectionType) {
   openAskPanel();
 }
 
-
-/* ─────────────────────────────────────────────
-   笔记列表加载
-───────────────────────────────────────────── */
-function loadNotesList(query, requestVersion) {
-  const grid = $('article-grid');
-  const isCurrent = () => requestVersion === articleListRequestVersion && state.view === 'notes' && state.q === query;
-
-  // 显示骨架屏
-  grid.innerHTML = `
-    <div class="loading-grid" style="display:contents">
-      ${Array(6).fill('<div class="article-card skeleton"></div>').join('')}
-    </div>`;
-
-  // 使用 requestAnimationFrame 优化渲染
-  requestAnimationFrame(async () => {
-    if (!isCurrent()) return;
-    try {
-      const data = await apiFetch(query ? `/api/notes/search?q=${encodeURIComponent(query)}` : '/api/notes/all');
-      if (!isCurrent()) return;
-      state.total = data.notes.length;
-      if (query) {
-        renderNoteSearchResults(data.notes, query);
-      } else {
-        renderNotesList(data.notes);
-        refreshNavCounts();
-      }
-    } catch (e) {
-      if (!isCurrent()) return;
-      const label = query ? '搜索笔记失败' : '加载笔记失败';
-      grid.innerHTML = `<div role="alert" style="grid-column:1/-1;text-align:center;padding:60px;color:var(--danger)">${label}：${escapeHtml(e.message)}</div>`;
-    }
-  });
-}
-
-function renderNotesList(notes) {
-  const grid = $('article-grid');
-
-  // 设置容器类名以支持列表视图(笔记使用列表视图)
-  grid.classList.add('list-view');
-
-  if (notes.length === 0) {
-    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:60px;color:#64748b">
-      <svg width="64" height="64" viewBox="0 0 64 64" fill="none" stroke="#94a3b8" stroke-width="2">
-        <path d="M32 8v48M8 32h48"/>
-      </svg>
-      <p style="margin-top:20px;font-size:16px">暂无笔记</p>
-    </div>`;
-    return;
-  }
-
-  grid.innerHTML = notes.map(note => `
-    <div class="note-card" onclick="${note.source_type === 'fada'
-      ? `openFadaNoteInTab('${escapeAttr(note.fada_id)}')`
-      : `openArticleAndHighlightNote(${note.article_id}, ${note.id})`}">
-      <div class="note-header">
-        <div class="note-article-title">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="margin-right:8px">
-            <path d="M2 2a1 1 0 011-1h10a1 1 0 011 1v12a1 1 0 01-1 1H3a1 1 0 01-1-1V2z"/>
-            <path d="M4 5h8M4 8h8M4 11h5"/>
-          </svg>
-          ${escapeHtml(note.article_title)}
-          ${note.source_type === 'fada' ? '<span class="note-source-badge">法答网</span>' : ''}
-        </div>
-        <span class="note-date">${formatDate(note.created_at)}</span>
-      </div>
-      <div class="note-content">
-        ${note.source_type === 'fada' && note.source_title ? `<div class="note-source-title">${escapeHtml(note.source_title)}</div>` : ''}
-        <p class="note-text">${escapeHtml(note.content)}</p>
-        ${note.selected_text ? `
-          <div class="note-selected-block">
-            <span class="note-selected-label">引用</span>
-            <span class="note-selected-text">${escapeHtml(note.selected_text)}</span>
-          </div>
-        ` : ''}
-      </div>
-    </div>
-  `).join('');
-}
-
 /* ─────────────────────────────────────────────
    文章列表加载
 ───────────────────────────────────────────── */
@@ -14866,12 +15616,6 @@ async function loadArticles() {
   const requestVersion = ++articleListRequestVersion;
   const filter = {...state, customCategoryTags: state.customCategoryTags ? [...state.customCategoryTags] : null};
   const pinScope = generateArticleListPinScope();
-  // 如果是笔记视图
-  if (filter.view === 'notes') {
-    renderPagination(0, 1, filter.pageSize);
-    loadNotesList(filter.q, requestVersion);
-    return;
-  }
 
   const grid = $('article-grid');
 
@@ -15829,6 +16573,885 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') closeDensityMenu();
 });
 
+/* 我的笔记 uses the reader's note IDs and anchors. The library query and
+   selection belong to this tab, independently of the home article filters. */
+function mountMyNotes(page) {
+  const icons = {
+    library: 'M3 5v14M7 4v15M11 5v14M15 5l3-1 4 14-3 1z',
+    book: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14',
+    note: 'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M8 8h8m-8 4h8m-8 4h4',
+    star: 'm12 2 3 6.4 7 .9-5.1 5 1.3 7-6.2-3.4-6.2 3.4 1.3-7-5.1-5 7-.9z',
+    review: 'M5.5 21V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v16L12 16.5z',
+    quote: 'M4 13h5V6H3v7q0 4 5 6m8-6h5V6h-6v7q0 4 5 6',
+    article: 'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zm0 0v6h6M8 13h8m-8 4h5',
+    fada: 'M20 16q2-2 2-5a10 8.5 0 1 0-17 6l-1 4 5-2q6 1.5 11-3M8 9h8m-8 4h5',
+    search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6',
+    sort: 'M4 6h10M4 11h7M4 16h4M17 5v14m-4-4 4 4 4-4',
+    batch: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 12l3 3 5-6',
+    check: 'M4 12l5 5L20 6',
+    close: 'M6 6l12 12M18 6 6 18',
+    prev: 'm15 5-7 7 7 7', next: 'm9 5 7 7-7 7', down: 'm6 9 6 6 6-6',
+    expand: 'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',
+    shrink: 'M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5',
+    export: 'M12 15V3m-4 4 4-4 4 4m-9 4H4v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8h-3',
+    refresh: 'M20 9a8.5 8.5 0 1 0 .2 5M20 3.5V9h-5.5',
+    copy: 'M9 8h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2M4 16H3V5a2 2 0 0 1 2-2h11v1',
+    edit: 'M4 20l4.4-1L21 6.4 17.6 3 5 15.6zM15 6l3 3',
+    new: 'M14 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M10 14l1-3 8.5-8.5 2 2L13 13z',
+    case: 'M4 7h16q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 2-2M8 7V5q0-2 2-2h4q2 0 2 2v2M2 12q10 4 20 0m-10 1v2',
+    trash: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7',
+    more: 'M5 12h.2m6.7 0h.2m6.7 0h.2',
+    open: 'M6 18 18 6M7 6h11v11',
+    filters: 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M9 4v16M5.7 8h.6m-.6 4h.6',
+    shuffle: 'M3 6h2c6 0 7 12 13 12h3m-3-3 3 3-3 3m0-18 3 3-3 3m3-3h-3q-2 0-4 3M3 18h2q2 0 5-4',
+    calendar: 'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M8 3v4m8-4v4M3 10h18',
+    clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',
+  };
+  const icon = name => `<svg class="mn-icon mn-i-${name}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${icons[name]}"/></svg>`;
+  const button = (action, glyph, label, text = '', extra = '') => `<button type="button" data-action="${action}"
+    title="${escapeAttr(label)}" aria-label="${escapeAttr(label)}" ${extra}>${glyph ? icon(glyph) : ''}${text}</button>`;
+  const menu = 'aria-haspopup="true" aria-expanded="false"';
+  const filters = {
+    all: ['全部笔记', 'library'], star: ['星标笔记', 'star'], review: ['待复习', 'review'],
+    quote: ['含摘录', 'quote'], article: ['知识库文章', 'article'], fada: ['法答网', 'fada'],
+  };
+  const scopes = { all: '全部', content: '笔记', quote: '摘录', title: '来源', full: '含关联正文' };
+  const orders = { newest: '日期从新到旧', oldest: '日期从旧到新', title: '按来源标题' };
+  const flagKey = 'stella.my-notes.flags.v1';
+  const draftKey = 'stella.my-notes.draft.v1';
+  const perPage = 50;
+  let notes = [], results = [], currentKey = '', activeFilter = 'all', scope = 'all', order = 'newest', month = '';
+  let pageIndex = 0, loading = false, failure = '', request = 0, bodyRequest = 0, bodyTimer;
+  let bodyMatches = null, bodyFailure = '', sourceQuery = '', sourceLimit = 30, tagLimit = 8;
+  let selection = null, popupOpener, editor, busy = false, articleTimer, articleRequest = 0;
+  const savedFlags = readJsonStore(flagKey, {});
+  const flags = {star: new Set(savedFlags.star), review: new Set(savedFlags.review)};
+  let draft;
+  try {
+    draft = JSON.parse(sessionStorage.getItem(draftKey));
+  } catch { showToast('无法读取暂存的笔记草稿', 'warning'); }
+
+  const keyOf = n => n.source_type === 'fada' ? `fada:${n.fada_id}` : `article:${n.id}`;
+  const sourceOf = n => n.source_type === 'fada' ? `fada:${n.fada_id}` : `source:${n.article_id}`;
+  function prepare(n) {
+    const tags = new Set();
+    for (const match of n.content.matchAll(/【([^【】\n]{1,16})】|(?:^|\s)#([\p{L}\p{N}_-]{1,24})(?=\s|$|[，。；,;])/gu)) {
+      const tag = (match[1] || match[2]).trim();
+      if (tag) tags.add(tag);
+    }
+    return { ...n, key: keyOf(n), source: sourceOf(n), tags: [...tags], date: n.created_at?.match(/^\d{4}-\d\d-\d\d/)?.[0] || '' };
+  }
+  const dateOf = n => n.date ? n.date.replace(/-/g, '.') : '日期未知';
+  const isFada = n => n.source_type === 'fada';
+  const dateLabel = n => isFada(n) ? '发布于' : '记录于';
+  const quoteLabel = n => isFada(n) ? '答问摘要' : '原文摘录';
+  const sourceLabel = n => isFada(n) ? '法答网' : '知识库文章';
+  const current = () => results.find(n => n.key === currentKey);
+  const marked = (n, kind) => flags[kind].has(n.key);
+  const bySource = new Map(), byTag = new Map();
+  let railDirty = true;
+  function indexNotes() {
+    railDirty = true;
+    bySource.clear();
+    byTag.clear();
+    for (const n of notes) {
+      if (!isFada(n)) {
+        if (!bySource.has(n.source)) bySource.set(n.source, []);
+        bySource.get(n.source).push(n);
+      }
+      for (const tag of n.tags) byTag.set(tag, (byTag.get(tag) || 0) + 1);
+    }
+  }
+
+  page.innerHTML = `<section class="mn-workspace" aria-label="我的笔记">
+    <div class="mn-main">
+      <header class="mn-head">
+        <div class="mn-brand">
+          ${button('filters', 'filters', '切换笔记目录', '', 'aria-controls="mn-rail"')}
+          <h1>我的笔记</h1>
+        </div>
+        <div class="mn-find">
+          ${icon('search')}<input id="my-notes-search" data-apex-page-search autocomplete="off" aria-label="搜索笔记" placeholder="搜索笔记、摘录和来源">
+          ${button('clear', 'close', '清空搜索', '', 'hidden')}
+          ${button('scope', '', '搜索范围', `<span>全部</span>${icon('down')}`, menu)}
+        </div>
+        <div class="mn-head-actions">
+          ${button('refresh', 'refresh', '刷新笔记')}
+          ${button('export', 'export', '导出笔记', `<span>导出</span>${icon('down')}`, menu)}
+          ${button('new', 'new', '新建笔记', '<span>新建笔记</span>', 'class="mn-primary"')}
+        </div>
+      </header>
+      <div class="mn-panes">
+        <button type="button" class="mn-shade" data-action="dismiss" aria-label="收起笔记目录" tabindex="-1"></button>
+        <nav class="mn-rail" id="mn-rail" aria-label="笔记目录">
+          <div class="mn-collections"></div>
+          <div class="mn-source-head"><h3>文章来源</h3>${button('find-source','search','查找文章来源')}</div>
+          <input class="mn-find-source" placeholder="输入文章标题" aria-label="查找文章来源" hidden autocomplete="off">
+          <div class="mn-sources"></div>
+          <div class="mn-recall">${button('random','shuffle','随机回顾当前结果', '随机回顾')}</div>
+        </nav>
+        <section class="mn-list" aria-label="笔记列表">
+          <div class="mn-list-head"></div>
+          <div class="mn-rows"></div>
+          <div class="mn-pager"></div>
+        </section>
+        <article class="mn-reader" aria-label="笔记详情"></article>
+      </div>
+      <div class="mn-popup" hidden></div>
+      <div class="mn-announcement" role="status"></div>
+    </div>
+    <div class="mn-overlay" hidden></div>
+  </section>`;
+  const root = page.firstElementChild;
+  const find = selector => root.querySelector(selector);
+  const action = name => find(`[data-action="${name}"]`);
+  const search = find('#my-notes-search'), sourceSearch = find('.mn-find-source');
+  const rows = find('.mn-rows'), reader = find('.mn-reader'), popup = find('.mn-popup');
+  const rail = find('.mn-rail');
+  const overlay = find('.mn-overlay');
+  const query = () => search.value.trim();
+  const bodyMode = () => scope === 'full' && query() !== '';
+  const focusSearch = () => {
+    if (editor) { find('.mn-editor textarea').focus(); return; }
+    root.classList.remove('mn-detail', 'mn-drawer', 'mn-focus');
+    search.focus();
+    search.select();
+  };
+
+  function matchesFilter(n, filter) {
+    if (filter === 'all') return true;
+    if (filter === 'star' || filter === 'review') return marked(n, filter);
+    if (filter === 'quote') return !isFada(n) && !!n.selected_text;
+    if (filter.startsWith('tag:')) return n.tags.includes(filter.slice(4));
+    return n.source_type === filter || n.source === filter;
+  }
+  function matchesText(n) {
+    if (!query()) return true;
+    if (bodyMode()) return bodyMatches?.has(n.key) || n.article_title.toLowerCase().includes(query().toLowerCase());
+    const fields = { content: n.content, title: [n.article_title, n.source_title].join(' '), quote: n.selected_text };
+    return String(fields[scope] || (scope === 'all' ? Object.values(fields).join(' ') : '')).toLowerCase().includes(query().toLowerCase());
+  }
+  const highlight = text => highlightText(text, query());
+  const filterLabel = () => filters[activeFilter]?.[0] || bySource.get(activeFilter)?.[0].article_title || activeFilter.slice(4);
+  const monthLabel = key => `${key.slice(0,4)} 年 ${Number(key.slice(5,7))} 月`;
+  const empty = (glyph, title, detail, actionHtml = '') => `<div class="mn-empty">${icon(glyph)}<strong>${title}</strong><p>${escapeHtml(detail)}</p>${actionHtml}</div>`;
+
+  function renderSources(offset = rail.scrollTop) {
+    const sources = [...bySource].filter(([, group]) => group[0].article_title.toLowerCase().includes(sourceQuery))
+      .sort((a, b) => b[1].length - a[1].length);
+    find('.mn-sources').innerHTML = sources.slice(0, sourceLimit).map(([key, group]) => {
+      const title = escapeHtml(group[0].article_title);
+      return `<button type="button" data-filter="${key}" aria-pressed="${activeFilter === key}" title="${title}">
+        ${icon('book')}<span>${title}</span><small>${group.length}</small></button>`;
+    }).join('') + (sources.length > sourceLimit ? button('more-sources', '', '显示更多来源', '显示更多') : '')
+      + (!sources.length ? `<p>${sourceQuery ? '没有匹配的文章' : '暂无文章来源'}</p>` : '');
+    rail.scrollTop = offset;
+  }
+
+  function renderRail() {
+    // Replacing the clicked button resets the directory scroll position in WebKit.
+    if (!railDirty) {
+      for (const item of rail.querySelectorAll('[data-filter]')) {
+        const pressed = String(item.dataset.filter === activeFilter);
+        if (item.getAttribute('aria-pressed') !== pressed) item.setAttribute('aria-pressed', pressed);
+      }
+      return;
+    }
+    railDirty = false;
+    const offset = rail.scrollTop;
+    const group = names => names.map(key => `<button type="button" data-filter="${key}" aria-pressed="${key === activeFilter}">
+      ${icon(filters[key][1])}<span>${filters[key][0]}</span><small>${notes.filter(n => matchesFilter(n, key)).length}</small></button>`).join('');
+    const tags = [...byTag].sort((a,b) => b[1] - a[1]);
+    find('.mn-collections').innerHTML = `<h3>笔记库</h3>${group(['all', 'star', 'review', 'quote'])}
+      <h3>来源类型</h3>${group(['article', 'fada'])}
+      ${tags.length ? `<h3 title="自动识别笔记中的【标记】和 #标签">标签</h3><div class="mn-tags">
+        ${tags.slice(0, tagLimit).map(([tag, count]) => `<button type="button" data-filter="tag:${escapeAttr(tag)}"
+          title="${escapeAttr(tag)} · ${count} 条" aria-pressed="${activeFilter === 'tag:' + tag}">${escapeHtml(tag)}</button>`).join('')}
+        ${tags.length > tagLimit ? button('more-tags', 'more', '显示更多标签') : ''}</div>` : ''}`;
+    renderSources(offset);
+  }
+
+  function renderList() {
+    const label = escapeHtml(filterLabel() + (month ? ' · ' + month : ''));
+    const count = selection ? `已选 ${selection.size} 条` : `${results.length} 条笔记`;
+    find('.mn-announcement').textContent = count;
+    find('.mn-list-head').innerHTML = selection ? `
+      ${button('select-all', '', '全选当前结果', selection.size === results.length ? '取消全选' : '全选')}
+      <small>已选 ${selection.size}</small><i></i>
+      ${button('bulk-star', 'star', '批量切换星标', '', selection.size ? '' : 'disabled')}
+      ${button('bulk-review', 'review', '批量切换待复习', '', selection.size ? '' : 'disabled')}
+      ${button('batch', '', '完成选择', '完成')}` :
+      `<h2 title="${label}">${label}</h2><small>${results.length}</small><i></i>
+      ${button('month', 'calendar', '按月份筛选', '', menu + ` aria-pressed="${!!month}"`)}
+      ${button('sort', 'sort', '排序方式', '', menu)}
+      ${button('batch', 'batch', '批量选择笔记', '', results.length ? '' : 'disabled')}`;
+    action('export').disabled = !(selection ? selection.size : results.length);
+    action('random').disabled = !results.length;
+    action('clear').hidden = !search.value;
+    action('scope').querySelector('span').textContent = scopes[scope];
+    const start = pageIndex * perPage;
+    let last = '';
+    rows.innerHTML = results.slice(start, start + perPage).map(n => {
+      const group = n.date ? monthLabel(n.date) : '日期未知';
+      const heading = group !== last && order !== 'title' ? `<h3>${group}</h3>` : '';
+      last = group;
+      const selected = selection ? selection.has(n.key) : n.key === currentKey;
+      const hasHit = query() && n.selected_text?.toLowerCase().includes(query().toLowerCase()) && !n.content.toLowerCase().includes(query().toLowerCase());
+      const content = hasHit ? n.selected_text : n.content;
+      const offset = query() ? Math.max(0, content.toLowerCase().indexOf(query().toLowerCase()) - 12) : 0;
+      return `${heading}<button type="button" class="mn-row" data-key="${escapeAttr(n.key)}" aria-pressed="${selected}">
+        ${selection ? `<span class="mn-tick">${selected ? icon('check') : ''}</span>` : ''}
+        <span class="mn-preview">
+          <strong>${hasHit ? icon('quote') : ''}${highlight((offset ? '…' : '') + content.slice(offset, offset + 160))}</strong>
+          ${!hasHit && content.length < 10 && n.selected_text ? `<span class="mn-snippet">${highlight(n.selected_text.slice(0,80))}</span>` : ''}
+          <span class="mn-origin" title="${escapeAttr(n.article_title)}">${icon(isFada(n) ? 'fada' : 'article')}<span>${highlight(n.article_title)}</span></span>
+        </span>
+        <span class="mn-row-meta"><time title="${dateLabel(n)} ${dateOf(n)}">${n.date ? n.date.slice(5).replace('-', '/') : '—'}</time>
+          <span>${marked(n,'star') ? icon('star') : ''}${marked(n,'review') ? icon('review') : ''}</span>
+        </span></button>`;
+    }).join('');
+    const error = failure || bodyFailure;
+    if (!results.length) {
+      if (error) rows.innerHTML = empty('refresh', '读取失败', error, button('refresh','','重新加载','重试'));
+      else if (loading || (bodyMode() && !bodyMatches)) rows.innerHTML = empty('clock', '正在查找笔记…', '');
+      else if (!notes.length) rows.innerHTML = empty('book','还没有笔记','在文章中选中原文并添加笔记，或在这里新建。',button('new','new','新建笔记','新建笔记'));
+      else rows.innerHTML = empty('search','没有匹配的笔记',activeFilter === 'star' ? '点亮笔记上的星标，即可在这里查看。'
+        : activeFilter === 'review' ? '将笔记标为待复习，方便稍后回顾。' : '试试其他关键词或分类。',button('reset','','查看全部笔记','查看全部笔记'));
+    }
+    const pages = Math.ceil(results.length / perPage);
+    find('.mn-pager').innerHTML = pages > 1 ? `${button('page-prev','prev','上一页','',pageIndex ? '' : 'disabled')}
+      <span>${pageIndex + 1} / ${pages}</span>${button('page-next','next','下一页','',pageIndex + 1 < pages ? '' : 'disabled')}` : '';
+  }
+
+
+  function renderReader() {
+    const n = current();
+    const oldKey = reader.dataset.key;
+    reader.dataset.key = currentKey;
+    if (!n) {
+      root.classList.remove('mn-detail', 'mn-focus');
+      reader.innerHTML = empty('note', '笔记详情', '选择一条笔记，在这里查看完整内容和来源。');
+      return;
+    }
+    const index = results.indexOf(n);
+    const related = (bySource.get(n.source) || []).filter(item => item.key !== n.key);
+    const fada = isFada(n);
+    const focused = root.classList.contains('mn-focus');
+    const star = marked(n, 'star'), review = marked(n, 'review');
+    const position = oldKey === n.key ? find('.mn-scroll')?.scrollTop : 0;
+    reader.innerHTML = `<div class="mn-toolbar">
+      ${button('back','prev','返回笔记列表','列表')}
+      <div class="mn-step">
+        ${button('prev','prev','上一条笔记','',index ? '' : 'disabled')}
+        <small>${index + 1} / ${results.length}</small>
+        ${button('next','next','下一条笔记','',index + 1 < results.length ? '' : 'disabled')}
+      </div>
+      <i></i>
+      ${button('star', 'star', star ? '取消星标' : '添加星标', '', `aria-pressed="${star}"`)}
+      ${button('review', 'review', review ? '移出待复习' : '加入待复习', '', `aria-pressed="${review}"`)}
+      ${button('copy', 'copy', '复制笔记与出处')}
+      ${!fada ? button('case', 'case', '关联案件') : ''}
+      <b></b>
+      ${button('edit','edit',fada ? '在法答网编辑' : '编辑笔记',fada ? '去编辑' : '编辑')}
+      ${button('more','more','更多操作','',menu)}
+      ${button('focus',focused ? 'shrink' : 'expand',focused ? '退出专注阅读' : '专注阅读')}
+    </div>
+    <div class="mn-scroll" tabindex="0">
+      <div class="mn-page">
+        <header class="mn-cover">
+          ${myNotesLandscape()}
+          <div class="mn-source-kind">${icon(fada ? 'fada' : 'book')}${sourceLabel(n)}</div>
+          <h2>${highlight(n.article_title)}</h2>
+          ${n.source_title ? `<p>${highlight(n.source_title)}</p>` : ''}
+          ${button('origin','',fada ? '打开答问' : '打开原文', `${fada ? '打开答问' : '打开原文'}${icon('open')}`)}
+        </header>
+        <div class="mn-paper">
+          <div class="mn-meta"><h3>${icon('edit')}笔记</h3><i></i>
+            <time>${dateLabel(n)} ${dateOf(n)}</time></div>
+          <div class="mn-content">${highlight(n.content)}</div>
+          ${n.selected_text ? `<section class="mn-quote">
+            <div class="mn-meta"><h3>${icon('quote')}${quoteLabel(n)}</h3><i></i>
+              ${button('copy-quote','copy', '复制' + quoteLabel(n))}</div>
+            <blockquote>${highlight(n.selected_text)}</blockquote>
+          </section>` : ''}
+          ${related.length ? `<section class="mn-related">
+            <div class="mn-meta"><h3>${icon('book')}同篇笔记</h3><i></i>
+              ${button('same-source','','查看该文章的所有笔记', `全部 ${related.length + 1} 条${icon('next')}`)}</div>
+            ${related.slice(0, 4).map(item => `<button type="button" data-action="related" data-target="${item.key}"
+              title="${escapeAttr(item.content)}"><span>${escapeHtml(item.content)}</span><time>${dateOf(item)}</time>${icon('next')}</button>`).join('')}
+          </section>` : ''}
+        </div>
+      </div>
+    </div>`;
+    find('.mn-scroll').scrollTop = position || 0;
+  }
+
+  function refreshView(reset = false) {
+    closePopup();
+    const previous = results.indexOf(current());
+    if (activeFilter.startsWith('source:') && !bySource.has(activeFilter) ||
+        activeFilter.startsWith('tag:') && !byTag.has(activeFilter.slice(4))) activeFilter = 'all';
+    results = bodyMode() && !bodyMatches ? [] : notes.filter(n =>
+      (!month || n.date.startsWith(month)) && matchesFilter(n, activeFilter) && matchesText(n));
+    if (order === 'title') results.sort((a,b) => a.article_title.localeCompare(b.article_title, 'zh-CN'));
+    else results.sort((a,b) => {
+      if (!a.date || !b.date) return Number(!!b.date) - Number(!!a.date);
+      const delta = a.created_at.localeCompare(b.created_at) || Number(a.id) - Number(b.id);
+      return order === 'oldest' ? delta : -delta;
+    });
+    if (reset || !current()) currentKey = results[reset ? 0 : Math.max(0, Math.min(previous, results.length - 1))]?.key || '';
+    if (selection) {
+      const valid = new Set(results.map(n => n.key));
+      selection = new Set([...selection].filter(key => valid.has(key)));
+    }
+    pageIndex = Math.max(0, Math.floor(results.indexOf(current()) / perPage));
+    renderRail();
+    renderList();
+    renderReader();
+    if (reset) rows.scrollTop = 0;
+  }
+
+  function selectNote(n, keyboard = false) {
+    if (!n) return;
+    const before = pageIndex;
+    currentKey = n.key;
+    pageIndex = Math.floor(results.indexOf(n) / perPage);
+    if (before !== pageIndex) renderList();
+    if (!selection) rows.querySelectorAll('.mn-row').forEach(el => el.setAttribute('aria-pressed', el.dataset.key === n.key));
+    const target = rows.querySelector(`[data-key="${CSS.escape(n.key)}"]`);
+    target?.scrollIntoView({block: 'nearest'});
+    root.classList.add('mn-detail');
+    renderReader();
+    if (keyboard && rows.clientWidth) target?.focus({preventScroll: true});
+    else if (!rows.clientWidth) find('.mn-scroll').focus({preventScroll:true});
+  }
+
+  function setFilter(filter, clearQuery = false) {
+    activeFilter = filter;
+    selection = null;
+    if (clearQuery) {
+      clearBodySearch();
+      month = search.value = '';
+      scope = 'all';
+    }
+    root.classList.remove('mn-detail', 'mn-drawer', 'mn-focus');
+    refreshView(true);
+  }
+
+  function clearBodySearch(clearMatches = true) {
+    clearTimeout(bodyTimer);
+    ++bodyRequest;
+    bodyFailure = '';
+    if (clearMatches) bodyMatches = null;
+  }
+
+  // Keep the selection and scroll position while refreshing the same
+  // full-text query after a round trip to the reader.
+  function searchNotes(reset = true) {
+    clearBodySearch(reset);
+    if (reset) {
+      selection = null;
+      root.classList.remove('mn-detail', 'mn-drawer', 'mn-focus');
+    }
+    const id = bodyRequest;
+    refreshView(reset);
+    if (!bodyMode()) return;
+    const text = query();
+    bodyTimer = setTimeout(async () => {
+      try {
+        const data = await apiFetch('/api/notes/search?q=' + encodeURIComponent(text));
+        if (id === bodyRequest) bodyMatches = new Set(data.notes.map(keyOf));
+      } catch (error) {
+        if (id !== bodyRequest) return;
+        bodyMatches = null;
+        bodyFailure = error.message;
+      }
+      if (id === bodyRequest && page.isConnected) refreshView(reset);
+    }, 260);
+  }
+
+  async function activate(options = {}) {
+    const id = ++request;
+    closePopup();
+    root.classList.remove('mn-drawer');
+    if (options.query != null) {
+      clearBodySearch();
+      search.value = options.query;
+      scope = query() ? 'full' : 'all';
+      month = '';
+      setFilter('all');
+    }
+    loading = true;
+    failure = '';
+    action('refresh').disabled = true;
+    if (!notes.length) refreshView();
+    try {
+      const data = await apiFetch('/api/notes/all');
+      if (!page.isConnected || id !== request) return;
+      notes = data.notes.map(prepare);
+      indexNotes();
+      setTextIfExists('nav-notes', notes.length);
+    } catch (error) {
+      if (id !== request) return;
+      failure = error.message;
+      if (notes.length) showToast('刷新失败，仍显示上次读取的笔记。' + failure, 'error');
+    } finally {
+      if (id === request && page.isConnected) {
+        loading = false;
+        action('refresh').disabled = false;
+        if (bodyMode()) searchNotes(false);
+        else refreshView();
+        if (draft && !editor && !busy) openEditor(draft);
+      }
+    }
+  }
+
+  function mark(kind, keys) {
+    if (!keys.length) return;
+    railDirty = true;
+    const set = flags[kind];
+    const remove = keys.every(key => set.has(key));
+    for (const key of keys) remove ? set.delete(key) : set.add(key);
+    try { localStorage.setItem(flagKey, JSON.stringify({star:[...flags.star], review:[...flags.review]})); }
+    catch { showToast('标记仅在当前标签页有效，本机存储不可用。', 'warning'); }
+    if (selection) selection = null;
+    refreshView();
+    const label = kind === 'star' ? (remove ? '取消星标' : '添加星标') : (remove ? '移出待复习' : '加入待复习');
+    find('.mn-announcement').textContent = `已${label}，共 ${keys.length} 条`;
+  }
+  function openOrigin(n) {
+    if (isFada(n)) openFadaNoteInTab(n.fada_id);
+    else openArticleAndHighlightNote(n.article_id, n.id);
+  }
+  function noteText(n, markdown = false) {
+    const block = text => text.split(/\r?\n/).map(line => '> ' + line).join('\n');
+    const title = [n.article_title, n.source_title].filter(Boolean).join(' · ');
+    return [markdown ? '## ' + title : title, dateLabel(n) + ' ' + dateOf(n), n.content,
+      n.selected_text && quoteLabel(n) + '\n' + (markdown ? block(n.selected_text) : n.selected_text)].filter(Boolean).join('\n\n');
+  }
+  async function exportNotes(format) {
+    const items = selection ? results.filter(n => selection.has(n.key)) : results;
+    if (!items.length) return;
+    const text = items.map(n => noteText(n, format === 'md')).join('\n\n---\n\n');
+    const url = ApexDownloads.objectURL(new Blob(['\uFEFF',text], {type:'text/plain;charset=utf-8'}));
+    const name = `我的笔记-${formatDate(new Date())}.${format}`;
+    try {
+      const response = await ApexDownloads.fetch(url, {}, {name, category:'knowledge', source:'我的笔记'});
+      if (!response.ok) throw new Error(`无法读取导出文件（HTTP ${response.status}）`);
+      const file = await response.blob();
+      ApexDownloads.downloadURL(ApexDownloads.objectURL(file), name);
+    } catch (error) { showToast('导出失败，' + error.message, 'error'); }
+    finally { URL.revokeObjectURL(url); }
+  }
+  function closePopup(restore = false) {
+    if (!popupOpener) return;
+    popupOpener.setAttribute('aria-expanded','false');
+    if (restore) popupOpener.focus({preventScroll:true});
+    popupOpener = null;
+    popup.hidden = true;
+    popup.replaceChildren();
+  }
+  function showPopup(opener, html) {
+    const same = popupOpener === opener;
+    closePopup();
+    if (same) return;
+    popupOpener = opener;
+    opener.setAttribute('aria-expanded','true');
+    popup.innerHTML = html;
+    popup.hidden = false;
+    const area = root.getBoundingClientRect(), rect = opener.getBoundingClientRect();
+    popup.style.left = Math.max(8, Math.min(rect.right - area.left - popup.offsetWidth, area.width - popup.offsetWidth - 8)) + 'px';
+    popup.style.top = Math.max(8, Math.min(rect.bottom - area.top + 6, area.height - popup.offsetHeight - 8)) + 'px';
+    popup.querySelector('button')?.focus({preventScroll:true});
+  }
+  const choices = (options, selected, actionName) => Object.entries(options).map(([key, label]) =>
+    button(actionName, '', label, label + (key === selected ? icon('check') : ''), `data-value="${key}" aria-pressed="${key === selected}"`)).join('');
+
+  function changedArticle(articleId) {
+    refreshNavCounts();
+    for (const tab of tabState.tabs) {
+      if (tab.type !== TAB_TYPES.ARTICLE || Number(tab.data?.articleId) !== articleId) continue;
+      const list = $(`tab-notes-list-${tab.id}`);
+      if (list && !list.querySelector('.note-item.editing')) loadNotesForTab(tab.id, articleId);
+    }
+  }
+  async function checkOriginal(n) {
+    const entries = await apiFetch('/api/notes/' + n.article_id);
+    const saved = findNoteById(entries, n.id);
+    if (!saved || saved.content !== n.content) throw new Error('这条笔记已在其他页面修改或删除。请先复制要保留的内容，再刷新笔记。');
+    const tab = tabState.tabs.find(t => t.type === TAB_TYPES.ARTICLE && Number(t.data?.articleId) === n.article_id);
+    if (tab && $(`tab-notes-list-${tab.id}`)?.querySelector('.note-item.editing')) throw new Error('原文页有正在编辑的笔记，请先在原文页完成编辑。');
+  }
+  async function removeNote(n) {
+    if (busy || !await confirmArticleTrashAction('删除这条笔记？','这将永久删除笔记及其案件关联，保留来源文章。','删除',true)) return;
+    if (!page.isConnected || busy) return;
+    busy = true;
+    try {
+      await checkOriginal(n);
+      await apiFetch('/api/notes/' + n.id, { method: 'DELETE' });
+      ++request;
+      loading = action('refresh').disabled = false;
+      notes = notes.filter(item => item.key !== n.key);
+      indexNotes();
+      refreshView();
+      changedArticle(n.article_id);
+      showToast('笔记已删除');
+    } catch (error) { showToast(error.message, 'error'); }
+    finally { busy = false; }
+  }
+
+
+  // Keep one pending edit in this window. Saving never changes an excerpt,
+  // PDF page or the recorded selection anchor.
+  function rememberDraft() {
+    const text = find('.mn-editor textarea').value;
+    const changed = text !== (editor.note?.content || '');
+    draft = changed ? { note: editor.note, article: editor.article, text } : null;
+    let message = changed ? '草稿已保留在此窗口' : `${SHORTCUT_WINDOWS ? 'Ctrl' : '⌘'} + Enter 保存`;
+    try {
+      if (draft) sessionStorage.setItem(draftKey, JSON.stringify(draft));
+      else sessionStorage.removeItem(draftKey);
+    } catch { message = '无法暂存草稿，请及时保存'; }
+    find('.mn-editor small').textContent = message;
+    action('save').disabled = !editor.article || !text.trim() || busy;
+  }
+  function renderArticleChoice() {
+    const target = find('.mn-choice');
+    if (editor.article) {
+      target.innerHTML = `${icon('book')}<span>${escapeHtml(editor.article.title)}</span>${editor.note ? '' : button('change-article','','更换文章','更换')}`;
+    } else {
+      target.innerHTML = `<label>${icon('search')}<input aria-label="搜索知识库文章" placeholder="搜索要关联的文章标题" autocomplete="off"></label>
+        <div class="mn-options"></div>`;
+      target.querySelector('input').focus();
+      lookupArticle('');
+    }
+  }
+  async function lookupArticle(value) {
+    const id = ++articleRequest;
+    const options = find('.mn-options');
+    options.textContent = '正在查找文章…';
+    try {
+      const params = new URLSearchParams({q:value, search_scope:'title', fuzzy:'false', page:'1', page_size:'12'});
+      const data = await apiFetch('/api/articles?' + params);
+      if (!options.isConnected || id !== articleRequest) return;
+      options.innerHTML = data.articles.map(a => button('choose-article','article', a.title,
+        `<span>${escapeHtml(a.title)}</span>`, `data-id="${a.id}"`)).join('') || '未找到文章，请更换关键词或先在知识库添加文章。';
+    } catch (error) {
+      if (id === articleRequest) options.textContent = '读取文章失败，请重新搜索。' + error.message;
+    }
+  }
+  function openEditor({note = null, article = null, text = ''}) {
+    if (busy || editor) return;
+    editor = { note, article, opener: document.activeElement };
+    find('.mn-main').inert = true;
+    overlay.hidden = false;
+    overlay.innerHTML = `<section class="mn-editor" role="dialog" aria-modal="true" aria-labelledby="mn-edit-title">
+      <header><h2 id="mn-edit-title">${note ? '编辑笔记' : '新建笔记'}</h2><i></i>${button('cancel','close','关闭编辑')}</header>
+      <div class="mn-choice"></div>
+      ${note?.selected_text ? `<blockquote>${escapeHtml(note.selected_text)}</blockquote>` : ''}
+      <textarea aria-label="笔记正文" placeholder="写下你的想法，可用 #标签 或【标记】整理…"></textarea>
+      <p role="alert"></p>
+      <footer><small></small><i></i>${button('discard','','取消编辑','取消')}
+        ${button('save','','保存笔记','保存','class="mn-primary"')}</footer>
+    </section>`;
+    const area = find('.mn-editor textarea');
+    area.value = text;
+    renderArticleChoice();
+    if (article) area.focus();
+    rememberDraft();
+  }
+  function dismissEditor() {
+    const opener = editor.opener;
+    clearTimeout(articleTimer);
+    editor = draft = null;
+    try { sessionStorage.removeItem(draftKey); }
+    catch { showToast('未能清除窗口暂存的草稿', 'warning'); }
+    overlay.hidden = true;
+    overlay.replaceChildren();
+    find('.mn-main').inert = false;
+    opener?.focus({preventScroll:true});
+  }
+  async function save() {
+    if (!editor || busy || action('save').disabled) return;
+    const {note, article} = editor;
+    const area = find('.mn-editor textarea');
+    const content = area.value.trim();
+    busy = area.readOnly = true;
+    overlay.querySelectorAll('button').forEach(b => b.disabled = true);
+    find('.mn-editor p').textContent = '';
+    let result;
+    try {
+      if (note) {
+        await checkOriginal(note);
+        result = await apiFetch('/api/notes/' + note.id, {
+          method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({content}),
+        });
+      } else {
+        const body = new FormData();
+        body.append('article_id', article.id);
+        body.append('content', content);
+        result = await apiFetch('/api/notes', {method:'POST', body});
+      }
+    } catch (error) {
+      find('.mn-editor p').textContent = error.message;
+      return;
+    } finally {
+      busy = area.readOnly = false;
+      overlay.querySelectorAll('button').forEach(b => b.disabled = false);
+    }
+    dismissEditor();
+    changedArticle(article.id);
+    if (!page.isConnected) return;
+    ++request; // An earlier activation must not put an old version back.
+    loading = action('refresh').disabled = false;
+    const updated = prepare({...result, article_title:article.title, article_id:article.id, source_type:'article'});
+    if (note) notes = notes.map(n => n.key === note.key ? updated : n);
+    else notes.unshift(updated);
+    indexNotes();
+    if (!matchesFilter(updated, activeFilter) || !matchesText(updated) || bodyMode() || !updated.date.startsWith(month)) {
+      clearBodySearch();
+      month = search.value = '';
+      scope = activeFilter = 'all';
+    }
+    currentKey = updated.key;
+    selection = null;
+    refreshView();
+    selectNote(current());
+    showToast('笔记已保存');
+  }
+
+  async function handleAction(b) {
+    const n = current(), name = b.dataset.action;
+    if (!b.hasAttribute('aria-haspopup')) closePopup();
+    switch (name) {
+      case 'filters':
+        if (root.clientWidth < 1050) root.classList.toggle('mn-drawer');
+        else root.classList.toggle('mn-compact');
+        break;
+      case 'dismiss': root.classList.remove('mn-drawer'); action('filters').focus(); break;
+      case 'refresh': await activate(); break;
+      case 'find-source':
+        sourceSearch.hidden = !sourceSearch.hidden;
+        if (!sourceSearch.hidden) sourceSearch.focus();
+        else { sourceQuery = sourceSearch.value = ''; renderSources(); }
+        break;
+      case 'more-sources': sourceLimit += 30; renderSources(); break;
+      case 'more-tags': tagLimit += 16; railDirty = true; renderRail(); break;
+      case 'scope': showPopup(b, choices(scopes,scope,'set-scope')); break;
+      case 'set-scope': scope = b.dataset.value; searchNotes(); focusSearch(); break;
+      case 'clear': search.value = ''; searchNotes(); focusSearch(); break;
+      case 'reset': setFilter('all', true); break;
+      case 'month': {
+        const months = [...new Set(notes.map(item => item.date.slice(0,7)).filter(Boolean))].sort().reverse();
+        const options = Object.fromEntries(months.map(key => [key, monthLabel(key)]));
+        showPopup(b,choices({'':'全部月份', ...options},month,'set-month'));
+        break;
+      }
+      case 'set-month':
+        month = b.dataset.value;
+        refreshView(true);
+        action('month').focus();
+        break;
+      case 'sort': showPopup(b, choices(orders,order,'set-order') + '<small>法答网按答问发布日期排列</small>'); break;
+      case 'set-order': order = b.dataset.value; refreshView(true); action('sort').focus(); break;
+      case 'batch': selection = selection ? null : new Set(); renderList(); action('batch').focus(); break;
+      case 'select-all':
+        selection = new Set(selection.size === results.length ? [] : results.map(item => item.key));
+        renderList();
+        break;
+      case 'bulk-star': case 'bulk-review': mark(name.slice(5), [...selection]); break;
+      case 'star': case 'review': mark(name, [n.key]); action(name)?.focus({preventScroll:true}); break;
+      case 'export':
+        showPopup(b, `<small>导出${selection ? '已选' : '当前结果'} · ${selection ? selection.size : results.length} 条</small>` +
+          choices({md:'Markdown 文档', txt:'纯文本文件'}, '', 'download'));
+        break;
+      case 'download': await exportNotes(b.dataset.value); break;
+      case 'prev': case 'next':
+        selectNote(results[results.indexOf(n) + (name === 'prev' ? -1 : 1)]);
+        action(name)?.focus({preventScroll:true});
+        break;
+      case 'page-prev': case 'page-next': {
+        pageIndex += name === 'page-prev' ? -1 : 1;
+        currentKey = results[pageIndex * perPage].key;
+        renderList();
+        rows.scrollTop = 0;
+        renderReader();
+        break;
+      }
+      case 'back':
+        root.classList.remove('mn-detail');
+        rows.querySelector('.mn-row[aria-pressed=true]')?.focus({preventScroll:true});
+        break;
+      case 'focus': root.classList.toggle('mn-focus'); renderReader(); action('focus').focus(); break;
+      case 'random': {
+        const step = 1 + Math.floor(Math.random() * (results.length - 1));
+        root.classList.remove('mn-drawer');
+        selectNote(results[(results.indexOf(n) + step) % results.length]);
+        break;
+      }
+      case 'origin': openOrigin(n); break;
+      case 'case': openNoteCaseLinkModal(n.id); break;
+      case 'copy': case 'copy-quote': case 'copy-text':
+        try { await copyTextToClipboard(name === 'copy' ? noteText(n) : name === 'copy-quote' ? n.selected_text : n.content); }
+        catch { showToast('未能写入剪贴板，请选择文字手动复制。', 'error'); }
+        break;
+      case 'same-source': case 'related': {
+        const key = b.dataset.target || n.key;
+        if (!results.some(item => item.key === key) || name === 'same-source') setFilter(n.source, true);
+        selectNote(results.find(item => item.key === key));
+        if (name === 'same-source') root.classList.remove('mn-detail', 'mn-focus');
+        break;
+      }
+      case 'more':
+        showPopup(b, button('copy-text','copy','仅复制笔记正文','仅复制笔记正文') +
+          button('large','book','切换大字阅读',root.classList.contains('mn-large') ? '标准字号' : '大字阅读') +
+          (!isFada(n) ? button('delete','trash','删除笔记','删除笔记') : ''));
+        break;
+      case 'large': root.classList.toggle('mn-large'); break;
+      case 'delete': await removeNote(n); break;
+      case 'edit':
+        if (isFada(n)) openOrigin(n);
+        else openEditor({note:n, article:{id:n.article_id,title:n.article_title},text:n.content});
+        break;
+      case 'new': {
+        const source = bySource.get(activeFilter)?.[0];
+        openEditor(draft || {article:source ? {id:source.article_id,title:source.article_title} : null});
+        break;
+      }
+      case 'choose-article':
+        editor.article = { id:Number(b.dataset.id), title:b.title };
+        renderArticleChoice();
+        rememberDraft();
+        find('.mn-editor textarea').focus();
+        break;
+      case 'change-article':
+        ++articleRequest;
+        editor.article = null;
+        renderArticleChoice();
+        rememberDraft();
+        break;
+      case 'cancel': case 'discard':
+        if (!draft || await confirmArticleTrashAction('放弃编辑？','尚未保存的内容将被清除。','放弃',true)) dismissEditor();
+        break;
+      case 'save': await save(); break;
+    }
+  }
+  root.addEventListener('click', event => {
+    const b = event.target.closest('button');
+    if (!b || b.disabled) return;
+    if (b.hasAttribute('data-filter')) {
+      setFilter(b.dataset.filter);
+      if (event.detail === 0) find('.mn-rail [aria-pressed=true]')?.focus({preventScroll:true});
+    } else if (b.classList.contains('mn-row')) {
+      const key = b.dataset.key;
+      if (selection) {
+        selection.has(key) ? selection.delete(key) : selection.add(key);
+        renderList();
+        if (!event.detail) rows.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus();
+      } else selectNote(results.find(item => item.key === key), !event.detail);
+    } else handleAction(b);
+  });
+  root.addEventListener('input', e => {
+    if (e.target === search) searchNotes();
+    if (e.target === sourceSearch) {
+      sourceQuery = sourceSearch.value.trim().toLowerCase();
+      sourceLimit = 30;
+      renderSources();
+    }
+    if (e.target.matches('.mn-choice input')) {
+      clearTimeout(articleTimer);
+      ++articleRequest;
+      find('.mn-options').textContent = '正在查找文章…';
+      articleTimer = setTimeout(() => lookupArticle(e.target.value.trim()), 200);
+    }
+    if (e.target.matches('.mn-editor textarea')) rememberDraft();
+  });
+  root.addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (editor) {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') action('save').click();
+      else if (e.key === 'Escape') action('cancel').click();
+      else if (e.key === 'Tab') {
+        const controls = overlay.querySelectorAll('button:enabled, textarea, input');
+        if (e.shiftKey && e.target === controls[0]) controls[controls.length - 1].focus();
+        else if (!e.shiftKey && e.target === controls[controls.length - 1]) controls[0].focus();
+        else return;
+      } else return;
+    } else if (e.key === 'Escape') {
+      if (popupOpener) closePopup(true);
+      else if (root.classList.contains('mn-drawer')) action('dismiss').click();
+      else if (root.classList.contains('mn-focus')) action('focus').click();
+      else if (e.target === search && search.value) action('clear').click();
+      else if (selection) action('batch').click();
+      else if (action('back')?.offsetWidth) action('back').click();
+      else return;
+    } else if (popupOpener && ['ArrowUp','ArrowDown'].includes(e.key)) {
+      const list = [...popup.querySelectorAll('button')];
+      list[(list.indexOf(e.target) + (e.key === 'ArrowUp' ? -1 : 1) + list.length) % list.length].focus();
+    } else if (e.target === search && e.key === 'Enter') selectNote(current(),true);
+    else if (e.target.closest('.mn-row') && ['ArrowUp','ArrowDown'].includes(e.key)) {
+      const next = results.findIndex(n => n.key === e.target.dataset.key) + (e.key === 'ArrowUp' ? -1 : 1);
+      selectNote(results[next], true);
+    } else return;
+    e.stopPropagation();
+    e.preventDefault();
+  });
+  function outside(e) {
+    if (popupOpener && !popup.contains(e.target) && !popupOpener.contains(e.target)) closePopup();
+  }
+  document.addEventListener('pointerdown', outside);
+  root.addEventListener('focusin', outside);
+  page.notesWorkspace = {
+    activate, focusSearch,
+    get busy() { return busy; },
+    destroy() {
+      ++request;
+      ++bodyRequest;
+      document.removeEventListener('pointerdown', outside);
+      clearTimeout(articleTimer);
+      clearTimeout(bodyTimer);
+    },
+  };
+}
+
+
+/* The cover is decorative, with no external image or network dependency. */
+function myNotesLandscape() {
+  return `<svg class="mn-landscape" aria-hidden="true" viewBox="0 0 540 200" preserveAspectRatio="xMaxYMax slice">
+    <defs>
+      <linearGradient id="mn-sky" x2="0" y2="1"><stop stop-color="var(--mn-air)"/><stop offset=".68" stop-color="var(--mn-haze)"/><stop offset="1" stop-color="var(--mn-water)"/></linearGradient>
+      <linearGradient id="mn-ridge" x2=".15" y2="1"><stop stop-color="var(--mn-stone)"/><stop offset="1" stop-color="var(--mn-fog)"/></linearGradient>
+      <radialGradient id="mn-light"><stop stop-color="var(--mn-sun)" stop-opacity=".75"/><stop offset="1" stop-color="var(--mn-sun)" stop-opacity="0"/></radialGradient>
+      <path id="mn-fir" d="M0 0l-1.2 6 .8-.4-2 4.5 1.2-.5-2.7 5.8 2.4-1-3.6 6.5 2.8-1.2-4 6.2 5.6-1v4h1.4v-4l5.6 1-4-6.2 2.8 1.2-3.6-6.5 2.4 1-2.7-5.8 1.2.5-2-4.5.8.4z"/>
+      <g id="mn-grove">
+        <use href="#mn-fir" transform="translate(0 7) scale(.85)"/><use href="#mn-fir" transform="translate(5 3)"/>
+        <use href="#mn-fir" transform="translate(12 9) scale(.72)"/><use href="#mn-fir" transform="translate(17 -2) scale(1.13)"/>
+        <use href="#mn-fir" transform="translate(24 4) scale(.88)"/><use href="#mn-fir" transform="translate(29 9) scale(.7)"/>
+      </g>
+    </defs>
+    <path fill="url(#mn-sky)" d="M0 0h540v200H0z"/>
+    <ellipse cx="383" cy="72" rx="130" ry="95" fill="url(#mn-light)"/>
+    <circle cx="383" cy="72" r="19" fill="var(--mn-sun)"/>
+    <path fill="url(#mn-ridge)" opacity=".31" d="M0 134l81-27 34 9 54-17 23 2 42-17 14 2 34-17 28 12 13-4 36 17 35 4 31-20 30 2 51-26 34 6v85H0z"/>
+    <path fill="url(#mn-ridge)" opacity=".57" d="M540 54l-16 8-10-1-28 14-10 2-5-1-24 10-8-1-25 12-10-1-11 6-13 1-20 7-24 4-34 12-28 2-46 13h312z"/>
+    <path fill="url(#mn-ridge)" opacity=".78" d="M0 48l95 28 42-4 27 9 26 1 25 11 30 4 7 4 21 3 34 10 23 1 15 5 40 5 19 14H0z"/>
+    <path fill="url(#mn-ridge)" opacity=".94" d="M540 84l-14-2-23 11-8-1-12 6-34 7-23 10-25 3-14 6-38 9-14 6h205z"/>
+    <path fill="var(--mn-water)" opacity=".6" d="M60 139h480v61H60z"/>
+    <g stroke="var(--mn-sun)" stroke-linecap="round" opacity=".85">
+      <path d="M363 142h38m-29 3h22m-27 4h13m2 1h21m-45 3h33m-17 3h23m-39 2h9m17 2h20m-36 4h23m-15 3h31m-46 4h17m-3 6h24"/>
+      <path opacity=".5" d="M296 148h44m-12 14h24m-100 20h78m99-30h39m-72 19h13m-23 14h50m-95-31h6"/>
+    </g>
+    <g fill="var(--mn-pine)">
+      <path opacity=".48" d="M540 111l-47 3-18 11-30 8-29 4-14 4 61 2-29 3 106 1z"/>
+      <path d="M540 119l-30 5-18 17-19 5-8 7-27 7-11 8-39 11-53 11-44 10h249z"/>
+      <use href="#mn-grove" transform="translate(425 154) scale(.46)"/><use href="#mn-grove" transform="translate(441 139) scale(.78)"/>
+      <use href="#mn-grove" transform="translate(463 128) scale(1.05)"/><use href="#mn-grove" transform="translate(488 108) scale(1.28)"/>
+      <use href="#mn-grove" transform="translate(502 83) scale(1.75)"/>
+    </g>
+    <path d="M297 49q6-1 9 3 2-5 8-6m12-10q4-1 6 2 2-4 5-4m-5 26q3-1 5 1 1-3 4-3" stroke="var(--mn-pine)" stroke-linecap="round" fill="none" opacity=".8"/>
+  </svg>`;
+}
+
 /* ─────────────────────────────────────────────
    首页工作流增强：状态、视图、批量、健康提示
 ───────────────────────────────────────────── */
@@ -16013,12 +17636,34 @@ function saveCurrentView() {
   showToast('当前视图已保存');
 }
 
+// Saved views and the directory arrive independently during startup.
+let pendingSavedDomainView = null;
+function resumeSavedDomainView() {
+  const pending = pendingSavedDomainView;
+  pendingSavedDomainView = null;
+  if (!pending || pending.listVersion !== articleListRequestVersion) return;
+  if (!_domainsEditorCache?.length) {
+    showToast('暂时无法读取分类目录，请稍后重试', 'warning');
+    return;
+  }
+  restoreSavedView(pending.id);
+}
+
 function restoreSavedView(id) {
   const view = readSavedViewsStore().find(item => item.id === id);
   if (!view) return;
-  const restoredView = ['all', 'url', 'file', 'notes', 'laws', 'pending-domains'].includes(view.view) ? view.view : 'all';
-  const childRoot = (_domainsEditorCache || []).find(root => (root.children || []).some(child => child.id === Number(view.subcategoryId)));
+  pendingSavedDomainView = null;
   closeSavedViewsDropdown();
+  if (view.view === 'notes') return openMyNotesTab({ query: view.q || '' });
+  clearTimeout(state.searchTimer);
+  if (view.subcategoryId && !_domainsEditorCache?.length) {
+    pendingSavedDomainView = {id, listVersion:articleListRequestVersion};
+    if (_domainsEditorCache === null && domainDirectoryRequestVersion) return;
+    return loadDomains();
+  }
+  const restoredView = ['all', 'url', 'file', 'laws', 'pending-domains'].includes(view.view) ? view.view : 'all';
+  const matchesChild = child => child.id === Number(view.subcategoryId) || child.merged_ids?.includes(Number(view.subcategoryId));
+  const childRoot = (_domainsEditorCache || []).find(root => (root.children || []).some(matchesChild));
   Object.assign(state, {
     view: restoredView,
     lawBranch: restoredView === 'laws' ? view.lawBranch || 'all' : null,
@@ -16026,7 +17671,7 @@ function restoreSavedView(id) {
     searchScope: view.searchScope || 'all',
     fuzzy: view.fuzzy !== false,
     domain: childRoot?.domain || view.domain || null,
-    subcategoryId: childRoot ? Number(view.subcategoryId) : null,
+    subcategoryId: childRoot?.children.find(matchesChild)?.id ?? null,
     author: view.author || null,
     customTag: view.customTag || null,
     currentTagGroupId: view.currentTagGroupId || null,
@@ -16968,7 +18613,7 @@ function getCurrentResultsAskTitle() {
     if (catEl?.dataset?.catName) return catEl.dataset.catName;
   }
 
-  const viewTitles = { all: '全部知识', url: '网页来源', file: '本地文档', notes: '笔记视图' };
+  const viewTitles = { all: '全部知识', url: '网页来源', file: '本地文档' };
   const baseTitle = $('page-title')?.textContent?.trim() || viewTitles[state.view] || '当前结果';
   if (state.q) return `${baseTitle} · 搜索「${state.q}」`;
   return baseTitle;
@@ -17269,7 +18914,6 @@ const CASE_RESEARCH_QA_MODELS = [
   ['doubao:Doubao-Seed-2.0-pro', '豆包·Seed 2.0 Pro（深度推理）'],
   ['doubao:Doubao-Seed-2.0-lite', '豆包·Seed 2.0 Lite（均衡）'],
   ['doubao:Doubao-Seed-2.0-mini', '豆包·Seed 2.0 Mini（快速）'],
-  ['workbuddy', 'WorkBuddy 增强（语义深度检索）'],
   ['opencode:kimi-k3', 'OpenCode Go·Kimi K3'],
   ['opencode:kimi-k2.7-code', 'OpenCode Go·Kimi K2.7 Code'],
   ['opencode:kimi-k2.6', 'OpenCode Go·Kimi K2.6'],
@@ -18618,7 +20262,8 @@ async function addWatchResultToCase(resultId, caseId) {
    视图切换 & 领域筛选
 ───────────────────────────────────────────── */
 function switchView(view, el) {
-  view = ['all', 'url', 'file', 'notes'].includes(view) ? view : 'all';
+  if (view === 'notes') return openMyNotesTab();
+  view = ['all', 'url', 'file'].includes(view) ? view : 'all';
   clearActiveSavedView();
   state.view = view;
   state.domain = null;
@@ -18643,7 +20288,7 @@ function switchView(view, el) {
   state.sortMode = loadSortModePreference();
 
   // 更新标题
-  const titles = { all: '全部知识', url: '网页来源', file: '本地文档', notes: '我的笔记' };
+  const titles = { all: '全部知识', url: '网页来源', file: '本地文档' };
   $('page-title').textContent = titles[view] || '全部知识';
 
   loadArticles();
@@ -19007,49 +20652,6 @@ function highlightText(text, keyword, fuzzyOnly = false) {
   const escaped = escapeHtml(text);
   const escapedKeyword = escapeHtml(keyword).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return escaped.replace(new RegExp(escapedKeyword, 'gi'), m => `<mark class="search-highlight">${m}</mark>`);
-}
-
-function renderNoteSearchResults(notes, keyword) {
-  const grid = $('article-grid');
-  grid.classList.add('list-view');
-
-  if (notes.length === 0) {
-    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:60px;color:#64748b">
-      <svg width="48" height="48" viewBox="0 0 64 64" fill="none" stroke="#94a3b8" stroke-width="2">
-        <circle cx="28" cy="28" r="20"/><path d="M43 43l14 14"/>
-      </svg>
-      <p style="margin-top:16px;font-size:16px">未找到匹配的笔记</p>
-      <p style="font-size:13px;color:#94a3b8;margin-top:4px">尝试更换搜索词</p>
-    </div>`;
-    return;
-  }
-
-  grid.innerHTML = notes.map(note => `
-    <div class="note-card" onclick="${note.source_type === 'fada'
-      ? `openFadaNoteInTab('${escapeAttr(note.fada_id)}')`
-      : `openArticleAndHighlightNote(${note.article_id}, ${note.id})`}">
-      <div class="note-header">
-        <div class="note-article-title">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" style="margin-right:6px">
-            <path d="M2 2a1 1 0 011-1h10a1 1 0 011 1v12a1 1 0 01-1 1H3a1 1 0 01-1-1V2z"/>
-            <path d="M4 5h8M4 8h8M4 11h5"/>
-          </svg>
-          ${highlightText(note.article_title, keyword)}
-          ${note.source_type === 'fada' ? '<span class="note-source-badge">法答网</span>' : ''}
-        </div>
-        <span class="note-date">${formatDate(note.created_at)}</span>
-      </div>
-      <div class="note-content">
-        ${note.source_type === 'fada' && note.source_title ? `<div class="note-source-title">${highlightText(note.source_title, keyword)}</div>` : ''}
-        <p class="note-text">${highlightText(note.content, keyword)}</p>
-        ${note.selected_text ? `
-          <div class="note-selected-block">
-            <span class="note-selected-text">${highlightText(note.selected_text, keyword)}</span>
-          </div>
-        ` : ''}
-      </div>
-    </div>
-  `).join('');
 }
 
 function openArticleAndHighlightNote(articleId, noteId) {
@@ -20528,6 +22130,7 @@ function findFirstTextNodeContainingKeyword(root, keyword) {
   
   while (walker.nextNode()) {
     const node = walker.currentNode;
+    if (node.parentElement?.closest('[data-reader-source-toc]')) continue;
     const text = node.textContent.toLowerCase();
     const index = text.indexOf(normalizedKeyword);
     
@@ -21044,6 +22647,7 @@ const SHORTCUT_TAB_ACTION_META = Object.freeze({
   [TAB_TYPES.DOCUMENT_BUNDLE]: { id: 'document_bundle', label: '文书合集', category: '法律工具' },
   [TAB_TYPES.BUSINESS_APPROVAL]: { id: 'business_approval', label: '业务审批表', category: '法律工具' },
   [TAB_TYPES.KNOWLEDGE_EXPAND]: { id: 'knowledge_expand', label: '探索', category: '检索与问答' },
+  [TAB_TYPES.MY_NOTES]: { id: 'notes', label: '我的笔记', category: '知识库' },
   [TAB_TYPES.LEGAL_KNOWLEDGE]: { id: 'legal_knowledge', label: '知识中心', category: '知识库' },
   [TAB_TYPES.RECOMMENDATIONS]: { id: 'recommendations', label: '今日推荐', category: '知识库' },
   [TAB_TYPES.AI_ASK]: { id: 'ai_ask', label: 'AI增强', category: '检索与问答', run: () => { askContext = null; openAskPanel(); } },
@@ -21101,7 +22705,6 @@ function getShortcutActions() {
     { id: 'all_knowledge', label: '全部知识', category: '知识库', run: () => { goToMainView(); switchView('all', document.querySelector('[data-view="all"]')); } },
     { id: 'focus_search', label: '聚焦当前搜索', category: '知识库', run: focusCurrentKnowledgeSearch },
     { id: 'add_knowledge', label: '添加知识', category: '知识库', run: openSubmitModal },
-    { id: 'notes', label: '我的笔记', category: '知识库', run: () => { goToMainView(); window.setTimeout(() => switchView('notes', document.querySelector('[data-view="notes"]')), 0); } },
     { id: 'ask_results', label: '基于当前结果问答', category: '检索与问答', run: openCurrentResultsAskPanel },
     { id: 'prepaid_expense', label: '新增垫付费用', category: '案件工作', run: openPrepaidExpenseEntryShortcut },
     { id: 'page_overview', label: '页面总览', category: '界面与管理', run: toggleOpenPagesOverview },
@@ -21191,6 +22794,11 @@ function focusCurrentKnowledgeSearch() {
 
   const page = $(tabState.activeTabId === 'main' ? 'tab-page-main' : tabState.activeTabId);
   if (!page) return false;
+  if (page.notesWorkspace && !document.activeElement?.matches('input, textarea')) {
+    // 在窄屏详情和专注阅读中先回到笔记列表，重复快捷键仍走共享的失焦行为。
+    page.notesWorkspace.focusSearch();
+    return true;
+  }
   const focusedFrame = document.activeElement;
   const frame = focusedFrame?.matches('iframe') && page.contains(focusedFrame)
     ? focusedFrame : page.querySelector('iframe.tab-iframe');
@@ -21560,10 +23168,12 @@ function handleKeydown(e) {
     }
   }
 
-  // / 聚焦搜索（主页搜索框）
-  if (e.key === '/' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+  // / 聚焦当前页的搜索框。
+  if (e.key === '/' && !e.defaultPrevented && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
     e.preventDefault();
-    $('search-input').focus();
+    const notes = $(tabState.activeTabId)?.notesWorkspace;
+    if (notes) notes.focusSearch();
+    else $('search-input').focus();
   }
 }
 
@@ -25551,6 +27161,155 @@ function selectSettingsSection(sectionId, focusPanel = true) {
 function toggleSettingsSection(sectionId) {
   selectSettingsSection(sectionId);
 }
+// Keep the existing form values and option IDs as the single source of truth.
+// Event delegation covers new party cards and changing official material slots.
+(() => {
+  'use strict';
+  const settings = document.querySelector('[data-settings-choices]');
+  const selector = settings ? '[data-settings-choices] select:not([multiple])' : '.filing-workspace select:not([multiple]), #certificateModal select:not([multiple])';
+  let menu;
+
+  function close(restoreFocus = false) {
+    if (!menu) return;
+    const {field, panel} = menu;
+    menu = null;
+    panel.remove();
+    field.removeAttribute('aria-controls');
+    field.removeAttribute('aria-expanded');
+    if (restoreFocus && field.isConnected) field.focus({preventScroll: true});
+  }
+
+  function open(field) {
+    if (menu?.field === field) return close(true);
+    close();
+    const panel = document.createElement('div');
+    panel.className = settings ? 'settings-choices' : 'filing-choices';
+    const list = document.createElement('div');
+    list.id = settings ? 'settings-options' : 'filingOptions';
+    list.tabIndex = -1;
+    list.setAttribute('role', 'listbox');
+    const label = field.getAttribute('aria-label') || (settings && (field.title || field.labels?.[0]?.querySelector('span')?.textContent))
+      || field.closest('label')?.firstChild?.textContent?.trim() || '请选择';
+    list.setAttribute('aria-label', label);
+    const options = Array.from(field.options).filter(option => !option.hidden && !option.disabled);
+    const search = options.length > 10 ? document.createElement('input') : null;
+    if (search) {
+      search.type = 'search';
+      search.placeholder = '搜索选项';
+      search.setAttribute('aria-label', '搜索' + label);
+      search.setAttribute('role', 'combobox');
+      search.setAttribute('aria-controls', list.id);
+      search.setAttribute('aria-expanded', 'true');
+      panel.append(search);
+    }
+    panel.append(list);
+    (field.closest('#settings-modal-overlay') || document.body).append(panel);
+    field.setAttribute('aria-expanded', 'true');
+    field.setAttribute('aria-controls', list.id);
+    const box = field.getBoundingClientRect();
+    menu = {field, panel, box};
+    const above = box.top > innerHeight - box.bottom && innerHeight - box.bottom < 280;
+    const width = Math.min(innerWidth - 24, Math.max(box.width, settings && search ? 320 : 220));
+    panel.style.width = width + 'px';
+    panel.style.left = Math.max(12, Math.min(box.left, innerWidth - width - 12)) + 'px';
+    panel.style[above ? 'bottom' : 'top'] = (above ? innerHeight - box.top : box.bottom) + 5 + 'px';
+    panel.style.maxHeight = Math.min(324, (above ? box.top : innerHeight - box.bottom) - 16) + 'px';
+
+    let visible, index;
+    const keyboard = search || list;
+    function highlight(next) {
+      list.children[index]?.classList.remove('highlight');
+      if (!visible.length) return keyboard.removeAttribute('aria-activedescendant');
+      index = Math.max(0, Math.min(next, visible.length - 1));
+      const row = list.children[index];
+      row.classList.add('highlight');
+      keyboard.setAttribute('aria-activedescendant', row.id);
+      row.scrollIntoView({block: 'nearest'});
+    }
+    function render() {
+      const query = search?.value.trim().toLowerCase() || '';
+      visible = options.filter(option => option.label.toLowerCase().includes(query));
+      list.replaceChildren();
+      visible.forEach((option, i) => {
+        const row = document.createElement('div');
+        row.id = settings ? 'settings-option-' + i : 'filingOption' + i;
+        if (settings && option.parentElement.tagName === 'OPTGROUP') {
+          const group = document.createElement('small');
+          group.textContent = option.parentElement.label;
+          row.append(group);
+        }
+        row.append(option.label);
+        row.setAttribute('role', 'option');
+        row.setAttribute('aria-selected', String(option.selected));
+        row.addEventListener('click', () => commit(option));
+        list.append(row);
+      });
+      if (!visible.length) list.textContent = '没有匹配的选项';
+      highlight(visible.findIndex(option => option.selected));
+    }
+    function commit(option) {
+      if (!option || option.closest('select') !== field || field.disabled || !field.isConnected) return close();
+      close(true);
+      if (option.selected) return;
+      field.selectedIndex = option.index;
+      field.dispatchEvent(new Event('input', {bubbles: true}));
+      field.dispatchEvent(new Event('change', {bubbles: true}));
+    }
+    search?.addEventListener('input', render);
+    panel.addEventListener('keydown', event => {
+      if (event.isComposing) return;
+      if (event.key === 'Tab') return close(true);
+      if (event.key === 'Escape') close(true);
+      else if (event.key === 'ArrowDown') highlight(index + 1);
+      else if (event.key === 'ArrowUp') highlight(index - 1);
+      else if (!search && event.key === 'Home') highlight(0);
+      else if (!search && event.key === 'End') highlight(visible.length - 1);
+      else if (event.key === 'Enter' || (!search && event.key === ' ')) commit(visible[index]);
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    render();
+    keyboard.focus({preventScroll: true});
+  }
+  function isTrigger(target) {
+    return target.matches?.(selector) && !target.disabled && getComputedStyle(target).getPropertyValue(settings ? '--settings-options' : '--filing-options');
+  }
+  document.addEventListener('pointerdown', event => {
+    if (menu && !menu.panel.contains(event.target) && event.target !== menu.field) close();
+    if (event.button !== 0 || !isTrigger(event.target)) return;
+    event.preventDefault();
+    open(event.target);
+  }, true);
+  document.addEventListener('click', event => {
+    if (!isTrigger(event.target)) return;
+    event.preventDefault();
+    if (event.detail === 0 && !menu) open(event.target);
+  }, true);
+  document.addEventListener('keydown', event => {
+    if (!isTrigger(event.target) || event.metaKey || event.ctrlKey) return;
+    if (!['ArrowUp', 'ArrowDown', ' ', 'Enter', 'Home', 'End', 'F4'].includes(event.key)) return;
+    event.preventDefault();
+    open(event.target);
+  }, true);
+  document.addEventListener('focusin', event => {
+    if (menu && !menu.panel.contains(event.target) && event.target !== menu.field) close();
+  });
+  document.addEventListener('scroll', event => {
+    if (!menu || menu.panel.contains(event.target)) return;
+    // A queued scroll event can arrive after the field has already moved into view.
+    if (settings) {
+      const rect = menu.field.getBoundingClientRect();
+      if (rect.top === menu.box.top && rect.left === menu.box.left) return;
+    }
+    close();
+  }, true);
+  window.addEventListener('resize', () => close());
+  window.addEventListener('blur', () => close());
+  document.addEventListener('filing-view-change', () => close());
+  if (settings) settings.classList.add('settings-menus');
+  else document.documentElement.classList.add('filing-menus');
+})();
 
 /* 设置 · 本机自动备份 */
 let backupSettingsDraft = null;
@@ -26363,20 +28122,13 @@ function initThemeSync() {
 let currentEditingTags = [];
 let currentEditingDomains = [];
 let currentEditingSubcategories = [];
+let originalEditingDomains = [];
 let originalEditingSubcategories = [];
 let _articleTagsSnapshot = '';
 let _articleTagsTargetId = null;
 let _articleTagsSaving = false;
 let _articleTagsReturnFocus = null;
 let _originalEditingTags = [];  // 打开弹窗时的原始标签快照，用于计算新增标签
-
-// 系统预定义的18个专业领域
-const PREDEFINED_DOMAINS = [
-  '建设工程', '强制执行', '执行异议与复议', '公司法', '商事仲裁',
-  '合同法', '房地产', '知识产权', '劳动法', '刑事法律',
-  '行政法', '金融证券', '破产法', '侵权责任', '婚姻家事',
-  '税务', '刑民交叉', '担保合同'
-];
 
 function openEditTagsModal() {
   // 优先使用 state.currentArticle，如果为空则尝试从 state.articles 查找
@@ -26401,6 +28153,7 @@ function openEditTagsModal() {
   currentEditingTags = [...(article.tags || [])];
   currentEditingDomains = [...(article.domains || [])];
   currentEditingSubcategories = [...(article.subcategory_ids || [])];
+  originalEditingDomains = [...currentEditingDomains];
   originalEditingSubcategories = [...currentEditingSubcategories];
   _originalEditingTags = [...(article.tags || [])];  // 保存快照
   _articleTagsSnapshot = articleTagsFingerprint();
@@ -26414,6 +28167,11 @@ function openEditTagsModal() {
   $('edit-tags-modal').classList.add('open');
   $('new-domain-input').focus();
   // The directory may still be loading when an article is opened.
+  if (!_domainsEditorCache?.length) {
+    loadDomains().then(() => {
+      if ($('edit-tags-modal').classList.contains('open')) renderCommonDomains($('new-domain-input').value);
+    });
+  }
   if (!_tagGroupsCache.length) {
     loadTagGroups().then(() => {
       if ($('edit-tags-modal').classList.contains('open')) renderCommonTags();
@@ -26468,6 +28226,7 @@ function closeEditTagsModal(discard = false) {
   currentEditingTags = [];
   currentEditingDomains = [];
   currentEditingSubcategories = [];
+  originalEditingDomains = [];
   originalEditingSubcategories = [];
   _originalEditingTags = [];
 }
@@ -26512,16 +28271,14 @@ function toggleArticleSubcategory(id, checked) {
 }
 
 function renderCommonDomains(filterVal) {
-  // 合并预定义领域 + 文章中出现过的领域（去重）
-  const fromArticles = new Set();
-  state.articles.forEach(a => {
-    (a.domains || []).forEach(d => fromArticles.add(d));
-  });
-  const allCandidates = [...new Set([...PREDEFINED_DOMAINS, ...(_domainsEditorCache || []).map(root=>root.domain), ...fromArticles])];
+  // 优先使用当前目录，避免列出已经重命名或删除的预设领域。
+  const allCandidates = _domainsEditorCache?.length
+    ? _domainsEditorCache.map(root=>root.domain)
+    : [...new Set([...originalEditingDomains, ...state.articles.flatMap(a=>a.domains || [])])];
 
   // 过滤掉已选中的
   const q = (filterVal || '').trim().toLowerCase();
-  let candidates = allCandidates.filter(d => !currentEditingDomains.includes(d));
+  let candidates = allCandidates.filter(d => d && d !== '综合法律' && !currentEditingDomains.includes(d));
 
   // 若有输入关键词则过滤
   if (q) {
@@ -26757,7 +28514,16 @@ async function saveTags() {
 
     const formData = new FormData();
     formData.append('tags', JSON.stringify(currentEditingTags));
-    formData.append('domains', JSON.stringify(currentEditingDomains));
+    formData.append('original_tags', JSON.stringify(_originalEditingTags));
+    // 仅改标签时不提交分类。分类有变时在同一事务内校验快照、保存父子选择。
+    const changed = (values, original) => values.length !== original.length || values.some(value=>!original.includes(value));
+    const changedChildren = changed(currentEditingSubcategories, originalEditingSubcategories);
+    if (changedChildren || changed(currentEditingDomains, originalEditingDomains)) {
+      formData.append('original_domains', JSON.stringify(originalEditingDomains));
+      formData.append('original_subcategory_ids', JSON.stringify(originalEditingSubcategories));
+      formData.append('domains', JSON.stringify(currentEditingDomains));
+      if (changedChildren) formData.append('subcategory_ids', JSON.stringify(currentEditingSubcategories));
+    }
     if (newlyAdded.length > 0) {
       formData.append('new_tags', JSON.stringify(newlyAdded));
     }
@@ -26770,22 +28536,11 @@ async function saveTags() {
     const result = await response.json();
 
     if (response.ok && result.success) {
-      const selectedChildren = (_domainsEditorCache || []).flatMap(root => currentEditingDomains.includes(root.domain) ? (root.children || []).map(child => child.id) : []);
-      const childIds = currentEditingSubcategories.filter(id => selectedChildren.includes(id));
-      if (childIds.length !== originalEditingSubcategories.length || childIds.some(id => !originalEditingSubcategories.includes(id))) {
-        await apiFetch(`/api/articles/${articleId}/subcategories`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:childIds})});
-      }
-      // 更新本地状态
-      if (state.currentArticle && state.currentArticle.id === articleId) {
-        state.currentArticle.tags = currentEditingTags;
-        state.currentArticle.domains = currentEditingDomains;
-        state.currentArticle.subcategory_ids = childIds;
-      }
-      const article = state.articles.find(a => a.id === articleId);
-      if (article) {
-        article.tags = currentEditingTags;
-        article.domains = currentEditingDomains;
-        article.subcategory_ids = childIds;
+      for (const article of [state.currentArticle, state.articles.find(a => a.id === articleId)]) {
+        if (article?.id !== articleId) continue;
+        article.tags = result.tags || currentEditingTags;
+        article.domains = result.domains || currentEditingDomains;
+        article.subcategory_ids = result.subcategory_ids || currentEditingSubcategories;
         delete article.subcategories;
       }
       // 原地刷新当前文章标签页，避免打开旧版无导航阅读弹窗
@@ -26798,7 +28553,7 @@ async function saveTags() {
       closeEditTagsModal(true);
       showToast('标签已保存');
     } else {
-      showToast(result.message || '保存失败', 'error');
+      showToast(result.detail || result.message || '保存失败', 'error');
     }
   } catch (error) {
     console.error('Save tags error:', error);
@@ -27148,8 +28903,10 @@ function toggleSection(sectionName) {
 
   if (!header || !content) return;
 
-  header.classList.toggle('collapsed');
-  content.classList.toggle('collapsed');
+  const collapsed = content.classList.toggle('collapsed');
+  header.classList.toggle('collapsed', collapsed);
+  header.setAttribute('aria-expanded', String(!collapsed));
+  content.inert = collapsed;
 }
 
 /* ─────────────────────────────────────────────
@@ -27822,10 +29579,7 @@ function resetTabsToDefault() {
   });
   
   // 2. 移除所有已打开的标签页内容元素
-  tabState.tabs.forEach(tab => {
-    const pageEl = $(tab.id);
-    if (pageEl) pageEl.remove();
-  });
+  tabState.tabs.forEach(removeClosedTabPage);
   
   // 3. 重置标签状态
   tabState.tabs = [];
@@ -27929,7 +29683,13 @@ function initTabBarEvents() {
       if (workspaceKind) {
         e.preventDefault();
         e.stopPropagation();
-        showWorkspaceTabMenu(workspaceKind);
+        const directTab = tabItem.dataset.directTabId;
+        if (directTab && tabState.activeTabId !== directTab && !e.target.closest('.workspace-tab-chevron')) {
+          hideWorkspaceTabMenu(workspaceKind);
+          switchTab(directTab);
+        } else {
+          showWorkspaceTabMenu(workspaceKind);
+        }
         return;
       }
       if (tabItem.classList.contains('article-tab-group')) {
@@ -27948,7 +29708,10 @@ function initTabBarEvents() {
     if (!group) return;
     const workspaceKind = group.dataset.workspaceGroup || '';
 
-    if (e.key === 'ArrowDown' && e.target === group) {
+    if (group.dataset.directTabId && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      group.click();
+    } else if (e.key === 'ArrowDown' && e.target === group) {
       e.preventDefault();
       if (workspaceKind) showWorkspaceTabMenu(workspaceKind, true);
       else showArticleTabMenu(true);
@@ -34739,8 +36502,8 @@ const ASK_MODEL_LABELS = {
   'deepseek-v4-flash':            'DeepSeek V4.1 Flash',
   'deepseek-v4-pro':                 'DeepSeek V4 Pro',
   'scnet:MiniMax-M2.5':              '超算·MiniMax M2.5',
-  'deepseek-chat':                    'DeepSeek V3（标准）',
-  'deepseek-reasoner':                'DeepSeek R1（深度推理）',
+  'deepseek-chat':                    'DeepSeek Chat（历史别名）',
+  'deepseek-reasoner':                'DeepSeek Reasoner（历史别名）',
   'deepseek-ai/DeepSeek-V3':         '硅基·DeepSeek V3',
   'deepseek-ai/DeepSeek-V3.2':       '硅基·DeepSeek V3.2',
   'deepseek-ai/DeepSeek-R1':         '硅基·DeepSeek R1',
@@ -34754,7 +36517,6 @@ const ASK_MODEL_LABELS = {
   'doubao:Doubao-Seed-2.0-pro':      '豆包·Seed 2.0 Pro（深度推理）',
   'doubao:Doubao-Seed-2.0-lite':     '豆包·Seed 2.0 Lite（均衡）',
   'doubao:Doubao-Seed-2.0-mini':     '豆包·Seed 2.0 Mini（快速）',
-  'workbuddy':                        'WorkBuddy 增强（语义深度检索）',
   'opencode:deepseek-v4-pro':        'OpenCode Go·DeepSeek V4 Pro',
   'opencode:deepseek-flash':      'OpenCode Go·DeepSeek V4.1 Flash',
   'opencode:deepseek-v4-flash':   'OpenCode Go·DeepSeek V4.1 Flash',
@@ -34791,7 +36553,7 @@ const ASK_SLOW_MODELS = new Set(['deepseek-reasoner', 'deepseek-ai/DeepSeek-R1']
 const ASK_MODEL_DESCRIPTIONS = {
   'deepseek-flash': '快速响应，适合日常问答与轻量任务',
   'deepseek-v4-pro': '推理更强，适合复杂法律分析与长文本',
-  'deepseek-chat': 'DeepSeek V3 官方通用模型，稳定可靠',
+  'deepseek-chat': '历史兼容标识，建议使用当前官方模型',
   'deepseek-reasoner': '深度推理，回答更全面但耗时较长',
   'scnet:MiniMax-M2.5': '超算平台高性能大模型',
   'scnet:DeepSeek-V3.1': '超算平台 DeepSeek V3.1',
@@ -34813,7 +36575,6 @@ const ASK_MODEL_DESCRIPTIONS = {
   'doubao:Doubao-Seed-2.0-pro': '深度推理旗舰',
   'doubao:Doubao-Seed-2.0-lite': '性能与速度均衡',
   'doubao:Doubao-Seed-2.0-mini': '轻量快速',
-  'workbuddy': '本地知识库语义深度检索增强',
   'opencode:deepseek-v4-pro': '深度求索旗舰',
   'opencode:deepseek-flash': '深度求索快速响应',
   'opencode:kimi-k3': '月之暗面最新旗舰',
@@ -34844,16 +36605,18 @@ const ASK_MODEL_DESCRIPTIONS = {
 
 /** 大模型自定义选择列表：分组说明（按分组名） */
 const ASK_MODEL_GROUP_DESCRIPTIONS = {
-  'DeepSeek V4': '深度求索官方模型',
+  'DeepSeek': '深度求索官方模型',
+  '千问 AI 平台': '千问官方模型',
   '超算互联网': '超算互联网算力平台',
   '硅基流动': '硅基流动开放平台',
   '豆包（火山引擎）': '火山引擎方舟平台',
-  'AI 增强': '本地知识库语义增强',
   'OpenCode Go': 'OpenCode Go 通用网关',
 };
 
 /** AI 增强模型目录缓存（与 AI API 管理页共享后端配置，短时缓存避免频繁请求） */
 let askModelCatalogCache = null;
+let askCatalogRevision = 0;
+let nextAskModelSync = 0;
 const ASK_MODEL_CATALOG_TTL = 20000;
 
 async function loadAskModelCatalog(force = false) {
@@ -34861,16 +36624,77 @@ async function loadAskModelCatalog(force = false) {
     return askModelCatalogCache.data;
   }
   try {
-    const response = await fetch('/api/ai-ask-models', { headers: { 'Content-Type': 'application/json' } });
+    const revision = askCatalogRevision;
+    const response = await fetch('/api/ai-ask-models', { cache: 'no-store', headers: { 'Content-Type': 'application/json' } });
     if (!response.ok) return null;
     const data = await response.json();
-    if (!data || !Array.isArray(data.groups)) return null;
+    if (revision !== askCatalogRevision || !data || !Array.isArray(data.groups)) return null;
     askModelCatalogCache = { at: Date.now(), data };
     return data;
   } catch (_) {
     return null;
   }
 }
+
+// Render cached choices immediately. A send during discovery waits for the
+// selected version so the very first request cannot bypass confirmation.
+function syncAskModelCatalog() {
+  const sel = document.getElementById('ask-model-select');
+  if (!sel || !askBalanceIsVisible()) return;
+  if (sel.catalogSync || Date.now() < nextAskModelSync) return sel.catalogSync;
+  const revision = askCatalogRevision;
+  nextAskModelSync = Date.now() + 30 * 60 * 1000;
+  sel.catalogSync = fetch('/api/ai-providers/sync-models?ask=true', {method:'POST'})
+    .then(response => {
+      if (!response.ok) throw new Error('模型列表未更新');
+      return response.json();
+    })
+    .then(data => {
+      if (revision !== askCatalogRevision || !Array.isArray(data?.groups)) return;
+      const previous = askModelCatalogCache?.data;
+      askModelCatalogCache = {at:Date.now(), data};
+      if (JSON.stringify(previous) === JSON.stringify(data)) return;
+      const focused = document.activeElement?.dataset?.modelValue;
+      buildAskModelSelect(data);
+      if (focused) {
+        document.querySelector(`#ask-model-menu [data-model-value="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
+      }
+    }).catch(() => {
+      // A failed background check leaves the last successful list available.
+      nextAskModelSync = Date.now() + 5 * 60 * 1000;
+    }).finally(() => { sel.catalogSync = null; });
+  return sel.catalogSync;
+}
+
+async function confirmAskModelUse(select) {
+  const option = select.selectedOptions[0];
+  const version = option?.dataset.version;
+  if (!version) return true;
+  const key = 'stella-ai-confirmed:' + JSON.stringify([option.dataset.provider, option.value, version]);
+  if (localStorage.getItem(key) === '1') return true;
+  if (select.confirmingModel) return false;
+  select.confirmingModel = true;
+  try {
+    const provider = cleanAskModelGroupLabel(option.parentElement.label);
+    const accepted = await confirmArticleTrashAction('首次使用这个模型版本？',
+      `服务商  ${provider}\n模型  ${version}\n\n确认后将把本次问题和所选材料交给该模型处理。此版本只需确认一次。`, '确认并发送');
+    if (!accepted) return false;
+    if (select.value !== option.value || select.selectedOptions[0]?.dataset.version !== version) {
+      showToast('模型已更改，请核对后重新发送。', 'warning');
+      return false;
+    }
+    localStorage.setItem(key, '1');
+    return true;
+  } finally {
+    select.confirmingModel = false;
+  }
+}
+
+window.addEventListener('apex:ai-models-changed', () => {
+  askCatalogRevision++;
+  clearAskModelCatalogCache();
+  if (askBalanceIsVisible()) initAskModelSelect();
+});
 
 function clearAskModelCatalogCache() {
   askModelCatalogCache = null;
@@ -34886,21 +36710,22 @@ window.addEventListener('focus', clearAskModelCatalogCache);
 
 function buildAskModelSelect(catalog) {
   const sel = document.getElementById('ask-model-select');
-  if (!sel || !catalog || !catalog.groups.length) return;
+  if (!sel || !catalog) return;
   sel.innerHTML = catalog.groups.map(group => {
     const options = group.models.map(model => {
+      ASK_MODEL_LABELS[model.value] = model.label;
       const isDefault = model.value === catalog.default_model;
-      return `<option data-provider="${escapeAttr(group.provider)}" value="${escapeAttr(model.value)}">${escapeHtml(model.label)}${isDefault ? '【默认】' : ''}</option>`;
+      return `<option data-provider="${escapeAttr(group.provider)}" data-version="${escapeAttr(model.confirmation_version || '')}" value="${escapeAttr(model.value)}">${escapeHtml(model.label)}${isDefault ? '【默认】' : ''}</option>`;
     }).join('');
     return `<optgroup label="── ${escapeHtml(group.label)} ──">${options}</optgroup>`;
   }).join('') || '<option value="">暂无可选模型</option>';
 
   // 优先沿用用户曾选择的模型（仍可见时），否则回退到管理页设置的默认模型
   const savedModelRaw = localStorage.getItem('ask-default-model');
-  const savedModel = LEGACY_AI_ASK_MODEL_MAP[savedModelRaw] || savedModelRaw;
-  const savedExists = savedModel && Array.from(sel.options).some(opt => opt.value === savedModel);
-  if (savedExists) sel.value = savedModel;
-  else if (catalog.default_model && Array.from(sel.options).some(opt => opt.value === catalog.default_model)) {
+  const available = new Set(Array.from(sel.options, option => option.value));
+  const savedModel = available.has(savedModelRaw) ? savedModelRaw : LEGACY_AI_ASK_MODEL_MAP[savedModelRaw];
+  if (savedModel && available.has(savedModel)) sel.value = savedModel;
+  else if (catalog.default_model && available.has(catalog.default_model)) {
     sel.value = catalog.default_model;
   } else {
     sel.value = sel.options[0].value;
@@ -35061,10 +36886,15 @@ function toggleAskModelMenu(event) {
   menu.hidden = !willOpen;
   button.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
   if (willOpen) {
+    syncAskModelCatalog();
     updateAskModelMenuUI();
     positionAskPopupMenu(button, menu);
     const selected = menu.querySelector('.selected') || menu.querySelector('button');
-    setTimeout(() => { if (!menu.hidden) selected?.focus({preventScroll:true}); }, 0);
+    setTimeout(() => {
+      if (menu.hidden || !selected) return;
+      selected.focus({preventScroll:true});
+      selected.scrollIntoView({block: 'nearest'});
+    }, 0);
   }
 }
 
@@ -35326,7 +37156,7 @@ function updateAskModelMenuUI() {
     item.setAttribute('aria-checked', selected ? 'true' : 'false');
   });
   const buttonLabel = document.getElementById('ask-model-picker-label');
-  if (buttonLabel && current) {
+  if (buttonLabel && sel) {
     const option = Array.from(sel.options).find(opt => opt.value === current);
     buttonLabel.textContent = option
       ? option.textContent.replace('【默认】', '').trim()
@@ -35339,8 +37169,12 @@ async function initAskModelSelect() {
   if (!sel) return;
 
   // 从后端读取（受 AI API 管理页控制）的可见模型列表并重建选项
-  const catalog = await loadAskModelCatalog();
+  const ready = sel.catalogReady = loadAskModelCatalog();
+  const catalog = await ready;
+  if (sel.catalogReady !== ready) return;
+  sel.catalogReady = null;
   if (catalog) buildAskModelSelect(catalog);
+  syncAskModelCatalog();
 
   // 更新标签 + 保存到 localStorage（仅绑定一次）
   const updateModelLabel = function() {
@@ -35352,7 +37186,7 @@ async function initAskModelSelect() {
     if (pickerLabel) pickerLabel.textContent = display;
     if (hintEl)  hintEl.style.display = ASK_SLOW_MODELS.has(val) ? 'block' : 'none';
     // 持久化保存
-    localStorage.setItem('ask-default-model', val);
+    if (val) localStorage.setItem('ask-default-model', val);
     updateAskModelMenuUI();
     updateAskSourceModeUI();
     syncAskAccountBalance(true);
@@ -35384,7 +37218,12 @@ async function sendAskQuestion() {
     return showToast('当前检索结果没有可用文章，请重新选择范围。', 'warning');
   }
 
-  const selectedModel = document.getElementById('ask-model-select')?.value || DEFAULT_AI_ASK_MODEL;
+  const modelSelect = document.getElementById('ask-model-select');
+  if (modelSelect?.catalogReady) await modelSelect.catalogReady;
+  if (modelSelect && !modelSelect.value) {
+    return showToast('暂无可选模型，请先在 AI API 管理中启用模型。', 'warning');
+  }
+  const selectedModel = modelSelect?.value || DEFAULT_AI_ASK_MODEL;
   const reasoningEffort = askReasoningForModel(selectedModel);
   const noMemory = !!document.getElementById('memory-temporary')?.checked;
   const requestSkillId = askSkillId;
@@ -35408,6 +37247,19 @@ async function sendAskQuestion() {
   const requestPresetId = requestPreset ? input.dataset.caseHubPreset : '';
   const requestStance = requestPreset?.caseSide ? caseHubPresetStance(question) : '';
   const sameDraft = () => getAskHistoryKey(askContext) === requestHistoryKey && input.value === originalInput;
+
+  if (modelSelect?.selectedOptions[0]?.dataset.provider) {
+    const sync = syncAskModelCatalog();
+    if (sync) {
+      const hint = setTimeout(() => {
+        if (sameDraft()) showToast('正在核对模型版本，请稍候', 'info');
+      }, 600);
+      try { await sync; } finally { clearTimeout(hint); }
+    }
+    if (!sameDraft() || askConversationTasks.has(requestHistoryKey)) return;
+    if (modelSelect.value !== selectedModel) return showToast('模型已更改，请核对后重新发送。', 'warning');
+    if (!await confirmAskModelUse(modelSelect) || !sameDraft()) return;
+  }
 
   if (requestPreset?.exportPack) {
     const caseId = Number(requestContext.files.caseId);

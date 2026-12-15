@@ -36,6 +36,8 @@ def run(browser):
         page.route(ORIGIN + '/**', route_request)
         page.route('**/*', lambda route: route.fallback() if route.request.url.startswith(ORIGIN) else route.abort())
         page.goto(ORIGIN)
+        verify_word_statute(page)
+        verify_source_toc(page)
         verify_numbered_layout(page)
         # A short announcement heading must not suppress an otherwise valid statute outline.
         outline = page.evaluate("""() => enhanceArticleTocHtml(
@@ -110,6 +112,104 @@ def assert_highlights(root):
         clone.querySelectorAll('.note-anchor-badge').forEach(node => node.remove());
         return [clone.textContent.trim(), getComputedStyle(element).backgroundColor];
     })''') == [[QUOTE, 'rgb(255, 242, 168)'], [QUOTE, 'rgb(255, 242, 168)']]
+
+
+def verify_word_statute(page):
+    html = ('<p class="body-toc-heading">目录</p>'
+            '<p class="body-toc-entry">第一章 总 则</p><p class="body-toc-entry">第二章 登记程序</p>'
+            '<p class="body-toc-entry">第一节 一般规定</p>'
+            '<p class="body-centered">　总　则</p>'
+            '<p><strong>第一条</strong>　适用范围。\n 第二条 依照第一条办理。\n 同条第二款。</p>'
+            '<p class="body-heading-secondary">　登记程序</p><p class="body-centered">　一般规定</p>'
+            '<p><strong>第三条</strong>　材料如下：\n <em>（一）纸质材料；\n （二）电子材料。</em>'
+            '\n 第四条 <u>核对原件。</u>当场办结。</p>')
+    result = page.evaluate("""raw => {
+        const {fragment, toc} = renderStoredArticleBody({content: raw, source_type: 'national_law'});
+        const root = document.createElement('div');
+        root.className = 'tab-article-body-text';
+        root.append(fragment);
+        document.body.append(root);
+        const texts = selector => [...root.querySelectorAll(selector)].map(n => n.textContent.trim());
+        const source = articleBodyTemplate(raw).content;
+        const links = root.querySelectorAll('.body-toc-link');
+        links[1]?.click();
+        const result = {
+            intact: normalizeNoteLocatorText(source.textContent) === normalizeNoteLocatorText(root.textContent),
+            labels: texts('strong'), items: texts('.body-list-item em'), inline: texts('u'),
+            quote: findCitationQuoteNode(root, '第2条')?.textContent.trim(),
+            paragraphs: texts('p'),
+            targets: toc.map(t => t.targetKey), links: links.length,
+            clicked: texts('.body-toc-target-flash'),
+            numbers: [...root.querySelectorAll('[data-list-label]')].map(n => getComputedStyle(n, '::before').content),
+            clean: !sanitizeBodyHtml(root.innerHTML).includes('data-list-label'),
+        };
+        root.remove();
+        return result;
+    }""", html)
+    assert result['intact'] and result['clean']
+    assert result['labels'] == ['第一条', '第二条', '第三条', '第四条'], result
+    assert result['items'] == ['（一）纸质材料；', '（二）电子材料。']
+    assert result['inline'] == ['核对原件。']
+    assert result['quote'].startswith('第二条') and result['quote'].endswith('依照第一条办理。')
+    assert '同条第二款。' in result['paragraphs']
+    assert result['links'] == len(set(result['targets'])) == 3
+    assert result['clicked'] == ['登记程序']
+    assert len(result['numbers']) == 3 and '第二章' in result['numbers'][1]
+    # A missing or divergent heading must not cause the next one to be renumbered.
+    unmatched = html.replace('　登记程序</p>', '　登记材料</p>')
+    assert 'data-list-label' not in page.evaluate("s => renderBodyContent(s)", unmatched)
+    explicit = '<p class="body-ai-layout">第一条 保留已确认的排版。\n 第二条 原段不变。</p>'
+    assert page.evaluate("s => renderBodyContent(s)", explicit) == explicit
+
+
+def verify_source_toc(page):
+    # Older Word imports continued marking headings until the first provision.
+    titles = ['第一章　总　则', '第一节 一般规定', '第二章 登记程序', '第一节 一般规定', '第三章 附则']
+    source = '<p>目　录</p>' + ''.join(
+        f'<p class="body-toc-entry">{title}</p>' for title in titles)
+    body = ('<p class="body-toc-entry"><strong>第一章 总则</strong></p>'
+            '<p class="body-toc-entry">第一节 一般规定</p><p>第一条　示例条文。</p>'
+            '<p>第二章 登记程序</p><p>第一节 一般规定</p><p>第二条　示例条文。</p>'
+            '<p>第三章 附则</p><p>第三条　示例条文。</p>')
+    for raw in (source + body, (source + body).replace(' class="body-toc-entry"', '')):
+        result = page.evaluate("""raw => {
+          const {fragment, toc} = renderStoredArticleBody({content: raw});
+          const root = document.createElement('div');
+          root.className = 'detail-body';
+          root.id = 'test-statute';
+          root.append(fragment);
+          document.body.append(root);
+          const nav = document.createElement('nav');
+          nav.innerHTML = renderSidebarTocHtml(toc, root.id);
+          document.body.append(nav);
+          const targets = [...nav.querySelectorAll('a')].map(link => {
+            link.click();
+            const heading = root.querySelector('.body-toc-target-flash');
+            heading?.classList.remove('body-toc-target-flash');
+            return heading?.offsetHeight ? heading.nextElementSibling.textContent : null;
+          });
+          const result = {
+            labels: toc.map(t => t.text), targets, visible: root.innerText,
+            intact: root.textContent === articleBodyTemplate(raw).content.textContent,
+            clean: !sanitizeBodyHtml(root.innerHTML).includes('data-reader-source-toc'),
+            hits: highlightVisibleText(root, '第一章').length,
+          };
+          applyArticleNoteAnchors(root, [{id: 1, selected_text: '第一章 总则'}]);
+          result.noteVisible = !!root.querySelector('.note-anchor')?.offsetHeight;
+          highlightCitationTarget(root.querySelector('.body-toc-entry'), root);
+          result.citationVisible = !!root.querySelector('.citation-target-highlight')?.offsetHeight;
+          root.remove();
+          nav.remove();
+          return result;
+        }""", raw)
+        assert result['labels'] == titles and result['intact'] and result['clean'], result
+        assert result['targets'] == ['第一节 一般规定', '第一条　示例条文。', '第一节 一般规定',
+                                     '第二条　示例条文。', '第三条　示例条文。'], result
+        assert result['visible'].startswith('第一章 总则') and result['hits'] == 1
+        assert result['noteVisible'] and result['citationVisible'], result
+
+    # Without any usable target, leave the source list available to the reader.
+    assert 'data-reader-source-toc' not in page.evaluate("raw => renderBodyContent(raw)", source)
 
 
 def verify_numbered_layout(page):

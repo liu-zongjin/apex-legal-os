@@ -283,3 +283,18 @@ body.dark-mode .ask-tree-chevron.loading {
 body.dark-mode .ask-model-menu-col-title { background: var(--bg-card, #1b222c); }
 body.dark-mode .ask-model-menu-column { scrollbar-color: rgba(255, 255, 255, .2) transparent; }
 body.dark-mode .ask-model-menu-column::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .18); background-clip: padding-box; }
+.ask-model-menu-column [data-model-value] { scroll-margin-block-start: 30px; }
+
+/* 单列时整份模型目录共用一个滚动区域，避免每个服务只露出半个选项。 */
+@media (max-width: 760px) {
+  .ask-model-menu-columns {
+    display: block;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .ask-model-menu-column {
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
+  }
+}

@@ -3,11 +3,13 @@ const fs=require('fs'),path=require('path'),assert=require('assert'),acorn=requi
 const {chromium,webkit}=require(process.env.STELLA_PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(__dirname,'..'),source=fs.readFileSync(path.join(root,'frontend/case-manager/series.js'),'utf8');
 const tree=acorn.parse(source,{ecmaVersion:'latest'});
-const names=['seriesTableViewport','captureSeriesTablePosition','restoreSeriesTablePosition','toggleSeriesTableEditMode','cancelSeriesTableClipboard','renderSeriesChildTable','mountSeriesBrowseRows','toggleSeriesCompleteBrowse','seriesStickyColumnStyle','seriesFrozenRowStyle','prepareSeriesCellLayout','seriesAutoGrowCell','seriesCellHtml','seriesCellVerticalAlignStyle','seriesCellBackgroundClass','seriesRichTextHtml','seriesRichFormatSegments','seriesPlainTextFromFragment','seriesRichEditorValue','saveSeriesRichCell','persistSeriesRichCell','handleSeriesEditorKeydown','flushSeriesTableEditors','closeSeriesWorkspace'];
+const names=['seriesIcon','seriesTableViewport','captureSeriesTablePosition','restoreSeriesTablePosition','toggleSeriesTableEditMode','cancelSeriesTableClipboard','renderSeriesChildTable','mountSeriesBrowseRows','toggleSeriesCompleteBrowse','seriesStickyColumnStyle','seriesFrozenRowStyle','prepareSeriesCellLayout','seriesAutoGrowCell','seriesCellHtml','seriesCellVerticalAlignStyle','seriesCellBackgroundClass','seriesRichTextHtml','seriesRichFormatSegments','seriesPlainTextFromFragment','seriesRichEditorValue','saveSeriesRichCell','persistSeriesRichCell','handleSeriesEditorKeydown','flushSeriesTableEditors','closeSeriesWorkspace'];
+names.push('seriesWorkspaceMainToolsHtml','seriesWorkspaceRibbonTabsHtml','seriesIntakeButtonHtml','filterSeriesChildren',
+  'seriesBaseItemsIgnoringColumn','seriesFilteredItems','toggleSeriesChildSelection','toggleAllSeriesChildren','updateSeriesSelectionSummary');
 const funcs=names.map(name=>{const n=tree.body.find(n=>n.type==='FunctionDeclaration'&&n.id.name===name);assert(n,name);return source.slice(n.start,n.end)}).join('\n');
 (async()=>{
  for(const engine of [chromium,webkit]){
- const executablePath = engine === webkit ? process.env.STELLA_WEBKIT_EXECUTABLE : undefined;
+ const executablePath = engine === webkit ? process.env.STELLA_WEBKIT_EXECUTABLE : process.env.STELLA_CHROMIUM_EXECUTABLE;
  const browser=await engine.launch({headless:true,executablePath});
  const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.setContent('<div id="seriesWorkspace"><div id="seriesWorkspaceBody" style="height:780px;overflow:auto"></div></div>');
@@ -19,10 +21,10 @@ const funcs=names.map(name=>{const n=tree.body.find(n=>n.type==='FunctionDeclara
  let freeze=0,calls=[],failSave=false,outerScroll=false,saveDelay=30;
  const columns=Array.from({length:8},(_,i)=>({key:i===0?'case_no':'memo'+i,label:i===0?'案号':'匿名列'+i,width:210}));
  function currentSeriesSettings(){return{freeze_columns:freeze,freeze_rows:freeze}}
- function currentSeriesVisibleColumns(){return columns} function seriesFilteredItems(){return state.seriesWorkspace.children}
- function seriesColumnsWithSmartWidths(c){return c} function isSeriesMobileCardMode(){return false}
+ function currentSeriesVisibleColumns(){return columns} function seriesSheetBarHtml(){return ''}
+ function caseDetailIcon(){return ''} function seriesColumnsWithSmartWidths(c){return c} function isSeriesMobileCardMode(){return false}
  function seriesCellValue(item,key){return item[key]??item.memo} function seriesCellEditable(){return true} function seriesDetailDisplayColumn(){return false}
- function isOfflineReadonly(){return false} function activateSeriesLookups(){} function applySeriesCellSelectionStyles(){} function updateSeriesSelectionSummary(){} function selectSeriesCellFromEditor(){} function beginSeriesEditorSelection(){} function startSeriesCellSelection(){} function extendSeriesCellSelection(){}
+ function isOfflineReadonly(){return false} function activateSeriesLookups(){} function applySeriesCellSelectionStyles(){} function selectSeriesCellFromEditor(){} function beginSeriesEditorSelection(){} function startSeriesCellSelection(){} function extendSeriesCellSelection(){}
  function syncSeriesTableStickyOffset(){document.querySelector('.series-table-wrap')?.style.setProperty('--series-table-sticky-top','0px')} function toast(){} function pushSeriesHistory(){} function scheduleSeriesViewStateSync(){}
  async function canLeaveSeriesPublicEditor(){return true} function discardSeriesPublicEditor(){}
  function closeSeriesFilterPopover(){}function closeSeriesSide(){}function closeSeriesDeleteDialog(){}function clearSeriesHash(){}function notifyCaseManagerContext(){}function currentCaseManagerPageLabel(){return ''}function loadList(){}
@@ -30,6 +32,53 @@ const funcs=names.map(name=>{const n=tree.body.find(n=>n.type==='FunctionDeclara
  async function api(url,options){calls.push(JSON.parse(options.body));await new Promise(r=>setTimeout(r,saveDelay));if(failSave)throw Error('匿名保存失败');const id=Number(url.split('/').at(-2)),item=state.seriesWorkspace.children.find(x=>x.id===id);return {...item,[calls.at(-1).field]:calls.at(-1).value,cell_formats:{}}}
  function renderSeriesWorkspace(){ $('seriesWorkspaceBody').innerHTML='<div class="series-workspace-tabs" style="height:60px">主表<button id="mode" onclick="toggleSeriesTableEditMode()">编辑</button></div><div class="series-toolbar" style="position:static;height:'+(state.seriesTableEditMode?100:30)+'px">工具栏</div><div id="seriesChildTableHost"></div>';renderSeriesChildTable();if(outerScroll)document.querySelector('.series-table-wrap').style.maxHeight='none';}
  `+funcs});
+ // The stage count includes blank stages. Batch commands must only retain selections still in the filtered list.
+ await page.evaluate(()=>{
+   Object.assign(state,{seriesWorkspaceTab:'children',seriesTableEditMode:true,seriesRibbonTab:'data',seriesChildQuery:'',seriesUndoStack:[],seriesRedoStack:[]});
+   state.seriesWorkspace.children.forEach((item,i)=>{item.current_stage=i<4?['仲裁','','待补充',null][i]:'仲裁'});
+   renderSeriesWorkspace();
+   document.querySelector('.series-toolbar').innerHTML=seriesWorkspaceMainToolsHtml({stage_distribution:{待补充:3,仲裁:57}});
+ });
+ const all=page.locator('.series-table thead input[type="checkbox"]');
+ const headerState=()=>all.evaluate(el=>[el.checked,el.indeterminate]);
+ const selectedIds=()=>page.evaluate(()=>[...state.seriesSelectedChildIds]);
+ const childRows=page.locator('tr[data-series-child-id]');
+ await all.click();
+ assert.deepEqual(await headerState(),[true,false]);
+ assert.equal((await selectedIds()).length,60);
+ await all.click();
+ assert.deepEqual(await headerState(),[false,false]);
+ assert.deepEqual(await selectedIds(),[]);
+ await childRows.nth(0).getByRole('checkbox').click();
+ await childRows.nth(1).getByRole('checkbox').click();
+ assert.deepEqual(await headerState(),[false,true]);
+ await page.getByRole('button',{name:'待补充',exact:true}).click();
+ assert.deepEqual(await childRows.evaluateAll(rows=>rows.map(row=>Number(row.dataset.seriesChildId))),[2,3,4]);
+ assert.deepEqual(await selectedIds(),[2]);
+ assert.deepEqual(await headerState(),[false,true]);
+ await all.click();
+ assert.deepEqual(await selectedIds(),[2,3,4]);
+ assert.deepEqual(await headerState(),[true,false]);
+ await page.getByRole('button',{name:'仲裁',exact:true}).click();
+ assert.deepEqual(await selectedIds(),[]);
+ assert.deepEqual(await headerState(),[false,false]);
+ await page.getByRole('button',{name:'全部阶段',exact:true}).click();
+ assert.equal(await childRows.count(),60);
+ assert.deepEqual(await selectedIds(),[]);
+ // A filter must not claim a different set of rows while a failed draft is still on screen.
+ await page.evaluate(()=>{failSave=true});
+ const firstDraft=page.locator('.series-cell-rich-input').first();
+ await firstDraft.fill('输入未保存');
+ await page.getByRole('button',{name:'待补充',exact:true}).click();
+ await page.waitForFunction(()=>!seriesPendingCellSaves.size);
+ assert.equal(await firstDraft.innerText(),'输入未保存');
+ assert.equal(await page.getByRole('button',{name:'全部阶段',exact:true}).getAttribute('aria-pressed'),'true');
+ await page.locator('.series-main-search').fill('未保存');
+ await page.waitForFunction(()=>!seriesPendingCellSaves.size);
+ assert.equal(await page.locator('.series-main-search').inputValue(),'');
+ assert.equal(await childRows.count(),60);
+ await firstDraft.press('Escape');
+ await page.evaluate(()=>{failSave=false});
  for(const appearance of [{width:1440,height:900,dark:false},{width:1024,height:768,dark:true}]){
  await page.setViewportSize({width:appearance.width,height:appearance.height});
  await page.evaluate(dark=>document.documentElement.classList.toggle("dark-mode",dark),appearance.dark);
@@ -48,7 +97,20 @@ const funcs=names.map(name=>{const n=tree.body.find(n=>n.type==='FunctionDeclara
   }
  }
  }
+ // In the narrow editor the desktop offset of a frozen column must not shift its input out of the card.
+ await page.setViewportSize({width:320,height:720});
+ await page.evaluate(()=>{freeze=2;state.seriesTableEditMode=true;renderSeriesWorkspace()});
+ const cardCells=await page.locator('tr[data-series-child-id]').first().evaluate(row=>{
+   const bounds=row.getBoundingClientRect();
+   return [...row.querySelectorAll('td[data-series-column-key]')].map(cell=>{
+     const rect=cell.getBoundingClientRect();
+     return rect.left>=bounds.left && rect.right<=bounds.right && rect.right<=window.innerWidth;
+   });
+ });
+ assert.equal(cardCells.length,8);
+ assert(cardCells.every(Boolean),'Mobile fields must stay inside the card, including frozen columns');
  await page.setViewportSize({width:1440,height:900});
+ await page.evaluate(()=>{state.seriesTableEditMode=false});
  // Outer workspace scrolling and local table rerenders retain the reading row.
  await page.evaluate(()=>{freeze=0;outerScroll=true;renderSeriesWorkspace()});await page.waitForTimeout(80);
  await page.evaluate(()=>{$('seriesWorkspaceBody').scrollTop=1450});
@@ -97,7 +159,12 @@ const funcs=names.map(name=>{const n=tree.body.find(n=>n.type==='FunctionDeclara
  // A failed save prevents closing and leaves the draft available for correction.
  await page.locator('.series-cell-rich-input').first().fill('关闭失败后保留输入');await page.evaluate(()=>{failSave=true});
  await page.evaluate(()=>closeSeriesWorkspace());assert.equal(await page.evaluate(()=>state.seriesWorkspace.id),1);assert.equal(await page.locator('.series-cell-rich-input').first().innerText(),'关闭失败后保留输入');
+ await page.evaluate(()=>closeSeriesWorkspace());
+ assert.equal(await page.evaluate(()=>state.seriesWorkspace.id),1);
+ await page.evaluate(()=>renderSeriesChildTable());
+ assert.equal(await page.locator('.series-cell-rich-input[aria-invalid="true"]').first().innerText(),'关闭失败后保留输入');
  await page.evaluate(()=>{failSave=false;saveDelay=30});await page.evaluate(()=>toggleSeriesTableEditMode());
+ assert.equal(await page.locator('.series-cell-display').first().innerText(),'关闭失败后保留输入');
  // Navigating to a fresh workspace, even with the same series ID, fences old callbacks.
  await page.evaluate(()=>toggleSeriesTableEditMode());await page.waitForTimeout(80);
  await page.locator('.series-cell-rich-input').first().fill('旧页面的保存');

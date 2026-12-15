@@ -1,4 +1,4 @@
-const fs=require('fs'),path=require('path'),assert=require('assert'),{chromium}=require('playwright');
+const fs=require('fs'),path=require('path'),assert=require('assert'),{chromium}=require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
 (async()=>{
 let presetPayload, combinedPayload;
 const question='匿名测试：请比对履约证据与公开裁判观点。';
@@ -6,8 +6,10 @@ const reply='这是组合检索的匿名测试回答。';
 const searchProviders={selected:'builtin',providers:[{id:'tavily',name:'Tavily',configured:true,show_in_ai:true}]};
 let releaseQuestionSave;
 const questionSaveGate=new Promise(resolve=>{releaseQuestionSave=resolve;});
-const browser=await chromium.launch({headless:true,channel:'chrome'});const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];
-await page.addInitScript(()=>localStorage.setItem('stella.welcome.dismissed.v1','1'));
+const browser=await chromium.launch({headless:true,executablePath:process.env.STELLA_CHROME_EXECUTABLE});const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];
+await page.addInitScript(()=>{
+  if(window===window.top && location.origin==='http://fada-ui.test')localStorage.setItem('stella.welcome.dismissed.v1','1');
+});
 page.on('pageerror',e=>errors.push(e.message));
 await page.route('http://fada-ui.test/**',async route=>{
  const u=new URL(route.request().url()),p=u.pathname;
@@ -45,7 +47,29 @@ await page.route('http://fada-ui.test/**',async route=>{
 });
 await page.goto('http://fada-ui.test/');await page.waitForFunction(()=>typeof openFadaWangTab==='function');
 await page.evaluate(()=>openFadaWangTab());
-const frame=page.frameLocator('iframe[src="/fada-wang"]');await frame.locator('#fadaAiBtn').click();
+const frame=page.frameLocator('iframe[src="/fada-wang"]');
+await frame.locator('.qa-card').first().waitFor();
+const header=frame.locator('#headerSearchContainer');
+await header.evaluate(()=>window.scrollTo(0,350));
+await frame.locator('#headerSearchContainer.sticky').waitFor();
+for(const width of [1920,1024,1440]){
+  await page.setViewportSize({width,height:900});
+  const layout=await header.evaluate(async el=>{
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const bar=el.getBoundingClientRect();
+    const rect=selector=>document.querySelector(selector).getBoundingClientRect();
+    const content=rect('.container');
+    return {
+      edges:[bar.left,document.documentElement.clientWidth-bar.right],
+      insets:[rect('#searchInput').left-content.left,content.right-rect('#fadaAiBtn').right],
+      filterBottom:rect('.sidebar').bottom,firstAnswer:rect('.qa-card').top,
+    };
+  });
+  assert.deepEqual(layout.edges,[0,0],'The pinned search background must reach both edges');
+  assert.ok(Math.abs(layout.insets[0]-layout.insets[1])<1 && layout.insets[0]>0);
+  if(width===1024)assert.ok(layout.filterBottom<=layout.firstAnswer,'Filters must clear the first answer');
+}
+await frame.locator('#fadaAiBtn').click();
 await page.waitForFunction(()=>document.querySelector('#ask-panel-title')?.textContent==='法答网 AI增强');
 assert.equal(await page.locator('#ask-source-mode-text').innerText(),'仅基于所选法答网精选答问原文回答');
 assert.equal(await page.locator('#ask-mcp-source-btn').isVisible(),false);

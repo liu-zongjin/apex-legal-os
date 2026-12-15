@@ -1,15 +1,22 @@
 /* Anonymous isolated browser fixture. Never connects to the user's service/database. */
 const fs = require('fs');
 const assert = require('assert/strict');
-const {chromium} = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
-const source = fs.readFileSync('frontend/app.js','utf8');
+const {chromium,webkit} = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
+const source = fs.readFileSync('frontend/app-source/article-tags-and-order.js','utf8');
 const html = fs.readFileSync('frontend/index.html','utf8');
 (async()=>{
- const browser = await chromium.launch({headless:true,channel:'chrome'});
+ const useWebKit = process.argv.includes('--webkit');
+ const browser = await (useWebKit ? webkit : chromium).launch({
+  headless:true, executablePath:useWebKit ? process.env.STELLA_TEST_WEBKIT_PATH : process.env.STELLA_CHROME_EXECUTABLE
+ });
  const page = await browser.newPage({viewport:{width:1440,height:900}});
  const errors=[]; page.on('pageerror',e=>errors.push(e.message));
  await page.setContent('<button id="opener">编辑</button>'+html.slice(html.indexOf('  <!-- Article metadata editor:'),html.indexOf('  <div class="modal-overlay body-editor-overlay"')));
- for(const file of ['frontend/apex-design-tokens.css','frontend/style.css']) await page.addStyleTag({content:fs.readFileSync(file,'utf8')});
+ // Inline the design tokens once. An about:blank fixture cannot resolve /static imports.
+ for(const file of ['frontend/apex-design-tokens.css','frontend/style.css']) {
+  const css = fs.readFileSync(file,'utf8').replace(/@import url\(['"]\/static\/apex-design-tokens\.css[^)]*\);/g,'');
+  await page.addStyleTag({content:css});
+ }
  await page.evaluate(()=>{
   window.$=id=>document.getElementById(id);
   window.escapeHtml=s=>String(s||'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#039;');
@@ -23,13 +30,19 @@ const html = fs.readFileSync('frontend/index.html','utf8');
   window.requests=[];window.failSave=false;window.failChildren=false;
   window.fetch=async(url,options)=>{
    if(!options)return {json:async()=>({suggestions:['旧建议']})};
-   window.requests.push({url,tags:options.body.get('tags'),domains:options.body.get('domains')});
-   return {ok:!window.failSave,json:async()=>({success:!window.failSave})};
+   const form = name => JSON.parse(options.body.get(name));
+   const request = {url, tags:form('tags'), domains:form('domains'), ids:form('subcategory_ids'),
+                    before:form('original_domains'), beforeIds:form('original_subcategory_ids'), beforeTags:form('original_tags')};
+   window.requests.push(request);
+   if(window.failSave || window.failChildren) return {ok:false,json:async()=>({success:false,detail:window.failChildren?'文章分类已变化':'保存失败'})};
+   const article = state.articles[0];
+   return {ok:true,json:async()=>({success:true,tags:request.tags,domains:request.domains || article.domains,
+                                  subcategory_ids:request.ids || article.subcategory_ids})};
   };
-  window.apiFetch=async(url,options)=>{if(window.failChildren)throw Error('fixture failure');window.requests.push({url,ids:JSON.parse(options.body).ids});};
  });
  await page.addScriptTag({content:source.slice(source.indexOf('let currentEditingTags ='),source.indexOf('/* ─────────────────────────────────────────────\n   文章拖拽排序'))});
  await page.locator('#opener').focus();await page.evaluate(()=>openEditTagsModal());
+ assert.equal(await page.locator('#common-domains button').count(),0,'only current directory entries may be suggested');
  await page.locator('#article-common-tag-search').fill('仅在库中');
  await page.getByRole('button',{name:'仅在库中'}).click();
  assert(await page.evaluate(()=>currentEditingTags.includes('仅在库中')));
@@ -65,16 +78,28 @@ const html = fs.readFileSync('frontend/index.html','utf8');
  await page.evaluate(()=>window.failSave=true);await page.locator('#article-tags-save').click();assert(await page.locator('#edit-tags-modal').evaluate(e=>e.classList.contains('open')));assert(await page.locator('#article-tags-save').isEnabled());
  await page.evaluate(()=>{window.failSave=false;window.failChildren=true;});await page.locator('#article-tags-save').click();
  assert(await page.locator('#edit-tags-modal').evaluate(e=>e.classList.contains('open')));assert(await page.evaluate(()=>currentEditingTags.includes('重要')));
+ assert.equal(await page.evaluate(()=>lastToast),'文章分类已变化');
+ assert.deepEqual(await page.evaluate(()=>state.articles[0].subcategory_ids),[1,2,11]);
  await page.evaluate(()=>{window.failChildren=false;state.currentArticle=state.articles[1];});
  await page.locator('#new-tag-input').fill('未点击添加');await page.locator('#new-tag-input').press('Control+s');
  await page.waitForFunction(()=>!document.getElementById('edit-tags-modal').classList.contains('open'));
- assert(await page.evaluate(()=>requests.filter(r=>r.tags).every(r=>r.url==='/api/articles/1/tags')));
+ assert(await page.evaluate(()=>requests.length===3 && requests.every(r=>r.url==='/api/articles/1/tags')));
+ assert.deepEqual(await page.evaluate(()=>requests.at(-1)),{
+  url:'/api/articles/1/tags', tags:['作者:示例作者','重点研读','重要','待跟进','未点击添加'], domains:['合同法'], ids:[11],
+  before:['建设工程','合同法'], beforeIds:[1,2,11], beforeTags:['作者:示例作者','重点研读']
+ });
  assert(await page.evaluate(()=>state.articles[0].tags.includes('未点击添加')));
  assert.deepEqual(await page.evaluate(()=>state.articles[0].subcategory_ids),[11]);
  await page.evaluate(()=>{state.currentArticle=state.articles[0];openEditTagsModal();});assert.equal(await page.locator('#new-tag-input').inputValue(),'');
  await page.locator('#new-domain-input').fill('搜索');assert(await page.locator('#article-tags-save').isDisabled(),'search must not modify metadata');
  await page.keyboard.press('Escape');assert(await page.locator('#edit-tags-modal').evaluate(e=>!e.classList.contains('open')));
  assert.equal(await page.evaluate(()=>document.activeElement.id),'opener');
+ await page.evaluate(()=>{window._domainsEditorCache=[];openEditTagsModal();});
+ await page.locator('#new-tag-input').fill('仅改标签');await page.locator('#article-tags-save').click();
+ await page.waitForFunction(()=>!document.getElementById('edit-tags-modal').classList.contains('open'));
+ assert(await page.evaluate(()=>requests.length===4 && requests.at(-1).tags.includes('仅改标签')));
+ assert(await page.evaluate(()=>['domains','ids','before','beforeIds'].every(key=>requests.at(-1)[key]===null)));
+ assert.deepEqual(await page.evaluate(()=>state.articles[0].subcategory_ids),[11]);
  assert.deepEqual(errors,[]);
- await browser.close();console.log('PASS: responsive light/dark layout, fixed save controls, search, cascade removal, batch/dedup, quote-safe tags, cancel confirmation, focus loop/restore, failure retention, original article identity, pending tag save, clean reopen');
+ await browser.close();console.log('PASS: responsive light/dark layout, fixed save controls, search, cascade removal, batch/dedup, quote-safe tags, cancel confirmation, focus loop/restore, failure retention, original article identity, pending tag save, clean reopen, atomic save, tag-only save without directory cache');
 })().catch(e=>{console.error(e);process.exit(1)});

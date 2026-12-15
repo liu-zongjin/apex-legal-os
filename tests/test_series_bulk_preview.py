@@ -123,7 +123,7 @@ class SeriesBulkPreviewTests(unittest.TestCase):
         })
         self.client = TestClient(fresh_app)
         path, (first, second) = self.series_and_ids()
-        self.assertEqual(self.client.post(path.removesuffix("/children") + "/archive", json={"force": True}).status_code, 200)
+        self.assertEqual(self.client.post(path.rsplit("/", 1)[0] + "/archive", json={"force": True}).status_code, 200)
         preview, request = self.preview(path, "restore", [first])
         self.assertEqual(preview["series_changes"], [
             {"field": "source_status", "label": "系列案状态", "before": "已归档", "after": "在办"}

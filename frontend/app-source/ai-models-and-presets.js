@@ -5,8 +5,8 @@ const ASK_MODEL_LABELS = {
   'deepseek-v4-flash':            'DeepSeek V4.1 Flash',
   'deepseek-v4-pro':                 'DeepSeek V4 Pro',
   'scnet:MiniMax-M2.5':              '超算·MiniMax M2.5',
-  'deepseek-chat':                    'DeepSeek V3（标准）',
-  'deepseek-reasoner':                'DeepSeek R1（深度推理）',
+  'deepseek-chat':                    'DeepSeek Chat（历史别名）',
+  'deepseek-reasoner':                'DeepSeek Reasoner（历史别名）',
   'deepseek-ai/DeepSeek-V3':         '硅基·DeepSeek V3',
   'deepseek-ai/DeepSeek-V3.2':       '硅基·DeepSeek V3.2',
   'deepseek-ai/DeepSeek-R1':         '硅基·DeepSeek R1',
@@ -20,7 +20,6 @@ const ASK_MODEL_LABELS = {
   'doubao:Doubao-Seed-2.0-pro':      '豆包·Seed 2.0 Pro（深度推理）',
   'doubao:Doubao-Seed-2.0-lite':     '豆包·Seed 2.0 Lite（均衡）',
   'doubao:Doubao-Seed-2.0-mini':     '豆包·Seed 2.0 Mini（快速）',
-  'workbuddy':                        'WorkBuddy 增强（语义深度检索）',
   'opencode:deepseek-v4-pro':        'OpenCode Go·DeepSeek V4 Pro',
   'opencode:deepseek-flash':      'OpenCode Go·DeepSeek V4.1 Flash',
   'opencode:deepseek-v4-flash':   'OpenCode Go·DeepSeek V4.1 Flash',
@@ -57,7 +56,7 @@ const ASK_SLOW_MODELS = new Set(['deepseek-reasoner', 'deepseek-ai/DeepSeek-R1']
 const ASK_MODEL_DESCRIPTIONS = {
   'deepseek-flash': '快速响应，适合日常问答与轻量任务',
   'deepseek-v4-pro': '推理更强，适合复杂法律分析与长文本',
-  'deepseek-chat': 'DeepSeek V3 官方通用模型，稳定可靠',
+  'deepseek-chat': '历史兼容标识，建议使用当前官方模型',
   'deepseek-reasoner': '深度推理，回答更全面但耗时较长',
   'scnet:MiniMax-M2.5': '超算平台高性能大模型',
   'scnet:DeepSeek-V3.1': '超算平台 DeepSeek V3.1',
@@ -79,7 +78,6 @@ const ASK_MODEL_DESCRIPTIONS = {
   'doubao:Doubao-Seed-2.0-pro': '深度推理旗舰',
   'doubao:Doubao-Seed-2.0-lite': '性能与速度均衡',
   'doubao:Doubao-Seed-2.0-mini': '轻量快速',
-  'workbuddy': '本地知识库语义深度检索增强',
   'opencode:deepseek-v4-pro': '深度求索旗舰',
   'opencode:deepseek-flash': '深度求索快速响应',
   'opencode:kimi-k3': '月之暗面最新旗舰',
@@ -110,16 +108,18 @@ const ASK_MODEL_DESCRIPTIONS = {
 
 /** 大模型自定义选择列表：分组说明（按分组名） */
 const ASK_MODEL_GROUP_DESCRIPTIONS = {
-  'DeepSeek V4': '深度求索官方模型',
+  'DeepSeek': '深度求索官方模型',
+  '千问 AI 平台': '千问官方模型',
   '超算互联网': '超算互联网算力平台',
   '硅基流动': '硅基流动开放平台',
   '豆包（火山引擎）': '火山引擎方舟平台',
-  'AI 增强': '本地知识库语义增强',
   'OpenCode Go': 'OpenCode Go 通用网关',
 };
 
 /** AI 增强模型目录缓存（与 AI API 管理页共享后端配置，短时缓存避免频繁请求） */
 let askModelCatalogCache = null;
+let askCatalogRevision = 0;
+let nextAskModelSync = 0;
 const ASK_MODEL_CATALOG_TTL = 20000;
 
 async function loadAskModelCatalog(force = false) {
@@ -127,16 +127,77 @@ async function loadAskModelCatalog(force = false) {
     return askModelCatalogCache.data;
   }
   try {
-    const response = await fetch('/api/ai-ask-models', { headers: { 'Content-Type': 'application/json' } });
+    const revision = askCatalogRevision;
+    const response = await fetch('/api/ai-ask-models', { cache: 'no-store', headers: { 'Content-Type': 'application/json' } });
     if (!response.ok) return null;
     const data = await response.json();
-    if (!data || !Array.isArray(data.groups)) return null;
+    if (revision !== askCatalogRevision || !data || !Array.isArray(data.groups)) return null;
     askModelCatalogCache = { at: Date.now(), data };
     return data;
   } catch (_) {
     return null;
   }
 }
+
+// Render cached choices immediately. A send during discovery waits for the
+// selected version so the very first request cannot bypass confirmation.
+function syncAskModelCatalog() {
+  const sel = document.getElementById('ask-model-select');
+  if (!sel || !askBalanceIsVisible()) return;
+  if (sel.catalogSync || Date.now() < nextAskModelSync) return sel.catalogSync;
+  const revision = askCatalogRevision;
+  nextAskModelSync = Date.now() + 30 * 60 * 1000;
+  sel.catalogSync = fetch('/api/ai-providers/sync-models?ask=true', {method:'POST'})
+    .then(response => {
+      if (!response.ok) throw new Error('模型列表未更新');
+      return response.json();
+    })
+    .then(data => {
+      if (revision !== askCatalogRevision || !Array.isArray(data?.groups)) return;
+      const previous = askModelCatalogCache?.data;
+      askModelCatalogCache = {at:Date.now(), data};
+      if (JSON.stringify(previous) === JSON.stringify(data)) return;
+      const focused = document.activeElement?.dataset?.modelValue;
+      buildAskModelSelect(data);
+      if (focused) {
+        document.querySelector(`#ask-model-menu [data-model-value="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
+      }
+    }).catch(() => {
+      // A failed background check leaves the last successful list available.
+      nextAskModelSync = Date.now() + 5 * 60 * 1000;
+    }).finally(() => { sel.catalogSync = null; });
+  return sel.catalogSync;
+}
+
+async function confirmAskModelUse(select) {
+  const option = select.selectedOptions[0];
+  const version = option?.dataset.version;
+  if (!version) return true;
+  const key = 'stella-ai-confirmed:' + JSON.stringify([option.dataset.provider, option.value, version]);
+  if (localStorage.getItem(key) === '1') return true;
+  if (select.confirmingModel) return false;
+  select.confirmingModel = true;
+  try {
+    const provider = cleanAskModelGroupLabel(option.parentElement.label);
+    const accepted = await confirmArticleTrashAction('首次使用这个模型版本？',
+      `服务商  ${provider}\n模型  ${version}\n\n确认后将把本次问题和所选材料交给该模型处理。此版本只需确认一次。`, '确认并发送');
+    if (!accepted) return false;
+    if (select.value !== option.value || select.selectedOptions[0]?.dataset.version !== version) {
+      showToast('模型已更改，请核对后重新发送。', 'warning');
+      return false;
+    }
+    localStorage.setItem(key, '1');
+    return true;
+  } finally {
+    select.confirmingModel = false;
+  }
+}
+
+window.addEventListener('apex:ai-models-changed', () => {
+  askCatalogRevision++;
+  clearAskModelCatalogCache();
+  if (askBalanceIsVisible()) initAskModelSelect();
+});
 
 function clearAskModelCatalogCache() {
   askModelCatalogCache = null;
@@ -152,21 +213,22 @@ window.addEventListener('focus', clearAskModelCatalogCache);
 
 function buildAskModelSelect(catalog) {
   const sel = document.getElementById('ask-model-select');
-  if (!sel || !catalog || !catalog.groups.length) return;
+  if (!sel || !catalog) return;
   sel.innerHTML = catalog.groups.map(group => {
     const options = group.models.map(model => {
+      ASK_MODEL_LABELS[model.value] = model.label;
       const isDefault = model.value === catalog.default_model;
-      return `<option data-provider="${escapeAttr(group.provider)}" value="${escapeAttr(model.value)}">${escapeHtml(model.label)}${isDefault ? '【默认】' : ''}</option>`;
+      return `<option data-provider="${escapeAttr(group.provider)}" data-version="${escapeAttr(model.confirmation_version || '')}" value="${escapeAttr(model.value)}">${escapeHtml(model.label)}${isDefault ? '【默认】' : ''}</option>`;
     }).join('');
     return `<optgroup label="── ${escapeHtml(group.label)} ──">${options}</optgroup>`;
   }).join('') || '<option value="">暂无可选模型</option>';
 
   // 优先沿用用户曾选择的模型（仍可见时），否则回退到管理页设置的默认模型
   const savedModelRaw = localStorage.getItem('ask-default-model');
-  const savedModel = LEGACY_AI_ASK_MODEL_MAP[savedModelRaw] || savedModelRaw;
-  const savedExists = savedModel && Array.from(sel.options).some(opt => opt.value === savedModel);
-  if (savedExists) sel.value = savedModel;
-  else if (catalog.default_model && Array.from(sel.options).some(opt => opt.value === catalog.default_model)) {
+  const available = new Set(Array.from(sel.options, option => option.value));
+  const savedModel = available.has(savedModelRaw) ? savedModelRaw : LEGACY_AI_ASK_MODEL_MAP[savedModelRaw];
+  if (savedModel && available.has(savedModel)) sel.value = savedModel;
+  else if (catalog.default_model && available.has(catalog.default_model)) {
     sel.value = catalog.default_model;
   } else {
     sel.value = sel.options[0].value;
@@ -327,10 +389,15 @@ function toggleAskModelMenu(event) {
   menu.hidden = !willOpen;
   button.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
   if (willOpen) {
+    syncAskModelCatalog();
     updateAskModelMenuUI();
     positionAskPopupMenu(button, menu);
     const selected = menu.querySelector('.selected') || menu.querySelector('button');
-    setTimeout(() => { if (!menu.hidden) selected?.focus({preventScroll:true}); }, 0);
+    setTimeout(() => {
+      if (menu.hidden || !selected) return;
+      selected.focus({preventScroll:true});
+      selected.scrollIntoView({block: 'nearest'});
+    }, 0);
   }
 }
 
@@ -592,7 +659,7 @@ function updateAskModelMenuUI() {
     item.setAttribute('aria-checked', selected ? 'true' : 'false');
   });
   const buttonLabel = document.getElementById('ask-model-picker-label');
-  if (buttonLabel && current) {
+  if (buttonLabel && sel) {
     const option = Array.from(sel.options).find(opt => opt.value === current);
     buttonLabel.textContent = option
       ? option.textContent.replace('【默认】', '').trim()
@@ -605,8 +672,12 @@ async function initAskModelSelect() {
   if (!sel) return;
 
   // 从后端读取（受 AI API 管理页控制）的可见模型列表并重建选项
-  const catalog = await loadAskModelCatalog();
+  const ready = sel.catalogReady = loadAskModelCatalog();
+  const catalog = await ready;
+  if (sel.catalogReady !== ready) return;
+  sel.catalogReady = null;
   if (catalog) buildAskModelSelect(catalog);
+  syncAskModelCatalog();
 
   // 更新标签 + 保存到 localStorage（仅绑定一次）
   const updateModelLabel = function() {
@@ -618,7 +689,7 @@ async function initAskModelSelect() {
     if (pickerLabel) pickerLabel.textContent = display;
     if (hintEl)  hintEl.style.display = ASK_SLOW_MODELS.has(val) ? 'block' : 'none';
     // 持久化保存
-    localStorage.setItem('ask-default-model', val);
+    if (val) localStorage.setItem('ask-default-model', val);
     updateAskModelMenuUI();
     updateAskSourceModeUI();
     syncAskAccountBalance(true);

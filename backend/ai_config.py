@@ -17,6 +17,8 @@ import tempfile
 import importlib.util
 from pathlib import Path
 
+from . import ai_catalog
+
 
 def configuration_directory():
     return Path(os.environ["LEGAL_KB_CONFIG_DIR"]) if os.environ.get("LEGAL_KB_CONFIG_DIR") else Path(__file__).resolve().parent.parent
@@ -31,6 +33,9 @@ def _load_local_secrets():
         return None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    # Do not copy retired credentials back when another service's settings are saved.
+    for name in ("CC2API_API_KEY", "CC2API_API_URL"):
+        vars(module).pop(name, None)
     return module
 
 
@@ -49,6 +54,10 @@ def _secret(name: str, default: str = "") -> str:
 DEEPSEEK_API_KEY = _secret("DEEPSEEK_API_KEY")
 DEEPSEEK_API_URL = _secret("DEEPSEEK_API_URL", "https://api.deepseek.com/chat/completions")
 
+QIANWEN_API_KEY = _secret("QIANWEN_API_KEY")
+QIANWEN_CHAT_URL = "https://maas.qianwenaiapi.com/compatible-mode/v1/chat/completions"
+QIANWEN_API_URL = _secret("QIANWEN_API_URL", QIANWEN_CHAT_URL)
+
 SILICONFLOW_API_KEY = _secret("SILICONFLOW_API_KEY")
 SILICONFLOW_API_URL = _secret("SILICONFLOW_API_URL", "https://api.siliconflow.cn/v1/chat/completions")
 
@@ -60,10 +69,6 @@ ARK_API_URL = _secret("ARK_API_URL", "https://ark.cn-beijing.volces.com/api/v3/c
 
 OPENCODE_API_KEY = _secret("OPENCODE_API_KEY")
 OPENCODE_API_URL = _secret("OPENCODE_API_URL", "https://opencode.ai/zen/go/v1/chat/completions")
-# CC2API uses the Anthropic Messages endpoint, not Chat Completions.
-CC2API_API_KEY = _secret("CC2API_API_KEY")
-CC2API_API_URL = _secret("CC2API_API_URL", "https://api.cc2api.net/v1/messages")
-
 # OpenCode Go now requires clients outside OpenCode itself to identify the client
 # and send a stable session marker.  The local app identifier is intentionally
 # non-secret and can be overridden by deployments that provide their own value.
@@ -140,6 +145,16 @@ def canonical_model_id(model: str) -> str:
     """返回当前可调用的模型标识，并迁移已废弃的本地保存值。"""
     return MODEL_ID_MIGRATIONS.get(str(model or ""), str(model or ""))
 
+
+def request_model_id(model: str) -> str:
+    """Reject retired selections before any default or cross-provider fallback."""
+    model = canonical_model_id(model)
+    if ai_catalog.is_retired_model(model):
+        from fastapi import HTTPException
+        raise HTTPException(400, "该模型已下线，请重新选择 AI 模型")
+    return model
+
+
 # ─────────────────────────────────────────────
 # AI 增强模型目录（AI API 管理页与 AI 增强选择器共用）
 # id 与 main.py 中 AI_PROVIDER_DEFINITIONS 的服务商一一对应
@@ -149,14 +164,25 @@ ASK_MODEL_CATALOG = [
         "id": "deepseek",
         "name": "DeepSeek",
         "caption": "深度求索",
-        "group": "DeepSeek V4",
+        "group": "DeepSeek",
         "models": [
-            # 官方 2026-10-17 更新：API ID 不变，自动指向 1017 版本。
-            # https://api-docs.deepseek.com/zh-cn/updates/
-            ("deepseek-flash", "DeepSeek V4.1 Flash 1017"),
+            # 滚动别名的快照版本由官方模型表补全，离线首次使用不猜测日期。
+            ("deepseek-flash", "DeepSeek V4.1 Flash"),
             ("deepseek-v4-pro", "DeepSeek V4 Pro"),
-            ("deepseek-chat", "DeepSeek V3（标准）"),
-            ("deepseek-reasoner", "DeepSeek R1（深度推理）"),
+            ("deepseek-chat", "DeepSeek Chat（历史别名）"),
+            ("deepseek-reasoner", "DeepSeek Reasoner（历史别名）"),
+        ],
+    },
+    {
+        "id": "qianwen",
+        "name": "千问 AI 平台",
+        "caption": "通义千问",
+        "group": "千问 AI 平台",
+        "models": [
+            ("qianwen:qwen3.8-flash", "Qwen3.8 Flash"),
+            ("qianwen:qwen3.7-plus", "Qwen3.7 Plus"),
+            ("qianwen:qwen4-max", "Qwen4 Max"),
+            ("qianwen:qwen3.8-max", "Qwen3.8 Max"),
         ],
     },
     {
@@ -204,15 +230,6 @@ ASK_MODEL_CATALOG = [
         ],
     },
     {
-        "id": "workbuddy",
-        "name": "WorkBuddy",
-        "caption": "语义增强",
-        "group": "AI 增强",
-        "models": [
-            ("workbuddy", "WorkBuddy 增强（语义深度检索）"),
-        ],
-    },
-    {
         "id": "opencode",
         "name": "OpenCode Go",
         "caption": "通用网关",
@@ -221,7 +238,7 @@ ASK_MODEL_CATALOG = [
             # OpenCode Go 网关模型目录以 /v1/models 实际返回为准。
             # 网关要求裸模型名（不带 opencode: 前缀），ai_client 会统一剥离前缀。
             ("opencode:deepseek-v4-pro", "OpenCode Go·DeepSeek V4 Pro"),
-            # 网关只返回 deepseek-flash，未公布具体快照，不能据官方更新推定为 1017。
+            # 网关只返回 deepseek-flash，未公布具体快照，不套用官方版本号。
             ("opencode:deepseek-flash", "OpenCode Go·DeepSeek V4.1 Flash"),
             ("opencode:kimi-k3", "OpenCode Go·Kimi K3"),
             ("opencode:kimi-k2.7-code", "OpenCode Go·Kimi K2.7 Code"),
@@ -250,19 +267,6 @@ ASK_MODEL_CATALOG = [
         ],
     },
 ]
-
-# Model IDs advertised by CC2API. Labels identify the gateway's catalog.
-CC2API_MODELS = [
-    "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8",
-    "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5",
-    "claude-sonnet-5", "claude-sonnet-4-6", "claude-opus-4-5-20251101",
-    "claude-sonnet-4-5-20250929", "claude-haiku-4-5-20251001",
-]
-ASK_MODEL_CATALOG.append({
-    "id": "cc2api", "name": "CC2API", "caption": "Claude 网关",
-    "group": "CC2API · Claude",
-    "models": [("cc2api:" + model, "CC2API·" + model) for model in CC2API_MODELS],
-})
 
 # 历史版本中未在 AI 增强选择器中展示的模型，默认隐藏（保持既有体验）。
 # 官方 DeepSeek 模型默认隐藏：默认走 OpenCode Go 网关，避免静默消耗官方账户额度。
@@ -334,38 +338,51 @@ AI_PURPOSE_LABELS = {
 }
 
 
-def load_ai_prefs() -> dict:
-    if not AI_PREFS_PATH.exists():
-        return dict(_AI_PREFS_DEFAULTS)
-    try:
-        with AI_PREFS_PATH.open("r", encoding="utf-8") as file:
-            data = json.load(file)
-    except (OSError, ValueError):
-        return dict(_AI_PREFS_DEFAULTS)
+def _normalized_prefs(data: dict) -> dict:
     merged = dict(_AI_PREFS_DEFAULTS)
-    if isinstance(data, dict):
-        if isinstance(data.get("default_provider"), str):
-            merged["default_provider"] = data["default_provider"]
-        if isinstance(data.get("default_model"), str):
-            merged["default_model"] = canonical_model_id(data["default_model"])
-        if isinstance(data.get("hidden_models"), list):
-            merged["hidden_models"] = [canonical_model_id(item) for item in data["hidden_models"]]
-        if isinstance(data.get("purpose_models"), dict):
-            merged["purpose_models"] = {
-                str(key): canonical_model_id(value) for key, value in data["purpose_models"].items()
-            }
+    if not isinstance(data, dict):
+        return merged
+    if isinstance(data.get("default_provider"), str):
+        merged["default_provider"] = data["default_provider"]
+    if isinstance(data.get("default_model"), str):
+        merged["default_model"] = canonical_model_id(data["default_model"])
+    # Keep pinned dynamic models even if provider discovery is temporarily offline.
+    if isinstance(data.get("hidden_models"), list):
+        merged["hidden_models"] = [canonical_model_id(item) for item in data["hidden_models"]
+                                   if not ai_catalog.is_retired_model(item)]
+    if isinstance(data.get("purpose_models"), dict):
+        merged["purpose_models"] = {
+            str(key): canonical_model_id(value) for key, value in data["purpose_models"].items()
+            if not ai_catalog.is_retired_model(value)
+        }
+    # WorkBuddy previously used the configured fallback to generate the answer.
+    # Preserve that choice without touching the connector or the SCNet account.
+    if merged["default_model"] == "workbuddy":
+        merged["default_model"] = merged["purpose_models"].get("fallback") or DEFAULT_AI_MODEL
+        merged["default_provider"] = "workbuddy"
+    if ai_catalog.is_retired_model(merged["default_model"]):
+        merged["default_model"] = _AI_PREFS_DEFAULTS["default_model"]
+        merged["default_provider"] = "opencode"
+    elif merged["default_provider"] in {"cc2api", "workbuddy"}:
+        model = merged["default_model"]
+        merged["default_provider"] = next(
+            (group["id"] for group in ASK_MODEL_CATALOG
+             if any(item == model for item, _ in group["models"])),
+            _AI_PREFS_DEFAULTS["default_provider"],
+        )
     return merged
 
 
+def load_ai_prefs() -> dict:
+    try:
+        with AI_PREFS_PATH.open("r", encoding="utf-8") as file:
+            return _normalized_prefs(json.load(file))
+    except (OSError, ValueError):
+        return dict(_AI_PREFS_DEFAULTS)
+
+
 def save_ai_prefs(prefs: dict) -> None:
-    data = dict(_AI_PREFS_DEFAULTS)
-    data.update({key: prefs[key] for key in ("default_provider", "default_model", "hidden_models") if key in prefs})
-    data["default_model"] = canonical_model_id(data["default_model"])
-    data["hidden_models"] = [canonical_model_id(item) for item in data["hidden_models"]]
-    if isinstance(prefs.get("purpose_models"), dict):
-        data["purpose_models"] = {
-            str(key): canonical_model_id(value) for key, value in prefs["purpose_models"].items()
-        }
+    data = _normalized_prefs(prefs)
     AI_PREFS_PATH.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary_name = tempfile.mkstemp(prefix=".local_ai_prefs.", suffix=".tmp", dir=str(AI_PREFS_PATH.parent))
     try:
@@ -409,61 +426,20 @@ def ask_model_label(model: str) -> str:
                 return label
     return model
 
-ALLOWED_MODELS = {
-    "deepseek-v4-pro",
-    "deepseek-flash",
-    "deepseek-chat",
-    "deepseek-reasoner",
-    "deepseek-ai/DeepSeek-V3",
-    "deepseek-ai/DeepSeek-V3.2",
-    "deepseek-ai/DeepSeek-R1",
-    "Qwen/Qwen2.5-7B-Instruct",
-    "Qwen/Qwen2.5-14B-Instruct",
-    "Qwen/Qwen2.5-32B-Instruct",
-    "Qwen/Qwen2.5-72B-Instruct",
-    "THUDM/glm-4-9b-chat",
-    "meta-llama/Meta-Llama-3.1-8B-Instruct",
-    "Pro/MiniMaxAI/MiniMax-M2.5",
-    "scnet:DeepSeek-V3.1",
-    "scnet:DeepSeek-R1",
-    "scnet:Qwen3-Coder",
-    "scnet:Qwen3-235B-A22B",
-    "scnet:MiniMax-M2.5",
-    "doubao:doubao-seed-2-1-pro-260915",
-    "doubao:doubao-seed-2-1-lite-260915",
-    "doubao:Doubao-Seed-2.0-pro",
-    "doubao:Doubao-Seed-2.0-lite",
-    "doubao:Doubao-Seed-2.0-mini",
-    "workbuddy",
-    "opencode:deepseek-v4-pro",
-    "opencode:deepseek-flash",
-    "opencode:kimi-k3",
-    "opencode:kimi-k2.7-code",
-    "opencode:kimi-k2.6",
-    "opencode:kimi-k2.5",
-    "opencode:glm-5.2",
-    "opencode:glm-5.1",
-    "opencode:glm-5",
-    "opencode:qwen3.8-max",
-    "opencode:qwen3.7-max",
-    "opencode:qwen3.7-plus",
-    "opencode:qwen3.6-plus",
-    "opencode:qwen3.5-plus",
-    "opencode:minimax-m3",
-    "opencode:minimax-m2.7",
-    "opencode:minimax-m2.5",
-    "opencode:mimo-v2.5-pro",
-    "opencode:mimo-v2.5",
-    "opencode:mimo-v2-pro",
-    "opencode:mimo-v2-omni",
-    "opencode:hy3",
-    "opencode:hy3-preview",
-    "opencode:gpt-5.6-luna",
-    "opencode:grok-4.5",
-    "opencode:grok-4.7",
-}
+BUILTIN_MODELS = {item['id']: dict(item['models']) for item in ASK_MODEL_CATALOG}
+BUILTIN_IDS = {model for models in BUILTIN_MODELS.values() for model in models}
+ALLOWED_MODELS = set(BUILTIN_IDS)
 
-ALLOWED_MODELS.update("cc2api:" + model for model in CC2API_MODELS)
+
+def ask_model_option(provider_id, model, label):
+    option = {"value": model, "label": label}
+    # Explicitly configured custom providers already require entering the model ID.
+    # Rolling aliases, however, can change snapshot without changing the API ID.
+    if provider_id in BUILTIN_MODELS:
+        original = BUILTIN_MODELS[provider_id].get(model)
+        if provider_id == 'qianwen' or not original or label != original:
+            option["confirmation_version"] = label
+    return option
 
 
 def refresh_custom_models():
@@ -477,3 +453,7 @@ def refresh_custom_models():
 
 
 refresh_custom_models()
+
+# 启动和保存设置时先恢复已发现的模型，确保离线时也能解析默认模型。
+catalog_cache = ai_catalog.load_cache(configuration_directory())
+ai_catalog.apply_cache()

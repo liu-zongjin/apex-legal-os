@@ -41,7 +41,9 @@
     "styles/workspace/knowledge-search-and-composer.css",
     "styles/workspace/sidebar-tactile-button.css",
     "styles/workspace/ai-controls-and-reading-overrides.css",
-    "styles/workspace/case-research-presets.css"
+    "styles/workspace/case-research-presets.css",
+    "styles/workspace/my-notes.css",
+    "styles/workspace/settings-choices.css"
   ],
   "case-manager.css": [
     "styles/cases/base-and-navigation.css",
@@ -68,7 +70,8 @@
     "styles/cases/series-table-tools.css",
     "styles/cases/record-filters-and-workspace-chrome.css",
     "styles/cases/case-directory.css",
-    "styles/cases/case-folder-actions.css"
+    "styles/cases/case-folder-actions.css",
+    "styles/cases/court-dialogs.css"
   ],
   "app.js": [
     "app-source/tab-workspace.js",
@@ -91,6 +94,7 @@
     "app-source/domain-and-author-directories.js",
     "app-source/custom-libraries.js",
     "app-source/knowledge-list.js",
+    "app-source/my-notes.js",
     "app-source/saved-views-and-bulk-actions.js",
     "app-source/article-trash-and-recent-workspace.js",
     "app-source/home-recommendations.js",
@@ -106,6 +110,7 @@
     "app-source/article-title-and-previews.js",
     "app-source/appearance-and-brand.js",
     "app-source/settings-navigation.js",
+    "automation-filing-menus.js",
     "app-source/settings-backup-and-access.js",
     "app-source/article-tags-and-order.js",
     "app-source/workspace-startup.js",

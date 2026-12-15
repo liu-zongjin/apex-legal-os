@@ -137,8 +137,12 @@ async function readArticleOfflineSnapshot() {
   });
 }
 
-async function writeArticleOfflineSnapshot(snapshot) {
+async function writeArticleOfflineSnapshot(snapshot, generation = articleOfflineCacheGeneration) {
   const db = await openArticleOfflineDb();
+  if (generation !== articleOfflineCacheGeneration) {
+    db.close();
+    return;
+  }
   return new Promise((resolve, reject) => {
     const tx = db.transaction(ARTICLE_OFFLINE_STORE, 'readwrite');
     const store = tx.objectStore(ARTICLE_OFFLINE_STORE);
@@ -146,6 +150,39 @@ async function writeArticleOfflineSnapshot(snapshot) {
     ARTICLE_OFFLINE_LEGACY_KEYS.forEach(key => store.delete(key));
     tx.oncomplete = () => { db.close(); resolve(); };
     tx.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
+
+// The merge has committed. A failed directory refresh must not bring back the
+// source, and older snapshot downloads must not undo the remapped articles.
+function cacheMergedDomainNode(plan, result) {
+  ++domainDirectoryRequestVersion;
+  const roots = _domainsEditorCache || [];
+  const source = roots.flatMap(root => root.children || []).find(child => child.id === plan.source_id);
+  const aliases = new Set([plan.source_id, ...(source?.merged_ids || [])]);
+  for (const root of roots) {
+    root.children = (root.children || []).filter(child => child.id !== plan.source_id);
+    const target = root.children.find(child => child.id === result.id);
+    if (!target) continue;
+    if (Number.isInteger(result.domain_count)) root.count = result.domain_count;
+    target.count = result.count;
+    target.merged_ids = [...new Set([...(target.merged_ids || []), ...aliases])];
+  }
+  writeNavDirectoryCache(DOMAINS_OFFLINE_CACHE_KEY, roots);
+
+  ++articleOfflineCacheGeneration;
+  if (!articleOfflineSnapshot) return;
+  const articles = articleOfflineSnapshot.articles.map(article => {
+    if (!article.subcategory_ids?.some(id => aliases.has(id))) return article;
+    return {
+      ...article,
+      domains: [...new Set([...article.domains, result.domain])],
+      subcategory_ids: [...new Set(article.subcategory_ids.map(id => aliases.has(id) ? result.id : id))]
+    };
+  });
+  articleOfflineSnapshot = {...articleOfflineSnapshot, articles};
+  return writeArticleOfflineSnapshot(articleOfflineSnapshot).catch(() => {
+    showToast('分类已合并，文章离线缓存更新失败', 'warning');
   });
 }
 

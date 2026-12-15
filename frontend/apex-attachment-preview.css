@@ -1,0 +1,77 @@
+.apex-preview-mask {
+  position: fixed; inset: 0; z-index: 12000; display: grid; place-items: center;
+  padding: var(--apex-space-5); background: rgba(15, 23, 42, .4);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.apex-preview-mask [hidden] { display: none !important; }
+.apex-preview {
+  width: min(100%, 980px); height: 100%; min-height: 0; min-width: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+  font: 13px/1.5 var(--apex-font-sans); color: var(--apex-text);
+  background: var(--apex-surface-solid); border: 1px solid var(--apex-glass-border);
+  border-radius: var(--apex-radius-xl); box-shadow: var(--apex-shadow-float);
+}
+.apex-preview-head, .apex-preview-tools, .apex-preview-tools > div, .apex-preview button {
+  display: flex; align-items: center; justify-content: center; gap: var(--apex-space-1);
+}
+.apex-preview-head, .apex-preview-tools {
+  padding: var(--apex-space-2) var(--apex-space-3); background: var(--apex-surface-muted);
+}
+.apex-preview-head { border-bottom: 1px solid var(--apex-border-subtle); }
+.apex-preview-head strong {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 14px; font-weight: 600; margin-inline: var(--apex-space-1);
+}
+.apex-preview button {
+  min-width: var(--apex-close-hit); height: var(--apex-close-hit); border: 0;
+  padding: 0 var(--apex-space-2); border-radius: var(--apex-radius-sm); background: transparent;
+  color: inherit; font: inherit; white-space: nowrap;
+}
+.apex-preview button:hover:not(:disabled) { background: var(--kb-theme-soft); color: var(--kb-theme-ink); }
+.apex-preview :is(button, input, [tabindex]):focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: -2px; }
+.apex-preview button:disabled { opacity: .35; cursor: default; }
+.apex-preview [data-download] { color: var(--kb-theme-ink); font-weight: 550; }
+.apex-preview :is([data-close],[data-minus],[data-plus],[data-prev],[data-next]) {
+  font-size: var(--apex-close-glyph); line-height: 1; padding: 0;
+}
+.apex-preview-stage {
+  flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  background: var(--bg, var(--apex-surface-muted)); padding: var(--apex-space-4);
+}
+.apex-preview-status {
+  display: grid; place-items: center; height: 100%; text-align: center;
+  font-size: 14px; color: var(--apex-text-secondary); overflow-wrap: anywhere;
+}
+.apex-preview-status:not([hidden]) + .apex-preview-content { display: none; }
+.apex-preview-content { height: 100%; }
+.apex-preview-content img {
+  display: block; margin: 0 auto; width: var(--preview-width); max-width: none;
+  height: auto; box-shadow: var(--apex-shadow-sm); background: white;
+}
+.apex-preview-content.is-fit { display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.apex-preview-content.is-fit img { width: auto; max-width: 100%; max-height: 100%; }
+.apex-preview-content pre {
+  margin: 0 auto; padding: clamp(var(--apex-space-4), 4vw, 48px); background: var(--apex-surface-solid);
+  font: 15px/1.85 var(--apex-font-sans); color: var(--apex-text); white-space: pre-wrap;
+  overflow-wrap: anywhere; tab-size: 8; min-height: 100%; user-select: text; -webkit-user-select: text;
+}
+.apex-preview-tools {
+  gap: var(--apex-space-5); flex-wrap: wrap; border-top: 1px solid var(--apex-border-subtle);
+  color: var(--apex-text-secondary); font-variant-numeric: tabular-nums;
+}
+.apex-preview [data-page] {
+  width: 4em; height: 28px; padding: 0 var(--apex-space-1); text-align: center;
+  border: 1px solid var(--apex-border-subtle); border-radius: var(--apex-radius-sm);
+  background: var(--apex-surface-solid); color: var(--apex-text); font: inherit;
+}
+.apex-preview [data-scale] { min-width: 4.5em; }
+@media (max-width: 560px), (max-height: 480px) {
+  .apex-preview-mask { padding: 0; }
+  .apex-preview { border: 0; border-radius: 0; }
+  .apex-preview-tools, .apex-preview-head { padding: var(--apex-space-1); gap: var(--apex-space-1); }
+  .apex-preview-tools > div { gap: 0; }
+  .apex-preview-stage { padding: var(--apex-space-2); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .apex-preview-mask { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

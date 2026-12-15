@@ -712,6 +712,8 @@ def run(browser, screenshots, baseline, baseline_frontend):
     }"""), "reader must fill its paper without widening the figure"
     entries = web.locator(".body-web-toc-entry")
     assert entries.count() == 6
+    assert web.locator(".body-web-toc").is_hidden()
+    assert "目录" not in web.inner_text()
     assert entries.nth(2).locator("strong").evaluate("(el) => getComputedStyle(el).color") == "rgb(16, 79, 133)"
     assert web.locator(".body-web-toc").evaluate("(el) => getComputedStyle(el).borderTopWidth") == "1px"
     assert web.locator("h2").first.evaluate("(el) => getComputedStyle(el.parentElement).backgroundColor") == "rgb(236, 245, 255)"
@@ -724,7 +726,7 @@ def run(browser, screenshots, baseline, baseline_frontend):
     if screenshots:
         page.screenshot(path=screenshots / "reader-after.png")
 
-    entries.nth(2).get_by_role("link").click()
+    sidebar.filter(has_text="交易条款的效力与履行").click()
     flash = web.locator("h2.body-toc-target-flash")
     assert "交易条款的效力与履行" in flash.inner_text()
     web.get_by_role("link", name="查看条款小节").click()
@@ -745,6 +747,7 @@ def run(browser, screenshots, baseline, baseline_frontend):
     assert editor.locator("ol").get_attribute("start") == "3"
     assert editor.locator("ol").get_attribute("type") == "A"
     assert editor.locator(".body-web-toc-entry a").count() == 0
+    assert editor.locator(".body-web-toc").is_visible()
     editor.locator("p").last.evaluate("(el) => el.append('补记。')")
     assert page.evaluate("saveBody()")
     assert len(saves) == 1 and "补记。" in saves[0] and 'data-article-toc-target' not in saves[0]
@@ -753,6 +756,7 @@ def run(browser, screenshots, baseline, baseline_frontend):
     page.reload()
     page.evaluate("openArticleInTab(1, '匿名公司回购实务笔记')")
     assert web.locator(".body-web-toc-entry").count() == 6
+    assert web.locator(".body-web-toc").is_hidden()
     assert web.locator("tr").count() == 2
 
     # Existing flattened imports retain text and suppress matching TOC rows.
@@ -761,6 +765,15 @@ def run(browser, screenshots, baseline, baseline_frontend):
               '<p class="body-heading">第二章议题</p><p>正文二。</p><p class="body-heading">第三章议题</p><p>正文三。</p>')
     old = page.evaluate("(html) => renderBodyContentWithToc(html, true)", legacy)
     assert len(old["toc"]) == 3 and old["html"].count('body-web-toc-entry') == 3
+    assert page.evaluate("""html => {
+      const body = document.createElement('div');
+      body.className = 'detail-body';
+      document.body.append(body);
+      body.innerHTML = html;
+      const visible = body.innerText;
+      body.remove();
+      return !visible.includes('目录') && !visible.includes('一第一章') && visible.includes('第一章议题');
+    }""", old["html"])
     cleaned = page.evaluate("""() => sanitizeBodyHtml(`<div class="body-web-import">
       <custom><p style="position:fixed;background:url(https://example.invalid/pixel);color:blue">保留</p>
       <script>忽略</script><img onerror="ignored" src="invalid:source"><b>后续内容</b></custom>

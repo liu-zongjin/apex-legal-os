@@ -2104,7 +2104,7 @@ def register_series_manager_routes(app: Any, get_db: Callable[[], Any], *, calen
                     value = public_editor_rows(value, current, field)
                     if current != value:
                         claim_next = value
-                elif field.startswith("custom:") and (key := field.removeprefix("custom:")):
+                elif field.startswith("custom:") and (key := field[len("custom:"):]):
                     current = next((item for item in custom_fields if item["key"] == key), None)
                     if value is not None:
                         if not isinstance(value, dict) or not all(isinstance(value.get(name), str) for name in ("label", "value")) or not _text(value["label"]):

@@ -76,9 +76,11 @@ function renderTabs() {
     `;
   }
 
+  const notesOnly = knowledgeCenterTabs.length === 1 && knowledgeCenterTabs[0].type === TAB_TYPES.MY_NOTES;
   tabsHtml += renderWorkspaceTabGroupMarkup('knowledge-center', knowledgeCenterTabs, {
-    label: '知识中心',
-    icon: TAB_ICONS[TAB_TYPES.LEGAL_KNOWLEDGE],
+    label: notesOnly ? '我的笔记' : '知识中心',
+    icon: TAB_ICONS[notesOnly ? TAB_TYPES.MY_NOTES : TAB_TYPES.LEGAL_KNOWLEDGE],
+    directTabId: notesOnly ? knowledgeCenterTabs[0].id : null,
     unit: '个页面'
   });
 
@@ -155,7 +157,7 @@ function renderWorkspaceTabGroupMarkup(kind, tabs, config) {
   if (!tabs.length) return '';
   const active = tabs.some(tab => tab.id === tabState.activeTabId) ? 'active' : '';
   return `
-    <div class="tab-item workspace-tab-group ${kind}-tab-group ${active}" role="button" aria-haspopup="menu" aria-expanded="false" aria-label="${config.label}，共 ${tabs.length} ${config.unit}" tabindex="0" data-workspace-group="${kind}">
+    <div class="tab-item workspace-tab-group ${kind}-tab-group ${active}" role="button" aria-haspopup="menu" aria-expanded="false" aria-label="${config.label}，共 ${tabs.length} ${config.unit}" tabindex="0" data-workspace-group="${kind}"${config.directTabId ? ` data-direct-tab-id="${escapeHtml(config.directTabId)}"` : ''}>
       <span class="tab-icon">${config.icon}</span>
       <span class="tab-title" title="${config.label}">${config.label}</span>
       <span class="article-tab-count workspace-tab-count" aria-hidden="true">${tabs.length}</span>
@@ -478,7 +480,7 @@ function syncArticleContextFromTab(tab) {
 /**
  * 切换标签页
  */
-function switchTab(tabId, { sidebarState = null } = {}) {
+function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearchMatch = null } = {}) {
   requestAnimationFrame(() => syncAskAccountBalance());
   _suspendBodyEditorForTabSwitch(tabId);
   const contentArea = $('tab-content-area');
@@ -515,7 +517,7 @@ function switchTab(tabId, { sidebarState = null } = {}) {
     restoreHibernatedTab(tabId);
   } else if (tabId !== 'main' && !$(tabId)) {
     const tab = tabState.tabs.find(t => t.id === tabId);
-    if (tab) createTabPage(tab);
+    if (tab) createTabPage(tab, articleSearchMatch);
   }
 
   // 更新激活状态
@@ -552,6 +554,7 @@ function switchTab(tabId, { sidebarState = null } = {}) {
     targetPage.style.overflow = 'hidden';
   }
   if (isAskWorkspaceTab(switchingTab)) mountAskPanelInTab(switchingTab, targetPage);
+  if (switchingTab?.type === TAB_TYPES.MY_NOTES) targetPage.notesWorkspace.activate(notesOptions);
   window.ApexPerformance?.publishPageActivity(tabId);
   
   // 切回已加载的文章阅读页时恢复上次阅读位置（display 切换会把 scrollTop 压回 0）
@@ -559,7 +562,7 @@ function switchTab(tabId, { sidebarState = null } = {}) {
     const articleId = Number(switchingTab.data?.articleId || 0);
     if (articleId) {
       resumeArticleKnowledgePolling();
-      requestAnimationFrame(() => {
+      if (!articleSearchMatch) requestAnimationFrame(() => {
         if (tabState.activeTabId !== tabId) return;
         const scroller = document.getElementById(tabId)?.querySelector('.tab-article-body');
         if (!scroller) return;
@@ -637,6 +640,12 @@ function switchTab(tabId, { sidebarState = null } = {}) {
   _resumeBodyEditorForActiveTab();
 }
 
+function hasPendingNoteWrite(tabs) {
+  if (!tabs.some(tab => tab.type === TAB_TYPES.MY_NOTES && $(tab.id)?.notesWorkspace?.busy)) return false;
+  showToast('正在保存笔记更改，请稍后再关闭。');
+  return true;
+}
+
 // 单个关闭、整组关闭和全部关闭都释放同一份阅读状态。
 function removeClosedTabPage(tab) {
   if (tab.type === TAB_TYPES.ARTICLE) {
@@ -645,7 +654,9 @@ function removeClosedTabPage(tab) {
     state.pendingPdfPageNoteByTab?.delete(tab.id);
     if (_readerSelectionContext?.tabId === tab.id) _hideReaderSelectionMenu();
   }
-  $(tab.id)?.remove();
+  const page = $(tab.id);
+  page?.notesWorkspace?.destroy?.();
+  page?.remove();
 }
 
 function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = false) {
@@ -656,6 +667,7 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
   const tabIndex = tabState.tabs.findIndex(t => t.id === tabId);
   if (tabIndex === -1) return;
   const closingTab = tabState.tabs[tabIndex];
+  if (hasPendingNoteWrite([closingTab])) return;
   const wasActiveForCitationReturn = tabState.activeTabId === tabId;
   if (closingTab.type === TAB_TYPES.ARTICLE && tabState.activeTabId === tabId
       && $('edit-body-modal')?.classList.contains('open')) _persistActiveBodyEditorSession();
@@ -683,7 +695,9 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
   const readingNoteReturn = closingTab.type === TAB_TYPES.ARTICLE ? closingTab.data?.caseReadingReturn : null;
   const claimArticleReturn = closingTab.type === TAB_TYPES.LEGAL_KNOWLEDGE && tabState.tabs.find(tab =>
     tab.id === closingTab.data?.sourceArticleTabId && tab.type === TAB_TYPES.ARTICLE);
-  const returnTabId = readingNoteReturn?.tabId || claimArticleReturn?.id || ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI, TAB_TYPES.CASE_FILES].includes(closingTab.type)
+  const notesReturn = closingTab.data?.notesReturnTabId && tabState.tabs.find(tab =>
+    tab.id === closingTab.data.notesReturnTabId && tab.type === TAB_TYPES.MY_NOTES);
+  const returnTabId = notesReturn?.id || readingNoteReturn?.tabId || claimArticleReturn?.id || ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI, TAB_TYPES.CASE_FILES].includes(closingTab.type)
     ? (closingTab.data?.returnTabId || fallbackCaseManagerTab)
     : null);
   if (isAskWorkspaceTab(closingTab) && document.getElementById(closingTab.id)?.contains(document.getElementById('ask-panel'))) detachAskPanelFromTab();
@@ -740,7 +754,7 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
     });
   }
 
-  if (askReturnState && wasActiveForCitationReturn) restoreAskCitationReturn(askReturnState);
+  if (!notesReturn && askReturnState && wasActiveForCitationReturn) restoreAskCitationReturn(askReturnState);
 }
 
 let closeAllTabsConfirmEventsBound = false;
@@ -836,7 +850,7 @@ function closeAllOpenTabs() {
 
 function confirmCloseAllOpenTabs() {
   hideCloseAllTabsConfirmPopover();
-  if (!tabState.tabs.length) return;
+  if (!tabState.tabs.length || hasPendingNoteWrite(tabState.tabs)) return;
 
   if (tabState.tabs.some(isAskWorkspaceTab)) detachAskPanelFromTab();
   flushAllArticleReadPositions();
@@ -856,7 +870,7 @@ function confirmCloseAllOpenTabs() {
 
 function closeAllTabsByType(type, successMessage) {
   const matchingTabs = tabState.tabs.filter(tab => tab.type === type);
-  if (!matchingTabs.length) return;
+  if (!matchingTabs.length || hasPendingNoteWrite(matchingTabs)) return;
 
   const closingIds = new Set(matchingTabs.map(tab => tab.id));
   flushAllArticleReadPositions();
@@ -880,7 +894,7 @@ function closeAllTabsByType(type, successMessage) {
 function closeAllTabsByTypes(types, successMessage) {
   const typeSet = new Set(types);
   const matchingTabs = tabState.tabs.filter(tab => typeSet.has(tab.type));
-  if (!matchingTabs.length) return;
+  if (!matchingTabs.length || hasPendingNoteWrite(matchingTabs)) return;
 
   const closingIds = new Set(matchingTabs.map(tab => tab.id));
   flushAllArticleReadPositions();

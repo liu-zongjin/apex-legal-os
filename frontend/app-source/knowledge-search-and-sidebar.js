@@ -5,7 +5,8 @@
    视图切换 & 领域筛选
 ───────────────────────────────────────────── */
 function switchView(view, el) {
-  view = ['all', 'url', 'file', 'notes'].includes(view) ? view : 'all';
+  if (view === 'notes') return openMyNotesTab();
+  view = ['all', 'url', 'file'].includes(view) ? view : 'all';
   clearActiveSavedView();
   state.view = view;
   state.domain = null;
@@ -30,7 +31,7 @@ function switchView(view, el) {
   state.sortMode = loadSortModePreference();
 
   // 更新标题
-  const titles = { all: '全部知识', url: '网页来源', file: '本地文档', notes: '我的笔记' };
+  const titles = { all: '全部知识', url: '网页来源', file: '本地文档' };
   $('page-title').textContent = titles[view] || '全部知识';
 
   loadArticles();
@@ -394,49 +395,6 @@ function highlightText(text, keyword, fuzzyOnly = false) {
   const escaped = escapeHtml(text);
   const escapedKeyword = escapeHtml(keyword).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return escaped.replace(new RegExp(escapedKeyword, 'gi'), m => `<mark class="search-highlight">${m}</mark>`);
-}
-
-function renderNoteSearchResults(notes, keyword) {
-  const grid = $('article-grid');
-  grid.classList.add('list-view');
-
-  if (notes.length === 0) {
-    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:60px;color:#64748b">
-      <svg width="48" height="48" viewBox="0 0 64 64" fill="none" stroke="#94a3b8" stroke-width="2">
-        <circle cx="28" cy="28" r="20"/><path d="M43 43l14 14"/>
-      </svg>
-      <p style="margin-top:16px;font-size:16px">未找到匹配的笔记</p>
-      <p style="font-size:13px;color:#94a3b8;margin-top:4px">尝试更换搜索词</p>
-    </div>`;
-    return;
-  }
-
-  grid.innerHTML = notes.map(note => `
-    <div class="note-card" onclick="${note.source_type === 'fada'
-      ? `openFadaNoteInTab('${escapeAttr(note.fada_id)}')`
-      : `openArticleAndHighlightNote(${note.article_id}, ${note.id})`}">
-      <div class="note-header">
-        <div class="note-article-title">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" style="margin-right:6px">
-            <path d="M2 2a1 1 0 011-1h10a1 1 0 011 1v12a1 1 0 01-1 1H3a1 1 0 01-1-1V2z"/>
-            <path d="M4 5h8M4 8h8M4 11h5"/>
-          </svg>
-          ${highlightText(note.article_title, keyword)}
-          ${note.source_type === 'fada' ? '<span class="note-source-badge">法答网</span>' : ''}
-        </div>
-        <span class="note-date">${formatDate(note.created_at)}</span>
-      </div>
-      <div class="note-content">
-        ${note.source_type === 'fada' && note.source_title ? `<div class="note-source-title">${highlightText(note.source_title, keyword)}</div>` : ''}
-        <p class="note-text">${highlightText(note.content, keyword)}</p>
-        ${note.selected_text ? `
-          <div class="note-selected-block">
-            <span class="note-selected-text">${highlightText(note.selected_text, keyword)}</span>
-          </div>
-        ` : ''}
-      </div>
-    </div>
-  `).join('');
 }
 
 function openArticleAndHighlightNote(articleId, noteId) {

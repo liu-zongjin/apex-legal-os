@@ -46,14 +46,14 @@ from .backup_management import (
 from .ai_config import (
     ALLOWED_MODELS,
     ALURIS_MCP_URL,
-    CC2API_API_KEY,
-    CC2API_API_URL,
     ARK_API_KEY,
     ARK_API_URL,
     DEFAULT_AI_MODEL,
     DEEPSEEK_API_KEY,
     DEEPSEEK_API_URL,
     FINCHINA_MCP_URL,
+    QIANWEN_API_KEY,
+    QIANWEN_API_URL,
     OPENCODE_API_KEY,
     OPENCODE_API_URL,
     SCNET_API_KEY,
@@ -159,9 +159,9 @@ from .explore_search import (
 from .domain_classification import (
     LEGAL_DOMAINS,
     LEGAL_DOMAINS_V2,
-    _domain_assignment_state,
     _normalize_domain_list,
     auto_tag_by_domain,
+    clean_domain_text,
     classify_domains,
 )
 from .fada_catalog import FadaCatalog, _fada_query_tokens, _fada_score_item, _filter_fada_items
@@ -691,6 +691,8 @@ async def private_basic_auth(request: Request, call_next):
         "/static/apex-system-messages.css",
         "/static/apex-downloads.js",
         "/static/apex-downloads.css",
+        "/static/apex-attachment-preview.css",
+        "/static/apex-attachment-preview.js",
         "/static/apex-case-picker.js",
         "/static/apex-case-picker.css",
         "/static/apex-cause-picker.js",
@@ -1038,9 +1040,19 @@ AI_PROVIDER_DEFINITIONS = {
         "key_name": "DEEPSEEK_API_KEY",
         "url_name": "DEEPSEEK_API_URL",
         "default_url": "https://api.deepseek.com/chat/completions",
-        "test_model": "deepseek-chat",
+        "test_model": "deepseek-flash",
         "color": "#4f6df5",
         "portal_url": "https://platform.deepseek.com/usage",
+    },
+    "qianwen": {
+        "name": "千问 AI 平台",
+        "caption": "通义千问",
+        "key_name": "QIANWEN_API_KEY",
+        "url_name": "QIANWEN_API_URL",
+        "default_url": ai_config_module.QIANWEN_CHAT_URL,
+        "test_model": "qwen3.8-flash",
+        "color": "#6b59d3",
+        "portal_url": "https://platform.qianwenai.com/home/api-keys",
     },
     "siliconflow": {
         "name": "SiliconFlow",
@@ -1070,15 +1082,6 @@ AI_PROVIDER_DEFINITIONS = {
         "test_model": "ep-20260505155909-kzbtw",
         "color": "#3175d4",
     },
-    "workbuddy": {
-        "name": "WorkBuddy",
-        "caption": "语义增强",
-        "key_name": "SCNET_API_KEY",
-        "url_name": "SCNET_API_URL",
-        "default_url": "https://api.scnet.cn/api/llm/v1/chat/completions",
-        "test_model": "scnet:MiniMax-M2.5",
-        "color": "#b45309",
-    },
     "opencode": {
         "name": "OpenCode Go",
         "caption": "通用网关",
@@ -1088,12 +1091,6 @@ AI_PROVIDER_DEFINITIONS = {
         "test_model": "opencode:deepseek-flash",
         "color": "#0e9f6e",
         "portal_url": "https://opencode.ai/workspace/wrk_01KZH2TKGNY6AEG7CNC7G5KAPQ/usage",
-    },
-    "cc2api": {
-        "name": "CC2API", "caption": "Claude 网关",
-        "key_name": "CC2API_API_KEY", "url_name": "CC2API_API_URL",
-        "default_url": "https://api.cc2api.net/v1/messages",
-        "test_model": "claude-sonnet-4-6", "color": "#b45309",
     },
 }
 _AI_PROVIDER_TEST_RESULTS: Dict[str, Dict[str, Any]] = {}
@@ -1159,6 +1156,7 @@ def _provider_payload(provider_id: str) -> Dict[str, Any]:
         "key_masked": _mask_api_key(key),
         "api_url": url,
         "models": models,
+        "model_sync": ai_config_module.ai_catalog.status(provider_id),
         "color": definition["color"],
         "managed_key": definition["key_name"] in os.environ,
         "managed_url": definition["url_name"] in os.environ,
@@ -1199,8 +1197,8 @@ def _write_local_ai_settings(values: Dict[str, str]) -> None:
 
 def _reload_ai_runtime() -> None:
     global DEEPSEEK_API_KEY, DEEPSEEK_API_URL, SILICONFLOW_API_KEY, SILICONFLOW_API_URL
+    global QIANWEN_API_KEY, QIANWEN_API_URL
     global SCNET_API_KEY, SCNET_API_URL, ARK_API_KEY, ARK_API_URL
-    global CC2API_API_KEY, CC2API_API_URL
     global OPENCODE_API_KEY, OPENCODE_API_URL
     global DEFAULT_AI_MODEL
     previous_allowed = ALLOWED_MODELS
@@ -1209,9 +1207,9 @@ def _reload_ai_runtime() -> None:
     ai_config_module.ALLOWED_MODELS = previous_allowed
     for name in (
         "DEEPSEEK_API_KEY", "DEEPSEEK_API_URL", "SILICONFLOW_API_KEY", "SILICONFLOW_API_URL",
+        "QIANWEN_API_KEY", "QIANWEN_API_URL",
         "SCNET_API_KEY", "SCNET_API_URL", "ARK_API_KEY", "ARK_API_URL",
         "OPENCODE_API_KEY", "OPENCODE_API_URL",
-        "CC2API_API_KEY", "CC2API_API_URL",
     ):
         value = getattr(ai_config_module, name)
         globals()[name] = value
@@ -1335,6 +1333,17 @@ async def list_ai_providers():
         "default_label": ai_config_module.ask_model_label(default_model),
         "security_note": "API 密钥仅保存在本机私有配置中，页面不会返回完整密钥。",
     }
+
+
+@app.post("/api/ai-providers/sync-models")
+async def sync_ai_provider_models(request: Request, force: bool = False, ask: bool = False):
+    require_remote_management_enabled(request)
+    from .ai_custom import ensure_same_origin
+    ensure_same_origin(request)
+    await ai_config_module.ai_catalog.sync(AI_PROVIDER_DEFINITIONS, force=force)
+    if ask:
+        return await list_ai_ask_models()
+    return await list_ai_providers()
 
 
 class AIProviderPreferences(BaseModel):
@@ -1462,8 +1471,10 @@ async def list_ai_ask_models():
     hidden = set(prefs["hidden_models"])
     groups = []
     for provider in ai_config_module.ASK_MODEL_CATALOG:
+        if provider["id"] == "qianwen" and not ai_config_module.QIANWEN_API_KEY:
+            continue
         visible = [
-            {"value": model, "label": label}
+            ai_config_module.ask_model_option(provider["id"], model, label)
             for model, label in provider["models"]
             if model not in hidden
         ]
@@ -1577,6 +1588,8 @@ async def update_ai_provider(provider_id: str, payload: AIProviderUpdate, reques
         if definition["key_name"] in os.environ:
             raise HTTPException(status_code=409, detail="API 密钥由系统环境变量托管，无法在页面中修改")
         values[definition["key_name"]] = payload.api_key.strip()
+    if provider_id == "qianwen" and values["QIANWEN_API_KEY"].startswith("sk-sp-"):
+        raise HTTPException(400, "请使用千问 AI 平台的按量付费密钥，Token Plan 密钥不适用于此接口")
     _write_local_ai_settings(values)
     _reload_ai_runtime()
     _AI_PROVIDER_TEST_RESULTS.pop(provider_id, None)
@@ -1622,7 +1635,7 @@ async def test_ai_provider(provider_id: str, request: Request):
         raise HTTPException(status_code=400, detail="请先配置 API 密钥")
     # 检测与正常调用一致：服务商只接收裸模型名，不能发送 Stella 的路由前缀。
     test_model = definition["test_model"]
-    if provider_id in {"opencode", "scnet", "workbuddy"}:
+    if provider_id in {"opencode", "scnet"}:
         prefix = "opencode:" if provider_id == "opencode" else "scnet:"
         if test_model.startswith(prefix):
             test_model = test_model[len(prefix):]
@@ -1634,21 +1647,19 @@ async def test_ai_provider(provider_id: str, request: Request):
         payload = {
             "model": test_model,
             "messages": [{"role": "user", "content": "回复 OK"}],
-            "temperature": 0, "max_tokens": 16 if provider_id == "cc2api" else 2, "stream": False,
+            "temperature": 0, "max_tokens": 2, "stream": False,
         }
-        if provider_id == "cc2api":
-            response = await ai_client_module.call_cc2api(
-                url, key, test_model, payload["messages"], max_tokens=256, timeout=60.0)
-        else:
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                response = await client.post(url, headers=headers, json=payload)
+        if provider_id == "qianwen":
+            payload.update(enable_thinking=False, max_tokens=16)
+        if provider_id == "deepseek":
+            payload["thinking"] = {"type": "disabled"}
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.post(url, headers=headers, json=payload)
         elapsed_ms = int((datetime.datetime.now(datetime.timezone.utc) - started).total_seconds() * 1000)
         if response.status_code != 200:
             detail = f"服务返回 {response.status_code}"
-            if provider_id in {"scnet", "workbuddy"} and response.status_code == 402:
+            if provider_id == "scnet" and response.status_code == 402:
                 detail += "：SCNet 账户余额不足或模型额度不可用，请在超算互联网控制台检查余额与额度"
-            if provider_id == "cc2api" and "only allows Claude Code" in response.text:
-                detail += "：当前密钥分组仅允许 Claude Code 客户端，请联系服务商开放 Stella 访问"
             _AI_PROVIDER_TEST_RESULTS[provider_id] = {"ok": False, "message": detail, "latency_ms": elapsed_ms}
             raise HTTPException(status_code=502, detail=detail)
         result = {"ok": True, "message": "连接正常", "latency_ms": elapsed_ms}
@@ -2232,7 +2243,7 @@ async def _submit_url(request, background_tasks, report=lambda _phase: None):
         summary_source = processing_text if processing_text else content
         report("prepare")
         summary = await run_in_threadpool(extract_summary, summary_source)
-        domains = await run_in_threadpool(classify_domains, summary_source + " " + title)
+        domains = await run_in_threadpool(classify_domains, summary_source, title=title, summary=summary)
 
         # 构建tags：确保所有文章都有作者标签
         tags = []
@@ -2356,7 +2367,7 @@ async def submit_file(
                 )
             # 摘要与领域打标使用页面提取文本，正文存按页平铺的图片 HTML
             summary = extract_summary(plain_text)
-            domains = classify_domains(plain_text + " " + title)
+            domains = classify_domains(plain_text, title=title, summary=summary)
         else:
             if suffix == '.docx' or suffix == '.doc':
                 data = await run_in_threadpool(parse_docx, str(save_path))
@@ -2382,7 +2393,7 @@ async def submit_file(
                     raise HTTPException(status_code=400, detail="文档内容为空或无法解析")
             # 规则摘要随正文立即入库，AI 摘要改由后台生成。
             summary = extract_summary(content)
-            domains = classify_domains(content + " " + title)
+            domains = classify_domains(_plain_article_text(content), title=title, summary=summary)
 
         # 确保所有文章都有作者标签（不再自动打自定义标签）
         tags = ["作者:未知"]
@@ -2650,7 +2661,7 @@ async def submit_localpath(request: Request, background_tasks: BackgroundTasks, 
 
         # 规则摘要随正文立即入库，AI 摘要改由后台生成。
         summary = extract_summary(content)
-        domains = classify_domains(content + " " + title)
+        domains = classify_domains(_plain_article_text(content), title=title, summary=summary)
 
         # 确保所有文章都有作者标签（不再自动打自定义标签）
         tags = ["作者:未知"]
@@ -2789,9 +2800,7 @@ app.include_router(create_article_editor_router(
 
 
 
-app.include_router(create_article_metadata_router(
-    lambda: get_db(), domain_assignment_state=_domain_assignment_state,
-))
+app.include_router(create_article_metadata_router(lambda: get_db()))
 
 
 def get_articles_list_internal(params: dict):
@@ -2867,35 +2876,51 @@ def get_articles_list_internal(params: dict):
     }
 
 
-def _article_classification_text(article: sqlite3.Row) -> str:
-    return " ".join((article["title"] or "", article["summary"] or "", _plain_article_text(article["content"] or "")[:9000]))
-
-
-def _rule_domain_proposal(conn: sqlite3.Connection, article: sqlite3.Row) -> dict:
-    text = _article_classification_text(article)
-    roots = [name for name in classify_domains(text) if name != "综合法律"]
+def _rule_domain_proposal(conn: sqlite3.Connection, article: sqlite3.Row, *, reasons=None) -> dict:
+    title = clean_domain_text(article["title"], keep_citations=True)
+    abstract = clean_domain_text(_plain_article_text(article["summary"] or ""))[:1200]
+    content = _plain_article_text(article["content"] or "")
+    body = clean_domain_text(content[:30000])
+    summary = abstract or body[:1000]
     catalog = domain_taxonomy_module.taxonomy(conn)
+    available = {root["name"] for root in catalog}
+    excluded = set(domain_taxonomy_module._items(article["excluded_auto_domains"]))
+    manual = domain_taxonomy_module._items(article["manual_domains"])
+    root_evidence = {}
+    roots = [name for name in classify_domains(content, title=title, summary=abstract, reasons=reasons, evidence=root_evidence)
+             if name in available and name not in excluded]
+    extra = {}
     for root in catalog:
-        if root["name"] in roots:
+        name = root["name"]
+        if name in LEGAL_DOMAINS_V2 or name in excluded:
             continue
-        keywords = domain_taxonomy_module._items(root["keywords_json"])
-        if keywords and domain_taxonomy_module._keywords_match(text, keywords, root["name"]):
-            roots.append(root["name"])
-    title = article["title"] or ""
-    summary = article["summary"] or _plain_article_text(article["content"] or "")[:1000]
-    # Historical user-created domains are absent from the predefined root rules.
-    # Infer these only when their stable child vocabulary matches the subject.
-    for root in catalog:
-        if root["name"] not in LEGAL_DOMAINS_V2 and root["name"] not in roots:
-            if domain_taxonomy_module.rule_child_candidates(conn, title, summary, [root["name"]]):
-                roots.append(root["name"])
-    children = domain_taxonomy_module.classified_children(conn, article["id"], title, summary, roots)
-    suggestions = domain_taxonomy_module.rule_child_candidates(conn, title, summary, roots)
+        evidence = domain_taxonomy_module.additional_root_reason(root, title, summary)
+        if evidence:
+            extra[name] = evidence
+        elif reasons is not None:
+            reasons[name] = f"标题和摘要未明确涉及「{name}」的核心主题，仅凭正文提及不会添加这个领域。"
+    # An accepted specialist domain named in the title takes precedence over
+    # background mentions. Manual assignments are outside the automatic limit.
+    ordered = [name for name in extra if extra[name].startswith("标题")] + roots
+    ordered.extend(name for name in extra if name not in ordered)
+    if reasons is not None:
+        for name in ordered[5:]:
+            reasons[name] = "另有 5 个领域的主题依据更明确。"
+    roots = ordered[:5]
+    effective = list(dict.fromkeys(roots + [name for name in manual if name not in excluded]))
+    children = domain_taxonomy_module.matched_children(catalog, title, summary, effective, body, reasons)
+    if not abstract:
+        # Without a summary the matcher uses the opening passage instead.
+        for matches in (children, extra):
+            for key, reason in matches.items():
+                matches[key] = reason.replace("摘要开头", "正文开头").replace("摘要", "正文前 1000 字")
+    suggestions = domain_taxonomy_module.rule_child_candidates(conn, title, summary, effective)
     covered = {candidate["parent_id"] for candidate in suggestions}
     covered.update(root["id"] for root in catalog if any(child["id"] in children for child in root["children"]))
-    unresolved = [root["name"] for root in catalog if root["name"] in roots and root["id"] not in covered]
-    return {"domains": roots, "subcategories": children, "suggestions": suggestions,
-            "needs_ai": not roots or bool(unresolved)}
+    unresolved = [root["name"] for root in catalog if root["name"] in effective and root["id"] not in covered]
+    return {"domains": roots, "subcategories": list(children), "suggestions": suggestions,
+            "unresolved": unresolved, "needs_ai": not effective or bool(unresolved),
+            "child_evidence": children, "root_evidence": {**root_evidence, **extra}}
 
 
 app.include_router(create_domain_router(
@@ -2908,26 +2933,40 @@ app.include_router(create_domain_router(
 async def _classify_queued_article(article_id: int) -> None:
     conn = get_db()
     try:
-        article = conn.execute("SELECT id,title,summary,content FROM articles WHERE id=?", (article_id,)).fetchone()
+        conn.execute("BEGIN")
+        article = conn.execute("SELECT id,title,summary,content,domains,manual_domains,excluded_auto_domains FROM articles WHERE id=?", (article_id,)).fetchone()
         if article is None:
-            conn.execute("DELETE FROM domain_classification_jobs WHERE article_id=?", (article_id,))
+            conn.rollback()
+            conn.execute("""DELETE FROM domain_classification_jobs WHERE article_id=?
+                            AND NOT EXISTS (SELECT 1 FROM articles WHERE id=?)""", (article_id, article_id))
             conn.commit()
             return
         fingerprint = hashlib.sha256(((article["title"] or "") + (article["content"] or "")).encode()).hexdigest()
         proposal = _rule_domain_proposal(conn, article)
         catalog = domain_taxonomy_module.taxonomy(conn)
+        choice_sql = "SELECT subcategory_id,mode FROM article_subcategory_choices WHERE article_id=?"
+        choices = dict(conn.execute(choice_sql, (article_id,)))
+        conn.commit()
         ai_failed = False
-        for candidate in proposal["suggestions"]:
-            domain_taxonomy_module.suggest(conn, candidate["name"], candidate["parent_id"], article_id,
-                                           candidate["keywords"])
+        candidates = list(proposal["suggestions"])
         if proposal["needs_ai"] and _plain_article_text(article["content"] or "").strip():
-            options = [{"id": root["id"], "name": root["name"], "children": [{"id": c["id"], "name": c["name"]} for c in root["children"]]} for root in catalog]
+            # Ask for gaps only. AI must not re-expand a resolved article into
+            # every domain mentioned by a citation or an incidental example.
+            eligible = set(proposal["unresolved"])
+            if not eligible:
+                eligible = {root["name"] for root in catalog} - set(domain_taxonomy_module._items(article["excluded_auto_domains"]))
+            owners = {child["id"] for _, child in domain_taxonomy_module.preferred_children(catalog).values()}
+            options = [{"id": root["id"], "name": root["name"],
+                        "children": [{"id": c["id"], "name": c["name"]} for c in root["children"]
+                                     if c["id"] in owners and (root["name"], domain_taxonomy_module.topic_key(c["name"]))
+                                     not in domain_taxonomy_module.CHILD_TOPIC_TERMS]}
+                       for root in catalog if root["name"] in eligible]
             prompt = (
                 "根据文章内容进行法律专业领域分类。只能选择目录中的已有类别；如确无合适类别，"
                 "仅当现有目录无法容纳，且主题能覆盖多篇不同文章时，才在 suggestions 中提出最多2个新领域或子分类。"
                 "子分类须是稳定、宽泛的法律主题，名称不超过12字；一级领域不超过8字。"
                 "单篇案例争点、裁判结论、法条名、文章标题及其缩写均不得作为分类建议。"
-                "逐一检查每个已识别领域的二级主题，不能因一个领域已有匹配就跳过其余领域。"
+                "只补充目录中未解决的主题，每个领域最多一个子类。仅有引文、案情背景或一般用语时留空。"
                 "不得根据网址、作者、来源网站分类。只返回 JSON 对象："
                 '{"domains":["现有一级名称"],"subcategories":[现有子类ID],'
                 '"suggestions":[{"name":"可复用主题名称","parent_id":现有一级ID或null,"keywords":["识别词"]}]}。'
@@ -2946,33 +2985,46 @@ async def _classify_queued_article(article_id: int) -> None:
                 if finish in {"length", "max_tokens"}:
                     raise ValueError("分类结果不完整")
                 parsed = parse_model_json(answer)
-                valid_roots = {root["name"] for root in catalog}
-                valid_children = {child["id"]: root["name"] for root in catalog for child in root["children"]}
-                ai_roots = [name for name in parsed.get("domains", []) if isinstance(name, str) and name in valid_roots]
-                ai_children = [cid for cid in parsed.get("subcategories", []) if isinstance(cid, int) and cid in valid_children]
-                if ai_roots or ai_children:
-                    proposal["domains"] = list(dict.fromkeys([*proposal["domains"], *ai_roots, *(valid_children[cid] for cid in ai_children)]))
-                proposal["subcategories"] = list(dict.fromkeys([*proposal["subcategories"], *ai_children]))
-                candidates = parsed.get("suggestions")
-                if not isinstance(candidates, list):
-                    candidates = [parsed.get("suggestion")] if isinstance(parsed.get("suggestion"), dict) else []
-                for candidate in candidates[:2]:
-                    if not isinstance(candidate, dict):
+                domain_taxonomy_module.fill_unresolved_topics(proposal, options, parsed)
+                proposed = parsed.get("suggestions")
+                if not isinstance(proposed, list):
+                    proposed = [parsed["suggestion"]] if isinstance(parsed.get("suggestion"), dict) else []
+                valid_parent = {root["id"] for root in options}
+                for candidate in proposed[:2]:
+                    if not isinstance(candidate, dict) or not isinstance(candidate.get("name"), str):
                         continue
                     parent = candidate.get("parent_id")
-                    valid_parent = {root["id"] for root in catalog}
-                    if parent is None or parent in valid_parent:
-                        domain_taxonomy_module.suggest(
-                            conn, candidate.get("name", ""), parent, article_id,
-                            [str(word) for word in candidate.get("keywords", []) if isinstance(word, str)][:8],
-                        )
+                    if parent is None or (type(parent) is int and parent in valid_parent):
+                        words = candidate.get("keywords")
+                        candidates.append({"name": candidate["name"], "parent_id": parent,
+                                           "keywords": [word for word in words if isinstance(word, str)][:8]
+                                           if isinstance(words, list) else []})
             except Exception as exc:
                 ai_failed = True
                 print(f"[domain-classification] AI unavailable for article {article_id}: {exc}")
-        status = "needs_review" if not proposal["domains"] or ai_failed and proposal["needs_ai"] else "done"
+        # Never hold a write lock during a model call. Edits or a concurrent
+        # catalog change invalidate the answer, leaving the job for a fresh pass.
+        conn.execute("BEGIN IMMEDIATE")
+        current = conn.execute("SELECT id,title,summary,content,domains,manual_domains,excluded_auto_domains FROM articles WHERE id=?",
+                               (article_id,)).fetchone()
+        if (current and all(current[k] == article[k] for k in ("title", "summary", "content"))
+                and dict(conn.execute(choice_sql, (article_id,))) != choices):
+            # A review can add a child under an unchanged parent during inference.
+            # Retrying immediately would undo the newer decision just as surely.
+            conn.execute("""UPDATE domain_classification_jobs SET status='needs_review'
+                            WHERE article_id=? AND status='queued'""", (article_id,))
+            conn.commit()
+            return
+        if current != article or catalog != domain_taxonomy_module.taxonomy(conn):
+            conn.rollback()
+            return
+        for candidate in candidates:
+            domain_taxonomy_module.suggest(conn, candidate["name"], candidate["parent_id"], article_id, candidate["keywords"])
+        assigned = proposal["domains"] or domain_taxonomy_module._items(article["manual_domains"])
+        status = "needs_review" if not assigned or ai_failed and proposal["needs_ai"] else "done"
         changed = domain_taxonomy_module.apply_classification(
             conn, article_id, proposal["domains"], proposal["subcategories"],
-            status=status, expected_hash=fingerprint,
+            status=status, expected_hash=fingerprint, preserve_auto=ai_failed,
         )
         if changed:
             conn.commit()
@@ -3225,39 +3277,14 @@ def _proxy_image_sync(url: str):
 # AI增强接口（RAG）
 # ─────────────────────────────────────────────
 
+def _resolve_ask_model(model: str) -> str:
+    selected = ai_config_module.request_model_id(model)
+    return selected if selected in ALLOWED_MODELS else DEFAULT_AI_MODEL
+
+
 def _get_api_config(model: str):
-    """根据模型名返回对应的 API URL 和 Key。
-    - 以 'doubao:' 开头 → 豆包（火山引擎 ARK），根据模型名映射到对应的 Endpoint ID
-    - 以 'scnet:' 开头 → 国家超算互联网，去掉前缀后作为实际模型名
-    - 以 'opencode:' 开头 → OpenCode Go 网关，去掉前缀后作为实际模型名
-    - 以 'cc2api:' 开头 → CC2API Anthropic Messages 网关
-    - 含 '/' → 硅基流动
-    - 其他 → DeepSeek 官方
-    返回 (api_url, api_key, real_model_name)
-    """
-    model = ai_config_module.canonical_model_id(model)
-    if model.startswith('custom_'):
-        from .ai_custom import resolve
-        return resolve(model)
-    if model.startswith("cc2api:"):
-        return CC2API_API_URL, CC2API_API_KEY, model[len("cc2api:"):]
-    if model.startswith("doubao:"):
-        # 豆包模型：将模型名映射到火山方舟的 Endpoint ID
-        doubao_model_map = {
-            "Doubao-Seed-2.0-pro": "ep-20260505135746-4798d",
-            "Doubao-Seed-2.0-lite": "ep-20260505155909-kzbtw",
-            "Doubao-Seed-2.0-mini": "doubao-seed-2-0-mini-260428",
-        }
-        model_name = model[len("doubao:"):]
-        endpoint_id = doubao_model_map.get(model_name, model_name)
-        return ARK_API_URL, ARK_API_KEY, endpoint_id
-    if model.startswith("scnet:"):
-        return SCNET_API_URL, SCNET_API_KEY, model[len("scnet:"):]
-    if model.startswith("opencode:"):
-        return ai_config_module.opencode_model_url(model, OPENCODE_API_URL), OPENCODE_API_KEY, model[len("opencode:"):]
-    if "/" in model:
-        return SILICONFLOW_API_URL, SILICONFLOW_API_KEY, model
-    return DEEPSEEK_API_URL, DEEPSEEK_API_KEY, model
+    """前台问答与后台任务共用同一套模型路由和服务商校验。"""
+    return ai_client_module.api_config(model)
 
 
 def _get_timeout(model: str) -> float:
@@ -3265,7 +3292,7 @@ def _get_timeout(model: str) -> float:
     # 配置页中的供应商前缀只是路由标识。超时策略必须按真实模型名判断，
     # 否则 ``opencode:deepseek-flash`` 会错误落到 60 秒默认值。
     real_model = str(model or "").split(":", 1)[-1]
-    if str(model).startswith("cc2api:") or ai_config_module.uses_responses(model):
+    if ai_config_module.uses_responses(model):
         return 180.0
     if real_model == "deepseek-v4-pro" and str(model).startswith("opencode:"):
         # OpenCode Go 的非流式 Pro 请求超过约两分钟时更容易被网关中断。
@@ -3296,7 +3323,7 @@ def _ai_fallback_models(model: str) -> list:
     # 其他网关（OpenCode Go/超算/豆包/硅基流动）或 WorkBuddy：失败后只降级到备用模型，
     # 绝不悄悄切换到官方 DeepSeek。
     if (
-        model.startswith(("opencode:", "scnet:", "doubao:", "cc2api:"))
+        model.startswith(("opencode:", "scnet:", "doubao:"))
         or "/" in model
         or model == "workbuddy"
     ):
@@ -3406,6 +3433,8 @@ async def _call_ai_with_fallback(
             from .ai_custom import chat_options
             payload.pop('temperature',None);payload.pop('max_tokens',None)
             payload.update(chat_options(m,max_tokens,temperature))
+        if m.startswith("qianwen:"):
+            payload["enable_thinking"] = False
         if real_model in {"deepseek-flash", "deepseek-v4-pro"}:
             # V4 默认开启思考模式。Flash 作为问答默认模型时关闭思考模式，避免
             # 长证据包把输出额度消耗在 reasoning_content 中而没有最终正文；
@@ -3426,12 +3455,6 @@ async def _call_ai_with_fallback(
         }
         if m.startswith("opencode:"):
             headers = opencode_request_headers(api_key)
-        if m.startswith("cc2api:"):
-            agent_policy.before_request(m)
-            ai_input.before_request()
-            with ai_input.measure_model_attempt():
-                return await ai_client_module.call_cc2api(
-                    api_url, api_key, real_model, request_messages, max_tokens, timeout)
         # OpenCode Go 等聚合网关偶尔会在请求刚建立、但尚未返回响应时主动断开。
         # 对此立即切换模型会丢掉一次本可成功的请求；在同一模型上轻量重试一次，
         # 再走既有降级链，既缩小故障窗口也避免无限等待。
@@ -3520,7 +3543,7 @@ async def _call_ai_with_fallback(
         if resp.status_code == 200:
             try:
                 data = resp.json()
-                if isinstance(data, dict) and not candidate.startswith('cc2api:'):
+                if isinstance(data, dict):
                     ai_input.record_reported_usage(data.get('usage'))
                 choices = data.get('choices') if isinstance(data, dict) else None
                 if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict) or not isinstance(choices[0].get('message'), dict):
@@ -5394,8 +5417,7 @@ def _cancellable_ask_endpoint(func):
         bound.apply_defaults()
         kwargs = {name: value.default if isinstance(value, FieldInfo) else value
                   for name, value in bound.arguments.items()}
-        requested_model = ai_config_module.canonical_model_id(kwargs.get('model') or '')
-        kwargs['model'] = requested_model if requested_model in ALLOWED_MODELS else DEFAULT_AI_MODEL
+        kwargs['model'] = _resolve_ask_model(kwargs.get('model') or '')
         reasoning_effort = ai_reasoning.validate(kwargs.get('model'), kwargs.get('reasoning_effort'))
         key = _ask_register_current_task(kwargs.get("request_id"))
         pinned_strategy = ({"id": None, "version_label": "直接问 AI"}
@@ -9390,7 +9412,7 @@ def _parse_case_local_file(path: Path, allow_cloud_ocr: bool = False) -> Dict[st
 
 
 async def _case_file_call_ai(model: str, messages: List[Dict[str, str]]):
-    requested = model if model in ALLOWED_MODELS else DEFAULT_AI_MODEL
+    requested = _resolve_ask_model(model)
     actual_request = _effective_fallback_model() if requested == "workbuddy" else requested
     answer, reasoning, actual = await _call_ai_answer_with_continuation(
         actual_request, messages, temperature=0.2, max_tokens=5000, continuation_tokens=3000
@@ -9429,7 +9451,7 @@ async def _automated_filing_call_ai(model: str, messages: List[Dict[str, str]]):
 async def _case_file_authoritative_answer(question: str, model: str):
     return await ask_question(
         question=question,
-        model=model if model in ALLOWED_MODELS else DEFAULT_AI_MODEL,
+        model=_resolve_ask_model(model),
         source_mode="mcp:aluris,national_law,yuandian_case,yuandian_law",
         case_search=False,
         memory_enabled=False,
@@ -10862,7 +10884,7 @@ async def knowledge_expand_import_batch(request: Request, background_tasks: Back
                     author = author_match.group(1).strip()
 
             summary = extract_summary(processing_text)
-            domains = classify_domains(processing_text + " " + title)
+            domains = classify_domains(processing_text, title=title, summary=summary)
             tags = [f"作者:{author}" if author else "作者:未知"]
             if source:
                 tags.append(f"来源:{source}")
@@ -11207,7 +11229,7 @@ async def _generate_daily_radar_digest(force: bool = False) -> Optional[dict]:
 async def _store_daily_radar_digest(force: bool) -> Optional[dict]:
     return await radar_digest.store_daily_digest(
         force, get_db=get_db, clock=_radar_now, call_ai=_call_ai_with_fallback,
-        ai_enabled=any((DEEPSEEK_API_KEY, SILICONFLOW_API_KEY, SCNET_API_KEY, ARK_API_KEY)),
+        ai_enabled=any((DEEPSEEK_API_KEY, QIANWEN_API_KEY, SILICONFLOW_API_KEY, SCNET_API_KEY, ARK_API_KEY)),
     )
 
 
@@ -11968,7 +11990,7 @@ _research_routes = create_research_router(
     save_timeline_entry=_save_timeline_entry,
     delete_timeline_entry=_delete_timeline_entry,
     escape_like_pattern=escape_like_pattern,
-    resolve_model=lambda model: model if model in ALLOWED_MODELS else DEFAULT_AI_MODEL,
+    resolve_model=_resolve_ask_model,
     ask_question=lambda **kwargs: ask_question(**kwargs),
     answer_with_paragraphs=_answer_with_paragraphs,
     build_questions_markdown=_build_research_questions_export_markdown,

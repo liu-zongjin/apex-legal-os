@@ -23,8 +23,9 @@ class KnowledgeCenterTabNavigationTests(unittest.TestCase):
     def test_legal_knowledge_has_its_own_tab_group(self):
         knowledge = self._set_body("KNOWLEDGE_CENTER_TAB_TYPES")
         efficiency = self._set_body("TOOL_TAB_TYPES")
-        self.assertEqual(knowledge.strip(), "TAB_TYPES.LEGAL_KNOWLEDGE,")
-        self.assertNotIn("TAB_TYPES.LEGAL_KNOWLEDGE", efficiency)
+        for tab_type in ("TAB_TYPES.LEGAL_KNOWLEDGE", "TAB_TYPES.MY_NOTES"):
+            self.assertIn(tab_type, knowledge)
+            self.assertNotIn(tab_type, efficiency)
         self.assertIn("TAB_TYPES.INTEREST_CALC", efficiency)
         self.assertIn("TAB_TYPES.QQ_MAIL", efficiency)
         self.assertIn("TAB_TYPES.SCANNER_INBOX", efficiency)

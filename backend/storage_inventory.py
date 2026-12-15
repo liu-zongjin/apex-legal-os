@@ -177,7 +177,6 @@ _STORAGE_REVIEW_IMAGE_NAMES = {
       for width in ("390", "1024", "1440") for theme in ("light", "dark")},
 }
 _STORAGE_DETAIL_CATEGORIES = {
-    "ai_runtime": ("AI 接口运行程序", "Claude 接口调用所需的本地程序和依赖；必须保留。硬链接按路径统计，实际磁盘占用可能更小", "system"),
     "download_records": ("下载中心文件与记录", "已下载文书、下载索引和隐藏记录；可能是业务材料，请在下载中心核对", "system"),
     "invoice_collections": ("发票归集压缩包", "按邮箱和月份归集的发票原件包；请核对保存情况，不作为无用缓存", "system"),
     "mail_invoice_data": ("邮件与发票业务记录", "邮件摘要、联系人、发票元数据、归集设置和导出历史；保留业务记录与自动化配置", "system"),
@@ -444,8 +443,6 @@ class StorageInventory:
 
         if path.name.endswith((".db-wal", ".db-shm", ".db-journal", ".bak-wal", ".bak-shm", ".bak-journal")):
             return "database_sidecars"
-        if parts[:2] == ("data", "cc2api-runtime"):
-            return "ai_runtime"
         if parts[:2] == ("data", "download-center"):
             return "download_records"
         if parts[:2] == ("data", "invoice_auto_collections"):

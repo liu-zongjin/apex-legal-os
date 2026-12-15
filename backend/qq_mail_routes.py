@@ -8,6 +8,7 @@ import functools
 import json
 import logging
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -20,6 +21,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from pydantic import BaseModel
 
 from . import qq_mail_mcp
+from .attachment_preview import MAX_PREVIEW_BYTES, preview_page, preview_response
 from .mail_invoices import (
     InvoiceService, _INVOICE_AUTOMATION_EXTENSIONS, _invoice_export_key, _normalize_invoice_automation_task,
 )
@@ -400,23 +402,78 @@ def create_router(runtime_dir: Path, *, frontend_dir: Path) -> MailRoutes:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {"mostly_english": result}
 
+    # Detail already decodes each part to report its size. Keep at most one
+    # message's attachments in this router, separate from persisted summaries.
+    recent_parts = {}
+    parts_expiry = None
+
     @router.get("/api/qq-mail/mails/{uid}")
     async def qq_mail_detail(
         uid: str, account: str = "qq_mail", folder: str = "inbox",
         cache_scope: Optional[str] = None, verify_cached: bool = False,
     ):
         """指定邮件正文与附件清单。"""
+        nonlocal parts_expiry
         loop = asyncio.get_running_loop()
+        parts = {}
+        remaining = MAX_PREVIEW_BYTES
+
+        def remember(part_id, filename, payload):
+            nonlocal remaining
+            if payload and len(payload) <= remaining:
+                parts[part_id] = (filename, payload)
+                remaining -= len(payload)
+
         try:
             detail = await loop.run_in_executor(None, functools.partial(
                 qq_mail_mcp.read_mail, uid, account=account, folder=folder,
-                expected_scope=cache_scope, verify_cached=verify_cached,
+                expected_scope=cache_scope, verify_cached=verify_cached, on_attachment=remember,
             ))
         except qq_mail_mcp.MailboxScopeChanged as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except qq_mail_mcp.QQMailMCPError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
+        if not detail.get("cached_body_valid"):
+            if parts_expiry:
+                parts_expiry.cancel()
+            recent_parts.clear()
+            if parts and detail.get("cache_scope"):
+                recent_parts[(detail["cache_scope"], uid)] = parts
+                parts_expiry = loop.call_later(120, recent_parts.clear)
         return detail
+
+    @router.get("/api/qq-mail/mails/{uid}/attachments/{attachment_id}/preview")
+    async def qq_mail_preview(
+        uid: str, attachment_id: str, cache_scope: str, account: str = "qq_mail",
+        folder: str = "inbox", page: int = 1, preview_id: str = "",
+    ):
+        """按邮件及附件编号只读预览，保留下载与归集为独立操作。"""
+        if not qq_mail_mcp.valid_mail_uid(uid) or not re.fullmatch(r"0|[1-9][0-9]{0,9}", attachment_id):
+            raise HTTPException(400, "无效的邮件或附件编号")
+        account_scope = qq_mail_mcp.configured_mailbox_account_scope(account)
+        if not cache_scope or not account_scope:
+            raise HTTPException(409, "邮箱标识已失效，请刷新邮件列表后重试")
+        scope = ("mail", account, folder, cache_scope, uid, attachment_id, account_scope)
+        if preview_id:
+            response = await preview_page(scope, preview_id, page)
+        else:
+            cached = recent_parts.get((cache_scope, uid), {}).get(attachment_id)
+            try:
+                part = await asyncio.get_running_loop().run_in_executor(None, functools.partial(
+                    qq_mail_mcp.read_attachment, uid, attachment_id, account=account, folder=folder,
+                    expected_scope=cache_scope, cached=cached,
+                ))
+            except qq_mail_mcp.MailboxScopeChanged as exc:
+                raise HTTPException(409, str(exc)) from exc
+            except qq_mail_mcp.QQMailMCPError as exc:
+                raise HTTPException(502, str(exc)) from exc
+            if part is None:
+                raise HTTPException(404, "未找到该邮件附件，请刷新后重试")
+            filename, content = part
+            response = await preview_response(scope, filename, content, page)
+        if account_scope != qq_mail_mcp.configured_mailbox_account_scope(account):
+            raise HTTPException(409, "邮箱账号已变更，请刷新邮件列表后重试")
+        return response
 
     @router.get("/api/qq-mail/contacts")
     async def qq_mail_contacts(account: str = "qq_mail", query: str = "", account_scope: Optional[str] = None):

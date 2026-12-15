@@ -10,10 +10,11 @@ const ctx = vm.createContext({
   activeTab:'courtOnline', $: id => id === 'content' ? content : null,
   esc: value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char])),
   courtUpdateStatusButton() {}, courtObserveSync() {},
-  courtCaseAjlbTabHtml: () => '', courtLayyAjlbTabHtml: () => '',
+  CASE_DETAIL_ICONS: {},
   courtSyncBannerHtml: () => '', bindCourtKindHoverMenus() {}, courtUpdateSyncBanner() {},
 });
 vm.runInContext(source.slice(source.indexOf('\nconst CO_API ='), source.indexOf('let courtCaseDetailId =')), ctx);
+vm.runInContext(source.slice(source.indexOf('function courtCaseAjlbLabel('), source.indexOf('function courtSyncBannerHtml(')), ctx);
 vm.runInContext(source.slice(source.indexOf('function renderCourtOnline()'), source.indexOf('function courtSelectKind(')), ctx);
 vm.runInContext(source.slice(source.indexOf('function renderCourtReadings('), source.indexOf('function courtReadingFilter(')), ctx);
 const requests = [];
@@ -28,7 +29,7 @@ ctx.api = async url => {
   return {items:[], total:98, kind_counts:{total:98, todo:17}};
 };
 function badge(expected) {
-  assert.match(content.innerHTML, new RegExp('data-kind="readings"[^>]*>在线阅卷<span class="tab-count">' + expected + '</span>'));
+  assert.match(content.innerHTML, new RegExp('data-kind="readings"[^>]*>.*?在线阅卷<span class="tab-count">' + expected + '</span>'));
 }
 (async () => {
   await ctx.loadCourtOnline();

@@ -1,21 +1,187 @@
-/* Shared navigation for standalone pages opened from settings. */
+/* Only the six standalone extension pages load this sheet. Their controls
+   share the same palette as the settings dialog, including the active theme. */
+body {
+  --extension-surface: var(--surface-solid, var(--surface, var(--bg-card, var(--apex-surface-solid))));
+  --extension-text: var(--text, var(--apex-text));
+  --extension-danger: var(--apex-danger);
+  --extension-line: color-mix(in srgb, var(--extension-text) 10%, transparent);
+  --extension-fill: color-mix(in srgb, var(--extension-text) 5%, var(--extension-surface));
+  --extension-shadow: var(--apex-shadow-sm), inset 0 1px rgba(255, 255, 255, .45);
+  --extension-motion: var(--apex-duration-fast) var(--apex-ease);
+}
+body:is(.dark, .dark-mode) {
+  --extension-shadow: var(--apex-shadow-sm), inset 0 1px rgba(255, 255, 255, .05);
+  --extension-danger: color-mix(in srgb, var(--apex-danger) 48%, white);
+}
+main:is(.page, .workbuddy-page) { padding-top: clamp(var(--apex-space-6), 4vw, 44px); }
+.hero, .workbuddy-page-header { margin-bottom: var(--apex-space-6); }
+.hero { align-items: flex-start; gap: var(--apex-space-4); }
+.hero > div { min-width: 0; }
+.hero-actions { flex-wrap: wrap; gap: var(--apex-space-2); }
 .apex-settings-title-row {
-  display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px;
-  max-width:100%;
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-4);
+  max-width: 100%;
 }
-.apex-settings-title-row h1 { min-width:0; }
+.apex-settings-title-row h1 {
+  min-width: 0;
+  margin: 0;
+  color: var(--extension-text);
+  font-size: clamp(22px, 3vw, 32px);
+  font-weight: 700;
+  letter-spacing: -.025em;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.hero-copy, .intro, .workbuddy-page-header > div:not(.apex-settings-title-row) {
+  text-wrap: pretty;
+  margin-top: var(--apex-space-2);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.apex-settings-return, .btn, .icon-btn, .refresh, .add-skill, .import-primary, .import-cancel,
+.delete-confirm, .workbuddy-panel :is(.btn-primary, .btn-secondary), .panel .actions button {
+  min-height: 38px;
+  padding: var(--apex-space-2) var(--apex-space-4);
+  border: 1px solid var(--extension-line);
+  border-radius: var(--apex-radius-lg);
+  background: var(--extension-surface);
+  box-shadow: var(--extension-shadow);
+  color: var(--extension-text);
+  font: 600 13px/1.4 var(--apex-font-sans);
+  cursor: pointer;
+  transition: background-color var(--extension-motion), box-shadow var(--extension-motion),
+    border-color var(--extension-motion), transform var(--extension-motion);
+}
 .apex-settings-return {
-  --settings-return-accent:var(--accent,var(--search-accent,var(--theme-primary,var(--apex-accent,#8b1f1f))));
-  display:inline-flex; align-items:center; gap:8px; min-height:40px;
-  flex:none; margin:0; padding:0 15px; border:1px solid var(--line-strong,var(--border,var(--border-light,var(--line,var(--apex-border-subtle,rgba(29,29,31,.16))))));
-  border-radius:var(--apex-radius-md,10px); background:var(--surface-solid,var(--surface,var(--bg-card,var(--apex-surface-solid,#fff))));
-  color:var(--text,var(--apex-text,#1d1d1f)); font:inherit; font-size:13px; font-weight:700; cursor:pointer;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--apex-space-2);
+  padding-inline: var(--apex-space-3) var(--apex-space-4);
+  border-radius: 999px;
 }
-.apex-settings-return:hover { border-color:var(--settings-return-accent); }
-.apex-settings-return:focus-visible { outline:2px solid var(--settings-return-accent); outline-offset:3px; }
-.apex-settings-return span { color:var(--settings-return-accent); font-size:18px; line-height:1; }
-@media (max-width:520px) {
-  .apex-settings-title-row { gap:8px 12px; }
-  .apex-settings-return { min-height:36px; padding:0 11px; }
-  .workbuddy-page-header .apex-settings-title-row h1 { font-size:26px; }
+.apex-settings-return span { color: var(--kb-theme-ink); font-size: 18px; line-height: 1; }
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 64px;
+  min-height: 34px;
+  padding: var(--apex-space-1) var(--apex-space-3);
+  border-radius: var(--apex-radius-md);
+  font-size: 12px;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.add-skill, .import-primary { background: var(--kb-theme-primary); color: white; }
+.delete-confirm { background: var(--apex-danger); color: white; }
+.delete-skill, .clear-key { color: var(--extension-danger); }
+:root[data-color-theme] :is(.btn-primary, .btn.primary, button.primary, .add-skill, .import-primary) {
+  box-shadow: var(--apex-shadow-sm), inset 0 1px rgba(255, 255, 255, .16);
+}
+button:is(.btn, .icon-btn, .refresh, .import-primary, .delete-confirm, .bulk-btn):disabled {
+  cursor: default;
+  opacity: .52;
+  box-shadow: none;
+}
+@media (hover: hover) {
+  :is(.apex-settings-return, .icon-btn, .refresh, .btn-secondary, .import-cancel,
+      .btn:not(.primary, .btn-primary, [data-clear]), .panel .actions button:not(.primary)):enabled:hover,
+  a.icon-btn:hover {
+    background: var(--kb-theme-surface);
+    border-color: var(--kb-theme-line);
+    color: var(--kb-theme-ink);
+    transform: none;
+  }
+  :is(.add-skill, .import-primary):enabled:hover { background: var(--kb-theme-hover); }
+}
+body :is(button:enabled:not(.settings-switch), a.icon-btn):active { transform: scale(.98); }
+body :is(button, [role=button], summary, a, input, textarea, select):focus-visible {
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: 2px;
+}
+body :is(.group-head, .provider summary):focus-visible { outline-offset: -3px; }
+body :is(.field, .prefs-field, .purpose-field, .search, .import-dialog) :is(input, select) {
+  min-width: 0;
+  height: 40px;
+  border-radius: var(--apex-radius-md);
+  background-color: var(--extension-fill);
+}
+.drawer-head > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.drawer-head :is(.close, .close-btn) { flex: none; background: var(--extension-fill); }
+.drawer-foot, .import-actions { flex-wrap: wrap; }
+.masked, .model-chip, .tool-chip, .scope-item, .path, .meta, .applied-note {
+  border-radius: var(--apex-radius-md);
+  overflow-wrap: anywhere;
+}
+.masked, .model-chip, .tool-chip, .scope-item { background: var(--extension-fill); }
+.clear-key { min-height: 32px; font-size: 12px; }
+
+/* Keep long forms opaque. The overview has a tighter rhythm than a form. */
+.overview, .prefs, .provider-group, .skill, .panel, .workbuddy-access, .workbuddy-guide,
+.mail-mode .drawer, article.provider[data-id], .model-services {
+  border: 1px solid var(--extension-line);
+  border-radius: var(--apex-radius-xl);
+  box-shadow: var(--extension-shadow);
+  background: var(--extension-surface);
+}
+.overview-item, .stat {
+  min-width: 0;
+  min-height: 94px;
+  padding: var(--apex-space-4) var(--apex-space-5);
+  gap: var(--apex-space-2);
+  font-variant-numeric: tabular-nums;
+}
+.overview-value, .stat-value { margin: 0; font-size: 24px; overflow-wrap: anywhere; }
+.overview-status, .stat-primary { font-size: 14px; }
+.status-dot, .live-dot { flex: none; }
+.page > .section-head, .page > .toolbar { margin: var(--apex-space-6) 0 var(--apex-space-3); }
+.page > .section-head h2 { font-size: 18px; }
+.provider-name, .provider-status { min-width: 0; overflow-wrap: anywhere; }
+.provider-actions { flex-wrap: wrap; }
+.provider-list .provider-actions [data-edit] {
+  background: var(--kb-theme-soft);
+  border-color: transparent;
+  color: var(--kb-theme-ink);
+  box-shadow: none;
+}
+.provider-list .provider-actions [data-edit]:hover { border-color: var(--kb-theme-line); }
+.security {
+  margin-top: var(--apex-space-4);
+  border: 0;
+  border-radius: var(--apex-radius-lg);
+  background: var(--extension-fill);
+}
+.page :is(.section-note, .prefs-head span, .overview-value small, .stat-value small),
+.drawer :is(.field-help, .field label small, .session-help, .meta-label, .footnote) {
+  color: var(--secondary);
+  font-size: 12px;
+}
+@media (max-width: 560px) {
+  .apex-settings-title-row { gap: var(--apex-space-2); }
+  .apex-settings-return { min-height: 36px; padding-inline: var(--apex-space-3); }
+  .hero, .workbuddy-page-header { margin-bottom: var(--apex-space-4); }
+  .overview-item, .stat { min-height: 80px; padding: var(--apex-space-3) var(--apex-space-4); }
+  .overview-item { flex-direction: row; align-items: center; min-height: 56px; }
+  .overview-label { flex-shrink: 0; }
+  .overview-value { font-size: 18px; text-align: end; }
+  .overview-item:first-child { border-bottom: 0; }
+  .provider-actions .icon-btn { flex: 1 0 auto; }
+}
+@media (max-width: 360px) {
+  .apex-settings-return { gap: var(--apex-space-1); padding-inline: var(--apex-space-2); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  body :is(button:enabled:not(.settings-switch), a.icon-btn):active, .page .skill:hover { transform: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .drawer-backdrop, .import-backdrop, .rule-viewer-head, .toast {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .rule-viewer-head, .mail-guide { background: var(--extension-surface); }
 }

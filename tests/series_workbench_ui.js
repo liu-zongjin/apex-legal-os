@@ -36,7 +36,7 @@ vm.runInContext(`
   ${extractDeclarations('frontend/app.js', ['caseManagerFrameSrc'])}
   ${extractDeclarations('frontend/case-manager.js', [
     'esc', 'fmt', 'SERIES_ATTENTION_BUCKETS', 'SERIES_ATTENTION_TYPES', 'SERIES_DATA_GAP_LABELS',
-    'seriesOverviewHtml', 'seriesOverviewAmountHtml', 'renderSeriesAttentionRows', 'seriesIntakeButtonHtml', 'seriesAiWorkbenchHtml',
+    'seriesOverviewHtml', 'seriesOverviewAmountHtml', 'renderSeriesAttentionRows', 'seriesIcon','seriesIntakeButtonHtml', 'seriesAiWorkbenchHtml',
   ])}
 `, context);
 

@@ -9,6 +9,30 @@ from fastapi.testclient import TestClient
 from backend.article_notes import create_router
 
 
+def test_full_note_search_uses_literal_text(tmp_path):
+    path = tmp_path / 'notes.sqlite'
+
+    def db():
+        conn = sqlite3.connect(path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    with db() as conn:
+        conn.executescript(r"""
+            CREATE TABLE articles(id INTEGER PRIMARY KEY, title TEXT, content TEXT);
+            CREATE TABLE notes(id INTEGER PRIMARY KEY, article_id INTEGER, content TEXT, selected_text TEXT, created_at TEXT);
+            INSERT INTO articles VALUES(1, '条款', '比例为 10%'), (2, '记录', '共 100 条');
+            INSERT INTO notes VALUES(1, 1, '版本_A', '附件\原件', '2026-01-02'),
+                                    (2, 2, '版本BA', '附件原件', '2026-01-01');
+        """)
+    app = FastAPI()
+    app.include_router(create_router(db, load_fada_notes=lambda: [], safe_export_filename=str))
+    client = TestClient(app)
+    for text in ('10%', '_', '\\', '比例'):
+        response = client.get('/api/notes/search', params={'q': text})
+        assert [note['id'] for note in response.json()['notes']] == [1]
+
+
 def test_note_links_round_trip_and_validation(tmp_path):
     path = tmp_path / 'test.sqlite'
     def db():

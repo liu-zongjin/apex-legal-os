@@ -970,5 +970,93 @@ class QQMailDeleteTests(unittest.TestCase):
         self.connect.assert_not_called()
 
 
+class MailAttachmentPreviewTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        stack.enter_context(patch.object(qq_mail_mcp, "_BASE_DIR", self.root))
+        self.login = stack.enter_context(patch.object(
+            qq_mail_mcp, "_login_credentials", return_value=("preview@example.test", "mock-code"),
+        ))
+        self.imap = stack.enter_context(patch.object(qq_mail_mcp, "_connect")).return_value
+        self.imap._stella_account_scope = qq_mail_mcp.configured_mailbox_account_scope("netease_exmail")
+        self.imap.select.return_value = ("OK", [b"1"])
+        self.imap.response.return_value = ("UIDVALIDITY", [b"100"])
+        self.params = {"account": "netease_exmail", "cache_scope": qq_mail_mcp._select_mailbox_scope(self.imap, "INBOX")}
+        self.route = "/api/qq-mail/mails/42/attachments/0/preview"
+        app = FastAPI()
+        app.include_router(create_router(self.root, frontend_dir=self.root).router)
+        self.client = stack.enter_context(TestClient(app))
+
+    def test_recent_detail_reuses_exact_part_after_readonly_uid_and_generation_check(self):
+        message = EmailMessage()
+        message.set_content("body")
+        message.add_alternative("<p>body</p>", subtype="html")
+        for payload in (b"first", b"second"):
+            message.add_attachment(payload, maintype="text", subtype="plain", filename="同名.txt")
+        self.imap.uid.side_effect = [
+            ("OK", [(b"1 (UID 42 BODY[]", message.as_bytes())]),
+            ("OK", [b"1 (UID 42)"]),
+            ("OK", [b"1 (UID 420)"]),
+        ]
+        self.params.update(folder="sent", cache_scope=qq_mail_mcp._select_mailbox_scope(self.imap, "&XfJT0ZAB-"))
+        detail = self.client.get("/api/qq-mail/mails/42", params=self.params).json()
+        self.assertEqual([item["id"] for item in detail["attachments"]], ["4", "5"])
+        route = "/api/qq-mail/mails/42/attachments/5/preview"
+        response = self.client.get(route, params=self.params)
+        self.assertEqual(response.text, "second")
+        self.assertIn("no-store", response.headers["cache-control"])
+        self.imap.select.assert_called_with("&XfJT0ZAB-", readonly=True)
+        self.assertEqual(self.client.get(route, params=self.params).status_code, 502)
+        self.imap.response.return_value = ("UIDVALIDITY", [b"101"])
+        self.assertEqual(self.client.get(route, params=self.params).status_code, 409)
+        self.assertEqual(self.imap.uid.call_args_list, [
+            call("fetch", "42", "(BODY.PEEK[])"), call("fetch", "42", "(UID)"), call("fetch", "42", "(UID)"),
+        ])
+
+    def test_named_root_pdf_pages_reuse_scoped_preview_without_saving_or_marking_read(self):
+        writer, pdf = PdfWriter(), BytesIO()
+        for _ in range(2):
+            writer.add_blank_page(width=72, height=72)
+        writer.write(pdf)
+        message = EmailMessage()
+        message.set_content(pdf.getvalue(), maintype="application", subtype="pdf", filename="材料.pdf")
+        self.imap.uid.return_value = ("OK", [(b"1 (UID 42 BODY[]", message.as_bytes())])
+        first = self.client.get(self.route, params=self.params)
+        self.assertEqual(first.headers["x-preview-pages"], "2")
+        params = dict(self.params, preview_id=first.headers["x-preview-id"], page=2)
+        second = self.client.get(self.route, params=params)
+        self.assertTrue(second.content.startswith(b"\x89PNG"))
+        self.assertEqual(self.client.get(self.route.replace("/0/", "/1/"), params=params).status_code, 410)
+        self.assertEqual(self.client.get(self.route, params=dict(params, folder="sent")).status_code, 410)
+        self.login.return_value = ("other@example.test", "mock-code")
+        self.assertEqual(self.client.get(self.route, params=params).status_code, 410)
+        self.imap.uid.assert_called_once_with("fetch", "42", "(BODY.PEEK[])")
+        self.imap.select.assert_called_with("INBOX", readonly=True)
+        self.assertFalse((self.root / "uploads").exists())
+
+    def test_requires_single_uid_scope_and_named_part(self):
+        self.assertEqual(self.client.get(self.route).status_code, 422)
+        for route in (self.route.replace("/42/", "/1:3/"), self.route.replace("/0/", "/-1/")):
+            self.assertEqual(self.client.get(route, params=self.params).status_code, 400)
+        self.assertEqual(self.client.get(self.route, params=dict(self.params, folder="sent")).status_code, 409)
+        self.imap.uid.assert_not_called()
+        self.imap.uid.return_value = ("OK", [(b"1 (UID 42 BODY[]", b"Subject: test\r\n\r\nmail body")])
+        self.assertEqual(self.client.get(self.route, params=self.params).status_code, 404)
+
+    def test_download_original_saves_only_selected_text_attachment(self):
+        message = EmailMessage()
+        message.set_content("body")
+        for data in (b"first", b"second"):
+            message.add_attachment(data, maintype="text", subtype="plain", filename="摘录.txt")
+        self.imap.uid.return_value = ("OK", [(b"1 (UID 42 BODY[]", message.as_bytes())])
+        result = qq_mail_mcp.collect_attachments(
+            "42", account="netease_exmail", expected_scope=self.params["cache_scope"],
+            attachment_ids=["3"], destination_dir=self.root,
+        )
+        self.assertEqual([Path(item["path"]).read_bytes() for item in result["saved"]], [b"second"])
+
+
 if __name__ == "__main__":
     unittest.main()

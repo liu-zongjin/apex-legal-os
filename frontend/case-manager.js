@@ -603,7 +603,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=510', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=532', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -10968,6 +10968,134 @@ async function syncCalendar() {
 }
 
 // ── 系列案件工作台 ─────────────────────────────────────────────
+function seriesWebLinks(text) {
+  const links = [];
+  const pattern = /(?:https?:\/\/|www\.)[^\s<>"'\\，。！？；：、【】《》“”‘’（）…]+/gi;
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index;
+    if (start && /[\w@./-]/.test(text[start-1])) continue;
+    let raw = match[0].replace(/[.,;:!?]+$/, '');
+    for (const [open,close] of [['(',')'],['[',']'],['{','}']]) {
+      let excess = raw.split(close).length - raw.split(open).length;
+      while (excess-- > 0 && raw.endsWith(close)) raw = raw.slice(0,-1);
+    }
+    try {
+      const url = new URL(/^www\./i.test(raw) ? 'https://' + raw : raw);
+      if (!/^https?:$/.test(url.protocol) || !url.hostname || url.username || url.password) continue;
+      links.push({start, end:start+raw.length, href:url.href, raw});
+    } catch { /* 未写完的网址仍显示为原文。 */ }
+  }
+  return links;
+}
+
+function seriesWebAnchor(link, label) {
+  const anchor = document.createElement('a');
+  anchor.className = 'series-web-link';
+  anchor.href = link.href;
+  anchor.title = '在浏览器打开 ' + link.raw;
+  anchor.target = '_blank';
+  anchor.rel = 'noopener noreferrer';
+  anchor.textContent = label || link.raw;
+  for (const event of ['mousedown','dblclick','keydown']) anchor.addEventListener(event, e => e.stopPropagation());
+  anchor.addEventListener('click', event => {
+    event.stopPropagation();
+    if (/LegalKB-NativeShell/.test(navigator.userAgent)) {
+      event.preventDefault();
+      window.location.href = 'legalkb-external://open?url=' + encodeURIComponent(anchor.href);
+    }
+  });
+  return anchor;
+}
+
+// 链接放在编辑器外，保持原文、富文本选区和剪贴板内容不变。
+function updateSeriesWebActions(editor) {
+  const next = editor.nextElementSibling;
+  if (next?.classList.contains('series-web-actions')) next.remove();
+  if (!/(?:https?:\/\/|www\.)/i.test(editor.value ?? editor.textContent)) return;
+  const links = seriesWebLinks(editor.value ?? seriesRichEditorValue(editor));
+  if (!links.length) return;
+  const actions = document.createElement('span');
+  actions.className = 'series-web-actions';
+  links.forEach((link,i) => actions.append(seriesWebAnchor(link, links.length > 1 ? '打开链接 ' + (i+1) + ' ↗' : '打开链接 ↗')));
+  editor.after(actions);
+}
+
+// 同一网址可能横跨多个富文本样式段。按原文位置从后往前包裹，保留段内样式。
+function linkSeriesCell(cell) {
+  const links = seriesWebLinks(cell.dataset.copy);
+  if (!links.length || cell.querySelector('a')) return;
+  const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  const parts = [];
+  let offset = 0;
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (node.nodeName === 'BR') offset++;
+    if (node.nodeType !== Node.TEXT_NODE) continue;
+    parts.push({node, start:offset, end:offset+node.length});
+    offset += node.length;
+  }
+  for (const link of links.reverse()) {
+    const first = parts.find(part => part.end > link.start);
+    const last = parts.find(part => part.end >= link.end);
+    if (!first || !last) continue;
+    const range = document.createRange();
+    range.setStart(first.node, link.start-first.start);
+    range.setEnd(last.node, link.end-last.start);
+    if (range.toString() !== link.raw) continue;
+    const anchor = seriesWebAnchor(link);
+    anchor.replaceChildren(range.extractContents());
+    range.insertNode(anchor);
+  }
+}
+
+function linkSeriesText(node) {
+  const text = node.data;
+  if (!/(?:https?:\/\/|www\.)/i.test(text) ||
+      node.parentElement.closest('a,button,textarea,select,script,style,[contenteditable],.series-web-actions,.series-cell-display')) return;
+  const links = seriesWebLinks(text);
+  if (!links.length) return;
+  const content = document.createElement('span');
+  let offset = 0;
+  for (const link of links) {
+    content.append(text.slice(offset,link.start), seriesWebAnchor(link));
+    offset = link.end;
+  }
+  content.append(text.slice(offset));
+  node.replaceWith(content);
+}
+
+function installSeriesWebLinks(root) {
+  if (!root) return;
+  const editors = '.series-cell-rich-input, .series-public-inline-edit input.input, .series-public-inline-edit textarea, .series-form-grid textarea, .series-form-grid input.input';
+  root.addEventListener('input', event => {
+    if (event.target.matches(editors)) updateSeriesWebActions(event.target);
+  });
+  // 主表虚拟滚动、侧栏与公共信息会分别挂载，只处理新增内容。
+  const observer = new MutationObserver(records => {
+    const added = new Set(records.flatMap(record => Array.from(record.addedNodes)));
+    for (const node of added) {
+      if (!node.isConnected) continue;
+      let parent = node.parentElement;
+      while (parent && parent !== root && !added.has(parent)) parent = parent.parentElement;
+      if (parent !== root) continue;
+      if (node.nodeType === Node.TEXT_NODE) { linkSeriesText(node); continue; }
+      if (node.nodeType !== Node.ELEMENT_NODE || node.closest('a,.series-web-actions')) continue;
+      const cells = '.series-cell-display[data-copy]';
+      if (node.matches(cells)) linkSeriesCell(node);
+      node.querySelectorAll(cells).forEach(linkSeriesCell);
+      if (node.matches(editors)) updateSeriesWebActions(node);
+      node.querySelectorAll(editors).forEach(updateSeriesWebActions);
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      const texts = [];
+      while (walker.nextNode()) texts.push(walker.currentNode);
+      texts.forEach(linkSeriesText);
+    }
+  });
+  observer.observe(root, {childList:true, subtree:true});
+}
+installSeriesWebLinks(document.getElementById('seriesWorkspace'));
+installSeriesWebLinks(document.getElementById('seriesSide'));
+
 const SERIES_MODE_LABELS = { inherit:'继承', supplement:'补充', replace:'替换', not_applicable:'不适用' };
 const SERIES_STATUS_LABELS = { active:'在办', archived:'已结案', deleted:'已删除' };
 const SERIES_DEFAULT_COLUMNS = [
@@ -11056,7 +11184,9 @@ function renderSeriesLookup(input,items,query,kind) {
 function seriesPartyRowHtml(party={},prefix='seriesForm') {
   const rowId=`${prefix}Party${++seriesEditorRowSeed}`; const group=party.party_group==='client'?'client':'other';
   return `<div class="series-party-row" data-series-party-row data-public-party-id="${Number(party.id)||''}">
-    <select class="input" data-party-group onchange="syncSeriesPartyLookup(this)"><option value="client" ${group==='client'?'selected':''}>委托人</option><option value="other" ${group==='other'?'selected':''}>其他当事人</option></select>
+    <div class="series-party-group" role="group" aria-label="当事人类别">
+      ${[['client','委托人'],['other','其他当事人']].map(([key,label])=>`<label><input type="radio" name="${rowId}Group" data-party-group value="${key}" ${group===key?'checked':''} onchange="syncSeriesPartyLookup(this)"><span>${label}</span></label>`).join('')}
+    </div>
     ${seriesLookupInput(`${rowId}Role`,party.role||'', 'party_roles','诉讼地位')}
     ${seriesLookupInput(`${rowId}Name`,party.name||'', group==='client'?'clients':'opponents','点击选择或搜索名称')}
     <input class="input" data-party-code value="${esc(party.credit_code||'')}" placeholder="证件/信用代码">
@@ -11068,11 +11198,15 @@ function seriesPartyEditorHtml(items=[],id='seriesFormParties', includeBlank=tru
   return `<div class="series-party-editor" id="${id}">${rows}</div><button class="btn" type="button" style="margin-top:8px" onclick="addSeriesPartyRow('${id}')">＋ 添加当事人</button><span class="series-lookup-note">名称、诉讼地位均直接引用案件管理数据库；输入时可搜索，也可录入新名称。</span>`;
 }
 function addSeriesPartyRow(id,item={}) { const host=$(id);if(!host)return;host.insertAdjacentHTML('beforeend',seriesPartyRowHtml(item,id));activateSeriesLookups(host); }
-function syncSeriesPartyLookup(select) { const row=select.closest('[data-series-party-row]');const input=row?.querySelector('[data-series-lookup="clients"],[data-series-lookup="opponents"]');if(!input)return;input.dataset.seriesLookup=select.value==='client'?'clients':'opponents';input.removeAttribute('data-series-lookup-ready');activateSeriesLookups(row); }
+function syncSeriesPartyLookup(choice) {
+  const row=choice.closest('[data-series-party-row]');
+  const input=row.querySelector('[data-series-lookup="clients"],[data-series-lookup="opponents"]');
+  input.dataset.seriesLookup=choice.value==='client'?'clients':'opponents';
+}
 function collectSeriesPartyEditor(id, keepIdentity=false) {
   return [...($(id)?.querySelectorAll('[data-series-party-row]')||[])].map(row=>({
     ...(keepIdentity?{id:Number(row.dataset.publicPartyId)||null}:{}),
-    party_group:row.querySelector('[data-party-group]').value,
+    party_group:row.querySelector('[data-party-group]:checked').value,
     role:row.querySelector('[data-series-lookup="party_roles"]')?.value.trim()||'',
     name:row.querySelector('[data-series-lookup="clients"],[data-series-lookup="opponents"]')?.value.trim()||'',
     credit_code:row.querySelector('[data-party-code]')?.value.trim()||'',
@@ -11110,7 +11244,7 @@ function notifyCaseManagerViewState() {
 }
 function syncSeriesTableStickyOffset() {
   const table = document.querySelector('#seriesChildTableHost .series-table-wrap');
-  const toolbar = document.querySelector('#seriesWorkspace .series-ribbon');
+  const toolbar = document.querySelector('#seriesWorkspace .series-grid-tools-head');
   if (!table || !toolbar) return;
   const tableRect = table.getBoundingClientRect();
   const anchorBottom = toolbar.getBoundingClientRect().bottom;
@@ -11118,7 +11252,8 @@ function syncSeriesTableStickyOffset() {
   table.style.setProperty('--series-table-sticky-top', `${offset}px`);
 }
 function scheduleSeriesViewStateSync() {
-  syncSeriesTableStickyOffset();
+  if (state.seriesWorkspaceTab === 'public') syncSeriesPublicIndex();
+  else syncSeriesTableStickyOffset();
   clearTimeout(seriesViewStateTimer);
   seriesViewStateTimer = setTimeout(notifyCaseManagerViewState, 120);
 }
@@ -11393,7 +11528,7 @@ function offlineSeriesData(id) {
   if (!item) return null;
   const children = (item.series_children || []).map(child => ({...child, display_name:child.series_display_name || child.title, clients:(child.parties||[]).filter(p=>p.party_group==='client').map(p=>p.name).join('、'), opponents:(child.parties||[]).filter(p=>p.party_group!=='client').map(p=>p.name).join('、'), case_no:(child.case_numbers||[]).map(n=>n.case_no).filter(Boolean).join('\n'), court:(child.case_numbers||[]).map(n=>n.court).filter(Boolean).join('\n'), claim_totals:{}, reminder_stats:{overdue:0,next_7_days:0,total:0} }));
   const visibleChildren = children.filter(c => c.source_status !== 'deleted');
-  const stages = {}; visibleChildren.forEach(c => { const k=c.current_stage||'待补充'; stages[k]=(stages[k]||0)+1; });
+  const stages = {}; visibleChildren.forEach(c => { const k=String(c.current_stage||'').trim()||'待补充'; stages[k]=(stages[k]||0)+1; });
   const profile=item.profile||{};const amountColumns=(profile.table_columns||[]).filter(column=>column.semantic_type==='amount');const tableTotals={};let amountCount=0;children.filter(child=>child.source_status!=='deleted').forEach(child=>amountColumns.forEach(column=>{const amount=seriesParseAmount(child[column.key]??child.custom_values?.[column.key]);if(Number.isNaN(amount))return;amountCount+=1;const currency=column.currency||'CNY';tableTotals[currency]=(tableTotals[currency]||0)+amount;}));
   return {...item, profile, common_claims:item.common_claims||[], children, stats:{total:visibleChildren.length,active:visibleChildren.filter(c=>c.source_status==='active').length,archived:visibleChildren.filter(c=>c.source_status==='archived').length,deleted:children.filter(c=>c.source_status==='deleted').length,overdue:0,next_7_days:0,total_reminders:0,stage_distribution:stages,claim_totals:tableTotals,amount_source:amountCount?'table_columns':'structured_claims',amount_columns:amountColumns.map(column=>column.label)}};
 }
@@ -11526,15 +11661,7 @@ async function toggleSeriesTableEditMode(){
   const workspace=state.seriesWorkspace,host=$('seriesChildTableHost');
   state.seriesTableModeSwitching=true;
   try{
-    // Blur starts the save synchronously; wait before replacing the editor DOM.
-    document.querySelector('#seriesChildTableHost .series-cell-rich-input:focus')?.blur();
-    if(seriesPendingCellSaves.size){const results=await Promise.all([...seriesPendingCellSaves]);if(results.includes(false))return;}
-    if(state.seriesWorkspace!==workspace||$('seriesChildTableHost')!==host)return;
-    const dirty=[...document.querySelectorAll('#seriesChildTableHost .series-cell-rich-input')].filter(editor=>seriesRichEditorValue(editor)!==String(editor.dataset.original??''));
-    if(dirty.length){
-      const results=await Promise.all(dirty.map(editor=>{const cell=editor.closest('td');return saveSeriesRichCell(editor,Number(cell.dataset.seriesChildId),cell.dataset.seriesColumnKey);}));
-      if(results.includes(false))return;
-    }
+    try { await flushSeriesTableEditors(); } catch (error) { return toast(error.message); }
     if(state.seriesWorkspace!==workspace||$('seriesChildTableHost')!==host)return;
     const position=captureSeriesTablePosition();
     state.seriesTableEditMode=!state.seriesTableEditMode;
@@ -11543,7 +11670,7 @@ async function toggleSeriesTableEditMode(){
     restoreSeriesTablePosition(position);
     const renderedHost=$('seriesChildTableHost');
     requestAnimationFrame(()=>{if($('seriesChildTableHost')===renderedHost)restoreSeriesTablePosition(position);});
-    toast(state.seriesTableEditMode?'已进入编辑模式：可编辑、选择区域、计算及批量填充':'已退出编辑模式');
+    document.querySelector('.series-workspace-edit-toggle')?.focus({preventScroll:true});
   }finally{
     state.seriesTableModeSwitching=false;
   }
@@ -11592,8 +11719,22 @@ async function switchSeriesWorkspaceTab(tab) {
   return true;
 }
 async function flushSeriesTableEditors(){
-  document.querySelector('#seriesChildTableHost .series-cell-rich-input:focus')?.blur();
-  while(seriesPendingCellSaves.size){const result=await Promise.all([...seriesPendingCellSaves]);if(result.includes(false))throw new Error('请先完成未保存的单元格编辑');}
+  const workspace=state.seriesWorkspace, host=$('seriesChildTableHost');
+  // A previously failed edit can be out of focus and no longer in the pending set.
+  const failed=host?.querySelectorAll('.series-cell-rich-input[aria-invalid="true"]')||[];
+  host?.querySelector('.series-cell-rich-input:focus')?.blur();
+  for(const editor of failed){
+    if (editor._seriesSavePromise) continue;
+    const cell=editor.closest('td');
+    saveSeriesRichCell(editor,Number(cell.dataset.seriesChildId),cell.dataset.seriesColumnKey);
+  }
+  while(seriesPendingCellSaves.size){
+    const result=await Promise.all([...seriesPendingCellSaves]);
+    if(result.includes(false))throw new Error('单元格未保存，已保留输入。请重试或按 Esc 放弃修改。');
+  }
+  if (state.seriesWorkspace===workspace && host?.isConnected && host.querySelector('.series-cell-rich-input[data-series-dirty]')) {
+    throw new Error('请先完成当前单元格编辑');
+  }
 }
 async function openSeriesToolsPanel(){
   if(!requireOnlineAction())return;
@@ -11711,6 +11852,30 @@ async function pasteSeriesSpecial(mode){
   try{if(mode==='formats'){await saveSeriesCellFormatBatch(formatUpdates,{label:'仅粘贴格式'});renderSeriesChildTable();}else await saveSeriesCellBatch(updates,{label:'选择性粘贴'});}catch(e){toast(e.message);}
 }
 
+function seriesIcon(name) {
+  const paths = {
+    overview:'M4 4h6v7H4zM14 4h6v4h-6zM4 15h6v5H4zM14 12h6v8h-6z',
+    children:'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 9h18M3 14.5h18M10 9v11',
+    public:'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Zm0 0v6h6M8 12h8M8 16h6',
+    back:'m14.5 5-7 7 7 7', down:'m6 9 6 6 6-6', next:'m9 5 7 7-7 7',
+    edit:'m15 5 4 4M4 20l4.6-1.1L20 7.5a2.8 2.8 0 0 0-4-4L4.9 15Z',
+    done:'m4 12 5 5L20 6', add:'M12 5v14M5 12h14',
+    intake:'M5 7v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7M3 3h18v4H3zM12 11v6m-3-3h6',
+    agenda:'M7 3v4m10-4v4M3 10h18M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM7 14h2m3 0h2m-7 3h2',
+    overdue:'M12 7v5l3 2m6-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
+    upcoming:'M4 4h16v16H4zM8 2v4m8-4v4M4 9h16M8.5 14l2.5 2.5 4.5-5',
+    needs_review:'M3 10a7 7 0 1 1 14 0 7 7 0 0 1-14 0m12 5 6 6M10 7v3m0 3h.01',
+    summary:'M12 3a9 9 0 1 0 9 9h-9V3Zm4 0v5h5a8 8 0 0 0-5-5Z',
+    ai:'M10 4c1 6 2 8 8 9-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-3 8-9Zm8-2v6m-3-3h6',
+    search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6',
+    undo:'M9 5 3 11l6 6M3 11h11a6 6 0 0 1 6 6v2',
+    redo:'m15 5 6 6-6 6m6-6H10a6 6 0 0 0-6 6v2',
+    trash:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7',
+    filter:'M4 6h16M7 12h10m-7 6h4',
+  };
+  return `<svg class="series-icon" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`;
+}
+
 function seriesWorkspaceMainToolsHtml(stats={}) {
   if(state.seriesWorkspaceTab!=='children')return '';
   const hiddenCount=(state.seriesWorkspace?.children||[]).filter(item=>item.source_status!=='deleted'&&Number(item.series_row_hidden||0)===1).length;
@@ -11719,25 +11884,47 @@ function seriesWorkspaceMainToolsHtml(stats={}) {
   const active=state.seriesRibbonTab||'start';
   const gapLabel = state.seriesGapFilter && SERIES_DATA_GAP_LABELS[state.seriesGapFilter];
   const gapBanner = gapLabel ? `<div class="series-gap-banner"><strong>${gapLabel}</strong><button type="button" class="btn" id="seriesGapClear" onclick="clearSeriesDataGap()">恢复原筛选</button></div>` : '';
-  const editToggle = isOfflineReadonly() ? '' : `<button class="series-workspace-edit-toggle ${editing?'active':''}" type="button" onclick="toggleSeriesTableEditMode()">${editing?'完成编辑':'编辑主表'}</button>`;
-  return `<div class="series-grid-tools-head">${seriesWorkspaceRibbonTabsHtml()}<div class="series-grid-tools-actions">${seriesIntakeButtonHtml()}${editToggle}</div></div>${gapBanner}<div class="series-ribbon" aria-label="主表工具栏">
-    <button class="btn" id="seriesCancelClipboard" type="button" onclick="cancelSeriesTableClipboard()" hidden>取消复制</button>
-    <div class="series-ribbon-group" data-ribbon-panel="start" ${active==='start'?'':'hidden'}><div>${editing?`<button class="btn" id="seriesUndoButton" onclick="undoSeriesEdit()" ${state.seriesUndoStack.length?'':'disabled'}>↶ 撤销</button><button class="btn" id="seriesRedoButton" onclick="redoSeriesEdit()" ${state.seriesRedoStack.length?'':'disabled'}>↷ 重做</button><button class="btn" onclick="seriesClipboardMenuAction('copy')">复制</button><button class="btn" onclick="seriesClipboardMenuAction('cut')">剪切</button><button class="btn" onclick="seriesClipboardMenuAction('paste')">粘贴</button>${seriesSheetBarHtml()}`:'<span class="series-ribbon-label">浏览模式</span>'}</div></div>
+  const editToggle = isOfflineReadonly() ? '' : `<button class="series-workspace-edit-toggle ${editing?'active':''}" type="button" onclick="toggleSeriesTableEditMode()">${seriesIcon(editing?'done':'edit')}${editing?'完成编辑':'编辑主表'}</button>`;
+  const search = `<label class="series-search">${seriesIcon('search')}<input class="input series-main-search" aria-label="搜索表格内容" placeholder="搜索表格内容" value="${esc(state.seriesChildQuery)}" oninput="filterSeriesChildren(this)"></label>`;
+  const stages = ['', ...Object.keys(stats.stage_distribution||{})].map(stage =>
+    `<button class="btn" type="button" data-series-stage="${esc(stage)}" aria-pressed="${stage===(state.seriesStageFilter||'')}" onclick="filterSeriesChildren(this)">${esc(stage||'全部阶段')}</button>`
+  ).join('');
+  return `${gapBanner}<div class="series-grid-tools-head">
+    ${seriesWorkspaceRibbonTabsHtml()}
+    <div class="series-ribbon" aria-label="主表工具栏">
+    ${editing?'':search}
+    <div class="series-ribbon-group" data-ribbon-panel="start" ${active==='start'?'':'hidden'}><div>${editing?`<button class="btn" id="seriesUndoButton" title="撤销" aria-label="撤销" onclick="undoSeriesEdit()" ${state.seriesUndoStack.length?'':'disabled'}>${seriesIcon('undo')}</button><button class="btn" id="seriesRedoButton" title="重做" aria-label="重做" onclick="redoSeriesEdit()" ${state.seriesRedoStack.length?'':'disabled'}>${seriesIcon('redo')}</button><button class="btn" onclick="seriesClipboardMenuAction('copy')">复制</button><button class="btn" onclick="seriesClipboardMenuAction('cut')">剪切</button><button class="btn" onclick="seriesClipboardMenuAction('paste')">粘贴</button>${seriesSheetBarHtml()}`:'<span class="series-ribbon-label" id="seriesBrowseCount"></span>'}</div></div>
     ${editing?`<div class="series-ribbon-group" data-ribbon-panel="insert" ${active==='insert'?'':'hidden'}><span class="series-ribbon-label">行和列</span><div><button class="btn" onclick="openSeriesInsertRowsPanel()">插入行</button><button class="btn" onclick="openSeriesInsertColumnsPanel()">插入列</button><button class="btn" onclick="openSeriesColumnManager()">管理列</button><button class="btn danger" id="seriesDeleteSelectedRows" onclick="deleteSelectedSeriesRows()" ${state.seriesSelectedChildIds.size?'':'disabled'}>删除所选行</button></div></div>`:''}
-    <div class="series-ribbon-group" data-ribbon-panel="data" ${active==='data'?'':'hidden'}><span class="series-ribbon-label">查找与筛选</span><div><input class="input series-main-search" placeholder="搜索表格内容" value="${esc(state.seriesChildQuery)}" oninput="state.seriesChildQuery=this.value;renderSeriesChildTable()"><select class="input" id="seriesStageFilter" onchange="state.seriesStageFilter=this.value;renderSeriesChildTable()"><option value="">全部阶段</option>${Object.keys(stats.stage_distribution||{}).map(x=>`<option ${state.seriesStageFilter === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><button class="btn" onclick="clearSeriesTableFilters()">清除筛选/排序</button>${editing?'<button class="btn" onclick="openSeriesToolsPanel()">查找与填充</button>':''}</div></div>
+    <div class="series-ribbon-group" data-ribbon-panel="data" ${active==='data'?'':'hidden'}><div>${editing?search:''}<button class="btn" onclick="clearSeriesTableFilters()">清除筛选和排序</button>${editing?'<button class="btn" onclick="openSeriesToolsPanel()">查找与填充</button>':''}<div class="series-stages" role="group" aria-label="按阶段筛选">${stages}</div></div></div>
     ${editing?`<div class="series-ribbon-group" data-ribbon-panel="view" ${active==='view'?'':'hidden'}><span class="series-ribbon-label">视图</span><div><button class="btn" onclick="openSeriesAdvancedPanel()">视图与列设置</button><button class="btn" id="seriesHiddenRowsToggle" onclick="toggleSeriesHiddenRowsView()">${state.seriesShowHiddenRows?'收起隐藏行':'显示隐藏行'}${hiddenCount?`（${hiddenCount}）`:''}</button><button class="btn" id="seriesHideSelectedRows" onclick="setSelectedSeriesRowsHidden(${state.seriesShowHiddenRows?'false':'true'})" ${state.seriesSelectedChildIds.size?'':'disabled'}>${state.seriesShowHiddenRows?'恢复所选行':'隐藏所选行'}</button></div></div>`:''}
-    <span id="seriesSelectionSummary" class="series-paste-help"></span>
-    ${editing?`<button class="btn series-selection-batch" id="seriesSelectionBatch" type="button" onclick="openSeriesBatchPanel()"${state.seriesSelectedChildIds.size?'':' hidden'}>批量操作</button>`:''}
+    </div>
+    <div class="series-grid-tools-actions">${seriesIntakeButtonHtml()}${editToggle}</div>
   </div>`;
 }
+async function filterSeriesChildren(control) {
+  const search=control.matches('input');
+  // A pending blur save can reject the redraw. Keep the controls and displayed rows in sync.
+  if (seriesPendingCellSaves.size) await Promise.all([...seriesPendingCellSaves]);
+  if (!control.isConnected) return;
+  if (document.querySelector('#seriesChildTableHost .series-cell-rich-input[data-series-dirty]')) {
+    if (search) control.value=state.seriesChildQuery;
+    return toast('请先保存单元格，或按 Esc 放弃修改');
+  }
+  if (search) state.seriesChildQuery=control.value;
+  else {
+    state.seriesStageFilter=control.dataset.seriesStage;
+    for (const item of control.parentElement.children) item.setAttribute('aria-pressed',String(item===control));
+  }
+  renderSeriesChildTable();
+}
 function seriesIntakeButtonHtml() {
-  return isOfflineReadonly() ? '' : '<button type="button" class="series-intake-entry" onclick="openSeriesIntake()">材料收案</button>';
+  return isOfflineReadonly() ? '' : `<button type="button" class="series-intake-entry" onclick="openSeriesIntake()">${seriesIcon('intake')}材料收案</button>`;
 }
 function seriesWorkspaceRibbonTabsHtml() {
   if(state.seriesWorkspaceTab!=='children')return '';
   const editing=!isOfflineReadonly()&&state.seriesTableEditMode;
   const active=state.seriesRibbonTab||'start';
-  const tabs=editing?[['start','开始'],['insert','插入'],['data','数据'],['view','视图']]:[['start','开始'],['data','数据']];
+  const tabs=editing?[['start','开始'],['insert','插入'],['data','数据'],['view','视图']]:[['start','浏览'],['data','数据']];
   return `<div class="series-ribbon-tabs" role="tablist" aria-label="表格工具分类" data-active="${active}">${tabs.map(([key,label])=>`<button type="button" role="tab" data-ribbon-tab="${key}" aria-selected="${active===key}" class="${active===key?'active':''}" onclick="setSeriesRibbonTab('${key}')">${label}</button>`).join('')}</div>`;
 }
 function setSeriesRibbonTab(tab){
@@ -11749,7 +11936,10 @@ function setSeriesRibbonTab(tab){
 }
 function seriesPublicInfoHtml(data) {
   if(state.seriesPublicEditMode)return `<div class="series-tab-panel public series-public-edit">
-    <div class="series-public-edit-intro"><strong>编辑系列案公共信息</strong><span>这里的当事人、案情、合同、请求、联系信息和备忘共同适用于整个系列。</span></div>
+    <div class="series-public-edit-intro"><strong>编辑公共信息</strong><span>以下修改适用于整个系列。</span>
+      <button type="button" class="btn" onclick="cancelSeriesPublicEdit()">取消</button>
+      <button type="button" class="btn primary" onclick="saveSeriesTemplate()">保存公共信息</button>
+    </div>
     ${seriesParentFormHtml(data,false)}
   </div>`;
   const stats=data.stats||{}, profile=data.profile||{}, contactData=seriesPublicContactData(data);
@@ -11760,17 +11950,35 @@ function seriesPublicInfoHtml(data) {
   const claims=(data.common_claims||[]).map(item=>`<li><strong>${esc(item.claim_text||item.claim_code||'请求项')}</strong>${item.amount_text?` · ${esc(item.currency||'CNY')} ${esc(item.amount_text)}`:''}${item.legal_basis?`<br><span class="series-paste-help">${esc(item.legal_basis)}</span>`:''}</li>`).join('')||'<li>暂无共同请求</li>';
   const inline=state.seriesPublicInlineEditKey;
   const fieldAttrs=key=>`data-series-public-field-key="${esc(key)}"`;
-  const textSection=(field,label,value,content='')=>{if(seriesPublicFieldHidden(field))return '';label=seriesPublicFieldLabel(field,label);return inline===field?`<section class="series-public-section series-public-inline-edit" ${fieldAttrs(field)}><h3>${esc(label)}</h3><textarea class="input series-public-inline-value" id="seriesPublicInlineValue" oninput="resizeSeriesPublicInlineEditor(this)">${esc(value)}</textarea><p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesPublicField('${esc(field)}')">保存</button></p></section>`:`<section class="series-public-section" ${fieldAttrs(field)}><h3>${esc(label)} <button class="btn" type="button" onclick="openSeriesPublicFieldEditor('${esc(field)}')">编辑</button></h3>${content||`<p>${formatMulti(String(value||'暂无记录'))}</p>`}</section>`;};
+  const textSection=(field,label,value,content='')=>{if(seriesPublicFieldHidden(field))return '';label=seriesPublicFieldLabel(field,label);return inline===field?`<section class="series-public-section series-public-inline-edit" ${fieldAttrs(field)}><h3>${esc(label)}</h3><textarea aria-label="${esc(label)}" class="input series-public-inline-value" id="seriesPublicInlineValue" oninput="resizeSeriesPublicInlineEditor(this)">${esc(value)}</textarea><p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesPublicField('${esc(field)}')">保存</button></p></section>`:`<section class="series-public-section" ${fieldAttrs(field)}><h3>${esc(label)} <button class="btn" type="button" onclick="openSeriesPublicFieldEditor('${esc(field)}')">编辑</button></h3>${content||`<p>${formatMulti(String(value||'暂无记录'))}</p>`}</section>`;};
+  const customEditor=(key='',label='',value='')=>`<section class="series-public-section series-public-inline-edit" ${key?fieldAttrs(key):''}>
+    <h3>${key?'编辑':'新增'}自定义字段</h3>
+    <label class="series-custom-label" for="seriesCustomFieldLabel">字段名称</label>
+    <input class="input" id="seriesCustomFieldLabel" value="${esc(label)}" placeholder="例如：共同争议焦点">
+    <label class="series-custom-label" for="seriesCustomFieldValue">字段内容</label>
+    <textarea class="input series-public-inline-value" id="seriesCustomFieldValue" oninput="resizeSeriesPublicInlineEditor(this)" placeholder="填写字段内容">${esc(value)}</textarea>
+    <p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesPublicField(this.closest('section').dataset.seriesPublicFieldKey || 'custom:')">保存</button></p>
+  </section>`;
   const customFields=(profile.custom_fields||[]).map(field=>{
     const fieldKey=`custom:${field.key}`;
     if(seriesPublicFieldHidden(fieldKey))return '';
     const label=seriesPublicFieldLabel(fieldKey,field.label);
-    if(inline===fieldKey)return `<section class="series-public-section series-public-inline-edit" ${fieldAttrs(fieldKey)}><h3>编辑自定义字段</h3><input class="input" id="seriesCustomFieldLabel" value="${esc(label||'')}" placeholder="字段名称"><textarea class="input series-public-inline-value" id="seriesCustomFieldValue" oninput="resizeSeriesPublicInlineEditor(this)">${esc(field.value||'')}</textarea><p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesCustomField('${esc(field.key)}')">保存</button></p></section>`;
-    return `<section class="series-public-section" ${fieldAttrs(fieldKey)}><h3>${esc(label)} <button class="btn" type="button" onclick="openSeriesCustomFieldEditor('${esc(field.key)}')">编辑</button></h3><p>${formatMulti(String(field.value||'暂无记录'))}</p></section>`;
+    if(inline===fieldKey)return customEditor(fieldKey,label,field.value);
+    return `<section class="series-public-section" ${fieldAttrs(fieldKey)}><h3>${esc(label)} <button class="btn" type="button" onclick="openSeriesPublicFieldEditor(this.closest('section').dataset.seriesPublicFieldKey)">编辑</button></h3><p>${formatMulti(String(field.value||'暂无记录'))}</p></section>`;
   }).join('');
-  const newCustomField=inline==='custom:new'?`<section class="series-public-section series-public-inline-edit"><h3>新增自定义字段</h3><input class="input" id="seriesCustomFieldLabel" placeholder="字段名称，例如：共同争议焦点"><textarea class="input series-public-inline-value" id="seriesCustomFieldValue" oninput="resizeSeriesPublicInlineEditor(this)" placeholder="字段内容"></textarea><p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesCustomField()">保存</button></p></section>`:`<section class="series-public-section"><h3>自定义字段</h3><p><button class="btn" type="button" onclick="openSeriesCustomFieldEditor()">＋ 新增自定义字段</button></p></section>`;
+  const newCustomField=offline?'':inline==='custom:'?customEditor():`<section class="series-public-section series-public-add"><button class="btn" type="button" onclick="openSeriesCustomFieldEditor()">${seriesIcon('add')}新增自定义字段</button></section>`;
   return `<div class="series-tab-panel public">
-    <div class="series-stats">${seriesStat('子案总数',stats.total||0)}${seriesStat('在办',stats.active||0)}${seriesStat('已结案',stats.archived||0)}${seriesStat('过去日期记录',offline?'—':stats.overdue||0,'',offline?'离线时不可用':'含历史日程')}${seriesStat('未来7日日期记录',offline?'—':stats.next_7_days||0,'',offline?'离线时不可用':'')}${seriesStat('请求金额',seriesMoney(stats.claim_totals),'',stats.amount_source==='table_columns'?`汇总：${(stats.amount_columns||[]).join('、')}`:'汇总结构化请求项')}</div>
+    <div class="series-stats">
+      ${seriesStat('子案总数',stats.total||0)}${seriesStat('在办',stats.active||0)}${seriesStat('已结案',stats.archived||0)}
+      ${seriesStat('过去日期记录',offline?'—':stats.overdue||0,'',offline?'离线时不可用':'含历史日程')}
+      ${seriesStat('未来 7 日记录',offline?'—':stats.next_7_days||0,'',offline?'离线时不可用':'')}
+      ${seriesOverviewAmountHtml(stats)}
+    </div>
+    <aside class="series-public-rail">
+      <div class="series-public-index-title">公共信息${offline?'':`<button type="button" onclick="openSeriesPublicFieldOrderPanel()">排列字段</button>`}</div>
+      <nav class="series-public-index" aria-label="公共信息目录"></nav>
+      ${offline?'':`<button type="button" class="series-public-edit-all" onclick="editSeriesTemplate()">${seriesIcon('edit')}编辑公共信息</button>`}
+    </aside>
     <div class="series-public-grid">
       ${seriesPublicFieldHidden('parties')?'':inline==='parties'?`<section class="series-public-section series-public-inline-edit full" ${fieldAttrs('parties')}><h3>${esc(seriesPublicFieldLabel('parties','共同当事人'))}</h3>${seriesPartyEditorHtml(parties,'seriesPublicParties',false)}<p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesPublicField('parties')">保存</button></p></section>`:`<section class="series-public-section full" ${fieldAttrs('parties')}><h3>${esc(seriesPublicFieldLabel('parties','共同当事人'))} <button class="btn" type="button" onclick="openSeriesPublicFieldEditor('parties')">编辑</button></h3><div class="series-public-parties">${partyHtml}</div>${relatedParties.length?`<p class="series-paste-help">子案涉及：${esc(relatedParties.map(item=>item.name).filter(Boolean).join('、'))}</p>`:''}</section>`}
       ${textSection('title','系列案件名称',data.title||'')}
@@ -11782,13 +11990,19 @@ function seriesPublicInfoHtml(data) {
         <h3>${esc(seriesPublicFieldLabel('common_claims','共同诉讼／仲裁请求'))}</h3>${seriesPublicClaimEditorHtml(data.common_claims||[])}
         <p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesPublicField('common_claims')">保存</button></p></section>`
         :textSection('common_claims','共同诉讼／仲裁请求','',`<ol class="series-public-list">${claims}</ol>`)}
-      <section class="series-public-section" ${fieldAttrs('stage_distribution')}><h3>子案阶段分布</h3><p>${esc(seriesStageText(stats.stage_distribution))}</p></section>
-      ${customFields}${newCustomField}
-      ${inline==='series_memo'?`<section class="series-public-section series-public-inline-edit full series-public-contact" ${fieldAttrs('series_memo')}><h3>共同联系与备忘</h3><div class="series-paste-help series-public-contact-help">可添加多组联系人和案件备忘；保存后，非编辑模式将按相同分类显示。</div><div class="series-form-grid series-public-inline-contact-form"><div class="full">${contactEditorHtml(contactData,{includeDisplayColumns:false,publicEditor:true})}</div></div><p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesPublicField('series_memo')">保存</button></p></section>`:`<section class="series-public-section full series-public-contact" ${fieldAttrs('series_memo')}><h3>共同联系与备忘 <button class="btn" type="button" onclick="openSeriesPublicFieldEditor('series_memo')">编辑联系与备忘</button></h3>${caseContactHub(contactData, false, { includeMemo: true })}</section>`}
+      ${seriesPublicFieldHidden('stage_distribution')?'':`<section class="series-public-section" ${fieldAttrs('stage_distribution')}><h3>${esc(seriesPublicFieldLabel('stage_distribution','子案阶段分布'))}</h3><p>${esc(seriesStageText(stats.stage_distribution))}</p></section>`}
+      ${customFields}
+      ${seriesPublicFieldHidden('series_memo')?'':inline==='series_memo'?`<section class="series-public-section series-public-inline-edit full series-public-contact" ${fieldAttrs('series_memo')}><h3>${esc(seriesPublicFieldLabel('series_memo','共同联系与备忘'))}</h3><div class="series-paste-help series-public-contact-help">可按类别添加多组联系人和案件备忘。</div><div class="series-form-grid series-public-inline-contact-form"><div class="full">${contactEditorHtml(contactData,{includeDisplayColumns:false,publicEditor:true})}</div></div><p><button class="btn" type="button" onclick="cancelSeriesPublicInlineEdit()">取消</button><button class="btn primary" type="button" onclick="saveSeriesPublicField('series_memo')">保存</button></p></section>`:`<section class="series-public-section full series-public-contact" ${fieldAttrs('series_memo')}><h3>${esc(seriesPublicFieldLabel('series_memo','共同联系与备忘'))} <button class="btn" type="button" onclick="openSeriesPublicFieldEditor('series_memo')">编辑联系与备忘</button></h3>${caseContactHub(contactData, false, { includeMemo: true })}</section>`}
+      ${newCustomField}
     </div>
   </div>`;
 }
-function resizeSeriesPublicInlineEditor(input){if(input?.tagName!=='TEXTAREA')return;input.style.height='auto';input.style.height=`${input.scrollHeight}px`;}
+function resizeSeriesPublicInlineEditor(input) {
+  const scrollTop=input.scrollTop;
+  input.style.height='auto';
+  input.style.height=`${input.scrollHeight+input.offsetHeight-input.clientHeight}px`;
+  input.scrollTop=scrollTop;
+}
 function seriesPublicFieldSettings(){return state.seriesWorkspace?.profile?.public_field_settings||[];}
 function seriesPublicFieldSetting(key){return seriesPublicFieldSettings().find(item=>item.key===key)||{};}
 function seriesPublicFieldLabel(key,fallback){return seriesPublicFieldSetting(key).label||fallback;}
@@ -11821,7 +12035,75 @@ function seriesPublicChanges(workspace,next,initial,expectedValues) {
       ? [] : [[field,{expected,value}]];
   }));
 }
-function prepareSeriesPublicFieldOrder(){const grid=document.querySelector('#seriesWorkspace .series-public-grid');if(!grid)return;const order=state.seriesWorkspace?.profile?.public_field_order||[],rank=new Map(order.map((key,index)=>[key,index]));const cards=[...grid.children];cards.sort((a,b)=>{const ar=rank.has(a.dataset.seriesPublicFieldKey)?rank.get(a.dataset.seriesPublicFieldKey):Number.MAX_SAFE_INTEGER,br=rank.has(b.dataset.seriesPublicFieldKey)?rank.get(b.dataset.seriesPublicFieldKey):Number.MAX_SAFE_INTEGER;return ar-br;}).forEach(card=>grid.appendChild(card));}
+function prepareSeriesPublicFieldOrder() {
+  const body = $('seriesWorkspaceBody');
+  const grid = body.querySelector('.series-public-grid');
+  if (!grid) return;
+  const nav = body.querySelector('.series-public-index');
+  const order = state.seriesWorkspace.profile?.public_field_order || [];
+  const rank = new Map(order.map((key,index)=>[key,index]));
+  const fields = [...grid.querySelectorAll(':scope > [data-series-public-field-key]')];
+  const position = field => rank.get(field.dataset.seriesPublicFieldKey) ?? order.length;
+  fields.sort((a,b)=>position(a)-position(b));
+  grid.prepend(...fields);
+  nav.replaceChildren();
+  const offline = isOfflineReadonly();
+  fields.forEach((field, i) => {
+    field.id = `seriesPublicSection${i}`;
+    const heading = field.querySelector('h3');
+    const edit = heading.querySelector('button');
+    const label = field.querySelector('#seriesCustomFieldLabel')?.value || heading.firstChild?.textContent.trim() || '未命名字段';
+    if (offline) edit?.remove();
+    else if (edit) {
+      edit.innerHTML = seriesIcon('edit') + '编辑';
+      edit.setAttribute('aria-label', '编辑' + label);
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    const caption = document.createElement('span');
+    button.title = caption.textContent = label;
+    button.append(caption);
+    button.setAttribute('aria-controls', field.id);
+    button.onclick = () => {
+      const rail = nav.parentElement;
+      const inset = getComputedStyle(nav).flexDirection === 'row' ? rail.offsetHeight + 12 : 12;
+      body.scrollTop += field.getBoundingClientRect().top - body.getBoundingClientRect().top - inset;
+      heading.tabIndex = -1;
+      heading.focus({preventScroll:true});
+      syncSeriesPublicIndex(button);
+    };
+    nav.append(button);
+  });
+  requestAnimationFrame(()=>syncSeriesPublicIndex());
+}
+
+function syncSeriesPublicIndex(target) {
+  const body = $('seriesWorkspaceBody');
+  const nav = body.querySelector('.series-public-index');
+  if (!nav?.firstElementChild) return;
+  const rail = nav.parentElement;
+  const narrow = getComputedStyle(nav).flexDirection === 'row';
+  const top = body.getBoundingClientRect().top + (narrow ? rail.offsetHeight : 0) + 20;
+  const previous = nav.querySelector('[aria-current]');
+  let active = nav.firstElementChild;
+  if (target?.parentElement === nav) active = target;
+  else if (body.scrollTop > 0 && body.scrollTop + body.clientHeight >= body.scrollHeight - 1) {
+    // Several short sections can share the last viewport.
+    active = previous && $(previous.getAttribute('aria-controls')).getBoundingClientRect().top >= top - 12
+      ? previous : nav.lastElementChild;
+  } else {
+    for (const button of nav.children) {
+      if ($(button.getAttribute('aria-controls')).getBoundingClientRect().top > top) break;
+      active = button;
+    }
+  }
+  if (active === previous) return;
+  previous?.removeAttribute('aria-current');
+  active.setAttribute('aria-current','location');
+  const viewport = nav.getBoundingClientRect(), item = active.getBoundingClientRect();
+  if (item.top < viewport.top || item.bottom > viewport.bottom) nav.scrollTop += item.top - viewport.top;
+  if (item.left < viewport.left || item.right > viewport.right) nav.scrollLeft += item.left - viewport.left;
+}
 function seriesPublicFieldDefinitions(){const custom=(state.seriesWorkspace?.profile?.custom_fields||[]).map(field=>({key:`custom:${field.key}`,label:seriesPublicFieldLabel(`custom:${field.key}`,field.label||'未命名自定义字段'),custom:true}));return [{key:'parties',label:'共同当事人'},{key:'title',label:'系列案件名称'},{key:'case_type',label:'案件类型（案由）'},{key:'current_stage',label:'当前阶段（系列层）'},{key:'common_facts',label:'共同基本案情'},{key:'common_contract_terms',label:'共同合同条款'},{key:'common_claims',label:'共同诉讼／仲裁请求'},{key:'stage_distribution',label:'子案阶段分布'},...custom,{key:'series_memo',label:'共同联系与备忘'}].map(field=>({...field,label:seriesPublicFieldLabel(field.key,field.label)}));}
 function currentSeriesPublicFieldOrder(){const fields=seriesPublicFieldDefinitions(),valid=new Set(fields.map(field=>field.key)),saved=state.seriesWorkspace?.profile?.public_field_order||[];return [...saved.filter(key=>valid.has(key)),...fields.map(field=>field.key).filter(key=>!saved.includes(key))];}
 function renderSeriesPublicFieldOrderPanel() {
@@ -11832,11 +12114,11 @@ function renderSeriesPublicFieldOrderPanel() {
     const field=definitions.get(key), setting=draft.settings.find(item=>item.key===key);
     const hidden=setting?.hidden===true, label=setting?.label||field?.label||key, custom=key.startsWith('custom:');
     return `<div class="series-column-item ${hidden?'is-hidden':''}" data-series-public-field-key="${esc(key)}" draggable="true"
-      ondragstart="startSeriesPublicFieldOrderDrag(event,'${esc(key)}')" ondragover="dragOverSeriesPublicFieldOrder(event)" ondragleave="event.currentTarget.classList.remove('drag-over')"
-      ondrop="dropSeriesPublicFieldOrder(event,'${esc(key)}')" ondragend="finishSeriesPublicFieldOrderDrag()">
-      <span>${index+1}</span><strong>⋮⋮</strong><input class="input" aria-label="字段名称" value="${esc(label)}" oninput="updateSeriesPublicFieldLabel('${esc(key)}',this.value)">
-      <button class="btn" type="button" onclick="toggleSeriesPublicFieldHidden('${esc(key)}')">${hidden?'显示':'隐藏'}</button>
-      ${custom?`<button class="btn danger" type="button" onclick="deleteSeriesCustomFieldFromManager('${esc(key)}')">删除字段</button>`:''}</div>`;
+      ondragstart="startSeriesPublicFieldOrderDrag(event,this.dataset.seriesPublicFieldKey)" ondragover="dragOverSeriesPublicFieldOrder(event)" ondragleave="event.currentTarget.classList.remove('drag-over')"
+      ondrop="dropSeriesPublicFieldOrder(event,this.dataset.seriesPublicFieldKey)" ondragend="finishSeriesPublicFieldOrderDrag()">
+      <span>${index+1}</span><strong>⋮⋮</strong><input class="input" aria-label="字段名称" value="${esc(label)}" oninput="updateSeriesPublicFieldLabel(this.parentElement.dataset.seriesPublicFieldKey,this.value)">
+      <button class="btn" type="button" onclick="toggleSeriesPublicFieldHidden(this.parentElement.dataset.seriesPublicFieldKey)">${hidden?'显示':'隐藏'}</button>
+      ${custom?`<button class="btn danger" type="button" onclick="deleteSeriesCustomFieldFromManager(this.parentElement.dataset.seriesPublicFieldKey)">删除字段</button>`:''}</div>`;
   }).join('');
 }
 async function openSeriesPublicFieldOrderPanel() {
@@ -11933,7 +12215,20 @@ function collectSeriesPublicEditor(field,customKey) {
   }
   if (field==='parties') return {parties:collectSeriesPartyEditor('seriesPublicParties',true)};
   if (field==='common_claims') return {common_claims:collectSeriesPublicClaims()};
-  if (field.startsWith('custom:')) return {[`custom:${customKey}`]:{key:customKey,label:val('seriesCustomFieldLabel'),value:val('seriesCustomFieldValue')}};
+  if (field.startsWith('custom:')) {
+    const key=`custom:${customKey}`, label=val('seriesCustomFieldLabel');
+    const custom={key:customKey,label,value:val('seriesCustomFieldValue')};
+    const values={[key]:custom};
+    // A name set in 排列字段 is an alias. Edit it without replacing the original name.
+    const settings=seriesPublicValue(state.seriesWorkspace,'public_field_settings');
+    const alias=settings.find(item=>item.key===key && item.label);
+    if (alias) {
+      custom.label=seriesPublicValue(state.seriesWorkspace,key).label;
+      alias.label=label;
+      values.public_field_settings=settings;
+    }
+    return values;
+  }
   return {[field]:val(field==='case_type'?'seriesPublicCaseType':'seriesPublicInlineValue')};
 }
 function currentSeriesPublicEditor() {
@@ -12021,7 +12316,11 @@ async function persistSeriesPublicUpdate(changes,successMessage) {
     toast(successMessage);
     return true;
   } catch(error) {
-    if (state.seriesWorkspace===workspace) toast(error.message);
+    if (state.seriesWorkspace===workspace) {
+      const message=error.status>=500 && error.message==='Internal Server Error'
+        ? '服务器未能保存公共信息，输入已保留。请稍后重试。' : error.message;
+      toast(message);
+    }
     return false;
   } finally {
     state.seriesPublicSaving=null;
@@ -12041,8 +12340,19 @@ async function openSeriesPublicFieldEditor(field) {
   closeSeriesSide();
   state.seriesPublicEditMode=field==='all';
   state.seriesPublicInlineEditKey=field==='all'?'':field;
-  const customKey=field==='custom:new'?`custom_${Date.now().toString(36)}_${++seriesEditorRowSeed}`:field.slice(7);
+  const customKey=field==='custom:'?`custom_${Date.now().toString(36)}_${++seriesEditorRowSeed}`:field.slice(7);
   renderSeriesWorkspace();
+  const body=$('seriesWorkspaceBody');
+  if (field==='all') body.scrollTop=0;
+  else {
+    const section=body.querySelector('.series-public-inline-edit');
+    // Focus now so the layout pass cannot steal focus back from the next field.
+    section?.querySelector('input:not([type="hidden"],[type="radio"]), textarea')?.focus({preventScroll:true});
+    requestAnimationFrame(()=>{
+      if (!section?.isConnected) return;
+      section.scrollIntoView({block:'nearest'});
+    });
+  }
   const initial=collectSeriesPublicEditor(field,customKey);
   const expected=Object.fromEntries(Object.keys(initial).map(key=>[key,seriesPublicValue(workspace,key)]));
   state.seriesPublicEditor={field,customKey,workspace,initial,expected};
@@ -12053,11 +12363,11 @@ async function saveSeriesPublicField(field) {
   if ($('seriesPublicClaimPaste')?.value.trim()) return toast('请先添加已粘贴的共同请求，或清空粘贴框');
   const values=collectSeriesPublicEditor(field,editor.customKey);
   if ('title' in values&&!values.title) return toast('请填写系列案件名称');
-  if (field.startsWith('custom:')&&!values[`custom:${editor.customKey}`].label) return toast('请填写字段名称');
+  if (field.startsWith('custom:')&&!$('seriesCustomFieldLabel').value.trim()) return toast('请填写字段名称');
   await persistSeriesPublicUpdate(seriesPublicChanges(editor.workspace,values,editor.initial,editor.expected),'公共信息已保存');
 }
-function openSeriesCustomFieldEditor(key='') { return openSeriesPublicFieldEditor(`custom:${key||'new'}`); }
-function saveSeriesCustomField(key='') { return saveSeriesPublicField(`custom:${key||'new'}`); }
+function openSeriesCustomFieldEditor(key='') { return openSeriesPublicFieldEditor(`custom:${key}`); }
+function saveSeriesCustomField(key='') { return saveSeriesPublicField(`custom:${key}`); }
 function closeSeriesActionsMenu(){const menu=$('seriesActionsMenu'),toggle=$('seriesActionsToggle');if(menu)menu.hidden=true;if(toggle)toggle.setAttribute('aria-expanded','false');}
 function toggleSeriesActionsMenu(){const menu=$('seriesActionsMenu'),toggle=$('seriesActionsToggle');if(!menu||!toggle)return;menu.hidden=!menu.hidden;toggle.setAttribute('aria-expanded',String(!menu.hidden));if(!menu.hidden)menu.querySelector('button')?.focus();}
 function handleSeriesActionsKeydown(event) {
@@ -12080,6 +12390,18 @@ function chooseSeriesPreferredTab(tab) {
 }
 document.addEventListener('pointerdown',event=>{if(!event.target.closest?.('.series-actions-wrap'))closeSeriesActionsMenu();},true);
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('seriesActionsMenu')?.hidden){closeSeriesActionsMenu();$('seriesActionsToggle')?.focus();}});
+function renderSeriesWorkspaceActions(data,tab,readonly) {
+  const overview=tab==='overview', children=tab==='children';
+  const preferredTab = seriesPreferredTab(data.id);
+  const preferenceActions = `<div class="series-actions-separator"></div><div role="group" aria-label="默认打开页面"><span class="series-actions-label">默认打开页面</span>${Object.entries(SERIES_WORKSPACE_TAB_LABELS).map(([key,label]) =>
+    `<button role="menuitemradio" data-series-preferred-tab="${key}" aria-checked="${key === preferredTab}" onclick="chooseSeriesPreferredTab('${key}')"><span>${label}</span><span class="series-preference-check" aria-hidden="true">✓</span></button>`).join('')}</div>`;
+  const childActions=overview || readonly ? '' : children
+    ? `<button role="menuitem" onclick="closeSeriesActionsMenu();$('seriesImportFile').click()"><span>导入 Excel</span><small>将表格导入系列案件</small></button><button role="menuitem" onclick="closeSeriesActionsMenu();exportSeriesWorkbook()"><span>导出 Excel</span><small>下载当前系列工作簿</small></button><button role="menuitem" onclick="closeSeriesActionsMenu();openSeriesImportHistory()"><span>导入历史</span><small>查看及恢复历史版本</small></button>${state.seriesTableEditMode?'<button role="menuitem" onclick="closeSeriesActionsMenu();openSeriesBatchPanel()"><span>批量操作</span><small>批量处理所选子案</small></button>':''}`
+    : (state.seriesPublicEditMode?'<button role="menuitem" onclick="closeSeriesActionsMenu();cancelSeriesPublicEdit()"><span>取消编辑</span></button><button role="menuitem" onclick="closeSeriesActionsMenu();saveSeriesTemplate()"><span>保存公共信息</span></button>':'<button role="menuitem" onclick="closeSeriesActionsMenu();openSeriesPublicFieldOrderPanel()"><span>排列字段</span></button><button role="menuitem" onclick="closeSeriesActionsMenu();editSeriesTemplate()"><span>编辑公共信息</span></button>');
+  const hasPublicDraft = state.seriesPublicEditMode || state.seriesPublicInlineEditKey || state.seriesSideSession?.publicFields;
+  const lifecycleActions=readonly||hasPublicDraft?'':`<div class="series-actions-separator"></div><button role="menuitem" onclick="closeSeriesActionsMenu();archiveSeries()"><span>结案归档</span><small>归档当前系列案件</small></button><button role="menuitem" class="danger" onclick="closeSeriesActionsMenu();deleteSeries(${Number(data.id)})"><span>删除系列案件</span><small>移入垃圾站</small></button>`;
+  $('seriesWorkspaceActions').innerHTML = `<button class="series-back-link" type="button" onclick="closeSeriesWorkspace()" aria-label="返回案件列表">${seriesIcon('back')}<span>案件列表</span></button>${readonly?'<span class="tag">离线只读</span>':''}<div class="series-actions-wrap"><button class="series-actions-toggle" id="seriesActionsToggle" type="button" aria-haspopup="menu" aria-expanded="false" onclick="toggleSeriesActionsMenu()">系列操作${seriesIcon('down')}</button><div class="series-actions-menu" id="seriesActionsMenu" role="menu" aria-label="系列操作" onkeydown="handleSeriesActionsKeydown(event)" hidden>${childActions}${preferenceActions}${lifecycleActions}</div></div>`;
+}
 function renderSeriesWorkspace() {
   if(seriesPendingCellSaves.size){
     if(!renderSeriesWorkspace._waiting){
@@ -12090,6 +12412,7 @@ function renderSeriesWorkspace() {
   }
   const data = state.seriesWorkspace;
   if (!data || data.creating) return;
+  if (document.querySelector('#seriesChildTableHost .series-cell-rich-input[data-series-dirty]')) return toast('请先保存单元格，或按 Esc 放弃修改');
   const tab = state.seriesWorkspaceTab;
   const overview = tab === 'overview';
   const stats = (overview ? state.seriesOverview?.stats : data.stats) || {};
@@ -12098,28 +12421,30 @@ function renderSeriesWorkspace() {
   $('seriesWorkspaceTitle').textContent = current.title || '系列案件';
   $('seriesWorkspaceTitle').title = current.title || '系列案件';
   $('seriesWorkspaceSubtitle').textContent = `${current.case_type || '待补充案由'} · ${stats.total || 0} 个子案 · ${seriesStageText(stats.stage_distribution)}`;
+  $('seriesWorkspaceSubtitle').title = $('seriesWorkspaceSubtitle').textContent;
   $('seriesWorkspace').classList.toggle('table-focus', children && state.seriesTableFocusMode);
   const nav = $('seriesWorkspaceNav');
   nav.hidden = false;
   if (!nav.firstElementChild) {
     nav.innerHTML = `<div class="series-view-segments">${Object.entries(SERIES_WORKSPACE_TAB_LABELS).map(([key,label]) =>
-      `<button type="button" class="series-view-tab" data-series-workspace-tab="${key}" onclick="switchSeriesWorkspaceTab('${key}')">${label}</button>`).join('')}</div>`;
+      `<button type="button" class="series-view-tab" data-series-workspace-tab="${key}" onclick="switchSeriesWorkspaceTab('${key}')">${seriesIcon(key)}${label}</button>`).join('')}</div>`;
   }
   for (const button of nav.querySelectorAll('[data-series-workspace-tab]')) {
     if (button.dataset.seriesWorkspaceTab === tab) button.setAttribute('aria-current','page');
     else button.removeAttribute('aria-current');
   }
-  const preferredTab = seriesPreferredTab(data.id);
-  const preferenceActions = `<div class="series-actions-separator"></div><div role="group" aria-label="默认打开页面"><span class="series-actions-label">默认打开页面</span>${Object.entries(SERIES_WORKSPACE_TAB_LABELS).map(([key,label]) =>
-    `<button role="menuitemradio" data-series-preferred-tab="${key}" aria-checked="${key === preferredTab}" onclick="chooseSeriesPreferredTab('${key}')"><span>${label}</span><span class="series-preference-check" aria-hidden="true">✓</span></button>`).join('')}</div>`;
   const readonly = isOfflineReadonly();
-  const childActions=overview || readonly ? '' : children
-    ? `<button role="menuitem" onclick="closeSeriesActionsMenu();$('seriesImportFile').click()"><span>导入 Excel</span><small>将表格导入系列案件</small></button><button role="menuitem" onclick="closeSeriesActionsMenu();exportSeriesWorkbook()"><span>导出 Excel</span><small>下载当前系列工作簿</small></button><button role="menuitem" onclick="closeSeriesActionsMenu();openSeriesImportHistory()"><span>导入历史</span><small>查看及恢复历史版本</small></button>${state.seriesTableEditMode?'<button role="menuitem" onclick="closeSeriesActionsMenu();openSeriesBatchPanel()"><span>批量操作</span><small>批量处理所选子案</small></button>':''}`
-    : (state.seriesPublicEditMode?'<button role="menuitem" onclick="closeSeriesActionsMenu();cancelSeriesPublicEdit()"><span>取消编辑</span></button><button role="menuitem" onclick="closeSeriesActionsMenu();saveSeriesTemplate()"><span>保存公共信息</span></button>':'<button role="menuitem" onclick="closeSeriesActionsMenu();openSeriesPublicFieldOrderPanel()"><span>排列字段</span></button><button role="menuitem" onclick="closeSeriesActionsMenu();editSeriesTemplate()"><span>编辑公共信息</span></button>');
-  const hasPublicDraft = state.seriesPublicEditMode || state.seriesPublicInlineEditKey || state.seriesSideSession?.publicFields;
-  const lifecycleActions=readonly||hasPublicDraft?'':`<div class="series-actions-separator"></div><button role="menuitem" onclick="closeSeriesActionsMenu();archiveSeries()"><span>结案归档</span><small>归档当前系列案件</small></button><button role="menuitem" class="danger" onclick="closeSeriesActionsMenu();deleteSeries(${Number(data.id)})"><span>删除系列案件</span><small>移入垃圾站</small></button>`;
-  $('seriesWorkspaceActions').innerHTML = `<button class="series-back-link" type="button" onclick="closeSeriesWorkspace()" aria-label="返回案件列表"><span aria-hidden="true">‹</span> 案件列表</button>${readonly?'<span class="tag">离线只读</span>':''}<div class="series-actions-wrap"><button class="series-actions-toggle" id="seriesActionsToggle" type="button" aria-haspopup="menu" aria-expanded="false" onclick="toggleSeriesActionsMenu()">系列操作 <span aria-hidden="true">⌄</span></button><div class="series-actions-menu" id="seriesActionsMenu" role="menu" aria-label="系列操作" onkeydown="handleSeriesActionsKeydown(event)" hidden>${childActions}${preferenceActions}${lifecycleActions}</div></div>`;
-  $('seriesWorkspaceBody').innerHTML = overview ? seriesOverviewHtml(state.seriesOverview) : `${seriesWorkspaceMainToolsHtml(stats)}${state.seriesWorkspaceTab==='public'?seriesPublicInfoHtml(data):`<div class="series-tab-panel children"><div id="seriesChildTableHost"></div></div>`}`;
+  renderSeriesWorkspaceActions(data,tab,readonly);
+  const editing = children && state.seriesTableEditMode && !readonly;
+  const status = editing ? `<footer class="series-grid-status">
+    <span id="seriesSelectionSummary"></span>
+    <button class="btn series-selection-batch" id="seriesSelectionBatch" type="button" onclick="openSeriesBatchPanel()"${state.seriesSelectedChildIds.size?'':' hidden'}>批量操作</button>
+    <span class="series-sheet-status" id="seriesSheetStatus" role="status"></span>
+    <button class="btn" id="seriesCancelClipboard" type="button" onclick="cancelSeriesTableClipboard()" hidden>取消复制</button>
+  </footer>` : '';
+  $('seriesWorkspaceBody').innerHTML = overview ? seriesOverviewHtml(state.seriesOverview) : children
+    ? `<div class="series-tab-panel children">${seriesWorkspaceMainToolsHtml(stats)}<div id="seriesChildTableHost"></div>${status}</div>`
+    : seriesPublicInfoHtml(data);
   if(state.seriesWorkspaceTab==='children'){renderSeriesChildTable();scheduleSeriesMobileLayoutSync();}
   else if (tab === 'public') {prepareSeriesPublicFieldOrder();activateSeriesLookups($('seriesWorkspaceBody'));requestAnimationFrame(()=>{document.querySelectorAll('#seriesWorkspace textarea.series-public-inline-value').forEach(resizeSeriesPublicInlineEditor);});}
 }
@@ -12160,10 +12485,10 @@ function renderSeriesAttentionRows(items, seriesId, today) {
     const dateLabel = stamp
       ? `<time class="series-attention-date" datetime="${esc(date)}" title="${esc(date)}"><strong>${esc(day)}</strong>${time}</time>`
       : `<span class="series-attention-date">${esc(day)}</span>`;
-    return `<li><button type="button" class="series-attention-item" onclick="openSeriesAttentionItem('${esc(item.item_type)}',${Number(item.id)})">
+    return `<li><div role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}" class="series-attention-item" onclick="openSeriesAttentionItem('${esc(item.item_type)}',${Number(item.id)})">
       <span class="series-attention-item-label"><strong>${esc(headline)}</strong><span>${esc(context.join(' · '))}</span></span>
-      ${dateLabel}
-    </button></li>`;
+      ${dateLabel}${seriesIcon('next')}
+    </div></li>`;
   }).join('');
 }
 
@@ -12196,7 +12521,7 @@ function seriesOverviewHtml(data) {
     const items = (group.items || []).slice(0,4);
     return `<section class="series-attention-group" data-series-attention="${key}" aria-labelledby="series-attention-${key}">
       <div class="series-attention-heading">
-        <h3 id="series-attention-${key}">${label} <span>${total}</span></h3>
+        <h3 id="series-attention-${key}">${seriesIcon(key)}${label} <span>${total}</span></h3>
         ${total > items.length ? `<button type="button" class="series-overview-link" aria-label="查看全部${label}" onclick="openSeriesAttentionPage('${key}',1)">查看全部</button>` : ''}
       </div>
       <ul class="series-attention-list">${renderSeriesAttentionRows(items,data.id,data.today)}</ul>
@@ -12209,21 +12534,22 @@ function seriesOverviewHtml(data) {
   const agenda = offline
     ? '<p class="series-attention-empty">离线时可查看子案主表和公共信息。联网后可查看办案事项。</p>'
     : (groups || '<p class="series-attention-empty">目前没有逾期、近期日程或待核查事项。</p>') + historyRow;
+  const share = stats.total ? Math.min(100,100 * Number(stats.active || 0) / stats.total) : 0;
   return `<section class="series-tab-panel series-overview">
     <section class="series-overview-panel series-overview-inbox" aria-labelledby="series-overview-inbox-title">
-      <header class="series-overview-panel-head"><h2 id="series-overview-inbox-title">办案事项</h2>${!offline && data.today ? `<time datetime="${esc(data.today)}">${esc(data.today)}</time>` : ''}</header>
+      <header class="series-overview-panel-head"><h2 id="series-overview-inbox-title">${seriesIcon('agenda')}办案事项</h2>${!offline && data.today ? `<time datetime="${esc(data.today)}">${esc(data.today)}</time>` : ''}</header>
       ${agenda}
     </section>
     <div class="series-overview-sidebar">
-      ${seriesAiWorkbenchHtml(data)}
       <section class="series-overview-panel series-overview-summary" aria-labelledby="series-overview-summary-title">
-      <header class="series-overview-panel-head"><h2 id="series-overview-summary-title">子案概况</h2>
+      <header class="series-overview-panel-head"><h2 id="series-overview-summary-title">${seriesIcon('summary')}子案概况</h2>
         <div class="series-overview-panel-actions">${seriesIntakeButtonHtml()}<button type="button" class="series-overview-link" onclick="switchSeriesWorkspaceTab('children')">查看主表</button></div></header>
-      <dl class="series-overview-metrics">${[['总数',stats.total],['在办',stats.active],['已结案',stats.archived]].map(([label,value]) =>
+      <dl class="series-overview-metrics" style="--series-active-share:${share}%">${[['总数',stats.total],['在办',stats.active],['已结案',stats.archived]].map(([label,value]) =>
         `<div><dt>${label}</dt><dd>${Number(value || 0)}</dd></div>`).join('')}</dl>
       ${seriesOverviewAmountHtml(stats)}
       ${offline ? '' : `<div class="series-overview-gaps" aria-label="待补信息">${gaps}</div>`}
       </section>
+      ${seriesAiWorkbenchHtml(data)}
     </div>
   </section>`;
 }
@@ -12515,11 +12841,10 @@ function seriesSelectionRangeLabel() {
 function seriesSheetBarHtml() {
   return `<div class="series-sheet-bar">
     <span class="series-range-label" id="seriesRangeLabel">${seriesSelectionRangeLabel()}</span>
-    <input class="input series-formula-input" id="seriesFormulaInput" placeholder="输入值或公式，如 =SUM(F1:F10)" onkeydown="if(event.key==='Enter'){event.preventDefault();applySeriesFormulaBar()}">
+    <input class="input series-formula-input" id="seriesFormulaInput" aria-label="值或公式" placeholder="输入值或公式" title="例如 =SUM(F1:F10)" onkeydown="if(event.key==='Enter'){event.preventDefault();applySeriesFormulaBar()}">
     <button class="btn" type="button" onclick="prepareSeriesSumFormula()" title="只计算当前区域，不改动任何单元格">Σ 求和</button>
     <button class="btn" type="button" onclick="fillSeriesSelectionDown()" title="仅将第一行内容填入下方空白单元格">向下填充</button>
-    <button class="btn primary" type="button" onclick="applySeriesFormulaBar()">填入空白格</button>
-    <span class="series-sheet-status" id="seriesSheetStatus" role="status"></span>
+    <button class="btn series-fill" type="button" onclick="applySeriesFormulaBar()">填入空白格</button>
   </div>`;
 }
 let seriesSelectionAutoScrollFrame = 0;
@@ -12699,7 +13024,7 @@ function applySeriesCellSelectionStyles() {
   const status=$('seriesSheetStatus');
   if(status){
     const models=seriesSelectedCellModels(),numbers=models.map(model=>seriesParseAmount(model.value)).filter(value=>!Number.isNaN(value));
-    status.title=status.textContent=models.length?`已选择 ${models.length} 个单元格${numbers.length?` · 数值 ${numbers.length} 项 · 求和 ${numbers.reduce((sum,value)=>sum+value,0).toLocaleString('zh-CN',{maximumFractionDigits:8})} · 平均值 ${(numbers.reduce((sum,value)=>sum+value,0)/numbers.length).toLocaleString('zh-CN',{maximumFractionDigits:8})}`:''}`:'选择单元格后可计算、填充或粘贴；批量写入可撤销，且默认不覆盖已有内容。';
+    status.title=status.textContent=models.length?`已选择 ${models.length} 个单元格${numbers.length?` · 数值 ${numbers.length} 项 · 求和 ${numbers.reduce((sum,value)=>sum+value,0).toLocaleString('zh-CN',{maximumFractionDigits:8})} · 平均值 ${(numbers.reduce((sum,value)=>sum+value,0)/numbers.length).toLocaleString('zh-CN',{maximumFractionDigits:8})}`:''}`:'选择单元格后可计算或填充，默认只填空白格。';
   }
 }
 function seriesFormulaReferenceValue(reference) {
@@ -13188,7 +13513,7 @@ function prepareSeriesCellLayout(host){
   const frozenRows=currentSeriesSettings().freeze_rows;if(!frozenRows)return;
   const table=host.querySelector('.series-table'),head=table?.tHead;if(!table||!head)return;
   let top=head.getBoundingClientRect().height;
-  [...table.tBodies[0].rows].slice(0,frozenRows).forEach(row=>{[...row.cells].forEach(cell=>cell.style.top=`${top}px`);top+=row.getBoundingClientRect().height;});
+  [...table.tBodies[0].rows].slice(0,frozenRows).forEach(row=>{[...row.cells].forEach(cell=>cell.style.top=`calc(var(--series-table-sticky-top, 0px) + ${top}px)`);top+=row.getBoundingClientRect().height;});
 }
 function copySeriesCellText(el){
   const raw=String(el?.dataset?.copy??'');
@@ -13273,6 +13598,13 @@ function saveSeriesRichCell(editor,childId,field){
       editor._seriesResaveRequested=false;
       success=await persistSeriesRichCell(editor,childId,field);
     }while(success&&editor._seriesResaveRequested&&state.seriesWorkspace===workspace&&editor.isConnected&&seriesRichEditorValue(editor)!==String(editor.dataset.original??''));
+    if (success) {
+      editor.removeAttribute('aria-invalid');
+      if (seriesRichEditorValue(editor)===String(editor.dataset.original??'')) delete editor.dataset.seriesDirty;
+    } else {
+      editor.setAttribute('aria-invalid','true');
+      editor.dataset.seriesDirty='1';
+    }
     return success;
   })();
   editor._seriesSavePromise=pending;
@@ -13606,7 +13938,7 @@ function seriesCellHtml(item,column){
   const stagePicker = column.source === 'stages' && column.validation?.type !== 'choice'
     ? `<button class="series-choice-button btn" type="button" aria-label="选择${esc(column.label)}" onclick="event.stopPropagation();chooseSeriesCellStage(this,${Number(item.id)},'${esc(column.key)}')">选择阶段</button>` : '';
   const tribunalPicker = column.source === 'courts' && column.validation?.type !== 'choice' ? `<button class="series-choice-button btn" type="button" onclick="event.stopPropagation();chooseSeriesCellTribunal(this,${Number(item.id)},'${esc(column.key)}')">选择机构</button>` : '';
-  return `${causePicker}${stagePicker}${tribunalPicker}${column.validation?.type==='choice'?`<button class="series-choice-button btn" type="button" aria-label="选择${esc(column.label)}候选值" onclick="event.stopPropagation();openSeriesChoicePanel(${Number(item.id)},'${esc(column.key)}')">选择候选值</button>`:''}<div class="series-cell-rich-input" id="${id}" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="true" style="${alignStyle}" data-original="${esc(String(value??''))}" title="直接编辑；选中文字后右键可设置格式；从单元格拖动可多选" onclick="event.stopPropagation()" onmousedown="beginSeriesEditorSelection(event,${Number(item.id)},'${esc(column.key)}')" onfocus="selectSeriesCellFromEditor(${Number(item.id)},'${esc(column.key)}')" onblur="saveSeriesRichCell(this,${Number(item.id)},'${esc(column.key)}')" onkeydown="handleSeriesEditorKeydown(event)">${seriesRichTextHtml(String(value??''),format)}</div>`;
+  return `${causePicker}${stagePicker}${tribunalPicker}${column.validation?.type==='choice'?`<button class="series-choice-button btn" type="button" aria-label="选择${esc(column.label)}候选值" onclick="event.stopPropagation();openSeriesChoicePanel(${Number(item.id)},'${esc(column.key)}')">选择候选值</button>`:''}<div class="series-cell-rich-input" id="${id}" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="true" style="${alignStyle}" data-original="${esc(String(value??''))}" title="直接编辑；选中文字后右键可设置格式；从单元格拖动可多选" onclick="event.stopPropagation()" onmousedown="beginSeriesEditorSelection(event,${Number(item.id)},'${esc(column.key)}')" onfocus="selectSeriesCellFromEditor(${Number(item.id)},'${esc(column.key)}')" oninput="this.dataset.seriesDirty='1'" onblur="saveSeriesRichCell(this,${Number(item.id)},'${esc(column.key)}')" onkeydown="handleSeriesEditorKeydown(event)">${seriesRichTextHtml(String(value??''),format)}</div>`;
 }
 function seriesCellVerticalAlignStyle(item,column){
   const value=item.cell_formats?.[column.key]?.vertical_align;
@@ -13637,8 +13969,8 @@ function seriesMobileChildListHtml(items){
   if(!items.length)return `<div class="empty series-mobile-child-empty">没有匹配的子案</div>`;
   return `<div class="mobile-record-list series-mobile-child-list">${items.map(seriesMobileChildCardHtml).join('')}</div>`;
 }
-function seriesStickyColumnStyle(columnIndex,columns,header=false){const freeze=currentSeriesSettings().freeze_columns;if(columnIndex<0)return `position:sticky;left:0;z-index:${header?20:5};background:var(--panel);width:62px;min-width:62px;max-width:62px;`;if(columnIndex>=freeze)return '';const base=state.seriesTableEditMode?62:0;const left=base+columns.slice(0,columnIndex).reduce((sum,column)=>sum+Number(column.width||150),0);return `position:sticky;left:${left}px;z-index:${header?15:5};background:var(--panel);`;}
-function seriesFrozenRowStyle(rowIndex,columnIndex=null){const count=currentSeriesSettings().freeze_rows;if(rowIndex>=count)return '';const zIndex=columnIndex==='actions'?8:(columnIndex===-1||Number(columnIndex)<currentSeriesSettings().freeze_columns?6:4);return `position:sticky;top:${70+rowIndex*48}px;z-index:${zIndex};background:var(--panel);`;}
+function seriesStickyColumnStyle(columnIndex,columns,header=false){const freeze=currentSeriesSettings().freeze_columns;if(columnIndex<0)return `position:sticky;left:0;z-index:${header?20:5};width:62px;min-width:62px;max-width:62px;`;if(columnIndex>=freeze)return '';const base=state.seriesTableEditMode?62:0;const left=base+columns.slice(0,columnIndex).reduce((sum,column)=>sum+Number(column.width||150),0);return `position:sticky;left:${left}px;z-index:${header?15:5};`;}
+function seriesFrozenRowStyle(rowIndex,columnIndex=null){const count=currentSeriesSettings().freeze_rows;if(rowIndex>=count)return '';const zIndex=columnIndex==='actions'?8:(columnIndex===-1||Number(columnIndex)<currentSeriesSettings().freeze_columns?6:4);return `position:sticky;top:${70+rowIndex*48}px;z-index:${zIndex};`;}
 function seriesFilterValue(item,key){const value=seriesCellValue(item,key);return value===null||value===undefined?'':String(value);}
 function seriesMatchesColumnFilter(item,key,filter){
   const value=seriesFilterValue(item,key);
@@ -13653,7 +13985,7 @@ function seriesBaseItemsIgnoringColumn(ignoreKey=''){
     if (item.source_status === 'deleted') return false;
     if (gap && !seriesChildMatchesGap(item,gap)) return false;
     if (!gap && !state.seriesShowHiddenRows && Number(item.series_row_hidden || 0) === 1) return false;
-    return (!q || childSearchText(item).includes(q)) && (!stage || item.current_stage === stage);
+    return (!q || childSearchText(item).includes(q)) && (!stage || (String(item.current_stage||'').trim() || '待补充') === stage);
   });
   return items.filter(item=>Object.entries(state.seriesColumnFilters||{}).every(([key,filter])=>key===ignoreKey||seriesMatchesColumnFilter(item,key,filter)));
 }
@@ -13895,10 +14227,18 @@ function renderSeriesChildTable() {
     return;
   }
   const host = $('seriesChildTableHost'); if (!host) return;
+  if (host.querySelector('.series-cell-rich-input[data-series-dirty]')) return toast('请先保存单元格，或按 Esc 放弃修改');
   const position=captureSeriesTablePosition();
   const sourceColumns=currentSeriesVisibleColumns();
   const items = seriesFilteredItems(sourceColumns);
-  const signature=JSON.stringify([items.map(item=>Number(item.id)),sourceColumns.map(column=>column.key)]);
+  const count=$('seriesBrowseCount');
+  if(count) count.textContent=`显示 ${items.length} 个子案 · ${sourceColumns.length} 列`;
+  const rowIds=items.map(item=>Number(item.id));
+  if (state.seriesSelectedChildIds.size) {
+    const visible=new Set(rowIds);
+    for (const id of state.seriesSelectedChildIds) if (!visible.has(id)) state.seriesSelectedChildIds.delete(id);
+  }
+  const signature=JSON.stringify([rowIds,sourceColumns.map(column=>column.key)]);
   if(state.seriesGridSignature&&state.seriesGridSignature!==signature){state.seriesCellSelection=null;state.seriesCellMultiSelection.clear();state.seriesAxisAnchor=null;}
   state.seriesGridSignature=signature;
   const mobileCards=isSeriesMobileCardMode();
@@ -13915,19 +14255,22 @@ function renderSeriesChildTable() {
   const windowed = browseLarge && state.seriesCompleteBrowseId!==state.seriesWorkspace?.id;
   const frozenRows = windowed?Math.min(currentSeriesSettings().freeze_rows,items.length-1):0;
   host.classList.toggle('series-browse-table',browseLarge);
-  const actionWidth=state.seriesTableEditMode?238:150;
+  const actionWidth=state.seriesTableEditMode?202:124;
+  const frozenEdge=currentSeriesSettings().freeze_columns-1;
+  const folderIcon=caseDetailIcon('folder'), ledgerIcon=caseDetailIcon('ledger'), trashIcon=seriesIcon('trash');
   const renderRows = (start,end) => items.slice(start,end).map((item,index) => {
     const rowIndex=start+index;
     return `<tr class="${Number(item.series_row_hidden||0)===1?'series-row-hidden':''}" data-series-row-index="${rowIndex}" data-series-child-id="${Number(item.id)}" ${windowed?`aria-rowindex="${rowIndex+2}"`:''} ${state.seriesTableEditMode?`ondragover="seriesRowDragOver(event)" ondragleave="seriesRowDragLeave(event)" ondrop="seriesRowDrop(event,${Number(item.id)})"`:''}>
-    <td class="series-select-cell ${state.seriesTableEditMode?'':'view-hidden'}" style="${seriesStickyColumnStyle(-1,columns)}${seriesFrozenRowStyle(rowIndex,-1)}" onclick="event.stopPropagation()" oncontextmenu="openSeriesRowContextMenu(event,${rowIndex})" ondblclick="openSeriesRowContextMenu(event,${rowIndex})"><button class="series-row-drag" type="button" draggable="true" title="拖动选择多行；按住 Option 拖动可排列行" aria-label="选择行" onmousedown="startSeriesAxisDrag(event,'row',${rowIndex})" onclick="event.stopPropagation();if(event.detail===0)selectSeriesAxis(event,'row',${rowIndex})" ondragstart="seriesRowDragStart(event,${Number(item.id)})" ondragend="seriesRowDragEnd()">⋮⋮</button><input type="checkbox" ${state.seriesSelectedChildIds.has(Number(item.id))?'checked':''} onchange="toggleSeriesChildSelection(${Number(item.id)},this.checked)"></td>
-    ${columns.map((column,columnIndex)=>`<td class="${state.seriesTableEditMode&&seriesCellEditable(column)?'series-cell-editing':''}${seriesCellBackgroundClass(item,column)}" data-series-column-key="${esc(column.key)}" data-series-mobile-label="${esc(column.label)}" data-series-row-index="${rowIndex}" data-series-column-index="${columnIndex}" data-series-child-id="${Number(item.id)}" style="width:${Number(column.width||150)}px;min-width:${Number(column.width||150)}px;max-width:${Number(column.width||150)}px;${window.StellaSeriesAdvanced?.rowHeightStyle(item)||''}${seriesCellVerticalAlignStyle(item,column)}${seriesStickyColumnStyle(columnIndex,columns)}${seriesFrozenRowStyle(rowIndex,columnIndex)}" onmousedown="startSeriesCellSelection(event,${rowIndex},${columnIndex})" onmouseenter="extendSeriesCellSelection(${rowIndex},${columnIndex})" oncontextmenu="openSeriesCellContextMenu(event,${rowIndex},${columnIndex})" ondblclick="openSeriesCellContextMenu(event,${rowIndex},${columnIndex})">${seriesCellHtml(item,column)}</td>`).join('')}
-    <td class="series-actions-cell" style="${seriesFrozenRowStyle(rowIndex,'actions')}" onclick="event.stopPropagation()"><div class="series-row-actions">${Number(item.series_row_hidden||0)===1?'<span class="series-row-hidden-label">已隐藏</span>':''}<button class="btn" type="button" onclick="openSeriesChildFolder(${Number(item.id)})">文件夹</button><button class="btn" type="button" onclick="openSeriesChildDetail(${Number(item.id)})">详情</button><button class="btn" type="button" onclick="openSeriesChildLedger(${Number(item.id)})">台账</button>${!isOfflineReadonly()&&state.seriesTableEditMode?`<button class="btn" type="button" onclick="setSeriesChildStatus(${Number(item.id)},'${item.source_status==='archived'?'restore':'archive'}')">${item.source_status==='archived'?'恢复在办':'结案'}</button><button class="btn danger" type="button" onclick="deleteSeriesInlineRow(${Number(item.id)})">删除行</button>`:''}</div></td></tr>`;
+    <td class="series-select-cell ${state.seriesTableEditMode?'':'view-hidden'}" style="${seriesStickyColumnStyle(-1,columns)}${seriesFrozenRowStyle(rowIndex,-1)}" onclick="event.stopPropagation()" oncontextmenu="openSeriesRowContextMenu(event,${rowIndex})" ondblclick="openSeriesRowContextMenu(event,${rowIndex})"><button class="series-row-drag" type="button" draggable="true" title="拖动选择多行；按住 Option 拖动可排列行" aria-label="选择行" onmousedown="startSeriesAxisDrag(event,'row',${rowIndex})" onclick="event.stopPropagation();if(event.detail===0)selectSeriesAxis(event,'row',${rowIndex})" ondragstart="seriesRowDragStart(event,${Number(item.id)})" ondragend="seriesRowDragEnd()">⋮⋮</button><input type="checkbox" aria-label="选择第 ${rowIndex+1} 行" ${state.seriesSelectedChildIds.has(Number(item.id))?'checked':''} onchange="toggleSeriesChildSelection(${Number(item.id)},this.checked)"></td>
+    ${columns.map((column,columnIndex)=>`<td class="${state.seriesTableEditMode&&seriesCellEditable(column)?'series-cell-editing':''}${seriesCellBackgroundClass(item,column)}${columnIndex===frozenEdge?' series-frozen-edge':''}" data-series-column-key="${esc(column.key)}" data-series-mobile-label="${esc(column.label)}" data-series-row-index="${rowIndex}" data-series-column-index="${columnIndex}" data-series-child-id="${Number(item.id)}" style="width:${Number(column.width||150)}px;min-width:${Number(column.width||150)}px;max-width:${Number(column.width||150)}px;${window.StellaSeriesAdvanced?.rowHeightStyle(item)||''}${seriesCellVerticalAlignStyle(item,column)}${seriesStickyColumnStyle(columnIndex,columns)}${seriesFrozenRowStyle(rowIndex,columnIndex)}" onmousedown="startSeriesCellSelection(event,${rowIndex},${columnIndex})" onmouseenter="extendSeriesCellSelection(${rowIndex},${columnIndex})" oncontextmenu="openSeriesCellContextMenu(event,${rowIndex},${columnIndex})" ondblclick="openSeriesCellContextMenu(event,${rowIndex},${columnIndex})">${seriesCellHtml(item,column)}</td>`).join('')}
+    <td class="series-actions-cell" style="${seriesFrozenRowStyle(rowIndex,'actions')}" onclick="event.stopPropagation()"><div class="series-row-actions">${Number(item.series_row_hidden||0)===1?'<span class="series-row-hidden-label">已隐藏</span>':''}<button class="btn" type="button" aria-label="文件夹" title="文件夹" onclick="openSeriesChildFolder(${Number(item.id)})">${folderIcon}</button><button class="btn" type="button" onclick="openSeriesChildDetail(${Number(item.id)})">详情</button><button class="btn" type="button" aria-label="台账" title="台账" onclick="openSeriesChildLedger(${Number(item.id)})">${ledgerIcon}</button>${!isOfflineReadonly()&&state.seriesTableEditMode?`<button class="btn" type="button" onclick="setSeriesChildStatus(${Number(item.id)},'${item.source_status==='archived'?'restore':'archive'}')">${item.source_status==='archived'?'恢复在办':'结案'}</button><button class="btn danger" type="button" aria-label="删除行" title="删除行" onclick="deleteSeriesInlineRow(${Number(item.id)})">${trashIcon}</button>`:''}</div></td></tr>`;
   }).join('');
   const spacer=side=>`<tr aria-hidden="true" data-series-spacer="${side}" hidden><td colspan="${columns.length+1}"></td></tr>`;
   const rows=windowed?`${renderRows(0,frozenRows)}${spacer('top')}${spacer('bottom')}`:renderRows(0,items.length);
-  const heads=columns.map((column,columnIndex)=>`<th data-series-column-index="${columnIndex}" data-series-column-key="${esc(column.key)}" class="${state.seriesTableEditMode?'series-cell-editing':''}" style="width:${Number(column.width||150)}px;min-width:${Number(column.width||150)}px;max-width:${Number(column.width||150)}px;${seriesStickyColumnStyle(columnIndex,columns,true)}" oncontextmenu="openSeriesColumnContextMenu(event,${columnIndex})" ondblclick="openSeriesColumnContextMenu(event,${columnIndex})"><div class="series-column-head" draggable="${state.seriesTableEditMode&&!isOfflineReadonly()?'true':'false'}" ${state.seriesTableEditMode?`ondragstart="seriesColumnDragStart(event,'${esc(column.key)}')" ondragover="seriesColumnDragOver(event)" ondragleave="seriesColumnDragLeave(event)" ondragend="seriesColumnDragEnd(event)" ondrop="seriesColumnDrop(event,'${esc(column.key)}')"`:''}>${state.seriesTableEditMode?`<span class="series-column-drag-handle" onmousedown="startSeriesAxisDrag(event,'column',${columnIndex})" onclick="event.stopPropagation()" title="拖动选择多列；按住 Option 拖动可排列列">⋮⋮</span><input class="series-column-title-input" value="${esc(column.label)}" aria-label="编辑列标题${esc(column.label)}" title="直接编辑列标题" onmousedown="event.stopPropagation()" onclick="event.stopPropagation()" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" onblur="saveSeriesColumnLabel('${esc(column.key)}',this.value)">`:`<span class="series-column-title">${esc(column.label)}</span>`}<button class="series-sort-btn ${state.seriesSortKey===column.key?'active':''}" type="button" aria-label="排序${esc(column.label)}" title="按本列排序" onclick="event.stopPropagation();toggleSeriesColumnSort('${esc(column.key)}')">${window.StellaSeriesAdvanced?.sortSymbol(column.key)||(state.seriesSortKey===column.key?(state.seriesSortDirection==='asc'?'↑':'↓'):'↕')}</button><button class="series-filter-btn ${state.seriesColumnFilters[column.key]?'active':''}" type="button" aria-label="筛选${esc(column.label)}" title="筛选本列" onclick="openSeriesColumnFilter(event,'${esc(column.key)}')">${state.seriesColumnFilters[column.key]?'▼':'⌄'}</button>${state.seriesTableEditMode?`<button class="series-column-remove" title="删除此列" onclick="event.stopPropagation();removeSeriesColumn('${esc(column.key)}')">×</button>`:''}</div>${state.seriesTableEditMode?`<span class="series-column-resizer" title="拖动调整列宽；双击恢复智能列宽" onpointerdown="startSeriesColumnResize(event,'${esc(column.key)}')" ondblclick="resetSeriesColumnWidth(event,'${esc(column.key)}')"></span>`:''}</th>`).join('');
+  const filterIcon=seriesIcon('filter');
+  const heads=columns.map((column,columnIndex)=>`<th data-series-column-index="${columnIndex}" data-series-column-key="${esc(column.key)}" class="${state.seriesTableEditMode?'series-cell-editing':''}" style="width:${Number(column.width||150)}px;min-width:${Number(column.width||150)}px;max-width:${Number(column.width||150)}px;${seriesStickyColumnStyle(columnIndex,columns,true)}" oncontextmenu="openSeriesColumnContextMenu(event,${columnIndex})" ondblclick="openSeriesColumnContextMenu(event,${columnIndex})"><div class="series-column-head" draggable="${state.seriesTableEditMode&&!isOfflineReadonly()?'true':'false'}" ${state.seriesTableEditMode?`ondragstart="seriesColumnDragStart(event,'${esc(column.key)}')" ondragover="seriesColumnDragOver(event)" ondragleave="seriesColumnDragLeave(event)" ondragend="seriesColumnDragEnd(event)" ondrop="seriesColumnDrop(event,'${esc(column.key)}')"`:''}>${state.seriesTableEditMode?`<span class="series-column-drag-handle" onmousedown="startSeriesAxisDrag(event,'column',${columnIndex})" onclick="event.stopPropagation()" title="拖动选择多列；按住 Option 拖动可排列列">⋮⋮</span><input class="series-column-title-input" value="${esc(column.label)}" aria-label="编辑列标题${esc(column.label)}" title="直接编辑列标题" onmousedown="event.stopPropagation()" onclick="event.stopPropagation()" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" onblur="saveSeriesColumnLabel('${esc(column.key)}',this.value)">`:`<span class="series-column-title" title="${esc(column.label)}">${esc(column.label)}</span>`}<button class="series-sort-btn ${state.seriesSortKey===column.key?'active':''}" type="button" aria-label="排序${esc(column.label)}" title="按本列排序" onclick="event.stopPropagation();toggleSeriesColumnSort('${esc(column.key)}')">${window.StellaSeriesAdvanced?.sortSymbol(column.key)||(state.seriesSortKey===column.key?(state.seriesSortDirection==='asc'?'↑':'↓'):'↕')}</button><button class="series-filter-btn ${state.seriesColumnFilters[column.key]?'active':''}" type="button" aria-label="筛选${esc(column.label)}" title="筛选本列" onclick="openSeriesColumnFilter(event,'${esc(column.key)}')">${filterIcon}</button>${state.seriesTableEditMode?`<button class="series-column-remove" title="删除此列" onclick="event.stopPropagation();removeSeriesColumn('${esc(column.key)}')">×</button>`:''}</div>${state.seriesTableEditMode?`<span class="series-column-resizer" title="拖动调整列宽；双击恢复智能列宽" onpointerdown="startSeriesColumnResize(event,'${esc(column.key)}')" ondblclick="resetSeriesColumnWidth(event,'${esc(column.key)}')"></span>`:''}</th>`).join('');
   const browseControls=browseLarge?`<div class="series-browse-controls"><span>${items.length} 个子案</span><button class="btn" id="seriesCompleteBrowse" type="button" onclick="toggleSeriesCompleteBrowse(this)">${windowed?'显示完整主表':'返回快速浏览'}</button></div>`:'';
-  host.innerHTML = `${browseControls}<div class="series-table-wrap" data-series-edit-mode="${state.seriesTableEditMode?'true':'false'}" ${windowed?'data-series-windowed':''} tabindex="0" aria-label="系列案件主表" oncopy="handleSeriesTableCopy(event)" oncut="handleSeriesTableCut(event)" onpaste="handleSeriesTablePaste(event)" onscroll="scheduleSeriesViewStateSync()"><table class="series-table" ${windowed?`aria-rowcount="${items.length+1}"`:''} style="min-width:${Math.max(900,columns.reduce((sum,c)=>sum+Number(c.width||150),0)+actionWidth+(state.seriesTableEditMode?62:0))}px"><thead><tr ${windowed?'aria-rowindex="1"':''}><th class="series-select-cell ${state.seriesTableEditMode?'':'view-hidden'}" style="${seriesStickyColumnStyle(-1,columns,true)}"><input type="checkbox" onchange="toggleAllSeriesChildren(this.checked)"></th>${heads}<th class="series-actions-cell" style="width:${actionWidth}px;min-width:${actionWidth}px;max-width:${actionWidth}px">操作</th></tr></thead><tbody>${rows||`<tr><td colspan="${columns.length+2}"><div class="empty">没有匹配的子案${state.seriesTableEditMode?'，点击“插入行”即可直接录入':''}</div></td></tr>`}</tbody></table></div>`;
+  host.innerHTML = `${browseControls}<div class="series-table-wrap" data-series-edit-mode="${state.seriesTableEditMode?'true':'false'}" ${windowed?'data-series-windowed':''} tabindex="0" aria-label="系列案件主表" oncopy="handleSeriesTableCopy(event)" oncut="handleSeriesTableCut(event)" onpaste="handleSeriesTablePaste(event)" onscroll="scheduleSeriesViewStateSync()"><table class="series-table" ${windowed?`aria-rowcount="${items.length+1}"`:''} style="min-width:${Math.max(900,columns.reduce((sum,c)=>sum+Number(c.width||150),0)+actionWidth+(state.seriesTableEditMode?62:0))}px"><thead><tr ${windowed?'aria-rowindex="1"':''}><th class="series-select-cell ${state.seriesTableEditMode?'':'view-hidden'}" style="${seriesStickyColumnStyle(-1,columns,true)}"><input aria-label="选择所有子案" data-row-count="${items.length}" type="checkbox" onchange="toggleAllSeriesChildren(this.checked)"></th>${heads}<th class="series-actions-cell" style="width:${actionWidth}px;min-width:${actionWidth}px;max-width:${actionWidth}px">操作</th></tr></thead><tbody>${rows||`<tr><td colspan="${columns.length+2}"><div class="empty">没有匹配的子案${state.seriesTableEditMode?'，点击“插入行”即可直接录入':''}</div></td></tr>`}</tbody></table></div>`;
   if(windowed)mountSeriesBrowseRows(host.querySelector('.series-table-wrap'),items.map(item=>item.id),frozenRows,renderRows);
   syncSeriesTableStickyOffset();
   activateSeriesLookups(host);
@@ -14057,11 +14400,25 @@ async function addSeriesColumnFromPanel(){const label=$('seriesNewColumnLabel').
 function toggleSeriesHiddenRowsView(){if(!state.seriesTableEditMode)return;state.seriesShowHiddenRows=!state.seriesShowHiddenRows;state.seriesSelectedChildIds.clear();renderSeriesChildTable();}
 async function setSelectedSeriesRowsHidden(hidden){if(!requireOnlineAction())return;const ids=[...state.seriesSelectedChildIds].map(Number).filter(Boolean);if(!ids.length)return toast(hidden?'请先勾选需要隐藏的行':'请先勾选需要恢复显示的行');try{await api(`/api/case-manager/series/${state.seriesWorkspace.id}/children/bulk`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({child_ids:ids,operation:hidden?'hide':'unhide',payload:{}})});state.seriesSelectedChildIds.clear();await reloadSeriesWorkspace();await refreshAll();toast(hidden?`已隐藏 ${ids.length} 行，数据仍保留`:`已恢复显示 ${ids.length} 行`);}catch(e){toast(e.message);}}
 function toggleSeriesChildSelection(id,checked){ if(checked)state.seriesSelectedChildIds.add(id);else state.seriesSelectedChildIds.delete(id); updateSeriesSelectionSummary(); }
-function toggleAllSeriesChildren(checked){ const items=seriesFilteredItems(currentSeriesVisibleColumns());items.forEach(x=>checked?state.seriesSelectedChildIds.add(Number(x.id)):state.seriesSelectedChildIds.delete(Number(x.id)));renderSeriesChildTable(); }
+function toggleAllSeriesChildren(checked){
+  state.seriesSelectedChildIds.clear();
+  for (const box of document.querySelectorAll('#seriesChildTableHost tbody .series-select-cell input')) {
+    box.checked=checked;
+    if (checked) state.seriesSelectedChildIds.add(Number(box.closest('tr').dataset.seriesChildId));
+  }
+  updateSeriesSelectionSummary();
+}
 function updateSeriesSelectionSummary(){
   const size = state.seriesSelectedChildIds.size;
+  const all = document.querySelector('#seriesChildTableHost thead .series-select-cell input');
+  if (all) {
+    const count = Number(all.dataset.rowCount);
+    all.checked = size>0 && size===count;
+    all.indeterminate = size>0 && size<count;
+    all.disabled = !count;
+  }
   const summary = $('seriesSelectionSummary');
-  if (summary) summary.textContent = size ? `已选择 ${size} 个子案` : '点击子案查看完整详情';
+  if (summary) summary.textContent = size ? `已选择 ${size} 个子案` : '编辑模式';
   const deleteButton = $('seriesDeleteSelectedRows');
   if (deleteButton) deleteButton.disabled = !size;
   const hiddenButton = $('seriesHideSelectedRows');
@@ -14078,10 +14435,12 @@ function isCurrentSeriesSideRequest(request) {
     && state.seriesSideLoadSequence === request.sequence;
 }
 function closeSeriesSide(){
+  const restoreActions=state.seriesSideSession?.publicFields && state.seriesSideSession.workspace===state.seriesWorkspace;
   state.seriesSideLoadSequence = (state.seriesSideLoadSequence || 0) + 1;
   state.seriesSideSession = null;
   $('seriesSide').classList.remove('show','series-child-detail-overlay');
   $('seriesSide').setAttribute('aria-hidden','true');
+  if (restoreActions && $('seriesWorkspaceActions')) renderSeriesWorkspaceActions(state.seriesWorkspace,state.seriesWorkspaceTab,isOfflineReadonly());
 }
 function openSeriesChildLedger(childId){ const id=Number(childId||0); if(!id)return toast('当前子案无法打开案件台账'); openCaseResearchShortcut(id,'ledger'); }
 function showSeriesSide(title,subtitle,body,foot=''){
@@ -14631,10 +14990,10 @@ let recentSeriesAiReview;
 function seriesAiWorkbenchHtml(data) {
   const available = !isOfflineReadonly() && Number(data.stats?.total || 0) > 0;
   return `<section class="series-overview-panel series-overview-ai" aria-labelledby="series-ai-title">
-    <header class="series-overview-panel-head"><h2 id="series-ai-title">AI 办案</h2>
+    <header class="series-overview-panel-head"><h2 id="series-ai-title">${seriesIcon('ai')}AI 办案</h2>
       ${available ? '<button class="series-overview-link" type="button" onclick="openSeriesAiWorkbench()">选择子案</button>' : ''}
     </header>
-    <p>${available ? '比对共同事实、子案差异和待核查事项，逐条回看来源。也可进入所选子案的时间轴和材料分析。' : (isOfflineReadonly() ? '联网后可分析子案与公共信息。' : '添加子案后可开始分析。')}</p>
+    <p>${available ? '对比各子案的共同事实和差异，逐项核查来源，查看时间轴和材料分析。' : (isOfflineReadonly() ? '联网后可分析子案与公共信息。' : '添加子案后可开始分析。')}</p>
   </section>`;
 }
 
@@ -16653,6 +17012,68 @@ const courtKindTabs = [
   { value: 'hearings', label: '开庭扫描' },
   { value: 'readings', label: '在线阅卷' },
 ];
+const courtIcons = {
+  all: 'M3 13 5.5 5h13l2.5 8v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm0 0h5l1.5 3h5l1.5-3h5',
+  todo: 'M20 12a8.5 8.5 0 1 1-5-7.75M8 11l4 4 9-10',
+  message: 'M5 5h14q2.5 0 2.5 2.5v9q0 2.5-2.5 2.5H5q-2.5 0-2.5-2.5v-9Q2.5 5 5 5ZM3 7l8 6q1 .75 2 0l8-6',
+  delivery: 'M14 2.5H6.5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8ZM14 3v5h5M8.5 12h7m-7 4H13',
+  hearings: 'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2Zm2-2v4m10-4v4M3 10h18M7 14h2m3 0h1m3 0h1M7 17h2m3 0h1',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6',
+  filter: 'M3 7h3m5 0h10M3 17h10m5 0h3M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Zm7 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z',
+  settings: 'M10 2.5h4l.65 2.3 2.1 1.2 2.3-.55 2 3.5-1.65 1.7v2.7l1.65 1.7-2 3.5-2.3-.55-2.1 1.2-.65 2.3h-4l-.65-2.3-2.1-1.2-2.3.55-2-3.5 1.65-1.7v-2.7l-1.65-1.7 2-3.5 2.3.55 2.1-1.2ZM15.4 12a3.4 3.4 0 1 1-6.8 0 3.4 3.4 0 1 1 6.8 0Z',
+  link: 'M9 14l6-6M7.5 10 5 12.5a4.6 4.6 0 1 0 6.5 6.5l2.5-2.5M16.5 14l2.5-2.5A4.6 4.6 0 1 0 12.5 5L10 7.5',
+  external: 'M14 4h6v6m0-6-9 9m-1-8H6a2 2 0 0 0-2 2v11q0 2 2 2h11q2 0 2-2v-4',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 15v3q0 2 2 2h12q2 0 2-2v-3',
+  archive: 'M3 4h18v5H3zM5 9v10q0 1 1 1h12q1 0 1-1V9m-9 4h4',
+  read: 'M3 12l5 5L19 6',
+  chat: 'M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8l-5 3v-3a3 3 0 0 1-2-3V7a3 3 0 0 1 3-3Zm2 6h8m-8 4h5',
+  detail: 'M12 21a9 9 0 1 0 0-18 9 9 0 1 0 0 18Zm0-10v5m0-9v.5',
+};
+function courtIcon(name) {
+  const path = courtIcons[name] || CASE_DETAIL_ICONS[name];
+  return `<svg class="court-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+}
+function courtKindIcon(kind) {
+  const names = { cases: 'case', layy: 'memo', readings: 'notes', hearings: 'hearings', todo: 'todo', message: 'message', delivery: 'delivery' };
+  return courtIcon(Object.hasOwn(names, kind) ? names[kind] : 'all');
+}
+function courtCardSymbol(kind, unread = false) {
+  return `<div class="court-symbol court-kind-badge kind-${esc(kind)}">${courtKindIcon(kind)}${unread ? '<span class="court-unread-dot" role="img" aria-label="未读" title="未读"></span>' : ''}</div>`;
+}
+function courtCounts(co, status) {
+  return {
+    ...(co.counts || {}),
+    total: Number(status.record_count ?? co.counts?.total ?? 0),
+    todo: Number(status.todo_count ?? co.counts?.todo ?? 0),
+    message: Number(status.message_count ?? co.counts?.message ?? 0),
+    delivery: Number(status.delivery_count ?? co.counts?.delivery ?? 0),
+    cases: Number(status.case_count || 0),
+    layy: Number(status.layy_count || 0),
+    hearings: Number(status.hearing_count || 0),
+  };
+}
+function courtNavigation(co, status, counts) {
+  const tabs = courtKindTabs.map(({value, label}) => {
+    const selected = co.kind === value;
+    const id = value === 'cases' ? 'courtCaseAjlbMenu' : value === 'layy' ? 'courtLayyAjlbMenu' : '';
+    const button = `<button type="button" class="tab ${selected ? 'active' : ''}" data-kind="${value}" aria-pressed="${selected}" ${id ? `aria-controls="${id}" aria-expanded="false"` : ''} onclick="courtSelectKind('${value}')">${courtKindIcon(value)}${label}<span class="tab-count">${Number(counts[value || 'total'] || 0)}</span></button>`;
+    if (!id) return button;
+    const menu = courtAjlbMenuHtml(co, status, value);
+    return `<span class="court-kind-tab-wrap">${button}<div class="court-kind-hover-menu" id="${id}">${menu}</div></span>`;
+  }).join('');
+  return `<nav class="court-kind-tabs" id="courtKindTabs" aria-label="一张网分类">${tabs}</nav>`;
+}
+function courtSearchControls(co, placeholder, reading = false) {
+  return `<div class="court-search-controls">
+    <div class="court-query">${courtIcon('search')}<input class="input search" id="courtSearch" value="${esc(co.q)}" aria-label="${placeholder}" title="${placeholder}" placeholder="${placeholder}" autocomplete="off" oninput="courtSearchInput(this)"></div>
+    ${reading ? '' : `<label class="court-unread-filter" ${courtIsEntityKind() ? 'hidden' : ''}><input type="checkbox" id="courtUnreadOnly" onchange="courtToggleUnread(this)" ${co.unread?'checked':''}>仅未读</label>
+    <button class="btn court-adv-toggle" id="courtAdvToggle" aria-controls="courtAdvancedSearch" aria-expanded="false" type="button" onclick="courtToggleAdvancedSearch()">${courtIcon('filter')}高级搜索</button>`}
+    <span id="courtTotalCount" class="court-result-count">共 ${esc(co.total)} 条</span>
+  </div>`;
+}
+function courtEmpty(text) {
+  return `<div class="empty court-empty">${courtIcon('all')}<span>${text}</span></div>`;
+}
 let courtCaseDetailId = 0;
 function openCourtCaseDetail(id) {
   const old = $('courtCaseDetailModal'); if (old) old.remove();
@@ -16924,6 +17345,7 @@ function courtCaseCard(item) {
   ].filter(Boolean);
   const detailParts = [courtDetailRow('案由', item.cause), courtDetailRow('当事人', item.parties)].join('');
   return `<article class="court-card court-card-clickable" onclick="openCourtCaseDetail(${Number(item.id)})" title="点击查看官网案件详情">
+    ${courtCardSymbol('cases')}
     <header class="court-card-head">
       <div class="court-card-title">
         <span class="court-kind-badge kind-cases">${esc(item.business_type || courtCaseAjlbLabel(item.ajlb))}</span>
@@ -16931,9 +17353,13 @@ function courtCaseCard(item) {
       </div>
       <time class="court-card-time">${esc(time)}</time>
     </header>
-    <div class="court-card-meta">${metaParts.join('<span class="court-meta-sep">·</span>')}</div>
-    ${detailParts ? `<div class="court-card-detail">${detailParts}</div>` : ''}
-    <div class="court-card-actions">${linked ? `<button class="court-action primary" onclick="event.stopPropagation();openDetail('cases', ${linked})">打开本地案件</button>` : ''}<button class="court-action ${linked ? '' : 'primary'}" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${linked ? '重新关联' : '关联案件'}</button></div>
+    <div class="court-card-meta">${metaParts.join('')}</div>
+    <div class="court-card-foot">
+      ${detailParts ? `<div class="court-card-detail">${detailParts}</div>` : ''}
+      <div class="court-card-actions">
+        <button class="court-action" type="button" onclick="event.stopPropagation();openCourtCaseDetail(${Number(item.id)})">${courtIcon('detail')}查看详情</button>
+        ${linked ? `<button class="court-action emphasized" onclick="event.stopPropagation();openDetail('cases', ${linked})">${courtIcon('case')}打开本地案件</button>` : ''}<button class="court-action ${linked ? '' : 'emphasized'}" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${courtIcon('link')}${linked ? '重新关联' : '关联案件'}</button></div>
+    </div>
   </article>`;
 }
 function courtHearingCardsHtml(items) {
@@ -16975,7 +17401,7 @@ function courtLayyStatusClass(status) {
   const t = courtLayyStatusText(status);
   if (/^审查合格|^审查通过|^已立案/.test(t)) return 'ok';
   if (/^审查不通过|^不予立案|^申请失效|^提交失败/.test(t)) return 'err';
-  if (/^待提交|^待审核|^退回补充材料|^待补充材料/.test(t)) return 'pending';
+  if (/^待提交|^待法院审核|^待审核|^退回补充材料|^待补充材料/.test(t)) return 'pending';
   return '';
 }
 function courtLayyLatestAudit(item) {
@@ -17004,12 +17430,11 @@ function courtLayyCard(item) {
   const metaParts = [
     item.court_name ? `<span>${esc(item.court_name)}</span>` : '',
     item.case_type ? `<span>${esc(item.case_type)}</span>` : '',
-    statusText ? `<span class="court-meta-status ${courtLayyStatusClass(item.status)}" title="${esc(statusTitle)}">${esc(statusText)}</span>` : '',
-    item.review_comment ? `<span class="court-meta-review" title="审核意见：${esc(item.review_comment)}">${esc(item.review_comment)}</span>` : '',
+    statusText ? `<span class="court-meta-status ${courtLayyStatusClass(statusText)}" title="${esc(statusTitle)}">${esc(statusText)}</span>` : '',
   ].filter(Boolean);
   const detailParts = [courtDetailRow('当事人', item.parties), courtDetailRow('案由', item.cause), courtDetailRow('审核意见', item.review_comment)].join('');
-  const cardTitle = ['法院审核状态：' + (statusText || '—'), item.review_comment ? '审核意见：' + item.review_comment : ''].filter(Boolean).join('；') || '立案预约';
   return `<article class="court-card court-card-clickable" onclick="openCourtLayyDetail(${Number(item.id)})" title="点击查看立案预约详情">
+    ${courtCardSymbol('layy')}
     <header class="court-card-head">
       <div class="court-card-title">
         <span class="court-kind-badge kind-layy">立案预约</span>
@@ -17017,9 +17442,13 @@ function courtLayyCard(item) {
       </div>
       <time class="court-card-time">${esc(time)}</time>
     </header>
-    <div class="court-card-meta">${metaParts.join('<span class="court-meta-sep">·</span>')}</div>
-    ${detailParts ? `<div class="court-card-detail">${detailParts}</div>` : ''}
-    <div class="court-card-actions">${linked ? `<button class="court-action primary" onclick="event.stopPropagation();openDetail('cases', ${linked})">打开本地案件</button>` : ''}<button class="court-action ${linked ? '' : 'primary'}" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${linked ? '重新关联' : '关联案件'}</button></div>
+    <div class="court-card-meta">${metaParts.join('')}</div>
+    <div class="court-card-foot">
+      ${detailParts ? `<div class="court-card-detail">${detailParts}</div>` : ''}
+      <div class="court-card-actions">
+        <button class="court-action" type="button" onclick="event.stopPropagation();openCourtLayyDetail(${Number(item.id)})">${courtIcon('detail')}查看详情</button>
+        ${linked ? `<button class="court-action emphasized" onclick="event.stopPropagation();openDetail('cases', ${linked})">${courtIcon('case')}打开本地案件</button>` : ''}<button class="court-action ${linked ? '' : 'emphasized'}" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${courtIcon('link')}${linked ? '重新关联' : '关联案件'}</button></div>
+    </div>
   </article>`;
 }
 let courtLayyDetailId = 0;
@@ -17160,19 +17589,20 @@ function courtHearingCard(item) {
     item.case_number ? `<span class="court-meta-case">${esc(item.case_number)}</span>` : '',
     item.court_name ? `<span>${esc(item.court_name)}</span>` : '',
     item.hearing_type ? `<span>${esc(item.hearing_type)}</span>` : '',
-    linked ? `<span class="court-meta-linked">已关联：${esc(item.linked_case_title || '本地案件')}</span>` : '',
+    linked ? `<span class="court-meta-hearing-link" title="已关联 · ${esc(item.linked_case_title || '本地案件')}">已关联：${esc(item.linked_case_title || '本地案件')}</span>` : '',
     !linked && item.suggested_case_id ? `<span>建议关联：${esc(item.suggested_case_title)}</span>` : '',
   ].filter(Boolean);
   const detailParts = [courtDetailRow('开庭地点', item.location), courtDetailRow('承办人', item.judge), courtDetailRow('状态', item.status)].join('');
   const actions = [
-    `<button class="court-action" type="button" onclick="openCourtHearingDetail(${Number(item.id)})">查看详情</button>`,
-    linked ? `<button class="court-action primary" type="button" onclick="event.stopPropagation();openDetail('cases', ${linked})">打开本地案件</button>` : '',
-    `<button class="court-action ${linked || item.suggested_case_id ? '' : 'primary'}" type="button" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${linked ? '重新关联' : '关联案件'}</button>`,
+    `<button class="court-action" type="button" onclick="event.stopPropagation();openCourtHearingDetail(${Number(item.id)})">${courtIcon('detail')}查看详情</button>`,
+    linked ? `<button class="court-action emphasized" type="button" onclick="event.stopPropagation();openDetail('cases', ${linked})">${courtIcon('case')}打开本地案件</button>` : '',
+    `<button class="court-action ${linked || item.suggested_case_id ? '' : 'emphasized'}" type="button" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${courtIcon('link')}${linked ? '重新关联' : '关联案件'}</button>`,
     added
       ? `<button class="court-action court-action-added" type="button" onclick="event.stopPropagation();switchTab('hearings')">已添加到开庭提醒</button>`
       : courtHearingReminderButton(item),
   ].join('');
   return `<article class="court-card court-card-clickable court-hearing-card ${past ? 'is-past' : ''}" onclick="openCourtHearingDetail(${Number(item.id)})" title="点击查看开庭扫描详情">
+    ${courtCardSymbol('hearings')}
     <header class="court-card-head">
       <div class="court-card-title">
         <span class="court-kind-badge kind-hearings">开庭扫描</span>
@@ -17180,7 +17610,7 @@ function courtHearingCard(item) {
       </div>
       ${courtHearingStampHtml(at)}
     </header>
-    ${metaParts.length ? `<div class="court-card-meta">${metaParts.join('<span class="court-meta-sep">·</span>')}</div>` : ''}
+    ${metaParts.length ? `<div class="court-card-meta">${metaParts.join('')}</div>` : ''}
     <div class="court-card-detail court-hearing-detail">
       <div class="court-hearing-details">${detailParts}</div>
       <div class="court-card-actions court-hearing-actions">${actions}</div>
@@ -17191,55 +17621,54 @@ function courtHearingReminderButton(item, buttonClass = 'court-action') {
   const linked = Number(item.linked_case_id || 0);
   const suggested = Number(item.suggested_case_id || 0);
   if (item.added || (!linked && !suggested)) return '';
-  return `<button class="${buttonClass} ${linked ? '' : 'primary'}" type="button" onclick="event.stopPropagation();courtAddHearingReminder(${Number(item.id)}, ${linked || suggested}, this)">${linked ? '添加到开庭提醒' : '确认关联并添加开庭'}</button>`;
+  const emphasis = buttonClass === 'btn' ? 'primary' : 'emphasized';
+  return `<button class="${buttonClass} ${linked ? '' : emphasis}" type="button" onclick="event.stopPropagation();courtAddHearingReminder(${Number(item.id)}, ${linked || suggested}, this)">${buttonClass === 'btn' ? '' : courtIcon('hearings')}${linked ? '添加到开庭提醒' : '确认关联并添加开庭'}</button>`;
 }
 function courtDeliveryArchiveButton(item, buttonClass = 'court-action') {
   const linked = Number(item.linked_case_id || 0);
   const suggested = Number(item.suggested_case_id || 0);
   if (item.kind !== 'delivery' || (!linked && !suggested) || (item.attachments?.length || 0) <= Number(item.case_archive_count || 0)) return '';
-  return `<button class="${buttonClass} primary" type="button" onclick="event.stopPropagation();courtConfirmDeliveryArchive(${Number(item.id)}, ${linked || suggested}, this)">${linked ? '归档全部文书' : '确认关联并归档'}</button>`;
+  return `<button class="${buttonClass} ${buttonClass === 'btn' ? 'primary' : 'emphasized'}" type="button" onclick="event.stopPropagation();courtConfirmDeliveryArchive(${Number(item.id)}, ${linked || suggested}, this)">${buttonClass === 'btn' ? '' : courtIcon('archive')}${linked ? '归档全部文书' : '确认关联并归档'}</button>`;
 }
 function courtCaseAjlbLabel(ajlb) {
   return ajlb === 'zx' ? '执行案件' : ajlb === 'pc' ? '破产案件' : '审判案件';
 }
-function courtCaseAjlbMenuHtml(co, status) {
-  const items = [
-    { value: 'sp', label: '审判案件', count: Number(status.case_trial_count || 0) },
-    { value: 'zx', label: '执行案件', count: Number(status.execute_case_count || 0) },
-    { value: 'pc', label: '破产案件', count: Number(status.bankruptcy_case_count || 0) },
-  ];
-  return items.map(item => `<button class="court-case-ajlb-item ${co.caseAjlb === item.value ? 'active' : ''}" type="button" data-ajlb="${item.value}" onclick="courtSelectCaseAjlb('${item.value}')"><span>${item.label}</span><b>${item.count}</b></button>`).join('');
+function courtAjlbCounts(co, status, kind) {
+  if (kind === 'cases') {
+    return {
+      sp: Number(status.case_trial_count || 0),
+      zx: Number(status.execute_case_count || 0),
+      pc: Number(status.bankruptcy_case_count || 0),
+    };
+  }
+  const counts = {
+    sp: Number(status.layy_trial_count || 0),
+    zx: Number(status.layy_execute_count || 0),
+    pc: Number(status.layy_bankruptcy_count || 0),
+  };
+  if (co.kind === 'layy' && !Object.values(counts).some(Boolean)) {
+    for (const item of co.items) counts[item.category === 'zx' || item.category === 'pc' ? item.category : 'sp']++;
+  }
+  return counts;
 }
-function courtCaseAjlbTabHtml(co, status) {
-  const menu = courtCaseAjlbMenuHtml(co, status);
-  return `<span class="court-kind-tab-wrap"><button class="tab ${co.kind==='cases'?'active':''}" data-kind="cases" onclick="courtSelectKind('cases')">我的案件<span class="tab-count">${Number(status.case_count || 0)}</span></button><div class="court-kind-hover-menu" id="courtCaseAjlbMenu">${menu}</div></span>`;
+function courtAjlbMenuHtml(co, status, kind) {
+  const selected = kind === 'cases' ? co.caseAjlb : co.layyAjlb;
+  const select = kind === 'cases' ? 'courtSelectCaseAjlb' : 'courtSelectLayyAjlb';
+  return Object.entries(courtAjlbCounts(co, status, kind)).map(([value, count]) =>
+    `<button class="court-case-ajlb-item ${selected === value ? 'active' : ''}" type="button" data-ajlb="${value}" onclick="${select}('${value}')"><span>${courtCaseAjlbLabel(value)}</span><b>${count}</b></button>`).join('');
+}
+function courtUpdateAjlbMenu(menu, co, status) {
+  const kind = menu.id === 'courtCaseAjlbMenu' ? 'cases' : 'layy';
+  const selected = kind === 'cases' ? co.caseAjlb : co.layyAjlb;
+  const counts = courtAjlbCounts(co, status, kind);
+  for (const entry of menu.querySelectorAll('[data-ajlb]')) {
+    entry.classList.toggle('active', entry.dataset.ajlb === selected);
+    entry.querySelector('b').textContent = String(counts[entry.dataset.ajlb]);
+  }
 }
 function courtSelectCaseAjlb(ajlb) {
   state.courtOnline.caseAjlb = ajlb;
-  state.courtOnline.kind = 'cases';
-  state.courtOnline.page = 1;
-  loadCourtOnline();
-}
-function courtLayyAjlbMenuHtml(co, status) {
-  let sp = Number(status.layy_trial_count || 0);
-  let zx = Number(status.layy_execute_count || 0);
-  let pc = Number(status.layy_bankruptcy_count || 0);
-  if (!sp && !zx && !pc && Array.isArray(co.items) && co.items.length) {
-    co.items.forEach(i => {
-      const c = i.category === 'zx' ? 'zx' : i.category === 'pc' ? 'pc' : 'sp';
-      if (c === 'zx') zx += 1; else if (c === 'pc') pc += 1; else sp += 1;
-    });
-  }
-  const items = [
-    { value: 'sp', label: '审判案件', count: sp },
-    { value: 'zx', label: '执行案件', count: zx },
-    { value: 'pc', label: '破产案件', count: pc },
-  ];
-  return items.map(item => `<button class="court-case-ajlb-item ${co.layyAjlb === item.value ? 'active' : ''}" type="button" data-ajlb="${item.value}" onclick="courtSelectLayyAjlb('${item.value}')"><span>${item.label}</span><b>${item.count}</b></button>`).join('');
-}
-function courtLayyAjlbTabHtml(co, status) {
-  const menu = courtLayyAjlbMenuHtml(co, status);
-  return `<span class="court-kind-tab-wrap"><button class="tab ${co.kind==='layy'?'active':''}" data-kind="layy" onclick="courtSelectKind('layy')">立案预约<span class="tab-count">${Number(status.layy_count || 0)}</span></button><div class="court-kind-hover-menu" id="courtLayyAjlbMenu">${menu}</div></span>`;
+  courtSelectKind('cases');
 }
 function courtSyncBannerHtml(sync = state.courtOnline.sync) {
   if (!sync || sync.phase === 'idle') return '';
@@ -17262,9 +17691,7 @@ function courtSetSyncFeedback(phase, message) {
 }
 function courtSelectLayyAjlb(ajlb) {
   state.courtOnline.layyAjlb = ajlb;
-  state.courtOnline.kind = 'layy';
-  state.courtOnline.page = 1;
-  loadCourtOnline();
+  courtSelectKind('layy');
 }
 function courtRefreshZeroMenuCounts(wrap) {
   const menu = wrap && wrap.querySelector('.court-kind-hover-menu');
@@ -17274,15 +17701,19 @@ function courtRefreshZeroMenuCounts(wrap) {
   const zero = Array.from(badges).every(b => b.textContent === '0');
   if (!zero) return;
   const st = state.courtOnline.status || {};
-  if (!Number(st.layy_count) && !Number(st.case_count)) return;
+  if (!Number(menu.id === 'courtCaseAjlbMenu' ? st.case_count : st.layy_count)) return;
+  // 补取子分类计数时保留已展开的菜单和焦点，不重建阅卷列表。
+  const sequence = courtOnlineLoadSequence;
   api(`${CO_API}/status`, { bypassOffline: true })
-    .then(s => { state.courtOnline.status = s; if (activeTab === 'courtOnline') renderCourtOnline(); })
-    .catch(() => {});
+    .then(status => {
+      if (menu.isConnected && sequence === courtOnlineLoadSequence) courtUpdateAjlbMenu(menu, state.courtOnline, status);
+    })
+    .catch(() => { /* 保留现有计数，下次打开菜单再尝试。 */ });
 }
 function positionCourtKindHoverMenu(menu) {
   if (!menu) return;
   menu.style.left = '0px';
-  const maxRight = document.documentElement.clientWidth - 8;
+  const maxRight = menu.closest('.court-filter-toolbar').getBoundingClientRect().right - 8;
   const overflow = menu.getBoundingClientRect().right - maxRight;
   if (overflow > 0) menu.style.left = '-' + Math.ceil(overflow) + 'px';
 }
@@ -17296,31 +17727,42 @@ function bindCourtKindHoverMenus() {
     if (wrap.dataset.hoverBound) return;
     wrap.dataset.hoverBound = '1';
     const menu = wrap.querySelector('.court-kind-hover-menu');
-    const tabs = wrap.closest('.court-kind-tabs');
+    const tab = wrap.querySelector('.tab');
     let timer = null;
     const show = () => {
       clearTimeout(timer);
+      if (wrap.classList.contains('menu-open')) return;
       wrap.classList.add('menu-open');
-      if (tabs) tabs.classList.add('menu-open');
+      tab.setAttribute('aria-expanded', 'true');
       positionCourtKindHoverMenu(menu);
       courtRefreshZeroMenuCounts(wrap);
     };
+    const hide = () => {
+      clearTimeout(timer);
+      wrap.classList.remove('menu-open');
+      tab.setAttribute('aria-expanded', 'false');
+    };
+    wrap.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { tab.focus(); hide(); }
+      if (event.key === 'ArrowDown' && event.target === tab) {
+        event.preventDefault();
+        show();
+        menu.querySelector('button')?.focus();
+      }
+    });
     const scheduleHide = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (wrap.matches(':hover') || (menu && menu.matches(':hover'))) { show(); return; }
-        wrap.classList.remove('menu-open');
-        if (tabs) tabs.classList.remove('menu-open');
+        if (!wrap.matches(':hover') && !menu.contains(document.activeElement)) hide();
       }, 180);
     };
     wrap.addEventListener('mouseenter', show);
     wrap.addEventListener('mouseleave', scheduleHide);
-    if (menu) {
-      menu.addEventListener('mouseenter', show);
-      menu.addEventListener('mouseleave', scheduleHide);
-    }
     wrap.addEventListener('focusin', show);
-    wrap.addEventListener('focusout', scheduleHide);
+    wrap.addEventListener('focusout', event => {
+      if (!wrap.contains(event.relatedTarget)) hide();
+    });
+    menu.addEventListener('click', hide);
   });
 }
 let courtOnlineDetailState = null;
@@ -17331,10 +17773,12 @@ function courtRecordFilesHtml(attachments, linked = 0) {
   return (attachments || []).map(file => {
     const ext = esc(courtRecordFileExt(file));
     return `<span class="court-file">
-    <span class="court-file-ext" data-ext="${ext}">${ext}</span>
-    <button class="court-file-name" type="button" title="点击预览" onclick="event.stopPropagation();courtPreview(${Number(file.id)})">${esc(file.filename || '附件')}</button>
-    <button class="court-file-btn" type="button" onclick="event.stopPropagation();courtDownload(${Number(file.id)})">下载</button>
-    ${linked ? `<button class="court-file-btn" type="button" onclick="event.stopPropagation();courtArchive(${Number(file.id)},${Number(linked)})">归档</button>` : ''}
+    <button class="court-file-name" type="button" aria-haspopup="dialog" aria-label="预览 ${esc(file.filename || '附件')}" title="点击预览 · ${esc(file.filename || '附件')}" onclick="event.stopPropagation();courtPreview(${Number(file.id)}, this)">
+      <span class="court-file-ext" aria-hidden="true" data-ext="${ext}">${ext}</span>
+      <span class="court-file-label">${esc(file.filename || '附件')}</span>
+    </button>
+    <button class="court-file-btn" type="button" title="下载 · ${esc(file.filename || '附件')}" aria-label="下载 ${esc(file.filename || '附件')}" onclick="event.stopPropagation();courtDownload(${Number(file.id)})">${courtIcon('download')}<span>下载</span></button>
+    ${linked ? `<button class="court-file-btn" type="button" title="归档 · ${esc(file.filename || '附件')}" aria-label="归档 ${esc(file.filename || '附件')}" onclick="event.stopPropagation();courtArchive(${Number(file.id)},${Number(linked)})">${courtIcon('archive')}<span>归档</span></button>` : ''}
   </span>`;
   }).join('');
 }
@@ -17449,7 +17893,7 @@ function renderCourtOnlineDetail() {
       ${linked ? `<button class="btn" type="button" onclick="courtOnlineDetailOpenLocal()">打开本地案件</button>` : ''}
       ${!linked && item.suggested_case_id ? `<span class="court-foot-hint">建议关联：${esc(item.suggested_case_title)}</span>` : ''}
       ${isHearing ? courtHearingReminderButton(item, 'btn') : courtDeliveryArchiveButton(item, 'btn')}
-      <button class="btn ${item.suggested_case_id ? '' : 'primary'}" type="button" onclick="courtOnlineDetailLink()">${linked ? '重新关联' : '关联案件'}</button>
+      <button class="btn ${linked || item.suggested_case_id ? '' : 'primary'}" type="button" onclick="courtOnlineDetailLink()">${linked ? '重新关联' : '关联案件'}</button>
     </div></section>`;
   document.body.appendChild(modal);
   revealCourtModal();
@@ -17459,24 +17903,16 @@ function renderCourtOnline() {
   if (co.kind === 'readings') { renderCourtReadings(co, status); return; }
   const isEntityKind = courtIsEntityKind();
   const kindLabel = { todo: '待办', message: '消息', delivery: '电子送达' };
-  const counts = {
-    ...(co.counts || {}),
-    total: Number(status.record_count ?? co.counts?.total ?? 0),
-    todo: Number(status.todo_count ?? co.counts?.todo ?? 0),
-    message: Number(status.message_count ?? co.counts?.message ?? 0),
-    delivery: Number(status.delivery_count ?? co.counts?.delivery ?? 0),
-    cases: Number(status.case_count || 0),
-    layy: Number(status.layy_count || 0),
-    hearings: Number(status.hearing_count || 0),
-  };
-  const subtabs = courtKindTabs.map(({ value, label }) => value === 'cases' ? courtCaseAjlbTabHtml(co, status) : value === 'layy' ? courtLayyAjlbTabHtml(co, status) : `<button class="tab ${co.kind===value?'active':''}" data-kind="${value}" onclick="courtSelectKind('${value}')">${label}<span class="tab-count">${counts[value === '' ? 'total' : value] ?? 0}</span></button>`).join('');
-  const cards = isEntityKind
-    ? co.kind === 'hearings' ? courtHearingCardsHtml(co.items) : co.items.map(item => co.kind === 'cases' ? courtCaseCard(item) : courtLayyCard(item)).join('') || '<div class="empty">暂无数据。完成登录后可点击“立即同步”。</div>'
-    : co.items.map(item => {
+  const counts = courtCounts(co, status);
+  const records = !co.items.length
+    ? courtEmpty(co.q || (!isEntityKind && co.unread) || Object.values(co.advSearch || {}).some(Boolean) ? '未找到符合筛选条件的记录' : '暂无记录，登录后可点击「同步」。')
+    : co.kind === 'hearings' ? courtHearingCardsHtml(co.items)
+    : co.kind === 'cases' ? co.items.map(courtCaseCard).join('')
+    : co.kind === 'layy' ? co.items.map(courtLayyCard).join('')
+    : co.items.map(courtRecordCard).join('');
+  function courtRecordCard(item) {
     const attachments = item.attachments || [];
-    const bodyText = item.content || (attachments.length
-      ? `已同步 ${attachments.length} 份文书，可点击查看详情或直接预览。`
-      : '暂无可展示的内容');
+    const bodyText = item.content || (attachments.length ? '' : '暂无可展示的内容');
     const title = item.title || (item.kind === 'delivery' ? '电子送达' : '法院通知');
     const caseText = item.case_number || item.case_name || '';
     const linked = Number(item.linked_case_id || 0);
@@ -17486,83 +17922,94 @@ function renderCourtOnline() {
     const metaParts = [];
     if (caseText) metaParts.push(`<span class="court-meta-case">${esc(caseText)}</span>`);
     if (item.court_name) metaParts.push(`<span>${esc(item.court_name)}</span>`);
-    if (deliveryPending) metaParts.push('<span class="court-meta-pending">待签收</span>');
-    if (deliveryDone) metaParts.push('<span class="court-meta-done">已签收</span>');
-    if (linked) metaParts.push(`<button class="court-meta-link" title="点击查看关联案件详情" onclick="event.stopPropagation();openDetail('cases', ${linked})">已关联：${esc(item.linked_case_title || '案件')}</button>`);
+    if (linked) metaParts.push(`<button class="court-meta-link" title="已关联 · ${esc(item.linked_case_title || '案件')}" onclick="event.stopPropagation();openDetail('cases', ${linked})">${courtIcon('link')}<span>已关联：${esc(item.linked_case_title || '案件')}</span></button>`);
     if (!linked && item.suggested_case_id) metaParts.push(`<span>建议关联：${esc(item.suggested_case_title)}</span>`);
-    if (item.case_archive_count) metaParts.push(`<span class="court-meta-linked">已归档 ${Number(item.case_archive_count)} 份</span>`);
-    const metaLine = metaParts.length ? `<div class="court-card-meta" title="${esc(metaParts.map(p => (p.match(/>([^<]+)</) || ['', ''])[1]).join(' · '))}">${metaParts.join('<span class="court-meta-sep">·</span>')}</div>` : '';
+    const metaLine = metaParts.length ? `<div class="court-card-meta">${metaParts.join('')}</div>` : '';
     const actionsHtml = [
-      `<button class="court-action" type="button" onclick="openCourtRecordDetail(${Number(item.id)})">查看详情</button>`,
-      item.unread ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtMarkRead(${Number(item.id)})">标为已读</button>` : '',
-      item.case_space_url ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtOpenSpace(${Number(item.id)})">打开案件空间</button>` : '',
-      item.chat_available ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtLoadChat(${Number(item.id)})">查看私信</button>` : '',
-      `<button class="court-action ${linked || item.suggested_case_id ? '' : 'primary'}" type="button" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${linked ? '重新关联' : '关联案件'}</button>`,
+      `<button class="court-action" type="button" onclick="event.stopPropagation();openCourtRecordDetail(${Number(item.id)})">${courtIcon('detail')}查看详情</button>`,
+      item.unread ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtMarkRead(${Number(item.id)})">${courtIcon('read')}标为已读</button>` : '',
+      item.case_space_url ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtOpenSpace(${Number(item.id)})">${courtIcon('external')}打开案件空间</button>` : '',
+      item.chat_available ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtLoadChat(${Number(item.id)})">${courtIcon('chat')}查看私信</button>` : '',
+      `<button class="court-action ${linked || item.suggested_case_id ? '' : 'emphasized'}" type="button" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${courtIcon('link')}${linked ? '重新关联' : '关联案件'}</button>`,
       courtDeliveryArchiveButton(item),
-      attachments.length ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtDownloadAll(${Number(item.id)})">下载全部（${attachments.length}）</button>` : '',
+      attachments.length ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtDownloadAll(${Number(item.id)})">${courtIcon('download')}下载全部（${attachments.length}）</button>` : '',
     ].join('');
     return `<article id="court-record-${Number(item.id)}" class="court-card court-card-clickable court-record-card ${item.unread ? 'is-new' : ''}" onclick="openCourtRecordDetail(${Number(item.id)})" title="点击查看详情">
+      ${courtCardSymbol(item.kind || 'default', item.unread)}
       <header class="court-card-head">
         <div class="court-card-title">
-          ${item.unread ? '<span class="court-unread-dot" title="未读"></span>' : ''}
+          <strong title="${esc(title)}">${esc(title)}</strong>
           <span class="court-kind-badge kind-${esc(item.kind || 'default')}">${esc(kindName)}</span>
-          <strong>${esc(title)}</strong>
+          ${deliveryPending ? '<span class="court-meta-pending">待签收</span>' : ''}
+          ${deliveryDone ? '<span class="court-meta-done">已签收</span>' : ''}
+          ${item.case_archive_count ? `<span class="court-meta-linked">已归档 ${Number(item.case_archive_count)} 份</span>` : ''}
         </div>
         <time class="court-card-time">${esc(fmt(item.published_at) || '—')}</time>
       </header>
-      <p class="court-card-body">${esc(bodyText)}</p>
-      ${metaLine}
+      ${bodyText ? `<p class="court-card-body" title="${esc(bodyText)}">${esc(bodyText)}</p>` : ''}
       ${attachments.length ? `<div class="court-card-files">${courtRecordFilesHtml(attachments, linked)}</div>` : ''}
-      <div class="court-card-actions">${actionsHtml}</div>
+      <div class="court-card-foot">${metaLine}<div class="court-card-actions">${actionsHtml}</div></div>
     </article>`;
-  }).join('') || '<div class="empty">暂无一张网记录。完成登录后可点击“立即同步”。</div>';
+  }
   const searchPlaceholder = co.kind === 'cases' ? '搜索案号、案件名称、法院、法官或当事人'
     : co.kind === 'layy' ? '搜索法院、案件类型、当事人、案由或审核意见'
     : co.kind === 'hearings' ? '搜索案号、案件名称、法院、开庭类型或地点'
     : '搜索案件名称、案号、法院或内容';
   const listHost = $('courtOnlineListHost');
   if (!listHost) {
-    $('content').innerHTML = `<div class="toolbar court-filter-toolbar"><div class="court-kind-tabs" id="courtKindTabs">${subtabs}</div><div class="court-search-controls"><input class="input search" id="courtSearch" value="${esc(co.q)}" placeholder="${searchPlaceholder}" autocomplete="off" oninput="courtSearchInput(this)">${isEntityKind ? '' : `<label><input type="checkbox" id="courtUnreadOnly" onchange="courtToggleUnread(this)" ${co.unread?'checked':''}> 仅未读</label>`}<button class="btn court-adv-toggle" id="courtAdvToggle" type="button" onclick="courtToggleAdvancedSearch()">高级搜索</button><span id="courtTotalCount" class="court-result-count">共 ${co.total} 条</span></div></div><div class="court-adv-panel" id="courtAdvancedSearch"><div class="court-adv-panel-inner"><span class="court-as-field"><input class="input" id="coAsCaseNo" value="${esc(co.advSearch?.case_no || '')}" placeholder="案号，如（2023）京01民初1号" autocomplete="off" onfocus="courtAdvDropOpen('case_no', this)" oninput="courtAdvDropFilter('case_no', this)" onkeydown="courtAdvDropKey(event, 'case_no')"><div class="court-as-drop" id="coAsCaseNoDrop" hidden></div></span><span class="court-as-field"><input class="input" id="coAsCourt" value="${esc(co.advSearch?.court || '')}" placeholder="法院名称，如北京市第一中级人民法院" autocomplete="off" onfocus="courtAdvDropOpen('court', this)" oninput="courtAdvDropFilter('court', this)" onkeydown="courtAdvDropKey(event, 'court')"><div class="court-as-drop" id="coAsCourtDrop" hidden></div></span><span class="court-as-field"><input class="input" id="coAsParty" value="${esc(co.advSearch?.party || '')}" placeholder="当事人名称" autocomplete="off" onfocus="courtAdvDropOpen('party', this)" oninput="courtAdvDropFilter('party', this)" onkeydown="courtAdvDropKey(event, 'party')"><div class="court-as-drop" id="coAsPartyDrop" hidden></div></span><button class="btn primary" type="button" onclick="courtApplyAdvancedSearch()">查询</button><button class="btn" type="button" onclick="courtResetAdvancedSearch()">重置</button></div></div><div class="toolbar court-service-toolbar"><div class="court-status-wrap" id="courtStatusWrap"><button class="court-status-btn" id="courtStatusBtn" type="button" onclick="courtToggleStatusMenu(event)" aria-haspopup="true" aria-expanded="false"><span class="court-status-dot" id="courtStatusDot"></span><span id="courtStatusBtnText">正在读取状态…</span><svg class="court-status-caret" width="10" height="10" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="court-status-menu" id="courtStatusMenu" role="menu" aria-label="法院在线状态" hidden><div class="court-status-menu-head"><strong>法院在线状态</strong><span class="court-status-menu-detail" id="csStatusDetail">—</span></div><dl class="court-status-rows"><dt>登录会话</dt><dd id="csSession">—</dd><dt>最近同步</dt><dd id="csLastSync">—</dd><dt>未读 / 待签收</dt><dd id="csUnread">—</dd><dt>同步间隔</dt><dd id="csInterval">—</dd></dl><div class="court-status-menu-actions"><button class="btn" type="button" data-court-sync onclick="closeCourtStatusMenu();courtSync()">立即同步</button><button class="btn" type="button" onclick="closeCourtStatusMenu();courtLogin()">登录官网</button><button class="btn" type="button" onclick="closeCourtStatusMenu();courtLogout()">退出登录</button><button class="btn primary" type="button" onclick="closeCourtStatusMenu();openCourtSettings()">设置</button></div></div></div><div class="jm-actions"><button class="btn" onclick="courtAutoLink()">自动关联</button><button class="btn primary" id="courtLoginBtn" onclick="courtLogin()">${status.session_active?'重新登录':'登录官网'}</button><button class="btn" onclick="courtOpenDownloadDirectory()">打开文书文件夹</button><button class="btn" onclick="openCourtSettings()">设置</button><button class="btn" onclick="openCourtLogs()">日志</button><button class="btn court-refresh-icon" data-court-sync onclick="courtSync()" title="立即同步" aria-label="立即同步"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 5.7A5.6 5.6 0 102.8 10.2M13.2 2.8v2.9h-2.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div></div><div class="court-sync-banner-wrap" id="courtSyncBanner">${courtSyncBannerHtml()}</div><div class="record-list court-online-list" id="courtOnlineListHost">${cards}</div>`;
+    $('content').innerHTML = `<div class="toolbar court-filter-toolbar">
+      ${courtNavigation(co, status, counts)}
+      <div class="court-service-toolbar">
+        ${courtSearchControls(co, searchPlaceholder)}
+        <div class="court-status-actions">
+          <div class="court-status-wrap" id="courtStatusWrap" onkeydown="if(event.key==='Escape'){closeCourtStatusMenu();$('courtStatusBtn').focus()}"><button class="court-status-btn" id="courtStatusBtn" type="button" aria-controls="courtStatusMenu" onclick="courtToggleStatusMenu(event)" aria-haspopup="true" aria-expanded="false"><span class="court-status-dot" id="courtStatusDot"></span><span id="courtStatusBtnText">正在读取状态…</span><svg class="court-status-caret" width="10" height="10" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <div class="court-status-menu" id="courtStatusMenu" role="menu" aria-label="法院在线状态" hidden><div class="court-status-menu-head"><strong>法院在线状态</strong><span class="court-status-menu-detail" id="csStatusDetail">—</span></div>
+            <dl class="court-status-rows"><dt>登录会话</dt><dd id="csSession">—</dd><dt>最近同步</dt><dd id="csLastSync">—</dd><dt>未读 / 待签收</dt><dd id="csUnread">—</dd><dt>同步间隔</dt><dd id="csInterval">—</dd></dl>
+            <div class="court-status-menu-actions"><button class="btn" type="button" data-court-sync onclick="closeCourtStatusMenu();courtSync()">立即同步</button><button class="btn" type="button" onclick="closeCourtStatusMenu();courtLogout()">退出登录</button><button class="btn primary" type="button" onclick="closeCourtStatusMenu();openCourtSettings()">设置</button></div></div></div>
+          <button class="btn court-open-service-btn" id="courtOpenServiceBtn" title="打开法院诉讼服务网" aria-label="打开法院诉讼服务网" onclick="courtLogin()">${courtIcon('external')}<span>法院诉讼服务网</span></button>
+        </div>
+        <div class="court-tools">
+          <button class="btn" title="自动关联" aria-label="自动关联" onclick="courtAutoLink()">${courtIcon('link')}<span>自动关联</span></button>
+          <button class="btn" title="打开文书文件夹" aria-label="打开文书文件夹" onclick="courtOpenDownloadDirectory()">${courtIcon('folder')}<span>文书文件夹</span></button>
+          <button class="btn" title="设置" aria-label="设置" onclick="openCourtSettings()">${courtIcon('settings')}<span>设置</span></button>
+          <button class="btn" title="日志" aria-label="日志" onclick="openCourtLogs()">${courtIcon('history')}<span>日志</span></button>
+          <button class="btn primary" data-court-sync onclick="courtSync()" title="立即同步" aria-label="立即同步">${courtIcon('sync')}<span>同步</span></button>
+        </div>
+      </div>
+      <div class="court-adv-panel" id="courtAdvancedSearch" inert><div class="court-adv-panel-inner">
+        <span class="court-as-field"><input class="input" id="coAsCaseNo" value="${esc(co.advSearch?.case_no || '')}" placeholder="案号，如（2023）京01民初1号" autocomplete="off" onfocus="courtAdvDropOpen('case_no', this)" oninput="courtAdvDropFilter('case_no', this)" onkeydown="courtAdvDropKey(event, 'case_no')"><div class="court-as-drop" id="coAsCaseNoDrop" hidden></div></span>
+        <span class="court-as-field"><input class="input" id="coAsCourt" value="${esc(co.advSearch?.court || '')}" placeholder="法院名称，如北京市第一中级人民法院" autocomplete="off" onfocus="courtAdvDropOpen('court', this)" oninput="courtAdvDropFilter('court', this)" onkeydown="courtAdvDropKey(event, 'court')"><div class="court-as-drop" id="coAsCourtDrop" hidden></div></span>
+        <span class="court-as-field"><input class="input" id="coAsParty" value="${esc(co.advSearch?.party || '')}" placeholder="当事人名称" autocomplete="off" onfocus="courtAdvDropOpen('party', this)" oninput="courtAdvDropFilter('party', this)" onkeydown="courtAdvDropKey(event, 'party')"><div class="court-as-drop" id="coAsPartyDrop" hidden></div></span>
+        <button class="btn primary" type="button" onclick="courtApplyAdvancedSearch()">查询</button><button class="btn" type="button" onclick="courtResetAdvancedSearch()">重置</button></div></div>
+    </div>
+    <div class="court-sync-banner-wrap" id="courtSyncBanner">${courtSyncBannerHtml()}</div>
+    <div class="record-list court-online-list" id="courtOnlineListHost" data-kind="${esc(co.kind)}">${records}</div>`;
   } else {
     const total = $('courtTotalCount'); if (total) total.textContent = `共 ${co.total} 条`;
-    const loginBtn = $('courtLoginBtn'); if (loginBtn) loginBtn.textContent = status.session_active ? '重新登录' : '登录官网';
     document.querySelectorAll('#courtKindTabs .tab').forEach(btn => {
       const value = btn.dataset.kind || '';
       btn.classList.toggle('active', value === co.kind);
+      btn.setAttribute('aria-pressed', String(value === co.kind));
       const badge = btn.querySelector('.tab-count');
       if (badge) badge.textContent = String(counts[value === '' ? 'total' : value] ?? 0);
     });
-    const ajlbMenu = $('courtCaseAjlbMenu');
-    if (ajlbMenu) {
-      const items = [
-        { value: 'sp', count: Number(status.case_trial_count || 0) },
-        { value: 'zx', count: Number(status.execute_case_count || 0) },
-        { value: 'pc', count: Number(status.bankruptcy_case_count || 0) },
-      ];
-      for (const item of items) {
-        const entry = ajlbMenu.querySelector(`[data-ajlb="${item.value}"]`);
-        if (!entry) continue;
-        entry.classList.toggle('active', item.value === co.caseAjlb);
-        const badge = entry.querySelector('b');
-        if (badge) badge.textContent = String(item.count);
-      }
+    document.querySelectorAll('#courtKindTabs .court-kind-hover-menu').forEach(menu => courtUpdateAjlbMenu(menu, co, status));
+    const searchBox = $('courtSearch');
+    if (searchBox) {
+      searchBox.placeholder = searchBox.title = searchPlaceholder;
+      searchBox.setAttribute('aria-label', searchPlaceholder);
     }
-    const layyAjlbMenu = $('courtLayyAjlbMenu');
-    if (layyAjlbMenu) {
-      // 悬浮菜单在首屏创建后会复用 DOM。这里同步更新预约分类计数，
-      // 防止首次状态尚未完整返回时，菜单一直保留为 0。
-      layyAjlbMenu.innerHTML = courtLayyAjlbMenuHtml(co, status);
-    }
-    const searchBox = $('courtSearch'); if (searchBox) searchBox.placeholder = searchPlaceholder;
     const unreadBox = $('courtUnreadOnly'); if (unreadBox && unreadBox.checked !== co.unread) unreadBox.checked = co.unread;
     if (unreadBox) unreadBox.closest('label')?.toggleAttribute('hidden', isEntityKind);
-    listHost.innerHTML = cards;
+    if (listHost.dataset.kind !== co.kind) listHost.scrollTop = 0;
+    listHost.dataset.kind = co.kind;
+    listHost.innerHTML = records;
   }
   bindCourtKindHoverMenus();
   courtUpdateSyncBanner();
   if (co.focusRecordId) {
     const target = $(`court-record-${Number(co.focusRecordId)}`);
-    if (target) { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); target.classList.add('is-new'); co.focusRecordId = 0; }
+    if (target) { target.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center' }); target.classList.add('is-new'); co.focusRecordId = 0; }
   }
 }
 function courtSelectKind(kind) { state.courtOnline.kind = kind; state.courtOnline.page = 1; loadCourtOnline(); }
@@ -17582,7 +18029,11 @@ function courtUpdateStatusButton() {
   const btn = $('courtStatusBtn'); if (!btn) return;
   const status = state.courtOnline.status || {};
   const dot = $('courtStatusDot'); if (dot) dot.className = `court-status-dot ${courtStatusDotClass(status)}`;
-  const text = $('courtStatusBtnText'); if (text) text.textContent = courtStatusPlain(status) || '正在读取状态…';
+  const text = $('courtStatusBtnText');
+  if (text) {
+    btn.title = courtStatusPlain(status) || '正在读取状态…';
+    text.textContent = status.session_active && !status.login_in_progress ? '已登录' : btn.title;
+  }
   const detail = $('csStatusDetail'); if (detail) detail.textContent = courtStatusPlain(status) || '—';
   const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
   set('csSession', status.session_active
@@ -17607,20 +18058,6 @@ function courtUpdateStatusButton() {
     const picker = document.createElement('div');
     picker.className = 'court-account-picker'; picker.id = 'courtAccountPicker'; picker.hidden = true;
     actions.parentElement.insertBefore(picker, actions);
-  }
-  const loginAction = actions?.querySelector('button[onclick*="courtLogin"]');
-  const statusWrap = $('courtStatusWrap');
-  const openServiceButton = $('courtLoginBtn');
-  if (loginAction && statusWrap && openServiceButton && !$('courtOpenServiceBtn')) {
-    const statusActions = document.createElement('div');
-    statusActions.className = 'court-status-actions';
-    statusWrap.parentElement?.insertBefore(statusActions, statusWrap);
-    openServiceButton.id = 'courtOpenServiceBtn';
-    openServiceButton.classList.remove('primary');
-    openServiceButton.classList.add('court-open-service-btn');
-    openServiceButton.textContent = '打开法院诉讼服务网';
-    statusActions.append(statusWrap, openServiceButton);
-    loginAction.remove();
   }
   const picker = $('courtAccountPicker');
   if (picker) {
@@ -17672,6 +18109,7 @@ document.addEventListener('click', (event) => {
 });
 function courtSearchInput(input) {
   state.courtOnline.q = input.value;
+  state.courtOnline.page = 1;
   clearTimeout(window._courtSearchTimer);
   window._courtSearchTimer = setTimeout(loadCourtOnline, 350);
 }
@@ -17681,8 +18119,11 @@ function courtToggleAdvancedSearch() {
   if (!panel) return;
   const open = !panel.classList.contains('open');
   panel.classList.toggle('open', open);
+  panel.inert = !open;
+  $('courtAdvToggle')?.setAttribute('aria-expanded', String(open));
   $('courtAdvToggle')?.classList.toggle('active', open);
-  if (open) setTimeout(() => $('coAsCaseNo')?.focus(), 200);
+  if (open) $('coAsCaseNo')?.focus({ preventScroll: true });
+  else courtAdvDropCloseAll();
 }
 function courtApplyAdvancedSearch() {
   state.courtOnline.advSearch = {
@@ -17714,7 +18155,9 @@ function courtAdvDropCloseAll() { Object.values(courtAsDropMap).forEach(id => { 
 function courtAdvDropOpen(field, input) {
   if (!$('courtAdvancedSearch')?.classList.contains('open')) return;
   courtAdvDropCloseAll();
-  courtLoadAdvOptions().then(() => courtAdvDropRender(field, input));
+  courtLoadAdvOptions().then(() => {
+    if (document.activeElement === input) courtAdvDropRender(field, input);
+  });
 }
 function courtAdvDropRender(field, input) {
   const list = courtAdvOptions?.[field] || [];
@@ -17915,7 +18358,12 @@ function closeCourtLogs() { $('courtLogsModal')?.remove(); }
 async function courtLoadLogs() { try { const r = await api(`${CO_API}/logs`); const host = $('courtLogs'); if (host) { host.innerHTML = (r.items || []).length ? (r.items || []).map(item => { const level = esc(String(item.level || 'info').toLowerCase()); return `<div class="court-log-item"><div class="court-log-head"><span class="court-log-level ${level}">${level === 'error' ? '错误' : level === 'warn' || level === 'warning' ? '警告' : '信息'}</span><span class="court-log-time">${esc(fmt(item.created_at) || '')}</span></div><div class="court-log-msg">${esc(item.message || '')}</div></div>`; }).join('') : '<div class="court-link-empty">暂无日志</div>'; void host.offsetWidth; } } catch(e) { const host = $('courtLogs'); if (host) { host.innerHTML = `<div class="court-link-empty">${esc(e.message || '日志读取失败')}</div>`; void host.offsetWidth; } } }
 async function courtDownload(id) { try { await ApexDownloads.court({kind:'attachment',id}); toast('下载已开始，可查看右下角实时进度'); } catch(e) { toast(e.message || '下载未开始'); } }
 async function courtDownloadAll(id) { try { await ApexDownloads.court({kind:'record',id}); toast('全部附件下载已开始，可在下载中心查看逐个文件和案件'); } catch(e) { toast(e.message || '下载未开始'); } }
-function courtPreview(id) { window.open(`${CO_API}/attachments/${id}/preview`, '_blank', 'noopener'); }
+function courtPreview(id, trigger) {
+  ApexAttachmentPreview.open({
+    trigger, name: trigger.querySelector('.court-file-label').textContent,
+    url: `${CO_API}/attachments/${id}/preview`, download: () => courtDownload(id)
+  });
+}
 async function courtArchive(id, caseId) { try { const r = await api(`${CO_API}/attachments/${id}/archive`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({case_id:caseId})}); toast(`已归档至 ${r.path}`); } catch(e) { toast(e.message || '归档失败'); } }
 function courtLinkTarget() {
   const kind = state.courtOnline.kind;
@@ -18030,21 +18478,45 @@ function courtDownloadProgress(jobId = '') {
   else window.open('/court-online-downloads' + (jobId ? '?job=' + encodeURIComponent(jobId) : ''), '_blank', 'noopener');
 }
 function renderCourtReadings(co, status) {
-  const counts = {...(co.counts || {}), total: status.record_count, todo: status.todo_count, message: status.message_count, delivery: status.delivery_count, cases: status.case_count, layy: status.layy_count, hearings: status.hearing_count};
-  const tabs = courtKindTabs.map(({value,label}) => `<button class="tab ${co.kind===value?'active':''}" data-kind="${value}" onclick="courtSelectKind('${value}')">${label}<span class="tab-count">${Number(counts[value || 'total'] || 0)}</span></button>`).join('');
-  const filters = [['','全部状态'],['11800006-2','待审查'],['11800006-3','已通过'],['11800006-5','已失效']].map(([value,label]) => `<button class="btn ${co.readingStatus===value?'primary':''}" onclick="courtReadingFilter('${value}')">${label}</button>`).join('');
+  const filters = [['','全部状态'],['11800006-2','待审查'],['11800006-3','已通过'],['11800006-5','已失效']].map(([value,label]) =>
+    `<button class="btn" aria-pressed="${(co.readingStatus || '') === value}" onclick="courtReadingFilter('${value}')">${label}</button>`).join('');
   const cards = co.items.map((item, index) => `<article class="court-card" data-reading-index="${index}">
-    <header class="court-card-head"><div class="court-card-title"><span class="court-kind-badge kind-delivery">在线阅卷</span><strong>${esc(item.case_number)}</strong></div><span>${esc(item.status_label)}</span></header>
-    <div class="court-card-meta"><span>${esc(item.court_name)}</span>${item.linked_case_id ? `<button class="court-meta-link" data-reading-action="open">已关联：${esc(item.linked_case_title || '案件')}</button>`:''}</div>
+    ${courtCardSymbol('readings')}
+    <header class="court-card-head">
+      <div class="court-card-title"><strong title="${esc(item.case_number)}">${esc(item.case_number)}</strong>
+        <span class="court-stage-badge ${item.can_download ? 'stage-archived' : item.status === '11800006-2' ? 'stage-pending' : 'stage-closed'}">${esc(item.status_label)}</span>
+      </div>
+    </header>
     <p class="court-card-body">阅卷有效期：${esc(item.valid_from || '尚未开放')} ${item.valid_until ? '至 '+esc(item.valid_until):''}</p>
-    <div class="court-card-actions"><button class="court-action" data-reading-action="detail">申请详情</button><button class="court-action" data-reading-action="link">${item.linked_case_id?'重新关联':'关联案件'}</button>
-    ${item.can_download ? '<span class="court-foot-hint">官网转换的 PDF 含水印</span><button class="court-action" data-reading-action="directory">查看卷宗目录</button><button class="court-action primary" data-reading-action="download">一键打包开放卷宗</button>' : '<span class="court-foot-hint">目前没有有效开放的卷宗</span>'}</div></article>`).join('');
+    <div class="court-card-foot">
+      <div class="court-card-meta"><span>${esc(item.court_name)}</span>${item.linked_case_id ? `<button class="court-meta-link" data-reading-action="open" title="已关联 · ${esc(item.linked_case_title || '案件')}">${courtIcon('link')}<span>已关联：${esc(item.linked_case_title || '案件')}</span></button>`:''}</div>
+      <div class="court-card-actions">
+        <button class="court-action" data-reading-action="detail">${courtIcon('detail')}申请详情</button>
+        <button class="court-action" data-reading-action="link">${courtIcon('link')}${item.linked_case_id?'重新关联':'关联案件'}</button>
+        ${item.can_download ? `<button class="court-action" data-reading-action="directory">${courtIcon('folder')}查看卷宗目录</button><button class="court-action emphasized" data-reading-action="download">${courtIcon('download')}一键打包开放卷宗</button>` : ''}
+      </div>
+    </div>
+    <span class="court-foot-hint">${item.can_download ? '官网转换的 PDF 含水印' : '目前没有有效开放的卷宗'}</span>
+  </article>`).join('');
   const content = $('content');
-  content.innerHTML = `<div class="toolbar court-filter-toolbar"><div class="court-kind-tabs">${tabs}</div><div class="court-search-controls"><input class="input search" id="courtSearch" value="${esc(co.q)}" placeholder="搜索案号或法院" oninput="courtSearchInput(this)"><span class="court-result-count">共 ${esc(co.total)} 条</span></div></div>
-    <div class="toolbar court-service-toolbar"><div class="filters">${filters}</div><div class="filters"><button class="btn" onclick="courtLogin()">登录官网</button><button class="btn" onclick="courtReadingOfficial()">前往官网申请阅卷</button><button class="btn" onclick="courtDownloadProgress()">下载进度</button><button class="btn" onclick="state.courtOnline.readingRefresh=true;loadCourtOnline()">刷新记录</button></div></div>
-    ${co.readingWarning ? `<p class="court-card-body" role="status">${esc(co.readingWarning)}</p>`:''}
-    <div class="record-list court-online-list">${cards || '<div class="empty">暂无阅卷申请记录，可前往官网办理申请。</div>'}
-    <div class="court-card-actions"><button class="btn" ${co.page<=1?'disabled':''} onclick="courtReadingPage(-1)">上一页</button><span>第 ${esc(co.page)} 页</span><button class="btn" ${co.page*co.pageSize>=co.total?'disabled':''} onclick="courtReadingPage(1)">下一页</button></div></div>`;
+  content.innerHTML = `<div class="toolbar court-filter-toolbar">
+      ${courtNavigation(co, status, courtCounts(co, status))}
+      <div class="court-service-toolbar">
+        ${courtSearchControls(co, '搜索案号或法院', true)}
+        <div class="court-reading-filters">${filters}</div>
+        <div class="court-tools">
+          <button class="btn" title="登录官网" aria-label="登录官网" onclick="courtLogin()">${courtIcon('external')}<span>登录官网</span></button>
+          <button class="btn" title="前往官网申请阅卷" aria-label="前往官网申请阅卷" onclick="courtReadingOfficial()">${courtIcon('memo')}<span>前往官网申请阅卷</span></button>
+          <button class="btn" title="下载进度" aria-label="下载进度" onclick="courtDownloadProgress()">${courtIcon('download')}<span>下载进度</span></button>
+          <button class="btn primary" title="刷新记录" aria-label="刷新记录" onclick="state.courtOnline.readingRefresh=true;loadCourtOnline()">${courtIcon('sync')}<span>刷新记录</span></button>
+        </div>
+      </div>
+    </div>
+    ${co.readingWarning ? `<p class="court-reading-warning" role="status">${esc(co.readingWarning)}</p>`:''}
+    <div class="record-list court-online-list">${cards || courtEmpty(co.q || co.readingStatus ? '未找到符合筛选条件的阅卷申请' : '暂无阅卷申请记录，可前往官网办理申请。')}
+      <div class="court-card-actions court-pagination"><button class="btn" ${co.page<=1?'disabled':''} onclick="courtReadingPage(-1)">上一页</button><span>第 ${esc(co.page)} 页</span><button class="btn" ${co.page*co.pageSize>=co.total?'disabled':''} onclick="courtReadingPage(1)">下一页</button></div>
+    </div>`;
+  bindCourtKindHoverMenus();
   content.querySelectorAll('[data-reading-index]').forEach(card => {
     const item = co.items[Number(card.dataset.readingIndex)];
     const id = Number(item.id);

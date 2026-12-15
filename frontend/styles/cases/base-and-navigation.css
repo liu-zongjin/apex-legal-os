@@ -428,11 +428,6 @@
     .court-online-mode .top-refresh-btn { display: none; }
     .court-online-mode .offline-status { display: none; }
     .court-online-mode .top-actions { margin-left: auto; }
-    .court-refresh-icon {
-      width: 34px; height: 34px; padding: 0; flex: 0 0 auto;
-      display: inline-flex; align-items: center; justify-content: center;
-      border-radius: 11px;
-    }
     @media (max-width: 900px) {
       .team-expenses-mode .topbar {
         min-height: 64px !important;

@@ -339,13 +339,6 @@ body.dark-mode .ask-file-ref:hover, body.dark-mode .ask-file-ref:focus-visible {
   background: color-mix(in srgb, var(--bg-soft) 72%, var(--bg-card));
 }
 
-/* 设置页的 active 展示规则会将直接子项恢复为初始 display，
-   这里明确保留快捷键工具栏与系统提示的布局。 */
-.settings-modal .settings-section.active > .shortcut-toolbar,
-.settings-modal .settings-section.active > .shortcut-system-notes {
-  display: flex;
-}
-
 .shortcut-toolbar-main {
   min-width: 0;
   display: flex;
@@ -518,7 +511,7 @@ body.dark-mode .ask-file-ref:hover, body.dark-mode .ask-file-ref:focus-visible {
   width: 100%;
   overflow: hidden;
   color: currentColor;
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 650;
   line-height: 1.2;
   text-overflow: ellipsis;
@@ -604,10 +597,11 @@ body.dark-mode .ask-file-ref:hover, body.dark-mode .ask-file-ref:focus-visible {
 .shortcut-editor-fields {
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) minmax(260px, 1.4fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   gap: 12px;
 }
 
+.shortcut-editor-fields > label { min-width: 0; }
 .shortcut-editor-fields > label > span,
 .shortcut-editor-fields legend {
   display: block;
@@ -722,7 +716,6 @@ body.dark-mode .shortcut-key.bound {
 }
 
 @media (max-width: 900px) {
-  .settings-modal-body { padding-left: 28px; padding-right: 28px; }
   .shortcut-help { display: none; }
   .shortcut-editor { grid-template-columns: 48px minmax(0, 1fr); }
   .shortcut-editor-key { width: 46px; height: 46px; }
@@ -735,14 +728,14 @@ body.dark-mode .shortcut-key.bound {
   .shortcut-bound-copy span { display: none; }
   .shortcut-toolbar { align-items: stretch; gap: 8px; padding: 8px; }
   .shortcut-toolbar-main { flex: 1 1 auto; }
-  .shortcut-filter-label { flex: 1 1 auto; }
+  .shortcut-filter-label { flex: 1 1 auto; min-width: 0; }
   .shortcut-filter-label > span { display: none; }
   .shortcut-filter-label select { width: 100%; min-width: 0; }
   .shortcut-reset-button { padding: 0 10px; }
   .shortcut-editor { grid-template-columns: 42px minmax(0, 1fr); gap: 10px; }
   .shortcut-editor-key { width: 40px; height: 40px; font-size: 18px; }
   .shortcut-editor-fields { grid-template-columns: 1fr; }
-  .shortcut-editor-actions { grid-column: 1 / -1; padding-left: 52px; }
+  .shortcut-editor-actions { grid-column: 1 / -1; flex-wrap: wrap; justify-content: end; }
   .shortcut-keyboard { margin: 0 -4px; padding-left: 10px; padding-right: 10px; }
 }
 

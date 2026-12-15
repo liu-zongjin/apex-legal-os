@@ -59,6 +59,11 @@ window.addEventListener('message', function(event) {
 function closeStatsAndFilter(view) {
   // 1. 找到并关闭统计标签页
   const kbStatsTab = tabState.tabs.find(t => t.type === TAB_TYPES.KB_STATS);
+  if (view === 'notes') {
+    openMyNotesTab({ query: '' });
+    if (kbStatsTab) closeTab(kbStatsTab.id);
+    return;
+  }
   if (kbStatsTab) {
     closeTab(kbStatsTab.id);
   }
@@ -68,13 +73,13 @@ function closeStatsAndFilter(view) {
   
   // 3. 延迟执行筛选，确保视图已切换
   setTimeout(() => {
-    if (view === 'all' || view === 'notes') {
+    if (view === 'all') {
       switchView(view);
     } else {
       switchView('list');
       filterBySource(view);
     }
-    const labels = { all: '全部知识', url: '网页来源', file: '本地文档', notes: '阅读笔记' };
+    const labels = { all: '全部知识', url: '网页来源', file: '本地文档' };
     showToast(`已切换到：${labels[view] || '知识列表'}`);
   }, 100);
 }

@@ -100,6 +100,27 @@ class SeriesPublicEditingTests(unittest.TestCase):
         self.assertEqual(actual["table_columns"], series["profile"]["table_columns"])
         self.assertEqual(actual["table_settings"], series["profile"]["table_settings"])
 
+    def test_custom_field_rename_preserves_order_and_rejects_stale_settings_atomically(self):
+        series = self.create_series()
+        field = "custom:notes:1"
+        original = {"key": "notes:1", "label": "资料汇总", "value": "1"}
+        order = ["title", field, "common_facts"]
+        settings = [{"key": field, "label": "匿名通知 " * 20 + "https://example.invalid/doc", "hidden": False}]
+        created = self.edit(series, **{field: (None, original)}, public_field_order=([], order),
+                            public_field_settings=([], settings))
+        self.assertEqual(created.status_code, 200, created.text)
+        updated = {**original, "value": "第一行\n第二行"}
+        renamed = [{**settings[0], "label": "资料链接"}]
+        result = self.edit(series, **{field: (original, updated)}, public_field_settings=(settings, renamed))
+        self.assertEqual(result.json()["values"], {field: updated, "public_field_settings": renamed})
+        stale = self.edit(series, **{field: (updated, original)}, public_field_settings=(settings, []))
+        self.assertEqual(stale.status_code, 409)
+        profile = self.read(series)["profile"]
+        self.assertEqual(profile["custom_fields"], [updated])
+        self.assertEqual(profile["public_field_settings"], renamed)
+        self.assertEqual(profile["public_field_order"], order)
+        self.assertEqual(self.edit(series, **{"custom:": (None, original)}).status_code, 400)
+
     def test_contact_and_memo_fields_update_the_existing_shared_source(self):
         series = self.create_series()
         response = self.edit(series, court_contact=("", "匿名机构联系人"), party_contact=("", "匿名当事人联系人"),

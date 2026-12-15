@@ -142,12 +142,12 @@
       transition: transform .15s, opacity .28s;
     }
     .toc-float-button:hover { transform: scale(1.06); }
-    .toc-float-button.hidden { opacity: 0; pointer-events: none; transform: scale(.85); }
+    .toc-float-button.hidden { visibility: hidden; opacity: 0; pointer-events: none; transform: scale(.85); }
 
     /* ── 正文区域 ── */
     .doc-shell { display: flex; justify-content: center; }
     .doc-content {
-      width: 100%; max-width: 880px;
+      min-width: 0; width: 100%; max-width: 880px;
       padding: 34px 40px 90px;
       margin-left: 268px; transition: margin-left .28s ease;
     }
@@ -207,7 +207,16 @@
     }
     .doc-content blockquote strong { color: var(--gold); }
     .doc-content blockquote code { background: var(--surface); }
-    .doc-content a { color: var(--kb-theme-ink); text-decoration-color: var(--accent-line); text-underline-offset: 3px; }
+    .doc-content a {
+      color: var(--kb-theme-ink); text-decoration: underline;
+      text-decoration-color: color-mix(in srgb, currentColor 52%, transparent);
+      text-underline-offset: 3px; text-decoration-thickness: 1px;
+    }
+    .doc-content a:hover, .doc-content a:focus-visible {
+      text-decoration-color: currentColor; background: var(--accent-soft);
+    }
+    .doc-content a[target="_blank"]::after { content: " ↗" / ""; font-size: .85em; }
+    :is(a, button):focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: 2px; }
     .doc-content hr {
       border: none; border-top: 1px dashed var(--border);
       margin: 30px 0;
@@ -235,7 +244,8 @@
 
     /* 表格 */
     .doc-content .table-wrap { overflow-x: auto; margin: 14px 0; border-radius: 12px; border: 1px solid var(--border); }
-    .doc-content table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 520px; }
+    .doc-content table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .doc-content tbody td:first-child { white-space: nowrap; width: 25%; }
     .doc-content thead th {
       background: var(--accent); color: #fff; font-weight: 600;
       padding: 9px 12px; text-align: left; white-space: nowrap;
@@ -260,7 +270,7 @@
     }
     .doc-cover h1::after { display: none; }
     .doc-cover .doc-cover-sub {
-      font-size: 12px; color: var(--text-soft); letter-spacing: .18em;
+      font-size: 13px; line-height: 1.7; color: var(--text-soft);
       margin-top: 4px;
     }
 
@@ -274,6 +284,7 @@
       opacity: 0; pointer-events: none; transition: opacity .25s, transform .15s;
     }
     html.dark-mode .back-top { background: var(--accent-soft); color: var(--kb-theme-ink); border: 1px solid var(--accent-line); }
+    .back-top:not(.show) { visibility: hidden; }
     .back-top.show { opacity: 1; pointer-events: auto; }
     .back-top:hover { transform: translateY(-3px); }
 
@@ -296,8 +307,23 @@
       .doc-content { margin-left: 238px; padding: 28px 28px 80px; }
     }
     @media (max-width: 980px) {
-      .floating-toc { display: none; }
+      .floating-toc { width: min(268px, calc(100vw - 32px)); }
+      .toc-float-button { display: none; }
       .doc-content { margin-left: 0; padding: 22px 20px 80px; }
+    }
+    @media (max-width: 520px) {
+      .doc-header { padding-inline: 14px; gap: 8px; }
+      .toc-toggle-btn { padding-inline: 8px; }
+      .doc-cover { padding: 16px; }
+      .doc-cover h1 { font-size: 22px; }
+      .doc-content h2 { font-size: 18px; }
+      .doc-content p { text-align: left; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; animation: none !important; }
+    }
+    @media (prefers-reduced-transparency: reduce) {
+      .doc-header { background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none; }
     }
   </style>
 </head>
@@ -316,7 +342,7 @@
       <div class="doc-header-sub">专业 · 秩序 · 洞见</div>
     </div>
     <div class="doc-header-spacer"></div>
-    <button class="toc-toggle-btn" id="toc-toggle-btn" type="button" title="收起 / 展开目录">
+    <button class="toc-toggle-btn" id="toc-toggle-btn" type="button" title="收起 / 展开目录" aria-controls="floating-toc" aria-expanded="true">
       <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2 2.5h10M2 7h10M2 11.5h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
       目录
       <span class="toc-count" id="toc-count">0</span>
@@ -356,7 +382,7 @@
   <script>
   (function () {
     'use strict';
-    const MD_URL = '/user-manual.md?v=2026103001';
+    const MD_URL = '/user-manual.md?v=2026121501';
     const content = document.getElementById('doc-content');
     const tocBody = document.getElementById('toc-body');
     const tocCount = document.getElementById('toc-count');
@@ -366,6 +392,22 @@
     const tocFloatButton = document.getElementById('toc-float-button');
     const backTop = document.getElementById('back-top');
     const progress = document.getElementById('read-progress');
+    const compact = matchMedia('(max-width: 980px)');
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+    // Within Stella, leave the manual and its reading position in the settings tab.
+    // Standalone and modified clicks use the same target via the workspace URL.
+    content.addEventListener('click', async function (event) {
+      const link = event.target.closest('a[data-manual]');
+      if (!link || !window.frameElement?.classList.contains('user-manual-frame') ||
+          event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      const links = await import('/static/user-manual-links.js?v=2026121501')
+        .catch(() => parent.showToast('未能加载说明书链接，请检查本机服务。', 'warning'));
+      if (links && window.frameElement?.closest('.tab-page.active')) {
+        links.openManualTarget(parent, link.dataset.manual);
+      }
+    });
 
     /* ── 暗黑模式同步 ── */
     if (window.apexCurrentDarkMode?.()) {
@@ -398,8 +440,9 @@
       s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
       // 斜体
       s = s.replace(/(^|[^*])\*([^*\s][^*]*?)\*/g, '$1<em>$2</em>');
-      // 链接 [text](url)
-      s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+      // Only same-app navigation keys and external web links are supported.
+      s = s.replace(/\[([^\]]+)\]\(\/\?manual=([a-zA-Z0-9._-]+)\)/g, '<a href="/?manual=$2" data-manual="$2">$1</a>');
+      s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
       return s;
     }
 
@@ -464,7 +507,7 @@
           const isCoverH1 = level === 1 && html.indexOf('doc-cover') === -1;
           if (isCoverH1) {
             html += '<div class="doc-cover"><h1 id="' + slug(hMatch[2]) + '">' + inline(hMatch[2]) + '</h1>'
-                 + '<div class="doc-cover-sub">LEGAL OPERATING SYSTEM · USER MANUAL</div></div>';
+                 + '<div class="doc-cover-sub">点击带下划线的功能名可直接打开相应页面或设置。带 ↗ 的链接会打开外部网站。</div></div>';
           } else {
             html += '<h' + level + ' id="' + slug(hMatch[2]) + '">' + inline(hMatch[2]) + '</h' + level + '>';
           }
@@ -560,8 +603,12 @@
         btn.className = 'toc-item level-' + Math.min(level, 3);
         btn.type = 'button';
         btn.textContent = h.textContent;
+        btn.title = h.textContent;
         btn.addEventListener('click', function () {
-          h.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          if (compact.matches) setTocCollapsed(true);
+          h.tabIndex = -1;
+          h.focus({ preventScroll: true });
+          h.scrollIntoView({ behavior: reducedMotion.matches ? 'auto' : 'smooth', block: 'start' });
         });
         tocBody.appendChild(btn);
       });
@@ -583,7 +630,7 @@
           const active = items[idx];
           if (active && active.scrollIntoView && tocBody.scrollHeight > tocBody.clientHeight) {
             const top = active.offsetTop - tocBody.clientHeight / 2;
-            tocBody.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+            tocBody.scrollTo({ top: Math.max(0, top), behavior: reducedMotion.matches ? 'auto' : 'smooth' });
           }
         });
       }, { rootMargin: '-70px 0px -65% 0px', threshold: 0 });
@@ -603,8 +650,18 @@
     function setTocCollapsed(collapsed) {
       document.body.classList.toggle('toc-collapsed', collapsed);
       floatingToc.classList.toggle('collapsed', collapsed);
+      floatingToc.inert = collapsed;
+      tocToggleBtn.setAttribute('aria-expanded', String(!collapsed));
       tocFloatButton.classList.toggle('hidden', !collapsed);
-      try { localStorage.setItem('user_manual_toc_collapsed', collapsed ? '1' : '0'); } catch (e) {}
+      if (!compact.matches) {
+        try { localStorage.setItem('user_manual_toc_collapsed', collapsed ? '1' : '0'); } catch (e) {}
+      }
+    }
+
+    function restoreToc() {
+      let collapsed = false;
+      try { collapsed = localStorage.getItem('user_manual_toc_collapsed') === '1'; } catch (e) {}
+      setTocCollapsed(compact.matches || collapsed);
     }
 
     function load() {
@@ -619,9 +676,7 @@
           buildToc();
           observeHeadings();
           onScroll();
-          try {
-            if (localStorage.getItem('user_manual_toc_collapsed') === '1') setTocCollapsed(true);
-          } catch (e) {}
+          restoreToc();
         })
         .catch(function (err) {
           content.innerHTML = '<div class="doc-error">使用说明书加载失败：' + escapeHtml(String(err && err.message || err))
@@ -630,13 +685,23 @@
     }
 
     document.addEventListener('scroll', onScroll, { passive: true });
+    compact.addEventListener('change', restoreToc);
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && compact.matches && !floatingToc.inert) {
+        setTocCollapsed(true);
+        tocToggleBtn.focus();
+      }
+    });
+    content.addEventListener('click', function () {
+      if (compact.matches && !floatingToc.inert) setTocCollapsed(true);
+    });
     tocToggleBtn.addEventListener('click', function () {
       setTocCollapsed(!floatingToc.classList.contains('collapsed'));
     });
-    tocCollapseBtn.addEventListener('click', function () { setTocCollapsed(true); });
+    tocCollapseBtn.addEventListener('click', function () { setTocCollapsed(true); tocToggleBtn.focus(); });
     tocFloatButton.addEventListener('click', function () { setTocCollapsed(false); });
     backTop.addEventListener('click', function () {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: reducedMotion.matches ? 'auto' : 'smooth' });
     });
 
     load();

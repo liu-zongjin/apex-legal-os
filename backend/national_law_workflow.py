@@ -167,7 +167,7 @@ class NationalLawWorkflow:
         title = detail.get("title") or "未命名法规"
         processing_text = html_to_processing_text(content)
         summary = extract_summary(processing_text)
-        domains = classify_domains(processing_text + " " + title)
+        domains = classify_domains(processing_text, title=title, summary=summary)
         source_url = detail.get("source_url") or national_law_detail_url(bbbs)
         filename = f"{title}_{detail.get('published_at') or '官方文本'}.docx"
         conn = self.get_db()

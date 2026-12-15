@@ -1285,9 +1285,9 @@ body.dark-mode .form-input,
 body.dark-mode .tag-editor-input,
 body.dark-mode .note-textarea,
 body.dark-mode .ask-input,
-body.dark-mode input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+body.dark-mode input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not(:where(.settings-modal input[type="range"])),
 body.dark-mode textarea,
-body.dark-mode select {
+body.dark-mode select:not(:where([data-settings-choices].settings-menus select)) {
   background: #151c27 !important;
   border-color: #303b4d !important;
   color: #e5e7eb !important;

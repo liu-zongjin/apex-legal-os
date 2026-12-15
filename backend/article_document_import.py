@@ -6,25 +6,64 @@ import html
 import re
 from pathlib import Path
 
-from .article_structure import classify_article_block, is_heading_class
+from .article_structure import ARTICLE_RE, classify_article_block, is_heading_class
 from .article_text import extract_title_from_text
 
 
-def _docx_paragraph_inline_html(paragraph) -> str:
+def _docx_runs(paragraph):
+    # 与 paragraph.text 的顺序一致，保留超链接的可见文字。
+    for item in paragraph.iter_inner_content():
+        yield from getattr(item, 'runs', (item,))
+
+
+def _docx_run_html(run, text: str, *, marker: bool = False) -> str:
     """保留 Word 中可安全表达的行内格式，不带入字体、字号等外部样式。"""
-    parts = []
-    for run in paragraph.runs:
-        value = html.escape(run.text or "")
-        if not value:
+    if not text:
+        return ''
+    value = html.escape(text).replace('\n', '<br>')
+    if run.bold and not marker:
+        value = f"<strong>{value}</strong>"
+    if run.italic:
+        value = f"<em>{value}</em>"
+    if run.underline:
+        value = f"<u>{value}</u>"
+    return value
+
+
+def _docx_paragraph_inline_html(paragraph) -> str:
+    return ''.join(_docx_run_html(run, run.text) for run in _docx_runs(paragraph))
+
+
+def _docx_statute_blocks(paragraph):
+    """有些法规用 Word 手动换行分隔条、款、项，一个段落可容纳整章。"""
+    lines = [[]]
+    for run in _docx_runs(paragraph):
+        for index, part in enumerate(run.text.split('\n')):
+            if index:
+                lines.append([])
+            if part:
+                lines[-1].append((run, part))
+
+    for line in lines:
+        raw = ''.join(part for _, part in line)
+        text = raw.lstrip()
+        if not text:
             continue
-        if run.bold:
-            value = f"<strong>{value}</strong>"
-        if run.italic:
-            value = f"<em>{value}</em>"
-        if run.underline:
-            value = f"<u>{value}</u>"
-        parts.append(value)
-    return ''.join(parts) or html.escape(paragraph.text or "")
+        clause = ARTICLE_RE.match(text)
+        # 条号可能跨多个 run，也可能与后文共用一个 run。按原文字位切分后再转义。
+        start = len(raw) - len(text)
+        end = start + len(clause.group().strip()) if clause else start
+        body_start = len(raw) - len(raw[end:].lstrip())
+        marker, body = [], []
+        offset = 0
+        for run, part in line:
+            if offset < end:
+                marker.append(_docx_run_html(run, part[max(0, start - offset):end - offset], marker=True))
+            body.append(_docx_run_html(run, part[max(0, body_start - offset):]))
+            offset += len(part)
+        prefix = f'<strong>{"".join(marker)}</strong>　' if clause else ''
+        cls = ' class="body-list-item"' if classify_article_block(text) == 'body-list-item' else ''
+        yield f'<p{cls}>{prefix}{"".join(body)}</p>'
 
 
 def _docx_to_article_html(doc) -> tuple[str, str]:
@@ -77,20 +116,23 @@ def _docx_to_article_html(doc) -> tuple[str, str]:
         if re.fullmatch(r'目录', compact):
             in_toc = True
             toc_entry_count = 0
+            first_toc_heading = ''
             blocks.append('<p class="body-toc-heading">目录</p>')
             continue
 
-        is_chapter = bool(re.match(r'^第[一二三四五六七八九十百千零〇两\d]+[章节编部分]\s*', text))
+        if ARTICLE_RE.match(text):
+            in_toc = False
+            blocks.extend(_docx_statute_blocks(paragraph))
+            continue
+
         if in_toc:
             toc_class = classify_article_block(text)
             is_toc_structure = is_heading_class(toc_class) and len(text) <= 100
-            # 目录通常由连续结构标题构成；已有至少两项后遇到正文，即退出目录。
-            # 这比依赖“正文首章必须居中”更可靠，后者曾把整部司法解释都标成目录。
-            if is_toc_structure:
-                toc_entry_count += 1
-                blocks.append(f'<p class="body-toc-entry">{_docx_paragraph_inline_html(paragraph)}</p>')
-                continue
-            if toc_entry_count < 2:
+            # 正文首章常紧接目录。只比对首个标题，避免不同章的同名节提前截断目录。
+            if toc_entry_count < 2 or (is_toc_structure and compact != first_toc_heading):
+                if is_toc_structure:
+                    first_toc_heading = first_toc_heading or compact
+                    toc_entry_count += 1
                 blocks.append(f'<p class="body-toc-entry">{_docx_paragraph_inline_html(paragraph)}</p>')
                 continue
             in_toc = False
@@ -111,14 +153,8 @@ def _docx_to_article_html(doc) -> tuple[str, str]:
             blocks.append(f'<p class="{semantic_class}">{_docx_paragraph_inline_html(paragraph)}</p>')
             continue
 
-        inline_html = _docx_paragraph_inline_html(paragraph)
-        clause = re.match(r'^(第[一二三四五六七八九十百千\d]+条)(?:\s+|&nbsp;)*', text)
-        if clause and '<' not in inline_html:
-            marker = html.escape(clause.group(1))
-            rest = html.escape(text[clause.end():].lstrip())
-            inline_html = f'<strong>{marker}</strong>　{rest}'
         cls = ' class="body-centered"' if centered else ''
-        blocks.append(f'<p{cls}>{inline_html}</p>')
+        blocks.append(f'<p{cls}>{_docx_paragraph_inline_html(paragraph)}</p>')
 
     return document_title, '\n'.join(blocks)
 

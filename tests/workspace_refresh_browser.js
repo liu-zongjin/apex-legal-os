@@ -11,6 +11,10 @@ const article = {
   content: '<p>合同审查应先确认签约主体、履行期限与违约责任。</p><p>逐条核对付款节点、通知方式及争议解决条款。</p>',
   summary: '一份用于预览文章阅读界面的示例知识。', created_at: '2026-11-22T09:00:00+08:00', notes: [],
 };
+const readingNote = {
+  id: 7, source_type: 'article', article_id: article.id, article_title: article.title,
+  content: '确认通知地址', selected_text: '逐条核对付款节点', created_at: article.created_at,
+};
 const sampleCase = {
   id: 901, title: '匿名示例案件', case_kind: 'ordinary', source_status: 'active', current_stage: '一审',
   updated_at: '2026-11-17T16:01:00+08:00', hearing_count: 1, pinned: true,
@@ -46,6 +50,8 @@ async function serve(route) {
     if (name === '/api/ai-ask-models') json = { groups: [], default_model: '' };
     if (name === '/api/articles') json.articles = [article];
     if (name === '/api/articles/42') json = article;
+    if (name === '/api/notes/42') json = [readingNote];
+    if (name === '/api/notes/all') json = { notes: [readingNote] };
     if (name === '/api/domains') json = [{ id: 1, domain: '合同法', count: 1, children: [] }];
     if (name === '/api/authors') json = [{ author: '示例作者', count: 1 }];
     if (name === '/api/tag-categories') json = [{ id: 2, name: '示例库', count: 1, tags: [] }];
@@ -87,9 +93,32 @@ async function checkAiPosition(page, type, id, key) {
   assert.equal(await page.locator('#ask-history-tab-cases').getAttribute('aria-selected'), 'true');
 }
 
+async function checkDesktopTabBar(page) {
+  const layout = await page.locator('#tab-bar').evaluate(el => {
+    const borders = [getComputedStyle(el).borderBottomWidth,
+      getComputedStyle(el.querySelector('.tab-bar-actions')).borderLeftWidth];
+    if (document.body.classList.contains('main-tab-active')) return { borders };
+    const strip = el.querySelector('#tab-bar-tabs');
+    const active = strip.querySelector('.tab-item.active');
+    const tab = active.getBoundingClientRect();
+    const x = tab.left + tab.width / 2;
+    const edge = el.getBoundingClientRect().bottom;
+    return {
+      borders,
+      shadowRoom: strip.getBoundingClientRect().bottom - tab.bottom,
+      tabClickable: active.contains(document.elementFromPoint(x, tab.top + tab.height / 2)),
+      contentClickable: document.querySelector('#tab-content-area').contains(document.elementFromPoint(x, edge + 2)),
+    };
+  });
+  assert.deepEqual(layout.borders, ['0px', '0px']);
+  if (layout.shadowRoom === undefined) return;
+  assert.ok(layout.shadowRoom >= 10, 'The scrolling strip must leave room for the selection shadow');
+  assert.ok(layout.tabClickable && layout.contentClickable, 'The shadow must not intercept tab or workspace clicks');
+}
+
 (async () => {
   const browsers = [
-    ['Chromium', chromium, {}],
+    ['Chromium', chromium, {executablePath: process.env.STELLA_CHROMIUM_EXECUTABLE}],
     ['WebKit', webkit, {executablePath: process.env.STELLA_TEST_WEBKIT_PATH}],
   ];
   for (const [name, engine, options] of browsers) {
@@ -109,6 +138,7 @@ async function checkAiPosition(page, type, id, key) {
         if (previews) await page.screenshot({ path: path.join(previews, filename) });
       };
       await page.waitForFunction(() => document.querySelector('#sidebar').getBoundingClientRect().width >= 239);
+      await checkDesktopTabBar(page);
       await capture('stella-home.png');
       await page.emulateMedia({ reducedMotion: 'no-preference' });
       await page.evaluate(() => openArticleInTab(42, '合同审查要点'));
@@ -198,8 +228,35 @@ async function checkAiPosition(page, type, id, key) {
       await page.waitForFunction(() => document.querySelector('#sidebar').getBoundingClientRect().width >= 239);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.evaluate(() => openArticleInTab(42, '合同审查要点'));
+      const readerDraft = page.locator('.tab-page.active .notes-input-area textarea');
+      await page.locator('.tab-page.active .note-anchor[data-note-id="7"]').first().waitFor();
+      await readerDraft.evaluate(input => { input.value = '尚未提交的笔记'; });
       await rail(page, 'notes').click();
-      await page.waitForFunction(() => tabState.activeTabId === 'main' && state.view === 'notes');
+      const notesId = await page.evaluate(() => tabState.activeTabId);
+      await checkWorkspace(page, 'my_notes', notesId);
+      assert.equal(await rail(page, 'notes').getAttribute('aria-current'), 'true');
+      assert.equal(await page.evaluate(() => state.domain), '合同法');
+      assert.equal(await page.locator('#knowledge-center-tab-floating-menu .workspace-tab-menu-item').count(), 2);
+      await page.keyboard.press('Control+f');
+      await page.locator('#my-notes-search:focus').waitFor();
+      await page.keyboard.press('Control+f');
+      assert.equal(await page.locator('#my-notes-search:focus').count(), 0);
+      await page.getByRole('button', { name: '打开原文', exact: true }).click();
+      await page.locator('.tab-page.active .note-anchor.active[data-note-id="7"]').first().waitFor();
+      assert.equal(await readerDraft.inputValue(), '尚未提交的笔记');
+      await page.evaluate(() => closeTab(tabState.activeTabId));
+      await checkWorkspace(page, 'my_notes', notesId);
+      await page.evaluate(() => closeTab(tabState.tabs.find(t => t.type === 'legal_knowledge').id));
+      await rail(page, 'home').click();
+      await page.waitForFunction(() => tabState.activeTabId === 'main' && state.domain === '合同法');
+      await page.getByRole('button', { name: /^我的笔记，共/ }).click();
+      await checkWorkspace(page, 'my_notes', notesId);
+      await page.evaluate(() => goToMainView());
+      await page.keyboard.press('Alt+t');
+      await checkWorkspace(page, 'my_notes', notesId);
+      assert.equal(await page.evaluate(() => tabState.tabs.filter(tab => tab.type === 'my_notes').length), 1);
+      await page.reload();
+      await checkWorkspace(page, 'my_notes', notesId);
 
       await page.evaluate(() => openCaseManagerTab());
       const caseId = await page.evaluate(() => tabState.activeTabId);
@@ -224,6 +281,7 @@ async function checkAiPosition(page, type, id, key) {
       await page.reload();
       await checkWorkspace(page, 'case_manager', caseId);
       await frame.locator('[data-tab="todos"].active').first().waitFor();
+      await checkDesktopTabBar(page);
       await capture('stella-case-manager.png');
 
       // A different window writing the persistent fallback must not switch
@@ -335,6 +393,23 @@ async function checkAiPosition(page, type, id, key) {
         await court.locator('#courtSearch').focus();
         if (width === 1470) await capture('stella-court-online.png');
       }
+      await court.locator('#courtKindTabs [data-kind="readings"]').click();
+      await court.locator('.court-reading-filters').waitFor();
+      const caseTab = court.locator('#courtKindTabs [data-kind="cases"]');
+      await caseTab.press('ArrowDown');
+      await court.locator('#courtCaseAjlbMenu button:focus').waitFor();
+      await page.keyboard.press('Escape');
+      assert.equal(await caseTab.getAttribute('aria-expanded'), 'false');
+      await caseTab.click();
+      await court.locator('#courtKindTabs [data-kind="cases"].active').waitFor();
+      assert.equal(await court.locator('#courtUnreadOnly').isVisible(), false);
+      await court.locator('#courtKindTabs [data-kind="delivery"]').click();
+      await court.locator('#courtUnreadOnly').waitFor();
+      await court.locator('#courtAdvToggle').click();
+      await court.locator('#coAsCaseNo:focus').waitFor();
+      await court.locator('#courtAdvToggle').click();
+      await court.locator('#courtAdvToggle').press('Tab');
+      assert.equal(await court.locator('#courtAdvancedSearch :focus').count(), 0);
       await page.setViewportSize({ width: 1440, height: 900 });
 
       await page.setViewportSize({ width: 769, height: 844 });
@@ -353,11 +428,31 @@ async function checkAiPosition(page, type, id, key) {
           getComputedStyle(strip).overflowX === 'auto' &&
           tab.left >= bar.left - 1 && tab.right <= actions.left + 1;
       });
+      await checkDesktopTabBar(page);
+      assert.ok(await page.locator('#tab-bar-tabs').evaluate(strip => {
+        const active = strip.querySelector('.tab-item.active');
+        const tab = active.getBoundingClientRect();
+        const previous = active.previousElementSibling.getBoundingClientRect();
+        return document.elementFromPoint((previous.right + tab.left) / 2, tab.top + tab.height / 2) === strip;
+      }), 'Trackpad scrolling between tabs should reach the strip after it scrolls');
       await page.setViewportSize({ width: 1440, height: 900 });
 
       await page.evaluate(() => goToMainView());
       const homeToggle = page.getByRole('button', { name: '切换侧边栏' });
       await homeToggle.click();
+      await expectRailWidth(page);
+      // The desktop collapsed preference must not squeeze the tablet drawer.
+      for (const width of [768, 761]) {
+        await page.setViewportSize({ width, height: 844 });
+        await homeToggle.click();
+        await page.waitForFunction(() => {
+          const box = document.getElementById('sidebar').getBoundingClientRect();
+          return box.left === 0 && box.width === innerWidth;
+        });
+        await page.getByRole('button', { name: '收起侧边栏' }).click();
+        await page.waitForFunction(() => document.getElementById('sidebar').inert);
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
       await expectRailWidth(page);
       await page.reload();
       await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete && tabState.activeTabId === 'main');
@@ -461,12 +556,14 @@ async function checkAiPosition(page, type, id, key) {
       assert.equal(await drawer.getAttribute('aria-expanded'), 'true');
       if (previews) await mobile.screenshot({ path: path.join(previews, 'stella-mobile-drawer.png') });
       await mobile.locator('#sidebar-nav [data-view="notes"]').click();
-      await mobile.waitForFunction(() => tabState.activeTabId === 'main' && state.view === 'notes');
+      await mobile.locator('.tab-page.active[data-tab-type="my_notes"]').waitFor();
       assert.equal(await mobile.locator('#sidebar').evaluate(el => el.classList.contains('mobile-open')), false);
 
       await mobile.evaluate(() => openArticleInTab(42, '合同审查要点'));
       await mobile.setViewportSize({ width: 768, height: 844 });
       assert.equal(await drawer.isVisible(), true);
+      await drawer.click();
+      await mobile.getByRole('button', { name: '收起侧边栏' }).click();
       await mobile.setViewportSize({ width: 769, height: 844 });
       await expectRailWidth(mobile);
       assert.equal(await drawer.isVisible(), false);

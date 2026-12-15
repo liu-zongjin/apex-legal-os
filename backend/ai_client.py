@@ -6,24 +6,24 @@ from typing import Any, Dict, List, Tuple
 import httpx
 
 from .ai_capabilities import has_image_input
-from .cc2api_bridge import call_cc2api
 from .ai_transport import ai_http_client
 from .ai_responses import call_responses
 
 from .ai_config import (
-    CC2API_API_KEY,
-    CC2API_API_URL,
     ARK_API_KEY,
     ARK_API_URL,
     DEEPSEEK_API_KEY,
     DEEPSEEK_API_URL,
+    QIANWEN_API_KEY,
+    QIANWEN_API_URL,
     OPENCODE_API_KEY,
     OPENCODE_API_URL,
     SCNET_API_KEY,
     SCNET_API_URL,
     SILICONFLOW_API_KEY,
     SILICONFLOW_API_URL,
-    canonical_model_id,
+    ai_catalog,
+    request_model_id,
     effective_temperature,
     opencode_request_headers,
     opencode_model_url,
@@ -40,11 +40,11 @@ def fallback_model() -> str:
 
 
 def api_config(model: str) -> Tuple[str, str, str]:
-    model = canonical_model_id(model)
+    model = request_model_id(model)
     from .ai_custom import resolve
     if model.startswith('custom_'):return resolve(model)
-    if model.startswith("cc2api:"):
-        return CC2API_API_URL, CC2API_API_KEY, model[len("cc2api:"):]
+    if model.startswith("qianwen:"):
+        return QIANWEN_API_URL, QIANWEN_API_KEY, model.partition(":")[2]
     if model.startswith("doubao:"):
         mapping = {
             "Doubao-Seed-2.0-pro": "ep-20260505135746-4798d",
@@ -63,7 +63,7 @@ def api_config(model: str) -> Tuple[str, str, str]:
 
 
 def model_available(model: str) -> bool:
-    return bool(api_config(model)[1])
+    return not ai_catalog.is_retired_model(model) and bool(api_config(model)[1])
 
 
 async def call_ai_with_fallback(
@@ -84,6 +84,8 @@ async def call_ai_with_fallback(
             "max_tokens": max_tokens,
             "stream": False,
         }
+        if selected.startswith('qianwen:'):
+            payload['enable_thinking'] = False
         if selected.startswith('custom_'):
             from .ai_custom import chat_options
             payload.pop('temperature',None);payload.pop('max_tokens',None)
@@ -91,10 +93,6 @@ async def call_ai_with_fallback(
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         if selected.startswith("opencode:"):
             headers = opencode_request_headers(key)
-        if selected.startswith("cc2api:"):
-            from .ai_input import before_request
-            before_request()
-            return await call_cc2api(url, key, real_model, messages, max_tokens, 180.0)
         # 工具规划只需很短的 JSON。网关在响应前断开时重试一次即可；
         # 不把超时重试留给这里，避免占满问答总时长。
         for attempt, delay in enumerate((0.0, 0.8)):

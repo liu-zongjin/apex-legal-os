@@ -5,20 +5,13 @@
 let currentEditingTags = [];
 let currentEditingDomains = [];
 let currentEditingSubcategories = [];
+let originalEditingDomains = [];
 let originalEditingSubcategories = [];
 let _articleTagsSnapshot = '';
 let _articleTagsTargetId = null;
 let _articleTagsSaving = false;
 let _articleTagsReturnFocus = null;
 let _originalEditingTags = [];  // 打开弹窗时的原始标签快照，用于计算新增标签
-
-// 系统预定义的18个专业领域
-const PREDEFINED_DOMAINS = [
-  '建设工程', '强制执行', '执行异议与复议', '公司法', '商事仲裁',
-  '合同法', '房地产', '知识产权', '劳动法', '刑事法律',
-  '行政法', '金融证券', '破产法', '侵权责任', '婚姻家事',
-  '税务', '刑民交叉', '担保合同'
-];
 
 function openEditTagsModal() {
   // 优先使用 state.currentArticle，如果为空则尝试从 state.articles 查找
@@ -43,6 +36,7 @@ function openEditTagsModal() {
   currentEditingTags = [...(article.tags || [])];
   currentEditingDomains = [...(article.domains || [])];
   currentEditingSubcategories = [...(article.subcategory_ids || [])];
+  originalEditingDomains = [...currentEditingDomains];
   originalEditingSubcategories = [...currentEditingSubcategories];
   _originalEditingTags = [...(article.tags || [])];  // 保存快照
   _articleTagsSnapshot = articleTagsFingerprint();
@@ -56,6 +50,11 @@ function openEditTagsModal() {
   $('edit-tags-modal').classList.add('open');
   $('new-domain-input').focus();
   // The directory may still be loading when an article is opened.
+  if (!_domainsEditorCache?.length) {
+    loadDomains().then(() => {
+      if ($('edit-tags-modal').classList.contains('open')) renderCommonDomains($('new-domain-input').value);
+    });
+  }
   if (!_tagGroupsCache.length) {
     loadTagGroups().then(() => {
       if ($('edit-tags-modal').classList.contains('open')) renderCommonTags();
@@ -110,6 +109,7 @@ function closeEditTagsModal(discard = false) {
   currentEditingTags = [];
   currentEditingDomains = [];
   currentEditingSubcategories = [];
+  originalEditingDomains = [];
   originalEditingSubcategories = [];
   _originalEditingTags = [];
 }
@@ -154,16 +154,14 @@ function toggleArticleSubcategory(id, checked) {
 }
 
 function renderCommonDomains(filterVal) {
-  // 合并预定义领域 + 文章中出现过的领域（去重）
-  const fromArticles = new Set();
-  state.articles.forEach(a => {
-    (a.domains || []).forEach(d => fromArticles.add(d));
-  });
-  const allCandidates = [...new Set([...PREDEFINED_DOMAINS, ...(_domainsEditorCache || []).map(root=>root.domain), ...fromArticles])];
+  // 优先使用当前目录，避免列出已经重命名或删除的预设领域。
+  const allCandidates = _domainsEditorCache?.length
+    ? _domainsEditorCache.map(root=>root.domain)
+    : [...new Set([...originalEditingDomains, ...state.articles.flatMap(a=>a.domains || [])])];
 
   // 过滤掉已选中的
   const q = (filterVal || '').trim().toLowerCase();
-  let candidates = allCandidates.filter(d => !currentEditingDomains.includes(d));
+  let candidates = allCandidates.filter(d => d && d !== '综合法律' && !currentEditingDomains.includes(d));
 
   // 若有输入关键词则过滤
   if (q) {
@@ -399,7 +397,16 @@ async function saveTags() {
 
     const formData = new FormData();
     formData.append('tags', JSON.stringify(currentEditingTags));
-    formData.append('domains', JSON.stringify(currentEditingDomains));
+    formData.append('original_tags', JSON.stringify(_originalEditingTags));
+    // 仅改标签时不提交分类。分类有变时在同一事务内校验快照、保存父子选择。
+    const changed = (values, original) => values.length !== original.length || values.some(value=>!original.includes(value));
+    const changedChildren = changed(currentEditingSubcategories, originalEditingSubcategories);
+    if (changedChildren || changed(currentEditingDomains, originalEditingDomains)) {
+      formData.append('original_domains', JSON.stringify(originalEditingDomains));
+      formData.append('original_subcategory_ids', JSON.stringify(originalEditingSubcategories));
+      formData.append('domains', JSON.stringify(currentEditingDomains));
+      if (changedChildren) formData.append('subcategory_ids', JSON.stringify(currentEditingSubcategories));
+    }
     if (newlyAdded.length > 0) {
       formData.append('new_tags', JSON.stringify(newlyAdded));
     }
@@ -412,22 +419,11 @@ async function saveTags() {
     const result = await response.json();
 
     if (response.ok && result.success) {
-      const selectedChildren = (_domainsEditorCache || []).flatMap(root => currentEditingDomains.includes(root.domain) ? (root.children || []).map(child => child.id) : []);
-      const childIds = currentEditingSubcategories.filter(id => selectedChildren.includes(id));
-      if (childIds.length !== originalEditingSubcategories.length || childIds.some(id => !originalEditingSubcategories.includes(id))) {
-        await apiFetch(`/api/articles/${articleId}/subcategories`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:childIds})});
-      }
-      // 更新本地状态
-      if (state.currentArticle && state.currentArticle.id === articleId) {
-        state.currentArticle.tags = currentEditingTags;
-        state.currentArticle.domains = currentEditingDomains;
-        state.currentArticle.subcategory_ids = childIds;
-      }
-      const article = state.articles.find(a => a.id === articleId);
-      if (article) {
-        article.tags = currentEditingTags;
-        article.domains = currentEditingDomains;
-        article.subcategory_ids = childIds;
+      for (const article of [state.currentArticle, state.articles.find(a => a.id === articleId)]) {
+        if (article?.id !== articleId) continue;
+        article.tags = result.tags || currentEditingTags;
+        article.domains = result.domains || currentEditingDomains;
+        article.subcategory_ids = result.subcategory_ids || currentEditingSubcategories;
         delete article.subcategories;
       }
       // 原地刷新当前文章标签页，避免打开旧版无导航阅读弹窗
@@ -440,7 +436,7 @@ async function saveTags() {
       closeEditTagsModal(true);
       showToast('标签已保存');
     } else {
-      showToast(result.message || '保存失败', 'error');
+      showToast(result.detail || result.message || '保存失败', 'error');
     }
   } catch (error) {
     console.error('Save tags error:', error);

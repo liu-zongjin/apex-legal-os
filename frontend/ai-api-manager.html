@@ -23,7 +23,6 @@
       --green-soft: #eaf6ef;
       --red: #c83b42;
       --red-soft: #fff0f0;
-      --shadow: 0 18px 50px rgba(0,0,0,.07);
       --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif;
     }
     * { box-sizing: border-box; }
@@ -32,62 +31,64 @@
     button, input { font: inherit; }
     button { cursor: pointer; }
     .page { width: min(1180px, calc(100% - 56px)); margin: 0 auto; padding: 52px 0 80px; }
-    .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; margin-bottom: 30px; }
-    .eyebrow { margin: 0 0 10px; color: var(--kb-theme-ink); font-size: 12px; font-weight: 700; letter-spacing: .11em; text-transform: uppercase; }
-    h1 { margin: 0; font-size: clamp(30px, 4vw, 44px); font-weight: 720; letter-spacing: -.035em; line-height: 1.06; }
-    .hero-copy { max-width: 680px; margin: 14px 0 0; color: var(--secondary); font-size: 15px; line-height: 1.7; }
-    .hero-actions { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
-    .btn { min-height: 40px; padding: 0 16px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--text); font-size: 13px; font-weight: 650; transition: transform .15s ease, background .15s ease, border-color .15s ease; }
-    .btn:hover { transform: translateY(-1px); }
-    .btn:disabled { cursor: wait; opacity: .55; transform: none; }
-    .btn-secondary { border-color: var(--line-strong); background: var(--surface-solid); }
-    .btn-primary { background: var(--accent); color: #fff; }
-    .overview { display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(2, minmax(160px, .7fr)); border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
-    .overview-item { min-height: 112px; padding: 24px 26px; display: flex; flex-direction: column; justify-content: space-between; }
+    .hero { display: flex; justify-content: space-between; }
+    h1 { margin: 0; }
+    .hero-copy { max-width: 680px; margin: 0; color: var(--secondary); }
+    .hero-actions { display: flex; align-items: center; flex: 0 0 auto; }
+    .overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, .7fr) minmax(0, 1.3fr); }
+    .overview-item { display: flex; flex-direction: column; justify-content: space-between; }
     .overview-item + .overview-item { border-left: 1px solid var(--line); }
     .overview-label { color: var(--secondary); font-size: 12px; font-weight: 560; }
-    .overview-value { margin-top: 12px; font-size: 26px; font-weight: 710; letter-spacing: -.025em; }
+    .overview-value { font-weight: 710; letter-spacing: -.025em; }
     .overview-value small { margin-left: 6px; color: var(--tertiary); font-size: 13px; font-weight: 500; }
     .overview-status { display: flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 650; }
     .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tertiary); box-shadow: 0 0 0 4px rgba(152,152,157,.12); }
     .status-dot.ok { background: var(--green); box-shadow: 0 0 0 4px rgba(37,133,90,.12); }
-    .prefs { margin-top: 18px; padding: 22px 24px; border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
-    .prefs-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+    .prefs, .prefs + .overview { margin-top: var(--apex-space-4); }
+    .prefs { padding: clamp(var(--apex-space-4), 3vw, var(--apex-space-6)); }
+    .prefs-head, .prefs-grid > *, .purpose-field, .purpose-name, .model-line { min-width: 0; }
+    .prefs select {
+      width: 100%;
+      padding-inline: var(--apex-space-3);
+      border: 1px solid var(--line-strong);
+      color: var(--text);
+      font-size: 13px;
+      text-overflow: ellipsis;
+      transition: border-color var(--extension-motion), box-shadow var(--extension-motion);
+    }
+    .prefs-grid .btn { min-height: 40px; }
+    .prefs-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
     .prefs-head h2 { font-size: 16px; font-weight: 700; }
-    .prefs-head span { color: var(--tertiary); font-size: 12px; }
+    .prefs-head span { flex: 1 1 18rem; color: var(--tertiary); font-size: 12px; }
     .prefs-grid { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(260px, 1.4fr) auto; gap: 14px; align-items: end; }
     .prefs-field label { display: block; margin-bottom: 8px; color: var(--secondary); font-size: 12px; font-weight: 620; }
-    .prefs-field select { width: 100%; height: 42px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 10px; outline: none; background: #fff; color: var(--text); font-size: 13px; transition: border-color .15s ease, box-shadow .15s ease; }
-    .prefs-field select:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
-    body.dark .prefs-field select { background: #151b23; }
     .purpose-grid { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(260px, 1.4fr); gap: 12px 16px; }
     .purpose-row { display: contents; }
     .purpose-name { display: flex; flex-direction: column; justify-content: center; }
     .purpose-name strong { font-size: 13px; font-weight: 680; }
     .purpose-name small { margin-top: 3px; color: var(--tertiary); font-size: 11px; }
-    .purpose-selector-grid { display: grid; grid-template-columns: minmax(135px, .8fr) minmax(220px, 1.35fr); gap: 10px; }
-    .purpose-field select { width: 100%; height: 42px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 10px; outline: none; background: #fff; color: var(--text); font-size: 13px; transition: border-color .15s ease, box-shadow .15s ease; }
-    .purpose-field select:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+    .purpose-selector-grid { display: grid; min-width: 0; grid-template-columns: minmax(0, .8fr) minmax(0, 1.35fr); gap: 10px; }
     .purpose-field select.purpose-default { border-style: dashed; }
-    body.dark .purpose-field select { background: #151b23; }
     .section-head { display: flex; align-items: end; justify-content: space-between; gap: 20px; margin: 42px 0 14px; }
     h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
     .section-note { color: var(--tertiary); font-size: 12px; }
-    .guide-panel { margin: 0 0 20px; line-height: 1.7; color: var(--secondary); font-size: 14px; }
+    .guide-panel { margin: var(--apex-space-4) 0 0; line-height: 1.7; color: var(--secondary); font-size: 14px; }
     .guide-panel ol { padding-left: 22px; }
-    .guide-panel a { color: var(--kb-theme-ink); }
+    .guide-panel a, #qianwenHelp a { color: var(--kb-theme-ink); }
+    #qianwenHelp { margin: 0 0 var(--apex-space-3); }
     .guide-panel[hidden] { display: none; }
     .guide-intro { margin: 0 0 16px; color: var(--secondary); font-size: 14px; line-height: 1.7; }
     .guide-intro strong { color: var(--text); }
-    .guide-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+    .guide-actions { display: flex; flex-wrap: wrap; gap: var(--apex-space-2); }
     .purpose-intro { margin: 0; color: var(--secondary); font-size: 13px; line-height: 1.7; }
     .purpose-content { margin-top: 18px; }
     .purpose-content[hidden] { display: none; }
-    .provider-list { border: 1px solid var(--line); background: var(--surface-solid); }
-    .provider { display: grid; grid-template-columns: 52px minmax(0, 1.1fr) minmax(0, 1.4fr) 130px 240px; align-items: center; gap: 18px; min-height: 104px; padding: 20px 22px; }
+    .provider { position: relative; display: grid; grid-template-columns: 52px minmax(0, 1.1fr) minmax(0, 1.4fr) 130px 240px; align-items: center; gap: 18px; min-height: 104px; padding: 20px 22px; }
+    .provider:first-child { border-start-start-radius: var(--apex-radius-xl); border-start-end-radius: var(--apex-radius-xl); }
+    .provider:last-child { border-end-start-radius: var(--apex-radius-xl); border-end-end-radius: var(--apex-radius-xl); }
     .provider + .provider { border-top: 1px solid var(--line); }
     .provider:hover { background: rgba(0,0,0,.012); }
-    .provider-mark { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 13px; background: rgba(79,109,245,.10); background: color-mix(in srgb, var(--brand) 11%, white); color: var(--kb-theme-ink); font-size: 14px; font-weight: 760; letter-spacing: -.03em; }
+    .provider-mark { width: 48px; height: 48px; display: grid; place-items: center; border-radius: var(--apex-radius-lg); background: color-mix(in srgb, var(--brand) 11%, white); color: var(--kb-theme-ink); font-size: 14px; font-weight: 760; letter-spacing: -.03em; }
     .provider-name strong, .provider-name span, .model-line strong, .model-line span { display: block; }
     .provider-name strong { font-size: 15px; font-weight: 690; }
     .provider-name span { margin-top: 5px; overflow: hidden; color: var(--secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
@@ -96,17 +97,17 @@
     .balance-value.error { color: var(--red); }
     .model-line strong { min-width: 0; overflow: hidden; color: var(--secondary); font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
     .model-line-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .bulk-btn { min-height: 26px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; color: var(--secondary); font-size: 11px; font-weight: 650; white-space: nowrap; }
+    .bulk-btn { min-height: 32px; padding: 0 var(--apex-space-3); border: 1px solid var(--line-strong); border-radius: var(--apex-radius-md); background: transparent; color: var(--secondary); font-size: 12px; font-weight: 650; white-space: nowrap; }
     .bulk-btn:hover { border-color: var(--accent); color: var(--kb-theme-ink); background: var(--accent-soft); }
     .bulk-btn.hidden-all { border-color: rgba(200,59,66,.4); color: var(--red); background: var(--red-soft); }
     .model-toggles { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    .model-picker { position: relative; }
     .model-menu {
       position: absolute;
       z-index: 60;
-      left: 0;
-      top: calc(100% + 8px);
-      width: min(820px, calc(100vw - 40px));
+      left: 50%;
+      transform: translateX(-50%);
+      top: calc(100% - var(--apex-space-2));
+      width: min(820px, 100% - var(--apex-space-4));
       max-height: 380px;
       overflow: auto;
       padding: 12px;
@@ -119,8 +120,9 @@
     .model-menu-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 2px 10px; padding: 0 2px 10px; border-bottom: 1px solid var(--line); }
     .model-menu-heading { min-width: 0; }
     .model-menu-heading strong { display: block; font-size: 13px; font-weight: 750; line-height: 1.4; }
-    .model-menu-heading small { display: block; margin-top: 2px; color: var(--tertiary); font-size: 10.5px; line-height: 1.4; white-space: nowrap; }
-    .model-menu-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; }
+    .model-menu-heading small { display: block; margin-top: 2px; color: var(--secondary); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+    .model-menu-heading .sync-warning { color: var(--red); }
+    .model-menu-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 6px; }
     .model-menu-item {
       display: grid;
       grid-template-columns: 18px minmax(0, 1fr);
@@ -142,8 +144,9 @@
     .model-menu-item.selected { background: var(--green-soft); }
     .model-menu-item:disabled { cursor: wait; opacity: .55; }
     .model-menu-item > span:last-child { min-width: 0; }
-    .model-menu-item strong { display: block; overflow: hidden; font-size: 12.5px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
-    .model-menu-item small { display: block; margin-top: 2px; overflow: hidden; color: var(--tertiary); font-size: 10.5px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+    .model-menu-item strong { font-size: 12.5px; }
+    .model-menu-item small { margin-top: 2px; color: var(--secondary); font-size: 11px; }
+    .model-menu-item :is(strong, small), .model-chip, #defaultModel { display: block; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
     .model-menu-check {
       display: inline-grid;
       place-items: center;
@@ -159,16 +162,13 @@
     }
     .model-menu-item.selected .model-menu-check { background: var(--green); border-color: var(--green); color: #fff; }
     .model-menu-item.is-default strong::after { content: '默认'; margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--kb-theme-ink); font-size: 10px; font-weight: 700; }
-    .model-menu .bulk-btn { min-height: 26px; flex: 0 0 auto; }
+    .model-menu .bulk-btn { flex: none; }
     .provider-status { display: flex; align-items: center; gap: 8px; color: var(--secondary); font-size: 12px; font-weight: 620; }
     .provider-status.ready { color: var(--green); }
     .provider-status.error { color: var(--red); }
     .provider-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-    .icon-btn { min-width: 72px; min-height: 34px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 9px; background: transparent; color: var(--text); font-size: 12px; font-weight: 650; }
-    .icon-btn:hover { border-color: var(--accent); color: var(--kb-theme-ink); background: var(--accent-soft); }
-    a.icon-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
     .portal-icon { margin-left: 4px; flex: 0 0 auto; }
-    .security { display: flex; gap: 13px; margin-top: 18px; padding: 17px 18px; border: 1px solid var(--line); background: rgba(255,255,255,.56); color: var(--secondary); font-size: 12px; line-height: 1.6; }
+    .security { display: flex; gap: 13px; padding: var(--apex-space-4); color: var(--secondary); font-size: 12px; line-height: 1.6; }
     .security-icon { flex: 0 0 auto; color: var(--green); }
     .empty, .loading { padding: 54px 20px; color: var(--secondary); text-align: center; }
     .drawer-backdrop { position: fixed; inset: 0; z-index: 20; visibility: hidden; background: rgba(0,0,0,.20); opacity: 0; transition: opacity .22s ease, visibility .22s ease; backdrop-filter: blur(3px); }
@@ -196,8 +196,8 @@
     .toast { position: fixed; left: 50%; bottom: 28px; z-index: 40; min-width: 220px; max-width: min(420px, calc(100% - 32px)); padding: 12px 16px; border-radius: 10px; transform: translate(-50%, 20px); background: rgba(29,29,31,.92); color: #fff; font-size: 12px; text-align: center; opacity: 0; pointer-events: none; transition: .2s ease; backdrop-filter: blur(14px); }
     .toast.show { transform: translate(-50%, 0); opacity: 1; }
     .toast.error { background: rgba(154,36,42,.95); }
-    body.dark { color-scheme: dark; --bg: #11151b; --surface: rgba(28,34,43,.88); --surface-solid: #1b222c; --text: #f2f3f5; --secondary: #aab0ba; --tertiary: #7f8997; --line: rgba(255,255,255,.08); --line-strong: rgba(255,255,255,.15); --accent: #d36b6e; --accent-soft: rgba(211,107,110,.12); --green: #62bf8d; --green-soft: rgba(98,191,141,.12); --red: #ef7b7e; --red-soft: rgba(239,123,126,.12); --shadow: 0 18px 50px rgba(0,0,0,.22); }
-    body.dark .provider:hover { background: rgba(255,255,255,.02); }
+    body.dark { color-scheme: dark; --bg: #11151b; --surface: rgba(28,34,43,.88); --surface-solid: #1b222c; --text: #f2f3f5; --secondary: #aab0ba; --tertiary: #7f8997; --line: rgba(255,255,255,.08); --line-strong: rgba(255,255,255,.15); --accent: #d36b6e; --accent-soft: rgba(211,107,110,.12); --green: #62bf8d; --green-soft: rgba(98,191,141,.12); --red: #ef7b7e; --red-soft: rgba(239,123,126,.12); }
+    body.dark .provider:hover { background: var(--extension-fill); }
     body.dark .provider-mark { background: color-mix(in srgb, var(--brand) 20%, #1b222c); }
     body.dark input, body.dark .model-chip { background: #151b23; }
     body.dark input:disabled, body.dark .masked, body.dark .close-btn { background: #121820; }
@@ -209,7 +209,7 @@
       .overview-item:nth-child(2) { border-left: 0; }
       .prefs-grid { grid-template-columns: 1fr 1fr; }
       .prefs-grid .btn { grid-column: 1 / -1; }
-      .purpose-grid { grid-template-columns: 1fr 1fr; }
+      .purpose-grid { grid-template-columns: minmax(125px, .6fr) minmax(0, 1.4fr); }
       .provider { grid-template-columns: 48px minmax(0, 1fr) 240px; gap: 14px; }
       .model-line { grid-column: 2 / -1; }
       .provider-status { grid-column: 2; }
@@ -217,18 +217,16 @@
     }
     @media (max-width: 560px) {
       .page { width: 100%; padding: 26px 16px 60px; }
-      h1 { font-size: 32px; }
       .hero-actions { width: 100%; }
       .hero-actions .btn { flex: 1; }
       .overview { grid-template-columns: 1fr; }
-      .overview-item { min-height: 92px; padding: 20px; }
       .overview-item:first-child { grid-column: auto; }
       .overview-item + .overview-item { border-left: 0; border-top: 1px solid var(--line); }
       .provider { grid-template-columns: 44px minmax(0, 1fr); padding: 18px 16px; }
       .provider-mark { width: 42px; height: 42px; border-radius: 11px; }
       .model-line, .provider-status, .provider-actions { grid-column: 1 / -1; }
-      .provider-actions .icon-btn { flex: 1; }
-      .purpose-grid { grid-template-columns: 1fr; }
+      .prefs-grid, .purpose-grid { grid-template-columns: minmax(0, 1fr); }
+      .provider-actions { grid-row: auto; }
       .purpose-selector-grid { grid-template-columns: 1fr; }
       .section-note { display: none; }
       .drawer-head, .form { padding-left: 20px; padding-right: 20px; }
@@ -238,14 +236,15 @@
 </style>
   <script src="/static/color-theme.js?v=9"></script>
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
-  <link rel="stylesheet" href="/static/settings-return.css?v=2">
+  <link rel="stylesheet" href="/static/settings-return.css?v=3">
   <script defer src="/static/settings-return.js?v=2"></script>
+  <link rel="stylesheet" href="/static/styles/workspace/settings-choices.css?v=20261215settings">
+  <script defer src="/static/automation-filing-menus.js?v=20261215settings"></script>
 </head>
 <body>
-  <main class="page">
+  <main class="page" data-settings-choices>
     <header class="hero">
       <div>
-        <p class="eyebrow">Intelligence Infrastructure</p>
         <h1>AI API 管理</h1>
         <p class="hero-copy">统一管理法律操作系统使用的大模型服务。查看接入状态、维护本机密钥，并在使用前检测连接。</p>
       </div>
@@ -257,7 +256,11 @@
     <section class="prefs" aria-label="API 配置指引">
       <div class="prefs-head"><h2>接入一个 AI 服务即可开始</h2></div>
       <p class="guide-intro"><strong>无需连接所有服务商。</strong>推荐先接入 DeepSeek：响应效率高、费用相对较低，适合日常使用。配置并检测成功后，选择该服务及模型作为全局默认；其他服务可根据进阶需求再接入。图片或扫描件的直接识别需要支持视觉的模型。</p>
-      <div class="guide-actions"><button class="btn btn-primary" type="button" id="configureDeepSeek" disabled>配置 DeepSeek</button><button class="btn btn-secondary" type="button" id="guideToggle" aria-expanded="false" aria-controls="apiGuide">查看配置指引</button></div>
+      <div class="guide-actions">
+        <button class="btn btn-primary" type="button" id="configureDeepSeek" disabled>配置 DeepSeek</button>
+        <button class="btn btn-secondary" type="button" id="configureQianwen" disabled>配置千问</button>
+        <button class="btn btn-secondary" type="button" id="guideToggle" aria-expanded="false" aria-controls="apiGuide">查看配置指引</button>
+      </div>
       <div class="guide-panel" id="apiGuide" hidden>
         <h3>以 DeepSeek 为例</h3>
         <ol><li>打开 <a href="https://platform.deepseek.com/" target="_blank" rel="noopener noreferrer">DeepSeek 开放平台</a>，注册或登录账号。API 与聊天产品的账号权益和计费可能不同，请以平台说明为准。</li>
@@ -320,9 +323,9 @@
     <section class="prefs" aria-label="接入其他 AI API"><div class="prefs-head"><h2>接入其他 AI（可选）</h2><span>有进阶需求时再接入；ChatGPT 订阅与 API 计费独立。模型 ID 按服务商后台填写。</span></div><div class="provider-actions" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn btn-secondary" type="button" id="addOpenAI">接入 ChatGPT / OpenAI API</button><button class="btn btn-secondary" type="button" id="addKimi">接入 Kimi API</button><button class="btn btn-primary" type="button" id="addCustom">添加自定义 API</button></div></section>
     <div class="section-head">
       <h2>模型服务</h2>
-      <span class="section-note">完整密钥不会离开此设备</span>
+      <span class="section-note">新模型自动加入 AI 增强，首次发送前确认。点“刷新状态”可立即同步。</span>
     </div>
-    <section class="provider-list" id="providerList" aria-live="polite">
+    <section class="provider-list model-services" id="providerList" aria-live="polite">
       <div class="loading">正在载入模型服务…</div>
     </section>
     <div class="security">
@@ -347,6 +350,7 @@
         </div>
         <div class="field">
           <label for="apiKey">API 密钥 <small id="keyManaged"></small></label>
+          <p class="purpose-intro" id="qianwenHelp" hidden>前往<a href="https://platform.qianwenai.com/home/api-keys" target="_blank" rel="noopener noreferrer">千问 AI 平台获取按量付费密钥</a>，粘贴到下方并保存。暂不支持 Token Plan 套餐密钥。</p>
           <div class="masked" id="maskedKey">尚未配置</div>
           <input id="apiKey" type="password" autocomplete="new-password" placeholder="输入新密钥；留空则保持不变" style="margin-top:9px">
           <button class="clear-key" type="button" id="clearKeyBtn">清除当前密钥</button>
@@ -409,7 +413,7 @@
     }
 
     function providerInitials(provider) {
-      const names = { deepseek: 'DS', siliconflow: 'SF', scnet: 'SC', ark: 'ARK', workbuddy: 'WB', opencode: 'OC', cc2api: 'CC' };
+      const names = { deepseek: 'DS', qianwen: 'QW', siliconflow: 'SF', scnet: 'SC', ark: 'ARK', opencode: 'OC' };
       return names[provider.id] || provider.name.slice(0, 2).toUpperCase();
     }
 
@@ -469,7 +473,7 @@
     function modelMenuItemHtml(provider, modelEntry) {
       const hidden = !!modelEntry.hidden;
       const isDefault = modelEntry.model === state.defaultModel;
-      return `<button type="button" class="model-menu-item${hidden ? '' : ' selected'}${isDefault ? ' is-default' : ''}" data-model-toggle="${provider.id}" data-model="${escapeHtml(modelEntry.model)}" role="menuitemcheckbox" aria-checked="${!hidden}" title="${hidden ? '点击后在 AI 增强中显示' : '点击后在 AI 增强中隐藏'}">
+      return `<button type="button" class="model-menu-item${hidden ? '' : ' selected'}${isDefault ? ' is-default' : ''}" data-model-toggle="${provider.id}" data-model="${escapeHtml(modelEntry.model)}" role="menuitemcheckbox" aria-checked="${!hidden}" title="${escapeHtml(modelEntry.label)} · ${escapeHtml(modelEntry.model)}&#10;${hidden ? '点击后在 AI 增强中显示' : '点击后在 AI 增强中隐藏'}">
         <span class="model-menu-check">✓</span>
         <span><strong>${escapeHtml(modelEntry.label)}</strong><small>${escapeHtml(modelEntry.model)}</small></span>
       </button>`;
@@ -480,12 +484,45 @@
       return models.length > 0 && models.every(model => model.hidden);
     }
 
-    function render(data) {
-      state.providers = data.providers || [];
+    function renderSyncInfo(providers) {
+      for (const provider of providers) {
+        const line = document.querySelector(`[data-model-sync="${CSS.escape(provider.id)}"]`);
+        if (!line) continue;
+        const sync = provider.model_sync;
+        const time = sync?.updated_at ? new Date(sync.updated_at * 1000).toLocaleString('zh-CN', {
+          year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+        }) : '';
+        const info = [sync?.source, time && `上次更新 ${time}`, sync?.message].filter(Boolean).join(' · ');
+        if (line.textContent !== info) line.textContent = info;
+        line.classList.toggle('sync-warning', !!sync?.message);
+      }
+    }
+
+    let catalogSignature = '';
+    function render(data, background = false) {
+      const signature = JSON.stringify([data.default_provider, data.default_model,
+        data.providers.map(item => [item.id, item.configured, item.models])]);
+      const changed = catalogSignature && signature !== catalogSignature;
+      if (background && !changed) {
+        for (const [index, item] of state.providers.entries()) item.model_sync = data.providers[index].model_sync;
+        renderSyncInfo(data.providers);
+        return;
+      }
+      const panel = document.querySelector('[data-model-menu-panel]:not([hidden])');
+      const focusedModel = document.activeElement?.dataset.model;
+      const scrollTop = panel?.scrollTop;
+      if (background) {
+        for (const item of data.providers) {
+          const previous = state.providers.find(old => old.id === item.id && old.key_masked === item.key_masked);
+          item.balance ??= previous?.balance;
+        }
+      }
+      state.providers = data.providers;
       state.defaultProvider = data.default_provider;
       state.defaultModel = data.default_model;
       $('configuredCount').textContent = data.configured_count;
       $('configureDeepSeek').disabled = !state.providers.some(item => item.id === 'deepseek');
+      $('configureQianwen').disabled = !state.providers.some(item => item.id === 'qianwen');
       $('defaultModel').textContent = data.default_label || (state.defaultModel ? state.defaultModel.replace(/^[^:]+:/, '') : '未设置');
       $('securityNote').textContent = data.security_note || $('securityNote').textContent;
       const anyReady = data.configured_count > 0;
@@ -498,10 +535,10 @@
         const allHidden = providerAllModelsHidden(provider);
         return `<article class="provider" style="--brand:${escapeHtml(provider.color)}">
           <div class="provider-mark" aria-hidden="true">${escapeHtml(providerInitials(provider))}</div>
-          <div class="provider-name"><strong>${escapeHtml(provider.name)}</strong><span>${escapeHtml(provider.caption)} · ${provider.key_masked ? escapeHtml(provider.key_masked) : '尚未设置密钥'}</span><span class="balance-value" data-balance="${provider.id}">${balanceText(provider)}</span></div>
+          <div class="provider-name"><strong>${escapeHtml(provider.name)}</strong><span>${escapeHtml(provider.caption)} · ${provider.key_masked ? escapeHtml(provider.key_masked) : '尚未设置密钥'}</span><span class="balance-value" data-balance="${provider.id}">${escapeHtml(balanceText(provider))}</span></div>
           <div class="model-line model-picker">
             <div class="model-line-head">
-              <strong>可用模型 · AI 增强中显示 ${visibleCount}/${models.length}${allHidden ? '（已全部关闭）' : ''}</strong>
+              <strong>${provider.id === 'qianwen' && !provider.configured ? '接入后显示' : '可用模型 · AI 增强中显示'} ${visibleCount}/${models.length}${allHidden ? '（已全部关闭）' : ''}</strong>
               <button class="bulk-btn" type="button" data-model-menu="${provider.id}" aria-expanded="false" aria-haspopup="menu">管理模型</button>
             </div>
             <div class="model-menu" data-model-menu-panel="${provider.id}" role="menu" hidden>
@@ -509,6 +546,7 @@
                 <div class="model-menu-heading">
                   <strong>${escapeHtml(provider.name)} 可用模型</strong>
                   <small>勾选后模型将在 AI 增强模型列表中显示 · 共 ${models.length} 个</small>
+                  <small data-model-sync="${provider.id}"></small>
                 </div>
                 <button class="bulk-btn ${allHidden ? 'hidden-all' : ''}" type="button" data-bulk-all="${provider.id}" title="${allHidden ? '一键显示该服务全部模型' : '一键关闭该服务全部模型（AI 增强中将不再显示）'}">${allHidden ? '全部显示' : '全部关闭'}</button>
               </div>
@@ -523,13 +561,39 @@
           </div>
         </article>`;
       }).join('') || '<div class="empty">暂无可管理的模型服务</div>';
+      renderSyncInfo(state.providers);
+      if (panel) {
+        const current = openModelMenu(panel.dataset.modelMenuPanel);
+        if (current) {
+          current.scrollTop = scrollTop;
+          if (focusedModel) current.querySelector(`[data-model="${CSS.escape(focusedModel)}"]`)?.focus({preventScroll: true});
+        }
+      }
+      const active = state.providers.find(item => item.id === state.active?.id);
+      if (active && !active.custom) renderDrawerModels(active);
+      if (!catalogSignature || changed) updateSelectors();
+      catalogSignature = signature;
+      if (changed && window.frameElement) parent.dispatchEvent(new parent.CustomEvent('apex:ai-models-changed'));
+    }
+
+    // The shared settings menu commits the original option node. Keep it mounted until the menu closes.
+    const menuObserver = new MutationObserver(updateSelectors);
+    const purposeDrafts = new Map();
+    let defaultDraft;
+    function updateSelectors() {
+      if (document.querySelector('.settings-choices')) {
+        menuObserver.observe(document.body, {childList: true});
+        return;
+      }
+      menuObserver.disconnect();
       renderPrefs();
+      if (state.purposes.length) renderPurposeOptions();
     }
 
     function renderPrefs() {
       const providerSelect = $('defaultProvider');
       providerSelect.innerHTML = state.providers.map(provider =>
-        `<option value="${escapeHtml(provider.id)}" ${provider.id === state.defaultProvider ? 'selected' : ''}>${escapeHtml(provider.name)} · ${escapeHtml(provider.caption)}</option>`
+        `<option value="${escapeHtml(provider.id)}" ${provider.id === (defaultDraft?.provider || state.defaultProvider) ? 'selected' : ''}>${escapeHtml(provider.name)} · ${escapeHtml(provider.caption)}</option>`
       ).join('');
       renderDefaultModelOptions();
     }
@@ -539,7 +603,7 @@
       const modelSelect = $('defaultModelSelect');
       if (!provider) { modelSelect.innerHTML = '<option value="">请选择服务商</option>'; return; }
       modelSelect.innerHTML = (provider.models || []).filter(model => !model.hidden).map(model =>
-        `<option value="${escapeHtml(model.model)}" ${model.model === state.defaultModel ? 'selected' : ''}>${escapeHtml(model.label)}</option>`
+        `<option value="${escapeHtml(model.model)}" ${model.model === (defaultDraft?.model || state.defaultModel) ? 'selected' : ''}>${escapeHtml(model.label)}</option>`
       ).join('') || '<option value="">该服务商没有可用模型</option>';
     }
 
@@ -548,7 +612,7 @@
       if (!state.purposes.length) { grid.innerHTML = '<div class="empty">暂无可配置功能</div>'; return; }
       grid.innerHTML = state.purposes.map(purpose => {
         const followsDefault = !purpose.overridden;
-        const selected = followsDefault ? '' : (purpose.model || '');
+        const selected = purposeDrafts.get(purpose.key) ?? (followsDefault ? '' : (purpose.model || ''));
         const selectedProvider = state.providers.find(provider => (provider.models || []).some(model => model.model === selected));
         const providerOptions = state.providers.map(provider =>
           `<option value="${escapeHtml(provider.id)}" ${selectedProvider?.id === provider.id ? 'selected' : ''}>${escapeHtml(provider.name)}</option>`
@@ -596,35 +660,82 @@
       ).join('') || '<option value="">该 API 暂无可用模型</option>';
     });
 
-    async function loadPurposeModels() {
+    $('purposeGrid').addEventListener('change', event => {
+      const select = event.target.closest('.purpose-row')?.querySelector('select[data-purpose]');
+      if (select) purposeDrafts.set(select.dataset.purpose, select.value);
+    });
+
+    async function loadPurposeModels(signal) {
       try {
-        const result = await api('/api/ai-providers/purposes');
+        const result = await api('/api/ai-providers/purposes', {signal});
+        if (signal.aborted || JSON.stringify(result.purposes) === JSON.stringify(state.purposes)) return;
         state.purposes = result.purposes || [];
-        renderPurposeOptions();
+        updateSelectors();
       } catch (error) {
-        $('purposeGrid').innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+        if (signal.aborted) return;
+        if (!state.purposes.length) $('purposeGrid').innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+        else showToast(error.message, true);
       }
     }
 
-    async function loadProviders(silent = false) {
-      $('refreshBtn').disabled = true;
-      const openPanel = document.querySelector('[data-model-menu-panel]:not([hidden])')?.dataset.modelMenuPanel || null;
+    const syncInterval = 30 * 60 * 1000;
+    let providerRequest, syncTimer, nextSyncAt = 0;
+    function scheduleModelSync() {
+      clearTimeout(syncTimer);
+      if (providerRequest || !state.providers.length || document.hidden) return;
+      if (window.frameElement && !window.frameElement.getClientRects().length) return;
+      const wait = nextSyncAt - Date.now();
+      if (wait > 0) syncTimer = setTimeout(scheduleModelSync, wait);
+      else loadProviders({sync: true});
+    }
+    document.addEventListener('visibilitychange', scheduleModelSync);
+    new IntersectionObserver(scheduleModelSync).observe(document.documentElement);
+
+    // A new settings read supersedes an in-flight sync, including its old account and visibility data.
+    async function loadProviders({sync = false, force = false} = {}) {
+      clearTimeout(syncTimer);
+      providerRequest?.abort();
+      providerRequest = new AbortController();
+      const {signal} = providerRequest;
+      const background = sync && !force;
+      $('refreshBtn').disabled = !background;
       try {
-        render(await api('/api/ai-providers'));
-        if (openPanel) openModelMenu(openPanel);
-        refreshBalances();
-        await loadPurposeModels();
-        if (!silent) showToast('状态已更新');
+        const data = sync
+          ? await api('/api/ai-providers/sync-models' + (force ? '?force=true' : ''), {method: 'POST', signal})
+          : await api('/api/ai-providers', {cache: 'no-store', signal});
+        if (signal.aborted) return;
+        render(data, background);
+        if (!background) {
+          refreshBalances();
+          await loadPurposeModels(signal);
+        }
+        if (force && !signal.aborted) {
+          const failed = data.providers.filter(provider => provider.model_sync?.message).length;
+          showToast(failed ? `${failed} 个服务未能同步，请在“管理模型”中查看详情` : '状态和模型列表已刷新', !!failed);
+        }
       } catch (error) {
-        $('providerList').innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
-        showToast(error.message, true);
-      } finally { $('refreshBtn').disabled = false; }
+        if (signal.aborted) return;
+        if (!state.providers.length) $('providerList').innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+        if (sync && state.providers.length) {
+          renderSyncInfo(state.providers.filter(item => item.model_sync || ['deepseek','qianwen'].includes(item.id))
+            .map(item => ({...item, model_sync: {...item.model_sync, message: '同步失败，已保留现有列表'}})));
+        }
+        if (!background) showToast(error.message, true);
+      } finally {
+        if (!signal.aborted) {
+          providerRequest = null;
+          $('refreshBtn').disabled = false;
+          if (sync) nextSyncAt = Date.now() + syncInterval;
+          scheduleModelSync();
+        }
+      }
     }
 
     function openDrawer(providerId, focusField = 'apiUrl') {
       const provider = state.providers.find(item => item.id === providerId);
       if (!provider) return;
       state.active = provider;
+      $('qianwenHelp').hidden = providerId !== 'qianwen';
       $('customFields').hidden=!provider.custom;
       $('deleteCustom').hidden=!provider.custom;
       $('deleteCustom').textContent='移除此 API';
@@ -644,12 +755,16 @@
       $('keyManaged').textContent = provider.managed_key ? '由系统托管' : '';
       $('clearKeyBtn').hidden = !provider.key_masked || provider.managed_key;
       $('clearKeyBtn').textContent = '清除当前密钥';
+      renderDrawerModels(provider);
+      $('drawerBackdrop').classList.add('open');
+      setTimeout(() => { if (state.active?.id === providerId) $(focusField)?.focus(); }, 180);
+    }
+
+    function renderDrawerModels(provider) {
       $('modelList').parentElement.hidden=Boolean(provider.custom);
       $('modelList').innerHTML = (provider.models || []).map(model =>
         `<span class="model-chip" title="${model.hidden ? '已在 AI 增强中隐藏' : '在 AI 增强中显示'}">${escapeHtml(model.label)}${model.hidden ? ' · 隐藏' : ''}</span>`
       ).join('');
-      $('drawerBackdrop').classList.add('open');
-      setTimeout(() => { if (state.active?.id === providerId) $(focusField)?.focus(); }, 180);
     }
 
     function closeDrawer() {
@@ -665,7 +780,7 @@
         const result = await api(`/api/ai-providers/${encodeURIComponent(providerId)}/test`, { method: 'POST' });
         showToast(`连接正常，响应 ${result.latency_ms} ms`);
       } catch (error) { showToast(error.message, true); }
-      finally { await loadProviders(true); button.disabled = false; button.textContent = oldText; }
+      finally { await loadProviders(); button.disabled = false; button.textContent = oldText; }
     }
 
     function openModelMenu(providerId) {
@@ -674,6 +789,7 @@
       if (!btn || !panel) return;
       panel.hidden = false;
       btn.setAttribute('aria-expanded', 'true');
+      return panel;
     }
 
     function closeAllModelMenus() {
@@ -699,7 +815,7 @@
           method: 'PUT',
           body: JSON.stringify({ model, hidden: hide }),
         });
-        await loadProviders(true);
+        await loadProviders();
         showToast(hide ? '已在 AI 增强模型列表中隐藏' : '已显示于 AI 增强模型列表');
       } catch (error) {
         showToast(error.message, true);
@@ -707,6 +823,7 @@
     }
 
     $('configureDeepSeek').addEventListener('click', () => openDrawer('deepseek'));
+    $('configureQianwen').addEventListener('click', () => openDrawer('qianwen', 'apiKey'));
     $('providerList').addEventListener('click', event => {
       const edit = event.target.closest('[data-edit]');
       const test = event.target.closest('[data-test]');
@@ -738,7 +855,7 @@
           method: 'PUT',
           body: JSON.stringify({ hidden }),
         });
-        await loadProviders(true);
+        await loadProviders();
         showToast(hidden ? '已关闭该服务全部模型，AI 增强中不再显示' : '已恢复该服务全部模型，AI 增强中重新显示');
       } catch (error) {
         showToast(error.message, true);
@@ -748,6 +865,11 @@
       }
     }
     $('defaultProvider').addEventListener('change', renderDefaultModelOptions);
+    for (const select of [$('defaultProvider'), $('defaultModelSelect')]) {
+      select.addEventListener('change', () => {
+        defaultDraft = {provider: $('defaultProvider').value, model: $('defaultModelSelect').value};
+      });
+    }
     $('savePrefsBtn').addEventListener('click', async () => {
       const save = $('savePrefsBtn');
       const defaultProvider = $('defaultProvider').value;
@@ -756,19 +878,18 @@
       save.disabled = true;
       save.textContent = '正在保存';
       try {
-        const result = await api('/api/ai-providers/preferences', {
+        await api('/api/ai-providers/preferences', {
           method: 'PUT',
           body: JSON.stringify({ default_provider: defaultProvider, default_model: defaultModel }),
         });
-        state.defaultProvider = result.default_provider;
-        state.defaultModel = result.default_model;
-        await loadProviders(true);
+        if (defaultDraft?.model === defaultModel) defaultDraft = null;
         try { parent.localStorage.removeItem('ask-default-model'); } catch (_) {}
+        await loadProviders();
         showToast('默认设置已保存，AI 增强将默认使用该模型');
       } catch (error) { showToast(error.message, true); }
       finally { save.disabled = false; save.textContent = '保存默认设置'; }
     });
-    $('refreshBtn').addEventListener('click', () => loadProviders());
+    $('refreshBtn').addEventListener('click', () => loadProviders({sync: true, force: true}));
     $('savePurposeBtn').addEventListener('click', async () => {
       const save = $('savePurposeBtn');
       save.disabled = true;
@@ -782,8 +903,11 @@
           method: 'PUT',
           body: JSON.stringify({ purpose_models: purposeModels }),
         });
+        for (const [key, value] of purposeDrafts) {
+          if (purposeModels[key] === value) purposeDrafts.delete(key);
+        }
         state.purposes = result.purposes || [];
-        renderPurposeOptions();
+        updateSelectors();
         showToast('各功能默认模型已保存并生效');
       } catch (error) { showToast(error.message, true); }
       finally { save.disabled = false; save.textContent = '保存各功能设置'; }
@@ -791,6 +915,7 @@
     let customProtocol='chat';
     function setProtocol(value){customProtocol=value;$('protocolChat').setAttribute('aria-pressed',String(value==='chat'));$('protocolResponses').setAttribute('aria-pressed',String(value==='responses'));}
     function openCustom(preset){
+      $('qianwenHelp').hidden = true;
       const profiles={openai:{name:'OpenAI / ChatGPT API',url:'https://api.openai.com/v1/responses',protocol:'responses'},kimi:{name:'Kimi',url:'https://api.moonshot.cn/v1/chat/completions',protocol:'chat'},custom:{name:'',url:'',protocol:'chat'}};
       const config=profiles[preset];state.active={id:null,custom:true};state.clearKey=false;
       $('drawerTitle').textContent='接入其他 AI API';$('drawerSubtitle').textContent='填写完整接口地址与模型 ID，使用自己的 API 密钥';
@@ -808,7 +933,7 @@
       if(!state.active?.custom || !state.active.id)return;
       if($('deleteCustom').textContent==='移除此 API'){$('deleteCustom').textContent='确认移除并恢复相关模型默认设置';return;}
       $('deleteCustom').disabled=true;
-      try{await api('/api/ai-providers/custom/'+encodeURIComponent(state.active.id),{method:'DELETE'});closeDrawer();await loadProviders(true);showToast('已移除自定义 API');}
+      try{await api('/api/ai-providers/custom/'+encodeURIComponent(state.active.id),{method:'DELETE'});closeDrawer();await loadProviders();showToast('已移除自定义 API');}
       catch(error){showToast(error.message,true);}finally{$('deleteCustom').disabled=false;}
     });
     $('closeDrawer').addEventListener('click', closeDrawer);
@@ -822,6 +947,7 @@
     $('providerForm').addEventListener('submit', async event => {
       event.preventDefault();
       if (!state.active) return;
+      const builtin = !state.active.custom;
       const save = $('saveBtn');
       save.disabled = true;
       save.textContent = '正在保存';
@@ -832,7 +958,8 @@
       try {
         await api(state.active.id?`/api/ai-providers/${encodeURIComponent(state.active.id)}`:'/api/ai-providers/custom', { method: state.active.id?'PUT':'POST', body: JSON.stringify(payload) });
         closeDrawer();
-        await loadProviders(true);
+        if (builtin) nextSyncAt = 0;
+        await loadProviders();
         showToast('配置已保存并立即生效');
       } catch (error) { showToast(error.message, true); }
       finally { save.disabled = false; save.textContent = '保存配置'; }
@@ -840,13 +967,13 @@
     document.addEventListener('keydown', event => {
       if (event.key === 'Escape') { closeDrawer(); closeAllModelMenus(); }
       if(event.key==='Tab' && $('drawerBackdrop').classList.contains('open')){
-        const targets=[...$('drawerBackdrop').querySelectorAll('button:not(:disabled),input:not(:disabled),textarea')].filter(el=>el.getClientRects().length);
+        const targets=[...$('drawerBackdrop').querySelectorAll('button:not(:disabled),input:not(:disabled),textarea,a[href]')].filter(el=>el.getClientRects().length);
         const index=targets.indexOf(document.activeElement);
         if(event.shiftKey && index<=0){event.preventDefault();targets[targets.length-1]?.focus();}
         else if(!event.shiftKey && (index<0 || index===targets.length-1)){event.preventDefault();targets[0]?.focus();}
       }
     });
-    const initialProviders = loadProviders(true);
+    const initialProviders = loadProviders();
     async function openDeepSeekSetup() {
       await initialProviders;
       if (state.active?.id === 'deepseek' && $('drawerBackdrop').classList.contains('open')) {

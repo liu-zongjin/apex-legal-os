@@ -4,11 +4,18 @@
   display: none;
 }
 
+/* Confine long tab strips to their own column, including tablet drawers. */
+#tab-bar-tabs {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
 @media (width > 768px) {
-  #tab-bar-tabs {
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
+  /* Reveal the full-size content through the animated shell. Reflowing it at
+     rail width wraps Chinese labels and shifts the whole directory vertically. */
+  .sidebar:not([data-work-directory]) > :is(.sidebar-header, .sidebar-greeting-bar, .sidebar-nav, .sidebar-footer) {
+    min-inline-size: calc(var(--sidebar-width) - 1px);
   }
 
   body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active)) {
@@ -161,6 +168,9 @@
     isolation: isolate;
   }
 
+  /* The moving hint can cross the expand button or an open directory. */
+  body.main-tab-active .work-fluid-tooltip,
+  .sidebar[data-work-directory] .work-fluid-tooltip,
   .work-fluid-tooltip[aria-hidden="true"] {
     pointer-events: none;
   }

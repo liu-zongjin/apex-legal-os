@@ -18,7 +18,7 @@ const requests = [];
 let finishReview;
 const state = {seriesWorkspace: {id: 10}, seriesSideSession: null};
 const context = vm.createContext({
-  state, URLSearchParams,
+  state, URLSearchParams, seriesIcon: () => '',
   isOfflineReadonly: () => false, requireOnlineAction: () => true,
   esc: (value) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
   $: (id) => {

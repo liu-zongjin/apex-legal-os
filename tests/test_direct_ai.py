@@ -47,7 +47,7 @@ class DirectAITests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(m['role'] == 'assistant' for m in messages))
 
     async def test_web_results_are_available_to_every_provider(self):
-        for model in ['deepseek-chat', 'doubao:Doubao-Seed-2.0-mini', 'cc2api:claude-sonnet-4-6']:
+        for model in ['deepseek-chat', 'doubao:Doubao-Seed-2.0-mini', 'opencode:deepseek-flash']:
             source = {'title': '匿名网页', 'url': 'https://example.org', 'source_type': 'public_web'}
             call = AsyncMock(return_value=({'choices': [{'message': {'content': '回答'}}]}, model))
             with patch('backend.user_memory.snapshot', return_value={'enabled':True,'auto_save':False,'revision':0,'items':[]}), patch.object(main, 'get_db', side_effect=AssertionError('KB accessed')), patch.object(

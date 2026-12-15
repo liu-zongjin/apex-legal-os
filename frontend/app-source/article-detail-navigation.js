@@ -180,6 +180,7 @@ function findFirstTextNodeContainingKeyword(root, keyword) {
   
   while (walker.nextNode()) {
     const node = walker.currentNode;
+    if (node.parentElement?.closest('[data-reader-source-toc]')) continue;
     const text = node.textContent.toLowerCase();
     const index = text.indexOf(normalizedKeyword);
     

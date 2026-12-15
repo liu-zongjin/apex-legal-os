@@ -44,9 +44,10 @@ body.sidebar-collapsed .tab-bar {
 }
 
 .tab-bar-tabs {
+  --tab-gap: 3px;
   display: flex;
   align-items: stretch;
-  gap: 3px;
+  gap: var(--tab-gap);
   flex-shrink: 0;
   height: 100%;
   padding: 0 6px;

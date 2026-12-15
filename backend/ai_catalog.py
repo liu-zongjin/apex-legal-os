@@ -1,0 +1,305 @@
+"""Discover chat models from built-in providers. Never send credentials to documentation sites."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import re
+import tempfile
+import time
+
+import httpx
+
+TTL = 30 * 60
+RETRY = 5 * 60
+CACHE_NAME = 'local_ai_catalog.json'
+DEEPSEEK_TABLE = 'https://api-docs.deepseek.com/zh-cn/quick_start/pricing.md'
+OPENCODE_MODELS = 'https://opencode.ai/inference/go/v1/models'
+QIANWEN_TABLE = 'https://platform.qianwenai.com/docs/developer-guides/getting-started/text-generation-models.md'
+PREFIX = {'deepseek': '', 'siliconflow': '', 'ark': 'doubao:', 'opencode': 'opencode:',
+          'scnet': 'scnet:', 'qianwen': 'qianwen:'}
+MAX_MODELS = 200
+_pending = None
+
+
+def is_retired_model(model):
+    """Exclude the old connector alias and retired gateway models."""
+    if not isinstance(model, str) or model.startswith('custom_'):
+        return False
+    if model.strip().lower() == 'workbuddy':
+        return True
+    return bool(re.search(r'^cc2api:|(?:^|[:/.])claude(?:[-./:]|$)', model.strip(), re.I))
+
+
+def _valid_id(provider, name):
+    if provider not in PREFIX or is_retired_model(name):
+        return False
+    if not isinstance(name, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._/-]{0,119}', name):
+        return False
+    # Bare IDs and slash IDs route to different accounts. Never let metadata
+    # claim another provider's namespace or reintroduce retired aliases.
+    if provider == 'deepseek':
+        return name.startswith('deepseek-') and '/' not in name and name != 'deepseek-v4-flash'
+    if provider == 'siliconflow':
+        return '/' in name and not name.startswith('custom_')
+    if provider == 'qianwen':
+        return bool(re.fullmatch(r'qwen[0-9]+(?:\.[0-9]+)?-(?:max|plus|flash|turbo|[0-9.]+[bt](?:-a[0-9.]+b)?)(?:-[0-9-]+)?', name))
+    return not (provider == 'opencode' and name == 'deepseek-v4-flash')
+
+
+def _label(value):
+    if isinstance(value, str) and 0 < len(value) <= 120 and value.isprintable() and '<' not in value and '>' not in value:
+        return value.strip()
+    return ''
+
+
+def deepseek_versions(text):
+    """Pair cells by column, not by position or the first date in a release note."""
+    header = []
+    for line in text.splitlines():
+        cells = [cell.strip(' `*') for cell in line.strip().strip('|').split('|')]
+        if cells[0] == '模型':
+            header = [re.sub(r'\(\d+\)$', '', cell).strip(' `*') for cell in cells]
+        if cells[0] == '模型版本' and len(cells) == len(header):
+            return {name: version.replace('-', ' ') for name, version in zip(header, cells)
+                    if _valid_id('deepseek', name) and re.fullmatch(r'DeepSeek-[A-Za-z0-9.-]{1,80}', version)}
+    return {}
+
+
+def qianwen_models(text):
+    # Only general Qwen text/chat models. The same document also lists models
+    # using audio, translation, specialty or third-party protocols.
+    names = re.findall(r'^\s*\|\s*\[?`(qwen[\w.-]+)`', text, re.M)
+    return {name: name.replace('qwen', 'Qwen', 1).replace('-', ' ', 1)
+            .replace(' flash', ' Flash').replace(' plus', ' Plus').replace(' max', ' Max')
+            for name in names if _valid_id('qianwen', name)}
+
+
+def api_models(provider, payload, key):
+    result = {}
+    data = payload.get('data') if isinstance(payload, dict) else None
+    if not isinstance(data, list):
+        return result
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        name = item.get('id')
+        if not _valid_id(provider, name) or (key and key in name):
+            continue
+        if provider == 'opencode' and item.get('type', 'chat') != 'chat':
+            continue
+        if item.get('domain') and item['domain'] not in ('LLM', 'VLM'):
+            continue
+        outputs = item.get('output_modalities')
+        if outputs and (not isinstance(outputs, list) or 'text' not in outputs):
+            continue
+        if re.search(r'embed|rerank|(?:^|[-_/])(tts|asr|ocr|image|video|audio|whisper|speech|moderation)(?:[-_/]|$)', name, re.I):
+            continue
+        label = _label(item.get('display_name')) or _label(item.get('name'))
+        if (key and key in label) or label == name:
+            label = ''
+        if provider == 'deepseek':
+            label = label.replace('-', ' ')
+        result[name] = label
+        if len(result) >= MAX_MODELS:
+            break
+    return result
+
+
+def _scope(source):
+    from . import ai_config as config
+    provider = 'deepseek' if source == 'versions' else source
+    url = getattr(config, provider.upper() + '_API_URL')
+    key = '' if source in ('versions', 'qianwen') else getattr(config, provider.upper() + '_API_KEY')
+    return hashlib.sha256((url + '\0' + key).encode()).hexdigest()
+
+
+def load_cache(directory):
+    try:
+        saved = json.loads((directory / CACHE_NAME).read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        logging.warning('模型目录缓存无法读取，将使用内置模型')
+        return {}
+    result = {}
+    for source in [*PREFIX, 'versions']:
+        entry = saved.get(source) if isinstance(saved, dict) else None
+        if not isinstance(entry, dict) or entry.get('scope') != _scope(source):
+            continue
+        models = entry.get('models')
+        if not isinstance(models, dict) or not 0 < len(models) <= MAX_MODELS:
+            continue
+        # A mixed gateway cache can still contain other usable models while offline.
+        models = {name: label for name, label in models.items() if not is_retired_model(name)}
+        if not models or not isinstance(entry.get('at'), int) or entry['at'] > time.time():
+            continue
+        provider = 'deepseek' if source == 'versions' else source
+        if all(_valid_id(provider, name) and (label == '' or _label(label)) for name, label in models.items()):
+            result[source] = {'models': models, 'at': entry['at'], 'scope': entry['scope']}
+    return result
+
+
+def _save(directory, cache):
+    directory.mkdir(parents=True, exist_ok=True)
+    records = {s: {k: entry[k] for k in ('models', 'scope', 'at')} for s, entry in cache.items() if entry.get('models')}
+    fd, path = tempfile.mkstemp(dir=str(directory), prefix='.local_ai_catalog.', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            json.dump(records, stream, ensure_ascii=False)
+        os.replace(path, directory / CACHE_NAME)
+    finally:
+        if os.path.exists(path):
+            os.unlink(path)
+
+
+def apply_cache():
+    from . import ai_config as config
+    prefs = config.load_ai_prefs()
+    # An explicit choice must survive an offline restart, a rotated key, and
+    # even a missing cache. Never fall across accounts merely due to discovery.
+    pinned = {prefs['default_model'], *prefs['purpose_models'].values()}
+    for group in config.ASK_MODEL_CATALOG:
+        provider = group['id']
+        if provider not in PREFIX:
+            continue
+        models = config.BUILTIN_MODELS[provider].copy()
+        entry = config.catalog_cache.get(provider, {})
+        discovered = entry.get('models', {}).copy()
+        if provider == 'deepseek':
+            # Prefer the current official snapshot table. An older cached
+            # table can only fill in the date of a matching rolling name.
+            versions = config.catalog_cache.get('versions', {})
+            for name, version in versions.get('models', {}).items():
+                api_name = discovered.get(name, '')
+                if (not api_name or version.startswith(api_name + ' ') or
+                        (not versions.get('error') and versions.get('at', 0) >= entry.get('at', 0))):
+                    discovered[name] = version
+        prefix = PREFIX[provider]
+        for model in sorted(pinned - config.BUILTIN_IDS):
+            if model.startswith(prefix) and _valid_id(provider, model[len(prefix):]):
+                discovered.setdefault(model[len(prefix):], '')
+        for name, label in discovered.items():
+            model = PREFIX[provider] + name
+            if not label and model in models:
+                continue
+            display = label or name
+            if provider not in ('deepseek', 'qianwen'):
+                display = group['name'] + '·' + display
+            models[model] = display
+        group['models'] = list(models.items())
+    active = {model for group in config.ASK_MODEL_CATALOG for model, _ in group['models']}
+    config.ALLOWED_MODELS.update(active)
+    config.ALLOWED_MODELS.intersection_update(active)
+
+
+def status(provider):
+    from . import ai_config as config
+    entries = [config.catalog_cache.get(provider)]
+    if provider == 'deepseek':
+        entries.append(config.catalog_cache.get('versions'))
+    entries = [e for e in entries if e]
+    if not entries:
+        return None
+    source = '官方公开目录（以账户权限为准）' if provider == 'opencode' else '模型列表 API'
+    if provider == 'qianwen' or (provider == 'deepseek' and provider not in config.catalog_cache):
+        source = '官方模型表'
+    elif provider == 'deepseek' and len(entries) > 1:
+        source = '官方 API 与模型表'
+    return {'source': source,
+            'updated_at': max(e.get('at', 0) for e in entries),
+            'message': '，'.join(dict.fromkeys(e['error'] for e in entries if e.get('error')))}
+
+
+async def _fetch(source, url, headers, key):
+    async with httpx.AsyncClient(timeout=8, follow_redirects=False, trust_env=False) as client:
+        async with client.stream('GET', url, headers=headers) as response:
+            response.raise_for_status()
+            content = bytearray()
+            async for chunk in response.aiter_bytes():
+                content.extend(chunk)
+                if len(content) > 2_000_000:
+                    raise ValueError('model list too large')
+    if source == 'versions':
+        return deepseek_versions(content.decode('utf-8'))
+    if source == 'qianwen':
+        return qianwen_models(content.decode('utf-8'))
+    return api_models(source, json.loads(content), key)
+
+
+async def _refresh(definitions, force, cache):
+    from . import ai_config as config
+    now = int(time.time())
+
+    async def update(source, url, key=''):
+        entry = cache.get(source, {})
+        if not force and (now - entry.get('retry_from', 0) < RETRY or
+                          (not entry.get('error') and now - entry.get('at', 0) < TTL)):
+            return
+        headers = {}
+        if key:
+            headers = {'Authorization': 'Bearer ' + key}
+        try:
+            models = await asyncio.wait_for(_fetch(source, url, headers, key), timeout=10)
+            if not models:
+                raise ValueError('no chat models')
+        except (httpx.HTTPError, ValueError, asyncio.TimeoutError):
+            target = '版本表' if source == 'versions' else '模型目录'
+            error = target + '未更新，' + ('保留上次结果' if entry.get('models') else '沿用本地列表')
+            return source, dict(entry, error=error, retry_from=now)
+        return source, {'models': models, 'at': now, 'scope': _scope(source)}
+
+    jobs = []
+    for provider in PREFIX:
+        definition = definitions[provider]
+        url = getattr(config, definition['url_name']).rstrip('/')
+        official = {definition['default_url']}
+        if provider == 'deepseek':
+            official.add('https://api.deepseek.com/v1/chat/completions')
+        if provider == 'opencode':
+            official.add('https://opencode.ai/inference/go/openai/v1/chat/completions')
+        if url not in official:
+            continue  # Never probe user-overridden gateways with an official credential.
+        if provider == 'qianwen':
+            jobs.append(update(provider, QIANWEN_TABLE))
+            continue
+        if provider == 'deepseek':
+            jobs.append(update('versions', DEEPSEEK_TABLE))
+        key = getattr(config, definition['key_name'])
+        if provider == 'opencode' and key:
+            # Go now publishes typed metadata separately from its chat URLs.
+            jobs.append(update(provider, OPENCODE_MODELS))
+        elif key:
+            models_url = re.sub(r'/chat/completions$', '/models', url)
+            if provider == 'siliconflow':
+                models_url += '?type=text&sub_type=chat'
+            jobs.append(update(provider, models_url, key))
+
+    changes = [item for item in await asyncio.gather(*jobs) if item]
+    if not changes or cache is not config.catalog_cache:
+        return  # Settings changed while the network requests were in flight.
+    cache.update(changes)
+    apply_cache()
+    if any('error' not in entry for _, entry in changes):
+        try:
+            _save(config.configuration_directory(), cache)
+        except OSError:
+            logging.warning('无法写入模型目录缓存，更新仅在本次运行有效')
+            for _, entry in changes:
+                entry['error'] = '缓存未保存，更新仅本次运行有效'
+
+
+async def sync(definitions, force=False):
+    global _pending
+    from . import ai_config as config
+    cache = config.catalog_cache
+    if _pending and _pending[0] is cache and not _pending[2].done():
+        _, forced, task = _pending
+        await asyncio.shield(task)
+        if not force or forced or cache is not config.catalog_cache:
+            return
+    if not _pending or _pending[0] is not cache or _pending[2].done():
+        _pending = (cache, force, asyncio.create_task(_refresh(definitions, force, cache)))
+    await asyncio.shield(_pending[2])

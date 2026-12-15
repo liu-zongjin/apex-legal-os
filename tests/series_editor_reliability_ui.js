@@ -21,8 +21,8 @@ const code = acorn.parse(source, { ecmaVersion: 'latest' }).body
   .map(n => source.slice(n.start, n.end)).join('\n');
 (async () => {
   for (const engine of [chromium, webkit]) {
-    const browser = await engine.launch({headless:true,
-      ...(engine===webkit&&process.env.STELLA_WEBKIT_EXECUTABLE?{executablePath:process.env.STELLA_WEBKIT_EXECUTABLE}:{})});
+    const executablePath = engine===webkit ? process.env.STELLA_WEBKIT_EXECUTABLE : process.env.STELLA_CHROMIUM_EXECUTABLE;
+    const browser = await engine.launch({headless:true,executablePath});
     try {
       const page = await browser.newPage(), errors = [], failures = [];
       page.on('pageerror', error => errors.push(error.message));

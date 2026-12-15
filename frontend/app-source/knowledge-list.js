@@ -1,84 +1,4 @@
 
-
-/* ─────────────────────────────────────────────
-   笔记列表加载
-───────────────────────────────────────────── */
-function loadNotesList(query, requestVersion) {
-  const grid = $('article-grid');
-  const isCurrent = () => requestVersion === articleListRequestVersion && state.view === 'notes' && state.q === query;
-
-  // 显示骨架屏
-  grid.innerHTML = `
-    <div class="loading-grid" style="display:contents">
-      ${Array(6).fill('<div class="article-card skeleton"></div>').join('')}
-    </div>`;
-
-  // 使用 requestAnimationFrame 优化渲染
-  requestAnimationFrame(async () => {
-    if (!isCurrent()) return;
-    try {
-      const data = await apiFetch(query ? `/api/notes/search?q=${encodeURIComponent(query)}` : '/api/notes/all');
-      if (!isCurrent()) return;
-      state.total = data.notes.length;
-      if (query) {
-        renderNoteSearchResults(data.notes, query);
-      } else {
-        renderNotesList(data.notes);
-        refreshNavCounts();
-      }
-    } catch (e) {
-      if (!isCurrent()) return;
-      const label = query ? '搜索笔记失败' : '加载笔记失败';
-      grid.innerHTML = `<div role="alert" style="grid-column:1/-1;text-align:center;padding:60px;color:var(--danger)">${label}：${escapeHtml(e.message)}</div>`;
-    }
-  });
-}
-
-function renderNotesList(notes) {
-  const grid = $('article-grid');
-
-  // 设置容器类名以支持列表视图(笔记使用列表视图)
-  grid.classList.add('list-view');
-
-  if (notes.length === 0) {
-    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:60px;color:#64748b">
-      <svg width="64" height="64" viewBox="0 0 64 64" fill="none" stroke="#94a3b8" stroke-width="2">
-        <path d="M32 8v48M8 32h48"/>
-      </svg>
-      <p style="margin-top:20px;font-size:16px">暂无笔记</p>
-    </div>`;
-    return;
-  }
-
-  grid.innerHTML = notes.map(note => `
-    <div class="note-card" onclick="${note.source_type === 'fada'
-      ? `openFadaNoteInTab('${escapeAttr(note.fada_id)}')`
-      : `openArticleAndHighlightNote(${note.article_id}, ${note.id})`}">
-      <div class="note-header">
-        <div class="note-article-title">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="margin-right:8px">
-            <path d="M2 2a1 1 0 011-1h10a1 1 0 011 1v12a1 1 0 01-1 1H3a1 1 0 01-1-1V2z"/>
-            <path d="M4 5h8M4 8h8M4 11h5"/>
-          </svg>
-          ${escapeHtml(note.article_title)}
-          ${note.source_type === 'fada' ? '<span class="note-source-badge">法答网</span>' : ''}
-        </div>
-        <span class="note-date">${formatDate(note.created_at)}</span>
-      </div>
-      <div class="note-content">
-        ${note.source_type === 'fada' && note.source_title ? `<div class="note-source-title">${escapeHtml(note.source_title)}</div>` : ''}
-        <p class="note-text">${escapeHtml(note.content)}</p>
-        ${note.selected_text ? `
-          <div class="note-selected-block">
-            <span class="note-selected-label">引用</span>
-            <span class="note-selected-text">${escapeHtml(note.selected_text)}</span>
-          </div>
-        ` : ''}
-      </div>
-    </div>
-  `).join('');
-}
-
 /* ─────────────────────────────────────────────
    文章列表加载
 ───────────────────────────────────────────── */
@@ -191,12 +111,6 @@ async function loadArticles() {
   const requestVersion = ++articleListRequestVersion;
   const filter = {...state, customCategoryTags: state.customCategoryTags ? [...state.customCategoryTags] : null};
   const pinScope = generateArticleListPinScope();
-  // 如果是笔记视图
-  if (filter.view === 'notes') {
-    renderPagination(0, 1, filter.pageSize);
-    loadNotesList(filter.q, requestVersion);
-    return;
-  }
 
   const grid = $('article-grid');
 

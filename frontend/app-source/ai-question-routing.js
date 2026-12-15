@@ -16,7 +16,12 @@ async function sendAskQuestion() {
     return showToast('当前检索结果没有可用文章，请重新选择范围。', 'warning');
   }
 
-  const selectedModel = document.getElementById('ask-model-select')?.value || DEFAULT_AI_ASK_MODEL;
+  const modelSelect = document.getElementById('ask-model-select');
+  if (modelSelect?.catalogReady) await modelSelect.catalogReady;
+  if (modelSelect && !modelSelect.value) {
+    return showToast('暂无可选模型，请先在 AI API 管理中启用模型。', 'warning');
+  }
+  const selectedModel = modelSelect?.value || DEFAULT_AI_ASK_MODEL;
   const reasoningEffort = askReasoningForModel(selectedModel);
   const noMemory = !!document.getElementById('memory-temporary')?.checked;
   const requestSkillId = askSkillId;
@@ -40,6 +45,19 @@ async function sendAskQuestion() {
   const requestPresetId = requestPreset ? input.dataset.caseHubPreset : '';
   const requestStance = requestPreset?.caseSide ? caseHubPresetStance(question) : '';
   const sameDraft = () => getAskHistoryKey(askContext) === requestHistoryKey && input.value === originalInput;
+
+  if (modelSelect?.selectedOptions[0]?.dataset.provider) {
+    const sync = syncAskModelCatalog();
+    if (sync) {
+      const hint = setTimeout(() => {
+        if (sameDraft()) showToast('正在核对模型版本，请稍候', 'info');
+      }, 600);
+      try { await sync; } finally { clearTimeout(hint); }
+    }
+    if (!sameDraft() || askConversationTasks.has(requestHistoryKey)) return;
+    if (modelSelect.value !== selectedModel) return showToast('模型已更改，请核对后重新发送。', 'warning');
+    if (!await confirmAskModelUse(modelSelect) || !sameDraft()) return;
+  }
 
   if (requestPreset?.exportPack) {
     const caseId = Number(requestContext.files.caseId);

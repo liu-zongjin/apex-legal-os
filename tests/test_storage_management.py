@@ -205,7 +205,7 @@ class StorageManagementPathTests(unittest.TestCase):
 
     def test_project_breakdown_protects_business_and_database_files(self):
         for name, category in {
-            "data/cc2api-runtime/node_modules/runtime/bin/claude": "ai_runtime",
+            "data/cc2api-runtime/node_modules/runtime/bin/claude": "app_runtime_data",
             "data/download-center/record/document.pdf": "download_records",
             "data/invoice_auto_collections/mail/month/invoices.zip": "invoice_collections",
             "data/mail_summary_account.json": "mail_invoice_data",
@@ -256,6 +256,8 @@ class StorageManagementPathTests(unittest.TestCase):
             result = main.get_storage_info()
         self.assertEqual(result["total"], result["listed_total"])
         self.assertEqual(result["total"], 3)
+        self.assertEqual({item["raw"] for item in result["items"]},
+                         {"app_runtime_data", "review_artifacts", "database_sidecars"})
         for item in result["items"]:
             if "files" in item:
                 self.assertEqual(item["size"], sum(f["size"] for f in item["files"]))

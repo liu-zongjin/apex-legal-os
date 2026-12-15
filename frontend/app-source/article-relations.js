@@ -281,7 +281,7 @@ function applyRelationHighlights(root, mentions) {
   const nodes = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
-      return node.length < 2 || node.parentElement.closest('mark,button,script,style,.note-anchor-badge,.pdf-page-note-badge,.pdf-source-text')
+      return node.length < 2 || node.parentElement.closest('[data-reader-source-toc],mark,button,script,style,.note-anchor-badge,.pdf-page-note-badge,.pdf-source-text')
         ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
     },
   });

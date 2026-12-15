@@ -338,7 +338,7 @@ function getCurrentResultsAskTitle() {
     if (catEl?.dataset?.catName) return catEl.dataset.catName;
   }
 
-  const viewTitles = { all: '全部知识', url: '网页来源', file: '本地文档', notes: '笔记视图' };
+  const viewTitles = { all: '全部知识', url: '网页来源', file: '本地文档' };
   const baseTitle = $('page-title')?.textContent?.trim() || viewTitles[state.view] || '当前结果';
   if (state.q) return `${baseTitle} · 搜索「${state.q}」`;
   return baseTitle;

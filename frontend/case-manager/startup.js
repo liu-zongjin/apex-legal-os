@@ -26,21 +26,45 @@ function courtDownloadProgress(jobId = '') {
   else window.open('/court-online-downloads' + (jobId ? '?job=' + encodeURIComponent(jobId) : ''), '_blank', 'noopener');
 }
 function renderCourtReadings(co, status) {
-  const counts = {...(co.counts || {}), total: status.record_count, todo: status.todo_count, message: status.message_count, delivery: status.delivery_count, cases: status.case_count, layy: status.layy_count, hearings: status.hearing_count};
-  const tabs = courtKindTabs.map(({value,label}) => `<button class="tab ${co.kind===value?'active':''}" data-kind="${value}" onclick="courtSelectKind('${value}')">${label}<span class="tab-count">${Number(counts[value || 'total'] || 0)}</span></button>`).join('');
-  const filters = [['','全部状态'],['11800006-2','待审查'],['11800006-3','已通过'],['11800006-5','已失效']].map(([value,label]) => `<button class="btn ${co.readingStatus===value?'primary':''}" onclick="courtReadingFilter('${value}')">${label}</button>`).join('');
+  const filters = [['','全部状态'],['11800006-2','待审查'],['11800006-3','已通过'],['11800006-5','已失效']].map(([value,label]) =>
+    `<button class="btn" aria-pressed="${(co.readingStatus || '') === value}" onclick="courtReadingFilter('${value}')">${label}</button>`).join('');
   const cards = co.items.map((item, index) => `<article class="court-card" data-reading-index="${index}">
-    <header class="court-card-head"><div class="court-card-title"><span class="court-kind-badge kind-delivery">在线阅卷</span><strong>${esc(item.case_number)}</strong></div><span>${esc(item.status_label)}</span></header>
-    <div class="court-card-meta"><span>${esc(item.court_name)}</span>${item.linked_case_id ? `<button class="court-meta-link" data-reading-action="open">已关联：${esc(item.linked_case_title || '案件')}</button>`:''}</div>
+    ${courtCardSymbol('readings')}
+    <header class="court-card-head">
+      <div class="court-card-title"><strong title="${esc(item.case_number)}">${esc(item.case_number)}</strong>
+        <span class="court-stage-badge ${item.can_download ? 'stage-archived' : item.status === '11800006-2' ? 'stage-pending' : 'stage-closed'}">${esc(item.status_label)}</span>
+      </div>
+    </header>
     <p class="court-card-body">阅卷有效期：${esc(item.valid_from || '尚未开放')} ${item.valid_until ? '至 '+esc(item.valid_until):''}</p>
-    <div class="court-card-actions"><button class="court-action" data-reading-action="detail">申请详情</button><button class="court-action" data-reading-action="link">${item.linked_case_id?'重新关联':'关联案件'}</button>
-    ${item.can_download ? '<span class="court-foot-hint">官网转换的 PDF 含水印</span><button class="court-action" data-reading-action="directory">查看卷宗目录</button><button class="court-action primary" data-reading-action="download">一键打包开放卷宗</button>' : '<span class="court-foot-hint">目前没有有效开放的卷宗</span>'}</div></article>`).join('');
+    <div class="court-card-foot">
+      <div class="court-card-meta"><span>${esc(item.court_name)}</span>${item.linked_case_id ? `<button class="court-meta-link" data-reading-action="open" title="已关联 · ${esc(item.linked_case_title || '案件')}">${courtIcon('link')}<span>已关联：${esc(item.linked_case_title || '案件')}</span></button>`:''}</div>
+      <div class="court-card-actions">
+        <button class="court-action" data-reading-action="detail">${courtIcon('detail')}申请详情</button>
+        <button class="court-action" data-reading-action="link">${courtIcon('link')}${item.linked_case_id?'重新关联':'关联案件'}</button>
+        ${item.can_download ? `<button class="court-action" data-reading-action="directory">${courtIcon('folder')}查看卷宗目录</button><button class="court-action emphasized" data-reading-action="download">${courtIcon('download')}一键打包开放卷宗</button>` : ''}
+      </div>
+    </div>
+    <span class="court-foot-hint">${item.can_download ? '官网转换的 PDF 含水印' : '目前没有有效开放的卷宗'}</span>
+  </article>`).join('');
   const content = $('content');
-  content.innerHTML = `<div class="toolbar court-filter-toolbar"><div class="court-kind-tabs">${tabs}</div><div class="court-search-controls"><input class="input search" id="courtSearch" value="${esc(co.q)}" placeholder="搜索案号或法院" oninput="courtSearchInput(this)"><span class="court-result-count">共 ${esc(co.total)} 条</span></div></div>
-    <div class="toolbar court-service-toolbar"><div class="filters">${filters}</div><div class="filters"><button class="btn" onclick="courtLogin()">登录官网</button><button class="btn" onclick="courtReadingOfficial()">前往官网申请阅卷</button><button class="btn" onclick="courtDownloadProgress()">下载进度</button><button class="btn" onclick="state.courtOnline.readingRefresh=true;loadCourtOnline()">刷新记录</button></div></div>
-    ${co.readingWarning ? `<p class="court-card-body" role="status">${esc(co.readingWarning)}</p>`:''}
-    <div class="record-list court-online-list">${cards || '<div class="empty">暂无阅卷申请记录，可前往官网办理申请。</div>'}
-    <div class="court-card-actions"><button class="btn" ${co.page<=1?'disabled':''} onclick="courtReadingPage(-1)">上一页</button><span>第 ${esc(co.page)} 页</span><button class="btn" ${co.page*co.pageSize>=co.total?'disabled':''} onclick="courtReadingPage(1)">下一页</button></div></div>`;
+  content.innerHTML = `<div class="toolbar court-filter-toolbar">
+      ${courtNavigation(co, status, courtCounts(co, status))}
+      <div class="court-service-toolbar">
+        ${courtSearchControls(co, '搜索案号或法院', true)}
+        <div class="court-reading-filters">${filters}</div>
+        <div class="court-tools">
+          <button class="btn" title="登录官网" aria-label="登录官网" onclick="courtLogin()">${courtIcon('external')}<span>登录官网</span></button>
+          <button class="btn" title="前往官网申请阅卷" aria-label="前往官网申请阅卷" onclick="courtReadingOfficial()">${courtIcon('memo')}<span>前往官网申请阅卷</span></button>
+          <button class="btn" title="下载进度" aria-label="下载进度" onclick="courtDownloadProgress()">${courtIcon('download')}<span>下载进度</span></button>
+          <button class="btn primary" title="刷新记录" aria-label="刷新记录" onclick="state.courtOnline.readingRefresh=true;loadCourtOnline()">${courtIcon('sync')}<span>刷新记录</span></button>
+        </div>
+      </div>
+    </div>
+    ${co.readingWarning ? `<p class="court-reading-warning" role="status">${esc(co.readingWarning)}</p>`:''}
+    <div class="record-list court-online-list">${cards || courtEmpty(co.q || co.readingStatus ? '未找到符合筛选条件的阅卷申请' : '暂无阅卷申请记录，可前往官网办理申请。')}
+      <div class="court-card-actions court-pagination"><button class="btn" ${co.page<=1?'disabled':''} onclick="courtReadingPage(-1)">上一页</button><span>第 ${esc(co.page)} 页</span><button class="btn" ${co.page*co.pageSize>=co.total?'disabled':''} onclick="courtReadingPage(1)">下一页</button></div>
+    </div>`;
+  bindCourtKindHoverMenus();
   content.querySelectorAll('[data-reading-index]').forEach(card => {
     const item = co.items[Number(card.dataset.readingIndex)];
     const id = Number(item.id);

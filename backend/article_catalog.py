@@ -25,6 +25,7 @@ from .article_trash import (
     purge_expired as purge_expired_articles,
     restore_articles as restore_trashed_articles,
 )
+from .domain_taxonomy import domain_membership_sql, is_visible_domain, visible_article_subcategories, visible_domains
 from .library_law_review import LAW_BRANCHES, law_directory_branch
 from .search_index import case_order_expression, search_article_ids
 
@@ -47,6 +48,13 @@ class LawDirectoryOrder(BaseModel):
     previous_order: List[str]
 
 
+def _begin_article_snapshot(conn):
+    # Read the article, child labels and status from the same classification revision.
+    # WorkBuddy can already be holding a shared read transaction.
+    if not conn.in_transaction:
+        conn.execute("BEGIN")
+
+
 def article_subcategory_labels(conn, article_ids):
     """Resolve confirmed choices in one query; excluded choices are not labels."""
     result = {article_id: [] for article_id in article_ids}
@@ -55,10 +63,8 @@ def article_subcategory_labels(conn, article_ids):
     placeholders = ",".join("?" for _ in article_ids)
     rows = conn.execute(f"""
         SELECT choice.article_id, child.id, child.name, child.parent_id, parent.name AS domain
-        FROM article_subcategory_choices choice
-        JOIN domain_taxonomy child ON child.id=choice.subcategory_id
-        JOIN domain_taxonomy parent ON parent.id=child.parent_id
-        WHERE choice.article_id IN ({placeholders}) AND choice.mode<>'excluded'
+        {visible_article_subcategories(conn)}
+          AND choice.article_id IN ({placeholders})
         ORDER BY parent.sort_order,parent.id,child.sort_order,child.id
     """, article_ids)
     for row in rows:
@@ -243,11 +249,15 @@ def create_router(
         text_condition_count, text_param_count = len(conditions), len(params)
 
         if domain:
-            conditions.append("EXISTS (SELECT 1 FROM json_each(articles.domains) d WHERE d.value=?)")
-            params.append(domain)
+            if not is_visible_domain(domain):
+                conditions.append("0")
+            else:
+                conditions.append(domain_membership_sql(conn, "articles", "?"))
+                params.extend((domain, domain))
 
         if subcategory_id is not None:
-            conditions.append("articles.id IN (SELECT article_id FROM article_subcategory_choices WHERE subcategory_id=? AND mode<>'excluded')")
+            conditions.append(f"""articles.id IN (SELECT choice.article_id {visible_article_subcategories(conn)}
+                                                  AND choice.subcategory_id=?)""")
             params.append(subcategory_id)
 
         if classification_status == "needs_review":
@@ -300,6 +310,7 @@ def create_router(
             exact_ids = [row[0] for row in conn.execute("SELECT id FROM articles WHERE (" + exact_sql + ")" + (" AND " + " AND ".join(filters) if filters else ""), [like] * len(exact_fields) + filter_params)]
 
         where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+        _begin_article_snapshot(conn)
         total = conn.execute(f"SELECT COUNT(*) FROM articles {where}", params).fetchone()[0]
 
         offset = (page - 1) * page_size
@@ -329,7 +340,7 @@ def create_router(
         # ── 置顶状态计算逻辑 ──
         # pin_scope 表示当前文章列表；置顶只在该列表作用域内生效。
         if pin_scope:
-            select_cols = "articles.id, articles.title, articles.summary, articles.content, articles.domains, articles.source_type, articles.source_url, articles.source_filename, articles.source_localpath, articles.created_at, articles.tags, articles.pinned"
+            select_cols = "articles.id, articles.title, articles.summary, articles.content, articles.domains, articles.excluded_auto_domains, articles.source_type, articles.source_url, articles.source_filename, articles.source_localpath, articles.created_at, articles.tags, articles.pinned"
             query = f"""
             SELECT {select_cols},
                    COALESCE(list_pin.pinned, 0) AS effective_pinned
@@ -379,7 +390,8 @@ def create_router(
         articles = []
         for r in rows:
             a = dict(r)
-            a["domains"] = json.loads(a["domains"] or "[]")
+            a["domains"] = visible_domains(r)
+            del a["excluded_auto_domains"]
             a["tags"] = json.loads(a["tags"] or "[]")
             a["subcategories"] = child_labels.get(a["id"], [])
             a["subcategory_ids"] = [child["id"] for child in a["subcategories"]]
@@ -408,6 +420,7 @@ def create_router(
         """最近文章离线快照：排除超大正文，避免浏览器离线缓存占用过多内存。"""
         max_items = max(1, min(int(limit or 100), 200))
         conn = get_db()
+        _begin_article_snapshot(conn)
         rows = conn.execute(
             """SELECT a.*, n.bbbs, n.official_title FROM articles a
            LEFT JOIN national_law_articles n ON n.article_id = a.id
@@ -420,11 +433,9 @@ def create_router(
             "SELECT COUNT(*) FROM articles WHERE length(CAST(content AS BLOB)) > ?",
             (ARTICLE_OFFLINE_MAX_CONTENT_BYTES,),
         ).fetchone()[0]
-        children = {}
         snapshot_ids = [row["id"] for row in rows]
         placeholders = ",".join("?" for _ in snapshot_ids) or "NULL"
-        for row in conn.execute(f"SELECT article_id,subcategory_id FROM article_subcategory_choices WHERE mode<>'excluded' AND article_id IN ({placeholders})", snapshot_ids):
-            children.setdefault(row[0], []).append(row[1])
+        children = article_subcategory_labels(conn, snapshot_ids)
         statuses = {row[0]: row[1] for row in conn.execute(f"SELECT article_id,status FROM domain_classification_jobs WHERE article_id IN ({placeholders})", snapshot_ids)}
         conn.close()
         articles = []
@@ -447,10 +458,10 @@ def create_router(
             a["law_branch"] = law_directory_branch(raw)
             if raw["official_title"]:
                 a["law_official_title"] = raw["official_title"]
-            a["domains"] = json.loads(a["domains"] or "[]")
+            a["domains"] = visible_domains(raw)
             a["tags"] = json.loads(a["tags"] or "[]")
             a["pinned"] = bool(a.get("pinned", 0))
-            a["subcategory_ids"] = children.get(a["id"], [])
+            a["subcategory_ids"] = [child["id"] for child in children[a["id"]]]
             a["classification_status"] = statuses.get(a["id"], "done")
             articles.append(a)
         return {
@@ -555,12 +566,13 @@ def create_router(
     def get_article(article_id: int):
         """获取文章详情"""
         conn = get_db()
+        _begin_article_snapshot(conn)
         row = conn.execute("SELECT * FROM articles WHERE id=?", (article_id,)).fetchone()
         if not row:
             conn.close()
             raise HTTPException(status_code=404, detail="文章不存在")
         a = dict(row)
-        a["domains"] = json.loads(a["domains"] or "[]")
+        a["domains"] = visible_domains(row)
         a["tags"] = json.loads(a["tags"] or "[]")
         a["subcategories"] = article_subcategory_labels(conn, [article_id])[article_id]
         a["subcategory_ids"] = [child["id"] for child in a["subcategories"]]
@@ -685,18 +697,6 @@ def create_router(
         LIMIT 24
     """).fetchall()
 
-        # 4. 专业领域分布（解析 domains JSON）
-        all_articles = conn.execute("SELECT domains FROM articles WHERE domains IS NOT NULL").fetchall()
-        domain_counter = Counter()
-        for row in all_articles:
-            try:
-                domains = json.loads(row[0]) if row[0] else []
-                for d in domains:
-                    if d and d.strip():
-                        domain_counter[d.strip()] += 1
-            except:
-                pass
-
         # 5. 笔记数量统计
         note_stats = conn.execute("""
         SELECT COUNT(*) as total_notes,
@@ -771,7 +771,7 @@ def create_router(
 
         # 12. 质量与活跃度指标
         all_rows = conn.execute("""
-        SELECT id, title, content, summary, domains, tags, source_type, created_at
+        SELECT id, title, content, summary, domains, excluded_auto_domains, tags, source_type, created_at
         FROM articles
     """).fetchall()
 
@@ -780,6 +780,7 @@ def create_router(
         no_author_count = 0
         no_summary_count = 0
         domain_total_mentions = 0
+        domain_counter = Counter()
         recent_7_count = 0
         recent_30_count = 0
         active_day_set = set()
@@ -805,10 +806,8 @@ def create_router(
             content_lengths.append(content_len)
             longest_articles.append({"id": row["id"], "title": row["title"] or "", "length": content_len})
 
-            try:
-                domains = json.loads(row["domains"] or "[]")
-            except Exception:
-                domains = []
+            domains = visible_domains(row)
+            domain_counter.update(domains)
             if not domains:
                 uncategorized_count += 1
                 uncategorized_articles.append(article_brief(row, content_len))

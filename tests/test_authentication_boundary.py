@@ -83,6 +83,15 @@ class AccessHttpTests(unittest.TestCase):
         status = self.client.get('/api/pwa/session-status', params=legacy)
         self.assertFalse(status.json()['authenticated'])
 
+    def test_preview_shell_assets_are_public_but_attachment_bytes_require_access(self):
+        for ext in ("js", "css"):
+            self.assertEqual(self.client.get("/static/apex-attachment-preview." + ext).status_code, 200)
+        for route in ("/api/qq-mail/mails/1/attachments/2/preview",
+                      "/api/case-manager/court-online/attachments/1/preview"):
+            response = self.client.get(route)
+            self.assertEqual(response.status_code, 401)
+            self.assertEqual(response.headers["x-apex-auth-required"], "local")
+
     def test_password_cookie_uses_server_session_lifetime(self):
         issued = 1780000000
         with patch.object(security.time, 'time', return_value=issued):

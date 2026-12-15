@@ -320,7 +320,7 @@
     .attachment-head { justify-content: space-between; flex-wrap: wrap; }
     .attachment-head h3 { margin: 0; font-size: 13px; font-weight: 620; }
     .attachment-row { border-top: 1px solid var(--line); font-size: 12.5px; }
-    button.attachment-name { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 0; text-align: start; background: transparent; color: var(--mail-accent-text); cursor: pointer; }
+    button.attachment-name { flex: 1; min-width: 0; min-height: var(--apex-close-hit); display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 0; text-align: start; background: transparent; color: var(--mail-accent-text); cursor: pointer; }
     .attachment-name span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .attachment-name .icon { width: 12px; height: 12px; }
     button.attachment-name:hover { text-decoration: underline; }
@@ -629,6 +629,8 @@
 <link rel="stylesheet" href="/static/apex-case-picker.css?v=2026121301"><script src="/static/apex-case-picker.js?v=1"></script>
 <script src="/static/apex-page-lifecycle.js?v=2026120701"></script>
 <script src="/static/apex-downloads.js?v=2026101903"></script>
+<link rel="stylesheet" href="/static/apex-attachment-preview.css?v=1">
+<script src="/static/apex-attachment-preview.js?v=1"></script>
 </head>
   <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -1021,6 +1023,7 @@
       function cacheKey(folder) { return 'qqmail_cache_v3_' + currentAccount + '_' + folder; }
 
       function clearMailDetail() {
+        ApexAttachmentPreview.close();
         ++detailRequest;
         currentUid = null;
         currentMail = null;
@@ -1669,6 +1672,7 @@
       function loadDetail(uid) {
         var folder = currentFolder, scope = folderScopes.get(folder);
         if (!scope) { toast('尚未验证邮件文件夹，请刷新后重试'); return; }
+        ApexAttachmentPreview.close();
         var request = ++detailRequest;
         function stillSelected() {
           return detailRequest === request && folder === currentFolder && currentUid === uid && folderScopes.get(folder) === scope;
@@ -1794,9 +1798,20 @@
             + '<button class="btn btn-secondary" id="download-selected-btn" type="button">下载选中附件</button></div>'
             + attachments.map(function (att) {
               var filename = escapeHtml(att.filename);
-              return '<div class="attachment-row"><input type="checkbox" class="detail-attachment-check" value="' + escapeHtml(att.id) + '" checked aria-label="选择附件 ' + filename + '" /><button type="button" class="attachment-name detail-attachment-download" data-id="' + escapeHtml(att.id) + '" title="' + filename + '"><svg class="icon" aria-hidden="true"><use href="#i-clip"/></svg><span>' + filename
+              return '<div class="attachment-row"><input type="checkbox" class="detail-attachment-check" value="' + escapeHtml(att.id) + '" checked aria-label="选择附件 ' + filename + '" /><button type="button" class="attachment-name" aria-haspopup="dialog" aria-label="预览附件 ' + filename + '" title="点击预览 · ' + filename + '"><svg class="icon" aria-hidden="true"><use href="#i-clip"/></svg><span>' + filename
                 + '</span></button><span class="attachment-size">' + formatSize(att.size) + '</span><button class="btn btn-secondary detail-attachment-download" type="button" data-id="' + escapeHtml(att.id) + '" aria-label="下载附件 ' + filename + '">下载</button></div>';
             }).join('');
+          $('detail-attachments').querySelectorAll('.attachment-name').forEach(function (button, index) {
+            button.onclick = function () {
+              var att = attachments[index], id = String(att.id);
+              var query = new URLSearchParams({ account: currentAccount, folder: currentFolder, cache_scope: mail.cache_scope });
+              ApexAttachmentPreview.open({
+                trigger: button, name: att.filename, size: att.size,
+                url: '/api/qq-mail/mails/' + encodeURIComponent(currentUid) + '/attachments/' + encodeURIComponent(id) + '/preview?' + query,
+                download: function () { collectCurrent([id]); }
+              });
+            };
+          });
           Array.prototype.forEach.call(document.querySelectorAll('.detail-attachment-download'), function (button) {
             button.addEventListener('click', function () { collectCurrent([button.getAttribute('data-id')]); });
           });

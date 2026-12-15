@@ -24,8 +24,8 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png?v=stella-20261007" />
   <link rel="icon" type="image/png" sizes="192x192" href="/app-icon-192.png?v=stella-20261007" />
   <link rel="manifest" href="/manifest.webmanifest?v=stella-20261007" />
-  <link rel="stylesheet" href="/static/style.min.css?v=20261215knowledge" />
-  <link rel="stylesheet" href="/static/work-sidebar.css?v=2026120201" />
+  <link rel="stylesheet" href="/static/style.min.css?v=20261216models3" />
+  <link rel="stylesheet" href="/static/work-sidebar.css?v=20261215sidebar2" />
   <link rel="stylesheet" href="/static/home-workbench.css?v=2026121301" />
   <link rel="stylesheet" href="/static/article-tables.css?v=2026102801" />
   <link rel="stylesheet" href="/static/user-memory.css?v=2026121301" />
@@ -44,7 +44,7 @@
     :root:not(.has-custom-brand-logo) body.dark-mode .sidebar-header .brand-logo-mark-default {
       filter: invert(1) hue-rotate(180deg);
     }
-    @media (min-width: 761px) {
+    @media (width > 768px) {
       :root:not(.has-custom-brand-logo) .sidebar-header .logo {
         grid-template-columns: 74px auto; grid-template-rows: 40px 18px;
       }
@@ -111,7 +111,7 @@
         transform: translate(-14px, 6px);
       }
     }
-    @media (max-width: 760px) {
+    @media (max-width: 768px) {
       /* 移动端抽屉直接进入目录；关闭按钮已固定在右下角。 */
       .sidebar-header {
         height: 0;
@@ -387,17 +387,17 @@
 
     <nav class="sidebar-nav knowledge-directory" id="sidebar-nav">
       <div class="nav-section" id="nav-sec-view" data-section="view">
-        <div class="nav-section-header" onclick="toggleSection('view')">
+        <button type="button" class="nav-section-header" aria-controls="section-view" aria-expanded="true" onclick="toggleSection('view')">
           <span class="nav-section-title">知识库</span>
           <span class="nav-section-toggle"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-        </div>
+        </button>
         <div class="nav-section-content" id="section-view">
       <a class="nav-item active" href="#" data-view="all" onclick="switchView('all', this)">
         <svg width="16" height="16" viewBox="0 0 16 16"><rect x="1" y="1" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.4" fill="none"/><rect x="9" y="1" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.4" fill="none"/><rect x="1" y="9" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.4" fill="none"/><rect x="9" y="9" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>
         全部知识
         <span class="nav-count" id="nav-total">0</span>
       </a>
-      <a class="nav-item" href="#" data-view="notes" onclick="switchView('notes', this)">
+      <a class="nav-item" href="#" data-view="notes" onclick="openMyNotesTab(); return false;">
         <svg width="16" height="16" viewBox="0 0 16 16"><path d="M13 2H3v12l2-2h8V2zm0 10H5l-2 2V2h10v10z" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M4.5 6h7M4.5 8h7M4.5 10h4" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>
         我的笔记
         <span class="nav-count" id="nav-notes">0</span>
@@ -888,7 +888,9 @@
       <div class="directory-workspace">
       <div class="domain-modal-chrome">
         <div class="modal-header">
-          <div class="directory-manager-heading"><h3 id="directory-manager-heading">专业领域</h3><span id="directory-manager-summary"></span></div>
+          <div class="directory-manager-heading"><h3 id="directory-manager-heading">专业领域</h3><span id="directory-manager-summary"></span>
+            <div class="domain-modal-overview"><span id="domain-discovery-status" role="status">正在读取文章数量…</span><span class="domain-overview-divider" aria-hidden="true"></span><span id="domain-approved-count"></span></div>
+          </div>
           <button class="btn-icon" type="button" aria-label="关闭" onclick="closeDomainClassificationModal()">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m3 3 10 10M13 3 3 13"/></svg>
           </button>
@@ -902,23 +904,52 @@
           <button type="button" class="directory-tool" id="law-manager-reset" disabled>恢复默认顺序</button>
         </div>
         <button type="button" class="directory-tool" id="directory-create-library" hidden>＋ 新建自定义库</button>
-        <div class="domain-modal-overview"><span id="domain-discovery-status" role="status">正在读取分析进度…</span><span class="domain-overview-divider" aria-hidden="true"></span><span id="domain-approved-count">已确认分类读取中…</span></div>
         <div class="domain-modal-tabs" role="tablist" aria-label="分类管理内容" onkeydown="handleDomainModalTabKey(event)">
-          <button type="button" role="tab" id="domain-tab-suggestions" aria-controls="domain-pane-suggestions" aria-selected="true" onclick="setDomainModalTab('suggestions')">待确认建议</button>
+          <button type="button" role="tab" id="domain-tab-suggestions" aria-controls="domain-pane-suggestions" aria-selected="true" onclick="setDomainModalTab('suggestions')">待确认建议<span id="domain-suggestion-badge" hidden></span></button>
           <button type="button" role="tab" id="domain-tab-catalog" aria-controls="domain-pane-catalog" aria-selected="false" onclick="setDomainModalTab('catalog')">分类目录</button>
           <button type="button" role="tab" id="domain-tab-history" aria-controls="domain-pane-history" aria-selected="false" onclick="setDomainModalTab('history')">重新分类</button>
         </div>
       </div>
       <div class="domain-modal-content" id="directory-manager-domain" role="tabpanel" aria-labelledby="directory-manager-tab-domain">
+        <section id="domain-article-preview" aria-label="文章预览" hidden></section>
         <section class="domain-modal-pane" id="domain-pane-suggestions" role="tabpanel" aria-labelledby="domain-tab-suggestions">
-          <div class="domain-pane-heading"><div><h3>审核新分类建议</h3><p>决定是否新增领域或子分类；至少两篇文章涉及后进入审核。采纳后自动重新归类相关文章。</p></div><button type="button" class="btn-secondary" onclick="refreshDomainSuggestions()">刷新</button></div>
-          <div class="domain-review-tools"><input id="domain-suggestion-search" class="form-input" type="search" placeholder="搜索分类或专业领域" aria-label="搜索分类建议" oninput="scheduleDomainSuggestionSearch()">
-            <div class="domain-review-filters" role="group" aria-label="建议筛选"><button type="button" class="active" data-filter="all" onclick="setDomainSuggestionFilter('all')">全部建议</button><button type="button" data-filter="roots" onclick="setDomainSuggestionFilter('roots')">新领域</button></div></div>
-          <p class="domain-review-count" id="domain-suggestion-result-count" aria-live="polite"></p>
+          <div id="domain-suggestion-toolbar" hidden>
+            <div class="domain-review-heading">
+              <div><h3 id="domain-suggestion-result-count" aria-live="polite"></h3><p id="domain-suggestion-guide"></p></div>
+              <div class="domain-suggestion-actions">
+                <button type="button" id="domain-single-toggle" class="directory-tool domain-ignore" onclick="toggleSingleDomainTopics()">单篇主题</button>
+                <button type="button" class="directory-tool" onclick="findDomainSuggestions()">查找新建议</button>
+              </div>
+            </div>
+            <div class="domain-review-tools">
+              <label class="law-manager-field">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10 10 3.25 3.25"/></svg>
+                <input id="domain-suggestion-search" type="search" autocomplete="off" placeholder="搜索建议或所属领域" aria-label="搜索分类建议" oninput="scheduleDomainSuggestionSearch()">
+              </label>
+              <div class="domain-review-filters" role="group" aria-label="建议筛选">
+                <button type="button" aria-pressed="true" data-filter="all" onclick="setDomainSuggestionFilter('all')">全部</button>
+                <button type="button" aria-pressed="false" data-filter="roots" onclick="setDomainSuggestionFilter('roots')">新领域</button>
+                <button type="button" aria-pressed="false" data-filter="children" onclick="setDomainSuggestionFilter('children')">子分类</button>
+              </div>
+              <button class="directory-tool domain-refresh" type="button" title="刷新建议" aria-label="刷新建议" onclick="refreshDomainSuggestions()"></button>
+            </div>
+          </div>
           <div id="domain-classification-suggestions" class="domain-suggestion-list"></div>
-          <button type="button" id="domain-suggestions-more" class="domain-load-more" onclick="loadMoreDomainSuggestions()" hidden>显示更多建议</button>
+          <div id="domain-suggestion-pages" class="domain-review-bar" hidden>
+            <button type="button" id="domain-suggestions-prev" class="directory-tool" onclick="loadDomainSuggestions(domainSuggestionOffset - 20)">上一页</button>
+            <span id="domain-suggestion-range"></span>
+            <button type="button" id="domain-suggestions-more" class="directory-tool" onclick="loadDomainSuggestions(domainSuggestionOffset + 20)">下一页</button>
+          </div>
         </section>
         <section class="domain-modal-pane" id="domain-pane-catalog" role="tabpanel" aria-labelledby="domain-tab-catalog" hidden>
+          <div id="domain-duplicates" hidden></div>
+          <details class="domain-rule-guide">
+            <summary>查看分类规则与识别词</summary>
+            <p>先看标题和摘要，再看正文是否持续讨论。文章可以涉及多个领域，同一主题只保留一个归类入口。</p>
+            <p>例如，执行异议之诉归入「执行异议与复议」。文章还讨论司法拍卖或参与分配时，才另按对应主题归入「强制执行」。</p>
+            <p>识别词要结合上下文判断。自动归类时，AI 可补充未识别的主题，手动选择和排除记录优先。</p>
+            <div id="domain-rule-groups"></div>
+          </details>
           <details class="domain-manual-category"><summary>新增专业领域或子分类</summary><div class="domain-manual-body">
             <div class="domain-classification-parents" id="domain-classification-parents" role="group" aria-label="分类层级"></div>
             <div class="domain-classification-fields"><input id="domain-category-name" class="form-input" maxlength="40" placeholder="分类名称，如：建设工程价款" aria-label="分类名称"><input id="domain-category-keywords" class="form-input" placeholder="识别词，使用逗号分隔" aria-label="识别词"><button type="button" class="btn-primary" onclick="createDomainCategoryFromModal()">新增</button></div>
@@ -926,8 +957,12 @@
           <div id="domain-child-order"></div>
         </section>
         <section class="domain-modal-pane" id="domain-pane-history" role="tabpanel" aria-labelledby="domain-tab-history" hidden>
-          <div class="domain-pane-heading"><div><h3>检查已有文章的分类变化</h3><p>采纳新分类后已自动归类，通常无需重复操作。这里每批检查 50 篇，只列出与现有分类不同的结果；确认后更新。</p></div><button type="button" class="btn-secondary" onclick="restartDomainDiscovery()">重新分析全部文章</button></div>
-          <div id="domain-reclass-preview"></div><div class="domain-classification-actions"><button type="button" class="btn-secondary" onclick="previewDomainReclassification(true)">检查下一批</button><button type="button" class="btn-primary" id="domain-reclass-apply" onclick="applyDomainReclassification()" disabled>确认更新分类</button></div>
+          <div id="domain-reclass-preview"></div>
+          <div class="domain-review-bar" id="domain-reclass-actions" hidden>
+            <span id="domain-reclass-count" role="status"></span>
+            <button type="button" class="directory-tool" id="domain-reclass-skip" onclick="skipDomainBatch()">跳过本批</button>
+            <button type="button" class="btn-primary" id="domain-reclass-apply" onclick="applyDomainReclassification()" disabled>更新所选</button>
+          </div>
         </section>
       </div>
       <div class="domain-modal-content" id="directory-manager-extra" role="tabpanel" hidden></div>
@@ -1898,9 +1933,6 @@
             <option value="doubao:Doubao-Seed-2.0-lite">豆包·Seed 2.0 Lite（均衡）</option>
             <option value="doubao:Doubao-Seed-2.0-mini">豆包·Seed 2.0 Mini（快速）</option>
           </optgroup>
-          <optgroup label="── AI 增强 ──">
-            <option value="workbuddy">WorkBuddy 增强（语义深度检索）</option>
-          </optgroup>
           <optgroup label="── OpenCode Go ──">
             <option value="opencode:deepseek-v4-pro">OpenCode Go·DeepSeek V4 Pro</option>
             <option value="opencode:deepseek-flash" selected>OpenCode Go·DeepSeek V4.1 Flash【默认】</option>
@@ -2765,20 +2797,22 @@
     <div class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
       <div class="modal-header">
         <div class="settings-header-content">
-          <div class="settings-header-heading"><h2 id="settings-modal-title">设置</h2><p class="settings-modal-subtitle">管理服务、工作习惯与安全设置</p></div>
+          <h2 id="settings-modal-title">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h4m5 0h9M3 12h10m5 0h3M3 18h2m5 0h11"/><circle cx="9.5" cy="6" r="2.3"/><circle cx="15.5" cy="12" r="2.3"/><circle cx="7.5" cy="18" r="2.3"/></svg>
+            设置
+          </h2>
           <div class="settings-quick-actions">
             <label class="settings-search-label"><span class="sr-only">搜索设置</span><svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4 4"/></svg><input id="settings-search" type="search" placeholder="搜索设置，例如邮箱、备份" autocomplete="off" oninput="searchSettings(this.value)"></label>
-            <button type="button" class="settings-manual-shortcut" onclick="openUserManualFromSettings()"><span aria-hidden="true">▤</span> 使用说明书 <span aria-hidden="true">↗</span></button>
-            <button type="button" class="settings-manual-shortcut" onclick="window.StellaWelcome.open()">新手引导</button>
+            <button type="button" class="settings-manual-shortcut" onclick="openUserManualFromSettings()"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6C9.5 4.2 6 4 2.5 5v13c3.5-1 7-.8 9.5 1 2.5-1.8 6-2 9.5-1V5c-3.5-1-7-.8-9.5 1Zm0 0v13"/></svg>使用说明书</button>
+            <button type="button" class="settings-manual-shortcut" onclick="window.StellaWelcome.open()"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5Z"/></svg>新手引导</button>
           </div>
         </div>
         <button class="btn-icon" onclick="closeSettingsModal()" aria-label="关闭设置">
-          <svg width="18" height="18" viewBox="0 0 18 18"><path d="M2 2l14 14M16 2L2 16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <svg width="18" height="18" viewBox="0 0 18 18"><path d="M3.5 3.5l11 11m0-11-11 11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         </button>
       </div>
-      <div class="settings-layout">
+      <div class="settings-layout" data-settings-choices>
         <nav class="settings-sidebar" aria-label="设置分类">
-          <p class="settings-sidebar-label">设置</p>
           <button class="settings-nav-item active" type="button" data-settings-section="ai-extensions" onclick="selectSettingsSection('ai-extensions')" aria-current="page">
             <span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 5V2.8M15 5V2.8M9 21.2V19M15 21.2V19M5 9H2.8M5 15H2.8M21.2 9H19M21.2 15H19"/><path d="M9 15l1.8-6 1.8 6M9.6 13h2.4M15 9v6"/></svg></span><span class="settings-nav-copy"><strong>AI 与扩展功能</strong></span>
           </button>
@@ -2787,7 +2821,7 @@
             <span class="settings-nav-copy"><strong>工作空间</strong></span>
           </button>
           <button class="settings-nav-item" type="button" data-settings-section="productivity" onclick="selectSettingsSection('productivity')">
-            <span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="15" rx="2"/><path d="M3 9h18M8 9v10"/></svg></span>
+            <span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m13.5 2-10 12h7l-1 8L21 9.5h-8.5Z"/></svg></span>
             <span class="settings-nav-copy"><strong>工作效率</strong></span>
           </button>
           <button class="settings-nav-item" type="button" data-settings-section="appearance" onclick="selectSettingsSection('appearance')">
@@ -2799,11 +2833,11 @@
             <span class="settings-nav-copy"><strong>账户与安全</strong></span>
           </button>
           <button class="settings-nav-item" type="button" data-settings-section="system" onclick="selectSettingsSection('system')">
-            <span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18V9M10 18V5M16 18v-7M22 18V3"/><path d="M3 20h19"/></svg></span>
+            <span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="3"/><path d="M8 20h8m-4-3v3M6 11h2l2-4 3 7 2-4h3"/></svg></span>
             <span class="settings-nav-copy"><strong>系统与支持</strong></span>
           </button>
           <button class="settings-nav-item" type="button" data-settings-section="backup" onclick="selectSettingsSection('backup')">
-            <span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4zM7 7V4h10v3M8 12h8M8 16h5"/></svg></span>
+            <span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2.2 8M3 4.5V10h5.5M12 7v5l3.5 2.5"/></svg></span>
             <span class="settings-nav-copy"><strong>备份管理</strong></span>
           </button>
         </nav>
@@ -2814,7 +2848,7 @@
           <p>安排自动备份，并查看和管理本机保留的备份文件。</p>
         </div>
         <section class="settings-section settings-group-leading" data-settings-group="backup" id="settings-section-backup" aria-labelledby="settings-backup-title">
-          <div class="settings-section-head"><h3 id="settings-backup-title">自动备份计划</h3><p>设置数据库备份的周期、执行时间和保留天数。上传文件存档按周生成，定时任务运行时会执行到期清理。</p></div>
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2.2 8M3 4.5V10h5.5M12 7v5l3.5 2.5"/></svg><h3 id="settings-backup-title">自动备份计划</h3><p>设置数据库备份的周期、执行时间和保留天数。上传文件存档按周生成，定时任务运行时会执行到期清理。</p></div>
           <div id="backup-settings-status" class="backup-status" role="status">正在读取备份设置…</div>
           <div class="backup-form" id="backup-settings-form">
             <div class="pc-security-row"><div><strong>自动备份</strong><small>关闭后不再按计划备份，已有备份文件会保留。</small></div><button class="settings-switch" id="backup-enabled-switch" type="button" role="switch" aria-label="自动备份" aria-checked="true" onclick="toggleBackupEnabled()"><span class="settings-switch-thumb" aria-hidden="true"></span></button></div>
@@ -2831,22 +2865,22 @@
           </div>
         </section>
         <section class="settings-section" data-settings-group="backup" id="settings-section-backup-files" aria-labelledby="settings-backup-files-title">
-          <div class="settings-section-head"><h3 id="settings-backup-files-title">备份文件</h3><p>数据库和上传文件的历史副本。删除备份不会删除当前知识库数据。</p></div>
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9M2.5 4h19v5h-19ZM9.5 13h5"/></svg><h3 id="settings-backup-files-title">备份文件</h3><p>数据库和上传文件的历史副本。删除备份不会删除当前知识库数据。</p></div>
           <div class="backup-files-summary"><span id="backup-files-total">正在读取…</span><div class="backup-files-actions"><button type="button" onclick="selectAllBackupFiles()">全选</button><button type="button" id="backup-delete-selected" onclick="confirmSelectedBackupDeletion()" disabled>删除所选</button><button type="button" onclick="loadBackupManagement({keepDraft: backupScheduleAvailable})">刷新</button></div></div>
           <div id="backup-files-status" class="backup-status" role="status"></div>
           <div id="backup-files-list" class="backup-files-list" aria-live="polite"></div>
         </section>
           <div class="settings-group-intro" id="settings-group-intro-appearance" data-settings-group-intro="appearance">
           <h2 tabindex="-1">外观与体验</h2>
-          <p>统一管理界面视觉、启动方式和日常搜索偏好。</p>
+          <p>自定义首页、主题配色、启动动效与品牌资料。</p>
         </div>
         <section class="settings-section settings-group-leading" data-settings-group="appearance" id="settings-home-workbench">
-          <div class="settings-section-head"><h3>首页工作台</h3><p>打造适合自己工作方式的首页，设置保存在本机。</p></div>
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10v9q0 1.5 1.5 1.5H10v-7h4v7h4.5q1.5 0 1.5-1.5v-9M2 11l10-8.5L22 11"/></svg><h3>首页工作台</h3><p>打造适合自己工作方式的首页，设置保存在本机。</p></div>
           <div class="home-settings-panel">
             <div class="home-settings-row"><div><strong>展示内容</strong><small>选择首页显示的工作台</small></div><div class="home-segment" role="group" aria-label="展示内容"><button type="button" data-home-mode="knowledge">法律知识</button><button type="button" data-home-mode="case">案件管理</button><button type="button" data-home-mode="both">同时展示</button></div></div>
             <div class="home-settings-row"><div><strong>显示顺序</strong><small>同时展示时，决定首屏及切换顺序</small></div><div class="home-segment" role="group" aria-label="工作台显示顺序"><button type="button" data-home-order="knowledge">法律知识在前</button><button type="button" data-home-order="case">案件管理在前</button></div></div>
             <div class="home-settings-row"><div><strong>设置哪个工作台的背景</strong><small>两个工作台可以选择不同的图片</small></div><div class="home-segment" role="group" aria-label="选择工作台背景"><button type="button" data-home-image-target="knowledge">法律知识</button><button type="button" data-home-image-target="case">案件管理</button></div></div>
-            <div class="home-settings-row"><div><strong>背景图片</strong><small>可选内置背景或上传图片，最大 5 MB</small></div><div class="home-settings-actions"><label class="home-upload">上传图片<input id="home-image-input" type="file" accept="image/*" hidden></label><button type="button" id="home-image-clear">不使用背景</button></div></div>
+            <div class="home-settings-row"><div><strong>背景图片</strong><small>可选内置背景或上传图片，最大 5 MB</small></div><div class="home-settings-actions"><label class="home-upload">上传图片<input id="home-image-input" type="file" accept="image/*"></label><button type="button" id="home-image-clear">不使用背景</button></div></div>
             <div class="home-background-gallery" id="home-background-gallery" aria-label="内置背景图片"></div>
             <div class="home-settings-row home-overlay-row"><div><strong>黑色蒙版透明度</strong><small>数值越低，背景越明亮；分别保存到各工作台</small></div><div class="home-overlay-control"><input type="range" id="home-overlay-opacity" min="0" max="80" step="5" value="25" aria-label="黑色蒙版透明度"><output id="home-overlay-value" for="home-overlay-opacity">25%</output></div></div>
             <div class="home-settings-row"><div><strong>自动轮播</strong><small>同时展示时生效，也可左右滑动切换</small></div><div class="home-segment" role="group" aria-label="轮播时间"><button type="button" data-home-interval="0">关闭</button><button type="button" data-home-interval="3">3 秒</button><button type="button" data-home-interval="5">5 秒</button><button type="button" data-home-interval="10">10 秒</button></div></div>
@@ -2855,7 +2889,7 @@
           <p class="form-hint" id="home-settings-status" role="status" aria-live="polite"></p>
         </section>
         <section class="settings-section" data-settings-group="appearance" id="settings-section-color" aria-labelledby="settings-color-title">
-          <div class="settings-section-head">
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c2 0 2.9-1.7 2-3.2-1.3-2.3-.3-3.8 2-3.8h1.5C24 14 21 3 12 3ZM7 12h.5M9 8l.4-.3M14 7.3l.4.1M17 10l.3.4"/></svg>
             <h3 id="settings-color-title">主题与配色</h3>
             <p>切换按钮、图标、标签和选中项的强调色。页面底色由明暗模式控制。</p>
           </div>
@@ -2917,7 +2951,7 @@
         </section>
 
         <section class="settings-section" data-settings-group="appearance" id="settings-section-launch" aria-labelledby="settings-launch-title">
-          <div class="settings-section-head">
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l8.5-8.5M16 3.5h4.5V8"/></svg>
             <h3 id="settings-launch-title">启动与动效</h3>
             <p>设置启动页显示时间，以及辅助工具菜单的打开方式。</p>
           </div>
@@ -2958,10 +2992,10 @@
 
         <div class="settings-group-intro" id="settings-group-intro-productivity" data-settings-group-intro="productivity">
           <h2 tabindex="-1">工作效率</h2>
-          <p>将常用动作与页面切换集中到更顺手的操作方式中。</p>
+          <p>设置快捷键、目录展开方式、页面总览与默认搜索范围。</p>
         </div>
         <section class="settings-section settings-shortcuts-section settings-group-leading expanded" data-settings-group="productivity" id="settings-section-shortcuts" aria-labelledby="settings-shortcuts-title">
-          <div class="settings-section-head shortcut-section-head">
+          <div class="settings-section-head shortcut-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M8 15h8"/></svg>
             <div>
               <h3 id="settings-shortcuts-title">快捷键</h3>
               <p>为常用功能设置直达按键。</p>
@@ -3008,11 +3042,11 @@
           </div>
         </section>
         <section class="settings-section" data-settings-group="productivity" id="settings-section-directory" aria-labelledby="settings-directory-title">
-          <div class="settings-section-head"><h3 id="settings-directory-title">目录展开方式</h3><p>悬停展开，或点击一次展开一组；键盘与触屏均可点击操作。</p></div>
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6q0-2 2-2h5l2 2h7q2 0 2 2v10q0 2-2 2H5q-2 0-2-2ZM3 10h18M10 14l2 2 2-2"/></svg><h3 id="settings-directory-title">目录展开方式</h3><p>悬停展开，或点击一次展开一组；键盘与触屏均可点击操作。</p></div>
           <div class="directory-mode-options" role="group" aria-label="目录展开方式"><button type="button" data-directory-mode="hover" onclick="setDirectoryExpansionMode('hover')">悬停展开</button><button type="button" data-directory-mode="click" onclick="setDirectoryExpansionMode('click')">点击展开</button></div>
         </section>
         <section class="settings-section" data-settings-group="productivity" id="settings-section-open-pages" aria-labelledby="settings-open-pages-title">
-          <div class="settings-section-head">
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h7v6H3zM14 5h7v6h-7zM3 15h7v5H3zM14 15h7v5h-7z"/></svg>
             <h3 id="settings-open-pages-title">页面总览</h3>
             <p>长按 Command 键，平铺查看并跳转到所有已打开页面。</p>
           </div>
@@ -3041,7 +3075,7 @@
         </section>
 
         <section class="settings-section" data-settings-group="productivity" id="settings-section-search" aria-labelledby="settings-search-title">
-          <div class="settings-section-head">
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6"/></svg>
             <h3 id="settings-search-title">搜索</h3>
             <p>设置首页顶部搜索框的默认搜索范围。</p>
           </div>
@@ -3067,7 +3101,7 @@
 
 
         <section class="settings-section" data-settings-group="appearance" id="settings-section-brand" aria-labelledby="settings-brand-title">
-          <div class="settings-section-head">
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM3 16l5-5 5 5 3-3 5 5M17 9a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z"/></svg>
             <h3 id="settings-brand-title">品牌标识</h3>
             <p>上传透明背景 Logo，同步应用于侧边栏、顶部导航、启动页和 AI 增强首页；黑夜模式保留红色细节并提亮深色笔画。</p>
           </div>
@@ -3122,7 +3156,7 @@
         </section>
 
         <section class="settings-section" data-settings-group="appearance" id="settings-section-contract-template" aria-labelledby="settings-contract-template-title">
-          <div class="settings-section-head">
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3H6q-1.5 0-1.5 1.5v15Q4.5 21 6 21h12q1.5 0 1.5-1.5V8.5ZM14 3v5.5h5.5M8.5 12.5h7m-7 4h4.5"/></svg>
             <h3 id="settings-contract-template-title">委托代理合同模板</h3>
             <p>上传自己的 Word 合同版式，保存到模板库后按案选用或设为默认。</p>
           </div>
@@ -3187,55 +3221,55 @@
 
         <div class="settings-group-intro active" id="settings-group-intro-ai-extensions" data-settings-group-intro="ai-extensions">
           <h2 tabindex="-1">AI 与扩展功能</h2>
-          <p>管理 AI 服务、邮箱账号与扩展功能。</p>
+          <p>配置模型、搜索与识别服务，管理邮箱和工具连接。</p>
         </div>
         <section class="settings-section settings-group-leading active" data-settings-group="ai-extensions" id="settings-section-manage" data-settings-static aria-label="AI 与扩展功能">
           <button class="settings-list-item" type="button" onclick="openAiApiManagerFromSettings()">
             <span class="settings-list-icon settings-list-icon-ai">
-              <span class="ai-wordmark" aria-hidden="true">AI</span>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3c1.3 5.7 2.7 7.5 8 9-5.3 1.5-6.7 3.3-8 9-1.3-5.7-2.7-7.5-8-9 5.3-1.5 6.7-3.3 8-9Z" fill="currentColor" fill-opacity=".12"/><path d="M19 2v6m-3-3h6m-2.5 11v4m-2-2h4"/></svg>
             </span>
-            <span class="settings-list-copy"><strong>AI API 管理</strong></span>
-            <span class="settings-list-arrow">›</span>
+            <span class="settings-list-copy"><strong>AI API 管理</strong><small>服务商、模型与用途</small></span>
+            <span class="settings-list-arrow" aria-hidden="true"></span>
           </button>
           <button class="settings-list-item" type="button" onclick="openSearchApiManagerFromSettings()">
             <span class="settings-list-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="1.5"/><path d="m15.5 15.5 4.5 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></span>
-            <span class="settings-list-copy"><strong>搜索引擎 API</strong></span>
-            <span class="settings-list-arrow">›</span>
+            <span class="settings-list-copy"><strong>搜索引擎 API</strong><small>联网检索服务与密钥</small></span>
+            <span class="settings-list-arrow" aria-hidden="true"></span>
           </button>
           <button class="settings-list-item" type="button" onclick="openOcrSettingsFromSettings()">
             <span class="settings-list-icon settings-list-icon-ai"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 3H4v4M16 3h4v4M4 17v4h4M20 17v4h-4M8 8h8M12 8v8M9 16h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-            <span class="settings-list-copy"><strong>OCR 配置与测试</strong></span>
-            <span class="settings-list-arrow">›</span>
+            <span class="settings-list-copy"><strong>OCR 配置与测试</strong><small>文字识别与连接测试</small></span>
+            <span class="settings-list-arrow" aria-hidden="true"></span>
           </button>
           <button class="settings-list-item" type="button" onclick="openMailConfigFromSettings()">
             <span class="settings-list-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" stroke="currentColor" stroke-width="1.5"/><path d="m4 7 8 6 8-6" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></span>
-            <span class="settings-list-copy"><strong>邮箱配置</strong></span>
-            <span class="settings-list-arrow">›</span>
+            <span class="settings-list-copy"><strong>邮箱配置</strong><small>邮箱账号与收件设置</small></span>
+            <span class="settings-list-arrow" aria-hidden="true"></span>
           </button>
           <button class="settings-list-item" type="button" onclick="openMcpManagerFromSettings()">
             <span class="settings-list-icon settings-list-icon-mcp">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="6" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.5"/><rect x="14" y="6" width="7" height="7" rx="1.6" stroke="currentColor" stroke-width="1.5"/><rect x="3" y="15" width="7" height="5" rx="1.6" stroke="currentColor" stroke-width="1.5"/><rect x="14" y="15" width="7" height="5" rx="1.6" stroke="currentColor" stroke-width="1.5"/></svg>
             </span>
-            <span class="settings-list-copy"><strong>MCP 服务管理</strong></span>
-            <span class="settings-list-arrow">›</span>
+            <span class="settings-list-copy"><strong>MCP 服务管理</strong><small>工具服务与授权状态</small></span>
+            <span class="settings-list-arrow" aria-hidden="true"></span>
           </button>
           <button class="settings-list-item" type="button" onclick="openSkillManagerFromSettings()">
             <span class="settings-list-icon settings-list-icon-skill">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3.5h12v17H6z" stroke="currentColor" stroke-width="1.5"/><path d="M9 8h6M9 12h6M9 16h3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3.5h12q1.5 0 1.5 1.5v16L12 17l-7.5 4V5q0-1.5 1.5-1.5Z" stroke="currentColor" stroke-width="1.5"/><path d="M9 8h6M9 12h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
             </span>
-            <span class="settings-list-copy"><strong>Skill 管理</strong></span>
-            <span class="settings-list-arrow">›</span>
+            <span class="settings-list-copy"><strong>Skill 管理</strong><small>技能列表与使用情况</small></span>
+            <span class="settings-list-arrow" aria-hidden="true"></span>
           </button>
           <button class="settings-list-item" type="button" id="workbuddy-card" hidden>
             <span class="settings-list-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10 13.5a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.7 1.7m2.7 4a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.7-1.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
-            <span class="settings-list-copy"><strong>WorkBuddy 连接器</strong></span>
-            <span class="settings-list-arrow" aria-hidden="true">›</span>
+            <span class="settings-list-copy"><strong>WorkBuddy 连接器</strong><small>本机连接与访问权限</small></span>
+            <span class="settings-list-arrow" aria-hidden="true"></span>
           </button>
 
         </section>
-        <div class="settings-group-intro" id="settings-group-intro-workspace" data-settings-group-intro="workspace"><h2 tabindex="-1">工作空间</h2><p>管理案件文件夹、离线资料、储存空间和立案数据。</p></div>
+        <div class="settings-group-intro" id="settings-group-intro-workspace" data-settings-group-intro="workspace"><h2 tabindex="-1">工作空间</h2><p>管理侧边栏、离线资料、案件文件夹与归档方式。</p></div>
         <section class="settings-section" data-settings-group="workspace" id="settings-section-work-sidebar" aria-labelledby="settings-work-sidebar-title">
-          <div class="settings-section-head">
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM10 4v16M6 8h1m-1 4h1"/></svg>
             <h3 id="settings-work-sidebar-title">侧边栏</h3>
             <p>设置桌面侧边栏收起后的显示方式。</p>
           </div>
@@ -3246,14 +3280,14 @@
             </button>
           </div>
         </section>
-        <section class="settings-section" data-settings-group="workspace" id="settings-section-offline-cache"><div class="settings-section-head"><h3>离线缓存管理</h3><p>查看和管理本机离线文章。</p></div>
+        <section class="settings-section" data-settings-group="workspace" id="settings-section-offline-cache"><div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 17H6a4 4 0 0 1-.9-7.9A7 7 0 0 1 19 9a4 4 0 0 1-1 8h-1M12 10v11m-4-4 4 4 4-4"/></svg><h3>离线缓存管理</h3><p>查看和管理本机离线文章。</p></div>
           <div id="offline-cache-settings-host"></div>
         </section>
-        <section class="settings-section" data-settings-group="workspace" id="settings-section-storage"><div class="settings-section-head"><h3>储存管理</h3><p>查看空间占用、备份和可清理项目。</p></div>
+        <section class="settings-section" data-settings-group="workspace" id="settings-section-storage"><div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 15h18M4.5 5h15L22 15v3q0 2-2 2H4q-2 0-2-2v-3ZM6 17.5h.5m3 0h.5"/></svg><h3>储存管理</h3><p>查看空间占用、备份和可清理项目。</p></div>
           <div id="storage-settings-host"></div>
         </section>
         <section class="settings-section" data-settings-group="workspace" id="settings-section-case-folder-names" aria-labelledby="settings-case-folder-names-title">
-          <div class="settings-section-head">
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M11 20H5q-2 0-2-2V6q0-2 2-2h5l2 2h7q2 0 2 2v1M3 10h12m-1.5 7.5 6-6 2.5 2.5-6 6-3.5 1Z"/></svg>
             <h3 id="settings-case-folder-names-title">案件文件夹命名</h3>
             <p>统一设置工作成果、电子邮箱送达材料、短信送达归档等子文件夹的名称。保存时，Stella 会更新已绑定案件中相应的现有文件夹名称。</p>
           </div>
@@ -3271,7 +3305,7 @@
           </div>
         </section>
         <section class="settings-section" data-settings-group="workspace" id="settings-section-judicial-delivery" aria-labelledby="settings-judicial-delivery-title">
-          <div class="settings-section-head">
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16q2 0 2 2v6m-9 6H4q-2 0-2-2V7q0-2 2-2ZM3 6l9 7 9-7m-6 11 2.5 2.5L22 15"/></svg>
             <h3 id="settings-judicial-delivery-title">电子送达自动归档</h3>
             <p>按一张网的送达时间或司法短信的接收时间筛选文书。</p>
           </div>
@@ -3292,7 +3326,7 @@
           </div>
         </section>
         <section class="settings-section" data-settings-group="workspace" id="settings-section-automated-filing" aria-labelledby="settings-automated-filing-title">
-          <div class="settings-section-head">
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 3h10v4H7zM7 5H5q-1 0-1 1v14q0 1 1 1h14q1 0 1-1V6q0-1-1-1h-2M8.5 14l2.5 2.5 5-5"/></svg>
             <h3 id="settings-automated-filing-title">自动化立案</h3>
             <p>维护人民法院在线服务的官方案由目录，供自动化立案精确匹配。</p>
           </div>
@@ -3314,7 +3348,7 @@
           <p>查看运行状态，并从应用内获取使用帮助。</p>
         </div>
         <section class="settings-section settings-group-leading" data-settings-group="system" id="settings-section-support" aria-labelledby="settings-support-title">
-          <div class="settings-section-head">
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6C9 4 6 4 2.5 5v13c3.5-1 6.5-1 9.5 1 3-2 6-2 9.5-1V5C18 4 15 4 12 6Zm0 0v13"/></svg>
             <h3 id="settings-support-title">使用说明</h3>
             <p>按功能查看操作流程、常用技巧与快捷键。</p>
           </div>
@@ -3331,7 +3365,7 @@
         </section>
 
         <section class="settings-section" data-settings-group="system" id="settings-section-performance" aria-labelledby="settings-performance-title">
-          <div class="settings-section-head">
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3.5-9L14 21l3-9h5"/></svg>
             <h3 id="settings-performance-title" tabindex="-1">性能诊断</h3>
             <p>查看网页界面和本机服务的运行状态；数据仅保留在本机内存中。</p>
           </div>
@@ -3369,7 +3403,7 @@
           <p>管理应用登录与个人中心的独立访问保护。</p>
         </div>
         <section class="settings-section settings-group-leading" data-settings-group="security" id="settings-section-personal-center" aria-labelledby="settings-personal-center-title">
-          <div class="settings-section-head">
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10h14v11H5ZM8 10V7a4 4 0 1 1 8 0v3m-4 4v3"/></svg>
             <h3 id="settings-personal-center-title">个人中心保护</h3>
             <p>设置进入个人中心时所需的密码、指纹和免验证时长。</p>
           </div>
@@ -3435,7 +3469,7 @@
         </section>
 
         <section class="settings-section" data-settings-group="security" id="settings-section-login-user" aria-labelledby="settings-login-user-title">
-          <div class="settings-section-head">
+          <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21c.5-4 3-6 8-6s7.5 2 8 6"/></svg>
             <h3 id="settings-login-user-title">登录与会话</h3>
             <p>管理登录密码、Touch ID 登录和当前会话。</p>
           </div>
@@ -3537,31 +3571,43 @@
     </div>
   </div>
 
-  <link rel="stylesheet" href="/static/settings-accordion.css?v=2026121301">
+  <link rel="stylesheet" href="/static/settings-accordion.css?v=20261215settings">
   <link rel="stylesheet" href="/static/stella-welcome.css?v=2026121301">
   <script defer src="/static/stella-welcome.js?v=16"></script>
-  <script defer src="/static/settings-accordion.js?v=2026112201"></script>
+  <script defer src="/static/settings-accordion.js?v=20261215settings"></script>
   <script defer src="/static/contract-template-settings.js?v=20261203contract-upload"></script>
   <script defer src="/static/case-folder-settings.js?v=1"></script>
   <script defer src="/static/judicial-delivery-settings.js?v=1"></script>
   <script defer src="/static/home-workbench.js?v=2026111501"></script>
-  <script src="/static/apex-feature-loader.js?v=20261211citationroles"></script>
+  <script src="/static/apex-feature-loader.js?v=20261216models3"></script>
   <script src="/static/ask-reasoning-slider.js?v=2026121301"></script>
   <script src="/static/search-shortcut.js?v=2" data-workspace-host></script>
-  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=2026121301">
+  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=20261215settings">
   <script defer src="/static/workbuddy-settings.js?v=5"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=20261215knowledge"></script>
+  <script src="/static/app-bootstrap.js?v=20261216models3"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=5"></script>
-  <script src="/static/sidebar-directory.js?v=20261215directory"></script>
+  <script src="/static/sidebar-directory.js?v=20261215taxonomy2"></script>
   <script defer src="/static/vendor/gsap-3.12.7.min.js"></script>
-  <script defer src="/static/work-sidebar.js?v=20261215directory"></script>
+  <script defer src="/static/work-sidebar.js?v=20261215notes"></script>
   <script src="/static/apex-performance.js?v=20261212articlereader"></script>
   <script>
+    // A link opened outside the embedded manual needs a ready workspace.
+    if (new URLSearchParams(location.search).has('manual')) {
+      window.addEventListener('apex:app-ready', async () => {
+        const url = new URL(location.href);
+        const target = url.searchParams.get('manual');
+        url.searchParams.delete('manual');
+        history.replaceState(history.state, '', url);
+        const links = await import('/static/user-manual-links.js?v=2026121501')
+          .catch(() => showToast('未能加载说明书链接，请检查本机服务。', 'warning'));
+        if (links) links.openManualTarget(window, target);
+      }, { once: true });
+    }
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell) {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=510', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=532', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

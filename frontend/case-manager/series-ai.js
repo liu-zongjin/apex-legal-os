@@ -5,10 +5,10 @@ let recentSeriesAiReview;
 function seriesAiWorkbenchHtml(data) {
   const available = !isOfflineReadonly() && Number(data.stats?.total || 0) > 0;
   return `<section class="series-overview-panel series-overview-ai" aria-labelledby="series-ai-title">
-    <header class="series-overview-panel-head"><h2 id="series-ai-title">AI 办案</h2>
+    <header class="series-overview-panel-head"><h2 id="series-ai-title">${seriesIcon('ai')}AI 办案</h2>
       ${available ? '<button class="series-overview-link" type="button" onclick="openSeriesAiWorkbench()">选择子案</button>' : ''}
     </header>
-    <p>${available ? '比对共同事实、子案差异和待核查事项，逐条回看来源。也可进入所选子案的时间轴和材料分析。' : (isOfflineReadonly() ? '联网后可分析子案与公共信息。' : '添加子案后可开始分析。')}</p>
+    <p>${available ? '对比各子案的共同事实和差异，逐项核查来源，查看时间轴和材料分析。' : (isOfflineReadonly() ? '联网后可分析子案与公共信息。' : '添加子案后可开始分析。')}</p>
   </section>`;
 }
 

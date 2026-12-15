@@ -41,12 +41,12 @@ def layout_fixture():
 
         with connect() as conn:
             conn.executescript('''
-                CREATE TABLE articles(id INTEGER PRIMARY KEY,title TEXT,content TEXT,summary TEXT,domains TEXT,tags TEXT,created_at TEXT);
+                CREATE TABLE articles(id INTEGER PRIMARY KEY,title TEXT,content TEXT,summary TEXT,domains TEXT,excluded_auto_domains TEXT,tags TEXT,created_at TEXT);
                 CREATE TABLE domain_classification_jobs(article_id INTEGER,status TEXT);
                 CREATE TABLE knowledge_claim_evidence(article_id INTEGER);
                 CREATE TABLE notes(id INTEGER PRIMARY KEY,article_id INTEGER,content TEXT,selected_text TEXT,selection_anchor TEXT,created_at TEXT);
             ''')
-            conn.execute("INSERT INTO articles VALUES(1,'匿名排版示例',?,'','[]','[]','2026-01-01')", (ARTICLE,))
+            conn.execute("INSERT INTO articles VALUES(1,'匿名排版示例',?,'','[]','[]','[]','2026-01-01')", (ARTICLE,))
             anchor = json.dumps({"version": 1, "start": START, "end": START + len(QUOTE), "quote": QUOTE})
             conn.execute("INSERT INTO notes VALUES(1,1,'第二处的笔记',?,?,'2026-01-01')", (QUOTE, anchor))
             conn.execute("INSERT INTO notes VALUES(2,1,'跨段旧笔记','本段被错误切开。',NULL,'2026-01-02')")

@@ -26,15 +26,16 @@
         }
 
         body {
+            --fada-content-width: 1520px;
+            --fada-page-inset: var(--apex-space-5);
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
             background: #f5f5f7;
             min-height: 100vh;
-            padding: 20px;
+            padding: var(--fada-page-inset);
         }
 
         .container {
-            width: min(100%, 1520px);
-            max-width: 1520px;
+            max-width: var(--fada-content-width);
             margin: 0 auto;
         }
 
@@ -46,21 +47,6 @@
             margin-bottom: 20px;
             position: relative;
             z-index: 100;
-        }
-
-        .header-search-container.sticky {
-            position: fixed;
-            top: 0;
-            /* left 和 width 由 JS 动态设置，与 .container 像素级对齐 */
-            padding: 9px 116px 9px 14px;
-            border-radius: 0;
-            border-bottom: 1px solid #e6e8ec;
-            margin: 0;
-            box-shadow: 0 8px 24px rgba(26, 31, 39, .12);
-        }
-
-        .header-search-container.sticky.hidden {
-            transform: translateY(-100%);
         }
 
         .header-search-container.sticky .header-title,
@@ -1204,11 +1190,6 @@
                 top: 0;
                 max-height: none;
                 order: -1;
-            }
-
-            .header-search-container.sticky {
-                width: 95%;
-                padding: 12px 15px;
             }
         }
 
@@ -2436,13 +2417,6 @@
             backdrop-filter: blur(22px) saturate(1.6);
             -webkit-backdrop-filter: blur(22px) saturate(1.6);
         }
-        .header-search-container.sticky {
-            background: rgba(255, 255, 255, .82);
-            border-bottom: 1px solid var(--fada-hairline);
-            box-shadow: 0 12px 34px -20px rgba(15, 23, 42, .45);
-            backdrop-filter: blur(22px) saturate(1.6);
-            -webkit-backdrop-filter: blur(22px) saturate(1.6);
-        }
         .header-title { color: #1d1d1f; letter-spacing: -.02em; }
         .header-subtitle { color: #6e6e73; }
         .header-stats { color: #98989d; }
@@ -2610,7 +2584,6 @@
             border-color: rgba(148, 163, 184, .18);
             color: #e7edf6;
         }
-        body.dark-mode .header-search-container.sticky { background: rgba(20, 27, 38, .92); }
         body.dark-mode .header-title { color: #e7edf6; }
         body.dark-mode .search-box { background: rgba(255, 255, 255, .03); border-color: rgba(148, 163, 184, .16); }
         body.dark-mode .search-input,
@@ -2772,9 +2745,20 @@
         .top-right-controls button:focus-visible, .toggle-switch:focus-within .toggle-slider {
             outline: 2px solid var(--apex-accent); outline-offset: 3px;
         }
-        .header-search-container.sticky {
+        /* 吸顶时底色与工作区标签栏的 --bg-soft 一致，仅控件跟随正文居中。 */
+        body .header-search-container.sticky {
+            --fada-nav-surface: #f9f9fb;
+            --fada-gutter: max(var(--fada-page-inset), (100% - var(--fada-content-width)) / 2);
+            position: fixed; inset: 0 0 auto; margin: 0;
             display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--apex-space-3);
-            padding: var(--apex-space-2) var(--apex-space-4); border-radius: 0; background: var(--apex-surface-solid);
+            padding: var(--apex-space-2) calc(var(--fada-gutter) + var(--apex-space-4));
+            border: 0; border-radius: 0; background: var(--fada-nav-surface); box-shadow: none;
+        }
+        body.dark-mode .header-search-container.sticky { --fada-nav-surface: #18191e; }
+        .header-search-container.sticky::after {
+            content: ""; position: absolute; inset: 100% 0 auto; height: var(--apex-space-3);
+            background: linear-gradient(var(--fada-nav-surface), transparent);
+            pointer-events: none;
         }
         .header-search-container.sticky .fada-header-row { display: contents; }
         .header-search-container.sticky .header-content, .header-search-container.sticky .search-stats { display: none; }
@@ -4295,80 +4279,44 @@
         // 滚动悬浮效果
         const headerSearchContainer = document.getElementById('headerSearchContainer');
         const topRightControls = document.getElementById('topRightControls');
-        let lastScrollTop = 0;
 
         // 计算header高度用于占位
         const headerPlaceholder = document.createElement('div');
         headerPlaceholder.style.display = 'none';
         headerSearchContainer.parentNode.insertBefore(headerPlaceholder, headerSearchContainer);
 
-        // 获取右侧批次导航栏元素，用于动态更新 top 值
         const sidebarEl = document.querySelector('.sidebar');
-        const containerEl = document.querySelector('.container');
+        const singleColumn = window.matchMedia('(max-width: 1024px)');
+        const fadaMobileLayout = window.matchMedia('(max-width: 768px)');
+        const shouldStickHeader = () => !fadaMobileLayout.matches && window.scrollY > 100;
 
-        // header 原始 margin-bottom（CSS 中写死为 20px）
-        const HEADER_MARGIN_BOTTOM = 20;
-        let fadaExpandedHeaderHeight = headerSearchContainer.offsetHeight;
-        const containerWithSidebar = document.querySelector('.container-with-sidebar');
-        const isFadaMobileLayout = () => window.matchMedia('(max-width: 768px)').matches;
+        function updateStickyLayout() {
+            const sticky = shouldStickHeader();
+            if (sticky && !headerSearchContainer.classList.contains('sticky')) {
+                // 切换到固定定位前保留整块页头的高度，避免列表跳动。
+                const margin = parseFloat(getComputedStyle(headerSearchContainer).marginBottom);
+                headerPlaceholder.style.height = (headerSearchContainer.offsetHeight + margin) + 'px';
+            }
+            headerPlaceholder.style.display = sticky ? 'block' : 'none';
+            headerSearchContainer.classList.toggle('sticky', sticky);
+            topRightControls.classList.toggle('scrolled', sticky);
 
-        function resetMobileStickyLayout() {
-            headerSearchContainer.classList.remove('sticky', 'hidden');
-            headerSearchContainer.style.left = '';
-            headerSearchContainer.style.width = '';
-            headerPlaceholder.style.display = 'none';
-            headerPlaceholder.style.height = '0px';
-            topRightControls.classList.remove('scrolled');
-            document.documentElement.scrollLeft = 0;
-            document.body.scrollLeft = 0;
-            if (sidebarEl) {
+            // 单栏时筛选区已在正文前，额外下移会遮住首条答问。
+            if (sticky && !singleColumn.matches) {
+                const stickyH = headerSearchContainer.offsetHeight;
+                sidebarEl.style.top = (stickyH + 10) + 'px';
+                sidebarEl.style.maxHeight = 'calc(100vh - ' + (stickyH + 20) + 'px)';
+            } else {
                 sidebarEl.style.top = '';
                 sidebarEl.style.maxHeight = '';
             }
-        }
-
-        function updateStickyLayout() {
-            if (isFadaMobileLayout()) {
-                resetMobileStickyLayout();
-                return;
-            }
-
-            if (headerSearchContainer.classList.contains('sticky')) {
-                // header 已固定（fixed）：
-                // 1. placeholder 补回原来 header 所占的全部高度（含 margin-bottom）
-                const stickyH = headerSearchContainer.offsetHeight;
-                headerPlaceholder.style.height = (fadaExpandedHeaderHeight + HEADER_MARGIN_BOTTOM) + 'px';
-
-                // 2. 读取 .container 的实际左右位置，让 sticky header 与之像素级对齐
-                //    这样 header 左边缘 = 问题卡片左边缘，header 右边缘 = 批次导航右边缘
-                if (containerEl) {
-                    const rect = containerEl.getBoundingClientRect();
-                    headerSearchContainer.style.left = rect.left + 'px';
-                    headerSearchContainer.style.width = rect.width + 'px';
-                }
-
-                // 3. sidebar 的 top 同步更新
-                if (sidebarEl) {
-                    sidebarEl.style.top = (stickyH + 10) + 'px';
-                    sidebarEl.style.maxHeight = 'calc(100vh - ' + (stickyH + 20) + 'px)';
-                }
-            } else {
-                // header 未固定：清除内联样式，恢复 CSS 控制
-                headerSearchContainer.style.left = '';
-                headerSearchContainer.style.width = '';
-                if (sidebarEl) {
-                    sidebarEl.style.top = '20px';
-                    sidebarEl.style.maxHeight = 'calc(100vh - 40px)';
-                }
+            if (fadaMobileLayout.matches) {
+                document.documentElement.scrollLeft = 0;
+                document.body.scrollLeft = 0;
             }
         }
 
-        // 窗口大小变化时，重新对齐 sticky header
-        window.addEventListener('resize', () => {
-            updateStickyLayout();
-        });
-
-        // 初始化时校正一次即可；移动端滚动过程中不再重复写样式。
+        window.addEventListener('resize', updateStickyLayout);
         updateStickyLayout();
 
         const fadaBackToTop = document.getElementById('fadaBackToTop');
@@ -4386,48 +4334,16 @@
 
         window.addEventListener('scroll', () => {
             updateFadaBackToTop();
-            if (isFadaMobileLayout()) {
-                return;
+            if (shouldStickHeader() !== headerSearchContainer.classList.contains('sticky')) {
+                updateStickyLayout();
             }
-
-            const scrollTop = window.pageYOffset || document.documentElement.scrollTop;
-
-            if (scrollTop > 100) {
-                // 向下滚动超过100px，固定搜索框
-                if (!headerSearchContainer.classList.contains('sticky')) {
-                    // 先用原始高度（含margin）占位，防止页面跳动
-                    fadaExpandedHeaderHeight = headerSearchContainer.offsetHeight;
-                    headerPlaceholder.style.height = (fadaExpandedHeaderHeight + HEADER_MARGIN_BOTTOM) + 'px';
-                    headerPlaceholder.style.display = 'block';
-                    headerSearchContainer.classList.add('sticky');
-                    // sticky 样式生效后下一帧校正
-                    requestAnimationFrame(() => updateStickyLayout());
-                }
-                headerSearchContainer.classList.remove('hidden');
-                // 收起 AI增强/黑夜模式按钮
-                topRightControls.classList.add('scrolled');
-            } else {
-                // 滚动到顶部区域，恢复正常
-                if (headerSearchContainer.classList.contains('sticky')) {
-                    headerSearchContainer.classList.remove('sticky');
-                    headerSearchContainer.classList.remove('hidden');
-                    headerPlaceholder.style.display = 'none';
-                }
-                // 展开 AI增强/黑夜模式按钮
-                topRightControls.classList.remove('scrolled');
-            }
-
-            // 每次 scroll 都同步校正布局
-            updateStickyLayout();
-
-            lastScrollTop = scrollTop;
         }, { passive: true });
 
         // 旧版嵌入页曾在左侧放返回按钮；当前由主应用底部标签栏导航，
         // iframe 内不再增加左侧留白，避免移动端整体右移。
         if (window.self !== window.top) {
             document.body.style.paddingLeft = '';
-            if (isFadaMobileLayout()) {
+            if (fadaMobileLayout.matches) {
                 document.documentElement.scrollLeft = 0;
                 document.body.scrollLeft = 0;
                 window.scrollTo(0, window.scrollY || 0);

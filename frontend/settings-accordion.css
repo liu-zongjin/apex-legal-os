@@ -1,59 +1,291 @@
-.settings-modal .settings-section.active:not([data-settings-static]):not(.settings-accordion-open) > :not(.settings-section-head) { display:none !important; }
-.settings-modal .settings-section.active .settings-section-head,
-.settings-modal .settings-section.active:not(.expanded) .settings-section-head { position:relative; padding:14px 42px 14px 0; cursor:pointer; border-radius:10px; }
-.settings-modal .settings-section.active:not(.settings-group-leading) { margin-top:0; padding-top:0; border-top:1px solid var(--border-light); }
+/* Each section owns the sticky heading and the inset around its controls. */
+.settings-section.active:not([data-settings-static]) {
+  padding-inline: var(--settings-inset);
+  margin-bottom: var(--apex-space-3);
+  background: var(--bg-card);
+  border-radius: var(--apex-radius-xl);
+  box-shadow: var(--settings-raised), 0 0 0 1px var(--settings-border);
+}
+.settings-modal .settings-section.active:not([data-settings-static]):not(.settings-accordion-open) > :not(.settings-section-head) { display: none !important; }
+.settings-modal .settings-section:not(.settings-accordion-open) .shortcut-bound-summary { display: none; }
+.settings-modal .settings-section.settings-accordion-open { padding-bottom: var(--settings-inset); }
+.settings-modal .settings-section.active > .settings-section-head {
+  --icon-space: 36px;
+  position: relative;
+  margin-inline: calc(-1 * var(--settings-inset));
+  padding: var(--apex-space-4) calc(var(--settings-inset) + 28px) var(--apex-space-4) calc(var(--settings-inset) + var(--icon-space));
+  border-radius: var(--apex-radius-xl);
+  cursor: pointer;
+  transition: background var(--settings-ease), box-shadow var(--settings-ease);
+}
+.settings-section-icon {
+  position: absolute;
+  left: var(--settings-inset);
+  top: var(--apex-space-4);
+  color: var(--settings-muted);
+  transition: color var(--settings-ease);
+}
+.settings-section-head h3 { font-size: 16px; font-weight: 640; color: var(--text); line-height: 1.4; }
+.settings-section-head p { margin-top: var(--apex-space-1); color: var(--settings-muted); font-size: 13px; line-height: 1.5; }
 .settings-modal .settings-section.active.settings-accordion-open > .settings-section-head {
   position: sticky;
   top: 0;
   z-index: 5;
   background: var(--bg-card);
-  border-radius: 0;
-  box-shadow: inset 0 -1px var(--border-light);
+  border-radius: var(--apex-radius-xl) var(--apex-radius-xl) 0 0;
+  margin-bottom: var(--apex-space-4);
+  box-shadow: inset 0 -1px var(--settings-border);
 }
-.settings-modal .settings-section.active.settings-accordion-open > .settings-section-head:hover {
-  background: color-mix(in srgb, var(--bg-secondary) 45%, var(--bg-card));
+.settings-modal .settings-section.active > .settings-section-head:is(:hover,:focus-visible) {
+  background: color-mix(in srgb, var(--kb-theme-ink) 4%, var(--bg-card));
 }
-.settings-modal .settings-section-head::after { display:block; content:''; position:absolute; right:12px; top:27px; width:8px; height:8px; border-right:1.6px solid var(--text-muted); border-bottom:1.6px solid var(--text-muted); transform:rotate(45deg); transition:transform .18s ease; }
-.settings-modal .settings-section.settings-accordion-open .settings-section-head::after { transform:rotate(225deg); top:31px; }
-.settings-modal .settings-section-head:hover { background:var(--bg-secondary); }
-.settings-modal .settings-section-head:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
-.settings-modal .settings-section:not(.settings-accordion-open) .shortcut-bound-summary { display:none; }
-.settings-modal .settings-section.settings-accordion-open { padding-bottom:20px; }
-@media (prefers-reduced-motion: reduce) {
-  #settings-modal-overlay, #settings-modal-overlay .settings-modal,
-  .settings-modal .settings-group-intro.active, .settings-modal .settings-section.active {
-    animation: none;
-  }
-  .settings-modal .settings-section-head::after { transition: none; }
+.settings-section-head:is(:hover,:focus-visible,[aria-expanded="true"]) .settings-section-icon { color: var(--kb-theme-ink); }
+.settings-section-head::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: calc(var(--settings-inset) + var(--apex-space-1));
+  width: 8px;
+  height: 8px;
+  border: solid var(--settings-muted);
+  border-width: 0 1.6px 1.6px 0;
+  transform: translateY(-50%) rotate(-45deg);
+  transition: transform var(--settings-ease), border-color var(--settings-ease);
+}
+.settings-section-head[aria-expanded="true"]::after { border-color: var(--kb-theme-ink); transform: translateY(-75%) rotate(45deg); }
+.settings-modal .shortcut-section-head > div:first-of-type { min-width: 0; flex: 1; }
+.settings-modal .settings-launch-control .setting-item { display: flex; align-items: center; justify-content: space-between; gap: var(--apex-space-4); margin-block: var(--apex-space-2); font-size: 13px; }
+.settings-modal #storage-settings-host .storage-modal-body,
+.settings-modal #offline-cache-settings-host .offline-cache-modal-body { padding: 0; overflow: visible; background: transparent; }
+
+.settings-modal #settings-section-manage.active { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--apex-space-4); }
+.settings-modal #workbuddy-card { grid-column: 1 / -1; }
+.settings-modal #workbuddy-card[hidden] { display: none; }
+
+@media (max-width: 900px) {
+  .settings-modal #settings-section-manage.active { gap: var(--apex-space-3); }
+  .settings-modal .settings-section.active > .settings-section-head { --icon-space: 30px; padding-block: 14px; }
+  .settings-section-icon { top: 14px; }
+  .settings-section-head h3 { font-size: 15px; }
+}
+@media (max-width: 680px) {
+  .settings-modal #settings-section-manage.active { grid-template-columns: 1fr; }
+  .settings-modal .settings-section.active > .shortcut-section-head { flex-wrap: wrap; gap: var(--apex-space-2); }
+  .shortcut-bound-summary { grid-template-columns: 1fr; gap: 0; }
+  .shortcut-bound-summary strong { font-size: 18px; }
+  .shortcut-bound-copy span { display: block; }
+  .shortcut-total-count { display: none; }
+}
+@media (max-width: 420px) {
+  .settings-section-head p { margin-left: calc(-1 * var(--icon-space)); margin-top: var(--apex-space-2); }
+  .settings-modal .settings-section.active > .shortcut-section-head { display: block; }
+  .shortcut-bound-summary { position: absolute; right: 44px; top: 14px; }
 }
 
-.settings-modal .settings-section[data-settings-static] { padding-bottom: 20px; }
-.settings-modal #storage-settings-host .storage-modal-body, .settings-modal #offline-cache-settings-host .offline-cache-modal-body { padding: 0; overflow: visible; background: transparent; }
- .settings-modal .settings-section.active > .shortcut-bulk { display: flex; flex-direction: column; align-items: stretch; gap: 12px; margin: 12px 0; padding: 15px 16px; border: 1px solid var(--border-light); border-radius: 14px; background: var(--bg-secondary); color: var(--text); font-size: 12px; }
-.shortcut-bulk-heading { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 12px; }
-.shortcut-bulk-heading strong { font-size:13px; }
-.shortcut-bulk-heading span, .shortcut-bulk-field > span { color:var(--text-muted); font-size:11px; }
-.shortcut-bulk-row { display:flex; align-items:end; flex-wrap:wrap; gap:10px; }
-.shortcut-bulk-field { display:flex; flex-direction:column; gap:6px; min-width:0; }
-.shortcut-bulk-choices { display:flex; flex-wrap:wrap; gap:4px; }
-.shortcut-bulk-arrow { padding:0 2px 9px; color:var(--text-muted); }
-.shortcut-bulk button { min-height:34px; padding:6px 10px; border:1px solid var(--border-light); border-radius:8px; color:var(--text); background:var(--bg-card); font:inherit; cursor:pointer; }
-.shortcut-bulk button[aria-pressed="true"] { color:var(--kb-theme-ink); border-color:var(--theme-primary); background:var(--accent-bg); }
-.shortcut-bulk button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-.shortcut-bulk .shortcut-bulk-apply { color:white; background:var(--theme-primary); border-color:var(--theme-primary); font-weight:650; }
-.shortcut-bulk small { color:var(--text-secondary); line-height:1.5; }
-.shortcut-bulk small:empty { display:none; }
-@media (max-width: 700px) { .shortcut-bulk-row { gap:10px 8px; } .shortcut-bulk-arrow { padding-bottom:9px; } }
+/* Settings-only actions use the same hit area regardless of their source module. */
+.settings-modal :is(.btn-primary, .btn-secondary, .settings-preview-button, .settings-logo-upload-button,
+    .settings-logo-reset-button, .settings-brand-about-btn, .backup-actions button, .backup-files-actions button,
+    .backup-more, .backup-delete, .brand-history-actions button, .apex-diagnostics-refresh, .storage-action-btn,
+    .storage-refresh-btn, .storage-recommendation-btn, .storage-retry-btn, .offline-cache-actions .btn,
+    .shortcut-bulk-apply, .shortcut-save-button, .shortcut-unbind-button, .shortcut-reset-button),
+#settings-home-workbench :is(.home-upload, .home-settings-actions button, #home-actions-reset) {
+  min-height: 36px;
+  max-width: 100%;
+  height: auto;
+  padding: var(--apex-space-2) var(--apex-space-3);
+  border-radius: var(--apex-radius-md);
+  border: 1px solid var(--settings-border);
+  background: var(--bg-card);
+  color: var(--text);
+  font: 550 13px/1.35 var(--apex-font-sans);
+  box-shadow: var(--settings-raised);
+  cursor: pointer;
+  transition: background var(--settings-ease), border-color var(--settings-ease), box-shadow var(--settings-ease), transform var(--settings-ease);
+}
+.settings-modal .settings-section :is(.btn-primary, button.settings-logo-upload-button, .settings-brand-about-btn,
+    .backup-actions button, .shortcut-bulk-apply, .shortcut-save-button) {
+  color: white;
+  background: var(--kb-theme-gradient);
+  border-color: transparent;
+  box-shadow: inset 0 1px rgba(255,255,255,.14), var(--apex-shadow-sm);
+}
+.settings-modal .settings-section :is(.backup-delete, #backup-delete-selected, .access-user-danger-btn,
+    .brand-history-delete, #appearance-logo-clear) {
+  color: var(--settings-danger);
+  border-color: color-mix(in srgb, var(--settings-danger) 26%, transparent);
+}
+.settings-modal .settings-section :is(.btn-primary, button.settings-logo-upload-button, .settings-brand-about-btn,
+    .backup-actions button, .shortcut-bulk-apply, .shortcut-save-button):enabled:hover {
+  background: var(--kb-theme-hover);
+}
+.settings-modal .settings-section :is(.btn-secondary, .settings-preview-button, .settings-logo-reset-button,
+    .backup-files-actions button, .backup-more, .backup-delete, .brand-history-actions button, .apex-diagnostics-refresh,
+    .storage-action-btn, .storage-refresh-btn, .storage-recommendation-btn, .shortcut-reset-button):enabled:hover,
+.settings-modal :is(label.settings-logo-upload-button, .home-upload):hover,
+#settings-home-workbench :is(.home-settings-actions button, #home-actions-reset):enabled:hover {
+  border-color: color-mix(in srgb, currentColor 28%, transparent);
+  background: color-mix(in srgb, currentColor 5%, var(--bg-card));
+}
+.settings-modal button:disabled { cursor: default; opacity: .52; box-shadow: none; }
+.settings-modal :is(button, input, select, textarea, [role="button"], summary):focus-visible,
+.settings-modal :is(.settings-logo-upload-button, .home-upload):focus-within,
+.settings-modal .shortcut-modifier input:focus-visible + span {
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: 2px;
+}
+.settings-modal :is(.pc-security-input, .appearance-fields input, .settings-case-folder-field input,
+    .backup-numbers input, .shortcut-filter-label select, .shortcut-editor-fields select, .settings-search-scope-select) {
+  min-width: 0;
+  min-height: 38px;
+  padding: var(--apex-space-2) var(--apex-space-3);
+  border: 1px solid var(--settings-border);
+  border-radius: var(--apex-radius-md);
+  box-shadow: none;
+  background-color: var(--settings-panel);
+  color: var(--text);
+  font: 400 14px/1.4 var(--apex-font-sans);
+}
+.settings-modal .settings-search-scope-select { width: 132px; }
+.settings-modal .shortcut-filter-label select { min-width: 122px; }
+.settings-modal .settings-section .pc-security-input { background-color: var(--bg-card); }
+.settings-modal .settings-section .pc-security-form { border-top-style: solid; }
 
-.backup-file-row > div { flex: 1; }
+.settings-modal .shortcut-editor-fields :is(label > span, legend) { font-size: 12px; }
+.settings-modal .shortcut-editor-fields .shortcut-modifier span { font-size: 15px; }
+.settings-modal .shortcut-help { font-size: 12px; white-space: normal; }
+.settings-modal .shortcut-key { box-shadow: 0 2px 3px var(--settings-border); }
+.settings-modal .shortcut-key.bound { border-color: var(--kb-theme-line); }
+.settings-modal .shortcut-key.unbound :is(.shortcut-key-combo, strong) { opacity: 1; }
+.settings-modal .shortcut-bound-summary strong { font-size: 19px; }
+.settings-modal .shortcut-total-count { font-size: 12px; }
+.settings-modal .shortcut-editor-actions { flex-wrap: wrap; }
+.settings-modal .shortcut-editor { padding-right: 32px; }
+.settings-modal .shortcut-cancel-button { width: 28px; height: 28px; top: 2px; right: 2px; }
+@media (max-width: 370px) {
+  .settings-modal .shortcut-toolbar { flex-wrap: wrap; }
+  .settings-modal .shortcut-bulk .shortcut-bulk-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.settings-modal .pc-security-input { width: 100%; }
+.settings-modal .pc-security-row > div,
+.settings-modal .pc-security-field,
+.settings-modal .apex-diagnostic-card strong,
+.settings-modal .appearance-actions p,
+.settings-modal .brand-history-details { min-width: 0; overflow-wrap: anywhere; }
+.settings-modal .pc-security-row > button { flex: none; }
+.settings-modal .pc-security-form-actions, .settings-modal .backup-files-summary { flex-wrap: wrap; }
+.settings-modal .pc-security-form { grid-template-columns: minmax(0, 1fr); }
+.settings-modal .pc-security-block:not(.access-user-danger-block) { background: var(--settings-panel); border: 0; }
+.settings-modal .pc-security-block + .pc-security-block { margin-top: var(--apex-space-2); }
+.settings-modal .pc-security-row small, .settings-modal .pc-security-field label, .settings-modal .pc-security-note { font-size: 13px; }
+.settings-modal .apex-diagnostics-grid { background: var(--settings-panel); }
+.settings-modal .apex-diagnostic-card strong { line-height: 1.25; font-size: 21px; }
+.settings-modal .apex-diagnostics-actions { margin-bottom: var(--apex-space-4); }
+.settings-modal .apex-diagnostics-status { order: 1; flex-basis: 100%; }
+
+/* Segments share the selected state across keyboard, appearance and backup settings. */
+.settings-modal :is(.backup-choice, .directory-mode-options, .settings-command-side-options, .shortcut-bulk-choices, .settings-contract-modes),
+#settings-home-workbench .home-segment {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  padding: var(--apex-space-1);
+  border: 0;
+  border-radius: var(--apex-radius-lg);
+  background: var(--settings-field);
+}
+.settings-modal :is(.backup-choice, .directory-mode-options, .settings-command-side-options, .shortcut-bulk-choices, .settings-contract-modes) button,
+#settings-home-workbench .home-segment button {
+  flex: 1 0 auto;
+  max-width: 100%;
+  min-height: 32px;
+  padding: var(--apex-space-1) var(--apex-space-3);
+  border: 0;
+  border-radius: var(--apex-radius-md);
+  font: 500 13px/1.4 var(--apex-font-sans);
+  color: var(--settings-muted);
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+  transition: background var(--settings-ease), color var(--settings-ease), box-shadow var(--settings-ease);
+}
+.settings-modal :is(.backup-choice, .directory-mode-options, .settings-command-side-options, .shortcut-bulk-choices, .settings-contract-modes) button:enabled:hover,
+#settings-home-workbench .home-segment button:hover { color: var(--text); background: var(--settings-border); }
+.settings-modal :is(.backup-choice, .directory-mode-options, .settings-command-side-options, .shortcut-bulk-choices, .settings-contract-modes) button:is(.active, [aria-pressed="true"], [aria-checked="true"]),
+#settings-home-workbench .home-segment button[aria-pressed="true"] {
+  background: var(--bg-card);
+  color: var(--kb-theme-ink);
+  font-weight: 650;
+  box-shadow: var(--settings-raised), 0 1px 4px var(--settings-border);
+}
+.settings-modal .settings-command-side-options button { min-width: 64px; }
+.settings-modal .backup-numbers input { font-variant-numeric: tabular-nums; }
+.settings-modal .backup-actions { padding-top: var(--apex-space-4); border-top: 1px solid var(--settings-border); }
+.settings-modal .backup-file-row:has(:checked) { border-color: var(--kb-theme-line); background: var(--kb-theme-surface); }
+.settings-modal .backup-file-row small { overflow-wrap: anywhere; }
+.settings-modal .backup-file-row { gap: var(--apex-space-3); }
+.settings-modal .backup-file-row > div { flex: 1; }
+.settings-modal .backup-delete { flex: none; }
+.settings-modal .backup-numbers input { padding-inline: var(--apex-space-2); }
+.settings-modal .backup-numbers input::-webkit-inner-spin-button { margin: 0; }
+.settings-modal .backup-file-row :is(strong, small) { line-height: 1.45; }
 .backup-original-name { display: block; color: var(--text-muted); overflow-wrap: anywhere; }
 #backup-files-status:empty { display: none; }
+body #settings-home-workbench .home-settings-panel, body.dark-mode #settings-home-workbench .home-settings-panel {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  backdrop-filter: none;
+}
+#settings-home-workbench .home-settings-row { padding: var(--apex-space-4) 0; gap: var(--apex-space-3); }
+#settings-home-workbench .home-settings-row:first-child { padding-top: 0; }
+#settings-home-workbench .home-settings-row small { font-size: 13px; }
+#settings-home-workbench .home-settings-actions { flex-wrap: wrap; }
+#settings-home-workbench .home-background-gallery { padding-inline: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .settings-modal button:enabled:active:not(.settings-switch, .settings-nav-item) { transform: scale(.98); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #settings-modal-overlay, #settings-modal-overlay .settings-modal,
+  .settings-modal .settings-group-intro.active, .settings-modal .settings-section.active { animation: none; }
+  .settings-modal *, .settings-modal *::before, .settings-modal *::after { transition: none !important; }
+  .settings-modal :is(.settings-list-icon, .shortcut-reset-button, .shortcut-key) { transform: none !important; }
+}
 
-/* Extension settings are easier to scan in two columns. */
-.settings-modal #settings-section-manage.active { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
-.settings-modal #settings-section-manage .settings-list-item + .settings-list-item { margin-top:0; }
-.settings-modal #workbuddy-card[hidden] { display:none; }
-@media (max-width: 680px) { .settings-modal #settings-section-manage.active { grid-template-columns:1fr; } }
+/* Keep modifier choices aligned, including when the keyboard editor is open. */
+.shortcut-bulk {
+  display: grid;
+  gap: var(--apex-space-3);
+  margin-block: var(--apex-space-3);
+  padding: var(--apex-space-4);
+  background: var(--settings-panel);
+  border-radius: var(--apex-radius-lg);
+  color: var(--text);
+  font-size: 13px;
+}
+.shortcut-bulk-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--apex-space-1) var(--apex-space-3); }
+.shortcut-bulk-heading span, .shortcut-bulk-field > span { color: var(--settings-muted); font-size: 12px; }
+.shortcut-bulk-row { display: flex; align-items: end; flex-wrap: wrap; gap: var(--apex-space-3); }
+.shortcut-bulk-field { display: grid; gap: var(--apex-space-1); min-width: 0; }
+.shortcut-bulk-arrow { padding-bottom: 10px; color: var(--settings-muted); }
+.shortcut-bulk-apply { margin-left: auto; }
+.shortcut-bulk small { color: var(--settings-muted); line-height: 1.5; }
+.shortcut-bulk small:empty { display: none; }
+@media (max-width: 900px) {
+  .settings-modal .shortcut-bulk-choices button { padding-inline: var(--apex-space-2); }
+  .shortcut-bulk-row { gap: var(--apex-space-2); }
+}
+@media (max-width: 520px) {
+  .shortcut-bulk { padding: var(--apex-space-3); }
+  .shortcut-bulk-row { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .shortcut-bulk-arrow { display: none; }
+  .settings-modal .shortcut-bulk-choices { width: 100%; }
+  .shortcut-bulk-apply { margin-top: var(--apex-space-1); }
+}
 
 .settings-case-folders { margin-top: var(--apex-space-3); }
 .settings-case-folder-field {
@@ -280,11 +512,3 @@
   .settings-contract-inspector { max-height: none; }
 }
 .settings-contract-footer { justify-content: flex-end; margin-top: var(--apex-space-3); }
-
-/* Keep headings, dividers and expanded controls visually distinct. */
-.settings-modal .settings-section.active.settings-accordion-open > .settings-section-head { margin-bottom: 12px; }
-.settings-modal .settings-section.active .shortcut-section-head { display: flex; align-items: center; gap: 16px; }
-.settings-modal .shortcut-section-head > div:first-child { flex: 1 1 auto; min-width: 0; }
-.settings-modal .shortcut-bound-summary { margin-right: 12px; }
-.settings-modal .settings-launch-control .setting-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 12px 0; font-size: 13px; }
-@media (max-width: 700px) { .settings-modal .shortcut-section-head { flex-wrap: wrap; } }

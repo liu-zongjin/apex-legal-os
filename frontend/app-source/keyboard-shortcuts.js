@@ -57,6 +57,7 @@ const SHORTCUT_TAB_ACTION_META = Object.freeze({
   [TAB_TYPES.DOCUMENT_BUNDLE]: { id: 'document_bundle', label: '文书合集', category: '法律工具' },
   [TAB_TYPES.BUSINESS_APPROVAL]: { id: 'business_approval', label: '业务审批表', category: '法律工具' },
   [TAB_TYPES.KNOWLEDGE_EXPAND]: { id: 'knowledge_expand', label: '探索', category: '检索与问答' },
+  [TAB_TYPES.MY_NOTES]: { id: 'notes', label: '我的笔记', category: '知识库' },
   [TAB_TYPES.LEGAL_KNOWLEDGE]: { id: 'legal_knowledge', label: '知识中心', category: '知识库' },
   [TAB_TYPES.RECOMMENDATIONS]: { id: 'recommendations', label: '今日推荐', category: '知识库' },
   [TAB_TYPES.AI_ASK]: { id: 'ai_ask', label: 'AI增强', category: '检索与问答', run: () => { askContext = null; openAskPanel(); } },
@@ -114,7 +115,6 @@ function getShortcutActions() {
     { id: 'all_knowledge', label: '全部知识', category: '知识库', run: () => { goToMainView(); switchView('all', document.querySelector('[data-view="all"]')); } },
     { id: 'focus_search', label: '聚焦当前搜索', category: '知识库', run: focusCurrentKnowledgeSearch },
     { id: 'add_knowledge', label: '添加知识', category: '知识库', run: openSubmitModal },
-    { id: 'notes', label: '我的笔记', category: '知识库', run: () => { goToMainView(); window.setTimeout(() => switchView('notes', document.querySelector('[data-view="notes"]')), 0); } },
     { id: 'ask_results', label: '基于当前结果问答', category: '检索与问答', run: openCurrentResultsAskPanel },
     { id: 'prepaid_expense', label: '新增垫付费用', category: '案件工作', run: openPrepaidExpenseEntryShortcut },
     { id: 'page_overview', label: '页面总览', category: '界面与管理', run: toggleOpenPagesOverview },
@@ -204,6 +204,11 @@ function focusCurrentKnowledgeSearch() {
 
   const page = $(tabState.activeTabId === 'main' ? 'tab-page-main' : tabState.activeTabId);
   if (!page) return false;
+  if (page.notesWorkspace && !document.activeElement?.matches('input, textarea')) {
+    // 在窄屏详情和专注阅读中先回到笔记列表，重复快捷键仍走共享的失焦行为。
+    page.notesWorkspace.focusSearch();
+    return true;
+  }
   const focusedFrame = document.activeElement;
   const frame = focusedFrame?.matches('iframe') && page.contains(focusedFrame)
     ? focusedFrame : page.querySelector('iframe.tab-iframe');
@@ -573,9 +578,11 @@ function handleKeydown(e) {
     }
   }
 
-  // / 聚焦搜索（主页搜索框）
-  if (e.key === '/' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+  // / 聚焦当前页的搜索框。
+  if (e.key === '/' && !e.defaultPrevented && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
     e.preventDefault();
-    $('search-input').focus();
+    const notes = $(tabState.activeTabId)?.notesWorkspace;
+    if (notes) notes.focusSearch();
+    else $('search-input').focus();
   }
 }

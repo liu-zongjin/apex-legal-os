@@ -9,27 +9,21 @@
   <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
   <style>
-    :root { --bg:#f5f5f7; --surface:#fff; --soft:#f7f7f9; --text:#1d1d1f; --muted:#6e6e73; --line:rgba(29,29,31,.12); --search-accent:var(--kb-theme-primary,#8b1f1f); --success:#25855a; }
+    :root { --bg:#f5f5f7; --surface:#fff; --soft:#f7f7f9; --text:#1d1d1f; --muted:#6e6e73; --line:rgba(29,29,31,.12); --search-accent:var(--kb-theme-ink); --success:#25855a; }
     * { box-sizing:border-box; }
     body { margin:0; color:var(--text); background:var(--bg); font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; line-height:1.55; }
-    body.dark-mode { color-scheme:dark; --bg:#11151b; --surface:#1b222c; --soft:#151b23; --text:#f2f3f5; --muted:#aab0ba; --line:rgba(255,255,255,.14); --search-accent:var(--kb-theme-ink); --search-accent:color-mix(in srgb,var(--kb-theme-primary,#8b1f1f) 38%,white); --success:#62bf8d; }
+    body.dark-mode { color-scheme:dark; --bg:#11151b; --surface:#1b222c; --soft:#151b23; --text:#f2f3f5; --muted:#aab0ba; --line:rgba(255,255,255,.14); --search-accent:var(--kb-theme-ink); --success:#62bf8d; }
     button,input { font:inherit; }
     button { cursor:pointer; }
     a { color:var(--search-accent); text-underline-offset:3px; }
     :focus-visible { outline:3px solid var(--search-accent); outline-offset:3px; }
     .page { width:min(1060px,calc(100% - 56px)); margin:auto; padding:52px 0 80px; }
-    .eyebrow { color:var(--search-accent); font-size:12px; font-weight:700; letter-spacing:.11em; text-transform:uppercase; margin:0 0 10px; }
-    h1 { font-size:clamp(30px,4vw,44px); letter-spacing:-.035em; line-height:1.1; margin:0; }
     .intro { max-width:760px; margin:14px 0 28px; color:var(--muted); font-size:15px; }
-    .overview,.provider { background:var(--surface); border:1px solid var(--line); border-radius:16px; box-shadow:0 14px 40px rgba(0,0,0,.04); }
-    .overview { padding:22px 24px; display:flex; align-items:center; justify-content:space-between; gap:20px; }
+    .overview { padding:var(--apex-space-5) var(--apex-space-6); display:flex; align-items:center; justify-content:space-between; gap:20px; }
     .overview h2,.section-head h2 { font-size:17px; margin:0; }
     .overview p,.section-head p { color:var(--muted); margin:5px 0 0; font-size:13px; }
     .overview strong { color:var(--search-accent); }
-    .btn { min-height:38px; border:1px solid var(--line); border-radius:var(--apex-radius-md); padding:0 15px; background:var(--surface); color:var(--text); font-size:13px; font-weight:650; }
-    .btn:hover { border-color:var(--search-accent); }
-    .btn:disabled { cursor:default; opacity:.52; }
-    .btn.primary { color:white; background:var(--kb-theme-primary,#8b1f1f); border-color:var(--kb-theme-primary,#8b1f1f); }
+    .overview .btn { flex: none; }
     .section-head { margin:36px 0 14px; }
     .provider { margin:12px 0; overflow:hidden; }
     .provider-head { display:flex; align-items:center; gap:16px; padding:20px 22px; }
@@ -41,14 +35,19 @@
     .provider-state.active { color:var(--success); font-weight:650; }
     .visibility { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:0 22px 16px; font-size:13px; }
     .visibility small { display:block; color:var(--muted); font-size:12px; }
-    .visibility-toggle { flex:none; min-width:76px; min-height:34px; padding:0 12px; border:1px solid var(--line); border-radius:9px; background:var(--surface); color:var(--text); font-weight:650; }
-    .visibility-toggle[aria-checked="true"] { border-color:var(--search-accent); color:var(--search-accent); }
     .visibility-toggle:disabled { opacity:.55; cursor:default; }
     details { border-top:1px solid var(--line); }
     summary { list-style:none; padding:14px 22px; color:var(--search-accent); cursor:pointer; font-size:13px; font-weight:650; }
     summary::-webkit-details-marker { display:none; }
-    summary::after { content:'⌄'; float:right; }
-    details[open] summary::after { content:'⌃'; }
+    summary::after {
+      content: ''; float: right; margin: 5px 2px; width: 7px; height: 7px;
+      border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+      transform: rotate(-45deg); transition: transform var(--extension-motion);
+    }
+    details[open] summary::after { transform: rotate(45deg); }
+    summary:hover { background: var(--extension-fill); }
+    .actions [data-clear]:enabled { color: var(--extension-danger); }
+    .actions [data-clear][data-confirm="yes"]:enabled { background: var(--apex-danger); color: white; }
     .details { padding:0 22px 22px; }
     .guide { background:var(--soft); border-radius:12px; padding:15px 18px; font-size:13px; }
     .guide h4 { margin:0 0 5px; font-size:13px; }
@@ -65,14 +64,21 @@
     .notice { position:fixed; right:24px; bottom:24px; max-width:min(440px,calc(100% - 48px)); background:var(--text); color:var(--surface); border-radius:10px; padding:10px 15px; box-shadow:0 8px 24px rgba(0,0,0,.2); }
     .notice[hidden] { display:none; }
     @media(max-width:640px) { .page { width:calc(100% - 32px); padding-top:32px; } .overview { align-items:flex-start; flex-direction:column; } .provider-head { flex-wrap:wrap; } .provider-state { width:100%; padding-left:60px; } }
+    @media(max-width:480px) {
+      .overview { padding: var(--apex-space-4); }
+      .provider-head, .visibility, .details, summary { padding-inline: var(--apex-space-4); }
+      .provider-head { column-gap: var(--apex-space-3); row-gap: var(--apex-space-1); }
+      .provider-state { padding-left: 56px; }
+      .actions .btn { padding-inline: var(--apex-space-3); }
+    }
     @media(prefers-reduced-motion:reduce) { * { scroll-behavior:auto!important; transition:none!important; } }
   </style>
-  <link rel="stylesheet" href="/static/settings-return.css?v=2">
+  <link rel="stylesheet" href="/static/settings-return.css?v=3">
+  <link rel="stylesheet" href="/static/styles/workspace/settings-choices.css?v=20261215settings">
   <script defer src="/static/settings-return.js?v=2"></script>
 </head>
 <body>
 <main class="page">
-  <p class="eyebrow">Search providers</p>
   <h1>搜索引擎 API</h1>
   <p class="intro">为 AI 增强选择一个联网搜索服务。配置完成后，在提问框下方选择“联网搜索”，即可将公开网页与其他选中资料一起用于回答。</p>
   <section class="overview" aria-label="当前搜索服务">
@@ -126,7 +132,7 @@
       const active=state.selected===provider.id;
       const status=active ? '当前使用' : provider.configured ? '已配置' : '尚未配置';
       return `<article class="provider" data-id="${escape(provider.id)}"><div class="provider-head"><div class="mark" aria-hidden="true">${guide.mark}</div><div class="provider-name"><h3>${escape(provider.name)}</h3><p>${escape(provider.caption)}</p></div><span class="provider-state ${active?'active':''}">${status}</span></div>
-      <div class="visibility"><div>在 AI 增强的联网搜索菜单中显示<small>${provider.configured ? '隐藏后仍可在此管理配置；若正在使用，将切回原有搜索。' : '配置密钥后可选择显示或隐藏。'}</small></div><button class="visibility-toggle" type="button" role="switch" aria-label="在 AI 增强中显示${escape(provider.name)}" aria-checked="${provider.configured && provider.show_in_ai !== false}" data-visibility="${escape(provider.id)}" ${!provider.configured?'disabled':''}>${provider.configured && provider.show_in_ai !== false?'显示':'隐藏'}</button></div>
+      <div class="visibility"><div>在 AI 增强的联网搜索菜单中显示<small>${provider.configured ? '隐藏后仍可在此管理配置；若正在使用，将切回原有搜索。' : '配置密钥后可选择显示或隐藏。'}</small></div><button class="visibility-toggle settings-switch" type="button" role="switch" aria-label="在 AI 增强中显示${escape(provider.name)}" aria-checked="${provider.configured && provider.show_in_ai !== false}" data-visibility="${escape(provider.id)}" ${!provider.configured?'disabled':''}><span class="settings-switch-thumb" aria-hidden="true"></span></button></div>
       <details data-id="${escape(provider.id)}" ${open.has(provider.id)?'open':''}><summary>配置与使用指引</summary><div class="details"><div class="guide"><h4>第一次使用，按以下步骤操作</h4><ol>${guide.steps.map(step=>`<li>${step}</li>`).join('')}</ol><p>${guide.note}</p><p>${guide.links}</p></div>
       <form data-form="${escape(provider.id)}"><div class="field"><label for="key-${escape(provider.id)}">API 密钥</label><input id="key-${escape(provider.id)}" type="password" autocomplete="off" spellcheck="false" placeholder="${provider.configured?'留空可保留已保存的密钥':'粘贴服务商提供的 API 密钥'}" ${provider.managed_key?'disabled':''}><small>${provider.managed_key?'由本机环境变量管理':provider.key_masked?'已保存：'+escape(provider.key_masked):'请先在服务商控制台创建密钥'}</small></div>
       <div class="actions"><button class="btn primary" type="submit">保存并启用</button><button class="btn" type="button" data-test="${escape(provider.id)}" ${!provider.configured?'disabled':''}>测试连接</button><button class="btn" type="button" data-clear="${escape(provider.id)}" ${!provider.configured || provider.managed_key?'disabled':''}>清除密钥</button></div><p class="test-result">${provider.test ? escape(provider.test.message) : '测试会使用“中华人民共和国民法典”作为搜索词。'}</p></form></div></details></article>`;

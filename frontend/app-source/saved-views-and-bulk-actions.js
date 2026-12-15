@@ -183,12 +183,34 @@ function saveCurrentView() {
   showToast('当前视图已保存');
 }
 
+// Saved views and the directory arrive independently during startup.
+let pendingSavedDomainView = null;
+function resumeSavedDomainView() {
+  const pending = pendingSavedDomainView;
+  pendingSavedDomainView = null;
+  if (!pending || pending.listVersion !== articleListRequestVersion) return;
+  if (!_domainsEditorCache?.length) {
+    showToast('暂时无法读取分类目录，请稍后重试', 'warning');
+    return;
+  }
+  restoreSavedView(pending.id);
+}
+
 function restoreSavedView(id) {
   const view = readSavedViewsStore().find(item => item.id === id);
   if (!view) return;
-  const restoredView = ['all', 'url', 'file', 'notes', 'laws', 'pending-domains'].includes(view.view) ? view.view : 'all';
-  const childRoot = (_domainsEditorCache || []).find(root => (root.children || []).some(child => child.id === Number(view.subcategoryId)));
+  pendingSavedDomainView = null;
   closeSavedViewsDropdown();
+  if (view.view === 'notes') return openMyNotesTab({ query: view.q || '' });
+  clearTimeout(state.searchTimer);
+  if (view.subcategoryId && !_domainsEditorCache?.length) {
+    pendingSavedDomainView = {id, listVersion:articleListRequestVersion};
+    if (_domainsEditorCache === null && domainDirectoryRequestVersion) return;
+    return loadDomains();
+  }
+  const restoredView = ['all', 'url', 'file', 'laws', 'pending-domains'].includes(view.view) ? view.view : 'all';
+  const matchesChild = child => child.id === Number(view.subcategoryId) || child.merged_ids?.includes(Number(view.subcategoryId));
+  const childRoot = (_domainsEditorCache || []).find(root => (root.children || []).some(matchesChild));
   Object.assign(state, {
     view: restoredView,
     lawBranch: restoredView === 'laws' ? view.lawBranch || 'all' : null,
@@ -196,7 +218,7 @@ function restoreSavedView(id) {
     searchScope: view.searchScope || 'all',
     fuzzy: view.fuzzy !== false,
     domain: childRoot?.domain || view.domain || null,
-    subcategoryId: childRoot ? Number(view.subcategoryId) : null,
+    subcategoryId: childRoot?.children.find(matchesChild)?.id ?? null,
     author: view.author || null,
     customTag: view.customTag || null,
     currentTagGroupId: view.currentTagGroupId || null,

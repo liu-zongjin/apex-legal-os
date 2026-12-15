@@ -1,7 +1,7 @@
 .series-overview-ai > p {
   margin: 0;
-  padding: var(--apex-space-3) var(--apex-space-4) var(--apex-space-4);
-  color: var(--muted);
+  padding: 0 var(--series-gutter) var(--apex-space-5);
+  color: var(--series-secondary);
   font-size: 13px;
   line-height: 1.6;
 }

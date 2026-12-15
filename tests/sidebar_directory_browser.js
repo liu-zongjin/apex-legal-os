@@ -3,6 +3,324 @@ const { chromium, webkit } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'pl
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
+
+async function checkDomainReview(page, output) {
+  const evidence = [
+    '行政机关未履行法定职责时行政复议申请期限的起算与举证责任分配',
+    '行政复议决定的送达与生效', '行政复议中的听证程序', '行政复议申请材料补正',
+    '电子证据在行政复议中的审查', '行政复议机关在多名申请人对同一行政行为分别申请复议时如何确定审查范围'
+  ].map((title, i) => ({ id: i + 11, title }));
+  const examples = evidence.slice(0, 2);
+  const suggestions = [
+    { id: 11, name: '行政复议', parent_id: 1, parent_name: '行政法', support_count: 6, review_key:'articles-before',
+      other_parents: ['行政争议'], example_articles: examples, example_titles: examples.map(item => item.title) },
+    { id: 12, name: '数据合规', parent_id: null, parent_name: null, support_count: 3, review_key:'review-before',
+      example_titles: ['跨境数据流动的合规审查', '个人信息处理的授权范围'] }
+  ];
+  const unchanged = { has_changes: false, add: [], remove: [], subcategory_add: [], subcategory_remove: [], needs_ai: false };
+  const changed = [
+    { ...unchanged, id: 51, title: '行政处罚决定作出前的告知义务与听证程序中当事人陈述申辩权的保障',
+      has_changes: true, add: ['行政法'], subcategory_add: ['行政处罚'], review_key: 'a', evidence:['行政处罚 · 标题含「行政处罚」'] },
+    { ...unchanged, id: 52, title: '行政许可申请材料的补正期限', has_changes: true,
+      add: ['行政法'], subcategory_add: ['行政许可'], review_key: 'b' }
+  ];
+  const unmatched = { key: 'c:101', label: '行政法 › 行政处罚', reason: '正文有「行政处罚」，标题和摘要里未找到识别词。' };
+  const posts = [], previews = [];
+  const singles = Array.from({length: 21}, (_, i) => ({
+    id: i + 101, name: '行政赔偿' + (i + 1), parent_id: 1, parent_name: '行政法',
+    example_titles: ['申请行政赔偿的受理条件与范围'], support_count: 1
+  }));
+  let merged = false;
+  const mergeTitles = ['案外人执行异议之诉的审理范围', '申请执行人提起异议之诉的条件', '执行异议之诉中的举证责任',
+    '执行异议与异议之诉的衔接', '执行异议之诉的起诉期限', '执行异议之诉的裁判方式'];
+  const sample = {source_id:201, source_name:'执行异议之诉', source_domain:'强制执行',
+    target_id:202, target_name:'执行异议之诉', target_domain:'执行异议与复议',
+    review_key:'merge-review', original_count:2, total:6, incoming:2, overlap:2, conflicts:0, has_more:false,
+    items:mergeTitles.map((title, i) => ({title, id:i+11, original:i<2, status:i<2?'将转入':i<4?'两处都有':'原有'}))};
+  const catalogRoute = route => route.fulfill({json:[
+    {id:20,domain:sample.source_domain, count:7, rule_terms:['司法拍卖','参与分配'], children:merged ? [] :
+      [{id:201,name:sample.source_name,count:4,merge_target:{id:202,domain:sample.target_domain,name:sample.target_name}}]},
+    {id:21,domain:sample.target_domain,count:merged?6:4,rule_terms:['执行异议','执行复议'],
+      children:[{id:202,name:sample.target_name,count:merged?6:4,rule_terms:['执行异议之诉','许可执行之诉'],merged_ids:merged?[201]:[]}]}
+  ]});
+  let stalePage = false, evidenceKey = 'articles-before';
+  const domainRoute = async route => {
+    const request = route.request();
+    const { pathname, searchParams } = new URL(request.url());
+    const after = Number(searchParams.get('after_id'));
+    if (request.method() === 'POST') posts.push(pathname);
+    if (pathname.endsWith('/categories/merge-preview')) {
+      if (stalePage) {
+        const next = Number(searchParams.get('offset')) > 0;
+        return route.fulfill({json:{...sample, total:21, has_more:!next, review_key:next?'changed':'original',
+          items:Array.from({length:next?1:20}, (_,i) => ({...sample.items[0], id:i+1}))}});
+      }
+      return route.fulfill({json:sample});
+    }
+    if (pathname.endsWith('/categories/merge')) {
+      merged = true;
+      return route.fulfill({json:{id:202,domain:sample.target_domain,name:sample.target_name,count:6}});
+    }
+    if (pathname.endsWith('/discovery-status')) return route.fulfill({ json: {
+      total: 52, processed: 52, queued: 0, pending_suggestions: posts.length ? 2 : 0, single_suggestions: singles.length
+    } });
+    if (pathname.endsWith('/suggestions/scan'))
+      return route.fulfill({ json: { scanned: 52, next_after_id: 52, has_more: false } });
+    if (pathname === '/api/domains/suggestions/11/articles' && request.method() === 'GET') {
+      const items = evidence.map(item => ({ ...item, existing_paths: ['行政争议 › 行政复议'], match_source: '标题含主题名' }));
+      return route.fulfill({ json: { items, total: items.length, has_more: false, review_key:evidenceKey } });
+    }
+    if (pathname.endsWith('/suggestions/12/approve')) {
+      suggestions[1].review_key = 'review-after';
+      return route.fulfill({status:409, json:{detail:'相关文章已变化，请重新核对'}});
+    }
+    if (pathname.endsWith('/suggestions/page')) {
+      const filter = searchParams.get('filter');
+      if (filter === 'single') {
+        const offset = Number(searchParams.get('offset'));
+        const rows = singles.filter(row => row.name.includes(searchParams.get('q') || ''));
+        return route.fulfill({json:{items:rows.slice(offset,offset+20), total:rows.length, has_more:offset+20 < rows.length}});
+      }
+      const items = posts.length ? suggestions.filter(row =>
+        (filter === 'all' || filter === (row.parent_id ? 'children' : 'roots')) &&
+        row.name.includes(searchParams.get('q') || '')) : [];
+      return route.fulfill({ json: { items, total: items.length, has_more: false } });
+    }
+    if (pathname.endsWith('/reclassify/preview')) {
+      const mode = searchParams.get('mode');
+      previews.push([mode, after]);
+      if (mode === 'review') {
+        const item = { ...unchanged, id: 1, title: '行政执法程序中的听证权', has_changes: true,
+          review_key: 'r', unmatched: [unmatched] };
+        const other = {...item, id:2, title:'交易纠纷处理实务', review_key:'r2', unmatched:[
+          {key:'c:103', label:'合同法 › 买卖合同', reason:'标题和摘要里未找到识别词（买卖合同）。'},
+          {key:'c:104', label:'合同法 › 违约责任', reason:'标题和摘要里未找到识别词（违约责任、违约金）。'},
+          {key:'r:合同法', label:'合同法', reason:'相关词加权得分为 6 分，未达到 10 分。', requires:['c:103','c:104']}
+        ]};
+        return route.fulfill({ json: { mode, items: [item,other], next_after_id: 2, has_more: false } });
+      }
+      const items = after === 50 ? changed : after ? [] : Array.from({length: 50}, (_, i) => ({ ...unchanged, id: i + 1 }));
+      return route.fulfill({ json: { mode: 'supplement', items, next_after_id: items.at(-1)?.id ?? null, has_more: !after } });
+    }
+    if (pathname.endsWith('/reclassify/apply'))
+      return route.fulfill({ json: { processed: 1, scanned: 2, next_after_id: 52 } });
+    return route.fallback();
+  };
+  const modal = page.locator('.directory-manager');
+  const desktop = page.viewportSize();
+  const capture = async (name, narrow = false) => {
+    const sizes = narrow ? [desktop, {width: 1024, height: 768}, {width: 390, height: 844}] : [desktop];
+    for (const size of sizes) {
+      await page.setViewportSize(size);
+      await page.evaluate(dark => {
+        document.body.classList.toggle('dark-mode', dark);
+        document.documentElement.classList.toggle('dark-mode', dark);
+      }, size.width === 1024);
+      await modal.screenshot({ path: path.join(output, `domain-${name}-${size.width}.png`), animations: 'disabled' });
+      assert(await modal.locator('#directory-manager-domain').evaluate(el => el.scrollWidth <= el.clientWidth + 1),
+        `${name} fits at ${size.width}px`);
+    }
+    if (narrow) await page.setViewportSize(desktop);
+  };
+  await page.route('**/api/domains/**', domainRoute);
+  await page.evaluate(() => openDomainClassificationModal());
+  await modal.locator('#domain-tab-suggestions').click();
+  const find = modal.locator('#domain-find-suggestions');
+  await find.waitFor();
+  assert(await modal.getByText('21 个单篇主题', {exact:true}).isVisible());
+  await capture('suggestions-empty', true);
+  await modal.getByRole('button', {name:'手动新建分类'}).click();
+  assert(await page.locator('#domain-category-name').evaluate(el => el === document.activeElement));
+  await modal.locator('#domain-tab-suggestions').click();
+  await modal.getByRole('button', {name:'查看单篇主题'}).click();
+  await modal.locator('[data-topic="行政赔偿1"]').waitFor();
+  assert.equal(await modal.locator('.domain-accept').count(), 0);
+  await capture('single-topics', true);
+  await modal.locator('#domain-suggestion-search').fill('行政赔偿21');
+  await modal.locator('[data-topic="行政赔偿21"]').waitFor();
+  assert.equal(await modal.locator('[data-topic]').count(), 1);
+  await modal.locator('#domain-suggestion-search').fill('');
+  await modal.locator('[data-topic="行政赔偿1"]').waitFor();
+  await modal.locator('#domain-suggestions-more').click();
+  await modal.locator('[data-topic="行政赔偿21"]').click();
+  assert.equal(await page.locator('#domain-category-name').inputValue(), '行政赔偿21');
+  assert((await modal.locator('#domain-classification-parents .active').textContent()).includes('行政法'));
+  assert.deepEqual(posts, []);
+  await modal.locator('#domain-tab-suggestions').click();
+  await find.click();
+  const list = modal.locator('#domain-classification-suggestions');
+  const child = list.getByText('行政复议', {exact: true});
+  const root = list.getByText('数据合规');
+  await child.waitFor();
+  await root.waitFor();
+  await capture('suggestions', true);
+  const suggestion = list.locator('.domain-suggestion-row').filter({has: page.getByText('行政复议', {exact: true})});
+  assert.deepEqual(await suggestion.locator('.domain-article-link').allTextContents(), suggestions[0].example_titles);
+  const expand = suggestion.locator('button.domain-support-badge');
+  assert.match(await expand.textContent(), /查看全部\s*6\s*篇/);
+  const [evidenceRequest] = await Promise.all([
+    page.waitForRequest(request => new URL(request.url()).pathname === '/api/domains/suggestions/11/articles'), expand.click()
+  ]);
+  assert.deepEqual(Object.fromEntries(new URL(evidenceRequest.url()).searchParams), {offset: '0', limit: '20'});
+  const links = modal.locator('.domain-evidence-list .domain-article-link');
+  await links.nth(5).waitFor();
+  assert.equal(await links.count(), 6);
+  assert.match(await modal.locator('.domain-evidence-head').innerText(), /6 篇均已归入 行政争议 › 行政复议/);
+  await capture('evidence', true);
+  const articlePath = '**/api/articles/16';
+  const articleRoute = route => route.request().method() === 'GET'
+    ? route.fulfill({json: {...evidence[5], content: '<p>第六篇依据的正文</p>', source_type: 'file', tags: [], domains: []}})
+    : route.fallback();
+  await page.route(articlePath, articleRoute);
+  await links.nth(5).click();
+  const preview = page.locator('#domain-article-preview');
+  await preview.getByText('第六篇依据的正文').waitFor();
+  await page.keyboard.press('Escape');
+  await preview.waitFor({state: 'hidden'});
+  await page.unroute(articlePath, articleRoute);
+  await links.nth(5).waitFor();
+  assert.equal(await links.count(), 6);
+  assert(await links.nth(5).evaluate(el => el === document.activeElement));
+  await modal.getByRole('button', {name: /收起列表/}).click();
+  await links.first().waitFor({state: 'hidden'});
+  assert.equal(await suggestion.locator('.domain-accept').count(), 0);
+  assert(await suggestion.getByText('查看目录').isVisible());
+  await page.waitForFunction(() => !directoryState.busy);
+  assert.deepEqual(posts, ['/api/domains/suggestions/scan']);
+  await modal.locator('[data-filter="children"]').click();
+  await child.waitFor();
+  assert(!(await root.isVisible()));
+  await modal.locator('[data-filter="roots"]').click();
+  await child.waitFor({state: 'hidden'});
+  await root.waitFor();
+  await modal.locator('.domain-accept').click();
+  await page.locator('[data-confirm="cancel"]').click();
+  await page.waitForFunction(() => !directoryState.busy);
+  assert.deepEqual(posts, ['/api/domains/suggestions/scan']);
+  const search = modal.locator('#domain-suggestion-search');
+  await search.fill('无匹配结果');
+  await root.waitFor({state: 'hidden'});
+  await modal.locator('#domain-review-reset').click();
+  await child.waitFor();
+  assert.equal(await search.inputValue(), '');
+
+  await modal.locator('#domain-tab-history').click();
+  const start = modal.locator('#domain-reclass-start');
+  await start.waitFor();
+  await capture('reclass-start', true);
+  assert.deepEqual(previews, []);
+  await modal.locator('.domain-automatic button').click();
+  await page.locator('[data-confirm="cancel"]').press('Escape');
+  await page.waitForFunction(() => !directoryState.busy);
+  assert(await start.isVisible());
+  await modal.getByRole('button', {name: /复核原分类/}).click();
+  const reviewCheck = modal.locator('.domain-unmatched input').first();
+  const apply = modal.locator('#domain-reclass-apply');
+  await reviewCheck.waitFor();
+  assert.deepEqual(previews, [['review', 0]]);
+  assert(!(await reviewCheck.isChecked()));
+  assert(await apply.isDisabled());
+  assert.equal(await modal.locator('#domain-reclass-all').count(), 0);
+  assert(await modal.getByText(unmatched.reason).isVisible());
+  const group = modal.locator('.domain-review-card').nth(1);
+  await group.locator('summary').click();
+  const boxes = group.locator('input');
+  assert(await boxes.nth(2).isDisabled());
+  await boxes.first().check();
+  await boxes.nth(1).check();
+  await boxes.nth(2).check();
+  await boxes.first().uncheck();
+  assert(await boxes.nth(2).isDisabled());
+  assert(!(await boxes.nth(2).isChecked()));
+  await modal.locator('#domain-reclass-skip').click();
+  assert(await apply.isDisabled());
+  await group.locator('summary').click();
+  await reviewCheck.check();
+  assert(await apply.isEnabled());
+  assert.match(await apply.textContent(), /移除\s*1\s*项/);
+  await capture('reclass-review', true);
+  await apply.click();
+  await page.locator('[data-confirm="cancel"]').click();
+  await page.waitForFunction(() => !directoryState.busy);
+  assert.deepEqual(posts, ['/api/domains/suggestions/scan']);
+  previews.length = 0;
+  await modal.locator('#domain-tab-catalog').click();
+  await modal.locator('#domain-tab-history').click();
+  await start.click();
+  const checks = modal.locator('.domain-reclass-row input[type=checkbox]');
+  await checks.nth(1).waitFor({state: 'attached'});
+  assert.deepEqual(previews, [['supplement', 0], ['supplement', 50]]);
+  assert.deepEqual(await checks.evaluateAll(nodes => nodes.map(node => node.checked)), [false, false]);
+  assert(await apply.isDisabled());
+  await modal.locator('#domain-reclass-all').check();
+  assert.deepEqual(await checks.evaluateAll(nodes => nodes.map(node => node.checked)), [true, true]);
+  await modal.locator('#domain-reclass-skip').click();
+  assert(await apply.isDisabled());
+  await checks.first().press('Space');
+  assert(await checks.first().isChecked());
+  await capture('reclass-changes', true);
+  await apply.click();
+  const confirm = page.locator('[data-confirm="accept"]');
+  await confirm.waitFor();
+  assert.deepEqual(posts, ['/api/domains/suggestions/scan']);
+  await page.keyboard.press('Tab');
+  assert(await confirm.evaluate(el => el === document.activeElement));
+  const [response] = await Promise.all([page.waitForResponse('**/api/domains/reclassify/apply'), confirm.click()]);
+  assert.deepEqual(response.request().postDataJSON(), {after_id: 50, limit: 50, mode: 'supplement', selected: [{id: 51, review_key: 'a'}]});
+  await page.waitForFunction(() => !directoryState.busy);
+  assert(await modal.getByText(/已更新 1 篇，跳过 1 篇/).isVisible());
+  assert.deepEqual(posts, ['/api/domains/suggestions/scan', '/api/domains/reclassify/apply']);
+  await page.route('**/api/domains',catalogRoute);
+  await page.evaluate(async () => { await loadDomains(); renderDomainChildOrder(); });
+  await modal.locator('#domain-tab-catalog').click();
+  const guide = modal.locator('.domain-rule-guide');
+  await guide.locator(':scope > summary').click();
+  await guide.getByText('执行异议与复议',{exact:true}).click();
+  assert(await guide.getByText('执行异议之诉、许可执行之诉').isVisible());
+  await guide.locator(':scope > summary').click();
+  const duplicates = modal.locator('#domain-duplicates');
+  stalePage = true;
+  await duplicates.getByText('核对合并').click();
+  await duplicates.locator('[data-next]').click();
+  await duplicates.getByText('核对合并').waitFor();
+  assert(!merged);
+  stalePage = false;
+  await duplicates.getByText('核对合并').click();
+  await duplicates.locator('[data-merge]').waitFor();
+  await page.evaluate(() => renderDomainChildOrder());
+  assert(await duplicates.locator('[data-merge]').isVisible());
+  await duplicates.getByText('取消').click();
+  assert(!merged);
+  await duplicates.getByText('核对合并').click();
+  await duplicates.locator('[data-merge]').waitFor();
+  assert.deepEqual(await duplicates.locator('.domain-article-link').allTextContents(), mergeTitles);
+  assert.equal(await duplicates.getByText('原建议 · 将转入').count(), 2);
+  await capture('merge', true);
+  await duplicates.locator('[data-merge]').click();
+  await page.locator('[data-confirm="cancel"]').click();
+  assert(!merged);
+  await duplicates.locator('[data-merge]').click();
+  const [mergeResult] = await Promise.all([page.waitForResponse('**/api/domains/categories/merge'), confirm.click()]);
+  assert.deepEqual(mergeResult.request().postDataJSON(), {source_id:201,target_id:202,review_key:'merge-review'});
+  await page.waitForFunction(() => !directoryState.busy);
+  await duplicates.waitFor({state:'hidden'});
+  await modal.locator('#domain-tab-suggestions').click();
+  await expand.waitFor();
+  evidenceKey = suggestions[0].review_key = 'articles-after';
+  await expand.click();
+  await list.locator('[data-review-key="articles-after"]').waitFor();
+  assert.equal(await links.count(), 0);
+  await modal.locator('.domain-accept').click();
+  const [approval] = await Promise.all([page.waitForResponse('**/api/domains/suggestions/12/approve'), confirm.click()]);
+  assert.deepEqual(approval.request().postDataJSON(), {review_key:'review-before'});
+  await list.locator('[data-review-key="review-after"]').waitFor();
+  await page.waitForFunction(() => !directoryState.busy);
+  await page.unroute('**/api/domains',catalogRoute);
+  await page.evaluate(async () => { await loadDomains(); renderDomainChildOrder(); });
+  await page.evaluate(() => closeDomainClassificationModal());
+  await page.unroute('**/api/domains/**', domainRoute);
+}
+
 (async () => {
   const useWebKit = process.argv.includes('--webkit');
   const output =
@@ -81,7 +399,7 @@ const assert = require('assert');
     '/api/domains/pending-count': { count: 2 },
     '/api/domains/discovery-status': { queued: 0, total: 0, pending_suggestions: 0 },
     '/api/domains/suggestions': [],
-    '/api/domains/suggestions/review': { items: [], total: 0 },
+    '/api/domains/suggestions/page': { items: [], total: 0, has_more: false },
     '/api/articles': { articles: [], total: 0, page: 1, page_size: 10 }
   };
   await page.route('**/*', async (route) => {
@@ -141,6 +459,7 @@ const assert = require('assert');
   await page.goto(useWebKit ? 'http://stella.test/?native-shell=1' : 'http://stella.test/');
   await waitForStartup();
   await page.evaluate(() => { showToast = () => {}; });
+  await checkDomainReview(page, output);
   assert.deepEqual(errors, []);
   await page.evaluate(() => {
     window._testApiFetch = apiFetch;
@@ -151,11 +470,66 @@ const assert = require('assert');
   const totals = {laws:'103', domain:'2', customLib:'1', author:'2'};
   assert.deepEqual(await counts(), totals);
   await page.locator('#sidebar').screenshot({ path: path.join(output, 'sidebar-roots.png'), animations: 'disabled' });
+  const viewGroup = page.locator('#nav-sec-view .nav-section-header');
+  await viewGroup.press('Enter');
+  assert.equal(await viewGroup.getAttribute('aria-expanded'), 'false');
+  await page.keyboard.press('Tab');
+  assert(await page.locator('#directory-search').evaluate(el => el === document.activeElement));
+  await viewGroup.press('Space');
+  assert.equal(await viewGroup.getAttribute('aria-expanded'), 'true');
+
+  // Check the first layout at rail width, before the shell finishes expanding.
+  const sidebarToggle = page.locator('#tab-page-main .sidebar-toggle');
+  const shortcut = id => page.locator('[data-work-action="' + id + '"]');
+  await page.locator('.law-directory-head .directory-section-heading').click();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const measure = expand => {
+    if (expand) document.querySelector('#tab-page-main .sidebar-toggle').click();
+    return [...document.querySelectorAll('#sidebar .directory-section-heading, #sidebar .directory-toolbar, #sidebar .btn-add, #sidebar .btn-stats')]
+      .map(el => [el.offsetWidth, el.offsetHeight]);
+  };
+  const expanded = await page.evaluate(measure, false);
+  await sidebarToggle.click();
+  await page.waitForFunction(() => document.querySelector('#sidebar').offsetWidth === 60);
+  assert.equal(await shortcut('laws').getAttribute('aria-current'), 'true');
+  assert.deepEqual(await page.evaluate(measure, true), expanded, 'Buttons do not wrap during expansion');
+  await page.waitForFunction(() => document.querySelector('#sidebar').offsetWidth === 240);
+  assert.deepEqual(await page.evaluate(measure, false), expanded);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await sidebarToggle.click();
+  await shortcut('laws').click();
+  await page.locator('#directory-search').fill('合并审理');
+  await page.locator('.law-directory-head .directory-arrow').click();
+  await page.keyboard.press('Escape');
+  await shortcut('laws').click();
+  assert(await page.locator('#section-laws').isVisible());
+  assert.equal(await page.locator('#directory-search').inputValue(), '合并审理');
+  await shortcut('author').click();
+  assert.equal(await page.locator('#directory-search').inputValue(), '');
+  await page.locator('#author-list .directory-label').first().click();
+  assert.equal(await shortcut('author').getAttribute('aria-current'), 'true');
+  await shortcut('home').hover();
+  await page.getByRole('tooltip', { name: '返回首页' }).waitFor();
+  assert(await sidebarToggle.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }), 'The home hint should not cover the expand button');
+  await sidebarToggle.click();
+
   await page.locator('#nav-sec-domain .directory-section-heading').click();
   assert(await page.locator('#section-domain').isVisible());
   await page.locator('#domain-list .directory-arrow').nth(1).click();
   await page.getByRole('button', { name: '党政领导干部依法履职与政绩观 0', exact: true }).click();
   assert.equal(await page.evaluate(() => state.subcategoryId), 102);
+  for (const width of [769, 1180, 1181]) {
+    await page.setViewportSize({ width, height: 768 });
+    assert(await page.locator('#tab-page-main > .topbar').evaluate(bar => {
+      const rect = selector => bar.querySelector(selector).getBoundingClientRect();
+      return rect('.page-title').right <= rect('.search-bar').left &&
+        rect('.fuzzy-toggle').right <= innerWidth && rect('.topbar-tactile-add').right <= innerWidth;
+    }), 'Long directory names leave room for the search and add controls at ' + width);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('button', { name: '行政法 17', exact: true }).click();
   assert.equal(await page.evaluate(() => state.domain), '行政法');
   assert.equal(await page.evaluate(() => state.subcategoryId), null);
@@ -245,6 +619,19 @@ const assert = require('assert');
   await page.locator('#nav-sec-domain .directory-section-heading').hover();
   await page.waitForTimeout(280);
   assert(await page.locator('#section-domain').isVisible());
+  // A quick click replaces the hovered row before its delayed submenu opens.
+  const domainArrow = page.locator('#domain-list .directory-arrow:enabled').first();
+  await domainArrow.evaluate(button => {
+    button.closest('.directory-row').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+    button.nextElementSibling.click();
+  });
+  await domainArrow.hover();
+  await page.locator('#domain-list .directory-arrow[aria-expanded="true"]').first().waitFor();
+  await domainArrow.click();
+  await page.waitForTimeout(160);
+  assert.equal(await domainArrow.getAttribute('aria-expanded'), 'false', 'Clicking the arrow keeps the hovered row closed');
+  assert.deepEqual(errors, []);
+  await page.locator('#nav-sec-domain .directory-section-heading').hover();
   assert(!(await page.getByRole('button', { name: '行政处罚 3', exact: true }).isVisible()));
   await page.getByRole('button', { name: '行政法 17', exact: true }).hover();
   await page.waitForTimeout(120);

@@ -25,7 +25,7 @@ const server=http.createServer(async(req,res)=>{
    const routes={ai:'/ai-api-manager',search:'/search-api-manager',ocr:'/ocr-settings',mcp:'/mcp-manager',skill:'/skill-manager',workbuddy:'/workbuddy-manager'};
    function $(id){return document.getElementById(id)}function isAskWorkspaceTab(){return false}function detachAskPanelFromTab(){}function saveTabsState(){}function renderTabs(){}function switchTab(id){tabState.activeTabId=id}function showToast(){}function closeSettingsModal(){document.getElementById('settings-fixture').hidden=true}function openSettingsModal(section){window.returnedSection=section;document.getElementById('settings-fixture').hidden=false}function openArticleInTab(id){window.openedArticle=id}
    function openTab(type,title){const tab={id:'setting-tab',type,title,data:{}};tabState.tabs=[tab];tabState.activeTabId=tab.id;const el=document.createElement('div');el.id=tab.id;const f=document.createElement('iframe');f.src=routes[type];el.append(f);document.body.append(el)}
-   ${func('closeTab')}\n${func('openWorkbuddyFromSettings')}\n${func('handleExtensionSettingsReturn')}\n${func('openRequestedExtensionSettings')}
+   ${func('removeClosedTabPage')}\n${func('closeTab')}\n${func('openWorkbuddyFromSettings')}\n${func('handleExtensionSettingsReturn')}\n${func('openRequestedExtensionSettings')}
    window.addEventListener('message',handleExtensionSettingsReturn);
    </script><script defer src="/static/workbuddy-settings.js?v=5"></script>`);return;
  }
@@ -51,7 +51,9 @@ const server=http.createServer(async(req,res)=>{
 });
 (async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const origin='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({headless:true});
+ const executablePath=process.env.STELLA_CHROME_EXECUTABLE;
+ if(executablePath) assert.match(path.basename(fs.realpathSync(executablePath)), /^chrome-headless-shell(?:\.exe)?$/, 'Use Playwright’s bundled headless shell only');
+ const origin='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({headless:true,executablePath});
  try{
   const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
   await page.goto(origin+'/fixture?open_article=8');

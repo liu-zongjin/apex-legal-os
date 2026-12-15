@@ -1,6 +1,19 @@
 (() => {
   const sections = Array.from(document.querySelectorAll('.settings-modal .settings-section[data-settings-group]'));
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  // The settings model also sets values on open and when switching workbenches.
+  function paintRange(range) {
+    const progress = (range.valueAsNumber - Number(range.min)) / (Number(range.max) - Number(range.min));
+    range.style.setProperty('--setting-progress', (progress * 100) + '%');
+  }
+  document.querySelectorAll('.settings-modal input[type="range"]').forEach(range => {
+    range.addEventListener('input', () => paintRange(range));
+    range.closest('.settings-section').addEventListener('settings:opened', () => paintRange(range));
+  });
+  document.getElementById('settings-home-workbench')?.addEventListener('click', event => {
+    if (event.target.closest('[data-home-image-target]')) paintRange(document.getElementById('home-overlay-opacity'));
+  });
+
   function setOpen(section, opened, animate = false) {
     if (section.hasAttribute('data-settings-static')) return;
     const wasOpen = section.classList.contains('settings-accordion-open');

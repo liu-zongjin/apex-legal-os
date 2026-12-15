@@ -17,7 +17,7 @@ function legacyTextToHtml(text, keepLineBreaks = false) {
   const blocks = [];
   originalBlocks.forEach(block => {
     const singleLines = block.split('\n').map(line => line.trim()).filter(Boolean);
-    const hasTocTitle = singleLines.some(line => /^目录(?:\s*[：:]\s*)?$/.test(line.replace(/<[^>]+>/g, '').trim()));
+    const hasTocTitle = singleLines.some(line => isArticleTocTitle(line.replace(/<[^>]+>/g, '')));
     const structuralLineCount = singleLines.filter(line => {
       const type = classifyLegacyTextBlock(line);
       return type === 'body-heading' || type === 'body-heading-secondary';
@@ -234,12 +234,10 @@ function repairArticleBodyStructure(root) {
   });
 }
 
-/** 纠正旧 Word 导入中“目录状态未结束，整篇正文都变成目录项”的问题。 */
+/** 旧 Word 导入可能把正文开头的连续章、节，甚至条文也标成目录项。 */
 function repairExistingArticleTocEntries(root) {
-  const tocHeading = root.querySelector('p.body-toc-heading');
-  if (!tocHeading) return;
   const entries = [];
-  let cursor = tocHeading.nextElementSibling;
+  let cursor = root.querySelector('p.body-toc-entry');
   while (cursor && cursor.matches('p.body-toc-entry')) {
     entries.push(cursor);
     cursor = cursor.nextElementSibling;
@@ -247,18 +245,21 @@ function repairExistingArticleTocEntries(root) {
   if (entries.length < 3) return;
 
   let validCount = 0;
-  let bodyStart = -1;
-  entries.forEach((entry, index) => {
-    if (bodyStart >= 0) return;
+  let firstHeading = '';
+  const bodyStart = entries.findIndex(entry => {
     const predicted = classifyArticleBlockText(entry.textContent);
     const structural = predicted === 'body-heading'
       || predicted === 'body-heading-secondary'
       || predicted === 'body-label-heading';
     if (structural && String(entry.textContent || '').trim().length <= 100) {
+      // 只比较目录的起始标题。不同章的同名节仍分别保留。
+      const key = normalizeArticleHeadingText(entry.textContent);
+      if (validCount >= 2 && key === firstHeading) return true;
+      firstHeading ||= key;
       validCount += 1;
-    } else if (validCount >= 2) {
-      bodyStart = index;
+      return false;
     }
+    return validCount >= 2;
   });
   if (bodyStart < 0) return;
 

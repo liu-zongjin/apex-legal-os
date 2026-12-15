@@ -1,5 +1,10 @@
-from backend.article_structure import classify_article_block
 from bs4 import BeautifulSoup
+from docx import Document
+
+from backend.article_document_import import parse_docx
+from backend.article_structure import classify_article_block
+from backend.article_text import html_to_processing_text
+from backend.library_law_review import law_text_evidence
 from backend.web_article_html import extract_web_article_html
 
 from backend.main import (
@@ -33,6 +38,52 @@ def test_plain_text_html_uses_list_and_meta_classes():
     assert '<p class="body-document-meta">（2021）最高法民申5326号</p>' in html
     assert '<p class="body-list-item">（一）申请人基本情况；</p>' in html
     assert '<p class="body-heading">一、合同效力</p>' in html
+
+
+def test_word_toc_ends_before_first_body_chapter_and_section(tmp_path):
+    doc = Document()
+    entries = ['第一章 总 则', '第一节 一般规定', '第二章 登记', '第一节 一般规定']
+    for line in ['目　录', *entries, '第一章　总则', '第一节　一般规定', '第一条　适用本规定。']:
+        doc.add_paragraph(line)
+    path = tmp_path / 'chapters.docx'
+    doc.save(path)
+    body = BeautifulSoup(parse_docx(str(path))['content'], 'html.parser')
+    assert [p.get_text() for p in body.select('p.body-toc-entry')] == entries
+    assert body.select_one('p.body-heading').get_text() == '第一章　总则'
+    assert body.select_one('p.body-heading-secondary').get_text() == '第一节　一般规定'
+
+
+def test_word_statute_breaks_keep_provisions_subparagraphs_and_inline_styles(tmp_path):
+    doc = Document()
+    paragraph = doc.add_paragraph('第八条　适用本规定。\n 第九')
+    paragraph.add_run('条　申请人提交')
+    paragraph.add_run('以下材料：\n （一）申请书；').italic = True
+    paragraph.add_run('\n （二）附件 <甲> & 乙。\n 同条第二款参照第八条规定。\n')
+    paragraph.add_run('第十条').bold = True
+    paragraph.add_run('　其他事项。').underline = True
+    path = tmp_path / 'statute.docx'
+    doc.save(path)
+    content = parse_docx(str(path), preserve_source_format=True)['content']
+    body = BeautifulSoup(content, 'html.parser')
+    lines = [line.strip() for line in paragraph.text.splitlines()]
+    assert [p.get_text() for p in body.select('p')] == lines
+    assert [s.get_text() for s in body.select('p > strong')] == ['第八条', '第九条', '第十条']
+    assert [p.get_text() for p in body.select('p.body-list-item')] == lines[2:4]
+    assert [e.get_text().strip() for e in body.select('em')] == ['以下材料：', '（一）申请书；']
+    assert body.u.get_text().strip() == '其他事项。'
+    assert len(_split_article_paragraphs(content)) == len(lines)
+    assert not law_text_evidence(paragraph.text, html_to_processing_text(content))
+
+
+def test_word_manual_break_and_provision_references_stay_inside_ordinary_text(tmp_path):
+    doc = Document()
+    doc.add_paragraph('第九条规定如下。\n文中援引第十条 及其他规定。')
+    path = tmp_path / 'notes.docx'
+    doc.save(path)
+    body = BeautifulSoup(parse_docx(str(path))['content'], 'html.parser')
+    assert len(body.select('p')) == 1
+    assert body.p.br and not body.strong
+    assert body.p.get_text('\n') == doc.paragraphs[0].text
 
 
 def test_paragraph_index_does_not_use_list_item_as_heading_context():

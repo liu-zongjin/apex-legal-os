@@ -702,6 +702,7 @@ function renderWebArticleToc(root, imports) {
     const prefix = `web-import-${articleIndex}-`;
     const entries = webOutlineEntries(article, { decorate: true });
     const sourceEntries = article.querySelectorAll('.body-web-toc-entry');
+    if (entries.length && sourceEntries.length) markReaderSourceToc(article);
     const targetsBySource = new Map();
     article.querySelectorAll('[data-web-anchor]').forEach(node => {
       targetsBySource.set(node.dataset.webAnchor, node);
@@ -751,7 +752,7 @@ function renderWebArticleToc(root, imports) {
 function markLegacyWebToc(root) {
   const blocks = [...root.children];
   const titleIndex = blocks.slice(0, 30).findIndex(node =>
-    node.matches('p,h1,h2,h3,h4,h5,h6') && /^(?:目录|目次)[:：]?$/.test(node.textContent.trim()));
+    node.matches('p,h1,h2,h3,h4,h5,h6') && isArticleTocTitle(node.textContent));
   if (titleIndex < 0) return;
   const matched = [];
   const keys = new Set();
@@ -770,7 +771,8 @@ function markLegacyWebToc(root) {
     matched.push(row);
   }
   if (matched.length < 2) return;
-  for (const row of matched) {
+  const title = blocks[titleIndex];
+  for (const row of [title, ...matched]) {
     const paragraph = row.matches('p') ? row : document.createElement('p');
     if (paragraph !== row) {
       paragraph.style.cssText = row.style.cssText;
@@ -778,8 +780,18 @@ function markLegacyWebToc(root) {
       row.replaceWith(paragraph);
     }
     paragraph.classList.remove('body-heading', 'body-heading-secondary', 'body-label-heading', 'body-toc-entry');
-    paragraph.classList.add('body-web-toc-entry');
+    paragraph.classList.add(row === title ? 'body-web-toc-label' : 'body-web-toc-entry');
   }
+}
+
+// 原目录保留在 DOM 中，笔记、引文偏移和编辑器仍以完整原文为准。
+// 只有阅读视图隐藏这些节点，保存正文时净化器会移除临时属性。
+function markReaderSourceToc(root) {
+  // 有些旧文只给条目标了目录样式，标题仍是普通段落。
+  const label = root.querySelector('.body-toc-entry,.body-web-toc-entry')?.previousElementSibling;
+  if (label && isArticleTocTitle(label.textContent)) label.dataset.readerSourceToc = '';
+  root.querySelectorAll('.body-toc-heading,.body-toc-entry,.body-web-toc,.body-web-toc-label,.body-web-toc-entry')
+    .forEach(node => { node.dataset.readerSourceToc = ''; });
 }
 
 function enhanceArticleTocHtml(html, isWebArticle = false) {
@@ -797,11 +809,14 @@ function prepareArticleTocDom(root, isWebArticle) {
   // 兼容历史入库数据：旧版会把法条列举项、案号和裁判文书中的句子残片
   // 标成标题。只在显示层修复明确错误，不改写数据库中的原始正文。
   if (!explicitLayout) {
-    if (isWebArticle) markLegacyWebToc(root);
+    if (isWebArticle && !root.querySelector('p.body-toc-entry')) markLegacyWebToc(root);
     repairExistingArticleTocEntries(root);
     repairArticleBodyStructure(root);
     const generated = prepareArticleTocStructure(root, isWebArticle);
-    if (generated) return generated;
+    if (generated) {
+      if (root.querySelector('.body-web-toc-entry')) markReaderSourceToc(root);
+      return generated;
+    }
   }
 
   const tocEntries = Array.from(root.querySelectorAll('p.body-toc-entry, li.body-toc-entry'));
@@ -825,6 +840,7 @@ function prepareArticleTocDom(root, isWebArticle) {
       lastTocEntry.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING
     ));
 
+    if (!explicitLayout && !isWebArticle) restoreWordHeadingNumbers(tocEntries, headingCandidates);
     const headingsByText = new Map();
     headingCandidates.forEach(heading => {
       const key = normalizeArticleHeadingText(articleTocText(heading));
@@ -909,9 +925,11 @@ function prepareArticleTocDom(root, isWebArticle) {
     pdfTocEntries.forEach(entry => entry.remove());
   }
 
-  // 系统自动生成的目录只显示在左侧智能目录栏，不再插入正文。
-  // 原文自带的目录（如 Word 导入）保持原样。
+  // 仅移除临时生成的段落。未能定位正文的原目录仍可在阅读页查看。
   root.querySelectorAll('p.body-toc-generated').forEach(node => node.remove());
+  if (toc.some(item => item.targetKey) && root.querySelector('.body-toc-entry,.body-web-toc-entry')) {
+    markReaderSourceToc(root);
+  }
 
   return toc;
 }

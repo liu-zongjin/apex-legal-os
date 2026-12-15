@@ -307,6 +307,8 @@ body.dark-mode .sidebar-greeting-bar {
 
 .nav-section-header {
   display: flex;
+  width: 100%;
+  text-align: start;
   align-items: center;
   gap: 6px;                /* 拖拽手柄与标题之间的间距 */
   cursor: pointer;

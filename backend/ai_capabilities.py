@@ -11,7 +11,7 @@ _DISCOVERED = {}
 
 def document_model(model=''):
     """Resolve the provider that can actually receive document pages."""
-    selected = ai_config.canonical_model_id(model)
+    selected = ai_config.request_model_id(model)
     if selected not in ai_config.ALLOWED_MODELS:
         selected = ai_config.effective_default_model()
     if selected == 'workbuddy':
@@ -37,8 +37,11 @@ def image_input(model):
     # Verified provider/model interfaces, not a blanket “all new models” guess.
     if model == 'deepseek-flash':
         return True
-    if provider == 'cc2api':
-        return name.startswith(('claude-sonnet-', 'claude-opus-', 'claude-haiku-'))
+    if provider == 'qianwen':
+        base = re.sub(r'-(?:\d{4}-\d{2}-\d{2}|\d{4})$', '', name)
+        return base in {'qwen4-max', 'qwen4-35b-a3b', 'qwen3.8-flash', 'qwen3.8-max', 'qwen3.7-plus',
+                        'qwen3.7-max', 'qwen3.7-flash', 'qwen3.6-plus', 'qwen3.6-flash',
+                        'qwen3.5-plus', 'qwen3.5-flash'}
     if provider == 'doubao' and re.match(r'doubao-seed-2[.-][01]', name):
         return True
     if re.search(r'(?:^|/)(?:pro/)?(?:kimi-k2\.[56]|qwen[^/]*-vl|glm-4\.[15]v)', name, re.I):
@@ -65,14 +68,14 @@ async def resolve_image_input(model):
     cached = None
     try:
         url, key, real = api_config(model)
-        if not key or model.startswith('cc2api:'):
+        if not key or model.startswith('qianwen:'):
             return False
         revision = hashlib.sha256((url + '\0' + key + '\0' + real).encode()).hexdigest()
         cached = _DISCOVERED.get(revision)
         if cached and time.monotonic() - cached[0] < 900:
             return cached[1]
         parsed = urlsplit(url)
-        path = re.sub(r'/(?:chat/completions|responses|messages)$', '', parsed.path.rstrip('/')) + '/models'
+        path = re.sub(r'/(?:chat/completions|responses)$', '', parsed.path.rstrip('/')) + '/models'
         async with ai_http_client(timeout=httpx.Timeout(4.0)) as client:
             response = await client.get(urlunsplit((parsed.scheme, parsed.netloc, path, '', '')),
                                         headers={'Authorization': 'Bearer ' + key})

@@ -320,16 +320,9 @@
       .contract-paper { flex:none; height:520px; }
     }
     @media (max-width:560px) { .jm-section-content { padding:12px; } .jm-meta-grid { grid-template-columns:1fr; } }
-    @media (max-width:1100px) { .series-stats { grid-template-columns:repeat(3,1fr); } .series-common-strip { grid-template-columns:1fr; } }
+    @media (max-width:1100px) { .series-common-strip { grid-template-columns:1fr; } }
     @media (max-width:900px) {
-      .series-workspace-head { align-items:flex-start; padding:10px 12px; }
-      .series-workspace-actions .btn:not(.series-close-btn) { display:none; }
-      .series-workspace-body { padding:0 10px 90px; }
-      .series-public-grid,.series-public-parties { grid-template-columns:1fr; }
-      .series-public-grid .full { grid-column:auto; }
-      .series-sheet-bar { grid-template-columns:auto minmax(0,1fr) auto; }
-      .series-sheet-bar .btn:nth-of-type(n+2) { display:none; }
-      .series-stats { grid-template-columns:repeat(2,1fr); }
+      .series-public-parties { grid-template-columns:minmax(0,1fr); }
       /* 查看时复用普通案件的紧凑卡片；编辑主表时才保留逐字段表格。 */
       .series-mobile-child-list { padding:0 0 12px; }
       .series-mobile-child-card { padding-right:14px; cursor:pointer; }
@@ -338,15 +331,14 @@
       .series-table-wrap { max-height:none; border:0; background:transparent; overflow:visible; }
       .series-table { width:100%!important; min-width:0!important; display:block; table-layout:auto; }
       .series-table thead { display:none; }
-      .series-table tbody { display:grid; gap:8px; }
+      .series-table tbody { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--apex-space-2); }
       .series-table tr { display:block; padding:11px 12px; border:1px solid var(--line); border-radius:13px; background:var(--panel); }
-      .series-table td { position:static!important; width:auto!important; min-width:0!important; max-width:none!important; border:0; border-top:1px solid var(--line); padding:8px 0; background:transparent!important; }
+      .series-table td { position:static!important; inset:auto!important; z-index:auto!important; width:auto!important; min-width:0!important; max-width:none!important; border:0; border-top:1px solid var(--line); padding:8px 0; background:transparent!important; }
       .series-table td[data-series-column-key] { display:grid!important; grid-template-columns:minmax(78px,.78fr) minmax(0,1.5fr); gap:10px; align-items:start; }
-      .series-table td[data-series-column-key]::before { content:attr(data-series-mobile-label); color:var(--muted); font-size:11px; font-weight:650; line-height:1.5; overflow-wrap:anywhere; }
-      .series-table td[data-series-column-key="display_name"] { display:block!important; border-top:0; padding-top:0; }
-      .series-table td[data-series-column-key="display_name"]::before { display:none; }
-      .series-table td[data-series-column-key="display_name"] .series-cell-display { color:var(--text); font-size:15px; font-weight:720; line-height:1.45; }
-      .series-table td.series-cell-editing { position:relative!important; padding:4px 0; }
+      .series-table td[data-series-column-key]::before { content:attr(data-series-mobile-label); align-self:center; color:var(--muted); font-size:12px; font-weight:650; line-height:1.5; overflow-wrap:anywhere; }
+      .series-table .series-cell-rich-input { border-radius:var(--apex-radius-sm); background:var(--panel-soft); }
+      .series-table td.series-cell-editing:has(.series-choice-button) .series-cell-rich-input { grid-column:2; }
+      .series-table td.series-cell-editing { position:relative!important; padding:var(--apex-space-1) 0; scroll-margin-block:100px 50px; }
       .series-table td.series-cell-editing .series-cell-input { position:static!important; inset:auto!important; width:100%!important; height:auto!important; min-height:36px!important; }
       .series-table .series-select-cell { display:flex!important; align-items:center; gap:8px; border-top:0; padding:0 0 8px; }
       .series-table .series-select-cell.view-hidden { display:none!important; }

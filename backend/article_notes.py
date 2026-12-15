@@ -76,28 +76,25 @@ def create_router(
     @router.get("/api/notes/search")
     def search_notes(q: str = ""):
         """搜索笔记内容、选中文本及关联文章正文"""
-        import logging
-        logger = logging.getLogger(__name__)
-
-        conn = get_db()
         if not q:
-            conn.close()
             return {"notes": []}
 
-        like_q = f"%{q}%"
+        # A percentage or underscore in an excerpt is literal, just as in the notes tab.
+        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like_q = f"%{escaped}%"
 
         # 搜索范围：笔记内容(content) + 用户选中的文章片段(selected_text) + 关联文章正文(articles.content)
+        conn = get_db()
         rows = conn.execute(
             """SELECT n.id, n.article_id, n.content, n.selected_text, n.created_at, a.title
            FROM notes n
            JOIN articles a ON n.article_id = a.id
-           WHERE n.content LIKE ?
-              OR n.selected_text LIKE ?
-              OR a.content LIKE ?
+           WHERE n.content LIKE ? ESCAPE '\\'
+              OR n.selected_text LIKE ? ESCAPE '\\'
+              OR a.content LIKE ? ESCAPE '\\'
            ORDER BY n.created_at DESC""",
             (like_q, like_q, like_q)
         ).fetchall()
-        logger.info(f"search_notes: query={q}, result_count={len(rows)}")
         conn.close()
 
         notes = []

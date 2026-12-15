@@ -78,20 +78,54 @@
     border-radius: 10px;
   }
 
-  /* 顶部标签与工具栏：轻薄、单层、统一圆角。 */
-  .tab-bar {
-    background: rgba(250, 250, 252, .94);
-    border-bottom-color: rgba(15, 18, 24, .09);
-    backdrop-filter: saturate(150%) blur(18px);
-    -webkit-backdrop-filter: saturate(150%) blur(18px);
-  }
-
-  /* 案件页的两级导航共用底色，保留原有标签栏高度和点击范围。 */
-  #tab-bar:has(+ #tab-content-area > .tab-page.active[data-tab-type="case_manager"]) {
+  /* 顶栏沿用案件页的底色，在不同底色的内嵌页面上也平滑过渡。 */
+  #tab-bar {
     background: var(--bg-soft);
-    border-bottom-color: transparent;
+    border-bottom: 0;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+  }
+
+  #tab-bar::before {
+    content: "";
+    position: absolute;
+    inset: 100% 0 auto;
+    height: var(--apex-space-2);
+    background: linear-gradient(var(--bg-soft) 1px, transparent);
+    z-index: -1;
+    pointer-events: none;
+  }
+
+  /* 横向滚动会同时裁切纵向阴影。只扩展绘制空间，让下方工具栏仍可点击。 */
+  #tab-bar-tabs {
+    box-sizing: content-box;
+    padding-bottom: var(--apex-space-4);
+    pointer-events: none;
+  }
+
+  /* 让标签间隙也能横向滚动。命中区随可视区停留，只覆盖原有栏高。 */
+  #tab-bar-tabs::before {
+    content: "";
+    position: sticky;
+    left: 0;
+    z-index: -1;
+    flex: 0 0 100%;
+    margin-right: calc(-100% - var(--tab-gap));
+    pointer-events: auto;
+  }
+
+  #tab-bar-tabs > .tab-item {
+    pointer-events: auto;
+  }
+
+  .tab-bar-actions {
+    border-left: 0;
+    padding-left: var(--apex-space-3);
+  }
+
+  body:not(.no-open-tabs) .tab-bar-actions {
+    background: linear-gradient(transparent, var(--apex-border-subtle), transparent)
+      var(--apex-space-1) center / 1px var(--apex-space-5) no-repeat;
   }
 
   .tab-item.active {

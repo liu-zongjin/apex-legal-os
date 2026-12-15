@@ -427,7 +427,8 @@ function findCitationQuoteNode(root, quote) {
   // A provision's canonical title uses Arabic digits, while the rendered law
   // may use Chinese digits and split the label across inline elements.
   const number = citationProvisionNumber(normalized);
-  const blocks = [...root.querySelectorAll('p, li, blockquote, h1, h2, h3, h4, div.body-paragraph')];
+  const blocks = [...root.querySelectorAll('p, li, blockquote, h1, h2, h3, h4, div.body-paragraph')]
+    .filter(block => !block.closest('[data-reader-source-toc]'));
   if (number !== null) {
     return blocks.find(block => {
       const label = block.textContent.replace(/\s+/g, '').match(/^第([0-9〇零一二两三四五六七八九十百千万]+)条(?!之)/);
@@ -438,7 +439,9 @@ function findCitationQuoteNode(root, quote) {
   const candidates = [normalized.slice(0, 60), normalized.slice(0, 36), normalized.slice(0, 20)];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
   const nodes = [];
-  while (walker.nextNode()) nodes.push(walker.currentNode);
+  while (walker.nextNode()) {
+    if (!walker.currentNode.parentElement?.closest('[data-reader-source-toc]')) nodes.push(walker.currentNode);
+  }
   for (const candidate of candidates) {
     if (candidate.length < 6) continue;
     const compactCandidate = candidate.replace(/\s+/g, '');
@@ -449,12 +452,20 @@ function findCitationQuoteNode(root, quote) {
   return null;
 }
 
+// 搜索摘要与旧笔记保留原文偏移。命中隐藏目录时，跟随目录链接定位到正文。
+function readerTocDestination(element, bodyEl) {
+  const entry = element?.closest('[data-reader-source-toc]');
+  if (!entry) return element;
+  const key = entry.querySelector('[data-article-toc-target]')?.dataset.articleTocTarget;
+  return key && bodyEl?.querySelector(`[data-article-toc-anchor="${CSS.escape(key)}"]`);
+}
+
 function highlightCitationTarget(targetNode, bodyEl, scroller = null) {
   if (!targetNode || !bodyEl) return;
   bodyEl.querySelectorAll('.citation-target-highlight').forEach(el => {
     el.classList.remove('citation-target-highlight');
   });
-  const element = targetNode.nodeType === Node.TEXT_NODE ? targetNode.parentElement : targetNode;
+  const element = readerTocDestination(targetNode.nodeType === Node.TEXT_NODE ? targetNode.parentElement : targetNode, bodyEl);
   const block = element?.closest('p, li, blockquote, h1, h2, h3, h4, div.body-paragraph') || element;
   if (!block || block === bodyEl) return;
   block.classList.add('citation-target-highlight');
@@ -976,7 +987,7 @@ function highlightVisibleText(root, keyword, sectionName = '正文') {
       const parent = node.parentElement;
       if (!parent || !node.nodeValue) return NodeFilter.FILTER_REJECT;
       if (parent.isContentEditable) return NodeFilter.FILTER_REJECT;
-      if (parent.closest('script,style,textarea,input,button,mark.detail-search-mark,.note-anchor-badge,.pdf-source-text,.pdf-page-note-btn,.pdf-page-note-badge')) {
+      if (parent.closest('[data-reader-source-toc],script,style,textarea,input,button,mark.detail-search-mark,.note-anchor-badge,.pdf-source-text,.pdf-page-note-btn,.pdf-page-note-badge')) {
         return NodeFilter.FILTER_REJECT;
       }
       return NodeFilter.FILTER_ACCEPT;

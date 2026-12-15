@@ -10,8 +10,10 @@ function toggleSection(sectionName) {
 
   if (!header || !content) return;
 
-  header.classList.toggle('collapsed');
-  content.classList.toggle('collapsed');
+  const collapsed = content.classList.toggle('collapsed');
+  header.classList.toggle('collapsed', collapsed);
+  header.setAttribute('aria-expanded', String(!collapsed));
+  content.inert = collapsed;
 }
 
 /* ─────────────────────────────────────────────
@@ -684,10 +686,7 @@ function resetTabsToDefault() {
   });
   
   // 2. 移除所有已打开的标签页内容元素
-  tabState.tabs.forEach(tab => {
-    const pageEl = $(tab.id);
-    if (pageEl) pageEl.remove();
-  });
+  tabState.tabs.forEach(removeClosedTabPage);
   
   // 3. 重置标签状态
   tabState.tabs = [];
@@ -791,7 +790,13 @@ function initTabBarEvents() {
       if (workspaceKind) {
         e.preventDefault();
         e.stopPropagation();
-        showWorkspaceTabMenu(workspaceKind);
+        const directTab = tabItem.dataset.directTabId;
+        if (directTab && tabState.activeTabId !== directTab && !e.target.closest('.workspace-tab-chevron')) {
+          hideWorkspaceTabMenu(workspaceKind);
+          switchTab(directTab);
+        } else {
+          showWorkspaceTabMenu(workspaceKind);
+        }
         return;
       }
       if (tabItem.classList.contains('article-tab-group')) {
@@ -810,7 +815,10 @@ function initTabBarEvents() {
     if (!group) return;
     const workspaceKind = group.dataset.workspaceGroup || '';
 
-    if (e.key === 'ArrowDown' && e.target === group) {
+    if (group.dataset.directTabId && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      group.click();
+    } else if (e.key === 'ArrowDown' && e.target === group) {
       e.preventDefault();
       if (workspaceKind) showWorkspaceTabMenu(workspaceKind, true);
       else showArticleTabMenu(true);

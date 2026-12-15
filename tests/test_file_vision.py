@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import httpx
 
-from backend import ai_capabilities, ai_custom, ai_input, ai_context, ai_responses, case_files, cc2api_bridge, main
+from backend import ai_capabilities, ai_custom, ai_input, ai_context, ai_responses, case_files, main
 from backend.case_automation import bind_case_folder, ensure_case_automation_schema
 
 
@@ -101,7 +101,7 @@ class FileVisionTests(unittest.TestCase):
 
     def test_capability_is_not_tied_to_deepseek_and_custom_declaration_is_validated(self):
         for model in ('deepseek-flash', 'doubao:Doubao-Seed-2.0-pro',
-                      'Pro/moonshotai/Kimi-K2.6', 'cc2api:claude-sonnet-4-6'):
+                      'Pro/moonshotai/Kimi-K2.6', 'qianwen:qwen3.8-flash'):
             self.assertTrue(ai_capabilities.image_input(model), model)
         self.assertFalse(ai_capabilities.image_input('deepseek-v4-pro'))
         with patch.object(ai_custom, 'PATH', self.root / 'custom.json'):
@@ -239,28 +239,6 @@ class VisionTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status_code, 200)
         self.assertEqual(seen[0]['input'][0]['content'][1]['type'], 'input_image')
         self.assertFalse(seen[0]['store'])
-
-    async def test_claude_bridge_sends_images_via_structured_stdin_with_tools_disabled(self):
-        seen = {}
-        class Process:
-            returncode = 0
-            async def communicate(self, data=None):
-                seen['input'] = json.loads(data)
-                return (json.dumps({'type': 'result', 'subtype': 'success', 'result': '视觉回答。'}).encode() + b'\n', b'')
-        async def create(*args, **kwargs):
-            seen['args'] = args
-            return Process()
-        with patch.object(cc2api_bridge, 'client_path', return_value='/anonymous/claude'), \
-             patch.object(cc2api_bridge.asyncio, 'create_subprocess_exec', create):
-            result = await cc2api_bridge.call_cc2api('https://anonymous.invalid/v1/messages', 'fixture-key',
-                'claude-sonnet-4-6', [{'role': 'user', 'content': [{'type': 'text', 'text': '第1页'},
-                 {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,YQ=='}}]}])
-        self.assertEqual(result.status_code, 200)
-        self.assertIn('--input-format', seen['args'])
-        self.assertIn('--no-session-persistence', seen['args'])
-        self.assertEqual(seen['args'][seen['args'].index('--tools') + 1], '')
-        self.assertEqual(seen['input']['message']['content'][1]['type'], 'image')
-        self.assertNotIn('fixture-key', ' '.join(seen['args']))
 
     async def test_image_data_is_not_counted_as_base64_text_tokens(self):
         messages = [{'role': 'user', 'content': [{'type': 'text', 'text': '第1页'},

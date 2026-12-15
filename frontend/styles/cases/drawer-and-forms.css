@@ -387,11 +387,6 @@
       word-break: break-all; overflow-wrap: anywhere;
     }
     .court-card.court-card-clickable { cursor: pointer; }
-    .court-card.court-card-clickable .court-card-head,
-    .court-card.court-card-clickable .court-card-meta,
-    .court-card.court-card-clickable .court-card-detail { pointer-events: none; }
-    .court-card.court-card-clickable .court-card-actions { pointer-events: auto; }
-    .court-card.court-card-clickable .court-card-meta .court-meta-link { pointer-events: auto; }
     html.dark-mode .court-case-detail-dialog,
     body.dark-mode .court-case-detail-dialog { background: #0f1724; border-color: var(--border); color: var(--text); }
     html.dark-mode .court-case-detail-dialog .court-link-head,

@@ -70,6 +70,7 @@ from .mail_imap_metadata import (
     _mail_subjects_map,
 )
 from .mail_mime import (
+    _attachment_parts,
     _attachments,
     _body_html,
     _body_text,
@@ -119,6 +120,10 @@ MAX_COLLECT_UIDS = 20
 ATTACHMENT_EXTENSIONS = (
     ".pdf", ".jpg", ".jpeg", ".png", ".ofd", ".doc", ".docx",
     ".xls", ".xlsx", ".zip", ".rar", ".et", ".wps",
+)
+# Additional preview formats can be saved explicitly, without expanding invoice scans.
+_SELECTED_ATTACHMENT_EXTENSIONS = ATTACHMENT_EXTENSIONS + (
+    ".gif", ".webp", ".txt", ".md", ".csv", ".json", ".xml", ".log",
 )
 
 _BASE_DIR = Path(os.environ.get('LEGAL_KB_RUNTIME_DIR', str(Path(__file__).resolve().parent.parent)))
@@ -767,13 +772,29 @@ def classify_inbox_english(
         _safe_logout(client)
 
 
+def _verify_cached_uid(client: imaplib.IMAP4_SSL, uid: str) -> None:
+    try:
+        status, records = client.uid("fetch", uid, "(UID)")
+    except imaplib.IMAP4.error as exc:
+        raise QQMailMCPError("无法核对缓存邮件，请刷新列表后重试") from exc
+    uid_pattern = re.compile(rb"(?:^|[ (])UID " + uid.encode("ascii") + rb"(?=[ )]|$)", re.IGNORECASE)
+    if status != "OK" or not any(isinstance(record, bytes) and uid_pattern.search(record)
+                                 for record in records or ()):
+        raise QQMailMCPError("邮件可能已移动或删除，请刷新列表")
+
+
+def valid_mail_uid(uid: str) -> bool:
+    return bool(re.fullmatch(r"[1-9][0-9]{0,9}", uid)) and int(uid) <= 4294967295
+
+
 def read_mail(
     uid: str, account: str = "qq_mail", folder: str = "inbox", *,
     expected_scope: Optional[str] = None, verify_cached: bool = False,
+    on_attachment: Optional[Callable[[str, str, bytes], None]] = None,
 ) -> Dict[str, Any]:
     """读取指定邮件的完整详情，含正文与附件信息。"""
     uid = str(uid)
-    if not re.fullmatch(r"[1-9][0-9]{0,9}", uid) or int(uid) > 4294967295:
+    if not valid_mail_uid(uid):
         raise QQMailMCPError("无效的单封邮件编号")
     cached_check = verify_cached and expected_scope is not None
     client = _connect(account)
@@ -786,14 +807,7 @@ def read_mail(
                 client, _folder_name(folder, account), readonly=folder != "inbox", expected_scope=expected_scope,
             )
         if cached_check:
-            try:
-                status, records = client.uid("fetch", uid, "(UID)")
-            except imaplib.IMAP4.error as exc:
-                raise QQMailMCPError("无法核对缓存邮件，请刷新列表后重试") from exc
-            uid_pattern = re.compile(rb"(?:^|[ (])UID " + uid.encode("ascii") + rb"(?=[ )]|$)", re.IGNORECASE)
-            if status != "OK" or not any(isinstance(record, bytes) and uid_pattern.search(record)
-                                         for record in records or ()):
-                raise QQMailMCPError("邮件可能已移动或删除，请刷新列表")
+            _verify_cached_uid(client, uid)
             if folder == "inbox":
                 _store_mail_read_flag(client, uid, True)
                 _update_cached_read_state(account, uid, True, folder, scope)
@@ -817,7 +831,7 @@ def read_mail(
             "body_html": _body_html(message),
             "body_render_version": 3,
             "body_complete": True,
-            "attachments": _attachments(message),
+            "attachments": _attachments(message, on_attachment=on_attachment),
         }
         if folder == "drafts":
             detail["bcc"] = _message_header(message, raw, "Bcc")
@@ -826,6 +840,31 @@ def read_mail(
     if folder == "inbox":
         _update_cached_read_state(account, uid, True, folder, scope)
     return detail
+
+
+def read_attachment(
+    uid: str, attachment_id: str, *, account: str, folder: str, expected_scope: str,
+    cached: Optional[Tuple[str, bytes]] = None,
+) -> Optional[Tuple[str, bytes]]:
+    """Read one named MIME part without setting Seen or collecting files."""
+    if not valid_mail_uid(uid) or not expected_scope:
+        raise QQMailMCPError("缺少有效的邮件标识")
+    mailbox = _folder_name(folder, account)
+    client = _connect(account)
+    try:
+        _select_mailbox_scope(client, mailbox, expected_scope=expected_scope)
+        if cached is not None:
+            _verify_cached_uid(client, uid)
+            return cached
+        message, _ = _fetch_message(client, uid, folder, account, _selected=True, _peek=True)
+    except (imaplib.IMAP4.error, OSError) as exc:
+        raise QQMailMCPError("读取附件失败，请检查邮箱连接后重试") from exc
+    finally:
+        _safe_logout(client)
+    for part_id, filename, part in _attachment_parts(message):
+        if part_id == attachment_id:
+            return filename, part.get_payload(decode=True) or b""
+    return None
 
 
 def collect_attachments(
@@ -845,21 +884,14 @@ def collect_attachments(
     folder = Path(destination_dir) if destination_dir is not None else (_BASE_DIR / "uploads" / "邮箱附件" / account / _datetime.datetime.now().strftime("%Y-%m"))
     folder.mkdir(parents=True, exist_ok=True)
     wanted_ids = {str(item) for item in (attachment_ids or []) if str(item).isdigit()}
+    allowed = _SELECTED_ATTACHMENT_EXTENSIONS if wanted_ids else ATTACHMENT_EXTENSIONS
     if progress: progress(status="saving", phase="正在保存邮箱附件", total_files=sum(not wanted_ids or item["id"] in wanted_ids for item in _attachments(message)))
     with _DOWNLOAD_LOCK:
-        for part_index, part in enumerate(message.walk()):
-            if part.get_content_maintype() == "multipart":
-                continue
-            if wanted_ids and str(part_index) not in wanted_ids:
-                continue
-            filename = part.get_filename()
-            if not filename:
-                continue
-            filename = _decode_text(filename).strip()
-            if not filename:
+        for part_id, filename, part in _attachment_parts(message):
+            if wanted_ids and part_id not in wanted_ids:
                 continue
             suffix = Path(filename).suffix.lower()
-            if suffix not in ATTACHMENT_EXTENSIONS:
+            if suffix not in allowed:
                 skipped.append(filename)
                 continue
             target = folder / _safe_filename(uid, filename)

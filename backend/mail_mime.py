@@ -284,23 +284,29 @@ def _body_html(message: email.message.Message) -> str:
     return "\n".join(fragments) if has_html else ""
 
 
-def _attachments(message: email.message.Message) -> List[Dict[str, Any]]:
-    result = []
+def _attachment_parts(message: email.message.Message):
+    """Use the original MIME walk index even for nested or identically named files."""
     for part_index, part in enumerate(message.walk()):
         if part.get_content_maintype() == "multipart":
             continue
-        filename = part.get_filename()
-        if not filename:
-            continue
-        filename = _decode_text(filename).strip()
-        if not filename:
-            continue
+        filename = _decode_text(part.get_filename()).strip()
+        if filename:
+            yield str(part_index), filename, part
+
+
+def _attachments(message: email.message.Message, *, on_attachment=None) -> List[Dict[str, Any]]:
+    result = []
+    for part_id, filename, part in _attachment_parts(message):
+        payload = part.get_payload(decode=True) or b""
+        if on_attachment is not None:
+            on_attachment(part_id, filename, payload)
         result.append({
-            "id": str(part_index),
+            "id": part_id,
             "filename": filename,
-            "size": len(part.get_payload(decode=True) or b""),
+            "size": len(payload),
             "content_type": part.get_content_type(),
         })
+        del payload  # Release uncached bytes before decoding another large attachment.
     return result
 
 

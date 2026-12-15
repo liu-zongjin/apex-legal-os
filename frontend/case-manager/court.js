@@ -139,6 +139,68 @@ const courtKindTabs = [
   { value: 'hearings', label: '开庭扫描' },
   { value: 'readings', label: '在线阅卷' },
 ];
+const courtIcons = {
+  all: 'M3 13 5.5 5h13l2.5 8v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm0 0h5l1.5 3h5l1.5-3h5',
+  todo: 'M20 12a8.5 8.5 0 1 1-5-7.75M8 11l4 4 9-10',
+  message: 'M5 5h14q2.5 0 2.5 2.5v9q0 2.5-2.5 2.5H5q-2.5 0-2.5-2.5v-9Q2.5 5 5 5ZM3 7l8 6q1 .75 2 0l8-6',
+  delivery: 'M14 2.5H6.5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8ZM14 3v5h5M8.5 12h7m-7 4H13',
+  hearings: 'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2Zm2-2v4m10-4v4M3 10h18M7 14h2m3 0h1m3 0h1M7 17h2m3 0h1',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6',
+  filter: 'M3 7h3m5 0h10M3 17h10m5 0h3M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Zm7 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z',
+  settings: 'M10 2.5h4l.65 2.3 2.1 1.2 2.3-.55 2 3.5-1.65 1.7v2.7l1.65 1.7-2 3.5-2.3-.55-2.1 1.2-.65 2.3h-4l-.65-2.3-2.1-1.2-2.3.55-2-3.5 1.65-1.7v-2.7l-1.65-1.7 2-3.5 2.3.55 2.1-1.2ZM15.4 12a3.4 3.4 0 1 1-6.8 0 3.4 3.4 0 1 1 6.8 0Z',
+  link: 'M9 14l6-6M7.5 10 5 12.5a4.6 4.6 0 1 0 6.5 6.5l2.5-2.5M16.5 14l2.5-2.5A4.6 4.6 0 1 0 12.5 5L10 7.5',
+  external: 'M14 4h6v6m0-6-9 9m-1-8H6a2 2 0 0 0-2 2v11q0 2 2 2h11q2 0 2-2v-4',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 15v3q0 2 2 2h12q2 0 2-2v-3',
+  archive: 'M3 4h18v5H3zM5 9v10q0 1 1 1h12q1 0 1-1V9m-9 4h4',
+  read: 'M3 12l5 5L19 6',
+  chat: 'M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8l-5 3v-3a3 3 0 0 1-2-3V7a3 3 0 0 1 3-3Zm2 6h8m-8 4h5',
+  detail: 'M12 21a9 9 0 1 0 0-18 9 9 0 1 0 0 18Zm0-10v5m0-9v.5',
+};
+function courtIcon(name) {
+  const path = courtIcons[name] || CASE_DETAIL_ICONS[name];
+  return `<svg class="court-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+}
+function courtKindIcon(kind) {
+  const names = { cases: 'case', layy: 'memo', readings: 'notes', hearings: 'hearings', todo: 'todo', message: 'message', delivery: 'delivery' };
+  return courtIcon(Object.hasOwn(names, kind) ? names[kind] : 'all');
+}
+function courtCardSymbol(kind, unread = false) {
+  return `<div class="court-symbol court-kind-badge kind-${esc(kind)}">${courtKindIcon(kind)}${unread ? '<span class="court-unread-dot" role="img" aria-label="未读" title="未读"></span>' : ''}</div>`;
+}
+function courtCounts(co, status) {
+  return {
+    ...(co.counts || {}),
+    total: Number(status.record_count ?? co.counts?.total ?? 0),
+    todo: Number(status.todo_count ?? co.counts?.todo ?? 0),
+    message: Number(status.message_count ?? co.counts?.message ?? 0),
+    delivery: Number(status.delivery_count ?? co.counts?.delivery ?? 0),
+    cases: Number(status.case_count || 0),
+    layy: Number(status.layy_count || 0),
+    hearings: Number(status.hearing_count || 0),
+  };
+}
+function courtNavigation(co, status, counts) {
+  const tabs = courtKindTabs.map(({value, label}) => {
+    const selected = co.kind === value;
+    const id = value === 'cases' ? 'courtCaseAjlbMenu' : value === 'layy' ? 'courtLayyAjlbMenu' : '';
+    const button = `<button type="button" class="tab ${selected ? 'active' : ''}" data-kind="${value}" aria-pressed="${selected}" ${id ? `aria-controls="${id}" aria-expanded="false"` : ''} onclick="courtSelectKind('${value}')">${courtKindIcon(value)}${label}<span class="tab-count">${Number(counts[value || 'total'] || 0)}</span></button>`;
+    if (!id) return button;
+    const menu = courtAjlbMenuHtml(co, status, value);
+    return `<span class="court-kind-tab-wrap">${button}<div class="court-kind-hover-menu" id="${id}">${menu}</div></span>`;
+  }).join('');
+  return `<nav class="court-kind-tabs" id="courtKindTabs" aria-label="一张网分类">${tabs}</nav>`;
+}
+function courtSearchControls(co, placeholder, reading = false) {
+  return `<div class="court-search-controls">
+    <div class="court-query">${courtIcon('search')}<input class="input search" id="courtSearch" value="${esc(co.q)}" aria-label="${placeholder}" title="${placeholder}" placeholder="${placeholder}" autocomplete="off" oninput="courtSearchInput(this)"></div>
+    ${reading ? '' : `<label class="court-unread-filter" ${courtIsEntityKind() ? 'hidden' : ''}><input type="checkbox" id="courtUnreadOnly" onchange="courtToggleUnread(this)" ${co.unread?'checked':''}>仅未读</label>
+    <button class="btn court-adv-toggle" id="courtAdvToggle" aria-controls="courtAdvancedSearch" aria-expanded="false" type="button" onclick="courtToggleAdvancedSearch()">${courtIcon('filter')}高级搜索</button>`}
+    <span id="courtTotalCount" class="court-result-count">共 ${esc(co.total)} 条</span>
+  </div>`;
+}
+function courtEmpty(text) {
+  return `<div class="empty court-empty">${courtIcon('all')}<span>${text}</span></div>`;
+}
 let courtCaseDetailId = 0;
 function openCourtCaseDetail(id) {
   const old = $('courtCaseDetailModal'); if (old) old.remove();
@@ -410,6 +472,7 @@ function courtCaseCard(item) {
   ].filter(Boolean);
   const detailParts = [courtDetailRow('案由', item.cause), courtDetailRow('当事人', item.parties)].join('');
   return `<article class="court-card court-card-clickable" onclick="openCourtCaseDetail(${Number(item.id)})" title="点击查看官网案件详情">
+    ${courtCardSymbol('cases')}
     <header class="court-card-head">
       <div class="court-card-title">
         <span class="court-kind-badge kind-cases">${esc(item.business_type || courtCaseAjlbLabel(item.ajlb))}</span>
@@ -417,9 +480,13 @@ function courtCaseCard(item) {
       </div>
       <time class="court-card-time">${esc(time)}</time>
     </header>
-    <div class="court-card-meta">${metaParts.join('<span class="court-meta-sep">·</span>')}</div>
-    ${detailParts ? `<div class="court-card-detail">${detailParts}</div>` : ''}
-    <div class="court-card-actions">${linked ? `<button class="court-action primary" onclick="event.stopPropagation();openDetail('cases', ${linked})">打开本地案件</button>` : ''}<button class="court-action ${linked ? '' : 'primary'}" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${linked ? '重新关联' : '关联案件'}</button></div>
+    <div class="court-card-meta">${metaParts.join('')}</div>
+    <div class="court-card-foot">
+      ${detailParts ? `<div class="court-card-detail">${detailParts}</div>` : ''}
+      <div class="court-card-actions">
+        <button class="court-action" type="button" onclick="event.stopPropagation();openCourtCaseDetail(${Number(item.id)})">${courtIcon('detail')}查看详情</button>
+        ${linked ? `<button class="court-action emphasized" onclick="event.stopPropagation();openDetail('cases', ${linked})">${courtIcon('case')}打开本地案件</button>` : ''}<button class="court-action ${linked ? '' : 'emphasized'}" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${courtIcon('link')}${linked ? '重新关联' : '关联案件'}</button></div>
+    </div>
   </article>`;
 }
 function courtHearingCardsHtml(items) {
@@ -461,7 +528,7 @@ function courtLayyStatusClass(status) {
   const t = courtLayyStatusText(status);
   if (/^审查合格|^审查通过|^已立案/.test(t)) return 'ok';
   if (/^审查不通过|^不予立案|^申请失效|^提交失败/.test(t)) return 'err';
-  if (/^待提交|^待审核|^退回补充材料|^待补充材料/.test(t)) return 'pending';
+  if (/^待提交|^待法院审核|^待审核|^退回补充材料|^待补充材料/.test(t)) return 'pending';
   return '';
 }
 function courtLayyLatestAudit(item) {
@@ -490,12 +557,11 @@ function courtLayyCard(item) {
   const metaParts = [
     item.court_name ? `<span>${esc(item.court_name)}</span>` : '',
     item.case_type ? `<span>${esc(item.case_type)}</span>` : '',
-    statusText ? `<span class="court-meta-status ${courtLayyStatusClass(item.status)}" title="${esc(statusTitle)}">${esc(statusText)}</span>` : '',
-    item.review_comment ? `<span class="court-meta-review" title="审核意见：${esc(item.review_comment)}">${esc(item.review_comment)}</span>` : '',
+    statusText ? `<span class="court-meta-status ${courtLayyStatusClass(statusText)}" title="${esc(statusTitle)}">${esc(statusText)}</span>` : '',
   ].filter(Boolean);
   const detailParts = [courtDetailRow('当事人', item.parties), courtDetailRow('案由', item.cause), courtDetailRow('审核意见', item.review_comment)].join('');
-  const cardTitle = ['法院审核状态：' + (statusText || '—'), item.review_comment ? '审核意见：' + item.review_comment : ''].filter(Boolean).join('；') || '立案预约';
   return `<article class="court-card court-card-clickable" onclick="openCourtLayyDetail(${Number(item.id)})" title="点击查看立案预约详情">
+    ${courtCardSymbol('layy')}
     <header class="court-card-head">
       <div class="court-card-title">
         <span class="court-kind-badge kind-layy">立案预约</span>
@@ -503,9 +569,13 @@ function courtLayyCard(item) {
       </div>
       <time class="court-card-time">${esc(time)}</time>
     </header>
-    <div class="court-card-meta">${metaParts.join('<span class="court-meta-sep">·</span>')}</div>
-    ${detailParts ? `<div class="court-card-detail">${detailParts}</div>` : ''}
-    <div class="court-card-actions">${linked ? `<button class="court-action primary" onclick="event.stopPropagation();openDetail('cases', ${linked})">打开本地案件</button>` : ''}<button class="court-action ${linked ? '' : 'primary'}" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${linked ? '重新关联' : '关联案件'}</button></div>
+    <div class="court-card-meta">${metaParts.join('')}</div>
+    <div class="court-card-foot">
+      ${detailParts ? `<div class="court-card-detail">${detailParts}</div>` : ''}
+      <div class="court-card-actions">
+        <button class="court-action" type="button" onclick="event.stopPropagation();openCourtLayyDetail(${Number(item.id)})">${courtIcon('detail')}查看详情</button>
+        ${linked ? `<button class="court-action emphasized" onclick="event.stopPropagation();openDetail('cases', ${linked})">${courtIcon('case')}打开本地案件</button>` : ''}<button class="court-action ${linked ? '' : 'emphasized'}" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${courtIcon('link')}${linked ? '重新关联' : '关联案件'}</button></div>
+    </div>
   </article>`;
 }
 let courtLayyDetailId = 0;
@@ -646,19 +716,20 @@ function courtHearingCard(item) {
     item.case_number ? `<span class="court-meta-case">${esc(item.case_number)}</span>` : '',
     item.court_name ? `<span>${esc(item.court_name)}</span>` : '',
     item.hearing_type ? `<span>${esc(item.hearing_type)}</span>` : '',
-    linked ? `<span class="court-meta-linked">已关联：${esc(item.linked_case_title || '本地案件')}</span>` : '',
+    linked ? `<span class="court-meta-hearing-link" title="已关联 · ${esc(item.linked_case_title || '本地案件')}">已关联：${esc(item.linked_case_title || '本地案件')}</span>` : '',
     !linked && item.suggested_case_id ? `<span>建议关联：${esc(item.suggested_case_title)}</span>` : '',
   ].filter(Boolean);
   const detailParts = [courtDetailRow('开庭地点', item.location), courtDetailRow('承办人', item.judge), courtDetailRow('状态', item.status)].join('');
   const actions = [
-    `<button class="court-action" type="button" onclick="openCourtHearingDetail(${Number(item.id)})">查看详情</button>`,
-    linked ? `<button class="court-action primary" type="button" onclick="event.stopPropagation();openDetail('cases', ${linked})">打开本地案件</button>` : '',
-    `<button class="court-action ${linked || item.suggested_case_id ? '' : 'primary'}" type="button" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${linked ? '重新关联' : '关联案件'}</button>`,
+    `<button class="court-action" type="button" onclick="event.stopPropagation();openCourtHearingDetail(${Number(item.id)})">${courtIcon('detail')}查看详情</button>`,
+    linked ? `<button class="court-action emphasized" type="button" onclick="event.stopPropagation();openDetail('cases', ${linked})">${courtIcon('case')}打开本地案件</button>` : '',
+    `<button class="court-action ${linked || item.suggested_case_id ? '' : 'emphasized'}" type="button" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${courtIcon('link')}${linked ? '重新关联' : '关联案件'}</button>`,
     added
       ? `<button class="court-action court-action-added" type="button" onclick="event.stopPropagation();switchTab('hearings')">已添加到开庭提醒</button>`
       : courtHearingReminderButton(item),
   ].join('');
   return `<article class="court-card court-card-clickable court-hearing-card ${past ? 'is-past' : ''}" onclick="openCourtHearingDetail(${Number(item.id)})" title="点击查看开庭扫描详情">
+    ${courtCardSymbol('hearings')}
     <header class="court-card-head">
       <div class="court-card-title">
         <span class="court-kind-badge kind-hearings">开庭扫描</span>
@@ -666,7 +737,7 @@ function courtHearingCard(item) {
       </div>
       ${courtHearingStampHtml(at)}
     </header>
-    ${metaParts.length ? `<div class="court-card-meta">${metaParts.join('<span class="court-meta-sep">·</span>')}</div>` : ''}
+    ${metaParts.length ? `<div class="court-card-meta">${metaParts.join('')}</div>` : ''}
     <div class="court-card-detail court-hearing-detail">
       <div class="court-hearing-details">${detailParts}</div>
       <div class="court-card-actions court-hearing-actions">${actions}</div>
@@ -677,55 +748,54 @@ function courtHearingReminderButton(item, buttonClass = 'court-action') {
   const linked = Number(item.linked_case_id || 0);
   const suggested = Number(item.suggested_case_id || 0);
   if (item.added || (!linked && !suggested)) return '';
-  return `<button class="${buttonClass} ${linked ? '' : 'primary'}" type="button" onclick="event.stopPropagation();courtAddHearingReminder(${Number(item.id)}, ${linked || suggested}, this)">${linked ? '添加到开庭提醒' : '确认关联并添加开庭'}</button>`;
+  const emphasis = buttonClass === 'btn' ? 'primary' : 'emphasized';
+  return `<button class="${buttonClass} ${linked ? '' : emphasis}" type="button" onclick="event.stopPropagation();courtAddHearingReminder(${Number(item.id)}, ${linked || suggested}, this)">${buttonClass === 'btn' ? '' : courtIcon('hearings')}${linked ? '添加到开庭提醒' : '确认关联并添加开庭'}</button>`;
 }
 function courtDeliveryArchiveButton(item, buttonClass = 'court-action') {
   const linked = Number(item.linked_case_id || 0);
   const suggested = Number(item.suggested_case_id || 0);
   if (item.kind !== 'delivery' || (!linked && !suggested) || (item.attachments?.length || 0) <= Number(item.case_archive_count || 0)) return '';
-  return `<button class="${buttonClass} primary" type="button" onclick="event.stopPropagation();courtConfirmDeliveryArchive(${Number(item.id)}, ${linked || suggested}, this)">${linked ? '归档全部文书' : '确认关联并归档'}</button>`;
+  return `<button class="${buttonClass} ${buttonClass === 'btn' ? 'primary' : 'emphasized'}" type="button" onclick="event.stopPropagation();courtConfirmDeliveryArchive(${Number(item.id)}, ${linked || suggested}, this)">${buttonClass === 'btn' ? '' : courtIcon('archive')}${linked ? '归档全部文书' : '确认关联并归档'}</button>`;
 }
 function courtCaseAjlbLabel(ajlb) {
   return ajlb === 'zx' ? '执行案件' : ajlb === 'pc' ? '破产案件' : '审判案件';
 }
-function courtCaseAjlbMenuHtml(co, status) {
-  const items = [
-    { value: 'sp', label: '审判案件', count: Number(status.case_trial_count || 0) },
-    { value: 'zx', label: '执行案件', count: Number(status.execute_case_count || 0) },
-    { value: 'pc', label: '破产案件', count: Number(status.bankruptcy_case_count || 0) },
-  ];
-  return items.map(item => `<button class="court-case-ajlb-item ${co.caseAjlb === item.value ? 'active' : ''}" type="button" data-ajlb="${item.value}" onclick="courtSelectCaseAjlb('${item.value}')"><span>${item.label}</span><b>${item.count}</b></button>`).join('');
+function courtAjlbCounts(co, status, kind) {
+  if (kind === 'cases') {
+    return {
+      sp: Number(status.case_trial_count || 0),
+      zx: Number(status.execute_case_count || 0),
+      pc: Number(status.bankruptcy_case_count || 0),
+    };
+  }
+  const counts = {
+    sp: Number(status.layy_trial_count || 0),
+    zx: Number(status.layy_execute_count || 0),
+    pc: Number(status.layy_bankruptcy_count || 0),
+  };
+  if (co.kind === 'layy' && !Object.values(counts).some(Boolean)) {
+    for (const item of co.items) counts[item.category === 'zx' || item.category === 'pc' ? item.category : 'sp']++;
+  }
+  return counts;
 }
-function courtCaseAjlbTabHtml(co, status) {
-  const menu = courtCaseAjlbMenuHtml(co, status);
-  return `<span class="court-kind-tab-wrap"><button class="tab ${co.kind==='cases'?'active':''}" data-kind="cases" onclick="courtSelectKind('cases')">我的案件<span class="tab-count">${Number(status.case_count || 0)}</span></button><div class="court-kind-hover-menu" id="courtCaseAjlbMenu">${menu}</div></span>`;
+function courtAjlbMenuHtml(co, status, kind) {
+  const selected = kind === 'cases' ? co.caseAjlb : co.layyAjlb;
+  const select = kind === 'cases' ? 'courtSelectCaseAjlb' : 'courtSelectLayyAjlb';
+  return Object.entries(courtAjlbCounts(co, status, kind)).map(([value, count]) =>
+    `<button class="court-case-ajlb-item ${selected === value ? 'active' : ''}" type="button" data-ajlb="${value}" onclick="${select}('${value}')"><span>${courtCaseAjlbLabel(value)}</span><b>${count}</b></button>`).join('');
+}
+function courtUpdateAjlbMenu(menu, co, status) {
+  const kind = menu.id === 'courtCaseAjlbMenu' ? 'cases' : 'layy';
+  const selected = kind === 'cases' ? co.caseAjlb : co.layyAjlb;
+  const counts = courtAjlbCounts(co, status, kind);
+  for (const entry of menu.querySelectorAll('[data-ajlb]')) {
+    entry.classList.toggle('active', entry.dataset.ajlb === selected);
+    entry.querySelector('b').textContent = String(counts[entry.dataset.ajlb]);
+  }
 }
 function courtSelectCaseAjlb(ajlb) {
   state.courtOnline.caseAjlb = ajlb;
-  state.courtOnline.kind = 'cases';
-  state.courtOnline.page = 1;
-  loadCourtOnline();
-}
-function courtLayyAjlbMenuHtml(co, status) {
-  let sp = Number(status.layy_trial_count || 0);
-  let zx = Number(status.layy_execute_count || 0);
-  let pc = Number(status.layy_bankruptcy_count || 0);
-  if (!sp && !zx && !pc && Array.isArray(co.items) && co.items.length) {
-    co.items.forEach(i => {
-      const c = i.category === 'zx' ? 'zx' : i.category === 'pc' ? 'pc' : 'sp';
-      if (c === 'zx') zx += 1; else if (c === 'pc') pc += 1; else sp += 1;
-    });
-  }
-  const items = [
-    { value: 'sp', label: '审判案件', count: sp },
-    { value: 'zx', label: '执行案件', count: zx },
-    { value: 'pc', label: '破产案件', count: pc },
-  ];
-  return items.map(item => `<button class="court-case-ajlb-item ${co.layyAjlb === item.value ? 'active' : ''}" type="button" data-ajlb="${item.value}" onclick="courtSelectLayyAjlb('${item.value}')"><span>${item.label}</span><b>${item.count}</b></button>`).join('');
-}
-function courtLayyAjlbTabHtml(co, status) {
-  const menu = courtLayyAjlbMenuHtml(co, status);
-  return `<span class="court-kind-tab-wrap"><button class="tab ${co.kind==='layy'?'active':''}" data-kind="layy" onclick="courtSelectKind('layy')">立案预约<span class="tab-count">${Number(status.layy_count || 0)}</span></button><div class="court-kind-hover-menu" id="courtLayyAjlbMenu">${menu}</div></span>`;
+  courtSelectKind('cases');
 }
 function courtSyncBannerHtml(sync = state.courtOnline.sync) {
   if (!sync || sync.phase === 'idle') return '';
@@ -748,9 +818,7 @@ function courtSetSyncFeedback(phase, message) {
 }
 function courtSelectLayyAjlb(ajlb) {
   state.courtOnline.layyAjlb = ajlb;
-  state.courtOnline.kind = 'layy';
-  state.courtOnline.page = 1;
-  loadCourtOnline();
+  courtSelectKind('layy');
 }
 function courtRefreshZeroMenuCounts(wrap) {
   const menu = wrap && wrap.querySelector('.court-kind-hover-menu');
@@ -760,15 +828,19 @@ function courtRefreshZeroMenuCounts(wrap) {
   const zero = Array.from(badges).every(b => b.textContent === '0');
   if (!zero) return;
   const st = state.courtOnline.status || {};
-  if (!Number(st.layy_count) && !Number(st.case_count)) return;
+  if (!Number(menu.id === 'courtCaseAjlbMenu' ? st.case_count : st.layy_count)) return;
+  // 补取子分类计数时保留已展开的菜单和焦点，不重建阅卷列表。
+  const sequence = courtOnlineLoadSequence;
   api(`${CO_API}/status`, { bypassOffline: true })
-    .then(s => { state.courtOnline.status = s; if (activeTab === 'courtOnline') renderCourtOnline(); })
-    .catch(() => {});
+    .then(status => {
+      if (menu.isConnected && sequence === courtOnlineLoadSequence) courtUpdateAjlbMenu(menu, state.courtOnline, status);
+    })
+    .catch(() => { /* 保留现有计数，下次打开菜单再尝试。 */ });
 }
 function positionCourtKindHoverMenu(menu) {
   if (!menu) return;
   menu.style.left = '0px';
-  const maxRight = document.documentElement.clientWidth - 8;
+  const maxRight = menu.closest('.court-filter-toolbar').getBoundingClientRect().right - 8;
   const overflow = menu.getBoundingClientRect().right - maxRight;
   if (overflow > 0) menu.style.left = '-' + Math.ceil(overflow) + 'px';
 }
@@ -782,31 +854,42 @@ function bindCourtKindHoverMenus() {
     if (wrap.dataset.hoverBound) return;
     wrap.dataset.hoverBound = '1';
     const menu = wrap.querySelector('.court-kind-hover-menu');
-    const tabs = wrap.closest('.court-kind-tabs');
+    const tab = wrap.querySelector('.tab');
     let timer = null;
     const show = () => {
       clearTimeout(timer);
+      if (wrap.classList.contains('menu-open')) return;
       wrap.classList.add('menu-open');
-      if (tabs) tabs.classList.add('menu-open');
+      tab.setAttribute('aria-expanded', 'true');
       positionCourtKindHoverMenu(menu);
       courtRefreshZeroMenuCounts(wrap);
     };
+    const hide = () => {
+      clearTimeout(timer);
+      wrap.classList.remove('menu-open');
+      tab.setAttribute('aria-expanded', 'false');
+    };
+    wrap.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { tab.focus(); hide(); }
+      if (event.key === 'ArrowDown' && event.target === tab) {
+        event.preventDefault();
+        show();
+        menu.querySelector('button')?.focus();
+      }
+    });
     const scheduleHide = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (wrap.matches(':hover') || (menu && menu.matches(':hover'))) { show(); return; }
-        wrap.classList.remove('menu-open');
-        if (tabs) tabs.classList.remove('menu-open');
+        if (!wrap.matches(':hover') && !menu.contains(document.activeElement)) hide();
       }, 180);
     };
     wrap.addEventListener('mouseenter', show);
     wrap.addEventListener('mouseleave', scheduleHide);
-    if (menu) {
-      menu.addEventListener('mouseenter', show);
-      menu.addEventListener('mouseleave', scheduleHide);
-    }
     wrap.addEventListener('focusin', show);
-    wrap.addEventListener('focusout', scheduleHide);
+    wrap.addEventListener('focusout', event => {
+      if (!wrap.contains(event.relatedTarget)) hide();
+    });
+    menu.addEventListener('click', hide);
   });
 }
 let courtOnlineDetailState = null;
@@ -817,10 +900,12 @@ function courtRecordFilesHtml(attachments, linked = 0) {
   return (attachments || []).map(file => {
     const ext = esc(courtRecordFileExt(file));
     return `<span class="court-file">
-    <span class="court-file-ext" data-ext="${ext}">${ext}</span>
-    <button class="court-file-name" type="button" title="点击预览" onclick="event.stopPropagation();courtPreview(${Number(file.id)})">${esc(file.filename || '附件')}</button>
-    <button class="court-file-btn" type="button" onclick="event.stopPropagation();courtDownload(${Number(file.id)})">下载</button>
-    ${linked ? `<button class="court-file-btn" type="button" onclick="event.stopPropagation();courtArchive(${Number(file.id)},${Number(linked)})">归档</button>` : ''}
+    <button class="court-file-name" type="button" aria-haspopup="dialog" aria-label="预览 ${esc(file.filename || '附件')}" title="点击预览 · ${esc(file.filename || '附件')}" onclick="event.stopPropagation();courtPreview(${Number(file.id)}, this)">
+      <span class="court-file-ext" aria-hidden="true" data-ext="${ext}">${ext}</span>
+      <span class="court-file-label">${esc(file.filename || '附件')}</span>
+    </button>
+    <button class="court-file-btn" type="button" title="下载 · ${esc(file.filename || '附件')}" aria-label="下载 ${esc(file.filename || '附件')}" onclick="event.stopPropagation();courtDownload(${Number(file.id)})">${courtIcon('download')}<span>下载</span></button>
+    ${linked ? `<button class="court-file-btn" type="button" title="归档 · ${esc(file.filename || '附件')}" aria-label="归档 ${esc(file.filename || '附件')}" onclick="event.stopPropagation();courtArchive(${Number(file.id)},${Number(linked)})">${courtIcon('archive')}<span>归档</span></button>` : ''}
   </span>`;
   }).join('');
 }
@@ -935,7 +1020,7 @@ function renderCourtOnlineDetail() {
       ${linked ? `<button class="btn" type="button" onclick="courtOnlineDetailOpenLocal()">打开本地案件</button>` : ''}
       ${!linked && item.suggested_case_id ? `<span class="court-foot-hint">建议关联：${esc(item.suggested_case_title)}</span>` : ''}
       ${isHearing ? courtHearingReminderButton(item, 'btn') : courtDeliveryArchiveButton(item, 'btn')}
-      <button class="btn ${item.suggested_case_id ? '' : 'primary'}" type="button" onclick="courtOnlineDetailLink()">${linked ? '重新关联' : '关联案件'}</button>
+      <button class="btn ${linked || item.suggested_case_id ? '' : 'primary'}" type="button" onclick="courtOnlineDetailLink()">${linked ? '重新关联' : '关联案件'}</button>
     </div></section>`;
   document.body.appendChild(modal);
   revealCourtModal();
@@ -945,24 +1030,16 @@ function renderCourtOnline() {
   if (co.kind === 'readings') { renderCourtReadings(co, status); return; }
   const isEntityKind = courtIsEntityKind();
   const kindLabel = { todo: '待办', message: '消息', delivery: '电子送达' };
-  const counts = {
-    ...(co.counts || {}),
-    total: Number(status.record_count ?? co.counts?.total ?? 0),
-    todo: Number(status.todo_count ?? co.counts?.todo ?? 0),
-    message: Number(status.message_count ?? co.counts?.message ?? 0),
-    delivery: Number(status.delivery_count ?? co.counts?.delivery ?? 0),
-    cases: Number(status.case_count || 0),
-    layy: Number(status.layy_count || 0),
-    hearings: Number(status.hearing_count || 0),
-  };
-  const subtabs = courtKindTabs.map(({ value, label }) => value === 'cases' ? courtCaseAjlbTabHtml(co, status) : value === 'layy' ? courtLayyAjlbTabHtml(co, status) : `<button class="tab ${co.kind===value?'active':''}" data-kind="${value}" onclick="courtSelectKind('${value}')">${label}<span class="tab-count">${counts[value === '' ? 'total' : value] ?? 0}</span></button>`).join('');
-  const cards = isEntityKind
-    ? co.kind === 'hearings' ? courtHearingCardsHtml(co.items) : co.items.map(item => co.kind === 'cases' ? courtCaseCard(item) : courtLayyCard(item)).join('') || '<div class="empty">暂无数据。完成登录后可点击“立即同步”。</div>'
-    : co.items.map(item => {
+  const counts = courtCounts(co, status);
+  const records = !co.items.length
+    ? courtEmpty(co.q || (!isEntityKind && co.unread) || Object.values(co.advSearch || {}).some(Boolean) ? '未找到符合筛选条件的记录' : '暂无记录，登录后可点击「同步」。')
+    : co.kind === 'hearings' ? courtHearingCardsHtml(co.items)
+    : co.kind === 'cases' ? co.items.map(courtCaseCard).join('')
+    : co.kind === 'layy' ? co.items.map(courtLayyCard).join('')
+    : co.items.map(courtRecordCard).join('');
+  function courtRecordCard(item) {
     const attachments = item.attachments || [];
-    const bodyText = item.content || (attachments.length
-      ? `已同步 ${attachments.length} 份文书，可点击查看详情或直接预览。`
-      : '暂无可展示的内容');
+    const bodyText = item.content || (attachments.length ? '' : '暂无可展示的内容');
     const title = item.title || (item.kind === 'delivery' ? '电子送达' : '法院通知');
     const caseText = item.case_number || item.case_name || '';
     const linked = Number(item.linked_case_id || 0);
@@ -972,83 +1049,94 @@ function renderCourtOnline() {
     const metaParts = [];
     if (caseText) metaParts.push(`<span class="court-meta-case">${esc(caseText)}</span>`);
     if (item.court_name) metaParts.push(`<span>${esc(item.court_name)}</span>`);
-    if (deliveryPending) metaParts.push('<span class="court-meta-pending">待签收</span>');
-    if (deliveryDone) metaParts.push('<span class="court-meta-done">已签收</span>');
-    if (linked) metaParts.push(`<button class="court-meta-link" title="点击查看关联案件详情" onclick="event.stopPropagation();openDetail('cases', ${linked})">已关联：${esc(item.linked_case_title || '案件')}</button>`);
+    if (linked) metaParts.push(`<button class="court-meta-link" title="已关联 · ${esc(item.linked_case_title || '案件')}" onclick="event.stopPropagation();openDetail('cases', ${linked})">${courtIcon('link')}<span>已关联：${esc(item.linked_case_title || '案件')}</span></button>`);
     if (!linked && item.suggested_case_id) metaParts.push(`<span>建议关联：${esc(item.suggested_case_title)}</span>`);
-    if (item.case_archive_count) metaParts.push(`<span class="court-meta-linked">已归档 ${Number(item.case_archive_count)} 份</span>`);
-    const metaLine = metaParts.length ? `<div class="court-card-meta" title="${esc(metaParts.map(p => (p.match(/>([^<]+)</) || ['', ''])[1]).join(' · '))}">${metaParts.join('<span class="court-meta-sep">·</span>')}</div>` : '';
+    const metaLine = metaParts.length ? `<div class="court-card-meta">${metaParts.join('')}</div>` : '';
     const actionsHtml = [
-      `<button class="court-action" type="button" onclick="openCourtRecordDetail(${Number(item.id)})">查看详情</button>`,
-      item.unread ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtMarkRead(${Number(item.id)})">标为已读</button>` : '',
-      item.case_space_url ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtOpenSpace(${Number(item.id)})">打开案件空间</button>` : '',
-      item.chat_available ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtLoadChat(${Number(item.id)})">查看私信</button>` : '',
-      `<button class="court-action ${linked || item.suggested_case_id ? '' : 'primary'}" type="button" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${linked ? '重新关联' : '关联案件'}</button>`,
+      `<button class="court-action" type="button" onclick="event.stopPropagation();openCourtRecordDetail(${Number(item.id)})">${courtIcon('detail')}查看详情</button>`,
+      item.unread ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtMarkRead(${Number(item.id)})">${courtIcon('read')}标为已读</button>` : '',
+      item.case_space_url ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtOpenSpace(${Number(item.id)})">${courtIcon('external')}打开案件空间</button>` : '',
+      item.chat_available ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtLoadChat(${Number(item.id)})">${courtIcon('chat')}查看私信</button>` : '',
+      `<button class="court-action ${linked || item.suggested_case_id ? '' : 'emphasized'}" type="button" onclick="event.stopPropagation();courtLinkCase(${Number(item.id)}, ${linked})">${courtIcon('link')}${linked ? '重新关联' : '关联案件'}</button>`,
       courtDeliveryArchiveButton(item),
-      attachments.length ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtDownloadAll(${Number(item.id)})">下载全部（${attachments.length}）</button>` : '',
+      attachments.length ? `<button class="court-action" type="button" onclick="event.stopPropagation();courtDownloadAll(${Number(item.id)})">${courtIcon('download')}下载全部（${attachments.length}）</button>` : '',
     ].join('');
     return `<article id="court-record-${Number(item.id)}" class="court-card court-card-clickable court-record-card ${item.unread ? 'is-new' : ''}" onclick="openCourtRecordDetail(${Number(item.id)})" title="点击查看详情">
+      ${courtCardSymbol(item.kind || 'default', item.unread)}
       <header class="court-card-head">
         <div class="court-card-title">
-          ${item.unread ? '<span class="court-unread-dot" title="未读"></span>' : ''}
+          <strong title="${esc(title)}">${esc(title)}</strong>
           <span class="court-kind-badge kind-${esc(item.kind || 'default')}">${esc(kindName)}</span>
-          <strong>${esc(title)}</strong>
+          ${deliveryPending ? '<span class="court-meta-pending">待签收</span>' : ''}
+          ${deliveryDone ? '<span class="court-meta-done">已签收</span>' : ''}
+          ${item.case_archive_count ? `<span class="court-meta-linked">已归档 ${Number(item.case_archive_count)} 份</span>` : ''}
         </div>
         <time class="court-card-time">${esc(fmt(item.published_at) || '—')}</time>
       </header>
-      <p class="court-card-body">${esc(bodyText)}</p>
-      ${metaLine}
+      ${bodyText ? `<p class="court-card-body" title="${esc(bodyText)}">${esc(bodyText)}</p>` : ''}
       ${attachments.length ? `<div class="court-card-files">${courtRecordFilesHtml(attachments, linked)}</div>` : ''}
-      <div class="court-card-actions">${actionsHtml}</div>
+      <div class="court-card-foot">${metaLine}<div class="court-card-actions">${actionsHtml}</div></div>
     </article>`;
-  }).join('') || '<div class="empty">暂无一张网记录。完成登录后可点击“立即同步”。</div>';
+  }
   const searchPlaceholder = co.kind === 'cases' ? '搜索案号、案件名称、法院、法官或当事人'
     : co.kind === 'layy' ? '搜索法院、案件类型、当事人、案由或审核意见'
     : co.kind === 'hearings' ? '搜索案号、案件名称、法院、开庭类型或地点'
     : '搜索案件名称、案号、法院或内容';
   const listHost = $('courtOnlineListHost');
   if (!listHost) {
-    $('content').innerHTML = `<div class="toolbar court-filter-toolbar"><div class="court-kind-tabs" id="courtKindTabs">${subtabs}</div><div class="court-search-controls"><input class="input search" id="courtSearch" value="${esc(co.q)}" placeholder="${searchPlaceholder}" autocomplete="off" oninput="courtSearchInput(this)">${isEntityKind ? '' : `<label><input type="checkbox" id="courtUnreadOnly" onchange="courtToggleUnread(this)" ${co.unread?'checked':''}> 仅未读</label>`}<button class="btn court-adv-toggle" id="courtAdvToggle" type="button" onclick="courtToggleAdvancedSearch()">高级搜索</button><span id="courtTotalCount" class="court-result-count">共 ${co.total} 条</span></div></div><div class="court-adv-panel" id="courtAdvancedSearch"><div class="court-adv-panel-inner"><span class="court-as-field"><input class="input" id="coAsCaseNo" value="${esc(co.advSearch?.case_no || '')}" placeholder="案号，如（2023）京01民初1号" autocomplete="off" onfocus="courtAdvDropOpen('case_no', this)" oninput="courtAdvDropFilter('case_no', this)" onkeydown="courtAdvDropKey(event, 'case_no')"><div class="court-as-drop" id="coAsCaseNoDrop" hidden></div></span><span class="court-as-field"><input class="input" id="coAsCourt" value="${esc(co.advSearch?.court || '')}" placeholder="法院名称，如北京市第一中级人民法院" autocomplete="off" onfocus="courtAdvDropOpen('court', this)" oninput="courtAdvDropFilter('court', this)" onkeydown="courtAdvDropKey(event, 'court')"><div class="court-as-drop" id="coAsCourtDrop" hidden></div></span><span class="court-as-field"><input class="input" id="coAsParty" value="${esc(co.advSearch?.party || '')}" placeholder="当事人名称" autocomplete="off" onfocus="courtAdvDropOpen('party', this)" oninput="courtAdvDropFilter('party', this)" onkeydown="courtAdvDropKey(event, 'party')"><div class="court-as-drop" id="coAsPartyDrop" hidden></div></span><button class="btn primary" type="button" onclick="courtApplyAdvancedSearch()">查询</button><button class="btn" type="button" onclick="courtResetAdvancedSearch()">重置</button></div></div><div class="toolbar court-service-toolbar"><div class="court-status-wrap" id="courtStatusWrap"><button class="court-status-btn" id="courtStatusBtn" type="button" onclick="courtToggleStatusMenu(event)" aria-haspopup="true" aria-expanded="false"><span class="court-status-dot" id="courtStatusDot"></span><span id="courtStatusBtnText">正在读取状态…</span><svg class="court-status-caret" width="10" height="10" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="court-status-menu" id="courtStatusMenu" role="menu" aria-label="法院在线状态" hidden><div class="court-status-menu-head"><strong>法院在线状态</strong><span class="court-status-menu-detail" id="csStatusDetail">—</span></div><dl class="court-status-rows"><dt>登录会话</dt><dd id="csSession">—</dd><dt>最近同步</dt><dd id="csLastSync">—</dd><dt>未读 / 待签收</dt><dd id="csUnread">—</dd><dt>同步间隔</dt><dd id="csInterval">—</dd></dl><div class="court-status-menu-actions"><button class="btn" type="button" data-court-sync onclick="closeCourtStatusMenu();courtSync()">立即同步</button><button class="btn" type="button" onclick="closeCourtStatusMenu();courtLogin()">登录官网</button><button class="btn" type="button" onclick="closeCourtStatusMenu();courtLogout()">退出登录</button><button class="btn primary" type="button" onclick="closeCourtStatusMenu();openCourtSettings()">设置</button></div></div></div><div class="jm-actions"><button class="btn" onclick="courtAutoLink()">自动关联</button><button class="btn primary" id="courtLoginBtn" onclick="courtLogin()">${status.session_active?'重新登录':'登录官网'}</button><button class="btn" onclick="courtOpenDownloadDirectory()">打开文书文件夹</button><button class="btn" onclick="openCourtSettings()">设置</button><button class="btn" onclick="openCourtLogs()">日志</button><button class="btn court-refresh-icon" data-court-sync onclick="courtSync()" title="立即同步" aria-label="立即同步"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 5.7A5.6 5.6 0 102.8 10.2M13.2 2.8v2.9h-2.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div></div><div class="court-sync-banner-wrap" id="courtSyncBanner">${courtSyncBannerHtml()}</div><div class="record-list court-online-list" id="courtOnlineListHost">${cards}</div>`;
+    $('content').innerHTML = `<div class="toolbar court-filter-toolbar">
+      ${courtNavigation(co, status, counts)}
+      <div class="court-service-toolbar">
+        ${courtSearchControls(co, searchPlaceholder)}
+        <div class="court-status-actions">
+          <div class="court-status-wrap" id="courtStatusWrap" onkeydown="if(event.key==='Escape'){closeCourtStatusMenu();$('courtStatusBtn').focus()}"><button class="court-status-btn" id="courtStatusBtn" type="button" aria-controls="courtStatusMenu" onclick="courtToggleStatusMenu(event)" aria-haspopup="true" aria-expanded="false"><span class="court-status-dot" id="courtStatusDot"></span><span id="courtStatusBtnText">正在读取状态…</span><svg class="court-status-caret" width="10" height="10" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <div class="court-status-menu" id="courtStatusMenu" role="menu" aria-label="法院在线状态" hidden><div class="court-status-menu-head"><strong>法院在线状态</strong><span class="court-status-menu-detail" id="csStatusDetail">—</span></div>
+            <dl class="court-status-rows"><dt>登录会话</dt><dd id="csSession">—</dd><dt>最近同步</dt><dd id="csLastSync">—</dd><dt>未读 / 待签收</dt><dd id="csUnread">—</dd><dt>同步间隔</dt><dd id="csInterval">—</dd></dl>
+            <div class="court-status-menu-actions"><button class="btn" type="button" data-court-sync onclick="closeCourtStatusMenu();courtSync()">立即同步</button><button class="btn" type="button" onclick="closeCourtStatusMenu();courtLogout()">退出登录</button><button class="btn primary" type="button" onclick="closeCourtStatusMenu();openCourtSettings()">设置</button></div></div></div>
+          <button class="btn court-open-service-btn" id="courtOpenServiceBtn" title="打开法院诉讼服务网" aria-label="打开法院诉讼服务网" onclick="courtLogin()">${courtIcon('external')}<span>法院诉讼服务网</span></button>
+        </div>
+        <div class="court-tools">
+          <button class="btn" title="自动关联" aria-label="自动关联" onclick="courtAutoLink()">${courtIcon('link')}<span>自动关联</span></button>
+          <button class="btn" title="打开文书文件夹" aria-label="打开文书文件夹" onclick="courtOpenDownloadDirectory()">${courtIcon('folder')}<span>文书文件夹</span></button>
+          <button class="btn" title="设置" aria-label="设置" onclick="openCourtSettings()">${courtIcon('settings')}<span>设置</span></button>
+          <button class="btn" title="日志" aria-label="日志" onclick="openCourtLogs()">${courtIcon('history')}<span>日志</span></button>
+          <button class="btn primary" data-court-sync onclick="courtSync()" title="立即同步" aria-label="立即同步">${courtIcon('sync')}<span>同步</span></button>
+        </div>
+      </div>
+      <div class="court-adv-panel" id="courtAdvancedSearch" inert><div class="court-adv-panel-inner">
+        <span class="court-as-field"><input class="input" id="coAsCaseNo" value="${esc(co.advSearch?.case_no || '')}" placeholder="案号，如（2023）京01民初1号" autocomplete="off" onfocus="courtAdvDropOpen('case_no', this)" oninput="courtAdvDropFilter('case_no', this)" onkeydown="courtAdvDropKey(event, 'case_no')"><div class="court-as-drop" id="coAsCaseNoDrop" hidden></div></span>
+        <span class="court-as-field"><input class="input" id="coAsCourt" value="${esc(co.advSearch?.court || '')}" placeholder="法院名称，如北京市第一中级人民法院" autocomplete="off" onfocus="courtAdvDropOpen('court', this)" oninput="courtAdvDropFilter('court', this)" onkeydown="courtAdvDropKey(event, 'court')"><div class="court-as-drop" id="coAsCourtDrop" hidden></div></span>
+        <span class="court-as-field"><input class="input" id="coAsParty" value="${esc(co.advSearch?.party || '')}" placeholder="当事人名称" autocomplete="off" onfocus="courtAdvDropOpen('party', this)" oninput="courtAdvDropFilter('party', this)" onkeydown="courtAdvDropKey(event, 'party')"><div class="court-as-drop" id="coAsPartyDrop" hidden></div></span>
+        <button class="btn primary" type="button" onclick="courtApplyAdvancedSearch()">查询</button><button class="btn" type="button" onclick="courtResetAdvancedSearch()">重置</button></div></div>
+    </div>
+    <div class="court-sync-banner-wrap" id="courtSyncBanner">${courtSyncBannerHtml()}</div>
+    <div class="record-list court-online-list" id="courtOnlineListHost" data-kind="${esc(co.kind)}">${records}</div>`;
   } else {
     const total = $('courtTotalCount'); if (total) total.textContent = `共 ${co.total} 条`;
-    const loginBtn = $('courtLoginBtn'); if (loginBtn) loginBtn.textContent = status.session_active ? '重新登录' : '登录官网';
     document.querySelectorAll('#courtKindTabs .tab').forEach(btn => {
       const value = btn.dataset.kind || '';
       btn.classList.toggle('active', value === co.kind);
+      btn.setAttribute('aria-pressed', String(value === co.kind));
       const badge = btn.querySelector('.tab-count');
       if (badge) badge.textContent = String(counts[value === '' ? 'total' : value] ?? 0);
     });
-    const ajlbMenu = $('courtCaseAjlbMenu');
-    if (ajlbMenu) {
-      const items = [
-        { value: 'sp', count: Number(status.case_trial_count || 0) },
-        { value: 'zx', count: Number(status.execute_case_count || 0) },
-        { value: 'pc', count: Number(status.bankruptcy_case_count || 0) },
-      ];
-      for (const item of items) {
-        const entry = ajlbMenu.querySelector(`[data-ajlb="${item.value}"]`);
-        if (!entry) continue;
-        entry.classList.toggle('active', item.value === co.caseAjlb);
-        const badge = entry.querySelector('b');
-        if (badge) badge.textContent = String(item.count);
-      }
+    document.querySelectorAll('#courtKindTabs .court-kind-hover-menu').forEach(menu => courtUpdateAjlbMenu(menu, co, status));
+    const searchBox = $('courtSearch');
+    if (searchBox) {
+      searchBox.placeholder = searchBox.title = searchPlaceholder;
+      searchBox.setAttribute('aria-label', searchPlaceholder);
     }
-    const layyAjlbMenu = $('courtLayyAjlbMenu');
-    if (layyAjlbMenu) {
-      // 悬浮菜单在首屏创建后会复用 DOM。这里同步更新预约分类计数，
-      // 防止首次状态尚未完整返回时，菜单一直保留为 0。
-      layyAjlbMenu.innerHTML = courtLayyAjlbMenuHtml(co, status);
-    }
-    const searchBox = $('courtSearch'); if (searchBox) searchBox.placeholder = searchPlaceholder;
     const unreadBox = $('courtUnreadOnly'); if (unreadBox && unreadBox.checked !== co.unread) unreadBox.checked = co.unread;
     if (unreadBox) unreadBox.closest('label')?.toggleAttribute('hidden', isEntityKind);
-    listHost.innerHTML = cards;
+    if (listHost.dataset.kind !== co.kind) listHost.scrollTop = 0;
+    listHost.dataset.kind = co.kind;
+    listHost.innerHTML = records;
   }
   bindCourtKindHoverMenus();
   courtUpdateSyncBanner();
   if (co.focusRecordId) {
     const target = $(`court-record-${Number(co.focusRecordId)}`);
-    if (target) { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); target.classList.add('is-new'); co.focusRecordId = 0; }
+    if (target) { target.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center' }); target.classList.add('is-new'); co.focusRecordId = 0; }
   }
 }
 function courtSelectKind(kind) { state.courtOnline.kind = kind; state.courtOnline.page = 1; loadCourtOnline(); }
@@ -1068,7 +1156,11 @@ function courtUpdateStatusButton() {
   const btn = $('courtStatusBtn'); if (!btn) return;
   const status = state.courtOnline.status || {};
   const dot = $('courtStatusDot'); if (dot) dot.className = `court-status-dot ${courtStatusDotClass(status)}`;
-  const text = $('courtStatusBtnText'); if (text) text.textContent = courtStatusPlain(status) || '正在读取状态…';
+  const text = $('courtStatusBtnText');
+  if (text) {
+    btn.title = courtStatusPlain(status) || '正在读取状态…';
+    text.textContent = status.session_active && !status.login_in_progress ? '已登录' : btn.title;
+  }
   const detail = $('csStatusDetail'); if (detail) detail.textContent = courtStatusPlain(status) || '—';
   const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
   set('csSession', status.session_active
@@ -1093,20 +1185,6 @@ function courtUpdateStatusButton() {
     const picker = document.createElement('div');
     picker.className = 'court-account-picker'; picker.id = 'courtAccountPicker'; picker.hidden = true;
     actions.parentElement.insertBefore(picker, actions);
-  }
-  const loginAction = actions?.querySelector('button[onclick*="courtLogin"]');
-  const statusWrap = $('courtStatusWrap');
-  const openServiceButton = $('courtLoginBtn');
-  if (loginAction && statusWrap && openServiceButton && !$('courtOpenServiceBtn')) {
-    const statusActions = document.createElement('div');
-    statusActions.className = 'court-status-actions';
-    statusWrap.parentElement?.insertBefore(statusActions, statusWrap);
-    openServiceButton.id = 'courtOpenServiceBtn';
-    openServiceButton.classList.remove('primary');
-    openServiceButton.classList.add('court-open-service-btn');
-    openServiceButton.textContent = '打开法院诉讼服务网';
-    statusActions.append(statusWrap, openServiceButton);
-    loginAction.remove();
   }
   const picker = $('courtAccountPicker');
   if (picker) {
@@ -1158,6 +1236,7 @@ document.addEventListener('click', (event) => {
 });
 function courtSearchInput(input) {
   state.courtOnline.q = input.value;
+  state.courtOnline.page = 1;
   clearTimeout(window._courtSearchTimer);
   window._courtSearchTimer = setTimeout(loadCourtOnline, 350);
 }
@@ -1167,8 +1246,11 @@ function courtToggleAdvancedSearch() {
   if (!panel) return;
   const open = !panel.classList.contains('open');
   panel.classList.toggle('open', open);
+  panel.inert = !open;
+  $('courtAdvToggle')?.setAttribute('aria-expanded', String(open));
   $('courtAdvToggle')?.classList.toggle('active', open);
-  if (open) setTimeout(() => $('coAsCaseNo')?.focus(), 200);
+  if (open) $('coAsCaseNo')?.focus({ preventScroll: true });
+  else courtAdvDropCloseAll();
 }
 function courtApplyAdvancedSearch() {
   state.courtOnline.advSearch = {
@@ -1200,7 +1282,9 @@ function courtAdvDropCloseAll() { Object.values(courtAsDropMap).forEach(id => { 
 function courtAdvDropOpen(field, input) {
   if (!$('courtAdvancedSearch')?.classList.contains('open')) return;
   courtAdvDropCloseAll();
-  courtLoadAdvOptions().then(() => courtAdvDropRender(field, input));
+  courtLoadAdvOptions().then(() => {
+    if (document.activeElement === input) courtAdvDropRender(field, input);
+  });
 }
 function courtAdvDropRender(field, input) {
   const list = courtAdvOptions?.[field] || [];
@@ -1401,7 +1485,12 @@ function closeCourtLogs() { $('courtLogsModal')?.remove(); }
 async function courtLoadLogs() { try { const r = await api(`${CO_API}/logs`); const host = $('courtLogs'); if (host) { host.innerHTML = (r.items || []).length ? (r.items || []).map(item => { const level = esc(String(item.level || 'info').toLowerCase()); return `<div class="court-log-item"><div class="court-log-head"><span class="court-log-level ${level}">${level === 'error' ? '错误' : level === 'warn' || level === 'warning' ? '警告' : '信息'}</span><span class="court-log-time">${esc(fmt(item.created_at) || '')}</span></div><div class="court-log-msg">${esc(item.message || '')}</div></div>`; }).join('') : '<div class="court-link-empty">暂无日志</div>'; void host.offsetWidth; } } catch(e) { const host = $('courtLogs'); if (host) { host.innerHTML = `<div class="court-link-empty">${esc(e.message || '日志读取失败')}</div>`; void host.offsetWidth; } } }
 async function courtDownload(id) { try { await ApexDownloads.court({kind:'attachment',id}); toast('下载已开始，可查看右下角实时进度'); } catch(e) { toast(e.message || '下载未开始'); } }
 async function courtDownloadAll(id) { try { await ApexDownloads.court({kind:'record',id}); toast('全部附件下载已开始，可在下载中心查看逐个文件和案件'); } catch(e) { toast(e.message || '下载未开始'); } }
-function courtPreview(id) { window.open(`${CO_API}/attachments/${id}/preview`, '_blank', 'noopener'); }
+function courtPreview(id, trigger) {
+  ApexAttachmentPreview.open({
+    trigger, name: trigger.querySelector('.court-file-label').textContent,
+    url: `${CO_API}/attachments/${id}/preview`, download: () => courtDownload(id)
+  });
+}
 async function courtArchive(id, caseId) { try { const r = await api(`${CO_API}/attachments/${id}/archive`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({case_id:caseId})}); toast(`已归档至 ${r.path}`); } catch(e) { toast(e.message || '归档失败'); } }
 function courtLinkTarget() {
   const kind = state.courtOnline.kind;

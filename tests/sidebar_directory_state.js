@@ -52,12 +52,7 @@ const ctx = {
   generateArticleListPinScope: () => '',
   applyArticleOrder: (x) => x,
   renderPagination: () => {},
-  renderNotesList: (notes) => {
-    grid.innerHTML = notes.map((x) => x.title).join(',');
-  },
-  renderNoteSearchResults: (notes) => {
-    grid.innerHTML = notes.map((x) => x.title).join(',');
-  },
+  openMyNotesTab: (options = {}) => { ctx.notesOptions = options; },
   refreshNavCounts: () => {},
   renderArticles: (articles) => {
     grid.innerHTML = articles.map((x) => x.title).join(',');
@@ -76,6 +71,7 @@ const ctx = {
   switchView: () => {},
   createDomainCategoryFromModal: () => {},
   reviewDomainSuggestion: () => {},
+  applyDomainMerge: () => {},
   restartDomainDiscovery: () => {},
   applyDomainReclassification: () => {},
   openDomainClassificationModal: () => {},
@@ -137,10 +133,6 @@ vm.runInContext(
   ctx
 );
 vm.runInContext(
-  app.slice(app.indexOf('function loadNotesList('), app.indexOf('function renderNotesList(')),
-  ctx
-);
-vm.runInContext(
   app.slice(
     app.indexOf('function offlineArticleList('),
     app.indexOf('function offlineArticleDetail(')
@@ -178,30 +170,21 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   requests[2].reject(new Error('旧请求失败'));
   await tick();
   assert.equal(grid.innerHTML, '仍是新结果');
-  ctx.state.view = 'notes';
-  ctx.state.q = '';
+  // Legacy note links and saved views open a dedicated tab, leaving the home
+  // query, filters, and pending article list request intact.
+  ctx.state.q = '首页查询';
   ctx.loadArticles();
-  ctx.state.view = 'all';
-  ctx.loadArticles();
-  requests[5].resolve({ articles: [{ title: '文章结果' }], total: 1, page: 1, page_size: 10 });
-  await tick();
-  requests[4].resolve({ notes: [{ title: '旧笔记' }] });
+  const home = {...ctx.state};
+  ctx.switchView('notes');
+  assert.equal(ctx.notesOptions.query, undefined);
+  ctx.savedViews = [{ id: 'old-notes', view: 'notes', q: '笔记查询' }];
+  ctx.restoreSavedView('old-notes');
+  assert.equal(ctx.notesOptions.query, '笔记查询');
+  assert.deepEqual(ctx.state, home);
+  assert.equal(requests.length, 5);
+  requests[4].resolve({ articles: [{ title: '文章结果' }], total: 1, page: 1, page_size: 10 });
   await tick();
   assert.equal(grid.innerHTML, '文章结果');
-
-  ctx.state.view = 'notes';
-  ctx.state.q = '旧查询';
-  ctx.loadArticles();
-  ctx.state.q = '新查询';
-  ctx.loadArticles();
-  const [oldSearch, newSearch] = requests.slice(-2);
-  assert.equal(oldSearch.url, `/api/notes/search?q=${encodeURIComponent('旧查询')}`);
-  newSearch.resolve({ notes: [{ title: '新笔记' }] });
-  await tick();
-  oldSearch.resolve({ notes: [{ title: '过期笔记' }] });
-  await tick();
-  assert.equal(grid.innerHTML, '新笔记');
-  ctx.state.view = 'all';
   ctx.state.q = '';
 
   ctx._domainsEditorCache = [
@@ -210,7 +193,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
       domain: '行政法',
       children: [
         { id: 10, name: '行政处罚' },
-        { id: 11, name: '行政诉讼' }
+        { id: 11, name: '行政诉讼', merged_ids: [70] }
       ]
     }
   ];
@@ -222,6 +205,10 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   assert.equal(ctx.state.subcategoryId, 11);
   assert.equal(scopeTrigger.value, 'notes');
   assert.equal(scopeLabel.textContent, '笔记');
+  ctx.savedViews = [{ id: 'merged', domain: '旧目录', subcategoryId: 70 }];
+  ctx.restoreSavedView('merged');
+  assert.equal(ctx.state.domain, '行政法');
+  assert.equal(ctx.state.subcategoryId, 11);
   ctx.savedViews = [{ id: 'law', view: 'laws', lawBranch: '民法商法' }];
   ctx.restoreSavedView('law');
   assert.equal(ctx.getCurrentViewPayload().lawBranch, '民法商法');
@@ -416,6 +403,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   assert(!JSON.parse(store.get('domains'))[0].children.some((x) => x.id === 10));
   // A subsequent offline fallback reads the new cache, so the deleted node stays gone.
   ctx.readNavDirectoryCache = (key) => JSON.parse(store.get(key) || '[]');
+  ctx.resumeSavedDomainView = () => {};
   vm.runInContext(
     app.slice(app.indexOf('async function loadDomains('), app.indexOf('let _domainPendingCount')),
     ctx

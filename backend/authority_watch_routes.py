@@ -156,10 +156,10 @@ def create_router(
             article_text = plain_article_text(content)
             if not is_meaningful_article_text(article_text, min_len=80):
                 raise HTTPException(status_code=422, detail="原文正文不足，请打开来源核验后重试")
-            domains = classify_domains(title + " " + article_text)
+            summary = extract_summary(article_text)
+            domains = classify_domains(article_text, title=title, summary=summary)
             if domains == ["综合法律"]:
                 domains = [row["domain"]] if row["domain"] else []
-            summary = extract_summary(article_text)
             try:
                 article_id = save_article(title, content, summary, domains, "url", source_url=row["url"],
                                           tags=[row["source_name"]] if row["source_name"] else [])

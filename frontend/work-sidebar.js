@@ -57,12 +57,16 @@
       return true;
     }
     function horizontalOffset(index) {
-      if (buttons[index].dataset.workAction !== "home") return 0;
-      const header = document.querySelector(".tab-page.active .ask-panel-head-left");
+      const onHome = !isWorkTab();
+      if (!onHome && buttons[index].dataset.workAction !== "home") return 0;
+      const header = onHome ? homeToggle : document.querySelector(".tab-page.active .ask-panel-head-left");
       if (!header) return 0;
-      const left = sidebar.getBoundingClientRect().left + sidebar.clientLeft + tip.offsetLeft;
+      const origin = sidebar.getBoundingClientRect();
+      const left = origin.left + sidebar.clientLeft + tip.offsetLeft;
+      const top = origin.top + sidebar.clientTop + tops[index];
       const bounds = header.getBoundingClientRect();
-      // Keep the home hint clear of the inline AI title and history button.
+      // Keep the sidebar toggle and the inline AI controls reachable.
+      if (top >= bounds.bottom || top + height <= bounds.top) return 0;
       if (bounds.left >= left + widths[index] || bounds.right <= left) return 0;
       const offset = bounds.right + 8 - left;
       return left + offset + widths[index] <= window.innerWidth - 8 ? offset : 0;
@@ -199,7 +203,7 @@
       icon: "M4 10.4 10.8 4.6a1.8 1.8 0 0 1 2.4 0l6.8 5.8v7.8a1.8 1.8 0 0 1-1.8 1.8H5.8A1.8 1.8 0 0 1 4 18.2z M9.4 20v-5.5a1 1 0 0 1 1-1h3.2a1 1 0 0 1 1 1V20" },
     { id: "all", label: "全部知识", source: '[data-view="all"]', home: true,
       icon: "M5.5 3.5h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2z M15.5 3.5h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2z M5.5 13.5h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2z M15.5 13.5h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2z" },
-    { id: "notes", label: "我的笔记", source: '[data-view="notes"]', home: true,
+    { id: "notes", label: "我的笔记", source: '[data-view="notes"]',
       icon: "M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M14 3v4a1 1 0 0 0 1 1h4 M8.5 12h7m-7 4h4.5" },
     { id: "knowledge", label: "知识中心", source: ".nav-item-legal-knowledge",
       icon: "M12 6.8C9.7 5.1 6.6 4.8 3.5 5.5v13.2c3.1-.7 6.2-.4 8.5 1.3 2.3-1.7 5.4-2 8.5-1.3V5.5c-3.1-.7-6.2-.4-8.5 1.3V20" },
@@ -222,7 +226,7 @@
   ];
 
   function focusHome(source) {
-    const target = source?.getClientRects().length ? source : document.getElementById("search-input");
+    const target = source?.getClientRects().length && !source.closest("[inert]") ? source : document.getElementById("search-input");
     target.focus({ preventScroll: true });
   }
 
@@ -246,7 +250,7 @@
     sidebar.dataset.workDirectory = entry.id;
     button.setAttribute("aria-expanded", "true");
     const heading = document.querySelector("#nav-sec-" + entry.id + " .directory-section-heading");
-    if (!directoryState.query) toggleDirectoryPath(entry.id, true);
+    toggleDirectoryPath(entry.id, true);
     heading.focus({ preventScroll: true });
     heading.scrollIntoView({ block: "nearest" });
   }
@@ -350,7 +354,7 @@
       return;
     }
 
-    const view = event.target.closest(".nav-item[data-view]");
+    const view = event.target.closest('.nav-item[data-view="all"]');
     const filter = event.target.closest(".directory-label, .law-directory-head .directory-section-heading");
     if (filter?.matches("#law-list .directory-children .directory-row .directory-label")) {
       closeDirectory();
@@ -371,12 +375,14 @@
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
-    if (directoryTrigger && sidebar.contains(event.target)) {
+    // WebKit leaves focus on the body after a pointer click on a disclosure.
+    const inSidebar = sidebar.contains(event.target) || event.target === document.body;
+    if (directoryTrigger && inSidebar) {
       closeDirectory(true);
       tooltip.hide(true);
     } else if (tooltip.visible()) {
       tooltip.hide(true);
-    } else if (mobile.matches && sidebar.classList.contains("mobile-open") && sidebar.contains(event.target)) {
+    } else if (mobile.matches && sidebar.classList.contains("mobile-open") && inSidebar) {
       closeMobileSidebar();
       drawerOpener().focus({ preventScroll: true });
     } else {
@@ -419,22 +425,32 @@
     if (event.target === tabBar && event.propertyName === "left") revealActiveTab();
   });
 
+  function syncCurrent(tabType = tabState.tabs.find(tab => tab.id === tabState.activeTabId)?.type) {
+    let homeId = state.view;
+    if (state.domain || state.view === "pending-domains") homeId = "domain";
+    else if (state.author) homeId = "author";
+    else if (state.customTag || state.customCategory) homeId = "customLib";
+    const activeId = !isWorkTab() || tabType === "article" ? homeId
+      : { my_notes: "notes", legal_knowledge: "knowledge", kb_stats: "stats" }[tabType];
+    // 移动端抽屉复用首页目录。只更新入口的选中态，不改动首页筛选。
+    const currentView = activeId === "notes" ? activeId : homeId;
+    nav.querySelectorAll(".nav-item[data-view]").forEach(link => {
+      link.classList.toggle("active", link.dataset.view === currentView);
+    });
+    buttons.forEach((button) => {
+      if (button.dataset.workAction === activeId) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
+    });
+  }
+
   window.StellaWorkSidebar = {
+    syncCurrent,
     sync(tabType) {
       requestAnimationFrame(revealActiveTab);
       closeDirectory();
       tooltip.hide(true);
-      let activeId = { legal_knowledge: "knowledge", kb_stats: "stats" }[tabType];
-      if (tabType === "article") {
-        if (state.domain || state.view === "pending-domains") activeId = "domain";
-        else if (state.author) activeId = "author";
-        else if (state.customTag || state.customCategory) activeId = "customLib";
-        else activeId = state.view;
-      }
-      buttons.forEach((button) => {
-        if (button.dataset.workAction === activeId) button.setAttribute("aria-current", "true");
-        else button.removeAttribute("aria-current");
-      });
+      syncCurrent(tabType);
     }
   };
+  syncCurrent();
 })();

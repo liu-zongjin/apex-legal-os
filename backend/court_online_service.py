@@ -3230,23 +3230,33 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
             conn, naive_timezone=COURT_DELIVERY_TIMEZONE,
         )(published_at)
 
+    def scoped_attachment(conn: Any, attachment_id: int, account_id: str) -> dict[str, Any]:
+        row = conn.execute("""SELECT a.*,r.kind,r.remote_id AS record_remote_id,r.linked_case_id,r.published_at
+                              FROM case_manager_court_online_attachments a
+                              JOIN case_manager_court_online_records r ON r.id=a.record_id
+                              WHERE a.id=? AND r.account_id=?""", (attachment_id, account_id)).fetchone()
+        if not row:
+            raise HTTPException(404, "附件不存在")
+        return dict(row)
+
+    def validated_attachment_name(item: dict[str, Any], content: bytes, content_type: str) -> str:
+        head = content.lstrip()[:64].lower()
+        if not content or "text/html" in content_type.lower() or head.startswith((b"<!doctype html", b"<html", b"<head")):
+            raise HTTPException(502, "法院官网未返回有效文书，请重新登录后重试")
+        return _document_filename(item["filename"], item["extension"], content_type)
+
     async def download_attachment(attachment_id: int, *, archive_case_id: int = 0, automatic: bool = False,
                                   account_id: str | None = None) -> dict[str, Any]:
         account_id = account_id or _active_account_id()
         with get_db() as conn:
-            row = conn.execute("""SELECT a.*,r.kind,r.remote_id AS record_remote_id,r.linked_case_id,r.published_at
-                                  FROM case_manager_court_online_attachments a
-                                  JOIN case_manager_court_online_records r ON r.id=a.record_id
-                                  WHERE a.id=? AND r.account_id=?""", (attachment_id, account_id)).fetchone()
-            if row and archive_case_id:
-                if archive_case_id != row["linked_case_id"]:
+            item = scoped_attachment(conn, attachment_id, account_id)
+            if archive_case_id:
+                if archive_case_id != item["linked_case_id"]:
                     raise HTTPException(409, "关联案件已变更，请刷新后重试")
-                if automatic and not delivery_auto_archive_allowed(conn, row["published_at"]):
+                if automatic and not delivery_auto_archive_allowed(conn, item["published_at"]):
                     return {"ok": False, "skipped": True, "attachment_id": attachment_id}
                 if archived := archived_attachment(conn, archive_case_id, attachment_id):
                     return archived
-        if not row: raise HTTPException(status_code=404, detail="附件不存在")
-        item = dict(row)
         if archive_case_id:
             get_folder_binding(get_db, archive_case_id, required=True)
         cached = Path(item["staging_path"]) if archive_case_id and item["staging_path"] else None
@@ -3257,10 +3267,7 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
             content, content_type = await fetch_attachment(item, account_id)
         from .download_center import current_transfer, get_store, report_transfer
         report_transfer(status='saving',phase='正在校验并保存法院附件',received_bytes=len(content))
-        content_head = content.lstrip()[:64].lower()
-        if not content or "text/html" in content_type.lower() or content_head.startswith((b"<!doctype html", b"<html", b"<head")):
-            raise HTTPException(status_code=502, detail="法院官网未返回有效文书，请重新登录后再下载")
-        name = _document_filename(item["filename"], item["extension"], content_type)
+        name = validated_attachment_name(item, content, content_type)
         saved_to_case = False
         case_file_id = None
         with case_folder_lock:
@@ -3320,15 +3327,21 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
                 "path": str(target), "linked_case_id": linked_case_id or None,
                 "saved_to_case": saved_to_case, "case_file_id": case_file_id}
 
-    async def fetch_attachment(item: dict[str, Any], account_id: str) -> tuple[bytes, str]:
+    async def fetch_attachment(item: dict[str, Any], account_id: str, *, max_bytes: int | None = None) -> tuple[bytes, str]:
         if not item["source_url"]: raise HTTPException(status_code=409, detail="该附件尚未提供可下载地址，请在官网案件空间中查看")
         url = _validate_download_url(item["source_url"])
+        # OSS 文书使用官网签发的地址，不转发法院会话。
+        court_host = urllib.parse.urlsplit(url).netloc.lower() == urllib.parse.urlsplit(COURT_ORIGIN).netloc
+        cookie_header = await browser_cookie_header() if court_host else ""
         secret = _read_secret()
         if (secret.get("_account_id") or "legacy") != account_id:
             raise HTTPException(409, "法院账号已变更，请刷新后重试")
-        headers = {"Authorization": secret.get("session_token", "")}
-        if cookie_header := await browser_cookie_header(): headers["Cookie"] = cookie_header
+        headers = {"Authorization": secret.get("session_token", "")} if court_host else {}
+        if cookie_header:
+            headers["Cookie"] = cookie_header
         from .download_center import report_transfer, MAX_BYTES as CENTER_MAX_BYTES
+        limit = max_bytes or CENTER_MAX_BYTES
+        limit_message = f"附件超过 {limit // (1024 * 1024)}MB" + ("，请下载后查看" if max_bytes else "")
         report_transfer(status='downloading',name=item.get('filename') or '法院材料',phase='正在下载法院附件',received_bytes=0,total_bytes=0)
         async with httpx.AsyncClient(timeout=60, follow_redirects=False, headers=headers) as client:
             async with client.stream('GET',url) as streamed:
@@ -3339,12 +3352,12 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
                 if "json" in content_type.lower() and str(item["extension"]).lower().lstrip(".") != "json":
                     raise CourtOnlineError("法院官网未返回有效文书，请检查官网会话")
                 declared = 0 if streamed.headers.get('content-encoding') else int(streamed.headers.get('content-length') or 0)
-                if declared>CENTER_MAX_BYTES: raise HTTPException(413,'附件超过 500MB')
+                if declared > limit: raise HTTPException(413, limit_message)
                 report_transfer(total_bytes=declared)
                 chunks, count = [], 0
                 async for chunk in streamed.aiter_bytes():
                     count+=len(chunk)
-                    if count>CENTER_MAX_BYTES: raise HTTPException(413,'附件超过 500MB')
+                    if count > limit: raise HTTPException(413, limit_message)
                     chunks.append(chunk);report_transfer(received_bytes=count)
                 return b"".join(chunks), content_type
 
@@ -3436,12 +3449,38 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
     async def download_one(attachment_id: int): return await download_attachment(attachment_id)
 
     @app.get("/api/case-manager/court-online/attachments/{attachment_id}/preview")
-    async def preview_attachment(attachment_id: int):
-        with get_db() as conn: row = conn.execute("SELECT a.staging_path FROM case_manager_court_online_attachments a JOIN case_manager_court_online_records r ON r.id=a.record_id WHERE a.id=? AND r.account_id=?", (attachment_id, _active_account_id())).fetchone()
-        if not row: raise HTTPException(status_code=404, detail="附件不存在")
-        if not row[0] or not Path(row[0]).is_file(): await download_attachment(attachment_id)
-        with get_db() as conn: path = Path(conn.execute("SELECT a.staging_path FROM case_manager_court_online_attachments a JOIN case_manager_court_online_records r ON r.id=a.record_id WHERE a.id=? AND r.account_id=?", (attachment_id, _active_account_id())).fetchone()[0])
-        return FileResponse(path, filename=path.name)
+    async def preview_attachment(attachment_id: int, page: int = 1, preview_id: str = ""):
+        from .attachment_preview import MAX_PREVIEW_BYTES, preview_page, preview_response
+
+        account_id = _active_account_id()
+        scope = ("court", account_id, attachment_id)
+        with get_db() as conn:
+            item = scoped_attachment(conn, attachment_id, account_id)
+        if preview_id:
+            response = await preview_page(scope, preview_id, page)
+        else:
+            # 下载或归档成功后 staging_path 指向本地副本。预览本身不写入案件或下载目录。
+            path = Path(item["staging_path"]) if item["staging_path"] else None
+            if path and path.is_absolute() and not path.is_symlink() and path.is_file():
+                def read_local() -> bytes:
+                    with path.open("rb") as source:
+                        return source.read(MAX_PREVIEW_BYTES + 1)
+
+                try:
+                    content = await asyncio.get_running_loop().run_in_executor(None, read_local)
+                except OSError as exc:
+                    raise HTTPException(409, "无法读取本地文书，请检查文件后重试") from exc
+                content_type = mimetypes.guess_type(path.name)[0] or ""
+            else:
+                try:
+                    content, content_type = await fetch_attachment(item, account_id, max_bytes=MAX_PREVIEW_BYTES)
+                except httpx.HTTPError as exc:
+                    raise HTTPException(502, "无法读取法院文书，请同步后重试") from exc
+            name = validated_attachment_name(item, content, content_type)
+            response = await preview_response(scope, name, content, page)
+        if account_id != _active_account_id() or scheduler["account_switching"]:
+            raise HTTPException(409, "法院账号已变更，请刷新后重试")
+        return response
 
     @app.post("/api/case-manager/court-online/records/{record_id}/download-all")
     async def download_all(record_id: int):

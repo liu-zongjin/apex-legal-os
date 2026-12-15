@@ -93,7 +93,6 @@ const CASE_RESEARCH_QA_MODELS = [
   ['doubao:Doubao-Seed-2.0-pro', '豆包·Seed 2.0 Pro（深度推理）'],
   ['doubao:Doubao-Seed-2.0-lite', '豆包·Seed 2.0 Lite（均衡）'],
   ['doubao:Doubao-Seed-2.0-mini', '豆包·Seed 2.0 Mini（快速）'],
-  ['workbuddy', 'WorkBuddy 增强（语义深度检索）'],
   ['opencode:kimi-k3', 'OpenCode Go·Kimi K3'],
   ['opencode:kimi-k2.7-code', 'OpenCode Go·Kimi K2.7 Code'],
   ['opencode:kimi-k2.6', 'OpenCode Go·Kimi K2.6'],

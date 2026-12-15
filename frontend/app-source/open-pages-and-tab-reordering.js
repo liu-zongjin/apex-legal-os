@@ -25,6 +25,7 @@ function getOpenPageTypeLabel(type) {
     [TAB_TYPES.KB_STATS]: '数据统计',
     [TAB_TYPES.KNOWLEDGE_EXPAND]: '探索',
     [TAB_TYPES.LEGAL_KNOWLEDGE]: '知识中心',
+    [TAB_TYPES.MY_NOTES]: '阅读笔记',
     [TAB_TYPES.RECOMMENDATIONS]: '今日推荐',
     [TAB_TYPES.RESEARCH_PROJECTS]: '案件研究',
     [TAB_TYPES.CASE_MANAGER]: '案件管理',
@@ -387,6 +388,7 @@ function initOpenPagesOverview() {
     [TAB_TYPES.KB_STATS]: ['近7天', '近30天', '近90天', '知识库整理工作台 ↗'],
     [TAB_TYPES.KNOWLEDGE_EXPAND]: ['开始法律检索', '调整检索范围', '查看监测中心', '全部历史'],
     [TAB_TYPES.LEGAL_KNOWLEDGE]: ['查知识', '5分钟复习', '结论审核', '刷新'],
+    [TAB_TYPES.MY_NOTES]: ['新建笔记', '刷新笔记', '导出笔记'],
     [TAB_TYPES.RECOMMENDATIONS]: ['换一批', '打开第一篇'],
     [TAB_TYPES.CASE_MANAGER]: ['新增', '新增系列案件', '案件日历', '刷新'],
     [TAB_TYPES.COURT_DIRECTORY]: ['同步案件资料', '导入公开链接', '上传通讯录照片'],
@@ -752,6 +754,10 @@ function goToMainView() {
   switchTab('main');
 }
 
+function openMyNotesTab(options = {}) {
+  openTab(TAB_TYPES.MY_NOTES, '我的笔记', options);
+}
+
 /**
  * 打开文章详情（作为新标签页）
  */
@@ -769,8 +775,25 @@ function openFadaWangTab() {
 function navigateFadaTabToItem(tabId, itemId) {
   const page = $(tabId);
   const iframe = page?.querySelector('.tab-iframe');
-  if (!iframe || !itemId) return;
-  iframe.src = `/fada-wang?item=${encodeURIComponent(itemId)}`;
+  if (!iframe || !itemId) return false;
+  const doc = iframe.contentDocument;
+  const target = `/fada-wang?item=${encodeURIComponent(itemId)}`;
+  if (doc?.querySelector(`[data-fada-id="${CSS.escape(itemId)}"]`)) {
+    const win = iframe.contentWindow;
+    win.history.replaceState(win.history.state, '', target);
+    win.jumpToRequestedFadaItem();
+    return true;
+  }
+  // 例如目标被答问筛选条件隐藏时，仅在没有笔记草稿的情况下重载。
+  const draft = Array.from(doc?.querySelectorAll('.qa-notes-textarea') || [])
+    .find(input => input.value !== input.defaultValue);
+  if (draft) {
+    showToast('法答网有未保存的笔记，请先处理后再跳转', 'warning');
+    draft.focus();
+    return false;
+  }
+  iframe.src = target;
+  return true;
 }
 
 function openFadaNoteInTab(itemId) {

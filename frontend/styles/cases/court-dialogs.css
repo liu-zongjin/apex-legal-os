@@ -1,0 +1,279 @@
+/* 联系人分列也用 court-link-modal，弹窗外壳仅匹配一张网。 */
+.court-link-modal[id^="court"] {
+  --court-inset: var(--apex-space-5);
+  --court-quiet: color-mix(in srgb, var(--muted) 80%, var(--text));
+  --court-well: color-mix(in srgb, var(--text) 5%, var(--panel));
+  --court-error: color-mix(in srgb, var(--apex-danger) 70%, var(--text));
+  padding: var(--apex-space-5);
+  transition: opacity var(--apex-duration-normal) var(--apex-ease);
+}
+.court-link-modal[id^="court"] .court-link-dialog {
+  max-width: 100%;
+  max-height: min(860px, 100%);
+  background: var(--panel);
+  color: var(--text);
+  border-color: var(--apex-glass-border);
+  border-radius: var(--apex-radius-xl);
+  box-shadow: var(--apex-shadow-float);
+  font: 13px/1.55 var(--apex-font-sans);
+  overflow-wrap: anywhere;
+}
+.court-link-modal[id^="court"] .court-link-dialog > :is(.court-link-head, .court-dialog-foot, .court-link-foot) {
+  flex: none;
+  padding: var(--apex-space-3) var(--court-inset);
+  background: var(--panel-soft);
+  border-color: var(--apex-border-subtle);
+}
+.court-link-modal[id^="court"] .court-link-head { align-items: center; }
+.court-dialog-foot .court-foot-hint ~ .court-foot-hint { max-height: 15vh; overflow: auto; }
+.court-link-modal[id^="court"] :is(.court-link-head span, .court-foot-hint, .court-link-foot, .court-log-time) {
+  font-size: 12px;
+  color: var(--court-quiet);
+}
+.court-link-modal[id^="court"] .court-dialog-body {
+  padding: var(--court-inset);
+  gap: var(--apex-space-4);
+  overscroll-behavior: contain;
+}
+.court-link-modal[id^="court"] .court-dialog-body > * { flex-shrink: 0; }
+.court-link-modal[id^="court"] .btn {
+  flex: none;
+  justify-content: center;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: var(--apex-radius-xl);
+  padding-inline: var(--apex-space-4);
+  transition: background var(--apex-duration-fast), color var(--apex-duration-fast);
+}
+.court-link-modal[id^="court"] .btn[hidden] { display: none; }
+.court-link-modal[id^="court"] .btn:disabled { opacity: .55; cursor: default; }
+.court-link-modal[id^="court"] .btn:not(.primary, .danger) {
+  background: var(--court-well);
+  color: var(--text);
+  border-color: transparent;
+  box-shadow: none;
+}
+.court-link-modal[id^="court"] .btn:not(.primary, .danger):enabled:hover {
+  color: var(--kb-theme-ink);
+  background: var(--kb-theme-soft);
+}
+.court-link-modal[id^="court"] :is(.input, button, summary, input):focus-visible {
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: 2px;
+}
+.court-link-modal[id^="court"] .input {
+  min-width: 0;
+  border-radius: var(--apex-radius-md);
+  border-color: var(--apex-border-subtle);
+  background: var(--panel-soft);
+  color: var(--text);
+  font: 14px var(--apex-font-sans);
+}
+.court-link-modal[id^="court"] .input:focus { background: var(--panel); border-color: var(--kb-theme-line); }
+.court-link-modal[id^="court"] .input::placeholder { color: var(--court-quiet); }
+
+/* 案号、正文和结构化信息共用一套阅读顺序。 */
+.court-link-dialog .court-dialog-body .court-case-hero {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.court-dialog-body .court-case-hero-title { font-size: 18px; font-weight: 680; }
+.court-dialog-body .court-case-hero-badges { align-items: center; margin-bottom: var(--apex-space-2); }
+.court-case-hero-badges :is(.court-kind-badge, .court-stage-badge) { max-width: 100%; white-space: normal; }
+.court-dialog-body .court-case-hero-number { margin-top: var(--apex-space-1); font-size: 14px; }
+.court-dialog-body .court-case-hero-cause { color: var(--court-quiet); font-size: 13px; }
+.court-link-dialog .court-dialog-body .court-linked-banner {
+  flex-wrap: wrap;
+  gap: var(--apex-space-1) var(--apex-space-3);
+  background: var(--success-bg);
+  color: var(--success);
+  border: none;
+  font-size: 13px;
+}
+.court-linked-banner strong { flex: none; }
+.court-dialog-body .court-case-detail-grid { grid-template-columns: minmax(0, 1fr) 36%; }
+.court-dialog-body :is(.court-case-detail-main, .court-case-detail-side, .court-record-detail-files) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.court-dialog-body .court-case-detail-grid .detail-section {
+  border-color: var(--apex-border-subtle);
+  border-radius: var(--apex-radius-lg);
+  box-shadow: none;
+}
+.court-dialog-body .court-case-detail-grid .detail-section h3 {
+  padding: var(--apex-space-3) var(--apex-space-4);
+  background: var(--panel-soft);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.court-case-detail-grid .detail-list { grid-template-columns: min(100px, 38%) minmax(0, 1fr); }
+.court-case-detail-grid .detail-list :is(dt, dd) { border-color: var(--apex-border-subtle); }
+.court-dialog-body .court-case-detail-grid .detail-list dt {
+  background: transparent;
+  color: var(--court-quiet);
+  font-weight: 550;
+  padding-right: 0;
+}
+.court-case-detail-grid .detail-list :is(dt:last-of-type, dd:last-of-type) { border-bottom: none; }
+.court-case-detail-grid .detail-list [data-copy-field]:is(:hover, :focus-visible) { background: var(--kb-theme-soft); outline-offset: -2px; }
+.court-case-detail-grid .detail-list [data-copy-field].copied { background: var(--success-bg); }
+.court-case-detail-grid .court-record-detail-content {
+  background: none;
+  border: none;
+  font-size: 14px;
+  line-height: 1.8;
+}
+.court-record-detail-files .court-card-files {
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--apex-space-1) var(--apex-space-3) var(--apex-space-3);
+}
+.court-dialog-body .court-record-detail-files .court-file {
+  background: var(--panel-soft);
+  border-color: var(--apex-border-subtle);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transform: none;
+}
+.court-record-detail-files .court-file-name { white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
+.court-dialog-body .court-case-detail-grid :is(.court-party-item, .court-layy-audit) { padding: 0; border: none; background: none; }
+.court-case-detail-grid .court-party-index { color: var(--kb-theme-ink); background: var(--kb-theme-soft); }
+.court-case-detail-grid .court-layy-audits { gap: 0; }
+.court-case-detail-grid .court-layy-audit + .court-layy-audit { border-top: var(--apex-space-2) solid var(--panel-soft); border-radius: 0; }
+.court-dialog-body .court-raw-collapse { border-style: solid; background: var(--panel-soft); }
+.court-link-dialog .court-dialog-body .court-raw-row { background: var(--panel); grid-template-columns: 40% minmax(0, 1fr); }
+.court-link-dialog .court-dialog-body .court-raw-row dt { background: var(--panel-soft); color: var(--court-quiet); }
+.court-dialog-body .court-raw-row :is(dt, dd) { font-size: 12px; }
+
+/* 勾选状态仅标记即将写入的字段。 */
+.court-sync-dialog .court-dialog-body .court-sync-card {
+  padding: var(--apex-space-3);
+  border-radius: var(--apex-radius-lg);
+  background: var(--panel);
+}
+.court-sync-dialog .court-dialog-body .court-sync-card:has(input:checked) {
+  border-color: var(--kb-theme-line);
+  box-shadow: none;
+  background: var(--kb-theme-surface);
+}
+.court-sync-dialog .court-dialog-body .court-sync-card-same { opacity: 1; }
+.court-dialog-body :is(.court-sync-card-pos, .court-sync-lbl, .court-sync-reason, .court-sync-empty) {
+  white-space: normal;
+  color: var(--court-quiet);
+  font-size: 12px;
+}
+.court-dialog-body .court-sync-badge.new,
+.court-dialog-body :is(.court-meta-done, .court-meta-status.ok) { color: var(--success); }
+.court-dialog-body :is(.court-sync-badge.overwrite, .court-meta-pending, .court-meta-status.pending, .court-log-level.warn, .court-log-level.warning) {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+.court-dialog-body :is(.court-meta-status.err, .court-log-level.error) { color: var(--court-error); }
+.court-dialog-body .court-log-level.error { background: color-mix(in srgb, var(--apex-danger) 9%, transparent); }
+.court-dialog-body :is(.court-sync-badge.append, .court-log-level.info) { color: var(--court-quiet); background: var(--court-well); }
+.court-dialog-body input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--muted);
+  border-radius: 25%;
+  background: var(--panel);
+  cursor: pointer;
+}
+.court-dialog-body input[type="checkbox"]:checked { background: var(--kb-theme-primary); border-color: transparent; }
+.court-dialog-body input[type="checkbox"]:checked::after {
+  content: "";
+  width: 4px;
+  height: 8px;
+  border: solid white;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+/* 目录单占一行，路径可在窄窗获得完整的输入框宽度。 */
+.court-settings-dialog .court-settings-note {
+  padding: var(--apex-space-3);
+  border: none;
+  color: var(--court-quiet);
+  line-height: 1.65;
+}
+.court-settings-grid > label { min-width: 0; font-size: 13px; font-weight: 600; }
+.court-settings-grid > label:has(#coDownloadDir, #coInterval) { grid-column: 1 / -1; }
+.court-settings-grid > label:has(#coInterval) { display: flex; align-items: center; justify-content: space-between; }
+#coInterval { width: 9em; }
+.court-settings-dialog .jm-actions { align-items: center; flex-wrap: wrap; }
+.court-settings-dialog .jm-actions .input { flex-basis: 200px; }
+.court-settings-dialog .court-settings-check { min-height: var(--apex-close-hit); cursor: pointer; }
+#courtLogs { gap: 0; padding-block: var(--apex-space-1); }
+#courtLogs .court-log-item { padding: var(--apex-space-3) 0; border: 0; border-radius: 0; background: none; }
+#courtLogs .court-log-item + .court-log-item { border-top: 1px solid var(--apex-border-subtle); }
+#courtLogs .court-log-time { font-variant-numeric: tabular-nums; }
+#courtLinkModal .court-link-search { padding-inline: var(--court-inset); border: none; }
+#courtLinkCaseResults.apex-case-picker-inline { border-radius: 0; border-inline: none; border-bottom: none; gap: 0; }
+#courtLinkCaseResults .apex-case-picker-option:focus-visible { outline-offset: -2px; }
+
+#courtReadingModalBody { gap: var(--apex-space-2); font-size: 14px; }
+#courtReadingModalBody h3 { color: var(--kb-theme-ink); font-variant-numeric: tabular-nums; }
+#courtReadingModalBody h4 { padding-top: var(--apex-space-3); font-size: 15px; }
+#courtReadingModalBody h4 + p { color: var(--court-quiet); font-size: 13px; }
+#courtReadingModalBody .court-card-actions {
+  margin: 0;
+  gap: var(--apex-space-2);
+  padding-block: var(--apex-space-2);
+  border-bottom: 1px solid var(--apex-border-subtle);
+  font-size: 13px;
+}
+#courtReadingModalBody .court-card-actions:has(> button:first-child) { border: none; }
+#courtReadingModalBody .court-card-actions > span { min-width: 0; }
+
+/* 登录实时画面按原始比例展示，给收起和重试留出空间。 */
+.court-online-mode .court-login-float {
+  right: var(--court-inset); bottom: var(--court-inset);
+  width: min(430px, 100% - 2 * var(--court-inset)); max-height: calc(100dvh - 2 * var(--court-inset));
+  border: 1px solid var(--apex-border-subtle); border-radius: var(--apex-radius-xl);
+  background: var(--panel); box-shadow: var(--apex-shadow-float);
+}
+.court-online-mode .court-login-float-head { padding: var(--apex-space-3) var(--apex-space-4) var(--apex-space-1); }
+.court-online-mode .court-float-close {
+  height: var(--apex-close-hit); width: var(--apex-close-hit); border-radius: 50%; color: var(--court-quiet);
+  background: var(--court-well); font-size: var(--apex-close-glyph);
+}
+.court-online-mode .court-float-close:hover { background: var(--kb-theme-soft); color: var(--kb-theme-ink); }
+.court-online-mode .court-login-float-stage {
+  padding-inline: var(--apex-space-4); font-size: 12px; color: var(--court-quiet);
+  white-space: normal; overflow-wrap: anywhere; overflow-y: auto;
+}
+.court-online-mode .court-login-float-body { min-height: min(124px,30dvh); overflow: auto; background: var(--panel-soft); }
+.court-online-mode .court-login-float-foot { flex-wrap: wrap; border-color: var(--apex-border-subtle); }
+.court-online-mode .court-float-note { color: var(--court-quiet); font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 860px) {
+  .court-dialog-body .court-case-detail-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .court-link-modal[id^="court"] { --court-inset: var(--apex-space-3); padding: var(--apex-space-2); }
+  .court-link-modal[id^="court"] .btn { padding-inline: var(--apex-space-3); min-height: 36px; }
+  .court-link-modal[id^="court"] .input { font-size: 16px; }
+  .court-dialog-foot .court-foot-hint { flex-basis: 100%; }
+  .court-raw-collapse .court-raw-grid { grid-template-columns: minmax(0, 1fr); }
+  .court-settings-dialog .jm-actions .input { flex-basis: 100%; }
+}
+@media (max-height: 500px) {
+  .court-link-modal[id^="court"] .court-link-dialog { overflow: auto; }
+  .court-link-modal[id^="court"] .court-dialog-body { flex: none; overflow: visible; }
+  #courtLinkCaseResults.apex-case-picker-inline { flex: none; max-height: 80vh; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .court-link-modal[id^="court"] *, .court-link-modal[id^="court"] { transition: none !important; }
+  .court-link-modal[id^="court"] .btn:active { transform: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .court-link-modal[id^="court"] { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

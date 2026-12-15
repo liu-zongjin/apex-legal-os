@@ -10,7 +10,7 @@ const SIDEBAR_ICONS = {
 };
 
 const state = {
-  view: 'all',          // all | url | file | notes | laws | pending-domains
+  view: 'all',          // all | url | file | laws | pending-domains
   lawBranch: null,
   domain: null,         // 当前选中的领域
   subcategoryId: null,
@@ -168,6 +168,7 @@ const TAB_TYPES = {
   CASE_STATS: 'case_stats',
   KB_STATS: 'kb_stats',      // 知识库可视化统计
   KNOWLEDGE_EXPAND: 'knowledge_expand', // 探索
+  MY_NOTES: 'my_notes', // 我的笔记
   LEGAL_KNOWLEDGE: 'legal_knowledge', // 法律知识中心
   RECOMMENDATIONS: 'recommendations', // 今日推荐
   RESEARCH_PROJECTS: 'research_projects', // 案件研究
@@ -316,10 +317,11 @@ const SETTINGS_TAB_TYPES = new Set([
   TAB_TYPES.USER_MANUAL,
 ]);
 
-// 法律知识中心页面单独收纳，允许按具体法律结论同时打开多个实例。
+// 笔记与法律知识中心归为一组，后者允许按具体法律结论同时打开多个实例。
 // 该集合同时驱动顶部标签组和“已打开页面”总览分类，避免与效率工具混组。
 const KNOWLEDGE_CENTER_TAB_TYPES = new Set([
   TAB_TYPES.LEGAL_KNOWLEDGE,
+  TAB_TYPES.MY_NOTES,
 ]);
 
 // 一张网页面及卷宗下载进度共用标签组与全览分类。
@@ -385,6 +387,7 @@ const TAB_ICONS = {
   [TAB_TYPES.QUICK_APPROVAL]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M3 1.5h5.5L11 4v8.5H3z" stroke="currentColor" stroke-width="1.2"/><path d="M8.5 1.5V4H11M5 7h4M5 9.2h2.3" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><path d="M9.4 9.5l1.1 1.1 2-2.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   [TAB_TYPES.KB_STATS]: '<svg width="12" height="12" viewBox="0 0 14 14"><rect x="1.5" y="8" width="3" height="5" rx="0.5" stroke="currentColor" stroke-width="1.2" fill="none"/><rect x="5.5" y="5" width="3" height="8" rx="0.5" stroke="currentColor" stroke-width="1.2" fill="none"/><rect x="9.5" y="2" width="3" height="11" rx="0.5" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>',
   [TAB_TYPES.KNOWLEDGE_EXPAND]: '<svg width="12" height="12" viewBox="0 0 14 14"><circle cx="6" cy="6" r="4.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M9.5 9.5l3 3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M6 4v3l2 1" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
+  [TAB_TYPES.MY_NOTES]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.2" aria-hidden="true"><rect x="2" y="1.5" width="10" height="11" rx="2"/><path d="M4.5 4.5h5m-5 2.5h5m-5 2.5h2.8"/></svg>',
   [TAB_TYPES.LEGAL_KNOWLEDGE]: '<svg width="12" height="12" viewBox="0 0 14 14"><path d="M2 2.5h4.3L7.5 4H12v7.5H2z" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M4 6.5h6M4 8.8h4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.RECOMMENDATIONS]: '<svg width="12" height="12" viewBox="0 0 14 14"><path d="M7 1.7l1.3 3 3.2.3-2.4 2 .7 3.2L7 8.5l-2.8 1.7L4.9 7 2.5 5l3.2-.3L7 1.7z" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linejoin="round"/></svg>',
   [TAB_TYPES.RESEARCH_PROJECTS]: '<svg width="12" height="12" viewBox="0 0 14 14"><path d="M2 2.5h3.6l1 1.3H12v7.7H2z" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M4 6.5h6M4 8.8h4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
@@ -478,6 +481,18 @@ const CASE_DOCUMENT_TAB_TYPES = new Set([
  * @param {object} data - 额外数据（文章ID、URL等）
  */
 function openTab(type, title, data = {}, articleSearchMatch = null) {
+  // 从保存视图传来的检索条件只在本次激活时使用，避免将查询写到工作区快照里。
+  const switchOptions = { articleSearchMatch };
+  if (type === TAB_TYPES.MY_NOTES) {
+    switchOptions.notesOptions = data;
+    data = {};
+  }
+  const openingNoteSource = (type === TAB_TYPES.ARTICLE && articleSearchMatch?.noteId) ||
+    (type === TAB_TYPES.FADA_WANG && data.itemId);
+  if (openingNoteSource && $(tabState.activeTabId)?.notesWorkspace) {
+    data.notesReturnTabId = tabState.activeTabId;
+  }
+
   // 检查是否已存在相同实例的标签（除了主标签）。法律知识中心按 claim_id
   // 区分具体结论页，因此不同结论可以同时打开。
   if (type !== TAB_TYPES.MAIN) {
@@ -486,6 +501,7 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
       (type === TAB_TYPES.MAIN || 
        (type === TAB_TYPES.ARTICLE && t.data.articleId === data.articleId) ||
        (type === TAB_TYPES.LEGAL_KNOWLEDGE && Number(t.data?.claimId || 0) === Number(data.claimId || 0)) ||
+       (type === TAB_TYPES.MY_NOTES) ||
        (type === TAB_TYPES.FADA_WANG) ||
        (type === TAB_TYPES.INTEREST_CALC) ||
        (CASE_DOCUMENT_TAB_TYPES.has(type) && Number(t.data?.caseId || 0) === Number(data.caseId || 0)) ||
@@ -547,15 +563,23 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
         const frame = document.getElementById(existingTab.id)?.querySelector('.legal-knowledge-frame');
         if (entryChanged && frame) frame.src = legalKnowledgeFrameSrc(existingTab);
       }
-      // 切换到已存在的标签
-      switchTab(existingTab.id);
-      // 如果是文章，刷新内容
-      if (type === TAB_TYPES.ARTICLE && data.articleId) {
-        loadArticleInTab(existingTab.id, data.articleId, articleSearchMatch);
+      // 工作区重载后，后台标签可能尚未挂载；此时由 switchTab 一次性加载并定位。
+      const mounted = $(existingTab.id);
+      if (type === TAB_TYPES.ARTICLE || type === TAB_TYPES.FADA_WANG) {
+        existingTab.data.notesReturnTabId = data.notesReturnTabId;
       }
-      if (type === TAB_TYPES.FADA_WANG && data.itemId) {
-        existingTab.data = { ...existingTab.data, itemId: data.itemId };
-        navigateFadaTabToItem(existingTab.id, data.itemId);
+      if (!mounted && type === TAB_TYPES.FADA_WANG && data.itemId) existingTab.data.itemId = data.itemId;
+      switchTab(existingTab.id, switchOptions);
+      if (mounted && type === TAB_TYPES.ARTICLE && data.articleId) {
+        // 已打开的阅读器可能有尚未提交的笔记，原位跳转保留输入框与选区。
+        if (articleSearchMatch?.noteId && $(`tab-detail-body-${existingTab.id}`)) {
+          jumpToNoteInTab(existingTab.id, articleSearchMatch.noteId);
+        } else {
+          loadArticleInTab(existingTab.id, data.articleId, articleSearchMatch);
+        }
+      }
+      if (mounted && type === TAB_TYPES.FADA_WANG && data.itemId) {
+        if (navigateFadaTabToItem(existingTab.id, data.itemId)) existingTab.data.itemId = data.itemId;
       }
       saveTabsState();
       return;
@@ -578,7 +602,7 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
   renderTabs();
   
   // 切换到新标签
-  switchTab(tab.id);
+  switchTab(tab.id, switchOptions);
   saveTabsState();
 }
 
@@ -686,6 +710,10 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
     case TAB_TYPES.KNOWLEDGE_EXPAND:
       // 探索
       pageEl.innerHTML = `<iframe src="/knowledge-expand" class="tab-iframe" frameborder="0"></iframe>`;
+      break;
+
+    case TAB_TYPES.MY_NOTES:
+      mountMyNotes(pageEl);
       break;
 
     case TAB_TYPES.LEGAL_KNOWLEDGE:

@@ -1038,6 +1038,102 @@ class CourtOnlineServiceTests(unittest.TestCase):
             self.assertEqual(row["linked_case_id"], 7)
             self.assertEqual(conn.execute("SELECT source_key FROM case_manager_hearings").fetchone()[0], f"court-hearing:{row['id']}")
 
+    def delivery_preview_route(self):
+        app = CourtAppStub()
+        court.register_court_online_service_routes(app, self.get_db)
+        with self.get_db() as conn:
+            conn.execute("""INSERT INTO case_manager_court_online_records
+                (id,remote_id,kind,delivery_status,linked_case_id,account_id,stored_at,updated_at)
+                VALUES(1,'delivery-1','delivery','1',7,'legacy',?,?)""", (court._now(), court._now()))
+            conn.execute("""INSERT INTO case_manager_court_online_attachments
+                (id,record_id,remote_id,filename,extension,source_url)
+                VALUES(1,1,'file-1','示例文书','pdf','https://fixture.aliyuncs.com/file.pdf')""")
+        return app, app.routes["/api/case-manager/court-online/attachments/{attachment_id}/preview"]
+
+    def test_delivery_preview_pages_do_not_download_archive_or_mark_read(self):
+        import fitz
+
+        app, preview = self.delivery_preview_route()
+        app.scheduler["browser_context"] = types.SimpleNamespace(
+            cookies=AsyncMock(return_value=[{"name": "fixture", "value": "cookie"}]))
+        with fitz.open() as doc:
+            doc.new_page(width=100, height=100)
+            doc.new_page(width=100, height=200)
+            pdf = doc.tobytes()
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            return httpx.Response(200, content=pdf, headers={"content-type": "application/pdf"})
+
+        client = httpx.AsyncClient
+        with patch.object(court, "_read_secret", return_value={"session_token": "fixture-token"}), \
+                patch.object(court.httpx, "AsyncClient", side_effect=lambda **kwargs: client(
+                    transport=httpx.MockTransport(respond), **kwargs)), patch.object(court, "store_case_file") as save:
+            first = asyncio.run(preview(1))
+            self.assertEqual(first.headers["x-preview-pages"], "2")
+            token = first.headers["x-preview-id"]
+            second = asyncio.run(preview(1, page=2, preview_id=token))
+            self.assertEqual(second.media_type, "image/png")
+            self.assertNotEqual(first.body, second.body)
+            with patch.object(court, "_active_account_id", return_value="other"):
+                with self.assertRaises(court.HTTPException) as missing:
+                    asyncio.run(preview(1, page=2, preview_id=token))
+                self.assertEqual(missing.exception.status_code, 404)
+            save.assert_not_called()
+        self.assertEqual([req.method for req in requests], ["GET"])
+        self.assertNotIn("authorization", requests[0].headers)
+        self.assertNotIn("cookie", requests[0].headers)
+        self.assertEqual(list(court.DOWNLOAD_DIR.iterdir()), [])
+        with self.get_db() as conn:
+            attachment = conn.execute("SELECT status,staging_path,downloaded_at FROM case_manager_court_online_attachments").fetchone()
+            record = conn.execute("SELECT unread,delivery_status FROM case_manager_court_online_records").fetchone()
+        self.assertEqual(tuple(attachment), ("available", "", ""))
+        self.assertEqual(tuple(record), (1, "1"))
+
+    def test_delivery_preview_uses_local_copy_without_network(self):
+        import fitz
+
+        _, preview = self.delivery_preview_route()
+        cached = Path(self.directory.name) / "saved.png"
+        with fitz.open() as doc:
+            cached.write_bytes(doc.new_page(width=50, height=50).get_pixmap().tobytes("png"))
+        with self.get_db() as conn:
+            conn.execute("UPDATE case_manager_court_online_attachments SET extension='png',staging_path=?", (str(cached),))
+        with patch.object(court.httpx, "AsyncClient") as network, patch.object(court, "_read_secret") as secret:
+            response = asyncio.run(preview(1))
+            with patch.object(court, "_active_account_id", side_effect=["legacy", "other"]):
+                with self.assertRaises(court.HTTPException) as switched:
+                    asyncio.run(preview(1))
+                self.assertEqual(switched.exception.status_code, 409)
+            network.assert_not_called()
+            secret.assert_not_called()
+        self.assertEqual(response.body, cached.read_bytes())
+        self.assertIn("no-store", response.headers["cache-control"])
+
+    def test_delivery_preview_rejects_login_page_and_large_remote_files(self):
+        from backend.attachment_preview import MAX_PREVIEW_BYTES
+
+        app, preview = self.delivery_preview_route()
+        app.scheduler["browser_context"] = types.SimpleNamespace(
+            cookies=AsyncMock(return_value=[{"name": "fixture", "value": "cookie"}]))
+        with self.get_db() as conn:
+            conn.execute("UPDATE case_manager_court_online_attachments SET source_url='https://zxfw.court.gov.cn/file.pdf'")
+
+        def respond(request):
+            self.assertEqual(request.headers["authorization"], "fixture-token")
+            self.assertEqual(request.headers["cookie"], "fixture=cookie")
+            return httpx.Response(200, content=b"<html>login</html>", headers=headers)
+
+        client = httpx.AsyncClient
+        for headers, status in (({"content-type": "application/pdf"}, 502),
+                                ({"content-length": str(MAX_PREVIEW_BYTES + 1)}, 413)):
+            with patch.object(court, "_read_secret", return_value={"session_token": "fixture-token"}), \
+                    patch.object(court.httpx, "AsyncClient", side_effect=lambda **kwargs: client(
+                        transport=httpx.MockTransport(respond), **kwargs)), self.assertRaises(court.HTTPException) as error:
+                asyncio.run(preview(1))
+            self.assertEqual(error.exception.status_code, status)
+
     def test_download_uses_bound_case_folder_for_one_and_all_attachments(self):
         class FakeApp(LifecycleAppStub):
             def __init__(self):

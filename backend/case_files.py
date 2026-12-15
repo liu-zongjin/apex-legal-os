@@ -687,8 +687,8 @@ def _rewrite_index_paths(get_db: Callable[[], Any], case_id: int, old_path: str,
 
 
 def _selected_model(value):
-    from .ai_config import canonical_model_id, ALLOWED_MODELS, effective_default_model
-    model = canonical_model_id(str(value or '').strip())
+    from .ai_config import request_model_id, ALLOWED_MODELS, effective_default_model
+    model = request_model_id(str(value or '').strip())
     return model if model in ALLOWED_MODELS else effective_default_model()
 
 

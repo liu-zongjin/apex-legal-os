@@ -172,6 +172,11 @@
       "source": "backend/main.py"
     },
     {
+      "method": "POST",
+      "path": "/api/ai-providers/sync-models",
+      "source": "backend/main.py"
+    },
+    {
       "method": "PUT",
       "path": "/api/ai-providers/{provider_id}",
       "source": "backend/main.py"
@@ -2773,6 +2778,16 @@
     },
     {
       "method": "POST",
+      "path": "/api/domains/categories/merge",
+      "source": "backend/domain_routes.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/domains/categories/merge-preview",
+      "source": "backend/domain_routes.py"
+    },
+    {
+      "method": "POST",
       "path": "/api/domains/categories/reorder",
       "source": "backend/domain_routes.py"
     },
@@ -2828,7 +2843,17 @@
     },
     {
       "method": "POST",
+      "path": "/api/domains/suggestions/scan",
+      "source": "backend/domain_routes.py"
+    },
+    {
+      "method": "POST",
       "path": "/api/domains/suggestions/{suggestion_id}/approve",
+      "source": "backend/domain_routes.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/domains/suggestions/{suggestion_id}/articles",
       "source": "backend/domain_routes.py"
     },
     {
@@ -3999,6 +4024,11 @@
     {
       "method": "GET",
       "path": "/api/qq-mail/mails/{uid}",
+      "source": "backend/qq_mail_routes.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/qq-mail/mails/{uid}/attachments/{attachment_id}/preview",
       "source": "backend/qq_mail_routes.py"
     },
     {

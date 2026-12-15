@@ -6,6 +6,10 @@ function normalizeArticleHeadingText(value) {
     .trim();
 }
 
+function isArticleTocTitle(value) {
+  return /^(?:目录|目次)$/.test(normalizeArticleHeadingText(value));
+}
+
 function isMajorNumberedArticleHeading(value) {
   const text = String(value || '').replace(/[\s\u00a0\u3000]+/g, '').trim();
   if (text.length > 50 || /^\d{1,3}[.．]\d/.test(text) || !/^[一二三四五六七八九十百千零〇两\d]{1,3}[、.．]/.test(text)) return false;
@@ -127,14 +131,73 @@ function minorNumberedHeadingLevel(node) {
   return 0;
 }
 
+// 旧 Word 导入将段内换行原样存进了 <p>。只在条文段内恢复这些明确
+// 的行界，从末尾取出各行，保留跨行的行内格式和笔记所依赖的文字顺序。
+function splitWordStatuteParagraph(node, raw) {
+  const clause = /^\s*(第[一二三四五六七八九十百千零〇两\d]+条(?:之[一二三四五六七八九十\d]+)?)(?=\s)/;
+  if (!clause.test(raw) || node.closest('table,blockquote')
+      || node.querySelector('br,img,input,code')) return;
+
+  const breaks = [];
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    for (const match of text.data.matchAll(/\n+/g)) breaks.push([text, match.index + match[0].length]);
+  }
+  const range = document.createRange();
+  const paragraphs = [node];
+  for (const [text, offset] of breaks.reverse()) {
+    range.setStart(text, offset);
+    range.setEnd(node, node.childNodes.length);
+    const paragraph = node.cloneNode(false);
+    paragraph.append(range.extractContents());
+    if (!paragraph.textContent.trim()) continue;
+    node.after(paragraph);
+    paragraphs.push(paragraph);
+  }
+  for (const paragraph of paragraphs) {
+    const first = paragraph.firstChild;
+    const label = first?.nodeType === Node.TEXT_NODE && first.data.match(clause);
+    if (label) {
+      const strong = document.createElement('strong');
+      strong.textContent = label[1];
+      first.replaceWith(strong, '　' + first.data.slice(label[0].length).trimStart());
+    }
+    if (classifyArticleBlockText(paragraph.textContent) === 'body-list-item') {
+      paragraph.classList.add('body-list-item');
+    }
+  }
+}
+
+// Word 自动编号可能只出现在原目录里。整组标题按顺序逐一对应才补显，
+// 借用目录已有的编号属性，不把推导出的章号写进正文或笔记偏移。
+function restoreWordHeadingNumbers(entries, headings) {
+  if (entries.length < 2 || entries.length !== headings.length) return;
+  const missing = [];
+  for (const [index, entry] of entries.entries()) {
+    const full = normalizeArticleHeadingText(entry.textContent);
+    const match = full.match(/^(第[一二三四五六七八九十百千零〇两\d]+(?:分编|编|章|节|部分))(.+)$/);
+    const heading = headings[index];
+    if (!match || !heading.matches('p')) return;
+    const title = normalizeArticleHeadingText(heading.textContent);
+    if (title === full) continue;
+    if (title !== match[2]) return;
+    missing.push([heading, match[1]]);
+  }
+  for (const [heading, label] of missing) {
+    heading.dataset.listLabel = label;
+    heading.classList.remove('body-heading', 'body-heading-secondary');
+    heading.classList.add('body-centered', label.endsWith('节') ? 'body-heading-secondary' : 'body-heading');
+  }
+}
+
 /**
- * 修复法规来源中常见的两个粘连排版问题：
+ * 修复法规来源中常见的粘连排版问题：
  *  1. “目　录第一章　总则”被放在同一段；
  *  2. “第三章　管理人第二十二条……”的章节标题与首条正文粘在同一段。
  *
  * 这里只拆分明确的法律结构标记，不对普通自然段做主观断句。
  */
-function splitMergedLegalStructureBlocks(root) {
+function splitMergedLegalStructureBlocks(root, isWebArticle) {
   const cnNumber = '[一二三四五六七八九十百千零〇两\\d]+';
   const blocks = Array.from(root.querySelectorAll('p, h1, h2, h3, h4, h5, h6'));
 
@@ -158,6 +221,7 @@ function splitMergedLegalStructureBlocks(root) {
   Array.from(root.querySelectorAll('p')).forEach(node => {
     if (node.classList.contains('body-toc-heading')) return;
     const rawText = String(node.textContent || '').trim();
+    if (!isWebArticle && rawText.includes('\n')) splitWordStatuteParagraph(node, rawText);
     const mergedHeading = rawText.match(new RegExp(
       `^((?:第${cnNumber}章|第${cnNumber}节)[\\s\\u00a0\\u3000]*[\\u4e00-\\u9fffA-Za-z0-9、·]{1,30}?)(?=第${cnNumber}条)`
     ));
@@ -191,7 +255,7 @@ function prepareArticleTocStructure(root, isWebArticle = false) {
   // 避免隐藏文字层中的零散标题混入目录、打乱页面顺序。
   if (root.querySelector('.pdf-page-gallery')) return;
 
-  splitMergedLegalStructureBlocks(root);
+  splitMergedLegalStructureBlocks(root, isWebArticle);
 
   // 兼容历史入库数据：空目录占位段（段落还在、文字已删空）和存进正文的
   // “系统生成目录”都会让下方判定提前退出，先清理再决定是否生成目录。
@@ -246,9 +310,7 @@ function prepareArticleTocStructure(root, isWebArticle = false) {
     return;
   }
 
-  const tocTitleIndex = blocks.findIndex(node => (
-    /^目录(?:[：:]|$)/.test(normalizeArticleHeadingText(node.textContent))
-  ));
+  const tocTitleIndex = blocks.findIndex(node => isArticleTocTitle(node.textContent));
   if (tocTitleIndex >= 0 && !root.querySelector('.body-web-toc-entry')) {
     const tocTitle = blocks[tocTitleIndex];
     const possibleEntries = [];
@@ -261,8 +323,9 @@ function prepareArticleTocStructure(root, isWebArticle = false) {
       const key = normalizeArticleHeadingText(text);
       const level = articleHeadingLevel(node);
 
-      // 目录后的首个重复标题通常就是正文开始处。
-      if (possibleEntries.length && seen.has(key)) break;
+      // 顶层标题重复时才进入正文，允许前面有序言，也允许跨章有同名节。
+      if (seen.has(key) && (key === possibleEntries[0].key
+          || articleTocLevel(node) <= articleTocLevel(possibleEntries[0].node))) break;
       // 目录条目可含编/章/节等多级结构（“第一编 总则 / 第一章 / 第一节”），
       // 只要是标题就继续收集，直到正文开始；条目显示层级由 articleTocLevel
       // 细分，培训提纲等（一）/1、编号项组成的目录同样保留三级结构。
@@ -273,18 +336,18 @@ function prepareArticleTocStructure(root, isWebArticle = false) {
       seen.add(key);
     }
 
-    // 一次反向遍历找到每行目录之后最近的同名段落。
+    // 仅在目录之后按顺序配对，不能把目录里的另一条同名节作为目标。
     const following = new Map();
+    const lastEntryIndex = possibleEntries.at(-1)?.index ?? blocks.length;
+    for (let i = blocks.length - 1; i > lastEntryIndex; i--) {
+      const key = normalizeArticleHeadingText(articleTocText(blocks[i]));
+      if (!seen.has(key)) continue;
+      if (!following.has(key)) following.set(key, []);
+      following.get(key).push(blocks[i]);
+    }
     const matchedEntries = [];
-    let cursor = blocks.length - 1;
-    for (let i = possibleEntries.length - 1; i >= 0; i--) {
-      const entry = possibleEntries[i];
-      while (cursor > entry.index) {
-        const node = blocks[cursor--];
-        const key = normalizeArticleHeadingText(articleTocText(node));
-        if (seen.has(key)) following.set(key, node);
-      }
-      const target = following.get(entry.key);
+    for (const entry of possibleEntries) {
+      const target = following.get(entry.key)?.pop();
       if (target) matchedEntries.push({ ...entry, target });
     }
 

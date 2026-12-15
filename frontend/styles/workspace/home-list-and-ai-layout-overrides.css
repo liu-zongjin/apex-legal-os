@@ -823,7 +823,7 @@ body:not(.dark-mode) .sidebar-greeting-bar::after {
 
 @media (min-width: 761px) {
   #tab-page-main > .topbar {
-    grid-template-columns: minmax(150px, auto) minmax(360px, 1fr) auto !important;
+    grid-template-columns: minmax(150px, auto) minmax(360px, 1fr) max-content !important;
     column-gap: 16px !important;
     row-gap: 7px !important;
     padding: 8px var(--workspace-gutter) 0 !important;
@@ -840,6 +840,12 @@ body:not(.dark-mode) .sidebar-greeting-bar::after {
 
   #tab-page-main > .topbar .topbar-left {
     gap: 9px;
+  }
+
+  #tab-page-main > .topbar .page-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   #tab-page-main > .topbar .sidebar-toggle,
@@ -896,6 +902,13 @@ body:not(.dark-mode) .sidebar-greeting-bar::after {
     height: 34px;
     min-height: 34px;
     align-items: center;
+  }
+}
+
+/* The actions occupy row two here, so the search row only needs two columns. */
+@media (min-width: 761px) and (max-width: 1180px) {
+  #tab-page-main > .topbar {
+    grid-template-columns: minmax(0, auto) minmax(320px, 1fr) !important;
   }
 }
 

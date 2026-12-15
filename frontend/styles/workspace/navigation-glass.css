@@ -542,7 +542,7 @@ body.dark-mode .sidebar ::-webkit-scrollbar-thumb:hover { background: rgba(255, 
 body.dark-mode .sidebar-nav { scrollbar-color: rgba(255, 255, 255, .18) transparent; }
 
 /* ── 移动端全屏侧栏：玻璃可读性收口 ── */
-@media (max-width: 760px) {
+@media (max-width: 768px) {
   .sidebar,
   .sidebar.collapsed {
     background:

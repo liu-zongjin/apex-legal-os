@@ -27,6 +27,14 @@ can be reused. Updated input or an incompatible or unavailable cache is handled
 by the existing confirmation or original-file parsing path. Increment the
 native PDF cache key when native PDF extraction, cleanup or chunking changes.
 
+## User manual navigation (2026-12-15)
+
+The embedded manual uses the same-origin workspace to open existing tabs,
+menus and settings sections. Standalone links use `/?manual=<key>`. The
+workspace consumes this parameter once at `apex:app-ready`. Both paths use
+the navigation allowlist in `frontend/user-manual-links.js`. The key never
+specifies a function, arbitrary URL, record ID or form submission.
+
 ## AI and extension settings navigation (2026-12-01)
 
 The extension settings menu is a responsive two-column grid. WorkBuddy opens in
@@ -873,6 +881,30 @@ A browser reload or the shell's changed reload token restores the snapshot after
 normal tab restoration. Closing settings clears it; an explicit reset or ordinary
 navigation does not reopen it. Shell version 357 includes these frontend assets.
 
+## AI model discovery (2026-12-16)
+
+The settings and AI workspace read the shared catalog immediately. The same-origin
+management action `POST /api/ai-providers/sync-models` refreshes expired entries
+after 30 minutes. `force=true` requests a manual refresh and `ask=true` returns
+only the existing AI workspace projection. Built-in models remain available for
+compatibility. Only configured built-in catalog APIs receive their own Bearer
+token at their original endpoint. Public DeepSeek version and Qianwen text tables
+are read without credentials. Custom model lists stay under user control.
+A bounded private `local_ai_catalog.json` cache stores validated IDs, labels,
+timestamps and source fingerprints. Explicit default and purpose IDs remain
+routable if the cache is missing. Qianwen uses its own `qianwen:` prefix and
+the pay-as-you-go Chat Completions endpoint.
+
+The same-origin settings iframe dispatches `apex:ai-models-changed` on the
+parent window without a payload. A visible AI panel re-reads its options.
+New models and changed versions carry `confirmation_version` in the ask list.
+Before the first send the client asks for confirmation and remembers acceptance
+in local storage by provider and model ID for that version. Cancel leaves the
+draft and history untouched. Previously hidden IDs retain their visibility.
+WorkBuddy remains a standalone connector under `/workbuddy-manager`. Its old
+model alias is excluded from the catalog, provider counts and SCNet checks.
+Legacy defaults use the prior fallback if set, otherwise the application default.
+
 ## AI purpose defaults (2026-11-14)
 
 Purpose-specific models retain explicit user selections. Unset purposes follow
@@ -1277,6 +1309,24 @@ private server requires the configured database to exist before startup when
 storage is separate. Source monitoring and the restart program use the source
 tree.
 
+## Mail and court attachment previews (2026-12-15)
+
+The mail reader and the court list and detail cards use the same
+`apex-attachment-preview.js` dialog. The authenticated mail preview GET checks
+the selected mailbox generation and UID before reading a named MIME part.
+The latest full detail may supply up to 50 MiB of already decoded parts for
+two minutes after read-only UID verification. The court preview GET uses the
+active account's saved copy or reads the official file on demand. It no longer
+delegates to the download action. No preview initiates a read flag change,
+acknowledgment, archive or download job. Remote hosts may record file access.
+
+`attachment_preview.py` returns only private, non-cacheable raster images or
+plain text. PDF page numbers start at one. For multi-page documents the caller
+returns the opaque `X-Preview-Id` as `preview_id` with `page` on the same route.
+The in-process pool holds at most four PDFs totaling 100 MiB for ten minutes,
+scoped to the original account and attachment identity. Only the viewer's
+static JS and CSS join the offline shell.
+
 ## Court attachment archive reliability (2026-10-22)
 
 Saving court attachments reuses the available bound case folder and shared
@@ -1389,17 +1439,56 @@ Shell v245 refreshes these assets while retaining offline records and drafts.
   the rules cannot identify an existing or proposed child. Suggestions need user
   approval before joining the catalog. Migration 16 supplements historical child-topic
   suggestions for previously uncovered domains without changing article choices.
-  AI fallback checks coverage for each identified root and retains rule matches. `GET /api/domains`
+  Title and abstract evidence take precedence over body mentions. Automatic
+  assignment picks one preferred path per topic and respects manual choices
+  and exclusions. AI can fill a missing custom topic per unresolved root
+  or choose one fallback root when no subject was found. The worker verifies
+  the article, child choices and catalog again after the model call. A failed
+  inference keeps existing visible assignments, adds rule matches and marks
+  the article for review. `GET /api/domains`
   adds child nodes and counts without removing legacy `domain` and `count` fields;
   `GET /api/articles` accepts optional `subcategory_id` and classification status,
-  while `GET /api/domains/pending-count` drives the visible review queue. Manual choices are
-  retained across reclassification. Approving a category queues affected historical articles for automatic reclassification.
-  Optional manual reclassification previews actual root and child assignment differences
-  and applies only changed articles in batches, preserving manual choices and exclusions. The category-management modal also links
-  to the existing custom-tag ordering editor and offers persisted child ordering.
-  The review UI pages large suggestion sets through
-  `GET /api/domains/suggestions/page` with search and filter parameters; the
-  original array-returning suggestions route remains available to older clients.
+  while `GET /api/domains/pending-count` counts articles awaiting review.
+  `GET /api/domains/discovery-status` counts supported suggestions and single-article
+  topics separately. The paged suggestion reader accepts `filter=single` for
+  inspecting these topics and drafting a manual category. A suggestion needs
+  two distinct supporting articles before a user can approve it.
+  Creation, renaming and approval check for existing topics across parents.
+  Lists exclude already registered topics and include IDs for two examples. `GET /api/domains/suggestions/{suggestion_id}/articles`
+  pages through all supporting records for a pending topic. Each row identifies
+  the current location of a literal topic match or indicates a historical link,
+  and includes existing same-name category paths. Reading a title in the
+  directory uses the article reader's sanitized body and preserves list state.
+  `POST /api/domains/suggestions/scan` gathers local evidence in batches of up to
+  100 articles without AI, classification jobs or changes to assignments.
+  The paged list and evidence reader return the same `review_key` for the
+  destination and ordered supporting article identities, titles and exclusions.
+  Approval checks this key within the write transaction and returns 409 if
+  it changed. Clients predating the key can still send a bodyless request.
+  Approval adds only the accepted association to supporting articles whose
+  parent is not excluded. Manual creation leaves old assignments alone.
+  The catalog exposes rule_terms and merge_target. GET merge-preview under
+  /api/domains/categories pages through a duplicate pair's union. POST merge
+  requires the reviewed IDs and review_key, rejects stale or conflicting
+  choices, and keeps parent domains, manual modes and exclusions. The
+  domain_merged_children_v1 preference supplies merged_ids for saved views.
+  Merge returns the target child count and `domain_count` for its parent.
+  The client remaps cached articles and saved views before reloading the directory.
+  Active child counts, online filters, labels and offline snapshots require
+  the same visible parent. Article reads use one transaction for parent and child
+  associations. Tag-only edits preserve classification provenance. The optional
+  `original_tags` form field preserves intervening tag changes during category
+  edits and detects conflicting tag edits before committing either change.
+  Full automatic reclassification remains a separate, confirmed action.
+  Interactive reclassification defaults to `mode=supplement` to add matches
+  without replacing existing assignments. Separate `mode=review` shows why
+  local rules did not match prior automatic assignments. Only explicitly
+  selected `remove_keys` are marked as excluded. Removing a parent requires
+  selecting all affected children. Neither mode enqueues a new classification
+  job. The UI skips unchanged batches while `has_more` is true and posts
+  selected IDs with mode-specific `review_key` values. A stale selection
+  rejects the entire write with HTTP 409. The original whole-batch API remains
+  available to legacy clients that supply explicit batch bounds.
 - Case archive assignments, saved checklist snapshots, and export history are
   kept in SQLite by `backend/case_archive.py`; the bound local case folder
   remains the material source of truth. Saving a checklist does not generate an
@@ -1459,20 +1548,13 @@ Focused changes run the fast guard. Changes to a boundary above are cross-module
 generate an impact report, update compatibility documentation, run the extended
 guard, and inspect every registered consumer.
 
-## AI gateway protocols
+## AI provider retirement (2026-12-16)
 
-CC2API Claude Code-only key groups require an independently installed Claude Code
-headless client on PATH; Stella does not install or bundle it.
-`backend/cc2api_bridge.py` passes credentials only
-in the child environment, derives the base URL from the configured Messages URL,
-and normalizes the client's JSON result into the existing choices contract.
-Each call uses temporary configuration, bare mode, disabled built-in/MCP tools,
-no session persistence and nonessential traffic disabled. Timeout and cancellation
-terminate the child process. Conversation history and system instructions are
-passed explicitly; no unrelated project or user configuration is loaded.
-The gateway catalog is distinct from official model availability. Client output
-limits use Claude Code's token environment setting (minimum 256); temperature
-is managed by the official client rather than exposed as a gateway parameter.
+Foreground calls and background jobs share `ai_client.api_config`. Built-in
+discovery ignores retired providers and filters retired model IDs on both
+network refresh and offline cache load. Other gateway entries stay available.
+Old purpose overrides follow the global model. Explicit requests for retired
+models fail before a different provider can receive the question or files.
 
 ## Workspace refresh (2026-11-22)
 
@@ -2487,8 +2569,8 @@ Parser v3 refreshes case indexes and reparses legacy Word upload sessions from
 stored originals. `file_vision` first inspects PDFs locally, reuses native text and
 renders only scanned or task-relevant graphic pages. Model/transport capabilities
 come from verified mappings, bounded provider metadata discovery or custom
-`vision_models` settings. Chat, Responses and Claude Code structured stdin keep
-images intact. Images remain transient and never enter saved history; visual
+`vision_models` settings. Chat Completions and Responses preserve
+image inputs. Images remain transient and never enter saved history; visual
 failure never switches images to an unselected text-only provider. File research
 can use locally extracted outlines or reuse an already completed visual reading.
 
