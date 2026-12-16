@@ -619,6 +619,15 @@ function caseManagerFrameSrc(tab) {
   const params = new URLSearchParams({ v: '2026090402', workspace_id: String(tab?.id || 'case-manager') });
   if (Number(view.caseId || 0) > 0) params.set('case_id', String(Number(view.caseId)));
   if (view.initialTab === 'courtOnline') params.set('tab', 'courtOnline');
+  // 新窗口没有旧 iframe 的 sessionStorage。只恢复普通案件子页，详情和专属入口仍优先。
+  const pageKey = tab?.data?.pageKey ?? view.initialTab;
+  if (!view.seriesId && !view.caseId && view.initialTab !== 'courtOnline') {
+    if (['home', 'cases', 'todos', 'hearings', 'preservations', 'appeals', 'judicialMessages', 'caseCalendar', 'calendar'].includes(pageKey)) {
+      params.set('tab', pageKey);
+    }
+    const restoreId = Number(tab?.data?.caseId);
+    if (Number.isSafeInteger(restoreId) && restoreId > 0) params.set('restore_case_id', String(restoreId));
+  }
   if (Number(view.courtRecordId || 0) > 0) params.set('court_record', String(Number(view.courtRecordId)));
   const numericParams = {
     series_body_scroll: view.bodyScrollTop,
@@ -727,6 +736,7 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
       break;
 
     case TAB_TYPES.CASE_MANAGER:
+      pageEl.classList.toggle('case-home-page', (tab.data?.pageKey ?? tab.data?.viewState?.initialTab) === 'home');
       pageEl.innerHTML = `<iframe src="${caseManagerFrameSrc(tab)}" class="tab-iframe" frameborder="0"></iframe>`;
       break;
 
@@ -4422,6 +4432,7 @@ function renderWorkspaceTabGroupMarkup(kind, tabs, config) {
 
 const workspaceTabMenuHideTimers = new Map();
 const workspaceTabMenusHeldOpen = new Set();
+let caseGroupHoverPaused = false;
 
 function removeWorkspaceTabMenuHoverGuard(kind) {
   document.getElementById(`${kind}-tab-menu-hover-guard`)?.remove();
@@ -4563,8 +4574,13 @@ function bindWorkspaceTabGroupHover(kind) {
   if (!group || !menu) return;
   const canHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
   if (canHover) {
-    group.addEventListener('pointerenter', () => showWorkspaceTabMenu(kind));
-    group.addEventListener('pointerleave', () => scheduleWorkspaceTabMenuHide(kind));
+    group.addEventListener('pointerenter', () => {
+      if (kind !== 'case-manager' || !caseGroupHoverPaused) showWorkspaceTabMenu(kind);
+    });
+    group.addEventListener('pointerleave', () => {
+      if (kind === 'case-manager') caseGroupHoverPaused = false;
+      scheduleWorkspaceTabMenuHide(kind);
+    });
   }
   group.addEventListener('focusin', () => showWorkspaceTabMenu(kind));
   group.addEventListener('focusout', () => scheduleWorkspaceTabMenuHide(kind));
@@ -6222,6 +6238,36 @@ function openCaseManagerTab(viewState = {}) {
   openTab(TAB_TYPES.CASE_MANAGER, '案件管理', { viewState });
 }
 
+function isAvailableCaseHome(tab) {
+  const data = tab?.data;
+  if (tab?.type !== TAB_TYPES.CASE_MANAGER || data?.caseId || data?.detailLabel ||
+      data?.viewState?.caseId || data?.viewState?.seriesId) return false;
+  const frame = document.getElementById(tab.id)?.querySelector('iframe');
+  // 尚未加载或休眠的页面沿用目标页签，连续点击也只开一次。
+  return frame?.contentWindow?.isCaseHomeAvailable?.()
+    ?? ((data?.pageKey ?? data?.viewState?.initialTab) === 'home');
+}
+
+function activateCaseHome() {
+  const active = tabState.tabs.find(tab => tab.id === tabState.activeTabId);
+  if (isAvailableCaseHome(active)) return;
+  const home = sortTabsByRecentView(tabState.tabs).find(isAvailableCaseHome);
+  if (home) switchTab(home.id);
+  else openCaseManagerTab({ initialTab: 'home' });
+}
+
+function openCaseHomeLookup() {
+  const active = tabState.tabs.find(tab => tab.id === tabState.activeTabId);
+  if (active?.type !== TAB_TYPES.CASE_MANAGER) activateCaseHome();
+  const frame = document.getElementById(tabState.activeTabId)?.querySelector('iframe');
+  if (!frame) return;
+  const focus = () => {
+    if (frame.closest('.tab-page.active')) frame.contentWindow?.focusCaseHomeLookup?.();
+  };
+  if (typeof frame.contentWindow?.focusCaseHomeLookup === 'function') focus();
+  else frame.addEventListener('load', focus, { once: true });
+}
+
 function openCourtDirectoryTab() {
   openTab(TAB_TYPES.COURT_DIRECTORY, '法院通讯录');
 }
@@ -6367,7 +6413,7 @@ const LEGAL_ASSISTANT_GROUPS = [
 ];
 
 const LEGAL_ASSISTANT_TOOLS = [
-  { id: 'case_manager', title: '案件管理', desc: '案件与提醒', group: 'case', icon: LEGAL_TOOL_ICONS.caseManager, highFrequency: true, action: openCaseManagerTab },
+  { id: 'case_manager', title: '案件管理', desc: '案件与提醒', group: 'case', icon: LEGAL_TOOL_ICONS.caseManager, highFrequency: true, action: () => openCaseManagerTab({ initialTab: 'home' }) },
   { id: 'court_directory', title: '法院通讯录', desc: '法院、部门与承办人', group: 'case', icon: LEGAL_TOOL_ICONS.courtOnline, highFrequency: true, action: openCourtDirectoryTab },
   { id: 'court_online_service', title: '一张网', desc: '官网消息与电子送达', group: 'case', icon: LEGAL_TOOL_ICONS.courtOnline, highFrequency: true, action: openCourtOnlineService },
   { id: 'automated_filing', title: '自动化立案', desc: '扫描材料并可视化填报', group: 'case', icon: LEGAL_TOOL_ICONS.automatedFiling, highFrequency: true, action: openAutomatedFilingTab },
@@ -12723,14 +12769,25 @@ function setHomeReminderStatus({ offline = false, savedAt = '', mailStatus = '' 
   if (empty) empty.textContent = mailStatus ? '近两周没有到期事项。' : '近两周没有待办到期，也没有新的未读提醒。';
 }
 
+// The case page reads only the already visible judicial mail headers, never an
+// offline snapshot. The notification carries no sender, subject or mailbox key.
+function caseHomeMailReminders() {
+  return homeReminderOffline ? [] : homeReminderItems.filter(item => item.type === 'mail' && item.judicial);
+}
+
 function renderHomeReminderCenter(data, { offline = false, savedAt = '', mailStatus = '' } = {}) {
   const list = $('reminder-center-list');
   if (!list) return;
   const focused = document.activeElement;
   const focusedItem = homeReminderItems[focused?.dataset.reminderDetail];
   const focusHost = list.contains(focused) ? list : $('reminder-popup-groups');
+  const previousMail = caseHomeMailReminders();
   homeReminderItems = Array.isArray(data?.items) ? data.items : [];
   homeReminderOffline = offline;
+  if (JSON.stringify(previousMail) !== JSON.stringify(caseHomeMailReminders())) {
+    const active = tabState.tabs.find(tab => tab.id === tabState.activeTabId && tab.type === TAB_TYPES.CASE_MANAGER);
+    if (active) $(active.id)?.querySelector('iframe')?.contentWindow?.postMessage({ type: 'apex:case-mail-updated', version: 1 }, location.origin);
+  }
   if (homeReminderPopupOpen) renderHomeReminderPopup();
   if (!homeReminderItems.length) {
     list.innerHTML = '<div class="kb-reminder-empty" data-home-reminder-empty></div>';
@@ -12949,7 +13006,9 @@ function initHomeReminderCenter() {
   loadHomeReminderCenter();
   if (homeReminderRefreshTimer) window.clearInterval(homeReminderRefreshTimer);
   homeReminderRefreshTimer = window.setInterval(() => {
-    if (!document.hidden && tabState.activeTabId === 'main') loadHomeReminderCenter();
+    if (!document.hidden && (tabState.activeTabId === 'main' || $(tabState.activeTabId)?.classList.contains('case-home-page'))) {
+      loadHomeReminderCenter();
+    }
   }, HOME_REMINDER_REFRESH_MS);
   window.addEventListener('focus', loadHomeReminderCenter);
 }
@@ -22605,6 +22664,7 @@ const DEFAULT_SHORTCUT_BINDINGS = Object.freeze({
   '2': { actionId: 'add_knowledge', modifiers: ['alt'] },
   '3': { actionId: 'ai_ask', modifiers: ['alt'] },
   '4': { actionId: 'case_manager', modifiers: ['alt'] },
+  '5': { actionId: 'case_home_lookup', modifiers: ['alt'] },
   '6': { actionId: 'legal_knowledge', modifiers: ['alt'] },
   '7': { actionId: 'fada', modifiers: ['alt'] },
   '8': { actionId: 'interest', modifiers: ['alt'] },
@@ -22698,12 +22758,13 @@ function getShortcutTabActions() {
 }
 
 function getShortcutActions() {
+  const caseHome = getLaunchWorkspace() === 'case';
   return [
-    // 仅回到首页标签；保留首页已打开的视图、筛选条件与滚动位置。
-    // 与“全部知识”不同，后者会切换为全库列表。
-    { id: 'return_home', label: '返回首页', category: '知识库', run: goToMainView },
+    // 保留已绑定的按键和动作 ID。“全部知识”与“案件管理”仍是独立动作。
+    { id: 'return_home', label: caseHome ? '案件首页' : '返回首页', category: '界面与管理', run: caseHome ? activateCaseHome : goToMainView },
     { id: 'all_knowledge', label: '全部知识', category: '知识库', run: () => { goToMainView(); switchView('all', document.querySelector('[data-view="all"]')); } },
     { id: 'focus_search', label: '聚焦当前搜索', category: '知识库', run: focusCurrentKnowledgeSearch },
+    { id: 'case_home_lookup', label: '案件速查', category: '案件工作', run: openCaseHomeLookup },
     { id: 'add_knowledge', label: '添加知识', category: '知识库', run: openSubmitModal },
     { id: 'ask_results', label: '基于当前结果问答', category: '检索与问答', run: openCurrentResultsAskPanel },
     { id: 'prepaid_expense', label: '新增垫付费用', category: '案件工作', run: openPrepaidExpenseEntryShortcut },
@@ -22759,6 +22820,11 @@ function formatShortcut(binding, key, words = false) {
     : { meta: '⌘', alt: '⌥', ctrl: '⌃', shift: '⇧' };
   const modifiers = ['ctrl', 'alt', 'shift', 'meta'].filter(item => binding.modifiers.includes(item)).map(item => labels[item]);
   return words || SHORTCUT_WINDOWS ? `${modifiers.join(' + ')} + ${key.toUpperCase()}` : `${modifiers.join('')}${key.toUpperCase()}`;
+}
+
+function shortcutActionLabel(actionId) {
+  const entry = Object.entries(loadShortcutBindings()).find(([, binding]) => binding.actionId === actionId);
+  return entry ? formatShortcut(entry[1], entry[0]) : '';
 }
 
 function shortcutKeyFromEvent(event) {
@@ -22829,7 +22895,10 @@ function handleCustomShortcutEvent(event) {
     event.stopPropagation();
     return true;
   }
-  if (binding.actionId !== 'page_overview'
+  const fromCaseSearch = binding.actionId === 'case_home_lookup'
+    && event.target?.matches?.('[data-apex-page-search]')
+    && getCaseManagerTabForMessageSource(event.target.ownerDocument.defaultView);
+  if (binding.actionId !== 'page_overview' && !fromCaseSearch
       && isShortcutEditableTarget(event.target)
       && !isInsideAskPanelEditableTarget(event.target)) return false;
   const action = getShortcutActions().find(item => item.id === binding.actionId);
@@ -22876,6 +22945,9 @@ function renderShortcutKeyboard() {
   }
   const bindings = loadShortcutBindings();
   const actionMap = new Map(getShortcutActions().map(action => [action.id, action]));
+  // 用户可能在编辑快捷键时切换了首页，只同步名称，保留未保存的按键和动作。
+  const homeOption = document.querySelector('#shortcut-action-select option[value="return_home"]');
+  if (homeOption) homeOption.textContent = actionMap.get('return_home').label;
   const total = SHORTCUT_KEY_ROWS.flat().length;
   const boundCount = Object.keys(bindings).length;
   const count = document.getElementById('shortcut-bound-count');
@@ -26292,6 +26364,8 @@ function toggleSidebarGreetingVisibility() {
 }
 const KNOWLEDGE_BRAND_LOGO_MAX_BYTES = Math.floor(1.5 * 1024 * 1024);
 const LAUNCH_DURATION_KEY = 'legal_kb_launch_duration_ms';
+const LAUNCH_WORKSPACE_KEY = 'legal_kb_launch_workspace';
+const LAUNCH_WHEN_READY_KEY = 'legal_kb_launch_when_ready';
 const DEFAULT_LAUNCH_DURATION_MS = 1500;
 const TOOLS_MENU_OPEN_DURATION_KEY = 'legal_kb_tools_menu_open_duration_ms';
 const TOOLS_MENU_CLOSE_DURATION_KEY = 'legal_kb_tools_menu_close_duration_ms';
@@ -26301,25 +26375,122 @@ const DEFAULT_OPEN_PAGES_HOLD_DURATION_MS = 800;
 const OPEN_PAGES_COMMAND_SIDE_KEY = 'legal_kb_open_pages_command_side';
 const DEFAULT_OPEN_PAGES_COMMAND_SIDE = 'left';
 
+// 启动偏好和标签共用同一台设备的存储。某个键写满后一直使用独立的
+// IndexedDB 记录，避免空间恢复时旧 localStorage 值再次覆盖新选择。
+const workspaceFallback = new Map();
+const workspacePending = new Map();
+let workspaceDB = null;
+function loadWorkspaceFallback() {
+  let timeout, expired = false;
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('stella-local-workspace', 1);
+    timeout = setTimeout(() => reject(new Error('工作区设置读取超时')), 1500);
+    request.onupgradeneeded = () => request.result.createObjectStore('workspace');
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error('工作区设置暂不可用'));
+    request.onsuccess = () => {
+      const db = request.result;
+      if (expired) return db.close();
+      db.onversionchange = () => db.close();
+      const tx = db.transaction('workspace');
+      const values = new Map();
+      for (const key of [LAUNCH_WORKSPACE_KEY, LAUNCH_WHEN_READY_KEY, LAUNCH_DURATION_KEY, WORKSPACE_RELOAD_KEY]) {
+        const read = tx.objectStore('workspace').get(key);
+        read.onsuccess = () => { if (typeof read.result === 'string') values.set(key, read.result); };
+      }
+      tx.onabort = () => { db.close(); reject(tx.error); };
+      tx.oncomplete = () => {
+        if (expired) return db.close();
+        resolve({db, values});
+      };
+    };
+  }).then(({db, values}) => {
+    workspaceDB = db;
+    values.forEach((value, key) => workspaceFallback.set(key, value));
+  }, error => {
+    expired = true;
+    console.warn('工作区备用存储不可用，继续使用本机设置', error?.name);
+  }).finally(() => clearTimeout(timeout));
+}
+
+function readWorkspaceValue(key) {
+  if (workspacePending.has(key)) return workspacePending.get(key).value;
+  if (workspaceFallback.has(key)) return workspaceFallback.get(key);
+  try { return localStorage.getItem(key); } catch (_) { return null; }
+}
+
+async function writeWorkspaceValue(key, value) {
+  if (readWorkspaceValue(key) === value) return;
+  if (!workspaceFallback.has(key) && !workspacePending.has(key)) {
+    try {
+      localStorage.setItem(key, value);
+      if (localStorage.getItem(key) === value) return;
+    } catch (error) {
+      if (!workspaceDB) throw error;
+    }
+  }
+  // 同一个对象仓库的读写事务按创建顺序提交。界面只反映最后一次点击。
+  const pending = { value };
+  workspacePending.set(key, pending);
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = workspaceDB.transaction('workspace', 'readwrite');
+      tx.objectStore('workspace').put(value, key);
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+    workspaceFallback.set(key, value);
+  } catch (error) {
+    if (workspacePending.get(key) === pending) throw error;
+  } finally {
+    if (workspacePending.get(key) === pending) workspacePending.delete(key);
+  }
+}
+
+async function saveLaunchSetting(key, value) {
+  const write = writeWorkspaceValue(key, String(value));
+  const refresh = () => {
+    renderLaunchDurationSetting();
+    if (key === LAUNCH_WORKSPACE_KEY) renderShortcutKeyboard();
+  };
+  refresh();
+  try {
+    await write;
+  } catch (error) {
+    refresh();
+    showToast(error?.name === 'QuotaExceededError' ? '本机存储空间不足，启动设置未保存' : '无法保存启动设置，请检查本机存储权限', 'warning');
+  }
+}
+
+function getLaunchWorkspace() {
+  return readWorkspaceValue(LAUNCH_WORKSPACE_KEY) === 'case' ? 'case' : 'knowledge';
+}
+
+function setLaunchWorkspace(workspace) {
+  if (!['knowledge', 'case'].includes(workspace)) return;
+  return saveLaunchSetting(LAUNCH_WORKSPACE_KEY, workspace);
+}
+
 function launchWhenReadyEnabled() {
-  const value = localStorage.getItem('legal_kb_launch_when_ready');
-  return value === 'true' || (value === null && localStorage.getItem(LAUNCH_DURATION_KEY) === null);
+  const value = readWorkspaceValue(LAUNCH_WHEN_READY_KEY);
+  return value === 'true' || (value === null && readWorkspaceValue(LAUNCH_DURATION_KEY) === null);
 }
 function toggleLaunchWhenReady() {
-  localStorage.setItem('legal_kb_launch_when_ready', String(!launchWhenReadyEnabled()));
-  renderLaunchDurationSetting();
+  return saveLaunchSetting(LAUNCH_WHEN_READY_KEY, !launchWhenReadyEnabled());
 }
 
 function getLaunchDurationMs() {
-  try {
-    const raw = localStorage.getItem(LAUNCH_DURATION_KEY);
-    const saved = raw === null ? NaN : Number(raw);
-    if (Number.isFinite(saved)) return Math.min(5000, Math.max(500, saved));
-  } catch (e) { /* ignore */ }
+  const raw = readWorkspaceValue(LAUNCH_DURATION_KEY);
+  const saved = raw === null ? NaN : Number(raw);
+  if (Number.isFinite(saved)) return Math.min(5000, Math.max(500, saved));
   return DEFAULT_LAUNCH_DURATION_MS;
 }
 
 function renderLaunchDurationSetting() {
+  const workspace = getLaunchWorkspace();
+  document.querySelectorAll('[data-launch-workspace]').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.launchWorkspace === workspace));
+  });
   document.getElementById('launch-ready-switch')?.setAttribute('aria-checked', String(launchWhenReadyEnabled()));
   const durationMs = getLaunchDurationMs();
   const range = document.getElementById('launch-duration-range');
@@ -26330,10 +26501,7 @@ function renderLaunchDurationSetting() {
 
 function setLaunchDuration(seconds) {
   const value = Math.min(5, Math.max(.5, Number(seconds) || 1.5));
-  try {
-    localStorage.setItem(LAUNCH_DURATION_KEY, String(Math.round(value * 1000)));
-  } catch (e) { /* ignore */ }
-  renderLaunchDurationSetting();
+  return saveLaunchSetting(LAUNCH_DURATION_KEY, Math.round(value * 1000));
 }
 
 function getOpenPagesHoldDurationMs() {
@@ -29083,6 +29251,16 @@ function initSidebarDrag() {
   });
 }
 
+function launchWorkspaceForNavigation(url) {
+  // 普通刷新、原生壳强制刷新及功能直达继续恢复原工作区。
+  const navigation = performance.getEntriesByType?.('navigation')?.[0];
+  if (navigation && navigation.type !== 'navigate') return '';
+  for (const key of url.searchParams.keys()) {
+    if (key.startsWith('open_') || ['reload', 'workspace', 'manual', 'settings'].includes(key)) return '';
+  }
+  return getLaunchWorkspace();
+}
+
 let appStartupComplete = false;
 async function initApp() {
   // 最优先恢复主题，防止黑夜模式下页面闪白
@@ -29102,8 +29280,14 @@ async function initApp() {
     history.replaceState(null, '', startupUrl.href);
   }
   state.bodyCache.clear();
-  const restoredWorkspace = restoreTabsState();
+  await loadWorkspaceFallback();
+  window.configureStellaLaunch?.(getLaunchDurationMs(), launchWhenReadyEnabled());
+  const launchWorkspace = launchWorkspaceForNavigation(startupUrl);
+  const restoredWorkspace = restoreTabsState(launchWorkspace);
   if (!restoredWorkspace) resetTabsToDefault();
+  if (launchWorkspace === 'case' && tabState.activeTabId === 'main') {
+    openCaseManagerTab({ initialTab: 'home' });
+  }
   restoreSettingsReloadState();
 
   // 恢复侧边栏分组顺序
@@ -29249,15 +29433,22 @@ async function initApp() {
       const caseTitle = String(e.data.caseTitle || '').trim();
       const nextData = {
         ...(caseTab.data || {}),
+        pageKey: String(e.data.pageKey || ''),
         contextLabel: String(e.data.contextLabel || e.data.pageLabel || '案件列表'),
         pageLabel: String(e.data.pageLabel || '案件管理'),
         detailLabel: String(e.data.detailLabel || '')
       };
+      document.getElementById(caseTab.id)?.classList.toggle('case-home-page', nextData.pageKey === 'home');
       // 只有明确打开案件详情时才保留案件名称；返回列表或其他功能页时要清除，
       // 否则旧案件名称会错误地留在新的页面上。
       if (caseId > 0 && caseTitle) {
         nextData.caseId = caseId;
         nextData.caseTitle = caseTitle;
+        // 直达参数只用于首次打开。之后按当前抽屉恢复，用户关闭后不再重开。
+        if (nextData.viewState?.caseId) {
+          nextData.viewState = { ...nextData.viewState };
+          delete nextData.viewState.caseId;
+        }
       } else {
         delete nextData.caseId;
         delete nextData.caseTitle;
@@ -29484,23 +29675,32 @@ function saveTabsState() {
       },
     });
   } catch (_) { return; }
-  // The current window wins on reload; local storage is the fallback when
-  // a native WebView is recreated without its session storage.
-  try { sessionStorage.setItem(WORKSPACE_RELOAD_KEY, snapshot); } catch (_) {}
-  try { localStorage.setItem(WORKSPACE_RELOAD_KEY, snapshot); } catch (_) {}
+  // The current window wins on reload. A new WebView reads the persisted copy.
+  let stale;
+  try {
+    sessionStorage.setItem(WORKSPACE_RELOAD_KEY, snapshot);
+  } catch (_) {
+    try { stale = sessionStorage.getItem(WORKSPACE_RELOAD_KEY); } catch (_) { /* 存储不可访问 */ }
+  }
+  void writeWorkspaceValue(WORKSPACE_RELOAD_KEY, snapshot).then(() => {
+    // 持久副本写成功后，避免刷新时旧窗口快照覆盖新标签。异步期间的新快照要保留。
+    if (stale && sessionStorage.getItem(WORKSPACE_RELOAD_KEY) === stale) {
+      sessionStorage.removeItem(WORKSPACE_RELOAD_KEY);
+    }
+  }).catch(error => console.warn('无法保存跨窗口标签状态', error?.name));
 }
 
 function readSavedTabsState() {
-  for (const name of ['sessionStorage', 'localStorage']) {
+  for (const get of [() => sessionStorage.getItem(WORKSPACE_RELOAD_KEY), () => readWorkspaceValue(WORKSPACE_RELOAD_KEY)]) {
     try {
-      const saved = JSON.parse(window[name].getItem(WORKSPACE_RELOAD_KEY) || 'null');
+      const saved = JSON.parse(get() || 'null');
       if (Array.isArray(saved?.tabs)) return saved;
     } catch (_) { /* Fall through to the next store. */ }
   }
   return null;
 }
 
-function restoreTabsState() {
+function restoreTabsState(launchWorkspace = '') {
   try {
     const state = readSavedTabsState();
     if (!state) return false;
@@ -29533,6 +29733,11 @@ function restoreTabsState() {
     // 恢复标签状态
     tabState.tabs = restoredTabs;
     tabState.activeTabId = state.activeTabId || 'main';
+    if (launchWorkspace) {
+      // 冷启动只切换前台标签，保留每个独立工作区。没有空闲首页时另开一页。
+      const home = launchWorkspace === 'case' && restoredTabs.find(isAvailableCaseHome);
+      tabState.activeTabId = home?.id || 'main';
+    }
     if (tabState.activeTabId !== 'main' && !restoredTabs.some(tab => tab.id === tabState.activeTabId)) {
       tabState.activeTabId = 'main';
     }
@@ -29554,8 +29759,9 @@ function restoreTabsState() {
     }
     
     // 切换到活动标签页
-    switchTab(tabState.activeTabId, { sidebarState: state.sidebarState });
-    if (activeLegacyResearch) {
+    const restoreSidebar = !launchWorkspace || tabState.activeTabId === state.activeTabId;
+    switchTab(tabState.activeTabId, { sidebarState: restoreSidebar ? state.sidebarState : undefined });
+    if (activeLegacyResearch && !launchWorkspace) {
       const caseId = Number(activeLegacyResearch.data?.caseId || 0);
       setTimeout(() => openCaseWorkflowsTab(caseId, '', 'research'), 0);
     }
@@ -29684,7 +29890,16 @@ function initTabBarEvents() {
         e.preventDefault();
         e.stopPropagation();
         const directTab = tabItem.dataset.directTabId;
-        if (directTab && tabState.activeTabId !== directTab && !e.target.closest('.workspace-tab-chevron')) {
+        // 窄屏隐藏了箭头，保留数字作为触屏展开入口。
+        const menuOnly = e.target.closest('.workspace-tab-chevron') ||
+          (workspaceKind === 'case-manager' && window.matchMedia('(max-width: 760px)').matches &&
+            e.target.closest('.workspace-tab-count'));
+        if (workspaceKind === 'case-manager' && !menuOnly) {
+          hideWorkspaceTabMenu(workspaceKind);
+          // 切换页面会重建标签。鼠标还在原处时，别让新标签再次弹出菜单。
+          caseGroupHoverPaused = tabItem.matches(':hover');
+          activateCaseHome();
+        } else if (directTab && tabState.activeTabId !== directTab && !menuOnly) {
           hideWorkspaceTabMenu(workspaceKind);
           switchTab(directTab);
         } else {
@@ -29708,7 +29923,7 @@ function initTabBarEvents() {
     if (!group) return;
     const workspaceKind = group.dataset.workspaceGroup || '';
 
-    if (group.dataset.directTabId && (e.key === 'Enter' || e.key === ' ')) {
+    if ((workspaceKind === 'case-manager' || group.dataset.directTabId) && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault();
       group.click();
     } else if (e.key === 'ArrowDown' && e.target === group) {
@@ -29811,6 +30026,8 @@ function initArticleTabMenuEvents() {
   articleTabMenuEventsInitialized = true;
 
   document.addEventListener('pointermove', event => {
+    // WebKit 重绘时可能已移除旧节点，未向它投递 pointerleave。
+    if (caseGroupHoverPaused && !event.target.closest?.('.case-manager-tab-group')) caseGroupHoverPaused = false;
     workspaceTabMenusHeldOpen.forEach(kind => {
       const menu = document.getElementById(`${kind}-tab-floating-menu`);
       const group = document.querySelector(`#tab-bar-tabs .${kind}-tab-group`);
@@ -29930,8 +30147,9 @@ function initArticleTabMenuEvents() {
       const index = items.indexOf(workspaceItem);
       if (e.key === 'Escape') {
         e.preventDefault();
-        hideWorkspaceTabMenu(kind);
+        // 聚焦标签会触发 focusin 展开菜单，需在焦点归还后再收起。
         document.querySelector(`#tab-bar-tabs .${kind}-tab-group`)?.focus();
+        hideWorkspaceTabMenu(kind);
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         const tabId = workspaceItem.dataset.workspaceTabId;
@@ -38144,6 +38362,14 @@ function _saveUsedQuoteIndices(arr) {
   try { localStorage.setItem('greeting_used_quotes', JSON.stringify(arr)); } catch (e) {}
 }
 
+function _cacheGreetingQuote(quote, date) {
+  // 格言缓存可以重建，存储已满时仍要完成启动和切换显示。
+  try {
+    localStorage.setItem('greeting_quote_today', quote);
+    localStorage.setItem('greeting_quote_date', date);
+  } catch (_) { /* 本次仅显示 */ }
+}
+
 // 随机取下一句（避免近期重复，50% 用完后重置）
 function _pickNextQuote() {
   let used = _loadUsedQuoteIndices();
@@ -38205,8 +38431,7 @@ function initGreetingBar() {
     quote = cachedQuote;
   } else {
     quote = _pickNextQuote();
-    localStorage.setItem('greeting_quote_today', quote);
-    localStorage.setItem('greeting_quote_date', today);
+    _cacheGreetingQuote(quote, today);
   }
   const quoteEl = document.getElementById('greetingQuoteText');
   if (quoteEl) quoteEl.textContent = quote;
@@ -38220,8 +38445,7 @@ function nextGreetingQuote() {
 
   const newQuote = _pickNextQuote();
   // 存为今天的格言
-  localStorage.setItem('greeting_quote_today', newQuote);
-  localStorage.setItem('greeting_quote_date', new Date().toDateString());
+  _cacheGreetingQuote(newQuote, new Date().toDateString());
 
   // 触发翻转动画
   quoteContainer.classList.remove('flipping');

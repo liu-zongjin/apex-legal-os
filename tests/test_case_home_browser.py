@@ -1,0 +1,533 @@
+"""Smoke-test the assembled workspace against an isolated case-manager database."""
+import datetime as dt
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from urllib.parse import parse_qs, urlsplit
+
+from tests.case_manager_fixture import case_manager_client
+
+ROOT = Path(__file__).resolve().parents[1] / "frontend"
+API = "/api/case-manager/"
+ORIGIN = "http://stella-home.test"
+
+
+@unittest.skipUnless(os.environ.get("STELLA_RUN_BROWSER_TESTS") == "1", "isolated browser test")
+class CaseHomeBrowser(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.client, self.db = case_manager_client(Path(tmp.name) / "home.db")
+        self.addCleanup(self.client.close)
+        self.today = dt.date.today()
+        titles = ["松屿建设与青禾置业工程款纠纷", "白榆设备买卖合同纠纷", "青岚设计合同纠纷",
+                  "栖湖公寓租赁合同纠纷", "南川商贸货款执行案", "云舟运输合同纠纷", "云舟运输保险合同纠纷"]
+        self.ids = []
+        for i, title in enumerate(titles):
+            court = "示例市明湖区人民法院"
+            data = {"title": title, "current_stage": "一审", "case_numbers": [
+                {"number_type": "一审", "case_no": f"（2026）例0106民初{16208+i}号", "court": court,
+                 "handler_contact": f"法官梁知行 020-0000{1601+i*10}\n书记员周宁 020-0000{1602+i*10}"}
+            ]}
+            if i == 0:
+                data["case_numbers"].append({"case_no": "（2026）例0106财保301号", "court": court,
+                                           "number_type": "保全", "handler_contact": "书记员许铃 020-00001712"})
+            res = self.client.post(API+"cases", json=data)
+            self.assertEqual(res.status_code, 200, res.text[:200])
+            self.ids.append(res.json()["id"])
+        with self.db() as con:
+            for cid, title in zip(self.ids, titles):
+                con.execute("UPDATE case_manager_cases SET title=? WHERE id=?", (title, cid))
+                con.execute("DELETE FROM case_manager_parties WHERE case_id=?", (cid,))
+                for role, name in [("原告", "示例市松屿建设有限公司" if cid == self.ids[0] else "示例委托人"),
+                                   ("被告", "示例市青禾置业有限公司"), ("第三人", "示例知衡工程管理有限公司")]:
+                    con.execute("""INSERT INTO case_manager_parties(case_id,party_group,role,name,created_at,updated_at)
+                                VALUES(?,?,?,?,?,?)""", (cid, "client" if role == "原告" else "other", role, name, "old", "old"))
+            con.execute("UPDATE case_manager_cases SET pinned=1 WHERE id=?", (self.ids[0],))
+            for offset, ix, title in [(0,1,"核对庭审材料"), (1,1,"开庭"), (2,2,"开庭"), (5,0,"举证期限届满"),
+                                      (9,4,"核对付款凭证"), (12,3,"开庭"), (21,5,"整理质证意见")]:
+                date = str(self.today + dt.timedelta(days=offset))
+                if title == "开庭":
+                    con.execute("""INSERT INTO case_manager_hearings(case_id,title,reminder_type,hearing_at,case_no,created_at,updated_at)
+                                VALUES(?,?,?,?,?,?,?)""", (self.ids[ix], titles[ix], title, date+" 09:30",
+                                                       f"（2026）例0106民初{16208+ix}号", "old", "old"))
+                else:
+                    con.execute("""INSERT INTO case_manager_todos(case_id,title,todo_title,remind_at,created_at,updated_at)
+                                  VALUES(?,?,?,?,?,?)""", (self.ids[ix], titles[ix], title, date+" 14:30", "old","old"))
+
+    def serve(self, route):
+        url = urlsplit(route.request.url)
+        if url.hostname != 'stella-home.test':
+            return route.abort()
+        path = url.path
+        if path.startswith("/api/"):
+            if path in {API + x for x in ("dashboard","events","cases","todos","hearings","preservations","appeals",
+                                                        "offline-snapshot","judicial-messages")}:
+                response = self.client.get(path + "?" + url.query)
+                return route.fulfill(status=response.status_code, json=response.json())
+            payload = {"items":[], "total":0}
+            if path.endswith("/session-status"):
+                payload = {"server_reachable":True,"authenticated":True}
+            if path in ("/api/domains","/api/authors","/api/tag-categories"):
+                payload = []
+            if path == "/api/articles":
+                payload["articles"] = []
+            if path == "/api/server-status":
+                payload = {"status":"running"}
+            if path == API+"court-online/records":
+                payload["items"] = [
+                    {"id":1,"kind":"todo","title":"立案材料待补正","case_name":"云舟运输合同纠纷","unread":True},
+                    {"id":2,"kind":"delivery","title":"补充证据材料","case_name":"松屿建设","unread":True,"attachments":[{"id":1}]},
+                    {"id":3,"kind":"delivery","title":"开庭通知书","case_name":"白榆设备买卖","case_archive_count":1,"attachments":[{"id":2}]},
+                    {"id":4,"kind":"message","title":"法院通知","case_name":"青岚设计","unread":True}]
+            if path == API+"court-online/readings":
+                query = parse_qs(url.query)
+                self.assertEqual(query.get("cache_only"), ["true"])
+                if "case_no" not in query:
+                    payload["total"] = 11
+                    payload["items"] = [{"id":i,"linked_case_title":"松屿建设与青禾置业工程款纠纷","status_label":"已通过"}
+                                        for i in range(11,1,-1)]
+                elif query["case_no"] == ["(2026)例0106财保301号"]:
+                    payload["total"] = 1
+                    payload["items"] = [{"id":1,"case_number":"（2026）例0106财保301号",
+                                         "linked_case_id":self.ids[0],"status_label":"待审查","updated_at":"2026-12-16T17:05:00+00:00"}]
+            return route.fulfill(json=payload)
+        name = {"/":"index.html","/case-manager":"case-manager.html","/case-workflows":"case-workflows.html"}.get(path, path.removeprefix("/static/"))
+        file = (ROOT/name).resolve()
+        if file.is_relative_to(ROOT) and file.is_file():
+            return route.fulfill(path=file)
+        return route.fulfill(status=404, body="")
+
+    def test_case_home(self):
+        from playwright.sync_api import sync_playwright
+        playwright = sync_playwright().start()
+        self.addCleanup(playwright.stop)
+        webkit = os.environ.get("STELLA_TEST_WEBKIT_PATH")
+        browser = playwright.webkit.launch(headless=True, executable_path=webkit) if webkit else playwright.chromium.launch(headless=True)
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport={"width":1470,"height":923},device_scale_factor=2,
+                                locale="zh-CN", service_workers="block", reduced_motion="reduce")
+        page.set_default_timeout(5000)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)[:180]))
+        page.route("**/*", self.serve)
+        page.add_init_script("""if (location.origin === 'http://stella-home.test') {
+            localStorage.setItem('legal_kb_launch_workspace','case');
+            localStorage.setItem('stella.welcome.dismissed.v1', '1');
+            }""")
+        page.goto(ORIGIN+"/?launch=1")
+        frame = page.frame_locator(".tab-page.active iframe.tab-iframe")
+        def shot(name):
+            directory = os.environ.get("STELLA_HOME_TEST_SCREENSHOTS")
+            if directory:
+                page.screenshot(path=Path(directory) / (name+".png"), scale="css")
+                if name in {"case", "lookup"}:
+                    page.screenshot(path=Path(directory) / (name+"-retina.png"), scale="device")
+
+        frame.locator("#caseHome .cardrow").first.wait_for()
+        self.assertEqual(frame.locator("#bucket .liner").count(), 5)
+        search = frame.locator("#searchQ")
+        search.evaluate("""el=>{window.copies = []; Object.defineProperty(navigator,'clipboard',
+            {value:{writeText:text=>window.copies.push(text)}})}""")
+        loc = frame.locator
+        loc("#nextDates .dated").first.wait_for()
+        loc("#bucket .cardrow").filter(has_text="松屿").first.click()
+        page.mouse.move(67, 70)
+        page.wait_for_timeout(200)
+        shot("case")
+
+        def navigation_style():
+            host = page.locator("#tab-bar").evaluate("""bar => [
+                getComputedStyle(document.body).backgroundImage, bar.getBoundingClientRect().height,
+                getComputedStyle(bar.querySelector('.workspace-tab-group.active')).borderRadius]""")
+            inner = loc("#tabs").evaluate("""tabs => {
+                const style = getComputedStyle(tabs);
+                const active = tabs.querySelector('.tab.active');
+                return [tabs.getBoundingClientRect().top, tabs.clientHeight, style.borderRadius,
+                  style.backgroundColor, getComputedStyle(active).color, getComputedStyle(active, '::before').display,
+                  document.querySelector('.syncTray').clientHeight, document.querySelector('#offlineStatus svg').clientWidth];
+            }""")
+            return host, inner
+
+        def assert_card_spacing(tab):
+            # Compare the visible edges, including the embedded workspace's own top bar.
+            group = page.locator("#tab-bar .workspace-tab-group.active").first.bounding_box()
+            nav = loc("#tabs").bounding_box()
+            card = loc("#content .jm-hero, #content .calendar-board").first
+            card.wait_for()
+            above = nav["y"] - group["y"] - group["height"]
+            below = card.bounding_box()["y"] - nav["y"] - nav["height"]
+            self.assertGreater(above, 0)
+            self.assertAlmostEqual(above, below, delta=2, msg=(tab, above, below))
+
+        home_style = navigation_style()
+        self.assertTrue(loc('#offlineStatus svg').is_visible())
+        self.assertIn("020-00001602", loc("#dataView").inner_text())
+        self.assertEqual(loc("#dataView .people .info").count(), 3)
+        self.assertEqual(loc("#nextDates .dated").count(), 4)
+        for days, count in [(14,6),(30,7),(7,4)]:
+            loc(f'#ranges [data-ref="{days}"]').click()
+            self.assertEqual(loc("#nextDates .dated").count(), count)
+        loc('[data-act="plan"]').click()
+        self.assertEqual(loc("#caseHomePanel .dated").count(), 4)
+        shot("agenda")
+        loc("#caseHomePanel .dated").first.click()
+        loc("#drawer.show").wait_for()
+        shot("event")
+        loc("#drawerFoot button").first.click()
+        loc("#drawer.show").wait_for(state="hidden")
+        search.fill("松屿 书记员电话")
+        search.press("Enter")
+        self.assertEqual(search.evaluate("()=>window.copies"), [])
+        shot("lookup")
+        loc('#dataView [data-act="stage"][data-ref="1"]').click()
+        search.press("Enter")
+        self.assertEqual(search.evaluate("()=>window.copies"), ["020-00001712"])
+        with self.db() as con:
+            con.execute("UPDATE case_manager_cases SET title=? WHERE id=?", ("松屿建设工程款纠纷（已修改）", self.ids[0]))
+        loc(".top-refresh-btn").click()
+        loc(".top-refresh-btn[aria-busy]").wait_for(state="detached")
+        self.assertIn("已修改", loc("#dataView").inner_text())
+        self.assertIn("020-00001712", loc("#dataView").inner_text())
+        self.assertNotIn("020-00001602", loc("#dataView").inner_text())
+        loc('[data-act="onlineCase"]').click()
+        loc('#caseHomePanel .hp-row[data-group="readings"]').wait_for()
+        self.assertIn("财保301号", loc("#caseHomePanel").inner_text())
+        self.assertIn("待审查", loc("#caseHomePanel").inner_text())
+        self.assertNotIn("已通过", loc("#caseHomePanel").inner_text())
+        loc('#caseHomePanel [data-act="close"]').click()
+        loc('[data-act="filing"]').click()
+        self.assertIn("松屿", loc("#caseHomePanel").inner_text())
+        loc('#caseHomePanel [data-act="close"]').click()
+        search.fill("云舟 法官电话")
+        search.press("Enter")
+        self.assertEqual(len(search.evaluate("()=>window.copies")), 1)
+        search.press("ArrowDown")
+        search.press("Enter")
+        self.assertEqual(len(search.evaluate("()=>window.copies")), 2)
+        search.fill("不存在的示例案件")
+        self.assertIn("未找到案件", loc("#bucket").inner_text())
+        search.press("Escape")
+        loc('#allnav button').click()
+        loc('.table-cases').wait_for()
+        self.assertEqual(loc("#tabs .active").get_attribute("data-tab"),"cases")
+        self.assertIn("案件列表", loc('#tabs .active').inner_text())
+        self.assertEqual("案件列表", loc('.list-hero h2').inner_text())
+        if os.environ.get("STELLA_HOME_TEST_SCREENSHOTS"):
+            loc("#toast.show").wait_for(state="hidden", timeout=4000)
+        shot("list")
+        assert_card_spacing("cases")
+        self.assertEqual(navigation_style(), home_style)
+        for tab in ["todos","hearings","preservations","appeals","judicialMessages","caseCalendar"]:
+            loc(f'#tabs [data-tab="{tab}"]').click()
+            loc(f'#tabs .active[data-tab="{tab}"]').wait_for()
+            self.assertEqual(navigation_style(), home_style, tab)
+            assert_card_spacing(tab)
+            if tab == "todos":
+                loc(".table-wrap").get_by_text("核对庭审材料", exact=True).first.wait_for()
+                page.mouse.move(67,70)
+                shot("todos")
+                page.set_viewport_size({"width":1280,"height":800})
+                assert_card_spacing(tab)
+                page.set_viewport_size({"width":1470,"height":923})
+            self.assertEqual(loc("#topAddBtn").is_visible(), tab not in ("judicialMessages", "caseCalendar"))
+            if tab == "judicialMessages":
+                page.mouse.move(67,70)
+                shot("sms")
+            if tab == "caseCalendar":
+                page.set_viewport_size({"width":390,"height":844})
+                page.wait_for_timeout(120)
+                # Late dashboard totals and the SMS marker used to push the active tab off screen.
+                loc('#tabs').evaluate("""() => {
+                    const dashboard = state.dashboard;
+                    state.dashboard = {counts:{cases:62,todos:12,hearings:6,preservations:15,
+                        appeals:1,judicial_messages_pending:103}};
+                    renderStats();
+                    $('judicialMessageBadge').classList.add('has-new');
+                    state.dashboard = dashboard;
+                }""")
+                page.wait_for_timeout(120)
+                self.assertTrue(loc('#tabs').evaluate("""nav => {
+                    const a = nav.querySelector('.active').getBoundingClientRect(), b = nav.getBoundingClientRect();
+                    return a.left >= b.left && a.right <= b.right - 16;
+                }"""))
+                loc("#tabs").evaluate("""() => { $('judicialMessageBadge').classList.remove('has-new'); renderStats(); }""")
+        def assert_above_bottom_bar(element):
+            box = element.bounding_box()
+            self.assertLessEqual(box["y"] + box["height"], page.locator("#tab-bar").bounding_box()["y"])
+        loc('.mobile-calendar-event').last.wait_for()
+        loc('.case-calendar').evaluate('el=>el.scrollTop=el.scrollHeight')
+        assert_above_bottom_bar(loc('.mobile-calendar-event').last)
+        loc('.mobile-calendar-event').last.click()
+        loc('#drawer.show #drawerTitle').filter(has_text="详情").wait_for()
+        loc('#drawerFoot button').first.click()
+        loc('#tabs [data-tab="judicialMessages"]').click()
+        loc('.jm-list').wait_for()
+        loc('#tabs').evaluate("""async () => {
+            await loadJudicialMessages();
+            const jm = state.judicialMessages;
+            jm.items = Array.from({length: 10}, (_, i) => ({id:i+1, category:'开庭通知',
+                institution:'示例法院', workflow_status:'pending', raw_body_preview:'请核对开庭信息'}));
+            jm.total = jm.pageSize * 2;
+            renderJudicialMessages();
+        }""")
+        loc('.jm-card-select').first.check()
+        loc('.jm-list').evaluate('el=>el.scrollTop=el.scrollHeight')
+        bulk = loc('.jm-bulk-float.is-visible')
+        assert_above_bottom_bar(bulk)
+        self.assertTrue(bulk.evaluate("""el => [...el.querySelectorAll('button')].every(b =>
+            b.scrollHeight <= b.clientHeight && b.scrollWidth <= b.clientWidth)"""))
+        pager = loc('.jm-pager').bounding_box()
+        self.assertLessEqual(pager['y'] + pager['height'], bulk.bounding_box()['y'])
+        shot("sms-mobile")
+        # Two clicks before the response must still target the displayed next page.
+        sms_pages = "**/case-manager/judicial-messages?page=*"
+        page.route(sms_pages, lambda route: route.fulfill(json={"total":100, "items":[
+            {"id":51, "workflow_status":"pending", "raw_body_preview":"下一页的短信"}]}))
+        loc('.jm-pager button').last.evaluate("button => { button.click(); button.click(); }")
+        loc('.jm-card-body').filter(has_text="下一页的短信").wait_for()
+        self.assertIn("2/2", loc('.jm-pager').inner_text())
+        page.unroute(sms_pages)
+        loc('#tabs [data-tab="cases"]').click()
+        loc('#mobileFilters .mobile-filter-search').wait_for()
+        shot("list-mobile")
+        self.assertTrue(loc('#mobileFilters').evaluate("""filters => {
+            const bar = filters.closest('.topbar');
+            return filters.getBoundingClientRect().top >= document.getElementById('tabs').getBoundingClientRect().bottom
+                && bar.scrollWidth <= bar.clientWidth + 1;
+        }"""))
+        # Keep the pointer away from the host's hover menu when the toolbar moves back to the top.
+        page.mouse.move(350,380)
+        page.set_viewport_size({"width":1470,"height":923})
+        loc('.list-hero [data-apex-page-search]').fill("松屿")
+        loc('.list-hero [data-apex-page-search]').press("Alt+5")
+        search.wait_for()
+        self.assertTrue(search.evaluate("el=>el===document.activeElement"))
+        search.press("Escape")
+        self.assertEqual(loc('.list-hero [data-apex-page-search]').input_value(),"松屿")
+        loc('[data-tab="home"]').click()
+        loc('#bucket .liner').first.wait_for()
+        loc("#topAddBtn").click()
+        loc("#drawer.show").wait_for()
+        loc('#drawer.show').evaluate("()=>closeEditor()")
+        loc('#drawer.show').wait_for(state="hidden")
+        for width,height in [(1470,923),(1280,800),(1024,768),(768,840),(761,840),(760,840),(390,844)]:
+            page.set_viewport_size({"width":width,"height":height})
+            page.wait_for_timeout(120)
+            metrics = loc("#caseHome").evaluate("""el => [el.scrollWidth-el.clientWidth,el.scrollHeight-el.clientHeight,
+              ...['#bucket','#dataView','#nextDates'].map(s=>{const t=el.querySelector(s);return t.scrollHeight-t.clientHeight})]""")
+            shot(str(width))
+            self.assertLessEqual(metrics[0],1,(width,metrics))
+            if width>=1024:
+                self.assertLessEqual(max(metrics),1,(width,metrics))
+        page.set_viewport_size({"width":1440,"height":900})
+        page.evaluate("()=>{document.documentElement.classList.add('dark-mode');document.body.classList.add('dark-mode')}")
+        search.evaluate("()=>applyCaseManagerTheme(true)")
+        page.wait_for_timeout(200)
+        shot("dark")
+        dark_fill = loc("#tabs").evaluate("nav => getComputedStyle(nav, '::after').backgroundImage")
+        self.assertNotEqual(dark_fill, "none")
+        page.set_viewport_size({"width":390,"height":844})
+        self.assertEqual(loc("#tabs .active").evaluate("tab => getComputedStyle(tab).backgroundImage"), dark_fill)
+        loc("#caseHome").evaluate("el=>el.scrollTop=el.scrollHeight")
+        assert_above_bottom_bar(loc("#caseHome .net"))
+        shot("dark-mobile")
+        loc("#caseHome").evaluate("el=>el.scrollTop=0")
+        page.set_viewport_size({"width":1440,"height":900})
+        loc('[data-act="deliveryAll"]').click()
+        shot("dark-inbox")
+        loc('#caseHomePanel [data-act="close"]').click()
+        page.evaluate("()=>{document.documentElement.classList.remove('dark-mode');document.body.classList.remove('dark-mode')}")
+        search.evaluate("()=>applyCaseManagerTheme(false)")
+        # An offline transition must not leave online-only messages or mail on screen.
+        search.evaluate("()=>{noteCaseServerFailure(true); enterOfflineMode()}")
+        self.assertIn("联网后查看", loc("#homeFeeds .inbox").inner_text())
+        self.assertEqual(loc("#bucket .liner").count(), 5)
+        search.fill("松屿 书记员电话")
+        self.assertIn("020-00001712", loc("#bucket").inner_text())
+        search.press("Escape")
+        search.evaluate("()=>applyCaseServerConnection(true)")
+        loc("#homeFeeds .inbox .feed button").first.wait_for()
+        self.assertGreaterEqual(search.evaluate("()=> offlineApi('/api/case-manager/court-online/status').record_count"),0)
+        # Same-stage records must remain distinguishable without pushing contacts off the screen.
+        page.set_viewport_size({"width":1470,"height":923})
+        search.evaluate("""() => {
+          const names = ['恢复执行','再审审查','再审审查','首次执行','二审','执行保全','一审','诉前联调','财产保全','一审'];
+          const marks = ['执恢','民申','民申','执','民终','执保','民初','民诉前调','财保','民初'];
+          const active = state.offlineSnapshot.cases.active;
+          const example = {
+            ...active[0], id:999, title:'松屿建设集团有限公司与示例市青禾置业有限公司、示例知衡工程管理有限公司等建设工程施工合同纠纷',
+            parties:[...active[0].parties,{role:'被告',name:'示例商贸有限公司'},{role:'第三人',name:'示例设计有限公司'}],
+            case_numbers:names.map((name,i)=>({number_type:name,case_no:'（2026）例01'+marks[i]+(30010+i)+'号',
+                court:i===9?'示例市临江区人民法院':'示例市明湖区人民法院',handler_contact:'书记员示例甲 020-0000200'+i}))
+          };
+          caseHomeReceiveSnapshot({cases:{active:[example,...active.slice(1)]}});
+          caseHomePick(caseHome.found.findIndex(({c})=>c.id==='999'));
+        }""")
+        chooser = loc("#dataView .hp-switch")
+        self.assertEqual(loc("#dataView .people .info").count(), 5)
+        self.assertIn("共 10 项", chooser.inner_text())
+        self.assertLessEqual(loc("#dataView").evaluate("el=>el.scrollHeight-el.clientHeight"),1)
+        self.assertTrue(loc("#bucket .chosen .descr small").evaluate(
+            "el=>el.getBoundingClientRect().height < 25"))
+        shot("many")
+        self.assertIsNone(chooser.get_attribute("title"))
+        menu = loc("#caseHomeStages")
+        proc_query = menu.locator("input")
+        search.focus()
+        chooser.hover()
+        menu.wait_for()
+        self.assertTrue(search.evaluate("el => document.activeElement === el"))
+        self.assertFalse(loc("#caseHomePanel").is_visible())
+        self.assertEqual(chooser.get_attribute("aria-expanded"), "true")
+        self.assertEqual(menu.locator(".hp-row").count(), 10)
+        self.assertEqual(menu.locator(".hp-current").count(), 1)
+        self.assertAlmostEqual(menu.bounding_box()["y"], chooser.bounding_box()["y"] + chooser.bounding_box()["height"] + 8, delta=2)
+        self.assertTrue(menu.evaluate("""el => {
+            const r = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(r.left + 48, r.top - 4));
+        }"""))
+        shot("stages")
+        proc_query.hover()
+        search.hover()
+        menu.wait_for(state="hidden")
+        self.assertEqual(chooser.get_attribute("aria-expanded"), "false")
+        chooser.hover()
+        menu.locator(".hp-row").filter(has_text="30010号").click()
+        self.assertFalse(menu.is_visible())
+        self.assertIn("执恢30010号",loc("#dataView .facts").inner_text())
+        chooser.hover()
+        menu.wait_for()
+        chooser.click()
+        self.assertTrue(proc_query.evaluate("el => document.activeElement === el"))
+        proc_query.fill("没有的阶段")
+        self.assertTrue(menu.locator(".hp-empty").is_visible())
+        proc_query.fill("一审")
+        proc_query.hover()
+        search.hover()
+        page.wait_for_timeout(300)
+        self.assertEqual(menu.locator(".hp-row:visible").count(), 2)
+        search.evaluate("() => caseHomeRows(true)")
+        self.assertEqual(proc_query.input_value(), "一审")
+        proc_query.press("ArrowDown")
+        self.assertTrue(menu.locator(".hp-row:visible").first.evaluate("el=>document.activeElement===el"))
+        page.keyboard.press("ArrowDown")
+        self.assertTrue(menu.locator(".hp-row:visible").last.evaluate("el=>document.activeElement===el"))
+        page.keyboard.press("Escape")
+        menu.wait_for(state="hidden")
+        self.assertTrue(chooser.evaluate("el=>document.activeElement===el"))
+        chooser.press("ArrowDown")
+        proc_query.press("Control+f")
+        menu.wait_for(state="hidden")
+        self.assertTrue(chooser.evaluate("el=>document.activeElement===el"))
+        chooser.press("ArrowDown")
+        proc_query.fill("一审 30019 临江")
+        proc_query.press("Enter")
+        self.assertIn("民初30019号",loc("#dataView .facts").inner_text())
+        self.assertIn("临江",loc("#dataView .facts").inner_text())
+        self.assertIn("020-00002009",loc("#dataView .contacts").inner_text())
+        self.assertIn("一审",loc("#bucket .chosen .stage").inner_text())
+        self.assertFalse(menu.is_visible())
+        loc('#dataView .facts .copy').first.click()
+        self.assertIn("民初30019号", search.evaluate("()=>window.copies.at(-1)"))
+        if os.environ.get("STELLA_HOME_TEST_SCREENSHOTS"):
+            loc("#toast.show").wait_for(state="hidden", timeout=4000)
+        chooser.press("Enter")
+        self.assertIn("民初30019号",menu.locator(".hp-current").inner_text())
+        for width,height in [(1024,768),(390,844),(1470,923)]:
+            page.set_viewport_size({"width":width,"height":height})
+            chooser.scroll_into_view_if_needed()
+            self.assertLessEqual(menu.locator(".hp-list").evaluate("el=>el.scrollWidth-el.clientWidth"),1)
+            if width == 390:
+                shot("stages-mobile")
+            self.assertTrue(menu.evaluate("""async el=>{
+                await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+                const r=el.getBoundingClientRect();
+                return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight;
+            }"""))
+        proc_query.press("Escape")
+        menu.wait_for(state="hidden")
+        search.evaluate("""() => {
+          const item = caseHomeSelected();
+          const no = caseHome.found[caseHome.index].c.numbers[caseHome.proc].no;
+          const titles = ['管辖权异议申请书、代理意见及证据目录','送达通知','材料待核对','事项申请','开庭传票','补充举证通知书',
+            '询问笔录','审理进度通知','补充材料','受理通知书','缴费通知','立案通知'];
+          const rows = titles.map((title,i)=>({title,kind:['delivery','message','todo','message'][i%4],
+            published_at:'2026-12-'+(26-i)+' 14:30',case_number:no,id:300+i,unread:i<2}));
+          item.court_online = {records:[...rows,{kind:'message',title:'排除其他程序',case_number:'其他案号'}]};
+          caseHomeFeed.court = rows;
+          caseHomeFeed.sms = [{id:10,category:'开庭通知',received_at:'2026-12-27 13:44',institution:'示例市临江区人民法院'}];
+          window.parent.caseHomeMailReminders = () => [{title:'提交质证意见及补充证据材料的通知',due_at:'2026-12-27 11:30',
+            target:{account:'qq_mail',cache_scope:'test',uid:32},summary:'示例仲裁委员会',judicial:{case_numbers:[]}}];
+        }""")
+        loc('[data-act="onlineCase"]').click()
+        loc('#caseHomePanel .hp-row').first.wait_for()
+        self.assertNotIn("排除其他程序",loc("#caseHomePanel").inner_text())
+        self.assertEqual(loc("#caseHomePanel .hp-row").count(),12)
+        if os.environ.get("STELLA_HOME_TEST_SCREENSHOTS"):
+            loc("#toast.show").wait_for(state="hidden", timeout=4000)
+        shot("court")
+        loc('#caseHomePanel [data-filter="message"]').click()
+        self.assertEqual(loc("#caseHomePanel .hp-row:visible").count(),6)
+        loc('#caseHomePanel [data-act="close"]').click()
+        loc('[data-act="deliveryAll"]').click()
+        shot("inbox")
+        loc('#caseHomePanel [data-filter="mail"]').click()
+        self.assertEqual(loc("#caseHomePanel .hp-row:visible").count(),1)
+        loc('#caseHomePanel input').fill("质证")
+        loc("#caseHomePanel .hp-row:visible").click()
+        self.assertIn("打开邮件",loc("#caseHomePanel").inner_text())
+        loc('#caseHomePanel [data-act="inboxBack"]').click()
+        self.assertEqual(loc('#caseHomePanel input').input_value(),"质证")
+        self.assertEqual(loc('#caseHomePanel [data-filter="mail"]').get_attribute('aria-pressed'),'true')
+        loc('#caseHomePanel input').fill("")
+        loc('#caseHomePanel [data-filter="all"]').click()
+        for width,height in [(1024,768),(390,844),(1470,923)]:
+            page.set_viewport_size({"width":width,"height":height})
+            self.assertLessEqual(loc("#caseHomePanel .hp-list").evaluate("el=>el.scrollWidth-el.clientWidth"),1)
+            if width == 390:
+                shot("inbox-390")
+        loc('#caseHomePanel [data-act="close"]').click()
+        search.evaluate("""()=>openCalendarEvent({item_type:'todo',label:'待办',event_type:'团队业务培训',
+            due_at:'2027-01-15 14:00',days_left:29})""")
+        loc("#drawer.show").wait_for()
+        self.assertNotIn("案件名称",loc("#drawerBody").inner_text())
+        self.assertNotIn("暂无数据",loc("#drawerBody").inner_text())
+        shot("todo")
+        loc("#drawerFoot button").first.click()
+        loc("#drawer.show").wait_for(state="hidden")
+        # A single long record must keep every party, procedure and action reachable.
+        search.evaluate("""() => caseHomeReceiveSnapshot({cases:{active:[{
+          id: 999, title:'匿名建设工程合同纠纷'.repeat(16),
+          parties:Array.from({length:15},(_,i)=>({role:'第三人', name:'匿名公司'.repeat(12)+i})),
+          case_numbers:Array.from({length:9},(_,i)=>({number_type:'一审',case_no:'（2026）例01民初'+i+'号',court:'示例法院'}))
+        }]}})""")
+        self.assertEqual(loc("#bucket .liner").count(), 1)
+        self.assertLessEqual(loc("#bucket .liner").bounding_box()["height"], 77)
+        self.assertEqual(loc("#dataView .people .info").count(), 15)
+        self.assertGreater(loc("#dataView .people").evaluate("el=>el.scrollHeight-el.clientHeight"),0)
+        self.assertLessEqual(loc("#dataView").evaluate("el=>el.scrollHeight-el.clientHeight"),1)
+        chooser = loc("#dataView .hp-switch")
+        self.assertLessEqual(chooser.evaluate("el => el.scrollWidth - el.clientWidth"), 1)
+        shot("long")
+        loc("#dataView .people .info").last.scroll_into_view_if_needed()
+        self.assertGreater(loc("#dataView .people").evaluate("el=>el.scrollTop"),0)
+        chooser.click()
+        last_stage = menu.locator('[data-act="procedure"]').last
+        last_stage.scroll_into_view_if_needed()
+        self.assertTrue(last_stage.evaluate("""el => {
+            const r = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(r.left+r.width/2, r.top+r.height/2));
+        }"""))
+        rect = last_stage.bounding_box()
+        page.mouse.click(rect["x"] + rect["width"]/2, rect["y"] + rect["height"]/2)
+        self.assertIn("民初8号", loc("#dataView .facts").inner_text())
+        for width in [1440,1024,390]:
+            page.set_viewport_size({"width": width,"height":850})
+            self.assertLessEqual(loc("#caseHome").evaluate("el => el.scrollWidth - el.clientWidth"),1)
+            self.assertLessEqual(loc("#dataView").evaluate("el => el.scrollWidth - el.clientWidth"),1)
+        search.evaluate("()=>caseHomeReceiveSnapshot({cases:{active:[]}})")
+        self.assertIn("暂无在办案件", loc("#bucket").inner_text())
+        self.assertNotIn("示例法院", loc("#dataView").inner_text())
+        self.assertFalse(errors, errors)

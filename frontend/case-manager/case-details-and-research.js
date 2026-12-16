@@ -20,6 +20,7 @@ async function openDetail(tab, id, encodedItem = '', inSeriesWorkspace = false) 
   }
   if (!item) return;
   if (tab === 'cases') {
+    caseHomeTrack(item.id);
     if (item.case_kind === 'series_child') {
       const seriesId = Number(item.parent_series_id || 0);
       const series = seriesId
@@ -858,6 +859,7 @@ initCaseManagerContextMenu();
 function openCaseWorkflows(caseId, caseTitle) {
   const id = Number(caseId || 0);
   if (!id) return toast('请先保存案件');
+  caseHomeTrack(id);
   if (window.parent && window.parent !== window) {
     window.parent.postMessage({type:'apex:open-case-workflows',version:1,caseId:id,caseTitle:caseTitle || '案件'}, location.origin);
   } else location.href = `/case-workflows?case_id=${id}`;

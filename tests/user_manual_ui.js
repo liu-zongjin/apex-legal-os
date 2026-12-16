@@ -14,7 +14,7 @@ const fixtures = {
   '/api/domains': [], '/api/authors': [], '/api/tag-categories': [],
   '/api/pwa/session-status': { server_reachable: true, authenticated: true },
   '/api/case-manager/dashboard': { counts: {} },
-  '/api/case-manager/offline-snapshot': { dashboard: {counts:{}}, cases: [], todos: [], hearings: [], preservations: [], appeals: [], events: [] },
+  '/api/case-manager/offline-snapshot': { dashboard: {counts:{}}, cases: { active: [], archived: [] }, todos: [], hearings: [], preservations: [], appeals: [], events: [] },
   '/api/case-manager/court-online/status': { accounts: [], record_count: 0 },
   '/api/ai-ask/presets': { presets: [] },
   '/api/mcp-servers': { servers: ['qq_mail', 'qq_exmail', 'netease_exmail'].map(id => ({
@@ -50,7 +50,8 @@ async function check(page) {
   const doc = manual.locator('#doc-content');
   const text = await doc.innerText();
   assert.match(text, /材料分析/);
-  assert.doesNotMatch(text, /Alt \+ 5|⇧⌘M|APEX|六小时最多发送一次|\]\(/);
+  assert.doesNotMatch(text, /⇧⌘M|APEX|六小时最多发送一次|\]\(/);
+  assert.match(text, /Alt \+ 5\s+案件首页速查/);
   const defaults = await page.evaluate(() => Object.keys(DEFAULT_SHORTCUT_BINDINGS).sort());
   assert.deepEqual(await doc.locator('tbody tr td:first-child').evaluateAll(els => els.map(el => el.textContent.slice(-1).toLowerCase()).sort()), defaults);
   assert(await doc.locator('a[target="_blank"][rel~="noopener"]').count() >= 2);
@@ -87,6 +88,7 @@ async function check(page) {
       '#domain-tab-' + name + '[aria-selected=true]' : '[data-manager-tab="' + name + '"][aria-selected=true]';
     if (group === 'ai') selector = name === 'ask' ? '#ask-panel.open' : name === 'history' ? '#ask-panel.history-open' : '#ask-' + name + '-menu:not([hidden])';
     if (group === 'case') nested = caseViews[name] || '.tab.active[data-tab="' + name + '"]';
+    if (key === 'case_manager') nested = '#tabs [data-tab="home"].active';
     if (group === 'court') nested = '#courtKindTabs .tab.active[data-kind="' + name + '"]';
     if (key === 'court-settings') nested = '#courtSettingsModal #coAccount';
     if (group === 'flow') nested = '#' + (flowIds[name] || name) + 'Mode[aria-pressed=true]';

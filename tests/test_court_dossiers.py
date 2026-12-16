@@ -280,7 +280,11 @@ class DossierTests(unittest.TestCase):
             conn.execute("INSERT INTO case_manager_cases VALUES(1,'匿名案件')")
             conn.execute('INSERT INTO court_readings(id,account_id,remote_id,case_number,court_name,status,valid_from,valid_until,case_remote_id,case_type,online,updated_at) VALUES(1,?,?,?,?,?,?,?,?,?,?,?)', ('anonymous','reading','（2026）测试1号','测试法院','11800006-3','2026-01-01 00:00:00','2099-12-31 00:00:00','case','civil',1,dossier.stamp()))
         async def headers(): return {'Authorization': 'anonymous-test-token'}
-        dossier.register_dossier_routes(self.app, self.db, account_id=lambda: self.owner,
+        self.account_lookups = []
+        def account_id():
+            self.account_lookups.append(threading.get_ident())
+            return self.owner
+        dossier.register_dossier_routes(self.app, self.db, account_id=account_id,
             session_headers=headers, download_directory=lambda: self.root / 'downloads',
             validate_url=_validate_download_url, court_origin='https://zxfw.court.gov.cn', frontend_dir=self.root)
         client_class = httpx.AsyncClient
@@ -288,6 +292,38 @@ class DossierTests(unittest.TestCase):
         self.client_patch.start()
 
     def tearDown(self): self.client_patch.stop(); self.temp.cleanup()
+
+    def test_case_panel_filters_the_active_reading_cache_before_pagination(self):
+        with self.db() as conn:
+            conn.executemany("""INSERT INTO court_readings(account_id,remote_id,case_number,court_name,status,updated_at)
+                VALUES (?,?,?,'测试法院','11800006-2',?)""",
+                [('anonymous', str(i), f'（2026）测试{i}号', dossier.stamp()) for i in range(2, 12)]
+                + [('other', 'same-number', '（2026）测试1号', dossier.stamp())])
+        async def exercise():
+            listing = self.app.routes[dossier.PREFIX + '/readings']
+            recent = await listing(cache_only=True, page_size=10)
+            self.assertEqual(recent['total'], 11)
+            self.assertNotIn(1, [r['id'] for r in recent['items']])
+            matching = await listing(cache_only=True, case_no="(2026) 测试１号", page_size=10)
+            self.assertEqual([r['id'] for r in matching['items']], [1])
+            self.assertEqual(self.calls, [])
+        asyncio.run(exercise())
+
+    def test_home_reads_only_the_active_accounts_local_reading_cache(self):
+        async def exercise():
+            listing = self.app.routes[dossier.PREFIX + '/readings']
+            rows = await listing(cache_only=True)
+            self.assertEqual(len(self.account_lookups), 1)
+            self.assertNotEqual(self.account_lookups[0], threading.get_ident())
+            self.assertEqual([item['id'] for item in rows['items']], [1])
+            self.owner = 'other'
+            self.assertEqual((await listing(cache_only=True, refresh=True))['items'], [])
+            self.assertEqual(len(self.account_lookups), 2)
+            self.assertEqual(self.calls, [])
+            self.owner = 'anonymous'
+            await listing()
+            self.assertTrue(self.calls)
+        asyncio.run(exercise())
 
     def db(self):
         conn = sqlite3.connect(self.database); conn.row_factory = sqlite3.Row; return conn

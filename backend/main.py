@@ -9525,6 +9525,7 @@ register_scanner_inbox_routes(
 )
 from .court_online_service import register_court_online_service_routes
 from .judicial_automation import home_notices as home_judicial_automation_notices, register_routes as register_judicial_automation_routes
+from .judicial_sms_parsing import judicial_mail_hint
 
 register_judicial_automation_routes(app, get_db)
 register_court_online_service_routes(app, get_db, case_services=case_manager_services)
@@ -9957,6 +9958,7 @@ async def _read_home_reminder_mail(accounts):
             items.append({
                 "id": str(mail.get("uid") or ""), "type": "mail", "label": "未读邮件",
                 "title": subject,
+                **judicial_mail_hint(subject, str(mail.get("from") or "")),
                 "summary": str(mail.get("from") or {
                     "qq_mail": "QQ邮箱",
                     "qq_exmail": "腾讯企业邮箱",

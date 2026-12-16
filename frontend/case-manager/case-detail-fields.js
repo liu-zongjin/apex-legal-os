@@ -967,7 +967,10 @@ async function saveCaseSection(section) {
         const seriesId = Number(state.editing?.seriesDetailMappingSeriesId || 0);
         state.editing.item = seriesId ? applySeriesDetailMappings(saved, state.seriesWorkspace) : saved;
         toast('已保存');
-        if (saved.id) rememberOpenCaseDetail(state.editing.item, seriesId);
+        if (saved.id) {
+          caseHomeTrack(saved.id, 'edit');
+          rememberOpenCaseDetail(state.editing.item, seriesId);
+        }
         renderOpenCaseDetail();
         if (seriesId) await reloadSeriesWorkspace(); else await refreshAll(false);
       } else {
@@ -1018,7 +1021,10 @@ async function saveCaseSection(section) {
     state.editing.isNew = false;
     state.editing.inlineSection = '';
     if (section === 'numbers') editor.caseNumbersExpanded = false;
-    if (saved.id) rememberOpenCaseDetail(state.editing.item, seriesId);
+    if (saved.id) {
+      caseHomeTrack(saved.id, 'edit');
+      rememberOpenCaseDetail(state.editing.item, seriesId);
+    }
     renderOpenCaseDetail();
     if (!original.id) $('drawerBody').scrollTop = 0;
     if (seriesId) await reloadSeriesWorkspace(); else await refreshAll(false);

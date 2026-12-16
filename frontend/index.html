@@ -24,7 +24,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png?v=stella-20261007" />
   <link rel="icon" type="image/png" sizes="192x192" href="/app-icon-192.png?v=stella-20261007" />
   <link rel="manifest" href="/manifest.webmanifest?v=stella-20261007" />
-  <link rel="stylesheet" href="/static/style.min.css?v=20261216models3" />
+  <link rel="stylesheet" href="/static/style.min.css?v=20261217casenav2" />
   <link rel="stylesheet" href="/static/work-sidebar.css?v=20261215sidebar2" />
   <link rel="stylesheet" href="/static/home-workbench.css?v=2026121301" />
   <link rel="stylesheet" href="/static/article-tables.css?v=2026102801" />
@@ -316,35 +316,27 @@
         if (screen) screen.remove();
         return;
       }
-      function finishWhenReady() {
-        var choice = localStorage.getItem('legal_kb_launch_when_ready');
-        var autoReady = choice === 'true' || (choice === null && localStorage.getItem('legal_kb_launch_duration_ms') === null);
-        if (!autoReady) return;
+      var started = performance.now(), fadeTimer, finishTimer;
+      function finishLaunch() {
+        clearTimeout(fadeTimer);
+        clearTimeout(finishTimer);
         document.documentElement.classList.remove('kb-launch-pending');
         if (screen) screen.remove();
         delete document.documentElement.dataset.launchTheme;
+        delete window.configureStellaLaunch;
       }
-      window.addEventListener('apex:app-ready', finishWhenReady, {once:true});
-      window.setTimeout(function() {
-        if (screen) screen.classList.add('is-leaving');
-      }, Math.max(250, (function() {
-        try {
-          var raw = localStorage.getItem('legal_kb_launch_duration_ms');
-          var saved = raw === null ? NaN : Number(raw);
-          return Number.isFinite(saved) ? Math.min(5000, Math.max(500, saved)) - 250 : 1250;
-        } catch(e) { return 1250; }
-      })()));
-      window.setTimeout(function() {
-        document.documentElement.classList.remove('kb-launch-pending');
-        if (screen) screen.remove();
-        delete document.documentElement.dataset.launchTheme;
-      }, (function() {
-        try {
-          var raw = localStorage.getItem('legal_kb_launch_duration_ms');
-          var saved = raw === null ? NaN : Number(raw);
-          return Number.isFinite(saved) ? Math.min(5000, Math.max(500, saved)) : 1500;
-        } catch(e) { return 1500; }
-      })());
+      // 计时从启动页首次显示开始，恢复偏好耗时不再叠加到显示时长。
+      finishTimer = setTimeout(finishLaunch, 5000);
+      window.configureStellaLaunch = function(duration, whenReady) {
+        clearTimeout(finishTimer);
+        var remaining = duration - (performance.now() - started);
+        if (remaining <= 0) return finishLaunch();
+        if (whenReady) window.addEventListener('apex:app-ready', finishLaunch, { once: true });
+        fadeTimer = setTimeout(function() {
+          if (screen) screen.classList.add('is-leaving');
+        }, Math.max(0, remaining - 250));
+        finishTimer = setTimeout(finishLaunch, remaining);
+      };
     })();
   </script>
   <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeMobileSidebar()"></div>
@@ -2953,9 +2945,16 @@
         <section class="settings-section" data-settings-group="appearance" id="settings-section-launch" aria-labelledby="settings-launch-title">
           <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l8.5-8.5M16 3.5h4.5V8"/></svg>
             <h3 id="settings-launch-title">启动与动效</h3>
-            <p>设置启动页显示时间，以及辅助工具菜单的打开方式。</p>
+            <p>设置启动时进入的首页、启动页显示时间及辅助工具菜单的打开方式。</p>
           </div>
           <div class="settings-launch-control">
+            <div class="settings-command-side-row">
+              <div><strong>启动时进入</strong><small>下次启动时优先显示所选首页，保留已打开的标签页。</small></div>
+              <div class="backup-choice" role="group" aria-label="启动时进入">
+                <button type="button" data-launch-workspace="knowledge" aria-pressed="true" onclick="setLaunchWorkspace(this.dataset.launchWorkspace)">知识库首页</button>
+                <button type="button" data-launch-workspace="case" aria-pressed="false" onclick="setLaunchWorkspace(this.dataset.launchWorkspace)">案件首页</button>
+              </div>
+            </div>
             <div class="settings-launch-row">
               <label for="launch-duration-range">启动页显示时间</label>
               <output id="launch-duration-value" for="launch-duration-range">1.5 秒</output>
@@ -3573,19 +3572,19 @@
 
   <link rel="stylesheet" href="/static/settings-accordion.css?v=20261215settings">
   <link rel="stylesheet" href="/static/stella-welcome.css?v=2026121301">
-  <script defer src="/static/stella-welcome.js?v=16"></script>
+  <script defer src="/static/stella-welcome.js?v=17"></script>
   <script defer src="/static/settings-accordion.js?v=20261215settings"></script>
   <script defer src="/static/contract-template-settings.js?v=20261203contract-upload"></script>
   <script defer src="/static/case-folder-settings.js?v=1"></script>
   <script defer src="/static/judicial-delivery-settings.js?v=1"></script>
-  <script defer src="/static/home-workbench.js?v=2026111501"></script>
-  <script src="/static/apex-feature-loader.js?v=20261216models3"></script>
+  <script defer src="/static/home-workbench.js?v=20261217casenav2"></script>
+  <script src="/static/apex-feature-loader.js?v=20261217casenav2"></script>
   <script src="/static/ask-reasoning-slider.js?v=2026121301"></script>
   <script src="/static/search-shortcut.js?v=2" data-workspace-host></script>
   <link rel="stylesheet" href="/static/workbuddy-settings.css?v=20261215settings">
   <script defer src="/static/workbuddy-settings.js?v=5"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=20261216models3"></script>
+  <script src="/static/app-bootstrap.js?v=20261217casenav2"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=5"></script>
   <script src="/static/sidebar-directory.js?v=20261215taxonomy2"></script>
@@ -3607,7 +3606,7 @@
     }
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell) {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=532', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=536', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

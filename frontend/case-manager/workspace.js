@@ -114,12 +114,22 @@ function markApexReorderCommitted(element) {
   apexReorderCommitTimers.set(element, timer);
 }
 const initialPageParams = new URLSearchParams(location.search);
-state.courtOnline.focusRecordId = Number(initialPageParams.get('court_record') || 0);
-const courtLocateKind = String(initialPageParams.get('court_kind') || '');
-if (courtLocateKind) {
-  state.courtOnline.kind = courtLocateKind;
-  state.courtOnline.q = String(initialPageParams.get('court_q') || '');
+function courtSetLocation(kind, query) {
+  const co = state.courtOnline;
+  co.kind = kind;
+  co.q = String(query || '').trim();
+  co.page = 1;
+  co.unread = false;
+  co.readingStatus = '';
+  co.focusRecordId = 0;
+  co.advSearch = { case_no: '', court: '', party: '' };
+  // A case number can belong to enforcement or bankruptcy, not only trial.
+  if (co.q && kind === 'cases') co.caseAjlb = '';
+  if (co.q && kind === 'layy') co.layyAjlb = '';
 }
+const courtLocateKind = String(initialPageParams.get('court_kind') || '');
+if (courtLocateKind) courtSetLocation(courtLocateKind, initialPageParams.get('court_q'));
+state.courtOnline.focusRecordId = Number(initialPageParams.get('court_record') || 0);
 const isTeamExpensesMode = initialPageParams.get('mode') === 'team-expenses';
 const isCourtOnlineMode = initialPageParams.get('mode') === 'court-online';
 // 案件管理、一张网和团队费用共用同一页面文件；每个外层标签都传入独立
@@ -130,7 +140,7 @@ const workspaceSessionKey = name => `case-manager:${PAGE_WORKSPACE_ID}:${name}`;
 const ACTIVE_TAB_SESSION_KEY = workspaceSessionKey(isCourtOnlineMode
   ? 'active-tab-court-online-v2'
   : (isTeamExpensesMode ? 'active-tab-team-expenses-v2' : 'active-tab-manager-v2'));
-const RESTORABLE_TABS = new Set(['cases', 'todos', 'hearings', 'preservations', 'appeals', 'judicialMessages', 'caseCalendar', 'calendar', 'courtOnline', 'prepaidExpenses']);
+const RESTORABLE_TABS = new Set(['home', 'cases', 'todos', 'hearings', 'preservations', 'appeals', 'judicialMessages', 'caseCalendar', 'calendar', 'courtOnline', 'prepaidExpenses']);
 function rememberedActiveTab() {
   try {
     const tab = String(sessionStorage.getItem(ACTIVE_TAB_SESSION_KEY) || '');
@@ -150,6 +160,8 @@ let activeTab = isTeamExpensesMode && explicitTab === 'prepaidExpenses'
   ? 'prepaidExpenses'
   : (isCourtOnlineMode ? 'courtOnline' : (rememberedActiveTab() || 'cases'));
 if (RESTORABLE_TABS.has(explicitTab) && explicitTab !== 'courtOnline' && explicitTab !== 'prepaidExpenses' && !isCourtOnlineMode && !isTeamExpensesMode) activeTab = explicitTab;
+if (!isCourtOnlineMode && !isTeamExpensesMode && (Number(initialPageParams.get('case_id')) > 0 || location.hash.startsWith('#series'))) activeTab = 'cases';
+if (!isCourtOnlineMode && !isTeamExpensesMode) document.documentElement.classList.add('case-workspace');
 if (isTeamExpensesMode) {
   document.body.classList.add('team-expenses-mode');
   document.title = '团队费用管理';
@@ -278,6 +290,7 @@ const TODO_RECURRENCE_LABELS = {
   bimonthly: '每两个月', quarterly: '每三个月', semiannual: '每半年',
 };
 const CASE_MANAGER_PAGE_LABELS = {
+  home: '案件首页',
   cases: '案件列表',
   todos: '待办事项',
   hearings: '开庭提醒',
@@ -302,6 +315,7 @@ function notifyCaseManagerContext(contextLabel = '', detailLabel = '', caseConte
   window.parent.postMessage({
     type: 'caseManagerContext',
     contextLabel: contextLabel || currentCaseManagerPageLabel(),
+    pageKey: activeTab,
     pageLabel: currentCaseManagerPageLabel(),
     detailLabel: detailLabel || '',
     caseId: caseId > 0 ? caseId : 0,
@@ -395,9 +409,19 @@ let lastOfflineCacheUserActivityAt = Date.now();
   document.addEventListener(eventName, () => { lastOfflineCacheUserActivityAt = Date.now(); }, { passive: true, capture: true });
 });
 
+// This timestamp only throttles refreshes. IndexedDB is authoritative even
+// if the origin has used up its separate localStorage quota.
+function lastCaseOfflineSync() {
+  try { return Number(localStorage.getItem(OFFLINE_SYNCED_AT_KEY) || 0); }
+  catch (_) { return 0; }
+}
+function rememberCaseOfflineSync(time) {
+  try { localStorage.setItem(OFFLINE_SYNCED_AT_KEY, String(time)); }
+  catch (_) { /* A missing throttle hint must not invalidate a committed snapshot. */ }
+}
 function scheduleCaseOfflineSnapshot(force = false, delay = 10000) {
   offlineRefreshForced ||= force;
-  const lastSync = Number(localStorage.getItem(OFFLINE_SYNCED_AT_KEY) || 0);
+  const lastSync = lastCaseOfflineSync();
   if (!force && lastSync && Date.now() - lastSync < OFFLINE_REFRESH_AGE) return;
   if (force && offlineRefreshTimer) {
     clearTimeout(offlineRefreshTimer);
@@ -602,7 +626,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=532', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=536', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -611,16 +635,16 @@ async function initOfflineSupport() {
     if (snapshot) {
       state.offlineSnapshot = snapshot;
       state.offlineReady = true;
-      if (!localStorage.getItem(OFFLINE_SYNCED_AT_KEY)) {
+      if (!lastCaseOfflineSync()) {
         const generatedAt = Date.parse(snapshot.generated_at || '');
-        if (Number.isFinite(generatedAt)) localStorage.setItem(OFFLINE_SYNCED_AT_KEY, String(generatedAt));
+        if (Number.isFinite(generatedAt)) rememberCaseOfflineSync(generatedAt);
       }
-      }
-      window.apexRecordStartup?.('indexeddb-ready', snapshot ? 'snapshot' : 'empty');
-    } catch (e) {
-      console.warn('读取离线缓存失败', e);
-      window.apexRecordStartup?.('indexeddb-failed', e?.kind || e?.name || 'error');
     }
+    window.apexRecordStartup?.('indexeddb-ready', snapshot ? 'snapshot' : 'empty');
+  } catch (e) {
+    console.warn('读取离线缓存失败', e);
+    window.apexRecordStartup?.('indexeddb-failed', e?.kind || e?.name || 'error');
+  }
   updateOfflineStatus();
 }
 function snapshotTime(snapshot = state.offlineSnapshot) {
@@ -646,6 +670,9 @@ function updateOfflineStatus() {
   el.classList.toggle('ready', state.offlineReady);
   el.title = text;
   el.setAttribute('aria-label', text);
+  const statusLabel = el.querySelector('.home-status-text');
+  if (statusLabel) statusLabel.textContent = state.offlineMode
+    ? (state.offlineReady ? '离线缓存' : '离线无缓存') : (state.offlineReady ? '离线可用' : '准备缓存');
   const sr = el.querySelector('.sr-only');
   if (sr) sr.textContent = text;
   updateListHeroMeta();
@@ -659,6 +686,8 @@ async function syncOfflineSnapshot(silent = true) {
 }
 async function syncOfflineSnapshotOnce(silent = true) {
   try {
+    // A cached edit may also have been queued by a different case tab.
+    if (pendingCaseOps().length) return false;
     const validator = state.offlineReady ? state.offlineSnapshot?.serverEtag : null;
     const headers = { 'X-Stella-Snapshot-Validation': '1' };
     if (validator) headers['If-None-Match'] = validator;
@@ -668,6 +697,7 @@ async function syncOfflineSnapshotOnce(silent = true) {
       state.offlineReady ? 15000 : 30000
     );
     if (res.status === 304) {
+      if (pendingCaseOps().length) return false;
       if (!validator || state.offlineSnapshot?.serverEtag !== validator) {
         throw new Error('本机快照已变化');
       }
@@ -677,22 +707,33 @@ async function syncOfflineSnapshotOnce(silent = true) {
       snapshot.generated_at = res.headers.get('X-Stella-Snapshot-Time') || snapshot.generated_at;
       const etag = res.headers.get('ETag');
       if (etag && res.headers.has('X-Stella-Snapshot-Time')) snapshot.serverEtag = etag;
-      await writeOfflineSnapshot(snapshot);
+      if (pendingCaseOps().length) return false;
+      try {
+        await writeOfflineSnapshot(snapshot);
+      } catch (_) {
+        if (pendingCaseOps().length) return false;
+        caseHomeReceiveSnapshot(snapshot, { cached: false });
+        if (!silent) toast('在线资料已读取，离线缓存未更新');
+        return false;
+      }
+      if (pendingCaseOps().length) return false;
       state.offlineSnapshot = snapshot;
     }
     state.offlineReady = true;
     state.offlineMode = false;
-    localStorage.setItem(OFFLINE_SYNCED_AT_KEY, String(Date.now()));
+    rememberCaseOfflineSync(Date.now());
+    caseHomeReceiveSnapshot(state.offlineSnapshot);
     updateOfflineStatus();
     if (!silent) {
       toast('离线缓存已更新');
-    } else if (!state.offlineReadyToastShown) {
+    } else if (!state.offlineReadyToastShown && activeTab !== 'home') {
       toast(`案件离线缓存已更新 ${snapshotTime()}`);
       state.offlineReadyToastShown = true;
     }
     return true;
   } catch (e) {
     updateOfflineStatus();
+    if (activeTab === 'home') caseHomeSnapshotFailed();
     if (!silent && state.offlineReady) toast('当前使用上次离线缓存');
     return false;
   }
@@ -708,7 +749,7 @@ function isOfflineReadonly() {
   return state.offlineMode;
 }
 function canWriteCurrentTabOffline(tab = activeTab) {
-  return tab === 'cases' && canOfflineEditCase();
+  return (tab === 'cases' || tab === 'home') && canOfflineEditCase();
 }
 function offlineText(value) {
   return String(value ?? '').toLowerCase();
@@ -800,7 +841,9 @@ function allOfflineCases() {
   return [...(cases.active || []), ...(cases.archived || []), ...(cases.trash || [])];
 }
 function offlineCaseById(id) {
-  return allOfflineCases().find(item => Number(item.id) === Number(id));
+  const cases = allOfflineCases();
+  return cases.find(item => Number(item.id) === Number(id))
+    || cases.flatMap(item => item.series_children || []).find(child => Number(child.id) === Number(id));
 }
 function offlineOption(items, url) {
   const parsed = new URL(url, location.origin);
@@ -876,8 +919,9 @@ function offlineApi(url) {
   }
   if (path === '/api/case-manager/events') return offlineEvents(url);
   if (path === '/api/case-manager/court-online/status') {
-    const st = state.offlineSnapshot.court_online?.status || {};
-    const layy = state.offlineSnapshot.court_online?.layy || [];
+    const co = state.offlineSnapshot.court_online || {};
+    const st = co.status || {};
+    const layy = co.layy || [];
     const counts = { sp: 0, zx: 0, pc: 0 };
     layy.forEach(l => { const c = l.category === 'zx' ? 'zx' : l.category === 'pc' ? 'pc' : 'sp'; counts[c] += 1; });
     const num = v => Number(v) || 0;
@@ -1154,6 +1198,7 @@ async function applyCaseServerConnection(online) {
   if (wasOnline === true && !state.offlineMode) return true;
   await syncPendingCaseOps();
   await refreshAll(false);
+  if (activeTab === 'home' && window.__apexCaseManagerInteractive) return true;
   // 网络恢复时立即写入完整快照，避免手机下次离线仍只看到旧记录。
   await syncOfflineSnapshot(true);
   return true;
@@ -1202,6 +1247,7 @@ function enterOfflineMode() {
   if (alreadyOffline) return;
   render();
   if (['cases','todos','hearings','preservations','appeals'].includes(activeTab)) loadList();
+  if (activeTab === 'home') void loadCaseHome(false);
   if (activeTab === 'caseCalendar') loadCaseCalendar();
 }
 function toast(message) {
@@ -1215,12 +1261,13 @@ async function refreshAll(updateOfflineCache = true) {
   await loadDashboard();
   render();
   if (['cases','todos','hearings','preservations','appeals'].includes(activeTab)) await loadList();
+  if (activeTab === 'home') await loadCaseHome(!!window.__apexCaseManagerInteractive);
   if (activeTab === 'caseCalendar') await loadCaseCalendar();
   if (activeTab === 'calendar') await loadCalendar();
   if (activeTab === 'judicialMessages') await loadJudicialMessages();
   if (activeTab === 'courtOnline') await loadCourtOnline();
   if (activeTab === 'prepaidExpenses') await loadPrepaidExpenses();
-  if (updateOfflineCache && !state.offlineMode) scheduleCaseOfflineSnapshot(true, 5000);
+  if (activeTab !== 'home' && updateOfflineCache && !state.offlineMode) scheduleCaseOfflineSnapshot(true, 5000);
 }
 async function loadDashboard() {
   state.dashboard = await api('/api/case-manager/dashboard');
@@ -1236,10 +1283,15 @@ function renderStats() {
     appealCountBadge: c.appeals || 0,
     judicialMessageBadge: c.judicial_messages_pending || 0,
   };
+  let changed = false;
   Object.entries(badges).forEach(([id, value]) => {
     const badge = $(id);
-    if (badge) badge.textContent = value;
+    if (badge && badge.textContent !== String(value)) {
+      badge.textContent = value;
+      changed = true;
+    }
   });
+  if (changed) updateCaseNavGlass();
   updateMobileTabLabel();
 }
 
@@ -1304,7 +1356,7 @@ function renderMobileFilters() {
     ` : ''}
   `;
 }
-function switchTab(tab) {
+function switchTab(tab, restore = null) {
   clearTimeout(loadTimer);
   clearTimeout(archivedLoadTimer);
   archivedSearchSequence++;
@@ -1312,12 +1364,13 @@ function switchTab(tab) {
     guideContactsPending = false;
     $('contactSyncGuideHint')?.remove();
   }
+  if (activeTab === 'home' && tab !== 'home') leaveCaseHome();
   caseDetailLoadSequence += 1;
   activeTab = tab;
   rememberActiveTab(tab);
-  state.q = '';
-  state.searchField = 'all';
-  state.due = '';
+  state.q = restore?.q || '';
+  state.searchField = restore?.field || 'all';
+  state.due = restore?.due || '';
   state.caseListEditing = false;
   state.selectedCaseIds.clear();
   syncActiveTabNav();
@@ -1325,7 +1378,14 @@ function switchTab(tab) {
   updateMobileTabLabel();
   updateTopAdd();
   render();
-  if (['cases','todos','hearings','preservations','appeals'].includes(tab)) loadList();
+  if (['cases','todos','hearings','preservations','appeals'].includes(tab)) {
+    const list = loadList();
+    if (restore?.top) list.then(() => {
+      const wrap = document.querySelector('.table-wrap');
+      if (activeTab === tab && wrap) wrap.scrollTop = restore.top;
+    });
+  }
+  if (tab === 'home') void loadCaseHome(true);
   if (tab === 'caseCalendar') loadCaseCalendar();
   if (tab === 'calendar') loadCalendar();
   if (tab === 'judicialMessages') loadJudicialMessages();
@@ -1339,10 +1399,22 @@ function switchTab(tab) {
 
 window.addEventListener('resize', updateCaseNavGlass);
 function updateCaseNavGlass() {
-  window.updateApexGlassTabs?.($('tabs'));
+  const nav = $('tabs');
+  window.updateApexGlassTabs?.(nav);
+  // 等右侧操作按钮和筛选栏就位后，只滚动标签条，保留列表的阅读位置。
+  requestAnimationFrame(() => {
+    if (!nav.clientWidth || nav.scrollWidth <= nav.clientWidth) return;
+    const current = nav.querySelector('.tab.active');
+    if (!current) return;
+    const bar = nav.getBoundingClientRect();
+    const tab = current.getBoundingClientRect();
+    if (tab.left < bar.left + 4) nav.scrollLeft += tab.left - bar.left - 4;
+    else if (tab.right > bar.right - 18) nav.scrollLeft += tab.right - bar.right + 18;
+  });
 }
 
 function syncActiveTabNav() {
+  document.documentElement.classList.toggle('case-home-active', activeTab === 'home');
   const selectedTab = activeTab === 'calendar' ? 'caseCalendar' : activeTab;
   document.querySelectorAll('.tab').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === selectedTab);
@@ -1380,13 +1452,12 @@ window.addEventListener('message', event => {
   if (event.data?.type === 'courtOnlineLocate') {
     const kind = String(event.data.kind || '');
     if (kind) {
-      state.courtOnline.kind = kind;
-      state.courtOnline.q = String(event.data.query || '').trim();
-      state.courtOnline.page = 1;
-      state.courtOnline.unread = false;
+      courtSetLocation(kind, event.data.query);
+      if ($('courtSearch')) $('courtSearch').value = state.courtOnline.q;
+      for (const id of ['coAsCaseNo', 'coAsCourt', 'coAsParty']) if ($(id)) $(id).value = '';
     }
     if (activeTab !== 'courtOnline') switchTab('courtOnline');
-    loadCourtOnline();
+    else loadCourtOnline();
     return;
   }
   if (event.source === window.parent && event.data?.type === 'apex:return-case-reading-notes' && event.data.version === 1) {
@@ -1414,8 +1485,10 @@ function setTopAddButtonContent(btn, text, narrow) {
     if (btn.childElementCount !== 1 || btn.firstElementChild?.localName !== 'svg' || btn.textContent) {
       btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`;
     }
-  } else if (btn.childElementCount || btn.textContent !== text) {
-    btn.textContent = text;
+  } else if (activeTab === 'prepaidExpenses') {
+    if (btn.childElementCount || btn.textContent !== text) btn.textContent = text;
+  } else if (!btn.querySelector('.home-add-icon') || btn.textContent !== text) {
+    btn.innerHTML = '<span class="home-add-icon" aria-hidden="true">' + caseHomeIcon('plus', 16) + '</span>' + esc(text);
   }
 }
 
@@ -1424,12 +1497,12 @@ function updateTopAdd() {
   if (!btn) return;
   const menu = $('topAddMenu');
   const caret = $('topAddCaret');
-  const visible = !!tabMeta[activeTab] || activeTab === 'prepaidExpenses';
+  const visible = !!tabMeta[activeTab] || activeTab === 'home' || activeTab === 'prepaidExpenses';
   if (menu) menu.style.display = visible ? 'inline-flex' : 'none';
   const narrow = window.matchMedia('(max-width: 900px)').matches;
   // 下拉里只有「新建系列案件」，其他标签页收起箭头，避免出现无关动作。
   if (caret) {
-    caret.style.display = activeTab === 'cases' && !narrow ? 'inline-flex' : 'none';
+    caret.style.display = (activeTab === 'home' || activeTab === 'cases') && !narrow ? 'inline-flex' : 'none';
     caret.disabled = isOfflineReadonly() && !canWriteCurrentTabOffline();
     if (caret.disabled) closeTopAddMenu();
   }
@@ -1438,8 +1511,8 @@ function updateTopAdd() {
   if (activeTab === 'prepaidExpenses') {
     setTopAddButtonContent(btn, '新增收支', narrow);
     btn.setAttribute('aria-label', '新增团队费用收支记录');
-  } else if (tabMeta[activeTab]) {
-    const label = tabMeta[activeTab].label;
+  } else if (tabMeta[activeTab] || activeTab === 'home') {
+    const label = (tabMeta[activeTab] || tabMeta.cases).label;
     const text = label === '案件' ? '新建' : `新建${label}`;
     setTopAddButtonContent(btn, text, narrow);
     btn.setAttribute('aria-label', label === '案件' ? '新建案件' : text);
@@ -1448,7 +1521,7 @@ function updateTopAdd() {
 
 function runTopAddAction() {
   if (activeTab === 'prepaidExpenses') return openPrepaidEditor();
-  if (activeTab === 'cases') return openNewCaseDetail();
+  if (activeTab === 'cases' || activeTab === 'home') return openNewCaseDetail();
   if (tabMeta[activeTab]) openEditor(activeTab);
 }
 
@@ -1564,7 +1637,7 @@ const listHeroIcons = {
   archive: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="4.6" rx="1.2"/><path d="M5.4 9.1V19a1 1 0 0 0 1 1h11.2a1 1 0 0 0 1-1V9.1"/><path d="M10 13h4"/></svg>',
 };
 function listStatusLabel(tab) {
-  return { cases: '案件信息', todos: '待办事项', hearings: '开庭提醒', preservations: '财产保全', appeals: '上诉/异议期' }[tab] || '案件管理';
+  return { cases: '案件列表', todos: '待办事项', hearings: '开庭提醒', preservations: '财产保全', appeals: '上诉/异议期' }[tab] || '案件管理';
 }
 function listSearchPlaceholder(tab) {
   return tab === 'cases' ? '搜索案件名称、客户、对方当事人或案号' : '搜索案件名称、案号或事项内容';
@@ -1640,6 +1713,7 @@ function updateListHeroMeta() {
 }
 function render() {
   renderMobileFilters();
+  if (activeTab === 'home') return renderCaseHome();
   if (activeTab === 'caseCalendar') return renderCaseCalendar();
   if (activeTab === 'calendar') return renderCalendar();
   if (activeTab === 'judicialMessages') return renderJudicialMessages();

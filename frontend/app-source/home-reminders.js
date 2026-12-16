@@ -314,14 +314,25 @@ function setHomeReminderStatus({ offline = false, savedAt = '', mailStatus = '' 
   if (empty) empty.textContent = mailStatus ? '近两周没有到期事项。' : '近两周没有待办到期，也没有新的未读提醒。';
 }
 
+// The case page reads only the already visible judicial mail headers, never an
+// offline snapshot. The notification carries no sender, subject or mailbox key.
+function caseHomeMailReminders() {
+  return homeReminderOffline ? [] : homeReminderItems.filter(item => item.type === 'mail' && item.judicial);
+}
+
 function renderHomeReminderCenter(data, { offline = false, savedAt = '', mailStatus = '' } = {}) {
   const list = $('reminder-center-list');
   if (!list) return;
   const focused = document.activeElement;
   const focusedItem = homeReminderItems[focused?.dataset.reminderDetail];
   const focusHost = list.contains(focused) ? list : $('reminder-popup-groups');
+  const previousMail = caseHomeMailReminders();
   homeReminderItems = Array.isArray(data?.items) ? data.items : [];
   homeReminderOffline = offline;
+  if (JSON.stringify(previousMail) !== JSON.stringify(caseHomeMailReminders())) {
+    const active = tabState.tabs.find(tab => tab.id === tabState.activeTabId && tab.type === TAB_TYPES.CASE_MANAGER);
+    if (active) $(active.id)?.querySelector('iframe')?.contentWindow?.postMessage({ type: 'apex:case-mail-updated', version: 1 }, location.origin);
+  }
   if (homeReminderPopupOpen) renderHomeReminderPopup();
   if (!homeReminderItems.length) {
     list.innerHTML = '<div class="kb-reminder-empty" data-home-reminder-empty></div>';
@@ -540,7 +551,9 @@ function initHomeReminderCenter() {
   loadHomeReminderCenter();
   if (homeReminderRefreshTimer) window.clearInterval(homeReminderRefreshTimer);
   homeReminderRefreshTimer = window.setInterval(() => {
-    if (!document.hidden && tabState.activeTabId === 'main') loadHomeReminderCenter();
+    if (!document.hidden && (tabState.activeTabId === 'main' || $(tabState.activeTabId)?.classList.contains('case-home-page'))) {
+      loadHomeReminderCenter();
+    }
   }, HOME_REMINDER_REFRESH_MS);
   window.addEventListener('focus', loadHomeReminderCenter);
 }

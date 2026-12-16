@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import unicodedata
 import uuid
 import zipfile
 from functools import partial
@@ -647,18 +648,36 @@ def register_dossier_routes(app, get_db, *, account_id, session_headers, downloa
     async def page():
         return HTMLResponse((Path(frontend_dir) / 'court-online-downloads.html').read_text(encoding='utf-8'), headers={'Cache-Control': 'no-store'})
 
+    def active_reading_rows():
+        return query('''SELECT r.*,c.title AS linked_case_title FROM court_readings r
+                        LEFT JOIN case_manager_cases c ON c.id=r.linked_case_id
+                        WHERE r.account_id=? ORDER BY r.id DESC''', (account_id(),))
+
     @app.get('/api/case-manager/court-online/readings')
-    async def list_readings(q: str = '', status: str = '', page: int = 1, page_size: int = 50, refresh: bool = False):
+    async def list_readings(q: str = '', status: str = '', page: int = 1, page_size: int = 50,
+                            refresh: bool = False, cache_only: bool = False, case_no: str = ''):
         warning = ''
-        owner = account_id()
-        if refresh_lock[0] is None: refresh_lock[0] = asyncio.Lock()
-        try:
-            async with refresh_lock[0]:
-                if refresh or time.monotonic() - refreshed.get(owner, float('-inf')) > 60:
-                    await refresh_readings()
-                    refreshed[owner] = time.monotonic()
-        except Exception as exc: warning = str(getattr(exc, 'detail', '官网同步失败，显示最近缓存'))
-        rows = query('''SELECT r.*,c.title AS linked_case_title FROM court_readings r LEFT JOIN case_manager_cases c ON c.id=r.linked_case_id WHERE r.account_id=? ORDER BY r.id DESC''', (account_id(),))
+        if cache_only:
+            # Read the Keychain once, then open SQLite in the same worker. The
+            # homepage must not block other requests or wait for a site refresh.
+            rows = await asyncio.get_running_loop().run_in_executor(None, active_reading_rows)
+        else:
+            owner = account_id()
+            if refresh_lock[0] is None: refresh_lock[0] = asyncio.Lock()
+            try:
+                async with refresh_lock[0]:
+                    if refresh or time.monotonic() - refreshed.get(owner, float('-inf')) > 60:
+                        await refresh_readings()
+                        refreshed[owner] = time.monotonic()
+            except Exception as exc: warning = str(getattr(exc, 'detail', '官网同步失败，显示最近缓存'))
+            rows = active_reading_rows()
+        # The case panel needs a particular procedure even when its reading
+        # request is older than the first page of the account's recent activity.
+        if case_no.strip():
+            def number_key(value):
+                return re.sub(r'\s+', '', unicodedata.normalize('NFKC', value))
+            key = number_key(case_no)
+            rows = [row for row in rows if number_key(row['case_number']) == key]
         statuses = {'11800006-2': '待审查', '11800006-3': '已开放', '11800006-4': '未通过', '11800006-5': '已失效'}
         for row in rows:
             row['can_download'] = is_open(row)

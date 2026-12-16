@@ -43,7 +43,8 @@
     "styles/workspace/ai-controls-and-reading-overrides.css",
     "styles/workspace/case-research-presets.css",
     "styles/workspace/my-notes.css",
-    "styles/workspace/settings-choices.css"
+    "styles/workspace/settings-choices.css",
+    "styles/workspace/case-home-shell.css"
   ],
   "case-manager.css": [
     "styles/cases/base-and-navigation.css",
@@ -71,7 +72,10 @@
     "styles/cases/record-filters-and-workspace-chrome.css",
     "styles/cases/case-directory.css",
     "styles/cases/case-folder-actions.css",
-    "styles/cases/court-dialogs.css"
+    "styles/cases/court-dialogs.css",
+    "styles/cases/home.css",
+    "styles/cases/home-panels.css",
+    "styles/cases/calendar-event.css"
   ],
   "app.js": [
     "app-source/tab-workspace.js",
@@ -151,6 +155,9 @@
     "case-manager/lifecycle.js",
     "court-login.js",
     "case-manager/court.js",
+    "case-manager/home-records.js",
+    "case-manager/home-deliveries.js",
+    "case-manager/home.js",
     "case-manager/startup.js"
   ]
 }

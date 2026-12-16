@@ -223,6 +223,36 @@ function openCaseManagerTab(viewState = {}) {
   openTab(TAB_TYPES.CASE_MANAGER, '案件管理', { viewState });
 }
 
+function isAvailableCaseHome(tab) {
+  const data = tab?.data;
+  if (tab?.type !== TAB_TYPES.CASE_MANAGER || data?.caseId || data?.detailLabel ||
+      data?.viewState?.caseId || data?.viewState?.seriesId) return false;
+  const frame = document.getElementById(tab.id)?.querySelector('iframe');
+  // 尚未加载或休眠的页面沿用目标页签，连续点击也只开一次。
+  return frame?.contentWindow?.isCaseHomeAvailable?.()
+    ?? ((data?.pageKey ?? data?.viewState?.initialTab) === 'home');
+}
+
+function activateCaseHome() {
+  const active = tabState.tabs.find(tab => tab.id === tabState.activeTabId);
+  if (isAvailableCaseHome(active)) return;
+  const home = sortTabsByRecentView(tabState.tabs).find(isAvailableCaseHome);
+  if (home) switchTab(home.id);
+  else openCaseManagerTab({ initialTab: 'home' });
+}
+
+function openCaseHomeLookup() {
+  const active = tabState.tabs.find(tab => tab.id === tabState.activeTabId);
+  if (active?.type !== TAB_TYPES.CASE_MANAGER) activateCaseHome();
+  const frame = document.getElementById(tabState.activeTabId)?.querySelector('iframe');
+  if (!frame) return;
+  const focus = () => {
+    if (frame.closest('.tab-page.active')) frame.contentWindow?.focusCaseHomeLookup?.();
+  };
+  if (typeof frame.contentWindow?.focusCaseHomeLookup === 'function') focus();
+  else frame.addEventListener('load', focus, { once: true });
+}
+
 function openCourtDirectoryTab() {
   openTab(TAB_TYPES.COURT_DIRECTORY, '法院通讯录');
 }
@@ -368,7 +398,7 @@ const LEGAL_ASSISTANT_GROUPS = [
 ];
 
 const LEGAL_ASSISTANT_TOOLS = [
-  { id: 'case_manager', title: '案件管理', desc: '案件与提醒', group: 'case', icon: LEGAL_TOOL_ICONS.caseManager, highFrequency: true, action: openCaseManagerTab },
+  { id: 'case_manager', title: '案件管理', desc: '案件与提醒', group: 'case', icon: LEGAL_TOOL_ICONS.caseManager, highFrequency: true, action: () => openCaseManagerTab({ initialTab: 'home' }) },
   { id: 'court_directory', title: '法院通讯录', desc: '法院、部门与承办人', group: 'case', icon: LEGAL_TOOL_ICONS.courtOnline, highFrequency: true, action: openCourtDirectoryTab },
   { id: 'court_online_service', title: '一张网', desc: '官网消息与电子送达', group: 'case', icon: LEGAL_TOOL_ICONS.courtOnline, highFrequency: true, action: openCourtOnlineService },
   { id: 'automated_filing', title: '自动化立案', desc: '扫描材料并可视化填报', group: 'case', icon: LEGAL_TOOL_ICONS.automatedFiling, highFrequency: true, action: openAutomatedFilingTab },

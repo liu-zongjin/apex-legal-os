@@ -115,12 +115,22 @@ function markApexReorderCommitted(element) {
   apexReorderCommitTimers.set(element, timer);
 }
 const initialPageParams = new URLSearchParams(location.search);
-state.courtOnline.focusRecordId = Number(initialPageParams.get('court_record') || 0);
-const courtLocateKind = String(initialPageParams.get('court_kind') || '');
-if (courtLocateKind) {
-  state.courtOnline.kind = courtLocateKind;
-  state.courtOnline.q = String(initialPageParams.get('court_q') || '');
+function courtSetLocation(kind, query) {
+  const co = state.courtOnline;
+  co.kind = kind;
+  co.q = String(query || '').trim();
+  co.page = 1;
+  co.unread = false;
+  co.readingStatus = '';
+  co.focusRecordId = 0;
+  co.advSearch = { case_no: '', court: '', party: '' };
+  // A case number can belong to enforcement or bankruptcy, not only trial.
+  if (co.q && kind === 'cases') co.caseAjlb = '';
+  if (co.q && kind === 'layy') co.layyAjlb = '';
 }
+const courtLocateKind = String(initialPageParams.get('court_kind') || '');
+if (courtLocateKind) courtSetLocation(courtLocateKind, initialPageParams.get('court_q'));
+state.courtOnline.focusRecordId = Number(initialPageParams.get('court_record') || 0);
 const isTeamExpensesMode = initialPageParams.get('mode') === 'team-expenses';
 const isCourtOnlineMode = initialPageParams.get('mode') === 'court-online';
 // 案件管理、一张网和团队费用共用同一页面文件；每个外层标签都传入独立
@@ -131,7 +141,7 @@ const workspaceSessionKey = name => `case-manager:${PAGE_WORKSPACE_ID}:${name}`;
 const ACTIVE_TAB_SESSION_KEY = workspaceSessionKey(isCourtOnlineMode
   ? 'active-tab-court-online-v2'
   : (isTeamExpensesMode ? 'active-tab-team-expenses-v2' : 'active-tab-manager-v2'));
-const RESTORABLE_TABS = new Set(['cases', 'todos', 'hearings', 'preservations', 'appeals', 'judicialMessages', 'caseCalendar', 'calendar', 'courtOnline', 'prepaidExpenses']);
+const RESTORABLE_TABS = new Set(['home', 'cases', 'todos', 'hearings', 'preservations', 'appeals', 'judicialMessages', 'caseCalendar', 'calendar', 'courtOnline', 'prepaidExpenses']);
 function rememberedActiveTab() {
   try {
     const tab = String(sessionStorage.getItem(ACTIVE_TAB_SESSION_KEY) || '');
@@ -151,6 +161,8 @@ let activeTab = isTeamExpensesMode && explicitTab === 'prepaidExpenses'
   ? 'prepaidExpenses'
   : (isCourtOnlineMode ? 'courtOnline' : (rememberedActiveTab() || 'cases'));
 if (RESTORABLE_TABS.has(explicitTab) && explicitTab !== 'courtOnline' && explicitTab !== 'prepaidExpenses' && !isCourtOnlineMode && !isTeamExpensesMode) activeTab = explicitTab;
+if (!isCourtOnlineMode && !isTeamExpensesMode && (Number(initialPageParams.get('case_id')) > 0 || location.hash.startsWith('#series'))) activeTab = 'cases';
+if (!isCourtOnlineMode && !isTeamExpensesMode) document.documentElement.classList.add('case-workspace');
 if (isTeamExpensesMode) {
   document.body.classList.add('team-expenses-mode');
   document.title = '团队费用管理';
@@ -279,6 +291,7 @@ const TODO_RECURRENCE_LABELS = {
   bimonthly: '每两个月', quarterly: '每三个月', semiannual: '每半年',
 };
 const CASE_MANAGER_PAGE_LABELS = {
+  home: '案件首页',
   cases: '案件列表',
   todos: '待办事项',
   hearings: '开庭提醒',
@@ -303,6 +316,7 @@ function notifyCaseManagerContext(contextLabel = '', detailLabel = '', caseConte
   window.parent.postMessage({
     type: 'caseManagerContext',
     contextLabel: contextLabel || currentCaseManagerPageLabel(),
+    pageKey: activeTab,
     pageLabel: currentCaseManagerPageLabel(),
     detailLabel: detailLabel || '',
     caseId: caseId > 0 ? caseId : 0,
@@ -396,9 +410,19 @@ let lastOfflineCacheUserActivityAt = Date.now();
   document.addEventListener(eventName, () => { lastOfflineCacheUserActivityAt = Date.now(); }, { passive: true, capture: true });
 });
 
+// This timestamp only throttles refreshes. IndexedDB is authoritative even
+// if the origin has used up its separate localStorage quota.
+function lastCaseOfflineSync() {
+  try { return Number(localStorage.getItem(OFFLINE_SYNCED_AT_KEY) || 0); }
+  catch (_) { return 0; }
+}
+function rememberCaseOfflineSync(time) {
+  try { localStorage.setItem(OFFLINE_SYNCED_AT_KEY, String(time)); }
+  catch (_) { /* A missing throttle hint must not invalidate a committed snapshot. */ }
+}
 function scheduleCaseOfflineSnapshot(force = false, delay = 10000) {
   offlineRefreshForced ||= force;
-  const lastSync = Number(localStorage.getItem(OFFLINE_SYNCED_AT_KEY) || 0);
+  const lastSync = lastCaseOfflineSync();
   if (!force && lastSync && Date.now() - lastSync < OFFLINE_REFRESH_AGE) return;
   if (force && offlineRefreshTimer) {
     clearTimeout(offlineRefreshTimer);
@@ -603,7 +627,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=532', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=536', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -612,16 +636,16 @@ async function initOfflineSupport() {
     if (snapshot) {
       state.offlineSnapshot = snapshot;
       state.offlineReady = true;
-      if (!localStorage.getItem(OFFLINE_SYNCED_AT_KEY)) {
+      if (!lastCaseOfflineSync()) {
         const generatedAt = Date.parse(snapshot.generated_at || '');
-        if (Number.isFinite(generatedAt)) localStorage.setItem(OFFLINE_SYNCED_AT_KEY, String(generatedAt));
+        if (Number.isFinite(generatedAt)) rememberCaseOfflineSync(generatedAt);
       }
-      }
-      window.apexRecordStartup?.('indexeddb-ready', snapshot ? 'snapshot' : 'empty');
-    } catch (e) {
-      console.warn('读取离线缓存失败', e);
-      window.apexRecordStartup?.('indexeddb-failed', e?.kind || e?.name || 'error');
     }
+    window.apexRecordStartup?.('indexeddb-ready', snapshot ? 'snapshot' : 'empty');
+  } catch (e) {
+    console.warn('读取离线缓存失败', e);
+    window.apexRecordStartup?.('indexeddb-failed', e?.kind || e?.name || 'error');
+  }
   updateOfflineStatus();
 }
 function snapshotTime(snapshot = state.offlineSnapshot) {
@@ -647,6 +671,9 @@ function updateOfflineStatus() {
   el.classList.toggle('ready', state.offlineReady);
   el.title = text;
   el.setAttribute('aria-label', text);
+  const statusLabel = el.querySelector('.home-status-text');
+  if (statusLabel) statusLabel.textContent = state.offlineMode
+    ? (state.offlineReady ? '离线缓存' : '离线无缓存') : (state.offlineReady ? '离线可用' : '准备缓存');
   const sr = el.querySelector('.sr-only');
   if (sr) sr.textContent = text;
   updateListHeroMeta();
@@ -660,6 +687,8 @@ async function syncOfflineSnapshot(silent = true) {
 }
 async function syncOfflineSnapshotOnce(silent = true) {
   try {
+    // A cached edit may also have been queued by a different case tab.
+    if (pendingCaseOps().length) return false;
     const validator = state.offlineReady ? state.offlineSnapshot?.serverEtag : null;
     const headers = { 'X-Stella-Snapshot-Validation': '1' };
     if (validator) headers['If-None-Match'] = validator;
@@ -669,6 +698,7 @@ async function syncOfflineSnapshotOnce(silent = true) {
       state.offlineReady ? 15000 : 30000
     );
     if (res.status === 304) {
+      if (pendingCaseOps().length) return false;
       if (!validator || state.offlineSnapshot?.serverEtag !== validator) {
         throw new Error('本机快照已变化');
       }
@@ -678,22 +708,33 @@ async function syncOfflineSnapshotOnce(silent = true) {
       snapshot.generated_at = res.headers.get('X-Stella-Snapshot-Time') || snapshot.generated_at;
       const etag = res.headers.get('ETag');
       if (etag && res.headers.has('X-Stella-Snapshot-Time')) snapshot.serverEtag = etag;
-      await writeOfflineSnapshot(snapshot);
+      if (pendingCaseOps().length) return false;
+      try {
+        await writeOfflineSnapshot(snapshot);
+      } catch (_) {
+        if (pendingCaseOps().length) return false;
+        caseHomeReceiveSnapshot(snapshot, { cached: false });
+        if (!silent) toast('在线资料已读取，离线缓存未更新');
+        return false;
+      }
+      if (pendingCaseOps().length) return false;
       state.offlineSnapshot = snapshot;
     }
     state.offlineReady = true;
     state.offlineMode = false;
-    localStorage.setItem(OFFLINE_SYNCED_AT_KEY, String(Date.now()));
+    rememberCaseOfflineSync(Date.now());
+    caseHomeReceiveSnapshot(state.offlineSnapshot);
     updateOfflineStatus();
     if (!silent) {
       toast('离线缓存已更新');
-    } else if (!state.offlineReadyToastShown) {
+    } else if (!state.offlineReadyToastShown && activeTab !== 'home') {
       toast(`案件离线缓存已更新 ${snapshotTime()}`);
       state.offlineReadyToastShown = true;
     }
     return true;
   } catch (e) {
     updateOfflineStatus();
+    if (activeTab === 'home') caseHomeSnapshotFailed();
     if (!silent && state.offlineReady) toast('当前使用上次离线缓存');
     return false;
   }
@@ -709,7 +750,7 @@ function isOfflineReadonly() {
   return state.offlineMode;
 }
 function canWriteCurrentTabOffline(tab = activeTab) {
-  return tab === 'cases' && canOfflineEditCase();
+  return (tab === 'cases' || tab === 'home') && canOfflineEditCase();
 }
 function offlineText(value) {
   return String(value ?? '').toLowerCase();
@@ -801,7 +842,9 @@ function allOfflineCases() {
   return [...(cases.active || []), ...(cases.archived || []), ...(cases.trash || [])];
 }
 function offlineCaseById(id) {
-  return allOfflineCases().find(item => Number(item.id) === Number(id));
+  const cases = allOfflineCases();
+  return cases.find(item => Number(item.id) === Number(id))
+    || cases.flatMap(item => item.series_children || []).find(child => Number(child.id) === Number(id));
 }
 function offlineOption(items, url) {
   const parsed = new URL(url, location.origin);
@@ -877,8 +920,9 @@ function offlineApi(url) {
   }
   if (path === '/api/case-manager/events') return offlineEvents(url);
   if (path === '/api/case-manager/court-online/status') {
-    const st = state.offlineSnapshot.court_online?.status || {};
-    const layy = state.offlineSnapshot.court_online?.layy || [];
+    const co = state.offlineSnapshot.court_online || {};
+    const st = co.status || {};
+    const layy = co.layy || [];
     const counts = { sp: 0, zx: 0, pc: 0 };
     layy.forEach(l => { const c = l.category === 'zx' ? 'zx' : l.category === 'pc' ? 'pc' : 'sp'; counts[c] += 1; });
     const num = v => Number(v) || 0;
@@ -1155,6 +1199,7 @@ async function applyCaseServerConnection(online) {
   if (wasOnline === true && !state.offlineMode) return true;
   await syncPendingCaseOps();
   await refreshAll(false);
+  if (activeTab === 'home' && window.__apexCaseManagerInteractive) return true;
   // 网络恢复时立即写入完整快照，避免手机下次离线仍只看到旧记录。
   await syncOfflineSnapshot(true);
   return true;
@@ -1203,6 +1248,7 @@ function enterOfflineMode() {
   if (alreadyOffline) return;
   render();
   if (['cases','todos','hearings','preservations','appeals'].includes(activeTab)) loadList();
+  if (activeTab === 'home') void loadCaseHome(false);
   if (activeTab === 'caseCalendar') loadCaseCalendar();
 }
 function toast(message) {
@@ -1216,12 +1262,13 @@ async function refreshAll(updateOfflineCache = true) {
   await loadDashboard();
   render();
   if (['cases','todos','hearings','preservations','appeals'].includes(activeTab)) await loadList();
+  if (activeTab === 'home') await loadCaseHome(!!window.__apexCaseManagerInteractive);
   if (activeTab === 'caseCalendar') await loadCaseCalendar();
   if (activeTab === 'calendar') await loadCalendar();
   if (activeTab === 'judicialMessages') await loadJudicialMessages();
   if (activeTab === 'courtOnline') await loadCourtOnline();
   if (activeTab === 'prepaidExpenses') await loadPrepaidExpenses();
-  if (updateOfflineCache && !state.offlineMode) scheduleCaseOfflineSnapshot(true, 5000);
+  if (activeTab !== 'home' && updateOfflineCache && !state.offlineMode) scheduleCaseOfflineSnapshot(true, 5000);
 }
 async function loadDashboard() {
   state.dashboard = await api('/api/case-manager/dashboard');
@@ -1237,10 +1284,15 @@ function renderStats() {
     appealCountBadge: c.appeals || 0,
     judicialMessageBadge: c.judicial_messages_pending || 0,
   };
+  let changed = false;
   Object.entries(badges).forEach(([id, value]) => {
     const badge = $(id);
-    if (badge) badge.textContent = value;
+    if (badge && badge.textContent !== String(value)) {
+      badge.textContent = value;
+      changed = true;
+    }
   });
+  if (changed) updateCaseNavGlass();
   updateMobileTabLabel();
 }
 
@@ -1305,7 +1357,7 @@ function renderMobileFilters() {
     ` : ''}
   `;
 }
-function switchTab(tab) {
+function switchTab(tab, restore = null) {
   clearTimeout(loadTimer);
   clearTimeout(archivedLoadTimer);
   archivedSearchSequence++;
@@ -1313,12 +1365,13 @@ function switchTab(tab) {
     guideContactsPending = false;
     $('contactSyncGuideHint')?.remove();
   }
+  if (activeTab === 'home' && tab !== 'home') leaveCaseHome();
   caseDetailLoadSequence += 1;
   activeTab = tab;
   rememberActiveTab(tab);
-  state.q = '';
-  state.searchField = 'all';
-  state.due = '';
+  state.q = restore?.q || '';
+  state.searchField = restore?.field || 'all';
+  state.due = restore?.due || '';
   state.caseListEditing = false;
   state.selectedCaseIds.clear();
   syncActiveTabNav();
@@ -1326,7 +1379,14 @@ function switchTab(tab) {
   updateMobileTabLabel();
   updateTopAdd();
   render();
-  if (['cases','todos','hearings','preservations','appeals'].includes(tab)) loadList();
+  if (['cases','todos','hearings','preservations','appeals'].includes(tab)) {
+    const list = loadList();
+    if (restore?.top) list.then(() => {
+      const wrap = document.querySelector('.table-wrap');
+      if (activeTab === tab && wrap) wrap.scrollTop = restore.top;
+    });
+  }
+  if (tab === 'home') void loadCaseHome(true);
   if (tab === 'caseCalendar') loadCaseCalendar();
   if (tab === 'calendar') loadCalendar();
   if (tab === 'judicialMessages') loadJudicialMessages();
@@ -1340,10 +1400,22 @@ function switchTab(tab) {
 
 window.addEventListener('resize', updateCaseNavGlass);
 function updateCaseNavGlass() {
-  window.updateApexGlassTabs?.($('tabs'));
+  const nav = $('tabs');
+  window.updateApexGlassTabs?.(nav);
+  // 等右侧操作按钮和筛选栏就位后，只滚动标签条，保留列表的阅读位置。
+  requestAnimationFrame(() => {
+    if (!nav.clientWidth || nav.scrollWidth <= nav.clientWidth) return;
+    const current = nav.querySelector('.tab.active');
+    if (!current) return;
+    const bar = nav.getBoundingClientRect();
+    const tab = current.getBoundingClientRect();
+    if (tab.left < bar.left + 4) nav.scrollLeft += tab.left - bar.left - 4;
+    else if (tab.right > bar.right - 18) nav.scrollLeft += tab.right - bar.right + 18;
+  });
 }
 
 function syncActiveTabNav() {
+  document.documentElement.classList.toggle('case-home-active', activeTab === 'home');
   const selectedTab = activeTab === 'calendar' ? 'caseCalendar' : activeTab;
   document.querySelectorAll('.tab').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === selectedTab);
@@ -1381,13 +1453,12 @@ window.addEventListener('message', event => {
   if (event.data?.type === 'courtOnlineLocate') {
     const kind = String(event.data.kind || '');
     if (kind) {
-      state.courtOnline.kind = kind;
-      state.courtOnline.q = String(event.data.query || '').trim();
-      state.courtOnline.page = 1;
-      state.courtOnline.unread = false;
+      courtSetLocation(kind, event.data.query);
+      if ($('courtSearch')) $('courtSearch').value = state.courtOnline.q;
+      for (const id of ['coAsCaseNo', 'coAsCourt', 'coAsParty']) if ($(id)) $(id).value = '';
     }
     if (activeTab !== 'courtOnline') switchTab('courtOnline');
-    loadCourtOnline();
+    else loadCourtOnline();
     return;
   }
   if (event.source === window.parent && event.data?.type === 'apex:return-case-reading-notes' && event.data.version === 1) {
@@ -1415,8 +1486,10 @@ function setTopAddButtonContent(btn, text, narrow) {
     if (btn.childElementCount !== 1 || btn.firstElementChild?.localName !== 'svg' || btn.textContent) {
       btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`;
     }
-  } else if (btn.childElementCount || btn.textContent !== text) {
-    btn.textContent = text;
+  } else if (activeTab === 'prepaidExpenses') {
+    if (btn.childElementCount || btn.textContent !== text) btn.textContent = text;
+  } else if (!btn.querySelector('.home-add-icon') || btn.textContent !== text) {
+    btn.innerHTML = '<span class="home-add-icon" aria-hidden="true">' + caseHomeIcon('plus', 16) + '</span>' + esc(text);
   }
 }
 
@@ -1425,12 +1498,12 @@ function updateTopAdd() {
   if (!btn) return;
   const menu = $('topAddMenu');
   const caret = $('topAddCaret');
-  const visible = !!tabMeta[activeTab] || activeTab === 'prepaidExpenses';
+  const visible = !!tabMeta[activeTab] || activeTab === 'home' || activeTab === 'prepaidExpenses';
   if (menu) menu.style.display = visible ? 'inline-flex' : 'none';
   const narrow = window.matchMedia('(max-width: 900px)').matches;
   // 下拉里只有「新建系列案件」，其他标签页收起箭头，避免出现无关动作。
   if (caret) {
-    caret.style.display = activeTab === 'cases' && !narrow ? 'inline-flex' : 'none';
+    caret.style.display = (activeTab === 'home' || activeTab === 'cases') && !narrow ? 'inline-flex' : 'none';
     caret.disabled = isOfflineReadonly() && !canWriteCurrentTabOffline();
     if (caret.disabled) closeTopAddMenu();
   }
@@ -1439,8 +1512,8 @@ function updateTopAdd() {
   if (activeTab === 'prepaidExpenses') {
     setTopAddButtonContent(btn, '新增收支', narrow);
     btn.setAttribute('aria-label', '新增团队费用收支记录');
-  } else if (tabMeta[activeTab]) {
-    const label = tabMeta[activeTab].label;
+  } else if (tabMeta[activeTab] || activeTab === 'home') {
+    const label = (tabMeta[activeTab] || tabMeta.cases).label;
     const text = label === '案件' ? '新建' : `新建${label}`;
     setTopAddButtonContent(btn, text, narrow);
     btn.setAttribute('aria-label', label === '案件' ? '新建案件' : text);
@@ -1449,7 +1522,7 @@ function updateTopAdd() {
 
 function runTopAddAction() {
   if (activeTab === 'prepaidExpenses') return openPrepaidEditor();
-  if (activeTab === 'cases') return openNewCaseDetail();
+  if (activeTab === 'cases' || activeTab === 'home') return openNewCaseDetail();
   if (tabMeta[activeTab]) openEditor(activeTab);
 }
 
@@ -1565,7 +1638,7 @@ const listHeroIcons = {
   archive: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="4.6" rx="1.2"/><path d="M5.4 9.1V19a1 1 0 0 0 1 1h11.2a1 1 0 0 0 1-1V9.1"/><path d="M10 13h4"/></svg>',
 };
 function listStatusLabel(tab) {
-  return { cases: '案件信息', todos: '待办事项', hearings: '开庭提醒', preservations: '财产保全', appeals: '上诉/异议期' }[tab] || '案件管理';
+  return { cases: '案件列表', todos: '待办事项', hearings: '开庭提醒', preservations: '财产保全', appeals: '上诉/异议期' }[tab] || '案件管理';
 }
 function listSearchPlaceholder(tab) {
   return tab === 'cases' ? '搜索案件名称、客户、对方当事人或案号' : '搜索案件名称、案号或事项内容';
@@ -1641,6 +1714,7 @@ function updateListHeroMeta() {
 }
 function render() {
   renderMobileFilters();
+  if (activeTab === 'home') return renderCaseHome();
   if (activeTab === 'caseCalendar') return renderCaseCalendar();
   if (activeTab === 'calendar') return renderCalendar();
   if (activeTab === 'judicialMessages') return renderJudicialMessages();
@@ -3813,6 +3887,7 @@ async function openDetail(tab, id, encodedItem = '', inSeriesWorkspace = false) 
   }
   if (!item) return;
   if (tab === 'cases') {
+    caseHomeTrack(item.id);
     if (item.case_kind === 'series_child') {
       const seriesId = Number(item.parent_series_id || 0);
       const series = seriesId
@@ -4651,6 +4726,7 @@ initCaseManagerContextMenu();
 function openCaseWorkflows(caseId, caseTitle) {
   const id = Number(caseId || 0);
   if (!id) return toast('请先保存案件');
+  caseHomeTrack(id);
   if (window.parent && window.parent !== window) {
     window.parent.postMessage({type:'apex:open-case-workflows',version:1,caseId:id,caseTitle:caseTitle || '案件'}, location.origin);
   } else location.href = `/case-workflows?case_id=${id}`;
@@ -7576,7 +7652,10 @@ async function saveCaseSection(section) {
         const seriesId = Number(state.editing?.seriesDetailMappingSeriesId || 0);
         state.editing.item = seriesId ? applySeriesDetailMappings(saved, state.seriesWorkspace) : saved;
         toast('已保存');
-        if (saved.id) rememberOpenCaseDetail(state.editing.item, seriesId);
+        if (saved.id) {
+          caseHomeTrack(saved.id, 'edit');
+          rememberOpenCaseDetail(state.editing.item, seriesId);
+        }
         renderOpenCaseDetail();
         if (seriesId) await reloadSeriesWorkspace(); else await refreshAll(false);
       } else {
@@ -7627,7 +7706,10 @@ async function saveCaseSection(section) {
     state.editing.isNew = false;
     state.editing.inlineSection = '';
     if (section === 'numbers') editor.caseNumbersExpanded = false;
-    if (saved.id) rememberOpenCaseDetail(state.editing.item, seriesId);
+    if (saved.id) {
+      caseHomeTrack(saved.id, 'edit');
+      rememberOpenCaseDetail(state.editing.item, seriesId);
+    }
     renderOpenCaseDetail();
     if (!original.id) $('drawerBody').scrollTop = 0;
     if (seriesId) await reloadSeriesWorkspace(); else await refreshAll(false);
@@ -10744,6 +10826,33 @@ function openDayAgenda(date) {
   $('drawer').classList.add('show');
   $('drawer').classList.add('detail-mode');
 }
+function calendarEventDetailHtml(event) {
+  const title = event.reminder_status || event.event_type || event.label || '事项';
+  const dateLabel = event.reminder_status === '待核送达日' ? '短信接收日期' : event.reminder_status ? '判决送达日期' : '时间';
+  const remaining = event.reminder_status ? '' : daysLeftText(event.days_left);
+  const rows = caseNoCourtRows(event.case_no, event.court);
+  const field = (label, value) => String(value ?? '').trim()
+    ? `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>` : '';
+  const content = field('事项内容', event.detail);
+  const caseFields = field('案件名称', event.title) + field('案件类型', event.case_type);
+  const contacts = field('裁判机关经办人联系方式', event.court_contact) + field('委托方及对方联系方式', event.party_contact);
+  const contactHtml = event.item_type === 'hearing'
+    ? `<div id="hearingContactSection" data-contact-token="calendar-hearing-${Number(event.id || 0)}" data-contact-case-id="${Number(event.case_id || 0)}"><section class="detail-section contact-section"><h3>联系与备忘</h3><div class="contact-hub"><div class="contact-hub-grid"><span class="contact-empty">正在加载联系方式…</span></div></div></section></div>`
+    : contacts ? `<dl class="event-fields">${contacts}</dl>` : '';
+  return `<article class="calendar-event-view">
+    <div class="event-overview">
+      <h3>${esc(title)}</h3>
+      ${event.due_at ? `<div class="event-time"><span>${dateLabel}</span><strong>${esc(fmt(event.due_at))}</strong>
+        ${remaining ? `<span class="event-remaining ${calendarEventAttention(event)}">${esc(remaining)}</span>` : ''}</div>` : ''}
+    </div>
+    ${content ? `<dl class="event-content">${content}</dl>` : ''}
+    ${caseFields || rows.length ? `<section class="event-case">
+      ${caseFields ? `<dl class="event-fields">${caseFields}</dl>` : ''}
+      ${rows.map(([no, court]) => `<dl class="event-fields">${field('案号', no)}${field('受理机构', court)}</dl>`).join('')}
+    </section>` : ''}
+    ${contactHtml}
+  </article>`;
+}
 function openCalendarEvent(event) {
   if (event.series_group) {
     const isHearingGroup = event.item_type === 'hearing';
@@ -10754,32 +10863,16 @@ function openCalendarEvent(event) {
     if (isHearingGroup) loadSeriesGroupChildContacts(event);
     return;
   }
-  $('drawerTitle').textContent = `${event.label}详情`;
-  const isHearing = event.item_type === 'hearing';
-  const hearingContactHtml = isHearing
-    ? `<div id="hearingContactSection" data-contact-token="calendar-hearing-${Number(event.id || 0)}" data-contact-case-id="${Number(event.case_id || 0)}"><section class="detail-section contact-section"><h3>联系与备忘</h3><div class="contact-hub"><div class="contact-hub-grid"><span class="contact-empty">正在加载联系方式…</span></div></div></section></div>`
-    : detailSection('联系方式', [
-      ['裁判机关经办人联系方式', event.court_contact, true],
-      ['委托方及对方联系方式', event.party_contact, true],
-    ]);
-  $('drawerBody').innerHTML = `
-    ${detailSection('重要信息', [
-      ['案件名称', event.title],
-      ['案件类型', event.case_type],
-      ['事项类型', event.reminder_status || `${event.label}${event.event_type ? `：${event.event_type}` : ''}`],
-      [event.reminder_status === '待核送达日' ? '短信接收日期' : event.reminder_status ? '判决送达日期' : '时间', fmt(event.due_at)],
-      ...(!event.reminder_status ? [['剩余时间', daysLeftText(event.days_left)]] : []),
-      ['事项内容', event.detail, true],
-      ['来源', event.source_message_id ? (event.message_created_mode === 'auto' ? '司法短信自动创建' : '司法短信人工确认') : '人工录入'],
-    ])}
-    ${miniTable('案号及受理机构', ['案号','受理机构'], caseNoCourtRows(event.case_no, event.court))}
-    ${hearingContactHtml}
-  `;
-  if (isHearing) loadHearingContactSection(event);
+  const source = event.source_message_id ? (event.message_created_mode === 'auto' ? '司法短信自动创建' : '司法短信人工确认') : '人工录入';
+  $('drawerTitle').innerHTML = `<span class="event-symbol">${caseHomeIcon('cal', 21)}</span>${esc(event.label || '事项')}详情`;
+  $('drawerBody').innerHTML = calendarEventDetailHtml(event);
+  $('drawerBody').scrollTop = 0;
+  if (event.item_type === 'hearing') loadHearingContactSection(event);
   $('drawerFoot').innerHTML = `
     <button class="btn" onclick="closeEditor()">关闭</button>
     ${event.source_message_id ? `<button class="btn" onclick="closeEditor();switchTab('judicialMessages');setTimeout(()=>openJudicialMessage(${Number(event.source_message_id)}),80)">查看原短信</button>` : ''}
     ${Number(event.case_id) > 0 ? `<button class="btn primary" onclick="openDetail('cases', ${Number(event.case_id)}).catch(error=>toast(error.message || '案件详情加载失败'))">打开案件</button>` : ''}
+    <span class="event-source">来源<strong>${source}</strong></span>
   `;
   $('drawerMask').classList.add('show');
   $('drawer').classList.add('show');
@@ -11579,6 +11672,7 @@ async function openSeriesWorkspace(id, tab) {
     if(ticket!==state.seriesWorkspaceLoadCounter)return;
     if (!data) throw new Error('离线缓存中未找到系列案件');
     if (tab === 'overview') state.seriesOverview = data;
+    caseHomeTrack(id);
     state.seriesWorkspace = isOfflineReadonly() || tab !== 'overview' ? decorateSeriesWorkspaceChildren(data) : data;
     state.seriesSelectedChildIds.clear();
     renderSeriesWorkspace();
@@ -15532,23 +15626,29 @@ function judicialStatusBadge(status) {
   return `<span class="jm-badge ${cls}">${esc(JM_STATUS_LABELS[status] || status || '待处理')}</span>`;
 }
 
+let judicialListLoadSequence = 0;
 async function loadJudicialMessages(preserveScroll = false) {
+  const sequence = ++judicialListLoadSequence;
   if (state.offlineMode) {
     state.judicialMessages.statusData = null;
-    return renderJudicialMessages();
+    if (activeTab === 'judicialMessages') renderJudicialMessages();
+    return;
   }
   const jm = state.judicialMessages;
-  const params = new URLSearchParams({ page:String(jm.page), page_size:String(jm.pageSize) });
-  if (jm.q) params.set('q', jm.q);
-  if (jm.status) params.set('status', jm.status);
-  if (jm.category) params.set('category', jm.category);
-  if (jm.dateFrom) params.set('date_from', jm.dateFrom);
-  if (jm.dateTo) params.set('date_to', jm.dateTo);
-  if (jm.newOnly) params.set('new_only', '1');
+  const {page, q, status, category, dateFrom, dateTo, newOnly} = jm;
+  const params = new URLSearchParams({ page:String(page), page_size:String(jm.pageSize) });
+  if (q) params.set('q', q);
+  if (status) params.set('status', status);
+  if (category) params.set('category', category);
+  if (dateFrom) params.set('date_from', dateFrom);
+  if (dateTo) params.set('date_to', dateTo);
+  if (newOnly) params.set('new_only', '1');
   try {
     const previousNewCount = Number(jm.statusData?.new_count || 0);
     const hadPreviousStatus = Boolean(jm.statusData);
     const [statusData, listData] = await Promise.all([api(`${JM_API}/status`), api(`${JM_API}?${params}`)]);
+    if (sequence !== judicialListLoadSequence || state.offlineMode) return;
+    jm.loadedFilters = {page, q, status, category, dateFrom, dateTo, newOnly};
     jm.statusData = statusData;
     jm.items = listData.items || [];
     jm.total = Number(listData.total || 0);
@@ -15557,14 +15657,19 @@ async function loadJudicialMessages(preserveScroll = false) {
     const currentNewCount = Number(statusData.new_count || 0);
     const badge = $('judicialMessageBadge');
     if (badge) {
+      const changed = badge.textContent !== String(pending) || badge.classList.contains('has-new') !== (currentNewCount > 0);
       badge.textContent = pending;
       badge.classList.toggle('has-new', currentNewCount > 0);
+      if (changed) updateCaseNavGlass();
       badge.title = currentNewCount ? `待处理 ${pending} 条，其中新增 ${currentNewCount} 条` : `待处理 ${pending} 条`;
     }
     if (hadPreviousStatus && currentNewCount > previousNewCount) {
       toast(`新收到 ${currentNewCount - previousNewCount} 条司法短信，请及时查看`);
     }
   } catch (e) {
+    if (sequence !== judicialListLoadSequence) return;
+    // If the query failed, keep the controls consistent with the rows still on screen.
+    if (jm.loadedFilters) Object.assign(jm, jm.loadedFilters);
     toast(e.message || '司法短信加载失败');
   }
   if (activeTab === 'judicialMessages') renderJudicialMessages(preserveScroll);
@@ -15787,7 +15892,7 @@ function renderJudicialMessages(preserveScroll = false) {
     </article>`;
   }).join('') : `<div class="empty">当前筛选条件下没有司法短信</div>`;
   const totalPages = Math.max(1, Math.ceil(jm.total / jm.pageSize));
-  const pagerHtml = totalPages > 1 ? `<div class="jm-pager"><button class="btn" ${jm.page<=1?'disabled':''} onclick="state.judicialMessages.page--;loadJudicialMessages()">上一页</button><span>第 ${jm.page}/${totalPages} 页 · 共 ${jm.total} 条</span><button class="btn" ${jm.page>=totalPages?'disabled':''} onclick="state.judicialMessages.page++;loadJudicialMessages()">下一页</button></div>` : '';
+  const pagerHtml = totalPages > 1 ? `<div class="jm-pager"><button class="btn" ${jm.page<=1?'disabled':''} onclick="state.judicialMessages.page=${jm.page - 1};loadJudicialMessages()">上一页</button><span>第 ${jm.page}/${totalPages} 页 · 共 ${jm.total} 条</span><button class="btn" ${jm.page>=totalPages?'disabled':''} onclick="state.judicialMessages.page=${jm.page + 1};loadJudicialMessages()">下一页</button></div>` : '';
   content.innerHTML = `<section class="jm-page">
     <div class="jm-hero-wrap">
       <header class="jm-hero">
@@ -16495,6 +16600,9 @@ async function refreshRestoredCaseDetail(snapshot) {
     if (Number(state.editing?.item?.id || 0) === caseId) openCaseDetailDrawer(latest);
   } catch (_) {
     // 网络暂不可用时保留已绘制的会话快照；离线初始化完成后会使用本地缓存。
+    if (!snapshot?.item && Number(state.editing?.item?.id) === caseId) {
+      $('drawerBody').textContent = '未能恢复案件详情，请关闭后重新打开。';
+    }
   }
 }
 
@@ -16509,8 +16617,11 @@ function beginInitialWorkspaceRestore() {
     return true;
   }
   const snapshot = rememberedOpenCaseDetailState();
-  const detailId = snapshot?.id || rememberedOpenCaseDetailId();
   const seriesTarget = seriesResumeTargetFromHash();
+  // 新 WebView 只有外层标签的案件 ID。同窗口快照、系列案和主体管理仍优先。
+  const restoreId = Number(initialPageParams.get('restore_case_id'));
+  const detailId = snapshot?.id || rememberedOpenCaseDetailId() ||
+    (Number.isSafeInteger(restoreId) && restoreId > 0 && !seriesTarget && !rememberedOpenManager() ? restoreId : 0);
   const seriesId = Number(snapshot?.seriesId || (seriesTarget && detailId ? seriesTarget.id : 0));
   if (snapshot) {
     if (seriesId) showSeriesWorkspace();
@@ -18450,6 +18561,1470 @@ async function courtConfirmDeliveryArchive(id, caseId, button) {
 }
 function courtOpenSpace(id) { const item = state.courtOnline.items.find(row => Number(row.id)===Number(id)); if (item?.case_space_url) window.open(item.case_space_url, '_blank', 'noopener'); }
 async function courtLoadChat(id) { try { const r = await api(`${CO_API}/records/${id}/chat`, {method:'POST'}); const lines = (r.items || []).map(item => { if(typeof item==='string') return esc(item); const text=esc(item.content||item.msg||item.text||JSON.stringify(item)); const fileUrl=item.url||item.fileUrl||item.previewUrl||item.downloadUrl||''; const fileName=esc(item.fileName||item.filename||item.name||'预览附件'); return `${text}${fileUrl?`<div><a class="btn" target="_blank" rel="noopener" href="${CO_API}/chat-file-preview?url=${encodeURIComponent(fileUrl)}">${fileName}</a></div>`:''}`; }).join('<hr>') || esc(r.message || '暂无可读取的私信'); $('drawerTitle').textContent='法院私信'; $('drawerBody').innerHTML=`<section class="detail-section"><div class="full-value">${lines}</div></section>`; $('drawerFoot').innerHTML='<button class="btn" onclick="closeEditor()">关闭</button>'; $('drawerMask').classList.add('show');$('drawer').classList.add('show','detail-mode'); } catch(e) { toast(e.message || '私信读取失败'); } }
+// 首页只从当前案件快照投影，不改变列表顺序、程序、当事人或联系人原文。
+const CASE_HOME_ACTIVITY_KEY = 'cm_home_activity_v1';
+const CASE_HOME_DAY = 86400000;
+
+function caseHomeActivity(now) {
+  try {
+    const values = JSON.parse(localStorage.getItem(CASE_HOME_ACTIVITY_KEY) || '[]');
+    if (Array.isArray(values)) return values.filter(row =>
+      Array.isArray(row) && Number.isSafeInteger(row[0]) && ['visit', 'edit'].includes(row[1]) &&
+      Number.isFinite(row[2]) && row[2] <= now && now - row[2] < 60 * CASE_HOME_DAY
+    ).slice(-240);
+  } catch (_) { /* 隐私模式禁用本地存储时，仍可按案件自身的编辑记录推荐。 */ }
+  return [];
+}
+
+function caseHomeTrack(id, kind = 'visit') {
+  const now = Date.now();
+  const number = Number(id);
+  if (!Number.isSafeInteger(number) || !number || !['visit', 'edit'].includes(kind)) return;
+  const rows = caseHomeActivity(now);
+  if (rows.some(([key, action, at]) => key === number && action === kind && now - at < 60000)) return;
+  rows.push([number, kind, now]);
+  try {
+    localStorage.setItem(CASE_HOME_ACTIVITY_KEY, JSON.stringify(rows.slice(-240)));
+  } catch (_) { /* 非必要的浏览计数，存储不可用时不阻断办案。 */ }
+}
+
+function caseHomeRank(item, activity, deliveries, now) {
+  const stamp = text => parseDateLoose(text)?.getTime() || 0;
+  const updated = stamp(item.updated_at);
+  let latest = updated, reason = '最近更新';
+  let score = Number(item.pinned) ? 0.25 : 0;
+  if (updated) score += 1 / (1 + Math.max(now - updated, 0) / (7 * CASE_HOME_DAY));
+  // 同次保存可能同时产生若干日志和一条本机记录，同一分钟同类信号只计一次。
+  const buckets = new Set();
+  function signal(time, label, weight) {
+    if (!time || time > now || now - time > 60 * CASE_HOME_DAY) return;
+    if (time >= latest) { reason = label; latest = time; }
+    const bucket = label + Math.floor(time / 60000);
+    if (buckets.has(bucket)) return;
+    buckets.add(bucket);
+    score += weight / (1 + (now - time) / (7 * CASE_HOME_DAY));
+  }
+  for (const log of item.audit_logs || []) {
+    if (log.action === 'updated' || log.action === 'created') signal(stamp(log.created_at), '最近编辑', 3);
+  }
+  for (const [, kind, time] of activity) {
+    if (kind === 'edit') signal(time, '最近编辑', 3);
+    else signal(time, '最近查看', 1);
+  }
+  for (const time of deliveries) signal(time, '新收送达', 2);
+  const minutes = Math.floor((now - latest) / 60000);
+  const last = !latest ? '' : minutes < 1 ? '刚刚' : minutes < 60 ? minutes + ' 分钟前'
+    : minutes < 1440 ? Math.floor(minutes / 60) + ' 小时前' : formatDateInput(new Date(latest));
+  return { score, reason: latest ? reason : '在办案件', last };
+}
+
+function caseHomeNorm(value) {
+  return String(value ?? '').normalize('NFKC').toLowerCase().replace(/[\s(),、。·\-—:]/g, '');
+}
+
+function caseHomeNumberStage(no) {
+  // 与 hearing_case_numbers.number_type 的明确字别一致，仅用于显示和查找。
+  if (/[民刑行知]辖?初/.test(no)) return '一审';
+  if (/[民刑行知]辖?终/.test(no)) return '二审';
+  if (/[民刑行知]再/.test(no)) return '再审';
+  if (/财保|执保|行保/.test(no)) return '保全';
+  if (/执异/.test(no)) return '执行异议';
+  if (/执复/.test(no)) return '执行复议';
+  if (/执恢/.test(no)) return '恢复执行';
+  if (/执/.test(no)) return '执行';
+  if (/仲/.test(no)) return '仲裁';
+  return '';
+}
+
+function caseHomeNumbers(item, parties) {
+  const rows = [];
+  for (const row of item.case_numbers || []) {
+    if (!row.case_no && !row.court && !row.number_type && !row.handler_contact) continue;
+    // 导入的多行案号沿用开庭记录中的逐行配对。一个联系人不能平铺到所有案号。
+    const pairs = caseNoCourtRows(row.case_no, row.court);
+    if (pairs.length <= 1) { rows.push(row); continue; }
+    const singleCourt = pairs[0][1] && !pairs.slice(1).some(pair => pair[1]);
+    for (const [case_no, court] of pairs) {
+      rows.push({ case_no, court: court || (singleCourt ? pairs[0][1] : ''), number_type: caseHomeNumberStage(case_no) || row.number_type });
+    }
+  }
+  const preferred = rows.length > 1 ? caseNumberDisplayRows(item, rows) : new Set();
+  const current = String(item.current_stage || '').trim();
+  function priority(row) {
+    return Number(preferred.has(row)) * 2 + Number(!!current && current === row.number_type);
+  }
+  rows.sort((a, b) => priority(b) - priority(a));
+  if (!rows.length) rows.push({});
+  const numbers = rows.map(row => {
+    const no = String(row.case_no || '').trim();
+    const court = String(row.court || '').trim();
+    const stage = String(row.number_type || '').trim() || caseHomeNumberStage(no) || (rows.length === 1 && current) || '未注明';
+    const arbitration = !/法院/.test(court) && !/仲裁司法|仲裁裁决|仲裁协议/.test(stage) && /仲裁/.test(stage + court);
+    const execution = !arbitration && /执行|执异|执复|执恢/.test(stage);
+    const group = /再审/.test(stage) ? 'retrial' : execution || /保全/.test(stage) ? 'enforcement' : 'litigation';
+    return {
+      stage, no, court, parties, contacts: [], group, arbitration,
+      judgeLabel: arbitration ? '仲裁员' : execution ? '执行法官' : '承办法官',
+      clerkLabel: arbitration ? '秘书' : '书记员',
+      courtLabel: arbitration ? '仲裁机构' : execution ? '执行法院' : '审理法院',
+    };
+  });
+  const stages = new Set(), repeated = new Set(), used = new Set();
+  for (const n of numbers) {
+    if (stages.has(n.stage)) repeated.add(n.stage);
+    stages.add(n.stage);
+  }
+  numbers.forEach((n, index) => {
+    n.label = repeated.has(n.stage) ? n.stage + ' · ' + (n.no.match(/(\d{1,6})号?$/)?.[1] || index + 1) : n.stage;
+    if (used.has(n.label)) n.label += ' (' + (index + 1) + ')';
+    used.add(n.label);
+  });
+  caseHomeContacts(item, numbers, rows);
+  return numbers;
+}
+
+const CASE_HOME_ROLE = /法官助理|法官团队|审判辅助人员|书记员|仲裁秘书|秘书|仲裁员|承办法官|经办法官|执行法官|法官|审判长|审判员|承办人|经办人/;
+const CASE_HOME_STAGE = /诉前财产保全|财产保全|执行异议|执行复议|恢复执行|再审审查|一审|二审|再审|仲裁|执行|保全/;
+
+// 旧版联系方式仅识别同一行明确的称谓、姓名及号码；不把多行姓名与电话按位置凑对。
+function caseHomeLegacyContacts(text, add) {
+  for (const line of text.split(/[\n；;，,。]/)) {
+    const role = line.match(CASE_HOME_ROLE)?.[0];
+    if (!role || line.replace(role, '').match(CASE_HOME_ROLE)) continue;
+    const unlabelled = line.replace(role, '');
+    const stage = unlabelled.match(CASE_HOME_STAGE)?.[0] || '';
+    const body = unlabelled.replace(stage, '').replace(/[：:()（）\s]/g, '');
+    const phone = body.match(/(?:\+86-?)?(?:1[3-9]\d{9}|(?:0\d{2,3}-?)?\d{7,8})(?:转\d{1,6})?$/)?.[0] || '';
+    const name = body.slice(0, body.length - phone.length).replace(/(?:联系电话|电话|手机)$/, '');
+    if (!/^[\u3400-\u9fff·]{1,6}$/.test(name)) continue;
+    add({ name, phone, department: stage + role });
+  }
+}
+
+function caseHomeContacts(item, numbers, rows) {
+  let unassigned = false;
+  function attach(group, specific, category) {
+    const name = String(group.name || '').trim();
+    const phone = String(group.phone || '').trim();
+    if (!name && !phone) return;
+    const position = String(group.department || '').trim();
+    const role = name.match(CASE_HOME_ROLE)?.[0] || position.match(CASE_HOME_ROLE)?.[0] || group.roleType || '联系人';
+    const stage = (position + ' ' + name).match(CASE_HOME_STAGE)?.[0];
+    const court = caseHomeNorm(group.organization).replace(/人民法院$/, '法院');
+    const matches = (specific ? [specific] : numbers).filter(n => {
+      if (stage && !n.stage.includes(stage) && n.stage !== '未注明') return false;
+      if (category && !stage && n.stage !== '未注明' && n.group !== category) return false;
+      if (/仲裁员|秘书/.test(role) && !n.arbitration) return false;
+      if (/法官|书记员|审判/.test(role) && n.arbitration) return false;
+      if (!court || !n.court) return true;
+      const assigned = caseHomeNorm(n.court).replace(/人民法院$/, '法院');
+      return assigned.endsWith(court) || court.endsWith(assigned);
+    });
+    if (matches.length !== 1) { unassigned = true; return; }
+    const n = matches[0];
+    const key = /书记员|秘书/.test(role) ? 'clerk'
+      : /助理|团队/.test(role) ? '' : /法官|审判员|审判长|仲裁员/.test(role) ? 'judge' : '';
+    const label = key ? n[key + 'Label'] : position || role;
+    if (!n.contacts.some(c => c.name === name && c.key === key && caseHomeNorm(c.phone) === caseHomeNorm(phone))) {
+      n.contacts.push({ name, phone, label, key });
+    }
+  }
+  function read(source, specific) {
+    const text = String(source || '').trim();
+    if (!text) return;
+    if (!text.includes('【联系人组】') && !/【[^】]+】\s*(?:身份|姓名|承办人姓名|联系人|电话|部门职务)：/.test(text)) {
+      caseHomeLegacyContacts(text, group => attach(group, specific));
+      return;
+    }
+    const groups = parseContactGroups({ court_contact: text });
+    for (const category of ['litigation', 'enforcement', 'retrial']) {
+      for (const group of groups[category]) attach(group, specific, specific ? '' : category);
+    }
+  }
+  rows.forEach((row, index) => read(row.handler_contact, numbers[index]));
+  read(item.court_contact);
+  for (const event of [...(item.hearings || []), ...(item.appeals || [])]) {
+    const no = caseHomeNorm(event.case_no);
+    if (!no || !event.court_contact || event.court_contact === item.court_contact) continue;
+    const matched = numbers.filter(n => caseHomeNorm(n.no) === no && (!event.court || !n.court || caseHomeNorm(n.court) === caseHomeNorm(event.court)));
+    if (matched.length === 1) read(event.court_contact, matched[0]);
+  }
+  for (const n of numbers) {
+    n.unassigned = unassigned;
+    const rank = { judge: 0, clerk: 1, '': 2 };
+    n.contacts.sort((a, b) => rank[a.key] - rank[b.key]);
+    for (const [key, phoneKey] of [['judge', 'jphone'], ['clerk', 'cphone']]) {
+      const rows = n.contacts.filter(c => c.key === key);
+      n[key] = rows.length === 1 ? rows[0].name : '';
+      n[phoneKey] = rows.length === 1 ? rows[0].phone : '';
+    }
+  }
+}
+
+function caseHomeRecords(snapshot = state.offlineSnapshot) {
+  const now = Date.now();
+  const visits = new Map();
+  for (const row of caseHomeActivity(now)) {
+    const id = String(row[0]);
+    if (!visits.has(id)) visits.set(id, []);
+    visits.get(id).push(row);
+  }
+  const deliveries = caseHomeDeliverySignals(snapshot);
+  const result = [];
+  function add(item, parent) {
+    if (item.source_status && item.source_status !== 'active') return;
+    const id = String(item.id);
+    const name = parent
+      ? [parent.title, item.series_display_name || item.series_code || item.title].filter(Boolean).join(' · ')
+      : item.title || '未命名案件';
+    const parties = (item.parties || []).filter(p => p.name?.trim()).map(p => ({
+      name: p.name.trim(), role: p.role?.trim() || (p.party_group === 'client' ? '委托人' : '其他当事人'),
+      client: p.party_group === 'client',
+    }));
+    const numbers = caseHomeNumbers(item, parties);
+    const search = [name, item.title, item.series_code, item.case_type, ...parties.map(p => p.name)].filter(Boolean).map(caseHomeNorm);
+    for (const n of numbers) {
+      n.search = [n.stage, n.no, n.court, ...n.contacts.flatMap(c => [c.name, c.phone])].filter(Boolean).map(caseHomeNorm);
+    }
+    const rank = caseHomeRank(item, visits.get(id) || [], deliveries.get(id) || [], now);
+    result.push({ id, raw: item, name, numbers, search, ...rank });
+    for (const child of item.series_children || []) add(child, item);
+  }
+  for (const item of snapshot?.cases?.active || []) add(item);
+  return result.sort((a, b) => b.score - a.score);
+}
+
+function caseHomeParseQuery(query) {
+  let source = String(query || '').normalize('NFKC').trim();
+  const field = /(?:(?:经办|承办|执行)?法官|书记员|仲裁员|(?:仲裁)?秘书)(?:的?\s*(?:联系电话|电话|联系方式|姓名))?|审理法院|执行法院|仲裁机构|审理机构|法院|案号|(?:所有|全部|全体)?当事人|被上诉人|上诉人|被申请执行人|申请执行人|被执行人|被申请人|申请人|委托人|原告|被告|第三人|联系电话|电话/g;
+  const fields = [...source.matchAll(field)];
+  const match = fields.find(m => m.index + m[0].length === source.length) ||
+    fields.find(m => m.index === 0 && /\s/.test(source[m[0].length] || ''));
+  const word = match?.[0].replace(/[\s的]/g, '') || '';
+  let key = '';
+  const phone = /电话|联系方式/.test(word);
+  if (/书记员|秘书/.test(word)) key = phone ? 'cphone' : 'clerk';
+  else if (/法官|仲裁员/.test(word)) key = phone ? 'jphone' : 'judge';
+  else if (/法院|机构/.test(word)) key = 'court';
+  else if (/当事人/.test(word)) key = 'parties';
+  else if (phone) key = 'phones';
+  else if (word) key = word === '案号' ? 'no' : 'party';
+  if (match) source = (source.slice(0, match.index) + ' ' + source.slice(match.index + match[0].length)).trim().replace(/的$/, '');
+  const qualifier = source.match(/(?:^|\s)(诉前财产保全|财产保全|执行异议|执行复议|恢复执行|再审审查|一审|二审|再审|仲裁|执行|保全)(?=\s|$)/)
+    || source.match(/(一审|二审|再审|仲裁|执行|保全)$/);
+  const stage = qualifier?.[1] || (/^执行/.test(word) ? '执行' : '');
+  if (qualifier) source = source.slice(0, qualifier.index) + ' ' + source.slice(qualifier.index + qualifier[0].length);
+  const parts = source.split(/[\s,、]+/).map(caseHomeNorm).filter(Boolean);
+  return { key, word, stage, parts };
+}
+
+function caseHomeSearch(records, rawQuery) {
+  const f = caseHomeParseQuery(rawQuery);
+  const found = [];
+  const typed = String(rawQuery || '').trim();
+  const series = new Set();
+  for (const c of records) {
+    if (!typed) {
+      const group = String(c.raw.parent_series_id || c.id);
+      if (series.has(group)) continue;
+      series.add(group);
+    }
+    // 只在搜索中放宽“某某公司”简称，不合并案件，不据此自动关联文书。
+    const pending = f.parts.filter(token => !c.search.some(value => value.includes(token) ||
+      (token.length >= 4 && token.endsWith('公司') && value.endsWith('公司') && value.includes(token.slice(0, -2)))));
+    const inds = [];
+    c.numbers.forEach((n, i) => {
+      if (f.stage && !n.stage.includes(f.stage)) return;
+      if (pending.every(token => n.search.some(value => value.includes(token)))) inds.push(i);
+    });
+    if (inds.length) found.push({ c, inds });
+    if (!typed && found.length === 5) break;
+  }
+  return { f, found };
+}
+
+function caseHomeValue(n, f) {
+  if (!n) return '';
+  if ((n.arbitration && /法官|书记员|法院/.test(f.word)) || (!n.arbitration && /仲裁员|秘书|仲裁机构/.test(f.word))) return '';
+  if (f.key === 'parties') return n.parties.map(p => p.role + '　' + p.name).join('\n');
+  if (f.key === 'party') {
+    return n.parties.filter(p => f.word === '委托人' ? p.client : p.role === f.word).map(p => p.name).join('、');
+  }
+  if (f.key === 'phones') return n.contacts.filter(c => c.phone).map(c => [c.label, c.name, c.phone].filter(Boolean).join('　')).join('\n');
+  return n[f.key || 'no'] || '';
+}
+// 只呈现已接收的摘要。短信和法院记录按来源保留独立身份，案号只用来定位案件。
+const caseHomeFeed = {
+  sms: [], court: [], readings: [], readingsComplete: false, errors: [], loadedAt: 0, sequence: 0,
+};
+
+function caseHomeMail() {
+  if (state.offlineMode || !window.frameElement) return [];
+  return window.parent.caseHomeMailReminders?.() || [];
+}
+
+function caseHomeMailRef(item) {
+  const { account, cache_scope, uid } = item.target;
+  return `mail-${account}-${cache_scope}-${uid}`;
+}
+
+function caseHomeDeliveryTime(value) {
+  return parseDateLoose(value)?.getTime() ?? Date.parse(value);
+}
+
+function caseHomeRecordTime(kind, value) {
+  // 阅卷缓存写入带 UTC 偏移的同步时刻，不能当作本地申请时间。无时区的时间按原文显示。
+  const zoned = /[T ]\d{2}:\d{2}.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) && parseDateLoose(value);
+  const label = zoned && Number.isFinite(zoned.getTime())
+    ? fmt(new Date(zoned.getTime() - zoned.getTimezoneOffset() * 60000).toISOString()) : fmt(value);
+  return kind === 'readings' && label ? '缓存同步于 ' + label : label;
+}
+
+function caseHomeDeliveryRows() {
+  if (state.offlineMode) return [];
+  const rows = [];
+  for (const row of caseHomeFeed.sms) {
+    const timeChange = row.original_hearing_at && row.replacement_hearing_at;
+    const pending = ['suggested', 'pending'].includes(row.workflow_status);
+    const title = timeChange ? '开庭时间变更' : row.category || row.institution || '司法短信';
+    const label = row.matched_case_id && row.case_title || row.institution || '';
+    const info = timeChange ? `${fmt(row.original_hearing_at)} → ${fmt(row.replacement_hearing_at)}` : label;
+    rows.push({
+      ref: `sms-${row.id}`, kind: 'sms', title, subtitle: [info, '司法短信'].filter(Boolean).join(' · '),
+      date: row.received_at, pending, icon: /庭|听证/.test(title) ? 'cal' : 'doc', raw: row,
+      action: pending ? (timeChange ? '核对改期' : '核对短信') : '查看短信',
+    });
+  }
+  for (const row of caseHomeFeed.court) {
+    const delivery = row.kind === 'delivery';
+    const todo = row.kind === 'todo';
+    const status = delivery && row.delivery_status === '1' ? '待签收'
+      : delivery && row.delivery_status === '2' ? '已签收' : '';
+    const attachments = row.attachments?.length || 0;
+    const archived = attachments && Number(row.case_archive_count) >= attachments;
+    const pending = !!row.unread || status === '待签收';
+    const badge = todo ? '待办' : delivery ? '电子送达' : '消息';
+    rows.push({
+      ref: `court-${row.id}`, kind: row.kind, badge, title: row.title || badge,
+      subtitle: [row.case_number || row.linked_case_title || row.case_name || row.court_name,
+        '一张网', status || (attachments ? `${attachments} 份附件` : '')].filter(Boolean).join(' · '),
+      date: row.published_at || row.stored_at || row.updated_at, pending, icon: attachments ? 'clip' : 'doc', raw: row,
+      action: (!pending && archived) ? '已归档' : delivery ? '查看送达' : '查看消息',
+      done: !pending && !!archived,
+    });
+  }
+  for (const row of caseHomeMail()) {
+    rows.push({
+      ref: caseHomeMailRef(row), kind: 'mail', title: row.title, date: row.due_at,
+      subtitle: [row.summary, '邮箱'].filter(Boolean).join(' · '), pending: true,
+      action: '查看邮件', icon: 'doc', raw: row,
+    });
+  }
+  return rows.sort((a, b) => (caseHomeDeliveryTime(b.date) || 0) - (caseHomeDeliveryTime(a.date) || 0));
+}
+
+function caseHomeInboxRows() {
+  return caseHomeDeliveryRows().filter(item => item.kind !== 'todo');
+}
+
+function caseHomeNetRows() {
+  if (state.offlineMode) return [];
+  const todos = caseHomeDeliveryRows().filter(item => item.kind === 'todo');
+  const readings = caseHomeFeed.readings.map(row => ({
+    kind: 'readings', ref: `reading-${row.id}`, title: `阅卷申请 · ${row.status_label || '状态未注明'}`,
+    subtitle: row.linked_case_title || row.case_number || row.court_name, badge: '阅卷',
+    raw: row, date: row.updated_at,
+  }));
+  // 有两类信息时各保留一行，避免大量同类记录挤掉另一个入口。
+  return todos.length && readings.length ? [todos[0], readings[0]] : [...todos, ...readings].slice(0, 2);
+}
+
+function caseHomeSMSNumbers(row) {
+  try {
+    const list = JSON.parse(row.case_numbers_json || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function caseHomeCourtNumber(value) {
+  return String(value || '').normalize('NFKC').replace(/\s+/g, '');
+}
+
+function caseHomeDeliverySignals(snapshot = state.offlineSnapshot) {
+  const signals = new Map();
+  const byNumber = new Map();
+  const active = snapshot?.cases?.active || [];
+  for (const item of active.flatMap(c => [c, ...(c.series_children || [])])) {
+    if (item.case_kind === 'series') continue;
+    for (const n of item.case_numbers || []) {
+      const key = caseHomeCourtNumber(n.case_no);
+      if (!key) continue;
+      // 案号存在多个本地归属时不靠猜测分配信号。
+      const id = String(item.id);
+      byNumber.set(key, byNumber.has(key) && byNumber.get(key) !== id ? '' : id);
+    }
+  }
+  for (const item of caseHomeInboxRows()) {
+    const row = item.raw;
+    const numbers = item.kind === 'sms' ? caseHomeSMSNumbers(row)
+      : item.kind === 'mail' ? row.judicial.case_numbers : [row.case_number];
+    const exact = numbers?.length === 1 && byNumber.get(caseHomeCourtNumber(numbers[0]));
+    const id = row.matched_case_id || row.linked_case_id || exact;
+    const time = caseHomeDeliveryTime(item.date);
+    if (!id || !Number.isFinite(time)) continue;
+    if (!signals.has(String(id))) signals.set(String(id), []);
+    signals.get(String(id)).push(time);
+  }
+  return signals;
+}
+
+function caseHomeReschedule(event) {
+  if (state.offlineMode || event.item_type !== 'hearing' || !event.case_no || !event.due_at) return null;
+  const changes = caseHomeFeed.sms.filter(row => {
+    if (!row.original_hearing_at || !row.replacement_hearing_at || fmt(row.original_hearing_at) !== fmt(event.due_at)) return false;
+    if (!['pending', 'suggested'].includes(row.workflow_status)) return false;
+    const id = row.matched_case_id || row.suggested_case_id;
+    if (id && Number(id) !== Number(event.case_id)) return false;
+    const numbers = caseHomeSMSNumbers(row);
+    return numbers.length === 1 && caseHomeCourtNumber(numbers[0]) === caseHomeCourtNumber(event.case_no);
+  });
+  return changes.length === 1 ? { action: 'deliveryShow', ref: `sms-${changes[0].id}` } : null;
+}
+
+async function caseHomeLoadDeliveries(force = false) {
+  if (!state.offlineMode && !force && Date.now() - caseHomeFeed.loadedAt < 30000) return;
+  const sequence = ++caseHomeFeed.sequence;
+  if (state.offlineMode) {
+    Object.assign(caseHomeFeed, { sms: [], court: [], readings: [], readingsComplete: false, errors: [], loadedAt: 0 });
+    if (activeTab === 'home') caseHomeRefreshFeeds();
+    return;
+  }
+  // 不回退到未分账号的全局离线记录。一个来源失败时仍保留其他来源的最新结果。
+  const sources = [
+    ['sms', '司法短信', `${JM_API}?home=true&page_size=60`],
+    ['court', '一张网', `${CO_API}/records?home=true&page_size=60`],
+    ['readings', '阅卷', `${CO_API}/readings?cache_only=true&page_size=10`],
+  ];
+  const results = await Promise.allSettled(sources.map(([, , url]) => api(url, { bypassOffline: true })));
+  if (sequence !== caseHomeFeed.sequence) return;
+  caseHomeFeed.errors = [];
+  results.forEach((result, i) => {
+    const [key, name] = sources[i];
+    const data = result.status === 'fulfilled' ? result.value : null;
+    caseHomeFeed[key] = Array.isArray(data?.items) ? data.items : [];
+    if (key === 'readings') caseHomeFeed.readingsComplete = Array.isArray(data?.items)
+      && (data.total == null ? data.items.length < 10 : data.total <= data.items.length);
+    if (!Array.isArray(data?.items)) caseHomeFeed.errors.push(name);
+    if (key === 'sms' && data?.categories) state.judicialMessages.categories = data.categories;
+  });
+  caseHomeFeed.loadedAt = Date.now();
+  if (activeTab === 'home') caseHomeRefreshFeeds();
+}
+
+window.addEventListener('message', event => {
+  if (event.source !== window.parent || event.origin !== location.origin) return;
+  if (event.data?.type === 'apex:case-mail-updated' && event.data.version === 1 && activeTab === 'home') {
+    caseHomeRefreshFeeds();
+  }
+});
+
+function caseHomeFeedEmpty(names, empty) {
+  const failed = caseHomeFeed.errors.filter(name => names.includes(name));
+  const label = state.offlineMode ? '联网后查看' : !caseHomeFeed.loadedAt ? '正在读取…'
+    : failed.length ? `${failed.join('、')}读取失败，请刷新` : empty;
+  const retry = failed.length && !state.offlineMode ? caseHomeBtn('重试','retryFeeds','','ghost') : '';
+  return `<div class="feed"><small>${esc(label)}</small>${retry}</div>`;
+}
+
+function caseHomeDeliveryHtml() {
+  const entries = caseHomeInboxRows();
+  const count = entries.filter(row => row.pending).length;
+  const badge = count ? `<span class="chip" title="近期收件中待核对的记录">待核对 ${count}</span>` : '';
+  const feeds = entries.slice(0, 3).map(item => {
+    const tone = item.icon === 'cal' ? '' : item.icon === 'clip' || item.kind === 'mail' ? 'blue' : 'green';
+    const name = `${item.title} · ${item.subtitle}`;
+    const action = caseHomeBtn((item.done ? caseHomeIcon('check', 14) : '') + item.action,
+      'deliveryShow', item.ref, item.done ? 'chip good end' : 'action end', `${item.action} · ${name}`);
+    return `<div class="feed"><div class="symbol ${tone}">${caseHomeIcon(item.icon, 19)}</div>
+      <div class="des" title="${esc(name)}"><b>${esc(item.title)}</b><small>${esc(item.subtitle)}</small></div>${action}</div>`;
+  }).join('');
+  return `<section class="panelx inbox"><div class="head"><div class="fl"><h2>收件与送达</h2>${badge}</div>
+    ${caseHomeBtn('查看全部' + caseHomeIcon('right', 13), 'deliveryAll', '', 'ghost')}</div>
+    ${feeds || caseHomeFeedEmpty(['司法短信', '一张网'], '暂无收件与送达')}</section>`;
+}
+
+function caseHomeOnlineHtml() {
+  const links = [['folder', '我的案件', 'cases'], ['cal', '立案预约', 'layy'], ['book', '在线阅卷', 'readings']];
+  const feeds = caseHomeNetRows().map(item => caseHomeBtn(
+    `<span class="stamp ${item.kind === 'readings' ? 'ok' : ''}">${item.badge}</span>
+     <span class="des"><b>${esc(item.title)}</b><small>${esc(item.subtitle)}</small></span>
+     <span class="end dimicon">${caseHomeIcon('right', 14)}</span>`,
+    'netShow', item.ref, 'feed', `${item.title} · ${item.subtitle}`)).join('');
+  return `<section class="panelx net"><div class="head"><div class="fl">
+    ${caseHomeBtn('一张网' + caseHomeIcon('jump', 14), 'netKind', '', 'nm')}</div>
+    ${caseHomeBtn(caseHomeIcon('file', 16) + '自动化立案', 'filing', '', 'filing')}</div>
+    <div class="shortcuts">${links.map(([icon, label, kind]) => caseHomeBtn(caseHomeIcon(icon, 15) + label, 'netKind', kind)).join('')}</div>
+    ${feeds}${!feeds || caseHomeFeed.errors.some(name => name === '一张网' || name === '阅卷')
+      ? caseHomeFeedEmpty(['一张网', '阅卷'], '暂无待办或阅卷记录') : ''}</section>`;
+}
+
+function caseHomeCourtLink(kind, query, label = '在一张网查看') {
+  return caseHomeBtn(esc(label) + caseHomeIcon('jump', 13), 'netOpen', JSON.stringify([kind, query || '']), 'fullnet');
+}
+
+const HOME_RECORD_KINDS = {
+  sms:['司法短信','chat'], mail:['邮箱','mail'], message:['消息','bell'], delivery:['电子送达','doc'],
+  readings:['阅卷','book'], hearings:['开庭','cal'], layy:['立案预约','cal'], todo:['待办','check']
+};
+function caseHomeRecordRow({ kind, title, subtitle, date, pending, ref, source, search = '' }, court = false) {
+  const [badge, icon] = Object.hasOwn(HOME_RECORD_KINDS,kind) ? HOME_RECORD_KINDS[kind] : ['一张网','doc'];
+  const group = court || kind === 'sms' || kind === 'mail' ? kind : 'court';
+  const time = caseHomeRecordTime(kind, date);
+  return `<button type="button" class="hp-row" data-act="${court ? 'netOpen' : 'deliveryShow'}" data-ref="${esc(ref)}"
+    data-group="${esc(group)}" data-search="${esc(search)}" ${pending ? 'data-pending="1"' : ''}>
+    <span class="hp-symbol" data-kind="${esc(kind)}">${caseHomeIcon(icon,18)}</span>
+    <span class="hp-text"><b>${esc(title || badge)}</b><small><span>${esc(source || badge)}</span>${subtitle ? '　'+esc(subtitle) : ''}</small></span>
+    <time>${esc(time)}</time>${caseHomeIcon('right',14)}</button>`;
+}
+function caseHomeFilter(key, label, count, icon) {
+  return `<button type="button" data-filter="${esc(key)}" aria-pressed="${key === 'all'}">${icon ? caseHomeIcon(icon,17) : ''}${esc(label)}<small>${count}</small></button>`;
+}
+function caseHomeRecordList(list, empty) {
+  return `<div class="hp-list">${list}<div class="hp-empty" ${list ? 'hidden' : ''}>${list ? '没有匹配的记录' : esc(empty)}</div></div>`;
+}
+
+async function caseHomeOpenCourt(item, caseNumber) {
+  const number = caseHomeCourtNumber(caseNumber);
+  let readings = caseHomeFeed.readings;
+  let note = state.offlineMode ? '联网后可查看阅卷记录' : '';
+  if (number && !state.offlineMode && !caseHomeFeed.readingsComplete) {
+    // Query the local account cache by procedure before pagination. A slow
+    // response must not reopen a closed panel or replace a new selection.
+    const panel = caseHomePanel('一张网 · 本案', '<div class="hp-empty" role="status">正在读取本机记录…</div>', {icon:'folder'});
+    const loading = panel.querySelector('.hp-empty');
+    try {
+      const result = await api(`${CO_API}/readings?cache_only=true&page_size=100&case_no=${encodeURIComponent(number)}`, {bypassOffline:true});
+      if (!Array.isArray(result?.items)) throw new Error('阅卷缓存不可用');
+      readings = result.items;
+    } catch {
+      readings = [];
+      note = '阅卷缓存读取失败，请重新打开本案重试';
+    }
+    if (!panel.open || !loading.isConnected) return;
+  }
+  const related = row => !number || number === caseHomeCourtNumber(row.case_number);
+  const co = item.court_online || {};
+  const rows = [
+    ...(co.records || []).filter(related).map(row => [row.kind, row.title, row.case_number || row.case_name, row.published_at || row.stored_at || row.updated_at, row.content]),
+    ...(co.hearings || []).filter(related).map(row => ['hearings', row.hearing_type || '开庭', row.case_number, row.hearing_at, row.court_name]),
+    ...readings.filter(row => related(row) && (row.linked_case_id
+      ? Number(row.linked_case_id) === Number(item.id) : !!number)).map(row => ['readings', row.status_label, row.case_number, row.updated_at]),
+    ...(co.layy || []).filter(related).map(row => ['layy', courtLayyReviewStatusText(row), row.case_name || row.cause, row.update_date, row.cause]),
+  ];
+  rows.sort((a,b) => (caseHomeDeliveryTime(b[3]) || 0) - (caseHomeDeliveryTime(a[3]) || 0));
+  const fromCourt = (co.cases || []).find(related);
+  const court = fromCourt?.court_name || item.case_numbers?.find(n => number && caseHomeCourtNumber(n.case_no) === number)?.court;
+  const query = fromCourt?.case_number || caseNumber || item.title;
+  const records = rows.map(([kind,title,q,date,summary]) => caseHomeRecordRow({
+    kind,title,date,subtitle:summary && summary !== title ? String(summary).slice(0,140) : '',
+    ref:JSON.stringify([kind,q || query])
+  },true)).join('');
+  const filters = [...new Set(rows.map(r => r[0]))];
+  const tabs = filters.length > 1 ? caseHomeFilter('all','全部',rows.length) + filters.map(kind =>
+    caseHomeFilter(kind, HOME_RECORD_KINDS[kind]?.[0] || '其他', rows.filter(r => r[0] === kind).length)).join('') : '本案记录';
+  const field = (name,value) => `<div class="hp-field"><small>${name}</small>
+    <div>${esc(value || '未登记')}${caseHomeCopyBtn(value,name)}<small role="status"></small></div></div>`;
+  const dlg = caseHomePanel('一张网 · 本案', `<aside class="hp-rail">
+    <h3>${esc(item.title)}</h3>${field('案号',caseNumber)}${field('受理法院',court)}
+    ${caseHomeCourtLink('cases',query)}${note ? `<small role="status">${note}</small>` : ''}</aside>
+    <section class="hp-main"><div class="hp-tools">${tabs}</div>
+      ${caseHomeRecordList(records, '近期记录中未找到该案号，可在一张网查看')}</section>`, {
+    layout:'court', icon:'folder', subtitle:`本机近期记录 · ${rows.length} 条`, search:'搜索记录或日期'
+  });
+  caseHomeFilterPanel(dlg);
+}
+
+function caseHomeMailSource(row) {
+  return ({qq_mail:'QQ 邮箱',qq_exmail:'腾讯企业邮箱',netease_exmail:'网易企业邮箱'})[row.target.account] || '邮箱';
+}
+function caseHomeAllDeliveries(restore) {
+  const rows = caseHomeInboxRows();
+  const list = rows.map(item => {
+    const row = item.raw;
+    const mail = item.kind === 'mail', sms = item.kind === 'sms';
+    const numbers = mail ? row.judicial?.case_numbers : sms ? caseHomeSMSNumbers(row) : [row.case_number];
+    const subtitle = mail ? row.summary || ''
+      : sms ? item.subtitle.replace(/( · )?司法短信$/, '') : item.subtitle.replace(/( · )?一张网/, '');
+    return caseHomeRecordRow({...item,subtitle,source:mail ? caseHomeMailSource(row) : '',search:[...(numbers || []),row.institution,row.court_name].filter(Boolean).join(' ')});
+  }).join('');
+  const errors = caseHomeFeed.errors.filter(name => name !== '阅卷');
+  const notice = errors.length ? `${errors.join('、')}读取失败，请刷新` : '近期司法短信、一张网送达与消息、未读司法邮件';
+  const count = kind => rows.filter(r => r.kind === kind).length;
+  const dlg = caseHomePanel('收件与送达', `<aside class="hp-rail">
+    <div class="hp-filters">
+      ${caseHomeFilter('all','全部收件',rows.length,'inbox')}
+      ${caseHomeFilter('pending','待核对',rows.filter(r=>r.pending).length,'bell')}
+      ${caseHomeFilter('sms','司法短信',count('sms'),'chat')}
+      ${caseHomeFilter('court','一张网',rows.length-count('sms')-count('mail'),'folder')}
+      ${caseHomeFilter('mail','邮箱',count('mail'),'mail')}
+    </div>
+    <div class="hp-links"><small>快速打开</small>
+      ${caseHomeBtn('司法短信'+caseHomeIcon('right',13),'deliverySMSList')}
+      ${caseHomeCourtLink('delivery','','电子送达')}${caseHomeCourtLink('message','','消息')}</div>
+    </aside>
+    <section class="hp-main"><div class="hp-tools">收件记录<span class="hp-count" role="status"></span><small>按时间倒序</small></div>
+      ${caseHomeRecordList(list,state.offlineMode?'联网后查看':'暂无收件记录')}</section>`,
+    {layout:'inbox',icon:'inbox',subtitle:notice,search:'搜索标题、案号或来源'});
+  caseHomeFilterPanel(dlg, restore);
+}
+
+function caseHomeShowDelivery(item, back = false) {
+  if (!item) return toast('记录已更新，请重新选择');
+  const row = item.raw;
+  if (item.kind === 'sms') {
+    if (item.pending && row.original_hearing_at && row.replacement_hearing_at) {
+      const context = [row.institution, ...caseHomeSMSNumbers(row)].filter(Boolean).join(' · ');
+      return caseHomePanel('核对改期', `<div class="summaryQ"><b>${esc(context || row.case_title || item.title)}</b>
+        <div class="fl"><label>原时间</label>${esc(fmt(row.original_hearing_at))}</div>
+        <div class="fl"><label>新时间</label>${esc(fmt(row.replacement_hearing_at))}</div></div>
+        <div class="footctrl"><small>请核对短信原文，尚未更改日历。</small>
+        ${caseHomeBtn('打开司法短信', 'deliverySMS', row.id, 'primaryq')}</div>`, {back,icon:'cal'});
+    }
+    caseHomeClosePanel();
+    return openHomeReminderItem('judicialMessages', row.id);
+  }
+  const mail = item.kind === 'mail';
+  const context = mail ? row.summary : [row.case_number, row.court_name, row.linked_case_title || row.case_name].filter(Boolean).join(' · ');
+  const attachments = (row.attachments || []).map(file => file.file_name || file.filename).filter(Boolean);
+  const fields = [row.content, attachments.join('、')].filter(Boolean).map(value => `<div>${esc(value)}</div>`).join('');
+  const open = mail ? caseHomeBtn('打开邮件', 'deliveryMail', item.ref, 'primaryq') :
+    caseHomeCourtLink(item.kind, row.case_number || row.title || row.court_name);
+  const linked = row.linked_case_id ? JSON.stringify([item.ref, row.linked_case_id, row.case_number]) : '';
+  caseHomePanel(mail ? '邮件' : '一张网 · ' + item.badge,
+    `<div class="summaryQ"><b>${esc(item.title)}</b><div>${esc(context)}</div></div>${fields}
+    <div class="footctrl">${linked ? caseHomeBtn('速查本案', 'deliveryCase', linked, 'action') : ''}${open}</div>`, {
+      icon:mail ? 'mail' : item.icon || 'doc', back,
+      subtitle:[mail ? caseHomeMailSource(row) : '',caseHomeRecordTime(item.kind,item.date)].filter(Boolean).join(' · ')
+    });
+}
+
+function caseHomeDeliveryAction(act, ref, button) {
+  if (act === 'retryFeeds') {
+    button.disabled = true;
+    button.textContent = '重试中…';
+    return caseHomeLoadDeliveries(true);
+  }
+  if (act === 'deliveryAll') return caseHomeAllDeliveries();
+  if (act === 'inboxBack') return caseHomeAllDeliveries($('caseHomePanel').inboxReturn);
+  if (act === 'deliveryShow') {
+    const dlg = button?.closest('#caseHomePanel.hp-inbox');
+    if (dlg) dlg.inboxReturn = {
+      query: dlg.querySelector('input').value, filter: dlg.querySelector('[aria-pressed=true]').dataset.filter,
+      top: dlg.querySelector('.hp-list').scrollTop, bodyTop: dlg.querySelector('.hp-body').scrollTop, ref,
+    };
+    return caseHomeShowDelivery(caseHomeInboxRows().find(item => item.ref === ref), !!dlg);
+  }
+  if (act === 'netShow') return caseHomeShowDelivery(caseHomeNetRows().find(item => item.ref === ref));
+  if (act === 'filing') {
+    const current = caseHomeSelected();
+    const use = current?.id && current.case_kind !== 'series'
+      ? `<div class="summaryQ"><b>${esc(current.title)}</b></div>` : '';
+    const start = caseHomeBtn('直接打开自动化立案','netFiling','',use ? 'action' : 'primaryq');
+    const fill = use ? caseHomeBtn('带入当前案件','netFiling',current.id,'primaryq') : '';
+    return caseHomePanel('自动化立案', use + `<div class="footctrl">${start}${fill}</div>`,{icon:'file',subtitle:use?'当前选中案件':''});
+  }
+  caseHomeClosePanel();
+  if (act === 'deliverySMSList') return switchTab('judicialMessages');
+  if (act === 'deliverySMS') return openHomeReminderItem('judicialMessages', Number(ref));
+  if (act === 'deliveryCase') {
+    const [source, id, number] = JSON.parse(ref);
+    const records = source.startsWith('reading-') ? caseHomeNetRows() : caseHomeDeliveryRows();
+    const current = records.find(item => item.ref === source)?.raw;
+    if (current?.linked_case_id !== id || caseHomeCourtNumber(current.case_number) !== caseHomeCourtNumber(number)) {
+      return toast('关联记录已更新，请重新选择');
+    }
+    return caseHomeSelectById(id, number);
+  }
+  if (act === 'deliveryMail') {
+    const current = caseHomeMail().find(row => caseHomeMailRef(row) === ref);
+    if (current) return window.parent.sendToMailReminder(current);
+    return toast('邮箱记录已更新，请重新选择');
+  }
+  if (act === 'netFiling') {
+    if (!requireOnlineAction()) return;
+    if (ref) return openCaseAutomatedFiling(Number(ref));
+    if (window.frameElement) return window.parent.openAutomatedFilingTab();
+    location.href = '/automation-filing';
+  }
+  if (act === 'netOpen' || act === 'netKind') {
+    if (!requireOnlineAction()) return;
+    const [kind, query] = act === 'netOpen' ? JSON.parse(ref) : [ref, ''];
+    if (!window.frameElement) {
+      courtSetLocation(kind, query);
+      return switchTab('courtOnline');
+    }
+    courtJumpToKind(kind, query);
+  }
+}
+// One instance per case-manager iframe. Never share search, selection or agenda state across tabs.
+const caseHome = {
+  records: [], found: [], query: '', f: {}, index: 0, proc: 0, confirmed: false, confirmedNumber: false,
+  ready: false, error: '', range: 7, events: [], day: '', agendaError: '', request: 0, limit: 60,
+  lookup: null, direct: null, focusOnRender: false, refreshAt: 0,
+};
+const CASE_HOME_ICONS = {
+  mail:'M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3 6l9 7 9-7',
+  inbox:'M2 13 6 4h12l4 9v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 13h6l1.5 3h5l1.5-3h6',
+  chat:'M7 19 3 21l1-5a9 9 0 1 1 3 3ZM8 10h8M8 14h5',
+  find:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6',copy:'M9 7V4.5A1.5 1.5 0 0 1 10.5 3h9A1.5 1.5 0 0 1 21 4.5v9a1.5 1.5 0 0 1-1.5 1.5h-2 M5 9h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z',right:'M9 5l7 7-7 7',jump:'M5 19 19 5M6 5h13v13',phone:'M4.5 3h4l1.8 5-2.4 2.2a16 16 0 0 0 6 6l2.1-2.4 5 1.7v4q0 2-2.2 1.7A18.5 18.5 0 0 1 2.8 5q-.3-2 1.7-2Z',check:'M4 13l5 5L20 6',doc:'M4 4a2 2 0 0 1 2-2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2ZM13 2v7h7M8 13h8M8 17h6',clip:'M20 11.5 11 20.4A5.7 5.7 0 0 1 3 12.3L13 2.5a4 4 0 0 1 5.6 5.7l-9.7 9.5a2.25 2.25 0 0 1-3.2-3.2l9.1-8.8',cal:'M5 5h14a2 2 0 0 1 2 2v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a2 2 0 0 1 2-2ZM7.5 2v6m9-6v6M3 11h18M8 15h1m4 0h3',file:'M13 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-8 M10 14l1-4 8-8 3 3-8 8z',book:'M12 6q-5-3-10-1v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14',folder:'M3 19V5a1.5 1.5 0 0 1 1.5-1.5h5l2.7 3H20A1.5 1.5 0 0 1 21.5 8v11A1.5 1.5 0 0 1 20 20.5H4.5A1.5 1.5 0 0 1 3 19Z',bell:'M18 9a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8M10 21h4',dot:'M6 12h.1M12 12h.1M18 12h.1',page:'M5 3h14v18H5z M9 8h6M9 12h5M9 16h3',plus:'M4 12h16M12 4v16'};
+function caseHomeIcon(name, size = 16) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${CASE_HOME_ICONS[name]}"/></svg>`;
+}
+function caseHomeBtn(html, act, ref = '', cls = '', label = '') {
+  const hint = label ? ` title="${esc(label)}" aria-label="${esc(label)}"` : '';
+  return `<button type="button" data-act="${esc(act)}" data-ref="${esc(ref)}" class="${esc(cls)}"${hint}>${html}</button>`;
+}
+function caseHomeCopyBtn(value, label) {
+  return value ? caseHomeBtn(caseHomeIcon('copy', 15), 'copy', value, 'copy', '复制' + label) : '';
+}
+function caseHomeSelected() {
+  const h = caseHome;
+  return h.found[h.index]?.c.raw || null;
+}
+function caseHomePanel(title, html, options = {}) {
+  const dlg = $('caseHomePanel');
+  if (!dlg || activeTab !== 'home') return;
+  caseHomeCloseStages();
+  const {layout = 'note', icon = 'doc', subtitle = '', search = '', back = false} = options;
+  const btn = caseHomeBtn, ic = caseHomeIcon;
+  const close = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg>';
+  dlg.className = 'hp-' + layout;
+  dlg.innerHTML = `<header class="hp-head">
+    ${back ? btn(ic('right',19),'inboxBack','','hp-back','返回收件列表') : ''}
+    <span class="hp-emblem">${ic(icon,21)}</span>
+    <div class="hp-heading"><h2 id="homePanelTitle" tabindex="-1" autofocus>${esc(title)}</h2>
+      ${subtitle ? `<small>${esc(subtitle)}</small>` : ''}</div>
+    ${search ? `<label class="hp-search">${ic('find',17)}<input autocomplete="off" spellcheck="false" aria-label="${esc(search)}" placeholder="${esc(search)}"></label>` : ''}
+    ${btn(close,'close','','hp-close','关闭')}</header>
+    <div class="hp-body">${html}</div>`;
+  if (!dlg.open) dlg.showModal();
+  dlg.querySelector?.('h2')?.focus({ preventScroll: true });
+  dlg.scrollTop = 0;
+  return dlg;
+}
+function caseHomeClosePanel() {
+  $('caseHomePanel')?.close();
+}
+function leaveCaseHome() {
+  caseHome.request++;
+  caseHomeCloseStages();
+  caseHomeClosePanel();
+  caseHome.lookup = null;
+  caseHome.focusOnRender = false;
+}
+function renderCaseHome() {
+  if (!$('caseHome')) {
+    const btn = caseHomeBtn, ic = caseHomeIcon;
+    const searchKey = window.parent.shortcutActionLabel?.('focus_search') || (/Mac/.test(navigator.platform) ? '⌘ F' : 'Ctrl + F');
+    $('content').innerHTML = `<div id="caseHome" class="case-home">
+      <div class="group">
+        <section class="panelx" id="homeCases">
+          <div class="finder"><div class="quick">${ic('find',18)}
+            <input data-apex-page-search id="searchQ" autocomplete="off" spellcheck="false" placeholder="速查案件、案号、当事人或经办人" aria-label="案件速查" value="${esc(caseHome.query)}">
+            ${btn('×','clear','','tiny','清空搜索')}<kbd>${esc(searchKey)}</kbd>
+          </div><div class="tips"><span><kbd>↑ ↓</kbd>切换案件</span><span id="instruction" aria-live="polite"></span></div></div>
+          <div class="head"><div class="fl" id="leftTitle"></div><div class="fl" id="allnav"></div></div>
+          <div class="casebucket" id="bucket"></div>
+        </section>
+        <section id="dataView" class="panelx details" aria-live="polite"></section>
+      </div>
+      <div class="bottom" id="homeFeeds">
+        ${caseHomeDeliveryHtml()}
+        <section class="panelx sched"><div class="head"><h2>${btn('近期安排'+ic('right',14),'plan','','nm','查看近期全部安排')}</h2>
+          <div id="ranges" role="group" aria-label="安排时间范围">${[7,14,30].map(d=>btn(d+' 天','range',d,'','未来 '+d+' 天')).join('')}</div>
+        </div><div class="aglist" id="nextDates"></div></section>
+        ${caseHomeOnlineHtml()}
+      </div>
+      <dialog id="caseHomePanel" aria-labelledby="homePanelTitle"></dialog>
+    </div>`;
+    const search = $('searchQ');
+    search.addEventListener('input', e => { if (!e.isComposing) caseHomeSearchInput(); });
+    search.addEventListener('compositionend', caseHomeSearchInput);
+    search.addEventListener('keydown', caseHomeKeys);
+    $('caseHome').addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown' && e.target.matches('.hp-switch')) {
+        e.preventDefault();
+        return caseHomeProcedures(e.target, true);
+      }
+      if (e.key === 'Escape' && caseHome.lookup && e.target !== search && !$('caseHomePanel').open) caseHomeKeys(e);
+    });
+    $('caseHome').addEventListener('click', caseHomeAction);
+    $('caseHomePanel').addEventListener('close', e => { if (!e.currentTarget.open) {
+        e.currentTarget.agendaEvents = null;
+        e.currentTarget.inboxReturn = null;
+        e.currentTarget.replaceChildren();
+      } });
+    $('caseHomePanel').addEventListener('click', e => {
+      if (e.target === e.currentTarget) caseHomeClosePanel();
+    });
+    if (caseHome.focusOnRender) {
+      caseHome.focusOnRender = false;
+      search.focus();
+      search.select();
+    }
+  }
+  caseHomeRenderRecords();
+  caseHomeAgenda();
+}
+function caseHomeRenderRecords(snapshot = state.offlineSnapshot) {
+  if (activeTab !== 'home' || !$('caseHome')) return;
+  const h = caseHome;
+  // Mail/visibility updates re-rank the same records. Never silently roll back
+  // to an older cached phone number after a failed IndexedDB write.
+  if (h.onlineCases && !state.offlineMode && !pendingCaseOps().length) {
+    snapshot = { cases: { active: h.onlineCases } };
+  }
+  h.ready = !!snapshot?.cases?.active;
+  h.records = h.ready ? caseHomeRecords(snapshot) : [];
+  h.total = snapshot?.cases?.active?.length;
+  caseHomeRows(true);
+}
+function caseHomeReceiveSnapshot(snapshot, { cached = true } = {}) {
+  caseHome.onlineCases = cached ? null : snapshot.cases.active;
+  caseHome.error = cached ? '' : '离线缓存未更新，请检查本机存储';
+  caseHomeRenderRecords(cached ? snapshot : state.offlineSnapshot);
+}
+function caseHomeSnapshotFailed() {
+  if (!$('caseHome')) return;
+  caseHome.error = caseHome.ready ? '刷新未完成，请核对缓存时间' : '案件读取失败，请刷新重试';
+  caseHomeRows(true);
+}
+function caseHomeRefreshFeeds() {
+  const root = $('homeFeeds');
+  if (!root || activeTab !== 'home') return;
+  root.querySelector('.inbox').outerHTML = caseHomeDeliveryHtml();
+  root.querySelector('.net').outerHTML = caseHomeOnlineHtml();
+  caseHomeRenderRecords();
+  caseHomeAgenda();
+}
+async function loadCaseHome(refresh) {
+  const h = caseHome, seq = ++h.request;
+  h.day = formatDateInput(new Date());
+  h.refreshAt = Date.now();
+  const end = formatDateInput(addDays(new Date(), 29));
+  // Initial boot already starts snapshot validation after the pending edits have been flushed.
+  const tasks = [
+    api(`/api/case-manager/events?start=${h.day}&end=${end}&limit=3000`).then(data => {
+      if (seq !== h.request) return;
+      h.events = data.items || [];
+      h.agendaError = '';
+      caseHomeAgenda();
+    }, () => {
+      if (seq !== h.request) return;
+      h.events = [];
+      h.agendaError = '近期安排读取失败，请刷新重试';
+      caseHomeAgenda();
+    }),
+    caseHomeLoadDeliveries(refresh),
+  ];
+  if (refresh && !state.offlineMode && !pendingCaseOps().length) tasks.push(syncOfflineSnapshot(true));
+  await Promise.all(tasks);
+}
+async function refreshCaseManagerPage(button) {
+  if (button.hasAttribute('aria-busy')) return;
+  button.setAttribute('aria-busy', 'true');
+  button.classList.add('busyq');
+  try {
+    if (activeTab === 'home' && window.frameElement && !state.offlineMode) void window.parent.loadHomeReminderCenter?.();
+    await refreshAll();
+  } catch (error) {
+    toast(error.message || '刷新失败，请重试');
+  } finally {
+    button.classList.remove('busyq');
+    button.removeAttribute('aria-busy');
+  }
+}
+function caseHomeVisible() {
+  return activeTab === 'home' && $('caseHome') && window.ApexLifecycle?.active !== false && !document.hidden;
+}
+let caseHomeResumeTimer;
+function caseHomeResume(event) {
+  clearTimeout(caseHomeResumeTimer);
+  if (!caseHomeVisible() || event.detail?.active === false) return caseHomeCloseStages();
+  // Another case tab may have saved changes seconds ago. Validate via ETag
+  // only once the user has settled on this tab, not on every focus/click.
+  const request = caseHome.request;
+  caseHomeResumeTimer = setTimeout(() => {
+    if (request === caseHome.request && caseHomeVisible() && window.__apexCaseManagerInteractive) {
+      void loadCaseHome(true);
+    }
+  }, 180);
+}
+window.addEventListener('apex:page-visibility', caseHomeResume);
+window.addEventListener('focus', event => {
+  if (caseHome.refreshAt && Date.now() - caseHome.refreshAt > 60000) caseHomeResume(event);
+});
+(window.ApexLifecycle?.interval || window.setInterval)(() => {
+  if (!caseHomeVisible() || !caseHome.day) return;
+  const newDay = caseHome.day !== formatDateInput(new Date());
+  if (newDay || (!state.offlineMode && Date.now() - caseHome.refreshAt >= 30000)) {
+    return loadCaseHome(newDay);
+  }
+}, 60000);
+
+function caseHomeSearchInput() {
+  const h = caseHome;
+  h.direct = null;
+  h.query = $('searchQ').value;
+  h.limit = 60;
+  h.confirmed = h.confirmedNumber = false;
+  caseHomeRows(false);
+}
+function caseHomeRows(keep) {
+  const h = caseHome, bucket = $('bucket'), typed = !!h.query.trim();
+  const previous = keep && h.found[h.index]?.c;
+  const current = previous && previous.numbers[h.proc];
+  const top = keep ? bucket.scrollTop : 0;
+  // 从收件直达的案名可能含“执行”等阶段词。输入新查询前始终按原案件 ID 定位。
+  const {f, found} = h.direct
+    ? caseHomeSearch(h.records.filter(c => c.id === h.direct.id), h.direct.field)
+    : caseHomeSearch(h.records, h.query);
+  if (h.direct?.number && found.length) {
+    const row = found[0];
+    row.inds = row.inds.filter(i => caseHomeCourtNumber(row.c.numbers[i].no) === h.direct.number);
+    if (row.inds.length !== 1) found.length = 0;
+  }
+  h.f = f;
+  h.found = found;
+  const index = previous ? found.findIndex(({c}) => c.id === previous.id) : -1;
+  h.index = Math.max(0, index);
+  const match = found[h.index];
+  const proc = index < 0 ? -1 : match.c.numbers.findIndex((n, i) =>
+    match.inds.includes(i) && n.no === current?.no && n.label === current?.label && n.court === current?.court);
+  if (index < 0) h.confirmed = false;
+  if (proc < 0) h.confirmedNumber = false;
+  h.proc = proc < 0 ? match?.inds[0] || 0 : proc;
+  h.limit = Math.max(h.limit, h.index + 1);
+  $('homeCases').classList.toggle('isSearching', typed);
+  bucket.classList.toggle('isquery', typed);
+  $('caseHome').querySelector('[data-act="clear"]').hidden = !typed;
+  $('leftTitle').innerHTML = typed ? `<h2>匹配案件</h2><small>共 ${found.length} 件</small>`
+    : `<h2>${caseHomeBtn('手头案件','all','','handhead','查看全部案件')}</h2>`;
+  const count = h.total ?? state.dashboard?.counts?.cases;
+  $('allnav').innerHTML = caseHomeBtn('全部案件 ' + esc(count ?? '') + caseHomeIcon('right',13),'all','','ghost','进入案件列表');
+  const rows = found.slice(0, h.limit).map(({c,inds},i) => {
+    const n = c.numbers[inds[0]], series = c.raw.case_kind === 'series';
+    const reason = typed ? esc(n.no || n.court || '') : esc(c.reason) + (c.last ? `<span>·</span>${esc(c.last)}` : '');
+    const stage = series ? '系列案' : n.stage;
+    const tone = n.arbitration ? 2 : /执行/.test(stage) ? 3 : /二审/.test(stage) ? 1 : 0;
+    const icon = `<span class="miniFolder ink${i%5}" aria-hidden="true"><span></span></span>`;
+    const desc = `<div class="descr"><b>${esc(c.name)}</b><small><span class="stage s${tone}">${esc(stage)}</span>${reason}</small></div>`;
+    const hub = series ? '系列案中台' : '案件中台';
+    return `<div class="liner" data-stella-case-id="${esc(c.id)}" data-stella-case-title="${esc(c.name)}">
+      ${caseHomeBtn(icon + desc,'choose',i,'cardrow',c.name)}
+      ${caseHomeBtn(hub + caseHomeIcon('jump',13),'hub',c.id,'hub',c.name+' · '+hub)}</div>`;
+  });
+  if (found.length > h.limit) rows.push(caseHomeBtn('查看更多匹配案件','more','','ghost'));
+  const message = !h.ready ? '正在读取案件…' : h.direct ? '无法唯一定位案件或程序，请核对关联信息'
+    : typed ? '未找到案件' : '暂无在办案件';
+  bucket.innerHTML = (h.error ? `<p class="home-error" role="status">${esc(h.error)}</p>` : '') +
+    (rows.join('') || `<div class="empty">${esc(h.error ? '' : message)}${typed ? caseHomeBtn('返回手头案件','clear','','ghost') : ''}</div>`);
+  caseHomeShow(index >= 0 && proc >= 0);
+  bucket.scrollTop = top;
+}
+function caseHomeAnswer(n, f) {
+  const value = caseHomeValue(n, f);
+  const byRole = f.key === 'jphone' ? [n.judgeLabel, n.judge] : f.key === 'cphone' ? [n.clerkLabel, n.clerk] : null;
+  const label = byRole ? byRole.filter(Boolean).join('　') : f.word || '案号';
+  const missing = n.unassigned || (byRole && n.contacts.filter(c => c.key === (f.key === 'jphone' ? 'judge' : 'clerk')).length > 1);
+  return `<div class="answer"><div class="ansname"><span class="pill">${esc(n.label)}</span><span>${esc(label)}</span></div>
+    <div class="ansrow"><b>${esc(value || (missing ? '需核对案件详情' : '未登记'))}</b>
+    ${value ? caseHomeBtn(caseHomeIcon('copy',15)+'复制','copy',value,'major','复制'+label) : ''}</div></div>`;
+}
+function caseHomeContact(person, f) {
+  const {key,label,name,phone} = person;
+  const phoneKey = key === 'judge' ? 'jphone' : key === 'clerk' ? 'cphone' : '';
+  const match = f.key === 'phones' || (key && (f.key === phoneKey || f.key === key));
+  const avatar = Array.from(name || label || '—')[0];
+  return `<div class="info contactBlock ${key === 'judge' ? 'judge' : 'clerk'}${match ? ' rowhit' : ''}">
+    <span class="portrait" aria-hidden="true">${esc(avatar)}</span>
+    <div class="pers"><div class="whoRow"><span class="val">${esc(name || '未登记')}</span><label>${esc(label)}</label></div>
+    <span class="phone">${phone ? caseHomeIcon('phone',13)+`<span class="${match && f.key === phoneKey ? 'hit':''}">${esc(phone)}</span>` : '暂无电话'}</span></div>
+    ${caseHomeCopyBtn(phone,label+'电话')}</div>`;
+}
+function caseHomeStageSelector(c, n, proc) {
+  const list = c.numbers;
+  if (list.length === 1) return `<span class="stage" title="${esc(n.stage)}">${esc(n.stage)}</span>`;
+  if (list.length <= 3 && list.map(x => x.label).join('').length <= 10) {
+    return `<div class="chooser" role="group" aria-label="办理程序">${list.map((x,i) =>
+      caseHomeBtn(esc(x.label),'stage',i,i===proc?'active':'',x.label+' '+x.no)).join('')}</div>`;
+  }
+  return `<button type="button" class="hp-switch" data-act="procedures" aria-expanded="false"
+    aria-label="切换办理程序，当前${esc(n.label)}，共 ${list.length} 项">
+    <span>${esc(n.label)}</span><small>共 ${list.length} 项</small>${caseHomeIcon('right',12)}</button>`;
+}
+
+// 仅在当前面板或菜单内筛选已加载的记录。保留原行和源记录标识，避免刷新后按位置打开别的记录。
+function caseHomeFilterPanel(dialog, restore) {
+  const input = dialog?.querySelector?.('.hp-search input');
+  if (!input) return;
+  const rows = Array.from(dialog.querySelectorAll('.hp-row'));
+  const filters = dialog.querySelectorAll('[data-filter]');
+  const status = dialog.querySelector('.hp-count');
+  const list = dialog.querySelector('.hp-list');
+  const empty = dialog.querySelector('.hp-empty');
+  let filter = restore?.filter || 'all';
+  const apply = () => {
+    const words = input.value.trim().split(/\s+/).map(caseHomeNorm).filter(Boolean);
+    let count = 0;
+    for (const row of rows) {
+      const inGroup = filter === 'all' || row.dataset.group === filter || (filter === 'pending' && row.dataset.pending);
+      const text = caseHomeNorm(row.textContent + (row.dataset.search || ''));
+      row.hidden = !inGroup || !words.every(word => text.includes(word));
+      if (!row.hidden) count++;
+    }
+    filters.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.filter === filter)));
+    if (status) status.textContent = `${count} 条`;
+    if (rows.length) empty.hidden = count > 0;
+    list.scrollTop = 0;
+  };
+  input.value = restore?.query || '';
+  input.addEventListener('input', apply);
+  input.addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229) return;
+    const visible = rows.filter(row => !row.hidden);
+    if (e.key === 'Enter' && visible.length === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+      visible[0].click();
+    }
+    if (e.key === 'ArrowDown' && visible.length) {
+      e.preventDefault();
+      visible[0].focus();
+    }
+  });
+  filters.forEach(b => b.addEventListener('click', () => { filter = b.dataset.filter; apply(); }));
+  apply();
+  if (restore) {
+    list.scrollTop = restore.top;
+    dialog.querySelector('.hp-body').scrollTop = restore.bodyTop;
+    rows.find(row => !row.hidden && row.dataset.ref === restore.ref)?.focus({preventScroll:true});
+  }
+}
+let homeStageMenu, homeStageTimer;
+function caseHomeCloseStages() {
+  if (!homeStageTimer && !homeStageMenu) return;
+  clearTimeout(homeStageTimer);
+  homeStageTimer = null;
+  if (!homeStageMenu) return;
+  const {trigger, menu, controller} = homeStageMenu;
+  homeStageMenu = null;
+  controller.abort();
+  trigger.setAttribute('aria-expanded', 'false');
+  trigger.removeAttribute('aria-controls');
+  menu.remove();
+}
+function caseHomePositionStages(event) {
+  if (!homeStageMenu) return;
+  const {menu,trigger} = homeStageMenu;
+  const box = trigger.getBoundingClientRect();
+  const bottom = innerHeight - parseFloat(getComputedStyle(menu).getPropertyValue('--hp-bottom'));
+  if (event?.type === 'scroll') {
+    const bounds = $('dataView').getBoundingClientRect();
+    if (box.top >= Math.min(bounds.bottom, bottom) ||
+        box.bottom <= Math.max(bounds.top, $('caseHome').getBoundingClientRect().top)) {
+      return caseHomeCloseStages();
+    }
+  }
+  const above = box.top - 18, below = bottom - box.bottom - 8;
+  const flip = below < 270 && above > below;
+  const x = box.left + (box.width - menu.offsetWidth) / 2;
+  menu.classList.toggle('hp-above', flip);
+  menu.style.left = Math.max(12, Math.min(x, innerWidth - menu.offsetWidth - 12)) + 'px';
+  menu.style.top = flip ? 'auto' : (box.bottom + 8) + 'px';
+  menu.style.bottom = flip ? (innerHeight - box.top + 8) + 'px' : 'auto';
+  menu.style.maxHeight = Math.min(398, flip ? above : below) + 'px';
+}
+function caseHomeStageLeave(e) {
+  if (e.pointerType !== 'mouse') return;
+  clearTimeout(homeStageTimer);
+  // 悬停预览随鼠标收起。开始输入或用键盘选项后，窗口缩放和移开指针都不应丢失查询。
+  homeStageTimer = homeStageMenu ? setTimeout(() => {
+    if (!homeStageMenu.menu.contains(document.activeElement)) caseHomeCloseStages();
+  }, 210) : null;
+}
+function caseHomeStageKey(c) {
+  return JSON.stringify([c.id, caseHome.proc, c.numbers.map(n => [n.label, n.no, n.court])]);
+}
+function caseHomeBindStages(trigger, c, keep) {
+  if (!homeStageMenu) {
+    clearTimeout(homeStageTimer);
+    homeStageTimer = null;
+  } else {
+    // 收件刷新也会重绘详情。程序未变时保留正在输入的查询、焦点和滚动位置。
+    if (!keep || !trigger || homeStageMenu.key !== caseHomeStageKey(c)) caseHomeCloseStages();
+    else {
+      homeStageMenu.trigger = trigger;
+      trigger.setAttribute('aria-expanded','true');
+      trigger.setAttribute('aria-controls',homeStageMenu.menu.id);
+      caseHomePositionStages();
+    }
+  }
+  if (!trigger?.addEventListener) return;
+  trigger.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse' || e.buttons) return;
+    if (homeStageMenu) {
+      clearTimeout(homeStageTimer);
+      homeStageTimer = null;
+    } else if (!homeStageTimer) {
+      homeStageTimer = setTimeout(() => caseHomeProcedures(trigger), 90);
+    }
+  });
+  trigger.addEventListener('pointerleave', caseHomeStageLeave);
+}
+function caseHomeProcedures(trigger, focus = false) {
+  clearTimeout(homeStageTimer);
+  homeStageTimer = null;
+  const c = caseHome.found[caseHome.index]?.c;
+  if (!trigger.isConnected || !caseHomeVisible() || !c || caseHomeHasOverlay()) return;
+  if (homeStageMenu) {
+    if (focus) homeStageMenu.menu.querySelector('input').focus({preventScroll:true});
+    return;
+  }
+  const menu = document.createElement('div');
+  menu.id = 'caseHomeStages';
+  menu.setAttribute('role','group');
+  menu.setAttribute('aria-label','切换办理程序');
+  const rows = c.numbers.map((n,i) => {
+    const selected = i === caseHome.proc;
+    const ref = JSON.stringify([c.id, i, n.label, n.no, n.court]);
+    return `<button type="button" class="hp-row${selected?' hp-current':''}" aria-pressed="${selected}"
+        data-act="procedure" data-ref="${esc(ref)}">
+      <span>${esc(n.stage)}</span>
+      <span><b>${esc(n.no || '案号未登记')}</b><small>${esc(n.court || '机构未登记')}</small></span>
+      ${selected ? caseHomeIcon('check',17) : ''}</button>`;
+  }).join('');
+  menu.innerHTML = `<label class="hp-search">${caseHomeIcon('find',16)}
+      <input autocomplete="off" spellcheck="false" aria-label="查找办理程序" placeholder="查找阶段、案号或机构">
+      <small class="hp-count" aria-live="polite"></small></label>
+    <div class="hp-list">${rows}<div class="hp-empty" hidden>没有匹配的办理程序</div></div>`;
+  $('caseHome').append(menu);
+  const controller = new AbortController();
+  const options = {capture:true, signal:controller.signal};
+  homeStageMenu = {trigger, menu, controller, key:caseHomeStageKey(c)};
+  trigger.setAttribute('aria-expanded','true');
+  trigger.setAttribute('aria-controls',menu.id);
+  caseHomeFilterPanel(menu);
+  caseHomePositionStages();
+  const input = menu.querySelector('input');
+  menu.querySelector('.hp-current')?.scrollIntoView({block:'nearest'});
+  if (focus) input.focus({preventScroll:true});
+  menu.addEventListener('pointerenter', () => clearTimeout(homeStageTimer));
+  menu.addEventListener('pointerleave', caseHomeStageLeave);
+  const outside = e => {
+    if (!menu.contains(e.target) && !homeStageMenu.trigger.contains(e.target)) caseHomeCloseStages();
+  };
+  document.addEventListener('pointerdown', outside, options);
+  document.addEventListener('focusin', outside, options);
+  const dismiss = () => {
+    if (menu.contains(document.activeElement)) homeStageMenu.trigger.focus({preventScroll:true});
+    caseHomeCloseStages();
+  };
+  input.addEventListener('apex:search-dismiss', dismiss);
+  document.addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      dismiss();
+    } else if (menu.contains(e.target) && e.target !== input && ['ArrowUp','ArrowDown'].includes(e.key)) {
+      e.preventDefault();
+      const rows = Array.from(menu.querySelectorAll('.hp-row:not([hidden])'));
+      const next = rows.indexOf(e.target) + (e.key === 'ArrowUp' ? -1 : 1);
+      (rows[next] || input).focus();
+    }
+  }, options);
+  window.addEventListener('resize', caseHomePositionStages, options);
+  // 只处理窗口失焦。菜单内从搜索框移到选项也会触发元素的 blur。
+  window.addEventListener('blur', caseHomeCloseStages, {signal:controller.signal});
+  document.addEventListener('scroll', e => {
+    if (e.target.contains(homeStageMenu.trigger)) caseHomePositionStages(e);
+  }, options);
+}
+function caseHomeShow(keep = false) {
+  const h = caseHome, match = h.found[h.index], f = h.f, details = $('dataView');
+  const hint = $('instruction');
+  const top = keep ? details.scrollTop : 0;
+  $('bucket').querySelectorAll('.liner').forEach((r,i) => {
+    r.classList.toggle('chosen', i === h.index);
+    const row = r.querySelector('.cardrow');
+    row.classList.toggle('act', i === h.index);
+    row.setAttribute('aria-pressed', String(i === h.index));
+    const { c, inds } = h.found[i];
+    if (c.numbers.length > 1 && c.raw.case_kind !== 'series') {
+      const n = c.numbers[i === h.index ? h.proc : inds[0]];
+      const badge = row.querySelector('.stage');
+      badge.textContent = n.stage;
+      if (h.query.trim()) badge.parentElement.replaceChildren(badge, n.no || n.court || '');
+    }
+  });
+  $('echo')?.remove();
+  h.copy = '';
+  if (!match) {
+    caseHomeCloseStages();
+    hint.textContent = '';
+    details.innerHTML = `<div class="empty">${h.ready ? '选择案件查看资料' : ''}</div>`;
+    return;
+  }
+  const {c, inds} = match, n = c.numbers[h.proc];
+  const choose = !h.confirmed && h.found.length > 1;
+  const stage = !h.confirmedNumber && inds.length > 1;
+  if (!choose && !stage) h.copy = caseHomeValue(n, f);
+  hint.innerHTML = choose ? '请选择案件' : stage ? '请选择办理程序' : h.copy ? `<kbd>↵</kbd>复制${esc(f.word || '案号')}` : '请核对案件详情';
+  const tabs = caseHomeStageSelector(c,n,h.proc);
+  const field = (label, key) => `<div class="info"><label>${esc(label)}</label><div class="field">
+    <span class="val${f.key===key?' hit':''}${key==='no' && n.no.startsWith('（')?' full-width-number':''}">${esc(n[key] || '未登记')}</span>${caseHomeCopyBtn(n[key],label)}</div>
+    ${key === 'court' && !n.arbitration && n.no ? caseHomeBtn('一张网 · 本案'+caseHomeIcon('jump',13),'onlineCase',c.id,'backnote') : ''}</div>`;
+  const people = caseHomeValue(n,{key:'parties',word:''});
+  const partyRows = n.parties.map(p => {
+    const hit = f.key === 'parties' || (f.key === 'party' && (f.word === '委托人' ? p.client : f.word === p.role));
+    return `<div class="info"><label>${esc(p.role)}</label><span class="val${hit?' hit':''}">${esc(p.name)}</span>
+      ${p.client && p.role !== '委托人' ? '<span class="client">委托人</span>' : ''}${caseHomeCopyBtn(p.name,p.role)}</div>`;
+  });
+  const contacts = [...n.contacts];
+  if (!contacts.some(p => p.key === 'judge')) contacts.unshift({key:'judge',label:n.judgeLabel});
+  if (!contacts.some(p => p.key === 'clerk')) contacts.push({key:'clerk',label:n.clerkLabel});
+  details.innerHTML = `<div class="head"><h2 title="${esc(c.name)}">${esc(c.name)}</h2>${tabs}
+      ${caseHomeBtn('案件详情'+caseHomeIcon('jump',14),'detail',c.id,'view')}</div>
+    <div class="vdetails"><div class="facts">${field('案号','no')}${field(n.courtLabel,'court')}</div>
+    <div class="people"><div class="participants"><b>当事人</b>${people ? caseHomeBtn(caseHomeIcon('copy',14)+'复制全部','copy',people,'backnote','复制全部当事人') : ''}</div>
+      ${partyRows.join('') || '<small>暂无登记的当事人</small>'}</div>
+    <div class="contacts">${contacts.map(p=>caseHomeContact(p,f)).join('')}</div>
+    ${n.unassigned ? caseHomeBtn('另有联系方式待核对 · 查看案件详情','detail',c.id,'ghost unassigned') : ''}</div>`;
+  details.scrollTop = top;
+  caseHomeBindStages(details.querySelector('.hp-switch'), c, keep);
+  if (h.query.trim() && h.found.length === 1) {
+    const opts = ['案号', n.arbitration?'仲裁机构':'法院', '当事人', n.arbitration?'仲裁员电话':'法官电话', n.arbitration?'秘书电话':'书记员电话'];
+    const extra = document.createElement('div');
+    extra.id = 'echo';
+    extra.innerHTML = (h.confirmedNumber ? [h.proc] : inds).map(i => caseHomeAnswer(c.numbers[i],f)).join('') +
+      `<div class="try">${opts.map(t=>caseHomeBtn(t,'shortcut',t,t===f.word?'on':'')).join('')}</div>`;
+    $('bucket').append(extra);
+  }
+}
+function caseHomeAgenda(expanded = false) {
+  if (!$('nextDates')) return;
+  const h = caseHome, today = parseDateLoose(h.day) || new Date();
+  const end = addDays(today, h.range - 1);
+  const todayKey = formatDateInput(today), tomorrow = formatDateInput(addDays(today,1));
+  const last = formatDateInput(end);
+  const dayText = d => `${d.getMonth()+1}月${d.getDate()}日`;
+  const rows = [];
+  for (const [i, event] of h.events.entries()) {
+    const date = dateOnly(event.due_at);
+    if (date < todayKey || date > last) continue;
+    const d = parseDateLoose(date);
+    if (!d) continue;
+    const name = date === todayKey ? '今天' : date === tomorrow ? '明天' : '周' + '日一二三四五六'[d.getDay()];
+    const time = fmt(event.due_at).slice(11,16);
+    const hearing = event.item_type === 'hearing';
+    const changed = hearing && caseHomeReschedule(event);
+    const kind = changed ? 2 : hearing ? 1 : event.item_type === 'todo' && !/截止|届满/.test(event.event_type) ? 0 : 3;
+    const label = changed ? '原定开庭' : event.reminder_status || event.event_type || event.label;
+    const title = event.title || event.case_no || event.detail || event.label;
+    const html = `<span class="when"><b>${name}</b><small>${dayText(d)}</small></span><span class="sepmark"></span>
+      <span class="whenbody"><strong>${esc(label)}${changed ? '<em>待核对</em>' : ''}</strong><small>${esc(title)}</small></span>
+      <time>${esc(time || '全天')}</time>${expanded ? caseHomeIcon('right',13) : ''}`;
+    rows.push(caseHomeBtn(html, 'event', i, `dated type${kind} ${date===todayKey?'isToday':''}`, [date,time,label,title,changed?'待核对':''].join(' ')));
+    if (!expanded && rows.length === 60) break;
+  }
+  const message = h.agendaError || (h.day ? '近期暂无安排' : '正在读取安排…');
+  const html = rows.join('') || `<div class="home-blank">${esc(message)}</div>`;
+  if (expanded) {
+    // A background refresh can change the indices while the dialog is open.
+    $('caseHomePanel').agendaEvents = h.events;
+    caseHomePanel('近期安排', `<div class="aglist">${html}</div>`, {
+      layout: 'agenda', icon: 'cal', subtitle: `${dayText(today)} — ${dayText(end)} · ${rows.length} 项`
+    });
+    return;
+  }
+  const host = $('nextDates'), scroll = host.scrollTop;
+  host.innerHTML = html;
+  host.scrollTop = scroll;
+  const heading = $('caseHome').querySelector('[data-act="plan"]');
+  heading.innerHTML = '近期安排'+(rows.length>4 ? `<span class="rangeCount">${rows.length===60?'60+':rows.length}</span>` : '') + caseHomeIcon('right',14);
+  for (const b of $('ranges').children) b.setAttribute('aria-pressed',String(Number(b.dataset.ref) === h.range));
+}
+function caseHomePick(index) {
+  const h = caseHome;
+  if (!h.found[index]) return;
+  h.index = index;
+  h.confirmed = true;
+  h.confirmedNumber = false;
+  h.proc = h.found[index].inds[0];
+  caseHomeTrack(h.found[index].c.id);
+  if (index >= h.limit) { h.limit += 60; caseHomeRows(true); }
+  else caseHomeShow();
+  $('bucket').children[index + Number(!!h.error)]?.scrollIntoView({block:'nearest'});
+}
+function caseHomeSelectById(id, caseNo) {
+  const h = caseHome;
+  const item = h.records.find(c => c.id === String(id));
+  if (!item) return toast('该案件不在当前在办案件中');
+  const number = caseHomeCourtNumber(caseNo);
+  h.direct = {id:item.id, number, field:''};
+  h.query = $('searchQ').value = item.name;
+  caseHomeRows(false);
+  if (!h.found.length) return toast('无法唯一匹配办理程序，请核对关联案号');
+  caseHomePick(0);
+}
+async function caseHomeCopy(text) {
+  if (!text) return toast($('instruction').textContent || '请选择需要复制的内容');
+  toast(await copyPlainText(text) ? '已复制' : '复制失败，请检查剪贴板权限');
+}
+function caseHomeChangeStage(i) {
+  const h = caseHome, match = h.found[h.index];
+  if (!match?.c.numbers[i]) return;
+  const n = match.c.numbers[i];
+  if (h.direct && !match.inds.includes(i)) {
+    // 手动切换后解除送达案号的限定，仍然保留关联案件。
+    h.direct.number = '';
+    caseHomeRows(false);
+  } else if (!match.inds.includes(i)) {
+    // A procedure-specific query must never continue to describe another number.
+    const id = match.c.id;
+    const q = [n.no || match.c.raw.title, h.f.word].filter(Boolean).join(' ');
+    $('searchQ').value = h.f.stage && n.stage ? h.query.replace(h.f.stage, n.stage) : q;
+    caseHomeSearchInput();
+    let idx = h.found.findIndex(row => row.c.id === id && row.inds.includes(i));
+    if (idx < 0) {
+      $('searchQ').value = q;
+      caseHomeSearchInput();
+      idx = h.found.findIndex(row => row.c.id === id && row.inds.includes(i));
+    }
+    if (idx < 0) caseHomeSelectById(id);
+    else h.index = idx;
+  }
+  h.proc = i;
+  h.confirmed = h.confirmedNumber = true;
+  caseHomeShow();
+  $('dataView').querySelector('.chooser .active, .hp-switch')?.focus({preventScroll:true});
+}
+async function caseHomeAction(event) {
+  const button = event.target.closest('button[data-act]');
+  if (!button) return;
+  const {act,ref} = button.dataset, k = Number(ref), h = caseHome;
+  const selected = h.found[h.index]?.c;
+  try {
+    switch (act) {
+      case 'all': return switchTab('cases');
+      case 'clear': $('searchQ').value = ''; caseHomeSearchInput(); $('searchQ').focus(); return;
+      case 'more': h.limit += 60; return caseHomeRows(true);
+      case 'choose': return caseHomePick(k);
+      case 'stage': return caseHomeChangeStage(k);
+      case 'procedures': return caseHomeProcedures(button, true);
+      case 'procedure': {
+        const [id, i, label, no, court] = JSON.parse(ref);
+        const n = selected?.numbers[i];
+        caseHomeCloseStages();
+        if (selected?.id !== id || !n || n.no !== no || n.label !== label || n.court !== court) {
+          return toast('案件资料已更新，请重新选择办理程序');
+        }
+        return caseHomeChangeStage(i);
+      }
+      case 'copy': {
+        if (!button.closest('#caseHomePanel')) return await caseHomeCopy(ref);
+        const ok = await copyPlainText(ref);
+        const target = button.parentElement.querySelector('[role="status"]');
+        if (target) {
+          target.textContent = ok ? '已复制' : '复制失败';
+          setTimeout(() => { target.textContent = ''; }, 1600);
+        }
+        return;
+      }
+      case 'detail': return await openDetail('cases', k);
+      case 'hub': {
+        const row = h.records.find(c => c.id === ref);
+        if (!row) return;
+        if (row.raw.case_kind === 'series') return await openSeriesWorkspace(k,'overview');
+        return openCaseWorkflows(k,row.raw.title);
+      }
+      case 'shortcut': {
+        const query = h.query.normalize('NFKC').trim();
+        const prior = h.f.word;
+        const key = prior ? query.replace(new RegExp(prior.split('').join('[的\\s]*')+'$'), '').trim() : query;
+        $('searchQ').value = key + ' ' + ref;
+        if (h.direct) {
+          h.direct.field = ref;
+          h.query = $('searchQ').value;
+          caseHomeRows(true);
+        } else caseHomeSearchInput();
+        $('searchQ').focus();
+        return;
+      }
+      case 'onlineCase': return await caseHomeOpenCourt(selected.raw, selected.numbers[h.proc].no);
+      case 'range': h.range = k; $('nextDates').scrollTop = 0; return caseHomeAgenda();
+      case 'plan': return caseHomeAgenda(true);
+      case 'event': {
+        const entry = (button.closest('#caseHomePanel')?.agendaEvents || h.events)[k];
+        if (!entry) return;
+        const change = entry.item_type === 'hearing' && caseHomeReschedule(entry);
+        caseHomeClosePanel();
+        if (change) return await caseHomeDeliveryAction(change.action, String(change.ref), button);
+        return openCalendarEvent(entry);
+      }
+      case 'close': return caseHomeClosePanel();
+      default: return await caseHomeDeliveryAction(act,ref,button);
+    }
+  } catch (error) { toast(error.message || '暂时无法打开，请重试'); }
+}
+function caseHomeHasOverlay() {
+  return !!document.querySelector('.drawer.show, .series-workspace.show, .client-manager.show, dialog[open], .modal-overlay.show');
+}
+// 宿主收到页面上下文消息前，抽屉可能已经打开，直接检查当前页面。
+function isCaseHomeAvailable() {
+  return activeTab === 'home' && !caseHomeHasOverlay();
+}
+function focusCaseHomeLookup() {
+  if (isCourtOnlineMode || isTeamExpensesMode) return;
+  if (caseHomeHasOverlay()) {
+    toast('请先返回案件页面');
+    return;
+  }
+  const h = caseHome;
+  if (activeTab !== 'home') {
+    if (state.caseListEditing) return toast('请先结束列表编辑');
+    h.lookup = {tab:activeTab, q:state.q, field:state.searchField, due:state.due, top:document.querySelector('.table-wrap')?.scrollTop || 0};
+    switchTab('home');
+  }
+  const search = $('searchQ');
+  if (!search) { h.focusOnRender = true; return; }
+  search.focus();
+  search.select();
+}
+function caseHomeKeys(e) {
+  if (e.isComposing || e.keyCode === 229) return;
+  const h = caseHome;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    caseHomePick(Math.max(0, Math.min(h.found.length-1,h.index + (e.key === 'ArrowDown'?1:-1))));
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    void caseHomeCopy(h.copy);
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    if (h.lookup) {
+      const previous = h.lookup;
+      switchTab(previous.tab, previous);
+    } else if (e.target.value) {
+      e.target.value = '';
+      caseHomeSearchInput();
+    } else e.target.blur();
+  }
+}
 
 // 从会话恢复案件详情或系列案后，不能再用默认“案件列表”覆盖已上报的具体名称。
 boot().catch(error => {

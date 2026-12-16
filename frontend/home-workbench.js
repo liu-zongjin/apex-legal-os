@@ -38,10 +38,11 @@
   function openStats() { openCaseStatsTab(); }
   document.querySelectorAll('[data-case-stats]').forEach(b => b.onclick = openStats);
   function caseView(view, create = false) {
+    if (!view && !create) return openCaseManagerTab({ initialTab: 'home' });
     openCaseManagerTab();
     const tab = tabState.tabs.find(t => t.id === tabState.activeTabId);
     const frame = tab && document.getElementById(tab.id)?.querySelector('iframe');
-    if (!frame || (!view && !create)) return;
+    if (!frame) return;
     const navigate = () => { try { const w = frame.contentWindow; w.switchTab(view || 'cases'); if (create) w.openNewCaseDetail(); } catch (_) { if (typeof showToast === 'function') showToast('打开案件页面失败，请重试', 'warning'); } };
     if (frame.contentDocument?.readyState === 'complete' && typeof frame.contentWindow.switchTab === 'function') navigate();
     else frame.addEventListener('load', navigate, {once:true});

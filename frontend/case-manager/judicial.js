@@ -49,23 +49,29 @@ function judicialStatusBadge(status) {
   return `<span class="jm-badge ${cls}">${esc(JM_STATUS_LABELS[status] || status || '待处理')}</span>`;
 }
 
+let judicialListLoadSequence = 0;
 async function loadJudicialMessages(preserveScroll = false) {
+  const sequence = ++judicialListLoadSequence;
   if (state.offlineMode) {
     state.judicialMessages.statusData = null;
-    return renderJudicialMessages();
+    if (activeTab === 'judicialMessages') renderJudicialMessages();
+    return;
   }
   const jm = state.judicialMessages;
-  const params = new URLSearchParams({ page:String(jm.page), page_size:String(jm.pageSize) });
-  if (jm.q) params.set('q', jm.q);
-  if (jm.status) params.set('status', jm.status);
-  if (jm.category) params.set('category', jm.category);
-  if (jm.dateFrom) params.set('date_from', jm.dateFrom);
-  if (jm.dateTo) params.set('date_to', jm.dateTo);
-  if (jm.newOnly) params.set('new_only', '1');
+  const {page, q, status, category, dateFrom, dateTo, newOnly} = jm;
+  const params = new URLSearchParams({ page:String(page), page_size:String(jm.pageSize) });
+  if (q) params.set('q', q);
+  if (status) params.set('status', status);
+  if (category) params.set('category', category);
+  if (dateFrom) params.set('date_from', dateFrom);
+  if (dateTo) params.set('date_to', dateTo);
+  if (newOnly) params.set('new_only', '1');
   try {
     const previousNewCount = Number(jm.statusData?.new_count || 0);
     const hadPreviousStatus = Boolean(jm.statusData);
     const [statusData, listData] = await Promise.all([api(`${JM_API}/status`), api(`${JM_API}?${params}`)]);
+    if (sequence !== judicialListLoadSequence || state.offlineMode) return;
+    jm.loadedFilters = {page, q, status, category, dateFrom, dateTo, newOnly};
     jm.statusData = statusData;
     jm.items = listData.items || [];
     jm.total = Number(listData.total || 0);
@@ -74,14 +80,19 @@ async function loadJudicialMessages(preserveScroll = false) {
     const currentNewCount = Number(statusData.new_count || 0);
     const badge = $('judicialMessageBadge');
     if (badge) {
+      const changed = badge.textContent !== String(pending) || badge.classList.contains('has-new') !== (currentNewCount > 0);
       badge.textContent = pending;
       badge.classList.toggle('has-new', currentNewCount > 0);
+      if (changed) updateCaseNavGlass();
       badge.title = currentNewCount ? `待处理 ${pending} 条，其中新增 ${currentNewCount} 条` : `待处理 ${pending} 条`;
     }
     if (hadPreviousStatus && currentNewCount > previousNewCount) {
       toast(`新收到 ${currentNewCount - previousNewCount} 条司法短信，请及时查看`);
     }
   } catch (e) {
+    if (sequence !== judicialListLoadSequence) return;
+    // If the query failed, keep the controls consistent with the rows still on screen.
+    if (jm.loadedFilters) Object.assign(jm, jm.loadedFilters);
     toast(e.message || '司法短信加载失败');
   }
   if (activeTab === 'judicialMessages') renderJudicialMessages(preserveScroll);
@@ -304,7 +315,7 @@ function renderJudicialMessages(preserveScroll = false) {
     </article>`;
   }).join('') : `<div class="empty">当前筛选条件下没有司法短信</div>`;
   const totalPages = Math.max(1, Math.ceil(jm.total / jm.pageSize));
-  const pagerHtml = totalPages > 1 ? `<div class="jm-pager"><button class="btn" ${jm.page<=1?'disabled':''} onclick="state.judicialMessages.page--;loadJudicialMessages()">上一页</button><span>第 ${jm.page}/${totalPages} 页 · 共 ${jm.total} 条</span><button class="btn" ${jm.page>=totalPages?'disabled':''} onclick="state.judicialMessages.page++;loadJudicialMessages()">下一页</button></div>` : '';
+  const pagerHtml = totalPages > 1 ? `<div class="jm-pager"><button class="btn" ${jm.page<=1?'disabled':''} onclick="state.judicialMessages.page=${jm.page - 1};loadJudicialMessages()">上一页</button><span>第 ${jm.page}/${totalPages} 页 · 共 ${jm.total} 条</span><button class="btn" ${jm.page>=totalPages?'disabled':''} onclick="state.judicialMessages.page=${jm.page + 1};loadJudicialMessages()">下一页</button></div>` : '';
   content.innerHTML = `<section class="jm-page">
     <div class="jm-hero-wrap">
       <header class="jm-hero">

@@ -2697,8 +2697,37 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
             "party": [k for k, _ in sorted(party_count.items(), key=lambda kv: (-kv[1], kv[0]))][:400],
         }
 
+    def home_record_summaries(conn, source, where, params, page, page_size):
+        # Separate budgets keep a busy message stream from hiding court tasks.
+        # Never expose source URLs, staging paths or the raw official payload.
+        items = {}
+        for predicate, limit in (("r.kind<>'todo'", page_size), ("r.kind='todo'", 2)):
+            rows = conn.execute(f"""
+                SELECT r.id,r.kind,r.title,r.content,r.published_at,r.stored_at,r.updated_at,r.unread,
+                       r.delivery_status,r.case_number,r.case_name,r.court_name,
+                       r.linked_case_id,c.title AS linked_case_title
+                FROM {source} WHERE {where} AND {predicate}
+                ORDER BY datetime(COALESCE(NULLIF(r.published_at,''),r.stored_at)) DESC,r.id DESC
+                LIMIT ? OFFSET ?""", [*params, limit, (page - 1) * limit])
+            for row in rows:
+                items[row["id"]] = dict(row, unread=bool(row["unread"]), attachments=[], case_archive_count=0)
+        if items:
+            files = conn.execute(f"""
+                SELECT a.record_id,a.filename,EXISTS(
+                    SELECT 1 FROM case_manager_files f WHERE f.source_type='court_online_attachment'
+                    AND f.source_id=a.id AND f.case_id=r.linked_case_id) AS archived
+                FROM case_manager_court_online_attachments a
+                JOIN case_manager_court_online_records r ON r.id=a.record_id
+                WHERE a.record_id IN ({','.join('?' for _ in items)}) ORDER BY a.id""", list(items))
+            for file in files:
+                item = items[file["record_id"]]
+                item["attachments"].append({"filename": file["filename"]})
+                item["case_archive_count"] += file["archived"]
+        return {"items": list(items.values())}
+
     @app.get("/api/case-manager/court-online/records")
-    def list_records(kind: str = "", q: str = "", unread: bool = False, page: int = 1, page_size: int = 50, case_no: str = "", court: str = "", party: str = ""):
+    def list_records(kind: str = "", q: str = "", unread: bool = False, page: int = 1, page_size: int = 50,
+                     case_no: str = "", court: str = "", party: str = "", home: bool = False):
         if kind and kind not in ALLOWED_KINDS: raise HTTPException(status_code=422, detail="无效的记录类型")
         page, page_size = max(1, page), min(max(1, page_size), 100)
         clauses, params = ["r.account_id=?"], [_active_account_id()]
@@ -2729,6 +2758,8 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
         where = " AND ".join(clauses)
         with get_db() as conn:
             source = "case_manager_court_online_records r LEFT JOIN case_manager_cases c ON c.id=r.linked_case_id"
+            if home:
+                return home_record_summaries(conn, source, where, params, page, page_size)
             total = int(conn.execute(f"SELECT COUNT(*) FROM {source} WHERE {where}", params).fetchone()[0])
             rows = conn.execute(f"SELECT r.*, c.title AS linked_case_title FROM {source} WHERE {where} ORDER BY r.unread DESC,datetime(r.published_at) DESC,r.id DESC LIMIT ? OFFSET ?", [*params, page_size, (page-1)*page_size]).fetchall()
             counts = conn.execute("SELECT kind, COUNT(*) AS n FROM case_manager_court_online_records WHERE account_id=? GROUP BY kind", (_active_account_id(),)).fetchall()

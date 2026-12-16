@@ -237,6 +237,33 @@ function openDayAgenda(date) {
   $('drawer').classList.add('show');
   $('drawer').classList.add('detail-mode');
 }
+function calendarEventDetailHtml(event) {
+  const title = event.reminder_status || event.event_type || event.label || '事项';
+  const dateLabel = event.reminder_status === '待核送达日' ? '短信接收日期' : event.reminder_status ? '判决送达日期' : '时间';
+  const remaining = event.reminder_status ? '' : daysLeftText(event.days_left);
+  const rows = caseNoCourtRows(event.case_no, event.court);
+  const field = (label, value) => String(value ?? '').trim()
+    ? `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>` : '';
+  const content = field('事项内容', event.detail);
+  const caseFields = field('案件名称', event.title) + field('案件类型', event.case_type);
+  const contacts = field('裁判机关经办人联系方式', event.court_contact) + field('委托方及对方联系方式', event.party_contact);
+  const contactHtml = event.item_type === 'hearing'
+    ? `<div id="hearingContactSection" data-contact-token="calendar-hearing-${Number(event.id || 0)}" data-contact-case-id="${Number(event.case_id || 0)}"><section class="detail-section contact-section"><h3>联系与备忘</h3><div class="contact-hub"><div class="contact-hub-grid"><span class="contact-empty">正在加载联系方式…</span></div></div></section></div>`
+    : contacts ? `<dl class="event-fields">${contacts}</dl>` : '';
+  return `<article class="calendar-event-view">
+    <div class="event-overview">
+      <h3>${esc(title)}</h3>
+      ${event.due_at ? `<div class="event-time"><span>${dateLabel}</span><strong>${esc(fmt(event.due_at))}</strong>
+        ${remaining ? `<span class="event-remaining ${calendarEventAttention(event)}">${esc(remaining)}</span>` : ''}</div>` : ''}
+    </div>
+    ${content ? `<dl class="event-content">${content}</dl>` : ''}
+    ${caseFields || rows.length ? `<section class="event-case">
+      ${caseFields ? `<dl class="event-fields">${caseFields}</dl>` : ''}
+      ${rows.map(([no, court]) => `<dl class="event-fields">${field('案号', no)}${field('受理机构', court)}</dl>`).join('')}
+    </section>` : ''}
+    ${contactHtml}
+  </article>`;
+}
 function openCalendarEvent(event) {
   if (event.series_group) {
     const isHearingGroup = event.item_type === 'hearing';
@@ -247,32 +274,16 @@ function openCalendarEvent(event) {
     if (isHearingGroup) loadSeriesGroupChildContacts(event);
     return;
   }
-  $('drawerTitle').textContent = `${event.label}详情`;
-  const isHearing = event.item_type === 'hearing';
-  const hearingContactHtml = isHearing
-    ? `<div id="hearingContactSection" data-contact-token="calendar-hearing-${Number(event.id || 0)}" data-contact-case-id="${Number(event.case_id || 0)}"><section class="detail-section contact-section"><h3>联系与备忘</h3><div class="contact-hub"><div class="contact-hub-grid"><span class="contact-empty">正在加载联系方式…</span></div></div></section></div>`
-    : detailSection('联系方式', [
-      ['裁判机关经办人联系方式', event.court_contact, true],
-      ['委托方及对方联系方式', event.party_contact, true],
-    ]);
-  $('drawerBody').innerHTML = `
-    ${detailSection('重要信息', [
-      ['案件名称', event.title],
-      ['案件类型', event.case_type],
-      ['事项类型', event.reminder_status || `${event.label}${event.event_type ? `：${event.event_type}` : ''}`],
-      [event.reminder_status === '待核送达日' ? '短信接收日期' : event.reminder_status ? '判决送达日期' : '时间', fmt(event.due_at)],
-      ...(!event.reminder_status ? [['剩余时间', daysLeftText(event.days_left)]] : []),
-      ['事项内容', event.detail, true],
-      ['来源', event.source_message_id ? (event.message_created_mode === 'auto' ? '司法短信自动创建' : '司法短信人工确认') : '人工录入'],
-    ])}
-    ${miniTable('案号及受理机构', ['案号','受理机构'], caseNoCourtRows(event.case_no, event.court))}
-    ${hearingContactHtml}
-  `;
-  if (isHearing) loadHearingContactSection(event);
+  const source = event.source_message_id ? (event.message_created_mode === 'auto' ? '司法短信自动创建' : '司法短信人工确认') : '人工录入';
+  $('drawerTitle').innerHTML = `<span class="event-symbol">${caseHomeIcon('cal', 21)}</span>${esc(event.label || '事项')}详情`;
+  $('drawerBody').innerHTML = calendarEventDetailHtml(event);
+  $('drawerBody').scrollTop = 0;
+  if (event.item_type === 'hearing') loadHearingContactSection(event);
   $('drawerFoot').innerHTML = `
     <button class="btn" onclick="closeEditor()">关闭</button>
     ${event.source_message_id ? `<button class="btn" onclick="closeEditor();switchTab('judicialMessages');setTimeout(()=>openJudicialMessage(${Number(event.source_message_id)}),80)">查看原短信</button>` : ''}
     ${Number(event.case_id) > 0 ? `<button class="btn primary" onclick="openDetail('cases', ${Number(event.case_id)}).catch(error=>toast(error.message || '案件详情加载失败'))">打开案件</button>` : ''}
+    <span class="event-source">来源<strong>${source}</strong></span>
   `;
   $('drawerMask').classList.add('show');
   $('drawer').classList.add('show');

@@ -1,5 +1,41 @@
 # APEX System Map
 
+## Case home and startup (2026-12-17)
+
+`/case-manager?tab=home` uses the same per-workspace iframe and restoration
+mechanism as the case list. The bare route still opens the list.
+`caseManagerContext.pageKey` identifies the current view to the parent.
+A new launch reads `legal_kb_launch_workspace` locally (knowledge by default,
+or case), reuses an idle case home or opens a separate one, and keeps existing
+tabs. Explicit navigation and reloads retain their own targets.
+The existing `return_home` action resolves the current launch preference at
+invocation time. Clicking the case group always targets case home, while
+hovering or using its chevron selects existing pages. An open drawer or
+dialog prevents reuse. The host uses the existing `data-tab-type="case_manager"`
+attribute for navigation styles shared across views. `case-home-page` still identifies home for reminders.
+Before restoration the host reads the optional IndexedDB overrides in
+`stella-local-workspace/workspace`. Launch target, delay, ready switch and
+the tab snapshot normally use localStorage. Once a key overflows, its
+IndexedDB copy takes priority on subsequent launches. The current window
+still checks sessionStorage first for its own tab snapshot.
+
+The case home projects the existing offline snapshot and calendar events.
+Returning to a tab validates its snapshot via ETag. Unsynced edits take
+priority. A failed cache write leaves the newer data available online only.
+Procedure selection is local to the tab. The searchable menu opens on hover
+without moving focus, or via click or keyboard. It validates the case ID,
+stage, full case number and court again before applying a choice.
+`cm_home_activity_v1` stores up to 240 local tuples of numeric case ID, visit
+or edit, and timestamp for up to 60 days of ranking. No query text or contact
+data is included. The home projections on `judicial-messages?home=true`,
+`court-online/records?home=true`, and `court-online/readings?cache_only=true`
+read local records. When the recent readings page is incomplete, opening
+a case filters the current account's cached readings by normalized `case_no`
+before pagination. The existing unread mail reminder feed adds subject/sender
+classification and sends a same-origin `apex:case-mail-updated` version 1
+invalidation signal without message data. These previews do not acknowledge
+service, fetch attachments, or submit filings.
+
 ## Workspace loading and verified reuse (2026-12-08)
 
 The homepage starts reminders without waiting for knowledge sidebar counts.

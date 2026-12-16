@@ -43,6 +43,7 @@ const history = [
 
 async function serve(route) {
   const url = new URL(route.request().url());
+  if (url.origin !== origin) return route.abort();
   const name = url.pathname;
   if (name.startsWith('/api/')) {
     let json = { items: [], total: 0 };
@@ -57,6 +58,9 @@ async function serve(route) {
     if (name === '/api/tag-categories') json = [{ id: 2, name: '示例库', count: 1, tags: [] }];
     if (name === '/api/case-manager/cases') {
       json = url.searchParams.get('case_id') === '901' ? sampleCase : { items: [sampleCase], total: 1 };
+    }
+    if (name === '/api/case-manager/offline-snapshot') {
+      json = { cases: { active: [sampleCase], archived: [] }, todos: [], hearings: [], preservations: [], appeals: [] };
     }
     if (name === courtApi + '/status') {
       json = { record_count: 259, todo_count: 29, message_count: 160, delivery_count: 70, case_count: 168,
@@ -116,6 +120,313 @@ async function checkDesktopTabBar(page) {
   assert.ok(layout.tabClickable && layout.contentClickable, 'The shadow must not intercept tab or workspace clicks');
 }
 
+async function checkLaunchWorkspace(page) {
+  const frame = page.frameLocator('.tab-page.active > iframe.tab-iframe');
+  const choose = async workspace => {
+    await page.evaluate(() => openSettingsModal('appearance'));
+    await page.locator('#settings-section-launch .settings-section-head').click();
+    const button = page.locator(`[data-launch-workspace="${workspace}"]`);
+    await button.click();
+    assert.equal(await button.getAttribute('aria-pressed'), 'true');
+    await page.evaluate(() => closeSettingsModal());
+  };
+  const launch = async query => {
+    await page.goto(origin + '/?native-shell=1&' + query);
+    await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
+  };
+  const current = () => page.evaluate(() => tabState.activeTabId);
+  const caseIds = () => page.evaluate(() => tabState.tabs.filter(t => t.type === TAB_TYPES.CASE_MANAGER).map(t => t.id));
+  const visibleHome = () => frame.locator('#tabs [data-tab="home"].active').waitFor();
+
+  await launch('launch=1');
+  assert.equal(await current(), 'main');
+  await choose('case');
+  assert.equal(await current(), 'main', 'setting the next launch must not switch pages');
+  await launch('launch=2');
+  await visibleHome();
+  const first = await current();
+  await frame.locator('#tabs [data-tab="todos"]').click();
+  await page.waitForFunction(() => tabState.tabs.find(t => t.id === tabState.activeTabId).data.pageKey === 'todos');
+  assert.equal(await page.locator('.tab-page.active.case-home-page').count(), 0);
+  await page.reload();
+  await checkWorkspace(page, 'case_manager', first);
+  await frame.locator('#tabs [data-tab="todos"].active').waitFor();
+
+  await launch('launch=3');
+  await visibleHome();
+  const second = await current();
+  assert.notEqual(first, second, 'the task list must have its own workspace');
+  const tabs = await caseIds();
+  // A new web view restores the shell from localStorage without per-frame session keys.
+  await page.evaluate(() => {
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith('case-manager:')) sessionStorage.removeItem(key);
+  });
+  await launch('launch=4');
+  await visibleHome();
+  assert.equal(await current(), second);
+  assert.deepEqual(await caseIds(), tabs, 'reuse the existing home on a fresh launch');
+  await page.evaluate(id => switchTab(id), first);
+  await frame.locator('#tabs [data-tab="todos"].active').waitFor();
+  await launch('reload=100');
+  assert.equal(await current(), first);
+  await frame.locator('#tabs [data-tab="todos"].active').waitFor();
+  await launch('manual=home');
+  await page.waitForFunction(() => tabState.activeTabId === 'main');
+  await page.evaluate(() => openRegisteredLegalTool('case_manager'));
+  await visibleHome();
+  await choose('knowledge');
+  await launch('launch=5');
+  assert.equal(await current(), 'main');
+  assert.equal((await caseIds()).length, tabs.length + 1);
+
+  // The original shortcut still opens a separate list. Lookup only borrows
+  // that page, then returns to its own query without adding another tab.
+  await page.keyboard.press('Alt+4');
+  const search = frame.locator('.jm-search-field [data-apex-page-search]');
+  await search.fill('匿名');
+  const listId = await current();
+  await search.press('Alt+5');
+  await visibleHome();
+  await frame.locator('[data-apex-page-search]:focus').waitFor();
+  await page.keyboard.press('Escape');
+  await frame.locator('#tabs [data-tab="cases"].active').waitFor();
+  assert.equal(await current(), listId);
+  assert.equal(await search.inputValue(), '匿名');
+
+  // A separate web view gets shared localStorage but no per-tab drawer snapshot.
+  // A page with an open detail must never be used as the startup home.
+  await choose('case');
+  await page.evaluate(() => openRegisteredLegalTool('case_manager'));
+  const detailId = await current();
+  await frame.locator('#caseHome [data-act="detail"]').first().click();
+  await page.waitForFunction(() => tabState.tabs.find(t => t.id === tabState.activeTabId).data.caseId === 901);
+  const cold = await page.context().newPage();
+  const active = cold.frameLocator('.tab-page.active > iframe.tab-iframe');
+  const drawerTitle = active.locator('#drawer.show').getByText('匿名示例案件', { exact: true }).first();
+  const closeAndReload = async (id, key) => {
+    await active.locator('#drawerCloseButton').click();
+    await cold.waitForFunction(() => !tabState.tabs.find(t => t.id === tabState.activeTabId).data.caseId);
+    await cold.reload();
+    await checkWorkspace(cold, 'case_manager', id);
+    await active.locator(`#tabs [data-tab="${key}"].active`).waitFor();
+    assert.doesNotMatch(await cold.locator('.tab-page.active > iframe').getAttribute('src'), /[?&](?:restore_)?case_id=/);
+    assert.equal(await active.locator('#drawer.show').count(), 0);
+  };
+  await cold.goto(origin + '/?native-shell=1&launch=6');
+  await active.locator('#tabs [data-tab="home"].active').waitFor();
+  assert.notEqual(await cold.evaluate(() => tabState.activeTabId), detailId);
+  await cold.evaluate(id => switchTab(id), detailId);
+  await drawerTitle.waitFor();
+  await closeAndReload(detailId, 'home');
+  await cold.evaluate(() => openCaseManagerTab({ caseId: 901 }));
+  await drawerTitle.waitFor();
+  const directId = await cold.evaluate(() => tabState.activeTabId);
+  const directUrl = new URL(await cold.locator('.tab-page.active > iframe').getAttribute('src'), origin);
+  assert.equal(directUrl.searchParams.get('workspace_id'), directId);
+  assert.equal(directUrl.searchParams.get('case_id'), '901');
+  await closeAndReload(directId, 'cases');
+  // The old window snapshot must not win when only the persistent store can save the new tab.
+  const latest = await cold.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (this === sessionStorage && key === WORKSPACE_RELOAD_KEY) throw new DOMException('full', 'QuotaExceededError');
+      return write.call(this, key, value);
+    };
+    openCaseManagerTab({ initialTab:'todos' });
+    return tabState.activeTabId;
+  });
+  await active.locator('#tabs [data-tab="todos"].active').waitFor();
+  await cold.reload();
+  await checkWorkspace(cold, 'case_manager', latest);
+  await active.locator('#tabs [data-tab="todos"].active').waitFor();
+  await cold.close();
+}
+
+async function checkCaseHomeNavigation(page) {
+  await page.goto(origin + '/?native-shell=1');
+  await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
+  const frame = page.frameLocator('.tab-page.active > iframe.tab-iframe');
+  const group = page.locator('#tab-bar-tabs .case-manager-tab-group');
+  const menu = page.locator('#case-manager-tab-floating-menu.open');
+  const current = () => page.evaluate(() => tabState.activeTabId);
+  const home = () => frame.locator('#caseHome').waitFor();
+  const count = () => page.evaluate(() => tabState.tabs.filter(t => t.type === TAB_TYPES.CASE_MANAGER).length);
+  const choosePage = async id => {
+    await page.mouse.move(10, 600);
+    await group.hover();
+    await menu.locator(`[data-workspace-tab-id="${id}"]`).click();
+    assert.equal(await current(), id);
+  };
+
+  // A custom Command+1 binding and an unfinished edit both survive preference changes.
+  await page.evaluate(() => {
+    saveShortcutBindings({ ...loadShortcutBindings(), '1': {actionId: 'return_home', modifiers: ['meta']} });
+    openSettingsModal('productivity');
+    openShortcutEditor('1');
+    document.querySelector('#shortcut-editor input[value="shift"]').checked = true;
+    selectSettingsSection('appearance');
+  });
+  const action = page.locator('#shortcut-action-select option:checked');
+  assert.equal(await action.textContent(), '返回首页');
+  await page.locator('#settings-section-launch .settings-section-head').click();
+  await page.locator('[data-launch-workspace="case"]').click();
+  assert.equal(await action.textContent(), '案件首页');
+  assert.equal(await page.locator('#shortcut-keyboard .shortcut-key strong').first().textContent(), '案件首页');
+  assert.equal(await page.locator('#shortcut-editor input[value="shift"]').isChecked(), true);
+  await page.evaluate(() => closeSettingsModal());
+  assert.equal(await current(), 'main');
+  await page.keyboard.press('Meta+1');
+  await home();
+  const listId = await current();
+  await frame.locator('#tabs [data-tab="cases"]').click();
+  const search = frame.locator('.jm-search-field [data-apex-page-search]');
+  await search.fill('匿名');
+  await group.hover();
+  await menu.waitFor();
+  assert.equal(await current(), listId);
+  await group.locator('.tab-title').click();
+  await home();
+  const firstHome = await current();
+  assert.notEqual(firstHome, listId);
+  assert.equal(await menu.count(), 0, 'rerendering under the pointer must not reopen the menu');
+  await choosePage(listId);
+  assert.equal(await search.inputValue(), '匿名');
+  await frame.locator('#tabs [data-tab="cases"]').press('Meta+1');
+  await page.waitForFunction(id => tabState.activeTabId === id, firstHome);
+  assert.equal(await count(), 2);
+
+  // Repeated clicks before the next iframe loads must open only one new page.
+  await frame.locator('#caseHome').evaluate(() => openEditor('todos'));
+  const draft = frame.locator('#drawer.show [name="todo_title"]');
+  await draft.fill('未保存的待办');
+  await page.evaluate(() => {
+    for (let i = 0; i < 3; i++) document.querySelector('#tab-bar-tabs .case-manager-tab-group').click();
+  });
+  await home();
+  const nextHome = await current();
+  assert.notEqual(firstHome, nextHome);
+  assert.equal(await count(), 3);
+  await choosePage(firstHome);
+  assert.equal(await draft.inputValue(), '未保存的待办');
+  await group.locator('.workspace-tab-chevron').click();
+  await menu.waitFor();
+  assert.equal(await current(), firstHome);
+  await group.press('ArrowDown');
+  await menu.locator('.workspace-tab-menu-item:focus').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await menu.count(), 0);
+  assert.equal(await group.evaluate(node => document.activeElement === node), true);
+  await group.press('Enter');
+  assert.equal(await current(), nextHome);
+  await page.evaluate(() => setLaunchWorkspace('knowledge'));
+  assert.equal(await action.textContent(), '返回首页');
+  await group.press('Meta+1');
+  await page.waitForFunction(() => tabState.activeTabId === 'main');
+  await group.locator('.tab-icon').click();
+  assert.equal(await current(), nextHome, 'direct clicks always go to the case home');
+  assert.equal(await count(), 3);
+  assert.deepEqual(await page.evaluate(() => loadShortcutBindings()['1']), {actionId: 'return_home', modifiers: ['meta']});
+}
+
+async function checkCaseHomeTouch(page) {
+  await page.goto(origin + '/');
+  await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
+  const group = page.locator('#tab-bar-tabs .case-manager-tab-group');
+  const listId = await page.evaluate(() => {
+    openCaseManagerTab({ initialTab: 'cases' });
+    return tabState.activeTabId;
+  });
+  await page.frameLocator('.tab-page.active iframe').locator('#tabs [data-tab="cases"].active').waitFor({state:'attached'});
+  await group.locator('.tab-icon').tap();
+  await page.frameLocator('.tab-page.active iframe').locator('#caseHome').waitFor();
+  const homeId = await page.evaluate(() => tabState.activeTabId);
+  assert.notEqual(homeId, listId);
+  await group.locator('.workspace-tab-count').tap();
+  await page.locator(`#case-manager-tab-floating-menu.open [data-workspace-tab-id="${listId}"]`).tap();
+  assert.equal(await page.evaluate(() => tabState.activeTabId), listId);
+  await group.locator('.workspace-tab-count').tap();
+  await page.locator('#case-manager-tab-floating-menu.open').waitFor();
+  assert.equal(await page.evaluate(() => tabState.activeTabId), listId);
+}
+
+async function checkLaunchStorage(browser) {
+  const ctx = await browser.newContext({ serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await ctx.route('**/*', serve);
+  await ctx.addInitScript(() => {
+    if (window !== window.top || location.origin !== 'http://workspace-refresh.test') return;
+    if (!localStorage.getItem('stella.welcome.dismissed.v1')) localStorage.setItem('stella.welcome.dismissed.v1', '1');
+  });
+  const start = async n => {
+    const page = await ctx.newPage();
+    await page.goto(origin + '/?native-shell=1&launch=' + n);
+    await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
+    return page;
+  };
+  const page = await start(1);
+  await page.evaluate(() => openRegisteredLegalTool('case_manager'));
+  await page.frameLocator('.tab-page.active > iframe').locator('#caseHome').waitFor();
+  // Exercise real Web Storage quota rather than simulating only the setter exception.
+  const size = await page.evaluate(() => {
+    let bytes = 0;
+    for (let step = 1024 * 1024; step; step >>= 1) {
+      while (bytes < 12 * 1024 * 1024) {
+        try { localStorage.setItem('test-mail-cache', 'x'.repeat(bytes + step)); }
+        catch (e) { if (e.name !== 'QuotaExceededError') throw e; break; }
+        bytes += step;
+      }
+    }
+    return bytes;
+  });
+  assert(size > 0 && size < 12 * 1024 * 1024);
+  await page.evaluate(() => openSettingsModal('appearance'));
+  await page.locator('#settings-section-launch .settings-section-head').click();
+  const choice = page.locator('[data-launch-workspace="case"]');
+  await choice.click();
+  assert.equal(await choice.getAttribute('aria-pressed'), 'true');
+  await page.locator('#launch-ready-switch').click();
+  await page.locator('#launch-duration-range').evaluate(input => {
+    input.value = '2.5';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await page.evaluate(() => {
+    openRegisteredLegalTool('case_manager');
+    closeSettingsModal();
+  });
+  await page.frameLocator('.tab-page.active > iframe').locator('#caseHome').waitFor();
+  const ids = await page.evaluate(() => tabState.tabs.map(t => t.id));
+  assert.equal(ids.length, 2);
+  assert.equal(await page.evaluate(() => localStorage.getItem('test-mail-cache').length), size);
+  const cold = await start(2);
+  await cold.frameLocator('.tab-page.active > iframe').locator('#caseHome').waitFor();
+  assert.deepEqual(await cold.evaluate(() => tabState.tabs.map(t => t.id)), ids);
+  assert.deepEqual(await cold.evaluate(() => [getLaunchWorkspace(), launchWhenReadyEnabled(), getLaunchDurationMs()]), ['case', false, 2500]);
+  await cold.evaluate(async () => {
+    // Available storage again must not revive an old preference. The last click wins.
+    localStorage.removeItem('test-mail-cache');
+    await Promise.all(['knowledge', 'case', 'knowledge'].map(setLaunchWorkspace));
+  });
+  const knowledge = await start(3);
+  assert.equal(await knowledge.evaluate(() => tabState.activeTabId), 'main');
+  // Failure of both stores must keep the last saved selection and explain the failure.
+  await knowledge.evaluate(async () => {
+    const transaction = IDBDatabase.prototype.transaction;
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key === 'legal_kb_launch_workspace') throw new DOMException('blocked', 'SecurityError');
+      return write.call(this, key, value);
+    };
+    IDBDatabase.prototype.transaction = function(...args) {
+      if (this.name === 'stella-local-workspace') throw new DOMException('blocked', 'SecurityError');
+      return transaction.apply(this, args);
+    };
+    try { await setLaunchWorkspace('case'); }
+    finally { Storage.prototype.setItem = write; IDBDatabase.prototype.transaction = transaction; }
+  });
+  assert.equal(await knowledge.evaluate(() => getLaunchWorkspace()), 'knowledge');
+  assert.match(await knowledge.locator('#toast-container').innerText(), /无法保存启动设置/);
+  await ctx.close();
+}
+
 (async () => {
   const browsers = [
     ['Chromium', chromium, {executablePath: process.env.STELLA_CHROMIUM_EXECUTABLE}],
@@ -124,11 +435,23 @@ async function checkDesktopTabBar(page) {
   for (const [name, engine, options] of browsers) {
     const browser = await engine.launch(options);
     try {
+      for (const check of [checkCaseHomeNavigation, checkCaseHomeTouch, checkLaunchWorkspace]) {
+        const hasTouch = check === checkCaseHomeTouch;
+        const viewport = hasTouch ? { width: 390, height: 844 } : { width: 1280, height: 800 };
+        const startup = await browser.newContext({ viewport, hasTouch, serviceWorkers: 'block', reducedMotion: 'reduce' });
+        await startup.addInitScript(() => {
+          if (window === window.top) localStorage.setItem('stella.welcome.dismissed.v1', '1');
+        });
+        await startup.route('**/*', serve);
+        await check(await startup.newPage());
+        await startup.close();
+      }
+
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
       await context.addInitScript(() => {
         if (location.origin === 'http://workspace-refresh.test') localStorage.setItem('stella.welcome.dismissed.v1', '1');
       });
-      await context.route(origin + '/**', serve);
+      await context.route('**/*', serve);
       const page = await context.newPage();
       await page.goto(origin + '/?native-shell=1');
       await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
@@ -568,6 +891,7 @@ async function checkDesktopTabBar(page) {
       await expectRailWidth(mobile);
       assert.equal(await drawer.isVisible(), false);
 
+      await checkLaunchStorage(browser);
       console.log(name + ': workspace, case details, AI history, navigation layout and reload passed');
       await context.close();
     } finally {

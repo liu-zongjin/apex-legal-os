@@ -618,6 +618,15 @@ function caseManagerFrameSrc(tab) {
   const params = new URLSearchParams({ v: '2026090402', workspace_id: String(tab?.id || 'case-manager') });
   if (Number(view.caseId || 0) > 0) params.set('case_id', String(Number(view.caseId)));
   if (view.initialTab === 'courtOnline') params.set('tab', 'courtOnline');
+  // 新窗口没有旧 iframe 的 sessionStorage。只恢复普通案件子页，详情和专属入口仍优先。
+  const pageKey = tab?.data?.pageKey ?? view.initialTab;
+  if (!view.seriesId && !view.caseId && view.initialTab !== 'courtOnline') {
+    if (['home', 'cases', 'todos', 'hearings', 'preservations', 'appeals', 'judicialMessages', 'caseCalendar', 'calendar'].includes(pageKey)) {
+      params.set('tab', pageKey);
+    }
+    const restoreId = Number(tab?.data?.caseId);
+    if (Number.isSafeInteger(restoreId) && restoreId > 0) params.set('restore_case_id', String(restoreId));
+  }
   if (Number(view.courtRecordId || 0) > 0) params.set('court_record', String(Number(view.courtRecordId)));
   const numericParams = {
     series_body_scroll: view.bodyScrollTop,
@@ -726,6 +735,7 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
       break;
 
     case TAB_TYPES.CASE_MANAGER:
+      pageEl.classList.toggle('case-home-page', (tab.data?.pageKey ?? tab.data?.viewState?.initialTab) === 'home');
       pageEl.innerHTML = `<iframe src="${caseManagerFrameSrc(tab)}" class="tab-iframe" frameborder="0"></iframe>`;
       break;
 

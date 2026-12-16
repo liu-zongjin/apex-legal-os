@@ -1,0 +1,146 @@
+/* 首页近期安排与案件日历共用。只改变当前事项，关闭后仍由原抽屉管理其他详情与编辑器。 */
+#drawer.show.detail-mode:has(> .drawer-body > .calendar-event-view) {
+  --drawer-gutter: clamp(16px, 2vw, 24px);
+  --event-inset: clamp(12px, 3vw, 28px);
+  --event-width: 960px;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  max-height: calc(100dvh - 2 * var(--event-inset));
+  width: min(var(--event-width), calc(100vw - 2 * var(--event-inset)));
+  border: 1px solid var(--apex-glass-border);
+  border-radius: var(--apex-space-6);
+  box-shadow: var(--apex-shadow-float);
+  overflow: hidden;
+  transform: none;
+  transition: none;
+  color: var(--text);
+  background: radial-gradient(ellipse 75% 180px at top left, var(--primary-weak), transparent), var(--panel);
+}
+#drawer.show.detail-mode:has(> .drawer-body > .calendar-event-view > .event-overview:only-child) {
+  --event-width: 760px;
+}
+#drawerMask.show:has(+ #drawer.show > .drawer-body > .calendar-event-view) {
+  background: rgb(30 41 67 / 16%);
+  -webkit-backdrop-filter: saturate(85%) blur(4px);
+  backdrop-filter: saturate(85%) blur(4px);
+}
+@media (max-width: 900px) {
+  /* mobile-layout 强制嵌入式抽屉铺满页面，浮层改为在宿主导航上方居中。 */
+  body.embedded-host #drawer.show.detail-mode:has(> .drawer-body > .calendar-event-view) {
+    --event-footer: calc(66px + env(safe-area-inset-bottom, 0px));
+    bottom: var(--event-footer) !important;
+    height: fit-content !important;
+    max-height: calc(100dvh - var(--event-footer) - 2 * var(--event-inset)) !important;
+    padding-bottom: 0;
+  }
+}
+#drawer.show:has(> .drawer-body > .calendar-event-view) .drawer-head {
+  background: transparent;
+  padding-block: var(--apex-space-4);
+  border: 0;
+}
+#drawerTitle:has(.event-symbol), .event-symbol {
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-3);
+}
+.event-symbol {
+  width: 36px;
+  height: 36px;
+  justify-content: center;
+  border-radius: 12px;
+  background: var(--primary-weak);
+  color: var(--kb-theme-ink);
+  stroke-width: 1.7;
+}
+#drawer.show:has(> .drawer-body > .calendar-event-view) #drawerCloseButton { display: none; }
+#drawerBody:has(> .calendar-event-view) {
+  padding: 0 var(--drawer-gutter) var(--drawer-gutter);
+  background: transparent;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.calendar-event-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--apex-space-4);
+  overflow-wrap: anywhere;
+}
+.calendar-event-view .event-overview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--apex-space-4);
+  padding: var(--drawer-gutter);
+  border: 1px solid var(--hairline);
+  border-radius: var(--apex-radius-lg);
+  background: linear-gradient(115deg, var(--panel), var(--bg));
+  box-shadow: var(--apex-shadow-sm);
+}
+.calendar-event-view .event-overview h3 {
+  margin: 0;
+  font-size: clamp(18px, 2vw, 22px);
+  font-weight: 650;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.calendar-event-view .event-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--apex-space-2);
+  color: var(--drawer-secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.calendar-event-view .event-time strong { font-size: 16px; font-weight: 600; color: var(--text); }
+.calendar-event-view .event-remaining {
+  border-radius: 15px;
+  padding: 5px 10px;
+  background: var(--success-bg);
+  color: var(--success);
+  font-weight: 600;
+}
+.calendar-event-view .event-remaining:is(.overdue, .due-soon) { color: var(--danger); background: var(--danger-bg); }
+.calendar-event-view :is(.event-fields, .event-content) { margin: 0; padding: 0 var(--apex-space-1); }
+.calendar-event-view .event-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--apex-space-3);
+}
+.calendar-event-view .event-fields > :only-child { grid-column: 1 / -1; }
+.calendar-event-view .event-case { display: grid; gap: var(--apex-space-3); }
+.calendar-event-view :is(.event-case, .event-fields) + .event-fields,
+.calendar-event-view .event-content + :is(.event-case, .event-fields) {
+  border-top: 1px solid var(--hairline);
+  padding-top: var(--apex-space-3);
+}
+.calendar-event-view :is(.event-content, .event-fields) dt { font-size: 12px; color: var(--drawer-secondary); }
+.calendar-event-view :is(.event-content, .event-fields) dd {
+  white-space: pre-wrap;
+  margin: var(--apex-space-1) 0 0;
+  font-size: 14px;
+  line-height: 1.65;
+}
+#drawerFoot:has(.event-source) {
+  align-items: center;
+  flex-wrap: wrap;
+  min-height: 0;
+  padding-block: var(--apex-space-3);
+  border-color: var(--hairline);
+}
+#drawerFoot:has(.event-source) .btn { border-radius: 18px; }
+#drawerFoot .event-source {
+  order: -1;
+  margin-right: auto;
+  color: var(--drawer-secondary);
+  font-size: 13px;
+}
+#drawerFoot .event-source strong { margin-left: var(--apex-space-2); font-weight: 550; color: var(--text); }
+@media (max-width: 640px) {
+  .calendar-event-view .event-fields { grid-template-columns: minmax(0, 1fr); }
+  #drawerFoot:has(.event-source) .btn { padding-inline: var(--apex-space-2); }
+  #drawerFoot:has(.btn + .btn) .event-source { width: 100%; }
+}

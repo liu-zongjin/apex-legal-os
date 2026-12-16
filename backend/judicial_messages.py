@@ -64,8 +64,6 @@ from .case_manager_values import parse_date
 from .legal_deadlines import civil_judgment_appeal_deadline
 from .judicial_sms_parsing import (
     CATEGORY_RULES,
-    EVENT_TERMS,
-    INSTITUTION_TERMS,
     _datetime_candidates,
     _norm,
     classify_text,
@@ -73,8 +71,10 @@ from .judicial_sms_parsing import (
     extract_document_urls,
     extract_fields,
     extract_institution,
+    has_original_hearing_time,
     is_bankruptcy_meeting_notice,
     is_verification_code_text,
+    judicial_text_score,
     normalize_case_no,
 )
 from .platform_capabilities import source_chromium_install_hint
@@ -2369,11 +2369,7 @@ def register_judicial_message_routes(
     def relevance_score(body: str, sender: str) -> int:
         if is_verification_code_text(body):
             return 0
-        score = 0
-        if any(term in body for term in INSTITUTION_TERMS): score += 45
-        if any(term in body for term in EVENT_TERMS): score += 30
-        if is_bankruptcy_meeting_notice(body): score += 45
-        if extract_case_numbers(body): score += 25
+        score = judicial_text_score(body)
         with get_db() as conn:
             if conn.execute("SELECT 1 FROM case_manager_trusted_senders WHERE sender=?", (sender,)).fetchone(): score += 25
         return min(score, 100)
@@ -3130,8 +3126,9 @@ def register_judicial_message_routes(
         return {"ok": True, "settings": settings()}
 
     @app.get("/api/case-manager/judicial-messages")
-    def list_messages(q: str = "", status: str = "", category: str = "", institution: str = "", case_no: str = "", case_id: int = 0, date_from: str = "", date_to: str = "", new_only: int = 0, page: int = 1, page_size: int = 50):
+    def list_messages(q: str = "", status: str = "", category: str = "", institution: str = "", case_no: str = "", case_id: int = 0, date_from: str = "", date_to: str = "", new_only: int = 0, page: int = 1, page_size: int = 50, home: bool = False):
         where = ["COALESCE(m.is_deleted,0)=0"]; args: List[Any] = []
+        if home: where.append("m.workflow_status<>'ignored'")
         if new_only: where.append("COALESCE(m.is_new,0)=1")
         if status: where.append("m.workflow_status=?"); args.append(status)
         if category: where.append("m.category=?"); args.append(category)
@@ -3151,7 +3148,23 @@ def register_judicial_message_routes(
                  WHERE {sql_where} ORDER BY datetime(m.received_at) DESC,m.id DESC LIMIT ? OFFSET ?""", [*args,size,offset]).fetchall()
         items = []
         for row in rows:
-            item = dict(row); item["raw_body_preview"] = (item.get("raw_body") or "")[:260]; item["status_label"] = STATUS_LABELS.get(item["workflow_status"],item["workflow_status"]); item.pop("analysis_json",None); item.pop("extracted_json",None); items.append(item)
+            if home:
+                item = {key: row[key] for key in ("id", "received_at", "category", "institution", "workflow_status",
+                                                 "matched_case_id", "suggested_case_id", "case_numbers_json", "case_title")}
+                if row["category"] == "变更/取消":
+                    fields = _loads(row["extracted_json"], {})
+                    times = fields.get("datetimes") or []
+                    if (fields.get("hearing_schedule_change") == "rescheduled" and len(times) == 2
+                            and times[1] == fields.get("event_at") and times[0] != times[1]
+                            and has_original_hearing_time(row["raw_body"], row["received_at"], times[0])):
+                        item["original_hearing_at"], item["replacement_hearing_at"] = times
+            else:
+                item = dict(row)
+                item["raw_body_preview"] = (item.get("raw_body") or "")[:260]
+                item.pop("analysis_json", None)
+                item.pop("extracted_json", None)
+            item["status_label"] = STATUS_LABELS.get(item["workflow_status"],item["workflow_status"])
+            items.append(item)
         return {"items":items,"total":total,"page":page,"page_size":size,"categories":CATEGORIES,"statuses":STATUS_LABELS}
 
     @app.post("/api/case-manager/judicial-messages/read-bulk")

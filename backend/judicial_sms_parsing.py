@@ -92,6 +92,30 @@ def is_verification_code_text(text: str) -> bool:
     return bool(re.search(r"验证码(?:是|为)?[:：]?([A-Za-z0-9]{4,8})(?![A-Za-z0-9])", compact))
 
 
+def judicial_text_score(text: str) -> int:
+    """Score judicial content without applying channel-specific sender trust."""
+    score = 45 if any(term in text for term in INSTITUTION_TERMS) else 0
+    if any(term in text for term in EVENT_TERMS):
+        score += 30
+    if is_bankruptcy_meeting_notice(text):
+        score += 45
+    if extract_case_numbers(text):
+        score += 25
+    return score
+
+
+def judicial_mail_hint(subject: str, sender: str) -> Dict[str, Any]:
+    """Use only the headers already loaded for the unread-mail reminder."""
+    text = f"{sender} {subject}"
+    if "验证码" in subject or judicial_text_score(text) < 45:
+        return {}
+    category = classify_text(subject)
+    numbers = extract_case_numbers(subject)
+    if not category and not numbers:
+        return {}
+    return {"judicial": {"category": category, "case_numbers": numbers}}
+
+
 def extract_institution(text: str) -> str:
     candidates = re.findall(r"([\u4e00-\u9fff]{2,35}(?:人民法院|法院|仲裁委员会|仲裁院|人民法庭))", text or "")
     if candidates:
@@ -161,6 +185,20 @@ _HEARING_BEFORE_CHANGE = (
 
 
 _HEARING_RESCHEDULE = re.compile(r"(?:变更|调整|改期|改定|延期|推迟|改)\s*(?:至|为|到)|(?:另行|重新)\s*定于")
+
+
+def has_original_hearing_time(text: str, received_at: str, expected: str) -> bool:
+    """Only label a time as the old hearing on the homepage when the notice says so."""
+    before = _HEARING_RESCHEDULE.split(text or "", maxsplit=1)[0]
+    # Constrain the wording around the time, then reuse the SMS date parser.
+    # A filing deadline in the preceding clause is not the original hearing.
+    when = r"[\d年月日时点分半星期一二三四五六天上下午晚中:：/\s-]{6,48}"
+    original = re.search(
+        rf"原定于?{when}(?:在[^，,。；;\n]{{1,24}}庭)?{_HEARING_TERM}(?!前|后)|"
+        rf"{_HEARING_TERM}(?:时间|日期|安排)?(?:由|从|原定于?|原为){when}[，,]?\s*$",
+        before,
+    )
+    return bool(original and expected in _datetime_candidates(original[0], received_at))
 
 
 _HEARING_UNSCHEDULE = re.compile(

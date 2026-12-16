@@ -581,6 +581,14 @@ function _saveUsedQuoteIndices(arr) {
   try { localStorage.setItem('greeting_used_quotes', JSON.stringify(arr)); } catch (e) {}
 }
 
+function _cacheGreetingQuote(quote, date) {
+  // 格言缓存可以重建，存储已满时仍要完成启动和切换显示。
+  try {
+    localStorage.setItem('greeting_quote_today', quote);
+    localStorage.setItem('greeting_quote_date', date);
+  } catch (_) { /* 本次仅显示 */ }
+}
+
 // 随机取下一句（避免近期重复，50% 用完后重置）
 function _pickNextQuote() {
   let used = _loadUsedQuoteIndices();
@@ -642,8 +650,7 @@ function initGreetingBar() {
     quote = cachedQuote;
   } else {
     quote = _pickNextQuote();
-    localStorage.setItem('greeting_quote_today', quote);
-    localStorage.setItem('greeting_quote_date', today);
+    _cacheGreetingQuote(quote, today);
   }
   const quoteEl = document.getElementById('greetingQuoteText');
   if (quoteEl) quoteEl.textContent = quote;
@@ -657,8 +664,7 @@ function nextGreetingQuote() {
 
   const newQuote = _pickNextQuote();
   // 存为今天的格言
-  localStorage.setItem('greeting_quote_today', newQuote);
-  localStorage.setItem('greeting_quote_date', new Date().toDateString());
+  _cacheGreetingQuote(newQuote, new Date().toDateString());
 
   // 触发翻转动画
   quoteContainer.classList.remove('flipping');

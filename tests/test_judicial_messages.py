@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs
 
 from backend import judicial_messages as jm
+from backend.judicial_sms_parsing import judicial_mail_hint
 from backend.judicial_automation import add_schema as add_automation_schema
 from backend.judicial_automation import register_routes as register_judicial_automation_routes
 from backend.case_automation import COURT_DOCUMENT_SUBDIR, bind_case_folder
@@ -48,6 +49,14 @@ from backend.judicial_messages import (
 
 
 class JudicialMessageParsingTests(unittest.TestCase):
+    def test_home_mail_uses_only_judicial_envelope_signals(self):
+        number = "（2026）穗仲案字第888号"
+        self.assertEqual(judicial_mail_hint(number + "开庭通知书", "示例仲裁委员会")["judicial"]["case_numbers"], [number])
+        self.assertIn("judicial", judicial_mail_hint("补正通知", "示例人民法院"))
+        self.assertEqual(judicial_mail_hint("送达验证码 999999", "人民法院"), {})
+        self.assertEqual(judicial_mail_hint("包裹已送达", "示例物流"), {})
+        self.assertEqual(judicial_mail_hint("开庭实务培训", "示例课堂"), {})
+
     def test_court_payment_page_is_not_a_delivery_document(self):
         self.assertTrue(jm._is_court_payment_page('http://my.e-court.gov.cn:8090/pay/payDetail?CBh=example'))
         self.assertFalse(jm._is_court_payment_page('https://my.e-court.gov.cn/documents/file.pdf'))
@@ -1192,6 +1201,47 @@ class JudicialAutomationWorkflowTests(unittest.TestCase):
                    VALUES (1,?,?,?,?,'SMS','old','old')""",
                 (hashlib.sha256((body + received_at).encode()).hexdigest(), received_at, body, json.dumps([number], ensure_ascii=False)),
             ).lastrowid)
+
+    def test_case_home_reads_pending_schedule_change_without_opening_message(self):
+        number = "（2026）穗仲案字第888号"
+        body = f"【示例仲裁委员会】案号：{number}，原定于2026年12月2日09时30分开庭，现改为2026年12月15日14时30分开庭。"
+        message_id = self.insert_sms(body, "2026-11-26 09:00", number)
+        with self.db() as conn:
+            conn.execute("UPDATE case_manager_judicial_messages SET is_new=1,category='变更/取消',extracted_json=? WHERE id=?",
+                         (json.dumps(extract_fields(body)), message_id))
+        data = self.client.get(self.sms_path, params={"home": "true"}).json()["items"][0]
+        self.assertEqual(data["original_hearing_at"], "2026-12-02 09:30")
+        self.assertEqual(data["replacement_hearing_at"], "2026-12-15 14:30")
+        self.assertNotIn("raw_body", data)
+        self.assertNotIn("extracted_json", data)
+        self.assertEqual(self.client.get(self.sms_path).json()["items"][0]["is_new"], 1)
+
+    def test_case_home_requires_an_explicit_original_hearing_time(self):
+        number = "（2026）例民初1号"
+        received = "2026-12-17 09:00"
+        notices = [
+            ("开庭时间由2026年12月18日12时调整至2026年12月19日9时。", True),
+            ("请于2026年12月18日12时前提交材料，开庭时间调整至2026年12月19日9时。", False),
+            ("原定于2026年12月18日12时截止举证，开庭时间调整至2026年12月19日9时。", False),
+        ]
+        for notice, paired in notices:
+            with self.subTest(notice=notice):
+                body = f"【示例人民法院】{number}，{notice}"
+                fields = extract_fields(body, received)
+                self.assertEqual(fields["event_at"], "2026-12-19 09:00")
+                message_id = self.insert_sms(body, received, number)
+                with self.db() as conn:
+                    conn.execute("UPDATE case_manager_judicial_messages SET category=?,extracted_json=? WHERE id=?",
+                                 (fields["category"], json.dumps(fields), message_id))
+                data = self.client.get(self.sms_path, params={"home": "true"}).json()["items"][0]
+                self.assertEqual(data["id"], message_id)
+                self.assertEqual(data["category"], "变更/取消")
+                if paired:
+                    self.assertEqual(data["original_hearing_at"], "2026-12-18 12:00")
+                    self.assertEqual(data["replacement_hearing_at"], "2026-12-19 09:00")
+                else:
+                    self.assertNotIn("original_hearing_at", data)
+                    self.assertNotIn("replacement_hearing_at", data)
 
     def test_arbitration_hearing_deduplication_and_manual_fallback(self):
         number = "（2026）穗仲案字第888号"

@@ -1,0 +1,218 @@
+/* 案件首页的本地记录、程序选择与近期安排，沿用首页字色、强调色和分隔线。 */
+#caseHome :is(#caseHomePanel,#caseHomeStages) {
+  --hp-paper: #fff;
+  --hp-hover: #75839f0e;
+  --hp-pad: clamp(18px, 2vw, 28px);
+  --hp-rule: 1px solid var(--hair);
+}
+#caseHome #caseHomePanel {
+  position: fixed; inset: 0; padding: 0; margin: auto; overflow: hidden;
+  width: min(1130px, calc(100vw - 72px)); max-width: none;
+  max-height: min(810px, calc(100dvh - 56px));
+  border: var(--hp-rule); border-radius: 24px;
+  color: var(--primaryInk); background: var(--hp-paper);
+  box-shadow: 0 3px 12px #10203a12, 0 24px 76px -12px #14234347;
+  font: inherit; user-select: text; -webkit-user-select: text;
+}
+#caseHome #caseHomePanel[open] { display: flex; flex-direction: column; }
+#caseHomePanel::backdrop {
+  background: #1e29432b; -webkit-backdrop-filter: blur(5px) saturate(.8); backdrop-filter: blur(5px) saturate(.8);
+}
+:is(#caseHomePanel,#caseHomeStages) [hidden] { display: none !important; }
+#caseHomePanel .hp-head {
+  flex: none; display: flex; gap: 14px; align-items: center; border-bottom: var(--hp-rule);
+  padding: 19px var(--hp-pad); background: linear-gradient(112deg, var(--primary-weak), transparent 44%, var(--hp-hover));
+}
+#caseHomePanel .hp-emblem, #caseHomePanel .hp-symbol {
+  display: grid; place-items: center; flex: none; width: 40px; height: 40px;
+  border-radius: 13px; color: var(--wine); background: var(--capsule); box-shadow: var(--shine);
+}
+#caseHomePanel .hp-heading { flex: 1; min-width: 0; }
+#caseHome #caseHomePanel .hp-heading h2 { font-size: 18px; font-weight: 650; line-height: 1.4; outline: none; }
+#caseHomePanel .hp-heading small {
+  display: block; margin-top: 3px; line-height: 1.5; color: var(--secondaryInk);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+:is(#caseHomePanel,#caseHomeStages) .hp-search {
+  flex: 0 1 32%; min-width: 0; display: flex; align-items: center; gap: 9px;
+  height: 37px; padding: 0 13px; border-radius: 13px; background: var(--hp-hover);
+  border: var(--hp-rule); color: var(--secondaryInk);
+}
+:is(#caseHomePanel,#caseHomeStages) .hp-search:focus-within { border-color: var(--wine); box-shadow: 0 0 0 3px var(--primary-weak); }
+:is(#caseHomePanel,#caseHomeStages) .hp-search input {
+  flex: 1; min-width: 0; height: 100%; outline: none; color: var(--primaryInk);
+  font: inherit; font-size: 13.5px; background: transparent !important; border: 0 !important;
+  box-shadow: none !important; outline: none !important;
+}
+:is(#caseHomePanel,#caseHomeStages) .hp-search input::placeholder { color: var(--secondaryInk); }
+#caseHomePanel :is(.hp-close,.hp-back) {
+  width: 32px; height: 32px; flex: none; border-radius: 50%; color: var(--secondaryInk); background: #81879616;
+}
+#caseHomePanel .hp-back svg { transform: rotate(180deg); }
+#caseHomePanel :is(.hp-close,.hp-back):hover { background: #81879628; }
+#caseHomePanel .hp-body { min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+#caseHomePanel:is(.hp-inbox,.hp-court) .hp-body {
+  display: grid; grid-template-columns: 220px minmax(0,1fr); height: min(630px,69dvh); overflow: hidden;
+}
+#caseHomePanel.hp-court .hp-body { grid-template-columns: 30% minmax(0,1fr); height: min(554px,65dvh); }
+#caseHomePanel .hp-body:not(:has(.hp-row:nth-child(6))) { height: auto; }
+#caseHomePanel .hp-rail {
+  display: flex; flex-direction: column; align-items: stretch; min-width: 0; gap: 23px;
+  padding: 22px 16px; overflow: auto; border-right: var(--hp-rule); background: var(--hp-hover);
+}
+#caseHomePanel .hp-rail button { justify-content: flex-start; font-size: 14px; text-align: left; }
+#caseHomePanel .hp-filters, #caseHomePanel .hp-links { display: grid; gap: 5px; }
+#caseHomePanel .hp-filters button { gap: 11px; padding: 10px 13px; border-radius: 12px; font-weight: 510; }
+#caseHomePanel .hp-filters small { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--secondaryInk); }
+#caseHomePanel .hp-filters svg { color: var(--secondaryInk); }
+#caseHomePanel .hp-filters button:hover, #caseHomePanel .hp-links button:hover { background: var(--hp-hover); }
+#caseHomePanel .hp-filters button[aria-pressed=true] {
+  background: var(--silk); color: var(--wine); font-weight: 600; box-shadow: var(--shine);
+}
+#caseHomePanel .hp-filters button[aria-pressed=true] :is(svg,small) { color: inherit; }
+#caseHomePanel .hp-links { padding-top: 20px; border-top: var(--hp-rule); }
+#caseHomePanel .hp-links small { margin: 0 13px 4px; font-size: 12px; }
+#caseHomePanel .hp-links button {
+  padding: 7px 13px; justify-content: space-between; color: var(--secondaryInk); font-size: 13px; border-radius: 10px;
+}
+#caseHomePanel.hp-court .hp-rail { padding: var(--hp-pad); gap: 19px; }
+#caseHomePanel .hp-rail h3 { font-size: 16px; line-height: 1.65; text-wrap: pretty; }
+#caseHomePanel .hp-field > div { display: flex; gap: 5px; margin-top: 4px; align-items: center; font-weight: 510; }
+#caseHomePanel .hp-field button { flex: none; justify-content: center; }
+#caseHomePanel.hp-court .hp-rail > .fullnet {
+  margin-top: auto; padding-top: 17px; border-top: var(--hp-rule); color: var(--wine); font-size: 13px;
+}
+#caseHomePanel .hp-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+#caseHomePanel .hp-tools {
+  flex: none; display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 9px var(--hp-pad);
+  font-weight: 600; font-size: 14px; border-bottom: var(--hp-rule); overflow: auto;
+}
+#caseHomePanel .hp-tools > small { margin-left: auto; }
+#caseHomePanel .hp-count { font-size: 12.5px; color: var(--secondaryInk); font-weight: 450; }
+#caseHomePanel .hp-tools button { flex: none; font-size: 13px; border-radius: 16px; padding: 6px 12px; color: var(--secondaryInk); font-weight: 490; }
+#caseHomePanel .hp-tools button small { color: inherit; }
+#caseHomePanel .hp-tools button[aria-pressed=true] { color: var(--wine); background: var(--primary-weak); font-weight: 600; }
+#caseHomePanel .hp-tools button:hover { color: var(--wine); }
+#caseHomePanel .hp-list {
+  min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  padding: 0 calc(var(--hp-pad) - 10px) 10px;
+}
+#caseHomePanel .hp-row {
+  width: 100%; min-width: 0; padding: 13px 10px; gap: 15px; justify-content: flex-start; text-align: left;
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.5; border-radius: 0;
+}
+#caseHomePanel .hp-row + .hp-row { border-top: var(--hp-rule); }
+#caseHomePanel .hp-row:is(:hover,:focus-visible) { background: var(--hp-hover); border-radius: 12px; color: var(--wine); }
+#caseHomePanel .hp-row:focus-visible { outline-offset: -2px; }
+#caseHomePanel .hp-row:active { scale: .995; }
+#caseHomePanel .hp-symbol { width: 35px; height: 35px; border-radius: 11px; color: #9a5615; background: #de923d24; box-shadow: none; }
+#caseHomePanel .hp-symbol:is([data-kind=sms],[data-kind=readings]) { color: #137865; background: #1da98519; }
+#caseHomePanel .hp-symbol:is([data-kind=mail],[data-kind=delivery]) { color: #3b6ba6; background: #4785cd1a; }
+#caseHomePanel .hp-text { flex: 1; min-width: 0; }
+#caseHomePanel .hp-text b { display: block; font-size: 14.5px; font-weight: 560; }
+#caseHomePanel .hp-text small {
+  display: block; margin-top: 4px; overflow: hidden; text-overflow: ellipsis;
+  color: var(--secondaryInk); white-space: nowrap;
+}
+#caseHomePanel .hp-text small span { font-weight: 510; }
+#caseHomePanel [data-pending] b::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 7px 3px 0; border-radius: 50%; background: var(--wine);
+}
+#caseHomePanel .hp-row time { color: var(--secondaryInk); font-size: 12.5px; white-space: nowrap; }
+#caseHomePanel .hp-row > svg { color: var(--secondaryInk); }
+#caseHomePanel .hp-empty, #caseHomePanel .home-blank { padding: 54px 10px; text-align: center; color: var(--secondaryInk); }
+
+/* 独立于可滚动的详情区定位。只滚动选项，保留搜索框和完整的案号、机构名称。 */
+#caseHomeStages {
+  --hp-bottom: 12px;
+  position: fixed; z-index: 16; display: flex; flex-direction: column; gap: 8px;
+  width: min(424px, calc(100vw - 24px)); padding: 10px; border-radius: 20px;
+  color: var(--primaryInk); background: var(--hp-paper); border: var(--hp-rule);
+  box-shadow: 0 2px 7px #1423430f, 0 14px 42px -8px #14234338;
+}
+/* 覆盖与选择器之间的间距，允许鼠标缓慢斜向移到任一选项。 */
+#caseHomeStages::before { content: ""; position: absolute; inset: -9px 0 auto; height: 9px; }
+#caseHomeStages.hp-above::before { inset: auto 0 -9px; }
+#caseHomeStages .hp-search { flex: none; height: 36px; border-radius: 12px; padding: 0 11px; }
+#caseHomeStages .hp-count { flex: none; color: var(--secondaryInk); font-size: 12px; }
+#caseHomeStages .hp-list { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+#caseHomeStages .hp-row {
+  display: grid; width: 100%; grid-template-columns: 23% minmax(0,1fr) 17px; gap: 10px; align-items: center;
+  text-align: left; white-space: normal; overflow-wrap: anywhere; padding: 9px 11px; border-radius: 12px;
+  font-size: 13.5px; font-weight: 550; outline-offset: -2px;
+}
+#caseHomeStages .hp-row b { display: block; font-weight: 520; }
+#caseHomeStages .hp-row small { display: block; margin-top: 2px; color: var(--secondaryInk); font-size: 12px; }
+#caseHomeStages .hp-row:is(:hover,:focus-visible) { background: var(--hp-hover); color: var(--wine); }
+#caseHomeStages .hp-current { color: var(--wine); background: var(--primary-weak); }
+#caseHomeStages .hp-current svg { stroke-width: 2.3; }
+#caseHomeStages .hp-empty { padding: 24px 10px; text-align: center; color: var(--secondaryInk); font-size: 13px; }
+@media (prefers-reduced-transparency: no-preference) {
+  #caseHomeStages {
+    background: color-mix(in srgb, var(--hp-paper) 93%, transparent);
+    backdrop-filter: saturate(1.25) blur(22px); -webkit-backdrop-filter: saturate(1.25) blur(22px);
+  }
+}
+#caseHome #caseHomePanel.hp-agenda { width: min(954px, calc(100vw - 72px)); }
+#caseHome #caseHomePanel.hp-note { width: min(800px, calc(100vw - 72px)); }
+#caseHomePanel.hp-note .hp-body {
+  display: grid; gap: 19px; grid-template-columns: minmax(0,1fr); padding: var(--hp-pad); line-height: 1.8; white-space: pre-line;
+}
+#caseHomePanel .summaryQ { display: grid; gap: 8px; }
+#caseHomePanel .summaryQ b { font-size: 17px; line-height: 1.65; }
+#caseHomePanel .summaryQ .fl { gap: 18px; font-variant-numeric: tabular-nums; }
+#caseHomePanel .summaryQ .fl:last-child { color: var(--wine); font-weight: 600; }
+#caseHomePanel .footctrl { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 12px; border-top: var(--hp-rule); padding-top: 18px; }
+#caseHomePanel .footctrl small { margin-right: auto; }
+#caseHomePanel .footctrl button { background: var(--hp-hover); padding: 9px 18px; font-size: 13.5px; border-radius: 22px; font-weight: 540; }
+#caseHomePanel .footctrl :is(.primaryq,.fullnet) { color: white; background: var(--kb-theme-primary); }
+#caseHomePanel .footctrl button:hover { filter: brightness(1.08); box-shadow: var(--shine); }
+#caseHomePanel .footctrl button:hover svg { color: inherit; }
+#caseHome #caseHomePanel .aglist { padding: 4px var(--hp-pad) 12px; overflow: visible; max-height: none; }
+#caseHome #caseHomePanel .aglist .dated { flex: none; min-height: 72px; padding-block: 12px; }
+#caseHome #caseHomePanel .dated + .dated { border-top: var(--hp-rule); border-radius: 0; }
+#caseHome #caseHomePanel .dated .whenbody :is(small,strong) { white-space: normal; overflow-wrap: anywhere; }
+#caseHomePanel .dated svg { color: var(--secondaryInk); }
+
+.dark-mode #caseHome :is(#caseHomePanel,#caseHomeStages) { --hp-paper: #262a32; --hp-hover: #bdc8e20c; }
+.dark-mode #caseHomePanel .hp-symbol[data-kind] { color: #f8bc84; }
+.dark-mode #caseHomePanel .hp-symbol:is([data-kind=sms],[data-kind=readings]) { color: #79d2b9; }
+.dark-mode #caseHomePanel .hp-symbol:is([data-kind=mail],[data-kind=delivery]) { color: #97bffa; }
+@media (prefers-reduced-transparency: reduce) {
+  #caseHomePanel::backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+@media (max-width: 800px) {
+  body.embedded-host #caseHomeStages { --hp-bottom: 78px; }
+  body.embedded-host #caseHome #caseHomePanel[open] {
+    --hp-footer: calc(66px + env(safe-area-inset-bottom, 0px));
+    bottom: var(--hp-footer);
+    max-height: calc(100dvh - var(--hp-footer) - 26px);
+  }
+  #caseHome #caseHomePanel[open] { width: calc(100vw - 26px); max-height: calc(100dvh - 32px); border-radius: 18px; }
+  #caseHomePanel .hp-head { gap: 10px; padding-block: 14px; flex-wrap: wrap; }
+  #caseHomePanel .hp-emblem { width: 34px; height: 34px; }
+  #caseHomePanel .hp-search { flex: 1 0 100%; order: 3; }
+  #caseHomePanel:is(.hp-inbox,.hp-court) .hp-body {
+    display: flex; flex-direction: column; height: auto; max-height: 72dvh; overflow: auto;
+  }
+  #caseHomePanel:is(.hp-inbox,.hp-court) .hp-rail { flex: none; padding: 12px var(--hp-pad); gap: 10px; border: 0; border-bottom: var(--hp-rule); }
+  #caseHomePanel .hp-main { flex: 1 0 auto; }
+  #caseHomePanel .hp-filters, #caseHomePanel .hp-links { display: flex; gap: 5px; flex-wrap: wrap; padding: 3px; border: 0; }
+  #caseHomePanel .hp-rail button { flex: none; gap: 6px; padding: 6px 8px; font-size: 13px; }
+  #caseHomePanel .hp-links small, #caseHomePanel .hp-filters svg { display: none; }
+  #caseHomePanel .hp-rail h3 { font-size: 14px; }
+  #caseHomePanel .hp-field { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #caseHomePanel .hp-field > div { margin: 0; }
+  #caseHomePanel.hp-court .hp-rail > .fullnet { padding: 5px 0; border: none; }
+  #caseHomePanel .hp-tools { gap: 5px; min-height: 45px; }
+  #caseHomePanel .hp-row { gap: 10px; }
+  #caseHomePanel .hp-row time { font-size: 12px; }
+}
+@media (max-width: 580px) {
+  #caseHomePanel .hp-row { display: grid; grid-template-columns: 32px minmax(0,1fr) 14px; gap: 3px 10px; }
+  #caseHomePanel .hp-row time { grid-column: 2; }
+  #caseHomePanel .hp-row > svg { grid-column: 3; grid-row: 1 / 3; }
+  #caseHome #caseHomePanel .aglist .dated { gap: 7px; }
+  #caseHome #caseHomePanel .when { width: 52px; }
+  #caseHome #caseHomePanel .when small { font-size: 11px; }
+}

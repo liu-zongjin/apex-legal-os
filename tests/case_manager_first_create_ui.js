@@ -118,7 +118,7 @@ async function checkCaseSearch({page, collectionRequests}, width) {
 async function check(engine, name, width) {
   const browser = await engine.launch({
     headless: true,
-    ...(engine === chromium ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {}),
+    executablePath: engine === chromium ? process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH : process.env.STELLA_TEST_WEBKIT_PATH,
   });
   try {
     const f = await fixture(browser, width);

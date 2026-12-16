@@ -168,6 +168,7 @@ function renderWorkspaceTabGroupMarkup(kind, tabs, config) {
 
 const workspaceTabMenuHideTimers = new Map();
 const workspaceTabMenusHeldOpen = new Set();
+let caseGroupHoverPaused = false;
 
 function removeWorkspaceTabMenuHoverGuard(kind) {
   document.getElementById(`${kind}-tab-menu-hover-guard`)?.remove();
@@ -309,8 +310,13 @@ function bindWorkspaceTabGroupHover(kind) {
   if (!group || !menu) return;
   const canHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
   if (canHover) {
-    group.addEventListener('pointerenter', () => showWorkspaceTabMenu(kind));
-    group.addEventListener('pointerleave', () => scheduleWorkspaceTabMenuHide(kind));
+    group.addEventListener('pointerenter', () => {
+      if (kind !== 'case-manager' || !caseGroupHoverPaused) showWorkspaceTabMenu(kind);
+    });
+    group.addEventListener('pointerleave', () => {
+      if (kind === 'case-manager') caseGroupHoverPaused = false;
+      scheduleWorkspaceTabMenuHide(kind);
+    });
   }
   group.addEventListener('focusin', () => showWorkspaceTabMenu(kind));
   group.addEventListener('focusout', () => scheduleWorkspaceTabMenuHide(kind));

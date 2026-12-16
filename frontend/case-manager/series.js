@@ -611,6 +611,7 @@ async function openSeriesWorkspace(id, tab) {
     if(ticket!==state.seriesWorkspaceLoadCounter)return;
     if (!data) throw new Error('离线缓存中未找到系列案件');
     if (tab === 'overview') state.seriesOverview = data;
+    caseHomeTrack(id);
     state.seriesWorkspace = isOfflineReadonly() || tab !== 'overview' ? decorateSeriesWorkspaceChildren(data) : data;
     state.seriesSelectedChildIds.clear();
     renderSeriesWorkspace();

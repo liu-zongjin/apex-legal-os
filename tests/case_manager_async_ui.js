@@ -15,6 +15,7 @@ const spans = [
   ['let contactOrgTimer', '\nasync function syncContactToICloud('],
   ['function offlineEvents(', '\nfunction offlineApi('],
   ['function calendarGridStart(', '\nfunction renderCalendar('],
+  ['let judicialListLoadSequence', '\nfunction setJudicialFilter('],
   ['function isEventOverdue(', '\nfunction setHideOverdue('],
 ];
 const code = spans.map(([start, end]) => {
@@ -56,7 +57,7 @@ function setup(tab = 'todos') {
     messageSourceBadge: () => '',
     toast: text => messages.push(text),
     collectForm: () => ({todo_title: '匿名待办', remind_at: '2026-11-20T09:00'}),
-    refreshAll: async () => {}, refreshSeriesOverview: async () => {}, requireOnlineAction: () => true,
+    caseHomeTrack: () => {}, refreshAll: async () => {}, refreshSeriesOverview: async () => {}, requireOnlineAction: () => true,
     updatedCaseFromSection: () => ({...state.editing.item, memo: '修改内容'}),
     caseSavePayload: item => item, caseDetailSaveUrl: id => `/api/case-manager/cases/${id}`,
     readMasterClients: () => [{id: 1, name: '匿名客户'}],
@@ -69,6 +70,40 @@ function setup(tab = 'todos') {
 }
 
 const tests = {
+  async 'the latest SMS filter wins over slower results and errors'() {
+    const {context, state, requests, messages} = setup('judicialMessages');
+    const jm = state.judicialMessages = {page: 1, pageSize: 50, status: 'pending'};
+    const renders = [];
+    context.JM_API = '/api/case-manager/judicial-messages';
+    context.$ = () => null;
+    context.renderJudicialMessages = () => renders.push(jm.items[0].id);
+    const slow = context.loadJudicialMessages();
+    const failure = context.loadJudicialMessages(true);
+    jm.status = 'suggested';
+    const current = context.loadJudicialMessages();
+    assert.match(requests[5].url, /status=suggested/);
+    requests[4].resolve({new_count: 1});
+    requests[5].resolve({items: [{id: 3}], total: 1});
+    await current;
+    requests[0].resolve({new_count: 8});
+    requests[1].resolve({items: [{id: 1}], total: 8});
+    requests[2].resolve({});
+    requests[3].reject(new Error('stale request'));
+    await Promise.all([slow, failure]);
+    assert.deepEqual(renders, [3]);
+    assert.equal(jm.statusData.new_count, 1);
+    assert.equal(jm.total, 1);
+    assert.deepEqual(messages, []);
+
+    jm.status = 'confirmed';
+    const retry = context.loadJudicialMessages();
+    requests[6].resolve({});
+    requests[7].reject(new Error('network unavailable'));
+    await retry;
+    assert.equal(jm.status, 'suggested');
+    assert.equal(jm.items[0].id, 3);
+    assert.deepEqual(messages, ['network unavailable']);
+  },
   'a stale detail never clears previously checked case numbers'() {
     const fx = setup('cases');
     const first = {number_type: '一审', case_no: '（2026）示例民初1号', court: '匿名法院'};

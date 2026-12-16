@@ -255,6 +255,36 @@ class CourtOnlineServiceTests(unittest.TestCase):
             conn.close()
         self.directory.cleanup()
 
+    def test_home_record_summaries_are_account_scoped_and_read_only(self):
+        app = CourtAppStub()
+        court.register_court_online_service_routes(app, self.get_db)
+        with self.get_db() as conn:
+            conn.executescript("""
+                CREATE TABLE case_manager_cases(id INTEGER PRIMARY KEY, title TEXT);
+                INSERT INTO case_manager_cases VALUES (3, '示例案件');
+                CREATE TABLE case_manager_files(source_type TEXT, source_id INTEGER, case_id INTEGER);
+                INSERT INTO case_manager_files VALUES ('court_online_attachment', 7, 3);
+                INSERT INTO case_manager_court_online_records
+                    (id,remote_id,account_id,kind,linked_case_id,stored_at,updated_at) VALUES
+                    (1,'a','legacy','todo',3,'2026-12-10','2026-12-10'),
+                    (2,'b','legacy','message',3,'2026-12-11','2026-12-11'),
+                    (3,'c','legacy','delivery',3,'2026-12-12','2026-12-15'),
+                    (4,'d','other','delivery',3,'2026-12-13','2026-12-13');
+                INSERT INTO case_manager_court_online_attachments
+                    (id,record_id,remote_id,filename,source_url,staging_path) VALUES
+                    (7,3,'7','示例.pdf','private-url','private-path');
+            """)
+        listing = app.routes["/api/case-manager/court-online/records"]
+        items = listing(home=True, page_size=1)["items"]
+        self.assertEqual([r["id"] for r in items], [3, 1])
+        self.assertEqual(items[0]["attachments"], [{"filename": "示例.pdf"}])
+        self.assertEqual(items[0]["stored_at"], "2026-12-12")
+        self.assertEqual(items[0]["case_archive_count"], 1)
+        self.assertNotIn("raw_json", items[0])
+        self.assertNotIn("chat_context_json", items[0])
+        with self.get_db() as conn:
+            self.assertEqual(conn.execute("SELECT SUM(unread) FROM case_manager_court_online_records").fetchone()[0], 4)
+
     def test_sync_job_reuses_running_task_and_reports_completion(self):
         class FakeApp(LifecycleAppStub):
             def __init__(self): self.routes = {}

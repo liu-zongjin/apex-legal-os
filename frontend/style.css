@@ -39262,3 +39262,94 @@ body.dark-mode .mn-cover {
 .settings-choices [aria-selected="true"]::after { content: '✓'; margin-left: auto; color: var(--kb-theme-ink); }
 .settings-choices [role="option"]:hover { background: var(--apex-surface-muted); }
 .settings-choices [role="option"].highlight { background: var(--kb-theme-soft); color: var(--kb-theme-ink); }
+/* 点击图标或标题直达首页。窄屏用数字展开页面列表，保留独立触控范围。 */
+#tab-bar-tabs .case-manager-tab-group { cursor: pointer !important; }
+@media (max-width: 760px) {
+  #tab-bar-tabs .case-manager-tab-group .workspace-tab-count {
+    position: relative;
+    gap: 4px;
+    min-width: 24px !important;
+  }
+  #tab-bar-tabs .case-manager-tab-group .workspace-tab-count::before {
+    content: "";
+    position: absolute;
+    inset: -11px -6px -11px -2px;
+  }
+  #tab-bar-tabs .case-manager-tab-group .workspace-tab-count::after {
+    content: "";
+    width: 4px;
+    height: 4px;
+    border: solid currentColor;
+    border-width: 1.25px 1.25px 0 0;
+    transform: translateY(1px) rotate(-45deg);
+  }
+  #tab-bar-tabs .case-manager-tab-group.menu-open .workspace-tab-count::after {
+    transform: translateY(-1px) rotate(135deg);
+  }
+}
+
+/* Use the same shell for all case tabs. The home-only marker still controls reminder refreshes. */
+body:has(.tab-page[data-tab-type="case_manager"].active) { background: radial-gradient(ellipse 55% 99% at -4% 6%,#ffe8e7c9, transparent 81%),radial-gradient(ellipse 65% 50% at 58% -9%,#fffefcda,transparent 86%),radial-gradient(ellipse 60% 78% at 102% 13%,#d8e1fdc9,transparent 82%),radial-gradient(ellipse 48% 66% at 40% 102%,#e2eeefb8,transparent 76%),linear-gradient(131deg,#f8f4f6,#eef1f6 64%,#f2f3fb)!important; }
+body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar,body:has(.tab-page[data-tab-type="case_manager"].active) .tab-bar-tabs,body:has(.tab-page[data-tab-type="case_manager"].active) .tab-bar,body:has(.tab-page[data-tab-type="case_manager"].active) .tab-bar-actions,body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar::before,body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar::after { background: transparent!important; border: 0!important; box-shadow: none!important; }
+body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar { backdrop-filter: none!important; -webkit-backdrop-filter: none!important; }
+body.work-sidebar-enabled:has(.tab-page[data-tab-type="case_manager"].active) #sidebar.sidebar { background: rgba(255,255,255,.33)!important; border-right: 1px solid #ffffffb0!important; box-shadow: 1px 0 0 #26314b09!important; backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
+body:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-button { color: #414655; border-radius: 14px; }
+body:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-button.active,body:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-button.is-active { background: rgba(255,255,255,.75)!important; box-shadow: 0 1px 3px #4f40531a,0 3px 12px -4px #4f405316,inset 0 1px 1px #fff; color: #a0362e; }
+body:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-button:hover { background: #ffffff83!important; }
+body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar .workspace-tab-group.active,body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar .workspace-tab-group.is-active,body:has(.tab-page[data-tab-type="case_manager"].active) .tab-bar .workspace-tab-group.active { background: linear-gradient(170deg,#ffffffeb,#ffffff96)!important; border-radius: 18px!important; border: 1px solid #fff!important; box-shadow: 0 1px 3px #43344d0a,0 3px 10px -3px #43344d21!important; }
+body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar .workspace-tab-count { border-radius: 14px; background-color: #4f55670d; }
+body:has(.tab-page[data-tab-type="case_manager"].active) .tab-bar-actions .assist-island-trigger { border: 1px solid #ffffffba!important; background: rgba(255,255,255,.55)!important; box-shadow: 0 1px 3px #35445712!important; }
+@media(min-width:769px){
+  body:has(.tab-page[data-tab-type="case_manager"].active) .tab-bar-tabs { padding-left: 19px!important; }
+}
+@media(prefers-reduced-transparency:reduce){
+  body:has(.tab-page[data-tab-type="case_manager"].active) { background: #f2f3f6!important; }
+}
+body:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-button[data-work-action="home"],body:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-button:first-child:not([data-work-action="add"]) { color: #9c3631; }
+body:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-button[data-work-action="home"] { background-color: #fff9!important; box-shadow: 0 1px 3px #47355812,inset 0 1px 1px #fff; border-radius: 14px; }
+@media(min-width:769px){
+  body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar .workspace-tab-group,body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar .article-tab-group { border-radius: 18px!important; }
+  body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar .tab-bar-actions { padding-right: 16px; }
+  body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar .tab-item { font-size: 12.5px; }
+  body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar .tab-bar-tabs { gap: 5px; }
+}
+@media(min-width:769px) and (max-width:1120px){
+  body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar .tab-item { min-width: 0; padding: 0 6px!important; gap: 4px!important; }
+  body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar .tab-bar-tabs { gap: 3px!important; padding-left: 14px!important; }
+}
+@media(max-width:768px){
+  body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar.tab-bar { background: rgba(248,249,252,.91)!important; backdrop-filter: blur(18px)!important; -webkit-backdrop-filter: blur(18px)!important; }
+  body.dark-mode:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar.tab-bar {
+    background: var(--apex-glass) !important;
+    border-color: var(--apex-glass-border) !important;
+  }
+}
+@media(min-width:761px) and (max-width:768px){
+  body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar .tab-bar-tabs { margin-left: 5px!important; }
+}
+@media(max-width:760px){
+  body:has(.tab-page[data-tab-type="case_manager"].active) .tab-bar-actions #tools-anchor .assist-island-shell:not(.is-open),body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar .tab-bar-actions .assist-island-shell:not(.is-open) { width: 34px!important; min-width: 34px!important; max-width: 34px!important; height: 34px!important; }
+  body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar #tools-anchor .assist-island-trigger { width: 34px!important; height: 34px!important; overflow: hidden; display: flex!important; align-items: center!important; justify-content: center!important; }
+  body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar.tab-bar { border: 1px solid #ffffffbf!important; box-shadow: 0 0 0 .5px #53556f0d,0 6px 20px -8px #212c4826!important; }
+  body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar .tab-bar-actions { gap: 4px!important; }
+}
+@media(max-width:370px){
+  body:has(.tab-page[data-tab-type="case_manager"].active) #tab-bar .tab-bar-actions :is(#system-messages-btn,#download-center-btn,#tab-bar-home-btn,#tab-bar-close-all-btn,#work-sidebar-mobile-toggle) { min-width: 31px!important; width: 31px!important; }
+}
+
+body:has(.tab-page[data-tab-type="case_manager"].active) :is(#tab-content-area,.tab-page[data-tab-type="case_manager"].active,[data-tab-type="case_manager"] .tab-iframe) {
+  background: transparent !important;
+}
+@media (min-width: 769px) {
+  body:has(.tab-page[data-tab-type="case_manager"].active) .tab-bar { padding-top: 4px; height: 41px; }
+}
+body.dark-mode:has(.tab-page[data-tab-type="case_manager"].active) {
+  background: linear-gradient(120deg,#282329,#181c23 45%,#212736) !important;
+}
+body.dark-mode:has(.tab-page[data-tab-type="case_manager"].active) :is(#tab-bar .workspace-tab-group.active,#sidebar.sidebar,#tab-bar .assist-island-trigger) {
+  background: #30343dcc !important; color: var(--apex-text); border-color: #ffffff0e !important;
+}
+body.dark-mode:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-button { color: var(--apex-text-secondary); }
+body.dark-mode:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-button[data-work-action="home"] {
+  background: #ffffff19 !important; color: var(--kb-theme-ink);
+}

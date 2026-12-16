@@ -89,6 +89,9 @@ async function refreshRestoredCaseDetail(snapshot) {
     if (Number(state.editing?.item?.id || 0) === caseId) openCaseDetailDrawer(latest);
   } catch (_) {
     // 网络暂不可用时保留已绘制的会话快照；离线初始化完成后会使用本地缓存。
+    if (!snapshot?.item && Number(state.editing?.item?.id) === caseId) {
+      $('drawerBody').textContent = '未能恢复案件详情，请关闭后重新打开。';
+    }
   }
 }
 
@@ -103,8 +106,11 @@ function beginInitialWorkspaceRestore() {
     return true;
   }
   const snapshot = rememberedOpenCaseDetailState();
-  const detailId = snapshot?.id || rememberedOpenCaseDetailId();
   const seriesTarget = seriesResumeTargetFromHash();
+  // 新 WebView 只有外层标签的案件 ID。同窗口快照、系列案和主体管理仍优先。
+  const restoreId = Number(initialPageParams.get('restore_case_id'));
+  const detailId = snapshot?.id || rememberedOpenCaseDetailId() ||
+    (Number.isSafeInteger(restoreId) && restoreId > 0 && !seriesTarget && !rememberedOpenManager() ? restoreId : 0);
   const seriesId = Number(snapshot?.seriesId || (seriesTarget && detailId ? seriesTarget.id : 0));
   if (snapshot) {
     if (seriesId) showSeriesWorkspace();

@@ -15,6 +15,7 @@ const DEFAULT_SHORTCUT_BINDINGS = Object.freeze({
   '2': { actionId: 'add_knowledge', modifiers: ['alt'] },
   '3': { actionId: 'ai_ask', modifiers: ['alt'] },
   '4': { actionId: 'case_manager', modifiers: ['alt'] },
+  '5': { actionId: 'case_home_lookup', modifiers: ['alt'] },
   '6': { actionId: 'legal_knowledge', modifiers: ['alt'] },
   '7': { actionId: 'fada', modifiers: ['alt'] },
   '8': { actionId: 'interest', modifiers: ['alt'] },
@@ -108,12 +109,13 @@ function getShortcutTabActions() {
 }
 
 function getShortcutActions() {
+  const caseHome = getLaunchWorkspace() === 'case';
   return [
-    // 仅回到首页标签；保留首页已打开的视图、筛选条件与滚动位置。
-    // 与“全部知识”不同，后者会切换为全库列表。
-    { id: 'return_home', label: '返回首页', category: '知识库', run: goToMainView },
+    // 保留已绑定的按键和动作 ID。“全部知识”与“案件管理”仍是独立动作。
+    { id: 'return_home', label: caseHome ? '案件首页' : '返回首页', category: '界面与管理', run: caseHome ? activateCaseHome : goToMainView },
     { id: 'all_knowledge', label: '全部知识', category: '知识库', run: () => { goToMainView(); switchView('all', document.querySelector('[data-view="all"]')); } },
     { id: 'focus_search', label: '聚焦当前搜索', category: '知识库', run: focusCurrentKnowledgeSearch },
+    { id: 'case_home_lookup', label: '案件速查', category: '案件工作', run: openCaseHomeLookup },
     { id: 'add_knowledge', label: '添加知识', category: '知识库', run: openSubmitModal },
     { id: 'ask_results', label: '基于当前结果问答', category: '检索与问答', run: openCurrentResultsAskPanel },
     { id: 'prepaid_expense', label: '新增垫付费用', category: '案件工作', run: openPrepaidExpenseEntryShortcut },
@@ -169,6 +171,11 @@ function formatShortcut(binding, key, words = false) {
     : { meta: '⌘', alt: '⌥', ctrl: '⌃', shift: '⇧' };
   const modifiers = ['ctrl', 'alt', 'shift', 'meta'].filter(item => binding.modifiers.includes(item)).map(item => labels[item]);
   return words || SHORTCUT_WINDOWS ? `${modifiers.join(' + ')} + ${key.toUpperCase()}` : `${modifiers.join('')}${key.toUpperCase()}`;
+}
+
+function shortcutActionLabel(actionId) {
+  const entry = Object.entries(loadShortcutBindings()).find(([, binding]) => binding.actionId === actionId);
+  return entry ? formatShortcut(entry[1], entry[0]) : '';
 }
 
 function shortcutKeyFromEvent(event) {
@@ -239,7 +246,10 @@ function handleCustomShortcutEvent(event) {
     event.stopPropagation();
     return true;
   }
-  if (binding.actionId !== 'page_overview'
+  const fromCaseSearch = binding.actionId === 'case_home_lookup'
+    && event.target?.matches?.('[data-apex-page-search]')
+    && getCaseManagerTabForMessageSource(event.target.ownerDocument.defaultView);
+  if (binding.actionId !== 'page_overview' && !fromCaseSearch
       && isShortcutEditableTarget(event.target)
       && !isInsideAskPanelEditableTarget(event.target)) return false;
   const action = getShortcutActions().find(item => item.id === binding.actionId);
@@ -286,6 +296,9 @@ function renderShortcutKeyboard() {
   }
   const bindings = loadShortcutBindings();
   const actionMap = new Map(getShortcutActions().map(action => [action.id, action]));
+  // 用户可能在编辑快捷键时切换了首页，只同步名称，保留未保存的按键和动作。
+  const homeOption = document.querySelector('#shortcut-action-select option[value="return_home"]');
+  if (homeOption) homeOption.textContent = actionMap.get('return_home').label;
   const total = SHORTCUT_KEY_ROWS.flat().length;
   const boundCount = Object.keys(bindings).length;
   const count = document.getElementById('shortcut-bound-count');
