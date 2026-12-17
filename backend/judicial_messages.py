@@ -495,6 +495,7 @@ def _ensure_schema(get_db: Callable[[], Any]) -> None:
                        WHERE created_at>=? AND created_at<=? AND COALESCE(is_deleted,0)=0""",
                     (latest_import["id"], latest_import["started_at"], latest_import["completed_at"]),
                 )
+        # Use the column's empty default for new installs. Never refill a saved list at startup.
         row = conn.execute("SELECT id FROM case_manager_message_settings WHERE id=1").fetchone()
         if not row:
             conn.execute(
@@ -503,20 +504,6 @@ def _ensure_schema(get_db: Callable[[], Any]) -> None:
                    VALUES (1,1,300,90,1,?,?,?)""",
                 (DEFAULT_AI_MODEL, secrets.token_hex(32), stamp),
             )
-        existing_phones = conn.execute(
-            "SELECT recipient_phones_json FROM case_manager_message_settings WHERE id=1"
-        ).fetchone()
-        phones = [
-            value for value in _loads(existing_phones[0] if existing_phones else "[]", [])
-            if re.fullmatch(r"1\d{10}", str(value))
-        ]
-        for default_phone in ("18600001011", "17600000902"):
-            if default_phone not in phones:
-                phones.append(default_phone)
-        conn.execute(
-            "UPDATE case_manager_message_settings SET recipient_phones_json=? WHERE id=1",
-            (_json(phones),),
-        )
         conn.execute(
             """INSERT OR IGNORE INTO case_manager_trusted_senders(sender,institution,verified,created_at,updated_at)
                VALUES ('12368','人民法院',0,?,?)""", (stamp, stamp)

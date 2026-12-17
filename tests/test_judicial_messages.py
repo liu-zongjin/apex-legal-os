@@ -71,6 +71,10 @@ class JudicialMessageParsingTests(unittest.TestCase):
                 return jm.httpx.Response(200, json={'code': 200} if suffix == '0002' else {'code': 500, 'msg': '核验失败'}, request=request)
             async with jm.httpx.AsyncClient(transport=jm.httpx.MockTransport(handler)) as client:
                 with patch.object(jm.asyncio, 'sleep', new_callable=AsyncMock) as sleep:
+                    with self.assertRaises(jm.HTTPException) as error:
+                        await jm._verify_court_phones(client, 'https://court.example/check', {}, [])
+                    self.assertEqual(error.exception.status_code, 400)
+                    self.assertEqual(attempts, [])
                     await jm._verify_court_phones(client, 'https://court.example/check', {}, ['13800000001', '13800000002', '13800000003'])
                     self.assertEqual(attempts, ['0001', '0002'])
                     sleep.assert_awaited_once_with(3)
@@ -364,14 +368,41 @@ class JudicialMessageStorageTests(unittest.TestCase):
         with self.get_db() as conn:
             columns = {row[1] for row in conn.execute("PRAGMA table_info(case_manager_judicial_messages)").fetchall()}
         self.assertTrue({"imported_scan_run_id", "is_new", "is_deleted", "deleted_at"}.issubset(columns))
+        self.assertEqual(json.loads(settings["recipient_phones_json"]), [])
+
+    def test_recipient_phone_deletions_survive_settings_reopen_and_restart(self):
+        path = "/api/case-manager/judicial-messages/settings"
+        keep = ["13800000003", "13800000001"]
+        legacy = keep + ["18600001011", "17600000902"]
         with self.get_db() as conn:
-            stored = conn.execute(
-                "SELECT recipient_phones_json FROM case_manager_message_settings WHERE id=1"
-            ).fetchone()[0]
-        self.assertEqual(
-            set(__import__("json").loads(stored)),
-            {"18600001011", "17600000902"},
-        )
+            conn.execute("UPDATE case_manager_message_settings SET recipient_phones_json=? WHERE id=1",
+                         (json.dumps(legacy),))
+
+        def restart():
+            app = self._route_app()
+            register_judicial_message_routes(app, self.get_db, {})
+            return app.routes[("GET", path)], app.routes[("PUT", path)]
+
+        with patch.object(jm, "JUDICIAL_STAGING_DIR", self.root / "staging"), \
+             patch.object(jm, "effective_purpose_model", return_value=jm.DEFAULT_AI_MODEL), \
+             patch("backend.ai_config.load_ai_prefs", return_value={}), patch("backend.ai_config.save_ai_prefs"):
+            read, save = restart()
+            self.assertEqual(read()["recipient_phones"], legacy)
+            for phones in (keep, [], keep + ["13800000002"]):
+                with self.subTest(count=len(phones)):
+                    request = SimpleNamespace(json=AsyncMock(return_value={"recipient_phones": phones}))
+                    saved = asyncio.run(save(request))
+                    self.assertEqual(saved["settings"]["recipient_phones"], phones)
+                    self.assertEqual(read()["recipient_phones"], phones)
+                    read, save = restart()
+                    self.assertEqual(read()["recipient_phones"], phones)
+                    with self.get_db() as conn:
+                        raw = conn.execute("SELECT recipient_phones_json FROM case_manager_message_settings WHERE id=1").fetchone()[0]
+                    self.assertEqual(json.loads(raw), phones)
+            with self.assertRaises(jm.HTTPException) as error:
+                asyncio.run(save(SimpleNamespace(json=AsyncMock(return_value={"recipient_phones": legacy}))))
+            self.assertEqual(error.exception.status_code, 400)
+            self.assertEqual(read()["recipient_phones"], keep + ["13800000002"])
 
     def test_message_source_annotation(self):
         with self.get_db() as conn:
@@ -579,6 +610,18 @@ class JudicialMessageStorageTests(unittest.TestCase):
             self.assertEqual([row["status"] for row in rows], ["waiting_confirmation", "waiting_confirmation"])
             self.assertTrue(all("尚未绑定可用的本地文件夹" in row["last_error"] for row in rows))
             self.assertEqual([Path(row["staging_path"]).read_bytes() for row in rows], list(downloads.values()))
+
+    def test_gdems_empty_recipient_list_never_attempts_phone_verification(self):
+        document_id = self._seed_gdems_delivery([])
+        requests = []
+
+        def portal(request):
+            requests.append((request.method, request.url.path))
+            return jm.httpx.Response(200, text=self.gdems_identity_page)
+
+        result = self._call_gdems_route(document_id, "download", portal, body={})
+        self.assertEqual(requests, [("GET", self.gdems_delivery_path)])
+        self.assertIn("填写预置收件手机号", result["document"]["last_error"])
 
     def test_gdems_download_stops_after_rate_limit_or_unknown_verification_failure(self):
         document_id = self._seed_gdems_delivery(["13800000001", "13800000002"])
