@@ -105,7 +105,10 @@ with DiagnosticTemporaryDirectory(prefix='stella-real-update-', dir=RUNNER) as f
         venv = candidate / '.venv'
         venv.mkdir()
         for entry in (ROOT / '.venv').iterdir():
-            (venv / entry.name).symlink_to(entry.resolve(), target_is_directory=entry.is_dir())
+            if entry.name == '.stella-source-managed':
+                shutil.copyfile(entry, venv / entry.name)
+            else:
+                (venv / entry.name).symlink_to(entry.resolve(), target_is_directory=entry.is_dir())
         env = dict(os.environ, STELLA_SOURCE_APP_DIR=str(candidate_app))
         update.run_step(['/bin/bash', str(candidate / 'scripts/macos/source-install.sh'), 'client'], env, log, 1800)
 

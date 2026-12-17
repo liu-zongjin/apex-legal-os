@@ -4,16 +4,18 @@
 
 ## 给 AI Agent 的任务
 
-> 请从 https://github.com/liu-zongjin/apex-legal-os 的 main 分支在这台 Windows 电脑上安装 Stella 源码版。阅读仓库的 `docs/WINDOWS_SOURCE_DEPLOYMENT.md`，使用源码网页版。保留数据库、附件和配置；更新前备份并按下述真实资料验收和清理规则处理旧版本。验证桌面快捷方式能启动本机服务并打开工作台，退出后等待 18865 的 LISTEN 消失。失败时报告实际错误和最后完成的步骤。
+> 请从 https://github.com/liu-zongjin/apex-legal-os 的 `stella-stable` 分支在这台 Windows 电脑上安装 Stella 源码版。阅读仓库的 `docs/WINDOWS_SOURCE_DEPLOYMENT.md`，使用源码网页版。保留数据库、附件和配置；更新前备份并按下述真实资料验收和清理规则处理旧版本。验证桌面快捷方式能启动本机服务并打开工作台，退出后等待 18865 的 LISTEN 消失。失败时报告实际错误和最后完成的步骤。
 
 ## 源码网页版
 
-1. 检查系统架构、Git 和现有 Stella 安装。首次安装用 `git clone --depth 1 --single-branch --branch main https://github.com/liu-zongjin/apex-legal-os.git` 克隆到用户可写的长期目录。已有浏览器模式快捷方式时，先核对它指向的源码目录，使用下文的更新步骤。如电脑尚无 Git，可通过官方 Git for Windows 安装，或从官方源码 ZIP 临时执行文档所列的预检；完成后用 Git 克隆正式安装目录。
+1. 检查系统架构、Git 和现有 Stella 安装。首次安装用 `git clone --depth 1 --single-branch --branch stella-stable https://github.com/liu-zongjin/apex-legal-os.git` 克隆到用户可写的长期目录。已有浏览器模式快捷方式时，先核对它指向的源码目录，使用下文的更新步骤。如电脑尚无 Git，可通过官方 Git for Windows 安装，或从官方源码 ZIP 临时执行文档所列的预检；完成后用 Git 克隆正式安装目录。不要将 ZIP、仅复制可见文件的目录或上级仓库下的普通子目录直接用作安装目录。
 2. 在已核实的源码根目录打开 PowerShell，执行：
 
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows\source-install.ps1 -Action quick
    ```
+
+   `quick` 和 `install` 在创建虚拟环境前检查本目录的 `.git`、实际 Git 根目录、有效提交和本地修改。`quick` 创建快捷方式前再次校验同一提交，并要求使用受管虚拟环境。核对输出的 40 位提交号与已核实的官方目标一致。不要在残缺目录中运行 `git init` 或复制其他仓库的 `.git` 来跳过检查。
 
    安装会检查本机依赖，仅在需要时通过 winget 补装 Git 和 Python。首次安装使用带文件校验的 Windows x64 依赖锁准备项目内 `.venv`，创建桌面快捷方式 **Stella Source (Browser)** 和 **退出 Stella**，并启动 Stella。已有依赖和指向同一源码目录的快捷方式可复用。若 winget 不可用，通过官方渠道补齐 Python 3.12 x64 和 Git 后重试。执行策略仅用于这一次 PowerShell 进程。
 3. 确认浏览器实际显示工作台首页，地址是 `http://127.0.0.1:18865/`。日常双击 Stella 快捷方式，服务在后台启动，准备就绪后打开浏览器；首次启动和数据备份仍需时间。只关闭浏览器标签页会让本地服务继续运行；保存工作后双击桌面 **退出 Stella** 可正常关闭服务。退出后轮询 18865 的 `Listen` 状态直至消失，再双击重开并确认资料可读；`TIME_WAIT` 不是监听，不代表服务仍在运行。启动失败时查看 `%LOCALAPPDATA%\StellaSource\browser-server.log`，分享前去除个人信息。端口占用时先核实占用者。
@@ -58,7 +60,7 @@ git clone --progress --depth 1 --single-branch --branch stella-stable https://gi
 
 若下载慢，请保持窗口打开；更新器每 30 秒输出耗时和 Git 实际返回的接收进度，自动重试网络中断。默认每次最多等待 3600 秒，可设置进程环境变量 `STELLA_SOURCE_FETCH_TIMEOUT` 为 60–14400 秒。已完成的 Git 对象可复用；不完整的 pack 不保证断点续传。`update-progress-*.log` 和步骤日志位于 `%LOCALAPPDATA%\StellaSourceUpdateLogs`。失败记录包含阶段、命令、退出码和错误尾部。上传或转发日志前请脱敏。
 
-包含更新器的受管源码客户端可通过工作台“检查更新”查看经确认的稳定版本，保存工作后选择“已保存，前往更新”。后台正常退出，独立窗口准备并验证候选源码，备份资料后切换快捷方式，再启动并检查新版。自动检查在启动、重新激活或网络恢复时进行，最多每 24 小时一次；手动检查不受限制。稳定版本以官方仓库 `stella-stable` 为准，缺少稳定分支时不会自动切换。
+包含更新器的受管源码客户端可通过工作台“检查更新”查看经确认的稳定版本，保存工作后选择“已保存，前往更新”。后台正常退出，独立窗口准备并验证候选源码，备份资料后切换快捷方式，再启动并检查新版。自动检查在启动、重新激活或网络恢复时进行，最多每 24 小时一次；手动检查不受限制。稳定版本以官方仓库 `stella-stable` 为准，缺少稳定分支时不会自动切换。可以跳过中间版本，更新器会按需补取 Git 历史，核实目标包含当前提交后直接准备目标版本。
 
 资料备份位于 `%LOCALAPPDATA%\StellaSourceBackups`，更新及清理记录位于 `%LOCALAPPDATA%\StellaSourceUpdateLogs`。更新时保留当前环境的精确依赖版本；新版要求与之冲突时暂停并请 AI 协助。浏览器仍使用资料、源码存在修改、版本关系无法确认、资料含不明链接、备份或候选验证失败时会停止。Git 错误记录命令、退出码和错误输出；分享日志前请去除私人信息。
 
@@ -66,15 +68,15 @@ git clone --progress --depth 1 --single-branch --branch stella-stable https://gi
 
 清理不会把任意目录当作旧版本：缺少环境清单、存在额外文件、仍有已发现快捷方式引用或身份不明确的目录会保留并记录；不完整的资料备份、手工克隆、无法核验的快捷方式备份和 `baseline.db` 等无法确认归属的文件不会被批量删除。若验收失败或清理途中出错，尚未清理的备份保留，按日志排查；数据库已迁移时不能只用旧入口直接回退。空白资料冒烟不能代替真实资料验收。
 
-首次安装文档示例使用 `main`；应用内更新始终只检查经过验证的 `stella-stable`。如果当前安装领先于 stable，不会降级：继续使用下面的手工 `main` 更新，或等待 stable 推进并包含当前提交。手工更新同样只允许所选官方分支的精确提交及其后继关系，不支持任意 URL 或任意提交回退。
+首次安装与应用内更新默认使用经过验证的 `stella-stable`。如果当前安装领先于 stable，不会降级：继续使用下面的手工 `main` 更新，或等待 stable 推进并包含当前提交。手工更新同样只允许所选官方分支的精确提交及其后继关系，不支持任意 URL 或任意提交回退。
 
-旧版浏览器客户端需要先通过 AI 或手动方式更新一次。人工处理时先核对桌面 **Stella Source (Browser)** 指向的旧源码目录、检查源码修改并按上文停服。从官方 `main` 获取**独立引导源码**，核对所选分支的 40 位提交号，再从引导源码运行完整流程。该流程会把新版本放进 `%LOCALAPPDATA%\StellaSourceVersions\candidate-<32位标识>`，即使旧版本位于其他目录也可以更新；非受管旧目录只报告并保留：
+旧版浏览器客户端需要先通过 AI 或手动方式更新一次。人工处理时先核对桌面 **Stella Source (Browser)** 指向的旧源码目录、检查源码修改并按上文停服。按本节开头的命令从官方 `stella-stable` 获取**独立引导源码**，核对所选分支的 40 位提交号，再从引导源码运行完整流程。该流程会把新版本放进 `%LOCALAPPDATA%\StellaSourceVersions\candidate-<32位标识>`，即使旧版本位于其他目录也可以更新；非受管旧目录只报告并保留：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "<引导源码目录>\scripts\windows\source-update.ps1" -CurrentRoot "<实际旧源码目录>" -ExpectedRevision <所选分支的40位提交号> -Channel main -BrowserMode
+powershell -NoProfile -ExecutionPolicy Bypass -File "<引导源码目录>\scripts\windows\source-update.ps1" -CurrentRoot "<实际旧源码目录>" -ExpectedRevision <所选分支的40位提交号> -Channel stable -BrowserMode
 ```
 
-将 `main` 改为 `stable` 即选择稳定分支。可用 `git ls-remote --refs https://github.com/liu-zongjin/apex-legal-os.git refs/heads/main` 核对 main 提交；stable 对应 `refs/heads/stella-stable`。带 `-BrowserMode` 直接调用会执行完整的备份、切换、真实资料验收和清理流程。更新后可查看 `%LOCALAPPDATA%\StellaSource\source-ready-channel.json`，仅当其 revision 与就绪版本一致时有效；旧版或手工安装没有该文件时来源未知。
+若明确需要手工更新至 `main`，将 `-Channel stable` 改为 `-Channel main`。可用 `git ls-remote --refs https://github.com/liu-zongjin/apex-legal-os.git refs/heads/main` 核对 main 提交；stable 对应 `refs/heads/stella-stable`。带 `-BrowserMode` 直接调用会执行完整的备份、切换、真实资料验收和清理流程。更新后可查看 `%LOCALAPPDATA%\StellaSource\source-ready-channel.json`，仅当其 revision 与就绪版本一致时有效；旧版或手工安装没有该文件时来源未知。
 
 若旧源码是手工克隆，且已确认应删除，可在上述命令后额外指定 `-AdoptPrevious`。该选项仅适用于手工浏览器更新，先验证真实资料，再检查旧目录的官方 Git 来源、未提交和忽略文件、额外引用、受管虚拟环境、正在使用的进程及其他快捷方式；不能确认时保留并记明原因。只有位于系统临时目录、名称符合 `StellaSourceBootstrap-<32位标识>` 且源码、来源与目标版本均可确认的引导源码才会自动清理，其他引导目录需自行核对。执行更新前应让其他终端离开旧源码和引导源码目录，否则会因仍被使用而保留。清理日志逐项记录大小，并输出删除及保留总量。
 
@@ -85,6 +87,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<引导源码目录>\script
 ```
 
 命令会重新核对原事务和完成的验收记录、当前版本及数据库、旧源码历史和使用情况，并将结果追加到原清理记录。无法核对时保留旧目录；被删除的源码副本不能再用于回退。
+
+### 旧安装缺少 Git 信息
+
+旧版仍可打开。先核对桌面快捷方式实际指向的源码目录，按下方说明离线检查。若缺少 `.git`、工作树连接失效或仓库根目录不匹配，停止常规更新，保留原目录及本地修改。切勿按父目录的提交号或单独的就绪标记推断旧版。
+
+在另一长期目录重新克隆已核实的官方源码。先核对旧版来源、新旧版本关系及本地差异，无法排除降级或丢失修改时暂停切换。保存工作并按上文正常停服，确认 18865 已释放，从新源码目录执行资料备份。
+
+```powershell
+& "<实际旧源码目录>\.venv\Scripts\python.exe" .\scripts\windows\source_profile_backup.py --runtime (Join-Path $env:LOCALAPPDATA 'StellaSource') --destination (Join-Path $env:LOCALAPPDATA 'StellaSourceBackups')
+```
+
+核实备份成功后，从新源码目录按下文使用 `-Action quick -NoLaunch -TakeoverFrom` 接管已确认的旧入口。启动、正常退出、重启后核对原资料和工作台的“检查更新”。手工接管不执行自动更新的完整验收及清理，保留旧目录和备份。
 
 ### 更新中断后的恢复
 

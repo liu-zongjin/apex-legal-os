@@ -1,4 +1,5 @@
 """Read a managed Mac checkout without relying on a shell or a parent repository."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,10 @@ class CheckoutProblem(Exception):
         super().__init__(title + '。' + detail)
 
 
+class MissingMetadata(CheckoutProblem):
+    pass
+
+
 def git_environment():
     env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_OPTIONAL_LOCKS='0', LC_ALL='C')
     for key in LOCAL_GIT_ENV:
@@ -28,12 +33,17 @@ def git_environment():
 
 
 def components_match(app, root, info, revision):
-    checker = app / 'Contents/Resources/source_check.py'
+    resources = app / 'Contents/Resources'
+    catalog = resources / 'source-repair.json.gz'
     helper = app / 'Contents/MacOS/SourceUpdateHelper'
+    components = ('source_check.py', 'source_repair.py')
     return (info.get('StellaManagedSourceUpdate') is True and info.get('StellaSourceRevision') == revision
             and not helper.is_symlink() and helper.is_file() and os.access(helper, os.X_OK)
-            and not checker.is_symlink() and checker.is_file()
-            and checker.read_bytes() == (root / 'scripts/macos/source_check.py').read_bytes())
+            and not catalog.is_symlink() and catalog.is_file()
+            and hashlib.sha256(catalog.read_bytes()).hexdigest() == info.get('StellaSourceCatalogDigest')
+            and all(not (resources / name).is_symlink() and (resources / name).is_file()
+                    and (resources / name).read_bytes() == (root / 'scripts/macos' / name).read_bytes()
+                    for name in components))
 
 
 def managed_metadata(root):
@@ -83,7 +93,7 @@ def checkout(root, *, allow_changes=False, recover=True):
         except FileNotFoundError:
             metadata = managed_metadata(root) if recover else None
             if metadata is None:
-                raise CheckoutProblem('源码目录缺少 Git 仓库信息',
+                raise MissingMetadata('源码目录缺少 Git 仓库信息',
                                       '未找到 .git。请保留当前源码，使用完整的 Git 克隆重建受管客户端。')
         else:
             if stat.S_ISREG(mode):
@@ -159,5 +169,5 @@ if __name__ == '__main__':
         git, revision, metadata = checkout(sys.argv[1])
         result = dict(git=git, revision=revision, recovered=bool(metadata))
     except CheckoutProblem as error:
-        result = dict(title=error.title, detail=error.detail)
+        result = dict(title=error.title, detail=error.detail, missing=isinstance(error, MissingMetadata))
     print(json.dumps(result))

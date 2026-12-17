@@ -16,6 +16,33 @@ def git(*args):
 
 
 class SourceCheckoutTests(unittest.TestCase):
+    def test_shallow_install_can_skip_more_than_one_history_fetch(self):
+        with tempfile.TemporaryDirectory(prefix='stella-skip-') as tmp:
+            base = Path(tmp).resolve()
+            remote, root, versions = (base / name for name in ('remote.git', 'current', 'versions'))
+            git('init', '--bare', remote)
+            # Simulate promotions without installing any of the intervening versions.
+            commits = []
+            for n in range(71):
+                commits.append(f'commit refs/heads/stella-stable\nmark :{n + 1}\n'
+                               f'committer Test <test@example.invalid> {1700000000+n} +0000\n'
+                               f'data 1\nx\n' + (f'from :{n}\n' if n else '') +
+                               f'M 100644 inline source.txt\ndata {len(str(n))}\n{n}\n\n')
+            subprocess.run(['git', '-C', remote, 'fast-import', '--quiet'],
+                           input=''.join(commits).encode(), check=True)
+            stable = 'refs/heads/stella-stable'
+            current = git('--git-dir', remote, 'rev-parse', stable + '~70')
+            expected = git('--git-dir', remote, 'rev-parse', stable)
+            git('--git-dir', remote, 'update-ref', 'refs/heads/initial', current)
+            git('clone', '--depth=1', '--branch', 'initial', remote.as_uri(), root)
+            versions.mkdir()
+            self.assertTrue((root / '.git/shallow').is_file())
+            candidate = source_checkout.prepare(versions, root, current, expected,
+                                                official=remote.as_uri(), independent=os.name == 'nt')
+            self.assertEqual(git('-C', candidate, 'rev-parse', 'HEAD'), expected)
+            self.assertEqual((candidate / 'source.txt').read_text(), '70')
+            self.assertEqual((root / 'source.txt').read_text(), '0')
+
     def test_independent_checkout_from_a_shallow_remote_cache(self):
         with tempfile.TemporaryDirectory(prefix='stella-shallow-') as tmp:
             base = Path(tmp)

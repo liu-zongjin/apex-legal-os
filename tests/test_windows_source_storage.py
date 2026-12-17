@@ -2,6 +2,7 @@ import os
 import json
 import sqlite3
 import subprocess
+import sys
 from contextlib import closing
 import tempfile
 import unittest
@@ -9,7 +10,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.windows.source_server import mark_source_ready, prepare_runtime, source_revision
-from scripts.windows.source_storage import prune, record
+from scripts.windows.source_storage import CheckoutError, checked_revision, clean_source, prune, record
+from scripts.windows.source_worker import check_source_update
 from scripts.windows.proactor_shutdown import _close_with_reset_recovery
 
 
@@ -120,15 +122,6 @@ class SourceBackupTests(unittest.TestCase):
                     self.assertEqual(saved.execute('select title from cases').fetchone()[0], 'wal data')
                     self.assertEqual(saved.execute('pragma quick_check').fetchone()[0], 'ok')
 
-    def test_revision_uses_old_git_compatible_status_and_rejects_changes(self):
-        revision = b'a' * 40
-        with patch('scripts.windows.source_server.subprocess.check_output', side_effect=[b'', revision + b'\n']) as git:
-            self.assertEqual(source_revision(), revision.decode())
-            self.assertIn('--porcelain', git.call_args_list[0].args[0])
-        with patch('scripts.windows.source_server.subprocess.check_output', return_value=b' M file\n') as git:
-            self.assertIsNone(source_revision())
-            self.assertEqual(git.call_count, 1)
-
 
 class SourceEnvironmentCleanupTests(unittest.TestCase):
     @staticmethod
@@ -138,6 +131,82 @@ class SourceEnvironmentCleanupTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(path), 'add', '.gitignore'], check=True)
         subprocess.run(['git', '-C', str(path), '-c', 'user.name=Test', '-c',
                         'user.email=test@example.invalid', 'commit', '-qm', 'test'], check=True)
+
+    @staticmethod
+    def revision_cli(root):
+        tool = Path(__file__).resolve().parents[1] / 'scripts/windows/source_storage.py'
+        return subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', str(tool), 'revision', str(root)],
+                              capture_output=True, encoding='utf-8', timeout=30)
+
+    def test_revision_uses_old_git_compatible_status_and_rejects_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / '源码 目录'
+            self.make_repo(root)
+            revision = subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip()
+            with patch('scripts.windows.source_server.ROOT', root), patch('subprocess.run', wraps=subprocess.run) as git:
+                self.assertEqual(source_revision(), revision)
+                self.assertIn('--porcelain', git.call_args_list[-1].args[0])
+                (root / 'local.txt').write_text('local')
+                self.assertIsNone(source_revision())
+            self.assertIn('本地源码包含修改', self.revision_cli(root).stderr)
+            self.assertEqual((root / 'local.txt').read_text(), 'local')
+
+    def test_incomplete_copy_cannot_use_a_clean_parent_for_any_entry_point(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            self.make_repo(parent)
+            root = parent / '.venv' / '旧源码'
+            root.mkdir(parents=True)
+            # Even status and HEAD look valid to a plain git -C here.
+            self.assertEqual(subprocess.check_output(['git', '-C', str(root), 'status', '--porcelain']), b'')
+            for missing in (True, False):
+                if not missing:
+                    (root / '.git').mkdir()
+                with self.subTest(missing=missing), patch('scripts.windows.source_server.ROOT', root), \
+                        patch('scripts.windows.source_worker.run_git') as remote:
+                    self.assertIsNone(source_revision())
+                    self.assertFalse(clean_source(root))
+                    self.assertEqual(check_source_update(root)['event'], 'error')
+                    remote.assert_not_called()
+                    self.assertNotEqual(self.revision_cli(root).returncode, 0)
+
+    @unittest.skipUnless(os.name == 'nt', 'requires Windows PowerShell')
+    def test_quick_and_install_stop_before_creating_an_environment_for_an_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            self.make_repo(parent)
+            root = parent / '.venv' / '源码 ZIP'
+            tools = root / 'scripts/windows'
+            tools.mkdir(parents=True)
+            for name in ('source-install.ps1', 'source_storage.py'):
+                (tools / name).write_bytes((Path(__file__).resolve().parents[1] / 'scripts/windows' / name).read_bytes())
+            # Never install tools or access the network in this negative test.
+            (tools / 'source-prerequisites.ps1').write_text("throw 'unexpected-provision'", encoding='ascii')
+            for action in ('quick', 'install'):
+                result = subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+                                         str(tools / 'source-install.ps1'), '-Action', action, '-NoLaunch'],
+                                        capture_output=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b'.git', result.stderr)
+                self.assertNotIn(b'unexpected-provision', result.stderr)
+                self.assertFalse((root / '.venv').exists())
+
+    def test_managed_revision_supports_git_files_and_rejects_broken_or_redirected_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'Stella Source'
+            self.make_repo(root)
+            revision = subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip()
+            pointer = root / '.git'
+            pointer.rename(root.parent / 'metadata')
+            pointer.write_text('gitdir: ../metadata\n', encoding='utf-8')
+            result = self.revision_cli(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), revision)
+            with patch.dict(os.environ, {'GIT_DIR': str(root.parent / 'metadata')}), self.assertRaises(CheckoutError):
+                checked_revision(root)
+            pointer.write_text('gitdir: ../missing\n', encoding='utf-8')
+            self.assertNotEqual(self.revision_cli(root).returncode, 0)
+            self.assertEqual(pointer.read_text(), 'gitdir: ../missing\n')
 
     def test_only_unchanged_old_managed_environments_are_removed(self):
         with tempfile.TemporaryDirectory() as directory:

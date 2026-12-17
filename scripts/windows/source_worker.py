@@ -2,63 +2,30 @@
 import json
 import os
 from pathlib import Path
+import re
 import socket
+import subprocess
 import sys
 import threading
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from scripts.windows.source_storage import CheckoutError, checked_revision, run_git
 
 
 def check_source_update(root):
-    import re
-    import shutil
-    import subprocess
-
     def error(message):
         return {'event': 'error', 'message': message}
 
-    def git(*args, timeout=15):
-        result = subprocess.run(
-            [executable, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace", timeout=timeout,
-            stdin=subprocess.DEVNULL, check=False,
-            env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'},
-        )
-        return result.stdout.strip() if result.returncode == 0 else None
-
-    if not root.is_dir():
-        return error('找不到 Stella 连接的源码目录。请检查目录是否已移动或删除。')
-    executable = shutil.which('git')
-    if not executable:
-        return error('Stella 找不到 Git。请检查 Git for Windows 是否已安装并加入 PATH，重新打开 Stella 后再试。')
     try:
-        if not git('--version'):
-            return error('Stella 无法运行 Git。请检查 Git for Windows 是否可用。')
-    except (OSError, subprocess.SubprocessError):
-        return error('Stella 无法运行 Git。请检查 Git for Windows 是否可用。')
-
-    if not (root / '.git').exists():
-        return error('源码目录缺少 Git 仓库信息（.git）。请让 AI 检查原安装并按源码更新步骤恢复。')
-    try:
-        current = git('-C', str(root), 'rev-parse', 'HEAD')
-    except (OSError, subprocess.SubprocessError):
-        current = ''
-    if not re.fullmatch(r'[0-9a-f]{40}', current or ''):
-        return error('无法读取本地源码版本。请检查源码目录权限和 Git 仓库是否完整。')
+        executable, current = checked_revision(root)
+    except CheckoutError as exc:
+        return error(str(exc))
 
     try:
-        changes = git('-C', str(root), 'status', '--porcelain', '--untracked-files=normal')
-    except (OSError, subprocess.SubprocessError):
-        changes = None
-    if changes is None:
-        return error('无法检查本地源码修改。请保留现有安装并检查 Git 仓库。')
-    if changes:
-        return error('本地源码包含修改，已暂停自动更新。请先检查或请 AI 协助。')
-
-    try:
-        output = git('ls-remote', '--refs', 'https://github.com/liu-zongjin/apex-legal-os.git',
-                     'refs/heads/stella-stable', 'refs/heads/main', timeout=30)
+        output = run_git(executable, 'ls-remote', '--refs', 'https://github.com/liu-zongjin/apex-legal-os.git',
+                         'refs/heads/stella-stable', 'refs/heads/main', timeout=30)
         refs = {}
         for line in (output or '').splitlines():
             revision, separator, name = line.partition('\t')
@@ -75,7 +42,7 @@ def check_source_update(root):
         try:
             # This only asserts ancestry when the stable commit is already in
             # the local object database; an unavailable object is inconclusive.
-            if git('-C', str(root), 'merge-base', '--is-ancestor', remote, current) is not None:
+            if run_git(executable, '-C', str(root), 'merge-base', '--is-ancestor', remote, current) is not None:
                 return error('当前源码领先于稳定通道，不能回退。请继续使用 main 通道，或等待稳定通道追上。')
         except (OSError, subprocess.SubprocessError):
             pass

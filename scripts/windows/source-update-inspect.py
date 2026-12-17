@@ -3,7 +3,11 @@ import ctypes
 import json
 import os
 from pathlib import Path
-import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.windows.source_storage import CheckoutError, inspect_checkout
 
 
 def directory_size(path):
@@ -57,10 +61,12 @@ def main():
             link.QueryInterface(pythoncom.IID_IPersistFile).Load(str(path))
             root = link.GetWorkingDirectory()
             details = {'path': str(path), 'target': link.GetPath(0)[0], 'arguments': link.GetArguments(), 'root': root}
-            for key, arguments in (('revision', ['rev-parse', '--verify', 'HEAD']),
-                                   ('changes', ['status', '--porcelain', '--untracked-files=normal'])):
-                result = subprocess.run(['git', '-C', root, *arguments], capture_output=True, text=True, errors='replace', timeout=30)
-                details[key] = result.stdout.strip() if result.returncode == 0 else result.stderr.strip()
+            try:
+                if not root or not Path(root).is_absolute():
+                    raise CheckoutError('快捷方式缺少有效的源码路径。')
+                _, details['revision'], details['changes'] = inspect_checkout(Path(root))
+            except CheckoutError as exc:
+                details['error'] = str(exc)
             entries.append(details)
         except Exception as exc:
             entries.append({'path': str(path), 'error': str(exc)})

@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import socket
 import sqlite3
-import subprocess
 import sys
 import time
 import uuid
@@ -20,22 +19,15 @@ sys.path.insert(0, str(ROOT))
 from scripts.distribution.preview_entry import configure
 from scripts.windows.bootstrap_engine import InstallError, exclusive_lock
 from scripts.windows.proactor_shutdown import install as install_shutdown_recovery
+from scripts.windows.source_storage import CheckoutError, checked_revision
 
 
 def source_revision():
     try:
-        options = dict(cwd=ROOT, stderr=subprocess.DEVNULL, timeout=15,
-                       creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-        # Porcelain v1 works with older Git versions still shipped on some Macs.
-        changes = subprocess.check_output(
-            ['git', 'status', '--porcelain', '--untracked-files=normal'], **options)
-        if changes:
-            return None
-        revision = subprocess.check_output(['git', 'rev-parse', '--verify', 'HEAD'], **options).strip()
-        if len(revision) == 40 and all(c in b'0123456789abcdef' for c in revision):
-            return revision.decode('ascii')
-        return None
-    except (OSError, subprocess.SubprocessError):
+        return checked_revision(ROOT)[1]
+    except CheckoutError:
+        # Older incomplete installations can still open with the normal
+        # backup-on-unknown-version policy, without recording a false HEAD.
         return None
 
 

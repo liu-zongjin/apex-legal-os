@@ -24,6 +24,7 @@ final class ApplicationUpdates: NSObject {
         let detail: String
         let revision: String?
         let offerInstructions: Bool
+        var canRepair = false
     }
 
     func start() {
@@ -56,8 +57,10 @@ final class ApplicationUpdates: NSObject {
         DispatchQueue.global(qos: .utility).async {
             let result = Self.checkSource(root: root, managed: managed)
             DispatchQueue.main.async {
-                defer { self.checking = false; self.manualRequested = false }
-                if self.manualRequested || result.revision != nil { self.show(result, root: root) }
+                let present = self.manualRequested || result.revision != nil
+                self.checking = false
+                self.manualRequested = false
+                if present { self.show(result, root: root) }
             }
         }
     }
@@ -77,9 +80,13 @@ final class ApplicationUpdates: NSObject {
                 NSWorkspace.shared.open(url)
             }
         } else if result.offerInstructions {
+            if result.canRepair { alert.addButton(withTitle: "核对并修复") }
             alert.addButton(withTitle: "复制检查指令")
             alert.addButton(withTitle: "关闭")
-            if alert.runModal() == .alertFirstButtonReturn {
+            let choice = alert.runModal()
+            if result.canRepair, choice == .alertFirstButtonReturn, let root = root {
+                repair(root: root)
+            } else if choice == (result.canRepair ? .alertSecondButtonReturn : .alertFirstButtonReturn) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(updatePrompt + "\n本次提示：" + result.title + "。" + result.detail, forType: .string)
             }
@@ -87,6 +94,39 @@ final class ApplicationUpdates: NSObject {
             alert.addButton(withTitle: "知道了")
             alert.runModal()
         }
+    }
+
+    private func repair(root: String) {
+        checking = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Self.repairAndCheck(root: root)
+            DispatchQueue.main.async {
+                self.checking = false
+                self.manualRequested = false
+                self.show(result, root: root)
+            }
+        }
+    }
+
+    private static func repairAndCheck(root: String) -> Result {
+        struct Repair: Decodable {
+            let revision: String?
+            let error: String?
+        }
+        let message: String
+        if let script = Bundle.main.path(forResource: "source_repair", ofType: "py"),
+           let output = run("/usr/bin/env", [root + "/.venv/bin/python", "-I", "-B", "-S", script, "--confirmed"], timeout: 180),
+           let response = try? JSONDecoder().decode(Repair.self, from: Data(output.utf8)) {
+            if let restored = revision(in: response.revision) {
+                let check = checkSource(root: root, managed: true)
+                return Result(title: check.title, detail: "已恢复本地版本记录（\(restored.prefix(8))）。" + check.detail,
+                              revision: check.revision, offerInstructions: check.offerInstructions)
+            }
+            message = response.error ?? "请保留原安装并核对源码。"
+        } else {
+            message = "请重新检查更新，核实本地版本记录和修复组件。"
+        }
+        return Result(title: "无法确认版本记录已恢复", detail: message, revision: nil, offerInstructions: true)
     }
 
     private func beginUpdate(root: String, revision: String) {
@@ -141,6 +181,7 @@ final class ApplicationUpdates: NSObject {
             let git: String?
             let revision: String?
             let recovered: Bool?
+            let missing: Bool?
             let title: String?
             let detail: String?
         }
@@ -150,6 +191,13 @@ final class ApplicationUpdates: NSObject {
             return problem("无法启动本地版本检查", "请检查源码客户端的 Python 环境和内置检查程序。")
         }
         guard let current = revision(in: check.revision), let executable = check.git else {
+            if check.missing == true,
+               revision(in: Bundle.main.object(forInfoDictionaryKey: "StellaSourceRevision") as? String) != nil,
+               Bundle.main.path(forResource: "source_repair", ofType: "py") != nil {
+                return Result(title: "源码目录缺少 Git 仓库信息",
+                              detail: "可离线核对本机源码。只有与安装版本完全一致时才补回 .git，保留源码和资料。修复后将联网检查更新。",
+                              revision: nil, offerInstructions: true, canRepair: true)
+            }
             return problem(check.title ?? "无法确认本地源码版本", check.detail ?? "请保留原安装并检查 Git 与源码。")
         }
         func git(_ arguments: [String], timeout: TimeInterval) -> String? {

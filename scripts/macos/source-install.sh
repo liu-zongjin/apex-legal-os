@@ -100,23 +100,31 @@ BUNDLE="$STAGE/Stella Source.app"
 mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources" "$STAGE/AppIcon.iconset"
 cp "$ROOT/scripts/macos/source_check.py" "$BUNDLE/Contents/Resources/source_check.py"
 cp "$ROOT/native-shell/Info.plist" "$BUNDLE/Contents/Info.plist"
-"$VENV/bin/python" - "$BUNDLE/Contents/Info.plist" "$ROOT" <<'PY'
-import plistlib, sys
+"$VENV/bin/python" -I -B -S - "$BUNDLE/Contents/Info.plist" "$ROOT" <<'PY'
+import hashlib, plistlib, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[2]) / 'scripts/macos'))
-from source_check import checkout, CheckoutProblem
+from source_check import checkout, CheckoutProblem, git_environment
 try:
-    _, revision, _ = checkout(sys.argv[2], recover=False)
+    git, revision, _ = checkout(sys.argv[2], recover=False)
 except CheckoutProblem as exc:
     raise SystemExit('不能创建受管源码客户端：' + str(exc))
+marker = Path(sys.argv[2]) / '.venv/.stella-source-managed'
+if not marker.is_file() or marker.is_symlink() or marker.parent.is_symlink():
+    raise SystemExit('依赖环境没有有效的受管标记。请保留现状，在新的完整克隆中用 install 准备环境。')
 path = Path(sys.argv[1])
+from source_repair import CATALOG, write_catalog
+catalog = path.parent / 'Resources' / CATALOG
+write_catalog(catalog, sys.argv[2], git, [revision], env=git_environment())
 info = plistlib.loads(path.read_bytes())
 info.update(CFBundleIdentifier='com.stella.source.native', CFBundleName='Stella Source',
             CFBundleDisplayName='Stella Source', LegalKBFrontendPath=str(Path(sys.argv[2])/'frontend'),
             StellaSourceRoot=sys.argv[2], StellaManagedSourceUpdate=True,
-            StellaSourceRevision=revision, LSMinimumSystemVersion='12.0')
+            StellaSourceRevision=revision, StellaSourceCatalogDigest=hashlib.sha256(catalog.read_bytes()).hexdigest(),
+            LSMinimumSystemVersion='12.0')
 path.write_bytes(plistlib.dumps(info))
 PY
+cp "$ROOT/scripts/macos/source_repair.py" "$BUNDLE/Contents/Resources/source_repair.py"
 ARCH="$(uname -m)"
 xcrun swiftc -O -whole-module-optimization -D STELLA_SOURCE -target "$ARCH-apple-macosx12.0" \
   -framework Cocoa -framework WebKit -framework LocalAuthentication -framework EventKit -framework UserNotifications \
@@ -136,6 +144,19 @@ done
 cp "$STAGE/icon.png" "$STAGE/AppIcon.iconset/icon_512x512@2x.png"
 iconutil -c icns "$STAGE/AppIcon.iconset" -o "$BUNDLE/Contents/Resources/AppIcon.icns"
 codesign --force --deep --sign - "$BUNDLE"
+"$VENV/bin/python" -I -B -S - "$BUNDLE/Contents/Info.plist" "$ROOT" <<'PY'
+import plistlib, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[2]) / 'scripts/macos'))
+from source_check import checkout, CheckoutProblem, components_match
+app = Path(sys.argv[1]).parents[1]
+try:
+    _, revision, _ = checkout(sys.argv[2], recover=False)
+except CheckoutProblem as exc:
+    raise SystemExit('构建期间源码检查失败：' + str(exc))
+if not components_match(app, Path(sys.argv[2]), plistlib.loads(Path(sys.argv[1]).read_bytes()), revision):
+    raise SystemExit('构建期间源码版本或更新组件发生变化，已停止安装。')
+PY
 mkdir -p "$(dirname "$APP")"
 [[ ! -e "$APP" && ! -L "$APP" ]] || fail '目标应用在构建期间出现，未覆盖。'
 mv "$BUNDLE" "$APP"

@@ -26,14 +26,14 @@ class WindowsSourceUpdateCheckTests(unittest.TestCase):
             root = Path(path)
             (root / '.git').mkdir()
             with patch('shutil.which', return_value='git.exe'), patch('subprocess.run') as run:
-                run.side_effect = [success('git version 2.50.0'), success(current), success(''), subprocess.TimeoutExpired('git', 30)]
+                local = [success('git version 2.50.0'), success(str(root)), success(current), success('')]
+                run.side_effect = [*local, subprocess.TimeoutExpired('git', 30)]
                 self.assertIn('无法从 GitHub', check_source_update(root)['message'])
                 for revision in (current, remote):
-                    run.side_effect = [success('git version 2.50.0'), success(current), success(''), success(revision + '\trefs/heads/stella-stable')]
+                    results = [*local, success(revision + '\trefs/heads/stella-stable')]
                     if revision != current:
-                        run.side_effect = [success('git version 2.50.0'), success(current), success(''),
-                                           success(revision + '\trefs/heads/stella-stable'),
-                                           subprocess.CompletedProcess([], 1, '', '')]
+                        results.append(subprocess.CompletedProcess([], 1, '', ''))
+                    run.side_effect = results
                     result = check_source_update(root)
                     self.assertEqual(result['available'], revision != current)
                     self.assertEqual(result['build'], revision)
@@ -44,7 +44,7 @@ class WindowsSourceUpdateCheckTests(unittest.TestCase):
             root = Path(path)
             (root / '.git').mkdir()
             with patch('shutil.which', return_value='git.exe'), patch('subprocess.run') as run:
-                run.side_effect = [success('git version 2.50.0'), success('b' * 40), success(''),
+                run.side_effect = [success('git version 2.50.0'), success(str(root)), success('b' * 40), success(''),
                                    success('a' * 40 + '\trefs/heads/stella-stable'), success('')]
                 self.assertIn('领先于稳定通道', check_source_update(root)['message'])
 
@@ -54,7 +54,7 @@ class WindowsSourceUpdateCheckTests(unittest.TestCase):
             root = Path(path)
             (root / '.git').mkdir()
             with patch('shutil.which', return_value='git.exe'), patch('subprocess.run') as run:
-                run.side_effect = [success('git version 2.50.0'), success('b' * 40), success(''),
+                run.side_effect = [success('git version 2.50.0'), success(str(root)), success('b' * 40), success(''),
                                    success('a' * 40 + '\trefs/heads/stella-stable\n' + 'b' * 40 + '\trefs/heads/main')]
                 self.assertIn('已是 main 的最新提交', check_source_update(root)['message'])
 
@@ -64,6 +64,6 @@ class WindowsSourceUpdateCheckTests(unittest.TestCase):
             root = Path(path)
             (root / '.git').mkdir()
             with patch('shutil.which', return_value='git.exe'), patch('subprocess.run') as run:
-                run.side_effect = [success('git version 2.50.0'), success('a' * 40), success(' M case.py')]
+                run.side_effect = [success('git version 2.50.0'), success(str(root)), success('a' * 40), success(' M case.py')]
                 self.assertIn('本地源码包含修改', check_source_update(root)['message'])
-                self.assertEqual(run.call_count, 3)
+                self.assertEqual(run.call_count, 4)

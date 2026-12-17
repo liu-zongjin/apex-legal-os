@@ -13,6 +13,122 @@ ROOT = Path(__file__).resolve().parents[1]
 INSPECT = ROOT / 'scripts/macos/source-update-inspect.py'
 
 
+@unittest.skipUnless(sys.platform == 'darwin', 'uses macOS exclusive rename')
+class SourceRepairTests(unittest.TestCase):
+    def setUp(self):
+        from scripts.macos import source_repair
+        self.repair = source_repair
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name).resolve()
+        self.root = self.base / '源码 copy'
+        self.app = self.base / 'Stella Source.app'
+        self.catalog = self.base / source_repair.CATALOG
+        self.pointer = self.root / '.git'
+        self.code = self.root / 'scripts/macos/source-update.py'
+        self.code.parent.mkdir(parents=True)
+        self.code.write_text('original')
+        self.code.chmod(0o755)
+        (self.code.parent / 'source_server.py').touch()
+        (self.root / '.gitignore').write_text('.venv/\ndata/\n')
+        (self.root / '中文 文件.txt').write_text('anonymous fixture')
+        (self.root / 'data').mkdir()
+        (self.root / 'data/ignored.db').write_text('private fixture')
+        helper = self.app / 'Contents/MacOS/SourceUpdateHelper'
+        helper.parent.mkdir(parents=True)
+        helper.touch(mode=0o700)
+        python = self.root / '.venv/bin/python'
+        python.parent.mkdir(parents=True)
+        python.symlink_to(sys.executable)
+        self.info = self.app / 'Contents/Info.plist'
+        self.info.write_bytes(plistlib.dumps(dict(CFBundleIdentifier='com.stella.source.native',
+                                                  StellaManagedSourceUpdate=True, StellaSourceRoot=str(self.root))))
+        self.git('init', '-q')
+        self.git('add', '.')
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'original')
+        self.head = self.git('rev-parse', 'HEAD')
+        source_repair.write_catalog(self.catalog, self.root, '/usr/bin/git', [self.head])
+        self.pointer.rename(self.base / 'previous')
+
+    def git(self, *args):
+        return subprocess.check_output(['/usr/bin/git', '-C', self.root, *args], text=True).strip()
+
+    def restore(self, confirm=lambda _: True):
+        return self.repair.repair(self.app, self.catalog, confirm)
+
+    def test_restores_exact_detached_commit_and_no_user_files(self):
+        with patch.dict(os.environ, {'GIT_DIR': str(self.base / 'other'), 'GIT_WORK_TREE': str(self.base)}):
+            self.assertEqual(self.restore(), self.head)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.head)
+        self.assertFalse(self.git('status', '--porcelain'))
+        self.assertFalse(self.git('ls-files', 'data', '.venv'))
+        self.assertFalse((self.pointer / 'objects/info/alternates').exists())
+        self.assertEqual((self.root / 'data/ignored.db').read_text(), 'private fixture')
+        with self.assertRaisesRegex(self.repair.RepairError, '不会覆盖'):
+            self.restore()
+
+    def test_preserves_edits_permissions_links_and_extra_files(self):
+        self.code.write_text('modified')
+        with self.assertRaisesRegex(self.repair.RepairError, '不完全一致'):
+            self.restore()
+        self.assertEqual(self.code.read_text(), 'modified')
+        self.code.write_text('original')
+        self.code.chmod(0o644)
+        with self.assertRaisesRegex(self.repair.RepairError, '不完全一致'):
+            self.restore()
+        self.code.chmod(0o755)
+        path = self.code.parent
+        path.rename(self.base / 'outside')
+        path.symlink_to(self.base / 'outside')
+        with self.assertRaisesRegex(self.repair.RepairError, '不完全一致'):
+            self.restore()
+        path.unlink()
+        (self.base / 'outside').rename(path)
+        (self.root / 'untracked').touch()
+        with self.assertRaisesRegex(self.repair.RepairError, '额外文件'):
+            self.restore()
+        self.assertFalse(self.pointer.exists())
+
+    def test_requires_consent_and_never_replaces_a_concurrent_checkout(self):
+        with self.assertRaisesRegex(self.repair.RepairError, '已取消'):
+            self.restore(lambda _: False)
+        self.assertFalse(self.pointer.exists())
+        def intervening_edit(_):
+            self.code.write_text('changed')
+            return True
+        with self.assertRaisesRegex(self.repair.RepairError, '发生变化'):
+            self.restore(intervening_edit)
+        self.assertFalse(self.pointer.exists())
+        self.pointer.mkdir()
+        with self.assertRaises(OSError):
+            self.repair.attach(self.base / 'previous', self.root, self.root.stat())
+        self.assertFalse(list(self.pointer.iterdir()))
+
+    def test_rejects_parent_repository_and_broken_pointer(self):
+        self.pointer.symlink_to(self.base / 'missing')
+        with self.assertRaisesRegex(self.repair.RepairError, '不会覆盖'):
+            self.restore()
+        self.pointer.unlink()
+        subprocess.run(['/usr/bin/git', 'init', '-q', self.base], check=True)
+        with self.assertRaisesRegex(self.repair.RepairError, '其他 Git'):
+            self.restore()
+        self.assertFalse(self.pointer.exists())
+
+    def test_rejects_unmanaged_app_wrong_revision_and_ambiguous_catalog(self):
+        info = plistlib.loads(self.info.read_bytes())
+        self.info.write_bytes(plistlib.dumps(dict(info, StellaManagedSourceUpdate=False)))
+        with self.assertRaisesRegex(self.repair.RepairError, '受管'):
+            self.restore()
+        self.info.write_bytes(plistlib.dumps(dict(info, StellaSourceRevision='0' * 40)))
+        with self.assertRaisesRegex(self.repair.RepairError, '不完全一致'):
+            self.restore()
+        self.info.write_bytes(plistlib.dumps(info))
+        self.catalog.write_bytes(self.catalog.read_bytes() * 2)
+        with self.assertRaisesRegex(self.repair.RepairError, '无法唯一'):
+            self.restore()
+        self.assertFalse(self.pointer.exists())
+
+
 class UpdateInspectTests(unittest.TestCase):
     def test_real_app_identity_status_and_patch_export(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -101,6 +217,16 @@ class InstallFallbackTests(unittest.TestCase):
                                     env=dict(os.environ, STELLA_SOURCE_APP_DIR=str(app)))
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('缺少 Git 仓库信息', result.stderr)
+            self.assertFalse(app.exists())
+            (root / '.gitignore').write_text('.venv/\n')
+            subprocess.run(['/usr/bin/git', 'init', '-q', root], check=True)
+            subprocess.run(['/usr/bin/git', '-C', root, 'add', '.'], check=True)
+            subprocess.run(['/usr/bin/git', '-C', root, '-c', 'user.name=Test', '-c',
+                            'user.email=test@example.invalid', 'commit', '-qm', 'fixture'], check=True)
+            result = subprocess.run(['/bin/bash', str(script), 'client'], text=True, capture_output=True,
+                                    env=dict(os.environ, STELLA_SOURCE_APP_DIR=str(app)))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('受管标记', result.stderr)
             self.assertFalse(app.exists())
 
     def test_finder_path_finds_a_valid_user_interpreter_after_an_invalid_path_entry(self):

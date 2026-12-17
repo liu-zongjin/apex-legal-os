@@ -41,10 +41,13 @@ if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) { throw '缺少 Gi
 if ($ExpectedRevision -notmatch '^[0-9a-f]{40}$') { throw '目标源码版本无效。' }
 if (-not (Test-Path -LiteralPath $currentPython)) { throw '找不到当前源码环境，已保留原入口。' }
 $env:GIT_TERMINAL_PROMPT = '0'
-$currentRevision = (& git.exe -C $root rev-parse --verify HEAD).Trim()
-if ($LASTEXITCODE -ne 0 -or $currentRevision -notmatch '^[0-9a-f]{40}$') { throw '无法读取当前源码版本。' }
-$currentChanges = @(& git.exe -C $root status --porcelain --untracked-files=normal)
-if ($LASTEXITCODE -ne 0 -or $currentChanges.Count -gt 0) { throw '本地源码存在修改或无法检查；未自动切换。' }
+$storage = Join-Path $PSScriptRoot 'source_storage.py'
+function Get-StellaSourceRevision([string]$directory) {
+    $revision = & $currentPython -B $storage revision $directory
+    if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-f]{40}$') { throw '无法确认本地 Git 源码版本，旧入口未变。' }
+    return $revision
+}
+$currentRevision = Get-StellaSourceRevision $root
 if (-not (Test-Path -LiteralPath $link)) { throw '未找到源码版桌面快捷方式，请先检查现有安装。' }
 if ($BrowserMode) {
     & $currentPython $browserShortcut verify $link --root $root
@@ -77,8 +80,7 @@ try {
     $folder = (Resolve-Path -LiteralPath $folderInfo.candidate).Path
     Write-Host "本次候选源码：$folder"
     if ((Split-Path -Parent $folder) -ne (Resolve-Path -LiteralPath $versions).Path -or (Split-Path -Leaf $folder) -notlike 'candidate-*') { throw '候选目录无效，旧版本未变。' }
-    $downloadedRevision = (& git.exe -C $folder rev-parse HEAD).Trim()
-    if ($LASTEXITCODE -ne 0 -or $downloadedRevision -ne $ExpectedRevision) { throw '下载期间源码版本发生变化，请重新检查更新。旧版本未变。' }
+    if ((Get-StellaSourceRevision $folder) -ne $ExpectedRevision) { throw '下载期间源码版本发生变化，请重新检查更新。旧版本未变。' }
     $installer = Join-Path $folder 'scripts\windows\source-install.ps1'
     if (-not (Test-Path $installer)) { throw '新源码不包含兼容的源码安装脚本，旧版本未变。' }
     $pipCache = Join-Path $versions 'pip-cache'
@@ -106,17 +108,13 @@ try {
     }
     & $currentPython (Join-Path $PSScriptRoot 'source-update-smoke.py') $folder
     if ($LASTEXITCODE -ne 0) { throw '新版本启动检查失败，旧版本未变。' }
-    $candidateChanges = @(& git.exe -C $folder status --porcelain --untracked-files=normal)
-    if ($LASTEXITCODE -ne 0 -or $candidateChanges.Count -gt 0 -or (& git.exe -C $folder rev-parse --verify HEAD).Trim() -ne $ExpectedRevision) { throw '候选源码发生变化，旧版本未变。' }
+    if ((Get-StellaSourceRevision $folder) -ne $ExpectedRevision) { throw '候选源码发生变化，旧版本未变。' }
     Write-Host '正在完整备份现有案件、附件和设置。'
     $backupOutput = @(& $currentPython (Join-Path $PSScriptRoot 'source_profile_backup.py') --runtime $runtime --destination (Join-Path $env:LOCALAPPDATA 'StellaSourceBackups') --json)
     if ($LASTEXITCODE -ne 0 -or $backupOutput.Count -ne 1) { throw '资料备份失败，旧版本未变。' }
     $profileBackup = ($backupOutput[0] | ConvertFrom-Json).backup
     if (-not $profileBackup) { throw '无法读取资料备份位置，旧版本未变。' }
     Write-Host "资料备份：$profileBackup"
-    $currentChanges = @(& git.exe -C $root status --porcelain --untracked-files=normal)
-    if ($LASTEXITCODE -ne 0 -or $currentChanges.Count -gt 0 -or (& git.exe -C $root rev-parse --verify HEAD).Trim() -ne $currentRevision) { throw '原源码发生变化，旧版本未变。' }
-    $storage = Join-Path $PSScriptRoot 'source_storage.py'
     try {
         & (Join-Path $root '.venv\Scripts\python.exe') $storage record --versions $versions --runtime $runtime --current (Split-Path -Leaf $folder)
         if ($LASTEXITCODE -ne 0) { Write-Warning '无法记录新环境，后续将保留该环境。' }
@@ -142,6 +140,9 @@ try {
     $previousStop = $null
     $stopSwapBackup = $null
     $swapBackup = Join-Path $desktop ('.Stella-swap-' + [guid]::NewGuid().ToString('N') + '.lnk')
+    if ((Get-StellaSourceRevision $root) -ne $currentRevision -or (Get-StellaSourceRevision $folder) -ne $ExpectedRevision) {
+        throw '原源码或候选源码发生变化，未切换入口。'
+    }
     if ($BrowserMode) {
         & $currentPython $browserShortcut verify $link --root $root
         if ($LASTEXITCODE -ne 0) { throw '原快捷方式发生变化，未切换。' }

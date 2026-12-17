@@ -28,6 +28,9 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "服务退出，代码 $LASTEXITCODE；请检查上方错误。" }
         return
     }
+    if ($Action -in @('install', 'quick') -and -not (Test-Path -LiteralPath (Join-Path $root '.git'))) {
+        throw '源码目录缺少 Git 仓库信息（.git）。请保留原安装，在新目录完整克隆源码再安装。'
+    }
     if ($Action -in @('provision', 'quick')) {
         & (Join-Path $PSScriptRoot 'source-prerequisites.ps1') -BrowserMode:($BrowserMode -or $Action -eq 'quick')
     }
@@ -49,6 +52,15 @@ try {
         $venvDir = Join-Path $root '.venv'
         $createdEnvironment = -not (Test-Path -LiteralPath $venvDir)
         if (-not (Test-Path $venvPython) -and -not $python) { throw '请从 python.org 安装 64 位 Python 3.12，或让 Agent 使用官方渠道安装后重试。' }
+        $venvMarker = Join-Path $venvDir '.stella-source-managed'
+        if ($Action -eq 'quick' -and -not $createdEnvironment -and -not (Test-Path -LiteralPath $venvMarker -PathType Leaf)) {
+            throw '现有虚拟环境没有受管标记，已保留。请在新克隆的源码目录安装，避免生成无法更新的入口。'
+        }
+        $storage = Join-Path $PSScriptRoot 'source_storage.py'
+        $checkPython = if ($python) { $python } else { $venvPython }
+        $sourceRevision = & $checkPython -B $storage revision $root
+        if ($LASTEXITCODE -ne 0 -or $sourceRevision -notmatch '^[0-9a-f]{40}$') { throw '无法确认本地 Git 源码版本，未继续安装。' }
+        Write-Host "已核实本地 Git 提交：$sourceRevision"
         if (-not (Test-Path -LiteralPath $venvDir)) {
             # Only touch a directory created by this invocation. NTFS compression
             # is transparent and optional; unsupported volumes still work normally.
@@ -59,7 +71,6 @@ try {
             } catch { Write-Host '文件系统压缩不可用，将继续普通安装。' }
         }
         if (-not (Test-Path $venvPython)) { & $python -m venv $venvDir; if ($LASTEXITCODE -ne 0) { throw '创建虚拟环境失败。' } }
-        $venvMarker = Join-Path $venvDir '.stella-source-managed'
         if ($createdEnvironment) {
             $markerValue = if ($env:STELLA_SOURCE_PIP_LOCK) { 'Stella source environment v1' } else { 'fresh-lock-v1' }
             Set-Content -LiteralPath $venvMarker -Value $markerValue -Encoding ASCII
@@ -94,6 +105,8 @@ try {
         Write-Host '依赖与法院服务浏览器已安装。'
     }
     if ($Action -eq 'quick') {
+        $readyRevision = & $venvPython -B $storage revision $root
+        if ($LASTEXITCODE -ne 0 -or $readyRevision -ne $sourceRevision) { throw '安装期间源码版本或 Git 仓库发生变化，未切换入口。' }
         $desktop = [Environment]::GetFolderPath('DesktopDirectory')
         if (-not $desktop) { throw '无法定位桌面目录。' }
         if (-not (Test-Path -LiteralPath $desktop)) { New-Item -ItemType Directory -Path $desktop -Force | Out-Null }

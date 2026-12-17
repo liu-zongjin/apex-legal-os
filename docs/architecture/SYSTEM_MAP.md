@@ -147,6 +147,12 @@ exact root match, a commit and a clean working tree. If only the pointer of
 a managed worktree is missing, a unique back-reference in its private cache
 can establish identity without modifying the original directory. Recovery
 never falls back to a parent repository or a previous runtime version marker.
+An explicit Mac repair can rebuild an absent .git from a bundled commit
+and file list, or from a catalog of public commits for older installations.
+Only one matching tree is allowed. Verify modes, bytes, commit, index and
+clean status before exclusive attachment. Background checks never write it.
+Windows validates the source root and unchanged commit before installing or
+switching shortcuts. Both updaters can skip releases after checking ancestry.
 On macOS the updater passes the existing virtual environment's base Python to
 the candidate, even when Finder supplies a minimal PATH; initial source checks
 also validate Python 3.12 in common user and system installation locations.

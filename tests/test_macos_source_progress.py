@@ -29,8 +29,9 @@ class SourceUpdateProgressTests(unittest.TestCase):
             main.write_text(source.read_text() + '''
 extension ApplicationUpdates {
     static func exercise() {
-        let result = checkSource(root: CommandLine.arguments[1], managed: true)
-        print(result.title, result.revision ?? "-")
+        let root = CommandLine.arguments[1]
+        let result = CommandLine.arguments.count > 2 ? repairAndCheck(root: root) : checkSource(root: root, managed: true)
+        print(result.title, result.canRepair, result.detail)
     }
 }
 ApplicationUpdates.exercise()
@@ -46,22 +47,44 @@ ApplicationUpdates.exercise()
             def git(*args):
                 return subprocess.check_output(['/usr/bin/git', '-C', root, *args], env=env, text=True).strip()
 
-            def check():
-                return subprocess.check_output([binary, root], cwd=base, text=True, timeout=20,
+            def check(*args):
+                return subprocess.check_output([binary, root, *args], cwd=base, text=True, timeout=20,
                                                env=dict(env, GIT_DIR=str(base / 'unrelated'))).strip()
 
             self.assertIn('缺少 Git 仓库信息', check())
             git('init', '-q')
             self.assertIn('无法读取本地提交号', check())
+            (root / 'scripts/macos').mkdir(parents=True)
+            for name in ('source-update.py', 'source_server.py'):
+                (root / 'scripts/macos' / name).touch()
             (root / '.gitignore').write_text('.venv/\n')
             git('add', '.')
             git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture')
             git('branch', 'stella-stable')
-            git('config', '--global', 'url.' + root.as_uri() + '.insteadOf',
+            remote = base / 'remote.git'
+            git('clone', '-q', '--bare', str(root), str(remote))
+            git('config', '--global', 'url.' + remote.as_uri() + '.insteadOf',
                 'https://github.com/liu-zongjin/apex-legal-os.git')
             self.assertIn('已是最新稳定版本', check())
             (root / 'change').write_text('local edit')
             self.assertIn('本地源码包含修改', check())
+            from scripts.macos.source_repair import CATALOG, write_catalog
+            revision = git('rev-parse', 'HEAD')
+            info = plistlib.loads((app / 'Info.plist').read_bytes())
+            info.update(CFBundleIdentifier='com.stella.source.native', StellaManagedSourceUpdate=True,
+                        StellaSourceRoot=str(root), StellaSourceRevision=revision)
+            (app / 'Info.plist').write_bytes(plistlib.dumps(info))
+            (app / 'MacOS/SourceUpdateHelper').touch(mode=0o700)
+            shutil.copy(ROOT / 'scripts/macos/source_repair.py', app / 'Resources')
+            write_catalog(app / 'Resources' / CATALOG, root, '/usr/bin/git', [revision])
+            (root / '.git').rename(base / 'original')
+            self.assertIn('缺少 Git 仓库信息 true', check())
+            self.assertFalse((root / '.git').exists())
+            self.assertIn('额外文件', check('repair'))
+            (root / 'change').unlink()
+            self.assertIn('已恢复本地版本记录', check('repair'))
+            self.assertEqual(git('rev-parse', 'HEAD'), revision)
+            self.assertIn('已是最新稳定版本', check())
 
     def test_stage_exit_and_pipe_completion_order(self):
         with tempfile.TemporaryDirectory() as folder:
