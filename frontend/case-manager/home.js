@@ -48,6 +48,8 @@ function caseHomeClosePanel() {
   $('caseHomePanel')?.close();
 }
 function leaveCaseHome() {
+  caseHome.layout?.destroy();
+  caseHome.layout = null;
   caseHome.request++;
   caseHomeCloseStages();
   caseHomeClosePanel();
@@ -70,15 +72,17 @@ function renderCaseHome() {
         </section>
         <section id="dataView" class="panelx details" aria-live="polite"></section>
       </div>
+      ${caseHomeDivider()}
       <div class="bottom" id="homeFeeds">
-        ${caseHomeDeliveryHtml()}
-        <section class="panelx sched"><div class="head"><h2>${btn('近期安排'+ic('right',14),'plan','','nm','查看近期全部安排')}</h2>
+        ${caseHomeCard('inbox', '收件与送达', caseHomeDeliveryHtml())}
+        ${caseHomeCard('sched', '近期安排', `<div class="head"><h2>${btn('近期安排'+ic('right',14),'plan','','nm','查看近期全部安排')}</h2>
           <div id="ranges" role="group" aria-label="安排时间范围">${[7,14,30].map(d=>btn(d+' 天','range',d,'','未来 '+d+' 天')).join('')}</div>
-        </div><div class="aglist" id="nextDates"></div></section>
-        ${caseHomeOnlineHtml()}
+        </div><div class="aglist" id="nextDates"></div>`)}
+        ${caseHomeCard('net', '一张网', caseHomeOnlineHtml())}
       </div>
       <dialog id="caseHomePanel" aria-labelledby="homePanelTitle"></dialog>
     </div>`;
+    caseHome.layout = bindCaseHomeLayout($('caseHome'));
     const search = $('searchQ');
     search.addEventListener('input', e => { if (!e.isComposing) caseHomeSearchInput(); });
     search.addEventListener('compositionend', caseHomeSearchInput);
@@ -134,8 +138,8 @@ function caseHomeSnapshotFailed() {
 function caseHomeRefreshFeeds() {
   const root = $('homeFeeds');
   if (!root || activeTab !== 'home') return;
-  root.querySelector('.inbox').outerHTML = caseHomeDeliveryHtml();
-  root.querySelector('.net').outerHTML = caseHomeOnlineHtml();
+  root.querySelector('.inbox .home-card-body').innerHTML = caseHomeDeliveryHtml();
+  root.querySelector('.net .home-card-body').innerHTML = caseHomeOnlineHtml();
   caseHomeRenderRecords();
   caseHomeAgenda();
 }
@@ -182,7 +186,11 @@ function caseHomeVisible() {
 let caseHomeResumeTimer;
 function caseHomeResume(event) {
   clearTimeout(caseHomeResumeTimer);
-  if (!caseHomeVisible() || event.detail?.active === false) return caseHomeCloseStages();
+  if (!caseHomeVisible() || event.detail?.active === false) {
+    caseHome.layout?.cancelGesture();
+    return caseHomeCloseStages();
+  }
+  caseHome.layout?.sync();
   // Another case tab may have saved changes seconds ago. Validate via ETag
   // only once the user has settled on this tab, not on every focus/click.
   const request = caseHome.request;
@@ -719,6 +727,7 @@ function isCaseHomeAvailable() {
 }
 function focusCaseHomeLookup() {
   if (isCourtOnlineMode || isTeamExpensesMode) return;
+  if ($('caseHome')?.classList.contains('layout-editing')) return toast('请先完成首页布局编辑');
   if (caseHomeHasOverlay()) {
     toast('请先返回案件页面');
     return;

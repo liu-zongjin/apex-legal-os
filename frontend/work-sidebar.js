@@ -182,7 +182,7 @@
   const preferenceKey = "legal_kb_work_sidebar_enabled";
   const preferenceSwitch = document.getElementById("work-sidebar-switch");
   const isCompact = () => !mobile.matches && document.body.classList.contains("work-sidebar-enabled") &&
-    (isWorkTab() || sidebar.classList.contains("collapsed"));
+    ((isWorkTab() && !document.body.classList.contains("work-sidebar-expanded")) || sidebar.classList.contains("collapsed"));
 
   function readPreference() {
     try { return localStorage.getItem(preferenceKey) !== "false"; }
@@ -190,6 +190,7 @@
   }
 
   function applyPreference(enabled) {
+    if (!enabled) finishMotion();
     document.body.classList.toggle("work-sidebar-enabled", enabled);
     preferenceSwitch.setAttribute("aria-checked", String(enabled));
     if (!enabled) {
@@ -226,6 +227,15 @@
   ];
 
   function focusHome(source) {
+    // Keyboard navigation can return home while both sets of controls are inert.
+    if (motion.length) {
+      motion[0].addEventListener("finish", () => {
+        if (!isCompact() && !mobile.matches && !sidebar.inert && document.activeElement === document.body) {
+          focusHome(source);
+        }
+      }, { once: true });
+      return;
+    }
     const target = source?.getClientRects().length && !source.closest("[inert]") ? source : document.getElementById("search-input");
     target.focus({ preventScroll: true });
   }
@@ -301,6 +311,127 @@
   rail.append(actions);
   sidebar.append(rail);
   const tooltip = mountFluidTooltip(sidebar, rail, buttons);
+
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const expandedParts = [...sidebar.querySelectorAll(":scope > :is(.sidebar-header, .sidebar-greeting-bar, .sidebar-nav, .sidebar-footer)")];
+  let motion = [];
+
+  function finishMotion() {
+    if (!motion.length) return;
+    motion[0].onfinish = null;
+    for (const animation of motion) animation.cancel();
+    motion = [];
+    for (const part of [...expandedParts, rail]) part.inert = false;
+    // Commit the target layout before restoring CSS transitions. A double
+    // click within the first frame can otherwise restart the width change.
+    void sidebar.offsetWidth;
+    sidebar.removeAttribute("data-sidebar-motion");
+    revealActiveTab();
+  }
+
+  function animateToggle(collapsing) {
+    if (mobile.matches || !document.body.classList.contains("work-sidebar-enabled") ||
+        document.hidden || reducedMotion.matches) return;
+    if (motion.length) {
+      // A second click retraces the same path from the current frame.
+      const panel = motion[0];
+      if (panel.playState === "finished") {
+        finishMotion();
+        return animateToggle(collapsing);
+      }
+      if (!panel.currentTime && panel.playbackRate > 0) return finishMotion();
+      for (const animation of motion) animation.reverse();
+      return;
+    }
+    closeDirectory();
+    tooltip.hide(true);
+    sidebar.classList.remove("sidebar-wave-in");
+    sidebar.setAttribute("data-sidebar-motion", "");
+    for (const part of [...expandedParts, rail]) part.inert = true;
+
+    // Measure once with both sets of real controls laid out. Directory order,
+    // scroll offsets, the greeting and the bottom action layout can all vary.
+    const bounds = nav.getBoundingClientRect();
+    const views = document.getElementById("section-view");
+    const pairs = entries.map((entry, i) => {
+      const row = entry.directory ? document.getElementById("nav-sec-" + entry.id)
+        : entry.source && sidebar.querySelector(entry.source);
+      if (!row || row.closest(".nav-section-content.collapsed")) return;
+      const icon = row.querySelector("svg").getBoundingClientRect();
+      const target = buttons[i].getBoundingClientRect();
+      const y = icon.top + icon.height / 2;
+      if (!icon.width || (nav.contains(row) && (y < bounds.top || y > bounds.bottom))) return;
+      const dx = target.left + target.width / 2 - icon.left - icon.width / 2;
+      const dy = target.top + target.height / 2 - y;
+      return { row, dx, dy, y };
+    });
+
+    const style = getComputedStyle(sidebar);
+    const duration = parseFloat(style.getPropertyValue("--apex-duration-normal")) +
+      parseFloat(style.getPropertyValue("--apex-duration-fast"));
+    const easing = "ease-in-out";
+    const play = (element, frames, curve = "linear") => {
+      motion.push(element.animate(frames, {
+        duration, easing: curve, fill: "both", direction: collapsing ? "normal" : "reverse"
+      }));
+    };
+    const widths = ["var(--sidebar-width)", "var(--work-rail-size)"];
+    play(sidebar, { width: widths, minWidth: widths }, easing);
+    play(tabBar, { left: widths }, easing);
+    play(document.getElementById("tab-content-area"), { left: widths }, easing);
+
+    // Labels fade before the shell can crop them. On the way back they appear
+    // only as the icons settle. Different glyphs crossfade at the same center.
+    const fade = (from, to, start, end) => [
+      { opacity: from, offset: 0 }, { opacity: from, offset: start, easing: "ease-in-out" },
+      { opacity: to, offset: end }, { opacity: to, offset: 1 }
+    ];
+    for (const part of expandedParts) play(part, fade(1, 0, 0, .44));
+    // On expansion keep the moving rail icons solid until the destination
+    // glyphs are already visible. Only the last few frames blend their shapes.
+    play(rail, fade(0, 1, 0, collapsing ? .44 : .18));
+    // Clear the trailing badges and group titles before rows pass through them.
+    const details = nav.querySelectorAll(
+      ".nav-section-header, .directory-toolbar, .nav-count, .directory-count, .directory-chevron, .law-directory-head > .directory-arrow"
+    );
+    for (const item of details) {
+      play(item, fade(1, 0, 0, .28));
+    }
+
+    // The glass selection is drawn by the view group, not by its active link.
+    const active = pairs.find(pair => pair?.row.matches(".nav-item.active"));
+    if (active) play(views, { translate: ["0px", `0px ${active.dy}px`] }, easing);
+    buttons.forEach((button, i) => {
+      const pair = pairs[i];
+      if (!pair) {
+        play(button, fade(0, 1, .34, .85));
+        return;
+      }
+      const { row, dx, dy, y } = pair;
+      const groupShift = active && views.contains(row) ? active.dy : 0;
+      play(row, { translate: ["0px", `${dx}px ${dy - groupShift}px`] }, easing);
+      play(button, { translate: [`${-dx}px ${-dy}px`, "0px"] }, easing);
+
+      // Reordered directories can pass one another. Give the lower rail entry
+      // a small sideways arc so the two glyphs stay distinct at the crossing.
+      if (entries[i].directory) {
+        const crossings = pairs.slice(0, i).filter(other => other && other.y > y).length;
+        if (crossings) {
+          const arc = [
+            { transform: "none", easing },
+            { transform: `translateX(${24 * crossings}px)`, easing },
+            { transform: "none" }
+          ];
+          play(row, arc);
+          play(button, arc);
+        }
+      }
+    });
+    motion[0].onfinish = finishMotion;
+  }
+  reducedMotion.addEventListener("change", () => { if (reducedMotion.matches) finishMotion(); });
+  mobile.addEventListener("change", finishMotion);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) finishMotion(); });
 
   preferenceSwitch.addEventListener("click", () => {
     const enabled = preferenceSwitch.getAttribute("aria-checked") !== "true";
@@ -445,7 +576,9 @@
 
   window.StellaWorkSidebar = {
     syncCurrent,
+    animateToggle,
     sync(tabType) {
+      document.body.classList.remove("work-sidebar-expanded");
       requestAnimationFrame(revealActiveTab);
       closeDirectory();
       tooltip.hide(true);

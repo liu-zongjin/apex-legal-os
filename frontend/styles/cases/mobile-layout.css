@@ -1,4 +1,7 @@
 
+    /* A closed sheet must not add a second scroll area below the desktop workspace. */
+    .mobile-record-action-mask { display: none; }
+
     /* 移动端顶栏最终收口：维持 48px 单行高度，以图标和短标签释放宽度 */
     @media (max-width: 900px) {
       .topbar {
@@ -328,7 +331,6 @@
         position: fixed;
         inset: 0;
         z-index: 1600;
-        display: none;
         align-items: flex-end;
         padding: 12px 12px max(12px, env(safe-area-inset-bottom, 0px));
         background: rgba(15, 23, 42, .38);

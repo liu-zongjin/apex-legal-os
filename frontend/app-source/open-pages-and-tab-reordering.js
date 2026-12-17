@@ -183,6 +183,7 @@ function renderOpenPagesOverview(categoryId = '') {
 function openPagesOverview() {
   const overview = document.getElementById('open-pages-overview');
   if (!overview || overview.classList.contains('open')) return;
+  overview.inert = false;
   overview.classList.add('open');
   overview.setAttribute('aria-hidden', 'false');
   document.body.classList.add('open-pages-overview-active');
@@ -197,7 +198,7 @@ function openPagesOverview() {
     if (grid) grid.innerHTML = '<div class="open-pages-category-empty">页面预览加载失败，请关闭后重试</div>';
   }
   requestAnimationFrame(() => {
-    overview.querySelector('.open-page-card.active, .open-page-card')?.focus({ preventScroll: true });
+    if (!overview.inert) overview.querySelector('.open-page-card.active, .open-page-card')?.focus({ preventScroll: true });
   });
 }
 
@@ -209,6 +210,7 @@ function previewOpenPagesFromSettings() {
 function closeOpenPagesOverview() {
   const overview = document.getElementById('open-pages-overview');
   if (!overview?.classList.contains('open')) return;
+  overview.inert = true;
   overview.classList.remove('open');
   overview.setAttribute('aria-hidden', 'true');
   document.body.classList.remove('open-pages-overview-active');
@@ -247,7 +249,7 @@ function closeOpenPageFromOverview(tabId) {
     return;
   }
   requestAnimationFrame(() => {
-    overview.querySelector('.open-page-card.active, .open-page-card')?.focus({ preventScroll: true });
+    if (!overview.inert) overview.querySelector('.open-page-card.active, .open-page-card')?.focus({ preventScroll: true });
   });
 }
 

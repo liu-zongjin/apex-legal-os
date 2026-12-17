@@ -23,6 +23,118 @@ def request(url, data=None):
         return json.load(response)
 
 
+def create_timeline(base, case, case_id, paths, parties):
+    endpoint = f'{base}/api/case-workflows/cases/{case_id}/tasks'
+    task = request(endpoint, {'kind': 'timeline', 'paths': paths, 'source_parties': parties})
+    task_url = endpoint + '/' + task['id']
+    for _ in range(200):
+        task = request(task_url)
+        if task['status'] not in ('queued', 'running'):
+            break
+        time.sleep(.05)
+    assert task['status'] == 'completed', task
+    path = case/'stella办案工作成果'/'过程文件'/task['id']/'task.json'
+    return task_url, path
+
+
+def check_peer(page, card, count, event_id, name, description, quote):
+    card.get_by_text(f'查看 {count} 条材料记载').click()
+    peer = card.locator('.timeline-comparison-peer').filter(has=page.locator(f'[data-group-review="{event_id}"]'))
+    peer.get_by_role('button', name='查看原文').click()
+    page.locator('#preview[open]').wait_for()
+    assert page.locator('#previewPath').inner_text() == name
+    assert page.locator('#previewQuote').text_content() == quote
+    page.locator('#closePreview').click()
+    peer.get_by_role('button', name='复核此记录').click()
+    editor = page.locator('.timeline-editor:not([hidden])')
+    assert editor.get_attribute('data-review-id') == event_id
+    assert editor.locator('#timelineReviewDescription').input_value() == description
+    page.locator('#closeTimelineReview').click()
+
+
+def check_pleading_records(page, base, case):
+    # The same pleading gives the contract details both in a form and in prose.
+    signed, measured = '2026年1月1日', '2026年2月2日'
+    contract = '原告与被告签订《商品房买卖合同》，约定购买示例路甲苑3栋601室，建筑面积88.6平方米，总价款620000元。'
+    fields = f'合同名称：《商品房买卖合同》；签订日期：{signed}；买受人：原告；出卖人：被告；房屋坐落：示例路甲苑3栋601室；建筑面积：88.6平方米；总价款：620000元。'
+    payment = '原告向被告分期交齐全部购房款620000元，被告向原告出具了相应金额的收款收据。'
+    delivery = '同时将案涉房屋交付原告使用，并在内部系统登记为不动产所有权人。'
+    payment_claim = '原告主张其向被告分期交齐全部购房款620000元，被告出具收款收据，' + delivery
+    report = '被告工作人员向原告提供甲测绘公司出具的《房屋测量报告》，载明实测面积90.2平方米。'
+    report_claim = report + '原告据此主张存在面积误差。'
+    accounts = {
+        '要素式起诉状.txt': [
+            (signed, '合同订立', '原告与被告签订《商品房买卖合同》，房屋坐落为示例路甲苑3栋601室，总价款620000元。', fields),
+            (signed, '合同订立', contract, signed + '，' + contract),
+            (signed, '履行付款', payment_claim, signed + '，' + payment[:-1] + '，' + delivery),
+            (measured, '交付验收', report_claim, measured + '，' + report_claim),
+        ],
+        '购房民事起诉状.txt': [
+            (signed, '合同订立', '原告与被告签订《商品房买卖合同》，约定房屋总价款620000元。',
+             signed + '，原告与被告签订《商品房买卖合同》，购买示例路甲苑3栋601室，总价款620000元。'),
+            (signed, '履行付款', payment, signed + '，' + payment),
+            (measured, '交付验收', report, measured + '，' + report),
+        ],
+    }
+    for name, rows in accounts.items():
+        (case/name).write_text('\n'.join(f'【第{i}页】\n{row[3]}' for i, row in enumerate(rows, 1)), encoding='utf-8')
+    task_url, path = create_timeline(base, case, 2, list(accounts), dict.fromkeys(accounts, '原告方'))
+    saved = json.loads(path.read_text())
+    assert len(saved['timeline_events']) == 7
+    saved['timeline_conflicts'] = []
+    saved['timeline_issues'] = []
+    groups = {'合同订立': [], '履行付款': [], '交付验收': []}
+    for row in saved['timeline_events']:
+        ref = row['evidence'][0]
+        date, category, description, quote = accounts[ref['path']][ref['chunk_index']]
+        assert quote in ref['quote']
+        ref['quote'] = quote
+        row.update(date_text=date, category=category, description=description, topic=category)
+        row['original'].update(date_text=date, description=description)
+        groups[category].append(row)
+    path.write_text(json.dumps(saved, ensure_ascii=False), encoding='utf-8')
+    projected = request(task_url)
+    assert {frozenset(ids) for ids in projected['timeline_duplicate_groups']} == {
+        frozenset(row['id'] for row in rows) for rows in groups.values()
+    }
+    # Simulate an open historical timeline before a new read-time grouping
+    # rule takes effect. Both initial reads must show the same old projection.
+    tasks_url = base + '/api/case-workflows/cases/2/tasks'
+    context_url = base + '/api/case-workflows/cases/2/timeline-context'
+
+    def ungrouped(route):
+        response = route.fetch()
+        data = response.json()
+        for job in data['items'] if 'items' in data else [data['job']]:
+            if job['id'] == saved['id']:
+                job.pop('timeline_duplicate_groups', None)
+        route.fulfill(response=response, json=data)
+
+    page.route(context_url, ungrouped)
+    page.route(tasks_url, ungrouped)
+    page.goto(base + '/case-workflows?case_id=2&restored=1')
+    page.locator(f'#tasks [data-job="{saved["id"]}"]').wait_for(state='attached')
+    assert page.locator('.timeline-fact').count() == 7
+    page.unroute(context_url, ungrouped)
+    page.unroute(tasks_url, ungrouped)
+    page.locator('#timelineMore').click()
+    with page.expect_response(tasks_url) as refreshed:
+        page.locator('#topTimelineRefresh').click()
+    latest = next(job for job in refreshed.value.json()['items'] if job['id'] == saved['id'])
+    assert latest['revision'] == saved['revision']
+    assert latest['timeline_duplicate_groups'] == projected['timeline_duplicate_groups']
+    page.wait_for_function("document.querySelectorAll('.timeline-fact').length === 3")
+    assert page.locator('[data-timeline-node]').count() == 2
+    assert [node.locator('.timeline-fact').count() for node in page.locator('[data-timeline-node]').all()] == [2, 1]
+    for rows in groups.values():
+        first_id = rows[0]['id']
+        card = page.locator('.timeline-fact').filter(has=page.locator(f'[data-group-review="{first_id}"]'))
+        assert card.locator('[data-group-review]').count() == len(rows)
+        for row in rows:
+            ref = row['evidence'][0]
+            check_peer(page, card, len(rows), row['id'], ref['path'], row['description'], ref['quote'])
+
+
 with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as directory:
     runtime = Path(directory)
     with socket.socket() as sock:
@@ -57,6 +169,15 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
             shutil.copyfile(case/'02_付款凭证.pdf', case/name)
         independent = '同日交付记录.txt'
         (case/independent).write_text('2026年1月1日，甲公司向乙公司交付货物。', encoding='utf-8')
+        report = '被告工作人员向原告提供甲测绘公司出具的《房屋测量报告》，载明总面积100.5平方米。'
+        report_quote = '2026年1月1日，' + report
+        report_sources = {
+            '民事起诉状.txt': ('提供测量报告', report, report_quote),
+            '原告证据清单.txt': ('面积误差', '被告工作人员向原告提供测绘公司出具的《房屋测量报告》，载明面积及误差。',
+                              '证明目的：' + report_quote + '证明房屋面积存在误差。'),
+        }
+        for name, (_, _, quote) in report_sources.items():
+            (case/name).write_text(quote, encoding='utf-8')
         facts = {
             '分期一.txt': ('2026/1/1', '附表记载申请人于2026/1/1支付首款12000.50元至乙公司账户DEMO0001。', '履行付款'),
             '分期二.txt': ('2026 年 1 月 1 日', '附表记载申请人于2026 年 1 月 1 日支付服务费5000元至Demo Bank（分行）账户DEMO0002。', '履行付款'),
@@ -74,18 +195,10 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
         }
         for name, (_, description, _) in facts.items():
             (case/name).write_text(description, encoding='utf-8')
-        task = request(base + '/api/case-workflows/cases/1/tasks',
-                       {'kind': 'timeline', 'paths': [*source_prefixes, independent, *facts]})
-        task_url = base + '/api/case-workflows/cases/1/tasks/' + task['id']
-        for _ in range(200):
-            task = request(task_url)
-            if task['status'] not in ('queued', 'running'):
-                break
-            time.sleep(.05)
-        assert task['status'] == 'completed', task
-        path = case/'stella办案工作成果'/'过程文件'/task['id']/'task.json'
+        task_url, path = create_timeline(base, case, 1, [*source_prefixes, independent, *report_sources, *facts],
+                                         dict.fromkeys(report_sources, '原告方'))
         saved = json.loads(path.read_text())
-        assert len(saved['timeline_events']) == 4 + len(facts)
+        assert len(saved['timeline_events']) == 4 + len(facts) + len(report_sources)
         # Model an existing task that analyzed a copied input and used different
         # source attributions for the same fact. Keep a separate same-day event.
         saved['timeline_conflicts'] = []
@@ -93,6 +206,12 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
         for row in saved['timeline_events']:
             source_path = row['evidence'][0]['path']
             if source_path == independent:
+                continue
+            if source_path in report_sources:
+                topic, description, quote = report_sources[source_path]
+                assert row['evidence'][0]['quote'] == quote and row['party'] == '原告方'
+                row.update(topic=topic, description=description, category='交付验收')
+                row['original']['description'] = description
                 continue
             if source_path in facts:
                 date, description, category = facts[source_path]
@@ -107,8 +226,10 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
             row['original']['description'] = row['description']
         path.write_text(json.dumps(saved, ensure_ascii=False), encoding='utf-8')
         projected = request(task_url)
-        assert len(projected['timeline_duplicate_groups']) == 1, projected
-        assert len(projected['timeline_duplicate_groups'][0]) == 3
+        event_ids = {row['evidence'][0]['path']: row['id'] for row in projected['timeline_events']}
+        assert {frozenset(ids) for ids in projected['timeline_duplicate_groups']} == {
+            frozenset(event_ids[name] for name in paths) for paths in (source_prefixes, report_sources)
+        }
 
         with sync_playwright() as play:
             webkit = os.environ.get('STELLA_TEST_WEBKIT') == '1'
@@ -126,6 +247,13 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
             unknown = page.locator('[data-timeline-node="unknown"]')
             assert unknown.locator('.timeline-fact').count() == 2
             assert all('次日' in text for text in unknown.locator('[data-time-event]').all_text_contents())
+            day = page.locator('[data-timeline-node="day:2026-01-01:2026-01-01"]')
+            assert day.locator('[data-time-event]').filter(has_text='交付货物').count() == 1
+            report_card = day.locator('.timeline-fact').filter(has_text='《房屋测量报告》')
+            assert report_card.count() == 1
+            assert report_card.locator('.timeline-event-description').inner_text() == report
+            for name, (_, description, quote) in report_sources.items():
+                check_peer(page, report_card, 2, event_ids[name], name, description, quote)
             group = page.locator('.timeline-fact').filter(has=page.get_by_text('查看 3 条材料记载'))
             assert group.count() == 1
             assert group.locator('.timeline-card-lane').inner_text() == '多方材料'
@@ -161,7 +289,7 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
             after = request(task_url)
             assert sum(row['review_status'] == 'excluded' for row in after['timeline_events']) == 3
             remaining = [row for row in after['timeline_events'] if row['review_status'] != 'excluded']
-            assert {row['evidence'][0]['path'] for row in remaining} == {independent, *facts}
+            assert {row['evidence'][0]['path'] for row in remaining} == {independent, *report_sources, *facts}
 
             page.locator('#refresh').click()
             page.locator('[data-time-category="履行付款"]').click()
@@ -213,7 +341,7 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
             assert page.locator('#timelineReviewDescription').input_value() == facts['期限.txt'][1]
             page.locator('#closeTimelineReview').click()
             switch.click()
-            assert page.locator('.timeline-source-link:visible').count() == len(remaining)
+            assert page.locator('.timeline-source-link:visible').count() == len(remaining) - 1
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             installment = page.locator('.timeline-fact').filter(has_text='首款 7,200元')
             with page.expect_response(lambda resp: resp.request.method == 'PUT' and resp.url.endswith('/timeline')):
@@ -228,6 +356,8 @@ with tempfile.TemporaryDirectory(prefix='timeline-duplicates-browser-') as direc
             with page.expect_response(lambda resp: resp.request.method == 'PUT' and resp.url.endswith('/timeline')):
                 page.locator('.timeline-fact').filter(has_text='分期三.txt').locator('[data-restore-event]').click()
             assert {row['id']:row['review_status'] for row in request(task_url)['timeline_events']} == previous
+            page.set_viewport_size({'width': 1440, 'height': 900})
+            check_pleading_records(page, base, case)
             assert not errors, errors
             print(f'Timeline browser check passed. Four filtered facts share one node: {regular_height:.0f}px detailed, {compact_height:.0f}px compact.')
             browser.close()

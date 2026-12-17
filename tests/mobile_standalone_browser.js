@@ -21,6 +21,10 @@ const server=http.createServer((req,res)=>{
  if(u.pathname.startsWith('/api/')&&!signedIn&&!['/api/brand','/api/server-status'].includes(u.pathname)){res.writeHead(401,{'Content-Type':'application/json'});return res.end('{"detail":"login required"}');}
  if(process.env.STELLA_QA_DISPLAY==='1'&&u.pathname==='/api/storage/uploads'){res.writeHead(503,{'Content-Type':'application/json'});return res.end('{"detail":"匿名测试：读取暂不可用"}');}
  if(u.pathname==='/api/case-manager/cases'&&u.searchParams.has('case_id')){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(sampleCase));}
+ if(u.pathname==='/api/preferences/legal-assistant-tool-order' && req.method==='PUT'){
+   let data='';req.setEncoding('utf8');req.on('data',chunk=>data+=chunk);
+   return req.on('end',()=>{fixtures[u.pathname]=JSON.parse(data);res.setHeader('Content-Type','application/json');res.end(data);});
+ }
  if(u.pathname.startsWith('/api/')){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(fixtures[u.pathname]||{}));}
  let file=(u.pathname==='/'||u.pathname==='/app-shell')?'index.html':u.pathname==='/case-manager'?'case-manager.html':u.pathname==='/brand-logo.png'?'stella-brand.png':u.pathname.replace(/^\/static\//,'').slice(u.pathname.startsWith('/static/')?0:1);
  if(/^\/(app-icon-\d+|apple-touch-icon(?:-\d+x\d+)?)(?:-precomposed)?\.png$/.test(u.pathname))file='static/'+file.replace('-precomposed','');
@@ -33,7 +37,7 @@ const server=http.createServer((req,res)=>{
 });
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
 const useWebKit=process.env.STELLA_QA_WEBKIT==='1';
-const browser=await (useWebKit?webkit:chromium).launch(useWebKit?{headless:true,timeout:30000}:{headless:true,executablePath:process.env.STELLA_CHROME_EXECUTABLE || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
+const browser=await (useWebKit?webkit:chromium).launch(useWebKit?{headless:true,timeout:30000,executablePath:process.env.STELLA_TEST_WEBKIT_PATH}:{headless:true,executablePath:process.env.STELLA_CHROME_EXECUTABLE || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
 const desktopReview=process.env.STELLA_QA_DESKTOP_DISPLAY==='1';
 const context=await browser.newContext({viewport:desktopReview?{width:1440,height:900}:{width:390,height:phoneHeight},...(desktopReview?{userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15 LegalKB-NativeShell'}:{}),hasTouch:process.env.STELLA_QA_TOUCH==='1',reducedMotion:'reduce'});
 if(!desktopReview)await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true}));

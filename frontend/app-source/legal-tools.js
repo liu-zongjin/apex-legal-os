@@ -430,6 +430,7 @@ const LEGAL_ASSISTANT_TOOLS = [
 let legalAssistantToolOrder = [];
 let legalAssistantToolGroups = {};
 let legalAssistantToolSubtitles = {};
+let legalAssistantHiddenTools = new Set();
 let legalAssistantToolsEditing = false;
 let legalAssistantToolsBeforeEdit = null;
 let legalAssistantDraggedToolId = '';
@@ -464,7 +465,7 @@ function legalAssistantToolSubtitle(tool) {
     ? legalAssistantToolSubtitles[tool.id] : (tool.desc || '');
 }
 
-function normalizedLegalAssistantToolCustomizations(data) {
+function applyLegalAssistantToolPreferences(data) {
   const knownIds = new Set(LEGAL_ASSISTANT_TOOLS.map(tool => tool.id));
   const groupIds = new Set(LEGAL_ASSISTANT_GROUPS.map(group => group.id));
   const groups = {};
@@ -475,7 +476,10 @@ function normalizedLegalAssistantToolCustomizations(data) {
   Object.entries(data?.subtitles || {}).forEach(([id, subtitle]) => {
     if (knownIds.has(id) && typeof subtitle === 'string') subtitles[id] = subtitle.slice(0, 80);
   });
-  return { groups, subtitles };
+  legalAssistantToolOrder = normalizedLegalAssistantToolOrder(data.order);
+  legalAssistantToolGroups = groups;
+  legalAssistantToolSubtitles = subtitles;
+  legalAssistantHiddenTools = new Set((Array.isArray(data.hidden) ? data.hidden : []).filter(id => knownIds.has(id)));
 }
 
 async function loadLegalAssistantToolOrder() {
@@ -483,8 +487,8 @@ async function loadLegalAssistantToolOrder() {
     const response = await fetch('/api/preferences/legal-assistant-tool-order');
     if (!response.ok) throw new Error('加载失败');
     const data = await response.json();
-    legalAssistantToolOrder = normalizedLegalAssistantToolOrder(data.order);
-    ({ groups: legalAssistantToolGroups, subtitles: legalAssistantToolSubtitles } = normalizedLegalAssistantToolCustomizations(data));
+    if (legalAssistantToolsEditing) return;
+    applyLegalAssistantToolPreferences(data);
     renderLegalAssistantTools();
   } catch (_) {
     legalAssistantToolOrder = normalizedLegalAssistantToolOrder(legalAssistantToolOrder);
@@ -517,48 +521,59 @@ function toggleLegalAssistantToolsEdit(event) {
     order: [...legalAssistantToolOrder],
     groups: { ...legalAssistantToolGroups },
     subtitles: { ...legalAssistantToolSubtitles },
+    hidden: [...legalAssistantHiddenTools],
   };
   legalAssistantToolsEditing = true;
+  window.cancelHideTimer?.();
   renderLegalAssistantTools();
   window.openToolsMenu?.();
+  $('tools-popup-edit-actions').querySelector('.tools-popup-edit-text-btn').focus({ preventScroll: true });
 }
 
 function cancelLegalAssistantToolsEdit(event) {
   event?.preventDefault();
   event?.stopPropagation();
-  legalAssistantToolOrder = [...legalAssistantToolsBeforeEdit.order];
-  legalAssistantToolGroups = { ...legalAssistantToolsBeforeEdit.groups };
-  legalAssistantToolSubtitles = { ...legalAssistantToolsBeforeEdit.subtitles };
+  if (!legalAssistantToolsEditing || $('tools-popup').hasAttribute('aria-busy')) return;
+  applyLegalAssistantToolPreferences(legalAssistantToolsBeforeEdit);
   legalAssistantToolsEditing = false;
   legalAssistantDraggedToolId = '';
   renderLegalAssistantTools();
+  if (event) $('tools-popup-edit-actions').lastElementChild.focus({ preventScroll: true });
 }
 
 async function saveLegalAssistantToolsOrder(event) {
   event?.preventDefault();
   event?.stopPropagation();
   const button = event?.currentTarget;
+  const popup = $('tools-popup');
+  popup.querySelector('.tools-popup-subtitle-input')?.blur();
+  popup.setAttribute('aria-busy', 'true');
+  $('tools-popup-list').inert = true;
   if (button) { button.disabled = true; button.textContent = '保存中'; }
   try {
     const order = normalizedLegalAssistantToolOrder(legalAssistantToolOrder);
     const groups = { ...legalAssistantToolGroups };
     const subtitles = { ...legalAssistantToolSubtitles };
+    const hidden = [...legalAssistantHiddenTools];
     const response = await fetch('/api/preferences/legal-assistant-tool-order', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ order, groups, subtitles }),
+      body: JSON.stringify({ order, groups, subtitles, hidden }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.detail || '保存失败');
-    legalAssistantToolOrder = normalizedLegalAssistantToolOrder(data.order);
-    ({ groups: legalAssistantToolGroups, subtitles: legalAssistantToolSubtitles } = normalizedLegalAssistantToolCustomizations(data));
+    if (hidden.length && !Array.isArray(data.hidden)) throw new Error('当前服务不支持隐藏入口，请更新本地服务后重试');
+    applyLegalAssistantToolPreferences(data);
     legalAssistantToolsEditing = false;
     legalAssistantDraggedToolId = '';
     renderLegalAssistantTools();
-    showToast('效率中心设置已保存', 'success');
+    if (window.toolsMenuOpen) $('tools-popup-edit-actions').lastElementChild.focus({ preventScroll: true });
   } catch (error) {
     if (button) { button.disabled = false; button.textContent = '保存'; }
     showToast(error.message || '保存效率中心设置失败', 'error');
+  } finally {
+    popup.removeAttribute('aria-busy');
+    $('tools-popup-list').inert = false;
   }
 }
 
@@ -570,13 +585,40 @@ function beginLegalAssistantToolDrag(event, toolId) {
   event.currentTarget.closest('.tools-popup-item')?.classList.add('is-dragging');
 }
 
-function updateLegalAssistantToolSubtitle(event, toolId) {
-  if (!legalAssistantToolsEditing) return;
+function editLegalAssistantToolSubtitle(button, toolId) {
   const tool = getLegalAssistantTool(toolId);
-  if (!tool) return;
-  const subtitle = event.currentTarget.value;
-  if (subtitle === tool.desc) delete legalAssistantToolSubtitles[toolId];
-  else legalAssistantToolSubtitles[toolId] = subtitle;
+  const input = document.createElement('input');
+  input.className = 'tools-popup-subtitle-input';
+  input.maxLength = 80;
+  input.setAttribute('aria-label', tool.title + '的副标题');
+  input.placeholder = '添加副标题';
+  input.value = legalAssistantToolSubtitle(tool);
+  input.onkeydown = event => {
+    if (event.isComposing || !['Escape', 'Enter'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === 'Escape') input.value = legalAssistantToolSubtitle(tool);
+    input.blur();
+    button.focus({ preventScroll: true });
+  };
+  input.onblur = () => {
+    if (input.value === tool.desc) delete legalAssistantToolSubtitles[toolId];
+    else legalAssistantToolSubtitles[toolId] = input.value;
+    button.textContent = button.title = input.value || input.placeholder;
+    input.replaceWith(button);
+  };
+  button.replaceWith(input);
+  input.focus();
+  input.select();
+}
+
+function toggleLegalAssistantToolVisibility(button, toolId) {
+  const hide = !legalAssistantHiddenTools.has(toolId);
+  if (hide) legalAssistantHiddenTools.add(toolId);
+  else legalAssistantHiddenTools.delete(toolId);
+  button.closest('.tools-popup-item').classList.toggle('is-concealed', hide);
+  button.title = (hide ? '显示' : '隐藏') + getLegalAssistantTool(toolId).title;
+  button.setAttribute('aria-label', button.title);
 }
 
 function moveLegalAssistantToolWithKeyboard(event, toolId) {
@@ -727,16 +769,48 @@ function installHorizontalGestureLock(el) {
   }, { passive: false });
 }
 
+function legalAssistantMenuEntry(tool) {
+  const {id, icon} = tool;
+  const title = escapeHtml(tool.title);
+  const subtitle = escapeHtml(legalAssistantToolSubtitle(tool));
+  if (!legalAssistantToolsEditing) return `
+    <button class="tools-popup-item" data-tool-id="${id}" type="button" role="menuitem"
+            onclick="openRegisteredLegalTool('${id}', true)" title="${subtitle || title}">
+      <span class="tools-popup-item-icon">${icon}</span>
+      <span class="tools-popup-item-body"><strong>${title}</strong><small>${subtitle}</small></span>
+    </button>`;
+
+  const hidden = legalAssistantHiddenTools.has(id);
+  const visibility = (hidden ? '显示' : '隐藏') + title;
+  return `
+    <div class="tools-popup-item is-editing${hidden ? ' is-concealed' : ''}" data-tool-id="${id}"
+         ondragover="overLegalAssistantToolDrag(event, '${id}')" ondragleave="leaveLegalAssistantToolDrag(event)"
+         ondrop="dropLegalAssistantTool(event, '${id}')">
+      <span class="tools-popup-drag-handle" draggable="true" role="button" tabindex="0"
+            aria-label="移动${title}，方向键可调整位置与分类" title="拖动或用方向键移动${title}"
+            onkeydown="moveLegalAssistantToolWithKeyboard(event, '${id}')"
+            ondragstart="beginLegalAssistantToolDrag(event, '${id}')" ondragend="endLegalAssistantToolDrag()">
+        <span class="tools-popup-item-icon">${icon}</span><strong>${title}</strong>
+      </span>
+      <button type="button" class="tools-popup-visibility" aria-label="${visibility}" title="${visibility}"
+              onclick="toggleLegalAssistantToolVisibility(this, '${id}')">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <g><path d="M2 12Q12 -2 22 12Q12 26 2 12Z"/><circle cx="12" cy="12" r="3"/></g>
+          <path d="M3 3l18 18M9 5.7C14 4 19 7 22 12l-3 3.5M6 7.5 2 12q6 9 14 6M10 10a3 3 0 0 0 4 4"/>
+        </svg>
+      </button>
+      <button type="button" class="tools-popup-subtitle" aria-label="编辑${title}的副标题"
+              title="${subtitle || '添加副标题'}" onclick="editLegalAssistantToolSubtitle(this, '${id}')">${subtitle || '添加副标题'}</button>
+    </div>`;
+}
+
 function renderLegalAssistantTools() {
-  const visibleTools = orderedLegalAssistantTools().filter(tool => tool.id !== 'knowledge_expand');
-  const popupHint = document.querySelector('.tools-popup-heading > small');
-  if (popupHint) popupHint.textContent = legalAssistantToolsEditing
-    ? '拖动按钮跨分类排序，点击副标题修改'
-    : '案件、文书、AI、工具与邮件';
+  const tools = orderedLegalAssistantTools().filter(tool => tool.id !== 'knowledge_expand');
+  const visibleTools = tools.filter(tool => !legalAssistantHiddenTools.has(tool.id));
   const quickList = $('quick-tools-list');
   if (quickList) {
     const query = (($('quick-tool-search-input') && $('quick-tool-search-input').value) || '').trim().toLowerCase();
-    const quickTools = visibleTools
+    const quickTools = tools
       .filter(tool => tool.highFrequency !== false)
       .filter(tool => {
         if (!query) return true;
@@ -756,29 +830,26 @@ function renderLegalAssistantTools() {
 
   const popupList = $('tools-popup-list');
   if (popupList) {
-    const groups = LEGAL_ASSISTANT_GROUPS.map(group => {
-      const tools = visibleTools.filter(tool => legalAssistantToolGroup(tool) === group.id);
-      return `
-      <section class="tools-popup-group${legalAssistantToolsEditing ? ' is-editing' : ''}" data-tools-group="${group.id}" ${legalAssistantToolsEditing ? `ondragover="event.preventDefault()" ondrop="dropLegalAssistantToolInGroup(event, '${group.id}')"` : ''}>
-        <div class="tools-popup-col-title">${escapeHtml(group.title)}</div>
-        <div class="tools-popup-group-list">
-          ${tools.map(tool => `
-          <${legalAssistantToolsEditing ? 'div' : 'button'} class="tools-popup-item${legalAssistantToolsEditing ? ' is-editing' : ''}" data-tool-id="${tool.id}" ${legalAssistantToolsEditing ? `ondragover="overLegalAssistantToolDrag(event, '${tool.id}')" ondragleave="leaveLegalAssistantToolDrag(event)" ondrop="dropLegalAssistantTool(event, '${tool.id}')"` : `type="button" role="menuitem" onclick="openRegisteredLegalTool('${tool.id}', true)" title="${escapeHtml(legalAssistantToolSubtitle(tool) || tool.title)}"`}>
-            ${legalAssistantToolsEditing ? `<span class="tools-popup-drag-handle" draggable="true" role="button" tabindex="0" aria-label="移动${escapeHtml(tool.title)}，方向键可调整位置与分类" onkeydown="moveLegalAssistantToolWithKeyboard(event, '${tool.id}')" ondragstart="beginLegalAssistantToolDrag(event, '${tool.id}')" ondragend="endLegalAssistantToolDrag()"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="5" cy="4" r="1" fill="currentColor"/><circle cx="11" cy="4" r="1" fill="currentColor"/><circle cx="5" cy="8" r="1" fill="currentColor"/><circle cx="11" cy="8" r="1" fill="currentColor"/><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="11" cy="12" r="1" fill="currentColor"/></svg></span>` : ''}
-            <span class="tools-popup-item-icon">${tool.icon}</span>
-            <span class="tools-popup-item-body">
-              <strong>${escapeHtml(tool.title)}</strong>
-              ${legalAssistantToolsEditing ? `<input class="tools-popup-subtitle-input" type="text" maxlength="80" aria-label="${escapeHtml(tool.title)}的副标题" placeholder="添加副标题" value="${escapeHtml(legalAssistantToolSubtitle(tool))}" oninput="updateLegalAssistantToolSubtitle(event, '${tool.id}')">` : `<small>${escapeHtml(legalAssistantToolSubtitle(tool))}</small>`}
-            </span>
-          </${legalAssistantToolsEditing ? 'div' : 'button'}>
-          `).join('')}
-        </div>
-      </section>
-      `;
-    }).join('');
-    popupList.innerHTML = `<div class="tools-popup-groups">${groups}</div>`;
+    const editing = legalAssistantToolsEditing;
+    const items = editing ? tools : visibleTools;
+    const groups = LEGAL_ASSISTANT_GROUPS.map(group => ({
+      ...group, entries: items.filter(tool => legalAssistantToolGroup(tool) === group.id)
+    })).filter(group => editing || group.entries.length);
+    $('tools-popup').classList.toggle('is-editing', editing);
+    document.querySelector('.tools-popup-heading > small').textContent = editing
+      ? '拖动名称排序，点副标题修改，点眼睛显示或隐藏'
+      : groups.map(group => group.title).join('、');
+    const sections = groups.map(({id, title, entries}) => `
+      <section class="tools-popup-group${editing ? ' is-editing' : ''}" data-tools-group="${id}"
+               ${editing ? `ondragover="event.preventDefault()" ondrop="dropLegalAssistantToolInGroup(event, '${id}')"` : ''}>
+        <div class="tools-popup-col-title">${escapeHtml(title)}</div>
+        <div class="tools-popup-group-list">${entries.map(legalAssistantMenuEntry).join('')}</div>
+      </section>`).join('');
+    popupList.innerHTML = groups.length
+      ? `<div class="tools-popup-groups" style="--tools-columns:${groups.length}">${sections}</div>`
+      : '<div class="tools-popup-empty">已隐藏所有入口，点击右上角的编辑按钮即可恢复。</div>';
     const categories = $('tools-popup-categories');
-    if (categories) categories.innerHTML = LEGAL_ASSISTANT_GROUPS.map(group =>
+    if (categories) categories.innerHTML = groups.map(group =>
       `<button type="button" onclick="scrollToolsGroup('${group.id}')">${escapeHtml(group.title)}</button>`
     ).join('');
     renderLegalAssistantToolsEditActions();

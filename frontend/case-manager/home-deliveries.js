@@ -195,9 +195,9 @@ function caseHomeDeliveryHtml() {
     return `<div class="feed"><div class="symbol ${tone}">${caseHomeIcon(item.icon, 19)}</div>
       <div class="des" title="${esc(name)}"><b>${esc(item.title)}</b><small>${esc(item.subtitle)}</small></div>${action}</div>`;
   }).join('');
-  return `<section class="panelx inbox"><div class="head"><div class="fl"><h2>收件与送达</h2>${badge}</div>
+  return `<div class="head"><div class="fl"><h2>收件与送达</h2>${badge}</div>
     ${caseHomeBtn('查看全部' + caseHomeIcon('right', 13), 'deliveryAll', '', 'ghost')}</div>
-    ${feeds || caseHomeFeedEmpty(['司法短信', '一张网'], '暂无收件与送达')}</section>`;
+    <div class="home-stream">${feeds || caseHomeFeedEmpty(['司法短信', '一张网'], '暂无收件与送达')}</div>`;
 }
 
 function caseHomeOnlineHtml() {
@@ -207,12 +207,12 @@ function caseHomeOnlineHtml() {
      <span class="des"><b>${esc(item.title)}</b><small>${esc(item.subtitle)}</small></span>
      <span class="end dimicon">${caseHomeIcon('right', 14)}</span>`,
     'netShow', item.ref, 'feed', `${item.title} · ${item.subtitle}`)).join('');
-  return `<section class="panelx net"><div class="head"><div class="fl">
+  return `<div class="head"><div class="fl">
     ${caseHomeBtn('一张网' + caseHomeIcon('jump', 14), 'netKind', '', 'nm')}</div>
     ${caseHomeBtn(caseHomeIcon('file', 16) + '自动化立案', 'filing', '', 'filing')}</div>
     <div class="shortcuts">${links.map(([icon, label, kind]) => caseHomeBtn(caseHomeIcon(icon, 15) + label, 'netKind', kind)).join('')}</div>
-    ${feeds}${!feeds || caseHomeFeed.errors.some(name => name === '一张网' || name === '阅卷')
-      ? caseHomeFeedEmpty(['一张网', '阅卷'], '暂无待办或阅卷记录') : ''}</section>`;
+    <div class="home-stream">${feeds}${!feeds || caseHomeFeed.errors.some(name => name === '一张网' || name === '阅卷')
+      ? caseHomeFeedEmpty(['一张网', '阅卷'], '暂无待办或阅卷记录') : ''}</div>`;
 }
 
 function caseHomeCourtLink(kind, query, label = '在一张网查看') {

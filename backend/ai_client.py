@@ -27,10 +27,23 @@ from .ai_config import (
     effective_temperature,
     opencode_request_headers,
     opencode_model_url,
+    opencode_protocol,
     uses_responses,
 )
 
 FALLBACK_STATUS_CODES = {402, 429}
+
+
+def native_go_transport(model):
+    """Go models which require a different request and response format."""
+    protocol = opencode_protocol(model)
+    if protocol == 'messages':
+        from .ai_messages import call_messages
+        return call_messages
+    if protocol == 'generate-content':
+        from .ai_generate_content import call_generate_content
+        return call_generate_content
+    return None
 
 
 def fallback_model() -> str:
@@ -85,7 +98,8 @@ async def call_ai_with_fallback(
             "stream": False,
         }
         if selected.startswith('qianwen:'):
-            payload['enable_thinking'] = False
+            from .ai_reasoning import qianwen_default
+            payload.update(qianwen_default(selected))
         if selected.startswith('custom_'):
             from .ai_custom import chat_options
             payload.pop('temperature',None);payload.pop('max_tokens',None)
@@ -111,6 +125,8 @@ async def call_ai_with_fallback(
                     with ai_input.measure_model_attempt(request_model_id(selected), messages) as attempt_cost:
                         if uses_responses(selected):
                             response = await call_responses(client, url, real_model, messages, max_tokens, headers)
+                        elif native := native_go_transport(selected):
+                            response = await native(client, url, payload, headers)
                         else:
                             response = await client.post(url, headers=headers, json=payload)
                         data = response.json() if response.status_code == 200 else None

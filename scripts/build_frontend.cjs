@@ -1,5 +1,6 @@
 // Compile the ordered frontend sources into the existing browser assets.
 const fs = require('fs');
+const { createHash } = require('crypto');
 const path = require('path');
 const acorn = require('acorn');
 const terser = require('terser');
@@ -86,6 +87,26 @@ function readSourceBundle(name) {
   return sourceBundles[name].map(file => readText(`frontend/${file}`)).join('');
 }
 
+// A native reload may fetch a bumped shell version before its bundles are built.
+// Publish the actual revisions in both entry points after writing the bundles.
+function caseAssetRevisions(outputs) {
+  const page = 'frontend/case-manager.html';
+  const worker = 'frontend/case-manager-sw.js';
+  let html = readText(page);
+  let script = readText(worker);
+  for (const name of ['case-manager.js', 'case-manager.css', 'case-intake.js']) {
+    const file = `frontend/${name}`;
+    const rev = createHash('sha256').update(outputs[file] ?? readText(file)).digest('hex').slice(0, 16);
+    const url = new RegExp(`(/static/${name.replace('.', '\\.')}\\?v=[\\w.-]+)(?:&(?:amp;)?rev=[\\w-]+)?(?=["'])`, 'g');
+    if (html.match(url)?.length !== 1 || script.match(url)?.length !== 1) {
+      throw new Error(`Expected one versioned reference to ${name} in the case page and offline worker`);
+    }
+    html = html.replace(url, `$1&amp;rev=${rev}`);
+    script = script.replace(url, `$1&rev=${rev}`);
+  }
+  return { [page]: html, [worker]: script };
+}
+
 function updateOutputs(outputs, check) {
   const stale = Object.entries(outputs).filter(([file, expected]) => {
     try {
@@ -157,7 +178,7 @@ async function build(check) {
   typographyNodes(postcss.parse(css),typography);
   const optimized=await postcss([cssnano({preset:['default',{normalizeUrl:false,discardUnused:false}]})]).process(css,{from:undefined});
   const sizes={source:Buffer.byteLength(source),bootstrap:Buffer.byteLength(output.code),lazy:Buffer.byteLength(lazy.code),lazyFunctions:functions.length,cssSource:Buffer.byteLength(css),css:Buffer.byteLength(optimized.css)};
-  updateOutputs({
+  const outputs = {
     'frontend/app.js': generatedJs + source,
     'frontend/case-manager.js': generatedJs + caseManager,
     'frontend/app-bootstrap.js': output.code + '\n',
@@ -167,7 +188,8 @@ async function build(check) {
     'frontend/apex-record-typography.css': '/* Generated from canonical knowledge article/editor rules. */\n' + typography.toString() + '\n',
     'frontend/style.min.css': optimized.css + '\n',
     'docs/architecture/frontend-build.json': JSON.stringify(sizes, null, 2) + '\n',
-  }, check);
+  };
+  updateOutputs({ ...outputs, ...caseAssetRevisions(outputs) }, check);
   console.log(JSON.stringify(sizes));
 }
 build(process.argv.includes('--check')).catch(e=>{console.error(e);process.exit(1)});

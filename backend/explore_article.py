@@ -10,6 +10,8 @@ from typing import Any, Callable
 import httpx
 from bs4 import BeautifulSoup
 
+from .article_authors import identify_author, page_byline
+
 
 _EXPLORE_PUBLICATION_TZ = datetime.timezone(datetime.timedelta(hours=8), name="Asia/Shanghai")
 
@@ -151,6 +153,7 @@ async def fetch_article_body(
                 from bs4 import BeautifulSoup
                 soup = BeautifulSoup(resp.text, 'html.parser')
                 result['date'] = _extract_date_from_body_html(soup, url)
+                metadata = page_byline(soup, url)
                 best_body = _pick_article_body(soup)
                 if best_body is None:
                     return result
@@ -158,6 +161,7 @@ async def fetch_article_body(
                 title_tag = soup.find('h1') or soup.find('h2') or soup.find('title')
                 if title_tag:
                     result['body_title'] = title_tag.get_text(strip=True)[:200]
+                result['author'] = identify_author(result['body_title'], result['body_text'], url, **metadata).name
                 return result
         except Exception:
             pass
@@ -181,6 +185,7 @@ async def fetch_article_body(
                 await browser.close()
                 soup = BeautifulSoup(html, 'html.parser')
                 result['date'] = _extract_date_from_body_html(soup, url)
+                metadata = page_byline(soup, url)
                 best_body = _pick_article_body(soup)
                 if best_body is None:
                     return result
@@ -188,6 +193,7 @@ async def fetch_article_body(
                 title_tag = soup.find('h1') or soup.find('h2') or soup.find('title')
                 if title_tag:
                     result['body_title'] = title_tag.get_text(strip=True)[:200]
+                result['author'] = identify_author(result['body_title'], result['body_text'], url, **metadata).name
                 return result
         except Exception:
             pass

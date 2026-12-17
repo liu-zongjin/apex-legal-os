@@ -338,10 +338,23 @@ body.dark-mode #edit-tags-modal .tag-item.domain, body.dark-mode #edit-tags-moda
   .tools-mobile-fullscreen .tools-popup-item-body strong { display: block; font-size: 13px !important; overflow-wrap: anywhere; color: var(--apex-text); }
   .tools-mobile-fullscreen .tools-popup-item-body small { display: block; margin-top: var(--apex-space-1); font-size: 11px !important; font-weight: 400; line-height: 1.5 !important; color: var(--apex-text-secondary); overflow-wrap: anywhere; }
   .tools-mobile-fullscreen .tools-popup-group.is-editing .tools-popup-group-list { grid-template-columns: minmax(0, 1fr); }
-  .tools-mobile-fullscreen .tools-popup-item.is-editing { grid-template-columns: 20px 24px minmax(0, 1fr); min-height: 72px !important; }
-  .tools-mobile-fullscreen .tools-popup-subtitle-input { min-height: 36px; }
+  .tools-mobile-fullscreen .tools-popup-item.is-editing {
+    grid-template-columns: 24px minmax(0, 1fr) 40px;
+    min-height: 72px !important;
+    padding-block: var(--apex-space-1) !important;
+    row-gap: 0 !important;
+  }
+  .tools-mobile-fullscreen .tools-popup-drag-handle { gap: var(--apex-space-2); min-height: 40px; font-size: 14px; }
+  .tools-mobile-fullscreen .tools-popup-visibility { width: 40px; height: 40px; }
+  .tools-mobile-fullscreen .tools-popup-item :is(.tools-popup-subtitle,.tools-popup-subtitle-input) { min-height: 34px; font-size: 13px; }
+  .tools-mobile-fullscreen .tools-popup-categories:empty { display: none; }
   body.tools-fullscreen-open { overflow: hidden; }
   .tools-mobile-fullscreen :is(button, input, [tabindex]):focus-visible { outline: 2px solid var(--theme-primary); outline-offset: 2px; }
+}
+@media (max-width: 480px) {
+  .tools-mobile-fullscreen .tools-popup.is-editing #tools-popup-settings-btn,
+  .tools-mobile-fullscreen .tools-popup.is-editing .tools-popup-heading > small { display: none; }
+  .tools-mobile-fullscreen .tools-popup.is-editing .tools-popup-heading > strong { font-size: 17px; }
 }
 
 /* Storage output inventory: bounded pages, readable paths and deliberate cleanup. */

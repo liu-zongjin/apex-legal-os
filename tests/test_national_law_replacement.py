@@ -38,7 +38,7 @@ class NationalLawReplacementTests(unittest.IsolatedAsyncioTestCase):
                     ).lastrowid
                     conn.commit()
                 detail = {'bbbs': 'test-law', 'title': '示例条例', 'normalized_title': '示例条例',
-                          'status_code': 3, 'status_label': '有效'}
+                          'status_code': 3, 'status_label': '有效', 'issuer': '示例市人民政府'}
                 with patch.object(main._national_law_workflow, 'load_official_law_document', AsyncMock(
                     return_value=(detail, after, main.compute_hash(after))
                 )), patch.object(national_law_workflow, 'is_knowledge_article', return_value=False):
@@ -47,6 +47,9 @@ class NationalLawReplacementTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(result['success'])
                     with main.get_db() as conn:
                         self.assertEqual(conn.execute('SELECT content FROM articles WHERE id=?', (article_id,)).fetchone()[0], after)
+                        tags = json.loads(conn.execute('SELECT tags FROM articles WHERE id=?', (article_id,)).fetchone()[0])
+                        self.assertIn('作者:示例市人民政府', tags)
+                        self.assertIn('国家法律法规数据库', tags)
                         note = conn.execute('SELECT content,selected_text FROM notes WHERE article_id=?', (article_id,)).fetchone()
                         self.assertEqual(tuple(note), ('我的笔记', '原文'))
                         snapshot = conn.execute('SELECT content FROM national_law_update_snapshots WHERE id=?', (result['snapshot_id'],)).fetchone()

@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from . import ai_config as ai_config_module
-from . import knowledge_search
+from . import article_authors, knowledge_search
 from .article_notes import _decode_note_selection_anchor
 from .legal_knowledge import is_knowledge_article, mark_article_claims_needs_review
 
@@ -326,8 +326,7 @@ def create_router(
     *,
     image_dir: Path,
     upload_dir: Path,
-    plain_article_text: Callable[[str], str],
-    generate_ai_summary: Callable,
+    regenerate_summary: Callable,
     call_ai_with_fallback: Callable,
     extract_ai_choice: Callable,
     rebuild_article_paragraphs: Callable,
@@ -341,6 +340,7 @@ def create_router(
     def update_article_author(article_id: int, author: str = Form(...)):
         """更新文章作者"""
         conn = get_db()
+        conn.execute("BEGIN IMMEDIATE")
         # 获取当前tags
         row = conn.execute("SELECT tags FROM articles WHERE id=?", (article_id,)).fetchone()
         if not row:
@@ -357,9 +357,20 @@ def create_router(
             "UPDATE articles SET tags=? WHERE id=?",
             (json.dumps(tags, ensure_ascii=False), article_id)
         )
+        article_authors.clear_fallback(conn, article_id)
         conn.commit()
         conn.close()
         return {"success": True, "author": author}
+
+
+    @router.get("/api/articles/{article_id}/summary")
+    def get_article_summary(article_id: int):
+        """Refresh a background import without transferring the full article and its images."""
+        with get_db() as conn:
+            row = conn.execute("SELECT summary,tags FROM articles WHERE id=?", (article_id,)).fetchone()
+            if not row:
+                raise HTTPException(404, "文章不存在")
+            return {"summary": row["summary"], "author": article_authors.author_from_tags(json.loads(row["tags"] or "[]"))}
 
 
     @router.put("/api/articles/{article_id}/summary")
@@ -378,35 +389,8 @@ def create_router(
 
     @router.post("/api/articles/{article_id}/summary/regenerate")
     async def regenerate_article_summary(article_id: int):
-        """根据已入库正文重新生成 Markdown 摘要并直接保存。"""
-        conn = get_db()
-        row = conn.execute(
-            "SELECT title, content FROM articles WHERE id=?",
-            (article_id,)
-        ).fetchone()
-        if not row:
-            conn.close()
-            raise HTTPException(status_code=404, detail="文章不存在")
-
-        content = plain_article_text(row["content"] or "")
-        title = row["title"] or ""
-        conn.close()
-        if len(content.strip()) < 80:
-            raise HTTPException(status_code=400, detail="正文内容过少，无法生成摘要")
-
-        # AI 请求可能耗时较长，等待期间不要占用数据库连接。
-        summary = await generate_ai_summary(title, content)
-        if not summary:
-            raise HTTPException(status_code=502, detail="AI 摘要生成失败，请稍后重试")
-
-        conn = get_db()
-        try:
-            conn.execute("UPDATE articles SET summary=? WHERE id=?", (summary, article_id))
-            conn.commit()
-            knowledge_search.after_article_commit(conn, [article_id])
-        finally:
-            conn.close()
-        return {"success": True, "summary": summary, "ai_summary": True}
+        """按原文重新生成摘要和作者，保留人工署名。"""
+        return await regenerate_summary(article_id)
 
 
     @router.put("/api/articles/{article_id}/title")

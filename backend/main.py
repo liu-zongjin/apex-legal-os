@@ -128,7 +128,7 @@ from .ai_strategy import (
     validate_config as validate_ai_strategy_config,
 )
 from . import knowledge_search
-from . import article_pdf_import, article_web_import
+from . import article_authors, article_pdf_import, article_web_import
 from .article_web_import import HEADERS, fetch_toutiao_article_async, fetch_weixin_article_async
 from .article_document_import import parse_docx, parse_txt, parse_xlsx
 from .article_paragraphs import (
@@ -603,6 +603,7 @@ async def private_basic_auth(request: Request, call_next):
         "/static/app.js",
         "/static/app-bootstrap.js",
         "/static/home-workbench.js",
+        "/static/mail-cache.js",
         "/static/home-workbench.css",
         "/static/settings-accordion.js",
         "/static/contract-template-settings.js",
@@ -696,6 +697,8 @@ async def private_basic_auth(request: Request, call_next):
         "/static/apex-attachment-preview.js",
         "/static/apex-case-picker.js",
         "/static/apex-case-picker.css",
+        "/static/apex-file-picker.js",
+        "/static/apex-file-picker.css",
         "/static/apex-cause-picker.js",
         "/static/apex-cause-picker.css",
         "/static/apex-cause-catalog.json",
@@ -1103,6 +1106,7 @@ class AIProviderUpdate(BaseModel):
     protocol: Optional[str] = None
     models: Optional[List[str]] = None
     vision_models: Optional[List[str]] = None
+    reasoning_models: Optional[Dict[str, List[str]]] = None
     api_key: Optional[str] = None
     api_url: Optional[str] = None
     clear_key: bool = False
@@ -1133,6 +1137,7 @@ def _provider_payload(provider_id: str) -> Dict[str, Any]:
         hidden=set(ai_config_module.load_ai_prefs()['hidden_models'])
         return {"id":item['id'],"name":item['name'],"caption":"自定义 API","configured":bool(item['api_key']),
             "key_masked":_mask_api_key(item['api_key']),"api_url":item['api_url'],"protocol":item['protocol'],"vision_models":item.get('vision_models',[]),
+            "reasoning_models":item.get('reasoning_models', {}),
             "models":[{"model":item['id']+':'+m,"label":m,"hidden":item['id']+':'+m in hidden} for m in item['models']],
             "color":"#64748b","managed_key":False,"managed_url":False,"custom":True,
             "test":_AI_PROVIDER_TEST_RESULTS.get(provider_id),"balance":None,"portal_url":""}
@@ -1474,8 +1479,12 @@ async def list_ai_ask_models():
     for provider in ai_config_module.ASK_MODEL_CATALOG:
         if provider["id"] == "qianwen" and not ai_config_module.QIANWEN_API_KEY:
             continue
+        custom_provider = None
+        if provider['id'].startswith('custom_'):
+            from .ai_custom import find
+            custom_provider = find(provider['id']) or {}
         visible = [
-            ai_config_module.ask_model_option(provider["id"], model, label)
+            ai_config_module.ask_model_option(provider["id"], model, label, custom_provider)
             for model, label in provider["models"]
             if model not in hidden
         ]
@@ -1749,7 +1758,8 @@ def compute_hash(text: str) -> str:
     return hashlib.md5(text.encode('utf-8')).hexdigest()
 
 
-def save_article(title, content, summary, domains, source_type, source_url=None, source_filename=None, source_localpath=None, tags=None, check_duplicate=True) -> int:
+def save_article(title, content, summary, domains, source_type, source_url=None, source_filename=None,
+                 source_localpath=None, tags=None, check_duplicate=True, auto_author=None) -> int:
     """
     保存文章到数据库。
 
@@ -1764,6 +1774,7 @@ def save_article(title, content, summary, domains, source_type, source_url=None,
         source_localpath: 本地路径 (localpath类型)
         tags: 标签列表
         check_duplicate: 是否检查重复 (默认True)
+        auto_author: 导入时从原文和页面署名识别的作者
 
     Returns:
         文章ID
@@ -1784,6 +1795,8 @@ def save_article(title, content, summary, domains, source_type, source_url=None,
             raise ValueError(f"文章已存在！\n已存在的文章标题：{existing['title']}")
 
     now = datetime.datetime.now().isoformat()
+    if auto_author is not None:
+        tags = [f"作者:{auto_author.name or '未知'}"] + [t for t in tags or [] if not t.startswith("作者:")]
     tags_json = json.dumps(tags if tags else [], ensure_ascii=False)
     cur = conn.execute(
         """INSERT INTO articles (title, content, summary, domains, source_type, source_url, source_filename, source_localpath, source_hash, created_at, tags)
@@ -1791,8 +1804,10 @@ def save_article(title, content, summary, domains, source_type, source_url=None,
         (title, content, summary, json.dumps(domains, ensure_ascii=False),
          source_type, source_url, source_filename, source_localpath, source_hash, now, tags_json)
     )
-    conn.commit()
     article_id = cur.lastrowid
+    if auto_author:
+        article_authors.remember_fallback(conn, article_id, auto_author)
+    conn.commit()
     knowledge_search.after_article_commit(conn, [article_id])
     try:
         rebuild_article_paragraphs(conn, article_id, content)
@@ -1877,9 +1892,17 @@ LEGAL_ASSISTANT_TOOL_CUSTOMIZATION_PREFERENCE_KEY = "legal_assistant_tool_custom
 LEGAL_ASSISTANT_GROUP_IDS = {"case", "document", "ai", "tool", "mail"}
 
 
-def _normalized_legal_assistant_tool_customization(value: Any) -> dict[str, dict[str, str]]:
+def _legal_assistant_tool_customization(conn: sqlite3.Connection) -> dict[str, Any]:
+    row = conn.execute(
+        "SELECT value_json FROM app_preferences WHERE preference_key=?",
+        (LEGAL_ASSISTANT_TOOL_CUSTOMIZATION_PREFERENCE_KEY,),
+    ).fetchone()
+    try:
+        value = json.loads(row["value_json"]) if row else {}
+    except (TypeError, json.JSONDecodeError):
+        value = {}
     if not isinstance(value, dict):
-        return {"groups": {}, "subtitles": {}}
+        value = {}
     groups = value.get("groups") if isinstance(value.get("groups"), dict) else {}
     subtitles = value.get("subtitles") if isinstance(value.get("subtitles"), dict) else {}
     return {
@@ -1887,6 +1910,7 @@ def _normalized_legal_assistant_tool_customization(value: Any) -> dict[str, dict
                    if tool_id in LEGAL_ASSISTANT_TOOL_IDS and isinstance(group, str) and group in LEGAL_ASSISTANT_GROUP_IDS},
         "subtitles": {tool_id: subtitle for tool_id, subtitle in subtitles.items()
                       if tool_id in LEGAL_ASSISTANT_TOOL_IDS and isinstance(subtitle, str) and len(subtitle) <= 80},
+        "hidden": _normalized_legal_assistant_tool_order(value.get("hidden")),
     }
 
 
@@ -1909,17 +1933,8 @@ def get_legal_assistant_tool_order():
         "SELECT value_json, updated_at FROM app_preferences WHERE preference_key=?",
         (LEGAL_ASSISTANT_TOOL_ORDER_PREFERENCE_KEY,),
     ).fetchone()
-    customization_row = conn.execute(
-        "SELECT value_json FROM app_preferences WHERE preference_key=?",
-        (LEGAL_ASSISTANT_TOOL_CUSTOMIZATION_PREFERENCE_KEY,),
-    ).fetchone()
+    customization = _legal_assistant_tool_customization(conn)
     conn.close()
-    try:
-        customization = _normalized_legal_assistant_tool_customization(
-            json.loads(customization_row["value_json"]) if customization_row else None
-        )
-    except (TypeError, json.JSONDecodeError):
-        customization = {"groups": {}, "subtitles": {}}
     if not row:
         return {"order": [], **customization, "updated_at": None}
     try:
@@ -1941,15 +1956,17 @@ async def put_legal_assistant_tool_order(request: Request):
     normalized = _normalized_legal_assistant_tool_order(order)
     if len(normalized) != len(order):
         raise HTTPException(status_code=400, detail="效率中心入口顺序包含无效或重复项目")
-    has_customization = "groups" in body or "subtitles" in body
-    if has_customization:
+    changes = {key: body[key] for key in ("groups", "subtitles", "hidden") if key in body}
+    if changes:
         groups = body.get("groups", {})
         subtitles = body.get("subtitles", {})
         if not isinstance(groups, dict) or any(key not in LEGAL_ASSISTANT_TOOL_IDS or not isinstance(value, str) or value not in LEGAL_ASSISTANT_GROUP_IDS for key, value in groups.items()):
             raise HTTPException(status_code=400, detail="效率中心分类包含无效项目")
         if not isinstance(subtitles, dict) or any(key not in LEGAL_ASSISTANT_TOOL_IDS or not isinstance(value, str) or len(value) > 80 for key, value in subtitles.items()):
             raise HTTPException(status_code=400, detail="效率中心副标题无效或超过 80 字")
-        customization = {"groups": groups, "subtitles": subtitles}
+        hidden = body.get("hidden", [])
+        if not isinstance(hidden, list) or len(hidden) > len(LEGAL_ASSISTANT_TOOL_IDS) or hidden != _normalized_legal_assistant_tool_order(hidden):
+            raise HTTPException(status_code=400, detail="隐藏的效率中心入口包含无效或重复项目")
     now = datetime.datetime.now().isoformat()
     conn = get_db()
     conn.execute(
@@ -1960,7 +1977,9 @@ async def put_legal_assistant_tool_order(request: Request):
              updated_at=excluded.updated_at""",
         (LEGAL_ASSISTANT_TOOL_ORDER_PREFERENCE_KEY, json.dumps(normalized, ensure_ascii=False), now),
     )
-    if has_customization:
+    if changes:
+        # Older clients update order, groups and subtitles without sending visibility.
+        customization = {**_legal_assistant_tool_customization(conn), **changes}
         conn.execute(
             """INSERT INTO app_preferences (preference_key, value_json, updated_at)
                VALUES (?, ?, ?)
@@ -1971,7 +1990,7 @@ async def put_legal_assistant_tool_order(request: Request):
         )
     conn.commit()
     conn.close()
-    return {"success": True, "order": normalized, **(customization if has_customization else {}), "updated_at": now}
+    return {"success": True, "order": normalized, **(customization if changes else {}), "updated_at": now}
 
 
 SEARCH_SCOPE_VALUES = {"all", "title", "summary", "content", "tags", "notes", "author"}
@@ -2173,14 +2192,7 @@ async def _submit_url(request, background_tasks, report=lambda _phase: None):
             content = normalize_content(pre_content)
             # 从预抓内容中提取标题
             title = title_override if title_override else extract_title_from_text(pre_content, "")
-            # 从预抓内容中提取作者
             author = pre_author
-            if not author:
-                # 从正文中提取作者
-                author_match = re.search(r'作者[:：]\s*([^\s，,。.]+)', pre_content[:500])
-                if author_match:
-                    author = author_match.group(1).strip()
-            print(f"[DEBUG] submit_url (探索预抓): author='{author}', content_len={len(content)}")
         elif 'mp.weixin.qq.com' in fetch_url:
             report("wechat")
             # 微信公众号：优先用浏览器动态加载，静态 requests 容易只拿到装饰图或残缺正文。
@@ -2229,7 +2241,6 @@ async def _submit_url(request, background_tasks, report=lambda _phase: None):
             else:
                 title_override = title
             author = data.get("author", "")
-        print(f"[DEBUG] submit_url: author='{author}', type={type(author)}")
         report("check_content")
         processing_text = await run_in_threadpool(html_to_processing_text, content)
         if not is_meaningful_article_text(processing_text, min_len=50):
@@ -2246,21 +2257,10 @@ async def _submit_url(request, background_tasks, report=lambda _phase: None):
         summary = await run_in_threadpool(extract_summary, summary_source)
         domains = await run_in_threadpool(classify_domains, summary_source, title=title, summary=summary)
 
-        # 构建tags：确保所有文章都有作者标签
-        tags = []
-        if author and author.strip():
-            tags.append(f"作者:{author}")
-            print(f"[DEBUG] Added author tag: {tags}")
-        else:
-            # 如果没有提取到作者,添加默认作者标签
-            tags.append("作者:未知")
-            print(f"[DEBUG] No author found, added default tag: {tags}")
-
-        # 添加来源标签（扩充自检来源）
-        if source_override:
-            tags.append(f"来源:{source_override}")
-
-        # 不再自动打自定义标签（domains 字段仍由 classify_domains 生成）
+        auto_author = article_authors.identify_author(
+            title, processing_text, url, byline=author, account=data.get("account", "")
+        )
+        tags = [f"来源:{source_override}"] if source_override else []
 
         try:
             report("save")
@@ -2268,7 +2268,7 @@ async def _submit_url(request, background_tasks, report=lambda _phase: None):
             article_id = save_article(
                 title=title, content=content, summary=summary,
                 domains=domains, source_type="url", source_url=url,
-                tags=tags, check_duplicate=True
+                tags=tags, check_duplicate=True, auto_author=auto_author,
             )
             ai_summary_pending = is_meaningful_article_text(summary_source, min_len=80)
             if ai_summary_pending:
@@ -2279,7 +2279,6 @@ async def _submit_url(request, background_tasks, report=lambda _phase: None):
                     summary_source,
                     summary,
                 )
-            print(f"[DEBUG] Saved article with tags: {tags}")
             return {
                 "success": True,
                 "id": article_id,
@@ -2394,22 +2393,20 @@ async def submit_file(
                     raise HTTPException(status_code=400, detail="文档内容为空或无法解析")
             # 规则摘要随正文立即入库，AI 摘要改由后台生成。
             summary = extract_summary(content)
-            domains = classify_domains(_plain_article_text(content), title=title, summary=summary)
-
-        # 确保所有文章都有作者标签（不再自动打自定义标签）
-        tags = ["作者:未知"]
+            plain_text = _plain_article_text(content)
+            domains = classify_domains(plain_text, title=title, summary=summary)
 
         try:
             article_id = save_article(
                 title=title, content=content, summary=summary,
                 domains=domains, source_type="file", source_filename=stored_filename,
-                tags=tags, check_duplicate=True
+                auto_author=article_authors.identify_author(title, plain_text),
             )
             background_tasks.add_task(
                 _generate_and_store_ai_summary,
                 article_id,
                 title,
-                content,
+                plain_text,
                 summary,
             )
             return {
@@ -2662,10 +2659,8 @@ async def submit_localpath(request: Request, background_tasks: BackgroundTasks, 
 
         # 规则摘要随正文立即入库，AI 摘要改由后台生成。
         summary = extract_summary(content)
-        domains = classify_domains(_plain_article_text(content), title=title, summary=summary)
-
-        # 确保所有文章都有作者标签（不再自动打自定义标签）
-        tags = ["作者:未知"]
+        plain_text = _plain_article_text(content)
+        domains = classify_domains(plain_text, title=title, summary=summary)
 
         try:
             article_id = save_article(
@@ -2675,13 +2670,13 @@ async def submit_localpath(request: Request, background_tasks: BackgroundTasks, 
                 domains=domains,
                 source_type="file",
                 source_localpath=str(local_path),
-                tags=tags, check_duplicate=True
+                auto_author=article_authors.identify_author(title, plain_text),
             )
             background_tasks.add_task(
                 _generate_and_store_ai_summary,
                 article_id,
                 title,
-                content,
+                plain_text,
                 summary,
             )
             return {
@@ -2788,8 +2783,7 @@ app.include_router(create_article_notes_router(
 
 app.include_router(create_article_editor_router(
     lambda: get_db(), image_dir=ARTICLE_IMAGE_DIR, upload_dir=UPLOAD_DIR,
-    plain_article_text=_plain_article_text,
-    generate_ai_summary=lambda *args: generate_ai_summary(*args),
+    regenerate_summary=lambda article_id: _refresh_article_summary(article_id),
     call_ai_with_fallback=lambda *args, **kwargs: _call_ai_with_fallback(*args, **kwargs),
     extract_ai_choice=lambda result: _extract_ai_choice(result),
     rebuild_article_paragraphs=lambda *args: rebuild_article_paragraphs(*args),
@@ -2841,9 +2835,8 @@ def get_articles_list_internal(params: dict):
         where_params.append(f'%"{domain}"%')
 
     if author:
-        # author字段也是JSON数组（在tags中）
-        where_clauses.append("tags LIKE ?")
-        where_params.append(f'%作者:{author}%')
+        where_clauses.append("EXISTS (SELECT 1 FROM json_each(articles.tags) WHERE value=?)")
+        where_params.append(f"作者:{author}")
 
     where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
 
@@ -3098,6 +3091,7 @@ def rename_author(payload: dict = Body(...)):
     conn = get_db()
     updated = 0
     try:
+        conn.execute("BEGIN IMMEDIATE")
         rows = conn.execute("SELECT id, tags FROM articles").fetchall()
         if any(new_tag in set(json.loads(row["tags"] or "[]")) for row in rows):
             raise HTTPException(status_code=409, detail="同名作者已存在")
@@ -3114,6 +3108,7 @@ def rename_author(payload: dict = Body(...)):
                 "UPDATE articles SET tags=? WHERE id=?",
                 (json.dumps(merged, ensure_ascii=False), row["id"]),
             )
+            article_authors.clear_fallback(conn, row["id"])
             updated += 1
         conn.commit()
     finally:
@@ -3131,6 +3126,7 @@ def delete_author(name: str):
     conn = get_db()
     updated = 0
     try:
+        conn.execute("BEGIN IMMEDIATE")
         rows = conn.execute("SELECT id, tags FROM articles").fetchall()
         for row in rows:
             tags = json.loads(row["tags"] or "[]")
@@ -3141,6 +3137,7 @@ def delete_author(name: str):
                 "UPDATE articles SET tags=? WHERE id=?",
                 (json.dumps(remaining, ensure_ascii=False), row["id"]),
             )
+            article_authors.clear_fallback(conn, row["id"])
             updated += 1
         conn.commit()
     finally:
@@ -3398,13 +3395,13 @@ async def _call_ai_with_fallback(
     baseline_input = copy.deepcopy(ai_input.SCOPE.get())
     base_messages = copy.deepcopy(messages)
     fitted_states = {}
+    is_research = ai_reasoning.RESEARCH_STAGE.get()
+    selected_effort = (baseline_input or {}).get('reasoning_effort', '') if FINAL.get() or is_research else ''
 
     async def _do_call(m: str):
         from . import agent_policy
         agent_policy.check_model(m)
-        is_research = ai_reasoning.RESEARCH_STAGE.get()
-        effort = (baseline_input or {}).get('reasoning_effort', '') if FINAL.get() or is_research else ''
-        effective_tokens = ai_reasoning.output_tokens(m, max_tokens, effort, is_research)
+        effective_tokens = ai_reasoning.output_tokens(m, max_tokens, selected_effort, is_research)
         request_messages = copy.deepcopy(base_messages)
         context_token = ai_context.CURRENT.set(copy.deepcopy(baseline_context))
         input_token = ai_input.SCOPE.set(copy.deepcopy(baseline_input))
@@ -3421,8 +3418,8 @@ async def _call_ai_with_fallback(
             raise HTTPException(status_code=500, detail=f"AI 服务未配置密钥：{m}")
         timeout = _get_timeout(m)
         timeouts = ai_reasoning.RESEARCH_STAGE_TIMEOUTS if is_research else ai_reasoning.TIMEOUTS
-        if effort in timeouts and m in ai_reasoning.MODELS:
-            timeout = max(timeout, timeouts[effort])
+        if selected_effort in timeouts:
+            timeout = max(timeout, timeouts[selected_effort])
         payload = {
             "model": real_model,
             "messages": request_messages,
@@ -3433,10 +3430,12 @@ async def _call_ai_with_fallback(
         if m.startswith('custom_'):
             from .ai_custom import chat_options
             payload.pop('temperature',None);payload.pop('max_tokens',None)
-            payload.update(chat_options(m,max_tokens,temperature))
-        if m.startswith("qianwen:"):
-            payload["enable_thinking"] = False
-        if real_model in {"deepseek-flash", "deepseek-v4-pro"}:
+            payload.update(chat_options(m, effective_tokens, temperature))
+        if selected_effort:
+            ai_reasoning.apply_effort(payload, m, selected_effort)
+        elif m.startswith("qianwen:"):
+            payload.update(ai_reasoning.qianwen_default(m))
+        elif real_model in {"deepseek-flash", "deepseek-v4-pro"}:
             # V4 默认开启思考模式。Flash 作为问答默认模型时关闭思考模式，避免
             # 长证据包把输出额度消耗在 reasoning_content 中而没有最终正文；
             # Pro 保留思考模式用于高精度任务。
@@ -3445,11 +3444,6 @@ async def _call_ai_with_fallback(
             }
             if real_model == "deepseek-v4-pro":
                 payload["reasoning_effort"] = "high"
-        if effort and m in ai_reasoning.MODELS:
-            payload['thinking'] = {'type': 'disabled' if effort == 'fast' else 'enabled'}
-            payload.pop('reasoning_effort', None)
-            if effort != 'fast':
-                payload['reasoning_effort'] = effort
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
@@ -3479,8 +3473,12 @@ async def _call_ai_with_fallback(
                     with ai_input.measure_model_attempt(m, request_messages) as attempt_cost:
                         if ai_config_module.uses_responses(m):
                             response = await ai_client_module.call_responses(
-                                client, api_url, real_model, request_messages, max_tokens, headers, callback, attempt_cost)
-                        elif callback is not None or (FINAL.get() and supports_stream_usage(api_url, attempt_cost)):
+                                client, api_url, real_model, request_messages, effective_tokens, headers, callback,
+                                attempt_cost, reasoning_effort=payload.get('reasoning_effort') if selected_effort else None)
+                        elif native := ai_client_module.native_go_transport(m):
+                            response = await native(client, api_url, payload, headers, callback, attempt_cost)
+                        elif (payload['stream'] or callback is not None
+                              or (FINAL.get() and supports_stream_usage(api_url, attempt_cost))):
                             response = await streamed_response(client, api_url, payload, headers, callback, attempt_cost)
                         else:
                             response = await client.post(api_url, json=payload, headers=headers)
@@ -3513,9 +3511,16 @@ async def _call_ai_with_fallback(
     # Never send scanned pages to an unselected text-only fallback provider.
     # A vision request stays on the selected model and retains its page inputs.
     candidates = [model] if has_images or single_attempt else [model] + _ai_fallback_models(model)
-    selected_effort = (baseline_input or {}).get('reasoning_effort', '') if FINAL.get() or ai_reasoning.RESEARCH_STAGE.get() else ''
-    if selected_effort and model in ai_reasoning.MODELS:
-        candidates = [candidate for candidate in candidates if candidate in ai_reasoning.MODELS]
+    if selected_effort:
+        ai_reasoning.validate(model, selected_effort)
+        # Keep the request on the selected provider, even when another account
+        # exposes the same model name or the same effort label.
+        def provider_id(candidate):
+            prefix, separator, _ = candidate.partition(':')
+            return prefix if separator else ('siliconflow' if '/' in candidate else 'deepseek')
+
+        candidates = [candidate for candidate in candidates
+                      if provider_id(candidate) == provider_id(model) and ai_reasoning.supports(candidate, selected_effort)]
     failures = []
     saw_timeout = False
     dns_retried = False
@@ -3798,7 +3803,12 @@ def _summary_source_excerpt(content: str, max_chars: int = 30000) -> str:
     per_section = max(1800, (max_chars - intro_budget) // len(sections))
     excerpt_parts = [text[:intro_budget]]
     excerpt_parts.extend(section[:per_section] for section in sections)
-    return "\n\n".join(excerpt_parts)[:max_chars]
+    # The final case can push the article signature beyond the per-case excerpts.
+    excerpt = "\n\n".join(excerpt_parts)
+    tail = text[-min(600, max_chars // 10):]
+    if len(excerpt) <= max_chars and excerpt.endswith(tail):
+        return excerpt
+    return excerpt[:max_chars - len(tail) - 2] + "\n\n" + tail
 
 
 def _clean_ai_summary(raw_summary: str) -> Optional[str]:
@@ -3841,7 +3851,7 @@ def _clean_ai_summary(raw_summary: str) -> Optional[str]:
         return None
     return summary
 
-async def generate_ai_summary(title: str, content: str) -> Optional[str]:
+async def generate_ai_summary(title: str, content: str, metadata: Optional[dict] = None) -> Optional[str]:
     """
     使用“文章摘要”当前配置的模型生成摘要。
     返回摘要字符串，若失败则返回 None（调用方回退到规则摘要）。
@@ -3866,12 +3876,14 @@ async def generate_ai_summary(title: str, content: str) -> Optional[str]:
         "不得用背景、口号、政策意义或空泛价值概括代替实质结论。"
     )
 
+    schema = {"summary": "含有序列表的 Markdown 摘要", "author": article_authors.AUTHOR_SCHEMA}
     prompt = (
         f"请为以下法律文章生成高度凝练、准确的 Markdown 摘要，总长度控制在 180~320 字。"
         f"先用不超过 50 字的一小段概括核心结论，再根据实际内容用 1~5 条有序列表提炼实质规则；"
         f"{structure_instruction}"
         f"删去背景铺陈、重复表述、空泛意义和非关键案情。可用 **加粗** 标出规则名称。"
-        f"只输出摘要，不得复述本指令或大段抄录正文。\n\n"
+        f"{article_authors.AUTHOR_INSTRUCTION}"
+        f"只返回 JSON 对象，摘要保留换行，不得复述指令或大段抄录正文。结构为 {json.dumps(schema, ensure_ascii=False)}\n\n"
         f"【文章标题】{title}\n\n"
         f"【正文节选】\n{content_snippet}"
     )
@@ -3892,6 +3904,14 @@ async def generate_ai_summary(title: str, content: str) -> Optional[str]:
         if finish_reason in {"length", "max_tokens"}:
             print(f"[AI摘要] 模型 {actual_model} 输出因长度上限截断，保留原摘要")
             return None
+        # Keep supporting providers that still respond with plain Markdown.
+        if content_text.lstrip().startswith("{") or '"summary"' in content_text:
+            result = parse_model_json(content_text)
+            content_text = result.get("summary")
+            if not isinstance(content_text, str):
+                return None
+            if metadata is not None:
+                metadata["author"] = result.get("author")
         ai_summary = _clean_ai_summary(content_text)
         if ai_summary:
             print(f"[AI摘要] 已使用模型 {actual_model} 生成摘要")
@@ -3901,6 +3921,41 @@ async def generate_ai_summary(title: str, content: str) -> Optional[str]:
         print(f"[AI摘要] 模型 {configured_model} 生成失败，回退到规则摘要：{_readable_exception_message(e)}")
 
     return None
+
+
+async def _refresh_article_summary(article_id: int, *, title=None, content=None, expected_summary=None) -> dict:
+    """Use the same author and revision checks for a new import and a reader refresh."""
+    with get_db() as conn:
+        article = conn.execute(
+            "SELECT id, title, content, summary, tags, source_url FROM articles WHERE id=?", (article_id,)
+        ).fetchone()
+    if not article:
+        raise HTTPException(404, "文章不存在")
+    if title is not None and (article["title"] != " ".join(title.split()) or article["summary"] != expected_summary):
+        raise HTTPException(409, "文章已修改，已保留当前内容")
+    if content is None:
+        content = _plain_article_text(article["content"] or "")
+        if len(content.strip()) < 80:
+            raise HTTPException(400, "正文内容过少，无法生成摘要")
+
+    metadata = {}
+    summary = await generate_ai_summary(article["title"], content, metadata)
+    if not summary:
+        raise HTTPException(502, "AI 摘要生成失败，请稍后重试")
+    author = article_authors.identify_author(
+        article["title"], content, article["source_url"], model=metadata.get("author")
+    )
+    with get_db() as conn:
+        cur = conn.execute(
+            "UPDATE articles SET summary=? WHERE id=? AND title=? AND content=? AND summary IS ?",
+            (summary, article_id, article["title"], article["content"], article["summary"]),
+        )
+        if not cur.rowcount:
+            raise HTTPException(409, "文章已修改，已保留当前内容")
+        saved_author = article_authors.apply_author(conn, article, author)
+        conn.commit()
+        knowledge_search.after_article_commit(conn, [article_id])
+    return {"success": True, "summary": summary, "ai_summary": True, "author": saved_author}
 
 
 async def _generate_and_store_ai_summary(
@@ -3914,29 +3969,12 @@ async def _generate_and_store_ai_summary(
     仅当当前摘要仍是入库时的规则摘要时才更新，避免覆盖用户在后台任务
     运行期间做的手工修改。AI 失败时保留规则摘要，不影响正文入库。
     """
-    ai_summary = await generate_ai_summary(title, content)
-    if not ai_summary:
-        return False
-
-    conn = get_db()
     try:
-        cur = conn.execute(
-            "UPDATE articles SET summary=? WHERE id=? AND summary=?",
-            (ai_summary, article_id, expected_summary),
-        )
-        conn.commit()
-        if cur.rowcount:
-            knowledge_search.after_article_commit(conn, [article_id])
-            print(f"[AI摘要] 文章 {article_id} 已在后台更新")
-            return True
-        else:
-            print(f"[AI摘要] 文章 {article_id} 摘要已变更，跳过后台覆盖")
-            return False
+        await _refresh_article_summary(article_id, title=title, content=content, expected_summary=expected_summary)
+        return True
     except Exception as e:
         print(f"[AI摘要] 文章 {article_id} 后台写入失败：{e}")
         return False
-    finally:
-        conn.close()
 
 
 # The knowledge queue is shared by the HTTP router and article importers.
@@ -5425,8 +5463,12 @@ def _cancellable_ask_endpoint(func):
         bound.apply_defaults()
         kwargs = {name: value.default if isinstance(value, FieldInfo) else value
                   for name, value in bound.arguments.items()}
-        kwargs['model'] = _resolve_ask_model(kwargs.get('model') or '')
-        reasoning_effort = ai_reasoning.validate(kwargs.get('model'), kwargs.get('reasoning_effort'))
+        requested_model = kwargs.get('model') or ''
+        kwargs['model'] = _resolve_ask_model(requested_model)
+        reasoning_effort = ai_reasoning.validate(kwargs['model'], kwargs.get('reasoning_effort'),
+                                                 requested_model=requested_model)
+        if 'reasoning_effort' in kwargs:
+            kwargs['reasoning_effort'] = reasoning_effort
         key = _ask_register_current_task(kwargs.get("request_id"))
         pinned_strategy = ({"id": None, "version_label": "直接问 AI"}
                            if kwargs.get("source_mode") in {"direct_ai", "direct_ai_web", "case_database", "public_web_cases"}
@@ -6511,8 +6553,9 @@ async def _ask_direct_ai(question: str, model: str, conversation_context: Option
     messages.append({"role": "user", "content": direct_question})
     # Validate mandatory instructions first; optional web pages must fit the
     # remaining space instead of causing an otherwise short question to fail.
+    output_reserve = ai_reasoning.output_tokens(model, 8000, (ai_input.SCOPE.get() or {}).get('reasoning_effort', ''))
     try:
-        ai_context.guard_messages(messages, 8000, model=model)
+        ai_context.guard_messages(messages, output_reserve, model=model)
     except HTTPException as exc:
         if exc.status_code == 413 and skill_id:
             raise HTTPException(413, '所选 Skill 指令与当前问题超过输入预算，请切换或取消 Skill 后重试') from None
@@ -6529,7 +6572,7 @@ async def _ask_direct_ai(question: str, model: str, conversation_context: Option
             if state:
                 limit = min(limit, state['budget'])
             used = sum(ai_context.tokens(m['content']) + 32 for m in messages)
-            web_budget = max(0, min(evidence_budget(question, plan), limit - used - 8000 - 1200))
+            web_budget = max(0, min(evidence_budget(question, plan), limit - used - output_reserve - 1200))
             web_text, web_sources, web_warning = await _general_web_context(question, plan=plan, max_bytes=web_budget)
         else:
             web_text = "当前问题无需检索外部信息，可以直接回答。"
@@ -10939,16 +10982,9 @@ async def knowledge_expand_import_batch(request: Request, background_tasks: Back
             if not is_meaningful_article_text(processing_text, min_len=50):
                 raise ValueError("正文内容不足，无法入库")
 
-            if not author:
-                author_match = re.search(r'作者[:：]\s*([^\s，,。.]+)', pre_content[:500])
-                if author_match:
-                    author = author_match.group(1).strip()
-
             summary = extract_summary(processing_text)
             domains = classify_domains(processing_text, title=title, summary=summary)
-            tags = [f"作者:{author}" if author else "作者:未知"]
-            if source:
-                tags.append(f"来源:{source}")
+            tags = [f"来源:{source}"] if source else []
 
             try:
                 article_id = save_article(
@@ -10959,6 +10995,7 @@ async def knowledge_expand_import_batch(request: Request, background_tasks: Back
                     source_type="url",
                     source_url=url,
                     tags=tags,
+                    auto_author=article_authors.identify_author(title, processing_text, url, byline=author),
                     check_duplicate=True,
                 )
                 if is_meaningful_article_text(processing_text, min_len=80):

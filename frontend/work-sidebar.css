@@ -18,56 +18,88 @@
     min-inline-size: calc(var(--sidebar-width) - 1px);
   }
 
-  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active)) {
-    --work-sidebar-width: 60px;
+  body.work-sidebar-enabled {
+    --work-rail-size: 60px;
   }
 
-  body:not(.work-sidebar-enabled):is(.sidebar-collapsed, :not(.main-tab-active)) .sidebar {
+  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active, .work-sidebar-expanded)) {
+    --work-sidebar-width: var(--work-rail-size);
+  }
+
+  body:not(.work-sidebar-enabled):is(.sidebar-collapsed, :not(.main-tab-active, .work-sidebar-expanded)) .sidebar {
     width: 0;
     min-width: 0;
     border-right-width: 0;
     visibility: hidden;
   }
 
-  body:not(.work-sidebar-enabled):not(.main-tab-active) :is(.tab-bar, .tab-content-area) {
+  body:not(.work-sidebar-enabled):not(.main-tab-active, .work-sidebar-expanded) :is(.tab-bar, .tab-content-area) {
     left: 0 !important;
   }
 
-  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active)) .sidebar {
+  body.work-sidebar-enabled .sidebar {
     --work-sidebar-accent: var(--sb-accent);
+  }
+
+  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active, .work-sidebar-expanded)) .sidebar {
     width: var(--work-sidebar-width);
     min-width: var(--work-sidebar-width);
     overflow: visible;
     z-index: 1301;
   }
 
-  body.dark-mode.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active)) .sidebar {
+  body.dark-mode.work-sidebar-enabled .sidebar {
     --work-sidebar-accent: var(--sb-add-color);
   }
 
-  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active)) .tab-bar,
-  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active)) .tab-content-area {
-    left: var(--work-sidebar-width) !important;
+  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active, .work-sidebar-expanded)) .tab-bar,
+  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active, .work-sidebar-expanded)) .tab-content-area {
+    left: var(--work-sidebar-width);
   }
 
-  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active)) .tab-bar-brand-home,
-  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active)) .sidebar > :is(.sidebar-header, .sidebar-greeting-bar, .sidebar-footer),
-  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active)) .sidebar:not([data-work-directory]) > .sidebar-nav {
+  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active, .work-sidebar-expanded)) .tab-bar-brand-home,
+  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active, .work-sidebar-expanded)) .sidebar:not([data-sidebar-motion]) > :is(.sidebar-header, .sidebar-greeting-bar, .sidebar-footer),
+  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active, .work-sidebar-expanded)) .sidebar:not([data-sidebar-motion], [data-work-directory]) > .sidebar-nav {
     display: none !important;
   }
 
-  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active)) .work-sidebar-rail {
+  [data-sidebar-motion] > .work-sidebar-rail,
+  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active, .work-sidebar-expanded)) .work-sidebar-rail {
     display: flex;
     flex: 1;
     flex-direction: column;
     align-items: center;
     gap: var(--apex-space-1);
-    width: calc(var(--work-sidebar-width) - 1px);
+    width: calc(var(--work-rail-size) - 1px);
     min-height: 0;
     padding: var(--apex-space-3) 0;
     overflow: auto;
     scrollbar-width: none;
     overscroll-behavior: contain;
+  }
+
+  /* Keep both layouts at their natural sizes while their controls trade places.
+     The extra transparent space lets the footer icons travel across the rail. */
+  #sidebar[data-sidebar-motion] {
+    overflow: hidden;
+  }
+
+  #sidebar[data-sidebar-motion],
+  #sidebar[data-sidebar-motion] ~ :is(.tab-bar, .tab-content-area) {
+    /* The same reversible animation drives the icons, panel and workspace. */
+    transition: none;
+  }
+
+  #sidebar[data-sidebar-motion] > .work-sidebar-rail {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: calc(var(--sidebar-width) - 1px);
+    padding-inline-end: calc(var(--sidebar-width) - var(--work-rail-size));
+    overflow: hidden;
+  }
+
+  #sidebar[data-sidebar-motion] #section-view:not(.collapsed) {
+    overflow: visible;
   }
 
   .work-sidebar-actions {
@@ -129,13 +161,18 @@
     outline-offset: -2px;
   }
 
-  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active)) .sidebar[data-work-directory] > .sidebar-nav {
+  /* Leave the expand control reachable above the home directory popover. */
+  body.main-tab-active .sidebar[data-work-directory] {
+    --work-directory-top: calc(44px + var(--topbar-height));
+  }
+
+  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active, .work-sidebar-expanded)) .sidebar[data-work-directory] > .sidebar-nav {
     position: absolute;
     z-index: 3;
-    top: 44px;
+    top: var(--work-directory-top, 44px);
     left: calc(100% + var(--apex-space-2));
     width: 256px;
-    max-height: calc(100% - 44px - var(--apex-space-2));
+    max-height: calc(100% - var(--work-directory-top, 44px) - var(--apex-space-2));
     padding: var(--apex-space-3);
     border: 1px solid var(--directory-outline, var(--apex-border-subtle));
     border-radius: var(--apex-radius-lg);
@@ -144,11 +181,11 @@
     overscroll-behavior: contain;
   }
 
-  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active)) .sidebar[data-work-directory] #nav-sec-view {
+  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active, .work-sidebar-expanded)) .sidebar[data-work-directory] #nav-sec-view {
     display: none;
   }
 
-  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active)) .work-fluid-tooltip {
+  body.work-sidebar-enabled:is(.sidebar-collapsed, :not(.main-tab-active, .work-sidebar-expanded)) .work-fluid-tooltip {
     display: block;
     position: absolute;
     z-index: 4;
@@ -193,7 +230,7 @@
 }
 
 @media (max-width: 768px) {
-  body:not(.main-tab-active) #work-sidebar-mobile-toggle {
+  body:not(.main-tab-active, .work-sidebar-expanded) #work-sidebar-mobile-toggle {
     display: inline-flex;
   }
 

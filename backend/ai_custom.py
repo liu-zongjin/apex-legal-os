@@ -10,6 +10,7 @@ from urllib.parse import urlsplit,urlunsplit
 
 PATH=Path(os.environ.get('LEGAL_KB_CONFIG_DIR',str(Path(__file__).resolve().parent.parent)))/'local_ai_custom_providers.json'
 LOCK=threading.RLock()
+REASONING_LEVELS = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 
 
 def ensure_same_origin(request):
@@ -54,7 +55,7 @@ def chat_options(model,max_tokens,temperature):
 
 
 def save(value,identifier=None):
-    if not isinstance(value,dict) or any(key not in {'name','api_url','api_key','clear_key','protocol','models','vision_models'} for key in value):raise ValueError('API 配置格式不正确')
+    if not isinstance(value,dict) or any(key not in {'name','api_url','api_key','clear_key','protocol','models','vision_models','reasoning_models'} for key in value):raise ValueError('API 配置格式不正确')
     with LOCK:
         items=providers();existing=next((item for item in items if item['id']==identifier),None)
         if identifier and not existing:raise ValueError('未找到该自定义 API')
@@ -78,6 +79,21 @@ def save(value,identifier=None):
         vision=record.get('vision_models',[])
         if not isinstance(vision,list) or any(not isinstance(m,str) or m not in models for m in vision):raise ValueError('图像模型必须是上方模型 ID 列表中的模型')
         record['vision_models']=list(dict.fromkeys(vision))
+        reasoning = record.get('reasoning_models', {})
+        if not isinstance(reasoning, dict) or any(model not in models for model in reasoning):
+            raise ValueError('思考深度只能设置给上方模型列表中的模型')
+        for levels in reasoning.values():
+            if (not isinstance(levels, list) or not 2 <= len(levels) <= len(REASONING_LEVELS)
+                    or any(level not in REASONING_LEVELS for level in levels)
+                    or len(set(levels)) != len(levels)):
+                raise ValueError('每个模型请填写至少两个不重复的有效思考档位')
+        if reasoning:
+            record['reasoning_models'] = {
+                model: [level for level in REASONING_LEVELS if level in levels]
+                for model, levels in reasoning.items()
+            }
+        else:
+            record.pop('reasoning_models', None)
         key=record.get('api_key','')
         if not isinstance(key,str) or len(key)>4096 or any(ord(c)<33 for c in key):raise ValueError('API 密钥格式不正确')
         record['api_key']=key or (existing['api_key'] if existing else '')

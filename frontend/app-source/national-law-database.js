@@ -17,8 +17,8 @@ function setNationalLawMode(mode, skipResume = false) {
     $(`national-law-mode-${name}`).setAttribute('aria-pressed', String(name === mode));
   }
   $('national-law-scope').textContent = checking
-    ? '比对知识库与官方版本，确认后再更新正文'
-    : '按名称检索有效及尚未生效的法律法规';
+    ? '与官方版本比对，确认后更新'
+    : '仅检索有效及尚未生效的法规';
   if (checking) {
     if (!skipResume) resumeNationalLawScan();
   } else {
@@ -81,7 +81,7 @@ function nationalLawResult(law, articleId, keyword = '') {
 
 function nationalLawImportControl(articleId) {
   if (articleId) return `<span class="national-law-saved"><svg class="reader-icon" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>已收录</span>${collectedArticleButton(articleId)}`;
-  return `<button type="button" class="btn-secondary national-law-add" onclick="importNationalLaw(this.closest('[data-bbbs]').dataset.bbbs, this)"><svg class="reader-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>收录到知识库</button>`;
+  return `<button type="button" class="btn-secondary national-law-add" aria-label="收录到知识库" onclick="importNationalLaw(this.closest('[data-bbbs]').dataset.bbbs, this)">收录</button>`;
 }
 
 function clearNationalLawSearch() {

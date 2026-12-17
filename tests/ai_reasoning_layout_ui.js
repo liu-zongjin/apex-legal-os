@@ -26,6 +26,9 @@ const { chromium, webkit } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'pl
           const element = selector => document.querySelector(selector);
           if (attached) {
             element('#ask-panel').classList.add('has-selected-files');
+            const presets = element('#ask-case-hub-prompts');
+            presets.hidden = false;
+            presets.innerHTML = '<button type="button" class="ask-research-trigger">预置问题</button>';
             const files = element('#ask-selected-files');
             files.hidden = false;
             files.innerHTML = '<span class="ask-selected-file"><span>示例长文件名称_20261117.pdf</span><button type="button" aria-label="移除文件">×</button></span>';
@@ -33,6 +36,7 @@ const { chromium, webkit } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'pl
           const rect = selector => element(selector).getBoundingClientRect().toJSON();
           const controls = ['#ask-sources-btn', '#ask-files-btn', '#ask-preset-btn', '#ask-skill-btn', '#ask-task-cost', '#ask-reasoning-btn', '#ask-send-btn'];
           return {
+            preset: attached ? rect('.ask-research-trigger') : null,
             card: rect('.ask-composer-card'), input: rect('#ask-input'), actions: rect('.ask-file-actions'),
             reasoning: rect('#ask-reasoning-picker'), send: rect('#ask-send-btn'), files: attached ? rect('#ask-selected-files') : null,
             controls: controls.map(selector => {
@@ -59,6 +63,8 @@ const { chromium, webkit } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'pl
           assert(disjoint(input, region), `editable text overlaps another region at ${context}`);
         }
         if (files) {
+          assert(layout.preset.bottom <= card.top && layout.preset.left >= 0 && layout.preset.right <= width,
+            'Case presets must appear above the composer at ' + context);
           for (const region of [actions, reasoning, send]) assert(disjoint(files, region), `attachments overlap controls at ${context}`);
         }
         assert(send.right >= card.right - 36, `Send stays at the right edge at ${context}`);

@@ -81,8 +81,11 @@
     if (!scope && state.kind === 'timeline') {
       timelinePaths = [...new Set((state.job?.kind === 'timeline' && state.job.status === 'completed' ? state.job.sources || [] : [])
         .map(source => source.path).filter(path => typeof path === 'string' && path))];
-      if (!timelinePaths.length) return toast('请先生成时间轴，再使用其材料提问');
-      if (timelinePaths.length > 100) return toast('时间轴材料超过 100 份，请在案件文件中缩小范围后提问');
+      // Without a finished timeline use the same smart case scope as the other workspaces.
+      if (timelinePaths.length > 100 || (!timelinePaths.length && $('timelineDiscovery').dataset.state === 'folder')) {
+        scope = 'knowledge_only';
+      }
+      if (!timelinePaths.length || scope) timelinePaths = undefined;
     }
     parent.postMessage({type:'apex:case-hub-knowledge',version:1,caseId:state.caseId,caseTitle:state.caseTitle,scope,timelinePaths}, location.origin);
   }
@@ -1079,7 +1082,10 @@
       } else if (state.kind === 'timeline' && state.job && !state.reviewDirty) {
         const latest = data.items.find(row => row.id === state.job.id);
         if (latest) {
-          const changed = latest.status !== 'completed' || latest.status !== state.job.status || latest.revision !== state.job.revision;
+          // Reopening historical material can change the read-time grouping
+          // while the user's saved revision and review records stay intact.
+          const changed = latest.status !== 'completed' || latest.status !== state.job.status || latest.revision !== state.job.revision
+            || JSON.stringify(latest.timeline_duplicate_groups || []) !== JSON.stringify(state.job.timeline_duplicate_groups || []);
           state.job = latest;
           if (changed) renderDetail();
           if (latest.kind === 'timeline' && latest.status === 'completed' && state.locationsJob !== latest.id) {

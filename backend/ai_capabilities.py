@@ -4,9 +4,15 @@ import re
 import time
 from urllib.parse import urlsplit, urlunsplit
 
-from . import ai_config, ai_custom
+from . import ai_catalog, ai_config, ai_custom
 
 _DISCOVERED = {}
+_GO_ROUTES = {
+    **dict.fromkeys(ai_config.GO_CHAT_ENDPOINTS, 'chat-completions'),
+    'https://opencode.ai/zen/go/v1/responses': 'responses',
+    'https://opencode.ai/inference/go/openai/v1/responses': 'responses',
+    'https://opencode.ai/inference/go/anthropic/v1/messages': 'messages',
+}
 
 
 def document_model(model=''):
@@ -70,28 +76,44 @@ async def resolve_image_input(model):
         url, key, real = api_config(model)
         if not key or model.startswith('qianwen:'):
             return False
-        revision = hashlib.sha256((url + '\0' + key + '\0' + real).encode()).hexdigest()
+        revision = hashlib.sha256(('\0'.join((model, url, key, real))).encode()).hexdigest()
         cached = _DISCOVERED.get(revision)
         if cached and time.monotonic() - cached[0] < 900:
             return cached[1]
-        parsed = urlsplit(url)
-        path = re.sub(r'/(?:chat/completions|responses)$', '', parsed.path.rstrip('/')) + '/models'
+        # Go publishes one anonymous model list across its protocol-specific APIs.
+        # A user-defined endpoint must stay on its own origin.
+        go_route = _GO_ROUTES.get(url.rstrip('/')) if model.startswith('opencode:') else None
+        if model.startswith('opencode:') and url == ai_config.GO_GENERATE_BASE + real + ':generateContent':
+            go_route = 'generate-content'
+        if go_route:
+            models_url, headers = ai_catalog.OPENCODE_MODELS, {}
+        else:
+            parsed = urlsplit(url)
+            path = re.sub(r'/(?:chat/completions|responses)$', '', parsed.path.rstrip('/')) + '/models'
+            models_url = urlunsplit((parsed.scheme, parsed.netloc, path, '', ''))
+            headers = {'Authorization': 'Bearer ' + key}
         async with ai_http_client(timeout=httpx.Timeout(4.0)) as client:
-            response = await client.get(urlunsplit((parsed.scheme, parsed.netloc, path, '', '')),
-                                        headers={'Authorization': 'Bearer ' + key})
+            response = await client.get(models_url, headers=headers)
         if response.status_code != 200:
             return bool(cached and cached[1])
-        supported = False
         data = response.json()
         entry = next((item for item in data.get('data', []) if isinstance(item, dict) and item.get('id') == real), None)
         if entry is None:
             return bool(cached and cached[1])
+        routes = entry.get('api')
+        if go_route and routes and (not isinstance(routes, dict) or go_route not in routes):
+            return False
         architecture = entry.get('architecture') or {}
         inputs = entry.get('input_modalities') or architecture.get('input_modalities') or []
         modalities = entry.get('modalities') or {}
         if isinstance(modalities, dict):
             inputs = modalities.get('input') or inputs
-        supported = 'image' in inputs or (entry.get('capabilities') or {}).get('vision') is True
+        if go_route:
+            formats = ('image', 'image/jpeg', 'image/png', 'image/webp', 'image/gif')
+            supported = isinstance(inputs, list) and any(mime in inputs for mime in formats)
+        else:
+            supported = 'image' in inputs
+        supported = supported or (entry.get('capabilities') or {}).get('vision') is True
         if len(_DISCOVERED) >= 128:
             _DISCOVERED.clear()
         _DISCOVERED[revision] = (time.monotonic(), supported)

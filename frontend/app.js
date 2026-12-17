@@ -1921,6 +1921,7 @@ async function loadArticleKnowledge(tabId, articleId) {
   try {
     const data = await apiFetch(`/api/articles/${articleId}/knowledge`);
     if (!panel.isConnected || panel.knowledgeRequest !== request) return;
+    updateReaderAuthor(articleId, data.author);
     const job = data.outdated ? null : data.job;
     const active = ['queued', 'running'].includes(job?.status);
     const failed = job?.status === 'failed';
@@ -2625,6 +2626,7 @@ async function regenerateArticleSummary(articleId, tabId, button) {
     if (!summary) throw new Error('AI 未返回有效摘要');
 
     updateReaderSummary(articleId, summary);
+    updateReaderAuthor(articleId, result.author);
     showToast('摘要已由 AI 重新生成');
   } catch (error) {
     const aborted = error?.name === 'AbortError'
@@ -4747,10 +4749,21 @@ function syncArticleContextFromTab(tab) {
     ? data.article : null;
 }
 
-/**
- * 切换标签页
- */
-function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearchMatch = null } = {}) {
+// Use open workspace pages only. Browser history can leave the app or navigate an iframe.
+const previousPages = [], nextPages = [];
+function navigateWorkspacePage(forward) {
+  const history = forward ? nextPages : previousPages;
+  while (history.length) {
+    const id = history.pop();
+    if (id === tabState.activeTabId || (id !== 'main' && !tabState.tabs.some(tab => tab.id === id))) continue;
+    (forward ? previousPages : nextPages).push(tabState.activeTabId);
+    switchTab(id, { fromHistory: true });
+    return;
+  }
+  showToast(forward ? '没有可前进的页面' : '没有上一页面');
+}
+
+function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearchMatch = null, fromHistory = false } = {}) {
   requestAnimationFrame(() => syncAskAccountBalance());
   _suspendBodyEditorForTabSwitch(tabId);
   const contentArea = $('tab-content-area');
@@ -4790,6 +4803,13 @@ function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearc
     if (tab) createTabPage(tab, articleSearchMatch);
   }
 
+  if (!fromHistory && previousActiveTabId !== tabId) {
+    nextPages.length = 0;
+    if (previousActiveTabId === 'main' || tabState.tabs.some(tab => tab.id === previousActiveTabId)) {
+      previousPages.push(previousActiveTabId);
+      if (previousPages.length > 100) previousPages.shift();
+    }
+  }
   // 更新激活状态
   tabState.activeTabId = tabId;
   // 最近查看的文章优先显示在“已打开页面”的阅读文章总览中。
@@ -5132,6 +5152,7 @@ function confirmCloseAllOpenTabs() {
   settingsReturnTabType = null;
   settingsStorageReturnPending = false;
   settingsOfflineCacheReturnPending = false;
+  previousPages.length = nextPages.length = 0;
   tabState.activeTabId = 'main';
   switchTab('main');
   saveTabsState();
@@ -5396,6 +5417,7 @@ function renderOpenPagesOverview(categoryId = '') {
 function openPagesOverview() {
   const overview = document.getElementById('open-pages-overview');
   if (!overview || overview.classList.contains('open')) return;
+  overview.inert = false;
   overview.classList.add('open');
   overview.setAttribute('aria-hidden', 'false');
   document.body.classList.add('open-pages-overview-active');
@@ -5410,7 +5432,7 @@ function openPagesOverview() {
     if (grid) grid.innerHTML = '<div class="open-pages-category-empty">页面预览加载失败，请关闭后重试</div>';
   }
   requestAnimationFrame(() => {
-    overview.querySelector('.open-page-card.active, .open-page-card')?.focus({ preventScroll: true });
+    if (!overview.inert) overview.querySelector('.open-page-card.active, .open-page-card')?.focus({ preventScroll: true });
   });
 }
 
@@ -5422,6 +5444,7 @@ function previewOpenPagesFromSettings() {
 function closeOpenPagesOverview() {
   const overview = document.getElementById('open-pages-overview');
   if (!overview?.classList.contains('open')) return;
+  overview.inert = true;
   overview.classList.remove('open');
   overview.setAttribute('aria-hidden', 'true');
   document.body.classList.remove('open-pages-overview-active');
@@ -5460,7 +5483,7 @@ function closeOpenPageFromOverview(tabId) {
     return;
   }
   requestAnimationFrame(() => {
-    overview.querySelector('.open-page-card.active, .open-page-card')?.focus({ preventScroll: true });
+    if (!overview.inert) overview.querySelector('.open-page-card.active, .open-page-card')?.focus({ preventScroll: true });
   });
 }
 
@@ -6445,6 +6468,7 @@ const LEGAL_ASSISTANT_TOOLS = [
 let legalAssistantToolOrder = [];
 let legalAssistantToolGroups = {};
 let legalAssistantToolSubtitles = {};
+let legalAssistantHiddenTools = new Set();
 let legalAssistantToolsEditing = false;
 let legalAssistantToolsBeforeEdit = null;
 let legalAssistantDraggedToolId = '';
@@ -6479,7 +6503,7 @@ function legalAssistantToolSubtitle(tool) {
     ? legalAssistantToolSubtitles[tool.id] : (tool.desc || '');
 }
 
-function normalizedLegalAssistantToolCustomizations(data) {
+function applyLegalAssistantToolPreferences(data) {
   const knownIds = new Set(LEGAL_ASSISTANT_TOOLS.map(tool => tool.id));
   const groupIds = new Set(LEGAL_ASSISTANT_GROUPS.map(group => group.id));
   const groups = {};
@@ -6490,7 +6514,10 @@ function normalizedLegalAssistantToolCustomizations(data) {
   Object.entries(data?.subtitles || {}).forEach(([id, subtitle]) => {
     if (knownIds.has(id) && typeof subtitle === 'string') subtitles[id] = subtitle.slice(0, 80);
   });
-  return { groups, subtitles };
+  legalAssistantToolOrder = normalizedLegalAssistantToolOrder(data.order);
+  legalAssistantToolGroups = groups;
+  legalAssistantToolSubtitles = subtitles;
+  legalAssistantHiddenTools = new Set((Array.isArray(data.hidden) ? data.hidden : []).filter(id => knownIds.has(id)));
 }
 
 async function loadLegalAssistantToolOrder() {
@@ -6498,8 +6525,8 @@ async function loadLegalAssistantToolOrder() {
     const response = await fetch('/api/preferences/legal-assistant-tool-order');
     if (!response.ok) throw new Error('加载失败');
     const data = await response.json();
-    legalAssistantToolOrder = normalizedLegalAssistantToolOrder(data.order);
-    ({ groups: legalAssistantToolGroups, subtitles: legalAssistantToolSubtitles } = normalizedLegalAssistantToolCustomizations(data));
+    if (legalAssistantToolsEditing) return;
+    applyLegalAssistantToolPreferences(data);
     renderLegalAssistantTools();
   } catch (_) {
     legalAssistantToolOrder = normalizedLegalAssistantToolOrder(legalAssistantToolOrder);
@@ -6532,48 +6559,59 @@ function toggleLegalAssistantToolsEdit(event) {
     order: [...legalAssistantToolOrder],
     groups: { ...legalAssistantToolGroups },
     subtitles: { ...legalAssistantToolSubtitles },
+    hidden: [...legalAssistantHiddenTools],
   };
   legalAssistantToolsEditing = true;
+  window.cancelHideTimer?.();
   renderLegalAssistantTools();
   window.openToolsMenu?.();
+  $('tools-popup-edit-actions').querySelector('.tools-popup-edit-text-btn').focus({ preventScroll: true });
 }
 
 function cancelLegalAssistantToolsEdit(event) {
   event?.preventDefault();
   event?.stopPropagation();
-  legalAssistantToolOrder = [...legalAssistantToolsBeforeEdit.order];
-  legalAssistantToolGroups = { ...legalAssistantToolsBeforeEdit.groups };
-  legalAssistantToolSubtitles = { ...legalAssistantToolsBeforeEdit.subtitles };
+  if (!legalAssistantToolsEditing || $('tools-popup').hasAttribute('aria-busy')) return;
+  applyLegalAssistantToolPreferences(legalAssistantToolsBeforeEdit);
   legalAssistantToolsEditing = false;
   legalAssistantDraggedToolId = '';
   renderLegalAssistantTools();
+  if (event) $('tools-popup-edit-actions').lastElementChild.focus({ preventScroll: true });
 }
 
 async function saveLegalAssistantToolsOrder(event) {
   event?.preventDefault();
   event?.stopPropagation();
   const button = event?.currentTarget;
+  const popup = $('tools-popup');
+  popup.querySelector('.tools-popup-subtitle-input')?.blur();
+  popup.setAttribute('aria-busy', 'true');
+  $('tools-popup-list').inert = true;
   if (button) { button.disabled = true; button.textContent = '保存中'; }
   try {
     const order = normalizedLegalAssistantToolOrder(legalAssistantToolOrder);
     const groups = { ...legalAssistantToolGroups };
     const subtitles = { ...legalAssistantToolSubtitles };
+    const hidden = [...legalAssistantHiddenTools];
     const response = await fetch('/api/preferences/legal-assistant-tool-order', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ order, groups, subtitles }),
+      body: JSON.stringify({ order, groups, subtitles, hidden }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.detail || '保存失败');
-    legalAssistantToolOrder = normalizedLegalAssistantToolOrder(data.order);
-    ({ groups: legalAssistantToolGroups, subtitles: legalAssistantToolSubtitles } = normalizedLegalAssistantToolCustomizations(data));
+    if (hidden.length && !Array.isArray(data.hidden)) throw new Error('当前服务不支持隐藏入口，请更新本地服务后重试');
+    applyLegalAssistantToolPreferences(data);
     legalAssistantToolsEditing = false;
     legalAssistantDraggedToolId = '';
     renderLegalAssistantTools();
-    showToast('效率中心设置已保存', 'success');
+    if (window.toolsMenuOpen) $('tools-popup-edit-actions').lastElementChild.focus({ preventScroll: true });
   } catch (error) {
     if (button) { button.disabled = false; button.textContent = '保存'; }
     showToast(error.message || '保存效率中心设置失败', 'error');
+  } finally {
+    popup.removeAttribute('aria-busy');
+    $('tools-popup-list').inert = false;
   }
 }
 
@@ -6585,13 +6623,40 @@ function beginLegalAssistantToolDrag(event, toolId) {
   event.currentTarget.closest('.tools-popup-item')?.classList.add('is-dragging');
 }
 
-function updateLegalAssistantToolSubtitle(event, toolId) {
-  if (!legalAssistantToolsEditing) return;
+function editLegalAssistantToolSubtitle(button, toolId) {
   const tool = getLegalAssistantTool(toolId);
-  if (!tool) return;
-  const subtitle = event.currentTarget.value;
-  if (subtitle === tool.desc) delete legalAssistantToolSubtitles[toolId];
-  else legalAssistantToolSubtitles[toolId] = subtitle;
+  const input = document.createElement('input');
+  input.className = 'tools-popup-subtitle-input';
+  input.maxLength = 80;
+  input.setAttribute('aria-label', tool.title + '的副标题');
+  input.placeholder = '添加副标题';
+  input.value = legalAssistantToolSubtitle(tool);
+  input.onkeydown = event => {
+    if (event.isComposing || !['Escape', 'Enter'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === 'Escape') input.value = legalAssistantToolSubtitle(tool);
+    input.blur();
+    button.focus({ preventScroll: true });
+  };
+  input.onblur = () => {
+    if (input.value === tool.desc) delete legalAssistantToolSubtitles[toolId];
+    else legalAssistantToolSubtitles[toolId] = input.value;
+    button.textContent = button.title = input.value || input.placeholder;
+    input.replaceWith(button);
+  };
+  button.replaceWith(input);
+  input.focus();
+  input.select();
+}
+
+function toggleLegalAssistantToolVisibility(button, toolId) {
+  const hide = !legalAssistantHiddenTools.has(toolId);
+  if (hide) legalAssistantHiddenTools.add(toolId);
+  else legalAssistantHiddenTools.delete(toolId);
+  button.closest('.tools-popup-item').classList.toggle('is-concealed', hide);
+  button.title = (hide ? '显示' : '隐藏') + getLegalAssistantTool(toolId).title;
+  button.setAttribute('aria-label', button.title);
 }
 
 function moveLegalAssistantToolWithKeyboard(event, toolId) {
@@ -6742,16 +6807,48 @@ function installHorizontalGestureLock(el) {
   }, { passive: false });
 }
 
+function legalAssistantMenuEntry(tool) {
+  const {id, icon} = tool;
+  const title = escapeHtml(tool.title);
+  const subtitle = escapeHtml(legalAssistantToolSubtitle(tool));
+  if (!legalAssistantToolsEditing) return `
+    <button class="tools-popup-item" data-tool-id="${id}" type="button" role="menuitem"
+            onclick="openRegisteredLegalTool('${id}', true)" title="${subtitle || title}">
+      <span class="tools-popup-item-icon">${icon}</span>
+      <span class="tools-popup-item-body"><strong>${title}</strong><small>${subtitle}</small></span>
+    </button>`;
+
+  const hidden = legalAssistantHiddenTools.has(id);
+  const visibility = (hidden ? '显示' : '隐藏') + title;
+  return `
+    <div class="tools-popup-item is-editing${hidden ? ' is-concealed' : ''}" data-tool-id="${id}"
+         ondragover="overLegalAssistantToolDrag(event, '${id}')" ondragleave="leaveLegalAssistantToolDrag(event)"
+         ondrop="dropLegalAssistantTool(event, '${id}')">
+      <span class="tools-popup-drag-handle" draggable="true" role="button" tabindex="0"
+            aria-label="移动${title}，方向键可调整位置与分类" title="拖动或用方向键移动${title}"
+            onkeydown="moveLegalAssistantToolWithKeyboard(event, '${id}')"
+            ondragstart="beginLegalAssistantToolDrag(event, '${id}')" ondragend="endLegalAssistantToolDrag()">
+        <span class="tools-popup-item-icon">${icon}</span><strong>${title}</strong>
+      </span>
+      <button type="button" class="tools-popup-visibility" aria-label="${visibility}" title="${visibility}"
+              onclick="toggleLegalAssistantToolVisibility(this, '${id}')">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <g><path d="M2 12Q12 -2 22 12Q12 26 2 12Z"/><circle cx="12" cy="12" r="3"/></g>
+          <path d="M3 3l18 18M9 5.7C14 4 19 7 22 12l-3 3.5M6 7.5 2 12q6 9 14 6M10 10a3 3 0 0 0 4 4"/>
+        </svg>
+      </button>
+      <button type="button" class="tools-popup-subtitle" aria-label="编辑${title}的副标题"
+              title="${subtitle || '添加副标题'}" onclick="editLegalAssistantToolSubtitle(this, '${id}')">${subtitle || '添加副标题'}</button>
+    </div>`;
+}
+
 function renderLegalAssistantTools() {
-  const visibleTools = orderedLegalAssistantTools().filter(tool => tool.id !== 'knowledge_expand');
-  const popupHint = document.querySelector('.tools-popup-heading > small');
-  if (popupHint) popupHint.textContent = legalAssistantToolsEditing
-    ? '拖动按钮跨分类排序，点击副标题修改'
-    : '案件、文书、AI、工具与邮件';
+  const tools = orderedLegalAssistantTools().filter(tool => tool.id !== 'knowledge_expand');
+  const visibleTools = tools.filter(tool => !legalAssistantHiddenTools.has(tool.id));
   const quickList = $('quick-tools-list');
   if (quickList) {
     const query = (($('quick-tool-search-input') && $('quick-tool-search-input').value) || '').trim().toLowerCase();
-    const quickTools = visibleTools
+    const quickTools = tools
       .filter(tool => tool.highFrequency !== false)
       .filter(tool => {
         if (!query) return true;
@@ -6771,29 +6868,26 @@ function renderLegalAssistantTools() {
 
   const popupList = $('tools-popup-list');
   if (popupList) {
-    const groups = LEGAL_ASSISTANT_GROUPS.map(group => {
-      const tools = visibleTools.filter(tool => legalAssistantToolGroup(tool) === group.id);
-      return `
-      <section class="tools-popup-group${legalAssistantToolsEditing ? ' is-editing' : ''}" data-tools-group="${group.id}" ${legalAssistantToolsEditing ? `ondragover="event.preventDefault()" ondrop="dropLegalAssistantToolInGroup(event, '${group.id}')"` : ''}>
-        <div class="tools-popup-col-title">${escapeHtml(group.title)}</div>
-        <div class="tools-popup-group-list">
-          ${tools.map(tool => `
-          <${legalAssistantToolsEditing ? 'div' : 'button'} class="tools-popup-item${legalAssistantToolsEditing ? ' is-editing' : ''}" data-tool-id="${tool.id}" ${legalAssistantToolsEditing ? `ondragover="overLegalAssistantToolDrag(event, '${tool.id}')" ondragleave="leaveLegalAssistantToolDrag(event)" ondrop="dropLegalAssistantTool(event, '${tool.id}')"` : `type="button" role="menuitem" onclick="openRegisteredLegalTool('${tool.id}', true)" title="${escapeHtml(legalAssistantToolSubtitle(tool) || tool.title)}"`}>
-            ${legalAssistantToolsEditing ? `<span class="tools-popup-drag-handle" draggable="true" role="button" tabindex="0" aria-label="移动${escapeHtml(tool.title)}，方向键可调整位置与分类" onkeydown="moveLegalAssistantToolWithKeyboard(event, '${tool.id}')" ondragstart="beginLegalAssistantToolDrag(event, '${tool.id}')" ondragend="endLegalAssistantToolDrag()"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="5" cy="4" r="1" fill="currentColor"/><circle cx="11" cy="4" r="1" fill="currentColor"/><circle cx="5" cy="8" r="1" fill="currentColor"/><circle cx="11" cy="8" r="1" fill="currentColor"/><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="11" cy="12" r="1" fill="currentColor"/></svg></span>` : ''}
-            <span class="tools-popup-item-icon">${tool.icon}</span>
-            <span class="tools-popup-item-body">
-              <strong>${escapeHtml(tool.title)}</strong>
-              ${legalAssistantToolsEditing ? `<input class="tools-popup-subtitle-input" type="text" maxlength="80" aria-label="${escapeHtml(tool.title)}的副标题" placeholder="添加副标题" value="${escapeHtml(legalAssistantToolSubtitle(tool))}" oninput="updateLegalAssistantToolSubtitle(event, '${tool.id}')">` : `<small>${escapeHtml(legalAssistantToolSubtitle(tool))}</small>`}
-            </span>
-          </${legalAssistantToolsEditing ? 'div' : 'button'}>
-          `).join('')}
-        </div>
-      </section>
-      `;
-    }).join('');
-    popupList.innerHTML = `<div class="tools-popup-groups">${groups}</div>`;
+    const editing = legalAssistantToolsEditing;
+    const items = editing ? tools : visibleTools;
+    const groups = LEGAL_ASSISTANT_GROUPS.map(group => ({
+      ...group, entries: items.filter(tool => legalAssistantToolGroup(tool) === group.id)
+    })).filter(group => editing || group.entries.length);
+    $('tools-popup').classList.toggle('is-editing', editing);
+    document.querySelector('.tools-popup-heading > small').textContent = editing
+      ? '拖动名称排序，点副标题修改，点眼睛显示或隐藏'
+      : groups.map(group => group.title).join('、');
+    const sections = groups.map(({id, title, entries}) => `
+      <section class="tools-popup-group${editing ? ' is-editing' : ''}" data-tools-group="${id}"
+               ${editing ? `ondragover="event.preventDefault()" ondrop="dropLegalAssistantToolInGroup(event, '${id}')"` : ''}>
+        <div class="tools-popup-col-title">${escapeHtml(title)}</div>
+        <div class="tools-popup-group-list">${entries.map(legalAssistantMenuEntry).join('')}</div>
+      </section>`).join('');
+    popupList.innerHTML = groups.length
+      ? `<div class="tools-popup-groups" style="--tools-columns:${groups.length}">${sections}</div>`
+      : '<div class="tools-popup-empty">已隐藏所有入口，点击右上角的编辑按钮即可恢复。</div>';
     const categories = $('tools-popup-categories');
-    if (categories) categories.innerHTML = LEGAL_ASSISTANT_GROUPS.map(group =>
+    if (categories) categories.innerHTML = groups.map(group =>
       `<button type="button" onclick="scrollToolsGroup('${group.id}')">${escapeHtml(group.title)}</button>`
     ).join('');
     renderLegalAssistantToolsEditActions();
@@ -8650,7 +8744,8 @@ window.addEventListener('message', function(event) {
     openAskPanel();
   } else if (data.type === 'recommendationSetStatus') {
     setArticleStatus(data.id, data.status || 'reading');
-    showToast(data.status === 'done' ? '已标为已整理' : '已标为待读');
+    if (homeRecommendationItems.some(item => item.id === data.id)) renderHomeRecommendations();
+    showToast(data.status === 'done' ? '已整理' : '已加入待读');
   } else if (data.type === 'recommendationsUpdated') {
     loadHomeRecommendations(0);
   } else if (data.type === 'openCourtOnline') {
@@ -15756,6 +15851,11 @@ function renderKnowledgeSearchFeedback(info, query) {
   node.textContent = !query ? '' : [info?.method === 'bm25+dense_rrf' ? '关键词与语义检索 · 相似内容需核对适用条件' : '文字检索', info?.notice || ''].filter(Boolean).join(' · ');
 }
 
+function renderArticleListSummary(article, scope) {
+  const preview = truncate(article.summary, 120);
+  return (scope === 'all' || scope === 'summary') ? highlightText(preview, state.q, true) : escapeHtml(preview);
+}
+
 function renderArticles(articles) {
   const grid = $('article-grid');
   const activeHealthFilter = state.healthFilter || null;
@@ -15830,7 +15930,7 @@ function renderArticles(articles) {
     // 根据搜索范围决定高亮哪些字段
     const scope = state.searchScope || 'all';
     const hlTitle = (scope === 'all' || scope === 'title') ? highlightText(a.title || '', state.q, true) : escapeHtml(a.title || '');
-    const hlSummary = (scope === 'all' || scope === 'summary') ? highlightText(truncate(a.summary, 120), state.q, true) : escapeHtml(truncate(a.summary, 120));
+    const hlSummary = renderArticleListSummary(a, scope);
 
     // 搜索范围为"标签"或"全部"时，将命中标签内联到 domains 行（高亮显示）
     let matchedTagsInline = '';
@@ -16086,6 +16186,7 @@ async function importAuthoritativeWebResult(button) {
     if (!data.id) throw new Error(data.message || '未收到收录的文章编号');
     button.outerHTML = collectedArticleButton(data.id);
     showToast(data.duplicate ? '该内容已在知识库中' : '已收录到知识库');
+    refreshImportedSummary(data);
     loadStats(); loadDomains(); loadAuthors();
   } catch (e) {
     button.disabled = false;
@@ -18724,12 +18825,14 @@ let homeRecommendationRequest = null;
 let homeRecommendationRefresh = 0;
 let homeRecommendationItems = [];
 let homeRecommendationExcludedIds = new Set();
+let homeRecommendationSessionVisible;
 
 function isHomeRecommendationsVisible() {
+  if (homeRecommendationSessionVisible !== undefined) return homeRecommendationSessionVisible;
   try {
-    return localStorage.getItem(HOME_RECOMMEND_VISIBLE_KEY) !== '0';
+    return localStorage.getItem(HOME_RECOMMEND_VISIBLE_KEY) === '1';
   } catch (e) {
-    return true;
+    return false;
   }
 }
 
@@ -18757,9 +18860,12 @@ function applyHomeRecommendationVisibility() {
   const panel = $('home-recommend-panel');
   const btn = $('home-recommend-toggle');
   if (panel) panel.style.display = visible ? '' : 'none';
-  if (btn) btn.textContent = visible ? '隐藏今日推荐' : '显示今日推荐';
+  if (btn) {
+    btn.textContent = visible ? '收起今日推荐' : '展开今日推荐';
+    btn.setAttribute('aria-expanded', String(visible));
+  }
   updateHomeRecommendationOffset();
-  if (visible && !homeRecommendationItems.length) loadHomeRecommendations(0);
+  if (visible && !panel?.hidden && !homeRecommendationItems.length) loadHomeRecommendations(0);
 }
 
 function updateHomeRecommendationOffset() {
@@ -18775,7 +18881,10 @@ function toggleHomeRecommendations() {
   const nextVisible = !isHomeRecommendationsVisible();
   try {
     localStorage.setItem(HOME_RECOMMEND_VISIBLE_KEY, nextVisible ? '1' : '0');
-  } catch (e) {}
+    homeRecommendationSessionVisible = undefined;
+  } catch (e) {
+    homeRecommendationSessionVisible = nextVisible;
+  }
   applyHomeRecommendationVisibility();
 }
 
@@ -18808,7 +18917,10 @@ async function loadHomeRecommendations(refreshDelta = 0) {
 }
 
 async function loadHomeRecommendationsOnce(refreshDelta = 0) {
-  if (!isHomeRecommendationsVisible()) return;
+  if (!isHomeRecommendationsVisible() || $('home-recommend-panel')?.hidden) {
+    homeRecommendationItems = [];
+    return;
+  }
   const list = $('home-recommend-list');
   const subtitle = $('home-recommend-subtitle');
   if (!list) return;
@@ -18831,7 +18943,7 @@ async function loadHomeRecommendationsOnce(refreshDelta = 0) {
       homeRecommendationExcludedIds.clear();
       return loadHomeRecommendationsOnce(0);
     }
-    if (subtitle) subtitle.textContent = `${data.date || ''} · 从知识库里挑 3 条值得打开的内容`;
+    if (subtitle) subtitle.textContent = `${data.date || ''} · 精选 ${Math.min(3, homeRecommendationItems.length)} 篇`;
     renderHomeRecommendations();
   } catch (e) {
     list.innerHTML = `<div class="recommend-error">今日推荐加载失败：${escapeHtml(e.message)}</div>`;
@@ -20776,8 +20888,12 @@ function toggleSidebar() {
     const isOpen = sidebar.classList.toggle('mobile-open');
     document.body.classList.toggle('mobile-sidebar-open', isOpen);
   } else {
-    const collapsed = sidebar.classList.toggle('collapsed');
+    const workTab = !document.body.classList.contains('main-tab-active');
+    const collapsed = workTab ? document.body.classList.contains('work-sidebar-expanded') : !sidebar.classList.contains('collapsed');
+    document.body.classList.toggle('work-sidebar-expanded', workTab && !collapsed);
+    sidebar.classList.toggle('collapsed', collapsed);
     document.body.classList.toggle('sidebar-collapsed', collapsed);
+    window.StellaWorkSidebar?.animateToggle(collapsed);
   }
   saveTabsState();
 }
@@ -20826,7 +20942,7 @@ let sidebarWaveCleanupTimer = null;
 
 /**
  * 侧边栏弹出时的逐行淡入上浮动画。
- * 点击顶部“全部知识”标签返回主页、侧栏由收起转为展开时触发：
+ * 仅在用户关闭窄边栏、返回主页时使用。
  * 问候区、分组标题、导航项与底部按钮自下而上依次浮现，
  * 节奏快速克制（整体错峰约 0.34s），结束后自动清理，不影响后续交互。
  */
@@ -20898,7 +21014,11 @@ function expandSidebar() {
   if (sidebar && sidebar.classList.contains('collapsed')) {
     sidebar.classList.remove('collapsed');
     document.body.classList.remove('sidebar-collapsed');
-    playSidebarWaveIn(sidebar);
+    if (document.body.classList.contains('work-sidebar-enabled')) {
+      window.StellaWorkSidebar?.animateToggle(false);
+    } else {
+      playSidebarWaveIn(sidebar);
+    }
   }
 }
 
@@ -20914,6 +21034,7 @@ function collapseSidebar() {
   if (sidebar && !sidebar.classList.contains('collapsed')) {
     sidebar.classList.add('collapsed');
     document.body.classList.add('sidebar-collapsed');
+    window.StellaWorkSidebar?.animateToggle(true);
   }
 }
 
@@ -20923,10 +21044,15 @@ function collapseSidebar() {
 let currentTab = 'url';
 let urlImportInProgress = false;
 let submitResultTabId = null;
+let submitReturnFocus = null;
 
 function openSubmitModal() {
+  if (!$('submit-modal').classList.contains('open')) submitReturnFocus = document.activeElement;
   $('submit-modal').classList.add('open');
-  if (urlImportInProgress) return;
+  if (urlImportInProgress) {
+    $('tab-url').focus({ preventScroll: true });
+    return;
+  }
   const resumeResult = submitResultTabId && submitResultTabId === tabState.activeTabId;
   submitResultTabId = null;
   if (resumeResult) {
@@ -20934,11 +21060,10 @@ function openSubmitModal() {
     $(`tab-${currentTab}`).focus({ preventScroll: true });
     return;
   }
-  $('submit-progress').style.display = 'none';
-  $('submit-result').style.display = 'none';
+  $('submit-modal-card').querySelectorAll('.submit-result').forEach(result => { result.hidden = true; });
   $('url-input').value = '';
   $('file-input').value = '';
-  $('file-selected').style.display = 'none';
+  $('file-selected').hidden = true;
   $('localpath-input').value = '';
   if ($('blank-article-title')) $('blank-article-title').value = '';
   // 切换到添加知识弹窗内的 URL tab
@@ -20949,6 +21074,8 @@ function openSubmitModal() {
 function closeSubmitModal() {
   $('submit-modal').classList.remove('open');
   if (currentTab === 'national-law') pauseNationalLawScan();
+  submitReturnFocus?.focus({ preventScroll: true });
+  submitReturnFocus = null;
 }
 
 function handleOverlayClick(e) {
@@ -20961,12 +21088,22 @@ function handleOverlayClick(e) {
 }
 
 document.addEventListener('keydown', event => {
+  if (event.key === 'Tab' && event.target.closest?.('#submit-modal-card')) {
+    const controls = [...$('submit-modal-card').querySelectorAll('button:enabled, input:enabled, a[href], summary')]
+      .filter(el => el.tabIndex >= 0 && el.getClientRects().length);
+    const first = controls[0], last = controls[controls.length - 1];
+    if (event.target === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+    return;
+  }
   const source = event.target.closest?.('.submit-source-tabs .tab');
-  if (source && ['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) {
+  if (source && ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
     event.preventDefault();
     if (urlImportInProgress) return;
-    const tabs = [...source.parentElement.querySelectorAll('.tab')];
-    const offset = event.key === 'ArrowRight' ? 1 : -1;
+    const tabs = [...source.parentElement.querySelectorAll('.tab')].filter(button => button.getClientRects().length);
+    const offset = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
     const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
       : (tabs.indexOf(source) + offset + tabs.length) % tabs.length;
     tabs[index].click();
@@ -21011,19 +21148,20 @@ function switchSubmitModalTab(tab, options = {}) {
     $(`tab-${t}`).tabIndex = active ? 0 : -1;
     $(`panel-${t}`).classList.toggle('active', active);
   });
-  $('submit-modal-card')?.classList.toggle('submit-national-law', tab === 'national-law');
-  $('submit-modal-card').scrollTop = 0;
-  const result = $('submit-result');
-  result.hidden = result.dataset.source !== tab;
   if (tab === 'national-law') {
     loadNationalLawStatus();
     setNationalLawMode(options.skipResume ? 'check' : 'search', options.skipResume);
     loadNationalLawLibrary();
+    return;
   }
+  const body = $(`panel-${tab}`).querySelector('.submit-body');
+  body.scrollTop = 0;
+  const feedback = body.querySelector('.submit-progress:not([hidden]), .submit-result:not([hidden])');
+  feedback?.scrollIntoView({ block: 'nearest' });
   const focusTarget = {
     url: 'url-input', localpath: 'localpath-input', blank: 'blank-article-title'
   }[tab];
-  if (focusTarget) $(focusTarget)?.focus({ preventScroll: true });
+  $(!feedback && focusTarget ? focusTarget : `tab-${tab}`).focus({ preventScroll: true });
 }
 
 function collectedArticleButton(articleId) {
@@ -21043,9 +21181,11 @@ function openCollectedArticle(button) {
 
 async function createBlankArticle() {
   const button = $('btn-create-blank');
+  if (button.disabled) return;
   const title = ($('blank-article-title')?.value || '').trim() || '未命名知识';
   try {
-    if (button) { button.disabled = true; button.textContent = '正在创建…'; }
+    button.disabled = true;
+    button.textContent = '正在创建…';
     const result = await apiFetch('/api/articles/blank', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title })
     });
@@ -21062,9 +21202,10 @@ async function createBlankArticle() {
     };
     startEditing();
   } catch (error) {
-    alert(`创建空白知识失败：${error.message || '请稍后重试'}`);
+    showToast(`创建空白知识失败：${error.message || '请稍后重试'}`, 'error');
   } finally {
-    if (button) { button.disabled = false; button.textContent = '创建并开始编辑'; }
+    button.disabled = false;
+    button.textContent = '创建并编辑';
   }
 }
 
@@ -21092,10 +21233,10 @@ function handleDrop(e) {
 
 function onFileSelected() {
   const file = $('file-input').files[0];
-  if (file) {
-    $('file-selected').style.display = 'inline-block';
-    $('file-selected').textContent = `✓  ${file.name}  (${(file.size / 1024).toFixed(0)} KB)`;
-  }
+  const selected = $('file-selected');
+  selected.hidden = !file;
+  selected.textContent = file ? `${file.name} · ${Math.ceil(file.size / 1024)} KB` : '';
+  $('panel-file').querySelector('.submit-result').hidden = true;
   onPdfImageModeToggle(true);
 }
 
@@ -21104,29 +21245,33 @@ function onPdfImageModeToggle(silent = false) {
   if (!checkbox) return;
   const file = $('file-input')?.files?.[0];
   if (checkbox.checked && file && !/\.pdf$/i.test(file.name) && !silent) {
-    showToast('「PDF 不解析为文本」仅对 PDF 文件生效，当前文件将按普通方式解析', 'warning');
+    showToast('当前文件不是 PDF，将按普通方式解析', 'warning');
   }
 }
 
 /* ─────────────────────────────────────────────
    提交逻辑
 ───────────────────────────────────────────── */
-function showProgress(text) {
-  $('submit-progress').style.display = 'flex';
-  $('progress-text').textContent = text;
-  $('submit-result').style.display = 'none';
-  $(`btn-submit-${currentTab}`).disabled = true;
+// 文件和路径可以在后台解析。进度、结果和按钮都跟随发起请求的面板。
+function showProgress(source, text) {
+  const panel = $(`panel-${source}`);
+  const progress = panel.querySelector('.submit-progress');
+  panel.querySelector('.submit-result').hidden = true;
+  progress.querySelector('span').textContent = text;
+  progress.hidden = false;
+  $(`btn-submit-${source}`).disabled = true;
+  progress.scrollIntoView({ block: 'nearest' });
 }
 
-function showResult(success, html) {
-  $('submit-progress').style.display = 'none';
-  const el = $('submit-result');
-  el.dataset.source = currentTab;
-  el.hidden = false;
-  el.style.display = 'block';
-  el.className = `submit-result ${success ? 'success' : 'error'}`;
-  el.innerHTML = html;
-  $(`btn-submit-${currentTab}`).disabled = false;
+function showResult(source, success, html) {
+  const panel = $(`panel-${source}`);
+  panel.querySelector('.submit-progress').hidden = true;
+  const result = panel.querySelector('.submit-result');
+  result.className = `submit-result ${success ? 'success' : 'error'}`;
+  result.innerHTML = html;
+  result.hidden = false;
+  $(`btn-submit-${source}`).disabled = false;
+  if (panel.classList.contains('active')) result.scrollIntoView({ block: 'nearest' });
 }
 
 const URL_IMPORT_STAGES = {
@@ -21169,12 +21314,37 @@ async function requestUrlImport(url, onStage) {
   }
 }
 
+async function refreshImportedSummary(result) {
+  if (!result.ai_summary_pending || !result.id || result.duplicate) return;
+  // Only fetch the byline and summary. Never poll the full article or an inactive window.
+  let lastAuthor;
+  for (const delay of [2000, 4000, 8000, 16000, 30000, 60000]) {
+    await new Promise(resolve => setTimeout(resolve, delay));
+    if (document.hidden) continue;
+    try {
+      const latest = await apiFetch(`/api/articles/${result.id}/summary`);
+      // Knowledge extraction can finish before the background summary.
+      if (latest.author && latest.author !== lastAuthor) {
+        lastAuthor = latest.author;
+        updateReaderAuthor(result.id, latest.author);
+      }
+      if (latest.summary && latest.summary !== result.summary) {
+        updateReaderSummary(result.id, latest.summary);
+        return;
+      }
+    } catch (error) {
+      console.warn('后台摘要和作者暂未刷新', error.message);
+      return;
+    }
+  }
+}
+
 async function submitUrl() {
   if (urlImportInProgress) return;
   const url = $('url-input').value.trim();
   if (!url) { $('url-input').focus(); return; }
   if (!/^https?:\/\/.+/.test(url)) {
-    showResult(false, '请输入有效的网页链接（以 http:// 或 https:// 开头）');
+    showResult('url', false, '请输入有效的网页链接（以 http:// 或 https:// 开头）');
     return;
   }
   urlImportInProgress = true;
@@ -21184,14 +21354,14 @@ async function submitUrl() {
     if (!(await isServerReachable(2500))) {
       enqueuePendingKnowledgeLink(url);
       $('url-input').value = '';
-      showResult(true, `
+      showResult('url', true, `
         <strong>已加入待上传知识队列</strong><br>
-        <span style="font-size:12px;color:#166534">恢复 Tailscale 连接后会自动解析并收录。</span>
+        <span class="submit-result-detail">恢复 Tailscale 连接后会自动解析并收录。</span>
       `);
       showToast('链接已保存到待上传知识队列');
       return;
     }
-    showProgress('正在提交网页链接…');
+    showProgress('url', '正在提交网页链接…');
     const progress = $('submit-progress');
     progress.classList.add('url-import-glow');
     const glow = startSummaryGenerationGlow(progress, '正在提交网页链接…', null);
@@ -21202,7 +21372,7 @@ async function submitUrl() {
 
     const open = collectedArticleButton(res.id);
     if (res.duplicate && !open) {
-      showResult(false, `<strong>${escapeHtml(res.message || '该内容已在知识库中')}</strong>`);
+      showResult('url', false, `<strong>${escapeHtml(res.message || '该内容已在知识库中')}</strong>`);
       return;
     }
     if (!res.duplicate && res.success === false) throw new Error(res.message || '网页收录失败');
@@ -21210,7 +21380,7 @@ async function submitUrl() {
       (res.domains || []).join('、') || '综合法律',
       res.ai_summary_pending ? 'AI 摘要已安排在后台生成' : res.ai_summary ? 'AI 摘要' : '',
     ].filter(Boolean).join(' · ');
-    showResult(true, `
+    showResult('url', true, `
       <div class="url-import-result">
         <div class="url-import-heading">
           <strong><svg class="reader-icon" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>${res.duplicate ? '已在知识库中' : '收录成功'}</strong>
@@ -21221,8 +21391,8 @@ async function submitUrl() {
         ${res.summary ? `<p>${escapeHtml(truncate(res.summary, 120))}</p>` : ''}
       </div>
     `);
-    $('submit-result').scrollIntoView({ block: 'nearest' });
     if (res.duplicate) return;
+    refreshImportedSummary(res);
     loadArticles();
     loadStats();
     loadDomains();
@@ -21231,9 +21401,9 @@ async function submitUrl() {
     if (!(await isServerReachable(1500))) {
       enqueuePendingKnowledgeLink(url);
       $('url-input').value = '';
-      showResult(true, `
+      showResult('url', true, `
         <strong>已加入待上传知识队列</strong><br>
-        <span style="font-size:12px;color:#166534">当前无法连接 Mac，恢复 Tailscale 后会自动收录。</span>
+        <span class="submit-result-detail">当前无法连接 Mac，恢复 Tailscale 后会自动收录。</span>
       `);
       showToast('链接已保存到待上传知识队列');
       return;
@@ -21243,7 +21413,7 @@ async function submitUrl() {
     const message = aborted
       ? '超过 2 分钟未收到收录结果，请检查知识库和链接状态'
       : (e.message || '请稍后重试');
-    showResult(false, `<strong>✗ 失败</strong><br>${escapeHtml(message)}`);
+    showResult('url', false, `<strong>收录失败</strong><br>${escapeHtml(message)}`);
   } finally {
     urlImportInProgress = false;
     $('btn-submit-url').disabled = false;
@@ -21254,9 +21424,11 @@ async function submitUrl() {
 async function toggleFeishuArticleSettings() {
   const panel = $('feishu-article-settings');
   if (!panel) return;
-  const opening = panel.style.display === 'none';
-  panel.style.display = opening ? 'block' : 'none';
-  if (!opening) return;
+  const toggle = $('feishu-article-toggle');
+  panel.hidden = !panel.hidden;
+  toggle.setAttribute('aria-expanded', String(!panel.hidden));
+  if (panel.hidden) return;
+  toggle.scrollIntoView({ block: 'start' });
   const hint = $('feishu-article-settings-result');
   if (hint) hint.textContent = '正在读取已保存的设置…';
   try {
@@ -21318,18 +21490,37 @@ async function openFeishuArticleForm() {
   }
 }
 
-function fileImportRecognitionTag({vision_used: visionUsed, ocr_used: ocrUsed}) {
-  const recognition = [visionUsed && '视觉模型识读', ocrUsed && '扫描件 OCR'].filter(Boolean).join(' · ');
-  return recognition
-    ? `<span style="display:inline-block;background:#fef3c7;color:#92400e;border-radius:20px;padding:1px 8px;font-size:11px;margin-top:2px;margin-left:4px">${recognition}</span>`
-    : '';
+function showDocumentImportResult(source, res) {
+  if (res.duplicate) {
+    showResult(source, false, `<strong>${escapeHtml(res.message)}</strong>`);
+    return;
+  }
+  const meta = [
+    (res.domains || []).join('、') || '综合法律',
+    res.ai_summary_pending ? 'AI 摘要正在后台生成' : res.ai_summary ? 'AI 摘要' : '',
+    res.vision_used && '视觉模型识读', res.ocr_used && '扫描件 OCR', res.pdf_pages && '页面图片版',
+  ].filter(Boolean).join(' · ');
+  showResult(source, true, `
+    <div class="url-import-result">
+      <div class="url-import-heading"><strong>收录成功</strong></div>
+      <h4>${escapeHtml(res.title)}</h4>
+      <small>${escapeHtml(meta)}</small>
+      ${res.summary ? `<p>${escapeHtml(truncate(res.summary, 120))}</p>` : ''}
+    </div>
+  `);
+  refreshImportedSummary(res);
+  loadArticles();
+  loadStats();
+  loadDomains();
+  loadAuthors();
 }
 
 async function submitFile() {
+  if ($('btn-submit-file').disabled) return;
   const file = $('file-input').files[0];
-  if (!file) { alert('请先选择文件'); return; }
+  if (!file) { $('file-drop-zone').focus(); showToast('请先选择文件', 'warning'); return; }
   const pdfImageMode = !!(($('pdf-image-mode')?.checked)) && /\.pdf$/i.test(file.name);
-  showProgress(pdfImageMode
+  showProgress('file', pdfImageMode
     ? `正在渲染 PDF 页面「${file.name}」…（保留原始排版，扫描页逐页识读）`
     : `正在解析文档「${file.name}」…（扫描页逐页识读，可能需要几分钟）`);
   try {
@@ -21339,69 +21530,26 @@ async function submitFile() {
     // 扫描页逐页识读可能耗时较长。
     const res = await apiFetch('/api/submit/file', { method: 'POST', body: form, timeoutMs: 600000 });
 
-    // 检查是否是重复文章
-    if (res.duplicate) {
-      showResult(false, `<strong>⚠️ ${escapeHtml(res.message)}</strong>`);
-      return;
-    }
-
-    const aiTag = res.ai_summary_pending
-      ? `<span style="display:inline-block;background:#e0f2fe;color:#0369a1;border-radius:20px;padding:1px 8px;font-size:11px;margin-top:2px">✨ AI 摘要正在后台生成</span>`
-      : (res.ai_summary
-        ? `<span style="display:inline-block;background:#e0f2fe;color:#0369a1;border-radius:20px;padding:1px 8px;font-size:11px;margin-top:2px">✨ AI 摘要</span>`
-        : '');
-    const pdfPagesTag = res.pdf_pages
-      ? `<span style="display:inline-block;background:#ede9fe;color:#5b21b6;border-radius:20px;padding:1px 8px;font-size:11px;margin-top:2px;margin-left:4px">🖼 页面图片版</span>`
-      : '';
-    showResult(true, `
-      <strong>✓ 收录成功</strong><br>
-      <span style="font-weight:600">${escapeHtml(res.title)}</span><br>
-      <span style="font-size:12px;color:#166534">领域：${(res.domains || []).join('、') || '综合法律'}</span>
-      ${aiTag}${fileImportRecognitionTag(res)}${pdfPagesTag}<br>
-      <span style="font-size:12px;color:#166534;margin-top:4px;display:block">${escapeHtml(truncate(res.summary, 120))}</span>
-    `);
-    loadArticles();
-    loadStats();
-    loadDomains();
-    loadAuthors();
+    showDocumentImportResult('file', res);
   } catch (e) {
-    showResult(false, `<strong>✗ 失败</strong><br>${escapeHtml(e.message)}`);
+    showResult('file', false, `<strong>收录失败</strong><br>${escapeHtml(e.message)}`);
   }
 }
 
 async function submitLocalPath() {
+  if ($('btn-submit-localpath').disabled) return;
   const path = $('localpath-input').value.trim();
   if (!path) { $('localpath-input').focus(); return; }
-  showProgress('正在读取并解析文件…（扫描页逐页识读，可能需要几分钟）');
+  showProgress('localpath', '正在读取并解析文件…（扫描页逐页识读，可能需要几分钟）');
   try {
     const form = new FormData();
     form.append('path', path);
     // 扫描页逐页识读可能耗时较长。
     const res = await apiFetch('/api/submit/localpath', { method: 'POST', body: form, timeoutMs: 600000 });
 
-    // 检查是否是重复文章
-    if (res.duplicate) {
-      showResult(false, `<strong>⚠️ ${escapeHtml(res.message)}</strong>`);
-      return;
-    }
-    const aiTag = res.ai_summary_pending
-      ? `<span style="display:inline-block;background:#e0f2fe;color:#0369a1;border-radius:20px;padding:1px 8px;font-size:11px;margin-top:2px">✨ AI 摘要正在后台生成</span>`
-      : (res.ai_summary
-        ? `<span style="display:inline-block;background:#e0f2fe;color:#0369a1;border-radius:20px;padding:1px 8px;font-size:11px;margin-top:2px">✨ AI 摘要</span>`
-        : '');
-    showResult(true, `
-      <strong>✓ 收录成功</strong><br>
-      <span style="font-weight:600">${escapeHtml(res.title)}</span><br>
-      <span style="font-size:12px;color:#166534">领域：${(res.domains || []).join('、') || '综合法律'}</span>
-      ${aiTag}${fileImportRecognitionTag(res)}<br>
-      <span style="font-size:12px;color:#166534;margin-top:4px;display:block">${escapeHtml(truncate(res.summary, 120))}</span>
-    `);
-    loadArticles();
-    loadStats();
-    loadDomains();
-    loadAuthors();
+    showDocumentImportResult('localpath', res);
   } catch (e) {
-    showResult(false, `<strong>✗ 失败</strong><br>${escapeHtml(e.message)}`);
+    showResult('localpath', false, `<strong>收录失败</strong><br>${escapeHtml(e.message)}`);
   }
 }
 
@@ -21423,8 +21571,8 @@ function setNationalLawMode(mode, skipResume = false) {
     $(`national-law-mode-${name}`).setAttribute('aria-pressed', String(name === mode));
   }
   $('national-law-scope').textContent = checking
-    ? '比对知识库与官方版本，确认后再更新正文'
-    : '按名称检索有效及尚未生效的法律法规';
+    ? '与官方版本比对，确认后更新'
+    : '仅检索有效及尚未生效的法规';
   if (checking) {
     if (!skipResume) resumeNationalLawScan();
   } else {
@@ -21487,7 +21635,7 @@ function nationalLawResult(law, articleId, keyword = '') {
 
 function nationalLawImportControl(articleId) {
   if (articleId) return `<span class="national-law-saved"><svg class="reader-icon" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>已收录</span>${collectedArticleButton(articleId)}`;
-  return `<button type="button" class="btn-secondary national-law-add" onclick="importNationalLaw(this.closest('[data-bbbs]').dataset.bbbs, this)"><svg class="reader-icon" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>收录到知识库</button>`;
+  return `<button type="button" class="btn-secondary national-law-add" aria-label="收录到知识库" onclick="importNationalLaw(this.closest('[data-bbbs]').dataset.bbbs, this)">收录</button>`;
 }
 
 function clearNationalLawSearch() {
@@ -22681,6 +22829,7 @@ const SHORTCUT_KEY_ROWS = [
   ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
   ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
   ['z', 'x', 'c', 'v', 'b', 'n', 'm'],
+  ['ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight'],
 ];
 const DEFAULT_SHORTCUT_BINDINGS = Object.freeze({
   '1': { actionId: 'all_knowledge', modifiers: ['alt'] },
@@ -22791,6 +22940,9 @@ function getShortcutActions() {
     { id: 'add_knowledge', label: '添加知识', category: '知识库', run: openSubmitModal },
     { id: 'ask_results', label: '基于当前结果问答', category: '检索与问答', run: openCurrentResultsAskPanel },
     { id: 'prepaid_expense', label: '新增垫付费用', category: '案件工作', run: openPrepaidExpenseEntryShortcut },
+    { id: 'toggle_sidebar', label: '折叠/展开侧边栏', category: '界面与管理', run: () => toggleSidebar() },
+    { id: 'page_back', label: '返回到上一页面', category: '界面与管理', run: () => navigateWorkspacePage(false) },
+    { id: 'page_forward', label: '撤销返回上一页面', category: '界面与管理', run: () => navigateWorkspacePage(true) },
     { id: 'page_overview', label: '页面总览', category: '界面与管理', run: toggleOpenPagesOverview },
     { id: 'tools', label: '打开效率中心', category: '界面与管理', run: () => window.toolsMenuOpen ? window.closeToolsMenu?.() : window.openToolsMenu?.() },
     { id: 'toggle_theme', label: '切换深浅模式', category: '界面与管理', run: toggleTheme },
@@ -22811,7 +22963,7 @@ function loadShortcutBindings() {
   const validKeys = new Set(SHORTCUT_KEY_ROWS.flat());
   const validActions = new Set(getShortcutActions().map(action => action.id));
   try {
-    const saved = JSON.parse(localStorage.getItem(SHORTCUT_BINDINGS_KEY) || 'null');
+    const saved = JSON.parse(readWorkspaceValue(SHORTCUT_BINDINGS_KEY) || 'null');
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return cloneDefaultShortcutBindings();
     const clean = {};
     Object.entries(saved).forEach(([key, binding]) => {
@@ -22828,12 +22980,22 @@ function loadShortcutBindings() {
   }
 }
 
-function saveShortcutBindings(bindings) {
-  try { localStorage.setItem(SHORTCUT_BINDINGS_KEY, JSON.stringify(bindings)); } catch (_) { /* ignore */ }
+async function saveShortcutBindings(bindings) {
+  try {
+    await writeWorkspaceValue(SHORTCUT_BINDINGS_KEY, JSON.stringify(bindings));
+    return true;
+  } catch (error) {
+    showToast(error?.name === 'QuotaExceededError' ? '本机存储空间不足，快捷键未保存' : '快捷键未保存，请检查本机存储权限后重试', 'warning');
+    return false;
+  }
 }
 
 function shortcutModifierLabel(modifier) {
   return (SHORTCUT_WINDOWS ? { meta: 'Win', alt: 'Alt', ctrl: 'Ctrl', shift: 'Shift' } : { meta: '⌘', alt: '⌥', ctrl: '⌃', shift: '⇧' })[modifier] || modifier;
+}
+
+function shortcutKeyLabel(key) {
+  return ({ArrowLeft:'←', ArrowUp:'↑', ArrowDown:'↓', ArrowRight:'→'})[key] || key.toUpperCase();
 }
 
 function formatShortcut(binding, key, words = false) {
@@ -22842,7 +23004,7 @@ function formatShortcut(binding, key, words = false) {
     ? { meta: 'Command', alt: 'Option', ctrl: 'Control', shift: 'Shift' }
     : { meta: '⌘', alt: '⌥', ctrl: '⌃', shift: '⇧' };
   const modifiers = ['ctrl', 'alt', 'shift', 'meta'].filter(item => binding.modifiers.includes(item)).map(item => labels[item]);
-  return words || SHORTCUT_WINDOWS ? `${modifiers.join(' + ')} + ${key.toUpperCase()}` : `${modifiers.join('')}${key.toUpperCase()}`;
+  return words || SHORTCUT_WINDOWS ? `${modifiers.join(' + ')} + ${shortcutKeyLabel(key)}` : `${modifiers.join('')}${shortcutKeyLabel(key)}`;
 }
 
 function shortcutActionLabel(actionId) {
@@ -22851,6 +23013,8 @@ function shortcutActionLabel(actionId) {
 }
 
 function shortcutKeyFromEvent(event) {
+  const arrow = event.code || event.key;
+  if (/^Arrow(Left|Up|Down|Right)$/.test(arrow)) return arrow;
   if (window.ApexSearchShortcut) return window.ApexSearchShortcut.keyFromEvent(event);
   if (/^Key[A-Z]$/.test(event.code || '')) return event.code.slice(3).toLowerCase();
   if (/^Digit[0-9]$/.test(event.code || '')) return event.code.slice(5);
@@ -22860,7 +23024,7 @@ function shortcutKeyFromEvent(event) {
 }
 
 function isShortcutEditableTarget(target) {
-  return Boolean(target?.closest?.('input, textarea, select, [contenteditable="true"], [role="textbox"]'));
+  return Boolean(target?.isContentEditable || target?.closest?.('input, textarea, select, [contenteditable="true"], [role="textbox"]'));
 }
 
 // AI增强页面打开后提问输入框自动聚焦：若仍按“可编辑元素一律拦截”，
@@ -22902,9 +23066,11 @@ function focusCurrentKnowledgeSearch() {
 }
 
 function handleCustomShortcutEvent(event) {
-  if (event.defaultPrevented || event.repeat) return false;
+  if (event.defaultPrevented || event.repeat || event.isComposing) return false;
   const key = shortcutKeyFromEvent(event);
   if (!key) return false;
+  if (key.startsWith('Arrow') && (isShortcutEditableTarget(event.target) ||
+      !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey))) return false;
   const binding = loadShortcutBindings()[key];
   if (!binding) return false;
   const matches = event.metaKey === binding.modifiers.includes('meta')
@@ -22983,9 +23149,9 @@ function renderShortcutKeyboard() {
     return `<div class="shortcut-key-row shortcut-key-row-${rowIndex + 1}">${keys.map(key => {
       const binding = bindings[key];
       const action = binding ? actionMap.get(binding.actionId) : null;
-      return `<button type="button" class="shortcut-key ${binding ? 'bound' : 'unbound'} ${selectedShortcutKey === key ? 'selected' : ''}" onclick="openShortcutEditor('${key}')" aria-label="${key.toUpperCase()}，${binding ? `${formatShortcut(binding, key, true)}，${action?.label || ''}` : '未绑定'}">
-        <span class="shortcut-key-letter">${escapeHtml(key.toUpperCase())}</span>
-        <span class="shortcut-key-combo">${binding ? escapeHtml(formatShortcut(binding, key)) : '未绑定'}</span>
+      return `<button type="button" class="shortcut-key ${binding ? 'bound' : 'unbound'} ${selectedShortcutKey === key ? 'selected' : ''}" onclick="openShortcutEditor('${key}')" aria-label="${shortcutKeyLabel(key)}，${binding ? `${formatShortcut(binding, key, true)}，${action?.label || ''}` : '未绑定'}">
+        <span class="shortcut-key-letter">${escapeHtml(shortcutKeyLabel(key))}</span>
+        <span class="shortcut-key-combo">${binding && key.startsWith('Arrow') ? '已绑定 · ' : ''}${escapeHtml(formatShortcut(binding, key))}</span>
         <strong>${action ? escapeHtml(action.label) : '点击设置'}</strong>
       </button>`;
     }).join('')}</div>`;
@@ -23005,9 +23171,9 @@ function renderShortcutEditor() {
   const options = Object.entries(grouped).map(([category, actions]) => `<optgroup label="${escapeHtml(category)}">${actions.map(action => `<option value="${action.id}" ${binding?.actionId === action.id ? 'selected' : ''}>${escapeHtml(action.label)}</option>`).join('')}</optgroup>`).join('');
   editor.hidden = false;
   editor.innerHTML = `
-    <div class="shortcut-editor-key" aria-hidden="true">${escapeHtml(selectedShortcutKey.toUpperCase())}</div>
+    <div class="shortcut-editor-key" aria-hidden="true">${escapeHtml(shortcutKeyLabel(selectedShortcutKey))}</div>
     <div class="shortcut-editor-fields">
-      <label><span>执行动作</span><select id="shortcut-action-select"><option value="">选择知识库功能…</option>${options}</select></label>
+      <label><span>执行动作</span><select id="shortcut-action-select"><option value="">选择执行动作…</option>${options}</select></label>
       <fieldset><legend>组合键</legend>${(SHORTCUT_WINDOWS ? ['alt', 'ctrl', 'shift', ...(selectedModifiers.includes('meta') ? ['meta'] : [])] : ['meta', 'alt', 'ctrl', 'shift']).map(modifier => `<label class="shortcut-modifier"><input type="checkbox" value="${modifier}" ${selectedModifiers.includes(modifier) ? 'checked' : ''}><span>${shortcutModifierLabel(modifier)}</span><small>${SHORTCUT_WINDOWS ? shortcutModifierLabel(modifier) : ({ meta: 'Command', alt: 'Option', ctrl: 'Control', shift: 'Shift' })[modifier]}</small></label>`).join('')}</fieldset>
     </div>
     <div class="shortcut-editor-actions">
@@ -23043,7 +23209,7 @@ function selectBulkShortcutModifier(side, modifier) {
   document.querySelectorAll(`[data-bulk-${side}]`).forEach(button => button.setAttribute('aria-pressed', String(button.dataset[side === 'from' ? 'bulkFrom' : 'bulkTo'] === modifier)));
 }
 
-function replaceShortcutModifiers() {
+async function replaceShortcutModifiers() {
   const status = document.getElementById('shortcut-bulk-status');
   if (shortcutBulkFrom === shortcutBulkTo) { if (status) status.textContent = '请选择不同的功能键'; return; }
   const bindings = loadShortcutBindings();
@@ -23052,12 +23218,14 @@ function replaceShortcutModifiers() {
   for (const [key, binding] of Object.entries(bindings)) {
     if (!binding.modifiers.includes(shortcutBulkFrom)) continue;
     const modifiers = [...new Set(binding.modifiers.map(item => item === shortcutBulkFrom ? shortcutBulkTo : item))];
-    if (isReservedShortcut(key, modifiers)) { skipped.push(key.toUpperCase()); continue; }
+    if (isReservedShortcut(key, modifiers)) { skipped.push(shortcutKeyLabel(key)); continue; }
     bindings[key] = {...binding, modifiers}; count++;
   }
   if (count) {
-    try { localStorage.setItem(SHORTCUT_BINDINGS_KEY, JSON.stringify(bindings)); }
-    catch (_) { if (status) status.textContent = '保存失败，请检查本机存储'; return; }
+    if (!await saveShortcutBindings(bindings)) {
+      if (status) status.textContent = '快捷键未保存，原组合键保持不变';
+      return;
+    }
     renderShortcutKeyboard(); renderShortcutEditor();
   }
   if (status) status.textContent = count || skipped.length
@@ -23065,29 +23233,33 @@ function replaceShortcutModifiers() {
     : '没有使用所选原功能键的快捷键';
 }
 
-function saveShortcutEditor() {
-  if (!selectedShortcutKey) return;
+async function saveShortcutEditor() {
+  const key = selectedShortcutKey;
+  if (!key) return;
   const actionId = document.getElementById('shortcut-action-select')?.value || '';
   const modifiers = Array.from(document.querySelectorAll('#shortcut-editor .shortcut-modifier input:checked')).map(input => input.value);
-  if (!actionId) return showToast('请先选择要执行的知识库功能');
+  if (!actionId) return showToast('请先选择要执行的动作');
   if (!modifiers.length) return showToast('请至少选择一个组合键');
-  const reserved = isReservedShortcut(selectedShortcutKey, modifiers);
+  const reserved = isReservedShortcut(key, modifiers);
   if (reserved) return showToast('该组合键由系统功能保留，请换一个组合');
   const bindings = loadShortcutBindings();
-  bindings[selectedShortcutKey] = { actionId, modifiers };
-  saveShortcutBindings(bindings);
+  bindings[key] = { actionId, modifiers };
+  if (!await saveShortcutBindings(bindings)) return;
   const action = getShortcutActions().find(item => item.id === actionId);
-  showToast(`${formatShortcut(bindings[selectedShortcutKey], selectedShortcutKey, true)} 已绑定“${action?.label || '动作'}”`);
-  closeShortcutEditor();
+  showToast(`${formatShortcut(bindings[key], key, true)} 已绑定“${action?.label || '动作'}”`);
+  if (selectedShortcutKey === key) closeShortcutEditor();
+  else renderShortcutKeyboard();
 }
 
-function unbindShortcutKey() {
-  if (!selectedShortcutKey) return;
+async function unbindShortcutKey() {
+  const key = selectedShortcutKey;
+  if (!key) return;
   const bindings = loadShortcutBindings();
-  delete bindings[selectedShortcutKey];
-  saveShortcutBindings(bindings);
-  showToast(`${selectedShortcutKey.toUpperCase()} 已取消绑定`);
-  closeShortcutEditor();
+  delete bindings[key];
+  if (!await saveShortcutBindings(bindings)) return;
+  showToast(`${shortcutKeyLabel(key)} 已取消绑定`);
+  if (selectedShortcutKey === key) closeShortcutEditor();
+  else renderShortcutKeyboard();
 }
 
 function setShortcutKeyFilter(filter) {
@@ -23095,8 +23267,9 @@ function setShortcutKeyFilter(filter) {
   renderShortcutKeyboard();
 }
 
-function resetShortcutBindings() {
-  try { localStorage.removeItem(SHORTCUT_BINDINGS_KEY); } catch (_) { /* ignore */ }
+async function resetShortcutBindings() {
+  // 保存空值标记，避免备用存储在下次启动时恢复旧绑定。
+  if (!await saveShortcutBindings(null)) return;
   selectedShortcutKey = '';
   const filter = document.getElementById('shortcut-key-filter');
   if (filter) filter.value = 'all';
@@ -23608,7 +23781,41 @@ function handleAuthorKeydown(e) {
   }
 }
 
+function updateReaderAuthor(articleId, author) {
+  if (!author) return;
+  const owns = article => Number(article?.id) === Number(articleId);
+  const tabs = tabState.tabs.filter(tab => tab.type === TAB_TYPES.ARTICLE && owns(tab.data?.article));
+  const listed = state.articles?.find(owns);
+  const articles = [listed, state.currentArticle, ...tabs.map(tab => tab.data.article)].filter(owns);
+  const tag = '作者:' + author;
+  if (articles.length && articles.every(a => a.tags?.includes(tag))) return;
+  for (const article of articles) {
+    article.tags = [tag, ...(article.tags || []).filter(t => !t.startsWith('作者:'))];
+  }
+  function refreshMeta(element, article) {
+    if (!element) return;
+    element.innerHTML = renderArticleDetailMeta(article);
+    setupArticleTagRows(element);
+  }
+  for (const tab of tabs) refreshMeta($(tab.id)?.querySelector('.tab-article-meta'), tab.data.article);
+  if (owns(state.currentArticle) && $('detail-modal')?.classList.contains('open')) {
+    refreshMeta($('detail-meta'), state.currentArticle);
+  }
+  if (state.author || (state.q && state.searchScope === 'author')) {
+    loadArticles();
+  } else if (listed) {
+    const badge = $('article-grid')?.querySelector('.article-card[data-article-id="' + Number(articleId) + '"] .meta-tag.author');
+    if (badge) {
+      badge.title = '作者：' + author;
+      badge.querySelector('span').textContent = author;
+    }
+  }
+  _allAuthors = null;
+  loadAuthors();
+}
+
 async function saveAuthor() {
+  const articleId = currentArticleId;
   const newAuthor = $('edit-author-input').value.trim();
   if (!newAuthor) {
     alert('请输入作者名称');
@@ -23618,13 +23825,10 @@ async function saveAuthor() {
   try {
     const form = new FormData();
     form.append('author', newAuthor);
-    await apiFetch(`/api/articles/${currentArticleId}/author`, { method: 'PUT', body: form });
+    await apiFetch(`/api/articles/${articleId}/author`, { method: 'PUT', body: form });
 
     closeEditAuthorModal();
-    // 原地刷新当前文章标签页，保留顶部导航和标签状态
-    await refreshCurrentArticleView(currentArticleId);
-    // 刷新作者列表
-    loadAuthors();
+    updateReaderAuthor(articleId, newAuthor);
   } catch (e) {
     alert('更新作者失败：' + e.message);
   }
@@ -23645,7 +23849,11 @@ function updateReaderSummary(articleId, summary) {
   const owns = article => Number(article?.id) === Number(articleId);
   if (owns(state.currentArticle)) state.currentArticle.summary = summary;
   const listed = state.articles?.find(owns);
-  if (listed) listed.summary = summary;
+  if (listed) {
+    listed.summary = summary;
+    const card = $('article-grid')?.querySelector(`.article-card[data-article-id="${Number(articleId)}"] .card-summary`);
+    if (card) card.innerHTML = renderArticleListSummary(listed, state.searchScope || 'all');
+  }
   for (const tab of tabState.tabs) {
     if (tab.type !== TAB_TYPES.ARTICLE || Number(tab.data?.articleId) !== Number(articleId)) continue;
     if (tab.data.article) tab.data.article.summary = summary;
@@ -26235,6 +26443,80 @@ function jumpToNote(noteId) {
       showToast('加载笔记失败', 'error');
     });
 }
+// 启动偏好、快捷键、首页布局和标签共用同一台设备的存储。某个键写满后一直使用独立的
+// IndexedDB 记录，避免空间恢复时旧 localStorage 值再次覆盖新选择。
+const CASE_HOME_LAYOUT_KEY = 'cm_home_layout_v1';
+const workspaceFallback = new Map();
+const workspacePending = new Map();
+let workspaceDB = null;
+function loadWorkspaceFallback(keys) {
+  let timeout, expired = false;
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('stella-local-workspace', 1);
+    timeout = setTimeout(() => reject(new Error('工作区设置读取超时')), 1500);
+    request.onupgradeneeded = () => request.result.createObjectStore('workspace');
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error('工作区设置暂不可用'));
+    request.onsuccess = () => {
+      const db = request.result;
+      if (expired) return db.close();
+      db.onversionchange = () => db.close();
+      const tx = db.transaction('workspace');
+      const values = new Map();
+      for (const key of keys) {
+        const read = tx.objectStore('workspace').get(key);
+        read.onsuccess = () => { if (typeof read.result === 'string') values.set(key, read.result); };
+      }
+      tx.onabort = () => { db.close(); reject(tx.error); };
+      tx.oncomplete = () => {
+        if (expired) return db.close();
+        resolve({db, values});
+      };
+    };
+  }).then(({db, values}) => {
+    workspaceDB = db;
+    values.forEach((value, key) => workspaceFallback.set(key, value));
+  }, error => {
+    expired = true;
+    console.warn('工作区备用存储不可用，继续使用本机设置', error?.name);
+  }).finally(() => clearTimeout(timeout));
+}
+
+function readWorkspaceValue(key) {
+  if (workspacePending.has(key)) return workspacePending.get(key).value;
+  if (workspaceFallback.has(key)) return workspaceFallback.get(key);
+  try { return localStorage.getItem(key); } catch (_) { return null; }
+}
+
+async function writeWorkspaceValue(key, value) {
+  if (readWorkspaceValue(key) === value) return;
+  if (!workspaceFallback.has(key) && !workspacePending.has(key)) {
+    try {
+      localStorage.setItem(key, value);
+      if (localStorage.getItem(key) === value) return;
+    } catch (error) {
+      if (!workspaceDB) throw error;
+    }
+  }
+  // 同一个对象仓库的读写事务按创建顺序提交。界面只反映最后一次点击。
+  const pending = { value };
+  workspacePending.set(key, pending);
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = workspaceDB.transaction('workspace', 'readwrite');
+      tx.objectStore('workspace').put(value, key);
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+      // Queue the commit now, before a reload can discard the pending success event.
+      tx.commit?.();
+    });
+    workspaceFallback.set(key, value);
+  } catch (error) {
+    if (workspacePending.get(key) === pending) throw error;
+  } finally {
+    if (workspacePending.get(key) === pending) workspacePending.delete(key);
+  }
+}
 
 /* ─────────────────────────────────────────────
    主题切换
@@ -26397,78 +26679,6 @@ const OPEN_PAGES_HOLD_DURATION_KEY = 'legal_kb_open_pages_hold_duration_ms';
 const DEFAULT_OPEN_PAGES_HOLD_DURATION_MS = 800;
 const OPEN_PAGES_COMMAND_SIDE_KEY = 'legal_kb_open_pages_command_side';
 const DEFAULT_OPEN_PAGES_COMMAND_SIDE = 'left';
-
-// 启动偏好和标签共用同一台设备的存储。某个键写满后一直使用独立的
-// IndexedDB 记录，避免空间恢复时旧 localStorage 值再次覆盖新选择。
-const workspaceFallback = new Map();
-const workspacePending = new Map();
-let workspaceDB = null;
-function loadWorkspaceFallback() {
-  let timeout, expired = false;
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open('stella-local-workspace', 1);
-    timeout = setTimeout(() => reject(new Error('工作区设置读取超时')), 1500);
-    request.onupgradeneeded = () => request.result.createObjectStore('workspace');
-    request.onerror = () => reject(request.error);
-    request.onblocked = () => reject(new Error('工作区设置暂不可用'));
-    request.onsuccess = () => {
-      const db = request.result;
-      if (expired) return db.close();
-      db.onversionchange = () => db.close();
-      const tx = db.transaction('workspace');
-      const values = new Map();
-      for (const key of [LAUNCH_WORKSPACE_KEY, LAUNCH_WHEN_READY_KEY, LAUNCH_DURATION_KEY, WORKSPACE_RELOAD_KEY]) {
-        const read = tx.objectStore('workspace').get(key);
-        read.onsuccess = () => { if (typeof read.result === 'string') values.set(key, read.result); };
-      }
-      tx.onabort = () => { db.close(); reject(tx.error); };
-      tx.oncomplete = () => {
-        if (expired) return db.close();
-        resolve({db, values});
-      };
-    };
-  }).then(({db, values}) => {
-    workspaceDB = db;
-    values.forEach((value, key) => workspaceFallback.set(key, value));
-  }, error => {
-    expired = true;
-    console.warn('工作区备用存储不可用，继续使用本机设置', error?.name);
-  }).finally(() => clearTimeout(timeout));
-}
-
-function readWorkspaceValue(key) {
-  if (workspacePending.has(key)) return workspacePending.get(key).value;
-  if (workspaceFallback.has(key)) return workspaceFallback.get(key);
-  try { return localStorage.getItem(key); } catch (_) { return null; }
-}
-
-async function writeWorkspaceValue(key, value) {
-  if (readWorkspaceValue(key) === value) return;
-  if (!workspaceFallback.has(key) && !workspacePending.has(key)) {
-    try {
-      localStorage.setItem(key, value);
-      if (localStorage.getItem(key) === value) return;
-    } catch (error) {
-      if (!workspaceDB) throw error;
-    }
-  }
-  // 同一个对象仓库的读写事务按创建顺序提交。界面只反映最后一次点击。
-  const pending = { value };
-  workspacePending.set(key, pending);
-  try {
-    await new Promise((resolve, reject) => {
-      const tx = workspaceDB.transaction('workspace', 'readwrite');
-      tx.objectStore('workspace').put(value, key);
-      tx.oncomplete = resolve;
-      tx.onabort = () => reject(tx.error);
-    });
-    workspaceFallback.set(key, value);
-  } catch (error) {
-    if (workspacePending.get(key) === pending) throw error;
-  } finally {
-    if (workspacePending.get(key) === pending) workspacePending.delete(key);
-  }
-}
 
 async function saveLaunchSetting(key, value) {
   const write = writeWorkspaceValue(key, String(value));
@@ -26728,9 +26938,8 @@ function syncBrandLogoAppearance(logo = getSavedBrandLogo()) {
 
   if (!custom) {
     document.getElementById('custom-brand-logo')?.removeAttribute('src');
-    document.getElementById('ask-welcome-brand-logo')?.removeAttribute('src');
     for (const image of targets) {
-      if (image.id === 'tab-bar-brand-logo' || image.id === 'settings-brand-logo-preview') {
+      if (image.id === 'tab-bar-brand-logo' || image.id === 'settings-brand-logo-preview' || image.id === 'ask-welcome-brand-logo') {
         image.src = KNOWLEDGE_BRAND_LOGO_DEFAULT;
       } else if (image.id === 'kb-launch-brand-logo') {
         image.src = KNOWLEDGE_LAUNCH_LOGO_DEFAULT;
@@ -29303,7 +29512,10 @@ async function initApp() {
     history.replaceState(null, '', startupUrl.href);
   }
   state.bodyCache.clear();
-  await loadWorkspaceFallback();
+  await loadWorkspaceFallback([
+    LAUNCH_WORKSPACE_KEY, LAUNCH_WHEN_READY_KEY, LAUNCH_DURATION_KEY,
+    WORKSPACE_RELOAD_KEY, SHORTCUT_BINDINGS_KEY, CASE_HOME_LAYOUT_KEY,
+  ]);
   window.configureStellaLaunch?.(getLaunchDurationMs(), launchWhenReadyEnabled());
   const launchWorkspace = launchWorkspaceForNavigation(startupUrl);
   const restoredWorkspace = restoreTabsState(launchWorkspace);
@@ -29561,11 +29773,20 @@ async function initApp() {
   }
   const launchReadingArticle = Number(launchParams.get('open_reading_article') || 0);
   const launchReadingNote = Number(launchParams.get('open_reading_note') || 0);
-  if (Number.isSafeInteger(launchReadingArticle) && launchReadingArticle > 0 && Number.isSafeInteger(launchReadingNote) && launchReadingNote > 0) {
-    launchParams.delete('open_reading_article'); launchParams.delete('open_reading_note');
+  if (Number.isSafeInteger(launchReadingArticle) && launchReadingArticle > 0) {
+    const askArticle = launchParams.get('ask_article') === '1';
+    launchParams.delete('open_reading_article'); launchParams.delete('open_reading_note'); launchParams.delete('ask_article');
     const query = launchParams.toString();
     history.replaceState(null, '', `${location.pathname}${query ? `?${query}` : ''}${location.hash}`);
-    window.setTimeout(() => openArticleAndHighlightNote(launchReadingArticle, launchReadingNote), 0);
+    window.setTimeout(() => {
+      if (Number.isSafeInteger(launchReadingNote) && launchReadingNote > 0) {
+        openArticleAndHighlightNote(launchReadingArticle, launchReadingNote);
+      } else if (askArticle) {
+        openArticleAskPanel(launchReadingArticle);
+      } else {
+        openArticleInTab(launchReadingArticle, '文章详情');
+      }
+    }, 0);
   }
   const launchResearchCaseId = Number(launchParams.get('open_case_research') || 0);
   if (launchResearchCaseId) {
@@ -31682,16 +31903,29 @@ function positionAskPopupMenu(button, menu, { above = false, align = 'right' } =
   menu.style.right = 'auto';
   menu.style.bottom = 'auto';
   menu.style.width = `${width}px`;
-  const preferredLeft = align === 'left' ? anchor.left - pane.left : anchor.right - pane.left - width;
+  const compactDepth = menu.id === 'ask-reasoning-menu' && rightEdge - leftEdge - width < 100;
+  const preferredLeft = compactDepth ? (leftEdge + rightEdge - width) / 2
+    : align === 'left' ? anchor.left - pane.left : anchor.right - pane.left - width;
   menu.style.left = `${Math.max(leftEdge, Math.min(preferredLeft, rightEdge - width))}px`;
   menu.style.zIndex = '5000';
   const below = Math.max(0, bottomEdge - (anchor.bottom - pane.top + 8));
-  const aboveSpace = Math.max(0, anchor.top - pane.top - 8 - topEdge);
+  let anchorTop = anchor.top - pane.top;
+  if (menu.id === 'ask-reasoning-menu') {
+    const card = button.closest('.ask-composer-card')?.getBoundingClientRect();
+    // In a drawer or a narrow window, keep the draft visible when the whole
+    // popover fits above the composer. Short windows keep the button anchor.
+    if (card && card.width - width < 180 && card.top - pane.top - topEdge >= menu.scrollHeight + 10) {
+      const prompts = panel.querySelector('#ask-case-hub-prompts:not([hidden])')?.getBoundingClientRect();
+      anchorTop = prompts && prompts.top - pane.top - topEdge >= menu.scrollHeight + 10
+        ? prompts.top - pane.top : card.top - pane.top;
+    }
+  }
+  const aboveSpace = Math.max(0, anchorTop - 8 - topEdge);
   const opensAbove = above ? aboveSpace > below : below < 180 && aboveSpace > below;
   menu.style.maxHeight = `${Math.max(0, Math.min(preferredHeight, opensAbove ? aboveSpace : below))}px`;
   if (isSourcePanel) menu.dataset.dock = opensAbove ? 'above' : 'below';
   else if (menu.id !== 'ask-model-menu') menu.style.overflowY = 'auto';
-  menu.style.top = `${opensAbove ? Math.max(topEdge, anchor.top - pane.top - menu.offsetHeight - 8) : anchor.bottom - pane.top + 8}px`;
+  menu.style.top = `${opensAbove ? Math.max(topEdge, anchorTop - menu.offsetHeight - 8) : anchor.bottom - pane.top + 8}px`;
 }
 
 function positionAskSkillMenu(button, menu) {
@@ -31825,24 +32059,11 @@ function selectAskSkill(id) {
 // ── 夸克网盘文件夹范围（大浮窗：关键词搜索 + 目录浏览） ──────────
 let askQuarkScopeTab = 'search';
 let askQuarkScopeFilter = 'all';
-let askQuarkScopeLastResults = [];
+let askQuarkScopeLastResults = null;
+let askQuarkScopeSearchId = 0;
+let askQuarkSavedScopes = [];
 let askQuarkBrowseStack = [{ fid: '', name: '我的网盘' }];
 const askQuarkScopeNameCache = new Map();
-
-function askQuarkScopeIcon(item) {
-  const paths = {
-    folder: '<path d="M1.8 4.6h4.5l1.5 1.7h6.4v6.1H1.8z"/>',
-    video: '<rect x="2.2" y="3.8" width="11.6" height="8.4" rx="1.9"/><path d="M7 6.4l3 1.6-3 1.6z"/>',
-    audio: '<path d="M8 2.6v7.4M8 10a2.7 2.7 0 1 1-2.7-2.7M8 10.2V4.2l6-1.2v6.6a2.7 2.7 0 1 1-2.7-2.7"/>',
-    image: '<rect x="2.2" y="3.2" width="11.6" height="9.6" rx="1.8"/><circle cx="5.6" cy="6.5" r="1.15"/><path d="m2.6 11.3 3.6-3.4 2.4 2.2 2.2-2 2.6 2.6"/>',
-    doc: '<path d="M4 2.4h5.2l2.8 2.8v8.4H4z"/><path d="M9.2 2.4v2.8H12M6.4 8.4h3.2M6.4 10.9h3.2"/>',
-    zip: '<rect x="2.4" y="2.4" width="11.2" height="11.2" rx="1.6"/><path d="M7 2.4v2.2M9 2.4v2.2M7 6.4v2.2M9 6.4v2.2M7 10.4v1.4"/>',
-    app: '<rect x="2.4" y="2.4" width="11.2" height="11.2" rx="2.4"/><path d="M5 5.2h6M5 8h6M5 10.8h3.4"/>',
-    other: '<path d="M4.4 2.2h4.9l2.3 2.3v9.3H4.4z"/>',
-  };
-  const key = item.is_folder ? 'folder' : ({ 1: 'video', 2: 'audio', 3: 'image', 4: 'doc', 7: 'zip', 8: 'app' }[item.category] || 'other');
-  return `<span class="ask-quark-scope-kindicon${item.is_folder ? ' is-folder' : ''}"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">${paths[key] || paths.other}</svg></span>`;
-}
 
 function askQuarkScopeBytes(size) {
   const value = Number(size) || 0;
@@ -31883,47 +32104,64 @@ function askQuarkScopeMeta(item) {
   const parts = [item.category_label || (item.is_folder ? '文件夹' : '文件')];
   if (item.is_folder) parts.push(item.item_count ? `${item.item_count} 项` : '空');
   else parts.push(askQuarkScopeBytes(item.size));
-  const time = askQuarkScopeTime(item.updated_at);
-  if (time) parts.push(time);
   return parts.join(' · ');
 }
 
 function askQuarkScopeRow(item, context) {
-  const selected = askQuarkFolderScopes.some(scope => scope.fid === item.fid);
-  const location = context === 'browse' ? askQuarkBrowseLocationOf(item) : askQuarkScopeLocationOf(item);
-  const locationHtml = location
-    ? `<span class="ask-quark-scope-row-loc" title="${escapeHtml(location)}"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.6 12.8 4.4 3.2l9 1.4-1.8 9.6-3.8-1.6-2 2.8z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>${escapeHtml(location)}</span>`
-    : '';
-  let actions = '';
-  if (item.is_folder) {
-    const browseAction = context === 'browse' ? 'enter' : 'browse';
-    const browseBtn = `<button type="button" class="ghost" data-quark-action="${browseAction}" data-fid="${escapeHtml(item.fid)}" data-name="${escapeHtml(item.name)}">浏览</button>`;
-    const addBtn = selected
-      ? '<span class="ask-quark-scope-added">已添加</span>'
-      : `<button type="button" class="primary" data-quark-action="add" data-fid="${escapeHtml(item.fid)}" data-name="${escapeHtml(item.name)}">添加</button>`;
-    actions = `${browseBtn}${addBtn}`;
-  }
-  const rowTitle = item.is_folder ? '' : ' title="文件仅用于查看类型与位置，不能设为问答范围"';
-  return `<div class="ask-quark-scope-row${selected ? ' selected' : ''}"${rowTitle} data-fid="${escapeHtml(item.fid)}">${askQuarkScopeIcon(item)}<div class="ask-quark-scope-row-main"><span class="ask-quark-scope-row-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span><span class="ask-quark-scope-row-meta">${escapeHtml(askQuarkScopeMeta(item))}</span>${locationHtml}</div>${actions ? `<div class="ask-quark-scope-row-actions">${actions}</div>` : ''}</div>`;
+  const {fid, name, is_folder: folder} = item;
+  const location = context === 'browse' ? askQuarkBrowseLocationOf(item) : askQuarkScopeLocationOf(item) || item.location;
+  const detail = [askQuarkScopeMeta(item), location].filter(Boolean).join(' · ');
+  const meta = askQuarkScopeTime(item.updated_at);
+  return ApexFilePicker.row({path: fid, name, is_directory: folder}, {
+    rowClass: 'ask-quark-scope-row', nameClass: 'ask-quark-scope-row-name',
+    data: {fid, name, context}, column: true, detail, meta,
+    title: [name, detail, meta, !folder && '文件仅供查看，不能设为问答范围'].filter(Boolean).join('\n'),
+    selectable: !!folder && context !== 'locate',
+    checked: folder && askQuarkFolderScopes.some(scope => scope.fid === fid),
+    checkLabel: `限定文件夹 ${name}`, openLabel: `浏览 ${name}`,
+  });
+}
+
+function attachAskQuarkPicker(host) {
+  host.classList.add('apf-picker');
+  ApexFilePicker.attach(host, {
+    change(fid, checked, event, row) {
+      if (checked) addAskQuarkScope(fid, row.dataset.name);
+      else removeAskQuarkScope(fid);
+    },
+    open(fid, event, row) {
+      event.stopPropagation();
+      if (row.dataset.context === 'browse') enterAskQuarkScopeBrowse(fid, row.dataset.name);
+      else openAskQuarkScopeBrowse(fid, row.dataset.name);
+      document.querySelector('#ask-quark-scope-modal-crumb .current')?.focus();
+    },
+  });
 }
 
 function renderAskQuarkScopes() {
   const summary = document.getElementById('ask-quark-scope-summary');
   if (summary) {
-    summary.textContent = askQuarkFolderScopes.length
-      ? `严格限定 ${askQuarkFolderScopes.length} 个文件夹`
+    summary.textContent = askQuarkSavedScopes.length
+      ? `严格限定 ${askQuarkSavedScopes.length} 个文件夹`
       : '未限定文件夹；按问题检索整个网盘';
   }
   renderAskQuarkScopeModalSummary();
   renderAskQuarkScopeSelected();
+  // Keep the focused checkbox, scroll position and both tabs in sync without
+  // issuing another metered directory search on each selection.
+  const selected = new Set(askQuarkFolderScopes.map(folder => folder.fid));
+  document.querySelectorAll('#ask-quark-scope-overlay .apf-check').forEach(box => {
+    box.checked = selected.has(box.closest('.apf-row').dataset.path);
+  });
+  updateAskQuarkScopeAddCurrent();
 }
 
 function renderAskQuarkScopeModalSummary() {
   const el = document.getElementById('ask-quark-scope-modal-summary');
   if (!el) return;
   el.textContent = askQuarkFolderScopes.length
-    ? `已选 ${askQuarkFolderScopes.length} 个文件夹：${askQuarkFolderScopes.map(folder => folder.name).join('、')}`
-    : '尚未限定文件夹；保存后将按问题检索整个网盘。';
+    ? `已选 ${askQuarkFolderScopes.length} 个文件夹`
+    : '未限定文件夹，按问题检索整个网盘。';
 }
 
 function renderAskQuarkScopeSelected() {
@@ -31931,8 +32169,8 @@ function renderAskQuarkScopeSelected() {
   if (!host) return;
   askQuarkScopeCacheNames(askQuarkFolderScopes);
   host.innerHTML = askQuarkFolderScopes.length
-    ? askQuarkFolderScopes.map(folder => `<span class="ask-quark-scope-chip">${askQuarkScopeIcon({ is_folder: true, category: 0 })}<span class="ask-quark-scope-chip-name" title="${escapeHtml(folder.name)}">${escapeHtml(folder.name)}</span><button type="button" title="移除" aria-label="移除 ${escapeHtml(folder.name)}" data-quark-action="remove" data-fid="${escapeHtml(folder.fid)}"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button></span>`).join('')
-    : '<span class="ask-quark-scope-empty">当前没有限定文件夹，问答时按问题检索整个网盘。</span>';
+    ? askQuarkFolderScopes.map(folder => `<span class="ask-quark-scope-chip">${ApexFilePicker.folderIcon}<span class="ask-quark-scope-chip-name" title="${escapeHtml(folder.name)}">${escapeHtml(folder.name)}</span><button type="button" title="移除" aria-label="移除 ${escapeHtml(folder.name)}" data-quark-action="remove" data-fid="${escapeHtml(folder.fid)}"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button></span>`).join('')
+    : '';
 }
 
 async function refreshAskQuarkFolderScopes(force = false) {
@@ -31942,6 +32180,7 @@ async function refreshAskQuarkFolderScopes(force = false) {
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || '读取夸克文件夹范围失败');
     askQuarkFolderScopes = Array.isArray(data.folders) ? data.folders : [];
+    askQuarkSavedScopes = askQuarkFolderScopes.slice();
     askQuarkScopesLoaded = true;
     renderAskQuarkScopes();
   } catch (error) {
@@ -31956,12 +32195,14 @@ function openAskQuarkScopeModal(event) {
   if (!overlay) return;
   overlay.hidden = false;
   document.body.classList.add('ask-quark-scope-open');
-  askQuarkScopeLastResults = [];
+  askQuarkScopeLastResults = null;
+  askQuarkScopeSearchId++;
+  for (const host of overlay.querySelectorAll('.ask-quark-scope-results, .ask-quark-scope-contents')) attachAskQuarkPicker(host);
   askQuarkBrowseStack = [{ fid: '', name: '我的网盘' }];
   setAskQuarkScopeTab('search');
-  renderAskQuarkScopeResults();
+  setAskQuarkScopeFilter(askQuarkScopeFilter);
   refreshAskQuarkFolderScopes(true);
-  setTimeout(() => document.getElementById('ask-quark-scope-modal-keyword')?.focus(), 80);
+  document.getElementById('ask-quark-scope-modal-keyword')?.focus();
 }
 
 function closeAskQuarkScopeModal(event) {
@@ -31969,6 +32210,8 @@ function closeAskQuarkScopeModal(event) {
   const overlay = document.getElementById('ask-quark-scope-overlay');
   if (!overlay || overlay.hidden) return;
   overlay.hidden = true;
+  askQuarkFolderScopes = askQuarkSavedScopes.slice();
+  renderAskQuarkScopes();
   document.body.classList.remove('ask-quark-scope-open');
   const opener = document.querySelector('#ask-quark-scope-panel .ask-quark-scope-toggle');
   if (opener?.getClientRects().length) opener.focus({preventScroll:true});
@@ -31977,21 +32220,32 @@ function closeAskQuarkScopeModal(event) {
 function setAskQuarkScopeTab(tab) {
   if (!['search', 'browse'].includes(tab)) return;
   askQuarkScopeTab = tab;
-  document.querySelectorAll('#ask-quark-scope-overlay [data-quark-scope-tab]').forEach(btn => btn.classList.toggle('active', btn.dataset.quarkScopeTab === tab));
+  document.querySelectorAll('#ask-quark-scope-overlay [data-quark-scope-tab]').forEach(btn => {
+    const active = btn.dataset.quarkScopeTab === tab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-controls', 'ask-quark-scope-pane-' + btn.dataset.quarkScopeTab);
+    btn.setAttribute('aria-selected', String(active));
+    btn.tabIndex = active ? 0 : -1;
+  });
   const searchPane = document.getElementById('ask-quark-scope-pane-search');
   const browsePane = document.getElementById('ask-quark-scope-pane-browse');
   if (searchPane) searchPane.hidden = tab !== 'search';
   if (browsePane) browsePane.hidden = tab !== 'browse';
   const tip = document.getElementById('ask-quark-scope-modal-tip');
   if (tip) tip.textContent = tab === 'search'
-    ? '输入名称关键词查找文件与文件夹，可查看类型与所在位置'
-    : '从搜索结果进入文件夹逐级浏览；官方检索按名称匹配，列表可能不完整';
+    ? '勾选文件夹限定范围，点击名称逐级浏览'
+    : '夸克按名称匹配，列表可能不完整';
   if (tab === 'browse') renderAskQuarkScopeBrowse();
 }
 
-function setAskQuarkScopeFilter(filter, button) {
+function setAskQuarkScopeFilter(filter) {
   askQuarkScopeFilter = filter === 'folder' ? 'folder' : 'all';
-  document.querySelectorAll('#ask-quark-scope-overlay [data-quark-scope-filter]').forEach(item => item.classList.toggle('active', item.dataset.quarkScopeFilter === askQuarkScopeFilter));
+  document.querySelectorAll('#ask-quark-scope-overlay [data-quark-scope-filter]').forEach(item => {
+    const active = item.dataset.quarkScopeFilter === askQuarkScopeFilter;
+    item.classList.toggle('active', active);
+    item.setAttribute('aria-pressed', String(active));
+  });
   renderAskQuarkScopeResults();
 }
 
@@ -32000,6 +32254,7 @@ async function searchAskQuarkScopeItems(event) {
   const input = document.getElementById('ask-quark-scope-modal-keyword');
   const keyword = input?.value.trim() || '';
   if (!keyword) return showToast('请输入要查找的名称关键词', 'warning');
+  const requestId = ++askQuarkScopeSearchId;
   const results = document.getElementById('ask-quark-scope-modal-results');
   if (results) results.innerHTML = '<div class="ask-quark-scope-empty">正在查找…</div>';
   try {
@@ -32009,10 +32264,12 @@ async function searchAskQuarkScopeItems(event) {
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || '查找失败');
+    if (requestId !== askQuarkScopeSearchId) return;
     askQuarkScopeLastResults = data.folders || [];
     askQuarkScopeCacheNames(askQuarkScopeLastResults);
     renderAskQuarkScopeResults();
   } catch (error) {
+    if (requestId !== askQuarkScopeSearchId) return;
     if (results) results.innerHTML = `<div class="ask-quark-scope-empty">${escapeHtml(error.message)}</div>`;
     showToast(error.message, 'error');
   }
@@ -32021,12 +32278,11 @@ async function searchAskQuarkScopeItems(event) {
 function renderAskQuarkScopeResults() {
   const results = document.getElementById('ask-quark-scope-modal-results');
   if (!results) return;
-  const foldersOnly = askQuarkScopeFilter === 'folder';
-  const items = askQuarkScopeLastResults.filter(item => !foldersOnly || item.is_folder);
-  if (!askQuarkScopeLastResults.length) {
-    results.innerHTML = '<div class="ask-quark-scope-empty">输入关键词后查找夸克网盘中的文件与文件夹；结果会显示类型和所在位置。</div>';
+  if (!askQuarkScopeLastResults) {
+    results.innerHTML = '<div class="ask-quark-scope-empty">输入名称查找文件或文件夹。勾选文件夹限定范围，点击名称浏览内容。</div>';
     return;
   }
+  const items = askQuarkScopeLastResults.filter(item => askQuarkScopeFilter !== 'folder' || item.is_folder);
   results.innerHTML = items.length
     ? items.map(item => askQuarkScopeRow(item, 'search')).join('')
     : '<div class="ask-quark-scope-empty">没有找到匹配内容，换个关键词试试。</div>';
@@ -32047,10 +32303,20 @@ function askQuarkBrowseLocationOf(item) {
   return compact.join(' / ');
 }
 
+function updateAskQuarkScopeAddCurrent() {
+  const addBtn = document.getElementById('ask-quark-scope-add-current');
+  const current = askQuarkBrowseStack[askQuarkBrowseStack.length - 1];
+  const selected = current?.fid && askQuarkFolderScopes.some(scope => scope.fid === current.fid);
+  if (addBtn) {
+    addBtn.hidden = !current?.fid;
+    addBtn.disabled = !!selected;
+    addBtn.innerHTML = selected ? '已添加当前文件夹' : '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg> 添加当前文件夹';
+  }
+}
+
 function renderAskQuarkScopeBrowse() {
   const crumb = document.getElementById('ask-quark-scope-modal-crumb');
   const contents = document.getElementById('ask-quark-scope-modal-contents');
-  const addBtn = document.getElementById('ask-quark-scope-add-current');
   if (!crumb || !contents) return;
   const current = askQuarkBrowseStack[askQuarkBrowseStack.length - 1];
   crumb.innerHTML = askQuarkBrowseStack.map((node, index) => {
@@ -32058,20 +32324,15 @@ function renderAskQuarkScopeBrowse() {
     const label = node.name || '我的网盘';
     return `<button type="button" ${last ? 'class="current"' : ''} data-quark-action="crumb" data-index="${index}">${escapeHtml(label)}</button>`;
   }).join('<span class="ask-quark-scope-crumb-sep">/</span>');
-  const selected = current?.fid && askQuarkFolderScopes.some(scope => scope.fid === current.fid);
-  if (addBtn) {
-    addBtn.hidden = !current?.fid;
-    addBtn.disabled = !!selected;
-    addBtn.innerHTML = selected ? '已添加当前文件夹' : '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg> 添加当前文件夹';
-  }
+  updateAskQuarkScopeAddCurrent();
   if (!current?.fid) {
     contents.innerHTML = `<div class="ask-quark-scope-browse-empty">
-      <p>先在「关键词搜索」中查找文件夹，点击文件夹右侧的「浏览」即可进入逐级浏览；也可以直接输入名称定位：</p>
+      <p>输入文件夹名称定位，或点击搜索结果中的文件夹名称浏览内容。</p>
       <div class="ask-quark-scope-searchbar mini">
-        <input id="ask-quark-scope-browse-locate" type="search" autocomplete="off" placeholder="输入文件夹名称定位">
+        <label class="apf-search"><input id="ask-quark-scope-browse-locate" type="search" autocomplete="off" placeholder="输入文件夹名称定位" aria-label="定位夸克文件夹"></label>
         <button type="button" onclick="locateAskQuarkScopeFolder(event)">定位</button>
       </div>
-      <div id="ask-quark-scope-browse-locate-results"></div>
+      <div id="ask-quark-scope-browse-locate-results" class="apf-picker"></div>
     </div>`;
     return;
   }
@@ -32090,7 +32351,8 @@ async function loadAskQuarkScopeBrowse() {
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || '读取文件夹内容失败');
-    askQuarkBrowseStack[askQuarkBrowseStack.length - 1] = { fid: current.fid, name: data.folder?.name || current.name };
+    if (current !== askQuarkBrowseStack[askQuarkBrowseStack.length - 1]) return;
+    current.name = data.folder?.name || current.name;
     const items = data.items || [];
     askQuarkScopeCacheNames(items);
     const notes = [];
@@ -32104,6 +32366,7 @@ async function loadAskQuarkScopeBrowse() {
           <button type="button" class="primary" data-quark-action="search-children">搜索子文件夹名称</button>
         </div>`;
   } catch (error) {
+    if (current !== askQuarkBrowseStack[askQuarkBrowseStack.length - 1]) return;
     contents.innerHTML = `<div class="ask-quark-scope-browse-empty"><p>${escapeHtml(error.message)}</p></div>`;
   }
 }
@@ -32125,7 +32388,7 @@ async function locateAskQuarkScopeFolder(event) {
     const folders = (data.folders || []).filter(item => item.is_folder);
     askQuarkScopeCacheNames(folders);
     if (host) host.innerHTML = folders.length
-      ? folders.map(item => `<div class="ask-quark-scope-row">${askQuarkScopeIcon(item)}<div class="ask-quark-scope-row-main"><span class="ask-quark-scope-row-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span><span class="ask-quark-scope-row-meta">${escapeHtml(askQuarkScopeMeta(item))}</span></div><div class="ask-quark-scope-row-actions"><button type="button" class="primary" data-quark-action="browse" data-fid="${escapeHtml(item.fid)}" data-name="${escapeHtml(item.name)}">进入浏览</button></div></div>`).join('')
+      ? folders.map(item => askQuarkScopeRow(item, 'locate')).join('')
       : '<div class="ask-quark-scope-empty">没有找到匹配的文件夹。</div>';
   } catch (error) {
     if (host) host.innerHTML = `<div class="ask-quark-scope-empty">${escapeHtml(error.message)}</div>`;
@@ -32161,15 +32424,11 @@ function addAskQuarkScope(fid, name) {
   askQuarkFolderScopes.push({ fid, name: resolved });
   askQuarkScopeNameCache.set(fid, resolved);
   renderAskQuarkScopes();
-  renderAskQuarkScopeResults();
-  renderAskQuarkScopeBrowse();
 }
 
 function removeAskQuarkScope(fid) {
   askQuarkFolderScopes = askQuarkFolderScopes.filter(scope => scope.fid !== fid);
   renderAskQuarkScopes();
-  renderAskQuarkScopeResults();
-  renderAskQuarkScopeBrowse();
 }
 
 function addCurrentAskQuarkScope(event) {
@@ -32189,11 +32448,10 @@ async function saveAskQuarkScopes(event) {
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || '保存文件夹范围失败');
     askQuarkFolderScopes = data.folders || [];
+    askQuarkSavedScopes = askQuarkFolderScopes.slice();
     askQuarkScopesLoaded = true;
     askQuarkScopeCacheNames(askQuarkFolderScopes);
     renderAskQuarkScopes();
-    renderAskQuarkScopeResults();
-    renderAskQuarkScopeBrowse();
     showToast(askQuarkFolderScopes.length ? `已严格限定 ${askQuarkFolderScopes.length} 个夸克文件夹` : '已取消夸克文件夹范围限制');
   } catch (error) { showToast(error.message, 'error'); }
 }
@@ -32336,11 +32594,7 @@ document.addEventListener('click', event => {
     event.stopPropagation();
     const action = quarkAction.dataset.quarkAction;
     const fid = quarkAction.dataset.fid || '';
-    const name = quarkAction.dataset.name || '';
     if (action === 'remove') removeAskQuarkScope(fid);
-    else if (action === 'add') addAskQuarkScope(fid, name);
-    else if (action === 'browse') openAskQuarkScopeBrowse(fid, name);
-    else if (action === 'enter') enterAskQuarkScopeBrowse(fid, name);
     else if (action === 'crumb') {
       askQuarkBrowseStack = askQuarkBrowseStack.slice(0, Number(quarkAction.dataset.index) + 1);
       renderAskQuarkScopeBrowse();
@@ -32378,6 +32632,14 @@ document.addEventListener('click', event => {
 });
 
 document.addEventListener('keydown', event => {
+  if (event.isComposing) return;
+  if (event.target?.matches('[data-quark-scope-tab]') && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+    event.preventDefault();
+    const tab = event.key === 'Home' ? 'search' : event.key === 'End' ? 'browse' : askQuarkScopeTab === 'search' ? 'browse' : 'search';
+    setAskQuarkScopeTab(tab);
+    document.querySelector(`[data-quark-scope-tab="${tab}"]`)?.focus();
+    return;
+  }
   if (event.key === 'Enter' && event.target?.id === 'ask-quark-scope-modal-keyword') {
     event.preventDefault();
     searchAskQuarkScopeItems(event);
@@ -32393,11 +32655,12 @@ document.addEventListener('keydown', event => {
 
 document.addEventListener('keydown', event => {
   if (event.key !== 'Tab') return;
-  const panel = document.getElementById('ask-panel');
-  if (!panel?.classList.contains('open') || panel.classList.contains('ask-tabbed')) return;
+  const scope = document.querySelector('#ask-quark-scope-overlay:not([hidden])');
+  const panel = scope || document.getElementById('ask-panel');
+  if (!scope && (!panel?.classList.contains('open') || panel.classList.contains('ask-tabbed'))) return;
   const focusable = Array.from(panel.querySelectorAll(
     'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
-  )).filter(element => !element.hidden && element.getClientRects().length);
+  )).filter(element => !element.hidden && (!scope || element.tabIndex >= 0) && element.getClientRects().length);
   if (!focusable.length) {
     event.preventDefault();
     panel.focus();
@@ -33272,31 +33535,34 @@ function ensureAskCaseFilePicker() {
   overlay.id = 'ask-case-file-picker';
   overlay.className = 'case-timeline-modal-overlay ask-case-file-picker-overlay';
   overlay.onclick = event => { if (event.target === overlay) closeAskCaseFilePicker(); };
-  overlay.innerHTML = `<section class="case-timeline-modal ask-case-file-picker" role="dialog" aria-modal="true" aria-labelledby="ask-case-file-picker-title">
+  overlay.innerHTML = `<section class="case-timeline-modal ask-case-file-picker apf-picker" role="dialog" aria-modal="true" aria-labelledby="ask-case-file-picker-title">
     <header class="ask-case-file-picker-header">
-      <div>
+      <span class="ask-case-file-emblem" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round"><path d="M2.5 17.5V6.25A2.25 2.25 0 0 1 4.75 4h4.5l2.5 2.5H19a2 2 0 0 1 2 2V10"/><path d="M2.5 17.5 4.4 11a1.5 1.5 0 0 1 1.45-1.1h15a1.25 1.25 0 0 1 1.2 1.6l-1.85 6.9A2.1 2.1 0 0 1 18.15 20H4.5a2 2 0 0 1-2-2.5Z"/></svg></span>
+      <div class="ask-case-file-titles">
         <div class="ask-case-file-picker-heading"><h2 id="ask-case-file-picker-title">选择案件</h2><span id="ask-case-file-picker-step">第 1 步，共 2 步</span></div>
-        <p id="ask-case-file-picker-intro">仅显示已绑定本地文件夹的在办案件</p>
+        <p id="ask-case-file-picker-intro">已绑定本地文件夹的在办案件</p>
+        <div class="ask-case-file-current" id="ask-case-file-current" hidden>
+          <div class="ask-case-file-current-name"><strong id="ask-case-file-case-name"></strong><span id="ask-case-file-case-tags"></span></div>
+          <button class="ask-case-file-back" type="button" onclick="askCaseFilePickerBack()"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m9.5 4-4 4 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>更换案件</button>
+        </div>
       </div>
       <button type="button" class="case-timeline-icon-btn ask-case-file-picker-close" onclick="closeAskCaseFilePicker()" aria-label="关闭案件文件选择器"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
     </header>
     <div class="ask-case-file-picker-toolbar">
-      <div class="ask-case-file-current" id="ask-case-file-current" hidden>
-        <div class="ask-case-file-current-name"><strong id="ask-case-file-case-name"></strong><span id="ask-case-file-case-tags"></span></div>
-        <button class="ask-case-file-back" type="button" onclick="askCaseFilePickerBack()"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m9.5 4-4 4 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>更换案件</button>
-      </div>
-      <label class="article-case-link-searchbox"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4"/></svg><input id="ask-case-file-search" type="search" aria-label="搜索案件名称" placeholder="搜索案件名称" oninput="filterAskCaseFilePicker(this.value)"></label>
+      <label class="apf-search"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4"/></svg><input id="ask-case-file-search" type="search" aria-label="搜索案件名称" placeholder="搜索案件名称" oninput="filterAskCaseFilePicker(this.value)"></label>
     </div>
-    <label id="ask-case-file-whole-row" hidden>
-      <input type="checkbox" id="ask-case-file-whole" aria-labelledby="ask-case-file-whole-label" aria-describedby="ask-case-file-whole-description" onchange="toggleAskCaseWholeFolder(this.checked)">
-      <span><strong id="ask-case-file-whole-label">使用整个案件文件夹</strong><small id="ask-case-file-whole-description">包含子文件夹，排除 Stella 办案成果</small></span>
-    </label>
-    <div id="ask-case-read-mode" hidden>
-      <div role="group" aria-label="案件文件阅读方式" aria-describedby="ask-case-read-hint">
-        <button type="button" data-case-read-mode="smart" onclick="setAskCaseReadMode('smart')">智能检索</button>
-        <button type="button" data-case-read-mode="full" onclick="setAskCaseReadMode('full')">全卷审阅</button>
+    <div class="ask-case-file-scope">
+      <label id="ask-case-file-whole-row" hidden>
+        <input type="checkbox" class="apf-check" id="ask-case-file-whole" aria-labelledby="ask-case-file-whole-label" aria-describedby="ask-case-file-whole-description" onchange="toggleAskCaseWholeFolder(this.checked)">
+        <span><strong id="ask-case-file-whole-label">使用整个案件文件夹</strong><small id="ask-case-file-whole-description">包含子文件夹，排除 Stella 办案成果</small></span>
+      </label>
+      <div id="ask-case-read-mode" hidden>
+        <div role="group" aria-label="案件文件阅读方式" aria-describedby="ask-case-read-hint">
+          <button type="button" data-case-read-mode="smart" onclick="setAskCaseReadMode('smart')">智能检索</button>
+          <button type="button" data-case-read-mode="full" onclick="setAskCaseReadMode('full')">全卷审阅</button>
+        </div>
+        <small id="ask-case-read-hint" role="status"></small>
       </div>
-      <small id="ask-case-read-hint" role="status"></small>
     </div>
     <div class="ask-case-file-picker-path" id="ask-case-file-picker-path" role="status" hidden>文件列表</div>
     <div class="ask-case-file-picker-list" id="ask-case-file-picker-list"></div>
@@ -33307,6 +33573,10 @@ function ensureAskCaseFilePicker() {
       <button type="button" class="case-timeline-btn primary" id="ask-case-file-picker-confirm" onclick="confirmAskCaseFiles()" disabled>使用所选文件</button>
     </footer>
   </section>`;
+  ApexFilePicker.attach(overlay.querySelector('#ask-case-file-picker-list'), {
+    change: toggleAskCaseFile,
+    open: (path, event, row) => row.dataset.search ? locateAskTreeFolder(path) : toggleAskTreeFolder(path, event),
+  });
   overlay.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -33332,7 +33602,7 @@ function updateAskCaseFilePickerStage(caseItem = null) {
   const quick = askCaseFilePickerState.quickWhole;
   document.getElementById('ask-case-file-picker-title').textContent = quick ? '选择整个案件文件夹' : inFiles ? '选择案件文件' : '选择案件';
   document.getElementById('ask-case-file-picker-step').hidden = caseLocked || quick;
-  document.getElementById('ask-case-file-picker-intro').textContent = quick ? '选择案件后直接启用智能检索，包含子文件夹，排除 Stella 办案成果' : '仅显示已绑定本地文件夹的在办案件';
+  document.getElementById('ask-case-file-picker-intro').textContent = quick ? '选择案件后直接启用智能检索，包含子文件夹，排除 Stella 办案成果' : '已绑定本地文件夹的在办案件';
   document.getElementById('ask-case-file-picker-step').textContent = `第 ${inFiles ? 2 : 1} 步，共 2 步`;
   document.getElementById('ask-case-file-picker-intro').hidden = inFiles;
   document.getElementById('ask-case-file-current').hidden = !inFiles;
@@ -33349,7 +33619,7 @@ function updateAskCaseFilePickerStage(caseItem = null) {
   document.getElementById('ask-case-file-picker-footer').hidden = !inFiles;
   const input = document.getElementById('ask-case-file-search');
   input.value = '';
-  input.placeholder = inFiles ? '搜索当前案件文件' : '搜索案件名称';
+  input.placeholder = inFiles ? '搜索当前案件文件' : '搜索案件名称、案号或当事人';
   input.setAttribute('aria-label', input.placeholder);
   if (inFiles) {
     for (const attribute of ['role', 'aria-autocomplete', 'aria-expanded', 'aria-controls']) input.removeAttribute(attribute);
@@ -33393,7 +33663,9 @@ function closeAskCaseFilePicker() {
   askCaseFilePickerState.caseItem = null;
   document.getElementById('ask-case-file-picker')?.classList.remove('open');
   ApexCasePicker.get(document.getElementById('ask-case-file-search'))?.close();
-  askCaseFilePickerOpener?.focus({preventScroll:true});
+  const opener = askCaseFilePickerOpener?.getClientRects().length && askCaseFilePickerOpener !== document.body
+    ? askCaseFilePickerOpener : document.getElementById('ask-files-btn');
+  opener?.focus({preventScroll:true});
   askCaseFilePickerOpener = null;
 }
 
@@ -33402,11 +33674,8 @@ async function renderAskCaseChoices() {
   const list = document.getElementById('ask-case-file-picker-list');
   if (!input || !list) return;
   updateAskCaseFilePickerStage();
-  const picker = ApexCasePicker.attach({ input, menu: list, inline: true,
-    items: async query => {
-      const rows = ApexCasePicker.flatten(await ApexCasePicker.load(query)).filter(item => item.folder_bound);
-      return rows;
-    }, onSelect: item => {
+  const picker = ApexCasePicker.attach({ input, menu: list, inline: true, detailed: true,
+    filter: item => item.folder_bound, onSelect: item => {
       if (askCaseFilePickerState.preparation) return;
       askCaseFilePickerState.cases = [item];
       if (askCaseFilePickerState.quickWhole) {
@@ -33433,6 +33702,7 @@ async function selectAskCaseForFiles(caseId, options) {
   updateAskCaseFilePickerStage(item);
   document.getElementById('ask-case-file-whole').checked = !!state.wholeCase;
   state.searchResults = [];
+  state.items = [];
   state.treeChildren = new Map();
   state.treeExpanded = new Set();
   state.treeLoading = new Set();
@@ -33463,6 +33733,7 @@ async function loadAskTreeChildren(path) {
     return items;
   } catch (error) {
     if (state !== askCaseFilePickerState || state.caseItem !== caseItem) return [];
+    if (!path && document.getElementById('ask-case-file-search').value.trim()) return [];
     if (!path) document.getElementById('ask-case-file-picker-list').innerHTML = `<div class="article-case-link-empty error">${escapeHtml(error.message || '文件读取失败')}</div>`;
     else showToast(error.message || '文件夹读取失败', 'error');
     return [];
@@ -33474,7 +33745,9 @@ function renderAskCaseFileTree() {
   const state = askCaseFilePickerState;
   const list = document.getElementById('ask-case-file-picker-list');
   if (!list || !state.caseItem) return;
-  document.getElementById('ask-case-file-picker-path').textContent = '文件列表';
+  const active = document.activeElement;
+  const focusPath = list.contains(active) && active.closest('.apf-row')?.dataset.path;
+  const scroll = list.scrollTop;
   document.getElementById('ask-case-file-case-tags').innerHTML = renderFinderTagDots(state.folderTags.get(''));
   const rows = [];
   const walk = (items, depth) => (items || []).forEach(item => {
@@ -33482,67 +33755,68 @@ function renderAskCaseFileTree() {
     if (item.is_directory && state.treeExpanded.has(item.path)) walk(state.treeChildren.get(item.path), depth + 1);
   });
   walk(state.items, 0);
+  document.getElementById('ask-case-file-picker-path').textContent = '文件列表 · ' + rows.length + ' 项';
   list.innerHTML = rows.join('') || '<div class="article-case-link-empty" role="status">此文件夹中没有项目</div>';
   updateAskCaseFilePickerCount();
+  list.scrollTop = scroll;
+  if (focusPath) {
+    const row = list.querySelector('.apf-row[data-path="' + CSS.escape(focusPath) + '"]');
+    row?.querySelector(active.matches('.apf-open') ? '.apf-open' : '.apf-check')?.focus({preventScroll:true});
+  }
 }
 
 function askTreeRow(item, depth, search = false) {
   const state = askCaseFilePickerState;
-  const levelClass = `depth-${Math.min(depth, 6)}`;
-  const indent = Math.min(depth, 8);
-  const path = escapeHtml(item.path);
-  const name = escapeHtml(item.name);
-  const finderTags = renderFinderTagDots(item.finder_tags);
-  if (item.is_directory) {
-    const expanded = !search && state.treeExpanded.has(item.path);
-    const loading = !search && state.treeLoading.has(item.path);
-    const children = state.treeChildren.get(item.path);
-    const tail = item.ai_excluded ? '不纳入检索' : search ? path : children ? `${children.length} 项` : '';
-    const action = search ? 'locateAskTreeFolder(this.dataset.path)' : 'toggleAskTreeFolder(this.dataset.path, event)';
-    return `<div class="ask-file-picker-row folder ${levelClass} ${expanded ? 'expanded' : ''}" data-path="${path}" style="--depth:${indent}">
-      <input type="checkbox" aria-label="选择文件夹 ${path}" title="${item.ai_excluded ? '此目录不纳入检索' : '包含此文件夹及所有子文件夹'}" ${item.ai_excluded ? 'disabled data-unavailable' : ''} onchange="toggleAskCaseFile(this.parentElement.dataset.path, this.checked)">
-      <button type="button" class="ask-folder-open" data-path="${path}" title="${search ? '定位到 ' : ''}${path}" ${search ? '' : `aria-expanded="${expanded}"`} onclick="${action}">
-        <span class="ask-tree-chevron${loading ? ' loading' : ''}"></span><span class="ask-tree-icon">${renderFinderFolderIcon(item.finder_tags)}</span><span class="ask-tree-name">${name}</span><span class="ask-tree-tail">${finderTags}<small>${tail}</small></span>
-      </button>
-    </div>`;
-  }
-  const supported = !!item.ai_supported;
-  return `<label class="ask-file-picker-row file ${levelClass} ${supported ? '' : 'disabled'}" data-path="${path}" style="--depth:${indent}" title="${path}">
-    <input type="checkbox" ${supported ? '' : 'disabled data-unavailable'} ${item.ai_excluded ? 'data-excluded' : ''} onchange="toggleAskCaseFile(this.parentElement.dataset.path, this.checked)"><span class="ask-tree-icon"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.7V5.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.8v4h4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></span><span class="ask-tree-name">${name}</span><span class="ask-tree-tail">${finderTags}<small>${supported ? search ? path : escapeHtml(item.kind || item.extension || '文件') : '暂不支持问答'}</small></span>
-  </label>`;
+  const folder = item.is_directory;
+  const unavailable = folder ? item.ai_excluded : !item.ai_supported;
+  const expanded = folder && !search ? state.treeExpanded.has(item.path) : undefined;
+  const children = state.treeChildren.get(item.path);
+  const parent = item.path.split('/').slice(0, -1).join(' / ');
+  const kind = (item.kind || item.extension || '文件').replace(/^Microsoft /, '').replace(/ 文稿$/, '');
+  const meta = folder ? (unavailable ? '不纳入检索' : children ? children.length + ' 项' : '')
+    : unavailable ? '暂不支持问答' : kind;
+  return ApexFilePicker.row(item, {
+    rowClass: 'ask-file-picker-row ' + (folder ? 'folder' : 'file') + (expanded ? ' expanded' : ''),
+    depth: search ? 0 : depth, meta, expanded, loading: !search && state.treeLoading.has(item.path),
+    data: {search: search ? 'true' : null}, detail: search ? parent || '案件根目录' : '',
+    disabled: unavailable, checkData: {unavailable: unavailable ? '' : null, excluded: !folder && item.ai_excluded ? '' : null},
+    checkLabel: (folder ? '选择文件夹 ' : '选择文件 ') + item.path + (unavailable ? '，' + meta : ''),
+    checkTitle: folder ? (unavailable ? '此目录不纳入检索' : '包含此文件夹及所有子文件夹') : item.path,
+    openClass: 'ask-folder-open', openLabel: (search ? '定位到 ' : '') + item.name,
+    title: (folder && search ? '定位到 ' : '') + item.path,
+    iconHtml: folder ? renderFinderFolderIcon(item.finder_tags) : '',
+    extraHtml: renderFinderTagDots(item.finder_tags),
+  });
 }
 
 async function toggleAskTreeFolder(path, event) {
-  if (event) event.stopPropagation();
+  event?.stopPropagation();
   const state = askCaseFilePickerState;
   const caseItem = state.caseItem;
-  const restoreFocus = event?.currentTarget === document.activeElement;
-  const refresh = () => {
-    renderAskCaseFileTree();
-    if (restoreFocus) document.querySelector(`#ask-case-file-picker-list button[data-path="${CSS.escape(path)}"]`)?.focus({preventScroll:true});
-  };
   if (state.treeExpanded.has(path)) {
     state.treeExpanded.delete(path);
-    return refresh();
+    return renderAskCaseFileTree();
   }
   state.treeExpanded.add(path);
-  if (!state.treeChildren.has(path)) {
+  if (!state.treeChildren.has(path) && !state.treeLoading.has(path)) {
     state.treeLoading.add(path);
-    refresh();
+    renderAskCaseFileTree();
     await loadAskTreeChildren(path);
     if (state !== askCaseFilePickerState || state.caseItem !== caseItem) return;
     state.treeLoading.delete(path);
+    if (!state.treeChildren.has(path)) state.treeExpanded.delete(path);
     if (document.getElementById('ask-case-file-search').value.trim()) return;
   }
-  refresh();
+  renderAskCaseFileTree();
 }
 
-/** 搜索结果：按所在路径深度缩进展示，文件夹可定位回树。 */
+/** 搜索结果：并列展示父路径，文件夹可定位回树。 */
 function renderAskCaseSearchResults(items) {
   const list = document.getElementById('ask-case-file-picker-list');
   if (!list) return;
   document.getElementById('ask-case-file-picker-path').textContent = `搜索结果 · ${items.length} 项`;
-  const rows = items.map(item => askTreeRow(item, item.path.split('/').length - 1, true)).join('');
+  list.scrollTop = 0;
+  const rows = items.map(item => askTreeRow(item, 0, true)).join('');
   list.innerHTML = rows || '<div class="article-case-link-empty" role="status">没有找到匹配项</div>';
   updateAskCaseFilePickerCount();
 }
@@ -33570,7 +33844,8 @@ async function locateAskTreeFolder(target) {
     for (const row of rows) {
       if (row.getAttribute('data-path') === target) {
         row.classList.add('located');
-        row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        row.querySelector('.apf-open')?.focus({preventScroll:true});
+        row.scrollIntoView({block:'center', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
         break;
       }
     }
@@ -33625,9 +33900,9 @@ function filterAskCaseFilePicker(query) {
   const caseItem = state.caseItem;
   if (!caseItem) return;
   clearTimeout(askCaseFileSearchTimer);
+  const needle = query.trim();
+  if (!needle) { state.searchResults = []; return renderAskCaseFileTree(); }
   askCaseFileSearchTimer = setTimeout(async () => {
-    const needle = query.trim();
-    if (!needle) { state.searchResults = []; return renderAskCaseFileTree(); }
     const isCurrent = () => state === askCaseFilePickerState && state.caseItem === caseItem && document.getElementById('ask-case-file-search').value.trim() === needle;
     try {
       const response = await fetch(`/api/case-manager/cases/${caseItem.id}/local-files/search?q=${encodeURIComponent(needle)}&fuzzy=true`);
@@ -35508,18 +35783,19 @@ let askCaseHubVisionCheck = null;
 
 function openCaseHubKnowledge(caseId, caseTitle, scope, timelinePaths) {
   const returnTabId = tabState.activeTabId;
-  if (scope === 'case_articles') {
+  if (scope === 'case_articles' || scope === 'knowledge_only') {
     askLocalSourceMemory = null;
-    askContext = {type: 'combined', kinds: ['knowledge'], kb: {type: 'case_articles', caseId}};
+    askContext = {type: 'combined', kinds: ['knowledge'], kb: scope === 'case_articles' ? {type: 'case_articles', caseId} : null};
   } else {
-    const paths = Array.isArray(timelinePaths) ? [...new Set(timelinePaths.filter(path => typeof path === 'string' && path && path !== '__CASE_ROOT__'))] : null;
+    const paths = Array.isArray(timelinePaths) ? [...new Set(timelinePaths.filter(path => typeof path === 'string' && path && path !== '__CASE_ROOT__'))] : [];
     askContext = {type:'combined', kinds:['knowledge','files'], caseHub:true, mcpSources:[],
       kb:null, fada:{ids:null,title:'全部答问'},
-      files:{type:'case_files',caseId,caseTitle,wholeCase:!paths,...(paths ? {} : {caseReadMode:'smart'}),paths:paths || ['__CASE_ROOT__'],
-        files:paths ? paths.map(path => ({path,name:path.replace(/\/$/, '').split(/[\\/]/).pop()})) : []}};
+      files:{type:'case_files',caseId,caseTitle,wholeCase:!paths.length,...(paths.length ? {} : {caseReadMode:'smart'}),paths:paths.length ? paths : ['__CASE_ROOT__'],
+        files:paths.map(path => ({path,name:path.replace(/\/$/, '').split(/[\\/]/).pop()}))}};
   }
   askSourceMode = 'local_only';
   openAskPanel();
+  if (scope === 'knowledge_only') showToast('本次只检索知识库，未带入案件材料。可从「案件文件」手动添加。');
   const tab = currentAskWorkspaceTab();
   if (tab && tab.id !== returnTabId && tab.data?.returnTabId !== returnTabId) {
     tab.data = {...tab.data, returnTabId};
@@ -37392,7 +37668,10 @@ function buildAskModelSelect(catalog) {
     const options = group.models.map(model => {
       ASK_MODEL_LABELS[model.value] = model.label;
       const isDefault = model.value === catalog.default_model;
-      return `<option data-provider="${escapeAttr(group.provider)}" data-version="${escapeAttr(model.confirmation_version || '')}" value="${escapeAttr(model.value)}">${escapeHtml(model.label)}${isDefault ? '【默认】' : ''}</option>`;
+      const levels = model.reasoning_levels;
+      const reasoning = Array.isArray(levels)
+        ? ` data-levels="${escapeAttr(levels.join(','))}" data-effort="${escapeAttr(model.reasoning_default || '')}"` : '';
+      return `<option${reasoning} data-provider="${escapeAttr(group.provider)}" data-version="${escapeAttr(model.confirmation_version || '')}" value="${escapeAttr(model.value)}">${escapeHtml(model.label)}${isDefault ? '【默认】' : ''}</option>`;
     }).join('');
     return `<optgroup label="── ${escapeHtml(group.label)} ──">${options}</optgroup>`;
   }).join('') || '<option value="">暂无可选模型</option>';
@@ -37582,58 +37861,81 @@ function closeAskModelMenu() {
   if (button) button.setAttribute('aria-expanded', 'false');
 }
 
-const ASK_REASONING_LABELS = {fast:'快速', low:'轻度', high:'深度', max:'最深'};
+const ASK_REASONING_LABELS = {'':'默认', fast:'快速', minimal:'极轻', low:'轻度', medium:'均衡', high:'深度', xhigh:'超深', max:'最深'};
 let askReasoningSlider = null;
-function askReasoningForModel(model) {
-  if (!['deepseek-flash', 'deepseek-v4-pro'].includes(model)) return '';
+let askReasoningAnchor = null;
+function askReasoningOptions(model) {
+  const select = document.getElementById('ask-model-select');
+  const option = Array.from(select?.options || []).find(item => item.value === model);
+  if (!option) return [];
+  // Static offline options and older servers lack the capability projection.
+  if (option.dataset.levels == null) {
+    return ['deepseek-flash', 'deepseek-v4-pro'].includes(model) ? ['fast','low','high','max'] : [];
+  }
+  const levels = option.dataset.levels.split(',').filter(key => key && Object.hasOwn(ASK_REASONING_LABELS, key));
+  if (levels.length && !option.dataset.effort) levels.unshift('');
+  return levels;
+}
+function askReasoningForModel(model, options = askReasoningOptions(model)) {
+  if (!options.length) return '';
   const saved = localStorage.getItem('ask-reasoning-' + model);
-  return Object.hasOwn(ASK_REASONING_LABELS, saved) ? saved : (model === 'deepseek-v4-pro' ? 'high' : 'fast');
+  if (options.includes(saved)) return saved;
+  const select = document.getElementById('ask-model-select');
+  const option = Array.from(select?.options || []).find(item => item.value === model);
+  const fallback = option?.dataset.effort ?? (model === 'deepseek-v4-pro' ? 'high' : 'fast');
+  return options.includes(fallback) ? fallback : options[0];
 }
 function closeAskReasoningMenu() {
   const menu = document.getElementById('ask-reasoning-menu');
   if (menu) menu.hidden = true;
+  askReasoningAnchor?.disconnect();
   askReasoningSlider?.stop();
   document.getElementById('ask-reasoning-btn')?.setAttribute('aria-expanded', 'false');
 }
 function updateAskReasoningUI() {
   const model = document.getElementById('ask-model-select')?.value || '';
-  const effort = askReasoningForModel(model);
+  const options = askReasoningOptions(model);
   const picker = document.getElementById('ask-reasoning-picker');
-  if (picker) picker.hidden = !effort;
-  if (!effort) return closeAskReasoningMenu();
+  if (!picker) return;
+  if (picker.dataset.model !== model) closeAskReasoningMenu();
+  picker.dataset.model = model;
+  picker.hidden = options.length < 2;
+  if (picker.hidden) return closeAskReasoningMenu();
+  const effort = askReasoningForModel(model, options);
   const button = document.getElementById('ask-reasoning-btn');
-  if (button) {
-    button.disabled = false;
-    button.title = askSourceMode === 'public_web_cases' && !askContext ? '调节案例检索中的问题分析与案例核验思考深度' : '调节 DeepSeek 的思考深度';
-  }
-  const label = document.getElementById('ask-reasoning-label');
-  if (label) label.textContent = ASK_REASONING_LABELS[effort];
-  askReasoningSlider?.setValue(effort);
+  button.title = askSourceMode === 'public_web_cases' && !askContext
+    ? '调节案例检索中的问题分析与案例核验思考深度' : '调节当前模型的思考深度';
+  button.setAttribute('aria-label', '思考深度，' + ASK_REASONING_LABELS[effort]);
+  document.getElementById('ask-reasoning-label').textContent = ASK_REASONING_LABELS[effort];
+  const active = Math.round(3 * options.indexOf(effort) / (options.length - 1));
+  button.querySelectorAll('.ask-depth-meter i').forEach((bar, index) => bar.classList.toggle('filled', index <= active));
+  askReasoningSlider?.setValue(effort, options, ASK_REASONING_LABELS);
 }
 function toggleAskReasoningMenu(event) {
   event?.stopPropagation();
   const menu = document.getElementById('ask-reasoning-menu');
   const button = document.getElementById('ask-reasoning-btn');
   if (!menu || !button) return;
-  const opening = menu.hidden;
-  if (!opening) return closeAskReasoningMenu();
+  if (!menu.hidden) return closeAskReasoningMenu();
   ASK_WORKSPACE_MENUS.forEach(name => closeAskWorkspaceMenu(name));
   closeAskSkillMenu();
   closeAskPresetMenu();
   closeAskSearchMenu(); closeAskModelMenu(); closeAskMcpMenu();
-  menu.hidden = !opening;
-  button.setAttribute('aria-expanded', String(opening));
-  if (opening) {
-    if (!askReasoningSlider && window.StellaReasoningSlider) askReasoningSlider = window.StellaReasoningSlider.mount(menu, selectAskReasoning);
-    updateAskReasoningUI();
-    positionAskPopupMenu(button, menu, {above:true});
-    askReasoningSlider?.start();
-    setTimeout(() => { if (!menu.hidden) menu.querySelector('#ask-brain-control')?.focus({preventScroll:true}); }, 0);
-  }
+  askReasoningSlider ??= window.StellaReasoningSlider.mount(menu, selectAskReasoning);
+  updateAskReasoningUI();
+  menu.hidden = false;
+  button.setAttribute('aria-expanded', 'true');
+  const position = () => positionAskPopupMenu(button, menu, {above:true});
+  position();
+  // History and attachment changes can move the anchor without resizing the window.
+  askReasoningAnchor ??= new ResizeObserver(position);
+  askReasoningAnchor.observe(button.closest('.ask-composer-card'));
+  askReasoningAnchor.observe(menu.querySelector('.ask-brain-content'));
+  menu.querySelector('#ask-brain-control').focus({preventScroll:true});
 }
 function selectAskReasoning(effort) {
   const model = document.getElementById('ask-model-select')?.value || '';
-  if (!askReasoningForModel(model) || !Object.hasOwn(ASK_REASONING_LABELS, effort)) return;
+  if (!askReasoningOptions(model).includes(effort)) return;
   localStorage.setItem('ask-reasoning-' + model, effort);
   updateAskReasoningUI();
 }
@@ -37759,6 +38061,9 @@ async function applyAskPreset(id) {
   if (askContext?.type === 'case_database') return showToast('请在 AI 增强中调用问答搭配','warning');
   const select = document.getElementById('ask-model-select');
   if (!select || !Array.from(select.options).some(option => option.value === preset.model)) return showToast('搭配中的模型当前不可用，请先在 AI API 管理中启用','warning');
+  if (preset.reasoning_effort && !askReasoningOptions(preset.model).includes(preset.reasoning_effort)) {
+    return showToast('搭配中的思考档位已不可用，请重新选择后保存','warning');
+  }
   const oldModes = {'aluris_only':'mcp:aluris', 'national_law_only':'mcp:national_law', 'mcp_both':'mcp:aluris,national_law'};
   const mode = oldModes[preset.source_mode] || preset.source_mode;
   const mcp = mode.startsWith('mcp:') ? mode.slice(4).split(',') : preset.case_mcp_sources || [];
@@ -37778,7 +38083,7 @@ async function applyAskPreset(id) {
     applyCaseSearchSourceDefault(data.value);
     askSkillId = preset.skill_id || '';
     localStorage.setItem('ask-skill-id', askSkillId);
-    if (preset.reasoning_effort) localStorage.setItem('ask-reasoning-' + preset.model, preset.reasoning_effort);
+    if (preset.reasoning_effort != null) localStorage.setItem('ask-reasoning-' + preset.model, preset.reasoning_effort);
     selectAskModel(preset.model);
     if (scope) {
       askLocalSourceMemory = null;
@@ -37991,6 +38296,9 @@ async function sendAskQuestion() {
     if (!sameDraft() || askConversationTasks.has(requestHistoryKey)) return;
     if (modelSelect.value !== selectedModel) return showToast('模型已更改，请核对后重新发送。', 'warning');
     if (!await confirmAskModelUse(modelSelect) || !sameDraft()) return;
+    if (reasoningEffort && !askReasoningOptions(selectedModel).includes(reasoningEffort)) {
+      return showToast('模型支持的思考档位已更改，请核对后重新发送。', 'warning');
+    }
   }
 
   if (requestPreset?.exportPack) {

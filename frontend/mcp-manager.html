@@ -96,14 +96,24 @@
     input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
     input:disabled { background: #f5f5f7; color: var(--tertiary); }
     .field-help { margin: 8px 0 0; color: var(--tertiary); font-size: 11px; line-height: 1.5; }
-    .scope-search { display: flex; gap: 8px; margin-top: 12px; }
-    .scope-search input { min-width: 0; flex: 1; }
+    .scope-search { display: flex; align-items: center; gap: var(--apex-space-2); margin-top: var(--apex-space-3); }
+    .scope-search .apf-search { flex: 1; margin: 0; }
+    .scope-search .apf-search input { height: 34px; }
     .scope-search button { flex: 0 0 auto; }
-    .scope-list, .scope-results { display: grid; gap: 7px; margin-top: 10px; }
-    .scope-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; background: #fafafa; }
-    .scope-item span { min-width: 0; overflow: hidden; color: var(--secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-    .scope-item button { flex: 0 0 auto; padding: 5px 8px; border: 0; border-radius: 7px; background: var(--accent-soft); color: var(--kb-theme-ink); font-size: 11px; }
-    .scope-empty { padding: 10px; border: 1px dashed var(--line-strong); border-radius: 9px; color: var(--tertiary); font-size: 11px; line-height: 1.5; }
+    .scope-list:not(:empty), .scope-results:not(:empty) {
+      max-height: min(28vh, 240px); margin-top: var(--apex-space-2); padding: var(--apex-space-1);
+      overflow: auto; border: 1px solid var(--line); border-radius: var(--apex-radius-lg);
+    }
+    #quarkScopeField .apf-slot { display: none; }
+    #quarkScopeField .apf-body { cursor: default; }
+    .scope-item button {
+      flex: none; min-height: 28px; padding: var(--apex-space-1) var(--apex-space-3); border: none;
+      border-radius: var(--apex-radius-sm); background: var(--kb-theme-soft); color: var(--kb-theme-ink); font-size: 12px; font-weight: 600;
+    }
+    .scope-item [data-remove-scope] { background: var(--extension-fill); color: var(--secondary); }
+    .scope-item button:hover { background: var(--kb-theme-line); color: var(--kb-theme-ink); }
+    .scope-item button:focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: 2px; }
+    .scope-empty { padding: var(--apex-space-2); color: var(--secondary); font-size: 12px; line-height: 1.6; }
     .usage-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .usage-item { padding: 11px 12px; border: 1px solid var(--line); border-radius: 9px; background: #fafafa; }
     .usage-item small, .usage-item strong { display: block; }
@@ -192,6 +202,7 @@
   <script src="/static/color-theme.js?v=9"></script>
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
   <link rel="stylesheet" href="/static/settings-return.css?v=3">
+  <link rel="stylesheet" href="/static/apex-file-picker.css?v=20261217fp1">
   <script defer src="/static/settings-return.js?v=2"></script>
 </head>
 <body>
@@ -275,15 +286,18 @@
             保存后可点击“验证超大附件”；会话失效时重新粘贴即可。
           </div>
         </div>
-        <div class="field" id="quarkScopeField" hidden>
-          <label>限定问答文件夹 <small>可多选</small></label>
+        <div class="field apf-picker" id="quarkScopeField" hidden>
+          <label for="quarkFolderKeyword">限定问答文件夹 <small>可多选</small></label>
           <p class="field-help">设置后仅检索所选文件夹，未选择的文件夹不会参与问答。</p>
-          <div class="scope-list" id="quarkScopeList"></div>
+          <div class="scope-list apf-picker" id="quarkScopeList" role="group" aria-label="已选文件夹"></div>
           <div class="scope-search">
-            <input id="quarkFolderKeyword" type="search" autocomplete="off" placeholder="输入文件夹名称进行查找">
+            <label class="apf-search">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.35"/><path d="m10.5 10.5 3.5 3.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+              <input id="quarkFolderKeyword" type="search" autocomplete="off" placeholder="输入文件夹名称进行查找" aria-label="查找夸克文件夹">
+            </label>
             <button class="icon-btn" type="button" id="quarkFolderSearchBtn">查找</button>
           </div>
-          <div class="scope-results" id="quarkFolderResults"></div>
+          <div class="scope-results apf-picker" id="quarkFolderResults" role="group" aria-label="可添加的文件夹"></div>
         </div>
         <div class="field" id="quarkUsageField" hidden>
           <label>调用与额度 <small>自动刷新</small></label>
@@ -304,6 +318,7 @@
   <div class="toast" id="toast" role="status"></div>
 
   <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
+  <script src="/static/apex-file-picker.js?v=20261217fp1"></script>
   <script>
     const state = { providers: [], active: null, clearKey: false, clearOptionalKey: false, quarkScopes: [] };
     const $ = id => document.getElementById(id);
@@ -562,13 +577,26 @@
       } finally { $('refreshBtn').disabled = false; }
     }
 
+    function quarkFolderRow(folder, selected) {
+      const {fid, name} = folder;
+      const action = selected ? '移除' : '添加';
+      const attrs = selected ? `data-remove-scope="${escapeHtml(fid)}"`
+        : `data-add-scope="${escapeHtml(fid)}" data-scope-name="${escapeHtml(name)}"`;
+      return ApexFilePicker.row({path: fid, name, is_directory: true}, {
+        rowClass: 'scope-item', title: name, column: true, selectable: false, openable: false,
+        detail: folder.location,
+        extraHtml: `<button type="button" tabindex="0" ${attrs} aria-label="${action} ${escapeHtml(name)}">${action}</button>`,
+      });
+    }
+
     function renderQuarkScopes() {
       $('quarkScopeList').innerHTML = state.quarkScopes.length
-        ? state.quarkScopes.map(folder => `<div class="scope-item"><span title="${escapeHtml(folder.name)}">${escapeHtml(folder.name)}</span><button type="button" data-remove-scope="${escapeHtml(folder.fid)}">移除</button></div>`).join('')
+        ? state.quarkScopes.map(folder => quarkFolderRow(folder, true)).join('')
         : '<div class="scope-empty">当前未限定文件夹，将按每次问题在网盘中检索相关文件。</div>';
     }
 
     async function loadQuarkScopes() {
+      ApexFilePicker.attach($('quarkScopeField'), {});
       const data = await api('/api/quark-drive/folder-scopes');
       state.quarkScopes = data.folders || [];
       renderQuarkScopes();
@@ -675,10 +703,11 @@
       button.disabled = true;
       button.textContent = '查找中';
       try {
-        const data = await api('/api/quark-drive/folders/search', { method: 'POST', body: JSON.stringify({ keyword }) });
-        const folders = (data.folders || []).filter(folder => !state.quarkScopes.some(item => item.fid === folder.fid));
+        const data = await api('/api/quark-drive/folders/search', { method: 'POST', body: JSON.stringify({ keyword, category: 0 }) });
+        if (state.active?.id !== 'quark_drive' || $('quarkFolderKeyword').value.trim() !== keyword) return;
+        const folders = (data.folders || []).filter(folder => folder.is_folder && !state.quarkScopes.some(item => item.fid === folder.fid));
         $('quarkFolderResults').innerHTML = folders.length
-          ? folders.map(folder => `<div class="scope-item"><span title="${escapeHtml(folder.name)}">${escapeHtml(folder.name)}</span><button type="button" data-add-scope="${escapeHtml(folder.fid)}" data-scope-name="${escapeHtml(folder.name)}">添加</button></div>`).join('')
+          ? folders.map(folder => quarkFolderRow(folder, false)).join('')
           : '<div class="scope-empty">没有找到可添加的文件夹。</div>';
       } catch (error) { showToast(error.message, true); }
       finally { button.disabled = false; button.textContent = '查找'; }
@@ -714,20 +743,24 @@
     $('refreshBtn').addEventListener('click', () => loadServers());
     $('quarkFolderSearchBtn').addEventListener('click', searchQuarkFolders);
     $('quarkFolderKeyword').addEventListener('keydown', event => {
-      if (event.key === 'Enter') { event.preventDefault(); searchQuarkFolders(); }
+      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); $('quarkFolderSearchBtn').click(); }
     });
     $('quarkScopeField').addEventListener('click', event => {
       const add = event.target.closest('[data-add-scope]');
       const remove = event.target.closest('[data-remove-scope]');
+      if (!add && !remove) return;
+      const list = add ? $('quarkFolderResults') : $('quarkScopeList');
+      const index = Array.from(list.querySelectorAll('button')).indexOf(add || remove);
       if (add) {
+        if (state.quarkScopes.some(folder => folder.fid === add.dataset.addScope)) return;
         state.quarkScopes.push({ fid: add.dataset.addScope, name: add.dataset.scopeName });
         add.closest('.scope-item').remove();
-        renderQuarkScopes();
-      }
-      if (remove) {
+      } else {
         state.quarkScopes = state.quarkScopes.filter(folder => folder.fid !== remove.dataset.removeScope);
-        renderQuarkScopes();
       }
+      renderQuarkScopes();
+      const buttons = list.querySelectorAll('button');
+      (buttons[index] || buttons[index - 1] || $('quarkFolderKeyword')).focus();
     });
     $('closeDrawer').addEventListener('click', closeDrawer);
     $('cancelDrawer').addEventListener('click', closeDrawer);

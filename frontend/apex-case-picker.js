@@ -58,6 +58,25 @@
     const hit = raw.toLocaleLowerCase().indexOf(needle);
     return hit < 0 ? esc(raw) : `${esc(raw.slice(0, hit))}<mark>${esc(raw.slice(hit, hit + needle.length))}</mark>${esc(raw.slice(hit + needle.length))}`;
   }
+  function detailedCaseContent(item, title, query) {
+    const series = item.case_kind === 'series', child = item.case_kind === 'series_child';
+    const numbers = [...new Set((item.case_numbers || []).map(row => row.case_no).filter(Boolean))];
+    const number = numbers.find(value => query && value.includes(query)) || numbers[0];
+    const parent = item.parentTitle && !title.includes(item.parentTitle) ? item.parentTitle : '';
+    const names = clients(item).filter(name => !title.includes(name));
+    const line = [number, numbers.length > 1 ? `另 ${numbers.length - 1} 个案号` : '',
+      parent, !title.includes(item.case_type) && item.case_type, names.join('、')].filter(Boolean).join('  ·  ');
+    const stage = series ? `${(item.children || item.series_children || []).length} 个子案` : item.current_stage;
+    const kind = series ? '系列案件' : child ? '系列子案' : '普通案件';
+    const path = series ? 'M3 8l9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5'
+      : child ? 'M5 4v9a3 3 0 0 0 3 3h11m-5-5 5 5-5 5'
+      : 'M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM3 12a24 24 0 0 0 18 0m-9 1v2';
+    return `<span class="apex-case-symbol${series || child ? ' related' : ''}" role="img" aria-label="${kind}">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg></span>
+      <span class="apex-case-picker-content"><strong>${highlight(title, query)}</strong>
+      <small>${highlight(line || (item.updated_at ? '更新于 ' + item.updated_at.slice(0, 10) : kind), query)}</small></span>
+      ${stage ? `<span class="apex-case-stage">${highlight(stage, query)}</span>` : ''}`;
+  }
   async function request(url, { signal } = {}) {
     const response = await global.fetch(url, { credentials: 'same-origin', signal });
     if (!response.ok) throw new Error('案件列表读取失败，请重试');
@@ -156,7 +175,9 @@
         const title = caseName(item), checked = selected.has(Number(item.id));
         const meta = [item.case_kind === 'series' ? `系列案件 · ${(item.children || item.series_children || []).length} 个子案` : '', item.case_type, item.current_stage,
           (item.case_numbers || []).map(number => number.case_no).filter(Boolean).join('、'), clients(item).join('、')].filter(Boolean).join(' · ');
-        return `${heading}<button type="button" id="apex-case-option-${this.uid}-${index}" role="option" aria-selected="${checked}" class="apex-case-picker-option${checked ? ' is-selected' : ''}${index === this.active ? ' is-active' : ''}" data-case-index="${index}"><span class="apex-case-picker-check" aria-hidden="true">${checked ? '✓' : ''}</span><span class="apex-case-picker-content">${item.parentTitle ? `<em>${highlight(item.parentTitle, this.query)} · 系列子案</em>` : ''}<strong>${highlight(title, this.query)}</strong><small>${highlight(meta, this.query) || '暂无补充信息'}</small></span></button>`;
+        const content = this.options.detailed ? detailedCaseContent(item, title, this.query)
+          : `<span class="apex-case-picker-check" aria-hidden="true">${checked ? '✓' : ''}</span><span class="apex-case-picker-content">${item.parentTitle ? `<em>${highlight(item.parentTitle, this.query)} · 系列子案</em>` : ''}<strong>${highlight(title, this.query)}</strong><small>${highlight(meta, this.query) || '暂无补充信息'}</small></span>`;
+        return `${heading}<button type="button" id="apex-case-option-${this.uid}-${index}" role="option" aria-selected="${checked}" class="apex-case-picker-option${checked ? ' is-selected' : ''}${index === this.active ? ' is-active' : ''}" data-case-index="${index}" title="${esc([title, item.parentTitle, meta].filter(Boolean).join(' · '))}">${content}</button>`;
       }).join('');
       this.menu.innerHTML = `<div class="apex-case-picker-head"><div role="group" aria-label="案件浏览方式">${Object.entries(labels).map(([key, label]) => `<button type="button" data-case-sort="${key}" aria-pressed="${key === this.sort}" class="${key === this.sort ? 'is-on' : ''}">${label}</button>`).join('')}</div><span>共 ${this.rows.length} 个在办案件</span></div><div id="${this.menu.id}-list" class="apex-case-picker-list" role="listbox" aria-label="在办案件" aria-multiselectable="${this.options.mode === 'multiple'}">${html || '<div class="apex-case-picker-state" role="status">没有找到匹配的在办案件</div>'}</div><div class="apex-case-picker-foot">已显示 ${end} / ${this.display.length}${this.sort === 'client' ? ' 项（多客户案件分别归类）' : ''}${this.options.allowClear ? `<button type="button" data-case-clear>${esc(this.options.clearLabel || '清除案件')}</button>` : ''}${end < this.display.length ? '<button type="button" data-case-more>显示更多</button>' : ''}</div>`;
       this.syncActive(); this.place();
@@ -168,7 +189,13 @@
         return;
       }
       const sort = event.target.closest('[data-case-sort]');
-      if (sort) { this.sort = sort.dataset.caseSort; write(SORT_KEY, this.sort); this.visible = 60; this.active = -1; this.render(); return; }
+      if (sort) {
+        this.sort = sort.dataset.caseSort;
+        write(SORT_KEY, this.sort);
+        this.visible = 60; this.active = -1; this.render();
+        if (this.options.detailed) this.input.focus({preventScroll: true});
+        return;
+      }
       if (event.target.closest('[data-case-more]')) { this.visible += 60; this.render(); return; }
       if (event.target.closest('[data-case-retry]')) { this.opened = false; this.open(true); return; }
       const button = event.target.closest('[data-case-index]');

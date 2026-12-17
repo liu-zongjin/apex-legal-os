@@ -22,7 +22,7 @@ async function serve(route) {
   const { origin: host, pathname, searchParams } = new URL(request.url());
   if (host !== origin) return route.abort();
   if (!pathname.startsWith('/api/')) {
-    const file = pathname === '/' ? 'index.html' : pathname.replace(/^\/static\//, '');
+    const file = pathname === '/' ? 'index.html' : pathname === '/brand-logo.png' ? 'stella-brand.png' : pathname.replace(/^\/static\//, '');
     const asset = path.resolve(frontend, file);
     if (asset.startsWith(frontend + path.sep) && fs.existsSync(asset) && fs.statSync(asset).isFile()) {
       return route.fulfill({ path: asset });
@@ -178,7 +178,8 @@ async function run(page) {
   assert.deepEqual(errors, []);
 }
 
-(async () => {
+module.exports = { origin, catalog, serve };
+if (require.main === module) (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.STELLA_CHROME_EXECUTABLE });
   try {
     await run(await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' }));

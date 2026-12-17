@@ -6,23 +6,31 @@ names.push('askCaseReadMode','askCaseScopeLabel','setAskCaseReadMode','clearAskC
 const declarations=names.map(name=>{const n=tree.body.find(n=>n.type==='FunctionDeclaration'&&n.id.name===name);assert(n,name);return source.slice(n.start,n.end)}).join('\n');
 (async()=>{
  const engine=process.env.STELLA_UI_ENGINE || 'chromium';
- const browser=await browsers[engine].launch({headless:true});
+ const browser=await browsers[engine].launch({headless:true,executablePath:engine==='webkit'?process.env.STELLA_TEST_WEBKIT_PATH:undefined});
  const page=await browser.newPage({viewport:{width:1440,height:900}});let request, holdPrepare, truncatePrepare=false;
  const caseTitle='匿名案件 · 建设工程施工合同纠纷';
  const quotedName="当事人's 案件材料.txt";
+ const longName='庭审记录与证据材料'.repeat(9)+' <副本>.pdf';
  await page.route('http://fixture.test/**',async route=>{const url=new URL(route.request().url());
   if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:'<meta charset="utf-8"><button id="fixture-open" onclick="openAskCaseFilePicker()">添加案件文件</button><select id="ask-model-select"><option value="deepseek-flash">vision</option></select>'});
   if(url.pathname.endsWith('/case-lookup'))return route.fulfill({json:{items:[
-    {id:7,title:caseTitle,case_type:'建设工程施工合同纠纷',case_numbers:[{case_no:'（2026）某民初100号'}],folder_bound:true,updated_at:'2026-12-01'},
-    {id:8,title:'匿名案件 · 执行异议之诉',case_type:'执行异议之诉',folder_bound:true},
-    {id:9,title:'匿名案件 · 劳动争议',case_type:'劳动争议',folder_bound:true},
-    ...Array.from({length:9},(_,i)=>({id:20+i,title:'匿名案件 · 合同纠纷 '+(i+1),case_type:'合同纠纷',folder_bound:true})),
+    {id:7,title:caseTitle,current_stage:'一审',case_type:'建设工程施工合同纠纷',case_numbers:[{case_no:'（2026）某民初100号'}],folder_bound:true,updated_at:'2026-12-01'},
+    {id:8,title:'远舟城市建设发展有限公司与晴川投资管理有限公司、云岚实业有限公司、青屿建筑工程有限公司执行异议之诉',case_type:'执行异议之诉',current_stage:'再审审查',case_numbers:[{case_no:'（2026）某民终320号'},{case_no:'（2025）某民初120号'}],folder_bound:true,updated_at:'2026-11-28'},
+    {id:9,title:'云海花园商品房买卖合同纠纷',case_kind:'series',case_type:'商品房买卖合同纠纷',folder_bound:true,updated_at:'2026-11-26',children:[
+      {id:11,title:'云海花园商品房买卖合同纠纷 · 甲方子案',current_stage:'仲裁',folder_bound:true,updated_at:'2026-11-25',case_numbers:[{case_no:'（2026）某仲字第216号'}]},
+      {id:12,title:'未绑定子案',folder_bound:false}
+    ]},
+    {id:13,title:'星屿设计工作室与甲方公司服务合同纠纷',case_numbers:[{case_no:'（2026）某民初719号'}],current_stage:'一审',folder_bound:true,updated_at:'2026-11-18'},
+    {id:14,title:'林某与安禾商业管理有限公司劳动争议',case_numbers:[{case_no:'（2026）某劳仲字第39号'}],current_stage:'仲裁',folder_bound:true,updated_at:'2026-11-11'},
+    {id:15,title:'青山科技有限公司股权转让纠纷',case_numbers:[{case_no:'（2025）某执252号'}],current_stage:'执行',folder_bound:true,updated_at:'2026-11-06'},
+    ...Array.from({length:5},(_,i)=>({id:20+i,title:'匿名案件 · 合同纠纷 '+(i+1),case_type:'合同纠纷',folder_bound:true})),
     {id:10,title:'未绑定案件',folder_bound:false},
   ]}});
   if(url.pathname.endsWith('/list') || url.pathname.endsWith('/search'))return route.fulfill({json:{items:[
     {name:'匿名.txt',path:'匿名.txt',ai_supported:true,is_directory:false},
     {name:quotedName,path:quotedName,ai_supported:true,is_directory:false},
     {name:'暂不支持.xlsx',path:'暂不支持.xlsx',ai_supported:false,is_directory:false},
+    {name:longName,path:longName,ai_supported:true,kind:'PDF 文稿'},
   ]}});
   if(url.pathname.endsWith('/ai/prepare')){
     request=route.request().postDataJSON();
@@ -37,8 +45,9 @@ const declarations=names.map(name=>{const n=tree.body.find(n=>n.type==='Function
   return route.fulfill({json:{}});
  });
  await page.goto('http://fixture.test/');
- for(const path of ['frontend/apex-design-tokens.css','frontend/style.css','frontend/apex-case-picker.css']) await page.addStyleTag({path});
+ for(const path of ['frontend/apex-design-tokens.css','frontend/style.css','frontend/apex-case-picker.css','frontend/apex-file-picker.css']) await page.addStyleTag({path});
  await page.addScriptTag({path:'frontend/apex-case-picker.js'});
+ await page.addScriptTag({path:'frontend/apex-file-picker.js'});
  await page.addScriptTag({content:'let askPendingLocalFiles=[],askIsLoading=false; function getAskHistoryKey(){return window.historyKey || "fixture";}'});
  await page.addScriptTag({content:`let askContext=null,askCaseFilePickerState,askCaseFilePickerOpener,askCaseFileSearchTimer;const DEFAULT_AI_ASK_MODEL='deepseek-flash',TAB_TYPES={AI_ASK:'ai'},tabState={tabs:[]};function escapeHtml(v){let e=document.createElement('span');e.textContent=String(v||'');return e.innerHTML}function renderFinderTagDots(){return ''}function renderFinderFolderIcon(){return ''}function showToast(text){window.lastToast=text}function applyAskFilesContext(x){window.lastFiles=x;if(askContext?.caseHub)askContext={...askContext,files:x};return true}function syncAskSourceModeFromSources(){}function startFreshAskConversation(){}function _updateAskContextBar(){}function updateAskSourceModeUI(){}function renderAskSelectedFiles(){}function renderAskHistory(){}function askCurrentFilesContext(){return askContext?.caseHub?askContext.files:window.lastFiles}function confirmArticleTrashAction(){throw Error('视觉模型不应请求OCR授权')}\n`+declarations});
  const dialog=page.getByRole('dialog');
@@ -50,7 +59,25 @@ const declarations=names.map(name=>{const n=tree.body.find(n=>n.type==='Function
  assert.equal(await page.locator('#ask-case-file-picker-footer').isVisible(),false);
  assert.equal(await dialog.getByRole('option').count(),12);
  assert.equal(await dialog.locator('.apex-case-picker-list').evaluate(list=>list.scrollHeight>list.clientHeight),true);
- if(process.env.STELLA_CASE_PICKER_SCREENSHOT) await dialog.screenshot({path:process.env.STELLA_CASE_PICKER_SCREENSHOT});
+ assert.equal(await dialog.getByText('未绑定子案').count(),0);
+ assert.match(await dialog.getByRole('option',{name:/执行异议之诉/}).getAttribute('title'),/某民初120号/);
+ for(const width of [320,390,1024,1440]){
+   await page.setViewportSize({width,height:width<500?640:900});
+   await page.evaluate(dark=>[document.documentElement,document.body].forEach(node=>node.classList.toggle('dark-mode',dark)),width<500);
+   assert.deepEqual(await dialog.evaluate(el=>[el,...el.querySelectorAll('.apex-case-picker-head,.apex-case-picker-list,[role=option]')].filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.className)),[],String(width));
+ }
+ if(process.env.STELLA_CASE_PICKER_SCREENSHOT) {
+   const path = process.env.STELLA_CASE_PICKER_SCREENSHOT;
+   await dialog.screenshot({path});
+   await page.evaluate(()=>[document.documentElement,document.body].forEach(node=>node.classList.add('dark-mode')));
+   await page.setViewportSize({width:390,height:844});
+   await dialog.screenshot({path:path.replace(/\.png$/, '-dark.png'),animations:'disabled'});
+   await page.evaluate(()=>[document.documentElement,document.body].forEach(node=>node.classList.remove('dark-mode')));
+   await page.setViewportSize({width:1440,height:900});
+ }
+ await dialog.getByRole('button',{name:'按客户'}).click();
+ assert.equal(await page.evaluate(()=>document.activeElement.id),'ask-case-file-search');
+ await dialog.getByRole('button',{name:'常用优先'}).click();
  assert.equal(await page.locator('#ask-case-file-whole-row').isVisible(),false);
  await search.press('ArrowDown');
  await search.press('Enter');
@@ -96,7 +123,13 @@ const declarations=names.map(name=>{const n=tree.body.find(n=>n.type==='Function
  assert.equal(await whole.isChecked(),true);
  assert.equal(await full.getAttribute('aria-pressed'),'true');
  assert.equal(await dialog.getByRole('checkbox',{name:/暂不支持/}).isDisabled(),true);
- await quoted.check();
+ const longRow=dialog.locator('.apf-row').filter({hasText:longName});
+ assert.equal(await longRow.getAttribute('title'),longName);
+ assert(await longRow.locator('.apf-name').evaluate(el=>el.clientWidth>0 && el.scrollWidth>el.clientWidth));
+ assert(await dialog.evaluate(el=>[el,el.querySelector('.ask-case-file-picker-list')].every(node=>node.scrollWidth<=node.clientWidth+1)));
+ assert.equal(await search.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
+ await dialog.getByText(quotedName,{exact:true}).click();
+ assert(await quoted.isChecked());
  assert.equal(await whole.isChecked(),false);
  assert.equal(await full.isVisible(),false);
  assert.equal(await page.locator('#ask-case-file-picker-count').innerText(),'已选择 1 个文件');
@@ -170,8 +203,8 @@ async function checkFolderQuestions(browser) {
  const file=path=>({path,name:path.split('/').pop(),is_directory:false,ai_supported:true});
  const treeItems={
    '':[folder('卷一'),folder('卷一补充'),folder('卷二'),{...folder('Stella 办案成果'),ai_excluded:true},file('附件.txt')],
-   '卷一':[file('卷一/本证.pdf')],
-   '卷二':[folder('卷二/子卷'),file('卷二/其他.txt')],
+   '卷一':[file('卷一/本证.pdf'),file('卷一/同名.pdf')],
+   '卷二':[folder('卷二/子卷'),file('卷二/其他.txt'),file('卷二/同名.pdf')],
    '卷二/子卷':[file('卷二/子卷/函件.txt')],
  };
  let preview,challengeAgain=false;
@@ -245,6 +278,10 @@ async function checkFolderQuestions(browser) {
  await page.goto('http://case-ask.test/');
  // Wait for workspace restoration before opening a case, including on slower WebKit runs.
  await page.waitForFunction(()=>typeof openCaseHubKnowledge==='function' && appStartupComplete);
+ await page.evaluate(()=>openCaseHubKnowledge(7,'匿名测试案','knowledge_only'));
+ await page.locator('#ask-panel.open').waitFor();
+ assert.deepEqual(await page.evaluate(()=>[...askEffectiveSources().kinds]), ['knowledge']);
+ assert.equal(await page.evaluate(()=>Boolean(askCurrentFilesContext())),false);
  await page.evaluate(()=>openCaseHubKnowledge(7,'匿名测试案'));
  await page.waitForFunction(()=>document.getElementById('ask-model-select')?.value==='deepseek-flash');
  const chip=page.locator('.ask-case-scope'),input=page.locator('#ask-input'),send=page.locator('#ask-send-btn');
@@ -388,8 +425,19 @@ async function checkMixedScope(page,{forms,history,lists,preparations,downloads,
 
  await edit.click();await clear.click();assert(await ok.isDisabled());
  assert(await box('Stella 办案成果').isDisabled());
- await expand('卷一');await box('卷一/本证.pdf').check();
+ const firstFolder=picker.locator('button.ask-folder-open[data-path="卷一"]');
+ await firstFolder.press('ArrowRight');
+ await box('卷一/本证.pdf').waitFor();
+ assert(await firstFolder.evaluate(el=>el===document.activeElement));
+ assert(!await box('卷一').isChecked());
+ await page.keyboard.press('ArrowDown');
+ assert(await box('卷一/本证.pdf').evaluate(el=>el===document.activeElement));
+ await page.keyboard.press('Space');
  assert(await partial('卷一'));
+ await firstFolder.press('ArrowLeft');
+ assert.equal(await box('卷一/本证.pdf').count(),0);
+ await firstFolder.press('ArrowRight');
+ assert(await box('卷一/本证.pdf').isChecked());
  await box('卷一').click();
  assert(await box('卷一').isChecked());assert(!await partial('卷一'));
  assert(await box('卷一/本证.pdf').isChecked());assert(await box('卷一/本证.pdf').isDisabled());
@@ -397,6 +445,11 @@ async function checkMixedScope(page,{forms,history,lists,preparations,downloads,
 
  // Selecting a search result must not enumerate it. The independent open button locates the directory.
  const listed=lists.length;
+ await search.fill('同名');
+ await box('卷二/同名.pdf').waitFor();
+ assert.deepStrictEqual(await picker.locator('.apf-detail').allTextContents(),['卷一','卷二']);
+ assert(await box('卷一/同名.pdf').isDisabled());
+ assert(!await box('卷二/同名.pdf').isChecked());
  await search.fill('子卷');await box('卷二/子卷').check();
  assert.equal(lists.length,listed);
  await expand('卷二/子卷');await box('卷二/子卷/函件.txt').waitFor();

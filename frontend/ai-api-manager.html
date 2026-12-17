@@ -185,7 +185,9 @@
     .field label small { color: var(--tertiary); font-weight: 500; }
     .input-wrap { position: relative; }
     input { width: 100%; height: 46px; padding: 0 13px; border: 1px solid var(--line-strong); border-radius: 10px; outline: none; background: #fff; color: var(--text); font-size: 13px; transition: border-color .15s ease, box-shadow .15s ease; }
-    input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+    #customFields textarea { display: block; width: 100%; resize: vertical; padding: var(--apex-space-3); border: 1px solid var(--line); border-radius: var(--apex-radius-md); background: var(--surface-solid); color: var(--text); font: inherit; font-size: 13px; line-height: 1.5; }
+    #customFields .field-help { color: var(--secondary); font-size: 12px; }
+    input:focus, #customFields textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
     input:disabled { background: #f5f5f7; color: var(--tertiary); }
     .field-help { margin: 8px 0 0; color: var(--tertiary); font-size: 11px; line-height: 1.5; }
     .masked { padding: 12px 13px; border: 1px solid var(--line); background: #f7f7f8; color: var(--secondary); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -342,7 +344,25 @@
       </div>
       <form id="providerForm" class="form">
         <div class="field"><button class="btn btn-secondary" type="button" id="drawerGuideToggle" aria-expanded="false" aria-controls="drawerGuide">如何配置？</button><div class="guide-panel" id="drawerGuide" hidden><p>先到对应服务商的官方后台创建 API 密钥并确认余额，再将密钥粘贴到下方并保存。通常可保留预填地址；保存后回到服务列表点击“检测”。</p><p>自定义服务还需根据服务商文档填写完整 HTTPS 接口地址、协议和模型 ID。请勿向他人透露密钥。</p><p>DeepSeek 详细步骤可在页面顶部“查看配置指引”中查看；也可访问 <a href="https://api-docs.deepseek.com/zh-cn/" target="_blank" rel="noopener noreferrer">DeepSeek 官方文档</a>。</p></div></div>
-        <div id="customFields" hidden><div class="field"><label for="customName">服务名称</label><input id="customName" maxlength="60" placeholder="例如：我的 AI 接口"></div><div class="field"><label>接口协议</label><div class="provider-actions" style="justify-content:flex-start"><button class="btn btn-secondary" id="protocolChat" type="button" aria-pressed="true">Chat Completions</button><button class="btn btn-secondary" id="protocolResponses" type="button" aria-pressed="false">Responses</button></div></div><div class="field"><label for="customModels">模型 ID（每行一个）</label><textarea id="customModels" rows="5" style="width:100%;font:inherit;padding:12px;border:1px solid var(--line);border-radius:var(--apex-radius-md);background:var(--surface-solid);color:var(--text)" placeholder="按服务商提供的模型 ID 填写"></textarea><p class="field-help">最多 50 个；保存后显示在 AI 增强及各功能模型选择中。</p></div><div class="field"><label for="customVisionModels">支持图像输入的模型 ID（可选，每行一个）</label><textarea id="customVisionModels" rows="3" style="width:100%;font:inherit;padding:12px;border:1px solid var(--line);border-radius:var(--apex-radius-md);background:var(--surface-solid);color:var(--text)" placeholder="已知模型会自动识别；其他模型可按接口文档补充"></textarea><p class="field-help">须属于上方模型列表。选用这些模型时，可直接分析扫描页和图片。</p></div></div>
+        <div id="customFields" hidden>
+          <div class="field"><label for="customName">服务名称</label><input id="customName" maxlength="60" placeholder="例如：我的 AI 接口"></div>
+          <div class="field"><label>接口协议</label><div class="provider-actions" style="justify-content:flex-start"><button class="btn btn-secondary" id="protocolChat" type="button" aria-pressed="true">Chat Completions</button><button class="btn btn-secondary" id="protocolResponses" type="button" aria-pressed="false">Responses</button></div></div>
+          <div class="field">
+            <label for="customModels">模型 ID（每行一个）</label>
+            <textarea id="customModels" rows="5" placeholder="按服务商提供的模型 ID 填写"></textarea>
+            <p class="field-help">最多 50 个。保存后显示在 AI 增强及各功能模型选择中。</p>
+          </div>
+          <div class="field">
+            <label for="customVisionModels">支持图像输入的模型 ID（可选，每行一个）</label>
+            <textarea id="customVisionModels" rows="3" placeholder="已知模型会自动识别，其他模型可按接口文档补充"></textarea>
+            <p class="field-help">须属于上方模型列表。选用这些模型时，可直接分析扫描页和图片。</p>
+          </div>
+          <div class="field">
+            <label for="customReasoningModels">思考深度（可选）</label>
+            <textarea id="customReasoningModels" rows="2" placeholder="my-model low medium high" spellcheck="false" autocapitalize="off" aria-describedby="reasoningModelsHelp"></textarea>
+            <p class="field-help" id="reasoningModelsHelp">已识别的模型可留空。每行用空格分隔模型 ID 和至少两个支持的档位。<br>可选 none、minimal、low、medium、high、xhigh、max。</p>
+          </div>
+        </div>
         <div class="field">
           <label for="apiUrl">API 地址 <small id="urlManaged"></small></label>
           <input id="apiUrl" type="url" inputmode="url" autocomplete="off" required>
@@ -501,7 +521,7 @@
     let catalogSignature = '';
     function render(data, background = false) {
       const signature = JSON.stringify([data.default_provider, data.default_model,
-        data.providers.map(item => [item.id, item.configured, item.models])]);
+        data.providers.map(item => [item.id, item.configured, item.models, item.reasoning_models, item.protocol, item.api_url])]);
       const changed = catalogSignature && signature !== catalogSignature;
       if (background && !changed) {
         for (const [index, item] of state.providers.entries()) item.model_sync = data.providers[index].model_sync;
@@ -742,6 +762,8 @@
       $('customName').value=provider.name;
       $('customModels').value=(provider.models||[]).map(item=>item.model.slice(provider.id.length+1)).join('\n');
       $('customVisionModels').value=(provider.vision_models||[]).join('\n');
+      $('customReasoningModels').value = Object.entries(provider.reasoning_models || {})
+        .map(([model, levels]) => [model, ...levels].join(' ')).join('\n');
       setProtocol(provider.protocol || 'chat');
       state.clearKey = false;
       $('drawerTitle').textContent = provider.name;
@@ -920,6 +942,7 @@
       const config=profiles[preset];state.active={id:null,custom:true};state.clearKey=false;
       $('drawerTitle').textContent='接入其他 AI API';$('drawerSubtitle').textContent='填写完整接口地址与模型 ID，使用自己的 API 密钥';
       $('customFields').hidden=false;$('customName').value=config.name;$('customModels').value='';$('customVisionModels').value='';setProtocol(config.protocol);
+      $('customReasoningModels').value = '';
       $('apiUrl').value=config.url;$('apiUrl').disabled=false;$('apiKey').value='';$('apiKey').disabled=false;
       $('maskedKey').textContent='尚未配置';$('urlManaged').textContent='';$('keyManaged').textContent='';$('clearKeyBtn').hidden=true;$('deleteCustom').hidden=true;
       $('modelList').parentElement.hidden=true;$('drawerBackdrop').classList.add('open');$('customName').focus();
@@ -952,10 +975,25 @@
       save.disabled = true;
       save.textContent = '正在保存';
       const payload = { clear_key: state.clearKey };
-      if(state.active.custom){payload.name=$('customName').value.trim();payload.protocol=customProtocol;payload.models=$('customModels').value.split(/\r?\n/).map(item=>item.trim()).filter(Boolean);payload.vision_models=$('customVisionModels').value.split(/\r?\n/).map(item=>item.trim()).filter(Boolean);}
       if (!state.active.managed_url) payload.api_url = $('apiUrl').value.trim();
       if (!state.active.managed_key && $('apiKey').value.trim()) payload.api_key = $('apiKey').value.trim();
       try {
+        if (state.active.custom) {
+          const lines = id => $(id).value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+          payload.name = $('customName').value.trim();
+          payload.protocol = customProtocol;
+          payload.models = lines('customModels');
+          payload.vision_models = lines('customVisionModels');
+          payload.reasoning_models = Object.create(null);
+          for (const line of lines('customReasoningModels')) {
+            const [model, ...levels] = line.split(/\s+/);
+            if (payload.reasoning_models[model]) {
+              $('customReasoningModels').focus();
+              throw new Error('同一模型的思考档位请写在一行');
+            }
+            payload.reasoning_models[model] = levels;
+          }
+        }
         await api(state.active.id?`/api/ai-providers/${encodeURIComponent(state.active.id)}`:'/api/ai-providers/custom', { method: state.active.id?'PUT':'POST', body: JSON.stringify(payload) });
         closeDrawer();
         if (builtin) nextSyncAt = 0;

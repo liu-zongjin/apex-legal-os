@@ -489,13 +489,93 @@ async function checkDomainReview(page, output) {
       .map(el => [el.offsetWidth, el.offsetHeight]);
   };
   const expanded = await page.evaluate(measure, false);
+  const settled = width => page.waitForFunction(w => {
+    const sidebar = document.querySelector('#sidebar');
+    const rail = sidebar.querySelector('.work-sidebar-rail');
+    return sidebar.offsetWidth === w && !rail.inert && !document.querySelector('#sidebar-nav').inert &&
+      (w === 60 ? !document.querySelector('#sidebar-nav').offsetWidth : !rail.offsetWidth);
+  }, width);
+
+  // Sample the actual controls in both directions, including the horizontal
+  // footer-to-rail movement. A width transition alone used to swap them instantly.
+  const sample = duringFade => {
+    const side = document.querySelector('#sidebar');
+    const nav = document.querySelector('#sidebar-nav');
+    const rail = side.querySelector('.work-sidebar-rail');
+    const opacity = nav.offsetWidth ? Number(getComputedStyle(nav).opacity) : 0;
+    if (duringFade && !(opacity > .08 && opacity < .92)) return false;
+    const center = selector => {
+      const r = side.querySelector(selector).getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2];
+    };
+    const pairs = [
+      ['[data-view="all"] > svg', 'all'], ['#nav-sec-laws .directory-section-icon', 'laws'],
+      ['.btn-add svg', 'add'], ['#sidebar-settings-btn svg', 'settings']
+    ];
+    return {
+      width: side.getBoundingClientRect().right,
+      left: document.querySelector('#tab-content-area').getBoundingClientRect().left,
+      labels: opacity,
+      railOpacity: rail.offsetWidth ? Number(getComputedStyle(rail).opacity) : 0,
+      icons: pairs.map(([selector, id]) => {
+        const [x, y] = center(selector);
+        const [u, v] = center('[data-work-action="' + id + '"] svg');
+        return { x: rail.offsetWidth ? u : x, y: rail.offsetWidth ? v : y,
+          distance: nav.offsetWidth && rail.offsetWidth ? Math.hypot(x - u, y - v) : 0 };
+      })
+    };
+  };
+  const wide = await page.evaluate(sample);
+  const duringFade = async () => (await page.waitForFunction(sample, true)).jsonValue();
   await sidebarToggle.click();
-  await page.waitForFunction(() => document.querySelector('#sidebar').offsetWidth === 60);
+  const closing = await duringFade();
+  await settled(60);
+  const narrow = await page.evaluate(sample);
   assert.equal(await shortcut('laws').getAttribute('aria-current'), 'true');
   assert.deepEqual(await page.evaluate(measure, true), expanded, 'Buttons do not wrap during expansion');
-  await page.waitForFunction(() => document.querySelector('#sidebar').offsetWidth === 240);
+  const openings = [await duringFade()];
+  await settled(240);
   assert.deepEqual(await page.evaluate(measure, false), expanded);
+
+  // Home navigation used a separate staggered fade that hid both sets of icons.
+  for (const trigger of [shortcut('home'), shortcut('all'), page.locator('#tab-bar-home-btn')]) {
+    await sidebarToggle.click();
+    await settled(60);
+    await trigger.click();
+    openings.push(await duringFade());
+    await settled(240);
+  }
+  for (const frame of openings) {
+    assert(Math.max(frame.railOpacity, frame.labels) > .8, 'Keep the rail visible until the expanded icons take over');
+  }
+  for (const frame of [closing, ...openings]) {
+    assert(frame.labels > 0 && frame.labels < 1, 'Labels fade progressively');
+    assert(Math.abs(frame.width - frame.left) < 1, 'Workspace stays against the moving edge');
+    assert(frame.icons.every(icon => icon.distance < 1.5), 'Each glyph crossfades at its moving center');
+    assert(frame.icons[1].y < wide.icons[1].y && frame.icons[1].y > narrow.icons[1].y);
+    assert(frame.icons[3].x < wide.icons[3].x && frame.icons[3].x > narrow.icons[3].x);
+  }
+  await sidebarToggle.click();
+  await settled(60);
+  await shortcut('home').press('Enter');
+  await settled(240);
+  assert(await page.locator('#section-view [data-view="all"]').evaluate(el => el === document.activeElement));
+  await sidebarToggle.click();
+  await page.waitForFunction(() => document.querySelector('#sidebar').offsetWidth < 165);
+  const [beforeReverse, afterReverse] = await page.evaluate(() => {
+    const x = () => document.querySelector('[data-work-action="settings"] svg').getBoundingClientRect().x;
+    const first = x();
+    document.querySelector('#tab-page-main .sidebar-toggle').click();
+    return [first, x()];
+  });
+  assert(Math.abs(beforeReverse - afterReverse) < 12, 'Reversing continues from the current icon position');
+  await settled(240);
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await sidebarToggle.click();
+  assert.equal(await page.locator('#sidebar').evaluate(el => el.offsetWidth), 60, 'Reduced motion switches immediately');
+  await shortcut('laws').click();
+  await sidebarToggle.click();
+  assert.equal(await page.locator('#sidebar').evaluate(el => el.offsetWidth), 240);
   await sidebarToggle.click();
   await shortcut('laws').click();
   await page.locator('#directory-search').fill('合并审理');

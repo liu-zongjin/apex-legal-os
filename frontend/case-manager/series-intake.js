@@ -34,7 +34,12 @@ function seriesIntakeInput(draft) {
     </div>
     ${draft.files ? `<fieldset class="series-intake-files" ${draft.busy ? 'disabled' : ''}>
       <legend>选择本次要识别的材料</legend>
-      ${draft.files.map((file, index) => `<label><input type="checkbox" ${draft.selected.has(index) ? 'checked' : ''} onchange="selectSeriesIntakeFile(${index},this.checked)"><span>${esc(file)}</span></label>`).join('') || '<p>文件夹中没有可识别的材料。</p>'}
+      <div id="seriesIntakeMaterials" class="apf-picker">${draft.files.map((path, index) =>
+        ApexFilePicker.row({path, is_directory:false}, {
+          checkData:{'series-intake-index':index}, checkLabel:path,
+          detail:path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '',
+          checked:draft.selected.has(index), disabled:!!draft.busy,
+        })).join('') || '<p>文件夹中没有可识别的材料。</p>'}</div>
     </fieldset>` : ''}
     ${draft.ocr?.length ? `<div class="series-intake-notice"><p>${esc(draft.ocr.join('、'))} 需要云端 OCR。继续后，相关页面会发送到已配置的 OCR 服务。</p>
       ${seriesIntakeButton('同意云端 OCR 并继续', 'recognizeSeriesIntakeFiles(true)', {disabled:!!draft.busy})}</div>` : ''}`;
@@ -85,6 +90,12 @@ function renderSeriesIntake(draft, focusId='') {
     ${draft.error ? `<p class="series-intake-error" role="alert">${esc(draft.error)}</p>` : ''}
     ${draft.success ? `<p class="series-intake-note" role="status">${esc(draft.success)}</p>` : ''}
   </div>`;
+  const picker = $('seriesIntakeMaterials');
+  if (picker) ApexFilePicker.attach(picker, {
+    change(path, checked, event) {
+      selectSeriesIntakeFile(Number(event.target.dataset.seriesIntakeIndex), checked);
+    },
+  });
   const disabled = !!draft.busy;
   const back = draft.items ? seriesIntakeButton('更换材料', 'resetSeriesIntakeReview()', {disabled}) : '';
   const open = match?.status === 'existing' ? seriesIntakeButton('查看子案', `openSeriesChildDetail(${Number(match.id)})`, {disabled}) : '';

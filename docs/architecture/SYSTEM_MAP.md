@@ -1,5 +1,21 @@
 # APEX System Map
 
+## Shared file picker (2026-12-17)
+
+`frontend/apex-file-picker.js` and its stylesheet provide the row renderer,
+static folder tree, keyboard navigation and delegated actions. Use
+`ApexFilePicker.row` for lazy trees, search results and Finder columns, and
+`ApexFilePicker.tree` for intake sessions with a fixed list of relative paths.
+Call `attach` on the list host. Keep paths, labels and details as plain text.
+Only application-owned icon and status markup belongs in the HTML slots.
+
+The AI picker submits relative paths, directory prefixes or `__CASE_ROOT__`.
+Intake expands a folder to its files. Series case binding accepts one existing
+directory. Existing matter links open by binding ID. The case-files picker forwards its existing workflow and archive
+messages. Quark uses folder IDs. These callers own their selection state,
+eligibility rules and confirmations. Native disk access, the editable file
+manager and case lookup retain their existing entry points.
+
 ## Case home and startup (2026-12-17)
 
 `/case-manager?tab=home` uses the same per-workspace iframe and restoration
@@ -14,7 +30,7 @@ hovering or using its chevron selects existing pages. An open drawer or
 dialog prevents reuse. The host uses the existing `data-tab-type="case_manager"`
 attribute for navigation styles shared across views. `case-home-page` still identifies home for reminders.
 Before restoration the host reads the optional IndexedDB overrides in
-`stella-local-workspace/workspace`. Launch target, delay, ready switch and
+`stella-local-workspace/workspace`. Launch target, delay, ready switch, keyboard shortcuts and
 the tab snapshot normally use localStorage. Once a key overflows, its
 IndexedDB copy takes priority on subsequent launches. The current window
 still checks sessionStorage first for its own tab snapshot.
@@ -25,6 +41,12 @@ priority. A failed cache write leaves the newer data available online only.
 Procedure selection is local to the tab. The searchable menu opens on hover
 without moving focus, or via click or keyboard. It validates the case ID,
 stage, full case number and court again before applying a choice.
+`cm_home_layout_v1` stores the lower card order and upper height percentages
+for side-by-side and stacked layouts. The host and standalone case page share
+`workspace-storage.js` and the same per-key IndexedDB fallback described above.
+Each completed drag or keyboard change saves the layout. Cancel writes back
+the layout captured at edit start. Feed refreshes preserve the three card
+elements so an active drag stays on the same card.
 `cm_home_activity_v1` stores up to 240 local tuples of numeric case ID, visit
 or edit, and timestamp for up to 60 days of ranking. No query text or contact
 data is included. The home projections on `judicial-messages?home=true`,
@@ -634,6 +656,10 @@ The workbench host accepts version-1 `apex:case-hub-knowledge` with optional
 combined AI panel with the linked knowledge source selected. On each question,
 `/api/ask-combined` resolves the case's current live article links server-side.
 The request can run with only those articles, without a case-file selection.
+The default action uses the selected completed timeline's explicit source paths
+when available, otherwise smart retrieval in the bound case folder. Opening the
+panel never starts timeline generation. A known unavailable folder or a source
+set over the picker limit uses `scope: "knowledge_only"` with a visible notice.
 The former `apex:case-hub-research-history` navigation is retired; the history
 panel reads the selected case directly.
 
@@ -1031,6 +1057,23 @@ A browser reload or the shell's changed reload token restores the snapshot after
 normal tab restoration. Closing settings clears it; an explicit reset or ordinary
 navigation does not reopen it. Shell version 357 includes these frontend assets.
 
+## AI workspace reasoning (2026-12-17)
+
+`GET /api/ai-ask-models` can include ordered `reasoning_levels` and a
+`reasoning_default` for each provider-qualified model. An empty choice keeps
+existing request defaults. The slider and named presets use the same options.
+The server checks the selected model and effort again before sending. Explicit
+effort applies to the answer and designated public-case research stages.
+Fallback stays on the same provider and requires the selected level.
+
+`ai_reasoning.py` maps choices to the endpoint's toggle, budget or effort.
+The private catalog cache accepts bounded Go capability metadata. Only known
+first-party Go routes can switch between Chat Completions, Responses,
+Messages and GenerateContent. The catalog cannot set an endpoint.
+`ai_messages.py` and `ai_generate_content.py` normalize text and usage for
+streaming and ordinary calls. Custom Chat Completions and
+Responses providers can declare `reasoning_models` by exact model ID.
+
 ## AI model discovery (2026-12-16)
 
 The settings and AI workspace read the shared catalog immediately. The same-origin
@@ -1193,6 +1236,15 @@ Article routing lives in `article_catalog.py`, `article_editor.py`,
 `article_metadata.py`, and `article_notes.py`. `knowledge_center.py` serves the
 Legal Knowledge Center and article relations. One `KnowledgeJobs` instance owns
 the extraction and organization queue for the API and article importers.
+`article_authors.py` resolves bylines from import metadata, the summary response
+and the first knowledge extraction batch. A model suggestion needs a matching
+source excerpt. Personal signatures take priority over issuing institutions
+and then verified WeChat or Toutiao profiles. Authors remain in the existing
+`作者:` tags. An `article_auto_author:<id>` preference identifies replaceable
+automatic fallbacks and is cleared on manual edits. Other named tags are protected.
+The summary regeneration and knowledge responses include the saved author.
+`GET /api/articles/{article_id}/summary` returns only summary and author for
+bounded background refresh after import.
 The extraction worker commits verified evidence and progress together. Retrying
 a partial job resumes at its next batch if the content hash and batch count
 still match. Structured output recovery is limited to the affected batch.
@@ -1350,6 +1402,10 @@ The build selects optional AI functions by declared name from the syntax tree.
 The shared feature loader coalesces those loads, and the verified offline shell
 retains that chunk. Versioned public assets use immutable caching,
 and HTML revalidates without clearing browser data.
+For the case manager JS and CSS and the intake script, the build appends a
+content revision to the URLs in both the case page and the offline worker after
+writing the bundles. This keeps a native refresh during a build from pinning an
+earlier asset under the new shell version.
 `apex:app-ready` permits an optional readiness-driven native splash.
 
 Runtime version checks read a memory snapshot refreshed every 1.5 seconds. An
@@ -1547,14 +1603,18 @@ Shell v245 refreshes these assets while retaining offline records and drafts.
 
 - FastAPI route method, path, request parameters, and documented response fields
   form the browser/backend contract.
-- The Efficiency Center preference endpoint keeps its existing `order` list and
-  optionally stores per-entry `groups` and `subtitles` maps. Older order-only
-  clients remain supported; all three values are saved in one SQLite transaction.
+- The Efficiency Center endpoint `/api/preferences/legal-assistant-tool-order`
+  accepts `order`, optional `groups` and `subtitles` maps and an optional
+  `hidden` list of unique tool IDs. A PUT preserves omitted customization
+  fields and commits the changes with the order in one SQLite transaction.
+  Hiding affects menu presentation only. Edit mode retains all registered entries.
 - Shared component options and emitted `apex:*` events form the page/component
   contract.
 - Active-case menus share `apex-case-picker.js` and its CSS. Popup and inline
   hosts keep their own selection actions; the component owns browsing, keyboard
   navigation, recent selections, client grouping, and full series-child names.
+  The AI file picker uses the optional `detailed` layout and filters bound
+  folders after flattening, so each child is checked independently.
   `GET /api/case-manager/case-lookup` supports bounded offset pagination;
   `items` remains compatible, and `has_more`, `next_offset`, and `folder_bound`
   are additive. Every active series child remains selectable by its original ID.
@@ -2225,13 +2285,35 @@ match, contain one another at a passage boundary, or share a complete dated
 clause that contains the stated fact. Known source attributions, including
 variations in how a payment table is introduced, are ignored for matching. An omitted
 case-context qualifier is tolerated only for identical quoted passages.
-Conflicts, manual or amended records and
-uncertain dates stay separate. Every original ID, review and citation remains
+For separate documents, the projection also compares the dated act in each
+summary with its literal citation. It checks the direction of the act, object,
+issuer and numeric details, including equivalent monetary units. Model suggestions
+can support compatible paraphrases but cannot bypass the pairwise checks.
+For longer and shorter accounts, the complete leading act must agree in both
+summaries and the shared original passage. Attribution and displaced measurement
+units are normalized only for comparison. A contract form and prose at different
+locations in one file may match on verified property, total price and area or
+contract title. Explicit discrepancies in units, parties or identifiers block
+that match. Separate payment rows in the same file stay separate. Timeline
+refresh compares group IDs even when the saved revision has not changed.
+Conflicts, manual or amended records and uncertain dates stay separate.
+A legacy rejected date stays blank. Its citation may join a dated document
+record only when it starts with that same complete sentence and contains a
+single explicit day. The dated record remains the representative.
+Every original ID, review and citation remains
 independently accessible, and group deletion moves all visible member records to
 the existing reversible deleted state. Formal previews and exports share the
 projection; the JSON audit retains raw records and group IDs. Historical
-artifacts and task snapshots are not rewritten. Similar but non-identical
-accounts remain review candidates rather than being assumed equivalent.
+artifacts and task snapshots are not rewritten.
+
+Extraction keeps the four-fragment checkpoints. Only additional context
+competes for the remaining model budget, starting with adjacent fragments.
+An AI citation with layout differences must map to a unique literal slice
+of its assigned fragment through the shared citation index. Cross-document
+comparison prioritizes same-day records from different files. When complete
+documents exceed the comparison budget, the same request can check intact
+quotes for duplicates only. The coverage notice reports the restriction.
+Manual citations and the original date and number checks remain strict.
 
 Additive task routes `PUT .../timeline`, `GET .../timeline-source`, and `GET .../timeline-fragments` retain case scope and original hash checks. Reviews use optimistic revisions and immutable version folders. Manual additions must cite a literal fragment from the fixed task cache. Outputs include reviewed event tables and neutral numbered SVG/PDF chronologies; event spacing does not represent elapsed time. The host keeps its existing tab and opening event identifiers while its entry label now names timeline capability.
 
@@ -2535,6 +2617,15 @@ UIDVALIDITY. The browser can use its stored summary and body only after verifyin
 the exact folder scope. Reopening cached mail also verifies that the UID still
 exists on that connection, without fetching the body again. The service follows
 the same scope check for its summary cache.
+
+`frontend/mail-cache.js` runs on workspace and standalone mailbox startup.
+It copies each `qqmail_cache_v1_`, `v2_` or `v3_` string to the `folders` store
+in the dedicated `stella-mail-cache` IndexedDB database, preserving its key.
+Only matching, committed copies with an unchanged source leave localStorage.
+Earlier versions stay isolated. The reader accepts only matching v3 account,
+folder and server scope. Frames share the write queue. Quota failures retry
+with summaries alone, then retain the full list in memory for this session.
+Mail preferences, workspace state and drafts keep their existing stores.
 
 Mail detail returns the full decoded text for reading and quoting. The MIME
 decoder selects one alternative per group, preserves separate inline body

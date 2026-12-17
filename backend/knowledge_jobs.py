@@ -10,6 +10,7 @@ from typing import Callable, List, Optional
 
 from fastapi import HTTPException
 
+from . import article_authors
 from .knowledge_issue_merges import _repair_legacy_knowledge_issue_merges
 from .knowledge_relations import (
     LONG_ARTICLE_CHARS as RELATION_LONG_ARTICLE_CHARS,
@@ -58,6 +59,12 @@ def _knowledge_extraction_prompt(article: dict, paragraphs: list[dict]) -> list[
             }],
         }]
     }
+    author_instruction = ""
+    if "author_tail" in article:
+        schema["author"] = article_authors.AUTHOR_SCHEMA
+        author_instruction = article_authors.AUTHOR_INSTRUCTION + "\n"
+        if article["author_tail"]:
+            author_instruction += f"【文末节选，仅用于识别作者，禁止作为结论依据】\n{article['author_tail']}\n\n"
     return [
         {
             "role": "system",
@@ -77,6 +84,7 @@ def _knowledge_extraction_prompt(article: dict, paragraphs: list[dict]) -> list[
                 f"【文章】{article.get('title') or ''}\n"
                 f"【来源类型】{article.get('source_type') or ''}\n\n"
                 f"【文章专业领域】{json.dumps(article_knowledge_domains(article), ensure_ascii=False)}\n\n"
+                f"{author_instruction}"
                 f"【可引用段落】\n{paragraph_text}\n\n"
                 f"请严格按以下结构返回：\n{json.dumps(schema, ensure_ascii=False)}"
             ),
@@ -306,7 +314,18 @@ class KnowledgeJobs:
             if not batches:
                 raise ValueError("文章没有可提取的正文段落")
             for batch_index, batch in enumerate(batches[resume_at:], resume_at + 1):
+                if batch_index == 1:
+                    # Ask once per article. A later case in a collection can have its own byline.
+                    article_dict["author_tail"] = (
+                        "\n".join(row["text"] for row in paragraphs[-16:])[-1200:] if len(batches) > 1 else ""
+                    )
                 results = await self._extract_batch(article_dict, batch, warnings)
+                if batch_index == 1:
+                    text = "\n".join(part["text"] for part in batch) + "\n" + article_dict.pop("author_tail")
+                    author = max((
+                        article_authors.identify_author(article_dict["title"], text, article_dict.get("source_url"),
+                                                        model=data.get("author")) for data, _ in results
+                    ), key=lambda item: item.priority)
                 with self.get_db() as conn:
                     # A batch and its progress cursor must commit together. Do not
                     # accept stale quotes after an edit during a slow model call.
@@ -318,6 +337,8 @@ class KnowledgeJobs:
                         )
                         extracted += count
                         warnings.extend(batch_warnings)
+                    if batch_index == 1 and author.name:
+                        article_authors.apply_author(conn, article_dict, author)
                     conn.execute(
                         """UPDATE knowledge_extraction_jobs SET processed_batches=?,extracted_claims=?,
                        warnings_json=?,model=?,updated_at=? WHERE id=?""",

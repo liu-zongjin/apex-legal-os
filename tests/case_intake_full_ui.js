@@ -10,6 +10,7 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
   if(pathname==='/case-manager')return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:fs.readFileSync(path.join(root,'frontend/case-manager.html'))});
   if(pathname.startsWith('/static/')){const file=path.join(root,'frontend',pathname.slice(8));if(fs.existsSync(file)){const ext=path.extname(file), mime=ext==='.css'?'text/css':ext==='.js'?'text/javascript':'application/octet-stream';return route.fulfill({status:200,contentType:mime,body:fs.readFileSync(file)});}return route.fulfill({status:404,body:''});}
   if(pathname==='/api/case-manager/cases/42/folder-binding')return route.fulfill({json:{bound:true,available:true,real_path:'/匿名目录/案件'}});
+  if(pathname==='/api/case-manager/cases/42/folder-binding/series-options')return route.fulfill({json:{bound:true,real_path:'/匿名目录',folders:[{name:'子案甲',path:'/匿名目录/子案甲'},{name:'子案乙 & 证据',path:'/匿名目录/子案乙 & 证据'}]}});
   if(pathname==='/api/case-manager/intake/folder')return route.fulfill({json:{session:'fixture',folder_path:'/匿名目录/案例材料',files:['合同.pdf','材料/通知书.pdf','材料/证据/附件.pdf','材料/另一份.pdf','材料-其他/文件.pdf']}});
   if(pathname==='/api/case-manager/clients' && route.request().method()==='POST')return route.fulfill({json:{...route.request().postDataJSON(),id:12}});
   if(pathname==='/api/case-manager/opponents' && route.request().method()==='POST')return route.fulfill({json:{...route.request().postDataJSON(),id:13}});
@@ -20,7 +21,7 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
    if(mode==='error') return route.fulfill({status:503,json:{detail:'模拟识别失败'}});
    if(mode.startsWith('hold-')) await new Promise(resolve=>{releaseRecognition=resolve;});
    if(mode==='hold-consent') return route.fulfill({json:{consent_required:['材料/通知书.pdf']}});
-   return route.fulfill({json:{parties:[{name:'甲公司',role:'原告',type:'单位',source:'材料/很长的匿名材料名称和识别依据/合同.pdf（第 2 页，模型视觉识别，请核对原件）：原告甲公司'},{name:'匿名自然人',role:'被告',type:'个人',source:'材料/'+('匿名材料'.repeat(35))+'.pdf：被告匿名自然人'},{name:'乙公司',role:'第三人',type:'单位',source:'合同.pdf：第三人乙公司'}],case_numbers:[{case_no:'（2026）粤0104民初14215号',court:'广州市越秀区人民法院',number_type:'一审',source:'合同.pdf（文字层核对）：（2026）粤0104民初14215号'},{case_no:'（2026）粤0106民初28118号',court:'广州市天河区人民法院',number_type:'一审',source:'合同.pdf（文字层核对）：（2026）粤0106民初28118号'}],questions:[{field:'case_type',question:'本案是否为买卖合同纠纷？',value:'买卖合同纠纷',source:'合同.pdf（文字层核对）：买卖合同'},{field:'current_stage',question:'本案处于何种诉讼阶段？',value:'一审',source:'合同.pdf（文字层核对）：民事起诉状'}]}});
+   return route.fulfill({json:{parties:[{name:'甲公司',role:'原告',type:'单位',source:'材料/很长的匿名材料名称和识别依据/合同.pdf（第 2 页，模型视觉识别，请核对原件）：原告甲公司'},{name:'匿名自然人',role:'被告',type:'个人',source:'材料/'+('匿名材料'.repeat(35))+'.pdf：被告匿名自然人'},{name:'乙公司',role:'第三人',type:'单位',source:'合同.pdf：第三人乙公司'},{name:' 匿名 自然人 ',role:'答辩人（被告）',type:'个人',source:'答辩材料.pdf：答辩人匿名自然人'}],case_numbers:[{case_no:'（2026）粤0104民初14215号',court:'广州市越秀区人民法院',number_type:'一审',source:'合同.pdf（文字层核对）：（2026）粤0104民初14215号'},{case_no:'（2026）粤0106民初28118号',court:'广州市天河区人民法院',number_type:'一审',source:'合同.pdf（文字层核对）：（2026）粤0106民初28118号'}],questions:[{field:'case_type',question:'本案是否为买卖合同纠纷？',value:'买卖合同纠纷',source:'合同.pdf（文字层核对）：买卖合同'},{field:'current_stage',question:'本案处于何种诉讼阶段？',value:'一审',source:'合同.pdf（文字层核对）：民事起诉状'}]}});
   }
   if(pathname==='/api/pwa/session-status')return route.fulfill({json:{server_reachable:true,authenticated:true,shell_version:'297'}});
   if(pathname.startsWith('/api/'))return route.fulfill({json:pathname.endsWith('/offline-snapshot')?{version:1,cases:[],todos:[],hearings:[],preservations:[],appeals:[],options:{}}:{ok:true,items:[],counts:{}}});
@@ -29,24 +30,50 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
  const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://stella.test/case-manager', {waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>typeof openNewCaseDetail==='function');
+ await page.evaluate(()=>showMatterLocalMenu('todos',7,'fixture',[
+   {id:1,kind:'file',name:"证据 <副本>.pdf",path:'/示例/证据 <副本>.pdf',exists:true},
+   {id:2,kind:'folder',name:'已移走',path:'/示例/已移走',exists:false},
+   {id:3,kind:'folder',name:'资料',path:'/示例/资料',exists:true},
+ ]));
+ const matter=page.locator('#matterLocalMenu');
+ assert.equal(await matter.getByText('证据 <副本>.pdf',{exact:true}).count(),1);
+ assert(await matter.getByRole('button',{name:/已移走/}).isDisabled());
+ await matter.getByRole('button',{name:/证据/}).press('ArrowDown');
+ assert(await matter.getByRole('button',{name:/资料/}).evaluate(el=>el===document.activeElement));
+ const opened=page.waitForRequest('**/matters/todos/7/local-links/3/open');
+ await page.keyboard.press('Enter'); await opened;
+ assert(!await matter.isVisible());
  await page.evaluate(()=>openNewCaseDetail());
  await page.locator('#caseIntakePanel').waitFor();
+ const manual=page.locator('.case-manual-start');
+ assert.match(await page.locator('.intake-welcome').innerText(),/无需先添加客户/);
+ assert.equal(await page.locator('#drawerBody [data-case-nav="基础信息"], .new-case-flow-steps').count(),0);
  await page.waitForTimeout(500);
  for(const [w,h] of [[1440,900],[1024,768],[600,850]]){
   await page.setViewportSize({width:w,height:h});
   for(const dark of [false,true]){
    await page.evaluate(dark=>{document.documentElement.classList.toggle('dark-mode',dark);document.body.classList.toggle('dark-mode',dark)},dark);
-   const geometry=await page.evaluate(()=>{const card=document.querySelector('#caseAutomationPanel').getBoundingClientRect(), text=document.querySelector('.case-intake-help').getBoundingClientRect(), button=document.querySelector('#caseIntakeStartBtn').getBoundingClientRect();return {left:text.left-card.left,button:button.left-card.left,right:card.right-text.right,cardOverflow:document.querySelector('#caseIntakePanel').scrollWidth-document.querySelector('#caseIntakePanel').clientWidth};});
+   const geometry=await page.evaluate(()=>{const card=document.querySelector('#caseAutomationPanel').getBoundingClientRect(), text=document.querySelector('.intake-welcome p').getBoundingClientRect(), button=document.querySelector('#caseIntakeChoose').getBoundingClientRect();return {left:text.left-card.left,button:button.left-card.left,right:card.right-text.right,cardOverflow:document.querySelector('#caseIntakePanel').scrollWidth-document.querySelector('#caseIntakePanel').clientWidth};});
+   assert(await manual.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().top>=document.querySelector('#caseAutomationPanel').getBoundingClientRect().bottom));
    assert(geometry.left>=12 && geometry.button>=12 && geometry.right>=12 && geometry.cardOverflow<=1,JSON.stringify(geometry));
   }
  }
  await page.setViewportSize({width:1440,height:900});
  await page.evaluate(()=>{document.documentElement.classList.remove('dark-mode');document.body.classList.remove('dark-mode')});
+ if(process.env.CASE_INTAKE_START_SCREENSHOT) await page.locator('.case-detail-main').evaluate(async el=>{
+   const a=el.getBoundingClientRect(), b=el.querySelector('.case-manual-start').getBoundingClientRect();
+   return {x:a.left-8,y:a.top-8,width:a.width+16,height:b.bottom-a.top+16};
+ }).then(clip=>page.screenshot({path:process.env.CASE_INTAKE_START_SCREENSHOT,clip}));
  if(process.env.CASE_INTAKE_FULL_SCREENSHOT) await page.screenshot({path:process.env.CASE_INTAKE_FULL_SCREENSHOT});
- assert.equal(await page.locator('#caseAutomationPanel h3').count(),1);
+ assert.equal(await page.locator('#caseAutomationPanel button').count(),1);
+ assert.equal(await page.getByRole('button',{name:'绑定案件文件夹',exact:true}).count(),0);
  assert.equal(await page.getByText('AI 智能立案',{exact:true}).count(),0);
- await page.getByRole('button',{name:'绑定案件文件夹',exact:true}).click();
- await page.getByRole('button',{name:'选择识别材料',exact:true}).click();
+ await manual.getByRole('button',{name:'添加客户'}).click();
+ await page.locator('#case-detail-clients [data-client-name]').waitFor({timeout:3000});
+ await page.locator('#case-detail-clients').getByRole('button',{name:'取消',exact:true}).click();
+ await manual.waitFor();
+ assert.equal(await page.evaluate(()=>hasCaseClient()),false);
+ await page.getByRole('button',{name:'选择案件材料',exact:true}).click();
  if(process.env.CASE_INTAKE_PICKER_SCREENSHOT) await page.screenshot({path:process.env.CASE_INTAKE_PICKER_SCREENSHOT});
  await page.getByLabel('材料',{exact:true}).check();
  assert.deepEqual((await page.evaluate(()=>state.editing.intake.selected)).sort(),['材料/通知书.pdf','材料/证据/附件.pdf','材料/另一份.pdf'].sort());
@@ -54,18 +81,23 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
  await page.getByText('通知书.pdf',{exact:true}).click();
  assert.equal(await page.locator('input[data-intake-dir="材料"]').evaluate(el=>el.indeterminate),true);
  assert.equal((await page.evaluate(()=>state.editing.intake.selected)).length,2);
+ await page.getByRole('button',{name:'收起文件夹 材料',exact:true}).press('ArrowLeft');
+ assert.equal(await page.getByText('通知书.pdf',{exact:true}).count(),0);
+ await page.keyboard.press('ArrowRight');
+ await page.getByText('通知书.pdf',{exact:true}).waitFor();
+ assert.equal(await page.getByLabel('材料',{exact:true}).evaluate(el=>el.indeterminate),true);
  await page.getByRole('button',{name:'选择全部',exact:true}).click();
  recognitionMode='error';
- await page.getByRole('button',{name:'识别并填写案件信息',exact:true}).click();
+ await page.getByRole('button',{name:'开始识别所选材料',exact:true}).click();
  await page.waitForFunction(()=>!state.editing.intake.busy);
  assert.equal(await page.locator('.summary-generation-glow').count(),0);
  assert.equal((await page.evaluate(()=>state.editing.intake.selected)).length,5);
  await page.emulateMedia({reducedMotion:'no-preference'});
  recognitionMode='hold-consent';
- await page.getByRole('button',{name:'识别并填写案件信息',exact:true}).click();
+ await page.getByRole('button',{name:'开始识别所选材料',exact:true}).click();
  await page.locator('#caseIntakeProgress .summary-generation-glow.is-visible').waitFor();
  assert.equal(await page.locator('#caseIntakeGlow').getAttribute('aria-busy'),'true');
- assert.equal(await page.getByRole('button',{name:'正在识别…'}).isDisabled(),true);
+ assert.equal(await page.locator('#caseIntakePanel fieldset').evaluate(el=>el.disabled),true);
  assert.equal(await page.locator('#caseIntakeProgress canvas').count(),1);
  assert.equal(await page.locator('#caseIntakeProgress').innerText().then(t=>t.includes('%')),false);
  if(process.env.CASE_INTAKE_PROGRESS_SCREENSHOT) { await page.waitForTimeout(1200); await page.screenshot({path:process.env.CASE_INTAKE_PROGRESS_SCREENSHOT}); }
@@ -93,6 +125,10 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
  assert.equal(recognitionRequests.at(-1).paths.length,5);
  assert.equal(await page.locator('.summary-generation-glow').count(),0);
  assert.equal(await page.locator('.case-intake-party').count(),3);
+ const grouped=page.locator('.case-intake-party').nth(1);
+ assert.match(await grouped.innerText(),/答辩材料.pdf/);
+ assert.match(await grouped.innerText(),/被告匿名自然人/);
+ assert.equal(await grouped.getByLabel('诉讼地位').inputValue(),'被告');
  assert.equal(await page.locator('.case-intake-number').count(),2);
  for(const [w,h] of [[1440,900],[1024,768],[600,850]]) {
   await page.setViewportSize({width:w,height:h});
@@ -149,6 +185,9 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
  assert.equal(await page.evaluate(()=>state.editing.intake.parties[0].name),'甲公司修正');
  assert.equal(await page.evaluate(()=>state.editing.intake.parties[0].role),'上诉人');
  assert.equal(await page.evaluate(()=>state.editing.intake.questions[0].value),'合同纠纷');
+ await grouped.getByRole('button',{name:'拆分同名当事人'}).click();
+ assert.equal(await page.locator('.case-intake-party').count(),4);
+ assert.equal(await page.locator('.case-intake-party').nth(2).getByLabel('诉讼地位').inputValue(),'答辩人（被告）');
  await page.evaluate(()=>{state.editing.item.client_profiles=[{id:1,name:'甲公司'}];state.editing.intake.parties=[];state.editing.intake.questions=[];});
  await page.locator('.case-intake-number').nth(0).getByRole('button',{name:'确认填入'}).click();
  await page.locator('.case-intake-number').nth(1).getByRole('button',{name:'确认填入'}).click();
@@ -204,13 +243,20 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
  assert.equal(await page.locator('#drawerBody').evaluate(el=>el.scrollTop),0);
  assert.equal(casePosts.length,3);
  await page.evaluate(()=>openNewCaseDetail());
- await page.getByRole('button',{name:'识别并填写案件信息',exact:true}).click();
+ await manual.getByRole('button',{name:'添加客户'}).click();
+ await page.locator('#case-detail-clients [data-client-name]').fill('手动录入测试客户');
+ await page.locator('#case-detail-clients').getByRole('button',{name:'保存',exact:true}).click();
+ await page.getByRole('button',{name:'编辑基础信息',exact:true}).waitFor({timeout:3000});
+ assert.equal(await manual.count(),0);
+ assert.equal(casePosts.length,3,'saving a client alone must not create a case');
+ await page.evaluate(()=>openNewCaseDetail());
+ await page.getByRole('button',{name:'选择案件材料',exact:true}).click();
  await page.getByRole('button',{name:'选择全部',exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>state.editing.intake.folderPath),'/匿名目录/案例材料');
  assert.equal(await page.locator('#caseAutomationPanel h3').innerText(),'案件文件夹与文书');
  await page.evaluate(()=>{state.editing={tab:'cases',mode:'detail',isNew:false,item:{id:42,title:'匿名案件',parties:[],case_numbers:[],todos:[],hearings:[],preservations:[],appeals:[],audit_logs:[]}};renderOpenCaseDetail();});
  await page.locator('#caseAutomationPanel').getByText('案件文件夹与文书').waitFor();
- assert.equal(await page.locator('#caseIntakeStartBtn').count(),0);
+ assert.equal(await page.locator('#caseIntakeChoose').count(),0);
  const menuButton=page.locator('#caseAutomationPanel').getByRole('button',{name:'文书与文件夹工具'});
  await menuButton.scrollIntoViewIfNeeded();
  await page.waitForTimeout(600);
@@ -230,6 +276,34 @@ const root=path.resolve(__dirname,'..'), engine=process.env.CASE_INTAKE_ENGINE==
  await page.evaluate(()=>{window.openCaseWorkflows=(id)=>{window.testOpenedCase=id;};});
  await page.locator('#caseAutomationPanel').getByRole('button',{name:'案件中台'}).click();
  assert.equal(await page.evaluate(()=>window.testOpenedCase),42);
+ await page.setViewportSize({width:390,height:700});
+ await page.evaluate(()=>{closeEditor(); state.seriesWorkspace={id:7}; openSeriesIntake();});
+ await page.getByRole('button',{name:'用 AI 识别材料'}).click();
+ await page.getByRole('button',{name:'选择案件文件夹'}).click();
+ const seriesPicker=page.locator('#seriesIntakeMaterials');
+ await seriesPicker.getByText('附件.pdf',{exact:true}).click();
+ assert.equal(await seriesPicker.getByLabel('材料/证据/附件.pdf',{exact:true}).isChecked(),true);
+ assert(await seriesPicker.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.clientWidth>0));
+ assert.deepEqual(await page.evaluate(()=>{const d=currentSeriesIntake();return [...d.selected].map(i=>d.files[i]);}),['材料/证据/附件.pdf']);
+ await page.evaluate(()=>{closeSeriesSide();openSeriesFolderDialog({childId:42});});
+ await page.locator('#seriesFolderTabExisting').click();
+ const folderPicker=page.locator('#seriesFolderOptionList');
+ await folderPicker.getByText('子案甲',{exact:true}).waitFor();
+ assert(await folderPicker.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.clientWidth>0));
+ await page.locator('#seriesFolderDialogFilter').fill('证据');
+ assert.equal(await folderPicker.getByRole('button').count(),1);
+ await folderPicker.getByRole('button',{name:'选择文件夹 子案乙 & 证据'}).click();
+ assert.equal(await page.evaluate(()=>state.seriesFolderDialog.selectedFolder),'子案乙 & 证据');
+ await page.locator('#seriesFolderTabNew').click();
+ await page.locator('#seriesFolderTabExisting').click();
+ assert.equal(await page.locator('#confirmSeriesFolderDialogButton').isEnabled(),true);
+ await page.locator('#seriesFolderDialogFilter').fill('');
+ await folderPicker.getByText('子案甲',{exact:true}).click();
+ assert.equal(await folderPicker.getByText('已选择',{exact:true}).count(),1);
+ assert.equal(await page.evaluate(()=>state.seriesFolderDialog.selectedFolder),'子案甲');
+ const binding=page.waitForRequest('**/cases/42/folder-binding/bind-in-series');
+ await page.locator('#confirmSeriesFolderDialogButton').click();
+ assert.deepEqual((await binding).postDataJSON(),{name:'子案甲'});
  assert.deepEqual(errors,[]);
  await browser.close();console.log('full case intake drawer browser review passed');
 })().catch(error=>{console.error(error);process.exit(1)});

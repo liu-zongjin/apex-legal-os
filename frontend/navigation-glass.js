@@ -3,6 +3,7 @@
   const specs = [
     ['#tab-bar-tabs', ':scope > .tab-item.active'],
     ['.settings-sidebar', ':scope > .settings-nav-item.active'],
+    ['.submit-source-tabs', ':scope > .tab.active'],
     ['#section-view', ':scope > .nav-item.active'],
     ['.court-kind-tabs', ':scope > .tab.active, :scope > .court-kind-tab-wrap > .tab.active'],
     ['.mode-nav', ':scope > button.active']

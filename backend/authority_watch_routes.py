@@ -10,6 +10,8 @@ from anyio import from_thread
 from fastapi import APIRouter, Form, HTTPException
 from pydantic import BaseModel, Field
 
+from .article_authors import identify_author
+
 
 class AuthorityWatchTaskPayload(BaseModel):
     name: str
@@ -141,6 +143,7 @@ def create_router(
         already_imported = bool(article_id)
         if not article_id:
             title, content = row["title"], row["body_text"] or ""
+            article_data = {}
             cached_excerpt = "\n\n" in content and content.split("\n\n", 1)[1].strip() == (row["summary"] or "").strip()
             if (row["verification_level"] != "content_verified" or cached_excerpt
                     or not is_meaningful_article_text(plain_article_text(content), min_len=80)):
@@ -162,6 +165,9 @@ def create_router(
                 domains = [row["domain"]] if row["domain"] else []
             try:
                 article_id = save_article(title, content, summary, domains, "url", source_url=row["url"],
+                                          auto_author=identify_author(title, article_text, row["url"],
+                                                                      byline=article_data.get("author", ""),
+                                                                      account=article_data.get("account", "")),
                                           tags=[row["source_name"]] if row["source_name"] else [])
             except (ValueError, sqlite3.IntegrityError):
                 with get_db() as conn:

@@ -7,12 +7,15 @@ import re
 import unicodedata
 from collections import defaultdict
 from pathlib import PurePosixPath
+from typing import NamedTuple, Optional
 from fastapi import HTTPException
+from .ask_combined import _AMOUNT_LITERAL, _literal_key
 from .citation_locations import display_locator
 
 MAX_EVENTS=300
 REVIEW={'pending':'待复核','confirmed':'已确认','amended':'人工修改','excluded':'不纳入时间轴'}
 CATEGORIES={'诉讼程序','合同订立','履行付款','交付验收','沟通通知','财产处置','其他'}
+_REJECTED_DATE = 'AI日期未出现在引句中，未采用；请回看原件。'
 
 _CN_DIGITS = {'零':0, '〇':0, '一':1, '二':2, '三':3, '四':4, '五':5, '六':6, '七':7, '八':8, '九':9}
 _DATE_PART = r'(?:(?:\d\s*){1,2}|[零〇一二三四五六七八九十](?:\s*[零〇一二三四五六七八九十]){0,2})'
@@ -123,13 +126,26 @@ def _date_in_quote(date_text, quote):
     return matches[0] if len(set(matches)) == 1 else ''
 
 
-def grounded_event(proposal,sources):
+def grounded_event(proposal,sources,*,align_layout=False):
     from .case_workflows import plain
     if not isinstance(proposal,dict):raise HTTPException(422,'事件格式无效')
     source=next((row for row in sources if row['id']==str(proposal.get('source_id',''))),None)
     quote=plain(proposal.get('quote',''),1200)
-    if not source or len(quote)<4 or quote not in source['text']:
-        return None  # Never publish an event without a literal, case-scoped citation.
+    if not source or len(quote)<4:
+        return None
+    if quote not in source['text']:
+        if not align_layout:
+            return None
+        # Match only inside the proposed fragment, and always save the source's
+        # exact characters. Never pick a look-alike row or a partial number.
+        from .case_source_preview import CitationIndex
+        hits = CitationIndex([source['text']]).find(quote, literal=True, limit=2)
+        if len(hits) != 1:
+            return None
+        _, start, end = hits[0][0]
+        quote = source['text'][start:end]
+        if len(quote) > 1200:
+            return None
     description=plain(proposal.get('description',''),1200)
     if not description:raise HTTPException(422,'AI未填写事件内容')
     if not numeric_claims_supported(description, quote):
@@ -138,7 +154,7 @@ def grounded_event(proposal,sources):
     warning=''
     if date_text and date_text not in quote:
         date_text=_date_in_quote(date_text, quote)
-        if not date_text:warning='AI日期未出现在引句中，未采用；请回看原件。'
+        if not date_text:warning=_REJECTED_DATE
     actors=plain(proposal.get('actors',''),300)
     if actors and actors not in source['text']:
         actors=''
@@ -170,6 +186,173 @@ def conflict_event_ids(job):
             if issue.get('type') == 'possible_conflict' for identity in issue.get('event_ids', [])}
 
 
+_ACTION = re.compile(
+    r'签订|订立|提供|交付|提交|移交|送达|出具|发出|发送|寄送|收到|签收|'
+    r'支付|付款|转账|汇款|退还|归还|偿还|交纳|缴纳|交齐|付清|购买|开具|交接|验收|解除|办理|提起|申请(?!人)|受理')
+_DISTINCT_OCCURRENCE = re.compile(
+    r'另|再次|又向|第[一二三四五六七八九十\d]+(?:次|笔|期|批)|分[次笔批]|多次|'
+    r'未|否认|并非|不(?!动产)|没有|无效|拒绝|拟|计划|应当|将于|尚待|请求|要求')
+_FACT_PREFIX = re.compile(r'^(?:(?:民事起诉状|起诉状|证据清单|证据目录|付款凭证|转账凭证)(?:中)?(?:记载|载明|显示|证明)|证明目的|证明内容|证明)[,:]?')
+_AMOUNT = re.compile(_AMOUNT_LITERAL)
+
+
+def _yuan(match):
+    # Use the same exact Decimal units as AI Enhance. The saved statement and
+    # its independent numeric grounding check keep the literal source units.
+    return format(_literal_key(match.group())[1].normalize(), 'f') + '元'
+
+
+class _Statement(NamedTuple):
+    parties: str  # Keep the direction, e.g. 甲向乙 and 乙向甲.
+    action: str
+    target: str
+    issuer: str
+    numbers: tuple
+    detail: str
+
+
+def _fact_text(text, date):
+    """Comparison only. Keep the claim, speaker and literal layout on the source row."""
+    text = re.sub(r'于?' + re.escape(date) + ',?', '', text).strip(',:。;')
+    text = _FACT_PREFIX.sub('', _SOURCE_PREFIX.sub('', text)).lstrip(',:')
+    # “原告主张其向…” retains 原告 as actor. “原告主张被告…” retains 被告.
+    text = re.sub(r'^(原告|被告|答辩人|申请人)(?:主张|诉称|陈述|称)[,:]?其(?=向|与|于|已)', r'\1', text)
+    text = re.sub(r'^(?:原告|被告|答辩人|申请人)(?:主张|诉称|陈述|称)[,:]?(?=原告|被告|双方|申请人|被申请人)', '', text)
+    text = re.sub(r'(?<=\d),(?=\d{3}(?:\D|$))', '', text)
+    text = _AMOUNT.sub(_yuan, text.replace('平方米', '㎡').replace('m2', '㎡'))
+    # A converted PDF may place the square metre glyph after the punctuation.
+    text = re.sub(r'(?<=\d)([)、,。;]+)㎡', r'㎡\1', text)
+    return text.replace('转账支付', '支付').replace('签署', '签订').rstrip('。;')
+
+
+def _statement(text):
+    """Read one dated act, separating a named document from its explanatory detail."""
+    match = _ACTION.search(text)
+    if not match or not match.start() or _DISTINCT_OCCURRENCE.search(text):
+        return None
+    parties, action = text[:match.start()], match.group()
+    target = text[match.end():].lstrip('了')
+    issuer = detail = ''
+    if '《' in target:
+        document = re.fullmatch(r'(?:([^,;。<>《》]{1,80})出具的)?(《[^《》]+》)(.*)', target)
+        if not document:
+            return None
+        issuer, target, detail = document.groups()
+        if issuer in {'测绘公司', '测量公司', '评估公司', '鉴定机构', '第三方机构'}:
+            issuer = ''
+        if detail:
+            if action in ('签订', '订立'):
+                target += detail  # Same title, different contract terms.
+            elif not re.match(r'[,;。](?:其?载明|记载|显示|其中|内容|注明|证明)', detail) or _ACTION.search(detail):
+                return None
+            else:
+                # A shared title does not establish that two numbered reports
+                # or reports about different objects describe one delivery.
+                detail = re.split('[。;]', detail.lstrip(',;。'), 1)[0]
+    elif action in ('支付', '转账', '汇款', '付款'):
+        # The amount can precede or follow the purpose. Keep both in the key.
+        amounts = _AMOUNT.findall(target)
+        if len(amounts) != 1:
+            return None
+        target = re.sub(r'^用于(?:支付)?', '', _AMOUNT.sub('', target)) + amounts[0]
+    if not target or len(parties + action + target) < 8:
+        return None
+    numbers = tuple(re.findall(r'\d+(?:\.\d+)?(?:元|㎡|%)?', text))
+    return _Statement(parties, action, target, issuer or '', numbers, detail)
+
+
+def _compatible_paraphrase(first, second):
+    """Model suggestions still require a matching object or a specific transaction."""
+    if first.parties != second.parties:
+        return False
+    verbs = {first.action, second.action}
+    if verbs <= {'付款', '汇款', '转账', '支付'}:
+        if not first.numbers or first.numbers != second.numbers:
+            return False
+        # Preserve an explicit payment purpose and both counterparties.
+        purposes = [_AMOUNT.sub('', item.target) for item in (first, second)]
+        short, long = sorted(purposes, key=len)
+        return (('向' in first.parties or '给' in first.parties)
+                and len(short) >= 2 and long.endswith(short)
+                and not re.search(r'尾|首|定金|预付|余款|分期|利息|本金', long[:-len(short)]))
+    return (first.target == second.target and len(first.target) >= 4
+            and (verbs <= {'签订', '订立'} or verbs <= {'交付', '移交'}))
+
+
+class _Contract(NamedTuple):
+    address: str
+    price: str
+    area: str
+    title: str
+    unit_price: str
+    unit_areas: tuple
+    parties: tuple
+    is_form: bool
+
+
+def _contract_terms(summary, passage):
+    """Match a dated contract form to prose using fields in the actual citation."""
+    for value in (summary, passage):
+        action = _ACTION.search(value)
+        if not action or action.group() not in ('购买', '签订', '订立'):
+            return None
+    prices = re.findall(r'(?<![\d.])\d+(?:\.\d+)?元(?!/|每)', passage)
+    if len(prices) != 1 or prices[0] not in _AMOUNT.findall(summary):
+        return None
+    # The same set of units can be enumerated with an area after each number
+    # or written as a bounded range in a form. Preserve every room number.
+    unit = re.compile(r'\((?:约定)?(?:建筑)?面积[:为]?(\d+(?:\.\d+)?)㎡?\)')
+    unit_areas = tuple(unit.findall(passage))
+    text = unit.sub('', passage)
+    address = re.search(r'(?:房屋位置|房屋坐落|坐落于|位于|购买)[:为]?([^,;。:]{4,120}?)'
+                        r'(?=的[^,;。]{0,12}(?:房|住宅|商铺)|房屋面积|[,;。]|$)', text)
+    if not address or not re.search(r'\d[号室]?$', address[1]):
+        return None
+    location = re.sub(r'^坐落于|^位于|[号室]$', '', address[1])
+    span = re.search(r'(?<!\d)(\d{1,6})[-至~](\d{1,6})$', location)
+    if span and 0 < int(span[2]) - int(span[1]) <= 100:
+        units = range(int(span[1]), int(span[2]) + 1)
+        location = location[:span.start()] + '、'.join(str(i).zfill(len(span[1])) for i in units)
+
+    def field(pattern):
+        match = re.search(pattern, text)
+        return match[1] if match else ''
+
+    area = field(r'(?:总建筑|建筑|房屋)面积[:为]?㎡?(\d+(?:\.\d+)?)㎡')
+    title = field(r'《([^《》]+(?:合同|协议))》')
+    if not area and not title:
+        return None
+    parties = re.search(r'^([^,;:以与向]{1,40})(?:以[^,;]{1,24})?(?:向|与)([^,;:]{1,40}?)(?:购买|签订|订立)', text)
+    sides = parties.groups() if parties else (field(r'买受人:([^;,]+)'), field(r'出卖人:([^;,]+)'))
+    return _Contract(location, prices[0], area, title, field(r'单价[:为]?(\d+(?:\.\d+)?)元'), unit_areas, sides,
+                     bool(re.search(r'(?:合同订立时间|签订日期|合同名称|房屋位置|房屋坐落):', text)))
+
+
+def _same_contract(first, second, same_file):
+    if not first or not second or (same_file and first.is_form == second.is_form):
+        return False
+    if first.address != second.address or first.price != second.price:
+        return False
+    if not ((first.area and second.area) or (first.title and second.title)):
+        return False
+    for name in ('area', 'title', 'unit_price', 'unit_areas'):
+        a, b = getattr(first, name), getattr(second, name)
+        if a and b and a != b:
+            return False
+    return all(not a or not b or a == b for a, b in zip(first.parties, second.parties))
+
+
+class _DuplicateKey(NamedTuple):
+    actors: str
+    description: str
+    quote: str
+    statement: Optional[_Statement]
+    summary: str
+    passage: str
+    contract: Optional[_Contract]
+    identifiers: tuple
+
+
 def _duplicate_key(row):
     """Only compare unedited, cited statements with a known date or period."""
     if (not row.get('id') or row.get('_timeline_no_group') or row.get('origin') == 'manual' or row.get('manual_unverified')
@@ -196,12 +379,31 @@ def _duplicate_key(row):
         return None
     quote = re.sub(r'\s+', '', _date_key_text(refs[0]['quote']))
     quote = re.sub(r'^(?:【第\d+页】)+', '', quote)
-    return row['sort_start'], row['sort_end'], actors, description, quote
+    statement = None
+    summary_text = passage = ''
+    contract = None
+    identifiers = ()
+    if row['date_precision'] == 'day':
+        date = f"[day:{row['sort_start']}:{row['sort_end']}]"
+        if date in quote and not re.search(r'\[(?:day|month|year):', (quote + description).replace(date, '')):
+            summary_text = _fact_text(description, date)
+            passage = _fact_text(quote, date)
+            identifiers = tuple(re.findall(r'(?:编号|流水号|合同号|凭证号|单号)[:为]?([A-Za-z0-9-]+)', passage))
+            if row.get('category') == '合同订立' and not _DISTINCT_OCCURRENCE.search(summary_text + passage):
+                contract = _contract_terms(summary_text, passage)
+            summary = _statement(summary_text)
+            source = _statement(passage)
+            # A summary cannot erase a different recipient, a second payment
+            # or a change of action in the cited text.
+            if (summary and source and (summary[:3] == source[:3] or _compatible_paraphrase(summary, source))
+                    and not (summary.issuer and source.issuer and summary.issuer != source.issuer)):
+                statement = source
+    return _DuplicateKey(actors, description, quote, statement, summary_text, passage, contract, identifiers)
 
 
 def _matching_document_copies(left, right, left_key, right_key):
     """A Word/PDF pair can quote different-sized excerpts of the same dated passage."""
-    if left_key[3] != right_key[3]:
+    if left_key.description != right_key.description:
         return False
     first, second = left['evidence'][0], right['evidence'][0]
     if (left.get('party') or first.get('party')) != (right.get('party') or second.get('party')):
@@ -212,7 +414,7 @@ def _matching_document_copies(left, right, left_key, right_key):
         return False
     # Match the whole shorter passage at a sentence/clause boundary. Two entries
     # with the same amount or a common phrase can still be separate transactions.
-    short, long = sorted((key[4].strip('。;；') for key in (left_key, right_key)), key=len)
+    short, long = sorted((key.quote.strip('。;；') for key in (left_key, right_key)), key=len)
     if not short:
         return False
     if short == long:
@@ -226,22 +428,84 @@ def _matching_document_copies(left, right, left_key, right_key):
     # Excerpts can also overlap without either containing the other. Require
     # the full stated fact in the shared dated clause, not merely a shared date.
     clauses = set(re.split('[。;；]', short)).intersection(re.split('[。;；]', long))
-    return any(date in clause and left_key[3] in clause for clause in clauses)
+    return any(date in clause and left_key.description in clause for clause in clauses)
+
+
+def _same_dated_passage(first, second):
+    """A longer account can continue after a complete common act (e.g. receipt and delivery)."""
+    if not first.passage or not second.passage:
+        return False
+    short, long = sorted((first.passage, second.passage), key=len)
+    if len(short) < 12 or not long.startswith(short):
+        return False
+    if _DISTINCT_OCCURRENCE.search(long + first.summary + second.summary):
+        return False
+    if first.summary == second.summary and (short == long or (
+            long == short + '㎡' and '面积' in short and '㎡' in first.summary)):
+        return True
+    if len(long) > len(short) and long[len(short)] not in ',;。':
+        return False
+    # One citation can support multiple entries. Match the whole leading
+    # clause in *both* summaries to that in the common part of the evidence.
+    lead = re.split('[,;。]', short, 1)[0]
+    if len(lead) < 8 or not _ACTION.search(lead) or not (_AMOUNT.search(lead) or '《' in lead):
+        return False
+    if _AMOUNT.search(long[len(lead):]):
+        return False  # A continuation that introduces another sum needs separate review.
+    return all(re.split('[,;。]', key.summary, 1)[0] == lead for key in (first, second))
+
+
+def _same_cross_file_fact(left, right, left_key, right_key):
+    first, second = left_key.statement, right_key.statement
+    if not first or not second or first.parties != second.parties:
+        return False
+    if left_key.actors and right_key.actors and left_key.actors != right_key.actors:
+        short, long = sorted((left_key.actors, right_key.actors), key=len)
+        if long not in first.parties or long != short + '工作人员':
+            return False
+    if first.issuer and second.issuer and first.issuer != second.issuer:
+        return False
+    if not left.get('date_text'):
+        # A rejected AI date stays blank. Only attach the record to an existing
+        # dated account of the very same complete sentence, never a related day.
+        return (bool(right.get('date_text')) and first.target.startswith('《')
+                and first.action == second.action and first.target == second.target
+                and right_key.quote.endswith('。') and left_key.quote.startswith(right_key.quote))
+    if first.numbers and second.numbers and first.numbers != second.numbers:
+        return False
+    if first.detail and second.detail and first.detail != second.detail:
+        return False
+    if first.action == second.action and first.target == second.target:
+        return True
+    return (right['id'] in left.get('duplicate_candidates', ())
+            and _compatible_paraphrase(first, second))
 
 
 def _same_dated_statement(left, right, left_key, right_key):
     first, second = left['evidence'][0], right['evidence'][0]
-    if first.get('path') == second.get('path') and first.get('locator') != second.get('locator'):
+    same_file = first.get('path') == second.get('path')
+    parties = {row.get('party') or row['evidence'][0].get('party') for row in (left, right)}
+    if len(parties - {None, '', '待确认'}) <= 1 and left_key.identifiers == right_key.identifiers:
+        if left.get('date_text') and (not left_key.actors or not right_key.actors or left_key.actors == right_key.actors):
+            if _same_contract(left_key.contract, right_key.contract, same_file):
+                return True
+            if not same_file and _same_dated_passage(left_key, right_key):
+                return True
+        if not same_file and _same_cross_file_fact(left, right, left_key, right_key):
+            return True
+    if same_file and first.get('locator') != second.get('locator'):
         return False  # Identical payment rows at different positions may be separate transfers.
+    if not left.get('date_text') or left_key.actors != right_key.actors:
+        return False
     if _matching_document_copies(left, right, left_key, right_key):
         return True
-    if left['date_precision'] != 'day' or left_key[4] != right_key[4]:
+    if left['date_precision'] != 'day' or left_key.quote != right_key.quote:
         return False
-    if left_key[3] == right_key[3]:
+    if left_key.description == right_key.description:
         return True
     # When the quoted passage itself is identical, allow only an omitted
     # case-context qualifier. Never discard numbers, negation or changed verbs.
-    left_text, right_text = left_key[3], right_key[3]
+    left_text, right_text = left_key.description, right_key.description
     start=0
     while start < min(len(left_text),len(right_text)) and left_text[start] == right_text[start]:
         start += 1
@@ -263,17 +527,33 @@ def duplicate_groups(events, blocked_ids=()):
     for row in ordered(events):
         if row.get('id') in blocked:
             continue
+        if not row.get('date_text') and row.get('date_warning') == _REJECTED_DATE:
+            # Older readers rejected literal PDF dates containing spaces.
+            # Use a sole leading day as a lookup key only, after dated rows.
+            quote = (row.get('evidence') or [{}])[0].get('quote', '')
+            dates = list(_DATE_OCCURRENCE.finditer(quote))
+            if len(dates) != 1 or dates[0].start() != 0:
+                continue
+            bounds = date_bounds(dates[0].group())
+            if bounds['date_precision'] != 'day':
+                continue
+            row = {**row, **bounds}
         key=_duplicate_key(row)
         if not key:
             continue
-        bucket=(row['date_precision'],key[0],key[1],key[2])
+        bucket=(row['date_precision'],row['sort_start'],row['sort_end'])
         group=next((items for items in buckets[bucket] if all(_same_dated_statement(row, other, key, other_key)
                                                                for other, other_key in items)), None)
         if group is None:
             group=[(row,key)];groups.append(group);buckets[bucket].append(group)
         else:
             group.append((row,key))
-    return [[row['id'] for row, key in sorted(items, key=lambda item:(-len(item[1][3]), item[0]['id']))]
+    def primary_order(item):
+        row, key = item
+        detail = re.sub(r'\[day:[^\]]+\]', '', key.description)
+        return not row.get('date_text'), -len(detail), row['id']
+
+    return [[row['id'] for row, key in sorted(items, key=primary_order)]
             for items in groups if len(items) > 1]
 
 

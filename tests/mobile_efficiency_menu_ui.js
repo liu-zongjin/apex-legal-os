@@ -47,7 +47,12 @@ module.exports = async function checkEfficiencyMenu(page, engine) {
         assert(await cancel.isVisible());
         const editOverflow=await page.locator('#tools-popup-list').evaluate(n=>n.scrollWidth>n.clientWidth+2);
         assert(!editOverflow,'edit inputs overflow horizontally');
+        const visibility=page.locator('#tools-popup [data-tool-id="case_manager"] .tools-popup-visibility');
+        await visibility.click();
+        assert.equal(await visibility.getAttribute('aria-label'),'显示案件管理');
+        if(output && width===320)await page.screenshot({path:path.join(output,`${engine}-edit-${width}-${dark}.png`)});
         await cancel.click();
+        assert.equal(await page.locator('#tools-popup button[data-tool-id="case_manager"]').count(),1);
         if(output)await page.screenshot({path:path.join(output,`${engine}-${width}-${dark?'dark':'light'}.png`)});
         await page.keyboard.press('Escape');
         await page.waitForTimeout(250);
@@ -65,6 +70,50 @@ module.exports = async function checkEfficiencyMenu(page, engine) {
       }
     }
   }
+  await page.mouse.move(0,0);
+  await page.setViewportSize({width:1470,height:923});
+  await page.evaluate(()=>{document.body.classList.remove('dark-mode');openToolsMenu();});
+  const popup=page.locator('#tools-popup');
+  const edit=popup.getByRole('button',{name:'编辑效率中心入口'});
+  const save=popup.getByRole('button',{name:'保存',exact:true});
+  const mail=popup.locator('[data-tool-id="qq_mail"]');
+  await edit.click();
+  assert.equal(await popup.locator('input').count(),0);
+  await mail.locator('.tools-popup-subtitle').click();
+  await mail.locator('input').fill('我的邮件');
+  await page.keyboard.press('Enter');
+  await mail.locator('.tools-popup-drag-handle').press('ArrowLeft');
+  assert.equal(await popup.locator('[data-tools-group="tool"] [data-tool-id="qq_mail"]').count(),1);
+  await popup.getByRole('button',{name:'隐藏发票中心'}).click();
+  if(output){
+    await page.waitForTimeout(400);
+    await popup.screenshot({path:path.join(output,`${engine}-edit-desktop.png`)});
+  }
+  await save.click();
+  await edit.waitFor();
+  assert.equal(await popup.locator('[data-tools-group="mail"]').count(),0);
+  assert.equal(await popup.locator('[data-tool-id="invoice_center"]').count(),0);
+  await page.evaluate(()=>loadLegalAssistantToolOrder());
+  assert.equal(await mail.locator('small').textContent(),'我的邮件');
+  await edit.click();
+  await popup.getByRole('button',{name:'显示发票中心'}).click();
+  await save.click();
+  await popup.locator('button[data-tool-id="invoice_center"]').waitFor();
+  // Even an entirely hidden menu must keep its edit entry and recover every item.
+  const count=await popup.locator('button[data-tool-id]').count();
+  await edit.click();
+  await popup.locator('.tools-popup-visibility').evaluateAll(buttons=>buttons.forEach(button=>button.click()));
+  await save.click();
+  await popup.locator('.tools-popup-empty').waitFor();
+  assert.equal(await popup.locator('[data-tool-id]').count(),0);
+  await edit.click();
+  assert.equal(await popup.locator('.is-concealed').count(),count);
+  await popup.locator('.tools-popup-visibility').evaluateAll(buttons=>buttons.forEach(button=>button.click()));
+  await save.click();
+  await edit.waitFor();
+  assert.equal(await popup.locator('button[data-tool-id]').count(),count);
+  await page.evaluate(()=>closeToolsMenu());
+  await page.waitForTimeout(700);
   // Resize while open, including the mobile/desktop portal boundary.
   await page.mouse.move(0,0);await page.setViewportSize({width:390,height:844});await page.evaluate(()=>openToolsMenu());
   for(const size of [{width:844,height:390},{width:320,height:568},{width:768,height:600},{width:390,height:844}]) {

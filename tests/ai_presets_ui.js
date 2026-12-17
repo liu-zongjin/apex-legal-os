@@ -1,12 +1,12 @@
 const fs = require('fs');
 const assert = require('node:assert/strict');
 const acorn = require('acorn');
-const {chromium} = require('playwright');
+const {chromium} = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
 const source = fs.readFileSync('frontend/app.js', 'utf8');
 const html = fs.readFileSync('frontend/index.html', 'utf8');
 const tree = acorn.parse(source, {ecmaVersion:'latest'});
 const functions = [
-  'askEffectiveSources', 'askSourcesToContext', 'sourceModeForAskContext', 'positionAskPopupMenu',
+  'askReasoningOptions', 'askEffectiveSources', 'askSourcesToContext', 'sourceModeForAskContext', 'positionAskPopupMenu',
   'closeAskPresetMenu', 'askPresetSourcesLabel', 'renderAskPresets', 'toggleAskPresetMenu',
   'saveAskPreset', 'askPresetScope', 'applyAskPreset', 'deleteAskPreset',
 ].map(name => {
@@ -16,7 +16,7 @@ const functions = [
 }).join('\n');
 
 (async () => {
-  const browser = await chromium.launch({headless:true, channel:process.env.STELLA_UI_BROWSER || 'chrome'});
+  const browser = await chromium.launch({headless:true});
   try {
     const page = await browser.newPage();
     let presets = [];

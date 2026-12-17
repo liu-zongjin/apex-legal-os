@@ -559,21 +559,6 @@ body.dark-mode mark.detail-search-mark.detail-search-active {
   margin-bottom: 20px;
 }
 
-/* 添加知识包含四个入口，按文字实际宽度分配，避免较长标题被等分宽度强制换行。 */
-#submit-modal-card .tab-group {
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-#submit-modal-card .tab-group::-webkit-scrollbar { display: none; }
-
-#submit-modal-card .tab-group .tab {
-  flex: 1 1 auto;
-  min-width: max-content;
-  padding-inline: 10px;
-  white-space: nowrap;
-}
-
 .tab {
   flex: 1;
   display: flex;

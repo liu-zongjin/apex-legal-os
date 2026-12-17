@@ -109,6 +109,9 @@ async function sendAskQuestion() {
     if (!sameDraft() || askConversationTasks.has(requestHistoryKey)) return;
     if (modelSelect.value !== selectedModel) return showToast('模型已更改，请核对后重新发送。', 'warning');
     if (!await confirmAskModelUse(modelSelect) || !sameDraft()) return;
+    if (reasoningEffort && !askReasoningOptions(selectedModel).includes(reasoningEffort)) {
+      return showToast('模型支持的思考档位已更改，请核对后重新发送。', 'warning');
+    }
   }
 
   if (requestPreset?.exportPack) {

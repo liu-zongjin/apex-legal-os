@@ -15,7 +15,7 @@ class AskPresetsTest(unittest.TestCase):
         def db():
             c=sqlite3.connect(path); c.row_factory=sqlite3.Row; return c
         conn=db(); conn.execute('CREATE TABLE app_preferences (preference_key TEXT PRIMARY KEY, value_json TEXT, updated_at TEXT)'); conn.commit(); conn.close()
-        app=FastAPI(); register_ask_presets(app,db,{'deepseek-flash','fixture-model'})
+        app=FastAPI(); register_ask_presets(app,db,{'deepseek-flash','fixture-model','qianwen:qwen3.7-plus','scnet:Qwen3-235B-A22B'})
         self.client=TestClient(app)
         self.payload={'name':'案例研究','source_mode':'mcp:aluris,national_law','model':'deepseek-flash','skill_id':'personal---test','reasoning_effort':'max','case_source':'both'}
     def tearDown(self): self.temp.cleanup()
@@ -50,6 +50,18 @@ class AskPresetsTest(unittest.TestCase):
             with self.subTest(options=options):
                 response = self.client.post('/api/ai-ask/presets', json={**self.payload, **options})
                 self.assertEqual(response.status_code, 400, response.text)
+
+    def test_model_specific_efforts_and_unset_mode(self):
+        for i, (model, effort, status) in enumerate([
+            ('qianwen:qwen3.7-plus', 'max', 200), ('qianwen:qwen3.7-plus', '', 200),
+            ('scnet:Qwen3-235B-A22B', 'high', 200), ('scnet:Qwen3-235B-A22B', 'max', 400),
+            ('fixture-model', 'high', 400),
+        ]):
+            response = self.client.post('/api/ai-ask/presets', json={
+                **self.payload, 'name':str(i), 'model':model, 'reasoning_effort':effort})
+            self.assertEqual(response.status_code, status, response.text)
+            if status == 200:
+                self.assertEqual(response.json()['preset']['reasoning_effort'], effort)
 
     def test_invalid_options_cannot_be_saved(self):
         for key,value in [('name',''),('model','missing'),('model',[]),('source_mode','mcp:a;bad'),('reasoning_effort','wrong'),('case_source','unknown')]:

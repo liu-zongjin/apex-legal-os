@@ -35,13 +35,13 @@ const bootstrap = `
 
 (async () => {
   const engine = process.env.STELLA_TEST_WEBKIT ? webkit : chromium;
-  const browser = await engine.launch({headless: true});
+  const browser = await engine.launch({headless: true, executablePath: process.env.STELLA_TEST_WEBKIT ? process.env.STELLA_TEST_WEBKIT_PATH : undefined});
   try {
     const page = await browser.newPage();
     await page.route('http://overview.test/**', async route => {
       const url = new URL(route.request().url());
       if (url.pathname === '/') return route.fulfill({contentType:'text/html', body:
-        `<html><head><meta charset="utf-8"><link rel="stylesheet" href="/static/style.css"><script src="/static/apex-page-lifecycle.js"></script></head><body>${markup}<script>${bootstrap}</script></body></html>`});
+        `<html><head><meta charset="utf-8"><link rel="stylesheet" href="/static/apex-design-tokens.css"><link rel="stylesheet" href="/static/style.css"><script src="/static/apex-page-lifecycle.js"></script></head><body>${markup}<script>${bootstrap}</script></body></html>`});
       const file = path.join(root, 'frontend', url.pathname.replace('/static/', ''));
       if (!fs.existsSync(file)) return route.fulfill({status:404, body:''});
       return route.fulfill({body:fs.readFileSync(file), contentType:file.endsWith('.css')?'text/css':file.endsWith('.js')?'text/javascript':'image/png'});
@@ -51,6 +51,24 @@ const bootstrap = `
       for (const reducedMotion of ['no-preference', 'reduce']) {
         await page.emulateMedia({reducedMotion});
         await page.goto('http://overview.test/');
+        const fade = await page.evaluate(async native => {
+          document.documentElement.classList.toggle('native-shell',native);
+          const node = document.getElementById('open-pages-overview');
+          const style = getComputedStyle(node);
+          const startingVisibility = style.visibility;
+          const opacityTransition = () => node.getAnimations().find(a=>a.transitionProperty==='opacity');
+          openPagesOverview();
+          const entering = opacityTransition();
+          const active = style.pointerEvents;
+          if (entering) await entering.finished;
+          closeOpenPagesOverview();
+          const leaving = opacityTransition();
+          const inactive = style.pointerEvents;
+          if (leaving) await leaving.finished;
+          return [startingVisibility,active,inactive,!!entering,!!leaving,style.visibility];
+        },size.width===1440);
+        const normal = reducedMotion === 'no-preference';
+        assert.deepEqual(fade,['hidden','auto','none',normal,normal,'hidden']);
         // Freeze animation before rendering: reproduces the original blank cards.
         await page.evaluate(() => { document.documentElement.classList.add('apex-page-inactive'); openPagesOverview(); });
         const caseCategory = page.locator('[data-overview-category="case-manager"]');

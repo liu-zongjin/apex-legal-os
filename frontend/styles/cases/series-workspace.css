@@ -155,12 +155,7 @@
     .series-folder-dialog-tabs { display:flex; gap:6px; margin-top:16px; }
     .series-folder-tab { flex:1; padding:7px 10px; border:1px solid var(--line); border-radius:9px; background:transparent; color:var(--muted); font-size:12px; font-weight:650; cursor:pointer; }
     .series-folder-tab.active { border-color:rgba(var(--kb-theme-rgb), .4); background:#f6f9fd; color:var(--kb-theme-ink); }
-    .series-folder-option-list { margin-top:8px; max-height:230px; overflow-y:auto; border:1px solid var(--line); border-radius:9px; background:#fff; }
-    .series-folder-option { display:flex; align-items:center; gap:8px; width:100%; padding:8px 11px; border:0; border-bottom:1px solid var(--line); background:transparent; text-align:left; font-size:13px; color:var(--text); cursor:pointer; }
-    .series-folder-option:last-child { border-bottom:0; }
-    .series-folder-option:hover { background:var(--panel-soft); }
-    .series-folder-option.selected { background:#eef4fb; color:var(--kb-theme-ink); font-weight:700; }
-    .series-folder-option-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .series-folder-option-list { margin-top:8px; max-height:230px; overflow-y:auto; border:1px solid var(--line); border-radius:9px; background:var(--panel-soft); }
     .series-folder-option-empty { padding:16px 10px; color:var(--muted); font-size:12px; text-align:center; }
     .series-tab-panel { min-height:0; padding-top:12px; }
     .series-tab-panel.children {

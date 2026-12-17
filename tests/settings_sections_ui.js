@@ -13,7 +13,7 @@ const tree = acorn.parse(app, {ecmaVersion:'latest'});
 const get = name => { const n = tree.body.find(n => n.type === 'FunctionDeclaration' && n.id.name === name); assert(n, name); return app.slice(n.start, n.end); };
 const fragment = html.slice(html.indexOf('  <div class="modal-overlay" id="settings-modal-overlay"'), html.indexOf('  <!-- 最近阅读 Modal -->'));
 const funcs = ['selectSettingsSection','storageIsInline','openStorageModal','openOfflineCacheManager','selectBulkShortcutModifier','replaceShortcutModifiers','isReservedShortcut',
-  'renderShortcutKeyboard','renderShortcutEditor','shortcutModifierLabel','formatShortcut','openShortcutEditor',
+  'renderShortcutKeyboard','renderShortcutEditor','shortcutKeyLabel','shortcutModifierLabel','formatShortcut','openShortcutEditor','saveShortcutBindings',
   'renderBackupFiles','backupFileKey','backupTimeLabel','escapeHtmlSafe','formatStorageBytes','togglePersonalCenterPasswordForm'];
 
 async function checkSettingsLayout(page, width, height, dark) {
@@ -55,6 +55,9 @@ async function checkSettingsLayout(page, width, height, dark) {
         assert(await form.isVisible());
       }
       if (id === 'settings-section-shortcuts') {
+        assert.equal(await page.locator('#shortcut-keyboard .shortcut-key').count(),42);
+        await page.getByRole('button',{name:'←，未绑定'}).click();
+        assert.equal(await page.locator('.shortcut-editor-key').innerText(),'←');
         await page.locator('.shortcut-key.bound').first().click();
         assert(await page.locator('#shortcut-editor').isVisible());
         const action = page.locator('#shortcut-action-select');
@@ -105,8 +108,8 @@ async function checkSettingsLayout(page, width, height, dark) {
 }
 (async () => {
  const useWebKit = process.argv.includes('--webkit');
- const executablePath = useWebKit ? undefined : process.env.STELLA_CHROME_EXECUTABLE;
- if (executablePath) assert.match(path.basename(fs.realpathSync(executablePath)), /^chrome-headless-shell(?:\.exe)?$/, 'Use Playwright’s bundled headless shell only');
+ const executablePath = useWebKit ? process.env.STELLA_TEST_WEBKIT_PATH : process.env.STELLA_CHROME_EXECUTABLE;
+ if (!useWebKit && executablePath) assert.match(path.basename(fs.realpathSync(executablePath)), /^chrome-headless-shell(?:\.exe)?$/, 'Use Playwright’s bundled headless shell only');
  const browser = await (useWebKit ? webkit : chromium).launch({executablePath,headless:true});
  try {
  const page = await browser.newPage({viewport:{width:1440,height:900}, reducedMotion:'reduce'});
@@ -118,12 +121,14 @@ async function checkSettingsLayout(page, width, height, dark) {
  await page.goto('http://settings.test/');
  await page.setContent(`<!doctype html><style>${css}</style>${fragment}<script>
  let storageRequestGeneration=0, storageDataCache=null, articleOfflineBrowserCacheBytes=0, shortcutBulkFrom='alt', shortcutBulkTo='meta'; const SHORTCUT_BINDINGS_KEY='test-settings-shortcuts';
- const SHORTCUT_WINDOWS = false, SHORTCUT_KEY_ROWS = [Array.from('qwertyuiop')];
+ const SHORTCUT_WINDOWS = false;
+ ${app.slice(app.indexOf('const SHORTCUT_KEY_ROWS ='),app.indexOf('const DEFAULT_SHORTCUT_BINDINGS ='))}
  let shortcutKeyFilter='all', selectedShortcutKey='';
  function getShortcutActions(){ return [{id:'x',label:'返回首页',category:'知识库'},
    ...Array.from({length:12}, (_,i) => ({id:'action'+i,label:'测试动作 '+i,category:'测试'}))]; }
  function setSearchScopePreference(value){ window.selectedScope = value; }
  function loadShortcutBindings(){ return JSON.parse(localStorage.getItem(SHORTCUT_BINDINGS_KEY)) || {}; }
+ function writeWorkspaceValue(key,value){ localStorage.setItem(key,value); }
  const backupFilesCache=[{name:'backup'.repeat(18)+'.sqlite',size:1024}], backupVisibleCount=40, backupSelection=new Set();
  function loadBackupManagement(){ renderBackupFiles(); }
  function renderPersonalCenterSecurity(){}

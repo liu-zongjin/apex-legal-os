@@ -483,10 +483,21 @@ function syncArticleContextFromTab(tab) {
     ? data.article : null;
 }
 
-/**
- * 切换标签页
- */
-function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearchMatch = null } = {}) {
+// Use open workspace pages only. Browser history can leave the app or navigate an iframe.
+const previousPages = [], nextPages = [];
+function navigateWorkspacePage(forward) {
+  const history = forward ? nextPages : previousPages;
+  while (history.length) {
+    const id = history.pop();
+    if (id === tabState.activeTabId || (id !== 'main' && !tabState.tabs.some(tab => tab.id === id))) continue;
+    (forward ? previousPages : nextPages).push(tabState.activeTabId);
+    switchTab(id, { fromHistory: true });
+    return;
+  }
+  showToast(forward ? '没有可前进的页面' : '没有上一页面');
+}
+
+function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearchMatch = null, fromHistory = false } = {}) {
   requestAnimationFrame(() => syncAskAccountBalance());
   _suspendBodyEditorForTabSwitch(tabId);
   const contentArea = $('tab-content-area');
@@ -526,6 +537,13 @@ function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearc
     if (tab) createTabPage(tab, articleSearchMatch);
   }
 
+  if (!fromHistory && previousActiveTabId !== tabId) {
+    nextPages.length = 0;
+    if (previousActiveTabId === 'main' || tabState.tabs.some(tab => tab.id === previousActiveTabId)) {
+      previousPages.push(previousActiveTabId);
+      if (previousPages.length > 100) previousPages.shift();
+    }
+  }
   // 更新激活状态
   tabState.activeTabId = tabId;
   // 最近查看的文章优先显示在“已打开页面”的阅读文章总览中。
@@ -868,6 +886,7 @@ function confirmCloseAllOpenTabs() {
   settingsReturnTabType = null;
   settingsStorageReturnPending = false;
   settingsOfflineCacheReturnPending = false;
+  previousPages.length = nextPages.length = 0;
   tabState.activeTabId = 'main';
   switchTab('main');
   saveTabsState();

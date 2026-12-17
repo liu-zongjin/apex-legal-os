@@ -666,6 +666,129 @@ class LegalKnowledgeApiTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(stored_summary, manual_summary)
 
+    def summary_response(self, name="王明", kind="person", evidence="本文由示例大学王明教授撰写"):
+        payload = {
+            "summary": "本篇讨论合同履行争议的审查要点和相关举证要求。\n\n1. **基本规则**：结合交易背景及约定，核对履行的时间、地点与凭据。",
+            "author": {"name": name, "kind": kind, "evidence": evidence},
+        }
+        return {"choices": [{"message": {"content": json.dumps(payload)}, "finish_reason": "stop"}]}, "test"
+
+    def test_same_summary_request_promotes_imported_profile_and_preserves_source(self):
+        page = {"title": "某合同实务分析", "content": "<p>本文由示例大学王明教授撰写</p><p>" + self.article_text * 5 + "</p>",
+                "author": "实务研究号", "account": "实务研究号"}
+        with patch.object(main, "fetch_weixin_article_async", new=AsyncMock(return_value=page)), \
+                patch.object(main, "_call_ai_with_fallback", new=AsyncMock(return_value=self.summary_response())) as ai:
+            response = self.client.post("/api/submit/url", json={
+                "url": "https://mp.weixin.qq.com/s/example", "source": "测试来源",
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        ai.assert_awaited_once()
+        self.assertIn('"author"', ai.await_args.args[1][-1]["content"])
+        article_id = response.json()["id"]
+        article = self.client.get(f"/api/articles/{article_id}").json()
+        self.assertEqual(article["tags"], ["作者:王明", "来源:测试来源"])
+        self.assertEqual(article["content"], page["content"])
+        self.assertTrue(article["summary"].startswith("本篇讨论"))
+        self.assertNotIn("author", article["summary"])
+        self.assertEqual(self.client.get(f"/api/articles/{article_id}/summary").json(),
+                         {"summary": article["summary"], "author": "王明"})
+        self.assertIn({"author": "王明", "count": 1}, self.client.get("/api/authors").json())
+        self.assertEqual(self.client.get("/api/articles?author=王明").json()["total"], 1)
+
+    def test_regenerate_fills_old_unknown_but_respects_human_author_and_other_edits(self):
+        path = f"/api/articles/{self.article_id}"
+        with main.get_db() as conn:
+            conn.execute("UPDATE articles SET content=?,tags=? WHERE id=?", (
+                self.article_text * 4 + "\n本文由示例大学王明教授撰写",
+                json.dumps(["作者:未知？", "保留标签"]), self.article_id))
+        with patch.object(main, "_call_ai_with_fallback", new=AsyncMock(return_value=self.summary_response())):
+            result = self.client.post(path + "/summary/regenerate")
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(result.json()["author"], "王明")
+            self.assertEqual(self.client.get(path).json()["tags"], ["作者:王明", "保留标签"])
+            self.client.put(path + "/author", data={"author": "手工署名"}).raise_for_status()
+            self.assertEqual(self.client.post(path + "/summary/regenerate").json()["author"], "手工署名")
+
+        async def concurrent_edit(*args, **kwargs):
+            with main.get_db() as conn:
+                conn.execute("UPDATE articles SET tags=? WHERE id=?",
+                             (json.dumps(["新标签", "作者:用户修改"]), self.article_id))
+            return self.summary_response()
+
+        with main.get_db() as conn:
+            conn.execute("UPDATE articles SET tags='[]' WHERE id=?", (self.article_id,))
+        with patch.object(main, "_call_ai_with_fallback", side_effect=concurrent_edit):
+            self.assertEqual(self.client.post(path + "/summary/regenerate").json()["author"], "用户修改")
+        self.assertEqual(self.client.get(path).json()["tags"], ["新标签", "作者:用户修改"])
+
+    def test_author_and_summary_reject_stale_body(self):
+        with main.get_db() as conn:
+            conn.execute("UPDATE articles SET content=? WHERE id=?",
+                         (self.article_text * 4 + "\n本文由示例大学王明教授撰写", self.article_id))
+
+        async def edit_body(*args, **kwargs):
+            with main.get_db() as conn:
+                conn.execute("UPDATE articles SET content='新的文章内容' WHERE id=?", (self.article_id,))
+            return self.summary_response()
+
+        with patch.object(main, "_call_ai_with_fallback", side_effect=edit_body):
+            response = self.client.post(f"/api/articles/{self.article_id}/summary/regenerate")
+        self.assertEqual(response.status_code, 409)
+        with main.get_db() as conn:
+            row = conn.execute("SELECT summary,tags FROM articles WHERE id=?", (self.article_id,)).fetchone()
+        self.assertEqual(tuple(row), ("执行异议之诉规则", "[]"))
+
+    def test_author_directory_matches_full_tag_while_search_finds_each_coauthor(self):
+        for author in ("未知", "未知？", "王明", "王明、李平"):
+            main.save_article("测试署名", "示例内容" + author, "", [], "file", tags=["作者:" + author])
+        for author in ("未知", "王明"):
+            filtered = self.client.get("/api/articles", params={"author": author}).json()
+            self.assertEqual([item["tags"] for item in filtered["articles"]], [["作者:" + author]])
+            self.assertEqual(main.get_articles_list_internal({"author": author})["total"], 1)
+        for name, count in (("王明", 2), ("李平", 1)):
+            search = self.client.get("/api/articles", params={"q": name, "search_scope": "author"}).json()
+            self.assertEqual(search["total"], count)
+
+    def test_manual_confirmation_of_automatic_account_prevents_replacement(self):
+        text = self.article_text * 4 + "\n本文由示例大学王明教授撰写"
+        url = "https://mp.weixin.qq.com/s/test"
+        profile = main.article_authors.identify_author("讨论", text, url, account="实务研究号")
+        added = main.save_article("讨论", text, "", [], "url", source_url=url, auto_author=profile)
+        path = f"/api/articles/{added}"
+        self.client.put(path + "/author", data={"author": profile.name}).raise_for_status()
+        with patch.object(main, "_call_ai_with_fallback", new=AsyncMock(return_value=self.summary_response())):
+            result = self.client.post(path + "/summary/regenerate")
+        self.assertEqual(result.json()["author"], "实务研究号")
+
+    def test_knowledge_first_batch_uses_footer_and_keeps_claims_separate(self):
+        jobs, job, ai, answers = self.extraction_fixture()
+        # A long article has its signature outside the first extraction batch.
+        footer = "本资料由示例市司法局发布"
+        with main.get_db() as conn:
+            html = conn.execute("SELECT content FROM articles WHERE id=?", (self.article_id,)).fetchone()[0]
+            html += "<p>" + footer + "</p>"
+            conn.execute("UPDATE articles SET content=?,tags=? WHERE id=?",
+                         (html, json.dumps(["来源:测试", "作者:未知"]), self.article_id))
+            main.rebuild_article_paragraphs(conn, self.article_id, html)
+        job, _ = jobs.enqueue(self.article_id, "manual", force=True)
+        data = json.loads(answers[0][0])
+        data["author"] = {"kind": "institution", "name": "示例市司法局", "evidence": footer}
+        ai.side_effect = [(json.dumps(data), "", "test"), answers[1]]
+        with patch("backend.knowledge_jobs.split_paragraph_batches",
+                   lambda rows: [[dict(rows[0])], [dict(r) for r in rows[1:]]]):
+            asyncio.run(jobs._run_extraction(job))
+        self.assertEqual(ai.await_count, 2)
+        first, second = [call.args[1][-1]["content"] for call in ai.await_args_list]
+        self.assertIn(footer, first)
+        self.assertIn('"author"', first)
+        self.assertNotIn('"author"', second)
+        result = self.client.get(f"/api/articles/{self.article_id}/knowledge").json()
+        self.assertEqual(result["job"]["status"], "completed", result["job"])
+        self.assertEqual(result["author"], "示例市司法局")
+        self.assertEqual(len(result["claims"]), 2)
+        self.assertEqual(self.client.get(f"/api/articles/{self.article_id}").json()["tags"],
+                         ["作者:示例市司法局", "来源:测试"])
+
     def test_ai_summary_quality_check_rejects_repeated_markdown_noise(self):
         broken = (
             "## 核心结论\n建设工程竣工验收合格后，发包人主张质量问题应当举证。\n"

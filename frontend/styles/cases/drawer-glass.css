@@ -224,7 +224,7 @@
       outline: 2px solid var(--case-accent-ink);
       outline-offset: -2px;
     }
-    .drawer :is(.detail-section, .audit-panel, .new-case-flow-card) {
+    .drawer :is(.detail-section, .audit-panel) {
       border: 1px solid var(--border);
       border-radius: var(--apex-radius-lg);
       background: var(--panel);
@@ -305,44 +305,47 @@
       text-align: center;
     }
 
-    /* 新建案件步骤 */
-    .drawer .new-case-flow-card { padding: var(--apex-space-3) var(--drawer-gutter); }
-    .drawer .new-case-flow-label {
-      margin-bottom: var(--apex-space-3);
+    .drawer #caseAutomationPanel > .intake-welcome {
+      margin: 0;
+      padding-inline: var(--apex-space-5);
+      border: 0;
+      border-radius: inherit;
+    }
+    .drawer .case-manual-start {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--apex-space-3);
+      padding: var(--apex-space-4) var(--apex-space-5);
+    }
+    .drawer #case-detail-clients.case-manual-start h3 {
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      font-size: 15px;
+      color: var(--text);
+    }
+    .drawer .case-manual-start p {
+      margin: var(--apex-space-1) 0 0;
       color: var(--drawer-secondary);
       font-size: 13px;
-      font-weight: 600;
+      line-height: 1.6;
     }
-    .drawer .new-case-flow-steps {
-      list-style: none;
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
-      gap: var(--apex-space-2);
-    }
-    .drawer .new-case-flow-steps li {
-      display: flex;
-      align-items: flex-start;
-      gap: var(--apex-space-2);
-    }
-    .drawer .new-case-flow-steps .step-no {
+    .drawer :is(.case-manual-start, .intake-welcome) > .btn {
       flex: none;
-      width: var(--apex-space-5);
-      height: var(--apex-space-5);
-      border-radius: 50%;
-      display: grid;
-      place-items: center;
-      font-size: 12px;
-      font-weight: 700;
-      color: var(--case-accent-ink);
-      background: var(--primary-weak);
+      min-width: 8.5em;
+      justify-content: center;
+      text-align: center;
     }
-    .drawer .new-case-flow-steps b { display: block; font-size: 13px; color: var(--text); }
-    .drawer .new-case-flow-steps i {
-      display: block;
-      font-style: normal;
-      color: var(--drawer-secondary);
-      font-size: 12px;
-      line-height: 1.5;
+    @media (max-width: 600px) {
+      .drawer #caseAutomationPanel > .intake-welcome {
+      margin: 0;
+      padding-inline: var(--apex-space-5);
+      border: 0;
+      border-radius: inherit;
+    }
+    .drawer .case-manual-start { flex-direction: column; align-items: stretch; }
     }
     .drawer .case-add-client-empty { min-height: 0; padding: var(--apex-space-5); }
     .drawer .case-add-client-btn {
@@ -369,7 +372,6 @@
     .drawer #caseAutomationPanel > p { padding: var(--apex-space-3) var(--drawer-gutter); overflow-wrap: anywhere; }
     @media (max-width: 720px) {
       .drawer { --drawer-gutter: var(--apex-space-3); }
-      .drawer .new-case-flow-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
 
     /* 正文用低透明度的阅读面，滚动时不逐卡做背景滤镜。 */

@@ -94,7 +94,7 @@
             var keys = await caches.keys();
             await Promise.all(keys.filter(function (key) { return /^legal-kb-app-shell-/.test(key); }).map(function (key) { return caches.delete(key); }));
           }
-          if ('serviceWorker' in navigator) await navigator.serviceWorker.register('/case-manager-sw.js?v=544', { updateViaCache: 'none' });
+          if ('serviceWorker' in navigator) await navigator.serviceWorker.register('/case-manager-sw.js?v=555', { updateViaCache: 'none' });
           window.location.reload();
         } catch (error) {
           window.apexShowStartupState('暂时无法修复', '请连接 Tailscale 并启动桌面端服务器后重试。', true);
@@ -121,7 +121,7 @@
   <link rel="stylesheet" href="/static/summary-generation-glow.css?v=1">
   <link rel="stylesheet" href="/static/dot-grid-loader.css?v=2">
   <link rel="stylesheet" href="/static/case-intake-applying.css?v=2">
-  <link rel="stylesheet" href="/static/case-manager.css?v=544">
+  <link rel="stylesheet" href="/static/case-manager.css?v=555&amp;rev=51fb584c3017a2ca">
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
   <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
   <link rel="stylesheet" href="/static/apex-components.css?v=2026121301">
@@ -134,7 +134,9 @@
 
   <script defer src="/static/apex-date-picker.js?v=2026121301"></script>
   <link rel="stylesheet" href="/static/apex-case-picker.css?v=2026121301">
-  <script src="/static/apex-case-picker.js?v=1"></script>
+  <script src="/static/apex-case-picker.js?v=2"></script>
+  <link rel="stylesheet" href="/static/apex-file-picker.css?v=20261217fp1">
+  <script src="/static/apex-file-picker.js?v=20261217fp1"></script>
   <script src="/static/brand-logo.js?v=2026100401"></script>
   <script defer src="/static/mobile-brand.js?v=2"></script>
 <script src="/static/apex-downloads.js?v=20261217caseqa2"></script>
@@ -374,10 +376,10 @@
 
   <script defer src="/static/series-table-advanced.js?v=403"></script>
   <script defer src="/static/judicial-document-glow.js?v=1"></script>
-  <script defer src="/static/case-manager.js?v=544"></script>
+  <script defer src="/static/case-manager.js?v=555&amp;rev=0df2f75a2765b089"></script>
   <script defer src="/static/summary-generation-glow.js?v=1"></script>
   <script defer src="/static/dot-grid-loader.js?v=3"></script>
-  <script defer src="/static/case-intake.js?v=15"></script>
+  <script defer src="/static/case-intake.js?v=18&amp;rev=11e19160572f57d1"></script>
   <script defer src="/static/search-shortcut.js?v=2"></script>
 </body>
 </html>

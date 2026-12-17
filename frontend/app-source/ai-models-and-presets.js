@@ -218,7 +218,10 @@ function buildAskModelSelect(catalog) {
     const options = group.models.map(model => {
       ASK_MODEL_LABELS[model.value] = model.label;
       const isDefault = model.value === catalog.default_model;
-      return `<option data-provider="${escapeAttr(group.provider)}" data-version="${escapeAttr(model.confirmation_version || '')}" value="${escapeAttr(model.value)}">${escapeHtml(model.label)}${isDefault ? '【默认】' : ''}</option>`;
+      const levels = model.reasoning_levels;
+      const reasoning = Array.isArray(levels)
+        ? ` data-levels="${escapeAttr(levels.join(','))}" data-effort="${escapeAttr(model.reasoning_default || '')}"` : '';
+      return `<option${reasoning} data-provider="${escapeAttr(group.provider)}" data-version="${escapeAttr(model.confirmation_version || '')}" value="${escapeAttr(model.value)}">${escapeHtml(model.label)}${isDefault ? '【默认】' : ''}</option>`;
     }).join('');
     return `<optgroup label="── ${escapeHtml(group.label)} ──">${options}</optgroup>`;
   }).join('') || '<option value="">暂无可选模型</option>';
@@ -408,58 +411,81 @@ function closeAskModelMenu() {
   if (button) button.setAttribute('aria-expanded', 'false');
 }
 
-const ASK_REASONING_LABELS = {fast:'快速', low:'轻度', high:'深度', max:'最深'};
+const ASK_REASONING_LABELS = {'':'默认', fast:'快速', minimal:'极轻', low:'轻度', medium:'均衡', high:'深度', xhigh:'超深', max:'最深'};
 let askReasoningSlider = null;
-function askReasoningForModel(model) {
-  if (!['deepseek-flash', 'deepseek-v4-pro'].includes(model)) return '';
+let askReasoningAnchor = null;
+function askReasoningOptions(model) {
+  const select = document.getElementById('ask-model-select');
+  const option = Array.from(select?.options || []).find(item => item.value === model);
+  if (!option) return [];
+  // Static offline options and older servers lack the capability projection.
+  if (option.dataset.levels == null) {
+    return ['deepseek-flash', 'deepseek-v4-pro'].includes(model) ? ['fast','low','high','max'] : [];
+  }
+  const levels = option.dataset.levels.split(',').filter(key => key && Object.hasOwn(ASK_REASONING_LABELS, key));
+  if (levels.length && !option.dataset.effort) levels.unshift('');
+  return levels;
+}
+function askReasoningForModel(model, options = askReasoningOptions(model)) {
+  if (!options.length) return '';
   const saved = localStorage.getItem('ask-reasoning-' + model);
-  return Object.hasOwn(ASK_REASONING_LABELS, saved) ? saved : (model === 'deepseek-v4-pro' ? 'high' : 'fast');
+  if (options.includes(saved)) return saved;
+  const select = document.getElementById('ask-model-select');
+  const option = Array.from(select?.options || []).find(item => item.value === model);
+  const fallback = option?.dataset.effort ?? (model === 'deepseek-v4-pro' ? 'high' : 'fast');
+  return options.includes(fallback) ? fallback : options[0];
 }
 function closeAskReasoningMenu() {
   const menu = document.getElementById('ask-reasoning-menu');
   if (menu) menu.hidden = true;
+  askReasoningAnchor?.disconnect();
   askReasoningSlider?.stop();
   document.getElementById('ask-reasoning-btn')?.setAttribute('aria-expanded', 'false');
 }
 function updateAskReasoningUI() {
   const model = document.getElementById('ask-model-select')?.value || '';
-  const effort = askReasoningForModel(model);
+  const options = askReasoningOptions(model);
   const picker = document.getElementById('ask-reasoning-picker');
-  if (picker) picker.hidden = !effort;
-  if (!effort) return closeAskReasoningMenu();
+  if (!picker) return;
+  if (picker.dataset.model !== model) closeAskReasoningMenu();
+  picker.dataset.model = model;
+  picker.hidden = options.length < 2;
+  if (picker.hidden) return closeAskReasoningMenu();
+  const effort = askReasoningForModel(model, options);
   const button = document.getElementById('ask-reasoning-btn');
-  if (button) {
-    button.disabled = false;
-    button.title = askSourceMode === 'public_web_cases' && !askContext ? '调节案例检索中的问题分析与案例核验思考深度' : '调节 DeepSeek 的思考深度';
-  }
-  const label = document.getElementById('ask-reasoning-label');
-  if (label) label.textContent = ASK_REASONING_LABELS[effort];
-  askReasoningSlider?.setValue(effort);
+  button.title = askSourceMode === 'public_web_cases' && !askContext
+    ? '调节案例检索中的问题分析与案例核验思考深度' : '调节当前模型的思考深度';
+  button.setAttribute('aria-label', '思考深度，' + ASK_REASONING_LABELS[effort]);
+  document.getElementById('ask-reasoning-label').textContent = ASK_REASONING_LABELS[effort];
+  const active = Math.round(3 * options.indexOf(effort) / (options.length - 1));
+  button.querySelectorAll('.ask-depth-meter i').forEach((bar, index) => bar.classList.toggle('filled', index <= active));
+  askReasoningSlider?.setValue(effort, options, ASK_REASONING_LABELS);
 }
 function toggleAskReasoningMenu(event) {
   event?.stopPropagation();
   const menu = document.getElementById('ask-reasoning-menu');
   const button = document.getElementById('ask-reasoning-btn');
   if (!menu || !button) return;
-  const opening = menu.hidden;
-  if (!opening) return closeAskReasoningMenu();
+  if (!menu.hidden) return closeAskReasoningMenu();
   ASK_WORKSPACE_MENUS.forEach(name => closeAskWorkspaceMenu(name));
   closeAskSkillMenu();
   closeAskPresetMenu();
   closeAskSearchMenu(); closeAskModelMenu(); closeAskMcpMenu();
-  menu.hidden = !opening;
-  button.setAttribute('aria-expanded', String(opening));
-  if (opening) {
-    if (!askReasoningSlider && window.StellaReasoningSlider) askReasoningSlider = window.StellaReasoningSlider.mount(menu, selectAskReasoning);
-    updateAskReasoningUI();
-    positionAskPopupMenu(button, menu, {above:true});
-    askReasoningSlider?.start();
-    setTimeout(() => { if (!menu.hidden) menu.querySelector('#ask-brain-control')?.focus({preventScroll:true}); }, 0);
-  }
+  askReasoningSlider ??= window.StellaReasoningSlider.mount(menu, selectAskReasoning);
+  updateAskReasoningUI();
+  menu.hidden = false;
+  button.setAttribute('aria-expanded', 'true');
+  const position = () => positionAskPopupMenu(button, menu, {above:true});
+  position();
+  // History and attachment changes can move the anchor without resizing the window.
+  askReasoningAnchor ??= new ResizeObserver(position);
+  askReasoningAnchor.observe(button.closest('.ask-composer-card'));
+  askReasoningAnchor.observe(menu.querySelector('.ask-brain-content'));
+  menu.querySelector('#ask-brain-control').focus({preventScroll:true});
 }
 function selectAskReasoning(effort) {
   const model = document.getElementById('ask-model-select')?.value || '';
-  if (!askReasoningForModel(model) || !Object.hasOwn(ASK_REASONING_LABELS, effort)) return;
+  if (!askReasoningOptions(model).includes(effort)) return;
   localStorage.setItem('ask-reasoning-' + model, effort);
   updateAskReasoningUI();
 }
@@ -585,6 +611,9 @@ async function applyAskPreset(id) {
   if (askContext?.type === 'case_database') return showToast('请在 AI 增强中调用问答搭配','warning');
   const select = document.getElementById('ask-model-select');
   if (!select || !Array.from(select.options).some(option => option.value === preset.model)) return showToast('搭配中的模型当前不可用，请先在 AI API 管理中启用','warning');
+  if (preset.reasoning_effort && !askReasoningOptions(preset.model).includes(preset.reasoning_effort)) {
+    return showToast('搭配中的思考档位已不可用，请重新选择后保存','warning');
+  }
   const oldModes = {'aluris_only':'mcp:aluris', 'national_law_only':'mcp:national_law', 'mcp_both':'mcp:aluris,national_law'};
   const mode = oldModes[preset.source_mode] || preset.source_mode;
   const mcp = mode.startsWith('mcp:') ? mode.slice(4).split(',') : preset.case_mcp_sources || [];
@@ -604,7 +633,7 @@ async function applyAskPreset(id) {
     applyCaseSearchSourceDefault(data.value);
     askSkillId = preset.skill_id || '';
     localStorage.setItem('ask-skill-id', askSkillId);
-    if (preset.reasoning_effort) localStorage.setItem('ask-reasoning-' + preset.model, preset.reasoning_effort);
+    if (preset.reasoning_effort != null) localStorage.setItem('ask-reasoning-' + preset.model, preset.reasoning_effort);
     selectAskModel(preset.model);
     if (scope) {
       askLocalSourceMemory = null;

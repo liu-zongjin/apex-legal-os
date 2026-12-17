@@ -107,7 +107,7 @@ async function loadCaseAutomationPanel(caseId) {
     panel.dataset.folderCaseId = String(caseId);
     panel.dataset.folderCasePath = folderPath;
     if (panel.contains(caseFolderMenuTrigger)) hideCaseFolderMenu(false, true);
-    panel.innerHTML = `${!caseId && state.editing?.isNew && !pendingFolder ? `<div class="intake-welcome"><div><span class="intake-eyebrow">从案件材料开始</span><h4>让 AI 帮你填写案件信息</h4><p>选择本地案件文件夹，再勾选起诉状、答辩状或合同等材料。识别后逐项核对，最后保存创建案件。</p></div><button class="btn primary" type="button" onclick="selectIntakeFolder(true)">选择案件材料 →</button></div>` : ''}
+    panel.innerHTML = `
       <div class="case-section-head case-folder-head">
         <h3>${caseDetailIcon('folder')}案件文件夹与文书</h3>
         <div class="case-folder-actions">
@@ -142,7 +142,7 @@ async function loadCaseAutomationPanel(caseId) {
   } catch (e) {
     if ($('caseAutomationPanel') !== panel || panel._folderRequest !== request) return;
     if (panel.contains(caseFolderMenuTrigger)) hideCaseFolderMenu(false, true);
-    panel.innerHTML = `${!caseId && state.editing?.isNew && !pendingFolder ? `<div class="intake-welcome"><div><span class="intake-eyebrow">从案件材料开始</span><h4>让 AI 帮你填写案件信息</h4><p>选择本地案件文件夹，再勾选起诉状、答辩状或合同等材料。识别后逐项核对，最后保存创建案件。</p></div><button class="btn primary" type="button" onclick="selectIntakeFolder(true)">选择案件材料 →</button></div>` : ''}<h3>案件文件夹与文书</h3><p class="danger">${esc(e.message || '读取失败')}</p>`;
+    panel.innerHTML = `<h3>案件文件夹与文书</h3><p class="danger">${esc(e.message || '读取失败')}</p>`;
   }
 }
 function renderCaseFolderUnboundPanel() {
@@ -151,9 +151,13 @@ function renderCaseFolderUnboundPanel() {
   const caseId = Number(state.editing?.item?.id || 0);
   const contractAction = caseId ? `openContractWorkspace(${caseId})` : `toast('请先保存案件后再生成合同与授权')`;
   const bundleAction = caseId ? `openCaseDocumentBundleTool(${caseId})` : `toast('请先保存案件后再打开文书合集')`;
-  const bindAction = caseId ? `selectCaseFolder(${caseId})` : `selectIntakeFolder()`;
+  const bindAction = caseId ? `selectCaseFolder(${caseId})` : `selectIntakeFolder(true)`;
   const pendingFolder = state.editing?.intake?.folderPath || "";
-  panel.innerHTML = `${!caseId && state.editing?.isNew && !pendingFolder ? `<div class="intake-welcome"><div><span class="intake-eyebrow">从案件材料开始</span><h4>让 AI 帮你填写案件信息</h4><p>选择本地案件文件夹，再勾选起诉状、答辩状或合同等材料。识别后逐项核对，最后保存创建案件。</p></div><button class="btn primary" type="button" onclick="selectIntakeFolder(true)">选择案件材料 →</button></div>` : ''}<h3>案件文件夹与文书</h3>
+  if (!caseId && state.editing?.isNew && !pendingFolder) {
+    panel.innerHTML = caseIntakeHtml();
+    return;
+  }
+  panel.innerHTML = `<h3>案件文件夹与文书</h3>
     <div class="case-folder-summary">
       <span class="case-folder-name" title="${esc(pendingFolder)}">${esc(pendingFolder ? pendingFolder.split(/[\\/]/).filter(Boolean).pop() : "尚未绑定案件文件夹")}</span>
       <span class="case-folder-status unbound">${pendingFolder ? "待保存案件后绑定" : "未绑定"}</span>
@@ -161,7 +165,6 @@ function renderCaseFolderUnboundPanel() {
         <button class="btn" type="button" onclick="${contractAction}">合同</button>
         <button class="btn" type="button" onclick="${bundleAction}">文书合集</button>
         <button class="btn" type="button" onclick="${bindAction}">${pendingFolder ? '重新选择文件夹' : '绑定案件文件夹'}</button>
-        ${!caseId && state.editing?.isNew ? `<button class="btn primary" id="caseIntakeStartBtn" type="button" onclick="beginIntakeRecognition()">识别并填写案件信息</button>` : ''}
       </div>
     </div>
     ${!caseId && state.editing?.isNew ? caseIntakeHtml() : ''}`;
@@ -452,7 +455,7 @@ function switchSeriesFolderDialogMode(submode) {
   if (existingField) existingField.style.display = pending.submode === 'existing' ? '' : 'none';
   const confirmButton = $('confirmSeriesFolderDialogButton');
   if (confirmButton) {
-    confirmButton.disabled = pending.submode === 'existing';
+    confirmButton.disabled = pending.submode === 'existing' && !pending.selectedFolder;
     confirmButton.textContent = pending.submode === 'new' ? '创建并绑定' : '绑定为子案文件夹';
   }
   if (pending.submode === 'existing') {
@@ -471,8 +474,8 @@ async function loadSeriesFolderOptions() {
   try {
     const data = await api(`/api/case-manager/cases/${pending.childId}/folder-binding/series-options`);
     if (state.seriesFolderDialog !== pending) return;
+    pending.folders = data.folders || [];
     if (!data.bound) pending.boundError = '系列案件尚未绑定文件夹，请先为系列案件绑定总文件夹。';
-    else pending.folders = data.folders || [];
     pending.realPath = data.real_path || '';
   } catch (e) {
     if (state.seriesFolderDialog !== pending) return;
@@ -505,18 +508,22 @@ function renderSeriesFolderOptionList() {
     if (hint) hint.textContent = '';
     return;
   }
-  host.innerHTML = folders.map(folder => `
-    <button type="button" class="series-folder-option ${pending.selectedFolder === folder.name ? 'selected' : ''}" data-name="${esc(folder.name)}" onclick="chooseSeriesFolderOption(this)">
-      <span aria-hidden="true">📁</span>
-      <span class="series-folder-option-name" title="${esc(folder.path || folder.name)}">${esc(folder.name)}</span>
-    </button>`).join('');
+  host.classList.add('apf-picker');
+  host.innerHTML = folders.map(folder => {
+    const selected = pending.selectedFolder === folder.name;
+    return ApexFilePicker.row({name:folder.name, path:folder.name, is_directory:true}, {
+      selectable:false, title:folder.path || folder.name, data:{selected},
+      openLabel:`${selected ? '已选择' : '选择'}文件夹 ${folder.name}`, meta:selected ? '已选择' : '',
+    });
+  }).join('');
+  ApexFilePicker.attach(host, {open:chooseSeriesFolderOption});
   if (hint) hint.textContent = `共 ${folders.length} 个${keyword ? '（已筛选）' : ''} · ${pending.realPath || ''}`;
 }
 
-function chooseSeriesFolderOption(option) {
+function chooseSeriesFolderOption(name) {
   const pending = state.seriesFolderDialog;
   if (!pending) return;
-  pending.selectedFolder = String(option?.dataset?.name || '');
+  pending.selectedFolder = name;
   renderSeriesFolderOptionList();
   const confirmButton = $('confirmSeriesFolderDialogButton');
   if (confirmButton) { confirmButton.disabled = !pending.selectedFolder; confirmButton.focus(); }

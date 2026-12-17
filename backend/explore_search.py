@@ -417,10 +417,6 @@ async def search(
                     continue
                 # 从正文中提取作者信息（用于添加到知识库时保持排版）
                 body_author = body_data.get('author', '')
-                if not body_author:
-                    author_match = re.search(r'作者[:：]\s*([^\s，,。.]+)', body_text[:500])
-                    if author_match:
-                        body_author = author_match.group(1).strip()
 
                 # 用正文标题覆盖列表标题
                 if body_title and len(body_title) > len(item.get('title', '')):

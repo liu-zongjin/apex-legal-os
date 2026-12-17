@@ -261,6 +261,8 @@ class PrivateAccessWhitelistTests(unittest.TestCase):
             self.assertNotIn("x-apex-shell-version", login.headers)
             self.assertIn("/login", login.text)
             self.assertEqual(client.get("/static/app.js").status_code, 200)
+            self.assertEqual(client.get("/static/mail-cache.js?v=1").status_code, 200)
+            self.assertEqual(client.get("/api/qq-mail/mails").status_code, 401)
             shell = client.get("/case-manager", headers={"Accept": "text/html"})
             self.assertEqual(shell.status_code, 200)
             self.assertEqual(shell.headers.get("x-apex-shell-version"), PWA_SHELL_VERSION)

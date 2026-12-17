@@ -1,61 +1,8 @@
-/* Keep the source switcher and the page title visible above long result lists. */
-#submit-modal-card.submit-national-law {
-  --law-pad: var(--apex-space-6);
-  display: grid;
-  grid-template-columns: 148px minmax(0, 1fr) 80px;
-  grid-template-rows: auto minmax(0, 1fr);
-  width: min(1060px, 100%);
-  max-width: 1060px;
-  max-height: min(88dvh, 880px);
-  overflow: hidden;
-  background: var(--bg-card);
-}
-#submit-modal-card.submit-national-law .modal-header {
-  grid-area: 1 / 1 / 2 / -1;
-  min-height: 76px;
-  padding: var(--apex-space-4) var(--law-pad);
-  background: var(--bg-soft);
-}
-.submit-national-law :is(.submit-modal-eyebrow, .submit-modal-heading p) { display: none; }
-.submit-national-law .submit-modal-heading { gap: var(--apex-space-2); }
-.submit-national-law .submit-modal-mark {
-  width: 32px; height: 32px; flex-basis: 32px;
-  background: var(--kb-theme-soft); border: none; box-shadow: none;
-  border-radius: var(--apex-radius-md);
-}
-#submit-modal-card.submit-national-law .modal-header h2 { font-size: 17px; }
-#submit-modal-card.submit-national-law .submit-source-tabs {
-  grid-area: 1 / 2;
-  align-self: center;
-  margin: 0;
-  padding: 0;
-  gap: var(--apex-space-1);
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  z-index: 1;
-}
-#submit-modal-card.submit-national-law .submit-source-tabs .tab {
-  min-height: 38px;
-  padding: var(--apex-space-2);
-  justify-content: center;
-  border-radius: var(--apex-radius-md);
-}
-#submit-modal-card.submit-national-law .submit-source-tabs .tab > svg {
-  padding: 0; color: inherit; background: none; box-shadow: none;
-}
-#submit-modal-card.submit-national-law .submit-source-tabs .tab.active {
-  border-color: var(--kb-theme-line);
-  background: var(--kb-theme-soft);
-  box-shadow: none;
-}
+/* The shared inbox owns the frame. Only the law results and check list scroll. */
 #submit-modal-card .national-law-panel.active {
-  grid-column: 1 / -1;
+  --law-pad: var(--submit-pad);
   display: flex;
   flex-direction: column;
-  padding: 0;
-  min-height: 0;
-  min-width: 0;
   color: var(--text);
   font-size: 13px;
   line-height: 1.5;
@@ -63,9 +10,6 @@
 .national-law-panel [hidden], .authoritative-result-actions button[hidden] { display: none !important; }
 .authoritative-result-card:has(.national-law-conflict) { flex-wrap: wrap; }
 .authoritative-result-card .national-law-conflict { flex-basis: 100%; }
-:is(.submit-national-law, .url-import-result) :is(button,a,summary,input):focus-visible {
-  outline: 2px solid var(--kb-theme-ink); outline-offset: 2px;
-}
 .national-law-toolbar, .national-law-heading, .national-law-heading h3, .national-law-modes,
 .national-law-modes button, .national-law-search-row, .national-law-shortcuts,
 .national-law-check-tools, .national-law-section-head, .national-law-pages,
@@ -75,19 +19,12 @@
 }
 .national-law-toolbar {
   justify-content: space-between;
-  padding: var(--apex-space-6) var(--law-pad) var(--apex-space-2);
+  padding: var(--apex-space-5) 60px var(--apex-space-1) var(--law-pad);
+  flex: none;
   gap: var(--apex-space-4);
 }
-.national-law-heading { gap: var(--apex-space-3); }
-.national-law-heading > svg {
-  color: var(--kb-theme-ink);
-  padding: var(--apex-space-2);
-  box-sizing: content-box;
-  border-radius: var(--apex-radius-lg);
-  background: var(--kb-theme-soft);
-}
-.national-law-heading h3 { flex-wrap: wrap; font-size: 19px; font-weight: 680; letter-spacing: .01em; margin: 0; }
-.national-law-heading p { color: var(--text-secondary); margin: 2px 0 0; }
+.national-law-heading h3 { flex-wrap: wrap; font-size: 17px; font-weight: 600; margin: 0; }
+.national-law-heading p { font-size: 12px; color: var(--text-secondary); margin: 2px 0 0; }
 #national-law-status {
   display: inline-flex; align-items: center; gap: var(--apex-space-1);
   color: var(--text-secondary); font-size: 12px; font-weight: 500;
@@ -102,23 +39,23 @@
   border-radius: var(--apex-radius-md); background: var(--bg); flex: none;
 }
 .national-law-modes button {
-  justify-content: center; min-height: 34px; padding: 0 var(--apex-space-4);
-  font-size: 13px; font-weight: 600; color: var(--text-secondary); border-radius: var(--apex-radius-sm);
+  justify-content: center; min-height: 28px; padding: 0 var(--apex-space-3);
+  font-size: 13px; font-weight: 500; color: var(--text-secondary); border-radius: var(--apex-radius-sm);
 }
 .national-law-modes button[aria-pressed="true"] {
-  color: var(--kb-theme-ink); background: var(--bg-card); box-shadow: var(--shadow-sm);
+  color: var(--text); background: var(--bg-card); box-shadow: var(--shadow-sm);
 }
 .national-law-modes button:hover { color: var(--kb-theme-ink); }
 .national-law-modes .scanning::after { background: var(--kb-theme-ink); }
 #national-law-search, #national-law-check {
-  min-height: 0; overflow: auto; overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  padding: 0 var(--law-pad) var(--apex-space-6);
+  flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-gutter: stable;
+  padding: 0 var(--law-pad) var(--apex-space-3);
   scroll-padding-top: 72px; scroll-padding-bottom: 64px;
 }
 .national-law-search-row, .national-law-check-tools {
   position: sticky; top: 0; z-index: 2;
-  padding: var(--apex-space-3) 0; gap: var(--apex-space-3);
+  padding: var(--apex-space-2) 0; gap: var(--apex-space-2);
   background: var(--bg-card);
 }
 .national-law-input { position: relative; flex: 1; min-width: 0; color: var(--text-secondary); }
@@ -134,8 +71,7 @@
   min-width: 0; min-height: 38px; font-size: 13px; border-radius: var(--apex-radius-md);
 }
 #submit-modal-card .national-law-panel .form-input::placeholder { color: var(--text-secondary); }
-#submit-modal-card #national-law-query { min-height: 46px; padding: 0 44px; font-size: 15px; }
-#submit-modal-card #national-law-query:focus { outline: none; border-color: var(--kb-theme-ink); box-shadow: 0 0 0 3px var(--kb-theme-soft); }
+#submit-modal-card #national-law-query { min-height: 38px; padding: 0 44px; font-size: 14px; border-radius: var(--apex-radius-md); }
 .national-law-panel :is(.btn-primary, .btn-secondary), .btn-secondary.collected-article-open {
   justify-content: center; padding: 0 var(--apex-space-3); min-height: 34px;
   border-radius: var(--apex-radius-md); font-size: 13px; font-weight: 580; box-shadow: none;
@@ -145,36 +81,37 @@
 .national-law-panel .btn-secondary { background: var(--bg-card); border: 1px solid var(--border); }
 .national-law-panel .btn-secondary:hover { background: var(--bg-soft); border-color: var(--text-muted); }
 .national-law-panel button:disabled { cursor: default; opacity: .6; transform: none; }
-#btn-national-law-search { min-width: 96px; min-height: 46px; font-size: 14px; }
-.national-law-shortcuts { flex-wrap: wrap; color: var(--text-secondary); font-size: 12px; }
-.national-law-shortcuts button, .national-law-pages button {
+#btn-national-law-search { min-width: 80px; min-height: 38px; font-size: 14px; }
+.national-law-shortcuts { flex-wrap: wrap; color: var(--text-secondary); font-size: 13px; }
+.national-law-shortcuts button { min-height: 28px; color: inherit; padding-inline: var(--apex-space-1); }
+.national-law-pages button {
   padding: var(--apex-space-1) var(--apex-space-3); border-radius: var(--apex-radius-sm);
   background: var(--bg); color: var(--text-secondary); font-size: 12px;
 }
 .national-law-shortcuts button:hover, .national-law-pages button:enabled:hover { background: var(--kb-theme-soft); color: var(--kb-theme-ink); }
 .national-law-section-head {
-  color: var(--text-secondary); margin: var(--apex-space-3) 0; font-variant-numeric: tabular-nums;
+  color: var(--text-secondary); margin: var(--apex-space-1) 0; font-variant-numeric: tabular-nums;
 }
-.national-law-section-head strong { color: var(--text); font-size: 15px; }
+.national-law-section-head strong { font-weight: 500; }
 .national-law-section-head :is(.national-law-pages, time, .btn-secondary) { margin-left: auto; }
 .national-law-pages button { min-width: 30px; padding: 0; font-size: 19px; line-height: 28px; }
-#national-law-collected .national-law-section-head { margin-top: var(--apex-space-5); }
+#national-law-collected .national-law-section-head { margin-top: var(--apex-space-1); }
 .national-law-empty-results { padding: var(--apex-space-6); text-align: center; color: var(--text-secondary); background: var(--bg-soft); border-radius: var(--apex-radius-lg); }
-.national-law-results:not(:empty) { border: 1px solid var(--border); border-radius: var(--apex-radius-lg); overflow: clip; }
+.national-law-results:not(:empty) { border-top: 1px solid var(--border-light); }
 .national-law-card {
   display: grid; grid-template-columns: minmax(0,1fr); gap: var(--apex-space-3);
-  padding: var(--apex-space-5); overflow-wrap: anywhere; background: var(--bg-card);
+  padding: 10px 0; overflow-wrap: anywhere; background: var(--bg-card);
 }
 .national-law-card + .national-law-card { border-top: 1px solid var(--border-light); }
 .national-law-card:hover { background: var(--bg-soft); }
 .national-law-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--apex-space-4); }
 .national-law-card-main { min-width: 0; }
-.national-law-title-row { flex-wrap: wrap; }
-.national-law-title-row h4 { margin: 0; font-size: 15px; line-height: 1.55; font-weight: 650; }
+.national-law-title-row { align-items: baseline; }
+.national-law-title-row h4 { margin: 0; font-size: 15px; line-height: 1.45; font-weight: 600; text-wrap: balance; }
 .national-law-title-row h4 mark.search-highlight { background: var(--kb-theme-soft); color: var(--kb-theme-ink); padding: 0; }
 .national-law-card-meta {
   display: flex; flex-wrap: wrap; gap: var(--apex-space-1) var(--apex-space-4);
-  margin-top: var(--apex-space-2); color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums;
+  margin-top: var(--apex-space-1); color: var(--text-secondary); font-size: 13px; line-height: 1.4; font-variant-numeric: tabular-nums;
 }
 .national-law-badge, .national-law-saved, .national-law-source {
   display: inline-flex; align-items: center; gap: var(--apex-space-1); white-space: nowrap; font-size: 12px;
@@ -187,9 +124,13 @@
 .national-law-badge.current { background: color-mix(in srgb, var(--success) 10%, transparent); }
 .national-law-badge.update { color: color-mix(in srgb, var(--gold) 60%, var(--text)); background: color-mix(in srgb, var(--gold) 12%, transparent); }
 .national-law-badge.error { color: color-mix(in srgb, var(--danger) 70%, var(--text)); background: color-mix(in srgb, var(--danger) 10%, transparent); }
-.national-law-actions { flex: none; gap: var(--apex-space-4); }
-.national-law-import { color: var(--text-secondary); min-width: 160px; justify-content: flex-end; }
-#national-law-collected .national-law-import { min-width: auto; }
+.national-law-actions { flex: none; gap: var(--apex-space-3); }
+#national-law-collected .national-law-actions .collected-article-open {
+  min-height: 32px; padding-inline: var(--apex-space-2);
+  border: none !important; background: var(--kb-theme-soft) !important;
+}
+#national-law-collected .collected-article-open:hover { background: var(--kb-theme-line) !important; }
+.national-law-import { color: var(--text-secondary); justify-content: flex-end; }
 #national-law-collected .national-law-saved { display: none; }
 .national-law-source { color: var(--text-secondary); font-size: 13px; min-height: 32px; }
 .national-law-source:hover { color: var(--kb-theme-ink); text-decoration: underline; }
@@ -276,54 +217,42 @@ body.dark-mode .national-law-card:hover { background: color-mix(in srgb, var(--b
   border-top: 1px solid var(--border); background: var(--bg-card);
 }
 
-@media (max-width: 970px) {
-  #submit-modal-card.submit-national-law { --law-pad: var(--apex-space-4); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
-  #submit-modal-card.submit-national-law .modal-header { min-height: 54px; padding-block: var(--apex-space-2); }
-  #submit-modal-card.submit-national-law .submit-source-tabs {
-    grid-area: 2 / 1; display: flex; overflow-x: auto; padding: var(--apex-space-1) var(--law-pad);
-    background: var(--bg-soft); border-bottom: 1px solid var(--border); border-radius: 0;
-  }
-  #submit-modal-card.submit-national-law .submit-source-tabs .tab { flex: 1 0 auto; min-width: max-content; }
-  .national-law-card { padding: var(--apex-space-4); }
+@media (max-width: 740px) and (min-height: 461px), (max-width: 559px) {
+  .national-law-toolbar { padding-right: var(--law-pad); }
 }
-@media (max-width: 720px) {
-  #submit-modal-card.submit-national-law { width: 100%; max-height: calc(100dvh - 20px); }
-  .national-law-toolbar { flex-direction: column; align-items: stretch; gap: var(--apex-space-3); padding-block: var(--apex-space-4) 0; }
+@media (max-width: 560px), (max-height: 460px) and (max-width: 740px) {
+  .national-law-toolbar { flex-direction: column; align-items: stretch; gap: var(--apex-space-2); padding-top: var(--apex-space-3); }
   .national-law-heading { gap: var(--apex-space-2); }
-  .national-law-heading > svg { width: 24px; height: 24px; }
-  .national-law-heading h3 { font-size: 16px; }
+  .national-law-heading h3 { justify-content: space-between; font-size: 15px; }
+  .national-law-heading > div { width: 100%; }
   .national-law-heading p, #national-law-status { font-size: 12px; }
   .national-law-modes button { flex: 1; padding-inline: var(--apex-space-1); }
+  #submit-modal-card #national-law-query { font-size: 16px; }
   #national-law-search, #national-law-check { padding-bottom: var(--apex-space-4); }
   #btn-national-law-search { min-width: 64px; }
-  .national-law-card { padding: var(--apex-space-3); }
   .national-law-card-head { align-items: stretch; flex-direction: column; gap: var(--apex-space-3); }
   .national-law-actions { justify-content: space-between; gap: var(--apex-space-2); flex-wrap: wrap; }
-  .national-law-import { min-width: 0; }
   .national-law-library-item label { display: grid; grid-template-columns: auto minmax(0, 1fr); }
   .national-law-library-item small { margin: 0; grid-column: 2; }
   .national-law-library-item .collected-article-open svg { display: none; }
-  .national-law-check-tools, .national-law-section-head { flex-wrap: wrap; gap: var(--apex-space-2); }
+  .national-law-check-tools, .national-law-section-head, .national-law-apply-bar { flex-wrap: wrap; gap: var(--apex-space-2); }
   .national-law-check-tools span { order: 2; font-size: 12px; }
-  .national-law-shortcuts, .national-law-filters { gap: var(--apex-space-1); }
-  .national-law-shortcuts button, .national-law-filters button { padding-inline: var(--apex-space-2); }
+  .national-law-check-tools, .national-law-apply-bar { position: static; }
+  .national-law-shortcuts, .national-law-filters { gap: var(--apex-space-1); font-size: 12px; }
+  .national-law-filters button { padding-inline: var(--apex-space-2); }
   .national-law-recovery-search input { flex-basis: 100%; }
 }
-@media (max-width: 680px) {
-  #submit-modal-card.submit-national-law .submit-source-tabs {
-    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding-inline: var(--apex-space-2);
-  }
-  #submit-modal-card.submit-national-law .submit-source-tabs .tab { min-width: 0; min-height: 34px; gap: var(--apex-space-1); padding: var(--apex-space-1); }
-  .submit-national-law .submit-tab-copy strong { font-size: 12px; }
+@media (max-width: 740px) and (max-height: 460px) and (min-width: 560px) {
+  .national-law-heading h3 { padding-right: 40px; }
+  .national-law-toolbar { padding-right: var(--law-pad); }
 }
 @media (max-height: 540px) {
-  #submit-modal-card.submit-national-law { overflow-y: auto; grid-template-rows: auto; }
-  #national-law-search, #national-law-check { overflow: visible; }
+  #submit-modal-card .national-law-panel.active {
+    overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable;
+  }
+  #national-law-search, #national-law-check { flex: none; overflow: visible; scrollbar-gutter: auto; }
+  .national-law-search-row, .national-law-check-tools, .national-law-apply-bar { position: static; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #submit-modal-card.submit-national-law *, .btn-secondary.collected-article-open { transition: none; }
-  .national-law-panel :is(.btn-primary, .btn-secondary):hover { transform: none; }
-}
-@media (prefers-reduced-transparency: reduce) {
-  #submit-modal { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .btn-secondary.collected-article-open { transition: none; }
 }

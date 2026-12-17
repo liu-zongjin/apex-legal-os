@@ -32,6 +32,7 @@ async def verify_dynamic_wechat_import(launch):
                 if route.request.url == URL:
                     # Simulate WeChat showing its initially hidden article after load.
                     html = FIXTURE.read_text().replace("display:none;font-size", "font-size")
+                    html = html.replace('<div id="js_content"', '<a id="js_name">示例法研社</a><div id="js_content"')
                     await route.fulfill(content_type="text/html; charset=utf-8", body=html)
                 else:
                     await route.abort()
@@ -45,6 +46,8 @@ async def verify_dynamic_wechat_import(launch):
     with patch.object(article_web_import, "_launch_weixin_browser", new=launch_fixture):
         result = await article_web_import.fetch_weixin_article_async(URL)
     assert result["title"] == "匿名公司回购实务笔记"
+    assert result["account"] == result["author"] == "示例法研社"
+    assert "示例法研社" not in result["content"]
     assert result["directory_rows"] == [["材料", "交易合同"]]
     assert result["content"].count("body-web-toc-entry") == 6
     assert "border-left:3px solid #2869b8" in result["content"]
@@ -74,6 +77,7 @@ def verify_case_collection(page, article):
     </div>"""
     article.update(import_fixture(html=body_html))
     page.reload()
+    page.wait_for_function("appStartupComplete")
     page.evaluate("openArticleInTab(1, '匿名典型案例汇编')")
     web = page.locator(".tab-article-body-text .body-web-import").first
     web.get_by_text("【基本案情】", exact=True).first.wait_for()
@@ -116,6 +120,7 @@ def verify_legacy_scroll_cards(page, article):
         + '<div class="body-web-block" style="height:120px"><p>独立排版块。</p></div></div>'
     ))
     page.reload()
+    page.wait_for_function("appStartupComplete")
     page.evaluate("openArticleInTab(1, '匿名滚动案例汇编')")
     web = page.locator(".tab-article-body-text .body-web-import").first
     first_end = web.get_by_text("第1例典型意义末尾。", exact=False)
@@ -619,6 +624,53 @@ def verify_search_result_opening(page, article):
     assert matching.count() == 0
 
 
+def verify_reader_author_updates(page, article):
+    page.evaluate("""article => {
+      const api = window.apiFetch;
+      let author = '未知？';
+      window.apiFetch = async (path, opts) => {
+        if (path === '/api/articles/3') return {...article, tags:['作者:' + author, '保留标签']};
+        if (path === '/api/articles/3/summary') {
+          author = '法研示例号';
+          return {summary:'导入后的摘要', author};
+        }
+        if (path === '/api/articles/3/summary/regenerate') {
+          author = '示例研究院';
+          return {summary:'新的文章摘要', author};
+        }
+        if (path.startsWith('/api/articles/3/knowledge-extract')) {
+          author = '张明、李红';
+          return {success:true};
+        }
+        if (path === '/api/articles/3/knowledge') return {claims:[], author};
+        if (path === '/api/authors') return [{author,count:1}];
+        return api(path,opts);
+      };
+      openArticleInTab(3, article.title);
+    }""", dict(article, id=3))
+    tab = page.locator(".tab-page.active[data-article-id='3']")
+    tab.locator(".article-knowledge-empty").wait_for()
+    tab.locator('.tab-article-meta [data-author="未知？"]').wait_for()
+    page.evaluate("""async () => {
+      state.articles = [await apiFetch('/api/articles/3')];
+      renderArticles(state.articles);
+      window.originalBody = document.querySelector('.tab-page.active .tab-article-body-text');
+    }""")
+    page.evaluate("refreshImportedSummary({id:3, summary:'初步摘要', ai_summary_pending:true})")
+    tab.locator('.tab-article-meta [data-author="法研示例号"]').wait_for()
+    assert page.locator("#article-grid .card-summary").text_content().strip() == "导入后的摘要"
+    if not tab.locator(".tab-summary-ai-btn").is_visible():
+        tab.locator(".sidebar-pane-title[data-pane='summary']").click()
+    for button, name in [(".tab-summary-ai-btn", "示例研究院"), (".article-knowledge-refresh", "张明、李红")]:
+        tab.locator(button).click()
+        tab.locator(f'.tab-article-meta [data-author="{name}"]').wait_for()
+        page.locator("#author-list .directory-label").filter(has_text=name).wait_for(state="attached")
+        assert page.locator("#article-grid .meta-tag.author span").text_content() == name
+        assert page.evaluate("state.articles[0].tags") == ["作者:" + name, "保留标签"]
+        assert page.evaluate("originalBody === document.querySelector('.tab-page.active .tab-article-body-text')")
+    assert page.locator("#article-grid .card-summary").text_content().strip() == "新的文章摘要"
+
+
 def verify_url_import_progress(page):
     page.evaluate(r"""() => {
       const original = window.fetch;
@@ -697,6 +749,7 @@ def run(browser, screenshots, baseline, baseline_frontend):
     page.route(ORIGIN + "/**", route_request)
     page.route("**/*", lambda route: route.fallback() if route.request.url.startswith(ORIGIN) else route.abort())
     page.goto(ORIGIN)
+    page.wait_for_function("appStartupComplete")
     page.evaluate("openArticleInTab(1, '匿名公司回购实务笔记')")
     body = page.locator(".tab-article-body-text").first
     web = body.locator(".body-web-import")
@@ -754,6 +807,7 @@ def run(browser, screenshots, baseline, baseline_frontend):
     assert "680px" in saves[0] and "body-web-reader-column" not in saves[0]
     assert "data-editor-heading-id" not in saves[0] and "data-reader-line-" not in saves[0]
     page.reload()
+    page.wait_for_function("appStartupComplete")
     page.evaluate("openArticleInTab(1, '匿名公司回购实务笔记')")
     assert web.locator(".body-web-toc-entry").count() == 6
     assert web.locator(".body-web-toc").is_hidden()
@@ -788,6 +842,7 @@ def run(browser, screenshots, baseline, baseline_frontend):
     verify_case_collection(page, article)
     verify_legacy_scroll_cards(page, article)
     verify_search_result_opening(page, article)
+    verify_reader_author_updates(page, article)
     if baseline and screenshots:
         article["content"] = baseline.read_text()
         if baseline_frontend:

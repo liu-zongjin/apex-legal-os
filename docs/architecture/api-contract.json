@@ -422,6 +422,11 @@
       "source": "backend/article_metadata.py"
     },
     {
+      "method": "GET",
+      "path": "/api/articles/{article_id}/summary",
+      "source": "backend/article_editor.py"
+    },
+    {
       "method": "PUT",
       "path": "/api/articles/{article_id}/summary",
       "source": "backend/article_editor.py"

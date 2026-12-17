@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import knowledge_search
+from .article_authors import missing_author as is_missing_author
 from .article_trash import (
     TrashRestoreConflict,
     list_articles as list_trashed_articles,
@@ -187,8 +188,7 @@ def create_router(
                     "(SELECT official_title FROM national_law_articles WHERE article_id = articles.id)",
                 ))
 
-        # 作者搜索特殊处理：精确匹配标签前缀 "作者:query"
-        # 不走 SCOPE_FIELDS，在下方独立处理
+        # 作者搜索允许匹配联名中的任一姓名，目录筛选则匹配整条署名。
         is_author_scope = (search_scope == "author")
         fts_ids = []
 
@@ -204,8 +204,8 @@ def create_router(
             if is_author_scope:
                 # 作者范围只匹配作者标签，不额外要求作者名出现在标题或正文中。
                 scope = "author"
-                conditions.append("tags LIKE ? ESCAPE '\\'")
-                params.append(f"%作者:{escaped_q}%")
+                conditions.append("EXISTS (SELECT 1 FROM json_each(articles.tags) WHERE value LIKE ? ESCAPE '\\')")
+                params.append(f"作者:%{escaped_q}%")
             else:
                 scope = search_scope if search_scope in SCOPE_FIELDS else "all"
                 fields = SCOPE_FIELDS[scope]
@@ -264,8 +264,8 @@ def create_router(
             conditions.append("id IN (SELECT article_id FROM domain_classification_jobs WHERE status='needs_review')")
 
         if author:
-            conditions.append("tags LIKE ?")
-            params.append(f'%作者:{author}%')
+            conditions.append("EXISTS (SELECT 1 FROM json_each(articles.tags) WHERE value=?)")
+            params.append(f"作者:{author}")
 
         if custom_tag:
             conditions.append("tags LIKE ?")
@@ -817,7 +817,7 @@ def create_router(
                 tags = json.loads(row["tags"] or "[]")
             except Exception:
                 tags = []
-            missing_author = not any(str(t).startswith("作者:") and str(t).strip() not in ("作者:", "作者:未知") for t in tags)
+            missing_author = not any(str(t).startswith("作者:") and not is_missing_author(t[3:]) for t in tags)
             if missing_author:
                 no_author_count += 1
                 no_author_articles.append(article_brief(row, content_len))

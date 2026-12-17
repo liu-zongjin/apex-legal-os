@@ -99,7 +99,7 @@ class CaseHomeBrowser(unittest.TestCase):
             return route.fulfill(path=file)
         return route.fulfill(status=404, body="")
 
-    def test_case_home(self):
+    def open_home(self, motion="reduce"):
         from playwright.sync_api import sync_playwright
         playwright = sync_playwright().start()
         self.addCleanup(playwright.stop)
@@ -107,7 +107,7 @@ class CaseHomeBrowser(unittest.TestCase):
         browser = playwright.webkit.launch(headless=True, executable_path=webkit) if webkit else playwright.chromium.launch(headless=True)
         self.addCleanup(browser.close)
         page = browser.new_page(viewport={"width":1470,"height":923},device_scale_factor=2,
-                                locale="zh-CN", service_workers="block", reduced_motion="reduce")
+                                locale="zh-CN", service_workers="block", reduced_motion=motion)
         page.set_default_timeout(5000)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)[:180]))
@@ -126,6 +126,259 @@ class CaseHomeBrowser(unittest.TestCase):
                     page.screenshot(path=Path(directory) / (name+"-retina.png"), scale="device")
 
         frame.locator("#caseHome .cardrow").first.wait_for()
+        return page, frame, errors, shot
+
+    def test_home_layout_full_storage(self):
+        page, frame, errors, _ = self.open_home()
+        loc = frame.locator
+        split = loc(".home-split")
+        cards = loc("[data-home-card]")
+        loc("#nextDates .dated").first.wait_for()
+        # Fill this isolated browser's real localStorage, leaving IndexedDB available.
+        used = page.evaluate("""() => {
+            let n = 0;
+            for (let step = 1024 * 1024; step; step >>= 1) {
+                while (n < 12 * 1024 * 1024) {
+                    try { localStorage.setItem('test-cache', 'x'.repeat(n + step)); }
+                    catch (e) { if (e.name !== 'QuotaExceededError') throw e; break; }
+                    n += step;
+                }
+            }
+            return n;
+        }""")
+        self.assertTrue(0 < used < 12 * 1024 * 1024)
+
+        def center(item):
+            r = item.bounding_box()
+            return r["x"] + r["width"]/2, r["y"] + r["height"]/2
+
+        def inspect_layout():
+            loc("#nextDates .dated").first.wait_for()
+            return (int(split.get_attribute("aria-valuenow")),
+                    cards.evaluate_all("els=>els.map(el=>el.dataset.homeCard)"))
+
+        x,y = center(split)
+        height = sum(loc(selector).bounding_box()["height"] for selector in ("#caseHome .group","#homeFeeds"))
+        page.mouse.move(x,y)
+        page.mouse.down()
+        page.mouse.move(x,y-.12*height,steps=8)
+        page.mouse.up()
+        page.mouse.click(*center(loc("#homeCases > .head")),delay=530)
+        loc(".home-layout-actions").wait_for()
+        page.mouse.move(*center(cards.last))
+        page.mouse.down()
+        page.mouse.move(*center(cards.first),steps=10)
+        page.mouse.up()
+        loc('[data-layout="save"]').click()
+        loc(".home-layout-actions").wait_for(state="hidden")
+        saved = (49, ["net","inbox","sched"])
+        self.assertEqual(inspect_layout(), saved)
+        loc(".top-refresh-btn").click()
+        loc('.top-refresh-btn[aria-busy]').wait_for(state="hidden")
+        self.assertEqual(inspect_layout(), saved)
+        page.reload()
+        self.assertEqual(inspect_layout(), saved)
+        self.assertEqual(page.evaluate("localStorage.getItem('test-cache').length"), used)
+        # A completed drag also survives reloading before leaving layout mode.
+        split.press("Enter")
+        page.mouse.move(*center(cards.first))
+        page.mouse.down()
+        page.mouse.move(*center(cards.last),steps=8)
+        page.mouse.up()
+        page.reload()
+        changed = (49, ["inbox","sched","net"])
+        self.assertEqual(inspect_layout(), changed)
+        split.press("Enter")
+        loc('[data-layout="reset"]').click()
+        loc(".inbox .home-move").press("ArrowRight")
+        loc('[data-layout="cancel"]').click()
+        loc(".home-layout-actions").wait_for(state="hidden")
+        page.reload()
+        self.assertEqual(inspect_layout(), changed)
+        # The shell frees space without opening mail. A stale layout cannot win
+        # when writes to localStorage become possible again.
+        page.evaluate("""() => {
+            const size = localStorage.getItem('test-cache').length;
+            localStorage.removeItem('test-cache');
+            localStorage.setItem('cm_home_layout_v1', JSON.stringify({ratio:68,order:['sched','inbox','net']}));
+            localStorage.setItem('qqmail_cache_v2_qq_mail_inbox', JSON.stringify({
+                mails: {'1': {_detail: {body:'x'.repeat(size - 8192)}}}, order: ['1']
+            }));
+        }""")
+        page.goto(ORIGIN + "/?native-shell=1&launch=2&reload=1")
+        page.wait_for_function("localStorage.getItem('qqmail_cache_v2_qq_mail_inbox') === null")
+        page.evaluate("localStorage.setItem('test-reclaimed', 'x'.repeat(1024 * 1024))")
+        self.assertEqual(inspect_layout(), changed)
+        page.goto(ORIGIN + "/case-manager?tab=home")
+        page.locator('.home-split[aria-valuenow="49"]').wait_for()
+        self.assertEqual(page.locator("[data-home-card]").evaluate_all(
+            "els=>els.map(el=>el.dataset.homeCard)"), changed[1])
+        self.assertFalse(errors,errors)
+
+    def test_home_layout_storage_failure(self):
+        page, frame, errors, _ = self.open_home()
+        loc = frame.locator
+        page.evaluate("""() => {
+            const set = Storage.prototype.setItem, put = IDBObjectStore.prototype.put;
+            Storage.prototype.setItem = function(key, value) {
+                if (key === 'cm_home_layout_v1') throw new DOMException('full','QuotaExceededError');
+                return set.call(this,key,value);
+            };
+            IDBObjectStore.prototype.put = function(value, key) {
+                if (key === 'cm_home_layout_v1') throw new DOMException('blocked','InvalidStateError');
+                return put.apply(this,arguments);
+            };
+        }""")
+        split = loc(".home-split")
+        split.press("Enter")
+        split.press("ArrowDown")
+        loc('[data-layout="save"]').click()
+        loc("#toast.show").filter(has_text="首页布局未保存").wait_for()
+        self.assertTrue(loc('.home-layout-actions').is_visible())
+        loc('[data-layout="cancel"]').click()
+        loc('.home-layout-actions').wait_for(state="hidden")
+        self.assertEqual(split.get_attribute("aria-valuenow"),"61")
+        self.assertFalse(errors,errors)
+
+    def test_home_layout(self):
+        page, frame, errors, shot = self.open_home("no-preference")
+        loc = frame.locator
+        loc("#homeFeeds .inbox .action").first.wait_for()
+        loc("#nextDates .dated").first.wait_for()
+        home = loc("#caseHome")
+        split = loc(".home-split")
+        cards = loc("[data-home-card]")
+
+        def order():
+            return cards.evaluate_all("els=>els.map(el=>el.dataset.homeCard)")
+
+        def center(item):
+            r = item.bounding_box()
+            return r["x"] + r["width"]/2, r["y"] + r["height"]/2
+
+        def resize(delta):
+            x, y = center(split)
+            page.mouse.move(x,y)
+            page.mouse.down()
+            page.mouse.move(x, y + delta, steps=8)
+            page.mouse.up()
+            page.wait_for_timeout(90)
+
+        def check_fit():
+            overflow = home.evaluate("""el=>[el,...el.querySelectorAll(
+                '.group,.bottom,.panelx,.head,.home-stream,.shortcuts,#nextDates,#ranges,.home-divider'
+            )].filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>[n.className,n.scrollWidth,n.clientWidth])""")
+            self.assertEqual(overflow, [])
+            self.assertTrue(home.evaluate("el=>el.scrollHeight<=el.clientHeight+1"))
+            self.assertTrue(home.evaluate("""el=>el.querySelector('.group').getBoundingClientRect().top >=
+                document.querySelector('.topbar').getBoundingClientRect().bottom - 1"""))
+
+        initial = ["inbox","sched","net"]
+        self.assertEqual(order(), initial)
+        # A normal input, a brief click and a pointer moving before the hold deadline never start a drag.
+        loc("#searchQ").click(delay=520)
+        self.assertTrue(loc("#searchQ").evaluate("el=>el===document.activeElement"))
+        x,y = center(loc("#homeCases > .head"))
+        page.mouse.click(x,y)
+        page.mouse.move(x,y)
+        page.mouse.down()
+        page.mouse.move(x+16,y)
+        page.wait_for_timeout(510)
+        page.mouse.up()
+        self.assertFalse(loc(".home-layout-actions").is_visible())
+        page.mouse.click(x,y,delay=540)
+        loc(".home-layout-actions").wait_for()
+        shot("edit")
+        # Drag the actual panel over two neighbours. A background feed refresh must keep the lifted node.
+        start = center(cards.first)
+        end = center(cards.last)
+        page.mouse.move(*start)
+        page.mouse.down()
+        page.mouse.move(start[0]+96,start[1],steps=4)
+        page.wait_for_timeout(60)
+        self.assertGreater(center(loc(".inbox"))[0], start[0]+70)
+        home.evaluate("()=>caseHomeRefreshFeeds()")
+        self.assertTrue(loc(".inbox.is-lifted").is_visible())
+        page.mouse.move(*end,steps=12)
+        page.mouse.up()
+        page.wait_for_timeout(250)
+        self.assertEqual(order(), ["sched","net","inbox"])
+        self.assertFalse(loc("#caseHomePanel").is_visible())
+        check_fit()
+        resize(-190)
+        check_fit()
+        shot("edit-tall-feeds")
+        self.assertLess(loc("#caseHome .group").bounding_box()["height"],300)
+        loc('[data-layout="save"]').click()
+        page.reload()
+        loc("#nextDates .dated").first.wait_for()
+        self.assertEqual(order(), ["sched","net","inbox"])
+        self.assertLess(loc("#caseHome .group").bounding_box()["height"],300)
+        loc("#ranges button").last.click()
+        self.assertEqual(loc("#ranges button").last.get_attribute("aria-pressed"),"true")
+        # Keep holding the lower panel and drag immediately, then cancel the entire layout draft.
+        x,y = center(loc(".sched .head"))
+        page.mouse.move(x,y)
+        page.mouse.down()
+        page.wait_for_timeout(530)
+        page.mouse.move(*center(cards.last),steps=12)
+        page.mouse.up()
+        page.wait_for_timeout(240)
+        self.assertEqual(order(), ["net","inbox","sched"])
+        resize(380)
+        loc('[data-layout="cancel"]').click()
+        page.wait_for_timeout(240)
+        self.assertEqual(order(), ["sched","net","inbox"])
+        self.assertLess(loc("#caseHome .group").bounding_box()["height"],300)
+        resize(460)
+        self.assertLess(loc("#homeFeeds").bounding_box()["height"],180)
+        shot("compact-feeds")
+        check_fit()
+        for width,height in [(1024,768),(1250,800),(1470,923)]:
+            page.set_viewport_size({"width":width,"height":height})
+            page.wait_for_timeout(100)
+            for key in ["Home","End"]:
+                split.press(key)
+                page.wait_for_timeout(100)
+                check_fit()
+                shot("limit-%d-%s"%(width,key))
+        split.press("Enter")
+        loc('[data-layout="reset"]').click()
+        page.wait_for_timeout(230)
+        self.assertEqual(order(),initial)
+        loc(".net .home-move").press("ArrowLeft")
+        loc('[data-layout="save"]').click()
+        self.assertEqual(order(), ["inbox","net","sched"])
+        page.set_viewport_size({"width":390,"height":844})
+        split.scroll_into_view_if_needed()
+        split.press("Enter")
+        split.press("ArrowDown")
+        shot("edit-mobile")
+        x,y = center(cards.first)
+        page.mouse.move(x,y)
+        page.mouse.down()
+        page.mouse.move(x,830,steps=10)
+        page.wait_for_timeout(440)
+        page.mouse.up()
+        page.wait_for_timeout(240)
+        self.assertEqual(order(), ["net","sched","inbox"])
+        loc('[data-layout="cancel"]').click()
+        page.wait_for_timeout(240)
+        self.assertEqual(order(), ["inbox","net","sched"])
+        split.press("Enter")
+        split.press("ArrowDown")
+        loc('.inbox .home-move').press("ArrowDown")
+        loc('[data-layout="save"]').click()
+        self.assertEqual(order(), ["net","inbox","sched"])
+        self.assertLessEqual(home.evaluate("el=>el.scrollWidth-el.clientWidth"),1)
+        page.set_viewport_size({"width":1470,"height":923})
+        page.wait_for_timeout(230)
+        self.assertAlmostEqual(int(split.get_attribute("aria-valuenow")),61,delta=1)
+        check_fit()
+        self.assertFalse(errors,errors)
+
+    def test_case_home(self):
+        page, frame, errors, shot = self.open_home()
         self.assertEqual(frame.locator("#bucket .liner").count(), 5)
         search = frame.locator("#searchQ")
         search.evaluate("""el=>{window.copies = []; Object.defineProperty(navigator,'clipboard',
@@ -152,10 +405,10 @@ class CaseHomeBrowser(unittest.TestCase):
 
         def assert_card_spacing(tab):
             # Compare the visible edges, including the embedded workspace's own top bar.
-            group = page.locator("#tab-bar .workspace-tab-group.active").first.bounding_box()
-            nav = loc("#tabs").bounding_box()
             card = loc("#content .jm-hero, #content .calendar-board").first
             card.wait_for()
+            group = page.locator("#tab-bar .workspace-tab-group.active:visible").first.bounding_box()
+            nav = loc("#tabs").bounding_box()
             above = nav["y"] - group["y"] - group["height"]
             below = card.bounding_box()["y"] - nav["y"] - nav["height"]
             self.assertGreater(above, 0)

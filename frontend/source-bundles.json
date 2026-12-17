@@ -30,6 +30,7 @@
     "styles/workspace/ai-workspace.css",
     "styles/workspace/ai-composer-and-history.css",
     "styles/workspace/article-reader-and-editor-overrides.css",
+    "styles/workspace/knowledge-import.css",
     "styles/workspace/national-law.css",
     "styles/workspace/meeting-transcription.css",
     "styles/workspace/efficiency-center.css",
@@ -74,6 +75,7 @@
     "styles/cases/case-folder-actions.css",
     "styles/cases/court-dialogs.css",
     "styles/cases/home.css",
+    "styles/cases/home-layout.css",
     "styles/cases/home-panels.css",
     "styles/cases/calendar-event.css"
   ],
@@ -112,6 +114,7 @@
     "app-source/article-editor.js",
     "app-source/article-editor-layout-and-save.js",
     "app-source/article-title-and-previews.js",
+    "workspace-storage.js",
     "app-source/appearance-and-brand.js",
     "app-source/settings-navigation.js",
     "automation-filing-menus.js",
@@ -136,6 +139,7 @@
     "app-source/shared-record-editor.js"
   ],
   "case-manager.js": [
+    "workspace-storage.js",
     "case-manager/workspace.js",
     "case-manager/party-directory.js",
     "case-manager/case-list.js",
@@ -157,6 +161,7 @@
     "case-manager/court.js",
     "case-manager/home-records.js",
     "case-manager/home-deliveries.js",
+    "case-manager/home-layout.js",
     "case-manager/home.js",
     "case-manager/startup.js"
   ]

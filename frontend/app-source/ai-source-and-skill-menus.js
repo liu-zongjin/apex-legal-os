@@ -99,16 +99,29 @@ function positionAskPopupMenu(button, menu, { above = false, align = 'right' } =
   menu.style.right = 'auto';
   menu.style.bottom = 'auto';
   menu.style.width = `${width}px`;
-  const preferredLeft = align === 'left' ? anchor.left - pane.left : anchor.right - pane.left - width;
+  const compactDepth = menu.id === 'ask-reasoning-menu' && rightEdge - leftEdge - width < 100;
+  const preferredLeft = compactDepth ? (leftEdge + rightEdge - width) / 2
+    : align === 'left' ? anchor.left - pane.left : anchor.right - pane.left - width;
   menu.style.left = `${Math.max(leftEdge, Math.min(preferredLeft, rightEdge - width))}px`;
   menu.style.zIndex = '5000';
   const below = Math.max(0, bottomEdge - (anchor.bottom - pane.top + 8));
-  const aboveSpace = Math.max(0, anchor.top - pane.top - 8 - topEdge);
+  let anchorTop = anchor.top - pane.top;
+  if (menu.id === 'ask-reasoning-menu') {
+    const card = button.closest('.ask-composer-card')?.getBoundingClientRect();
+    // In a drawer or a narrow window, keep the draft visible when the whole
+    // popover fits above the composer. Short windows keep the button anchor.
+    if (card && card.width - width < 180 && card.top - pane.top - topEdge >= menu.scrollHeight + 10) {
+      const prompts = panel.querySelector('#ask-case-hub-prompts:not([hidden])')?.getBoundingClientRect();
+      anchorTop = prompts && prompts.top - pane.top - topEdge >= menu.scrollHeight + 10
+        ? prompts.top - pane.top : card.top - pane.top;
+    }
+  }
+  const aboveSpace = Math.max(0, anchorTop - 8 - topEdge);
   const opensAbove = above ? aboveSpace > below : below < 180 && aboveSpace > below;
   menu.style.maxHeight = `${Math.max(0, Math.min(preferredHeight, opensAbove ? aboveSpace : below))}px`;
   if (isSourcePanel) menu.dataset.dock = opensAbove ? 'above' : 'below';
   else if (menu.id !== 'ask-model-menu') menu.style.overflowY = 'auto';
-  menu.style.top = `${opensAbove ? Math.max(topEdge, anchor.top - pane.top - menu.offsetHeight - 8) : anchor.bottom - pane.top + 8}px`;
+  menu.style.top = `${opensAbove ? Math.max(topEdge, anchorTop - menu.offsetHeight - 8) : anchor.bottom - pane.top + 8}px`;
 }
 
 function positionAskSkillMenu(button, menu) {
@@ -242,24 +255,11 @@ function selectAskSkill(id) {
 // ── 夸克网盘文件夹范围（大浮窗：关键词搜索 + 目录浏览） ──────────
 let askQuarkScopeTab = 'search';
 let askQuarkScopeFilter = 'all';
-let askQuarkScopeLastResults = [];
+let askQuarkScopeLastResults = null;
+let askQuarkScopeSearchId = 0;
+let askQuarkSavedScopes = [];
 let askQuarkBrowseStack = [{ fid: '', name: '我的网盘' }];
 const askQuarkScopeNameCache = new Map();
-
-function askQuarkScopeIcon(item) {
-  const paths = {
-    folder: '<path d="M1.8 4.6h4.5l1.5 1.7h6.4v6.1H1.8z"/>',
-    video: '<rect x="2.2" y="3.8" width="11.6" height="8.4" rx="1.9"/><path d="M7 6.4l3 1.6-3 1.6z"/>',
-    audio: '<path d="M8 2.6v7.4M8 10a2.7 2.7 0 1 1-2.7-2.7M8 10.2V4.2l6-1.2v6.6a2.7 2.7 0 1 1-2.7-2.7"/>',
-    image: '<rect x="2.2" y="3.2" width="11.6" height="9.6" rx="1.8"/><circle cx="5.6" cy="6.5" r="1.15"/><path d="m2.6 11.3 3.6-3.4 2.4 2.2 2.2-2 2.6 2.6"/>',
-    doc: '<path d="M4 2.4h5.2l2.8 2.8v8.4H4z"/><path d="M9.2 2.4v2.8H12M6.4 8.4h3.2M6.4 10.9h3.2"/>',
-    zip: '<rect x="2.4" y="2.4" width="11.2" height="11.2" rx="1.6"/><path d="M7 2.4v2.2M9 2.4v2.2M7 6.4v2.2M9 6.4v2.2M7 10.4v1.4"/>',
-    app: '<rect x="2.4" y="2.4" width="11.2" height="11.2" rx="2.4"/><path d="M5 5.2h6M5 8h6M5 10.8h3.4"/>',
-    other: '<path d="M4.4 2.2h4.9l2.3 2.3v9.3H4.4z"/>',
-  };
-  const key = item.is_folder ? 'folder' : ({ 1: 'video', 2: 'audio', 3: 'image', 4: 'doc', 7: 'zip', 8: 'app' }[item.category] || 'other');
-  return `<span class="ask-quark-scope-kindicon${item.is_folder ? ' is-folder' : ''}"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">${paths[key] || paths.other}</svg></span>`;
-}
 
 function askQuarkScopeBytes(size) {
   const value = Number(size) || 0;
@@ -300,47 +300,64 @@ function askQuarkScopeMeta(item) {
   const parts = [item.category_label || (item.is_folder ? '文件夹' : '文件')];
   if (item.is_folder) parts.push(item.item_count ? `${item.item_count} 项` : '空');
   else parts.push(askQuarkScopeBytes(item.size));
-  const time = askQuarkScopeTime(item.updated_at);
-  if (time) parts.push(time);
   return parts.join(' · ');
 }
 
 function askQuarkScopeRow(item, context) {
-  const selected = askQuarkFolderScopes.some(scope => scope.fid === item.fid);
-  const location = context === 'browse' ? askQuarkBrowseLocationOf(item) : askQuarkScopeLocationOf(item);
-  const locationHtml = location
-    ? `<span class="ask-quark-scope-row-loc" title="${escapeHtml(location)}"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.6 12.8 4.4 3.2l9 1.4-1.8 9.6-3.8-1.6-2 2.8z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>${escapeHtml(location)}</span>`
-    : '';
-  let actions = '';
-  if (item.is_folder) {
-    const browseAction = context === 'browse' ? 'enter' : 'browse';
-    const browseBtn = `<button type="button" class="ghost" data-quark-action="${browseAction}" data-fid="${escapeHtml(item.fid)}" data-name="${escapeHtml(item.name)}">浏览</button>`;
-    const addBtn = selected
-      ? '<span class="ask-quark-scope-added">已添加</span>'
-      : `<button type="button" class="primary" data-quark-action="add" data-fid="${escapeHtml(item.fid)}" data-name="${escapeHtml(item.name)}">添加</button>`;
-    actions = `${browseBtn}${addBtn}`;
-  }
-  const rowTitle = item.is_folder ? '' : ' title="文件仅用于查看类型与位置，不能设为问答范围"';
-  return `<div class="ask-quark-scope-row${selected ? ' selected' : ''}"${rowTitle} data-fid="${escapeHtml(item.fid)}">${askQuarkScopeIcon(item)}<div class="ask-quark-scope-row-main"><span class="ask-quark-scope-row-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span><span class="ask-quark-scope-row-meta">${escapeHtml(askQuarkScopeMeta(item))}</span>${locationHtml}</div>${actions ? `<div class="ask-quark-scope-row-actions">${actions}</div>` : ''}</div>`;
+  const {fid, name, is_folder: folder} = item;
+  const location = context === 'browse' ? askQuarkBrowseLocationOf(item) : askQuarkScopeLocationOf(item) || item.location;
+  const detail = [askQuarkScopeMeta(item), location].filter(Boolean).join(' · ');
+  const meta = askQuarkScopeTime(item.updated_at);
+  return ApexFilePicker.row({path: fid, name, is_directory: folder}, {
+    rowClass: 'ask-quark-scope-row', nameClass: 'ask-quark-scope-row-name',
+    data: {fid, name, context}, column: true, detail, meta,
+    title: [name, detail, meta, !folder && '文件仅供查看，不能设为问答范围'].filter(Boolean).join('\n'),
+    selectable: !!folder && context !== 'locate',
+    checked: folder && askQuarkFolderScopes.some(scope => scope.fid === fid),
+    checkLabel: `限定文件夹 ${name}`, openLabel: `浏览 ${name}`,
+  });
+}
+
+function attachAskQuarkPicker(host) {
+  host.classList.add('apf-picker');
+  ApexFilePicker.attach(host, {
+    change(fid, checked, event, row) {
+      if (checked) addAskQuarkScope(fid, row.dataset.name);
+      else removeAskQuarkScope(fid);
+    },
+    open(fid, event, row) {
+      event.stopPropagation();
+      if (row.dataset.context === 'browse') enterAskQuarkScopeBrowse(fid, row.dataset.name);
+      else openAskQuarkScopeBrowse(fid, row.dataset.name);
+      document.querySelector('#ask-quark-scope-modal-crumb .current')?.focus();
+    },
+  });
 }
 
 function renderAskQuarkScopes() {
   const summary = document.getElementById('ask-quark-scope-summary');
   if (summary) {
-    summary.textContent = askQuarkFolderScopes.length
-      ? `严格限定 ${askQuarkFolderScopes.length} 个文件夹`
+    summary.textContent = askQuarkSavedScopes.length
+      ? `严格限定 ${askQuarkSavedScopes.length} 个文件夹`
       : '未限定文件夹；按问题检索整个网盘';
   }
   renderAskQuarkScopeModalSummary();
   renderAskQuarkScopeSelected();
+  // Keep the focused checkbox, scroll position and both tabs in sync without
+  // issuing another metered directory search on each selection.
+  const selected = new Set(askQuarkFolderScopes.map(folder => folder.fid));
+  document.querySelectorAll('#ask-quark-scope-overlay .apf-check').forEach(box => {
+    box.checked = selected.has(box.closest('.apf-row').dataset.path);
+  });
+  updateAskQuarkScopeAddCurrent();
 }
 
 function renderAskQuarkScopeModalSummary() {
   const el = document.getElementById('ask-quark-scope-modal-summary');
   if (!el) return;
   el.textContent = askQuarkFolderScopes.length
-    ? `已选 ${askQuarkFolderScopes.length} 个文件夹：${askQuarkFolderScopes.map(folder => folder.name).join('、')}`
-    : '尚未限定文件夹；保存后将按问题检索整个网盘。';
+    ? `已选 ${askQuarkFolderScopes.length} 个文件夹`
+    : '未限定文件夹，按问题检索整个网盘。';
 }
 
 function renderAskQuarkScopeSelected() {
@@ -348,8 +365,8 @@ function renderAskQuarkScopeSelected() {
   if (!host) return;
   askQuarkScopeCacheNames(askQuarkFolderScopes);
   host.innerHTML = askQuarkFolderScopes.length
-    ? askQuarkFolderScopes.map(folder => `<span class="ask-quark-scope-chip">${askQuarkScopeIcon({ is_folder: true, category: 0 })}<span class="ask-quark-scope-chip-name" title="${escapeHtml(folder.name)}">${escapeHtml(folder.name)}</span><button type="button" title="移除" aria-label="移除 ${escapeHtml(folder.name)}" data-quark-action="remove" data-fid="${escapeHtml(folder.fid)}"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button></span>`).join('')
-    : '<span class="ask-quark-scope-empty">当前没有限定文件夹，问答时按问题检索整个网盘。</span>';
+    ? askQuarkFolderScopes.map(folder => `<span class="ask-quark-scope-chip">${ApexFilePicker.folderIcon}<span class="ask-quark-scope-chip-name" title="${escapeHtml(folder.name)}">${escapeHtml(folder.name)}</span><button type="button" title="移除" aria-label="移除 ${escapeHtml(folder.name)}" data-quark-action="remove" data-fid="${escapeHtml(folder.fid)}"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button></span>`).join('')
+    : '';
 }
 
 async function refreshAskQuarkFolderScopes(force = false) {
@@ -359,6 +376,7 @@ async function refreshAskQuarkFolderScopes(force = false) {
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || '读取夸克文件夹范围失败');
     askQuarkFolderScopes = Array.isArray(data.folders) ? data.folders : [];
+    askQuarkSavedScopes = askQuarkFolderScopes.slice();
     askQuarkScopesLoaded = true;
     renderAskQuarkScopes();
   } catch (error) {
@@ -373,12 +391,14 @@ function openAskQuarkScopeModal(event) {
   if (!overlay) return;
   overlay.hidden = false;
   document.body.classList.add('ask-quark-scope-open');
-  askQuarkScopeLastResults = [];
+  askQuarkScopeLastResults = null;
+  askQuarkScopeSearchId++;
+  for (const host of overlay.querySelectorAll('.ask-quark-scope-results, .ask-quark-scope-contents')) attachAskQuarkPicker(host);
   askQuarkBrowseStack = [{ fid: '', name: '我的网盘' }];
   setAskQuarkScopeTab('search');
-  renderAskQuarkScopeResults();
+  setAskQuarkScopeFilter(askQuarkScopeFilter);
   refreshAskQuarkFolderScopes(true);
-  setTimeout(() => document.getElementById('ask-quark-scope-modal-keyword')?.focus(), 80);
+  document.getElementById('ask-quark-scope-modal-keyword')?.focus();
 }
 
 function closeAskQuarkScopeModal(event) {
@@ -386,6 +406,8 @@ function closeAskQuarkScopeModal(event) {
   const overlay = document.getElementById('ask-quark-scope-overlay');
   if (!overlay || overlay.hidden) return;
   overlay.hidden = true;
+  askQuarkFolderScopes = askQuarkSavedScopes.slice();
+  renderAskQuarkScopes();
   document.body.classList.remove('ask-quark-scope-open');
   const opener = document.querySelector('#ask-quark-scope-panel .ask-quark-scope-toggle');
   if (opener?.getClientRects().length) opener.focus({preventScroll:true});
@@ -394,21 +416,32 @@ function closeAskQuarkScopeModal(event) {
 function setAskQuarkScopeTab(tab) {
   if (!['search', 'browse'].includes(tab)) return;
   askQuarkScopeTab = tab;
-  document.querySelectorAll('#ask-quark-scope-overlay [data-quark-scope-tab]').forEach(btn => btn.classList.toggle('active', btn.dataset.quarkScopeTab === tab));
+  document.querySelectorAll('#ask-quark-scope-overlay [data-quark-scope-tab]').forEach(btn => {
+    const active = btn.dataset.quarkScopeTab === tab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-controls', 'ask-quark-scope-pane-' + btn.dataset.quarkScopeTab);
+    btn.setAttribute('aria-selected', String(active));
+    btn.tabIndex = active ? 0 : -1;
+  });
   const searchPane = document.getElementById('ask-quark-scope-pane-search');
   const browsePane = document.getElementById('ask-quark-scope-pane-browse');
   if (searchPane) searchPane.hidden = tab !== 'search';
   if (browsePane) browsePane.hidden = tab !== 'browse';
   const tip = document.getElementById('ask-quark-scope-modal-tip');
   if (tip) tip.textContent = tab === 'search'
-    ? '输入名称关键词查找文件与文件夹，可查看类型与所在位置'
-    : '从搜索结果进入文件夹逐级浏览；官方检索按名称匹配，列表可能不完整';
+    ? '勾选文件夹限定范围，点击名称逐级浏览'
+    : '夸克按名称匹配，列表可能不完整';
   if (tab === 'browse') renderAskQuarkScopeBrowse();
 }
 
-function setAskQuarkScopeFilter(filter, button) {
+function setAskQuarkScopeFilter(filter) {
   askQuarkScopeFilter = filter === 'folder' ? 'folder' : 'all';
-  document.querySelectorAll('#ask-quark-scope-overlay [data-quark-scope-filter]').forEach(item => item.classList.toggle('active', item.dataset.quarkScopeFilter === askQuarkScopeFilter));
+  document.querySelectorAll('#ask-quark-scope-overlay [data-quark-scope-filter]').forEach(item => {
+    const active = item.dataset.quarkScopeFilter === askQuarkScopeFilter;
+    item.classList.toggle('active', active);
+    item.setAttribute('aria-pressed', String(active));
+  });
   renderAskQuarkScopeResults();
 }
 
@@ -417,6 +450,7 @@ async function searchAskQuarkScopeItems(event) {
   const input = document.getElementById('ask-quark-scope-modal-keyword');
   const keyword = input?.value.trim() || '';
   if (!keyword) return showToast('请输入要查找的名称关键词', 'warning');
+  const requestId = ++askQuarkScopeSearchId;
   const results = document.getElementById('ask-quark-scope-modal-results');
   if (results) results.innerHTML = '<div class="ask-quark-scope-empty">正在查找…</div>';
   try {
@@ -426,10 +460,12 @@ async function searchAskQuarkScopeItems(event) {
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || '查找失败');
+    if (requestId !== askQuarkScopeSearchId) return;
     askQuarkScopeLastResults = data.folders || [];
     askQuarkScopeCacheNames(askQuarkScopeLastResults);
     renderAskQuarkScopeResults();
   } catch (error) {
+    if (requestId !== askQuarkScopeSearchId) return;
     if (results) results.innerHTML = `<div class="ask-quark-scope-empty">${escapeHtml(error.message)}</div>`;
     showToast(error.message, 'error');
   }
@@ -438,12 +474,11 @@ async function searchAskQuarkScopeItems(event) {
 function renderAskQuarkScopeResults() {
   const results = document.getElementById('ask-quark-scope-modal-results');
   if (!results) return;
-  const foldersOnly = askQuarkScopeFilter === 'folder';
-  const items = askQuarkScopeLastResults.filter(item => !foldersOnly || item.is_folder);
-  if (!askQuarkScopeLastResults.length) {
-    results.innerHTML = '<div class="ask-quark-scope-empty">输入关键词后查找夸克网盘中的文件与文件夹；结果会显示类型和所在位置。</div>';
+  if (!askQuarkScopeLastResults) {
+    results.innerHTML = '<div class="ask-quark-scope-empty">输入名称查找文件或文件夹。勾选文件夹限定范围，点击名称浏览内容。</div>';
     return;
   }
+  const items = askQuarkScopeLastResults.filter(item => askQuarkScopeFilter !== 'folder' || item.is_folder);
   results.innerHTML = items.length
     ? items.map(item => askQuarkScopeRow(item, 'search')).join('')
     : '<div class="ask-quark-scope-empty">没有找到匹配内容，换个关键词试试。</div>';
@@ -464,10 +499,20 @@ function askQuarkBrowseLocationOf(item) {
   return compact.join(' / ');
 }
 
+function updateAskQuarkScopeAddCurrent() {
+  const addBtn = document.getElementById('ask-quark-scope-add-current');
+  const current = askQuarkBrowseStack[askQuarkBrowseStack.length - 1];
+  const selected = current?.fid && askQuarkFolderScopes.some(scope => scope.fid === current.fid);
+  if (addBtn) {
+    addBtn.hidden = !current?.fid;
+    addBtn.disabled = !!selected;
+    addBtn.innerHTML = selected ? '已添加当前文件夹' : '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg> 添加当前文件夹';
+  }
+}
+
 function renderAskQuarkScopeBrowse() {
   const crumb = document.getElementById('ask-quark-scope-modal-crumb');
   const contents = document.getElementById('ask-quark-scope-modal-contents');
-  const addBtn = document.getElementById('ask-quark-scope-add-current');
   if (!crumb || !contents) return;
   const current = askQuarkBrowseStack[askQuarkBrowseStack.length - 1];
   crumb.innerHTML = askQuarkBrowseStack.map((node, index) => {
@@ -475,20 +520,15 @@ function renderAskQuarkScopeBrowse() {
     const label = node.name || '我的网盘';
     return `<button type="button" ${last ? 'class="current"' : ''} data-quark-action="crumb" data-index="${index}">${escapeHtml(label)}</button>`;
   }).join('<span class="ask-quark-scope-crumb-sep">/</span>');
-  const selected = current?.fid && askQuarkFolderScopes.some(scope => scope.fid === current.fid);
-  if (addBtn) {
-    addBtn.hidden = !current?.fid;
-    addBtn.disabled = !!selected;
-    addBtn.innerHTML = selected ? '已添加当前文件夹' : '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg> 添加当前文件夹';
-  }
+  updateAskQuarkScopeAddCurrent();
   if (!current?.fid) {
     contents.innerHTML = `<div class="ask-quark-scope-browse-empty">
-      <p>先在「关键词搜索」中查找文件夹，点击文件夹右侧的「浏览」即可进入逐级浏览；也可以直接输入名称定位：</p>
+      <p>输入文件夹名称定位，或点击搜索结果中的文件夹名称浏览内容。</p>
       <div class="ask-quark-scope-searchbar mini">
-        <input id="ask-quark-scope-browse-locate" type="search" autocomplete="off" placeholder="输入文件夹名称定位">
+        <label class="apf-search"><input id="ask-quark-scope-browse-locate" type="search" autocomplete="off" placeholder="输入文件夹名称定位" aria-label="定位夸克文件夹"></label>
         <button type="button" onclick="locateAskQuarkScopeFolder(event)">定位</button>
       </div>
-      <div id="ask-quark-scope-browse-locate-results"></div>
+      <div id="ask-quark-scope-browse-locate-results" class="apf-picker"></div>
     </div>`;
     return;
   }
@@ -507,7 +547,8 @@ async function loadAskQuarkScopeBrowse() {
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || '读取文件夹内容失败');
-    askQuarkBrowseStack[askQuarkBrowseStack.length - 1] = { fid: current.fid, name: data.folder?.name || current.name };
+    if (current !== askQuarkBrowseStack[askQuarkBrowseStack.length - 1]) return;
+    current.name = data.folder?.name || current.name;
     const items = data.items || [];
     askQuarkScopeCacheNames(items);
     const notes = [];
@@ -521,6 +562,7 @@ async function loadAskQuarkScopeBrowse() {
           <button type="button" class="primary" data-quark-action="search-children">搜索子文件夹名称</button>
         </div>`;
   } catch (error) {
+    if (current !== askQuarkBrowseStack[askQuarkBrowseStack.length - 1]) return;
     contents.innerHTML = `<div class="ask-quark-scope-browse-empty"><p>${escapeHtml(error.message)}</p></div>`;
   }
 }
@@ -542,7 +584,7 @@ async function locateAskQuarkScopeFolder(event) {
     const folders = (data.folders || []).filter(item => item.is_folder);
     askQuarkScopeCacheNames(folders);
     if (host) host.innerHTML = folders.length
-      ? folders.map(item => `<div class="ask-quark-scope-row">${askQuarkScopeIcon(item)}<div class="ask-quark-scope-row-main"><span class="ask-quark-scope-row-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span><span class="ask-quark-scope-row-meta">${escapeHtml(askQuarkScopeMeta(item))}</span></div><div class="ask-quark-scope-row-actions"><button type="button" class="primary" data-quark-action="browse" data-fid="${escapeHtml(item.fid)}" data-name="${escapeHtml(item.name)}">进入浏览</button></div></div>`).join('')
+      ? folders.map(item => askQuarkScopeRow(item, 'locate')).join('')
       : '<div class="ask-quark-scope-empty">没有找到匹配的文件夹。</div>';
   } catch (error) {
     if (host) host.innerHTML = `<div class="ask-quark-scope-empty">${escapeHtml(error.message)}</div>`;
@@ -578,15 +620,11 @@ function addAskQuarkScope(fid, name) {
   askQuarkFolderScopes.push({ fid, name: resolved });
   askQuarkScopeNameCache.set(fid, resolved);
   renderAskQuarkScopes();
-  renderAskQuarkScopeResults();
-  renderAskQuarkScopeBrowse();
 }
 
 function removeAskQuarkScope(fid) {
   askQuarkFolderScopes = askQuarkFolderScopes.filter(scope => scope.fid !== fid);
   renderAskQuarkScopes();
-  renderAskQuarkScopeResults();
-  renderAskQuarkScopeBrowse();
 }
 
 function addCurrentAskQuarkScope(event) {
@@ -606,11 +644,10 @@ async function saveAskQuarkScopes(event) {
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || '保存文件夹范围失败');
     askQuarkFolderScopes = data.folders || [];
+    askQuarkSavedScopes = askQuarkFolderScopes.slice();
     askQuarkScopesLoaded = true;
     askQuarkScopeCacheNames(askQuarkFolderScopes);
     renderAskQuarkScopes();
-    renderAskQuarkScopeResults();
-    renderAskQuarkScopeBrowse();
     showToast(askQuarkFolderScopes.length ? `已严格限定 ${askQuarkFolderScopes.length} 个夸克文件夹` : '已取消夸克文件夹范围限制');
   } catch (error) { showToast(error.message, 'error'); }
 }
@@ -753,11 +790,7 @@ document.addEventListener('click', event => {
     event.stopPropagation();
     const action = quarkAction.dataset.quarkAction;
     const fid = quarkAction.dataset.fid || '';
-    const name = quarkAction.dataset.name || '';
     if (action === 'remove') removeAskQuarkScope(fid);
-    else if (action === 'add') addAskQuarkScope(fid, name);
-    else if (action === 'browse') openAskQuarkScopeBrowse(fid, name);
-    else if (action === 'enter') enterAskQuarkScopeBrowse(fid, name);
     else if (action === 'crumb') {
       askQuarkBrowseStack = askQuarkBrowseStack.slice(0, Number(quarkAction.dataset.index) + 1);
       renderAskQuarkScopeBrowse();
@@ -795,6 +828,14 @@ document.addEventListener('click', event => {
 });
 
 document.addEventListener('keydown', event => {
+  if (event.isComposing) return;
+  if (event.target?.matches('[data-quark-scope-tab]') && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+    event.preventDefault();
+    const tab = event.key === 'Home' ? 'search' : event.key === 'End' ? 'browse' : askQuarkScopeTab === 'search' ? 'browse' : 'search';
+    setAskQuarkScopeTab(tab);
+    document.querySelector(`[data-quark-scope-tab="${tab}"]`)?.focus();
+    return;
+  }
   if (event.key === 'Enter' && event.target?.id === 'ask-quark-scope-modal-keyword') {
     event.preventDefault();
     searchAskQuarkScopeItems(event);
@@ -810,11 +851,12 @@ document.addEventListener('keydown', event => {
 
 document.addEventListener('keydown', event => {
   if (event.key !== 'Tab') return;
-  const panel = document.getElementById('ask-panel');
-  if (!panel?.classList.contains('open') || panel.classList.contains('ask-tabbed')) return;
+  const scope = document.querySelector('#ask-quark-scope-overlay:not([hidden])');
+  const panel = scope || document.getElementById('ask-panel');
+  if (!scope && (!panel?.classList.contains('open') || panel.classList.contains('ask-tabbed'))) return;
   const focusable = Array.from(panel.querySelectorAll(
     'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
-  )).filter(element => !element.hidden && element.getClientRects().length);
+  )).filter(element => !element.hidden && (!scope || element.tabIndex >= 0) && element.getClientRects().length);
   if (!focusable.length) {
     event.preventDefault();
     panel.focus();

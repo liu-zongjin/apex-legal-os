@@ -1,5 +1,6 @@
 """Regression checks for the iPhone offline application shell."""
 
+import hashlib
 from pathlib import Path
 import re
 from html import unescape
@@ -25,6 +26,17 @@ class OfflineAppShellTests(unittest.TestCase):
         self.assertIn('id="caseManagerBoot"', self.page)
         self.assertIn('window.apexRepairOfflineShell', self.page)
         self.assertIn('}, 1500);', self.page)
+
+    def test_case_creation_assets_cannot_reuse_a_prebuild_cache_entry(self):
+        for name in ('case-manager.js', 'case-manager.css', 'case-intake.js'):
+            with self.subTest(asset=name):
+                content = (ROOT / 'frontend' / name).read_text(encoding='utf-8')
+                revision = hashlib.sha256(content.encode()).hexdigest()[:16]
+                pattern = r'/static/' + re.escape(name) + r'\?v=[^"]+'
+                urls = re.findall(pattern, unescape(self.page))
+                self.assertEqual(len(urls), 1)
+                self.assertTrue(urls[0].endswith('&rev=' + revision), urls[0])
+                self.assertIn(f"'{urls[0]}'", self.worker)
 
     def test_every_entry_script_and_stylesheet_is_in_the_worker_cache(self):
         class Assets(HTMLParser):
@@ -154,6 +166,7 @@ class OfflineAppShellTests(unittest.TestCase):
         for path in ('/case-manager', '/case-manager-sw.js', '/api/pwa/session-status',
                      '/static/case-manager.css', '/static/case-manager.js', '/static/series-table-advanced.js',
                      '/static/apex-case-picker.css', '/static/apex-case-picker.js',
+                     '/static/apex-file-picker.css', '/static/apex-file-picker.js',
                      '/static/work-sidebar.css', '/static/work-sidebar.js', '/static/vendor/gsap-3.12.7.min.js'):
             self.assertIn(f'"{path}"', public)
         self.assertNotIn('/api/case-manager/', public)

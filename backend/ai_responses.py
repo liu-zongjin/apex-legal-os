@@ -56,7 +56,8 @@ def normalize_response(data, streamed_text=''):
     })
 
 
-async def call_responses(client, url, model, messages, max_tokens, headers, callback=None, attempt_cost=None):
+async def call_responses(client, url, model, messages, max_tokens, headers, callback=None, attempt_cost=None, *,
+                         reasoning_effort=None):
     # Replay local history explicitly. Never store a remote conversation or use
     # previous_response_id; tools and unrelated vendor settings are not enabled.
     def content_parts(content):
@@ -76,6 +77,8 @@ async def call_responses(client, url, model, messages, max_tokens, headers, call
     streaming = callback is not None or (FINAL.get() and supports_stream_usage(url, attempt_cost))
     payload = {'model': model, 'input': [{'role': m['role'], 'content': content_parts(m.get('content', ''))} for m in messages],
                'max_output_tokens': max_tokens, 'store': False, 'stream': streaming}
+    if reasoning_effort is not None:
+        payload['reasoning'] = {'effort': reasoning_effort}
     if not streaming:
         response = await client.post(url, json=payload, headers=headers)
         if response.status_code != 200:

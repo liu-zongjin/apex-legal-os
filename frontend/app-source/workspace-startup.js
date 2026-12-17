@@ -219,7 +219,10 @@ async function initApp() {
     history.replaceState(null, '', startupUrl.href);
   }
   state.bodyCache.clear();
-  await loadWorkspaceFallback();
+  await loadWorkspaceFallback([
+    LAUNCH_WORKSPACE_KEY, LAUNCH_WHEN_READY_KEY, LAUNCH_DURATION_KEY,
+    WORKSPACE_RELOAD_KEY, SHORTCUT_BINDINGS_KEY, CASE_HOME_LAYOUT_KEY,
+  ]);
   window.configureStellaLaunch?.(getLaunchDurationMs(), launchWhenReadyEnabled());
   const launchWorkspace = launchWorkspaceForNavigation(startupUrl);
   const restoredWorkspace = restoreTabsState(launchWorkspace);
@@ -477,11 +480,20 @@ async function initApp() {
   }
   const launchReadingArticle = Number(launchParams.get('open_reading_article') || 0);
   const launchReadingNote = Number(launchParams.get('open_reading_note') || 0);
-  if (Number.isSafeInteger(launchReadingArticle) && launchReadingArticle > 0 && Number.isSafeInteger(launchReadingNote) && launchReadingNote > 0) {
-    launchParams.delete('open_reading_article'); launchParams.delete('open_reading_note');
+  if (Number.isSafeInteger(launchReadingArticle) && launchReadingArticle > 0) {
+    const askArticle = launchParams.get('ask_article') === '1';
+    launchParams.delete('open_reading_article'); launchParams.delete('open_reading_note'); launchParams.delete('ask_article');
     const query = launchParams.toString();
     history.replaceState(null, '', `${location.pathname}${query ? `?${query}` : ''}${location.hash}`);
-    window.setTimeout(() => openArticleAndHighlightNote(launchReadingArticle, launchReadingNote), 0);
+    window.setTimeout(() => {
+      if (Number.isSafeInteger(launchReadingNote) && launchReadingNote > 0) {
+        openArticleAndHighlightNote(launchReadingArticle, launchReadingNote);
+      } else if (askArticle) {
+        openArticleAskPanel(launchReadingArticle);
+      } else {
+        openArticleInTab(launchReadingArticle, '文章详情');
+      }
+    }, 0);
   }
   const launchResearchCaseId = Number(launchParams.get('open_case_research') || 0);
   if (launchResearchCaseId) {

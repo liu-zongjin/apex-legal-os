@@ -5,11 +5,15 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+from collections import Counter
+from contextlib import closing
 from typing import Optional
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+
+from .article_authors import missing_author
 
 
 class RecommendationFeedback(BaseModel):
@@ -24,7 +28,7 @@ def _safe_json_list(raw: str) -> list:
     try:
         value = json.loads(raw or "[]")
         return value if isinstance(value, list) else []
-    except Exception:
+    except (ValueError, TypeError):
         return []
 
 
@@ -37,11 +41,14 @@ def _article_source_label(article: dict) -> str:
     if article.get("source_type") == "url":
         raw = article.get("source_url") or ""
         try:
-            host = urlparse(raw).netloc.replace("www.", "")
-            return host or "网页"
-        except Exception:
+            host = urlparse(raw).hostname or ""
+            return (host[4:] if host.startswith("www.") else host) or "网页"
+        except ValueError:
             return "网页"
-    return article.get("source_filename") or article.get("source_localpath") or "文档"
+    if article.get("source_type") == "national_law":
+        return "国家法律法规数据库"
+    path = article.get("source_filename") or article.get("source_localpath") or "文档"
+    return path.replace("\\", "/").rsplit("/", 1)[-1]
 
 
 def _reading_load(content_len: int) -> str:
@@ -54,208 +61,199 @@ def _reading_load(content_len: int) -> str:
     return "重读"
 
 
-def _build_recommendations(get_db, limit: int = 8, refresh: int = 0, exclude_ids: Optional[set] = None):
-    today = datetime.datetime.now().date()
-    today_key = today.isoformat()
-    seed = f"{today_key}:{max(0, refresh)}"
-    exclude_ids = exclude_ids or set()
+_GROUPS = {
+    "must_read": ("今日必看", "优先推荐在办案件相关资料与近期收录的实务文章"),
+    "related_old": ("相关旧知", "结合笔记、近期阅读和本轮主题回看旧文"),
+    "tidy_value": ("待整理", "这些资料还缺少领域或署名"),
+    "cold_start": ("随机发现", "看看其他领域的资料"),
+}
 
-    conn = get_db()
-    article_rows = conn.execute("""
+
+def _case_links(conn, today):
+    # Only article IDs and a schedule flag leave this query. Do not load party names or case files.
+    return dict(conn.execute("""
+        WITH upcoming AS (
+            SELECT case_id FROM case_manager_hearings
+            WHERE substr(hearing_at, 1, 10) BETWEEN :today AND :until
+            UNION
+            SELECT case_id FROM case_manager_todos
+            WHERE status = 'pending' AND substr(remind_at, 1, 10) BETWEEN :today AND :until
+        )
+        SELECT link.article_id, MAX(upcoming.case_id IS NOT NULL)
+        FROM research_project_articles link
+        JOIN research_projects p ON p.id = link.project_id
+        JOIN case_manager_cases c ON c.id = p.case_id
+        LEFT JOIN upcoming ON upcoming.case_id = c.id
+        WHERE COALESCE(c.source_status, 'active') = 'active'
+        GROUP BY link.article_id
+    """, {"today": today.isoformat(), "until": (today + datetime.timedelta(days=6)).isoformat()}))
+
+
+def _candidates(conn, today, seed, exclude_ids):
+    cases = _case_links(conn, today)
+    feedback = {}
+    for row in conn.execute("""
+        SELECT article_id, action, COUNT(*) AS cnt FROM recommendation_feedback
+        WHERE created_at >= ? GROUP BY article_id, action
+    """, ((datetime.datetime.now() - datetime.timedelta(days=45)).isoformat(),)):
+        feedback.setdefault(row["article_id"], {})[row["action"]] = row["cnt"]
+
+    # Count articles, not highlights. An excluded card can still supply topic context.
+    case_topics, note_topics, read_topics = Counter(), Counter(), Counter()
+    articles = []
+    for row in conn.execute("""
         SELECT a.id, a.title, a.summary, a.domains, a.tags, a.source_type,
                a.source_url, a.source_filename, a.source_localpath, a.created_at,
-               LENGTH(a.content) AS content_len,
-               COUNT(n.id) AS note_count
-        FROM articles a
-        LEFT JOIN notes n ON n.article_id = a.id
-        GROUP BY a.id
-    """).fetchall()
-
-    interest_rows = conn.execute("""
-        SELECT DISTINCT a.domains
-        FROM articles a
-        LEFT JOIN notes n ON n.article_id = a.id
-        WHERE n.id IS NOT NULL
-    """).fetchall()
-    feedback_rows = conn.execute("""
-        SELECT article_id, action, COUNT(*) AS cnt, MAX(created_at) AS latest
-        FROM recommendation_feedback
-        WHERE created_at >= date('now', '-45 days')
-        GROUP BY article_id, action
-    """).fetchall()
-    conn.close()
-
-    interest_counter = {}
-    for row in interest_rows:
-        for domain in _safe_json_list(row["domains"]):
-            domain = str(domain).strip()
-            if domain:
-                interest_counter[domain] = interest_counter.get(domain, 0) + 1
-
-    feedback_by_article = {}
-    for row in feedback_rows:
-        feedback_by_article.setdefault(row["article_id"], {})[row["action"]] = {
-            "count": row["cnt"],
-            "latest": row["latest"],
-        }
-
-    quality_terms = (
-        "最高人民法院", "人民法院案例库", "指导性案例", "典型案例", "法院",
-        "裁判规则", "司法解释", "公报", "纪要", "案例库",
-    )
-    scored = []
-    for row in article_rows:
+               (SELECT COUNT(*) FROM notes n WHERE n.article_id = a.id) AS note_count
+        FROM articles a LEFT JOIN national_law_articles law ON law.article_id = a.id
+        WHERE (law.status_code IS NULL OR law.status_code NOT IN (1, 2, 4))
+          AND (a.content <> '' OR COALESCE(a.summary, '') <> '')
+    """):
         article = dict(row)
-        if article["id"] in exclude_ids:
+        aid = article["id"]
+        actions = feedback.get(aid, {})
+        if "not_interested" in actions or "dismissed" in actions:
             continue
-        title = article.get("title") or ""
-        summary = article.get("summary") or ""
-        source_label = _article_source_label(article)
-        search_text = " ".join([title, summary, source_label, article.get("source_url") or ""])
-        domains = [str(d).strip() for d in _safe_json_list(article.get("domains")) if str(d).strip()]
-        tags = [str(t).strip() for t in _safe_json_list(article.get("tags")) if str(t).strip()]
-        content_len = int(article.get("content_len") or 0)
-        feedback = feedback_by_article.get(article["id"], {})
+        domains = list(dict.fromkeys(d.strip() for d in _safe_json_list(article["domains"])
+                                     if isinstance(d, str) and d.strip()))
+        if aid in cases:
+            case_topics.update(domains)
+        if article["note_count"]:
+            note_topics.update(domains)
+        if "opened" in actions:
+            read_topics.update(domains)
+        if aid not in exclude_ids:
+            article["domains"] = domains
+            articles.append(article)
 
-        if feedback.get("not_interested") or feedback.get("dismissed"):
-            continue
-
-        score = 20
-        reasons = []
-        high_quality_source = any(term in search_text for term in quality_terms)
-        related_domains = [d for d in domains if d in interest_counter]
-
-        if len(summary.strip()) >= 40:
-            score += 18
-        elif summary.strip():
-            score += 8
-
-        if 600 <= content_len <= 12000:
-            score += 18
-            reasons.append("阅读负担适中")
-        elif 12000 < content_len <= 50000:
-            score += 6
-        elif content_len > 200000:
-            score -= 16
-
-        if high_quality_source:
-            score += 26
-            reasons.append("权威来源或案例材料")
-
-        if related_domains:
-            related_bonus = min(24, 12 + sum(interest_counter.get(d, 0) for d in related_domains) * 3)
-            score += related_bonus
-            reasons.append(f"与你关注的{related_domains[0]}相关")
-
-        note_count = int(article.get("note_count") or 0)
-        if note_count:
-            score += min(14, note_count * 4)
-            reasons.append("已有笔记主题延伸")
-
-        if not domains:
-            score -= 5
-            if high_quality_source:
-                score += 6
-                reasons.append("未分类但来源质量较高")
-
-        created_day = None
+    for item in articles:
+        aid = item["id"]
+        domains = item["domains"]
+        actions = feedback.get(aid, {})
+        item["tags"] = [t.strip() for t in _safe_json_list(item["tags"]) if isinstance(t, str) and t.strip()]
+        source = item["source_label"] = _article_source_label(item)
+        item.pop("source_localpath")
+        official = item["source_type"] == "national_law" or (
+            item["source_type"] == "url" and (source == "gov.cn" or source.endswith(".gov.cn"))
+        )
+        practice_topic = next((term for term in (
+            "指导性案例", "入库案例", "典型案例", "裁判规则", "裁判要旨", "司法解释", "会议纪要", "仲裁规则",
+        ) if term in item["title"]), None)
         try:
-            created_day = datetime.datetime.fromisoformat((article.get("created_at") or "")[:10]).date()
-            age_days = (today - created_day).days
-            if 0 <= age_days <= 14:
-                score += 10
-                reasons.append("近期收录但尚未充分利用")
-            elif age_days >= 90:
-                score += 4
-        except Exception:
-            age_days = 9999
+            age = (today - datetime.date.fromisoformat(item["created_at"][:10])).days
+        except (ValueError, TypeError):
+            age = -1
+        recent = 0 <= age <= 14
+        notes = item["note_count"]
+        score = 20 + (8 if (item["summary"] or "").strip() else 0)
+        reasons = []
+        topic = max(domains, key=case_topics.__getitem__, default="")
+        if aid in cases:
+            score += 54 if cases[aid] else 24
+            reasons.append("关联案件在未来 7 天内有日程" if cases[aid] else "已关联在办案件")
+        elif case_topics[topic]:
+            score += 18 + min(6, case_topics[topic])
+            reasons.append(f"与在办案件资料同属{topic}")
+        if notes:
+            reasons.append(f"本文有你的 {notes} 条笔记")
+        note_topic = max(domains, key=note_topics.__getitem__, default="")
+        read_topic = max(domains, key=read_topics.__getitem__, default="")
+        if not notes and note_topics[note_topic]:
+            score += min(12, 6 + note_topics[note_topic] * 2)
+            reasons.append(f"你在 {note_topics[note_topic]} 篇{note_topic}文章中做过笔记")
+        elif "opened" not in actions and read_topics[read_topic]:
+            score += min(12, 6 + read_topics[read_topic] * 2)
+            reasons.append(f"你近期打开过{read_topic}相关文章")
+        if official:
+            score += 15
+            reasons.append("国家法律法规数据库收录" if item["source_type"] == "national_law" else f"收录自 {source}")
+        if practice_topic:
+            score += 8
+            reasons.append(f"{practice_topic}专题研读")
+        if recent and not reasons:
+            reasons.append("今日收录" if age == 0 else f"{age} 天前收录")
+        score -= min(36, actions.get("opened", 0) * 20)
+        score -= min(48, actions.get("skipped", 0) * 32)
+        if "done" in actions:
+            score -= 45
+        elif "read" in actions:
+            # Both recommendation views historically send "read" for 待读.
+            score -= 8
+        score += _recommendation_hash(seed, aid) / 1000
+        item["score"] = round(score, 1)
+        item["sort_key"] = score
+        item["reason"] = reasons[0] if reasons else ""
+        # Strongly prefer fresh material for the first group and annotated or older work for review.
+        item["must_read"] = score + (16 if recent else 0) - (10 if notes and not cases.get(aid) else 0)
+        item["related_old"] = score + (20 if age >= 30 else 0) + (24 if notes else 0)
+        item["tidy_value"] = not domains or any(t.startswith("作者:") and missing_author(t[3:]) for t in item["tags"])
+        item["cold_start"] = not reasons and not item["tidy_value"]
+    return articles
 
-        if feedback.get("opened"):
-            score -= min(28, feedback["opened"]["count"] * 12)
-        if feedback.get("skipped"):
-            score -= min(22, feedback["skipped"]["count"] * 10)
-        if feedback.get("read") or feedback.get("done"):
-            score -= 35
 
-        # A tiny deterministic jitter keeps each day fresh without changing on refresh.
-        score += _recommendation_hash(seed, article["id"], 15) / 10
-
-        if not reasons:
-            if domains:
-                reasons.append(f"{domains[0]}领域旧知回看")
-            else:
-                reasons.append("适合顺手浏览和整理")
-
-        if high_quality_source or score >= 58:
-            category = "must_read"
-        elif related_domains or note_count:
-            category = "related_old"
-        elif not domains or "作者:未知" in tags:
-            category = "tidy_value"
-        else:
-            category = "cold_start"
-
-        scored.append({
-            "id": article["id"],
-            "title": title,
-            "summary": summary,
-            "domains": domains,
-            "tags": tags,
-            "source_type": article.get("source_type"),
-            "source_url": article.get("source_url"),
-            "source_filename": article.get("source_filename"),
-            "source_label": source_label,
-            "created_at": article.get("created_at"),
-            "note_count": note_count,
-            "score": round(score, 1),
-            "reason": "；".join(reasons[:2]),
-            "reading_load": _reading_load(content_len),
-            "category": category,
-            "sort_key": score * 1000 + _recommendation_hash(seed + ":rank", article["id"], 999),
-        })
-
-    scored.sort(key=lambda item: item["sort_key"], reverse=True)
-
-    category_meta = {
-        "must_read": {"title": "今日必看", "hint": "权威来源、近期材料或综合评分较高的内容"},
-        "related_old": {"title": "相关旧知", "hint": "与你的笔记和常看领域有关"},
-        "tidy_value": {"title": "待整理但有价值", "hint": "值得顺手标记、补分类或回看"},
-        "cold_start": {"title": "随机发现", "hint": "从旧知识里捞出的备用内容"},
-    }
-    buckets = {key: [] for key in category_meta}
-    used = set()
-    quota = {"must_read": 3, "related_old": 3, "tidy_value": 2, "cold_start": 2}
-    for item in scored:
-        bucket = buckets.get(item["category"], buckets["cold_start"])
-        if len(bucket) < quota.get(item["category"], 2):
-            bucket.append(item)
-            used.add(item["id"])
-
-    flat = [item for key in ("must_read", "related_old", "tidy_value", "cold_start") for item in buckets[key]]
-    if len(flat) < limit:
-        for item in scored:
-            if item["id"] not in used:
-                flat.append(item)
-                used.add(item["id"])
+def _build_recommendations(get_db, limit: int = 8, refresh: int = 0, exclude_ids: Optional[set] = None):
+    today = datetime.date.today()
+    seed = f"{today}:{max(0, refresh)}"
+    with closing(get_db()) as conn:
+        pool = _candidates(conn, today, seed, exclude_ids or set())
+        flat, categories = [], []
+        titles, topics = set(), set()
+        for key, (title, hint) in _GROUPS.items():
             if len(flat) >= limit:
                 break
-    else:
-        flat = flat[:limit]
+            primary = key in ("must_read", "related_old")
+            candidates = pool if primary else [item for item in pool if item[key]]
+            if key == "related_old":
+                for item in candidates:
+                    shared = next((d for d in item["domains"] if d in topics), None)
+                    if shared:
+                        item[key] += 12
+                        if not item["reason"]:
+                            item["reason"] = f"{shared}专题延伸阅读"
 
-    categories = []
-    flat_ids = {item["id"] for item in flat}
-    for key in ("must_read", "related_old", "tidy_value", "cold_start"):
-        items = [item for item in buckets[key] if item["id"] in flat_ids]
-        if items:
-            categories.append({"key": key, **category_meta[key], "items": items})
+            items, frequency = [], Counter()
 
-    return {
-        "date": today_key,
-        "refresh": refresh,
-        "total": len(flat),
-        "categories": categories,
-        "items": flat,
-    }
+            def priority(item):
+                base = item[key] if primary else item["sort_key"]
+                domain = item["domains"][0] if item["domains"] else ""
+                return (item["title"].strip() not in titles, base - frequency[domain] * 10, item["id"])
+
+            for _ in range(min(4 if primary else 2, limit - len(flat), len(candidates))):
+                item = max(candidates, key=priority)
+                pool.remove(item)
+                if not primary:
+                    candidates.remove(item)
+                items.append(item)
+                titles.add(item["title"].strip())
+                frequency[item["domains"][0] if item["domains"] else ""] += 1
+                if key == "must_read":
+                    topics.update(item["domains"])
+                item["category"] = key
+                if key == "tidy_value":
+                    item["reason"] = "尚未归类" if not item["domains"] else "可补充文章署名"
+                elif not item["reason"]:
+                    item["reason"] = f"{item['domains'][0]}专题阅读" if item["domains"] else "知识库选读"
+            if items:
+                categories.append({"key": key, "title": title, "hint": hint, "items": items})
+                flat.extend(items)
+
+        # Keep the existing flat reserve for clients that request extra alternatives.
+        if len(flat) < limit:
+            pool.sort(key=lambda row: row["sort_key"], reverse=True)
+            for item in pool[:limit - len(flat)]:
+                item["category"] = "related_old"
+                item["reason"] = item["reason"] or "知识库选读"
+                flat.append(item)
+        if flat:
+            marks = ",".join("?" for _ in flat)
+            lengths = dict(conn.execute(f"SELECT id, LENGTH(content) FROM articles WHERE id IN ({marks})",
+                                        [item["id"] for item in flat]))
+            for item in flat:
+                item["reading_load"] = _reading_load(lengths.get(item["id"]) or 0)
+                for key in _GROUPS:
+                    del item[key]
+
+    return {"date": today.isoformat(), "refresh": refresh, "total": len(flat), "categories": categories, "items": flat}
 
 
 def create_router(get_db):

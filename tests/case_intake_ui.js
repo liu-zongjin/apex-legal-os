@@ -1,5 +1,5 @@
 const fs = require('fs'), path = require('path'), assert = require('assert');
-const { chromium } = require('playwright');
+const { chromium } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname, '..');
 (async () => {
  const browser = await chromium.launch({headless:true,...(process.env.STELLA_TEST_BROWSER_PATH?{executablePath:process.env.STELLA_TEST_BROWSER_PATH}:{})});
@@ -14,7 +14,7 @@ const root = path.resolve(__dirname, '..');
  function toast(v){notices.push(v)}
  function hasCaseClient(item){return !!item.parties.find(p=>p.party_group==='client')}
  async function editCaseSection(){}
- function renderCaseFolderUnboundPanel(){document.getElementById('mount').innerHTML='<section class="detail-section" id="caseAutomationPanel"><h3>案件文件夹与文书</h3><div class="case-folder-summary"><button class="btn" onclick="selectIntakeFolder()">绑定案件文件夹</button><button class="btn primary" id="caseIntakeStartBtn" onclick="beginIntakeRecognition()">识别并填写案件信息</button></div>'+caseIntakeHtml()+'</section>'};
+ function renderCaseFolderUnboundPanel(){document.getElementById('mount').innerHTML='<section class="detail-section" id="caseAutomationPanel">'+caseIntakeHtml()+'</section>'}
  function renderOpenCaseDetail(){renderCaseFolderUnboundPanel()}
  async function api(url,opts={}){requests.push({url,body:opts.body?JSON.parse(opts.body):null});
   if(url.endsWith('/intake/folder'))return {session:'session',folder_path:'/tmp/案例',files:['合同.txt','材料/通知.txt']};
@@ -31,9 +31,11 @@ const root = path.resolve(__dirname, '..');
  }`});
  await page.addScriptTag({path:path.join(root,'frontend/apex-case-stage-picker.js')});
  await page.addScriptTag({path:path.join(root,'frontend/dot-grid-loader.js')});
+ await page.addStyleTag({path:path.join(root,'frontend/apex-file-picker.css')});
+ await page.addScriptTag({path:path.join(root,'frontend/apex-file-picker.js')});
  await page.addScriptTag({path:path.join(root,'frontend/case-intake.js')});
  await page.evaluate(()=>renderOpenCaseDetail());
- await page.locator('#caseIntakeStartBtn').focus();
+ await page.locator('#caseIntakeChoose').focus();
  await page.evaluate(()=>{window.finishApplying=showIntakeApplying();});
  assert.equal(await page.locator('.intake-applying-overlay').evaluate(el=>document.activeElement===el),true);
  await page.keyboard.press('Tab');
@@ -41,22 +43,21 @@ const root = path.resolve(__dirname, '..');
  await page.keyboard.press('Shift+Tab');
  assert.equal(await page.locator('.intake-applying-overlay').evaluate(el=>document.activeElement===el),true);
  await page.evaluate(()=>window.finishApplying());
- assert.equal(await page.locator('#caseIntakeStartBtn').evaluate(el=>document.activeElement===el),true);
+ assert.equal(await page.locator('#caseIntakeChoose').evaluate(el=>document.activeElement===el),true);
  for (const [width,height] of [[1000,800],[600,850]]) {
    await page.setViewportSize({width,height});
    for (const dark of [false,true]) {
      await page.evaluate(dark=>document.documentElement.classList.toggle('dark-mode',dark),dark);
-     const bounds=await page.evaluate(()=>{const card=document.querySelector('.case-intake').getBoundingClientRect(),text=document.querySelector('.case-intake-help').getBoundingClientRect(),button=document.querySelector('#caseIntakeStartBtn').getBoundingClientRect();return {left:text.left-card.left,right:card.right-text.right,button:button.left-card.left,overflow:document.documentElement.scrollWidth-innerWidth};});
+     const bounds=await page.evaluate(()=>{const card=document.querySelector('#caseAutomationPanel').getBoundingClientRect(),text=document.querySelector('.intake-welcome p').getBoundingClientRect(),button=document.querySelector('#caseIntakeChoose').getBoundingClientRect();return {left:text.left-card.left,right:card.right-text.right,button:button.left-card.left,overflow:document.documentElement.scrollWidth-innerWidth};});
      assert(bounds.left>=12 && bounds.button>=12 && bounds.right>=12 && bounds.overflow<=1,JSON.stringify(bounds));
    }
  }
  await page.setViewportSize({width:1000,height:800});
  await page.evaluate(()=>document.documentElement.classList.remove('dark-mode'));
  if (process.env.CASE_INTAKE_SCREENSHOT) await page.screenshot({path:process.env.CASE_INTAKE_SCREENSHOT});
- await page.getByRole('button',{name:'绑定案件文件夹'}).click();
- await page.getByRole('button',{name:'选择识别材料'}).click();
+ await page.getByRole('button',{name:'选择案件材料'}).click();
  await page.getByRole('button',{name:'选择全部'}).click();
- await page.getByRole('button',{name:'识别并填写案件信息'}).click();
+ await page.getByRole('button',{name:'开始识别所选材料'}).click();
  assert.deepEqual(await page.evaluate(()=>requests.find(r=>r.url.endsWith('/intake/recognize')).body.paths),['合同.txt','材料/通知.txt']);
  assert.equal(await page.evaluate(()=>created.length),0);
  await page.getByRole('button',{name:'工商查询'}).click();
@@ -82,7 +83,7 @@ const root = path.resolve(__dirname, '..');
  assert.equal(await page.evaluate(()=>updated.registration_status),'存续');
  assert.equal(await page.evaluate(()=>updated.contacts[0].phone),'10000');
  await page.evaluate(()=>{slowRecognize=true;state.editing.item={parties:[],case_numbers:[],client_profiles:[]};state.editing.intake={session:'session',folderPath:'/tmp/案例',files:['a.txt','b.txt'],selected:['a.txt'],parties:[],questions:[],pickerOpen:true};renderOpenCaseDetail();});
- await page.getByRole('button',{name:'识别并填写案件信息'}).click();
+ await page.getByRole('button',{name:'开始识别所选材料'}).click();
  assert.equal(await page.getByRole('status').innerText(),'正在识别，请稍候…');
  assert.equal(await page.getByRole('button',{name:'选择全部'}).count(),0);
  await page.evaluate(()=>setIntakeSelection(true));

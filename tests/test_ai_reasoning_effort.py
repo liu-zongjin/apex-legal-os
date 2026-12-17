@@ -1,4 +1,5 @@
 import inspect
+import json
 import unittest
 from contextlib import asynccontextmanager
 from unittest.mock import patch
@@ -6,8 +7,8 @@ from unittest.mock import patch
 import httpx
 from fastapi import FastAPI, HTTPException
 
-from backend import ai_input, ai_reasoning, main
-from backend.ai_transport import FINAL
+from backend import ai_config, ai_custom, ai_input, ai_reasoning, main
+from backend.ai_transport import DELTA, FINAL
 from backend.ask_stream import register_ask_stream
 
 
@@ -121,7 +122,126 @@ class ReasoningTests(unittest.IsolatedAsyncioTestCase):
 
     def test_validation_and_all_standard_routes_accept_effort(self):
         self.assertEqual(ai_reasoning.validate('deepseek-flash', 'max'), 'max')
-        for model, value in [('opencode:deepseek-flash','max'),('deepseek-flash','wrong')]:
+        for model, value in [('opencode:unknown','max'), ('deepseek-flash','wrong'), ('Qwen/Qwen2.5-72B-Instruct','low'), ('scnet:Qwen3-235B-A22B','max')]:
             with self.assertRaises(HTTPException): ai_reasoning.validate(model, value)
         for name in ('ask_question','ask_tag_question','ask_category_question','ask_article_question','ask_domain_question','ask_author_question'):
             self.assertIn('reasoning_effort', inspect.signature(getattr(main, name)).parameters)
+
+    def test_capability_projection_is_provider_specific_and_refreshable(self):
+        option = ai_config.ask_model_option
+        self.assertEqual(option('deepseek','deepseek-flash','Flash')['reasoning_default'], 'fast')
+        self.assertEqual(option('deepseek','deepseek-v4-pro','Pro')['reasoning_default'], 'high')
+        self.assertNotIn('reasoning_levels', option('scnet','scnet:Qwen3-Coder','Coder'))
+        self.assertNotIn('reasoning_default', option('qianwen','qianwen:qwen3.7-plus','Qwen'))
+        self.assertEqual(ai_reasoning.levels('deepseek-v4.1-flash-1214'), ai_reasoning.FULL)
+        self.assertEqual(ai_reasoning.levels('scnet:Qwen3-235B-A22B'), ('fast', 'high'))
+        self.assertNotIn('fast', ai_reasoning.levels('qianwen:qwen3.7-max-2026-05-17'))
+        with self.assertRaises(HTTPException):
+            ai_reasoning.validate('deepseek-flash','high', requested_model='unknown')
+        with patch.object(ai_config, 'catalog_cache', {'opencode': {'reasoning': {
+            'deepseek-flash': {'levels': [], 'protocol':'chat', 'toggle':False},
+            'new-model': {'levels':['none','high'], 'protocol':'chat', 'toggle':False},
+        }}}):
+            self.assertEqual(ai_reasoning.levels('opencode:deepseek-flash'), ())
+            self.assertTrue(ai_reasoning.supports('deepseek-flash', 'max'))
+            self.assertEqual(ai_reasoning.levels('opencode:new-model'), ('fast','high'))
+            payload = {}
+            ai_reasoning.apply_effort(payload, 'opencode:new-model', 'fast')
+            self.assertEqual(payload, {'reasoning_effort':'none'})
+
+    async def test_selected_effort_reaches_the_correct_wire_format(self):
+        cases = [
+            ('qianwen:qwen3.7-max-2026-05-17', '', {}),
+            ('qianwen:qwen3.7-max-2026-05-17', 'max', {'thinking_budget':32768}),
+            ('qianwen:qwen3.7-plus', '', {'enable_thinking':False}),
+            ('qianwen:qwen3.7-plus', 'low', {'enable_thinking':True, 'thinking_budget':4096}),
+            ('qianwen:qwen3.8-flash', 'medium', {'enable_thinking':True, 'reasoning_effort':'medium'}),
+            ('qianwen:qwen4-max', 'xhigh', {'enable_thinking':True, 'reasoning_effort':'xhigh'}),
+            ('qianwen:qwen4-max', 'fast', {'enable_thinking':False}),
+            ('doubao:Doubao-Seed-2.0-pro', 'fast', {'reasoning_effort':'minimal'}),
+            ('doubao:doubao-seed-2-1-lite-260915', 'medium', {'reasoning_effort':'medium'}),
+            ('deepseek-ai/DeepSeek-V3.2', 'max', {'enable_thinking':True, 'thinking_budget':32768}),
+            ('scnet:Qwen3-235B-A22B', 'high', {'enable_thinking':True}),
+            ('opencode:glm-5.1', 'fast', {'thinking':{'type':'disabled'}}),
+            ('opencode:deepseek-flash', 'max', {'thinking':{'type':'enabled'}, 'reasoning_effort':'max'}),
+            ('opencode:gemini-4-argon', 'medium', {'thinkingConfig':{'thinkingLevel':'MEDIUM'}}),
+            ('opencode:qwen3.7-plus', 'max', {'thinking':{'type':'enabled','budget_tokens':32768}}),
+            ('opencode:qwen3.8-max', 'medium', {'thinking':{'type':'enabled'}, 'output_config':{'effort':'medium'}}),
+            ('opencode:minimax-m3', 'fast', {'thinking':{'type':'disabled'}}),
+            ('opencode:gpt-5.6-luna', 'max', {'reasoning':{'effort':'max'}}),
+            ('opencode:grok-4.7', 'xhigh', {'reasoning':{'effort':'xhigh'}}),
+            ('custom_deep:deepseek-flash', 'high', {'reasoning':{'effort':'high'}}),
+            ('custom_qwen:qwen3.8-max', 'xhigh', {'reasoning':{'effort':'xhigh'}}),
+            ('custom_example:gpt-5.4', 'fast', {'reasoning':{'effort':'none'}}),
+            ('custom_private:private/v2', 'medium', {'reasoning_effort':'medium'}),
+        ]
+        providers = {
+            'custom_deep': {'api_url':'https://api.deepseek.com/v1/responses', 'protocol':'responses',
+                            'models':['deepseek-flash']},
+            'custom_qwen': {'api_url':'https://maas.qianwenaiapi.com/compatible-mode/v1/responses',
+                            'protocol':'responses', 'models':['qwen3.8-max']},
+            'custom_example': {'api_url':'https://api.openai.com/v1/responses', 'protocol':'responses',
+                               'models':['gpt-5.4']},
+            'custom_private': {'api_url':'https://example.test/v1/chat/completions', 'protocol':'chat',
+                               'models':['private/v2'], 'reasoning_models':{'private/v2':['low','medium']}},
+        }
+        requests = []
+        def handle(request):
+            wire = json.loads(request.content)
+            requests.append(wire)
+            if request.url.path.endswith(':generateContent'):
+                self.assertEqual(str(request.url), 'https://opencode.ai/inference/go/google/v1beta/models/gemini-4-argon:generateContent')
+                return httpx.Response(200, json={'candidates':[{'content':{'role':'model','parts':[{'text':'答复'}]},
+                    'finishReason':'STOP'}]})
+            if request.url.path.endswith('/messages'):
+                return httpx.Response(200, json={'type':'message', 'stop_reason':'end_turn',
+                    'content':[{'type':'text','text':'答复'}]})
+            if wire['model'] == 'gpt-5.6-luna':
+                self.assertEqual(str(request.url),'https://opencode.ai/inference/go/openai/v1/responses')
+            if 'input' in wire:
+                return httpx.Response(200, json={'status':'completed', 'output':[
+                    {'type':'message','role':'assistant','content':[{'type':'output_text','text':'答复'}]}]})
+            return httpx.Response(200, json={'choices':[{'message':{'content':'答复'}, 'finish_reason':'stop'}]})
+        @asynccontextmanager
+        async def pool(**kwargs):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+                yield client
+        async def emit(*args):
+            pass
+        def config(model):
+            url = ai_config.opencode_model_url(model, ai_config.OPENCODE_API_URL) if model.startswith('opencode:') else 'https://example.test'
+            return url, 'test-key', model.split(':')[-1]
+        self.enterContext(patch.object(ai_config, 'OPENCODE_API_URL','https://opencode.ai/zen/go/v1/chat/completions'))
+        scope = ai_input.SCOPE.set(None)
+        final = FINAL.set(True)
+        try:
+            with patch.object(ai_custom,'find',side_effect=providers.get), patch.object(ai_config,'catalog_cache',{}), \
+                 patch.object(main,'_get_api_config',side_effect=config), patch.object(main,'ai_http_client',pool):
+                for model, effort, expected in cases:
+                    with self.subTest(model=model, effort=effort):
+                        # Each row represents a separate question with its own call budget.
+                        ai_input.SCOPE.set(None)
+                        ai_input.SCOPE.set(ai_input.new_scope('问题'))
+                        ai_input.SCOPE.get()['reasoning_effort'] = ai_reasoning.validate(model, effort)
+                        stream = model == 'qianwen:qwen3.8-flash'
+                        token = DELTA.set(emit if stream else None)
+                        try:
+                            await main._call_ai_with_fallback(model,[{'role':'user','content':'问题'}],max_tokens=8000)
+                        finally:
+                            DELTA.reset(token)
+                        wire = requests[-1]
+                        if 'generationConfig' in wire:
+                            self.assertEqual(wire['generationConfig']['thinkingConfig'], expected['thinkingConfig'])
+                            self.assertNotIn('reasoning_effort', wire)
+                            self.assertNotIn('temperature', wire['generationConfig'])
+                            continue
+                        self.assertEqual(wire['stream'], stream)
+                        self.assertEqual({k:wire[k] for k in ('enable_thinking','thinking_budget','thinking',
+                            'reasoning_effort','reasoning','output_config') if k in wire}, expected)
+                        if 'input' in wire:
+                            self.assertFalse(wire['store'])
+                        self.assertLessEqual(wire.get('max_output_tokens',wire.get('max_tokens')), 8000)
+                self.assertEqual(len(requests), len(cases))
+        finally:
+            FINAL.reset(final)
+            ai_input.SCOPE.reset(scope)

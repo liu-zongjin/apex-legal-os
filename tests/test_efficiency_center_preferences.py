@@ -39,12 +39,30 @@ class EfficiencyCenterPreferencesTests(unittest.TestCase):
         self.client.put(self.path, json={"order": ["case_manager", "qq_mail"]})
         self.assertEqual(self.client.get(self.path).json()["groups"]["qq_mail"], "case")
 
+    def test_hide_restore_and_preserve_omitted_fields_for_old_clients(self):
+        order = ["qq_mail", "case_manager"]
+        self.assertEqual(self.client.get(self.path).json()["hidden"], [])
+        saved = self.client.put(self.path, json={"order": order, "hidden": order,
+            "groups": {"qq_mail": "case"}, "subtitles": {"case_manager": "首页"}})
+        self.assertEqual(saved.json()["hidden"], order)
+        self.client.put(self.path, json={"order": order[::-1], "groups": {}, "subtitles": {"qq_mail": ""}})
+        self.client.put(self.path, json={"order": order})
+        self.assertEqual(self.client.get(self.path).json()["hidden"], order)
+        self.client.put(self.path, json={"order": order, "hidden": []})
+        reloaded = self.client.get(self.path).json()
+        self.assertEqual(reloaded["hidden"], [])
+        self.assertEqual(reloaded["subtitles"], {"qq_mail": ""})
+        self.assertEqual(reloaded["order"], order)
+
     def test_invalid_customization_does_not_change_saved_preferences(self):
         self.client.put(self.path, json={"order": ["qq_mail"], "groups": {"qq_mail": "case"}, "subtitles": {}})
         for payload in (
             {"order": ["case_manager"], "groups": {"qq_mail": "unknown"}, "subtitles": {}},
             {"order": ["case_manager"], "groups": {}, "subtitles": {"qq_mail": "x" * 81}},
             {"order": ["case_manager"], "groups": {"unknown": "case"}, "subtitles": {}},
+            {"order": ["case_manager"], "hidden": "qq_mail"},
+            {"order": ["case_manager"], "hidden": ["unknown"]},
+            {"order": ["case_manager"], "hidden": ["qq_mail", "qq_mail"]},
         ):
             response = self.client.put(self.path, json=payload)
             self.assertEqual(response.status_code, 400, response.text)

@@ -1,4 +1,4 @@
-"""Official text prices share the existing anonymous model-list requests."""
+"""Text pricing and reasoning metadata share the existing anonymous catalog requests."""
 import json
 import tempfile
 import unittest
@@ -27,6 +27,50 @@ def _gateway(**kwargs):
 
 
 class CatalogPricingTests(unittest.IsolatedAsyncioTestCase):
+    def test_reasoning_controls_respect_transport_and_explicit_opt_out(self):
+        options = {}
+        advertised = {'reasoning': {'supported': True, 'effort': ['none', 'high']}}
+        routes = {'responses': {}, 'chat-completions': {}, 'messages': {}}
+        items = [
+            {'id': 'grok-4.7', 'api': routes, 'capabilities': advertised},
+            {'id': 'multi', 'api': routes, 'capabilities': advertised},
+            {'id': 'other-responses', 'api': {'responses': {}}, 'capabilities': advertised},
+            {'id': 'messages-only', 'api': {'messages': {}}, 'capabilities': advertised},
+            {'id': 'messages-unknown', 'api': {'messages': {}}},
+            {'id': 'gemini-example', 'api': {'generate-content': {}, 'interactions': {}}, 'capabilities': advertised},
+            {'id': 'bad/path', 'api': {'generate-content': {}}, 'capabilities': advertised},
+            {'id': 'unusable', 'api': {'unknown': {}}, 'capabilities': advertised},
+            {'id': 'toggle', 'capabilities': {'reasoning': {'supported': True, 'toggle': True}}},
+            {'id': 'off', 'capabilities': {'reasoning': {'supported': False, 'toggle': True}}},
+            {'id': 'unknown', 'capabilities': {'reasoning': {'supported': True}}},
+            {'id': 'malformed', 'capabilities': {'reasoning': {'supported': True, 'effort': 'high', 'toggle': 1}}},
+            {'id': 'missing'},
+        ]
+        models = ai_catalog.api_models('opencode', {'data': items}, '', reasoning=options)
+        self.assertEqual(len(models), len(items))
+        blocked = {'protocol': 'chat', 'levels': [], 'toggle': False}
+        self.assertEqual(options, {
+            'grok-4.7': {'protocol': 'responses', 'levels': ['none', 'high'], 'toggle': False},
+            'multi': {'protocol': 'chat', 'levels': ['none', 'high'], 'toggle': False},
+            'other-responses': {'protocol': 'responses', 'levels': ['none', 'high'], 'toggle': False},
+            'messages-only': {'protocol': 'messages', 'levels': ['none', 'high'], 'toggle': False},
+            'messages-unknown': {'protocol': 'messages', 'levels': [], 'toggle': False},
+            'gemini-example': {'protocol':'generate-content','levels':['none','high'],'toggle':False},
+            'bad/path': blocked, 'unusable': blocked, 'off': blocked,
+            'toggle': {'protocol': 'chat', 'levels': [], 'toggle': True},
+        })
+
+    def test_only_messages_accepts_a_bounded_integer_budget(self):
+        for api, value in [('messages', 0), ('messages', '4096'), ('messages', 262145),
+                           ('messages', True), ('responses', 4096), ('chat-completions', 4096)]:
+            with self.subTest(api=api, value=value):
+                item = {'id': 'chat-model', 'api': {api: {}},
+                        'capabilities': {'reasoning': {'supported': True, 'toggle': True, 'budget': {'max': value}}}}
+                options = {}
+                ai_catalog.api_models('opencode', {'data': [item]}, '', reasoning=options)
+                self.assertNotIn('budget', options['chat-model'])
+                self.assertTrue(options['chat-model']['toggle'])
+
     def test_reordered_columns_and_unknown_units_do_not_corrupt_sibling_prices(self):
         prices = {}
         versions = ai_catalog.deepseek_versions(_TABLE.replace('27元', '$27'), prices)
@@ -72,8 +116,15 @@ class CatalogPricingTests(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(200, text=_TABLE)
             self.assertEqual(seen[-1], ai_catalog.OPENCODE_MODELS)
             return httpx.Response(200, json={'data': [
-                {'id': 'deepseek-v4.1-flash', 'cost': _gateway(multipliers=rules, ignored='ignored-value')},
-                {'id': 'other', 'cost': _gateway()},
+                {'id': 'deepseek-v4.1-flash', 'cost': _gateway(multipliers=rules, ignored='ignored-value'),
+                 'api': {'chat-completions': {'base_url': 'https://ignored-value.invalid'}},
+                 'capabilities': {'reasoning': {'supported': True, 'toggle': True,
+                                                'effort': ['max', 'ignored-value', 'low', 'low', 'high']}}},
+                {'id': 'other', 'cost': _gateway(), 'capabilities': {'reasoning': {'supported': False}}},
+                {'id': 'alternate', 'api': {'responses': {'base_url': 'https://ignored-value.invalid'}},
+                 'capabilities': {'reasoning': {'supported': True, 'effort': ['low', 'high']}}},
+                {'id': 'budget-model', 'api': {'messages': {'base_url': 'https://ignored-value.invalid'}},
+                 'capabilities': {'reasoning': {'supported': True, 'toggle': True, 'budget': {'max': 262144}}}},
                 {'id': 'unsupported', 'type': 'audio', 'cost': _gateway()}]})
 
         client = httpx.AsyncClient
@@ -97,13 +148,29 @@ class CatalogPricingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(offline['versions']['prices']['deepseek-v4-pro']['peak']['output'], 27)
             self.assertEqual(offline['opencode']['prices']['deepseek-v4.1-flash']['peak'],
                              {'input': .3, 'cache': .006, 'output': 1.2})
+            self.assertEqual(ai_catalog.reasoning_options('opencode:deepseek-v4.1-flash'),
+                             {'protocol': 'chat', 'levels': ['low', 'high', 'max'], 'toggle': True})
+            self.assertEqual(ai_catalog.reasoning_options('opencode:alternate'),
+                             {'protocol': 'responses', 'levels': ['low', 'high'], 'toggle': False})
+            self.assertEqual(ai_catalog.reasoning_options('opencode:budget-model'),
+                             {'protocol': 'messages', 'levels': [], 'toggle': True, 'budget': 262144})
+            self.assertIsNone(ai_catalog.reasoning_options('deepseek-v4.1-flash'))
+            self.assertIsNone(ai_catalog.reasoning_options('opencode:absent'))
+            with patch.object(ai_config, 'OPENCODE_API_KEY', 'rotated-key'):
+                self.assertNotIn('opencode', ai_catalog.load_cache(Path(tmp)))
             path = Path(tmp) / ai_catalog.CACHE_NAME
             raw = path.read_text(encoding='utf-8')
             for forbidden in ('unsupported', 'ignored-value', 'fixture-oc-key'):
                 self.assertNotIn(forbidden, raw)
             offline['opencode']['prices']['other']['extra'] = 'unexpected'
             offline['opencode']['prices']['absent'] = offline['opencode']['prices']['deepseek-v4.1-flash']
+            reasoning = offline['opencode']['reasoning']
+            reasoning['other']['levels'] = ['invalid']
+            reasoning['alternate']['protocol'] = 'https://ignored-value.invalid'
+            reasoning['budget-model']['budget'] = 262145
+            reasoning['absent'] = reasoning['deepseek-v4.1-flash']
             path.write_text(json.dumps(offline), encoding='utf-8')
             validated = ai_catalog.load_cache(Path(tmp))['opencode']
             self.assertEqual(set(validated['prices']), {'deepseek-v4.1-flash'})
+            self.assertEqual(set(validated['reasoning']), {'deepseek-v4.1-flash'})
             self.assertIn('other', validated['models'])

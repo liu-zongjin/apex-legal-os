@@ -248,7 +248,7 @@ function showMatterLocalMenu(tab,id,encodedItem,links,button) {
   if (!host) {
     host = document.createElement('div');
     host.id = 'matterLocalMenu';
-    host.className = 'case-folder-menu-host matter-local-menu';
+    host.className = 'case-folder-menu-host matter-local-menu apf-picker';
     host.setAttribute('role','dialog');
     host.setAttribute('aria-label','选择要打开的本地文件或文件夹');
     document.body.appendChild(host);
@@ -264,15 +264,22 @@ function showMatterLocalMenu(tab,id,encodedItem,links,button) {
       if (!host.contains(document.activeElement)) hideMatterLocalMenu();
     },0));
   }
-  // Keep labels as text and attach handlers directly; paths never enter inline code.
-  host.replaceChildren();
-  links.forEach(link => {
-    const entry = document.createElement('button');
-    entry.type = 'button'; entry.className = 'btn'; entry.disabled = !link.exists;
-    entry.textContent = `${link.kind === 'folder' ? '文件夹' : '文件'} · ${link.name}${link.exists ? '' : '（位置失效）'}`;
-    entry.title = link.path;
-    entry.addEventListener('click', () => { hideMatterLocalMenu(); openMatterLocalLink(tab,id,link.id); });
-    host.appendChild(entry);
+  // Only the binding ID is sent back when the user opens an existing link.
+  host.innerHTML = links.map(link => {
+    const folder = link.kind === 'folder';
+    return ApexFilePicker.row({path:link.id, name:link.name, is_directory:folder}, {
+      title:link.path, selectable:false, column:true, openable:true, openDisabled:!link.exists,
+      openLabel:(folder ? '文件夹 ' : '文件 ') + link.name + (link.exists ? '' : '，位置失效'),
+      meta:link.exists ? '' : '位置失效',
+    });
+  }).join('');
+  ApexFilePicker.attach(host, {
+    open(key) {
+      const link = links.find(entry => String(entry.id) === key);
+      if (!link?.exists) return;
+      hideMatterLocalMenu();
+      openMatterLocalLink(tab, id, link.id);
+    },
   });
   const manage = document.createElement('button');
   manage.type = 'button'; manage.className = 'btn matter-local-manage'; manage.textContent = '管理绑定';

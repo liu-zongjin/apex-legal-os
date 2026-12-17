@@ -9,6 +9,7 @@ const SHORTCUT_KEY_ROWS = [
   ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
   ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
   ['z', 'x', 'c', 'v', 'b', 'n', 'm'],
+  ['ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight'],
 ];
 const DEFAULT_SHORTCUT_BINDINGS = Object.freeze({
   '1': { actionId: 'all_knowledge', modifiers: ['alt'] },
@@ -119,6 +120,9 @@ function getShortcutActions() {
     { id: 'add_knowledge', label: '添加知识', category: '知识库', run: openSubmitModal },
     { id: 'ask_results', label: '基于当前结果问答', category: '检索与问答', run: openCurrentResultsAskPanel },
     { id: 'prepaid_expense', label: '新增垫付费用', category: '案件工作', run: openPrepaidExpenseEntryShortcut },
+    { id: 'toggle_sidebar', label: '折叠/展开侧边栏', category: '界面与管理', run: () => toggleSidebar() },
+    { id: 'page_back', label: '返回到上一页面', category: '界面与管理', run: () => navigateWorkspacePage(false) },
+    { id: 'page_forward', label: '撤销返回上一页面', category: '界面与管理', run: () => navigateWorkspacePage(true) },
     { id: 'page_overview', label: '页面总览', category: '界面与管理', run: toggleOpenPagesOverview },
     { id: 'tools', label: '打开效率中心', category: '界面与管理', run: () => window.toolsMenuOpen ? window.closeToolsMenu?.() : window.openToolsMenu?.() },
     { id: 'toggle_theme', label: '切换深浅模式', category: '界面与管理', run: toggleTheme },
@@ -139,7 +143,7 @@ function loadShortcutBindings() {
   const validKeys = new Set(SHORTCUT_KEY_ROWS.flat());
   const validActions = new Set(getShortcutActions().map(action => action.id));
   try {
-    const saved = JSON.parse(localStorage.getItem(SHORTCUT_BINDINGS_KEY) || 'null');
+    const saved = JSON.parse(readWorkspaceValue(SHORTCUT_BINDINGS_KEY) || 'null');
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return cloneDefaultShortcutBindings();
     const clean = {};
     Object.entries(saved).forEach(([key, binding]) => {
@@ -156,12 +160,22 @@ function loadShortcutBindings() {
   }
 }
 
-function saveShortcutBindings(bindings) {
-  try { localStorage.setItem(SHORTCUT_BINDINGS_KEY, JSON.stringify(bindings)); } catch (_) { /* ignore */ }
+async function saveShortcutBindings(bindings) {
+  try {
+    await writeWorkspaceValue(SHORTCUT_BINDINGS_KEY, JSON.stringify(bindings));
+    return true;
+  } catch (error) {
+    showToast(error?.name === 'QuotaExceededError' ? '本机存储空间不足，快捷键未保存' : '快捷键未保存，请检查本机存储权限后重试', 'warning');
+    return false;
+  }
 }
 
 function shortcutModifierLabel(modifier) {
   return (SHORTCUT_WINDOWS ? { meta: 'Win', alt: 'Alt', ctrl: 'Ctrl', shift: 'Shift' } : { meta: '⌘', alt: '⌥', ctrl: '⌃', shift: '⇧' })[modifier] || modifier;
+}
+
+function shortcutKeyLabel(key) {
+  return ({ArrowLeft:'←', ArrowUp:'↑', ArrowDown:'↓', ArrowRight:'→'})[key] || key.toUpperCase();
 }
 
 function formatShortcut(binding, key, words = false) {
@@ -170,7 +184,7 @@ function formatShortcut(binding, key, words = false) {
     ? { meta: 'Command', alt: 'Option', ctrl: 'Control', shift: 'Shift' }
     : { meta: '⌘', alt: '⌥', ctrl: '⌃', shift: '⇧' };
   const modifiers = ['ctrl', 'alt', 'shift', 'meta'].filter(item => binding.modifiers.includes(item)).map(item => labels[item]);
-  return words || SHORTCUT_WINDOWS ? `${modifiers.join(' + ')} + ${key.toUpperCase()}` : `${modifiers.join('')}${key.toUpperCase()}`;
+  return words || SHORTCUT_WINDOWS ? `${modifiers.join(' + ')} + ${shortcutKeyLabel(key)}` : `${modifiers.join('')}${shortcutKeyLabel(key)}`;
 }
 
 function shortcutActionLabel(actionId) {
@@ -179,6 +193,8 @@ function shortcutActionLabel(actionId) {
 }
 
 function shortcutKeyFromEvent(event) {
+  const arrow = event.code || event.key;
+  if (/^Arrow(Left|Up|Down|Right)$/.test(arrow)) return arrow;
   if (window.ApexSearchShortcut) return window.ApexSearchShortcut.keyFromEvent(event);
   if (/^Key[A-Z]$/.test(event.code || '')) return event.code.slice(3).toLowerCase();
   if (/^Digit[0-9]$/.test(event.code || '')) return event.code.slice(5);
@@ -188,7 +204,7 @@ function shortcutKeyFromEvent(event) {
 }
 
 function isShortcutEditableTarget(target) {
-  return Boolean(target?.closest?.('input, textarea, select, [contenteditable="true"], [role="textbox"]'));
+  return Boolean(target?.isContentEditable || target?.closest?.('input, textarea, select, [contenteditable="true"], [role="textbox"]'));
 }
 
 // AI增强页面打开后提问输入框自动聚焦：若仍按“可编辑元素一律拦截”，
@@ -230,9 +246,11 @@ function focusCurrentKnowledgeSearch() {
 }
 
 function handleCustomShortcutEvent(event) {
-  if (event.defaultPrevented || event.repeat) return false;
+  if (event.defaultPrevented || event.repeat || event.isComposing) return false;
   const key = shortcutKeyFromEvent(event);
   if (!key) return false;
+  if (key.startsWith('Arrow') && (isShortcutEditableTarget(event.target) ||
+      !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey))) return false;
   const binding = loadShortcutBindings()[key];
   if (!binding) return false;
   const matches = event.metaKey === binding.modifiers.includes('meta')
@@ -311,9 +329,9 @@ function renderShortcutKeyboard() {
     return `<div class="shortcut-key-row shortcut-key-row-${rowIndex + 1}">${keys.map(key => {
       const binding = bindings[key];
       const action = binding ? actionMap.get(binding.actionId) : null;
-      return `<button type="button" class="shortcut-key ${binding ? 'bound' : 'unbound'} ${selectedShortcutKey === key ? 'selected' : ''}" onclick="openShortcutEditor('${key}')" aria-label="${key.toUpperCase()}，${binding ? `${formatShortcut(binding, key, true)}，${action?.label || ''}` : '未绑定'}">
-        <span class="shortcut-key-letter">${escapeHtml(key.toUpperCase())}</span>
-        <span class="shortcut-key-combo">${binding ? escapeHtml(formatShortcut(binding, key)) : '未绑定'}</span>
+      return `<button type="button" class="shortcut-key ${binding ? 'bound' : 'unbound'} ${selectedShortcutKey === key ? 'selected' : ''}" onclick="openShortcutEditor('${key}')" aria-label="${shortcutKeyLabel(key)}，${binding ? `${formatShortcut(binding, key, true)}，${action?.label || ''}` : '未绑定'}">
+        <span class="shortcut-key-letter">${escapeHtml(shortcutKeyLabel(key))}</span>
+        <span class="shortcut-key-combo">${binding && key.startsWith('Arrow') ? '已绑定 · ' : ''}${escapeHtml(formatShortcut(binding, key))}</span>
         <strong>${action ? escapeHtml(action.label) : '点击设置'}</strong>
       </button>`;
     }).join('')}</div>`;
@@ -333,9 +351,9 @@ function renderShortcutEditor() {
   const options = Object.entries(grouped).map(([category, actions]) => `<optgroup label="${escapeHtml(category)}">${actions.map(action => `<option value="${action.id}" ${binding?.actionId === action.id ? 'selected' : ''}>${escapeHtml(action.label)}</option>`).join('')}</optgroup>`).join('');
   editor.hidden = false;
   editor.innerHTML = `
-    <div class="shortcut-editor-key" aria-hidden="true">${escapeHtml(selectedShortcutKey.toUpperCase())}</div>
+    <div class="shortcut-editor-key" aria-hidden="true">${escapeHtml(shortcutKeyLabel(selectedShortcutKey))}</div>
     <div class="shortcut-editor-fields">
-      <label><span>执行动作</span><select id="shortcut-action-select"><option value="">选择知识库功能…</option>${options}</select></label>
+      <label><span>执行动作</span><select id="shortcut-action-select"><option value="">选择执行动作…</option>${options}</select></label>
       <fieldset><legend>组合键</legend>${(SHORTCUT_WINDOWS ? ['alt', 'ctrl', 'shift', ...(selectedModifiers.includes('meta') ? ['meta'] : [])] : ['meta', 'alt', 'ctrl', 'shift']).map(modifier => `<label class="shortcut-modifier"><input type="checkbox" value="${modifier}" ${selectedModifiers.includes(modifier) ? 'checked' : ''}><span>${shortcutModifierLabel(modifier)}</span><small>${SHORTCUT_WINDOWS ? shortcutModifierLabel(modifier) : ({ meta: 'Command', alt: 'Option', ctrl: 'Control', shift: 'Shift' })[modifier]}</small></label>`).join('')}</fieldset>
     </div>
     <div class="shortcut-editor-actions">
@@ -371,7 +389,7 @@ function selectBulkShortcutModifier(side, modifier) {
   document.querySelectorAll(`[data-bulk-${side}]`).forEach(button => button.setAttribute('aria-pressed', String(button.dataset[side === 'from' ? 'bulkFrom' : 'bulkTo'] === modifier)));
 }
 
-function replaceShortcutModifiers() {
+async function replaceShortcutModifiers() {
   const status = document.getElementById('shortcut-bulk-status');
   if (shortcutBulkFrom === shortcutBulkTo) { if (status) status.textContent = '请选择不同的功能键'; return; }
   const bindings = loadShortcutBindings();
@@ -380,12 +398,14 @@ function replaceShortcutModifiers() {
   for (const [key, binding] of Object.entries(bindings)) {
     if (!binding.modifiers.includes(shortcutBulkFrom)) continue;
     const modifiers = [...new Set(binding.modifiers.map(item => item === shortcutBulkFrom ? shortcutBulkTo : item))];
-    if (isReservedShortcut(key, modifiers)) { skipped.push(key.toUpperCase()); continue; }
+    if (isReservedShortcut(key, modifiers)) { skipped.push(shortcutKeyLabel(key)); continue; }
     bindings[key] = {...binding, modifiers}; count++;
   }
   if (count) {
-    try { localStorage.setItem(SHORTCUT_BINDINGS_KEY, JSON.stringify(bindings)); }
-    catch (_) { if (status) status.textContent = '保存失败，请检查本机存储'; return; }
+    if (!await saveShortcutBindings(bindings)) {
+      if (status) status.textContent = '快捷键未保存，原组合键保持不变';
+      return;
+    }
     renderShortcutKeyboard(); renderShortcutEditor();
   }
   if (status) status.textContent = count || skipped.length
@@ -393,29 +413,33 @@ function replaceShortcutModifiers() {
     : '没有使用所选原功能键的快捷键';
 }
 
-function saveShortcutEditor() {
-  if (!selectedShortcutKey) return;
+async function saveShortcutEditor() {
+  const key = selectedShortcutKey;
+  if (!key) return;
   const actionId = document.getElementById('shortcut-action-select')?.value || '';
   const modifiers = Array.from(document.querySelectorAll('#shortcut-editor .shortcut-modifier input:checked')).map(input => input.value);
-  if (!actionId) return showToast('请先选择要执行的知识库功能');
+  if (!actionId) return showToast('请先选择要执行的动作');
   if (!modifiers.length) return showToast('请至少选择一个组合键');
-  const reserved = isReservedShortcut(selectedShortcutKey, modifiers);
+  const reserved = isReservedShortcut(key, modifiers);
   if (reserved) return showToast('该组合键由系统功能保留，请换一个组合');
   const bindings = loadShortcutBindings();
-  bindings[selectedShortcutKey] = { actionId, modifiers };
-  saveShortcutBindings(bindings);
+  bindings[key] = { actionId, modifiers };
+  if (!await saveShortcutBindings(bindings)) return;
   const action = getShortcutActions().find(item => item.id === actionId);
-  showToast(`${formatShortcut(bindings[selectedShortcutKey], selectedShortcutKey, true)} 已绑定“${action?.label || '动作'}”`);
-  closeShortcutEditor();
+  showToast(`${formatShortcut(bindings[key], key, true)} 已绑定“${action?.label || '动作'}”`);
+  if (selectedShortcutKey === key) closeShortcutEditor();
+  else renderShortcutKeyboard();
 }
 
-function unbindShortcutKey() {
-  if (!selectedShortcutKey) return;
+async function unbindShortcutKey() {
+  const key = selectedShortcutKey;
+  if (!key) return;
   const bindings = loadShortcutBindings();
-  delete bindings[selectedShortcutKey];
-  saveShortcutBindings(bindings);
-  showToast(`${selectedShortcutKey.toUpperCase()} 已取消绑定`);
-  closeShortcutEditor();
+  delete bindings[key];
+  if (!await saveShortcutBindings(bindings)) return;
+  showToast(`${shortcutKeyLabel(key)} 已取消绑定`);
+  if (selectedShortcutKey === key) closeShortcutEditor();
+  else renderShortcutKeyboard();
 }
 
 function setShortcutKeyFilter(filter) {
@@ -423,8 +447,9 @@ function setShortcutKeyFilter(filter) {
   renderShortcutKeyboard();
 }
 
-function resetShortcutBindings() {
-  try { localStorage.removeItem(SHORTCUT_BINDINGS_KEY); } catch (_) { /* ignore */ }
+async function resetShortcutBindings() {
+  // 保存空值标记，避免备用存储在下次启动时恢复旧绑定。
+  if (!await saveShortcutBindings(null)) return;
   selectedShortcutKey = '';
   const filter = document.getElementById('shortcut-key-filter');
   if (filter) filter.value = 'all';

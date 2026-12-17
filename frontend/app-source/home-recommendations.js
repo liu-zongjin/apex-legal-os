@@ -7,12 +7,14 @@ let homeRecommendationRequest = null;
 let homeRecommendationRefresh = 0;
 let homeRecommendationItems = [];
 let homeRecommendationExcludedIds = new Set();
+let homeRecommendationSessionVisible;
 
 function isHomeRecommendationsVisible() {
+  if (homeRecommendationSessionVisible !== undefined) return homeRecommendationSessionVisible;
   try {
-    return localStorage.getItem(HOME_RECOMMEND_VISIBLE_KEY) !== '0';
+    return localStorage.getItem(HOME_RECOMMEND_VISIBLE_KEY) === '1';
   } catch (e) {
-    return true;
+    return false;
   }
 }
 
@@ -40,9 +42,12 @@ function applyHomeRecommendationVisibility() {
   const panel = $('home-recommend-panel');
   const btn = $('home-recommend-toggle');
   if (panel) panel.style.display = visible ? '' : 'none';
-  if (btn) btn.textContent = visible ? '隐藏今日推荐' : '显示今日推荐';
+  if (btn) {
+    btn.textContent = visible ? '收起今日推荐' : '展开今日推荐';
+    btn.setAttribute('aria-expanded', String(visible));
+  }
   updateHomeRecommendationOffset();
-  if (visible && !homeRecommendationItems.length) loadHomeRecommendations(0);
+  if (visible && !panel?.hidden && !homeRecommendationItems.length) loadHomeRecommendations(0);
 }
 
 function updateHomeRecommendationOffset() {
@@ -58,7 +63,10 @@ function toggleHomeRecommendations() {
   const nextVisible = !isHomeRecommendationsVisible();
   try {
     localStorage.setItem(HOME_RECOMMEND_VISIBLE_KEY, nextVisible ? '1' : '0');
-  } catch (e) {}
+    homeRecommendationSessionVisible = undefined;
+  } catch (e) {
+    homeRecommendationSessionVisible = nextVisible;
+  }
   applyHomeRecommendationVisibility();
 }
 
@@ -91,7 +99,10 @@ async function loadHomeRecommendations(refreshDelta = 0) {
 }
 
 async function loadHomeRecommendationsOnce(refreshDelta = 0) {
-  if (!isHomeRecommendationsVisible()) return;
+  if (!isHomeRecommendationsVisible() || $('home-recommend-panel')?.hidden) {
+    homeRecommendationItems = [];
+    return;
+  }
   const list = $('home-recommend-list');
   const subtitle = $('home-recommend-subtitle');
   if (!list) return;
@@ -114,7 +125,7 @@ async function loadHomeRecommendationsOnce(refreshDelta = 0) {
       homeRecommendationExcludedIds.clear();
       return loadHomeRecommendationsOnce(0);
     }
-    if (subtitle) subtitle.textContent = `${data.date || ''} · 从知识库里挑 3 条值得打开的内容`;
+    if (subtitle) subtitle.textContent = `${data.date || ''} · 精选 ${Math.min(3, homeRecommendationItems.length)} 篇`;
     renderHomeRecommendations();
   } catch (e) {
     list.innerHTML = `<div class="recommend-error">今日推荐加载失败：${escapeHtml(e.message)}</div>`;

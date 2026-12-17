@@ -214,40 +214,6 @@ body.dark-mode .ask-panel .ask-panel-head-left .ask-history-btn.active {
   background: transparent !important;
 }
 
-/* 3) 文件树折叠箭头：使用指定 SVG（默认收拢朝右，展开朝下） */
-.ask-tree-chevron,
-.ask-file-picker-row > .ask-tree-chevron {
-  width: 12px;
-  height: 12px;
-  border: 0;
-  border-radius: 0;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E%3Cpath fill='%23a8a29c' d='M929.706667 266.24c16.469333 14.848 17.749333 40.106667 2.986666 56.490667L543.744 754.773333A39.936 39.936 0 0 1 512.512 768a39.936 39.936 0 0 1-31.232-13.226667L92.16 322.730667a40.021333 40.021333 0 0 1 59.477333-53.504L512.512 669.866667l360.704-400.64a40.021333 40.021333 0 0 1 56.490667-2.986667z'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
-  transform: rotate(-90deg);
-  opacity: .8;
-  transition: transform .2s cubic-bezier(.2, .8, .2, 1), opacity .16s ease;
-}
-.ask-file-picker-row:hover .ask-tree-chevron { opacity: 1; }
-.ask-file-picker-row.expanded .ask-tree-chevron { transform: rotate(0deg); }
-.ask-tree-chevron.loading {
-  background: none;
-  opacity: 1;
-  transform: none;
-  border: 1.6px solid rgba(var(--kb-theme-rgb), .2);
-  border-top-color: var(--kb-theme-ink);
-  border-radius: 50%;
-}
-body.dark-mode .ask-tree-chevron,
-body.dark-mode .ask-file-picker-row > .ask-tree-chevron {
-  border: 0;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E%3Cpath fill='%238b97a8' d='M929.706667 266.24c16.469333 14.848 17.749333 40.106667 2.986666 56.490667L543.744 754.773333A39.936 39.936 0 0 1 512.512 768a39.936 39.936 0 0 1-31.232-13.226667L92.16 322.730667a40.021333 40.021333 0 0 1 59.477333-53.504L512.512 669.866667l360.704-400.64a40.021333 40.021333 0 0 1 56.490667-2.986667z'/%3E%3C/svg%3E");
-}
-body.dark-mode .ask-tree-chevron.loading {
-  background-image: none;
-  border: 1.6px solid rgba(var(--kb-theme-rgb), .22);
-  border-top-color: var(--kb-theme-ink);
-  border-radius: 50%;
-}
-
 /* 4) 选择大模型菜单：三列各自独立滚动 */
 .ask-model-menu {
   display: flex;

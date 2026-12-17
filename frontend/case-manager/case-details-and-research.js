@@ -108,14 +108,17 @@ function setCaseDrawerTitle(title) {
 let caseDetailNavObserver;
 let caseDetailNavFrame = 0;
 
-function renderCaseDetailBody(item) {
+function renderCaseDetailBody(item, folder = null) {
   const body = $('drawerBody');
   const nav = $('caseDetailNav');
   caseDetailNavObserver?.disconnect();
   state.editing.caseNavTop = null;
+  state.editing.caseSectionOffset = null;
   nav.replaceChildren();
   nav.classList.remove('glass-ready');
   body.innerHTML = detailHtml('cases', item);
+  // An inline edit keeps the same case, its folder contents and any pending load.
+  if (folder) $('caseAutomationPanel').replaceWith(folder);
   makeDetailFieldsCopyable(body);
   if (state.editing.isNew) return;
 
@@ -140,6 +143,7 @@ function renderCaseDetailBody(item) {
   });
   caseDetailNavObserver.observe(body);
   caseDetailNavObserver.observe(body.querySelector('.case-detail-layout'));
+  caseDetailNavObserver.observe(body.querySelector('#caseAutomationPanel'));
   caseDetailNavObserver.observe(body.querySelector('.court-activity-panel'));
   scheduleCaseDetailNav();
 }
@@ -183,6 +187,18 @@ function markCaseSection({button, section}) {
   }
 }
 
+// Contact editing changes the column width. Keep the same section at the
+// same viewport offset even when content above it wraps or loads later.
+function positionCaseSection(stop, offset = null) {
+  const body = $('drawerBody');
+  const delta = stop.section.getBoundingClientRect().top - body.getBoundingClientRect().top;
+  const top = offset === null ? stop.top : body.scrollTop + delta - offset;
+  if (Math.abs(body.scrollTop - top) >= .5) body.scrollTop = top;
+  state.editing.caseNavTop = Math.round(body.scrollTop);
+  state.editing.caseSectionOffset = offset;
+  markCaseSection(stop);
+}
+
 function scheduleCaseDetailNav() {
   if (caseDetailNavFrame) return;
   caseDetailNavFrame = requestAnimationFrame(() => {
@@ -196,8 +212,7 @@ function scheduleCaseDetailNav() {
     if (state.editing.caseNavTop === top) {
       const target = stops.find(stop => stop.button.hasAttribute('aria-current'));
       if (target) {
-        if (target.top !== top) body.scrollTop = state.editing.caseNavTop = target.top;
-        markCaseSection(target);
+        positionCaseSection(target, state.editing.caseSectionOffset);
         return;
       }
     }
@@ -218,12 +233,10 @@ function jumpToCaseSection(button) {
     toggleDetailRecordSection(toggle);
   }
   const stop = caseSectionStops().find(entry => entry.button === button);
-  markCaseSection(stop);
   const heading = toggle || section.querySelector('h3');
   if (!toggle) heading.tabIndex = -1;
   heading.focus({preventScroll: true});
-  state.editing.caseNavTop = stop.top;
-  $('drawerBody').scrollTop = stop.top;
+  positionCaseSection(stop);
 }
 
 function openCaseDetailDrawer(item, seriesId = 0) {

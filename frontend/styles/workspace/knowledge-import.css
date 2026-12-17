@@ -1,0 +1,324 @@
+/* The source rail and working area share a frame, including the five-row law list. */
+#submit-modal {
+  --stella-overlay-blur: var(--apex-blur);
+  max-height: 100dvh;
+  padding: var(--apex-space-6);
+  background: rgba(15, 18, 24, .30);
+  -webkit-backdrop-filter: blur(var(--apex-blur)) saturate(1.12);
+  backdrop-filter: blur(var(--apex-blur)) saturate(1.12);
+  animation-duration: var(--apex-duration-normal);
+}
+body.dark-mode #submit-modal { background: rgba(3, 6, 12, .55); }
+#submit-modal.open ~ #ask-panel:not(.open) { box-shadow: none; }
+
+#submit-modal-card {
+  --submit-pad: calc(var(--apex-space-6) + var(--apex-space-1));
+  --submit-edge: var(--apex-border-subtle);
+  --submit-rail: 196px;
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--submit-rail) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  width: 100%; max-width: 940px;
+  height: 568px; max-height: 100%;
+  padding: 0; overflow: hidden;
+  border-radius: calc(var(--apex-radius-xl) + var(--apex-space-1));
+  border: 1px solid var(--apex-glass-border);
+  background: var(--bg);
+  box-shadow: var(--shadow-lg), var(--apex-shadow-float);
+  color: var(--text);
+  animation-duration: var(--apex-duration-normal);
+  animation-timing-function: var(--apex-ease);
+}
+body.dark-mode #submit-modal-card {
+  --bg-soft: var(--apex-surface-muted);
+  --bg: var(--apex-surface-solid);
+}
+#submit-modal-card [hidden] { display: none !important; }
+#submit-modal-card :is(button, a, summary):focus-visible {
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: 2px;
+}
+#submit-modal-card button {
+  transition: background-color var(--apex-duration-fast), color var(--apex-duration-fast),
+              border-color var(--apex-duration-fast), box-shadow var(--apex-duration-fast);
+}
+#submit-modal-card :is(.btn-primary, .btn-secondary, .file-drop-zone):is(:hover, :active) { transform: none; }
+#submit-modal-card button:disabled { opacity: .56; cursor: default; }
+#submit-modal-card .modal-header { padding: var(--submit-pad) var(--apex-space-6) var(--apex-space-5); margin: 0; }
+#submit-modal-card .modal-header h2 { font-size: 20px; font-weight: 650; line-height: 1.4; }
+#submit-modal-card .submit-modal-close {
+  position: absolute; z-index: 4; top: var(--apex-space-4); right: var(--apex-space-4);
+  display: grid; place-items: center;
+  width: var(--apex-close-hit); height: var(--apex-close-hit);
+  border-radius: 50%; color: var(--text-secondary); opacity: 1;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+#submit-modal-card .submit-modal-close:hover { color: var(--text); background: var(--submit-edge); }
+
+#submit-modal-card .submit-source-tabs {
+  position: relative; isolation: isolate; grid-column: 1;
+  display: flex; flex-direction: column; gap: var(--apex-space-1);
+  min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  padding: var(--apex-space-1) var(--apex-space-3) var(--apex-space-3);
+  border-radius: 0; margin: 0; background: transparent;
+}
+#submit-modal-card .submit-source-tabs .tab {
+  flex: none; justify-content: flex-start;
+  position: relative; z-index: 1; min-height: 46px;
+  padding: 0 var(--apex-space-3); gap: var(--apex-space-3);
+  color: var(--text); font-size: 15px; font-weight: 500; line-height: 1.4; white-space: nowrap;
+  background: transparent; border-radius: var(--apex-radius-md); box-shadow: none;
+}
+#submit-modal-card .submit-source-tabs .tab svg {
+  flex: none; width: 20px; height: 20px; stroke-width: 1.75; color: var(--text-secondary);
+}
+#submit-modal-card .submit-source-tabs .tab:not(.active):hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+#submit-modal-card .submit-source-tabs .tab.active,
+#submit-modal-card .submit-source-tabs .tab.active svg { color: var(--kb-theme-ink); font-weight: 600; }
+#submit-modal-card .submit-source-tabs.nav-glass-ready::after,
+#submit-modal-card .submit-source-tabs:not(.nav-glass-ready) .tab.active {
+  background: var(--bg-card); border: 0; border-radius: var(--apex-radius-md);
+  box-shadow: var(--shadow-sm), 0 0 0 1px color-mix(in srgb, var(--text) 4%, transparent);
+}
+#submit-modal-card .submit-source-tabs.nav-glass-ready::after {
+  transition: transform var(--apex-duration-normal) var(--apex-ease);
+}
+#submit-modal-card .tab-panel {
+  grid-column: 2; grid-row: 1 / -1;
+  min-height: 0; min-width: 0; background: var(--bg-card);
+  border-left: 1px solid var(--submit-edge);
+}
+#submit-modal-card .tab-panel.active { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.submit-body {
+  min-width: 0; display: flex; flex-direction: column;
+  padding: calc(var(--apex-space-6) * 2) max(var(--submit-pad), (100% - 510px) / 2) var(--apex-space-4);
+  overflow: auto; scrollbar-width: thin;
+  overscroll-behavior: contain; scroll-padding-block: var(--apex-space-4);
+  line-height: 1.55; font-size: 14px;
+}
+.submit-body > * { flex: none; }
+.submit-body::before, .submit-body::after { content: ""; margin-block: auto; }
+.submit-intro { text-align: center; margin-bottom: var(--apex-space-6); }
+.submit-art {
+  display: block; width: 116px; height: auto; margin: 0 auto var(--apex-space-5);
+  filter: drop-shadow(0 5px 6px rgba(24, 33, 51, .11)) drop-shadow(0 1px 1px rgba(24, 33, 51, .08));
+}
+.submit-intro h3 { margin: 0; font-size: 22px; font-weight: 650; line-height: 1.4; }
+.submit-intro p { color: var(--text-secondary); margin: var(--apex-space-2) 0 0; }
+.submit-body:has(.submit-result:not([hidden]), .submit-progress:not([hidden]), #feishu-article-settings:not([hidden])) .submit-intro { display: none; }
+#submit-modal-card .form-group { margin: 0; min-width: 0; }
+#submit-modal-card .form-group > label { font-size: 13px; font-weight: 600; margin-bottom: var(--apex-space-2); }
+.submit-field { position: relative; color: var(--text-secondary); }
+.submit-field > svg {
+  position: absolute; top: 50%; left: var(--apex-space-4);
+  width: 18px; height: 18px; transform: translateY(-50%);
+}
+#submit-modal-card .form-input {
+  display: block;
+  min-width: 0; min-height: 36px;
+  padding: var(--apex-space-2) var(--apex-space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--apex-radius-sm);
+  background: var(--bg-soft);
+  box-shadow: none;
+  font-size: 14px; line-height: 1.5;
+  caret-color: var(--kb-theme-ink);
+  transition: border-color var(--apex-duration-fast), box-shadow var(--apex-duration-fast);
+}
+#submit-modal-card .submit-field .form-input {
+  min-height: 48px;
+  padding-inline: 44px var(--apex-space-4);
+  border-radius: var(--apex-radius-md);
+  font-size: 15px;
+}
+#submit-modal-card .form-input::placeholder { color: var(--text-secondary) !important; opacity: .86; }
+#submit-modal-card .form-input:hover { border-color: var(--text-muted); }
+#submit-modal-card .form-input:focus {
+  background: var(--bg-card);
+  border-color: var(--text-muted) !important;
+  box-shadow: 0 0 0 3px var(--submit-edge) !important;
+}
+#submit-modal-card .form-hint { margin-top: var(--apex-space-3); color: var(--text-secondary); font-size: 13px; }
+.submit-advanced-button {
+  display: inline-flex; align-self: flex-start; align-items: center; gap: var(--apex-space-1);
+  min-height: 32px;
+  margin-top: var(--apex-space-2);
+  font-size: 13px; color: var(--text-secondary);
+}
+.submit-advanced-button:is(:hover, [aria-expanded="true"]) { color: var(--text); }
+.submit-advanced-button svg { transition: transform var(--apex-duration-normal) var(--apex-ease); }
+.submit-advanced-button[aria-expanded="true"] svg { transform: rotate(90deg); }
+#feishu-article-settings {
+  margin-top: var(--apex-space-1);
+  padding-bottom: var(--apex-space-2);
+  color: var(--text-secondary); font-size: 13px; overflow-wrap: anywhere;
+}
+.submit-settings-fields {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--apex-space-3) var(--apex-space-4); margin-block: var(--apex-space-4);
+}
+.submit-settings-actions {
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--apex-space-2); margin-bottom: var(--apex-space-2);
+}
+#submit-modal-card .submit-settings-actions button {
+  padding: 0 var(--apex-space-3); min-height: 32px;
+  border-radius: var(--apex-radius-sm); font-size: 13px;
+  border: 1px solid var(--border); background: var(--bg-card);
+}
+#submit-modal-card .submit-settings-actions button:is(:hover, :last-child) {
+  color: var(--kb-theme-ink) !important;
+  border-color: var(--kb-theme-line) !important;
+  background: var(--kb-theme-soft) !important;
+}
+
+#submit-modal-card .tab-panel > .modal-actions {
+  align-items: center; gap: var(--apex-space-2);
+  margin: 0;
+  padding: var(--apex-space-3) var(--submit-pad) var(--apex-space-5);
+}
+#submit-modal-card .modal-actions button {
+  justify-content: center;
+  min-height: 38px; padding: 0 var(--apex-space-3); border: 0;
+  border-radius: var(--apex-radius-md);
+  font-size: 14px; line-height: 1.3; font-weight: 500;
+  box-shadow: none !important;
+}
+#submit-modal-card .modal-actions .btn-secondary {
+  width: 76px; color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent) !important;
+}
+#submit-modal-card .modal-actions .btn-secondary:hover { background: var(--submit-edge) !important; }
+#submit-modal-card .modal-actions .btn-primary {
+  width: 112px; color: white; font-weight: 600;
+  background: var(--kb-theme-primary) !important;
+}
+#submit-modal-card .modal-actions .btn-primary:hover:enabled { background: var(--kb-theme-hover) !important; }
+
+/* Document upload and the PDF display option. */
+#submit-modal-card .file-drop-zone {
+  width: 100%; min-height: 240px; justify-content: center; gap: var(--apex-space-1);
+  padding: var(--apex-space-3);
+  border: 1px dashed var(--text-muted); border-radius: var(--apex-radius-xl);
+  color: var(--text); background: var(--bg-soft);
+}
+#submit-modal-card .file-drop-zone:is(:hover, .drag-over) {
+  background: var(--kb-theme-soft); border-color: var(--kb-theme-ink);
+  transform: none; box-shadow: none;
+}
+#submit-modal-card .file-drop-zone > * { pointer-events: none; }
+#file-drop-zone:has(.file-selected:not([hidden])) .drop-hint { display: none; }
+#submit-modal-card .drop-title { color: var(--text); font-size: 16px; }
+#submit-modal-card .drop-title strong { color: var(--kb-theme-ink); }
+#submit-modal-card .drop-hint { color: var(--text-secondary); font-size: 13px; }
+#submit-modal-card .file-selected {
+  max-width: 100%; word-break: break-all; padding: var(--apex-space-1) var(--apex-space-3);
+  background: var(--kb-theme-soft); color: var(--kb-theme-ink);
+  border-radius: var(--apex-radius-md);
+}
+.submit-toggle-row {
+  display: flex; position: relative; align-items: center; justify-content: space-between;
+  gap: var(--apex-space-4); margin-top: var(--apex-space-4);
+  cursor: pointer;
+}
+.submit-toggle-copy strong { display: block; font-weight: 550; }
+.submit-toggle-copy small { display: block; color: var(--text-secondary); font-size: 13px; }
+.submit-toggle-row input { position: absolute; right: 0; width: 36px; height: 21px; opacity: 0; cursor: pointer; }
+.submit-toggle-track {
+  flex: none; width: 36px; height: 21px; padding: 2px;
+  border-radius: var(--apex-radius-lg); background: var(--text-muted);
+  pointer-events: none;
+  transition: background-color var(--apex-duration-normal);
+}
+.submit-toggle-track::after {
+  content: ""; display: block; width: 17px; height: 17px; border-radius: 50%;
+  background: white; box-shadow: var(--shadow-sm);
+  transition: transform var(--apex-duration-normal) var(--apex-ease);
+}
+.submit-toggle-row input:checked + .submit-toggle-track { background: var(--kb-theme-primary); }
+.submit-toggle-row input:checked + .submit-toggle-track::after { transform: translateX(15px); }
+.submit-toggle-row input:focus-visible + .submit-toggle-track { outline: 2px solid var(--kb-theme-ink); outline-offset: 3px; }
+
+#submit-modal-card :is(.submit-progress, .submit-result, .pending-knowledge-queue) {
+  margin: var(--apex-space-4) 0 0;
+  border-radius: var(--apex-radius-lg); overflow-wrap: anywhere;
+}
+#submit-modal-card .submit-result.success {
+  background: var(--bg-soft); border: 1px solid var(--border); color: var(--text);
+}
+#submit-modal-card .submit-result.error { color: color-mix(in srgb, var(--danger) 65%, var(--text)); }
+.submit-result-detail, .url-import-result small { color: var(--text-secondary); font-size: 13px; }
+.url-import-heading, .url-import-heading strong {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--apex-space-2);
+}
+.url-import-heading { justify-content: space-between; }
+.url-import-heading strong { color: color-mix(in srgb, var(--success) 60%, var(--text)); }
+.url-import-result h4 { font-size: 15px; margin: var(--apex-space-1) 0; }
+.url-import-result p { font-size: 13px; color: var(--text-secondary); margin-top: var(--apex-space-2); }
+
+@media (max-width: 960px) {
+  #submit-modal { padding: var(--apex-space-3); }
+  #submit-modal-card { --submit-pad: var(--apex-space-5); --submit-rail: 174px; }
+  #submit-modal-card .submit-source-tabs .tab { gap: var(--apex-space-2); font-size: 14px; }
+}
+@media (max-width: 740px) and (min-height: 461px), (max-width: 559px) {
+  #submit-modal { padding: var(--apex-space-2); }
+  #submit-modal-card {
+    --submit-pad: var(--apex-space-4);
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr);
+    height: 720px;
+  }
+  #submit-modal-card .modal-header { padding: var(--apex-space-4) var(--apex-space-5) var(--apex-space-2); }
+  #submit-modal-card .modal-header h2 { font-size: 18px; }
+  #submit-modal-card .submit-modal-close { top: var(--apex-space-3); right: var(--apex-space-3); }
+  #submit-modal-card .submit-source-tabs {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding-inline: var(--apex-space-2);
+  }
+  #submit-modal-card .submit-source-tabs .tab {
+    justify-content: center; min-height: 40px; padding: 0; gap: var(--apex-space-1); font-size: 13px;
+  }
+  #submit-modal-card .submit-source-tabs .tab svg { width: 16px; height: 16px; }
+  #submit-modal-card .tab-panel { grid-column: 1; grid-row: 3; border-left: none; border-top: 1px solid var(--submit-edge); }
+  #submit-modal-card .submit-field .form-input { font-size: 16px; }
+  #submit-modal-card .modal-actions button { min-height: 42px; }
+  .submit-body { padding-top: var(--apex-space-6); }
+  .submit-intro h3 { font-size: 20px; }
+  .submit-art { width: 96px; }
+}
+@media (max-width: 560px) {
+  .submit-settings-fields { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 366px) {
+  #submit-modal-card .submit-source-tabs .tab svg { display: none; }
+}
+@media (max-height: 570px) {
+  #submit-modal { padding-block: var(--apex-space-2); }
+  #submit-modal-card .modal-header { padding-block: var(--apex-space-2); }
+  #submit-modal-card .submit-source-tabs .tab { min-height: 36px; }
+  #submit-modal-card .submit-modal-close { top: var(--apex-space-1); }
+  .submit-body { padding-block: var(--apex-space-3); }
+  .submit-intro { margin-bottom: var(--apex-space-3); }
+  .submit-art { width: 64px; margin-bottom: var(--apex-space-2); }
+  #submit-modal-card .file-drop-zone { min-height: 0; padding-block: var(--apex-space-4); }
+  #submit-modal-card .tab-panel > .modal-actions { padding-block: var(--apex-space-2) var(--apex-space-3); }
+}
+@media (max-height: 460px) {
+  .submit-art, .submit-intro p { display: none; }
+  #panel-recording .submit-intro p { display: block; }
+  .submit-intro h3 { font-size: 16px; }
+  #submit-modal-card .submit-body { padding-top: var(--apex-space-5); }
+  #submit-modal-card .submit-source-tabs { padding-block: var(--apex-space-1); }
+}
+@media (max-width: 740px) and (max-height: 460px) and (min-width: 560px) {
+  #submit-modal-card { --submit-pad: var(--apex-space-4); }
+  #submit-modal-card .submit-intro h3 { padding-inline: var(--apex-space-6); }
+  #submit-modal-card .submit-modal-close { right: var(--apex-space-2); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #submit-modal, #submit-modal-card, #submit-modal-card *,
+  #submit-modal-card .submit-source-tabs.nav-glass-ready::after { animation: none; transition: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  #submit-modal { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

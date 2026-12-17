@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { chromium, webkit } = require('playwright');
+const { chromium, webkit } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname, '..');
 const engine = process.env.CASE_FOLDER_ENGINE === 'webkit' ? webkit : chromium;
 const candidate = {name:'匿名案例新名称（需要核对）', path:'/匿名父目录/匿名案例新名称（需要核对）', device_id:'14', inode:'99', reason:'名称相近，请核对'};
@@ -27,7 +27,7 @@ async function checkCaseNavigation(page) {
     court_contact:serializeContactGroups({litigation:['李助理','王书记员','林法官','张助理'].map((name,i) => ({
       name, pinned:i < 2, order:i, organization:'示例法院', phone:'020-0000000' + i, department:['助理','书记员','法官','助理'][i]
     }))},'court'),
-    hearings:[{id:1,hearing_at:'2026-12-18 09:00:00',location:'第一法庭'}],
+    hearings:[{id:1,hearing_at:'2026-12-18 09:00:00',location:'第一法庭',court_contact:'匿名经办人',party_contact:'匿名委托人联系方式'}],
     court_online:{cases:[{id:9,case_name:'建设工程施工合同纠纷',business_type:'民事一审案件',stage:'审理中',
       case_number:'（2026）示例民初 001 号',court_name:'示例法院',update_date:'2026-12-12'}]},
     audit_logs:[
@@ -97,11 +97,16 @@ async function checkCaseNavigation(page) {
   await numberSection.getByRole('button',{name:'展开全部'}).click();
   assert.equal(await numbers.locator('tbody tr').count(),3);
   await numberSection.getByRole('button',{name:'收起'}).click();
+  // A manual scroll should keep its offset instead of snapping back to the navigation stop.
+  await body.evaluate(node=>{node.scrollTop-=85;});
+  const numberTop = (await numberSection.boundingBox()).y;
   await numberSection.getByRole('button',{name:'编辑案号'}).click();
   await numberSection.locator('.detail-edit-table').waitFor({timeout:2500});
   assert.equal(await numberSection.getByRole('columnheader',{name:'阶段',exact:true}).count(),1);
   assert.equal(await numberSection.getByRole('button',{name:'案号阶段'}).first().getAttribute('value'),'一审');
+  assert(Math.abs((await numberSection.boundingBox()).y-numberTop)<2,'keep the case numbers in place on edit');
   await numberSection.getByRole('button',{name:'取消'}).click();
+  assert(Math.abs((await numberSection.boundingBox()).y-numberTop)<2,'keep the case numbers in place on cancel');
   assert.equal(await numbers.locator('tbody tr').count(),2);
   await page.locator('#caseAutomationPanel .case-folder-status').waitFor();
   await body.locator('[data-case-inline-section="clients"]').evaluate(node => node.scrollIntoView({block:'start'}));
@@ -110,6 +115,8 @@ async function checkCaseNavigation(page) {
   assert.equal(await body.locator('.record-section-toggle[aria-expanded="true"]').count(),1);
   await body.locator('.record-fields').getByText('第一法庭',{exact:true}).waitFor();
   assert.equal(await current.innerText(),'开庭提醒');
+  assert(!/裁判机关经办人联系方式|匿名经办人/.test(await body.locator('.record-fields').innerText()));
+  assert.match(await body.locator('.record-fields').innerText(),/匿名委托人联系方式/);
   for (const name of ['财产保全','上诉/异议期','一张网动态']) {
     await nav.getByRole('button',{name}).click();
     await current.filter({hasText:name}).waitFor();
@@ -152,11 +159,24 @@ async function checkCaseNavigation(page) {
     return line.left > wrap.left && line.right < wrap.right;
   }));
   await body.getByRole('button',{name:'编辑联系与备忘'}).click();
+  const checkContactPosition = async () => {
+    await page.locator('#caseAutomationPanel .case-folder-status').waitFor();
+    await page.waitForFunction(top => Math.abs(document.getElementById('case-detail-contacts').getBoundingClientRect().top - top) < 2,contactTop,{timeout:2500});
+    assert.equal(await current.innerText(),'联系与备忘');
+  };
+  await checkContactPosition();
   assert.equal(await contacts.getByRole('button',{name:'取消置顶'}).count(),2);
   await contacts.getByRole('button',{name:'取消置顶'}).first().click();
   assert.equal(await contacts.getByRole('button',{name:'取消置顶'}).count(),1);
   await contacts.locator('.case-section-tools').getByText('取消').click();
+  await checkContactPosition();
   assert.equal(await pinned.count(),2);
+  const original = await page.evaluate(()=>state.editing.item);
+  await page.route('**/cases/7', route => route.fulfill({json:{...original, ...route.request().postDataJSON()}}), {times:1});
+  await body.getByRole('button',{name:'编辑联系与备忘'}).click();
+  await contacts.getByRole('button',{name:'保存',exact:true}).click();
+  await body.getByRole('button',{name:'编辑联系与备忘'}).waitFor({timeout:3500});
+  await checkContactPosition();
   await nav.getByRole('button',{name:'当事人'}).click();
   assert.equal(await current.innerText(),'当事人');
   await page.setViewportSize({width:390,height:844});
@@ -189,7 +209,7 @@ async function checkCaseNavigation(page) {
   await page.evaluate(() => closeEditor());
 }
 (async () => {
-  const browser = await engine.launch({headless:true, executablePath:engine === chromium ? process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH : undefined});
+  const browser = await engine.launch({headless:true, executablePath:engine === chromium ? process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH : process.env.STELLA_TEST_WEBKIT_PATH});
   const context = await browser.newContext({viewport:{width:1440,height:900}, serviceWorkers:'block', reducedMotion:'reduce'});
   await context.route('**/*', async route => {
     const url = new URL(route.request().url()), pathname = url.pathname;

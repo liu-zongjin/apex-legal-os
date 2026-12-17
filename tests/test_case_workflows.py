@@ -929,6 +929,111 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('支付30000元',document['text'])
         self.assertEqual(job['timeline_conflicts'],[])
 
+    def test_appending_evidence_compares_paraphrases_and_rejects_unrelated_model_matches(self):
+        day = '2025年6月1日'
+        materials = {
+            '起诉状.txt': '甲公司向乙公司支付采购货款30000元。',
+            '证据清单.txt': '甲公司向乙公司汇款30000元用于支付货款。',
+            '另笔.txt': '甲公司向丙公司汇款30000元用于支付货款。',
+            '不同金额.txt': '甲公司向乙公司汇款50000元用于支付货款。',
+        }
+        for path, text in materials.items():
+            (self.root / path).write_text(day + '，' + text)
+        requests = []
+
+        async def compare(model, messages):
+            data = json.loads(messages[-1]['content'])
+            if 'events' in data:
+                requests.append(data)
+                ids = [row['id'] for row in data['events']]
+                return json.dumps({'conflicts': [], 'duplicates': [
+                    {'event_ids': ids}, {'event_ids': ['unknown', ids[0]]}, None,
+                ]}), '', model
+            return json.dumps({'events': [
+                {'source_id': row['id'], 'date_text': day, 'actors': '甲公司',
+                 'description': materials[row['path']], 'quote': row['text'].strip()}
+                for row in data['sources']
+            ]}), '', model
+
+        with patch.object(self.service, 'call_ai', side_effect=compare):
+            parent = self.done(self.create({'kind': 'timeline', 'paths': ['起诉状.txt']}).json())
+            child = self.done(self.create({'kind': 'timeline', 'paths': list(materials)[1:],
+                                           'parent_timeline_id': parent['id'], 'parent_revision': parent['revision']}).json())
+        self.assertEqual(child['status'], 'completed', child.get('message'))
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(len(child['timeline_events']), 4)
+        group, = child['timeline_duplicate_groups']
+        self.assertEqual({row['evidence'][0]['path'] for row in child['timeline_events'] if row['id'] in group},
+                         {'起诉状.txt', '证据清单.txt'})
+        prefix = f'/api/case-workflows/cases/1/tasks/{child["id"]}'
+        self.assertEqual(self.client.get(prefix).json()['timeline_duplicate_groups'], [group])
+        updates = [{'id': row['id'], 'status': 'confirmed'} for row in child['timeline_events']]
+        amended = next(row for row in updates if row['id'] == group[0])
+        amended.update(status='amended', description='人工核实为另一笔付款', note='流水编号不同')
+        saved = self.client.put(prefix+'/timeline', json={'revision': 1, 'events': updates})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertFalse(saved.json()['timeline_duplicate_groups'])
+
+    def test_timeline_budget_keeps_the_batch_once_and_prefers_nearby_context(self):
+        from backend import ai_input
+        from backend.case_workflows import _timeline_batch_messages
+        sources = [{'id':str(i), 'chunk_index':i, 'text':str(i) + '材料' * 1100,
+                    'path':'起诉状.txt'} for i in range(9)]
+        with patch('backend.ai_context.model_budget', return_value=18000):
+            messages, partial = _timeline_batch_messages('fixture', sources[1:5], sources)
+        data = json.loads(messages[1]['content'])
+        self.assertTrue(partial)
+        self.assertEqual(data['sources'], sources[1:5])
+        self.assertEqual([part['chunk_index'] for part in data['documents']], [0])
+        self.assertLessEqual(ai_input.size(messages) + 5000, 18000)
+        messages, partial = _timeline_batch_messages('fixture', sources[:4], sources[:4])
+        self.assertFalse(partial)
+        self.assertEqual(json.loads(messages[1]['content'])['documents'], [])
+
+    def test_large_timeline_preserves_whole_citations_from_both_sources_without_guessing_conflicts(self):
+        from backend import ai_input
+        from backend.case_timeline import grounded_event
+        from backend.case_workflows import public_job
+        date = '2025年4月8日'
+        facts = ['甲公司向乙公司支付货款10000元。', '甲公司向乙公司汇款10000元用于支付货款。']
+        sources = []
+        events = []
+        for index, fact in enumerate(facts):
+            quote = date + '，' + fact
+            source = {'id':str(index), 'path':['起诉状.txt', '证据清单.txt'][index],
+                      'text':quote + '正文' * 25000, 'locator':'第1段', 'sha256':'hash', 'chunk_index':0}
+            sources.append(source)
+            events.append(grounded_event({'source_id':source['id'], 'date_text':date, 'quote':quote,
+                                          'description':fact}, [source]))
+        # A long ledger fills the model window if it is sent before the second file.
+        events[0]['id'], events[1]['id'] = 'a', 'z'
+        ledger = [{**events[0], 'id':'b' + str(i), 'topic':'付款' + str(i),
+                   'evidence':[{**events[0]['evidence'][0], 'locator':f'第{i+2}行',
+                                'quote':date + '，' + facts[0] + '备注' * 300}]}
+                  for i in range(101)]
+        sources[0]['text'] += ledger[0]['evidence'][0]['quote']
+        job = {'kind':'timeline', 'timeline_events':ledger + events, 'timeline_coverage':{}, 'model':'fixture'}
+        messages = []
+
+        async def compare(model, prompt):
+            messages.append(prompt)
+            ids = [event['id'] for event in events]
+            result = {'conflicts':[{'event_ids':ids, 'reason':'仅有片段，不应采纳'}], 'duplicates':[{'event_ids':ids}]}
+            return '说明\n```JSON\n' + json.dumps(result) + '\n```', '', model
+
+        with patch.object(self.service,'event'), patch.object(self.service,'call_ai', side_effect=compare):
+            asyncio.run(self.service.compare_timeline_sources(self.root, job, sources))
+        self.assertEqual(len(messages), 1)
+        data = json.loads(messages[0][1]['content'])
+        self.assertEqual(data['documents'], [])
+        self.assertLessEqual(ai_input.size(messages[0]) + 5000, 24000)
+        self.assertEqual({row['path'] for row in data['events']}, {row['path'] for row in sources})
+        self.assertIn(ledger[0]['evidence'][0]['quote'], [row['quote'] for row in data['events']])
+        self.assertFalse(job['timeline_conflicts'])
+        self.assertIn('未作智能冲突判断', job['timeline_coverage']['conflict_warning'])
+        group, = public_job(job)['timeline_duplicate_groups']
+        self.assertEqual(set(group), {row['id'] for row in events})
+
     def test_timeline_failure_resumes_exact_extraction_checkpoints(self):
         original=self.service.call_ai;calls={'n':0}
         (self.root/'长材料.txt').write_text(('甲于2026年1月1日签约。'+'说明文字'*300+'\n')*9)

@@ -1,0 +1,217 @@
+/* Shared file choices. Host layout and the meaning of a selected directory
+   belong to the caller, including the Finder column and read-only modes. */
+.apf-picker {
+  --apf-text: var(--apex-text);
+  --apf-muted: var(--apex-text-secondary);
+  --apf-control: var(--apex-surface-solid);
+  --apf-hover: color-mix(in srgb, var(--apf-text) 5%, transparent);
+  --apf-folder: #399bea;
+}
+body.dark .apf-picker {
+  --apf-text: var(--text, #edf1f8);
+  --apf-muted: var(--muted, #afbbcd);
+  --apf-control: var(--panel, #222630);
+}
+.apf-picker .apf-search {
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-2);
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 var(--apex-space-3);
+  border: 1px solid var(--apex-border-subtle);
+  border-radius: var(--apex-radius-md);
+  background: var(--apf-hover);
+  color: var(--apf-muted);
+}
+.apf-picker .apf-search svg { flex: none; }
+.apf-picker .apf-search input {
+  min-width: 0;
+  flex: 1;
+  font: 14px/1.5 var(--apex-font-sans);
+  background: transparent;
+  color: var(--apf-text);
+  padding: 0;
+  margin: 0;
+  border: 0;
+  box-shadow: none;
+  outline: none;
+}
+/* Keep global input themes off the inside of composite controls. */
+:root body .apf-picker .apf-search input[type=search] { background: transparent !important; color: var(--apf-text) !important; }
+.apf-picker .apf-search input::placeholder { color: var(--apf-muted) !important; opacity: 1; }
+:root .apf-picker .apf-search input:focus, :root .apf-picker input.apf-check:focus { box-shadow: none !important; }
+.apf-picker .apf-search:focus-within {
+  border-color: color-mix(in srgb, var(--kb-theme-ink) 55%, transparent);
+  box-shadow: 0 0 0 3px var(--kb-theme-soft);
+  background: var(--apf-control);
+}
+.apf-picker .apf-row {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 39px;
+  align-items: center;
+  gap: var(--apex-space-1);
+  padding: 0 var(--apex-space-3) 0 calc(var(--apex-space-2) + min(var(--apf-depth) * 19px, 25%));
+  border: 0;
+  border-radius: var(--apex-radius-md);
+  color: var(--apf-text);
+  background: transparent;
+  font: 400 13.5px/1.45 var(--apex-font-sans);
+  text-align: start;
+  transition: background var(--apex-duration-fast) var(--apex-ease);
+}
+.apf-picker .apf-row:has(.apf-check:enabled, .apf-open:enabled) { cursor: pointer; }
+.apf-picker .apf-row:has(.apf-check:enabled, .apf-open:enabled):hover { background: var(--apf-hover); }
+.apf-picker .apf-row:is([data-selected=true], :has(.apf-check:checked)) { background: var(--kb-theme-soft); }
+.apf-picker .apf-row:has(.apf-check:checked:enabled):hover { background: color-mix(in srgb, var(--kb-theme-ink) 13%, transparent); }
+.apf-picker .apf-row:has(.apf-check:disabled:not(:checked)):not(:has(.apf-open)) { color: var(--apf-muted); cursor: default; }
+.apf-picker .apf-row:has(.apf-check:disabled:not(:checked)) .apf-icon { filter: grayscale(.75); }
+.apf-picker .apf-row.covered { background: color-mix(in srgb, var(--kb-theme-ink) 4%, transparent); }
+.apf-picker .apf-slot, .apf-picker input.apf-check[type=checkbox] {
+  box-sizing: border-box;
+  flex: 0 0 24px;
+  height: 24px;
+  width: 24px;
+  margin: 0;
+}
+.apf-picker input.apf-check[type=checkbox] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--apex-radius-sm);
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+.apf-picker input.apf-check::before, .apf-picker input.apf-check::after {
+  content: "";
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+}
+.apf-picker input.apf-check::before {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: var(--apf-control);
+  border: 1px solid color-mix(in srgb, var(--apf-muted) 68%, transparent);
+  box-shadow: var(--apex-shadow-sm);
+  transition: background var(--apex-duration-fast) var(--apex-ease);
+}
+.apf-picker input.apf-check:enabled:hover::before { border-color: var(--kb-theme-ink); }
+.apf-picker input.apf-check:is(:checked,:indeterminate)::before {
+  background: var(--kb-theme-primary);
+  border-color: transparent;
+}
+.apf-picker input.apf-check:checked::after {
+  width: 6px;
+  height: 10px;
+  border: solid white;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.apf-picker input.apf-check:indeterminate::after {
+  width: 8px;
+  height: 2px;
+  border: 0;
+  background: white;
+  transform: none;
+}
+.apf-picker input.apf-check:disabled { opacity: .5; cursor: default; }
+.apf-picker .apf-row .apf-body {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  gap: var(--apex-space-2);
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  padding: var(--apex-space-2) 0;
+  border: 0;
+  border-radius: var(--apex-radius-sm);
+  color: inherit;
+  background: transparent;
+  box-shadow: none;
+  text-align: start;
+  font: inherit;
+  cursor: inherit;
+}
+.apf-picker .apf-folder .apf-open { font-weight: 550; }
+.apf-picker .apf-row .apf-open:disabled { cursor: default; opacity: .6; }
+.apf-picker :is(.apf-open, input.apf-check):focus-visible {
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: -1px;
+}
+.apf-picker .apf-copy { display: block; flex: 1; min-width: 0; }
+.apf-picker .apf-row :is(.apf-name, .apf-detail, .apf-meta) {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.apf-picker .apf-row .apf-name { color: inherit; font: inherit; }
+.apf-picker .apf-row :is(.apf-meta, .apf-detail) {
+  color: var(--apf-muted);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.apf-picker .apf-meta { max-width: 38%; text-align: end; }
+.apf-picker .apf-detail { margin-top: 2px; }
+.apf-picker .apf-row .apf-icon {
+  flex: 0 0 20px;
+  display: grid;
+  place-items: center;
+  color: var(--apf-muted);
+}
+.apf-picker .apf-icon svg { width: 19px; height: 19px; }
+.apf-picker .apf-folder .apf-icon { color: var(--apf-folder); }
+.apf-picker .apf-folder .apf-icon svg { width: 21px; height: 21px; }
+.apf-picker .apf-pdf { color: #dd5851; }
+.apf-picker .apf-word { color: #4283de; }
+.apf-picker .apf-sheet { color: #21966f; }
+.apf-picker .apf-media { color: #9375cf; }
+.apf-picker .apf-image { color: #c68828; }
+.apf-picker :is(.apf-chevron, .apf-spacer) {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  color: var(--apf-muted);
+  transition: transform var(--apex-duration-normal) var(--apex-ease);
+}
+.apf-picker [aria-expanded=true] .apf-chevron { transform: rotate(90deg); }
+.apf-picker [aria-busy=true] .apf-chevron {
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--kb-theme-soft);
+  border-top-color: var(--kb-theme-ink);
+  animation: apf-spin .7s linear infinite;
+}
+.apf-picker [aria-busy=true] .apf-chevron path { display: none; }
+@keyframes apf-spin { to { transform: rotate(360deg); } }
+.apf-picker .apf-column .apf-meta { max-width: 30%; font-size: 11.5px; }
+.apf-picker .apf-column .apf-body { gap: 6px; }
+@media (max-width: 520px) {
+  .apf-picker .apf-row {
+    min-height: 42px;
+    gap: 2px;
+    padding-inline: min(calc(var(--apf-depth) * 12px), 15%) var(--apex-space-1);
+  }
+  .apf-picker .apf-row .apf-body { gap: var(--apex-space-1); }
+  .apf-picker .apf-meta { font-size: 11px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .apf-picker .apf-row, .apf-picker input.apf-check::before, .apf-picker .apf-chevron { transition: none; }
+  .apf-picker [aria-busy=true] .apf-chevron { animation: none; }
+}
+@media (forced-colors: active) {
+  .apf-picker input.apf-check[type=checkbox] { appearance: auto; }
+  .apf-picker input.apf-check::before, .apf-picker input.apf-check::after { display: none; }
+}

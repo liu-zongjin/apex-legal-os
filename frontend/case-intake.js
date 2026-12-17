@@ -21,56 +21,94 @@ function intakeQuestionEditorHtml(q, i) {
   }
   return control + (q.unmatched_value ? `<p class="case-intake-unmatched">原识别内容“${esc(q.unmatched_value)}”未能匹配目录，请选择或填写后再确认。</p>` : '');
 }
+// Group only complete, matching names of the same kind, before the user edits
+// anything. Preserve each document's role and evidence for review and splitting.
+function intakePartySuggestions(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const name = String(row.name || '').normalize('NFKC').trim()
+      .replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g, '$1');
+    const key = !name || /[某*×□]/.test(name) ? row : JSON.stringify([row.type, name]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return [...groups.values()].map(matches => {
+    const party = {...matches[0], group:''};
+    if (matches.length > 1) {
+      party.matches = matches;
+      party.role = matches.find(row => row.role)?.role || '';
+    }
+    return party;
+  });
+}
+
+function intakePartyEvidence(party, index) {
+  if (!party.matches) return intakeSourceHtml(party.source);
+  const sources = [...new Set(party.matches.map(row => [row.role, row.source].filter(Boolean).join(' · ')))];
+  return `<div class="case-intake-source"><span>合并 ${party.matches.length} 条识别结果</span>
+    <div>${sources.map(source => `<p>${esc(source)}</p>`).join('')}</div>
+    <button type="button" class="btn" onclick="splitIntakeParty(${index})">拆分同名当事人</button></div>`;
+}
+
+function splitIntakeParty(index) {
+  const draft = intakeState(), party = draft?.parties[index];
+  if (!party?.matches || draft.busy) return;
+  const {matches, ...first} = party;
+  draft.parties.splice(index, 1, first, ...matches.slice(1).map(row => ({...row, group:''})));
+  refreshIntake();
+}
+
 function intakeResultsHtml(intake) {
   const parties = intake.parties || [], numbers = intake.caseNumbers || [], questions = intake.questions || [];
   const selectedParties = parties.filter(p => p.group).length;
   const selectedFields = numbers.filter(n => n.accepted).length + questions.filter(q => q.accepted).length;
   return `<div class="case-intake-results" aria-labelledby="caseIntakeResultsTitle">
     <header class="case-intake-results-header"><div><span class="intake-eyebrow">识别完成 · 请核对</span><h4 id="caseIntakeResultsTitle">确认要填入的案件信息</h4><p class="case-intake-help">可直接修改识别内容，请对照原件核对。未选择的内容不会填入。</p></div><div class="case-intake-result-count" aria-live="polite"><strong>${selectedParties + selectedFields}</strong><span>项已选择</span></div></header>
-    ${parties.length ? `<section class="case-intake-result-section"><div class="case-intake-section-head"><div><h5>当事人 <span>${parties.length}</span></h5><p>请选择委托人或对方，可分别选择多名当事人。</p></div><span>已选 ${selectedParties} 位</span></div><div class="case-intake-card-list">${parties.map((p, i) => `<article class="case-intake-question case-intake-party"><div class="case-intake-card-head"><strong>当事人 ${String(i + 1).padStart(2, '0')}</strong><span>${p.type === '个人' ? '个人' : '单位'}</span></div><div class="case-intake-edit-grid"><label>当事人名称<input class="input" value="${esc(p.name)}" maxlength="500" oninput="updateIntakeParty(${i},'name',this.value,this)"></label><label>诉讼地位<input class="input" value="${esc(p.role || '')}" maxlength="200" placeholder="可补充或修改" oninput="updateIntakeParty(${i},'role',this.value,this)"></label></div>${intakeSourceHtml(p.source)}<div class="case-intake-card-footer"><div class="case-intake-choice-group" role="group" aria-label="当事人 ${i + 1} 的身份">${[['client','委托人'],['other','对方'],['','暂不录入']].map(([v,label]) => intakeChoiceHtml(label, p.group === v, `setIntakeParty(${i}, '${v}')`, `party-${i}-${v || 'skip'}`, !v)).join('')}</div><div class="case-intake-secondary-actions"><button class="btn" type="button" onclick="setIntakePartyType(${i}, '${p.type === '个人' ? '单位' : '个人'}')">${p.type === '个人' ? '个人' : '单位'} · 切换</button>${p.type !== '个人' ? `<button class="btn" type="button" onclick="lookupIntakeParty(${i})">工商查询</button>` : ''}</div></div>${p.candidates?.length ? `<div class="case-intake-candidates">${p.candidates.map((c,j) => `<button class="btn" type="button" onclick="selectIntakeCompany(${i},${j})">${esc(c.name)}</button>`).join('')}</div>` : ''}${p.profile ? `<small class="case-intake-profile">已查询：${esc(p.profile.name || p.name)} · ${esc(p.profile.identity_code || '未返回统一社会信用代码')} · ${esc(p.profile.data_source || '工商信息')}。请核对后应用。</small>` : ''}</article>`).join('')}</div></section>` : ''}
+    ${parties.length ? `<section class="case-intake-result-section"><div class="case-intake-section-head"><div><h5>当事人 <span>${parties.length}</span></h5><p>将委托客户标为“委托人”，可同时选择多位委托人和对方。</p></div><span>已选 ${selectedParties} 位</span></div><div class="case-intake-card-list">${parties.map((p, i) => `<article class="case-intake-question case-intake-party"><div class="case-intake-card-head"><strong>当事人 ${String(i + 1).padStart(2, '0')}</strong><span>${p.type === '个人' ? '个人' : '单位'}</span></div><div class="case-intake-edit-grid"><label>当事人名称<input class="input" value="${esc(p.name)}" maxlength="500" oninput="updateIntakeParty(${i},'name',this.value,this)"></label><label>诉讼地位<input class="input" value="${esc(p.role || '')}" maxlength="200" placeholder="可补充或修改" oninput="updateIntakeParty(${i},'role',this.value,this)"></label></div>${intakePartyEvidence(p, i)}<div class="case-intake-card-footer"><div class="case-intake-choice-group" role="group" aria-label="当事人 ${i + 1} 的身份">${[['client','委托人'],['other','对方'],['','暂不录入']].map(([v,label]) => intakeChoiceHtml(label, p.group === v, `setIntakeParty(${i}, '${v}')`, `party-${i}-${v || 'skip'}`, !v)).join('')}</div><div class="case-intake-secondary-actions"><button class="btn" type="button" onclick="setIntakePartyType(${i}, '${p.type === '个人' ? '单位' : '个人'}')">${p.type === '个人' ? '个人' : '单位'} · 切换</button>${p.type !== '个人' ? `<button class="btn" type="button" onclick="lookupIntakeParty(${i})">工商查询</button>` : ''}</div></div>${p.candidates?.length ? `<div class="case-intake-candidates">${p.candidates.map((c,j) => `<button class="btn" type="button" onclick="selectIntakeCompany(${i},${j})">${esc(c.name)}</button>`).join('')}</div>` : ''}${p.profile ? `<small class="case-intake-profile">已查询：${esc(p.profile.name || p.name)} · ${esc(p.profile.identity_code || '未返回统一社会信用代码')} · ${esc(p.profile.data_source || '工商信息')}。请核对后应用。</small>` : ''}</article>`).join('')}</div></section>` : ''}
     ${numbers.length ? `<section class="case-intake-result-section case-intake-numbers"><div class="case-intake-section-head"><div><h5>案号 <span>${numbers.length}</span></h5><p>逐个确认，选中的案号将分别填入独立行。</p></div><span>已选 ${numbers.filter(n => n.accepted).length} 项</span></div><div class="case-intake-card-list">${numbers.map((n, i) => `<article class="case-intake-question case-intake-number" data-intake-number="${i}"><div class="case-intake-card-head"><strong>案号 ${String(i + 1).padStart(2, '0')}</strong></div><div class="case-intake-edit-grid case-intake-number-grid"><label>案号<input class="input" value="${esc(n.case_no || '')}" maxlength="200" oninput="updateIntakeCaseNumber(${i},'case_no',this.value)"></label><label>受理机构<input class="input" data-apex-tribunal value="${esc(n.court || '')}" maxlength="200" oninput="updateIntakeCaseNumber(${i},'court',this.value,this)"></label><div class="case-intake-value-label"><span>性质</span>${ApexCaseStagePicker.markup(n.number_type, `data-intake-stage-number="${i}" aria-label="案号 ${i + 1} 的性质"`)}</div></div>${n.court_hint ? `<p class="case-intake-unmatched" data-intake-hint="court">原识别机构“${esc(n.court_hint)}”未能确认全称，请核对后填写。</p>` : ''}${n.number_type_hint ? `<p class="case-intake-unmatched" data-intake-hint="number_type">原识别性质“${esc(n.number_type_hint)}”未能匹配阶段，请选择。</p>` : ''}${intakeSourceHtml(n.source)}<div class="case-intake-card-footer"><div class="case-intake-choice-group" role="group" aria-label="案号 ${i + 1} 的填入选择">${intakeChoiceHtml('确认填入', !!n.accepted, `setIntakeCaseNumber(${i},true)`, `number-${i}-yes`)}${intakeChoiceHtml('暂不填入', !n.accepted, `setIntakeCaseNumber(${i},false)`, `number-${i}-no`, true)}</div></div></article>`).join('')}</div></section>` : ''}
     ${questions.length ? `<section class="case-intake-result-section"><div class="case-intake-section-head"><div><h5>案件信息 <span>${questions.length}</span></h5><p>逐项核对识别内容，再选择是否填入。</p></div><span>已选 ${questions.filter(q => q.accepted).length} 项</span></div><div class="case-intake-card-list">${questions.map((q, i) => `<article class="case-intake-question case-intake-field"><div class="case-intake-card-head"><strong>${esc(q.question)}</strong></div>${intakeQuestionEditorHtml(q, i)}${intakeSourceHtml(q.source)}<div class="case-intake-card-footer"><div class="case-intake-choice-group" role="group" aria-label="案件信息 ${i + 1} 的填入选择">${intakeChoiceHtml('确认填入', !!q.accepted, `setIntakeQuestion(${i},true)`, `question-${i}-yes`)}${intakeChoiceHtml('暂不填入', !q.accepted, `setIntakeQuestion(${i},false)`, `question-${i}-no`, true)}</div></div></article>`).join('')}</div></section>` : ''}
-    ${!parties.length && !questions.length && !numbers.length ? '<p class="case-intake-empty">没有识别到可确认的信息，请在下方手动填写。</p>' : `<div class="case-intake-result-footer"><span>确认后将自动生成案件名称并保存，创建后仍可修改。</span><button class="btn primary" type="button" onclick="applyIntake()" ${intake.busy ? 'disabled' : ''}>填入并继续创建案件</button></div>`}
+    ${!parties.length && !questions.length && !numbers.length ? '<p class="case-intake-empty">没有识别到可确认的信息，请在下方手动填写。</p>' : `<div class="case-intake-result-footer"><span>确认委托人且信息齐全后，系统会自动生成案名并保存案件。</span><button class="btn primary" type="button" onclick="applyIntake()" ${intake.busy ? 'disabled' : ''}>填入并继续创建案件</button></div>`}
   </div>`;
 }
 function caseIntakeHtml() {
   const intake = intakeState();
   if (!intake) return '';
+  if (!intake.folderPath) return `<div id="caseIntakePanel" class="intake-welcome"><div><span class="intake-eyebrow">AI 识别建案</span><h4>从案件材料开始</h4><p>无需先添加客户。选择起诉状、答辩状或合同等材料，识别后再确认委托人和案件信息。</p></div><button id="caseIntakeChoose" class="btn primary" ${intake.busy ? 'disabled' : ''} type="button" onclick="selectIntakeFolder(true)">选择案件材料</button></div>`;
   const files = intake.files || [];
   return `<div class="case-intake" id="caseIntakePanel">
     <fieldset class="case-intake-body" ${intake.busy ? 'disabled' : ''}>
-    ${intake.recognizing ? `<div class="case-intake-progress" id="caseIntakeProgress"><div class="case-intake-progress-copy"><span class="intake-eyebrow">AI 识别中</span><h4>正在阅读案件材料</h4><p>已选择 ${intake.selected.length} 份材料，正在提取当事人、案号和案件信息。</p></div><div class="case-intake-glow" id="caseIntakeGlow"></div><p class="case-intake-progress-fallback" role="status">正在识别，请稍候…</p></div>` : `${intake.folderPath ? `<div class="case-intake-actions"><button class="btn" type="button" onclick="toggleIntakePicker()" aria-expanded="${!!intake.pickerOpen}">${intake.pickerOpen ? '收起材料' : '选择识别材料'}</button><span>已选 ${intake.selected.length} / ${files.length} 个文件（每次最多 100 个）</span></div>
+    ${intake.recognizing ? `<div class="case-intake-progress" id="caseIntakeProgress"><div class="case-intake-progress-copy"><span class="intake-eyebrow">AI 识别中</span><h4>正在阅读案件材料</h4><p>已选择 ${intake.selected.length} 份材料，正在提取当事人、案号和案件信息。</p></div><div class="case-intake-glow" id="caseIntakeGlow"></div><p class="case-intake-progress-fallback" role="status">正在识别，请稍候…</p></div>` : `<div class="case-intake-actions"><button class="btn" type="button" onclick="toggleIntakePicker()" aria-expanded="${!!intake.pickerOpen}">${intake.pickerOpen ? '收起材料' : '选择识别材料'}</button><span>已选 ${intake.selected.length} / ${files.length} 个文件（每次最多 100 个）</span></div>
       ${intake.pickerOpen ? `<p class="case-intake-help">勾选能说明当事人和案由的材料，例如起诉状、答辩状或合同；可展开文件夹逐份选择，也可勾选整个文件夹。仅所选材料会发送给当前 AI 服务。</p>
       <div class="case-intake-actions"><button class="btn" type="button" onclick="setIntakeSelection(true)">选择全部</button><button class="btn" type="button" onclick="setIntakeSelection(false)">清空选择</button></div>
-      <div class="case-intake-files">${files.length ? intakeFileTreeHtml(intake) : '<p>文件夹中没有支持的材料。</p>'}</div><div class="intake-next"><span>已选 ${intake.selected.length} 个文件 · 每次最多 100 个</span><button class="btn primary" type="button" onclick="beginIntakeRecognition()" ${intake.selected.length ? '' : 'disabled'}>开始识别所选材料</button></div>` : ''}` : '<p class="case-intake-help">选择案件文件夹后，勾选相关材料，AI 将协助提取案件信息。</p>'}
+      <div class="case-intake-files apf-picker">${files.length ? intakeFileTreeHtml(intake) : '<p>文件夹中没有支持的材料。</p>'}</div><div class="intake-next"><span>已选 ${intake.selected.length} 个文件 · 每次最多 100 个</span><button class="btn primary" type="button" onclick="beginIntakeRecognition()" ${intake.selected.length ? '' : 'disabled'}>开始识别所选材料</button></div>` : ''}
     ${intake.ocr?.length ? `<div class="case-intake-notice">以下文件需要云端文字识别：${esc(intake.ocr.join('、'))}。同意后会将相关页面发送至已配置的 OCR 服务。<br><button class="btn" type="button" onclick="recognizeIntake(true)" ${intake.busy ? 'disabled' : ''}>同意并继续识别</button></div>` : ''}
     ${intake.result ? intakeResultsHtml(intake) : ''}`}
     </fieldset>
   </div>`;
 }
-function intakePathToken(path) { return encodeURIComponent(path).replace(/'/g, '%27'); }
 function intakeFileTreeHtml(intake) {
-  const root={dirs:new Map(), files:[]}, selected=new Set(intake.selected || []), expanded=new Set(intake.expanded || []);
-  (intake.files || []).forEach((path,index) => {
-    const parts=path.split('/'), name=parts.pop(); let node=root, prefix='';
-    for(const part of parts) { prefix=prefix ? `${prefix}/${part}` : part; if(!node.dirs.has(part)) node.dirs.set(part,{path:prefix,dirs:new Map(),files:[]}); node=node.dirs.get(part); }
-    node.files.push({name,path,index});
-  });
-  function rows(node,depth) {
-    const folders=[...node.dirs.entries()].sort((a,b)=>a[0].localeCompare(b[0], 'zh-CN')).map(([name,dir])=>{
-      const token=intakePathToken(dir.path), descendants=intake.files.filter(p=>p.startsWith(`${dir.path}/`));
-      const count=descendants.filter(p=>selected.has(p)).length, checked=count===descendants.length && count>0, open=expanded.has(dir.path);
-      return `<div class="case-intake-tree-row" style="--intake-depth:${Math.min(depth,8)}"><button class="case-intake-tree-expand" type="button" aria-label="${open?'收起':'展开'}文件夹 ${esc(name)}" aria-expanded="${open}" data-intake-expand="${esc(dir.path)}" onclick="toggleIntakeDirectory('${token}')">${open?'▾':'▸'}</button><label class="case-intake-tree-label"><input type="checkbox" data-intake-dir="${esc(dir.path)}" ${checked?'checked':''} onchange="toggleIntakeDirectorySelection('${token}',this.checked)"><span class="case-intake-folder-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none"><path d="M2.5 5.2c0-.9.7-1.6 1.6-1.6h4l1.5 1.7h6.3c.9 0 1.6.7 1.6 1.6v7.8c0 .9-.7 1.6-1.6 1.6H4.1c-.9 0-1.6-.7-1.6-1.6z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></span><span>${esc(name)}</span></label><small>${count ? `已选 ${count} / ` : ''}${descendants.length} 个文件</small></div>${open ? rows(dir,depth+1) : ''}`;
-    }).join('');
-    const files=node.files.sort((a,b)=>a.name.localeCompare(b.name, 'zh-CN')).map(item=>`<div class="case-intake-tree-row case-intake-tree-file" style="--intake-depth:${Math.min(depth,8)}"><label class="case-intake-tree-label"><input type="checkbox" data-intake-file-index="${item.index}" ${selected.has(item.path)?'checked':''} onchange="toggleIntakeFile(${item.index},this.checked)"><span>${esc(item.name)}</span></label></div>`).join('');
-    return folders+files;
-  }
-  return rows(root,0);
+  return ApexFilePicker.tree(intake.files, new Set(intake.expanded), new Set(intake.selected),
+    (item, {index, expanded}) => item.is_directory ? {
+      checkData: {'intake-dir': item.path}, checkLabel: item.name,
+      openData: {'intake-expand': item.path}, openLabel: `${expanded ? '收起' : '展开'}文件夹 ${item.name}`,
+    } : {checkData: {'intake-file-index': index}, checkLabel: item.name});
 }
 function refreshIntake() {
-  const panel=$('caseIntakePanel'); if (panel) panel.outerHTML=caseIntakeHtml();
-  const d=intakeState(), start=$('caseIntakeStartBtn');
-  if(start && d){start.disabled=!!d.busy; start.textContent=d.busyLabel || '识别并填写案件信息';}
+  const panel = $('caseIntakePanel');
+  const scroll = panel?.querySelector('.case-intake-files')?.scrollTop || 0;
+  if (panel) panel.outerHTML = caseIntakeHtml();
+  const picker = $('caseIntakePanel')?.querySelector('.case-intake-files');
+  if (picker) {
+    ApexFilePicker.attach(picker, {
+      open: toggleIntakeDirectory,
+      change(path, checked, event) {
+        if (event.target.hasAttribute('data-intake-dir')) toggleIntakeDirectorySelection(path, checked);
+        else toggleIntakeFile(Number(event.target.dataset.intakeFileIndex), checked);
+      },
+    });
+    picker.scrollTop = scroll;
+  }
+  const d=intakeState();
   const host=$('caseIntakeGlow');
   if (d?.recognizing && host && typeof startSummaryGenerationGlow === 'function') {
     if (d.recognitionGlow?.host !== host) {
@@ -80,7 +118,6 @@ function refreshIntake() {
       $('caseIntakeProgress')?.classList.add('has-glow');
     }
   }
-  document.querySelectorAll('[data-intake-dir]').forEach(input=>{const prefix=input.dataset.intakeDir+'/';const items=(d?.files||[]).filter(p=>p.startsWith(prefix)), count=items.filter(p=>d.selected.includes(p)).length;input.indeterminate=count>0 && count<items.length;});
 }
 window.ApexLifecycle?.onChange(active => {
   const host=$('caseIntakeGlow');
@@ -109,14 +146,35 @@ async function beginIntakeRecognition() {
   return recognizeIntake(false);
 }
 function toggleIntakePicker() { const d=intakeState(); if(!d || d.busy) return; d.pickerOpen=!d.pickerOpen; refreshIntake(); }
-function toggleIntakeDirectory(encoded) { const d=intakeState(); if(!d || d.busy) return; const path=decodeURIComponent(encoded), expanded=new Set(d.expanded||[]); expanded.has(path)?expanded.delete(path):expanded.add(path); d.expanded=[...expanded]; refreshIntake(); [...document.querySelectorAll('[data-intake-expand]')].find(el=>el.dataset.intakeExpand===path)?.focus(); }
-function toggleIntakeDirectorySelection(encoded, checked) { const d=intakeState(); if(!d || d.busy) return; const prefix=decodeURIComponent(encoded)+'/', paths=d.files.filter(path=>path.startsWith(prefix)), selected=new Set(d.selected); paths.forEach(path=>checked?selected.add(path):selected.delete(path)); d.selected=[...selected]; d.result=null; d.ocr=[]; d.caseNumbers=[]; refreshIntake(); [...document.querySelectorAll('[data-intake-dir]')].find(el=>el.dataset.intakeDir===prefix.slice(0,-1))?.focus(); }
+function toggleIntakeDirectory(path) {
+  const draft = intakeState();
+  if (!draft || draft.busy) return;
+  const expanded = new Set(draft.expanded);
+  if (expanded.has(path)) expanded.delete(path);
+  else expanded.add(path);
+  draft.expanded = [...expanded];
+  refreshIntake();
+  [...$('caseIntakePanel').querySelectorAll('[data-intake-expand]')].find(el => el.dataset.intakeExpand === path)?.focus();
+}
+function toggleIntakeDirectorySelection(path, checked) {
+  const draft = intakeState();
+  if (!draft || draft.busy) return;
+  const selected = new Set(draft.selected);
+  for (const file of draft.files) {
+    if (!file.startsWith(path + '/')) continue;
+    if (checked) selected.add(file);
+    else selected.delete(file);
+  }
+  Object.assign(draft, {selected: [...selected], result: null, ocr: [], caseNumbers: []});
+  refreshIntake();
+  [...$('caseIntakePanel').querySelectorAll('[data-intake-dir]')].find(el => el.dataset.intakeDir === path)?.focus();
+}
 function setIntakeSelection(all) { const d=intakeState(); if (!d || d.busy) return; d.selected=all ? d.files.slice() : []; d.result=null; d.ocr=[]; d.caseNumbers=[]; refreshIntake(); }
 function toggleIntakeFile(index, checked) { const d=intakeState(), path=d?.files[index]; if (!path || d.busy) return; d.selected=checked ? [...new Set([...d.selected,path])] : d.selected.filter(p=>p!==path); d.result=null; d.ocr=[]; d.caseNumbers=[]; refreshIntake(); $('caseIntakePanel')?.querySelector(`[data-intake-file-index="${index}"]`)?.focus(); }
 async function recognizeIntake(allowCloudOcr) {
   const d=intakeState(); if (d?.busy) return; if (!d?.selected.length) return toast('请先选择材料');
   if (d.selected.length > 100) return toast('一次最多识别 100 个文件，请缩小选择范围');
-  d.busy=true; d.recognizing=true; d.busyLabel='正在识别…'; refreshIntake();
+  d.busy=true; d.recognizing=true; refreshIntake();
   const progress=$('caseIntakeProgress');
   requestAnimationFrame(() => {
     if (d.recognizing && progress?.isConnected && progress.getClientRects().length) progress.scrollIntoView({block:'nearest'});
@@ -125,13 +183,13 @@ async function recognizeIntake(allowCloudOcr) {
     const result=await api('/api/case-manager/intake/recognize',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:d.session,paths:d.selected,allow_cloud_ocr:allowCloudOcr})});
     if (state.editing?.intake !== d) return;
     if (result.consent_required?.length) { d.ocr=result.consent_required; d.result=null; }
-    else { d.ocr=[]; d.pickerOpen=false; d.result=result; d.parties=(result.parties||[]).map(p=>({...p,group:''})); d.caseNumbers=(result.case_numbers||[]).map(n=>({...n,accepted:false})); d.questions=(result.questions||[]).map(q=>({...q,accepted:false})); }
+    else { d.ocr=[]; d.pickerOpen=false; d.result=result; d.parties=intakePartySuggestions(result.parties || []); d.caseNumbers=(result.case_numbers||[]).map(n=>({...n,accepted:false})); d.questions=(result.questions||[]).map(q=>({...q,accepted:false})); }
   } catch(e) { if(state.editing?.intake === d) toast(e.message || '识别失败，请重试或手动填写'); }
   finally {
     d.recognizing=false;
     const glow=d.recognitionGlow?.glow; d.recognitionGlow=null;
     if (glow) await glow.finish();
-    d.busy=false; d.busyLabel=''; if (state.editing?.intake === d) refreshIntake();
+    d.busy=false; if (state.editing?.intake === d) refreshIntake();
   }
 }
 function updateIntakeParty(index, field, value, input) {

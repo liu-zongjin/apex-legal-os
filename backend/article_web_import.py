@@ -12,10 +12,10 @@ import requests
 from bs4 import BeautifulSoup
 from starlette.concurrency import run_in_threadpool
 
+from .article_authors import byline_selectors, identify_author, page_byline, sanitize_author_name
 from .article_text import (
     clean_article_text_noise,
     ensure_meaningful_weixin_content,
-    extract_author,
     extract_text_with_structure,
     extract_title_from_text,
     html_to_processing_text,
@@ -30,6 +30,16 @@ HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 }
 
+
+
+async def _rendered_byline(page, url: str) -> dict:
+    # The platform name and byline are siblings of the extracted article body.
+    values = await page.evaluate("""groups => Object.fromEntries(
+        Object.entries(groups).map(([key, selectors]) => [key, selectors.map(selector => {
+            const node = document.querySelector(selector);
+            return (node?.getAttribute('content') || node?.textContent || '').trim().slice(0, 120);
+        })]))""", byline_selectors(url))
+    return {key: next(filter(None, map(sanitize_author_name, options)), "") for key, options in values.items()}
 
 
 async def fetch_toutiao_article_async(url: str) -> dict:
@@ -143,6 +153,7 @@ async def fetch_toutiao_article_async(url: str) -> dict:
                 await browser.close()
                 raise Exception("无法获取正文HTML")
 
+            metadata = await _rendered_byline(page, url)
             # 使用与微信文章相同的 HTML 保留图片函数提取内容
             soup = BeautifulSoup(html_content, 'lxml')
 
@@ -189,11 +200,8 @@ async def fetch_toutiao_article_async(url: str) -> dict:
             if len(content.replace('<p>', '').replace('</p>', '').strip()) < 50:
                 raise Exception("无法提取有效正文")
 
-            # 提取作者
-            author = extract_author(soup, content)
-            print(f"[DEBUG] toutiao author: '{author}'")
-
-            return {"title": title, "content": content, "author": author}
+            author = identify_author(title, html_to_processing_text(content), url, **metadata)
+            return {"title": title, "content": content, "author": author.name, "account": metadata["account"]}
 
     except ImportError:
         raise Exception("今日头条链接需要Playwright支持，请运行: pip install playwright && playwright install chromium")
@@ -449,6 +457,7 @@ async def fetch_weixin_article_async(url: str) -> dict:
                 except Exception:
                     continue
 
+            metadata = await _rendered_byline(page, url)
             directory_rows = []
             try:
                 # 通讯录文章常用 HTML table 排版。innerText 会把所有单元格压成连续
@@ -524,12 +533,14 @@ async def fetch_weixin_article_async(url: str) -> dict:
 
         content = await run_in_threadpool(_complete_weixin_content, content, url, False)
 
-        author = extract_author(soup, html_to_processing_text(content))
+        text = html_to_processing_text(content)
         if not title:
-            title = extract_title_from_text(html_to_processing_text(content), "微信公众号文章")
+            title = extract_title_from_text(text, "微信公众号文章")
+        author = identify_author(title, text, url, **metadata)
 
         return {
-            "title": title, "content": content, "author": author, "publish_time": publish_time,
+            "title": title, "content": content, "author": author.name, "account": metadata["account"],
+            "publish_time": publish_time,
             "directory_rows": directory_rows if isinstance(directory_rows, list) else [],
         }
 
@@ -564,8 +575,8 @@ def fetch_webpage(url: str, *, read_pdf) -> dict:
                     pass
 
     # 特殊处理微信公众号的编码问题
-    is_weixin = urlparse(url).hostname == 'mp.weixin.qq.com'
     final_url = resp.url if isinstance(getattr(resp, 'url', None), str) else url
+    is_weixin = urlparse(final_url).hostname == 'mp.weixin.qq.com'
     if is_weixin:
         # 微信公众号通常使用UTF-8编码
         resp.encoding = 'utf-8'
@@ -578,10 +589,12 @@ def fetch_webpage(url: str, *, read_pdf) -> dict:
         weixin_body = soup.select_one('#js_content, .rich_media_content')
         if weixin_body is None:
             raise ValueError("未获取到微信公众号正文，页面可能要求验证，请稍后重试")
-        title_element = soup.select_one('#activity-name, h1, title')
+        title_element = soup.select_one('#activity-name, h1') or soup.title
         title = title_element.get_text(strip=True) if title_element else "微信公众号文章"
+        metadata = page_byline(soup, final_url)
         content = _complete_weixin_content(extract_web_article_html(weixin_body, final_url), url)
-        return {"title": title, "content": content, "author": extract_author(soup, content)}
+        author = identify_author(title, html_to_processing_text(content), final_url, **metadata)
+        return {"title": title, "content": content, "author": author.name, "account": metadata["account"]}
     # 部分中国政府网旧模板把正文放在 </body></html> 之后，lxml 会把这段
     # 内容丢掉，只留下无障碍/站点壳文本。检测到正文候选缺失时改用
     # html.parser 重新解析，保留这些位于根节点的有效正文。
@@ -595,9 +608,9 @@ def fetch_webpage(url: str, *, read_pdf) -> dict:
     ):
         soup = BeautifulSoup(resp.text, 'html.parser')
 
+    metadata = page_byline(soup, final_url)
     body, title, byline = select_web_article(soup)
     if body is not None:
-        raw_text = body.get_text(" ", strip=True)
         content = extract_web_article_html(body, final_url, split_br_paragraphs=bool(byline))
         if not content:
             content = normalize_content(extract_text_with_structure(body))
@@ -610,10 +623,8 @@ def fetch_webpage(url: str, *, read_pdf) -> dict:
         raw_text = extract_text_with_structure(body)
         content = normalize_content(raw_text)
 
-    author = extract_author(soup, f"{byline} {raw_text}" if byline else raw_text)
-    print(f"[DEBUG] Extracted author for {title}: '{author}'")
-
+    text = html_to_processing_text(content)
     if not title:
-        title = extract_title_from_text(html_to_processing_text(content), "网页文章")
-
-    return {"title": title, "content": content, "author": author}
+        title = extract_title_from_text(text, "网页文章")
+    author = identify_author(title, byline + "\n" + text, final_url, **metadata)
+    return {"title": title, "content": content, "author": author.name, "account": metadata["account"]}

@@ -187,6 +187,11 @@ function renderKnowledgeSearchFeedback(info, query) {
   node.textContent = !query ? '' : [info?.method === 'bm25+dense_rrf' ? '关键词与语义检索 · 相似内容需核对适用条件' : '文字检索', info?.notice || ''].filter(Boolean).join(' · ');
 }
 
+function renderArticleListSummary(article, scope) {
+  const preview = truncate(article.summary, 120);
+  return (scope === 'all' || scope === 'summary') ? highlightText(preview, state.q, true) : escapeHtml(preview);
+}
+
 function renderArticles(articles) {
   const grid = $('article-grid');
   const activeHealthFilter = state.healthFilter || null;
@@ -261,7 +266,7 @@ function renderArticles(articles) {
     // 根据搜索范围决定高亮哪些字段
     const scope = state.searchScope || 'all';
     const hlTitle = (scope === 'all' || scope === 'title') ? highlightText(a.title || '', state.q, true) : escapeHtml(a.title || '');
-    const hlSummary = (scope === 'all' || scope === 'summary') ? highlightText(truncate(a.summary, 120), state.q, true) : escapeHtml(truncate(a.summary, 120));
+    const hlSummary = renderArticleListSummary(a, scope);
 
     // 搜索范围为"标签"或"全部"时，将命中标签内联到 domains 行（高亮显示）
     let matchedTagsInline = '';
@@ -517,6 +522,7 @@ async function importAuthoritativeWebResult(button) {
     if (!data.id) throw new Error(data.message || '未收到收录的文章编号');
     button.outerHTML = collectedArticleButton(data.id);
     showToast(data.duplicate ? '该内容已在知识库中' : '已收录到知识库');
+    refreshImportedSummary(data);
     loadStats(); loadDomains(); loadAuthors();
   } catch (e) {
     button.disabled = false;

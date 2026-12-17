@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, Optional
 from fastapi import HTTPException
 
 from . import knowledge_search, national_law_documents
+from .article_authors import missing_author, sanitize_author_name
 from .article_paragraphs import rebuild_article_paragraphs
 from .article_text import extract_summary, html_to_processing_text, is_meaningful_article_text
 from .domain_classification import classify_domains
@@ -44,8 +45,9 @@ def _national_law_tags(existing: Any, detail: dict) -> list:
     for tag in ("国家法律法规数据库", detail.get("category"), detail.get("status_label")):
         if tag and tag not in tags:
             tags.append(tag)
-    if not any(tag.startswith("作者:") for tag in tags):
-        tags.append("作者:国家法律法规数据库")
+    if not any(tag.startswith("作者:") and not missing_author(tag[3:]) for tag in tags):
+        tags = [tag for tag in tags if not tag.startswith("作者:")]
+        tags.append("作者:" + (sanitize_author_name(detail.get("issuer")) or "未知"))
     return tags
 
 

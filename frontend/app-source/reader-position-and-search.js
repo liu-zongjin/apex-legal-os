@@ -563,6 +563,7 @@ async function regenerateArticleSummary(articleId, tabId, button) {
     if (!summary) throw new Error('AI 未返回有效摘要');
 
     updateReaderSummary(articleId, summary);
+    updateReaderAuthor(articleId, result.author);
     showToast('摘要已由 AI 重新生成');
   } catch (error) {
     const aborted = error?.name === 'AbortError'

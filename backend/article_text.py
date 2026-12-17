@@ -7,6 +7,7 @@ import re
 import jieba
 from bs4 import BeautifulSoup
 
+from .article_authors import identify_author, page_byline, sanitize_author_name
 from .article_structure import classify_article_block
 
 
@@ -798,99 +799,8 @@ def extract_text_with_structure(element) -> str:
     return full_text
 
 
-def sanitize_author_name(author: str) -> str:
-    """过滤抓取时容易误识别成作者的页面杂项。"""
-    if not author:
-        return ""
-    author = re.sub(r'\s+', '', str(author)).strip("：:，,。.|｜-—")
-    if not author:
-        return ""
-    blocked_exact = {
-        "未知", "名称已清空", "专业规则创新价值", "指导性案例",
-        "原创", "转载", "综合法律", "网页", "全网首发",
-    }
-    if author in blocked_exact:
-        return ""
-    if re.fullmatch(r'第?\d+期', author):
-        return ""
-    if re.search(r'(问题|汇编|案例|规则|价值|通知|公告|来源|编辑|责任编辑|发表于)', author):
-        return ""
-    if len(author) > 12:
-        return ""
-    if not re.search(r'[\u4e00-\u9fff]', author):
-        return ""
-    return author
-
-
-def extract_author(soup, content: str) -> str:
-    """
-    从网页中智能提取作者信息。
-
-    策略：
-    1. 优先从特定位置提取（微信公众号meta、author class等）
-    2. 从正文中通过模式匹配提取（"作者："、"文/"等）
-    3. 从标题中提取（标题末尾的署名）
-    """
-    author = ""
-
-    # 策略1：从meta标签提取
-    # 1.1 微信公众号专用：meta name="author"
-    meta_author = soup.find('meta', attrs={'name': 'author'})
-    if meta_author and meta_author.get('content'):
-        potential_author = meta_author.get('content').strip()
-        potential_author = sanitize_author_name(potential_author)
-        if potential_author:
-            author = potential_author
-            return author  # 直接返回，这是最可靠的来源
-
-    # 1.2 从og:title提取（微信公众号）
-    if not author:
-        for meta in soup.find_all('meta', property='og:title'):
-            title_text = meta.get('content', '')
-            # 微信公众号文章标题通常包含作者，如"商法李建伟 | 某某文章"
-            if '|' in title_text and '公众号' not in title_text:
-                potential_author = title_text.split('|')[0].strip()
-                potential_author = sanitize_author_name(potential_author)
-                if potential_author:
-                    author = potential_author
-                    break
-
-    # 策略2：从author class提取
-    for el in soup.find_all(class_=re.compile(r'author|byline|writer')):
-        text = el.get_text(strip=True)
-        text = sanitize_author_name(text)
-        if text:
-            author = text
-            break
-
-    # 策略3：从正文中通过模式匹配提取
-    if not author:
-        patterns = [
-            r'作者[:：]\s*([^\s，,。.。]+)',
-            r'文[\/／]\s*([^\s，,。.。]+)',
-            r'撰文[:：]\s*([^\s，,。.。]+)',
-            r'原载[:：][^\s，,。.。]+?([^\s，,。.。]+)',
-        ]
-        for pattern in patterns:
-            match = re.search(pattern, content[:500])  # 只在前500字查找
-            if match:
-                potential_author = match.group(1).strip()
-                potential_author = sanitize_author_name(potential_author)
-                if potential_author:
-                    author = potential_author
-                    break
-
-    # 策略4：从标题中提取（如"李建伟 | 某某文章"）
-    if not author:
-        title_text = soup.find('h1')
-        if title_text:
-            title_text = title_text.get_text(strip=True)
-            if '|' in title_text:
-                potential_author = title_text.split('|')[0].strip()
-                # 排除公众号名称
-                if '公众号' not in potential_author:
-                    potential_author = sanitize_author_name(potential_author)
-                    if potential_author:
-                        author = potential_author
-
-    return sanitize_author_name(author)
+def extract_author(soup, content: str, url: str = "") -> str:
+    """Compatibility entry for articles whose metadata is still in the full page."""
+    heading = soup.select_one("#activity-name, h1") or soup.select_one("meta[property='og:title'], title")
+    title = (heading.get("content") or heading.get_text(strip=True)) if heading else ""
+    return identify_author(title, html_to_processing_text(content), url, **page_byline(soup, url)).name

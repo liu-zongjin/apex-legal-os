@@ -631,6 +631,7 @@
 <script src="/static/apex-downloads.js?v=2026101903"></script>
 <link rel="stylesheet" href="/static/apex-attachment-preview.css?v=1">
 <script src="/static/apex-attachment-preview.js?v=1"></script>
+<script src="/static/mail-cache.js?v=1"></script>
 </head>
   <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -1020,8 +1021,6 @@
       }
 
 
-      function cacheKey(folder) { return 'qqmail_cache_v3_' + currentAccount + '_' + folder; }
-
       function clearMailDetail() {
         ApexAttachmentPreview.close();
         ++detailRequest;
@@ -1079,12 +1078,11 @@
       }
 
       function acceptFolderScope(folder, scope) {
-        if (folderScopes.get(folder) === scope && scope) return;
+        var previous = folderScopes.get(folder);
+        if (previous === scope && scope) return;
         folderScopes.delete(folder); folderCaches.delete(folder);
         if (scope) folderScopes.set(folder, scope);
-        else {
-          try { localStorage.removeItem(cacheKey(folder)); } catch (ignore) {}
-        }
+        else if (previous) window.StellaMailCache?.invalidate(currentAccount, folder, previous);
         if (folder === currentFolder) {
           clearMailDetail(); clearTeamView();
         }
@@ -1253,17 +1251,7 @@
 
       /* ── 本地缓存（增量加载）：已加载的邮件不重复从服务器拉取 ── */
       function readCache(folder = currentFolder) {
-        var scope = folderScopes.get(folder);
-        if (!scope) return { mails: {}, order: [] };
-        if (folderCaches.has(folder)) return folderCaches.get(folder);
-        var cache = { mails: {}, order: [] };
-        try {
-          var raw = localStorage.getItem(cacheKey(folder));
-          var parsed = raw && JSON.parse(raw);
-          if (parsed?.scope === scope && parsed.mails && Array.isArray(parsed.order)) cache = parsed;
-        } catch (e) { /* ignore */ }
-        folderCaches.set(folder, cache);
-        return cache;
+        return folderCaches.get(folder) || { mails: {}, order: [] };
       }
 
       function writeCache(cache, folder = currentFolder) {
@@ -1271,24 +1259,13 @@
         if (!scope) return;
         cache.scope = scope;
         folderCaches.set(folder, cache);
-        var key = cacheKey(folder);
-        // Storage is shared with the rest of Stella. A failed write must never
-        // evict rows from the live list after the IMAP cursor has advanced.
-        try {
-          localStorage.setItem(key, JSON.stringify(cache));
-          return true;
-        } catch (error) {
-          if (error.name !== 'QuotaExceededError' || !Object.values(cache.mails).some(function (mail) { return mail._detail; })) return false;
-        }
-        try {
-          var summaries = JSON.stringify(cache, function (field, value) {
-            return field === '_detail' ? undefined : value;
-          });
-          localStorage.setItem(key, summaries);
-          return true;
-        } catch (error) {
-          return false;
-        }
+        // The in-memory list must survive a failed write after the IMAP cursor advances.
+        var request = mailRequest;
+        Promise.resolve(window.StellaMailCache?.write(currentAccount, folder, cache)).then(function (saved) {
+          if (saved || request !== mailRequest || folder !== currentFolder || folderScopes.get(folder) !== scope) return;
+          var hint = $('cache-hint');
+          if (!hint.textContent.includes('未能保存缓存')) hint.textContent += ' · 未能保存缓存，仅本次浏览有效';
+        });
       }
 
       function cacheMailSummary(cache, mail, isNew) {
@@ -1512,7 +1489,7 @@
         }
         return fetch('/api/qq-mail/mails?' + params.toString(), { cache: 'no-store' })
           .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
-          .then(function (pack) {
+          .then(async function (pack) {
             if (request !== mailRequest || folder !== currentFolder || revision !== accountRevision) return;
             if (pack.status === 409 && older) { acceptFolderScope(folder, null); historyCursor = null; loadMails(); return; }
             if (!reconcileAccountScope(observedScope, pack.body.account_scope)) return;
@@ -1526,6 +1503,14 @@
             if (older && next && !pack.body.mails?.length) throw new Error('本批邮件摘要读取失败');
             var scope = typeof pack.body.cache_scope === 'string' && pack.body.cache_scope || null;
             acceptFolderScope(folder, scope);
+            // Read persistent data only after IMAP confirms this folder generation.
+            // A newer list, account change or folder switch can win during the read.
+            if (scope && !folderCaches.has(folder)) {
+              if (cache.order.length) renderMailList(readCache(folder), [], { loading: true });
+              var stored = await window.StellaMailCache?.read(currentAccount, folder, scope);
+              if (request !== mailRequest || folder !== currentFolder || revision !== accountRevision || folderScopes.get(folder) !== scope) return;
+              if (stored && !folderCaches.has(folder)) folderCaches.set(folder, stored);
+            }
             cache = readCache(folder);
             var seen = new Set(cache.order);
             var pageUids = new Set();
@@ -1560,7 +1545,7 @@
             });
             var anchorTop = anchor && anchor.getBoundingClientRect().top;
             trimCache(cache, browsingHistory, silent && browsingHistory ? new Set() : pageUids);
-            var saved = writeCache(cache, folder);
+            writeCache(cache, folder);
             var visible = visibleMailUids(cache);
             var newUids = visible.filter(function (uid) { return !seen.has(uid); });
             renderMailList(cache, visible, { preserveScroll: preserveScroll });
@@ -1572,7 +1557,7 @@
             $('cache-hint').textContent = scope
               ? '已同步 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false }) + ' · 列表 ' + visible.length + ' 封 · '
                 + (older ? '本次加载更早邮件 ' : '本次新增 ') + newUids.length + ' 封'
-                + (older && !historyCursor ? ' · 已到最早邮件' : '') + (saved ? '' : ' · 未能保存缓存，仅本次浏览有效')
+                + (older && !historyCursor ? ' · 已到最早邮件' : '')
               : '暂无法验证邮箱文件夹，当前仅显示本次收取的摘要';
             if (scope && !older) refreshTeamLabels(false);
             if (folder === 'inbox' && pendingReminder) {
@@ -2593,9 +2578,9 @@
       });
       $('keyword-input').addEventListener('keydown', function (event) { if (event.key === 'Enter') loadMails(); });
       $('unread-check').addEventListener('change', loadMails);
-      $('hide-english-check').checked = localStorage.getItem('qqmail_hide_english_' + currentAccount) === '1';
+      try { $('hide-english-check').checked = localStorage.getItem('qqmail_hide_english_' + currentAccount) === '1'; } catch (_) {}
       $('hide-english-check').addEventListener('change', function () {
-        localStorage.setItem('qqmail_hide_english_' + currentAccount, this.checked ? '1' : '0');
+        try { localStorage.setItem('qqmail_hide_english_' + currentAccount, this.checked ? '1' : '0'); } catch (_) {}
         if (this.checked) classifyEnglishMails(); else loadMails();
       });
       Array.prototype.forEach.call(document.querySelectorAll('.folder-tab'), function (tab) { tab.addEventListener('click', function () { switchFolder(tab.getAttribute('data-folder')); }); });

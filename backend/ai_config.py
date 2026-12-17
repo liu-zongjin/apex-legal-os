@@ -288,13 +288,50 @@ DEFAULT_HIDDEN_AI_MODELS = [
 OPENCODE_FIXED_TEMPERATURE_MODELS = {"kimi-k3", "kimi-k2.7-code"}
 
 
+# Only these first-party routes participate in Go protocol discovery. A catalog
+# supplies only a model ID and a protocol. The endpoint templates are local.
+GO_GENERATE_BASE = 'https://opencode.ai/inference/go/google/v1beta/models/'
+GO_CHAT_ENDPOINTS = {
+    'https://opencode.ai/zen/go/v1/chat/completions',
+    'https://opencode.ai/inference/go/openai/v1/chat/completions',
+}
+
+
+def opencode_protocol(model: str) -> str:
+    if not model.startswith('opencode:'):
+        return ''
+    if model == 'opencode:grok-4.7':
+        return 'responses'
+    if OPENCODE_API_URL.rstrip('/') not in GO_CHAT_ENDPOINTS:
+        return 'chat'
+    info = ai_catalog.reasoning_options(model)
+    if info is not None:
+        return info['protocol']
+    if model in {'opencode:qwen3.7-plus', 'opencode:qwen3.8-max', 'opencode:qwen3.8-flash',
+                 'opencode:qwen4-max', 'opencode:minimax-m3'}:
+        return 'messages'
+    if model == 'opencode:gemini-4-argon':
+        return 'generate-content'
+    if model in {'opencode:gpt-5.6-luna', 'opencode:gpt-6-luna'}:
+        return 'responses'
+    return 'chat'
+
+
 def uses_responses(model: str) -> bool:
     from .ai_custom import is_responses
-    return canonical_model_id(model) == 'opencode:grok-4.7' or is_responses(model)
+    return opencode_protocol(canonical_model_id(model)) == 'responses' or is_responses(model)
 
 
 def opencode_model_url(model: str, url: str) -> str:
-    if not uses_responses(model):
+    protocol = opencode_protocol(model)
+    if url.rstrip('/') in GO_CHAT_ENDPOINTS:
+        if protocol == 'generate-content':
+            return GO_GENERATE_BASE + model.partition(':')[2] + ':generateContent'
+        if protocol == 'messages':
+            return 'https://opencode.ai/inference/go/anthropic/v1/messages'
+        if protocol == 'responses' and model != 'opencode:grok-4.7':
+            return 'https://opencode.ai/inference/go/openai/v1/responses'
+    if protocol != 'responses':
         return url
     from urllib.parse import urlsplit, urlunsplit
     parsed = urlsplit(url)
@@ -431,8 +468,15 @@ BUILTIN_IDS = {model for models in BUILTIN_MODELS.values() for model in models}
 ALLOWED_MODELS = set(BUILTIN_IDS)
 
 
-def ask_model_option(provider_id, model, label):
+def ask_model_option(provider_id, model, label, custom_provider=None):
+    from . import ai_reasoning
     option = {"value": model, "label": label}
+    levels = ai_reasoning.levels(model, custom_provider)
+    if levels:
+        option["reasoning_levels"] = list(levels)
+        # Only the two original controls sent a value without user input.
+        if model in {"deepseek-flash", "deepseek-v4-pro"}:
+            option["reasoning_default"] = "high" if model == "deepseek-v4-pro" else "fast"
     # Explicitly configured custom providers already require entering the model ID.
     # Rolling aliases, however, can change snapshot without changing the API ID.
     if provider_id in BUILTIN_MODELS:

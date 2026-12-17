@@ -1624,7 +1624,9 @@ def register_case_file_routes(
             form = await request.form()
             request_id = str(form.get('request_id') or '')
             from . import ai_reasoning
-            reasoning_effort = ai_reasoning.validate(_selected_model(form.get('model')), form.get('reasoning_effort'))
+            requested_model = str(form.get('model') or '').strip()
+            reasoning_effort = ai_reasoning.validate(_selected_model(requested_model), form.get('reasoning_effort'),
+                                                     requested_model=requested_model)
             # Fail duplicate IDs before touching the existing task's progress.
             register_current_task(request_id)
             track_ask_task(request_id)

@@ -15,6 +15,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from . import knowledge_search
+from .article_authors import author_from_tags
 from .knowledge_issue_merges import (
     _knowledge_claim_row,
     _knowledge_issue_row,
@@ -1350,9 +1351,10 @@ def create_router(
     @router.get("/api/articles/{article_id}/knowledge")
     def get_article_knowledge(article_id: int):
         with get_db() as conn:
-            if not conn.execute("SELECT id FROM articles WHERE id=?", (article_id,)).fetchone():
+            row = conn.execute("SELECT tags FROM articles WHERE id=?", (article_id,)).fetchone()
+            if not row:
                 raise HTTPException(status_code=404, detail="文章不存在")
-            return article_knowledge(conn, article_id)
+            return {**article_knowledge(conn, article_id), "author": author_from_tags(json.loads(row["tags"] or "[]"))}
 
 
     def _run_relation_backfill_job(job_id: int) -> None:

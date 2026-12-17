@@ -448,6 +448,7 @@ body.dark-mode .ask-file-ref:hover, body.dark-mode .ask-file-ref:focus-visible {
 .shortcut-key-row-2 { padding-left: 25px; padding-right: 25px; }
 .shortcut-key-row-3 { padding-left: 58px; padding-right: 58px; }
 .shortcut-key-row-4 { padding-left: 105px; padding-right: 105px; }
+.shortcut-key-row-5 .shortcut-key { flex-basis: 120px; }
 
 .shortcut-key {
   position: relative;

@@ -486,6 +486,7 @@ async function loadArticleKnowledge(tabId, articleId) {
   try {
     const data = await apiFetch(`/api/articles/${articleId}/knowledge`);
     if (!panel.isConnected || panel.knowledgeRequest !== request) return;
+    updateReaderAuthor(articleId, data.author);
     const job = data.outdated ? null : data.job;
     const active = ['queued', 'running'].includes(job?.status);
     const failed = job?.status === 'failed';

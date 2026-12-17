@@ -1,43 +1,136 @@
-const fs=require('fs'),assert=require('assert'),{chromium}=require('playwright');
-const src=fs.readFileSync('frontend/app.js','utf8'),html=fs.readFileSync('frontend/index.html','utf8');
-function extract(name){const match=new RegExp('^function '+name+'\\(','m').exec(src);assert(match,name);const rest=src.slice(match.index),next=/\n(?:async )?function [\w]+\(|\n(?:const|let|var|class) \w/g;next.lastIndex=1;const end=next.exec(rest);return rest.slice(0,end?end.index:rest.length);}
-(async()=>{
- const browser=await chromium.launch({headless:true,channel:process.env.STELLA_UI_BROWSER||'chrome'});
- const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.route('http://reasoning.test/',route=>route.fulfill({contentType:'text/html',body:'<style>.ask-reasoning-menu[hidden],.ask-reasoning-picker[hidden]{display:none}.ask-brain-inline{width:140px}.ask-brain-inline .ask-brain-content{width:140px;height:56px}.ask-brain-inline .ask-brain-control{width:140px}.ask-brain-content{position:relative;width:340px;height:220px}.ask-brain-control{position:relative;width:300px;height:56px}.ask-brain-track{position:absolute;left:19px;right:19px;top:15px;height:26px}.ask-brain-pixels{width:100%;height:100%}.ask-brain-thumb{position:absolute;top:50%;width:42px;height:42px}.ask-brain-svg{width:42px;height:42px}.ask-brain-particles{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}</style><div id="ask-panel">'+html.slice(html.indexOf('        <div class="ask-reasoning-picker"'),html.indexOf('      <button class="ask-send-btn"'))+'<select id="ask-model-select"><option value="deepseek-flash">Flash</option><option value="deepseek-v4-pro">Pro</option><option value="opencode:deepseek-flash">Gateway</option></select></div>'}));
- await page.goto('http://reasoning.test/');
- await page.addScriptTag({path:'frontend/ask-reasoning-slider.js'});
- const names=['askReasoningForModel','closeAskReasoningMenu','updateAskReasoningUI','toggleAskReasoningMenu','selectAskReasoning'];
- await page.addScriptTag({content:"const ASK_REASONING_LABELS={fast:'快速',low:'轻度',high:'深度',max:'最深'},ASK_WORKSPACE_MENUS=[];let askReasoningSlider=null,askSourceMode='hybrid';function closeAskWorkspaceMenu(){} function closeAskSkillMenu(){} function closeAskPresetMenu(){} function closeAskSearchMenu(){} function closeAskModelMenu(){} function closeAskMcpMenu(){} function positionAskPopupMenu(){}\n"+names.map(extract).join('\n')});
- await page.evaluate(()=>updateAskReasoningUI());
- assert.equal(await page.locator('#ask-reasoning-label').innerText(),'快速');
- await page.click('#ask-reasoning-btn');
- const slider=page.locator('#ask-brain-control');
- assert.equal(await slider.getAttribute('aria-valuenow'),'0');
- await slider.focus();await page.keyboard.press('End');
- assert.equal(await page.locator('#ask-reasoning-label').innerText(),'最深');
- assert.equal(await slider.getAttribute('aria-valuenow'),'3');
- assert.equal(await page.evaluate(()=>localStorage.getItem('ask-reasoning-deepseek-flash')),'max');
- await page.waitForFunction(()=>Number(document.querySelector('#ask-reasoning-menu').dataset.brainGalaxy)>.9);
- assert.equal(await page.locator('#ask-reasoning-menu').getAttribute('data-brain-level'),'max');
- assert.equal(await page.locator('#ask-reasoning-menu .ask-brain-pixels').evaluate(c=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;return Array.from(d).some((v,i)=>i%4===3&&v>0)}),true);
- assert.equal(await page.locator('#ask-reasoning-menu .ge-fold-layer[data-tier="5"]').first().evaluate(el=>Number(el.style.opacity)>.9),true);
- await page.keyboard.press('ArrowLeft');assert.equal(await page.locator('#ask-reasoning-label').innerText(),'深度');assert.equal(await slider.getAttribute('aria-valuenow'),'2');
- await page.keyboard.press('Home');assert.equal(await page.locator('#ask-reasoning-label').innerText(),'快速');
- const box=await slider.boundingBox();await page.mouse.move(box.x+20,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width-20,box.y+box.height/2,{steps:8});await page.mouse.up();
- assert.equal(await page.locator('#ask-reasoning-label').innerText(),'最深');
- await page.click('#ask-reasoning-btn');assert.equal(await page.locator('#ask-reasoning-menu').isHidden(),true);
- assert.equal(await page.locator('#ask-reasoning-menu').getAttribute('data-brain-animating'),'false');
- await page.selectOption('#ask-model-select','deepseek-v4-pro');await page.evaluate(()=>updateAskReasoningUI());
- assert.equal(await page.locator('#ask-reasoning-label').innerText(),'深度');
- await page.click('#ask-reasoning-btn');
- assert.equal(await page.locator('#ask-reasoning-menu').getAttribute('data-brain-position'),'2.000');
- await page.click('#ask-reasoning-btn');
- await page.selectOption('#ask-model-select','opencode:deepseek-flash');await page.evaluate(()=>updateAskReasoningUI());
- assert.equal(await page.locator('#ask-reasoning-picker').isHidden(),true);
- await page.selectOption('#ask-model-select','deepseek-flash');await page.evaluate(()=>{askSourceMode='public_web_cases';updateAskReasoningUI()});
- assert.equal(await page.locator('#ask-reasoning-btn').isDisabled(),false);
- await page.emulateMedia({reducedMotion:'reduce'});await page.click('#ask-reasoning-btn');await page.waitForFunction(()=>document.querySelector('#ask-reasoning-menu').dataset.brainGalaxy==='1.000');
- assert.equal(await page.locator('#ask-reasoning-menu').getAttribute('data-brain-animating'),'false');
- assert.deepEqual(errors,[]);await browser.close();console.log('reasoning slider UI passed');
-})().catch(e=>{console.error(e);process.exit(1)});
+/* Actual AI workspace, anonymous model discovery, isolated local storage. */
+const assert = require('node:assert/strict');
+const {chromium, webkit} = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
+const {origin, catalog, serve} = require('./ai_model_confirmation_ui');
+const model = (value, levels, fallback) => ({
+  value, label: value, reasoning_levels: levels, reasoning_default: fallback,
+});
+const full = ['fast', 'low', 'high', 'max'];
+const flash = model('deepseek-flash', full, 'fast');
+flash.label = 'DeepSeek V4.1 Flash 1214';
+const qwen = model('qianwen:qwen3.7-plus', full);
+const gateway = model('opencode:sample', ['low','medium','high','xhigh']);
+catalog.groups = [
+  {provider:'deepseek', label:'DeepSeek', models:[flash, model('deepseek-v4-pro', full, 'high')]},
+  {provider:'qianwen', label:'千问 AI 平台', models:[qwen]},
+  {provider:'opencode', label:'OpenCode Go', models:[gateway, model('opencode:fixed')]},
+];
+
+(async () => {
+  const executablePath = process.env.STELLA_TEST_WEBKIT_PATH;
+  const browser = await (executablePath ? webkit : chromium).launch({headless:true, executablePath});
+  try {
+    const page = await browser.newPage({viewport:{width:1440,height:900}, serviceWorkers:'block'});
+    const errors = [], sent = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.setDefaultTimeout(7000);
+    await page.route('**/*', async route => {
+      const req = route.request();
+      if (new URL(req.url()).pathname === '/api/ask') {
+        const body = new Response(req.postDataBuffer(), {headers:{'Content-Type':req.headers()['content-type']}});
+        sent.push(Object.fromEntries(await body.formData()));
+      }
+      await serve(route);
+    });
+    await page.addInitScript(() => { if (window === window.top) localStorage.setItem('stella.welcome.dismissed.v1','1'); });
+    await page.goto(origin + '/?native-shell=1');
+    await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
+    await page.evaluate(() => openAskPanel());
+    await page.waitForFunction(() => document.querySelector('#ask-model-select option[data-levels]'));
+    const trigger = page.locator('#ask-reasoning-btn'), menu = page.locator('#ask-reasoning-menu');
+    const label = page.locator('#ask-reasoning-label'), slider = page.getByRole('slider',{name:'思考深度'});
+    const change = async id => {
+      await page.locator('#ask-model-picker-btn').click();
+      await page.locator(`[data-model-value="${id}"]`).click();
+    };
+    assert.equal(await label.innerText(), '快速');
+    await trigger.click();
+    await slider.press('End');
+    assert.equal(await label.innerText(), '最深');
+    assert.equal(await slider.getAttribute('aria-valuenow'), '3');
+    assert.equal(await page.evaluate(() => localStorage.getItem('ask-reasoning-deepseek-flash')), 'max');
+    await slider.press('ArrowLeft');
+    assert.equal(await label.innerText(), '深度');
+    await slider.press('Home');
+    const box = await slider.boundingBox();
+    await page.mouse.move(box.x + 12, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 12, box.y + box.height / 2, {steps:8});
+    await page.mouse.up();
+    assert.equal(await label.innerText(), '最深');
+    await slider.press('Escape');
+    assert(await menu.isHidden());
+    assert(await trigger.evaluate(node => node === document.activeElement));
+    await change('deepseek-v4-pro');
+    assert.equal(await label.innerText(), '深度');
+    await change('opencode:fixed');
+    assert(await trigger.isHidden());
+    await change(qwen.value);
+    assert.equal(await label.innerText(), '默认');
+    assert.equal(await page.evaluate(() => askReasoningForModel('qianwen:qwen3.7-plus')), '');
+    await trigger.click();
+    await menu.getByRole('button', {name:'轻度'}).click();
+    await page.locator('#ask-input').fill('请梳理材料。');
+    await page.locator('#ask-send-btn').click();
+    await page.locator('#ask-chat-area').getByText('匿名回答1', {exact:true}).waitFor();
+    assert.equal(sent[0].model, qwen.value);
+    assert.equal(sent[0].reasoning_effort, 'low');
+    await change(gateway.value);
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await trigger.click();
+    await slider.press('End');
+    assert.equal(await label.innerText(), '超深');
+    assert.equal(await menu.getByRole('button', {name:'快速'}).count(), 0);
+    assert.equal(await menu.evaluate(node => node.getAnimations({subtree:true}).length), 0);
+    await page.setViewportSize({width:375,height:720});
+    await page.evaluate(() => document.body.classList.add('dark-mode'));
+    await page.waitForFunction(() => document.querySelector('#ask-reasoning-menu').getBoundingClientRect().right <= innerWidth);
+    await menu.getByRole('button', {name:'均衡'}).click();
+    assert.equal(await label.innerText(), '均衡');
+    await page.setViewportSize({width:1024,height:768});
+    await change(qwen.value);
+    assert.equal(await label.innerText(), '轻度');
+    await trigger.click();
+    await slider.press('Home');
+    assert.equal(await label.innerText(), '默认');
+    await change(flash.value);
+    assert.equal(await label.innerText(), '最深');
+    gateway.reasoning_levels = ['high','max'];
+    await change(gateway.value);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('apex:ai-models-changed')));
+    await page.waitForFunction(() => document.querySelector('#ask-reasoning-label').textContent === '默认');
+    await trigger.click();
+    assert.equal(await slider.getAttribute('aria-valuemax'), '2');
+    // A declared alias can expose the entire vocabulary, even on a small screen.
+    gateway.reasoning_levels = ['fast','minimal','low','medium','high','xhigh','max'];
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('apex:ai-models-changed')));
+    await page.waitForFunction(() => document.querySelector('#ask-brain-control').getAttribute('aria-valuemax') === '7');
+    await slider.press('Escape');
+    // History is a separate overlay on phones. Close it as when composing a message.
+    const history = page.locator('#ask-history-btn');
+    if (await history.getAttribute('aria-expanded') === 'true') await history.click();
+    await page.setViewportSize({width:320,height:680});
+    await trigger.click();
+    await menu.getByRole('button', {name:'极轻'}).click();
+    assert.equal(await label.innerText(), '极轻');
+    assert(await menu.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      const ticks = element.querySelectorAll('.ask-brain-ticks i');
+      return rect.x >= 0 && rect.right <= innerWidth && rect.y >= 0 && rect.bottom <= innerHeight
+        && Array.from(element.querySelectorAll('.ask-brain-labels button')).every((button,i) => {
+          const a = button.getBoundingClientRect(), b = ticks[i].getBoundingClientRect();
+          return a.width >= 24 && a.width >= button.scrollWidth - 1
+            && Math.abs(a.x + a.width / 2 - b.x - b.width / 2) < 1
+            && document.elementFromPoint(a.x + a.width / 2, a.y + a.height / 2) === button;
+        });
+    }), 'Every label must align with its stop and be clickable');
+    await slider.press('End');
+    assert.equal(await label.innerText(), '最深');
+    await page.locator('#ask-input').click();
+    assert(await menu.isHidden());
+    assert.deepEqual(errors, []);
+    console.log('Reasoning controls, model switch, live capabilities, keyboard, pointer and submission passed');
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

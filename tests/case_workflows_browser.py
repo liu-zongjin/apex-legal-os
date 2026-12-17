@@ -75,8 +75,9 @@ def run(output):
                 hub_frame=parent.frame_locator('#hub-frame')
                 hub_frame.locator('#caseTitleSwitch').wait_for()
                 hub_frame.locator('#knowledgePlus').click()
-                hub_frame.get_by_text('请先生成时间轴，再使用其材料提问').wait_for()
-                assert not parent.evaluate("window.hubMessages.some(x => x.type === 'apex:case-hub-knowledge')")
+                parent.wait_for_function("window.hubMessages.some(x => x.type === 'apex:case-hub-knowledge')")
+                message = parent.evaluate("window.hubMessages.find(x => x.type === 'apex:case-hub-knowledge')")
+                assert message['caseId'] == 1 and not message.get('timelinePaths') and not message.get('scope')
                 parent.close()
                 # The default screen shows the two inputs, then opens a picker scoped to the chosen role.
                 for width,height in [(1440,900),(1024,768)]:

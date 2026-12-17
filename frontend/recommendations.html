@@ -2,505 +2,559 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>今日推荐 - 法律操作系统</title>
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
+  <link rel="stylesheet" href="/static/color-theme.css?v=13">
+  <script src="/static/color-theme.js?v=9"></script>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * { box-sizing: border-box; }
     :root {
-      --primary: var(--kb-theme-primary, #8b1a1a);
-      --primary-soft: rgba(var(--kb-theme-rgb), 0.08);
-      --gold: #c9a227;
-      --bg: #f7f8fc;
-      --card: #fff;
-      --soft: #fbfcfe;
-      --border: #e4e8f0;
-      --text: #1e293b;
-      --muted: #64748b;
-      --faint: #94a3b8;
-      --success: #15803d;
-      --shadow: 0 10px 24px rgba(15, 23, 42, .08);
-      --radius: 8px;
-      --font: 'PingFang SC', 'Helvetica Neue', Arial, sans-serif;
+      --paper: var(--apex-surface-solid);
+      --ink: var(--apex-text);
+      --muted: color-mix(in srgb, var(--apex-text-secondary) 88%, var(--ink));
+      --body: color-mix(in srgb, var(--apex-text-secondary) 60%, var(--ink));
+      --line: var(--apex-border-subtle);
+      --tint: color-mix(in srgb, var(--ink) 5%, var(--paper));
+      --canvas: color-mix(in srgb, var(--ink) 3.5%, var(--paper));
+      --pill: 999px;
+      --motion: var(--apex-duration-normal) var(--apex-ease);
     }
-    body.dark-mode {
-      --bg: #15171c;
-      --card: #20242b;
-      --soft: #181b21;
-      --border: #303641;
-      --text: #e5e7eb;
-      --muted: #a7b0bf;
-      --faint: #7b8494;
-      --primary-soft: rgba(226, 201, 126, .1);
-      --shadow: none;
+    :root.dark-mode {
+      color-scheme: dark;
+      --canvas: color-mix(in srgb, var(--paper) 72%, black);
+      --tint: color-mix(in srgb, var(--ink) 8%, var(--paper));
     }
     body {
-      font-family: var(--font);
-      background: var(--bg);
-      color: var(--text);
-      min-height: 100vh;
-      padding: 22px 24px 40px;
-      overflow: auto;
+      margin: 0;
+      background: var(--canvas);
+      color: var(--ink);
+      font: 14px/1.5 var(--apex-font-sans);
+      -webkit-font-smoothing: antialiased;
+      -webkit-text-size-adjust: 100%;
     }
     .page {
-      max-width: 1180px;
-      margin: 0 auto;
+      width: min(1180px, 100% - 2 * clamp(16px, 3vw, 40px));
+      margin: auto;
+      padding: clamp(24px, 3vw, 40px) 0 56px;
     }
-    .hero {
-      display: flex;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: 18px;
-      padding: 6px 0 18px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 18px;
-    }
-    .hero h1 {
-      font-size: 24px;
-      line-height: 1.25;
-      color: var(--kb-theme-ink);
-      letter-spacing: 0;
-      margin-bottom: 6px;
-    }
-    body.dark-mode .hero h1 { color: #e2c97e; }
-    .hero p {
-      color: var(--muted);
-      font-size: 13px;
-      line-height: 1.6;
-    }
-    .actions {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      justify-content: flex-end;
-    }
+    h1, h2, h3, p { margin: 0; }
     button {
-      font-family: inherit;
-      border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--text);
-      height: 32px;
-      padding: 0 12px;
-      border-radius: 7px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      color: var(--body);
+      background: transparent;
+      border: 0;
+      border-radius: var(--pill);
+      font: 550 13px/1.3 var(--apex-font-sans);
+      min-height: 34px;
+      padding: 0 var(--apex-space-3);
+      white-space: nowrap;
       cursor: pointer;
-      font-size: 13px;
-      transition: .15s ease;
+      transition: color var(--motion), background-color var(--motion), box-shadow var(--motion), transform var(--motion);
+      -webkit-tap-highlight-color: transparent;
     }
-    button:hover {
-      border-color: var(--primary);
-      color: var(--kb-theme-ink);
-      background: var(--primary-soft);
-    }
-    .primary {
-      background: var(--primary);
-      color: #fff;
-      border-color: var(--primary);
-    }
-    .primary:hover {
-      background: var(--kb-theme-hover);
-      color: #fff;
-    }
-    .status-row {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 10px;
-      margin-bottom: 18px;
-    }
-    .stat {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 12px 14px;
-    }
-    .stat strong {
-      display: block;
-      font-size: 21px;
-      color: var(--kb-theme-ink);
-      line-height: 1;
-      margin-bottom: 6px;
-    }
-    body.dark-mode .stat strong { color: #e2c97e; }
-    .stat span {
-      color: var(--muted);
-      font-size: 12px;
-    }
-    .category {
-      margin-bottom: 20px;
-    }
-    .category-head {
+    button:focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: 3px; }
+    button:disabled { opacity: .5; cursor: default; }
+    svg { width: 16px; height: 16px; flex: none; vertical-align: middle; }
+    .hero, .identity, .actions, .category-head, .category h2, .meta, .info, .reason, .card-actions {
       display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 12px;
-      margin-bottom: 10px;
+      align-items: center;
     }
-    .category h2 {
-      font-size: 16px;
-      color: var(--text);
-      letter-spacing: 0;
+    .hero { justify-content: space-between; gap: var(--apex-space-4); flex-wrap: wrap; }
+    @media (min-width: 845px) and (min-height: 620px) {
+      html { scroll-padding-top: 108px; }
+      .hero {
+        position: sticky;
+        top: var(--apex-space-2);
+        z-index: 1;
+        padding: var(--apex-space-3) var(--apex-space-4);
+        margin: -12px -16px;
+        border-radius: var(--apex-radius-xl);
+        transition: background-color var(--motion), box-shadow var(--motion);
+      }
+      .hero.floating {
+        background: var(--apex-glass);
+        box-shadow: inset 0 0 0 1px var(--apex-glass-border), var(--apex-shadow-sm), 0 8px 24px -10px var(--line);
+        -webkit-backdrop-filter: saturate(150%) blur(var(--apex-blur));
+        backdrop-filter: saturate(150%) blur(var(--apex-blur));
+      }
     }
-    .category-hint {
-      color: var(--muted);
-      font-size: 12px;
-    }
-    .grid {
+    .identity { gap: var(--apex-space-4); }
+    .calendar {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px;
+      grid-template-rows: 20px 1fr;
+      place-items: center;
+      width: 54px; height: 56px;
+      background: var(--paper);
+      border-radius: var(--apex-radius-lg);
+      box-shadow: 0 0 0 1px var(--line), var(--apex-shadow-sm);
+      overflow: hidden;
     }
+    .calendar span {
+      width: 100%;
+      text-align: center;
+      background: var(--kb-theme-gradient);
+      color: white;
+      font-size: 11px;
+      line-height: 20px;
+      font-weight: 600;
+    }
+    .calendar strong { font: 600 26px/1 var(--apex-font-sans); letter-spacing: -.03em; }
+    h1 { font-size: 28px; letter-spacing: -.025em; line-height: 1.3; font-weight: 700; }
+    #subtitle { margin-top: var(--apex-space-1); font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .actions { gap: var(--apex-space-3); }
+    .actions button, .retry {
+      min-height: 40px;
+      padding-inline: var(--apex-space-5);
+      font-size: 14px;
+      gap: var(--apex-space-2);
+      font-weight: 600;
+      color: var(--ink);
+      background: var(--apex-glass);
+      border: 1px solid var(--line);
+      box-shadow: inset 0 1px var(--apex-glass-border), var(--apex-shadow-sm);
+      -webkit-backdrop-filter: blur(var(--apex-blur)); backdrop-filter: blur(var(--apex-blur));
+    }
+    .actions svg { width: 17px; height: 17px; }
+    .actions button[aria-disabled="true"] { opacity: .6; cursor: progress; }
+    .category { margin-top: 32px; }
+    .category-head { gap: var(--apex-space-3); justify-content: space-between; margin-bottom: var(--apex-space-3); }
+    .category h2 { gap: var(--apex-space-2); font-size: 19px; line-height: 1.5; font-weight: 650; }
+    .category h2 svg { width: 21px; height: 21px; color: var(--kb-theme-ink); }
+    .count { font-size: 13px; color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+    .hint { font-size: 13px; color: var(--muted); }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--apex-space-4); }
     .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      box-shadow: var(--shadow);
-      padding: 15px;
-      min-height: 196px;
+      min-width: 0;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      background: var(--paper);
+      padding: var(--apex-space-5) var(--apex-space-5) var(--apex-space-3);
+      border: 1px solid var(--line);
+      border-radius: var(--apex-radius-xl);
+      box-shadow: var(--apex-shadow-sm);
+      transition: border-color var(--motion), box-shadow var(--motion);
     }
-    .card-top {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    .title {
-      font-size: 15px;
-      font-weight: 700;
-      line-height: 1.45;
-      cursor: pointer;
-      color: var(--text);
-    }
-    .title:hover { color: var(--kb-theme-ink); }
-    .score {
-      color: var(--gold);
-      font-weight: 700;
-      font-size: 12px;
-      white-space: nowrap;
-      padding-top: 2px;
-    }
-    .reason {
-      color: var(--kb-theme-ink);
-      background: var(--primary-soft);
-      border-radius: 6px;
-      padding: 7px 9px;
-      font-size: 12px;
-      line-height: 1.5;
-    }
-    body.dark-mode .reason { color: #e2c97e; }
-    .summary {
-      color: var(--muted);
-      font-size: 13px;
-      line-height: 1.7;
-      flex: 1;
-    }
-    .meta {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .meta span {
-      font-size: 11px;
-      color: var(--muted);
-      background: var(--soft);
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      padding: 3px 8px;
-      max-width: 160px;
+    .card:last-child:nth-child(odd) { grid-column: 1 / -1; }
+    .meta, .info { color: var(--muted); gap: var(--apex-space-2); font-size: 12px; }
+    .meta { margin-bottom: var(--apex-space-3); }
+    .domain, .subject, .source, .reason span {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      min-width: 0;
     }
+    .domain { color: var(--kb-theme-ink); background: var(--kb-theme-soft); font-weight: 600; padding: 3px 9px; border-radius: var(--apex-radius-sm); }
+    .subject { flex-shrink: 2; }
+    .date { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .length { flex: none; border-inline-start: 1px solid var(--line); padding-left: var(--apex-space-2); line-height: 1.1; }
+    .title {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      text-align: left;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-wrap: balance;
+      min-height: 0;
+      padding: 0;
+      color: var(--ink);
+      border-radius: var(--apex-space-1);
+      font-size: 17px;
+      font-weight: 650;
+      line-height: 1.5;
+    }
+    .summary {
+      margin: var(--apex-space-2) 0 auto;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow: hidden;
+      overflow-wrap: anywhere;
+      font-size: 14px;
+      color: var(--body);
+      line-height: 1.7;
+    }
+    .info { gap: var(--apex-space-2); margin-top: var(--apex-space-4); }
+    .reason { min-width: 0; gap: 6px; color: var(--body); }
+    .reason svg { width: var(--apex-icon-sm); height: var(--apex-icon-sm); color: var(--kb-theme-ink); }
+    .source { max-width: 36%; margin-left: auto; }
+    .status { flex: none; margin-left: auto; }
+    .source + .status { margin-left: 0; }
+    .source + .status::before { content: '·'; margin-right: var(--apex-space-2); }
     .card-actions {
-      display: flex;
-      gap: 7px;
-      flex-wrap: wrap;
-      padding-top: 2px;
+      gap: var(--apex-space-1);
+      margin-top: var(--apex-space-3);
+      padding-top: var(--apex-space-3);
+      border-top: 1px solid var(--line);
     }
-    .card-actions button {
-      height: 29px;
-      padding: 0 9px;
-      font-size: 12px;
-    }
-    .empty, .loading, .error {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 42px 20px;
-      text-align: center;
-      color: var(--muted);
-    }
+    .card-actions button { padding-inline: var(--apex-space-2); }
+    .card-actions .open { color: var(--kb-theme-ink); background: var(--kb-theme-soft); padding-inline: var(--apex-space-4); font-weight: 600; margin-right: var(--apex-space-1); }
+    .card-actions [aria-pressed="true"] { color: var(--kb-theme-ink); background: var(--kb-theme-surface); }
+    .card-actions [aria-pressed="true"] svg { fill: var(--kb-theme-soft); stroke-width: 2.2; }
+    .card-actions .swap { margin-left: auto; color: var(--muted); }
+    .card-actions .dismiss { width: 34px; color: var(--muted); }
+    .message { text-align: center; color: var(--muted); padding-block: 64px; }
+    .retry { margin-top: var(--apex-space-4); }
     .toast {
-      position: fixed;
-      right: 22px;
-      bottom: 22px;
-      background: #111827;
-      color: #fff;
-      border-radius: 7px;
-      padding: 10px 14px;
+      position: fixed; bottom: var(--apex-space-6); left: 50%;
+      transform: translate(-50%, 8px);
+      background: var(--ink); color: var(--paper); border-radius: var(--pill);
+      padding: var(--apex-space-3) var(--apex-space-5);
+      box-shadow: var(--apex-shadow-float);
       font-size: 13px;
-      opacity: 0;
-      transform: translateY(8px);
-      transition: .18s ease;
+      width: max-content; max-width: 90vw;
       pointer-events: none;
+      opacity: 0;
+      transition: transform var(--motion), opacity var(--motion);
     }
-    .toast.show {
-      opacity: 1;
-      transform: translateY(0);
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    @media (hover: hover) {
+      .card:hover, .card:focus-within { border-color: var(--kb-theme-line); box-shadow: 0 8px 24px -14px var(--line), var(--apex-shadow-sm); }
+      button:enabled:hover { background-color: var(--tint); color: var(--ink); }
+      .title:enabled:hover { color: var(--kb-theme-ink); background: transparent; }
+      .open:enabled:hover { color: var(--kb-theme-ink); background-color: var(--kb-theme-line); }
+      .dismiss:enabled:hover { color: var(--apex-danger); }
     }
-    @media (max-width: 860px) {
-      body { padding: 16px; }
-      .hero { align-items: flex-start; flex-direction: column; }
-      .actions { justify-content: flex-start; }
-      .status-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .grid { grid-template-columns: 1fr; }
+    @media (prefers-reduced-motion: no-preference) {
+      button:enabled:active { transform: scale(.97); }
+      .changed { animation: arrive 240ms var(--apex-ease); }
+      @keyframes arrive { from { opacity: .45; transform: translateY(4px); } }
+    }
+    @media (max-width: 1040px) {
+      .card { padding: var(--apex-space-4) var(--apex-space-4) var(--apex-space-3); }
+      .grid { gap: var(--apex-space-3); }
+      .card-actions { gap: 0; }
+      .card-actions .open { padding-inline: var(--apex-space-3); }
+      .card-actions .swap span { display: none; }
+    }
+    @media (max-width: 844px) {
+      .grid { grid-template-columns: minmax(0, 1fr); }
+      .card-actions .swap span { display: inline; }
+      .category { margin-top: var(--apex-space-6); }
+    }
+    @media (max-width: 620px) {
+      .hint { display: none; }
+      h1 { font-size: 24px; }
+      .actions { width: 100%; }
+      .actions button { flex: 1; padding-inline: var(--apex-space-3); }
+      .card-actions button { min-height: 40px; }
+      .card-actions .swap span { display: none; }
+      .card .title { font-size: 16px; -webkit-line-clamp: 3; }
+      .summary { -webkit-line-clamp: 3; }
+      .subject { display: none; }
+    }
+    @media (max-width: 430px) {
+      .card-actions { justify-content: space-between; }
+      .card-actions .swap { margin-left: 0; }
+      .card-actions button:not(.open) { padding: 0; width: 40px; }
+      .card-actions button:not(.open) span { display: none; }
+      .card-actions button:not(.open) svg { width: 18px; height: 18px; }
+      .info { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--apex-space-1); }
+      .source { max-width: 100%; margin-left: 0; }
+      .reason { grid-column: 1 / -1; }
+      .status { grid-column: 2; }
+      .source + .status::before { content: none; }
+      .length { display: none; }
     }
   </style>
-  <link rel="stylesheet" href="/static/color-theme.css?v=13">
-  <script src="/static/color-theme.js?v=9"></script>
 </head>
 <body>
+  <div id="page-top"></div>
   <main class="page">
     <header class="hero">
-      <div>
-        <h1>今日推荐</h1>
-        <p id="subtitle">每天从知识库里挑出值得打开的内容，先看有用的，再顺手整理。</p>
+      <div class="identity">
+        <div class="calendar" aria-hidden="true"><span id="weekday"></span><strong id="day"></strong></div>
+        <div>
+          <h1>今日推荐</h1>
+          <p id="subtitle" aria-live="polite"></p>
+        </div>
       </div>
       <div class="actions">
-        <button onclick="loadRecommendations(1)">换一批</button>
-        <button class="primary" onclick="openFirstRecommendation()">打开第一篇</button>
+        <button id="refresh" disabled></button>
+        <button id="start" class="primary" disabled></button>
       </div>
     </header>
-
-    <section class="status-row" id="statusRow">
-      <div class="stat"><strong>--</strong><span>推荐文章</span></div>
-      <div class="stat"><strong>--</strong><span>今日必看</span></div>
-      <div class="stat"><strong>--</strong><span>相关旧知</span></div>
-      <div class="stat"><strong>--</strong><span>待整理</span></div>
-    </section>
-
-    <section id="content">
-      <div class="loading">正在生成今日推荐...</div>
-    </section>
+    <div id="content" aria-busy="true">
+      <p class="message" role="status">正在挑选文章…</p>
+    </div>
   </main>
-  <div class="toast" id="toast"></div>
-
+  <div class="toast" id="toast" role="status"></div>
   <script>
-    const state = {
-      data: null,
-      refresh: 0,
-      hiddenIds: new Set(),
-      excludedIds: new Set(),
+    const paths = {
+      must_read: 'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17.5 12a5.5 5.5 0 1 1-11 0 5.5 5.5 0 1 1 11 0Z',
+      related_old: 'M3 4v6h6M3.5 9A9 9 0 1 1 4 16M12 7v5l3.5 2',
+      tidy_value: 'M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18',
+      cold_start: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM16 8l-2.5 5.5L8 16l2.5-5.5Z',
+      reason: 'M9 3c1.1 6.1 2 7 8 8-6 1-6.9 1.9-8 8-1-6.1-2-7-8-8 6-1 7-1.9 8-8ZM18 2v5m-2.5-2.5h5M18 15v6m-3-3h6',
+      refresh: 'M3 6h2c5.5 0 8.5 12 14 12h2m-3-3 3 3-3 3M3 18h2c2 0 3.6-1.7 5-3.5M14 9.5C15.5 7.5 17 6 19 6h2m-3-3 3 3-3 3',
+      open: 'M12 6C9 4 5.5 4 2 5v14c3.5-1 7-1 10 1 3-2 6.5-2 10-1V5c-3.5-1-7-1-10 1Zm0 0v14',
+      reading: 'M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-5-7 5Z',
+      done: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM8 12l2.6 2.7 5.7-6',
+      ask: 'M21 11.5a8.5 8.5 0 0 1-9 8.5 12 12 0 0 1-4-.8L3 21l1.5-5A8.5 8.5 0 0 1 3 11.5a9 8.5 0 0 1 18 0ZM8 10h8m-8 4h5',
+      swap: 'M20.5 10A8.7 8.7 0 0 0 5 6.5L3 9m0-5v5h5m-4.5 5A8.7 8.7 0 0 0 19 17.5l2-2.5m0 5v-5h-5',
+      dismiss: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM8 12h8'
     };
+    const icon = key => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[key]}"/></svg>`;
+    const byId = id => document.getElementById(id);
+    const content = byId('content');
+    const refresh = byId('refresh');
+    const start = byId('start');
     const STATUS_KEY = 'legal_kb_article_status';
+    const state = { categories: [], seen: [], round: 0, busy: false };
+    const visible = () => state.categories.flatMap(group => group.items);
+    const statusLabel = status => ({reading: '待读', todo: '待整理', done: '已整理'})[status] || '未读';
+    const embedded = window.parent !== window;
+    let toastTimer;
+    new IntersectionObserver(([entry]) => {
+      document.querySelector('.hero').classList.toggle('floating', !entry.isIntersecting);
+    }, {rootMargin:'12px'}).observe(byId('page-top'));
 
-    if (window.apexCurrentDarkMode?.()) {
-      document.body.classList.add('dark-mode');
-    }
-    window.addEventListener('message', (e) => {
-      if (e.data && e.data.type === 'theme') {
-        document.body.classList.toggle('dark-mode', !!e.data.dark);
-      }
-    });
-
-    function escapeHtml(str) {
-      return String(str || '').replace(/[&<>"']/g, ch => ({
+    function escapeHtml(text) {
+      return String(text || '').replace(/[&<>"']/g, ch => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
       }[ch]));
     }
-    function truncate(str, len) {
-      str = String(str || '');
-      return str.length > len ? str.slice(0, len - 1) + '…' : str;
-    }
-    function readJsonStore(key, fallback) {
-      try {
-        const raw = localStorage.getItem(key);
-        return raw ? JSON.parse(raw) : fallback;
-      } catch (e) {
-        return fallback;
-      }
-    }
-    function writeJsonStore(key, value) {
-      try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
-    }
-    function getArticleStatus(articleId) {
-      return readJsonStore(STATUS_KEY, {})[articleId] || 'new';
-    }
-    function setArticleStatus(articleId, status) {
-      const store = readJsonStore(STATUS_KEY, {});
-      if (status === 'new') delete store[articleId];
-      else store[articleId] = status;
-      writeJsonStore(STATUS_KEY, store);
-      window.parent.postMessage({ type: 'recommendationSetStatus', id: articleId, status }, '*');
-    }
-    function statusLabel(status) {
-      return ({ new: '未读', reading: '待读', todo: '待整理', done: '已整理' })[status] || '未读';
-    }
-    async function api(path, options) {
-      const res = await fetch(path, options);
-      if (!res.ok) {
-        let msg = res.statusText;
-        try {
-          const body = await res.json();
-          msg = body.detail || msg;
-        } catch (e) {}
-        throw new Error(msg);
-      }
-      return res.json();
-    }
-    async function feedback(articleId, action, extra = {}) {
-      try {
-        await api('/api/recommendations/feedback', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            article_id: articleId,
-            action,
-            context: 'recommendations_page',
-            recommendation_date: state.data ? state.data.date : undefined,
-            extra
-          })
-        });
-      } catch (e) {
-        console.warn(e);
-      }
-    }
+
     function toast(text) {
-      const el = document.getElementById('toast');
+      const el = byId('toast');
+      clearTimeout(toastTimer);
       el.textContent = text;
       el.classList.add('show');
-      setTimeout(() => el.classList.remove('show'), 1800);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
     }
-    async function loadRecommendations(delta = 0) {
-      if (delta) {
-        if (state.data && state.data.items) {
-          state.data.items
-            .filter(item => !state.hiddenIds.has(item.id))
-            .forEach(item => state.excludedIds.add(item.id));
-        }
-        state.refresh += 1;
-        state.hiddenIds.clear();
-      }
-      document.getElementById('content').innerHTML = '<div class="loading">正在生成今日推荐...</div>';
-      try {
-        const params = new URLSearchParams({ limit: '18', refresh: String(state.refresh) });
-        if (state.excludedIds.size) params.set('exclude_ids', [...state.excludedIds].join(','));
-        state.data = await api(`/api/recommendations/today?${params}`);
-        if (delta && (!state.data.items || state.data.items.length === 0)) {
-          state.excludedIds.clear();
-          state.data = await api(`/api/recommendations/today?limit=18&refresh=${state.refresh}`);
-        }
-        document.getElementById('subtitle').textContent = `${state.data.date} · 每天稳定推荐，换一批会打开备用推荐池。`;
-        render();
-      } catch (e) {
-        document.getElementById('content').innerHTML = `<div class="error">推荐加载失败：${escapeHtml(e.message)}</div>`;
-      }
+
+    function statuses() {
+      try { return JSON.parse(localStorage.getItem(STATUS_KEY)) || {}; }
+      catch { return {}; }
     }
-    function visibleItems(items) {
-      return (items || []).filter(item => !state.hiddenIds.has(item.id));
+
+    async function api(path, options) {
+      const response = await fetch(path, options);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.json();
     }
-    function renderStats() {
-      const categories = state.data ? state.data.categories || [] : [];
-      const count = key => {
-        const cat = categories.find(c => c.key === key);
-        return visibleItems(cat ? cat.items : []).length;
-      };
-      const total = categories.reduce((sum, cat) => sum + visibleItems(cat.items).length, 0);
-      document.getElementById('statusRow').innerHTML = `
-        <div class="stat"><strong>${total}</strong><span>推荐文章</span></div>
-        <div class="stat"><strong>${count('must_read')}</strong><span>今日必看</span></div>
-        <div class="stat"><strong>${count('related_old')}</strong><span>相关旧知</span></div>
-        <div class="stat"><strong>${count('tidy_value')}</strong><span>待整理</span></div>
-      `;
+
+    function feedback(id, action, extra = {}) {
+      return api('/api/recommendations/feedback', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+        body: JSON.stringify({
+          article_id: id, action, context: 'recommendations_page',
+          recommendation_date: state.date, extra
+        })
+      });
     }
-    function render() {
-      renderStats();
-      const categories = (state.data && state.data.categories || [])
-        .map(cat => ({ ...cat, items: visibleItems(cat.items) }))
-        .filter(cat => cat.items.length);
-      if (!categories.length) {
-        document.getElementById('content').innerHTML = '<div class="empty">这一批已经处理完了，可以换一批。</div>';
+
+    function openArticle(item, ask = false) {
+      if (!item) return;
+      feedback(item.id, 'opened', ask ? { action: 'ask' } : {}).catch(() => toast('未能记录阅读反馈'));
+      if (!embedded) {
+        location.assign(`/?open_reading_article=${item.id}${ask ? '&ask_article=1' : ''}`);
         return;
       }
-      document.getElementById('content').innerHTML = categories.map(cat => `
-        <section class="category">
+      window.parent.postMessage({
+        type: ask ? 'recommendationAskArticle' : 'openArticle', source: 'recommendations',
+        id: item.id, title: item.title || '文章详情'
+      }, location.origin);
+    }
+
+    function markStatus(item, status, card) {
+      const store = statuses();
+      if (store[item.id] === status) return;
+      store[item.id] = status;
+      try { localStorage.setItem(STATUS_KEY, JSON.stringify(store)); }
+      catch { toast('无法保存阅读状态，请检查本机存储空间'); return; }
+      if (embedded) window.parent.postMessage({ type: 'recommendationSetStatus', id: item.id, status }, location.origin);
+      else toast(status === 'done' ? '已整理' : '已加入待读');
+      updateStatus(card, status);
+      feedback(item.id, status === 'done' ? 'done' : 'read').catch(() => toast('状态已保存，推荐反馈未同步'));
+    }
+
+    function updateStatus(card, status) {
+      card.querySelectorAll('[aria-pressed]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.action === status));
+      });
+      card.querySelector('.status').textContent = statusLabel(status);
+    }
+    window.addEventListener('storage', e => {
+      if (e.key !== STATUS_KEY && e.key !== null) return;
+      const store = statuses();
+      content.querySelectorAll('.card').forEach(card => updateStatus(card, store[card.dataset.id]));
+    });
+
+    function renderHeader() {
+      const date = new Date(state.date + 'T12:00:00');
+      byId('weekday').textContent = date.toLocaleDateString('zh-CN', { weekday: 'short' });
+      byId('day').textContent = date.getDate();
+      const month = date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
+      byId('subtitle').textContent = `${month} · 第 ${state.round} 轮 · ${visible().length} 篇`;
+      start.disabled = !visible().length;
+      start.title = visible()[0]?.title || '暂无可读文章';
+    }
+
+    function renderCard(item, store) {
+      const title = escapeHtml(item.title || '未命名文章');
+      const domains = item.domains || [];
+      const source = escapeHtml(item.source_label);
+      const summary = escapeHtml((item.summary || '').replace(/\*\*(.+?)\*\*/g, '$1')
+        .replace(/^\s*#{1,6}\s+/gm, '').replace(/\s+/g, ' ').trim());
+      const date = (item.created_at || '').slice(0, 10);
+      const length = ({'短读':'短篇', '中等':'中篇', '长读':'长篇', '重读':'超长篇'})[item.reading_load] || item.reading_load;
+      const reason = escapeHtml(item.reason);
+      const status = store[item.id];
+      const action = (key, label, tooltip = label) => {
+        const pressed = key === 'reading' || key === 'done' ? `aria-pressed="${status === key}"` : '';
+        return `<button class="${key}" data-action="${key}" title="${tooltip}" aria-label="${label}" ${pressed}>
+          ${icon(key)}${key !== 'dismiss' ? `<span>${label}</span>` : ''}
+        </button>`;
+      };
+      return `<article class="card" data-id="${item.id}" aria-labelledby="title-${item.id}">
+        <div class="meta">
+          <span class="domain" title="${escapeHtml(domains.join(' · '))}">${escapeHtml(domains[0] || '未分类')}</span>
+          ${domains[1] ? `<span class="subject">${escapeHtml(domains[1])}</span>` : ''}
+          <span class="date">${date ? escapeHtml(date.replaceAll('-', '.')) + ' 收录' : ''}</span>
+          <span class="length">${escapeHtml(length)}</span>
+        </div>
+        <h3 id="title-${item.id}"><button class="title" data-action="open" title="${title}">${title}</button></h3>
+        <p class="summary">${summary}</p>
+        <div class="info">
+          <div class="reason" title="${reason}">${icon('reason')}<span>${reason}</span></div>
+          ${source && source !== title ? `<span class="source" title="${source}">${source}</span>` : ''}
+          <span class="status">${statusLabel(status)}</span>
+        </div>
+        <div class="card-actions">
+          ${action('open', '阅读', '打开文章')}${action('reading', '待读', '标为待读')}
+          ${action('done', '已整理', '标为已整理')}${action('ask', '问答', '针对本文提问')}
+          ${action('swap', '换一篇')}${action('dismiss', '不感兴趣', '不感兴趣，45 天内不再推荐')}
+        </div>
+      </article>`;
+    }
+
+    function render() {
+      renderHeader();
+      const store = statuses();
+      content.innerHTML = state.categories.filter(group => group.items.length).map(group => `
+        <section class="category" data-group="${group.key}">
           <div class="category-head">
-            <h2>${escapeHtml(cat.title)}</h2>
-            <span class="category-hint">${escapeHtml(cat.hint)}</span>
+            <h2>${icon(group.key)}${escapeHtml(group.title)}<span class="count">${group.items.length} 篇</span></h2>
+            <p class="hint">${escapeHtml(group.hint)}</p>
           </div>
-          <div class="grid">
-            ${cat.items.map(renderCard).join('')}
-          </div>
-        </section>
-      `).join('');
+          <div class="grid">${group.items.map(item => renderCard(item, store)).join('')}</div>
+        </section>`).join('') || '<p class="message">暂无可推荐的文章</p>';
     }
-    function renderCard(item) {
-      const domains = (item.domains || []).slice(0, 3).map(d => `<span>${escapeHtml(d)}</span>`).join('');
-      const status = getArticleStatus(item.id);
-      return `
-        <article class="card" data-id="${item.id}">
-          <div class="card-top">
-            <div class="title" onclick="openArticle(${item.id})">${escapeHtml(item.title || '未命名文章')}</div>
-            <div class="score">${Math.round(item.score || 0)}</div>
-          </div>
-          <div class="reason">${escapeHtml(item.reason || '适合今日回看')}</div>
-          <div class="summary">${escapeHtml(truncate(item.summary || '暂无摘要', 150))}</div>
-          <div class="meta">
-            ${domains}
-            <span>${escapeHtml(item.source_label || '知识库')}</span>
-            <span>${escapeHtml(item.reading_load || '中等')}</span>
-            <span>${escapeHtml(statusLabel(status))}</span>
-          </div>
-          <div class="card-actions">
-            <button class="primary" onclick="openArticle(${item.id})">打开</button>
-            <button onclick="markStatus(${item.id}, 'reading')">待读</button>
-            <button onclick="markStatus(${item.id}, 'done')">已整理</button>
-            <button onclick="askArticle(${item.id})">问答</button>
-            <button onclick="swapArticle(${item.id})">换一篇</button>
-            <button onclick="dismissArticle(${item.id})">不感兴趣</button>
-          </div>
-        </article>
-      `;
+
+    function requestRound(excluded) {
+      const params = new URLSearchParams({ limit: '12', refresh: String(state.round) });
+      if (excluded.length) params.set('exclude_ids', excluded.join(','));
+      return api('/api/recommendations/today?' + params);
     }
-    function findItem(articleId) {
-      return (state.data ? state.data.items || [] : []).find(item => item.id === articleId) || {};
+
+    function busy(value, batch = false) {
+      state.busy = value;
+      content.setAttribute('aria-busy', String(value));
+      refresh.setAttribute('aria-disabled', String(value));
+      refresh.innerHTML = icon('refresh') + (batch && state.round ? '挑选中…' : '换一批');
     }
-    async function openArticle(articleId) {
-      const item = findItem(articleId);
-      await feedback(articleId, 'opened', { title: item.title || '' });
-      window.parent.postMessage({ type: 'openArticle', source: 'recommendations', id: articleId, title: item.title || '文章详情' }, '*');
+
+    async function loadRecommendations() {
+      if (state.busy) return;
+      busy(true, true);
+      try {
+        // Only the cards that were actually on screen count as seen, never the flat reserve.
+        let seen = [...state.seen, ...visible().map(item => item.id)].slice(-240);
+        let data = await requestRound(seen);
+        if (seen.length && data.items.length < 8) {
+          if (!data.items.length && !state.seen.length && visible().length <= 8) {
+            toast('本轮已包含全部可推荐文章');
+            return;
+          }
+          // Release the oldest exclusions first so the remaining new titles still make this round.
+          seen = seen.slice(8 - data.items.length);
+          data = await requestRound(seen);
+          toast('新文章不足 8 篇，已从较早的推荐中补选');
+        }
+        state.round++;
+        state.seen = seen;
+        state.date = data.date;
+        state.categories = data.categories;
+        render();
+        window.scrollTo(0, 0);
+        content.classList.add('changed');
+      } catch (error) {
+        if (state.round) toast('换批失败，已保留当前推荐');
+        else content.innerHTML = '<div class="message">暂时无法加载推荐<br><button class="retry" data-action="retry">重新加载</button></div>';
+      } finally {
+        refresh.disabled = false;
+        busy(false);
+      }
     }
-    async function markStatus(articleId, status) {
-      setArticleStatus(articleId, status);
-      await feedback(articleId, status === 'done' ? 'done' : 'read');
-      toast(status === 'done' ? '已标为已整理' : '已标为待读');
-      render();
+
+    async function replaceCard(item, card, dismiss) {
+      if (state.busy) return;
+      const group = state.categories.find(g => g.items.includes(item));
+      const index = group.items.indexOf(item);
+      const current = visible().map(i => i.id);
+      const restoreFocus = card.contains(document.activeElement);
+      busy(true);
+      try {
+        let data = await requestRound([...state.seen, ...current]);
+        if (!data.items.length && state.seen.length) data = await requestRound(current);
+        let next = data.categories.find(g => g.key === group.key)?.items[0];
+        const main = group.key === 'must_read' || group.key === 'related_old';
+        if (main && !next) next = data.items[0];
+        const spare = main && !next && state.categories.slice(2).find(g => g.items.length);
+        if (spare) next = spare.items.at(-1);
+        if (!next && !dismiss) { toast('没有其他可替换的文章'); return; }
+        await feedback(item.id, dismiss ? 'not_interested' : 'skipped');
+        if (next) state.seen = state.seen.filter(id => id !== next.id);
+        if (dismiss) {
+          if (embedded) window.parent.postMessage({type: 'recommendationsUpdated'}, location.origin);
+          toast('45 天内不再推荐这篇文章');
+        } else {
+          state.seen = [...state.seen, item.id].slice(-240);
+        }
+        if (spare) spare.items.pop();
+        if (next && !spare) {
+          group.items[index] = next;
+          card.outerHTML = renderCard(next, statuses());
+          const replacement = content.querySelector(`[data-id="${next.id}"]`);
+          replacement.classList.add('changed');
+          if (restoreFocus) replacement.querySelector(dismiss ? '.title' : '.swap').focus({preventScroll:true});
+          start.title = visible()[0].title;
+        } else {
+          if (next) group.items[index] = next;
+          else group.items.splice(index, 1);
+          render();
+          if (restoreFocus) (content.querySelector(`[data-id="${next?.id}"] .title`) || refresh).focus();
+        }
+      } catch (error) {
+        toast('操作未完成，请重试');
+      } finally {
+        busy(false);
+      }
     }
-    async function askArticle(articleId) {
-      const item = findItem(articleId);
-      await feedback(articleId, 'opened', { action: 'ask' });
-      window.parent.postMessage({ type: 'recommendationAskArticle', id: articleId, title: item.title || '当前文章' }, '*');
-    }
-    async function swapArticle(articleId) {
-      state.hiddenIds.add(articleId);
-      await feedback(articleId, 'skipped');
-      toast('已换掉这一篇');
-      render();
-    }
-    async function dismissArticle(articleId) {
-      state.hiddenIds.add(articleId);
-      await feedback(articleId, 'not_interested');
-      toast('后续会减少推荐');
-      render();
-      window.parent.postMessage({ type: 'recommendationsUpdated' }, '*');
-    }
-    function openFirstRecommendation() {
-      const first = (state.data ? state.data.items || [] : []).find(item => !state.hiddenIds.has(item.id));
-      if (first) openArticle(first.id);
-    }
+
+    content.addEventListener('click', event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      const action = button.dataset.action;
+      if (action === 'retry') return loadRecommendations();
+      const card = button.closest('.card');
+      const item = visible().find(i => i.id === Number(card.dataset.id));
+      if (action === 'open' || action === 'ask') openArticle(item, action === 'ask');
+      if (action === 'reading' || action === 'done') markStatus(item, action, card);
+      if (action === 'swap' || action === 'dismiss') replaceCard(item, card, action === 'dismiss');
+    });
+    content.addEventListener('animationend', event => event.target.classList.remove('changed'));
+    refresh.addEventListener('click', loadRecommendations);
+    start.innerHTML = icon('open') + '开始阅读';
+    start.addEventListener('click', () => openArticle(visible()[0]));
     loadRecommendations();
   </script>
-<script src="/static/search-shortcut.js?v=2"></script>
+  <script src="/static/search-shortcut.js?v=2"></script>
 </body>
 </html>

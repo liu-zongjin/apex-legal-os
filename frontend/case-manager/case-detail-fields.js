@@ -1,8 +1,9 @@
 
 function detailHtml(tab, item) {
   if (tab === 'cases') {
-    const newCaseGuide = state.editing?.isNew ? `<div class="new-case-flow-card"><p class="new-case-flow-label">新建案件流程 · 识别后仍需填写基础信息并点击保存，才会创建案件</p><ol class="new-case-flow-steps"><li><span class="step-no">1</span><span class="step-body"><b>客户信息</b><i>选定并保存委托客户</i></span></li><li><span class="step-no">2</span><span class="step-body"><b>当事人</b><i>补委托人地位、录入对方</i></span></li><li><span class="step-no">3</span><span class="step-body"><b>案由</b><i>选择案件类型</i></span></li><li><span class="step-no">4</span><span class="step-body"><b>案件名称</b><i>自动生成，可修改</i></span></li></ol></div>` : '';
     const basicLocked = !hasCaseClient(item);
+    const awaitingClient = state.editing?.isNew && basicLocked;
+    const manualStart = awaitingClient && !state.editing.intake?.applied && state.editing.inlineSection !== 'clients';
     const basicSection = basicLocked
       ? `<section class="detail-section case-section-locked" data-case-nav="基础信息"><h3 class="case-section-head case-section-head-locked"><span>基础信息</span><button class="case-section-edit case-section-edit-disabled" type="button" title="先完成“客户信息”添加与保存后方可编辑" disabled>${caseEditIcon()}</button></h3><div class="case-edit-note">请先在下方“客户信息”选定并保存委托客户，随后补充<b>案由</b>与<b>案件名称</b>。</div></section>`
       : caseDetailSection('基础信息', 'basic', item, detailListHtml([
@@ -15,13 +16,16 @@ function detailHtml(tab, item) {
     return `
       <div class="case-detail-layout${state.editing?.isNew ? '' : ' case-detail-view'}">
       <div class="case-detail-main">
-      ${newCaseGuide}
       <section class="detail-section" id="caseAutomationPanel" data-case-nav="文件夹与文书">
         <h3>${caseDetailIcon('folder')}案件文件夹与文书</h3>
         <p class="muted">正在读取案件文件夹和归档文件…</p>
       </section>
-      ${basicSection}
-      ${caseMiniTable('客户信息', 'clients', item, ['客户名称','统一社会信用代码'], customerRows(item))}
+      ${awaitingClient ? '' : basicSection}
+      ${manualStart ? `
+        <section class="detail-section case-manual-start" id="case-detail-clients" data-case-inline-section="clients">
+          <div><h3>手动录入</h3><p>也可以手动添加委托客户，再填写当事人、案由和案件名称。</p></div>
+          <button class="btn" type="button" onclick="editCaseSection('clients')">添加客户</button>
+        </section>` : caseMiniTable('客户信息', 'clients', item, ['客户名称','统一社会信用代码'], customerRows(item))}
       ${caseMiniTable('当事人', 'parties', item, ['类别','地位','名称','统一社会信用代码/公民身份号码'], (item.parties || []).map(p => [p.party_group === 'client' ? '委托人' : '其他当事人', p.role, p.name, p.credit_code]))}
       ${caseNumbersSectionHtml(item)}
       ${caseContactHub(item, true, { inlinePins: !state.editing?.isNew })}
@@ -39,7 +43,6 @@ function detailHtml(tab, item) {
         ['案号', h => h.case_no],
         ['受理机构', h => h.court],
         ['更新时间', h => fmt(h.updated_at)],
-        ['裁判机关经办人联系方式', h => h.court_contact, true],
         ['委托方及对方联系方式', h => h.party_contact, true]
       ])}
       ${recordList('财产保全', item.preservations || [], p => `${dateOnly(p.deadline_at)} ${p.preservation_type || ''}`, [
@@ -443,7 +446,7 @@ function caseSectionHead(title, section, accessory = '') {
   const tools = editing
     ? `<span class="case-section-tools"><button class="btn" type="button" onclick="cancelCaseSectionEdit()">取消</button><button class="btn primary" type="button" onclick="saveCaseSection('${section}')">保存</button></span>`
     : locked
-      ? `<button class="case-section-edit case-section-edit-disabled" type="button" aria-label="编辑${titleText}" title="先完成“客户信息”添加与保存后方可编辑" disabled>${caseEditIcon()}</button>`
+      ? `<button class="case-section-edit case-section-edit-disabled" type="button" aria-label="编辑${titleText}" title="确认委托客户后可编辑" disabled>${caseEditIcon()}</button>`
       : `<button class="case-section-edit" type="button" onclick="editCaseSection('${section}')" aria-label="编辑${titleText}" title="编辑${titleText}">${caseEditIcon()}</button>`;
   return `<h3 class="case-section-head${locked ? ' case-section-head-locked' : ''}"><span>${caseDetailIcon(section)}${titleText}</span>${editing ? '' : accessory}${tools}</h3>`;
 }
@@ -787,17 +790,27 @@ async function prepareCaseSection(section) {
   if (section === 'parties') await loadPartyRoles();
   if (section === 'numbers') await Promise.all([loadCaseNumberTypes(), loadCourts()]);
 }
-function renderOpenCaseDetail() {
+function renderOpenCaseDetail(section = '') {
   const item = state.editing?.item;
   if (!item || state.editing?.tab !== 'cases') return;
+  const anchor = section && !state.editing.isNew && $('case-detail-' + section);
+  const body = $('drawerBody');
+  const pinned = anchor && anchor.hasAttribute('data-case-current') && state.editing.caseNavTop === Math.round(body.scrollTop);
+  const offset = pinned ? state.editing.caseSectionOffset
+    : anchor ? anchor.getBoundingClientRect().top - body.getBoundingClientRect().top : null;
+  const folder = anchor ? $('caseAutomationPanel') : null;
   hideCaseFolderMenu(false, true);
   destroyMountedClientPickers();
   setCaseDrawerTitle(item.title || (state.editing.isNew ? '新建案件' : '案件详情'));
-  renderCaseDetailBody(item);
+  renderCaseDetailBody(item, folder);
   const editingContacts = state.editing?.inlineSection === 'contacts';
   $('drawer')?.classList.toggle('contact-editing', editingContacts);
   $('drawerBody')?.querySelector('.case-detail-layout')?.classList.toggle('contact-editing', editingContacts);
   mountMasterClientPickers($('drawerBody'));
+  if (anchor) {
+    const stop = caseSectionStops().find(entry => entry.section.id === anchor.id);
+    if (stop) positionCaseSection(stop, offset);
+  }
   requestAnimationFrame(() => {
     $('drawerBody')?.querySelectorAll('.contact-notes-input, .contact-edit-memo-input').forEach(resizeContactNote);
     updateContactScrollHints($('drawerBody'));
@@ -808,8 +821,8 @@ function renderOpenCaseDetail() {
       });
     }
   });
-  if (item.id) loadCaseAutomationPanel(Number(item.id));
-  else renderCaseFolderUnboundPanel();
+  if (!item.id) renderCaseFolderUnboundPanel();
+  else if (!folder) loadCaseAutomationPanel(Number(item.id));
 }
 async function editCaseSection(section) {
   // Case fields use the existing durable pending-operation queue while offline.
@@ -820,21 +833,22 @@ async function editCaseSection(section) {
   if (!item || editor.tab !== 'cases') return;
   if (editor.saving) return toast('正在保存，请稍候');
   const requestSequence = editor.sectionLoadSequence = (editor.sectionLoadSequence || 0) + 1;
-  if (section !== 'clients' && !hasCaseClient()) return toast('请先在下方“客户信息”添加并保存客户后再编辑该字段');
+  if (section !== 'clients' && !hasCaseClient()) return toast('确认委托客户后可编辑该字段');
   try {
     await prepareCaseSection(section);
     if (state.editing !== editor || editor.sectionLoadSequence !== requestSequence || editor.saving) return;
     if (section === 'basic') { state.editing.titleTouched = false; state.editing.lastSuggestedTitle = ''; }
     state.editing.inlineSection = section;
-    renderOpenCaseDetail();
+    renderOpenCaseDetail(section);
   } catch (e) { toast(e.message || '无法打开编辑区'); }
 }
 function cancelCaseSectionEdit() {
   if (!state.editing?.item) return;
   if (state.editing.saving) return toast('正在保存，请稍候');
   state.editing.sectionLoadSequence = (state.editing.sectionLoadSequence || 0) + 1;
+  const section = state.editing.inlineSection;
   state.editing.inlineSection = '';
-  renderOpenCaseDetail();
+  renderOpenCaseDetail(section);
 }
 function readInlineParties(section) {
   const changed = [...document.querySelectorAll('[data-inline-party-row]')].map(row => ({
@@ -971,7 +985,8 @@ async function saveCaseSection(section) {
           caseHomeTrack(saved.id, 'edit');
           rememberOpenCaseDetail(state.editing.item, seriesId);
         }
-        renderOpenCaseDetail();
+        state.editing.inlineSection = '';
+        renderOpenCaseDetail(section);
         if (seriesId) await reloadSeriesWorkspace(); else await refreshAll(false);
       } else {
         if (state.editing !== editor) return;
@@ -1025,7 +1040,7 @@ async function saveCaseSection(section) {
       caseHomeTrack(saved.id, 'edit');
       rememberOpenCaseDetail(state.editing.item, seriesId);
     }
-    renderOpenCaseDetail();
+    renderOpenCaseDetail(original.id ? section : '');
     if (!original.id) $('drawerBody').scrollTop = 0;
     if (seriesId) await reloadSeriesWorkspace(); else await refreshAll(false);
   } catch (e) { if (state.editing === editor) toast(e.message || '保存失败'); }

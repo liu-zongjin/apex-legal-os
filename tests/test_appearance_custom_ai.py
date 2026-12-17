@@ -181,3 +181,34 @@ class CustomAIProviderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sent[-1][2]['model'],'wire-model')
             self.assertEqual(sent[-1][1]['Authorization'],'Bearer fixture')
             if protocol=='responses':self.assertFalse(sent[-1][2]['store']);self.assertNotIn('messages',sent[-1][2])
+
+    async def test_custom_reasoning_declarations_preserve_private_model_and_partial_updates(self):
+        args = main.AIProviderUpdate(
+            name='测试服务', api_url='https://example.test/v1', api_key='fixture-credential-only',
+            models=['private/a:v2', 'private/b'], vision_models=['private/b'],
+            reasoning_models={'private/a:v2': ['high', 'none', 'medium', 'low']})
+        public = (await main.add_custom_ai_provider(args, self.request))['provider']
+        identifier = public['id']
+        expected = {'private/a:v2': ['none', 'low', 'medium', 'high']}
+        self.assertEqual(public['reasoning_models'], expected)
+        self.assertNotIn('fixture-credential-only', json.dumps(public))
+        listing = await main.list_ai_ask_models()
+        models = next(group['models'] for group in listing['groups'] if group['provider'] == identifier)
+        self.assertEqual(models[0]['reasoning_levels'], ['fast', 'low', 'medium', 'high'])
+        self.assertNotIn('reasoning_default', models[0])
+        self.assertNotIn('reasoning_levels', models[1])
+        updated = await main.update_ai_provider(identifier, main.AIProviderUpdate(protocol='responses'), self.request)
+        self.assertEqual(updated['provider']['reasoning_models'], expected)
+        self.assertEqual(ai_custom.find(identifier)['reasoning_models'], expected)
+        for invalid in ([], {'other': ['low', 'high']}, {'private/b': 'low'}, {'private/b': ['low']},
+                        {'private/b': ['low', 'low']}, {'private/b': ['unknown', 'low']}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                ai_custom.save({'reasoning_models': invalid}, identifier)
+        self.assertEqual(ai_custom.find(identifier)['reasoning_models'], expected)
+        cleared = await main.update_ai_provider(identifier, main.AIProviderUpdate(reasoning_models={}), self.request)
+        self.assertEqual(cleared['provider']['reasoning_models'], {})
+        self.assertEqual(cleared['provider']['vision_models'], ['private/b'])
+        listing = await main.list_ai_ask_models()
+        models = next(group['models'] for group in listing['groups'] if group['provider'] == identifier)
+        self.assertNotIn('reasoning_levels', models[0])
+        self.assertEqual(ai_custom.resolve(identifier + ':private/a:v2')[1], 'fixture-credential-only')

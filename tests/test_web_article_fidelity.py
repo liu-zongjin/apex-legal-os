@@ -5,7 +5,9 @@ from unittest.mock import Mock, patch
 
 from bs4 import BeautifulSoup
 import requests
+import pytest
 
+from backend.article_authors import identify_author
 from backend.article_text import html_to_processing_text
 from backend.article_web_import import fetch_webpage
 from backend.web_article_html import extract_web_article_html
@@ -20,6 +22,80 @@ def import_fixture(url=URL, html=None):
                     apparent_encoding="utf-8", url=url)
     with patch.object(requests, "get", return_value=response):
         return fetch_webpage(url, read_pdf=Mock())
+
+
+@pytest.mark.parametrize("title,body,expected", [
+    ("【审判笔记】周宁：实务疑问", "责任编辑：李明", "周宁"),
+    ("示例大学何明 | 合同争议", "编辑：李明", "何明"),
+    ("合同实务培训PPT（周宁）", "编辑：李明", "周宁"),
+    ("周宁律师：争议处理", "原文", "周宁"),
+    ("周宁 李明：履行要点", "排版：王平", "周宁、李明"),
+    ("最高院法官会议纪要汇总", "原文", "最高人民法院"),
+    ("最高人民法院第二巡回法庭法官会议纪要", "原文", "最高人民法院"),
+    ("广东高院发布典型案例", "原文", "广东省高级人民法院"),
+    ("示例通知", "发文机关：广东高院", "广东省高级人民法院"),
+    ("住建部对有关问题的答复", "原文", "住建部"),
+    ("中国人民银行公告", "原文", "中国人民银行"),
+    ("最高院法官会议纪要汇总", "本文作者：周宁（示例大学）、王明（示例所）", "周宁、王明"),
+    ("解读要点", "原文作者：示例律师事务所 张明律师", "张明"),
+    ("解读要点", "【作者】周宁、王明等", "周宁、王明"),
+    ("解读要点", "作者：王明，李军，律师。", "王明、李军"),
+    ("最高人民法院民一庭负责人就某解释答记者问", "原文", "最高人民法院"),
+    ("示例仲裁委员会仲裁规则（2026年）", "原文", "示例仲裁委员会"),
+    ("商事仲裁：从规则到实务", "编辑：王明", "案例研究与实务"),
+    ("实务研究｜某某争议", "作者简介：王明，法学博士。", "王明"),
+    ("执行篇 | 判例汇编", "作者：未知？\n编辑：王明", "案例研究与实务"),
+    ("某法规解读", "原文提到最高人民法院发布了相关案例。", "案例研究与实务"),
+])
+def test_wechat_attribution_prioritizes_byline_then_issuer_then_profile(title, body, expected):
+    article = import_fixture(html=f"""
+      <title>微信公众平台</title><meta name="author" content="案例研究与实务">
+      <h1 id="activity-name">{title}</h1><a id="js_name">案例研究与实务</a>
+      <div id="js_content"><p>{'匿名文章的正文内容，用于验证作者提取与段落结构。' * 12}</p>
+      <p>{body}</p></div>""")
+    assert article["author"] == expected
+    assert "案例研究与实务" not in article["content"]
+
+
+def test_ai_byline_with_affiliation_wins_over_publisher_and_account():
+    text = "周宁（示例大学副教授）\n原文提到最高人民法院发布的案例。"
+    person = {"name": "周宁", "kind": "person", "evidence": "周宁（示例大学副教授）"}
+    institution = {"name": "最高人民法院", "kind": "institution", "evidence": "最高人民法院发布的案例"}
+    assert identify_author("最高院法官会议纪要汇总", text, URL, account="示例笔记", model=person).name == "周宁"
+    assert identify_author("会议纪要综述", text, URL, account="示例笔记", model=institution).name == "示例笔记"
+
+
+def test_platform_account_must_come_from_current_article():
+    for url, markup, name in [
+        (URL, '<a id="js_name">商事案例研究与专业实务交流中心</a>', "商事案例研究与专业实务交流中心"),
+        ("https://m.toutiao.com/article/1/", '<div class="article-meta"><a href="/c/user/1/">法治笔记</a></div>', "法治笔记"),
+        ("https://example.com/", '<a id="js_name">法治笔记</a>', ""),
+    ]:
+        html = '<h1>匿名资料</h1>' + markup + '<div id="js_content"><article>' + '原文分析。' * 50 + '</article></div>'
+        assert import_fixture(url, html)["author"] == name
+    text = "2025-09-01 18:00·法律观察号作品声明：个人观点、仅供参考"
+    assert identify_author("实务", text, "https://toutiao.com/article/1").name == "法律观察号"
+    assert identify_author("实务", text, "https://toutiao.com.example.test/").name == ""
+    assert identify_author("实务", "原创 周宁 法治笔记 2026年6月30日", URL).name == "周宁"
+    assert identify_author("实务", "微信公众号：今日头条", URL).name == ""
+    assert identify_author("实务", "欢迎关注公众号司法专栏", URL, model={
+        "kind": "account", "name": "司法专栏", "evidence": "欢迎关注公众号司法专栏"
+    }).name == ""
+
+
+@pytest.mark.parametrize("kind,name,quote", [
+    ("person", "王明", "责任编辑：王明"),
+    ("person", "王明", "原告王明"),
+    ("person", "王明", "作者：王明"),
+    ("institution", "最高人民法院", "根据最高人民法院发布的文件"),
+    ("institution", "最高人民法院", "最高人民法院发布的文件"),
+    ("account", "司法专栏", "欢迎订阅司法专栏"),
+    ("person", "周宁", "原告王明"),
+])
+def test_model_cannot_substitute_a_mention_for_a_signature(kind, name, quote):
+    text = "根据最高人民法院发布的文件，原告王明提出上诉。\n责任编辑：王明\n欢迎订阅司法专栏"
+    raw = dict(kind=kind, name=name, evidence=quote)
+    assert identify_author("案例讨论", text, URL, model=raw).name == ""
 
 
 def test_wechat_import_preserves_structure_and_visual_styles():

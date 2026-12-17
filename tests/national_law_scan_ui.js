@@ -235,6 +235,150 @@ async function readerRecovery(page, startURL) {
   assert.equal(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
 }
 
+async function checkInboxLayout(page) {
+  const card = page.locator('#submit-modal-card');
+  const labels = ['收录网页', '上传文件', '粘贴文件路径', '新建文章', '导入法规', '录音转写'];
+  const measure = async source => {
+    const layout = await card.evaluate(async root => {
+      await Promise.allSettled(root.getAnimations({subtree:true})
+        .filter(a => Number.isFinite(a.effect.getTiming().iterations)).map(a => a.finished));
+      const panel = root.querySelector('.tab-panel.active');
+      const nav = root.querySelector('.submit-source-tabs');
+      const tabs = [...nav.querySelectorAll('[role="tab"]')];
+      const bounds = nav.getBoundingClientRect();
+      const rects = tabs.map(el => el.getBoundingClientRect());
+      const clippedTabs = tabs.filter((tab, i) => {
+        const r = rects[i];
+        const overlaps = rects.some((other, j) => j < i && r.left < other.right && other.left < r.right
+          && r.top < other.bottom && other.top < r.bottom);
+        return overlaps || !r.width || !r.height || r.left < bounds.left || r.right > bounds.right
+          || r.top < bounds.top || r.bottom > bounds.bottom
+          || [tab, ...tab.querySelectorAll('span')].some(el => el.clientWidth &&
+            (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1));
+      }).map(el => el.id);
+      const close = root.querySelector('.submit-modal-close');
+      const actions = [...panel.querySelectorAll(':scope > .modal-actions > button')];
+      const box = el => {
+        const {x, y, width, height} = el.getBoundingClientRect();
+        return [x, y, width, height].map(Math.round);
+      };
+      const reachable = [close, ...actions].every(el => {
+        const {x, y, width, height} = el.getBoundingClientRect();
+        return x >= 0 && y >= 0 && x + width <= innerWidth && y + height <= innerHeight
+          && el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      });
+      // Read the inner controls first so WebKit accounts for a newly visible vertical scrollbar.
+      const overflow = [root, nav, panel, ...panel.querySelectorAll('div,button,.file-selected')].reverse()
+        .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 2)
+        .map(el => [el.id || el.className, el.scrollWidth, el.clientWidth]);
+      return {panel:panel.id, frame:[root, nav, close].map(box), actions:actions.map(box), reachable, overflow,
+        clippedTabs, labels:tabs.map(tab => tab.innerText.trim())};
+    });
+    assert.equal(layout.panel, 'panel-' + source);
+    assert(layout.reachable, source + ' buttons clipped or covered');
+    assert.deepEqual(layout.overflow, [], source + ' horizontal overflow');
+    assert.deepEqual(layout.clippedTabs, [], source + ' tabs outside navigation, overlapping or truncated');
+    assert.deepEqual(layout.labels, labels, source + ' visible source labels');
+    return layout;
+  };
+  const baseline = await measure('url');
+  assert.equal(baseline.actions.length, 2);
+  const nav = card.locator('.submit-source-tabs');
+  for (const name of labels) {
+    assert.equal((await nav.getByRole('tab', {name, exact:true}).innerText()).trim(), name);
+  }
+  await nav.getByRole('tab').first().focus();
+  for (const [key, id] of [['ArrowDown', 'tab-file'], ['ArrowUp', 'tab-url']]) {
+    await page.keyboard.press(key);
+    assert.equal(await nav.locator('[aria-selected="true"]:focus').getAttribute('id'), id);
+  }
+  await card.locator('#btn-submit-url').focus();
+  await page.keyboard.press('Tab');
+  assert(await card.locator('.submit-modal-close').evaluate(el => document.activeElement === el));
+  await page.keyboard.press('Shift+Tab');
+  assert(await card.locator('#btn-submit-url').evaluate(el => document.activeElement === el));
+  const settings = card.locator('[onclick*="toggleFeishuArticleSettings"]');
+  await settings.click();
+  await card.locator('#feishu-article-form-url').scrollIntoViewIfNeeded();
+  assert.deepEqual(await measure('url'), baseline, 'Expanding Feishu settings moved the dialog or buttons');
+  await settings.click();
+  for (const source of ['file', 'localpath', 'blank', 'recording', 'national-law']) {
+    await card.locator('#tab-' + source).click();
+    const layout = await measure(source);
+    assert.deepEqual(layout.frame, baseline.frame, source + ' moved the dialog or navigation');
+    if (source !== 'national-law') assert.deepEqual(layout.actions, baseline.actions, source + ' moved the footer buttons');
+    if (source === 'file') {
+      await page.locator('#file-input').setInputFiles({
+        name: '匿名文档' + 'v'.repeat(120) + '.pdf', mimeType: 'application/pdf', buffer: Buffer.from('fixture')
+      });
+      assert.deepEqual(await measure(source), layout, 'Long file name moved the dialog or buttons');
+      // Resolve an import after switching pages. The originating panel owns its status and button.
+      let finish;
+      const wait = new Promise(resolve => { finish = resolve; });
+      await page.route('**/api/submit/file', async route => {
+        await wait;
+        return route.fulfill({json:{success:true, title:'匿名文档', domains:[], summary:'示例'}});
+      }, {times:1});
+      await card.locator('#btn-submit-file').click();
+      await card.locator('#panel-file .submit-progress').waitFor();
+      await card.locator('#tab-blank').click();
+      finish();
+      await card.locator('#btn-submit-file:enabled').waitFor({state:'attached'});
+      assert.equal(await card.locator('.submit-result:visible, .submit-progress:visible').count(), 0);
+      await card.locator('#tab-file').click();
+      await card.locator('#panel-file .submit-result').getByText('匿名文档').waitFor();
+      assert.deepEqual(await measure(source), layout, 'Returning to a result moved the dialog or buttons');
+    }
+  }
+}
+
+async function checkCollectedLaws(page, width) {
+  const items = Array.from({length:73}, (_, i) => ({
+    id: 173 - i, bbbs: 'fixture-' + i, is_candidate: true,
+    title: i ? '示例市公共服务管理规定（样本' + i + '）' : '示例市人民代表大会常务委员会关于加强公共文化设施管理的若干规定',
+    issuer: law.issuer, category: law.category, status_label: law.status_label, effective_at: law.effective_at
+  }));
+  const list = page.locator('#national-law-collected');
+  const checkPage = async index => {
+    const rows = list.locator('.national-law-card');
+    assert.match(await list.innerText(), /73\s*部/);
+    assert.equal((await list.locator('.national-law-pages span').innerText()).replace(/\s/g, ''), (index + 1) + '/15');
+    const expected = items.slice(index * 5, index * 5 + 5);
+    assert.deepEqual(await rows.locator('h4').allInnerTexts(), expected.map(item => item.title));
+    assert.equal(await rows.getByRole('button', {name:'打开正文'}).count(), 5);
+    if (width < 1024) return;
+    for (const text of await rows.allInnerTexts()) {
+      for (const value of [law.issuer, law.category, law.status_label, law.effective_at]) assert(text.includes(value), text);
+      assert.doesNotMatch(text, /公布/);
+    }
+    const clipped = await page.locator('#national-law-search').evaluate(root => {
+      const bounds = root.getBoundingClientRect();
+      const rows = [...root.querySelectorAll('#national-law-collected .national-law-card')];
+      const hidden = rows.filter(row => {
+        const r = row.getBoundingClientRect();
+        return !r.height || r.top < bounds.top || r.bottom > bounds.bottom || r.bottom > innerHeight
+          || [row, ...row.querySelectorAll('h4, .national-law-card-meta')].some(el =>
+            !el.clientWidth || el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
+      });
+      return {scroll:root.scrollTop, overflow:Math.max(0, root.scrollHeight - root.clientHeight), hidden:hidden.map(row => row.dataset.bbbs)};
+    });
+    assert.deepEqual(clipped, {scroll:0, overflow:0, hidden:[]}, 'Five collected laws should fit without scrolling');
+  };
+  // Wait for the initial library request before substituting one anonymous response.
+  await page.locator('#national-law-library-items .national-law-library-item').first().waitFor({state:'attached'});
+  await page.route('**/api/national-laws/library', route => route.fulfill({json:{items}}), {times:1});
+  await page.evaluate(() => loadNationalLawLibrary());
+  try {
+    await checkPage(0);
+    await list.getByRole('button', {name:'下一页'}).click();
+    await checkPage(1);
+    await list.getByRole('button', {name:'上一页'}).click();
+    await checkPage(0);
+  } finally {
+    await page.evaluate(() => loadNationalLawLibrary());
+  }
+}
+
 async function inbox(browser, width, dark) {
   const nativeShell = browser.browserType().name() === 'webkit';
   const page = await browser.newPage({ viewport: { width, height: width === 1024 ? 768 : 900 },
@@ -319,7 +463,8 @@ async function inbox(browser, width, dark) {
     }
     await page.goto(startURL);
     await page.evaluate(() => openSubmitModal());
-    await page.locator('#tab-national-law').click();
+    await checkInboxLayout(page);
+    await checkCollectedLaws(page, width);
     const panel = page.locator('#panel-national-law');
     const query = page.locator('#national-law-query');
     await query.fill('公共文化');

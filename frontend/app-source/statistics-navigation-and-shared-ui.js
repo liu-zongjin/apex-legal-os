@@ -45,7 +45,8 @@ window.addEventListener('message', function(event) {
     openAskPanel();
   } else if (data.type === 'recommendationSetStatus') {
     setArticleStatus(data.id, data.status || 'reading');
-    showToast(data.status === 'done' ? '已标为已整理' : '已标为待读');
+    if (homeRecommendationItems.some(item => item.id === data.id)) renderHomeRecommendations();
+    showToast(data.status === 'done' ? '已整理' : '已加入待读');
   } else if (data.type === 'recommendationsUpdated') {
     loadHomeRecommendations(0);
   } else if (data.type === 'openCourtOnline') {

@@ -243,6 +243,59 @@ async function checkLaunchWorkspace(page) {
   await cold.close();
 }
 
+async function checkNavigationShortcuts(page) {
+  await page.goto(origin + '/?native-shell=1');
+  await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
+  const bindings = await page.evaluate(async () => {
+    renderShortcutKeyboard();
+    for (const [key,action] of Object.entries({
+      ArrowLeft:'page_back',ArrowRight:'page_forward',ArrowUp:'toggle_sidebar',ArrowDown:'toggle_sidebar'
+    })) {
+      openShortcutEditor(key);
+      document.getElementById('shortcut-action-select').value = action;
+      await saveShortcutEditor();
+    }
+    return [document.querySelectorAll('#shortcut-keyboard .shortcut-key').length,
+      Object.keys(loadShortcutBindings()).filter(key => key.startsWith('Arrow')).length];
+  });
+  assert.deepEqual(bindings, [42,4]);
+  assert.equal(await page.locator('.shortcut-key-row-5 .shortcut-key.bound').count(), 4);
+  await page.evaluate(() => openSettingsModal('shortcuts'));
+  const arrows = page.locator('.shortcut-key-row-5');
+  await arrows.scrollIntoViewIfNeeded();
+  const modifier = await page.evaluate(() => SHORTCUT_WINDOWS ? 'Alt + ' : '⌥');
+  assert.deepEqual(await arrows.locator('.shortcut-key-combo').allTextContents(),
+    ['←', '↑', '↓', '→'].map(key => '已绑定 · ' + modifier + key));
+  assert(await arrows.locator('strong, .shortcut-key-combo').evaluateAll(labels =>
+    labels.every(el => el.scrollWidth <= el.clientWidth + 1)));
+  await page.evaluate(() => closeSettingsModal());
+  await page.evaluate(() => activateCaseHome());
+  const frame = page.frameLocator('.tab-page.active > iframe.tab-iframe');
+  await frame.locator('#caseHome').waitFor();
+  const source = await page.evaluate(() => tabState.activeTabId);
+  const body = frame.locator('body');
+  await body.press('Alt+ArrowUp');
+  await page.waitForFunction(() => document.getElementById('sidebar').offsetWidth >= 239);
+  await body.press('Alt+ArrowDown');
+  await expectRailWidth(page);
+  await frame.locator('#tabs [data-tab="cases"]').click();
+  const search = frame.locator('.jm-search-field [data-apex-page-search]');
+  await search.fill('匿名');
+  await search.press('Alt+ArrowLeft');
+  assert.equal(await page.evaluate(() => tabState.activeTabId), source);
+  await frame.locator('#tabs [data-tab="cases"]').press('Alt+ArrowLeft');
+  await page.waitForFunction(() => tabState.activeTabId === 'main');
+  await page.locator('body').press('Alt+ArrowRight');
+  await search.waitFor();
+  assert.equal(await search.inputValue(), '匿名');
+  assert.equal(await page.evaluate(() => tabState.activeTabId), source);
+  await frame.locator('#tabs [data-tab="cases"]').press('Alt+ArrowLeft');
+  await page.waitForFunction(() => tabState.activeTabId === 'main');
+  await page.evaluate(() => openArticleInTab(42, '合同审查要点'));
+  await page.locator('body').press('Alt+ArrowRight');
+  await page.locator('.tab-page.active .tab-article-body').waitFor();
+}
+
 async function checkHubReturn(page) {
   await page.goto(origin + '/?native-shell=1');
   await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
@@ -393,6 +446,10 @@ async function checkLaunchStorage(browser) {
   const page = await start(1);
   await page.evaluate(() => openRegisteredLegalTool('case_manager'));
   await page.frameLocator('.tab-page.active > iframe').locator('#caseHome').waitFor();
+  // Leave an older, valid binding in Web Storage before it fills up.
+  await page.evaluate(() => saveShortcutBindings({
+    ...loadShortcutBindings(), b: { actionId: 'notes', modifiers: ['meta'] },
+  }));
   // Exercise real Web Storage quota rather than simulating only the setter exception.
   const size = await page.evaluate(() => {
     let bytes = 0;
@@ -406,6 +463,19 @@ async function checkLaunchStorage(browser) {
     return bytes;
   });
   assert(size > 0 && size < 12 * 1024 * 1024);
+  await page.evaluate(() => openSettingsModal('shortcuts'));
+  const count = Number(await page.locator('#shortcut-bound-count').innerText());
+  await page.getByRole('button', { name: '←，未绑定' }).click();
+  await page.locator('#shortcut-action-select').click();
+  await page.getByRole('combobox', { name: '搜索执行动作' }).fill('返回到上一页面');
+  await page.locator('.settings-choices [role=option]').click();
+  await page.locator('.shortcut-save-button').click();
+  await page.locator('#shortcut-editor').waitFor({ state: 'hidden' });
+  const left = p => p.locator('.shortcut-key-row-5 .shortcut-key').first();
+  assert.equal(await left(page).locator('strong').innerText(), '返回到上一页面');
+  assert.match(await left(page).innerText(), /已绑定/);
+  assert.equal(Number(await page.locator('#shortcut-bound-count').innerText()), count + 1);
+  await page.evaluate(() => closeSettingsModal());
   await page.evaluate(() => openSettingsModal('appearance'));
   await page.locator('#settings-section-launch .settings-section-head').click();
   const choice = page.locator('[data-launch-workspace="case"]');
@@ -428,6 +498,22 @@ async function checkLaunchStorage(browser) {
   await cold.frameLocator('.tab-page.active > iframe').locator('#caseHome').waitFor();
   assert.deepEqual(await cold.evaluate(() => tabState.tabs.map(t => t.id)), ids);
   assert.deepEqual(await cold.evaluate(() => [getLaunchWorkspace(), launchWhenReadyEnabled(), getLaunchDurationMs()]), ['case', false, 2500]);
+  await cold.evaluate(() => openSettingsModal('shortcuts'));
+  assert.match(await left(cold).innerText(), /已绑定/);
+  assert.equal(await cold.locator('.shortcut-key-row-5 .bound').count(), 1);
+  assert.equal(await cold.evaluate(() => loadShortcutBindings().b.actionId), 'notes');
+  await cold.evaluate(() => setShortcutKeyFilter('bound'));
+  assert.equal(await cold.locator('.shortcut-key-row-5 .shortcut-key').count(), 1);
+  await cold.evaluate(() => setShortcutKeyFilter('all'));
+  await cold.evaluate(() => replaceShortcutModifiers());
+  assert.deepEqual(await cold.evaluate(() => loadShortcutBindings().ArrowLeft.modifiers),
+    [await cold.evaluate(() => SHORTCUT_WINDOWS ? 'ctrl' : 'meta')]);
+  await left(cold).click();
+  assert.equal(await cold.locator('#shortcut-action-select').inputValue(), 'page_back');
+  await cold.locator('.shortcut-unbind-button').click();
+  await cold.locator('#shortcut-editor').waitFor({ state: 'hidden' });
+  assert.match(await left(cold).innerText(), /未绑定/);
+  await cold.evaluate(() => closeSettingsModal());
   await cold.evaluate(async () => {
     // Available storage again must not revive an old preference. The last click wins.
     localStorage.removeItem('test-mail-cache');
@@ -447,11 +533,23 @@ async function checkLaunchStorage(browser) {
       if (this.name === 'stella-local-workspace') throw new DOMException('blocked', 'SecurityError');
       return transaction.apply(this, args);
     };
-    try { await setLaunchWorkspace('case'); }
+    try {
+      await setLaunchWorkspace('case');
+      openSettingsModal('shortcuts');
+      openShortcutEditor('ArrowRight');
+      document.getElementById('shortcut-action-select').value = 'page_forward';
+      await saveShortcutEditor();
+    }
     finally { Storage.prototype.setItem = write; IDBDatabase.prototype.transaction = transaction; }
   });
   assert.equal(await knowledge.evaluate(() => getLaunchWorkspace()), 'knowledge');
   assert.match(await knowledge.locator('#toast-container').innerText(), /无法保存启动设置/);
+  assert.match(await knowledge.locator('#toast-container').innerText(), /快捷键未保存/);
+  assert.equal(await knowledge.locator('#shortcut-action-select').inputValue(), 'page_forward');
+  assert.equal(await knowledge.locator('.shortcut-key-row-5 .bound').count(), 0);
+  await knowledge.evaluate(() => resetShortcutBindings());
+  const reset = await start(4);
+  assert.deepEqual(await reset.evaluate(() => loadShortcutBindings()), await reset.evaluate(() => cloneDefaultShortcutBindings()));
   await ctx.close();
 }
 
@@ -463,7 +561,7 @@ async function checkLaunchStorage(browser) {
   for (const [name, engine, options] of browsers) {
     const browser = await engine.launch(options);
     try {
-      for (const check of [checkHubReturn, checkCaseHomeNavigation, checkCaseHomeTouch, checkLaunchWorkspace]) {
+      for (const check of [checkNavigationShortcuts, checkHubReturn, checkCaseHomeNavigation, checkCaseHomeTouch, checkLaunchWorkspace]) {
         const hasTouch = check === checkCaseHomeTouch;
         const viewport = hasTouch ? { width: 390, height: 844 } : { width: 1280, height: 800 };
         const startup = await browser.newContext({ viewport, hasTouch, serviceWorkers: 'block', reducedMotion: 'reduce' });
@@ -492,7 +590,21 @@ async function checkLaunchStorage(browser) {
       await checkDesktopTabBar(page);
       await capture('stella-home.png');
       await page.emulateMedia({ reducedMotion: 'no-preference' });
-      await page.evaluate(() => openArticleInTab(42, '合同审查要点'));
+      const moved = await page.evaluate(async () => {
+        // Let the media change event settle before starting the transition.
+        await new Promise(requestAnimationFrame);
+        openArticleInTab(42, '合同审查要点');
+        const sidebar = document.getElementById('sidebar');
+        while (sidebar.hasAttribute('data-sidebar-motion')) {
+          await new Promise(requestAnimationFrame);
+          const box = sidebar.getBoundingClientRect();
+          if (box.width > 62 && box.width < 238) {
+            return Math.abs(document.getElementById('tab-content-area').getBoundingClientRect().left - box.right) < 1;
+          }
+        }
+        return false;
+      });
+      assert(moved, 'opening a page should smoothly collapse the sidebar and move the content together');
       await expectRailWidth(page);
       await page.locator('.tab-article-body').waitFor();
       assert.equal(await rail(page, 'all').getAttribute('aria-current'), 'true');
@@ -575,7 +687,7 @@ async function checkLaunchStorage(browser) {
       await capture('stella-article-directory.png');
       await page.locator('#domain-list .directory-label').getByText('合同法').click();
       await page.waitForFunction(() => tabState.activeTabId === 'main' && state.domain === '合同法');
-      assert.equal(await rail(page, 'domain').isVisible(), false);
+      await rail(page, 'domain').waitFor({ state: 'hidden' });
       await page.waitForFunction(() => document.querySelector('#sidebar').getBoundingClientRect().width >= 239);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.evaluate(() => openArticleInTab(42, '合同审查要点'));
@@ -696,8 +808,10 @@ async function checkLaunchStorage(browser) {
         await expectRailWidth(page);
         assert.deepEqual(await page.evaluate(() => tabState.tabs.map(tab => tab.id)), openTabs);
         assert.equal(await page.locator('#ask-input').inputValue(), '未发送的匿名草稿');
+        // Each AI tab reloads in turn, so the second page already has a new timestamp.
+        const previousReload = new URL(page.url()).searchParams.get('reload');
         await Promise.all([
-          page.waitForURL(url => url.searchParams.get('reload') !== '100'),
+          page.waitForURL(url => url.searchParams.has('reload') && url.searchParams.get('reload') !== previousReload),
           page.keyboard.press('Alt+Meta+r'),
         ]);
         await checkAiPosition(page, type, id, key);

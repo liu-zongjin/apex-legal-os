@@ -133,31 +133,34 @@ function ensureAskCaseFilePicker() {
   overlay.id = 'ask-case-file-picker';
   overlay.className = 'case-timeline-modal-overlay ask-case-file-picker-overlay';
   overlay.onclick = event => { if (event.target === overlay) closeAskCaseFilePicker(); };
-  overlay.innerHTML = `<section class="case-timeline-modal ask-case-file-picker" role="dialog" aria-modal="true" aria-labelledby="ask-case-file-picker-title">
+  overlay.innerHTML = `<section class="case-timeline-modal ask-case-file-picker apf-picker" role="dialog" aria-modal="true" aria-labelledby="ask-case-file-picker-title">
     <header class="ask-case-file-picker-header">
-      <div>
+      <span class="ask-case-file-emblem" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round"><path d="M2.5 17.5V6.25A2.25 2.25 0 0 1 4.75 4h4.5l2.5 2.5H19a2 2 0 0 1 2 2V10"/><path d="M2.5 17.5 4.4 11a1.5 1.5 0 0 1 1.45-1.1h15a1.25 1.25 0 0 1 1.2 1.6l-1.85 6.9A2.1 2.1 0 0 1 18.15 20H4.5a2 2 0 0 1-2-2.5Z"/></svg></span>
+      <div class="ask-case-file-titles">
         <div class="ask-case-file-picker-heading"><h2 id="ask-case-file-picker-title">选择案件</h2><span id="ask-case-file-picker-step">第 1 步，共 2 步</span></div>
-        <p id="ask-case-file-picker-intro">仅显示已绑定本地文件夹的在办案件</p>
+        <p id="ask-case-file-picker-intro">已绑定本地文件夹的在办案件</p>
+        <div class="ask-case-file-current" id="ask-case-file-current" hidden>
+          <div class="ask-case-file-current-name"><strong id="ask-case-file-case-name"></strong><span id="ask-case-file-case-tags"></span></div>
+          <button class="ask-case-file-back" type="button" onclick="askCaseFilePickerBack()"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m9.5 4-4 4 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>更换案件</button>
+        </div>
       </div>
       <button type="button" class="case-timeline-icon-btn ask-case-file-picker-close" onclick="closeAskCaseFilePicker()" aria-label="关闭案件文件选择器"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
     </header>
     <div class="ask-case-file-picker-toolbar">
-      <div class="ask-case-file-current" id="ask-case-file-current" hidden>
-        <div class="ask-case-file-current-name"><strong id="ask-case-file-case-name"></strong><span id="ask-case-file-case-tags"></span></div>
-        <button class="ask-case-file-back" type="button" onclick="askCaseFilePickerBack()"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m9.5 4-4 4 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>更换案件</button>
-      </div>
-      <label class="article-case-link-searchbox"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4"/></svg><input id="ask-case-file-search" type="search" aria-label="搜索案件名称" placeholder="搜索案件名称" oninput="filterAskCaseFilePicker(this.value)"></label>
+      <label class="apf-search"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4"/></svg><input id="ask-case-file-search" type="search" aria-label="搜索案件名称" placeholder="搜索案件名称" oninput="filterAskCaseFilePicker(this.value)"></label>
     </div>
-    <label id="ask-case-file-whole-row" hidden>
-      <input type="checkbox" id="ask-case-file-whole" aria-labelledby="ask-case-file-whole-label" aria-describedby="ask-case-file-whole-description" onchange="toggleAskCaseWholeFolder(this.checked)">
-      <span><strong id="ask-case-file-whole-label">使用整个案件文件夹</strong><small id="ask-case-file-whole-description">包含子文件夹，排除 Stella 办案成果</small></span>
-    </label>
-    <div id="ask-case-read-mode" hidden>
-      <div role="group" aria-label="案件文件阅读方式" aria-describedby="ask-case-read-hint">
-        <button type="button" data-case-read-mode="smart" onclick="setAskCaseReadMode('smart')">智能检索</button>
-        <button type="button" data-case-read-mode="full" onclick="setAskCaseReadMode('full')">全卷审阅</button>
+    <div class="ask-case-file-scope">
+      <label id="ask-case-file-whole-row" hidden>
+        <input type="checkbox" class="apf-check" id="ask-case-file-whole" aria-labelledby="ask-case-file-whole-label" aria-describedby="ask-case-file-whole-description" onchange="toggleAskCaseWholeFolder(this.checked)">
+        <span><strong id="ask-case-file-whole-label">使用整个案件文件夹</strong><small id="ask-case-file-whole-description">包含子文件夹，排除 Stella 办案成果</small></span>
+      </label>
+      <div id="ask-case-read-mode" hidden>
+        <div role="group" aria-label="案件文件阅读方式" aria-describedby="ask-case-read-hint">
+          <button type="button" data-case-read-mode="smart" onclick="setAskCaseReadMode('smart')">智能检索</button>
+          <button type="button" data-case-read-mode="full" onclick="setAskCaseReadMode('full')">全卷审阅</button>
+        </div>
+        <small id="ask-case-read-hint" role="status"></small>
       </div>
-      <small id="ask-case-read-hint" role="status"></small>
     </div>
     <div class="ask-case-file-picker-path" id="ask-case-file-picker-path" role="status" hidden>文件列表</div>
     <div class="ask-case-file-picker-list" id="ask-case-file-picker-list"></div>
@@ -168,6 +171,10 @@ function ensureAskCaseFilePicker() {
       <button type="button" class="case-timeline-btn primary" id="ask-case-file-picker-confirm" onclick="confirmAskCaseFiles()" disabled>使用所选文件</button>
     </footer>
   </section>`;
+  ApexFilePicker.attach(overlay.querySelector('#ask-case-file-picker-list'), {
+    change: toggleAskCaseFile,
+    open: (path, event, row) => row.dataset.search ? locateAskTreeFolder(path) : toggleAskTreeFolder(path, event),
+  });
   overlay.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -193,7 +200,7 @@ function updateAskCaseFilePickerStage(caseItem = null) {
   const quick = askCaseFilePickerState.quickWhole;
   document.getElementById('ask-case-file-picker-title').textContent = quick ? '选择整个案件文件夹' : inFiles ? '选择案件文件' : '选择案件';
   document.getElementById('ask-case-file-picker-step').hidden = caseLocked || quick;
-  document.getElementById('ask-case-file-picker-intro').textContent = quick ? '选择案件后直接启用智能检索，包含子文件夹，排除 Stella 办案成果' : '仅显示已绑定本地文件夹的在办案件';
+  document.getElementById('ask-case-file-picker-intro').textContent = quick ? '选择案件后直接启用智能检索，包含子文件夹，排除 Stella 办案成果' : '已绑定本地文件夹的在办案件';
   document.getElementById('ask-case-file-picker-step').textContent = `第 ${inFiles ? 2 : 1} 步，共 2 步`;
   document.getElementById('ask-case-file-picker-intro').hidden = inFiles;
   document.getElementById('ask-case-file-current').hidden = !inFiles;
@@ -210,7 +217,7 @@ function updateAskCaseFilePickerStage(caseItem = null) {
   document.getElementById('ask-case-file-picker-footer').hidden = !inFiles;
   const input = document.getElementById('ask-case-file-search');
   input.value = '';
-  input.placeholder = inFiles ? '搜索当前案件文件' : '搜索案件名称';
+  input.placeholder = inFiles ? '搜索当前案件文件' : '搜索案件名称、案号或当事人';
   input.setAttribute('aria-label', input.placeholder);
   if (inFiles) {
     for (const attribute of ['role', 'aria-autocomplete', 'aria-expanded', 'aria-controls']) input.removeAttribute(attribute);
@@ -254,7 +261,9 @@ function closeAskCaseFilePicker() {
   askCaseFilePickerState.caseItem = null;
   document.getElementById('ask-case-file-picker')?.classList.remove('open');
   ApexCasePicker.get(document.getElementById('ask-case-file-search'))?.close();
-  askCaseFilePickerOpener?.focus({preventScroll:true});
+  const opener = askCaseFilePickerOpener?.getClientRects().length && askCaseFilePickerOpener !== document.body
+    ? askCaseFilePickerOpener : document.getElementById('ask-files-btn');
+  opener?.focus({preventScroll:true});
   askCaseFilePickerOpener = null;
 }
 
@@ -263,11 +272,8 @@ async function renderAskCaseChoices() {
   const list = document.getElementById('ask-case-file-picker-list');
   if (!input || !list) return;
   updateAskCaseFilePickerStage();
-  const picker = ApexCasePicker.attach({ input, menu: list, inline: true,
-    items: async query => {
-      const rows = ApexCasePicker.flatten(await ApexCasePicker.load(query)).filter(item => item.folder_bound);
-      return rows;
-    }, onSelect: item => {
+  const picker = ApexCasePicker.attach({ input, menu: list, inline: true, detailed: true,
+    filter: item => item.folder_bound, onSelect: item => {
       if (askCaseFilePickerState.preparation) return;
       askCaseFilePickerState.cases = [item];
       if (askCaseFilePickerState.quickWhole) {
@@ -294,6 +300,7 @@ async function selectAskCaseForFiles(caseId, options) {
   updateAskCaseFilePickerStage(item);
   document.getElementById('ask-case-file-whole').checked = !!state.wholeCase;
   state.searchResults = [];
+  state.items = [];
   state.treeChildren = new Map();
   state.treeExpanded = new Set();
   state.treeLoading = new Set();
@@ -324,6 +331,7 @@ async function loadAskTreeChildren(path) {
     return items;
   } catch (error) {
     if (state !== askCaseFilePickerState || state.caseItem !== caseItem) return [];
+    if (!path && document.getElementById('ask-case-file-search').value.trim()) return [];
     if (!path) document.getElementById('ask-case-file-picker-list').innerHTML = `<div class="article-case-link-empty error">${escapeHtml(error.message || '文件读取失败')}</div>`;
     else showToast(error.message || '文件夹读取失败', 'error');
     return [];
@@ -335,7 +343,9 @@ function renderAskCaseFileTree() {
   const state = askCaseFilePickerState;
   const list = document.getElementById('ask-case-file-picker-list');
   if (!list || !state.caseItem) return;
-  document.getElementById('ask-case-file-picker-path').textContent = '文件列表';
+  const active = document.activeElement;
+  const focusPath = list.contains(active) && active.closest('.apf-row')?.dataset.path;
+  const scroll = list.scrollTop;
   document.getElementById('ask-case-file-case-tags').innerHTML = renderFinderTagDots(state.folderTags.get(''));
   const rows = [];
   const walk = (items, depth) => (items || []).forEach(item => {
@@ -343,67 +353,68 @@ function renderAskCaseFileTree() {
     if (item.is_directory && state.treeExpanded.has(item.path)) walk(state.treeChildren.get(item.path), depth + 1);
   });
   walk(state.items, 0);
+  document.getElementById('ask-case-file-picker-path').textContent = '文件列表 · ' + rows.length + ' 项';
   list.innerHTML = rows.join('') || '<div class="article-case-link-empty" role="status">此文件夹中没有项目</div>';
   updateAskCaseFilePickerCount();
+  list.scrollTop = scroll;
+  if (focusPath) {
+    const row = list.querySelector('.apf-row[data-path="' + CSS.escape(focusPath) + '"]');
+    row?.querySelector(active.matches('.apf-open') ? '.apf-open' : '.apf-check')?.focus({preventScroll:true});
+  }
 }
 
 function askTreeRow(item, depth, search = false) {
   const state = askCaseFilePickerState;
-  const levelClass = `depth-${Math.min(depth, 6)}`;
-  const indent = Math.min(depth, 8);
-  const path = escapeHtml(item.path);
-  const name = escapeHtml(item.name);
-  const finderTags = renderFinderTagDots(item.finder_tags);
-  if (item.is_directory) {
-    const expanded = !search && state.treeExpanded.has(item.path);
-    const loading = !search && state.treeLoading.has(item.path);
-    const children = state.treeChildren.get(item.path);
-    const tail = item.ai_excluded ? '不纳入检索' : search ? path : children ? `${children.length} 项` : '';
-    const action = search ? 'locateAskTreeFolder(this.dataset.path)' : 'toggleAskTreeFolder(this.dataset.path, event)';
-    return `<div class="ask-file-picker-row folder ${levelClass} ${expanded ? 'expanded' : ''}" data-path="${path}" style="--depth:${indent}">
-      <input type="checkbox" aria-label="选择文件夹 ${path}" title="${item.ai_excluded ? '此目录不纳入检索' : '包含此文件夹及所有子文件夹'}" ${item.ai_excluded ? 'disabled data-unavailable' : ''} onchange="toggleAskCaseFile(this.parentElement.dataset.path, this.checked)">
-      <button type="button" class="ask-folder-open" data-path="${path}" title="${search ? '定位到 ' : ''}${path}" ${search ? '' : `aria-expanded="${expanded}"`} onclick="${action}">
-        <span class="ask-tree-chevron${loading ? ' loading' : ''}"></span><span class="ask-tree-icon">${renderFinderFolderIcon(item.finder_tags)}</span><span class="ask-tree-name">${name}</span><span class="ask-tree-tail">${finderTags}<small>${tail}</small></span>
-      </button>
-    </div>`;
-  }
-  const supported = !!item.ai_supported;
-  return `<label class="ask-file-picker-row file ${levelClass} ${supported ? '' : 'disabled'}" data-path="${path}" style="--depth:${indent}" title="${path}">
-    <input type="checkbox" ${supported ? '' : 'disabled data-unavailable'} ${item.ai_excluded ? 'data-excluded' : ''} onchange="toggleAskCaseFile(this.parentElement.dataset.path, this.checked)"><span class="ask-tree-icon"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.7V5.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.8v4h4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></span><span class="ask-tree-name">${name}</span><span class="ask-tree-tail">${finderTags}<small>${supported ? search ? path : escapeHtml(item.kind || item.extension || '文件') : '暂不支持问答'}</small></span>
-  </label>`;
+  const folder = item.is_directory;
+  const unavailable = folder ? item.ai_excluded : !item.ai_supported;
+  const expanded = folder && !search ? state.treeExpanded.has(item.path) : undefined;
+  const children = state.treeChildren.get(item.path);
+  const parent = item.path.split('/').slice(0, -1).join(' / ');
+  const kind = (item.kind || item.extension || '文件').replace(/^Microsoft /, '').replace(/ 文稿$/, '');
+  const meta = folder ? (unavailable ? '不纳入检索' : children ? children.length + ' 项' : '')
+    : unavailable ? '暂不支持问答' : kind;
+  return ApexFilePicker.row(item, {
+    rowClass: 'ask-file-picker-row ' + (folder ? 'folder' : 'file') + (expanded ? ' expanded' : ''),
+    depth: search ? 0 : depth, meta, expanded, loading: !search && state.treeLoading.has(item.path),
+    data: {search: search ? 'true' : null}, detail: search ? parent || '案件根目录' : '',
+    disabled: unavailable, checkData: {unavailable: unavailable ? '' : null, excluded: !folder && item.ai_excluded ? '' : null},
+    checkLabel: (folder ? '选择文件夹 ' : '选择文件 ') + item.path + (unavailable ? '，' + meta : ''),
+    checkTitle: folder ? (unavailable ? '此目录不纳入检索' : '包含此文件夹及所有子文件夹') : item.path,
+    openClass: 'ask-folder-open', openLabel: (search ? '定位到 ' : '') + item.name,
+    title: (folder && search ? '定位到 ' : '') + item.path,
+    iconHtml: folder ? renderFinderFolderIcon(item.finder_tags) : '',
+    extraHtml: renderFinderTagDots(item.finder_tags),
+  });
 }
 
 async function toggleAskTreeFolder(path, event) {
-  if (event) event.stopPropagation();
+  event?.stopPropagation();
   const state = askCaseFilePickerState;
   const caseItem = state.caseItem;
-  const restoreFocus = event?.currentTarget === document.activeElement;
-  const refresh = () => {
-    renderAskCaseFileTree();
-    if (restoreFocus) document.querySelector(`#ask-case-file-picker-list button[data-path="${CSS.escape(path)}"]`)?.focus({preventScroll:true});
-  };
   if (state.treeExpanded.has(path)) {
     state.treeExpanded.delete(path);
-    return refresh();
+    return renderAskCaseFileTree();
   }
   state.treeExpanded.add(path);
-  if (!state.treeChildren.has(path)) {
+  if (!state.treeChildren.has(path) && !state.treeLoading.has(path)) {
     state.treeLoading.add(path);
-    refresh();
+    renderAskCaseFileTree();
     await loadAskTreeChildren(path);
     if (state !== askCaseFilePickerState || state.caseItem !== caseItem) return;
     state.treeLoading.delete(path);
+    if (!state.treeChildren.has(path)) state.treeExpanded.delete(path);
     if (document.getElementById('ask-case-file-search').value.trim()) return;
   }
-  refresh();
+  renderAskCaseFileTree();
 }
 
-/** 搜索结果：按所在路径深度缩进展示，文件夹可定位回树。 */
+/** 搜索结果：并列展示父路径，文件夹可定位回树。 */
 function renderAskCaseSearchResults(items) {
   const list = document.getElementById('ask-case-file-picker-list');
   if (!list) return;
   document.getElementById('ask-case-file-picker-path').textContent = `搜索结果 · ${items.length} 项`;
-  const rows = items.map(item => askTreeRow(item, item.path.split('/').length - 1, true)).join('');
+  list.scrollTop = 0;
+  const rows = items.map(item => askTreeRow(item, 0, true)).join('');
   list.innerHTML = rows || '<div class="article-case-link-empty" role="status">没有找到匹配项</div>';
   updateAskCaseFilePickerCount();
 }
@@ -431,7 +442,8 @@ async function locateAskTreeFolder(target) {
     for (const row of rows) {
       if (row.getAttribute('data-path') === target) {
         row.classList.add('located');
-        row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        row.querySelector('.apf-open')?.focus({preventScroll:true});
+        row.scrollIntoView({block:'center', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
         break;
       }
     }
@@ -486,9 +498,9 @@ function filterAskCaseFilePicker(query) {
   const caseItem = state.caseItem;
   if (!caseItem) return;
   clearTimeout(askCaseFileSearchTimer);
+  const needle = query.trim();
+  if (!needle) { state.searchResults = []; return renderAskCaseFileTree(); }
   askCaseFileSearchTimer = setTimeout(async () => {
-    const needle = query.trim();
-    if (!needle) { state.searchResults = []; return renderAskCaseFileTree(); }
     const isCurrent = () => state === askCaseFilePickerState && state.caseItem === caseItem && document.getElementById('ask-case-file-search').value.trim() === needle;
     try {
       const response = await fetch(`/api/case-manager/cases/${caseItem.id}/local-files/search?q=${encodeURIComponent(needle)}&fuzzy=true`);

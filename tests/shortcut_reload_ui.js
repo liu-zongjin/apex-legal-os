@@ -7,14 +7,15 @@ const nativeStart=source.indexOf('window.stellaHandleNativeReloadShortcut = func
 const nativeEnd=source.indexOf('\n};',nativeStart)+3;
 assert(nativeStart>=0 && nativeEnd>nativeStart);
 (async()=>{
- for(const [name,engine,options] of [['chromium',chromium,{executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true}],['webkit',webkit,{headless:true}]]) {
+ for(const [name,engine,options] of [['chromium',chromium,{headless:true}],['webkit',webkit,{executablePath:process.env.STELLA_TEST_WEBKIT_PATH,headless:true}]]) {
   const browser=await engine.launch(options);
   try {
    const page=await browser.newPage(); await page.route('http://shortcuts.test/',route=>route.fulfill({status:200,body:'<html></html>'})); await page.goto('http://shortcuts.test/');
    await page.setContent(`<button id="outside">outside</button><input id="editing"><script>
    let bindings={r:{actionId:'all',modifiers:['alt']}}; let triggered=0; let shortcutBulkFrom='alt',shortcutBulkTo='meta'; const SHORTCUT_BINDINGS_KEY='bindings';
    function loadShortcutBindings(){return bindings} function renderShortcutKeyboard(){} function renderShortcutEditor(){} function getShortcutActions(){return [{id:'all',run(){triggered++}}]} function closeSettingsModal(){}
-   ${['isShortcutEditableTarget','isInsideAskPanelEditableTarget','shortcutKeyFromEvent','handleCustomShortcutEvent','isReservedShortcut','replaceShortcutModifiers'].map(get).join('\n')}
+   function writeWorkspaceValue(key,value){ localStorage.setItem(key,value); }
+   ${['isShortcutEditableTarget','isInsideAskPanelEditableTarget','shortcutKeyFromEvent','handleCustomShortcutEvent','isReservedShortcut','saveShortcutBindings','replaceShortcutModifiers'].map(get).join('\n')}
    ${source.slice(nativeStart,nativeEnd)}
    </script><span id="shortcut-bulk-status"></span>`);
    await page.evaluate(()=>replaceShortcutModifiers());

@@ -335,7 +335,41 @@ function handleAuthorKeydown(e) {
   }
 }
 
+function updateReaderAuthor(articleId, author) {
+  if (!author) return;
+  const owns = article => Number(article?.id) === Number(articleId);
+  const tabs = tabState.tabs.filter(tab => tab.type === TAB_TYPES.ARTICLE && owns(tab.data?.article));
+  const listed = state.articles?.find(owns);
+  const articles = [listed, state.currentArticle, ...tabs.map(tab => tab.data.article)].filter(owns);
+  const tag = '作者:' + author;
+  if (articles.length && articles.every(a => a.tags?.includes(tag))) return;
+  for (const article of articles) {
+    article.tags = [tag, ...(article.tags || []).filter(t => !t.startsWith('作者:'))];
+  }
+  function refreshMeta(element, article) {
+    if (!element) return;
+    element.innerHTML = renderArticleDetailMeta(article);
+    setupArticleTagRows(element);
+  }
+  for (const tab of tabs) refreshMeta($(tab.id)?.querySelector('.tab-article-meta'), tab.data.article);
+  if (owns(state.currentArticle) && $('detail-modal')?.classList.contains('open')) {
+    refreshMeta($('detail-meta'), state.currentArticle);
+  }
+  if (state.author || (state.q && state.searchScope === 'author')) {
+    loadArticles();
+  } else if (listed) {
+    const badge = $('article-grid')?.querySelector('.article-card[data-article-id="' + Number(articleId) + '"] .meta-tag.author');
+    if (badge) {
+      badge.title = '作者：' + author;
+      badge.querySelector('span').textContent = author;
+    }
+  }
+  _allAuthors = null;
+  loadAuthors();
+}
+
 async function saveAuthor() {
+  const articleId = currentArticleId;
   const newAuthor = $('edit-author-input').value.trim();
   if (!newAuthor) {
     alert('请输入作者名称');
@@ -345,13 +379,10 @@ async function saveAuthor() {
   try {
     const form = new FormData();
     form.append('author', newAuthor);
-    await apiFetch(`/api/articles/${currentArticleId}/author`, { method: 'PUT', body: form });
+    await apiFetch(`/api/articles/${articleId}/author`, { method: 'PUT', body: form });
 
     closeEditAuthorModal();
-    // 原地刷新当前文章标签页，保留顶部导航和标签状态
-    await refreshCurrentArticleView(currentArticleId);
-    // 刷新作者列表
-    loadAuthors();
+    updateReaderAuthor(articleId, newAuthor);
   } catch (e) {
     alert('更新作者失败：' + e.message);
   }
@@ -372,7 +403,11 @@ function updateReaderSummary(articleId, summary) {
   const owns = article => Number(article?.id) === Number(articleId);
   if (owns(state.currentArticle)) state.currentArticle.summary = summary;
   const listed = state.articles?.find(owns);
-  if (listed) listed.summary = summary;
+  if (listed) {
+    listed.summary = summary;
+    const card = $('article-grid')?.querySelector(`.article-card[data-article-id="${Number(articleId)}"] .card-summary`);
+    if (card) card.innerHTML = renderArticleListSummary(listed, state.searchScope || 'all');
+  }
   for (const tab of tabState.tabs) {
     if (tab.type !== TAB_TYPES.ARTICLE || Number(tab.data?.articleId) !== Number(articleId)) continue;
     if (tab.data.article) tab.data.article.summary = summary;

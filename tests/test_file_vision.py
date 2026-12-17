@@ -227,6 +227,46 @@ class VisionTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen[0].method, 'GET')
         self.assertEqual(str(seen[0].url), 'https://anonymous.invalid/v1/models')
 
+    async def test_go_image_discovery_uses_anonymous_catalog_for_official_routes_only(self):
+        from backend import ai_catalog, ai_client, ai_config
+        seen = []
+        def handler(request):
+            seen.append(request)
+            return httpx.Response(200, json={'data': [
+                {'id': 'gemini-4-argon', 'api': {'generate-content': {}}, 'modalities': {'input': ['text', 'image/jpeg']}},
+                {'id': 'qwen3.8-max', 'api': {'messages': {}}, 'modalities': {'input': ['text', 'image/jpeg']}},
+                {'id': 'gpt-5.6-luna', 'api': {'responses': {}}, 'modalities': {'input': ['text', 'image/png']}},
+                {'id': 'grok-4.7', 'api': {'responses': {}}, 'modalities': {'input': ['image/webp']}},
+                {'id': 'kimi-k3', 'api': {'chat-completions': {}}, 'modalities': {'input': ['text', 'image/jpeg']}},
+                {'id': 'deepseek-v4-pro', 'modalities': {'input': ['text'], 'output': ['image/jpeg']}},
+                {'id': 'glm-5.2', 'api': {'generate-content': {}}, 'modalities': {'input': ['image/jpeg']}},
+            ]})
+        def client(**kwargs):
+            return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        with patch.object(ai_capabilities, '_DISCOVERED', {}), patch.object(ai_config, 'catalog_cache', {}), \
+             patch.object(ai_client, 'OPENCODE_API_KEY', 'fixture-only'), \
+             patch('backend.ai_transport.ai_http_client', client):
+            with patch.object(ai_config, 'ALLOWED_MODELS', ai_config.ALLOWED_MODELS | {'opencode:gemini-4-argon'}):
+                self.assertTrue(await ai_capabilities.resolve_image_input('opencode:gemini-4-argon'))
+            for endpoint in ai_config.GO_CHAT_ENDPOINTS:
+                with patch.object(ai_client, 'OPENCODE_API_URL', endpoint), patch.object(ai_config, 'OPENCODE_API_URL', endpoint):
+                    for model in ('qwen3.8-max', 'gpt-5.6-luna', 'grok-4.7', 'kimi-k3'):
+                        self.assertTrue(await ai_capabilities.resolve_image_input('opencode:' + model), model)
+                    self.assertFalse(await ai_capabilities.resolve_image_input('opencode:deepseek-v4-pro'))
+                    self.assertFalse(await ai_capabilities.resolve_image_input('opencode:glm-5.2'))
+            self.assertTrue(seen)
+            for request in seen:
+                self.assertEqual(request.method, 'GET')
+                self.assertEqual(str(request.url), ai_catalog.OPENCODE_MODELS)
+                self.assertNotIn('Authorization', request.headers)
+                self.assertNotIn('x-api-key', request.headers)
+                self.assertFalse(request.content)
+            override = 'https://opencode.ai.example.test/inference/go/openai/v1/chat/completions'
+            with patch.object(ai_client, 'OPENCODE_API_URL', override), patch.object(ai_config, 'OPENCODE_API_URL', override):
+                await ai_capabilities.resolve_image_input('opencode:qwen3.8-max')
+            self.assertEqual(str(seen[-1].url), 'https://opencode.ai.example.test/inference/go/openai/v1/models')
+            self.assertEqual(seen[-1].headers['Authorization'], 'Bearer fixture-only')
+
     async def test_responses_translates_multimodal_parts_and_does_not_store_remote_history(self):
         seen = []
         def handler(request):

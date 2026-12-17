@@ -12,6 +12,8 @@ import time
 
 import httpx
 
+from .ai_custom import REASONING_LEVELS
+
 TTL = 30 * 60
 RETRY = 5 * 60
 CACHE_NAME = 'local_ai_catalog.json'
@@ -175,7 +177,73 @@ def qianwen_models(text):
             for name in names if _valid_id('qianwen', name)}
 
 
-def api_models(provider, payload, key, prices=None):
+def _valid_budget(value):
+    return type(value) is int and 0 < value <= 262144
+
+
+def _opencode_reasoning(name, item):
+    """Select from known API families without reading URLs or SDKs from the catalog."""
+    routes = item.get('api', {})
+    if not isinstance(routes, dict):
+        return None
+    if name == 'grok-4.7':
+        protocol = 'responses'
+        if routes and protocol not in routes:
+            return {'protocol': protocol, 'levels': [], 'toggle': False}
+    elif not routes or 'chat-completions' in routes:
+        protocol = 'chat'
+    elif 'responses' in routes:
+        protocol = 'responses'
+    elif 'messages' in routes:
+        protocol = 'messages'
+    elif 'generate-content' in routes and '/' not in name:
+        protocol = 'generate-content'
+    else:
+        return {'protocol': 'chat', 'levels': [], 'toggle': False}
+    options = {'protocol': protocol, 'levels': [], 'toggle': False}
+    capabilities = item.get('capabilities')
+    info = capabilities.get('reasoning') if isinstance(capabilities, dict) else None
+    if isinstance(info, dict) and info.get('supported') is False:
+        return options
+    if isinstance(info, dict) and info.get('supported') is True:
+        effort = info.get('effort')
+        if isinstance(effort, list):
+            options['levels'] = [level for level in REASONING_LEVELS if level in effort]
+        options['toggle'] = info.get('toggle') is True
+        budget = info.get('budget')
+        if protocol == 'messages' and isinstance(budget, dict) and _valid_budget(budget.get('max')):
+            options['budget'] = budget['max']
+    # Non-Chat protocols determine routing even when effort is not configurable.
+    if protocol != 'chat' or options['levels'] or options['toggle']:
+        return options
+    return None
+
+
+def _valid_reasoning(name, value):
+    if not isinstance(value, dict) or set(value) - {'budget'} != {'protocol', 'levels', 'toggle'}:
+        return False
+    protocol = value['protocol']
+    if protocol not in ('chat', 'responses', 'messages', 'generate-content') or (name == 'grok-4.7' and protocol != 'responses'):
+        return False
+    if 'budget' in value and (protocol != 'messages' or not _valid_budget(value['budget'])):
+        return False
+    if protocol == 'generate-content' and '/' in name:
+        return False  # Unlike other Go APIs this model is one path component.
+    levels = value['levels']
+    return (type(value['toggle']) is bool and isinstance(levels, list)
+            and levels == [level for level in REASONING_LEVELS if level in levels])
+
+
+def reasoning_options(model):
+    """None means no declaration. An explicit empty declaration disables local defaults."""
+    from . import ai_config
+    if not isinstance(model, str) or not model.startswith('opencode:'):
+        return None
+    name = model.partition(':')[2]
+    return ai_config.catalog_cache.get('opencode', {}).get('reasoning', {}).get(name)
+
+
+def api_models(provider, payload, key, prices=None, reasoning=None):
     result = {}
     data = payload.get('data') if isinstance(payload, dict) else None
     if not isinstance(data, list):
@@ -205,6 +273,10 @@ def api_models(provider, payload, key, prices=None):
             price = _opencode_price(item.get('cost'))
             if price:
                 prices[name] = price
+        if provider == 'opencode' and reasoning is not None:
+            options = _opencode_reasoning(name, item)
+            if options:
+                reasoning[name] = options
         if len(result) >= MAX_MODELS:
             break
     return result
@@ -245,12 +317,16 @@ def load_cache(directory):
             if source in ('versions', 'opencode') and isinstance(prices, dict):
                 result[source]['prices'] = {name: prices[name] for name in models
                                             if _valid_price(source, prices.get(name))}
+            reasoning = entry.get('reasoning')
+            if source == 'opencode' and isinstance(reasoning, dict):
+                result[source]['reasoning'] = {name: reasoning[name] for name in models
+                                               if _valid_reasoning(name, reasoning.get(name))}
     return result
 
 
 def _save(directory, cache):
     directory.mkdir(parents=True, exist_ok=True)
-    records = {s: {k: entry[k] for k in ('models', 'scope', 'at', 'prices') if k in entry}
+    records = {s: {k: entry[k] for k in ('models', 'scope', 'at', 'prices', 'reasoning') if k in entry}
                for s, entry in cache.items() if entry.get('models')}
     fd, path = tempfile.mkstemp(dir=str(directory), prefix='.local_ai_catalog.', suffix='.tmp')
     try:
@@ -329,14 +405,14 @@ async def _fetch(source, url, headers, key):
                 content.extend(chunk)
                 if len(content) > 2_000_000:
                     raise ValueError('model list too large')
-    prices = {}
+    prices, reasoning = {}, {}
     if source == 'versions':
         models = deepseek_versions(content.decode('utf-8'), prices)
     elif source == 'qianwen':
         models = qianwen_models(content.decode('utf-8'))
     else:
-        models = api_models(source, json.loads(content), key, prices)
-    return (models, prices) if prices else models
+        models = api_models(source, json.loads(content), key, prices, reasoning)
+    return (models, prices, reasoning) if prices or reasoning else models
 
 
 async def _refresh(definitions, force, cache):
@@ -353,7 +429,7 @@ async def _refresh(definitions, force, cache):
             headers = {'Authorization': 'Bearer ' + key}
         try:
             fetched = await asyncio.wait_for(_fetch(source, url, headers, key), timeout=10)
-            models, prices = fetched if isinstance(fetched, tuple) else (fetched, {})
+            models, prices, reasoning = fetched if isinstance(fetched, tuple) else (fetched, {}, {})
             if not models:
                 raise ValueError('no chat models')
         except (httpx.HTTPError, ValueError, asyncio.TimeoutError):
@@ -363,6 +439,8 @@ async def _refresh(definitions, force, cache):
         record = {'models': models, 'at': now, 'scope': _scope(source)}
         if prices:
             record['prices'] = prices
+        if reasoning:
+            record['reasoning'] = reasoning
         return source, record
 
     jobs = []
@@ -373,7 +451,7 @@ async def _refresh(definitions, force, cache):
         if provider == 'deepseek':
             official.add('https://api.deepseek.com/v1/chat/completions')
         if provider == 'opencode':
-            official.add('https://opencode.ai/inference/go/openai/v1/chat/completions')
+            official.update(config.GO_CHAT_ENDPOINTS)
         if url not in official:
             continue  # Never probe user-overridden gateways with an official credential.
         if provider == 'qianwen':

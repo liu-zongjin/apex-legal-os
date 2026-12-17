@@ -5,10 +5,15 @@
 let currentTab = 'url';
 let urlImportInProgress = false;
 let submitResultTabId = null;
+let submitReturnFocus = null;
 
 function openSubmitModal() {
+  if (!$('submit-modal').classList.contains('open')) submitReturnFocus = document.activeElement;
   $('submit-modal').classList.add('open');
-  if (urlImportInProgress) return;
+  if (urlImportInProgress) {
+    $('tab-url').focus({ preventScroll: true });
+    return;
+  }
   const resumeResult = submitResultTabId && submitResultTabId === tabState.activeTabId;
   submitResultTabId = null;
   if (resumeResult) {
@@ -16,11 +21,10 @@ function openSubmitModal() {
     $(`tab-${currentTab}`).focus({ preventScroll: true });
     return;
   }
-  $('submit-progress').style.display = 'none';
-  $('submit-result').style.display = 'none';
+  $('submit-modal-card').querySelectorAll('.submit-result').forEach(result => { result.hidden = true; });
   $('url-input').value = '';
   $('file-input').value = '';
-  $('file-selected').style.display = 'none';
+  $('file-selected').hidden = true;
   $('localpath-input').value = '';
   if ($('blank-article-title')) $('blank-article-title').value = '';
   // 切换到添加知识弹窗内的 URL tab
@@ -31,6 +35,8 @@ function openSubmitModal() {
 function closeSubmitModal() {
   $('submit-modal').classList.remove('open');
   if (currentTab === 'national-law') pauseNationalLawScan();
+  submitReturnFocus?.focus({ preventScroll: true });
+  submitReturnFocus = null;
 }
 
 function handleOverlayClick(e) {
@@ -43,12 +49,22 @@ function handleOverlayClick(e) {
 }
 
 document.addEventListener('keydown', event => {
+  if (event.key === 'Tab' && event.target.closest?.('#submit-modal-card')) {
+    const controls = [...$('submit-modal-card').querySelectorAll('button:enabled, input:enabled, a[href], summary')]
+      .filter(el => el.tabIndex >= 0 && el.getClientRects().length);
+    const first = controls[0], last = controls[controls.length - 1];
+    if (event.target === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+    return;
+  }
   const source = event.target.closest?.('.submit-source-tabs .tab');
-  if (source && ['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) {
+  if (source && ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
     event.preventDefault();
     if (urlImportInProgress) return;
-    const tabs = [...source.parentElement.querySelectorAll('.tab')];
-    const offset = event.key === 'ArrowRight' ? 1 : -1;
+    const tabs = [...source.parentElement.querySelectorAll('.tab')].filter(button => button.getClientRects().length);
+    const offset = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
     const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
       : (tabs.indexOf(source) + offset + tabs.length) % tabs.length;
     tabs[index].click();
@@ -93,19 +109,20 @@ function switchSubmitModalTab(tab, options = {}) {
     $(`tab-${t}`).tabIndex = active ? 0 : -1;
     $(`panel-${t}`).classList.toggle('active', active);
   });
-  $('submit-modal-card')?.classList.toggle('submit-national-law', tab === 'national-law');
-  $('submit-modal-card').scrollTop = 0;
-  const result = $('submit-result');
-  result.hidden = result.dataset.source !== tab;
   if (tab === 'national-law') {
     loadNationalLawStatus();
     setNationalLawMode(options.skipResume ? 'check' : 'search', options.skipResume);
     loadNationalLawLibrary();
+    return;
   }
+  const body = $(`panel-${tab}`).querySelector('.submit-body');
+  body.scrollTop = 0;
+  const feedback = body.querySelector('.submit-progress:not([hidden]), .submit-result:not([hidden])');
+  feedback?.scrollIntoView({ block: 'nearest' });
   const focusTarget = {
     url: 'url-input', localpath: 'localpath-input', blank: 'blank-article-title'
   }[tab];
-  if (focusTarget) $(focusTarget)?.focus({ preventScroll: true });
+  $(!feedback && focusTarget ? focusTarget : `tab-${tab}`).focus({ preventScroll: true });
 }
 
 function collectedArticleButton(articleId) {
@@ -125,9 +142,11 @@ function openCollectedArticle(button) {
 
 async function createBlankArticle() {
   const button = $('btn-create-blank');
+  if (button.disabled) return;
   const title = ($('blank-article-title')?.value || '').trim() || '未命名知识';
   try {
-    if (button) { button.disabled = true; button.textContent = '正在创建…'; }
+    button.disabled = true;
+    button.textContent = '正在创建…';
     const result = await apiFetch('/api/articles/blank', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title })
     });
@@ -144,9 +163,10 @@ async function createBlankArticle() {
     };
     startEditing();
   } catch (error) {
-    alert(`创建空白知识失败：${error.message || '请稍后重试'}`);
+    showToast(`创建空白知识失败：${error.message || '请稍后重试'}`, 'error');
   } finally {
-    if (button) { button.disabled = false; button.textContent = '创建并开始编辑'; }
+    button.disabled = false;
+    button.textContent = '创建并编辑';
   }
 }
 
@@ -174,10 +194,10 @@ function handleDrop(e) {
 
 function onFileSelected() {
   const file = $('file-input').files[0];
-  if (file) {
-    $('file-selected').style.display = 'inline-block';
-    $('file-selected').textContent = `✓  ${file.name}  (${(file.size / 1024).toFixed(0)} KB)`;
-  }
+  const selected = $('file-selected');
+  selected.hidden = !file;
+  selected.textContent = file ? `${file.name} · ${Math.ceil(file.size / 1024)} KB` : '';
+  $('panel-file').querySelector('.submit-result').hidden = true;
   onPdfImageModeToggle(true);
 }
 
@@ -186,29 +206,33 @@ function onPdfImageModeToggle(silent = false) {
   if (!checkbox) return;
   const file = $('file-input')?.files?.[0];
   if (checkbox.checked && file && !/\.pdf$/i.test(file.name) && !silent) {
-    showToast('「PDF 不解析为文本」仅对 PDF 文件生效，当前文件将按普通方式解析', 'warning');
+    showToast('当前文件不是 PDF，将按普通方式解析', 'warning');
   }
 }
 
 /* ─────────────────────────────────────────────
    提交逻辑
 ───────────────────────────────────────────── */
-function showProgress(text) {
-  $('submit-progress').style.display = 'flex';
-  $('progress-text').textContent = text;
-  $('submit-result').style.display = 'none';
-  $(`btn-submit-${currentTab}`).disabled = true;
+// 文件和路径可以在后台解析。进度、结果和按钮都跟随发起请求的面板。
+function showProgress(source, text) {
+  const panel = $(`panel-${source}`);
+  const progress = panel.querySelector('.submit-progress');
+  panel.querySelector('.submit-result').hidden = true;
+  progress.querySelector('span').textContent = text;
+  progress.hidden = false;
+  $(`btn-submit-${source}`).disabled = true;
+  progress.scrollIntoView({ block: 'nearest' });
 }
 
-function showResult(success, html) {
-  $('submit-progress').style.display = 'none';
-  const el = $('submit-result');
-  el.dataset.source = currentTab;
-  el.hidden = false;
-  el.style.display = 'block';
-  el.className = `submit-result ${success ? 'success' : 'error'}`;
-  el.innerHTML = html;
-  $(`btn-submit-${currentTab}`).disabled = false;
+function showResult(source, success, html) {
+  const panel = $(`panel-${source}`);
+  panel.querySelector('.submit-progress').hidden = true;
+  const result = panel.querySelector('.submit-result');
+  result.className = `submit-result ${success ? 'success' : 'error'}`;
+  result.innerHTML = html;
+  result.hidden = false;
+  $(`btn-submit-${source}`).disabled = false;
+  if (panel.classList.contains('active')) result.scrollIntoView({ block: 'nearest' });
 }
 
 const URL_IMPORT_STAGES = {
@@ -251,12 +275,37 @@ async function requestUrlImport(url, onStage) {
   }
 }
 
+async function refreshImportedSummary(result) {
+  if (!result.ai_summary_pending || !result.id || result.duplicate) return;
+  // Only fetch the byline and summary. Never poll the full article or an inactive window.
+  let lastAuthor;
+  for (const delay of [2000, 4000, 8000, 16000, 30000, 60000]) {
+    await new Promise(resolve => setTimeout(resolve, delay));
+    if (document.hidden) continue;
+    try {
+      const latest = await apiFetch(`/api/articles/${result.id}/summary`);
+      // Knowledge extraction can finish before the background summary.
+      if (latest.author && latest.author !== lastAuthor) {
+        lastAuthor = latest.author;
+        updateReaderAuthor(result.id, latest.author);
+      }
+      if (latest.summary && latest.summary !== result.summary) {
+        updateReaderSummary(result.id, latest.summary);
+        return;
+      }
+    } catch (error) {
+      console.warn('后台摘要和作者暂未刷新', error.message);
+      return;
+    }
+  }
+}
+
 async function submitUrl() {
   if (urlImportInProgress) return;
   const url = $('url-input').value.trim();
   if (!url) { $('url-input').focus(); return; }
   if (!/^https?:\/\/.+/.test(url)) {
-    showResult(false, '请输入有效的网页链接（以 http:// 或 https:// 开头）');
+    showResult('url', false, '请输入有效的网页链接（以 http:// 或 https:// 开头）');
     return;
   }
   urlImportInProgress = true;
@@ -266,14 +315,14 @@ async function submitUrl() {
     if (!(await isServerReachable(2500))) {
       enqueuePendingKnowledgeLink(url);
       $('url-input').value = '';
-      showResult(true, `
+      showResult('url', true, `
         <strong>已加入待上传知识队列</strong><br>
-        <span style="font-size:12px;color:#166534">恢复 Tailscale 连接后会自动解析并收录。</span>
+        <span class="submit-result-detail">恢复 Tailscale 连接后会自动解析并收录。</span>
       `);
       showToast('链接已保存到待上传知识队列');
       return;
     }
-    showProgress('正在提交网页链接…');
+    showProgress('url', '正在提交网页链接…');
     const progress = $('submit-progress');
     progress.classList.add('url-import-glow');
     const glow = startSummaryGenerationGlow(progress, '正在提交网页链接…', null);
@@ -284,7 +333,7 @@ async function submitUrl() {
 
     const open = collectedArticleButton(res.id);
     if (res.duplicate && !open) {
-      showResult(false, `<strong>${escapeHtml(res.message || '该内容已在知识库中')}</strong>`);
+      showResult('url', false, `<strong>${escapeHtml(res.message || '该内容已在知识库中')}</strong>`);
       return;
     }
     if (!res.duplicate && res.success === false) throw new Error(res.message || '网页收录失败');
@@ -292,7 +341,7 @@ async function submitUrl() {
       (res.domains || []).join('、') || '综合法律',
       res.ai_summary_pending ? 'AI 摘要已安排在后台生成' : res.ai_summary ? 'AI 摘要' : '',
     ].filter(Boolean).join(' · ');
-    showResult(true, `
+    showResult('url', true, `
       <div class="url-import-result">
         <div class="url-import-heading">
           <strong><svg class="reader-icon" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>${res.duplicate ? '已在知识库中' : '收录成功'}</strong>
@@ -303,8 +352,8 @@ async function submitUrl() {
         ${res.summary ? `<p>${escapeHtml(truncate(res.summary, 120))}</p>` : ''}
       </div>
     `);
-    $('submit-result').scrollIntoView({ block: 'nearest' });
     if (res.duplicate) return;
+    refreshImportedSummary(res);
     loadArticles();
     loadStats();
     loadDomains();
@@ -313,9 +362,9 @@ async function submitUrl() {
     if (!(await isServerReachable(1500))) {
       enqueuePendingKnowledgeLink(url);
       $('url-input').value = '';
-      showResult(true, `
+      showResult('url', true, `
         <strong>已加入待上传知识队列</strong><br>
-        <span style="font-size:12px;color:#166534">当前无法连接 Mac，恢复 Tailscale 后会自动收录。</span>
+        <span class="submit-result-detail">当前无法连接 Mac，恢复 Tailscale 后会自动收录。</span>
       `);
       showToast('链接已保存到待上传知识队列');
       return;
@@ -325,7 +374,7 @@ async function submitUrl() {
     const message = aborted
       ? '超过 2 分钟未收到收录结果，请检查知识库和链接状态'
       : (e.message || '请稍后重试');
-    showResult(false, `<strong>✗ 失败</strong><br>${escapeHtml(message)}`);
+    showResult('url', false, `<strong>收录失败</strong><br>${escapeHtml(message)}`);
   } finally {
     urlImportInProgress = false;
     $('btn-submit-url').disabled = false;
@@ -336,9 +385,11 @@ async function submitUrl() {
 async function toggleFeishuArticleSettings() {
   const panel = $('feishu-article-settings');
   if (!panel) return;
-  const opening = panel.style.display === 'none';
-  panel.style.display = opening ? 'block' : 'none';
-  if (!opening) return;
+  const toggle = $('feishu-article-toggle');
+  panel.hidden = !panel.hidden;
+  toggle.setAttribute('aria-expanded', String(!panel.hidden));
+  if (panel.hidden) return;
+  toggle.scrollIntoView({ block: 'start' });
   const hint = $('feishu-article-settings-result');
   if (hint) hint.textContent = '正在读取已保存的设置…';
   try {
@@ -400,18 +451,37 @@ async function openFeishuArticleForm() {
   }
 }
 
-function fileImportRecognitionTag({vision_used: visionUsed, ocr_used: ocrUsed}) {
-  const recognition = [visionUsed && '视觉模型识读', ocrUsed && '扫描件 OCR'].filter(Boolean).join(' · ');
-  return recognition
-    ? `<span style="display:inline-block;background:#fef3c7;color:#92400e;border-radius:20px;padding:1px 8px;font-size:11px;margin-top:2px;margin-left:4px">${recognition}</span>`
-    : '';
+function showDocumentImportResult(source, res) {
+  if (res.duplicate) {
+    showResult(source, false, `<strong>${escapeHtml(res.message)}</strong>`);
+    return;
+  }
+  const meta = [
+    (res.domains || []).join('、') || '综合法律',
+    res.ai_summary_pending ? 'AI 摘要正在后台生成' : res.ai_summary ? 'AI 摘要' : '',
+    res.vision_used && '视觉模型识读', res.ocr_used && '扫描件 OCR', res.pdf_pages && '页面图片版',
+  ].filter(Boolean).join(' · ');
+  showResult(source, true, `
+    <div class="url-import-result">
+      <div class="url-import-heading"><strong>收录成功</strong></div>
+      <h4>${escapeHtml(res.title)}</h4>
+      <small>${escapeHtml(meta)}</small>
+      ${res.summary ? `<p>${escapeHtml(truncate(res.summary, 120))}</p>` : ''}
+    </div>
+  `);
+  refreshImportedSummary(res);
+  loadArticles();
+  loadStats();
+  loadDomains();
+  loadAuthors();
 }
 
 async function submitFile() {
+  if ($('btn-submit-file').disabled) return;
   const file = $('file-input').files[0];
-  if (!file) { alert('请先选择文件'); return; }
+  if (!file) { $('file-drop-zone').focus(); showToast('请先选择文件', 'warning'); return; }
   const pdfImageMode = !!(($('pdf-image-mode')?.checked)) && /\.pdf$/i.test(file.name);
-  showProgress(pdfImageMode
+  showProgress('file', pdfImageMode
     ? `正在渲染 PDF 页面「${file.name}」…（保留原始排版，扫描页逐页识读）`
     : `正在解析文档「${file.name}」…（扫描页逐页识读，可能需要几分钟）`);
   try {
@@ -421,68 +491,25 @@ async function submitFile() {
     // 扫描页逐页识读可能耗时较长。
     const res = await apiFetch('/api/submit/file', { method: 'POST', body: form, timeoutMs: 600000 });
 
-    // 检查是否是重复文章
-    if (res.duplicate) {
-      showResult(false, `<strong>⚠️ ${escapeHtml(res.message)}</strong>`);
-      return;
-    }
-
-    const aiTag = res.ai_summary_pending
-      ? `<span style="display:inline-block;background:#e0f2fe;color:#0369a1;border-radius:20px;padding:1px 8px;font-size:11px;margin-top:2px">✨ AI 摘要正在后台生成</span>`
-      : (res.ai_summary
-        ? `<span style="display:inline-block;background:#e0f2fe;color:#0369a1;border-radius:20px;padding:1px 8px;font-size:11px;margin-top:2px">✨ AI 摘要</span>`
-        : '');
-    const pdfPagesTag = res.pdf_pages
-      ? `<span style="display:inline-block;background:#ede9fe;color:#5b21b6;border-radius:20px;padding:1px 8px;font-size:11px;margin-top:2px;margin-left:4px">🖼 页面图片版</span>`
-      : '';
-    showResult(true, `
-      <strong>✓ 收录成功</strong><br>
-      <span style="font-weight:600">${escapeHtml(res.title)}</span><br>
-      <span style="font-size:12px;color:#166534">领域：${(res.domains || []).join('、') || '综合法律'}</span>
-      ${aiTag}${fileImportRecognitionTag(res)}${pdfPagesTag}<br>
-      <span style="font-size:12px;color:#166534;margin-top:4px;display:block">${escapeHtml(truncate(res.summary, 120))}</span>
-    `);
-    loadArticles();
-    loadStats();
-    loadDomains();
-    loadAuthors();
+    showDocumentImportResult('file', res);
   } catch (e) {
-    showResult(false, `<strong>✗ 失败</strong><br>${escapeHtml(e.message)}`);
+    showResult('file', false, `<strong>收录失败</strong><br>${escapeHtml(e.message)}`);
   }
 }
 
 async function submitLocalPath() {
+  if ($('btn-submit-localpath').disabled) return;
   const path = $('localpath-input').value.trim();
   if (!path) { $('localpath-input').focus(); return; }
-  showProgress('正在读取并解析文件…（扫描页逐页识读，可能需要几分钟）');
+  showProgress('localpath', '正在读取并解析文件…（扫描页逐页识读，可能需要几分钟）');
   try {
     const form = new FormData();
     form.append('path', path);
     // 扫描页逐页识读可能耗时较长。
     const res = await apiFetch('/api/submit/localpath', { method: 'POST', body: form, timeoutMs: 600000 });
 
-    // 检查是否是重复文章
-    if (res.duplicate) {
-      showResult(false, `<strong>⚠️ ${escapeHtml(res.message)}</strong>`);
-      return;
-    }
-    const aiTag = res.ai_summary_pending
-      ? `<span style="display:inline-block;background:#e0f2fe;color:#0369a1;border-radius:20px;padding:1px 8px;font-size:11px;margin-top:2px">✨ AI 摘要正在后台生成</span>`
-      : (res.ai_summary
-        ? `<span style="display:inline-block;background:#e0f2fe;color:#0369a1;border-radius:20px;padding:1px 8px;font-size:11px;margin-top:2px">✨ AI 摘要</span>`
-        : '');
-    showResult(true, `
-      <strong>✓ 收录成功</strong><br>
-      <span style="font-weight:600">${escapeHtml(res.title)}</span><br>
-      <span style="font-size:12px;color:#166534">领域：${(res.domains || []).join('、') || '综合法律'}</span>
-      ${aiTag}${fileImportRecognitionTag(res)}<br>
-      <span style="font-size:12px;color:#166534;margin-top:4px;display:block">${escapeHtml(truncate(res.summary, 120))}</span>
-    `);
-    loadArticles();
-    loadStats();
-    loadDomains();
-    loadAuthors();
+    showDocumentImportResult('localpath', res);
   } catch (e) {
-    showResult(false, `<strong>✗ 失败</strong><br>${escapeHtml(e.message)}`);
+    showResult('localpath', false, `<strong>收录失败</strong><br>${escapeHtml(e.message)}`);
   }
 }

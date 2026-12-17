@@ -452,6 +452,15 @@ body:not(.dark-mode) .tools-popup::before {
 .assist-island-shell .tools-popup::before { display: none !important; }
 .assist-island-shell .tools-popup > * { opacity: 1; transform: none; }
 
+.assist-island-shell:not(.tools-mobile-fullscreen) #tools-popup.is-editing {
+  display: flex !important;
+  flex-direction: column;
+  overflow: hidden !important;
+}
+#tools-popup.is-editing .tools-popup-head { flex: none; }
+#tools-popup.is-editing .tools-popup-heading > small { color: var(--apex-text-secondary); font-size: 12px; }
+#tools-popup.is-editing #tools-popup-list { overflow-y: auto; overscroll-behavior: contain; }
+
 @media (max-width: 760px) {
   .assist-island-shell.is-open { border-radius: 20px; }
   .assist-island-shell .tools-popup,

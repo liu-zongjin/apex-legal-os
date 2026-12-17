@@ -437,8 +437,12 @@ function toggleSidebar() {
     const isOpen = sidebar.classList.toggle('mobile-open');
     document.body.classList.toggle('mobile-sidebar-open', isOpen);
   } else {
-    const collapsed = sidebar.classList.toggle('collapsed');
+    const workTab = !document.body.classList.contains('main-tab-active');
+    const collapsed = workTab ? document.body.classList.contains('work-sidebar-expanded') : !sidebar.classList.contains('collapsed');
+    document.body.classList.toggle('work-sidebar-expanded', workTab && !collapsed);
+    sidebar.classList.toggle('collapsed', collapsed);
     document.body.classList.toggle('sidebar-collapsed', collapsed);
+    window.StellaWorkSidebar?.animateToggle(collapsed);
   }
   saveTabsState();
 }
@@ -487,7 +491,7 @@ let sidebarWaveCleanupTimer = null;
 
 /**
  * 侧边栏弹出时的逐行淡入上浮动画。
- * 点击顶部“全部知识”标签返回主页、侧栏由收起转为展开时触发：
+ * 仅在用户关闭窄边栏、返回主页时使用。
  * 问候区、分组标题、导航项与底部按钮自下而上依次浮现，
  * 节奏快速克制（整体错峰约 0.34s），结束后自动清理，不影响后续交互。
  */
@@ -559,7 +563,11 @@ function expandSidebar() {
   if (sidebar && sidebar.classList.contains('collapsed')) {
     sidebar.classList.remove('collapsed');
     document.body.classList.remove('sidebar-collapsed');
-    playSidebarWaveIn(sidebar);
+    if (document.body.classList.contains('work-sidebar-enabled')) {
+      window.StellaWorkSidebar?.animateToggle(false);
+    } else {
+      playSidebarWaveIn(sidebar);
+    }
   }
 }
 
@@ -575,5 +583,6 @@ function collapseSidebar() {
   if (sidebar && !sidebar.classList.contains('collapsed')) {
     sidebar.classList.add('collapsed');
     document.body.classList.add('sidebar-collapsed');
+    window.StellaWorkSidebar?.animateToggle(true);
   }
 }

@@ -550,20 +550,22 @@ body.sidebar-collapsed .tab-content-area {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity .2s ease, visibility .2s ease;
+  transition: opacity var(--apex-duration-fast) ease-out, visibility 0s linear var(--apex-duration-fast);
 }
 
 .open-pages-overview.open {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+  transition-delay: 0s;
 }
 
 /* A static snapshot replaces continuous WebKit backdrop sampling in the Mac shell. */
 :root.native-shell .open-pages-overview {
   background: radial-gradient(ellipse at 50% -20%, rgba(var(--theme-primary-rgb), .20), transparent 56%),
     linear-gradient(145deg, rgba(22, 28, 39, .72), rgba(19, 26, 38, .80)) #202835;
-  transition: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 @media (prefers-reduced-transparency: reduce) {
   :root.native-shell .open-pages-overview { background: #202835; }

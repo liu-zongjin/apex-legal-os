@@ -4,6 +4,7 @@ import json
 import re
 import uuid
 from fastapi import HTTPException, Request
+from . import ai_reasoning
 from .ask_combined import CASE_HUB_MCP_SOURCES
 
 KEY = 'ai_ask_presets_v1'
@@ -56,7 +57,7 @@ def register_ask_presets(app, get_db, allowed_models):
         if not isinstance(mode, str) or not (mode in MODES or re.fullmatch(r'mcp:[a-z0-9_]+(?:,[a-z0-9_]+)*', mode)): raise HTTPException(400, '回答范围无效')
         if not isinstance(model, str) or model not in allowed_models: raise HTTPException(400, '所选模型不可用')
         if not isinstance(skill, str) or len(skill) > 200: raise HTTPException(400, 'Skill 设置无效')
-        if effort not in ('', 'fast', 'low', 'high', 'max') or (effort and model not in ('deepseek-flash', 'deepseek-v4-pro')): raise HTTPException(400, '思考深度设置无效')
+        if not isinstance(effort, str) or (effort and not ai_reasoning.supports(model, effort)): raise HTTPException(400, '思考深度设置无效')
         if case_source not in ('mcp', 'public_web', 'both'): raise HTTPException(400, '案例来源无效')
         sources = _preset_sources(body, 'sources', COMBINABLE_SOURCES)
         case_mcps = _preset_sources(body, 'case_mcp_sources', CASE_HUB_MCP_SOURCES)

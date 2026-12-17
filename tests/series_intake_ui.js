@@ -5,6 +5,7 @@ const vm = require('node:vm');
 
 const context = vm.createContext({});
 vm.runInContext(`
+  const window = globalThis;
   const state = {seriesWorkspace:{id:7},seriesSideSession:null};
   const requests = [];
   const responses = [];
@@ -24,6 +25,7 @@ vm.runInContext(`
   async function api(url, options){requests.push({url, body:JSON.parse(options.body || '{}')}); return responses.shift();}
   async function reloadSeriesWorkspace(){refreshCount += 1;state.seriesWorkspace = {...state.seriesWorkspace};}
 `, context);
+vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../frontend/apex-file-picker.js'),'utf8'),context);
 vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../frontend/case-manager/series-intake.js'),'utf8'),context);
 const run = source => vm.runInContext(source, context);
 
