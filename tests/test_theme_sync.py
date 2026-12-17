@@ -36,10 +36,12 @@ class ThemeSyncContractTests(unittest.TestCase):
         # The main shell and case shell retain their own completion markers;
         # the home bundle version must match the online entry point.
         index = (FRONTEND / 'index.html').read_text()
-        self.assertIn(re.search(r'/static/app-bootstrap\.js\?v=\d+', index)[0], worker)
         self.assertIn(f'/static/case-manager.js?v={PWA_SHELL_VERSION}', worker)
-        for asset in ("color-theme.js", "apex-design-tokens.css"):
-            self.assertIn(re.search(r'/static/' + re.escape(asset) + r'\?v=[\w.-]+', index)[0], worker)
+        for asset in ("app-bootstrap.js", "color-theme.js", "apex-design-tokens.css"):
+            pattern = r'/static/' + re.escape(asset) + r'\?v=[\w.-]+'
+            expected = re.search(pattern, index)
+            self.assertIsNotNone(expected, asset)
+            self.assertIn(expected[0], re.findall(pattern, worker))
 
     def test_all_page_entries_load_the_same_palette_and_preference_listener(self):
         index = (FRONTEND / "index.html").read_text()
