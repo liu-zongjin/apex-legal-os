@@ -14,6 +14,7 @@ import uuid
 import urllib.request
 
 from scripts.court_browser_profiles import is_chromium_bookkeeping_link
+from scripts.macos import source_check
 
 TABLES = ('case_manager_cases', 'case_manager_parties', 'case_manager_case_numbers')
 DATA_PATHS = ('uploads', 'userdata', 'article_images', 'data', 'fada-wang',
@@ -176,10 +177,33 @@ def old_source_safe(root, candidate, app, previous, base):
     managed = root.parent == (base / 'versions').resolve() and CANDIDATE_NAME.fullmatch(root.name)
     legacy_base = Path.home() / 'Documents/StellaSource'
     legacy = root.parent == legacy_base.resolve() and re.fullmatch(r'apex-legal-os-main-[0-9a-f]{7,40}', root.name)
-    if not (managed or legacy):
+    # A checkout that needed recovery is never eligible for automatic cleanup.
+    marker = root / '.git'
+    if not (managed or legacy) or marker.is_symlink():
         return False
-    status = subprocess.run(['/usr/bin/git', '-C', str(root), 'status', '--porcelain', '--ignored', '--untracked-files=normal'],
-                            capture_output=True, text=True, timeout=60, check=True).stdout.splitlines()
+    if managed:
+        cache = (base / 'versions/source-cache.git').resolve()
+        if not marker.is_file() or cache != root.parent / 'source-cache.git':
+            return False
+        with marker.open('rb') as stream:
+            pointer = stream.readline(4096).rstrip(b'\r\n')
+        metadata = Path(os.fsdecode(pointer[8:]))
+        if (not pointer.startswith(b'gitdir: ') or metadata.parent != cache / 'worktrees'
+                or metadata.resolve() != metadata or (metadata / 'gitdir').is_symlink()
+                or (metadata / 'gitdir').read_bytes().rstrip(b'\n') != os.fsencode(marker)
+                or (metadata / 'commondir').is_symlink()
+                or (metadata / 'commondir').read_bytes().strip() != b'../..'):
+            return False
+    elif not marker.is_dir():
+        return False
+    try:
+        executable, _, _ = source_check.checkout(root, recover=False)
+    except source_check.CheckoutProblem:
+        return False
+    status = subprocess.run([executable, '-C', str(root), '-c', 'core.hooksPath=/dev/null',
+                             'status', '--porcelain', '--ignored', '--untracked-files=normal'],
+                            env=source_check.git_environment(), capture_output=True,
+                            text=True, timeout=60, check=True).stdout.splitlines()
     for line in status:
         if not line.startswith('!! '):
             return False

@@ -11,7 +11,8 @@ import uuid
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from scripts.windows.source_server import mark_source_ready, prepare_runtime, source_revision
+from scripts.windows.source_server import mark_source_ready, prepare_runtime
+from scripts.macos.source_check import checkout, CheckoutProblem
 
 
 def main():
@@ -30,7 +31,13 @@ def main():
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit('此资料目录正在使用中。请等待备份或切换结束，或退出使用同一资料的 Stella，再重新打开。')
-        revision = source_revision()
+        try:
+            _, revision, _ = checkout(ROOT)
+        except CheckoutProblem as exc:
+            # Keep the existing backup-on-unknown-version behavior and allow
+            # access to the user's work even when updates cannot be performed.
+            revision = None
+            print(json.dumps({'event': 'source_git_check', 'reason': exc.title}, ensure_ascii=False), flush=True)
         print(json.dumps({'event': 'source_server_start',
                           'time': datetime.datetime.now(datetime.timezone.utc).isoformat(),
                           'revision': revision, 'runtime': str(runtime), 'port': args.port},

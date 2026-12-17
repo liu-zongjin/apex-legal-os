@@ -29,6 +29,7 @@ import importlib.util
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts import source_checkout, source_constraints
+from scripts.macos import source_check
 from scripts.court_browser_profiles import (
     CHROMIUM_ACCOUNT_PROFILES, CHROMIUM_PROFILE, COURT_SERVICE,
     is_chromium_bookkeeping_link, is_court_browser_profile,
@@ -67,16 +68,11 @@ def status(message, *, step=None, log=None):
         print(time.strftime('%Y-%m-%d %H:%M:%S') + ' ' + message, file=log, flush=True)
 
 
-def git(*args, cwd=None, timeout=60):
-    environment = dict(os.environ, GIT_TERMINAL_PROMPT='0')
+def checked_checkout(root, *, recover=True):
     try:
-        result = subprocess.run(
-            ['/usr/bin/git', '-c', 'core.hooksPath=/dev/null', *args], cwd=cwd,
-            env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, timeout=timeout, check=True)
-        return result.stdout.strip()
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise UpdateError('Git 操作未完成，请检查源码目录、GitHub 连接或代理。') from exc
+        return source_check.checkout(root, recover=recover)
+    except source_check.CheckoutProblem as exc:
+        raise UpdateError(str(exc)) from exc
 
 
 def identify(root, app, runtime):
@@ -96,13 +92,7 @@ def identify(root, app, runtime):
             raise UpdateError('当前应用不是可自动更新的受管源码安装。')
     except (OSError, ValueError, TypeError, plistlib.InvalidFileException) as exc:
         raise UpdateError('无法确认当前应用与源码的对应关系。') from exc
-    if not (root / '.git').exists():
-        raise UpdateError('当前源码不是完整的 Git 安装。')
-    revision = git('-C', str(root), 'rev-parse', '--verify', 'HEAD')
-    if not REVISION.fullmatch(revision):
-        raise UpdateError('无法确认当前源码版本。')
-    if git('-C', str(root), 'status', '--porcelain', '--untracked-files=normal'):
-        raise UpdateError('源码中存在本地修改，未自动切换；请先请 AI 协助检查。')
+    _, revision, _ = checked_checkout(root)
     return root, app, runtime, revision
 
 
@@ -189,14 +179,18 @@ def prepare_checkout(base, root, current, expected, log=None):
     # A known ancestor of the current source cannot be a newer stable update.
     # This is safe even in shallow repositories; missing history falls through
     # to the complete checkout verification.
-    older = subprocess.run(['/usr/bin/git', '-C', str(root), 'merge-base', '--is-ancestor', expected, current],
+    executable, revision, metadata = checked_checkout(root)
+    if revision != current:
+        raise UpdateError('原源码版本已改变，请重新检查。')
+    options = ['--git-dir', str(metadata)] if metadata else ['-C', str(root)]
+    older = subprocess.run([executable, *options, 'merge-base', '--is-ancestor', expected, current],
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            timeout=60, check=False)
     if current != expected and older.returncode == 0:
         raise UpdateError('当前稳定版本早于本机源码，已停止更新以避免降级并保留本机修改。')
     try:
         return source_checkout.prepare(base / 'versions', root, current, expected,
-                                       official=OFFICIAL, executable='/usr/bin/git',
+                                       official=OFFICIAL, executable=executable,
                                        progress=lambda message: status(message, log=log))
     except source_checkout.CheckoutError as exc:
         raise UpdateError(str(exc)) from exc
@@ -261,8 +255,7 @@ def build_candidate(candidate, candidate_app, base, log, current_root):
 
 
 def verify_candidate(candidate, candidate_app, expected):
-    if (git('-C', str(candidate), 'rev-parse', '--verify', 'HEAD') != expected
-            or git('-C', str(candidate), 'status', '--porcelain', '--untracked-files=normal')):
+    if checked_checkout(candidate, recover=False)[1] != expected:
         raise UpdateError('候选源码在准备期间发生变化，未切换应用。')
     try:
         with (candidate_app / 'Contents/Info.plist').open('rb') as stream:
@@ -271,10 +264,11 @@ def verify_candidate(candidate, candidate_app, expected):
                 or info.get('StellaManagedSourceUpdate') is not True
                 or Path(info.get('StellaSourceRoot', '')).resolve(strict=True) != candidate):
             raise UpdateError('候选应用与源码目录不一致。')
-        for name in ('Stella', 'SourceUpdateHelper'):
-            executable = candidate_app / 'Contents/MacOS' / name
-            if executable.is_symlink() or not executable.is_file() or not os.access(executable, os.X_OK):
-                raise UpdateError('候选应用缺少必要的执行文件。')
+        if not source_check.components_match(candidate_app, candidate, info, expected):
+            raise UpdateError('候选应用的更新组件或编译版本与源码不一致，未切换应用。')
+        executable = candidate_app / 'Contents/MacOS/Stella'
+        if executable.is_symlink() or not executable.is_file() or not os.access(executable, os.X_OK):
+            raise UpdateError('候选应用缺少必要的执行文件。')
         subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(candidate_app)],
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        timeout=120, check=True)
@@ -472,6 +466,10 @@ def launch_updated(app, runtime, expected):
 
 
 def main():
+    # The helper and all Git subprocesses must target this installation even
+    # when the app was started by a tool inside an unrelated repository.
+    for key in source_check.LOCAL_GIT_ENV:
+        os.environ.pop(key, None)
     parser = argparse.ArgumentParser()
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--app', type=Path, required=True)

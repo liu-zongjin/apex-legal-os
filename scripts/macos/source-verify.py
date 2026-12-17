@@ -13,6 +13,8 @@ import time
 import urllib.error
 import urllib.request
 
+from source_check import checkout, CheckoutProblem, components_match
+
 
 def request(url):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -27,10 +29,13 @@ def verify(app, root):
     if info.get('CFBundleIdentifier') != 'com.stella.source.native' or Path(info.get('StellaSourceRoot', '')).resolve() != root.resolve():
         raise RuntimeError('应用与指定源码目录不一致')
     checks['app_identity'] = True
-    revision = subprocess.check_output(['git', '-C', str(root), 'rev-parse', '--verify', 'HEAD'], text=True).strip()
-    changes = subprocess.check_output(['git', '-C', str(root), 'status', '--porcelain', '--untracked-files=normal'])
-    if changes:
-        raise RuntimeError('源码有未提交变更，无法验证版本标记；请先处理变更')
+    try:
+        _, revision, _ = checkout(root, recover=False)
+    except CheckoutProblem as exc:
+        raise RuntimeError(str(exc)) from exc
+    if not components_match(app, root, info, revision):
+        raise RuntimeError('更新组件或应用编译版本与源码不一致，请重建实际应用入口')
+    checks['source_update_components'] = True
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]

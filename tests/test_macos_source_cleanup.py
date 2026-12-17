@@ -161,6 +161,14 @@ class CleanupTests(unittest.TestCase):
         managed = self.base / 'versions' / ('candidate-' + '5' * 32)
         git('--git-dir', cache, 'worktree', 'add', '--detach', managed, 'HEAD')
         self.source = managed
+        marker = managed / '.git'
+        original = marker.read_bytes()
+        marker.unlink()
+        with patch.object(cleanup, 'app_references', return_value=False):
+            self.assertFalse(cleanup.old_source_safe(managed, self.candidate, self.app, self.previous, self.base))
+            marker.write_text('gitdir: ' + str(author / '.git') + '\n')
+            self.assertFalse(cleanup.old_source_safe(managed, self.candidate, self.app, self.previous, self.base))
+        marker.write_bytes(original)
         (self.previous / 'Contents/Info.plist').write_bytes(plistlib.dumps({'StellaSourceRoot': str(managed)}))
         with patch.object(cleanup, 'app_references', return_value=False):
             report = self.run_cleanup()

@@ -87,6 +87,72 @@ class UpdateFixture(unittest.TestCase):
                 update.prepare_checkout(base, next_candidate, third, self.first)
             self.assertEqual((next_candidate / 'code.txt').read_text(), 'third\n')
 
+    def test_missing_metadata_does_not_borrow_parent_or_stale_revision(self):
+        child = self.current / 'unpacked'
+        child.mkdir()
+        (self.runtime / 'source-ready-revision').write_text(self.first)
+        with self.assertRaisesRegex(update.UpdateError, '缺少 Git 仓库信息'):
+            update.checked_checkout(child)
+        (child / '.git').write_text('gitdir: ../missing-cache\n')
+        with self.assertRaisesRegex(update.UpdateError, '工作树连接已失效'):
+            update.checked_checkout(child)
+
+    def test_checkout_ignores_inherited_repository_and_index_but_stops_on_changes(self):
+        with patch.dict(os.environ, {'GIT_DIR': str(self.repository / '.git'),
+                                     'GIT_WORK_TREE': str(self.repository),
+                                     'GIT_INDEX_FILE': str(self.base / 'foreign-index')}):
+            self.assertEqual(update.checked_checkout(self.current)[1], self.first)
+            (self.current / 'code.txt').write_text('private change')
+            with self.assertRaisesRegex(update.UpdateError, '本地修改'):
+                update.checked_checkout(self.current)
+        self.assertFalse((self.base / 'foreign-index').exists())
+
+    def test_git_tool_fallback_is_not_an_ownership_bypass(self):
+        tool = self.base / 'unavailable'
+        tool.write_text('#!/bin/sh\nexit 1\n')
+        tool.chmod(0o755)
+        with patch.object(update.source_check, 'GIT_PATHS', (str(tool), '/usr/bin/git')):
+            self.assertEqual(update.checked_checkout(self.current)[:2], ('/usr/bin/git', self.first))
+            tool.write_text('#!/bin/sh\ncase "$*" in *--version) exit 0;; esac\n'
+                            'echo "fatal: detected dubious ownership in repository private" >&2\nexit 128\n')
+            with self.assertRaisesRegex(update.UpdateError, '所有者') as error:
+                update.checked_checkout(self.current)
+            self.assertNotIn('private', str(error.exception))
+
+    def test_missing_managed_pointer_recovers_only_a_unique_clean_private_checkout(self):
+        base = update.managed_directory(self.runtime)
+        with patch.object(update, 'OFFICIAL', self.remote.as_uri()):
+            candidate = update.prepare_checkout(base, self.current, self.first, self.second)
+            pointer = candidate / '.git'
+            metadata = Path(pointer.read_text().strip().split('gitdir: ', 1)[1])
+            pointer.unlink()
+            with self.assertRaisesRegex(update.UpdateError, '缺少 Git 仓库信息'):
+                update.checked_checkout(candidate, recover=False)
+            _, revision, recovered = update.checked_checkout(candidate)
+            self.assertEqual((revision, recovered), (self.second, metadata))
+            self.assertFalse(pointer.exists())
+            extra = candidate / 'extra.txt'
+            extra.write_text('user file')
+            with self.assertRaisesRegex(update.UpdateError, '本地修改'):
+                update.checked_checkout(candidate)
+            extra.unlink()
+            duplicate = metadata.parent / 'duplicate'
+            duplicate.mkdir()
+            (duplicate / 'gitdir').write_bytes((metadata / 'gitdir').read_bytes())
+            with self.assertRaisesRegex(update.UpdateError, '缺少 Git 仓库信息'):
+                update.checked_checkout(candidate)
+            shutil.rmtree(duplicate)
+            git('commit', '--allow-empty', '-qm', 'third', cwd=self.repository)
+            third = git('rev-parse', 'HEAD', cwd=self.repository)
+            git('push', str(self.remote), 'HEAD:' + update.STABLE_REF, cwd=self.repository)
+            after = update.prepare_checkout(base, candidate, self.second, third)
+            self.assertEqual(update.checked_checkout(after)[1], third)
+            self.assertEqual(update.checked_checkout(candidate)[1], self.second)
+            self.assertFalse(pointer.exists())
+            (base / 'versions/source-cache.git/.stella-managed').write_text('unknown')
+            with self.assertRaisesRegex(update.UpdateError, '缺少 Git 仓库信息'):
+                update.checked_checkout(candidate)
+
     def test_ref_change_is_rejected_before_candidate_creation(self):
         base = update.managed_directory(self.runtime)
         with patch.object(update, 'OFFICIAL', self.remote.as_uri()):

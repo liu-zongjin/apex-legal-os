@@ -86,6 +86,23 @@ class InstallFallbackTests(unittest.TestCase):
             shutil.copyfile(ROOT / path, root / path)
         return script
 
+    def test_client_cannot_mark_an_unpacked_tree_as_managed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = self.install_script_fixture(root)
+            shutil.copy(ROOT / 'scripts/macos/source_check.py', script.parent)
+            (root / 'native-shell').mkdir()
+            shutil.copy(ROOT / 'native-shell/Info.plist', root / 'native-shell')
+            python = root / '.venv/bin/python'
+            python.parent.mkdir(parents=True)
+            python.symlink_to(sys.executable)
+            app = root / 'Test.app'
+            result = subprocess.run(['/bin/bash', str(script), 'client'], text=True, capture_output=True,
+                                    env=dict(os.environ, STELLA_SOURCE_APP_DIR=str(app)))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('缺少 Git 仓库信息', result.stderr)
+            self.assertFalse(app.exists())
+
     def test_finder_path_finds_a_valid_user_interpreter_after_an_invalid_path_entry(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)

@@ -141,6 +141,12 @@ transaction artifacts; modified, referenced or unknown sources remain. Windows
 manual updates can explicitly select main while in-app updates remain stable-only.
 Browser mode exposes a loopback-only, same-origin, per-session-token bridge and a
 separate update window. Database rollback after migration is explicit.
+On macOS, builds and the client use the same local Git check. The menu runs
+the copy bundled in the app. The source must have its own Git metadata, an
+exact root match, a commit and a clean working tree. If only the pointer of
+a managed worktree is missing, a unique back-reference in its private cache
+can establish identity without modifying the original directory. Recovery
+never falls back to a parent repository or a previous runtime version marker.
 On macOS the updater passes the existing virtual environment's base Python to
 the candidate, even when Finder supplies a minimal PATH; initial source checks
 also validate Python 3.12 in common user and system installation locations.

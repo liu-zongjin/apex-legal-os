@@ -8,6 +8,8 @@ import subprocess
 import sys
 from urllib.parse import unquote, urlparse
 
+from source_check import checkout, CheckoutProblem, git_environment
+
 BUNDLE_ID = 'com.stella.source.native'
 
 
@@ -89,18 +91,24 @@ def main():
         return 1
     try:
         root = str(Path(root).expanduser().resolve(strict=True))
-        status = run(['git', '-C', root, 'status', '--porcelain', '--untracked-files=all'])
-        revision = run(['git', '-C', root, 'rev-parse', '--verify', 'HEAD']).strip()
+        executable, revision, metadata = checkout(root, allow_changes=True)
+        command = [executable, '-C', root, '-c', 'core.hooksPath=/dev/null']
+        if metadata:
+            print('工作树链接缺失，已只读核对受管缓存。请保留原源码及 source-cache.git。')
+            command.extend(['--git-dir', str(metadata), '--work-tree', root])
+        def inspect_git(*args):
+            return subprocess.run([*command, *args], env=git_environment(), capture_output=True,
+                                  timeout=60, check=True).stdout
+        status = inspect_git('status', '--porcelain', '--untracked-files=all').decode('utf-8', 'replace')
         print(f'\n指定应用源码：{root}\n当前提交：{revision}\n未提交变更：')
         print(status if status else '  无', end='\n' if not status else '')
         if status:
             print('已跟踪文件差异摘要（未跟踪文件见上方清单）：')
-            print(run(['git', '-C', root, 'diff', '--stat', 'HEAD', '--']) or '  无', end='\n')
+            print(inspect_git('diff', '--stat', 'HEAD', '--').decode('utf-8', 'replace') or '  无', end='\n')
         if args.patch_dir:
             # Do not create an apparently successful export if Git fails.
             def git_diff(*args):
-                return subprocess.run(['git', '-C', root, 'diff', '--binary', *args, '--'],
-                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, check=True).stdout
+                return inspect_git('diff', '--binary', *args, '--')
             diff = git_diff('HEAD')
             staged = git_diff('--cached', 'HEAD')
             unstaged = git_diff()
@@ -113,7 +121,7 @@ def main():
                 with os.fdopen(fd, 'wb') as stream:
                     stream.write(content)
             print(f'已导出补丁及清单至 {dest}。未跟踪和被忽略的文件未包含在补丁中；请保留旧源码。')
-    except (OSError, subprocess.SubprocessError) as exc:
+    except (CheckoutProblem, OSError, subprocess.SubprocessError) as exc:
         print(f'源码检查或导出失败：{exc}', file=sys.stderr)
         return 1
     return 0

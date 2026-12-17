@@ -98,15 +98,23 @@ STAGE="$(mktemp -d "${TMPDIR:-/tmp}/stella-source-build.XXXXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 BUNDLE="$STAGE/Stella Source.app"
 mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources" "$STAGE/AppIcon.iconset"
+cp "$ROOT/scripts/macos/source_check.py" "$BUNDLE/Contents/Resources/source_check.py"
 cp "$ROOT/native-shell/Info.plist" "$BUNDLE/Contents/Info.plist"
 "$VENV/bin/python" - "$BUNDLE/Contents/Info.plist" "$ROOT" <<'PY'
 import plistlib, sys
 from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[2]) / 'scripts/macos'))
+from source_check import checkout, CheckoutProblem
+try:
+    _, revision, _ = checkout(sys.argv[2], recover=False)
+except CheckoutProblem as exc:
+    raise SystemExit('不能创建受管源码客户端：' + str(exc))
 path = Path(sys.argv[1])
 info = plistlib.loads(path.read_bytes())
 info.update(CFBundleIdentifier='com.stella.source.native', CFBundleName='Stella Source',
             CFBundleDisplayName='Stella Source', LegalKBFrontendPath=str(Path(sys.argv[2])/'frontend'),
-            StellaSourceRoot=sys.argv[2], StellaManagedSourceUpdate=True, LSMinimumSystemVersion='12.0')
+            StellaSourceRoot=sys.argv[2], StellaManagedSourceUpdate=True,
+            StellaSourceRevision=revision, LSMinimumSystemVersion='12.0')
 path.write_bytes(plistlib.dumps(info))
 PY
 ARCH="$(uname -m)"

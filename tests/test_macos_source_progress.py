@@ -1,4 +1,6 @@
 """Exercise the updater's state machine with real Swift on macOS."""
+import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -11,6 +13,56 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(sys.platform == 'darwin' and shutil.which('xcrun'), 'requires macOS Swift')
 class SourceUpdateProgressTests(unittest.TestCase):
+    def test_native_menu_runs_its_bundled_checker_before_network(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            main = base / 'main.swift'
+            app = base / 'Check.app/Contents'
+            binary = app / 'MacOS/Check'
+            binary.parent.mkdir(parents=True)
+            (app / 'Resources').mkdir()
+            (app / 'Info.plist').write_bytes(plistlib.dumps({
+                'CFBundleExecutable': 'Check', 'CFBundleIdentifier': 'invalid.example.check',
+                'CFBundlePackageType': 'APPL'}))
+            shutil.copy(ROOT / 'scripts/macos/source_check.py', app / 'Resources')
+            source = ROOT / 'native-shell/Sources/SourceApplicationUpdates.swift'
+            main.write_text(source.read_text() + '''
+extension ApplicationUpdates {
+    static func exercise() {
+        let result = checkSource(root: CommandLine.arguments[1], managed: true)
+        print(result.title, result.revision ?? "-")
+    }
+}
+ApplicationUpdates.exercise()
+''')
+            subprocess.run(['xcrun', 'swiftc', '-framework', 'Cocoa', str(main), '-o', str(binary)], check=True)
+            root = base / 'anonymous source'
+            python = root / '.venv/bin/python'
+            python.parent.mkdir(parents=True)
+            python.symlink_to(sys.executable)
+            env = dict(HOME=str(base), PATH='/usr/bin:/bin', GIT_CONFIG_NOSYSTEM='1',
+                       GIT_ALLOW_PROTOCOL='file', GIT_TERMINAL_PROMPT='0')
+
+            def git(*args):
+                return subprocess.check_output(['/usr/bin/git', '-C', root, *args], env=env, text=True).strip()
+
+            def check():
+                return subprocess.check_output([binary, root], cwd=base, text=True, timeout=20,
+                                               env=dict(env, GIT_DIR=str(base / 'unrelated'))).strip()
+
+            self.assertIn('缺少 Git 仓库信息', check())
+            git('init', '-q')
+            self.assertIn('无法读取本地提交号', check())
+            (root / '.gitignore').write_text('.venv/\n')
+            git('add', '.')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture')
+            git('branch', 'stella-stable')
+            git('config', '--global', 'url.' + root.as_uri() + '.insteadOf',
+                'https://github.com/liu-zongjin/apex-legal-os.git')
+            self.assertIn('已是最新稳定版本', check())
+            (root / 'change').write_text('local edit')
+            self.assertIn('本地源码包含修改', check())
+
     def test_stage_exit_and_pipe_completion_order(self):
         with tempfile.TemporaryDirectory() as folder:
             main = Path(folder) / 'main.swift'
